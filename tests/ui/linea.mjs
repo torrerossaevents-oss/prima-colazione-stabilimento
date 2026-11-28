@@ -37,6 +37,7 @@ const sha = (await import('node:crypto')).createHash('sha256').update(nlbl).dige
 await post({ type: 'labels.import', labels: [
   { id: 'prova-plumcake', folder: 'PROVA DOLCI', name: 'PLUMCAKE.nlbl', codes: [code], status: 'ok', zplFile: 'PROVA__PLUMCAKE.zpl', zplSha256: 'a'.repeat(64), nlblSha256: sha },
   { id: 'prova-plumcake-bis', folder: 'PROVA ALTRE', name: 'PLUMCAKE.nlbl', codes: ['00211'], status: 'avviso', zplFile: 'PROVA__PLUMCAKE_BIS.zpl', zplSha256: 'b'.repeat(64), nlblSha256: 'c'.repeat(64) },
+  { id: 'prova-plumcake-grande', folder: 'PROVA GRANDI', name: 'PLUMCAKE GRANDE.nlbl', codes: [code], status: 'ok', zplFile: 'PROVA__PLUMCAKE_G.zpl', zplSha256: 'e'.repeat(64) },
   { id: 'prova-senza-articolo', folder: 'PROVA VECCHIE', name: 'VECCHIA.nlbl', codes: ['999'], status: 'ok', zplFile: 'PROVA__VECCHIA.zpl', zplSha256: 'd'.repeat(64) },
 ] });
 await page.goto(base + '/linea'); await page.getByText('Etichetta del prodotto').waitFor();
@@ -61,6 +62,17 @@ await twins.getByRole('button', { name: /PROVA DOLCI/ }).click();
 await page.getByText(/diverso da quello del catalogo/).waitFor();
 await page.getByText('Etichetta: PLUMCAKE.nlbl (PROVA DOLCI).').waitFor();
 log('file .nlbl riconosciuto dall’impronta; nome doppio: scelta della cartella e avviso «file diverso dal catalogo»');
+// Solo il codice, ma due etichette stampabili per l'articolo: si sceglie, l'avvio aspetta la scelta.
+await page.reload(); await page.getByText('Etichetta del prodotto').waitFor();
+await page.getByPlaceholder('Es. 024 o 8000000004642').fill(code); await page.getByRole('button', { name: 'Cerca' }).click();
+const pick = page.getByRole('group', { name: 'Scegli l’etichetta' });
+await pick.waitFor();
+await page.getByLabel(/^IDENT\./).fill('X'); await page.getByLabel('Operatore').fill('Operatore prova');
+assert.equal(await page.getByRole('button', { name: 'Avvia produzione' }).isDisabled(), true, 'senza scelta dell’etichetta non si avvia');
+await pick.getByRole('button', { name: /^PLUMCAKE\s*PROVA DOLCI/ }).click();
+await page.getByText('Etichetta: PLUMCAKE.nlbl (PROVA DOLCI).').waitFor();
+await page.getByLabel(/^IDENT\./).fill('');
+log('solo il codice con due etichette stampabili: scelta obbligatoria prima di avviare');
 let s = await api();
 
 // 4. Start: lot = today AAMMGG, operator remembered.

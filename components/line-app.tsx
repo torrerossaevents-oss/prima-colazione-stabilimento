@@ -273,7 +273,10 @@ function StartView({ state, busy, can, send, today, devicesEnabled }: ViewProps 
   const folders = [...new Set(usable.map(l => l.folder || 'Altre etichette'))].sort((a, b) => a.localeCompare(b, 'it'));
   const inFolder = folder ? usable.filter(l => (l.folder || 'Altre etichette') === folder).sort((a, b) => a.name.localeCompare(b.name, 'it')) : [];
   const found: Product | undefined = chosen ? state.products.find(p => p.id === chosen) : undefined;
-  const chosenLabel = labelId ? usable.find(l => l.id === labelId) : found ? labelsFor(state, found.code)[0] : undefined;
+  // Con più modelli stampabili per lo stesso articolo (solo codice scritto) si sceglie: il server non indovina.
+  const choices = found ? labelsFor(state, found.code) : [];
+  const mustChoose = !labelId && choices.filter(l => LABEL_PRINTABLE.includes(l.status)).length > 1;
+  const chosenLabel = labelId ? usable.find(l => l.id === labelId) : mustChoose ? undefined : choices[0];
   function pickLabel(l: LabelTemplate, note = '') {
     const p = productOf(l);
     if (!p) { setScanError('Etichetta non abbinata a un articolo del gestionale.'); return; }
@@ -349,12 +352,16 @@ function StartView({ state, busy, can, send, today, devicesEnabled }: ViewProps 
         <button className={'ipad-btn' + (continuing ? ' primary' : '')} aria-pressed={continuing} onClick={() => setContinueFor(found.id)}>Continua il lotto del {itDate(prevLot.day)} · {prevLot.lotCode}</button>
       </div>}
       {todaysLot && <p className="ipad-help">Oggi questo articolo ha già il lotto {todaysLot.lotCode}: nello stesso giorno un articolo ha un solo lotto.</p>}
-      {(() => { const label = chosenLabel; return (state.labels?.length ?? 0) > 0 && <p className={'ipad-alert ' + (label && LABEL_PRINTABLE.includes(label.status) ? '' : 'amber')} role="status"><span>{!label ? 'Nessuna etichetta nel catalogo per questo articolo: stampare da ZebraDesigner.' : LABEL_PRINTABLE.includes(label.status) ? `Etichetta: ${label.name}${label.folder ? ` (${label.folder})` : ''}.` : `Etichetta ${label.name}: modello bloccato, stampare da ZebraDesigner.`}</span></p>; })()}
+      {(() => { const label = chosenLabel; return (state.labels?.length ?? 0) > 0 && !mustChoose && <p className={'ipad-alert ' + (label && LABEL_PRINTABLE.includes(label.status) ? '' : 'amber')} role="status"><span>{!label ? 'Nessuna etichetta nel catalogo per questo articolo: stampare da ZebraDesigner.' : LABEL_PRINTABLE.includes(label.status) ? `Etichetta: ${label.name}${label.folder ? ` (${label.folder})` : ''}.` : `Etichetta ${label.name}: modello bloccato, stampare da ZebraDesigner.`}</span></p>; })()}
       <dl className="ipad-facts big"><div><dt>Lotto</dt><dd>{lot}</dd></div><div><dt>Scadenza</dt><dd>{itDate(expiry)}</dd></div><div><dt>Cartone</dt><dd>{found.piecesPerCarton ? `${found.piecesPerCarton} pezzi` : '—'}</dd></div></dl>
       <p className="ipad-help">{devicesEnabled ? 'Conteggio dal contapezzi: a fine produzione basta il pulsante sulla linea, la chiusura e il carico avvengono da soli. ' : 'Contapezzi non collegato: conterete i cartoni qui e chiuderete dall’iPad. '}{todaysLot ? 'Lotto e scadenza sono quelli già usati oggi. ' : continuing ? `Lotto e scadenza del ${itDate(prevLot!.day)}. ` : `Lotto = data di oggi (AAMMGG); scadenza = oggi + ${months} mesi. `}{productionArea(state) ? `Alla chiusura i cartoni entrano in ${productionArea(state)}.` : 'Area di carico non impostata: la chiusura non caricherà il magazzino.'}</p>
+      {mustChoose && <div className="line-labels" role="group" aria-label="Scegli l’etichetta">
+        <p className="ipad-help">Più etichette nel catalogo per questo articolo: scegli quella giusta.</p>
+        {choices.filter(l => LABEL_PRINTABLE.includes(l.status)).map(l => <button key={l.id} className="ipad-btn" onClick={() => pickLabel(l)}><span className="line-label-name">{l.name.replace(/\.nlbl$/i, '')}</span><small>{l.folder || 'Altre etichette'}</small></button>)}
+      </div>}
       <label className="ipad-field"><span>Operatore</span><input value={operator} onChange={e => setOperator(e.target.value)} placeholder="Nome di chi lavora sulla linea" autoComplete="name"/></label>
       <label className="ipad-field"><span>IDENT.{lastIdent ? ` (ultimo per questo articolo: ${lastIdent})` : ''}</span><input value={ident} onChange={e => setIdent(e.target.value)} maxLength={8} placeholder="Identificativo dell’impasto, es. 63/1"/></label>
-      <button className="ipad-btn primary wide" disabled={busy || !operator.trim() || !ident.trim() || !can('production.start')} onClick={() => void start()}><Play size={24}/>Avvia produzione</button>
+      <button className="ipad-btn primary wide" disabled={busy || mustChoose || !operator.trim() || !ident.trim() || !can('production.start')} onClick={() => void start()}><Play size={24}/>Avvia produzione</button>
       <LabelPreview product={found} lotCode={lot} expiry={expiry} ident={ident.trim()} settings={state.settings}/>
     </div>}
   </section>;
