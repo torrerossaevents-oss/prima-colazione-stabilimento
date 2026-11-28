@@ -49,11 +49,14 @@ function cleanPrinter(value: unknown): PrinterStatus | null {
   if (!value || typeof value !== 'object') return null;
   const v = value as Record<string, unknown>;
   const str = (x: unknown, max: number) => typeof x === 'string' ? x.slice(0, max) : null;
+  // Solo i valori del contratto 1.1: altro diventa null, così la pagina non mostra «inviata» per un esito sconosciuto.
+  const oneOf = (x: unknown, values: string[]) => typeof x === 'string' && values.includes(x) ? x : null;
+  const when = (x: unknown) => typeof x === 'string' && x.length <= 40 && Number.isFinite(Date.parse(x)) ? x : null;
   const job = v.lastJob && typeof v.lastJob === 'object' ? v.lastJob as Record<string, unknown> : null;
   return {
-    mode: str(v.mode, 20), state: str(v.state, 30), message: str(v.message, 200),
+    mode: oneOf(v.mode, ['spenta', 'anteprima', 'automatica']), state: oneOf(v.state, ['pronta', 'non-raggiungibile', 'errore', 'in-verifica']), message: str(v.message, 200),
     templates: typeof v.templates === 'number' && Number.isSafeInteger(v.templates) && v.templates >= 0 ? v.templates : null,
-    lastJob: job ? { id: str(job.id, 100), at: str(job.at, 40), result: str(job.result, 20), message: str(job.message, 200), lotText: str(job.lotText, 10), ident: str(job.ident, 30) } : null,
+    lastJob: job ? { id: str(job.id, 100), at: when(job.at), result: oneOf(job.result, ['inviata', 'anteprima', 'errore', 'scaduta']), message: str(job.message, 200), lotText: str(job.lotText, 10), ident: str(job.ident, 30) } : null,
   };
 }
 export async function recordHeartbeat(db: D1Database, deviceId: string, body: Record<string, unknown>) {

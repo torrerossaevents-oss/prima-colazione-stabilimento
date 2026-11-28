@@ -5,7 +5,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { activeSession, applyAction, cleanLabels, initialState, labelsFor, type Action, type Context, type LabelTemplate, type State } from '../lib/domain.ts';
+import { activeSession, applyAction, cleanLabels, initialState, labelJobDue, labelsFor, type Action, type Context, type LabelTemplate, type State } from '../lib/domain.ts';
 import { canRecord } from '../lib/permissions.ts';
 import { loadRoute, setEnv, sqliteDb } from './helpers/d1.ts';
 
@@ -32,7 +32,7 @@ test('catalogo: solo riferimenti validi, nessun comando ZPL, riservato all’amm
   assert.throws(() => cleanLabels([{ ...catalog[0], zplFile: 'C:\\\\x.zpl' }]), /file ZPL non valido/);
   assert.throws(() => cleanLabels([{ ...catalog[0], zplSha256: 'xyz' }]), /impronta/);
   assert.throws(() => cleanLabels([{ ...catalog[0], zplFile: undefined }]), /richiede file ZPL/);
-  assert.throws(() => cleanLabels([{ ...catalog[0], name: '^XA^JUS^XZ' }]), /comandi ZPL/);
+  assert.throws(() => cleanLabels([{ ...catalog[0], name: '^XA^JUS^XZ' }]), /\^, ~/);
   assert.throws(() => cleanLabels([catalog[0], catalog[0]]), /ripetuto/);
   assert.throws(() => cleanLabels(Array.from({ length: 401 }, (_, i) => ({ ...catalog[1], id: 'x' + i }))), /al massimo 400/);
   assert.equal(canRecord('laboratorio', 'labels.import'), false);
@@ -105,4 +105,42 @@ test('ponte: la GET porta l’etichetta e l’ultimo invio; il heartbeat porta l
     assert.deepEqual([liveBody.live.bridgeVersion, printer.mode, printer.state, printer.templates, printer.lastJob.ident], ['1.4.0', 'anteprima', 'pronta', 101, '72']);
     assert.ok(!JSON.stringify(liveBody).includes('^XA') && !('extra' in printer.lastJob), 'solo campi in elenco');
   } finally { await t.close(); }
+});
+
+test('id degli invii mai ripetuti anche oltre i 20 conservati; spegnere la stampa ferma subito gli invii', () => {
+  let s = start(base(true));
+  const id = activeSession(s)!.id;
+  for (let i = 1; i <= 25; i++) s = act(s, { type: 'production.ident', sessionId: id, ident: String(i) });
+  const jobs = activeSession(s)!.label!.jobs;
+  assert.equal(jobs.length, 20);
+  assert.equal(new Set(jobs.map(j => j.id)).size, 20, 'nessun id ripetuto');
+  assert.equal(jobs.at(-1)!.id, `${id}:26`);
+  s = act(s, { type: 'settings.update', settings: { labelPrint: 'spenta' } });
+  const before = activeSession(s)!.label!.jobs.length;
+  s = act(s, { type: 'production.ident', sessionId: id, ident: 'X' });
+  assert.equal(activeSession(s)!.label!.jobs.length, before, 'stampa spenta: nessun nuovo invio');
+  assert.equal(labelJobDue(s, activeSession(s)!.label), null, 'la GET non porta più invii');
+});
+
+test('lotto non AAMMGG ereditato: nessun invio; più modelli stampabili: serve la scelta; durata diversa dalla scheda: avviso', () => {
+  let s = act(base(true), { type: 'settings.update', settings: { autoLoad: false } });
+  s = act(s, { type: 'production.start', code: 'C1', operator: 'O', ident: '1', counting: 'manual' }, {}, '2026-11-27T08:00:00.000Z');
+  // Lavorazione vecchia con un lotto libero di prima del 27/11 (dati storici): continuarla non crea invii.
+  s.sessions[0].lotCode = 'L-VECCHIO'; s = act(s, { type: 'production.count', sessionId: s.sessions[0].id, cartons: 2 }, {}, '2026-11-27T09:00:00.000Z');
+  s = act(s, { type: 'production.close', sessionId: s.sessions[0].id }, {}, '2026-11-27T10:00:00.000Z');
+  s = act(s, { type: 'production.start', code: 'C1', operator: 'O', ident: '2', counting: 'device', continueLot: true });
+  assert.deepEqual([activeSession(s)!.lotCode, activeSession(s)!.label!.auto, activeSession(s)!.label!.jobs.length], ['L-VECCHIO', false, 0]);
+  assert.match(s.audit.at(-1)!.detail, /non nel formato AAMMGG/);
+  const twin = act(base(), { type: 'labels.import', labels: [...catalog, { ...catalog[0], id: 'prova-cornetto-2' }] });
+  assert.throws(() => start(twin), /Più etichette nel catalogo per C1/);
+  assert.equal(start(twin, 'C1', 'device', { labelId: 'prova-cornetto-2' }).sessions[0].label!.templateId, 'prova-cornetto-2');
+  const months = act(base(), { type: 'labels.import', labels: [{ ...catalog[0], expiryMonths: 15 }] });
+  assert.equal(months.labels![0].status, 'avviso');
+  assert.match(months.labels![0].warnings!.join(' '), /15 mesi.*12: vale la scheda/);
+});
+
+test('nomi di file ZPL pericolosi e avvisi con testo ZPL: i primi rifiutati, i secondi ammessi', () => {
+  for (const bad of ['a\nb.zpl', 'LPT1.zpl', 'con.zpl', 'a\tb.zpl', 'x/y.zpl']) assert.throws(() => cleanLabels([{ ...catalog[0], zplFile: bad }]), /file ZPL non valido/, bad);
+  assert.equal(cleanLabels([{ ...catalog[1], warnings: ['Non componibile: Blocco ^XA senza ^XZ.'] }]).length, 1);
+  assert.throws(() => cleanLabels([{ ...catalog[0], folder: 'A^FS' }]), /\^, ~/);
 });
