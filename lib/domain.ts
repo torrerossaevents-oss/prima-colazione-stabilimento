@@ -10,15 +10,34 @@ export type Order = { id:string; customer:string; destination:string; date:strin
 export const PRODUCTION_LINE='linea-1';
 export type DeviceClose = {eventId:string;deviceId:string;counterStart:number;counterEnd:number;counterModulo?:number;deviceClosedAt:string;anomalies:string[]};
 /** cartons = cartoni letti; scrapCartons = scarti dichiarati alla chiusura. La quantità buona non viene caricata a magazzino. */
-export type Session = { id:string; productId:string; productCode:string; productName:string; unitsPerBox:number; unit?:string; line?:string; day:string; operator:string; lotCode:string; expiry:string; status:'active'|'closed'; cartons:number; startedAt:string; closedAt?:string; source:'manual'|'device'; stockLoaded:boolean; autoLoad?:boolean; loadedLotId?:string; loadedQuantity?:number; piecesPerCarton?:number; pieceWeightG?:number; corrections?:SessionCorrection[]; scrapCartons?:number; closeNote?:string; closedBy?:'manual'|'device'|'manual-override'; device?:DeviceClose };
+/** Cambio dell'IDENT. durante la lavorazione (decisione di Teo del 28/11/2026). */
+export type IdentChange = {at:string;from:string;to:string};
+export type Session = { id:string; productId:string; productCode:string; productName:string; unitsPerBox:number; unit?:string; line?:string; day:string; operator:string; lotCode:string; expiry:string; status:'active'|'closed'; cartons:number; startedAt:string; closedAt?:string; source:'manual'|'device'; stockLoaded:boolean; autoLoad?:boolean; loadedLotId?:string; loadedQuantity?:number; piecesPerCarton?:number; pieceWeightG?:number; ident?:string; identChanges?:IdentChange[]; label?:SessionLabel; continuedFrom?:{day:string;sessionId:string}; corrections?:SessionCorrection[]; scrapCartons?:number; closeNote?:string; closedBy?:'manual'|'device'|'manual-override'; device?:DeviceClose };
 /** Rettifica dei cartoni di una lavorazione (solo amministrazione): causale e responsabile obbligatori. */
 export type SessionCorrection = {id:string;at:string;delta:number;before:number;after:number;reason:string;responsible:string;actor?:string;stockDelta:number};
 /** Variazione esplicita del fisico di un lotto, registrata nell'evento che la causa. */
 export type Move = {lotId:string;delta:number;kind:'receive'|'return'|'dispatch'|'transfer'|'adjust'|'scrap'|'consume'|'produce'|'production-adjust'};
 export type Audit = {id:string;at:string;action:string;detail:string;actor?:string;moves?:Move[]};
 /** Impostazioni di produzione ed etichetta. autoLoad: carico automatico alla chiusura (predefinito sì). */
-export type Settings = {productionArea?:string;autoLoad?:boolean;labelProducer?:string};
-export type State = {products:Product[];lots:Lot[];orders:Order[];sessions:Session[];audit:Audit[];areas?:string[];settings?:Settings};
+export type Settings = {productionArea?:string;autoLoad?:boolean;labelProducer?:string;labelPrint?:'automatica'};
+/**
+ * Etichette Zebra (decisioni di Teo del 28/11/2026, docs/ETICHETTE-ZEBRA.md). Il catalogo contiene solo riferimenti
+ * ai modelli che stanno sul PC del reparto (nomi, impronte, stato), mai il testo ZPL. La stampa automatica è spenta
+ * se Settings.labelPrint non vale espressamente 'automatica'.
+ */
+export const LABEL_STATUSES=['ok','avviso','bloccata','manca'] as const;
+export type LabelStatus=typeof LABEL_STATUSES[number];
+/** Stati con cui l'etichetta si può stampare in automatico; bloccata e manca: si stampa da ZebraDesigner. */
+export const LABEL_PRINTABLE:readonly LabelStatus[]=['ok','avviso'];
+export type LabelTemplate={id:string;folder:string;name:string;title?:string;codes:string[];status:LabelStatus;zplFile?:string;zplSha256?:string;nlblSha256?:string;expiryMonths?:number;warnings?:string[]};
+export const LABEL_CATALOG_MAX=400;
+/** Un invio all'etichettatrice: all'avvio o a ogni cambio di IDENT.; il ponte non lo stampa dopo notAfter. */
+export type LabelJob={id:string;kind:'avvio'|'ident';at:string;notAfter:string;ident:string};
+export const LABEL_JOB_TTL_MS=10*60_000;
+export const LABEL_JOBS_KEPT=20;
+/** Etichetta fissata nella lavorazione all'avvio: non cambia se il catalogo cambia dopo. */
+export type SessionLabel={templateId:string;folder:string;name:string;status:LabelStatus;zplFile?:string;zplSha256?:string;lotText:string;expiryText:string;ident:string;auto:boolean;jobs:LabelJob[];jobSeq?:number};
+export type State = {products:Product[];lots:Lot[];orders:Order[];sessions:Session[];audit:Audit[];areas?:string[];settings?:Settings;labels?:LabelTemplate[]};
 export type Action =
  | {type:'product.add';product:Omit<Product,'id'>}
  | {type:'product.update';productId:string;product:Omit<Product,'id'>}
@@ -34,9 +53,11 @@ export type Action =
  | {type:'order.prepare'|'order.cancel';orderId:string}
  | {type:'order.dispatch';orderId:string;documentRef:string;quantities?:{lotId:string;quantity:number}[];note?:string}
  | {type:'order.document';orderId:string;documentRef:string}
- | {type:'production.start';code:string;operator:string;lotCode?:string;expiry?:string;counting?:'manual'|'device'}
+ | {type:'production.start';code:string;operator:string;ident?:string;lotCode?:string;expiry?:string;continueLot?:boolean;labelId?:string;counting?:'manual'|'device'}
+ | {type:'labels.import';labels:LabelTemplate[]}
+ | {type:'production.ident';sessionId:string;ident:string}
  | {type:'production.adjust';sessionId:string;delta:number;reason:string;responsible:string}
- | {type:'settings.update';settings:Settings}
+ | {type:'settings.update';settings:Omit<Settings,'labelPrint'>&{labelPrint?:'automatica'|'spenta'}}
  | {type:'production.count';sessionId:string;cartons:number}
  | {type:'production.close';sessionId:string;scrapCartons?:number;note?:string;override?:string;cartons?:number}
  | {type:'production.deviceClose';sessionId:string;eventId:string;cartons:number;counterStart:number;counterEnd:number;counterModulo?:number;closedAt:string;anomalies?:string[]};
@@ -72,6 +93,78 @@ export function productionLotDay(code:string):string|undefined{
  const date=new Date(Date.UTC(year,month-1,day));
  if(month<1||month>12||day<1||date.getUTCFullYear()!==year||date.getUTCMonth()!==month-1||date.getUTCDate()!==day)return undefined;
  return `${year}-${code.slice(2,4)}-${code.slice(4,6)}`;
+}
+/** Un lotto si può continuare dall'ultimo giorno di produzione dello stesso prodotto, al massimo 7 giorni prima (Teo, 28/11/2026). */
+export const LOT_CONTINUE_DAYS=7;
+/** Massimo dei cambi di IDENT. conservati nella lavorazione (i più vecchi restano nello storico). */
+export const IDENT_CHANGES_KEPT=100;
+/** IDENT.: va dentro un campo dell'etichetta ZPL (a 48 punti, prima del codice a barre): al massimo 8 caratteri, senza ^ ~ \ né a capo. */
+export const IDENT_MAX=8;
+export const IDENT_PATTERN=/^[A-Za-z0-9À-ÖØ-öø-ÿ .\/-]+$/;
+export const IDENT_FORMAT='IDENT.: al massimo 8 caratteri tra lettere, cifre, spazio e / . -';
+function identText(value:unknown):string{
+ const ident=typeof value==='string'?value.trim():'';
+ if(!ident||ident.length>IDENT_MAX||!IDENT_PATTERN.test(ident))fail(`${IDENT_FORMAT}.`);
+ return ident;
+}
+export type LotChoice={day:string;lotCode:string;expiry:string;sessionId:string};
+const latestOf=(rows:Session[]):Session|undefined=>rows.reduce<Session|undefined>((a,s)=>!a||s.startedAt>=a.startedAt?s:a,undefined);
+/** Lotto già usato oggi per questo prodotto: nello stesso giorno un prodotto ha un solo lotto. */
+export function todayLotFor(state:State,productId:string,today:string):LotChoice|undefined{
+ // Una lavorazione chiusa con 0 cartoni non ha prodotto niente: non fissa il lotto, così un avvio sbagliato si corregge.
+ const s=latestOf(state.sessions.filter(x=>x.productId===productId&&x.day===today&&!(x.status==='closed'&&x.cartons===0)));
+ return s&&{day:s.day,lotCode:s.lotCode,expiry:s.expiry,sessionId:s.id};
+}
+/** Lotto dell'ultimo giorno in cui il prodotto è stato fatto, prima di oggi ed entro LOT_CONTINUE_DAYS giorni. */
+export function previousLotFor(state:State,productId:string,today:string):LotChoice|undefined{
+ const from=addDays(today,-LOT_CONTINUE_DAYS);
+ const rows=state.sessions.filter(x=>x.productId===productId&&x.day<today&&x.day>=from&&!(x.status==='closed'&&x.cartons===0));
+ if(!rows.length)return undefined;
+ const day=rows.reduce((last,x)=>x.day>last?x.day:last,rows[0].day);
+ const s=latestOf(rows.filter(x=>x.day===day))!;
+ return s&&{day:s.day,lotCode:s.lotCode,expiry:s.expiry,sessionId:s.id};
+}
+/** Codice articolo confrontato senza spazi e maiuscole/minuscole. */
+const codeKey=(code:string)=>code.trim().toUpperCase();
+/** Modelli del catalogo abbinati a un articolo: prima quelli stampabili, poi in ordine di id. */
+export function labelsFor(state:State,code:string):LabelTemplate[]{
+ const key=codeKey(code);
+ return (state.labels??[]).filter(l=>l.codes.some(c=>codeKey(c)===key)).sort((a,b)=>Number(LABEL_PRINTABLE.includes(b.status))-Number(LABEL_PRINTABLE.includes(a.status))||a.id.localeCompare(b.id));
+}
+/** Scadenza come si stampa sull'etichetta: gg/mm/aaaa. */
+export function labelExpiryText(day:string):string{return day.split('-').reverse().join('/');}
+/** La stampa automatica parte solo se è accesa, la lavorazione è contata dal ponte e il modello è stampabile. */
+export function labelAutoPrint(state:State,status:LabelStatus,source:Session['source'],zplFile?:string,lotCode?:string):boolean{return state.settings?.labelPrint==='automatica'&&source==='device'&&LABEL_PRINTABLE.includes(status)&&Boolean(zplFile)&&(lotCode===undefined||Boolean(productionLotDay(lotCode)));}
+/** Un invio vale solo se la stampa è accesa adesso: spegnerla in Configurazione ferma subito anche la lavorazione in corso. */
+export function labelJobDue(state:State,label:SessionLabel|undefined):LabelJob|null{return label?.auto&&state.settings?.labelPrint==='automatica'?label.jobs.at(-1)??null:null;}
+// Numero progressivo che non si ripete anche quando i job più vecchi escono dalla lista (LABEL_JOBS_KEPT).
+const labelJob=(session:Session,kind:LabelJob['kind'],now:string,ident:string):LabelJob=>({id:`${session.id}:${session.label!.jobSeq=(session.label!.jobSeq??session.label!.jobs.length)+1}`,kind,at:now,notAfter:new Date(Date.parse(now)+LABEL_JOB_TTL_MS).toISOString(),ident});
+const HEX64=/^[0-9a-f]{64}$/;
+/** Nome del file ZPL sul PC: lettere, cifre e pochi segni; niente percorsi, caratteri di controllo o nomi riservati di Windows. */
+export const ZPL_FILE=/^(?!(?:CON|PRN|AUX|NUL|COM\d|LPT\d)\.)[\p{L}\p{N} _().,'&+-]{1,155}\.zpl$/iu;
+/** Valida il catalogo importato: solo riferimenti brevi, nessun testo ZPL. */
+export function cleanLabels(input:unknown):LabelTemplate[]{
+ const rows:unknown[]=Array.isArray(input)&&input.length<=LABEL_CATALOG_MAX?input:fail(`Catalogo etichette: al massimo ${LABEL_CATALOG_MAX} modelli.`);
+ const ids=new Set<string>();
+ return rows.map((raw,index):LabelTemplate=>{
+  const row=(raw&&typeof raw==='object'?raw:fail(`Catalogo etichette: riga ${index+1} non valida.`)) as Record<string,unknown>;
+  const where=`Catalogo etichette, riga ${index+1}`;
+  const id=text(row.id,`${where}: identificativo`,40);if(!/^[A-Za-z0-9_-]+$/.test(id))fail(`${where}: identificativo non valido.`);if(ids.has(id))fail(`${where}: identificativo ripetuto.`);ids.add(id);
+  const status=row.status as LabelStatus;if(!LABEL_STATUSES.includes(status))fail(`${where}: stato non valido.`);
+  const codes=Array.isArray(row.codes)&&row.codes.length<=20?row.codes.map(c=>text(c,`${where}: codice articolo`,40)):fail(`${where}: codici articolo non validi.`);
+  const zplFile=row.zplFile===undefined||row.zplFile===''?undefined:text(row.zplFile,`${where}: file ZPL`,160);
+  if(zplFile!==undefined&&(!ZPL_FILE.test(zplFile)||zplFile.includes('..')))fail(`${where}: nome del file ZPL non valido.`);
+  const hash=(v:unknown,name:string)=>v===undefined||v===''?undefined:typeof v==='string'&&HEX64.test(v)?v:fail(`${where}: ${name} non valida.`);
+  const zplSha256=hash(row.zplSha256,'impronta del file ZPL');const nlblSha256=hash(row.nlblSha256,'impronta dell’etichetta');
+  if(LABEL_PRINTABLE.includes(status)&&(!zplFile||!zplSha256))fail(`${where}: un modello stampabile richiede file ZPL e impronta.`);
+  const expiryMonths=row.expiryMonths===undefined?undefined:number(row.expiryMonths,`${where}: mesi di scadenza`,1);if(expiryMonths!==undefined&&expiryMonths>60)fail(`${where}: mesi di scadenza non validi.`);
+  const warnings=row.warnings===undefined?undefined:Array.isArray(row.warnings)&&row.warnings.length<=10?row.warnings.map(w=>text(w,`${where}: avviso`,200)):fail(`${where}: avvisi non validi.`);
+  const folder=optionalText(row.folder,`${where}: cartella`)??'';const name=text(row.name,`${where}: nome`,120);const title=optionalText(row.title,`${where}: titolo`);
+  if(folder.length>120||(title?.length??0)>160)fail(`${where}: testo troppo lungo.`);
+  // I campi che arrivano al ponte o in etichetta non devono contenere comandi ZPL (gli avvisi restano solo nel gestionale).
+  if([id,folder,name,title??'',...codes].some(s=>/[\^~]/.test(s)||/[\x00-\x1f]/.test(s)))fail(`${where}: il catalogo non può contenere ^, ~ o caratteri di controllo.`);
+  return {id,folder,name,...(title?{title}:{}),codes,status,...(zplFile?{zplFile}:{}),...(zplSha256?{zplSha256}:{}),...(nlblSha256?{nlblSha256}:{}),...(expiryMonths?{expiryMonths}:{}),...(warnings?.length?{warnings}:{})};
+ });
 }
 /** Scadenza: stesso giorno dopo N mesi; se quel giorno non esiste (29/02, 31) l'ultimo giorno del mese. */
 export function productionExpiry(day:string,months:number):string{
@@ -247,6 +340,8 @@ export function upgradeState(input:State):State{
 }
 /** Whole-workspace invariants. Linear in the number of rows (indexes, no nested scans). */
 export function validateState(state:State):void{
+ if(state.labels!==undefined)cleanLabels(state.labels);
+ for(const s of state.sessions)if(s.label&&(typeof s.label!=='object'||!Array.isArray(s.label.jobs)||(s.label.zplFile!==undefined&&!ZPL_FILE.test(s.label.zplFile))))fail('Etichetta di una lavorazione non valida.');
  if(!state||typeof state!=='object')fail('Archivio non valido.');
  for(const key of ['products','lots','orders','sessions','audit'] as const){if(!Array.isArray(state[key]))fail('Archivio non valido.');if(new Set(state[key].map(row=>row.id)).size!==state[key].length)fail('Identificativi duplicati nell’archivio.');}
  if(new Set(state.products.map(p=>p.code)).size!==state.products.length)fail('Codici articolo duplicati.');
@@ -261,7 +356,7 @@ export function validateState(state:State):void{
  for(const order of state.orders)for(const line of order.lines){if(!lotIds.has(line.lotId))fail('Lotto ordine inesistente.');number(line.quantity,'Quantità richiesta',1);number(line.shipped,'Quantità spedita');if(line.shipped>line.quantity)fail('La quantità spedita supera quella richiesta.');}
  for(const session of state.sessions){number(session.cartons,'Cartoni');if(session.scrapCartons!==undefined&&(number(session.scrapCartons,'Scarti')>session.cartons))fail('Gli scarti superano i cartoni letti.');}
 }
-export type ProductionRun={id:string;productId:string;productCode:string;productName:string;lotCode:string;unit:string;unitsPerBox:number;operator:string;startedAt:string;closedAt?:string;status:'active'|'closed';cartons:number;scrapCartons:number;source:Session['source'];closedBy?:Session['closedBy'];runOfProduct:number;runsOfProduct:number;toVerify:boolean};
+export type ProductionRun={id:string;productId:string;productCode:string;productName:string;lotCode:string;ident?:string;identChanges?:number;unit:string;unitsPerBox:number;operator:string;startedAt:string;closedAt?:string;status:'active'|'closed';cartons:number;scrapCartons:number;source:Session['source'];closedBy?:Session['closedBy'];runOfProduct:number;runsOfProduct:number;toVerify:boolean};
 export type ProductionDayProduct={productId:string;productCode:string;productName:string;unit:string;unitsPerBox:number;runs:number;confirmedCartons:number;activeCartons:number;scrapCartons:number;firstStart:string;lastEnd?:string;lots:string[]};
 /**
  * Production sheet of one Europe/Rome day: every session in chronological order of start
@@ -272,7 +367,7 @@ export function productionDay(sessions:Session[],day:string){
  const runs=sessions.filter(s=>s.day===day).sort((a,b)=>a.startedAt.localeCompare(b.startedAt)||a.id.localeCompare(b.id));
  const count=new Map<string,number>();for(const s of runs)count.set(s.productId,(count.get(s.productId)??0)+1);
  const seen=new Map<string,number>();
- const flow:ProductionRun[]=runs.map(s=>{const n=(seen.get(s.productId)??0)+1;seen.set(s.productId,n);return {id:s.id,productId:s.productId,productCode:s.productCode,productName:s.productName,lotCode:s.lotCode,unit:s.unit??'',unitsPerBox:s.unitsPerBox,operator:s.operator,startedAt:s.startedAt,...(s.closedAt?{closedAt:s.closedAt}:{}),status:s.status,cartons:s.cartons,scrapCartons:s.scrapCartons??0,source:s.source,...(s.closedBy?{closedBy:s.closedBy}:{}),runOfProduct:n,runsOfProduct:count.get(s.productId)!,toVerify:s.closedBy==='manual-override'||(s.device?.anomalies.length??0)>0};});
+ const flow:ProductionRun[]=runs.map(s=>{const n=(seen.get(s.productId)??0)+1;seen.set(s.productId,n);return {id:s.id,productId:s.productId,productCode:s.productCode,productName:s.productName,lotCode:s.lotCode,...(s.ident?{ident:s.ident}:{}),...(s.identChanges?.length?{identChanges:s.identChanges.length}:{}),unit:s.unit??'',unitsPerBox:s.unitsPerBox,operator:s.operator,startedAt:s.startedAt,...(s.closedAt?{closedAt:s.closedAt}:{}),status:s.status,cartons:s.cartons,scrapCartons:s.scrapCartons??0,source:s.source,...(s.closedBy?{closedBy:s.closedBy}:{}),runOfProduct:n,runsOfProduct:count.get(s.productId)!,toVerify:s.closedBy==='manual-override'||(s.device?.anomalies.length??0)>0};});
  const products=new Map<string,ProductionDayProduct>();
  for(const r of flow){
   const p=products.get(r.productId)??{productId:r.productId,productCode:r.productCode,productName:r.productName,unit:r.unit,unitsPerBox:r.unitsPerBox,runs:0,confirmedCartons:0,activeCartons:0,scrapCartons:0,firstStart:r.startedAt,lots:[]};
@@ -382,6 +477,8 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const quantity=number(l.quantity,'Quantità',1);
   if(state.lots.some(row=>row.productId===lot.productId&&row.code===lot.code&&row.expiry!==lot.expiry))fail('Questo lotto è già presente con una scadenza diversa. Verifica i dati.');
   const running=activeSession(state);if(running&&running.productId===lot.productId&&running.lotCode===lot.code&&running.expiry!==lot.expiry)fail(`Il lotto ${lot.code} è in produzione con scadenza ${running.expiry}: usa la stessa scadenza.`);
+  // Un lotto ha una sola scadenza anche rispetto alle lavorazioni già chiuse (per esempio con il carico spento).
+  const produced=state.sessions.find(s=>s.productId===lot.productId&&s.lotCode===lot.code&&s.expiry!==lot.expiry);if(produced)fail(`Il lotto ${lot.code} è stato prodotto con scadenza ${produced.expiry}: usa la stessa scadenza.`);
   const target=state.lots.find(row=>row.productId===lot.productId&&row.code===lot.code&&row.area===lot.area)??(state.lots.push(lot),lot);
   number(target.quantity+quantity,'Giacenza');move(target,quantity,isReturn?'return':'receive');if(isReturn)target.blocked+=quantity;p.inUse=true;
   detail=isReturn?`Reso da controllare: ${quantity} ${p.unit} · ${p.code} · lotto ${target.code} · ${target.area}, bloccato fino alla verifica. Motivo: ${reason}. Riferimento: ${reference}.`:`Carico manuale: ${quantity} ${p.unit} · ${p.code} · lotto ${target.code} · ${target.area}.`;break;
@@ -445,17 +542,62 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
  case 'order.document':{const order=orderById(action.orderId);const documentRef=text(action.documentRef,'Riferimento documento',120);if(!order.lines.some(line=>line.shipped>0))fail('Registra prima l’uscita della merce.');order.documentRef=documentRef;order.documents.push({reference:documentRef,at:now,quantities:[]});detail=`Ordine ${order.customer}: collegato documento ${documentRef}. Nessun nuovo scarico di magazzino.`;break;}
  case 'production.start':{
   if(activeSession(state))fail('Chiudi e salva la lavorazione attiva prima di iniziarne un’altra.');const p=productByScan(state,text(action.code,'Codice articolo',80))??fail('Codice sconosciuto o articolo non finito: avvio non consentito.');
-  // Lotto e scadenza dalla data di produzione (regola dell'etichetta), salvo valori indicati espressamente.
+  const ident=identText(action.ident);
+  const months=p.shelfLifeMonths??DEFAULT_SHELF_LIFE_MONTHS;
   // Un lotto scritto a mano deve essere una data di produzione vera AAMMGG; la conferma di una data diversa da oggi è nella finestra di avvio.
   const manualLot=action.lotCode===undefined||action.lotCode===''?undefined:text(action.lotCode,'Codice lotto',80);
   if(manualLot!==undefined&&!productionLotDay(manualLot))fail(`${PRODUCTION_LOT_FORMAT}.`);
-  const lotCode=manualLot??productionLot(today);
-  const expiry=action.expiry===undefined||action.expiry===''?productionExpiry(today,p.shelfLifeMonths??DEFAULT_SHELF_LIFE_MONTHS):date(action.expiry,'Scadenza');if(expiry<today)fail('La scadenza della produzione non può essere passata.');
-  const sameLot=state.lots.find(l=>l.productId===p.id&&l.code===lotCode&&l.expiry!==expiry);if(sameLot)fail(`Il lotto ${lotCode} è già in magazzino con scadenza ${sameLot.expiry}: usa la stessa scadenza o un altro lotto.`);
+  const manualExpiry=action.expiry===undefined||action.expiry===''?undefined:date(action.expiry,'Scadenza');
+  // Nello stesso giorno, per lo stesso prodotto, un solo lotto (Teo, 28/11/2026).
+  const todays=todayLotFor(state,p.id,today);
+  const previous=action.continueLot===true&&!todays?previousLotFor(state,p.id,today)??fail(`Nessuna produzione di ${p.code} negli ultimi ${LOT_CONTINUE_DAYS} giorni: non c’è un lotto da continuare.`):undefined;
+  let lotCode:string,expiry:string,continuedFrom:Session['continuedFrom'];
+  if(todays){
+   if((manualLot!==undefined&&manualLot!==todays.lotCode)||(previous&&previous.lotCode!==todays.lotCode)||(manualExpiry!==undefined&&manualExpiry!==todays.expiry))fail(`Oggi ${p.code} ha già il lotto ${todays.lotCode} con scadenza ${todays.expiry}: nello stesso giorno un prodotto ha un solo lotto.`);
+   lotCode=todays.lotCode;expiry=todays.expiry;
+  }else if(previous){
+   if((manualLot!==undefined&&manualLot!==previous.lotCode)||(manualExpiry!==undefined&&manualExpiry!==previous.expiry))fail('Continuando un lotto, lotto e scadenza sono quelli del lotto continuato.');
+   lotCode=previous.lotCode;expiry=previous.expiry;continuedFrom={day:previous.day,sessionId:previous.sessionId};
+  }else{
+   // Lotto e scadenza dalla data di produzione (regola dell'etichetta); un lotto di un altro giorno ha la scadenza calcolata dalla sua data.
+   lotCode=manualLot??productionLot(today);
+   expiry=manualExpiry??productionExpiry(productionLotDay(lotCode)!,months);
+  }
+  if(expiry<today)fail('La scadenza della produzione non può essere passata.');
+  const sameLot=state.lots.find(l=>l.productId===p.id&&l.code===lotCode&&l.expiry!==expiry)??state.sessions.find(s=>s.productId===p.id&&s.lotCode===lotCode&&s.expiry!==expiry);if(sameLot)fail(`Il lotto ${lotCode} esiste già con scadenza ${sameLot.expiry}: usa la stessa scadenza o un altro lotto.`);
   const counting=action.counting??'manual';if(counting!=='manual'&&counting!=='device')fail('Modalità di conteggio non valida.');
   if(counting==='device'&&!context.devicesEnabled)fail('Nessun ponte conta-cartoni attivo: avvia la lavorazione con conteggio manuale.');
-  const session:Session={id:id(),productId:p.id,productCode:p.code,productName:p.name,unitsPerBox:p.unitsPerBox,unit:p.unit,line:PRODUCTION_LINE,day:today,operator:text(action.operator,'Operatore',100),lotCode,expiry,status:'active',cartons:0,startedAt:now,source:counting,stockLoaded:false,...(p.piecesPerCarton?{piecesPerCarton:p.piecesPerCarton}:{}),...(p.pieceWeightG?{pieceWeightG:p.pieceWeightG}:{})};state.sessions.push(session);p.inUse=true;
-  detail=`Lavorazione ${counting==='device'?'con conteggio fotocellule':'manuale'} avviata: ${p.code} · ${p.name} · lotto ${session.lotCode}, scadenza ${session.expiry} · ${session.operator}.`;break;
+  // Etichetta: quella scelta, oppure quella abbinata all'articolo nel catalogo; fissata nella lavorazione.
+  const choices=labelsFor(state,p.code);
+  // Con più modelli stampabili per lo stesso articolo il server non sceglie da solo: serve l'etichetta scelta.
+  if((action.labelId===undefined||action.labelId==='')&&choices.filter(l=>LABEL_PRINTABLE.includes(l.status)).length>1)fail(`Più etichette nel catalogo per ${p.code}: scegli quella giusta.`);
+  const template=action.labelId===undefined||action.labelId===''?choices[0]:choices.find(l=>l.id===action.labelId)??fail('Etichetta non abbinata a questo articolo nel catalogo.');
+  const session:Session={id:id(),productId:p.id,productCode:p.code,productName:p.name,unitsPerBox:p.unitsPerBox,unit:p.unit,line:PRODUCTION_LINE,day:today,operator:text(action.operator,'Operatore',100),lotCode,expiry,ident,...(continuedFrom?{continuedFrom}:{}),status:'active',cartons:0,startedAt:now,source:counting,stockLoaded:false,...(p.piecesPerCarton?{piecesPerCarton:p.piecesPerCarton}:{}),...(p.pieceWeightG?{pieceWeightG:p.pieceWeightG}:{})};
+  if(template){
+   const auto=labelAutoPrint(state,template.status,counting,template.zplFile,lotCode);
+   session.label={templateId:template.id,folder:template.folder,name:template.name,status:template.status,...(template.zplFile?{zplFile:template.zplFile}:{}),...(template.zplSha256?{zplSha256:template.zplSha256}:{}),lotText:lotCode,expiryText:labelExpiryText(expiry),ident,auto,jobs:[]};
+   if(auto)session.label.jobs.push(labelJob(session,'avvio',now,ident));
+  }
+  state.sessions.push(session);p.inUse=true;
+  const lotNotPrintable=session.label&&!session.label.auto&&state.settings?.labelPrint==='automatica'&&counting==='device'&&LABEL_PRINTABLE.includes(session.label.status)&&!productionLotDay(lotCode);
+  detail=`Lavorazione ${counting==='device'?'con conteggio fotocellule':'manuale'} avviata: ${p.code} · ${p.name} · lotto ${session.lotCode}${continuedFrom?` (continuato dal ${continuedFrom.day.split('-').reverse().join('/')})`:''}, scadenza ${session.expiry} · IDENT. ${ident} · ${session.operator}.${session.label?` Etichetta ${session.label.name} (${session.label.status})${session.label.auto?': inviata all’etichettatrice':lotNotPrintable?': lotto non nel formato AAMMGG, stampare da ZebraDesigner':''}.`:''}`;break;
+ }
+ case 'production.ident':{
+  // L'IDENT. si cambia in qualsiasi momento della lavorazione, senza toccare il conteggio (Teo, 28/11/2026).
+  const session=state.sessions.find(row=>row.id===action.sessionId)??fail('Lavorazione non trovata.');
+  if(session.status!=='active')fail('La lavorazione è chiusa: l’IDENT. si cambia solo durante la lavorazione.');
+  const ident=identText(action.ident);const from=session.ident??'';
+  if(ident===from)fail(`L’IDENT. di questa lavorazione è già ${ident}.`);
+  session.identChanges=[...(session.identChanges??[]),{at:now,from,to:ident}].slice(-IDENT_CHANGES_KEPT);session.ident=ident;
+  // Con la stampa automatica fissata all'avvio, l'etichetta aggiornata parte subito.
+  if(session.label){session.label.ident=ident;if(session.label.auto&&state.settings?.labelPrint==='automatica')session.label.jobs=[...session.label.jobs,labelJob(session,'ident',now,ident)].slice(-LABEL_JOBS_KEPT);}
+  detail=`IDENT. cambiato durante la lavorazione ${session.productCode} · lotto ${session.lotCode}: ${from||'—'} → ${ident}.${session.label?.auto?' Etichetta aggiornata inviata all’etichettatrice.':''}`;break;
+ }
+ case 'labels.import':{
+  // La durata vale quella della scheda del prodotto: una differenza con il modello diventa un avviso (Teo, 28/11/2026).
+  const labels=cleanLabels(action.labels).map(l=>{const diff=l.expiryMonths===undefined?[]:l.codes.map(c=>productByScan(state,c)).filter((x):x is Product=>Boolean(x)&&(x!.shelfLifeMonths??DEFAULT_SHELF_LIFE_MONTHS)!==l.expiryMonths).map(x=>`Durata nel modello ${l.expiryMonths} mesi, nella scheda di ${x.code} ${x.shelfLifeMonths??DEFAULT_SHELF_LIFE_MONTHS}: vale la scheda.`);return diff.length?{...l,warnings:[...(l.warnings??[]),...diff].slice(0,10),status:l.status==='ok'?'avviso' as const:l.status}:l;});state.labels=labels;
+  const count=(s:LabelStatus)=>labels.filter(l=>l.status===s).length;
+  detail=`Catalogo etichette importato: ${labels.length} modelli (${count('ok')} ok, ${count('avviso')} con avviso, ${count('bloccata')} bloccati, ${count('manca')} mancanti). Le lavorazioni già avviate tengono la loro etichetta.`;break;
  }
  case 'production.count':{const session=state.sessions.find(row=>row.id===action.sessionId)??fail('Lavorazione non trovata.');if(session.status!=='active')fail('La lavorazione è chiusa.');if(session.source==='device')fail('Questa lavorazione è contata dalle fotocellule: non aggiungere cartoni a mano.');const cartons=number(action.cartons,'Cartoni da aggiungere',1);number(session.cartons+cartons,'Totale cartoni');session.cartons+=cartons;detail=`Conteggio manuale ${session.productCode}: +${cartons} cartoni, parziale ${session.cartons}.`;break;}
  case 'production.close':{
@@ -510,8 +652,9 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   if(input.productionArea!==undefined)next.productionArea=ensureArea(state,text(input.productionArea,'Area di carico della produzione',60));
   if(input.autoLoad!==undefined){if(typeof input.autoLoad!=='boolean')fail('Carico automatico: valore non valido.');next.autoLoad=input.autoLoad;}
   if(input.labelProducer!==undefined)next.labelProducer=optionalText(input.labelProducer,'Produttore in etichetta',300);
+  if(input.labelPrint!==undefined){if(input.labelPrint==='automatica')next.labelPrint='automatica';else if(input.labelPrint==='spenta')delete next.labelPrint;else fail('Stampa delle etichette: valore non valido.');}
   state.settings=next;
-  detail=`Impostazioni di produzione aggiornate: carico automatico ${next.autoLoad===false?'disattivato':'attivo'}, area ${productionArea(state)}.`;break;
+  detail=`Impostazioni di produzione aggiornate: carico automatico ${next.autoLoad===false?'disattivato':'attivo'}, area ${productionArea(state)}, stampa automatica delle etichette ${next.labelPrint==='automatica'?'accesa':'spenta'}.`;break;
  }
  default:fail('Operazione non riconosciuta.');
  }

@@ -1,5 +1,13 @@
 import { env } from 'cloudflare:workers';
-import { activeSession, type Action } from '../../../../lib/domain.ts';
+import { activeSession, labelJobDue, type Action, type SessionLabel, type State } from '../../../../lib/domain.ts';
+
+/**
+ * Etichetta fissata nella lavorazione (contratto 1.1, solo campi in più: il ponte 1.3.1 li ignora).
+ * job = ultimo invio da stampare, solo con la stampa automatica accesa all'avvio E adesso; il ponte non lo stampa dopo notAfter.
+ */
+function deviceLabel(label: SessionLabel, state: State) {
+  return { templateId: label.templateId, status: label.status, zplFile: label.zplFile ?? null, zplSha256: label.zplSha256 ?? null, lotText: label.lotText, expiryText: label.expiryText, ident: label.ident, auto: label.auto, job: labelJobDue(state, label) };
+}
 import { authenticateDevice, recordHeartbeat } from '../../../../lib/server/devices.ts';
 import { commit, domainStatus, readState, REQUEST_ID, sha256 } from '../../../../lib/server/workspace.ts';
 import { json, readLimited, serverError, requireDb } from '../../../../lib/server/http.ts';
@@ -14,7 +22,7 @@ export async function GET(request: Request) {
  try {
   const state = await readState(requireDb(env.DB)); const session = activeSession(state);
   const active = session && session.source === 'device' && (session.line ?? 'linea-1') === device.line ? session : null;
-  return json({ serverTime: new Date().toISOString(), line: device.line, deviceId: device.id, activeSession: active && { id: active.id, productCode: active.productCode, productName: active.productName, lotCode: active.lotCode, expiry: active.expiry, unitsPerBox: active.unitsPerBox, startedAt: active.startedAt, operator: active.operator, source: active.source } });
+  return json({ serverTime: new Date().toISOString(), line: device.line, deviceId: device.id, activeSession: active && { id: active.id, productCode: active.productCode, productName: active.productName, lotCode: active.lotCode, expiry: active.expiry, unitsPerBox: active.unitsPerBox, startedAt: active.startedAt, operator: active.operator, source: active.source, ...(active.label ? { label: deviceLabel(active.label, state) } : {}) } });
  } catch (error) { return serverError(error, 'Archivio non disponibile.'); }
 }
 export async function POST(request: Request) {
