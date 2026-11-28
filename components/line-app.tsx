@@ -9,13 +9,11 @@
  * versione attesa e identificativo stabile (una risposta persa non crea doppioni).
  */
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
-import { Camera, Check, CircleAlert, Factory, ImageUp, LayoutDashboard, Maximize, Minimize, PackagePlus, Play, RefreshCw, Save, ScanLine, Wheat, X } from 'lucide-react';
-import { activeSession, DEFAULT_SHELF_LIFE_MONTHS, LABEL_PRINTABLE, labelsFor, previousLotFor, productByScan, productionArea, productionDay, productionExpiry, productionLot, todayLotFor, todayRome, type Action, type Product, type SessionLabel, type State } from '../lib/domain';
+import { Check, CircleAlert, FileUp, FolderOpen, LayoutDashboard, Maximize, Minimize, Play, RefreshCw, Save, ScanLine, Wheat, X } from 'lucide-react';
+import { activeSession, DEFAULT_SHELF_LIFE_MONTHS, LABEL_PRINTABLE, labelProducts, labelsFor, previousLotFor, productByScan, productionArea, productionDay, productionExpiry, productionLot, todayLotFor, todayRome, type Action, type LabelTemplate, type Product, type SessionLabel, type State } from '../lib/domain';
 import { canRecord, roleNames, type Role } from '../lib/permissions';
 import { describeError, listPending, readWorkspaceResponse, removePending, request, writePending } from '../lib/client-api';
-import type { LabelScan } from '../lib/label-reader';
 import LabelPreview from './label-preview';
-import LabelCamera from './label-camera';
 import { useLiveCount } from './live-count';
 import { lastLineClose, type LineClose } from '../lib/line-close';
 import { bridgeStatus, liveMessage, liveView, LINE_IDLE_POLL_MS, LINE_LIVE_POLL_MS, type BridgeStatus, type Live, type LivePrinter } from '../lib/live';
@@ -252,47 +250,69 @@ function RunView({ state, sessionId, busy, can, send, now, liveData }: ViewProps
 }
 
 function StartView({ state, busy, can, send, today, devicesEnabled }: ViewProps & { today: string; devicesEnabled: boolean }) {
-  const [scan, setScan] = useState<LabelScan | null>(null);
-  const [progress, setProgress] = useState<{ step: string; fraction?: number } | null>(null);
-  const [scanError, setScanError] = useState('');
+  // Teo, 28/11/2026: niente fotocamera; si sceglie l'etichetta dalle cartelle di ZebraDesigner, dal file .nlbl
+  // oppure scrivendo il codice. L'etichetta scelta va nella lavorazione e (con la stampa accesa) all'etichettatrice.
   const [typed, setTyped] = useState('');
   const [chosen, setChosen] = useState<string | null>(null);
+  const [labelId, setLabelId] = useState<string | null>(null);
+  const [folder, setFolder] = useState<string | null>(null);
+  const [fileMatches, setFileMatches] = useState<LabelTemplate[] | null>(null);
+  const [fileNote, setFileNote] = useState('');
+  // Modello abbinato a più articoli: si chiede per quale articolo, non si sceglie da soli.
+  const [askProduct, setAskProduct] = useState<LabelTemplate | null>(null);
+  const [scanError, setScanError] = useState('');
   const [operator, setOperator] = useState('');
-  // IDENT. e scelta del lotto valgono per l'articolo letto: cambiando articolo tornano vuoti.
+  // IDENT. e scelta del lotto valgono per l'articolo scelto: cambiando articolo tornano vuoti.
   const [identFor, setIdentFor] = useState<{ id: string; value: string } | null>(null);
   const [continueFor, setContinueFor] = useState<string | null>(null);
   const upload = useRef<HTMLInputElement>(null);
-  const [cameraOpen, setCameraOpen] = useState(false);
-  // Article recognised from the barcode alone (no text reading needed); the frame is kept to read the text on request.
-  const [detected, setDetected] = useState<{ ean: string; preview: string; frame: HTMLCanvasElement } | null>(null);
   const startCard = useRef<HTMLDivElement>(null);
   useEffect(() => { try { const saved = localStorage.getItem(OPERATOR_KEY); if (saved) queueMicrotask(() => setOperator(saved)); } catch { /* not remembered */ } }, []);
 
-  const r = scan?.reading;
-  // Wording already in the catalog: a close reading is replaced by the exact text.
-  const known = [...new Set(state.products.map(p => p.labelDescription).filter((d): d is string => !!d))];
-  const found: Product | undefined = chosen ? state.products.find(p => p.id === chosen) : (r && ((r.ean && productByScan(state, r.ean)) || (r.code && productByScan(state, r.code)))) || undefined;
+  // Solo le etichette abbinate ad articoli del gestionale (per codice, come sul server) si possono scegliere.
+  const productsOf = (l: LabelTemplate) => labelProducts(state, l);
+  const usable = (state.labels ?? []).filter(l => productsOf(l).length > 0);
+  const folderName = (l: LabelTemplate) => l.folder || 'Senza cartella';
+  const folders = [...new Set(usable.map(l => l.folder))].sort((a, b) => a.localeCompare(b, 'it'));
+  const inFolder = folder !== null ? usable.filter(l => l.folder === folder).sort((a, b) => a.name.localeCompare(b.name, 'it')) : [];
+  const found: Product | undefined = chosen ? state.products.find(p => p.id === chosen) : undefined;
+  // Un'etichetta scelta che non c'è più (catalogo reimportato) o non vale per l'articolo non si usa.
+  const validLabelId = labelId && found && usable.some(l => l.id === labelId && productsOf(l).some(p => p.id === found.id)) ? labelId : null;
+  const choices = found ? labelsFor(state, found.code) : [];
+  const mustChoose = !validLabelId && choices.filter(l => LABEL_PRINTABLE.includes(l.status)).length > 1;
+  const chosenLabel = validLabelId ? usable.find(l => l.id === validLabelId) : mustChoose ? undefined : choices[0];
+  function pickLabel(l: LabelTemplate, note = '') {
+    const products = productsOf(l);
+    setFileMatches(null); setScanError('');
+    if (!products.length) { setScanError('Etichetta non abbinata a un articolo del gestionale.'); return; }
+    // L'articolo già scelto resta, se il modello vale anche per lui; altrimenti si chiede quale.
+    const product = found && products.some(p => p.id === found.id) ? found : products.length === 1 ? products[0] : null;
+    if (!product) { setAskProduct(l); setFileNote(note); return; }
+    setAskProduct(null); setChosen(product.id); setLabelId(l.id); setFileNote(note);
+  }
+  /** File .nlbl: prima l'impronta SHA-256 (su tutto il catalogo), poi il nome con scelta della cartella; mai indovinare. */
   async function onFile(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]; e.target.value = ''; if (!file) return;
-    setScan(null); setChosen(null); setScanError(''); setProgress({ step: 'Apertura della foto…' });
-    try { const { scanLabel } = await import('../lib/label-reader'); setScan(await scanLabel(file, (step, fraction) => setProgress({ step, fraction }), { known })); }
-    catch (err) { setScanError(describeError(err, 'Etichetta non letta. Riprova con più luce, inquadrando tutta l’etichetta, oppure scrivi il codice.')); }
-    finally { setProgress(null); }
+    setChosen(null); setLabelId(null); setAskProduct(null); setFileMatches(null); setFileNote(''); setScanError('');
+    try {
+      const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+      const hex = [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
+      const bySha = (state.labels ?? []).filter(l => l.nlblSha256 === hex);
+      if (bySha.length) {
+        const ok = bySha.filter(l => usable.includes(l));
+        if (ok.length === 1) { pickLabel(ok[0]); return; }
+        if (ok.length > 1) { setFileMatches(ok); return; }
+        setScanError(`L’etichetta «${file.name}» è nel catalogo ma il suo articolo non è nel gestionale: stamparla da ZebraDesigner.`);
+        return;
+      }
+      const byName = usable.filter(l => l.name.toLowerCase() === file.name.toLowerCase());
+      const note = 'Il file è diverso da quello del catalogo (forse risalvato): si stampa il modello del catalogo. Se l’etichetta è cambiata, rifare il catalogo sul PC del reparto.';
+      if (byName.length === 1) { pickLabel(byName[0], note); return; }
+      if (byName.length > 1) { setFileMatches(byName); setFileNote(note); return; }
+      setScanError(`Etichetta «${file.name}» non trovata nel catalogo: sceglila dalle cartelle o scrivi il codice.`);
+    } catch { setScanError('File non leggibile: sceglila dalle cartelle o scrivi il codice.'); }
   }
-  async function readFrame(frame: HTMLCanvasElement, barcode?: string) {
-    setScan(null); setChosen(null); setDetected(null); setScanError(''); setProgress({ step: 'Lettura del testo dell’etichetta…' });
-    try { const { scanCanvas } = await import('../lib/label-reader'); setScan(await scanCanvas(frame, (step, fraction) => setProgress({ step, fraction }), barcode, { known })); }
-    catch (err) { setScanError(describeError(err, 'Etichetta non letta. Riprova con più luce, inquadrando tutta l’etichetta, oppure scrivi il codice.')); }
-    finally { setProgress(null); }
-  }
-  /** Scanner hit: known article → straight to the start; unknown → read the text of the same frame. */
-  function onDetected(code: string, frame: HTMLCanvasElement) {
-    setCameraOpen(false); setScanError('');
-    const known = productByScan(state, code);
-    if (known) { setScan(null); setChosen(known.id); setDetected({ ean: code, preview: frame.toDataURL('image/jpeg', 0.6), frame }); }
-    else void readFrame(frame, code);
-  }
-  function findTyped() { const p = productByScan(state, typed); if (p) { setChosen(p.id); setScan(null); setScanError(''); } else setScanError(`Nessun prodotto finito con codice o EAN «${typed.trim()}».`); }
+  function findTyped() { const p = productByScan(state, typed); if (p) { setChosen(p.id); setLabelId(null); setAskProduct(null); setFileMatches(null); setFileNote(''); setScanError(''); } else setScanError(`Nessun prodotto finito con codice o EAN «${typed.trim()}».`); }
 
   const months = found?.shelfLifeMonths ?? DEFAULT_SHELF_LIFE_MONTHS;
   // Un solo lotto per prodotto e giorno; «continua il lotto» dell'ultimo giorno di produzione entro 7 giorni (Teo, 28/11/2026).
@@ -304,55 +324,44 @@ function StartView({ state, busy, can, send, today, devicesEnabled }: ViewProps 
   const lot = todaysLot?.lotCode ?? (continuing ? prevLot!.lotCode : productionLot(today));
   const expiry = todaysLot?.expiry ?? (continuing ? prevLot!.expiry : productionExpiry(today, months));
   const lastIdent = found ? [...state.sessions].filter(x => x.productId === found.id && x.ident).sort((a, b) => a.startedAt.localeCompare(b.startedAt)).at(-1)?.ident : undefined;
-  // Label vs catalog: differences the administration can accept with one tap.
-  const diffs: [string, string, string][] = found && r ? ([
-    ['EAN', found.ean ?? '—', r.ean ?? ''], ['Pezzi per cartone', found.piecesPerCarton ? String(found.piecesPerCarton) : '—', r.piecesPerCarton ? String(r.piecesPerCarton) : ''],
-    ['Peso del pezzo (g)', found.pieceWeightG ? String(found.pieceWeightG) : '—', r.pieceWeightG ? String(r.pieceWeightG) : ''], ['Durata (mesi)', String(found.shelfLifeMonths ?? `${DEFAULT_SHELF_LIFE_MONTHS} (predefinita)`), r.shelfLifeMonths ? String(r.shelfLifeMonths) : ''],
-    ['Dicitura in etichetta', found.labelDescription ?? '—', r.description ?? ''],
-  ] as [string, string, string][]).filter(([, a, b]) => b && a !== b) : [];
-  const fromLabel = () => ({ ...(r?.ean ? { ean: r.ean } : {}), ...(r?.piecesPerCarton ? { piecesPerCarton: r.piecesPerCarton } : {}), ...(r?.pieceWeightG ? { pieceWeightG: r.pieceWeightG } : {}), ...(r?.shelfLifeMonths ? { shelfLifeMonths: r.shelfLifeMonths } : {}), ...(r?.description ? { labelDescription: r.description.slice(0, 160) } : {}), ...(r?.ingredients ? { ingredients: r.ingredients } : {}), ...(r?.storage ? { storage: r.storage } : {}) });
 
-  // Once an article is recognised, bring the start card into view (the operator only types the name).
+  // Once an article is chosen, bring the start card into view (the operator only types the name and the IDENT.).
   const foundId = found?.id;
   useEffect(() => { if (foundId) startCard.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, [foundId]);
 
   async function start() {
     if (!found) return;
     try { localStorage.setItem(OPERATOR_KEY, operator.trim()); } catch { /* not remembered */ }
-    if (await send({ type: 'production.start', code: found.code, operator: operator.trim(), ident: ident.trim(), ...(continuing ? { continueLot: true } : {}), counting: devicesEnabled ? 'device' : 'manual' }, `Produzione avviata: ${found.code}, lotto ${lot}`)) { setScan(null); setChosen(null); setIdentFor(null); setContinueFor(null); }
+    if (await send({ type: 'production.start', code: found.code, operator: operator.trim(), ident: ident.trim(), ...(continuing ? { continueLot: true } : {}), ...(validLabelId ? { labelId: validLabelId } : {}), counting: devicesEnabled ? 'device' : 'manual' }, `Produzione avviata: ${found.code}, lotto ${lot}`)) { setChosen(null); setLabelId(null); setFolder(null); setAskProduct(null); setIdentFor(null); setContinueFor(null); setFileNote(''); }
   }
   return <section className="ipad-start" aria-label="Avvio della produzione">
     <div className="ipad-card">
       <h1 className="ipad-step"><span>1</span>Etichetta del prodotto</h1>
-      <p className="ipad-help">Inquadra l’etichetta del cartone: appena l’iPad riconosce il codice a barre la fotocamera si chiude da sola e si passa all’avvio. Per un articolo nuovo legge anche codice, descrizione, pezzi, peso, lotto e scadenza. Le immagini restano sull’iPad.</p>
+      {usable.length ? <>
+        <p className="ipad-help">Scegli la cartella e poi l’etichetta, come in ZebraDesigner. Oppure carica il file .nlbl o scrivi il codice.</p>
+        <div className="line-folders" role="group" aria-label="Cartelle delle etichette">
+          {folders.map(f => <button key={f || '-'} className={'ipad-btn' + (folder === f ? ' primary' : '')} aria-pressed={folder === f} onClick={() => setFolder(folder === f ? null : f)}><FolderOpen size={22}/>{f || 'Senza cartella'}</button>)}
+        </div>
+        {folder !== null && <div className="line-labels" role="group" aria-label={`Etichette della cartella ${folder || 'Senza cartella'}`}>
+          {inFolder.map(l => { const ps = productsOf(l); return <button key={l.id} className={'ipad-btn' + (validLabelId === l.id ? ' primary' : '')} aria-pressed={validLabelId === l.id} onClick={() => pickLabel(l)}><span className="line-label-name">{l.name.replace(/\.nlbl$/i, '')}</span><small>{ps.length === 1 ? `${ps[0].code} · ${ps[0].name}` : `${ps.length} articoli`}{l.status === 'bloccata' || l.status === 'manca' ? ' · da ZebraDesigner' : ''}</small></button>; })}
+        </div>}
+      </> : <p className="ipad-help">Il catalogo delle etichette non è ancora stato importato (Configurazione → Modelli di etichetta): scrivi il codice o l’EAN.</p>}
       <div className="ipad-row">
-        <input ref={upload} type="file" accept="image/*" hidden onChange={onFile}/>
-        <button className="ipad-btn primary big" disabled={!!progress} onClick={() => { setScanError(''); setCameraOpen(true); }}><Camera size={26}/>Inquadra l’etichetta</button>
-        <button className="ipad-btn big" disabled={!!progress} onClick={() => upload.current?.click()}><ImageUp size={26}/>Carica foto o file</button>
+        <input ref={upload} type="file" hidden onChange={onFile} aria-label="File dell’etichetta (.nlbl)"/>
+        <button className="ipad-btn" onClick={() => upload.current?.click()}><FileUp size={22}/>Carica il file dell’etichetta (.nlbl)</button>
       </div>
+      {fileMatches && <div className="line-labels" role="group" aria-label="Etichette con lo stesso nome">
+        <p className="ipad-help">Più etichette con questo nome: scegli la cartella giusta.</p>
+        {fileMatches.map(l => <button key={l.id} className="ipad-btn" aria-pressed={validLabelId === l.id} onClick={() => pickLabel(l, fileNote)}><span className="line-label-name">{folderName(l)}</span><small>{l.name}</small></button>)}
+      </div>}
+      {askProduct && <div className="line-labels" role="group" aria-label="Per quale articolo">
+        <p className="ipad-help">L’etichetta {askProduct.name} vale per più articoli: per quale articolo è la lavorazione?</p>
+        {productsOf(askProduct).map(p => <button key={p.id} className="ipad-btn" onClick={() => { setChosen(p.id); setLabelId(askProduct.id); setAskProduct(null); }}><span className="line-label-name">{p.code}</span><small>{p.name}</small></button>)}
+      </div>}
       <div className="ipad-row ipad-manual"><label className="ipad-field grow"><span>Oppure scrivi il codice o l’EAN</span><input value={typed} onChange={e => setTyped(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') findTyped(); }} inputMode="text" autoCapitalize="characters" placeholder="Es. 024 o 8000000004642"/></label><button className="ipad-btn" disabled={!typed.trim()} onClick={findTyped}><ScanLine size={22}/>Cerca</button></div>
-      {progress && <div className="ipad-progress" role="status"><RefreshCw size={20} className="spin"/><span>{progress.step}</span>{progress.fraction !== undefined && <progress max={1} value={progress.fraction}/>}</div>}
       {scanError && <div className="ipad-alert" role="alert"><CircleAlert size={22}/><span>{scanError}</span></div>}
-      {detected && found && <div className="ipad-detected" role="status">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={detected.preview} alt="Fotogramma dell’etichetta riconosciuta"/>
-        <div><span className="ipad-code">Riconosciuto dal codice a barre · EAN {detected.ean}</span><b>{found.code} · {found.name}</b>{<button className="ipad-btn" onClick={() => void readFrame(detected.frame, detected.ean)}><ScanLine size={22}/>Leggi anche il testo e confronta con la scheda</button>}</div>
-      </div>}
-      {scan && r && <div className="ipad-scan">
-        {/* A local data URL of the photo just read: nothing for an image optimizer to serve. */}
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={scan.preview} alt="Foto dell’etichetta letta"/>
-        <dl className="ipad-read">
-          {([['Codice', r.code], ['Descrizione articolo', r.name], ['Dicitura in etichetta', r.description], ['EAN', r.ean ? r.ean + (scan.barcode ? ' (codice a barre)' : ' (cifre)') : undefined], ['Contenuto', r.piecesPerCarton ? `${r.piecesPerCarton} pezzi${r.pieceWeightG ? ` × ${r.pieceWeightG} g = ${n(r.netWeightG ?? 0)} g` : ''}` : undefined], ['Lotto stampato', r.lot ? `${r.lot}${r.productionDay ? ` (prodotto il ${itDate(r.productionDay)})` : ''}` : undefined], ['Scadenza stampata', r.expiry ? itDate(r.expiry) : undefined], ['Durata', r.shelfLifeMonths ? `${r.shelfLifeMonths} mesi (calcolata)` : undefined]] as [string, string | undefined][]).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v ?? <span className="ipad-missing">non letto</span>}</dd></div>)}
-        </dl>
-        {r.warnings.length > 0 && <ul className="ipad-warnings">{r.warnings.map(w => <li key={w}>{w}</li>)}</ul>}
-      </div>}
-      {scan && r && !found && <NewProduct reading={r} can={can} busy={busy} send={send}/>}
-      {found && scan && diffs.length > 0 && <div className="ipad-diff"><h2>L’etichetta è diversa dalla scheda</h2><table><thead><tr><th>Dato</th><th>Scheda</th><th>Etichetta</th></tr></thead><tbody>{diffs.map(([k, a, b]) => <tr key={k}><td>{k}</td><td>{a}</td><td>{b}</td></tr>)}</tbody></table>
-        {can('product.update') ? <button className="ipad-btn" disabled={busy} onClick={() => void send({ type: 'product.update', productId: found.id, product: { ...found, ...fromLabel() } }, 'Scheda prodotto aggiornata con i dati dell’etichetta')}><Check size={22}/>Aggiorna la scheda con l’etichetta</button> : <p className="ipad-help">Solo l’amministrazione può aggiornare la scheda. Puoi comunque avviare con i dati della scheda.</p>}
-      </div>}
+      {fileNote && found && <div className="ipad-alert amber" role="status"><CircleAlert size={22}/><span>{fileNote}</span></div>}
     </div>
-    {cameraOpen && <LabelCamera onDetected={onDetected} onCapture={frame => { setCameraOpen(false); void readFrame(frame); }} onClose={message => { setCameraOpen(false); if (message) setScanError(message); }}/>}
     {found && <div className="ipad-card" ref={startCard}>
       <h1 className="ipad-step"><span>2</span>Avvio della produzione</h1>
       <div className="ipad-found"><span className="ipad-code">Codice {found.code}{found.ean ? ` · EAN ${found.ean}` : ''}</span><h2>{found.name}</h2></div>
@@ -361,36 +370,18 @@ function StartView({ state, busy, can, send, today, devicesEnabled }: ViewProps 
         <button className={'ipad-btn' + (continuing ? ' primary' : '')} aria-pressed={continuing} onClick={() => setContinueFor(found.id)}>Continua il lotto del {itDate(prevLot.day)} · {prevLot.lotCode}</button>
       </div>}
       {todaysLot && <p className="ipad-help">Oggi questo articolo ha già il lotto {todaysLot.lotCode}: nello stesso giorno un articolo ha un solo lotto.</p>}
-      {(() => { const label = labelsFor(state, found.code)[0]; return (state.labels?.length ?? 0) > 0 && <p className={'ipad-alert ' + (label && LABEL_PRINTABLE.includes(label.status) ? '' : 'amber')} role="status"><span>{!label ? 'Nessuna etichetta nel catalogo per questo articolo: stampare da ZebraDesigner.' : LABEL_PRINTABLE.includes(label.status) ? `Etichetta: ${label.name}${label.folder ? ` (${label.folder})` : ''}.` : `Etichetta ${label.name}: modello bloccato, stampare da ZebraDesigner.`}</span></p>; })()}
+      {(() => { const label = chosenLabel; return (state.labels?.length ?? 0) > 0 && !mustChoose && <p className={'ipad-alert ' + (label && LABEL_PRINTABLE.includes(label.status) ? '' : 'amber')} role="status"><span>{!label ? 'Nessuna etichetta nel catalogo per questo articolo: stampare da ZebraDesigner.' : LABEL_PRINTABLE.includes(label.status) ? `Etichetta: ${label.name}${label.folder ? ` (${label.folder})` : ''}.` : `Etichetta ${label.name}: modello bloccato, stampare da ZebraDesigner.`}</span></p>; })()}
       <dl className="ipad-facts big"><div><dt>Lotto</dt><dd>{lot}</dd></div><div><dt>Scadenza</dt><dd>{itDate(expiry)}</dd></div><div><dt>Cartone</dt><dd>{found.piecesPerCarton ? `${found.piecesPerCarton} pezzi` : '—'}</dd></div></dl>
       <p className="ipad-help">{devicesEnabled ? 'Conteggio dal contapezzi: a fine produzione basta il pulsante sulla linea, la chiusura e il carico avvengono da soli. ' : 'Contapezzi non collegato: conterete i cartoni qui e chiuderete dall’iPad. '}{todaysLot ? 'Lotto e scadenza sono quelli già usati oggi. ' : continuing ? `Lotto e scadenza del ${itDate(prevLot!.day)}. ` : `Lotto = data di oggi (AAMMGG); scadenza = oggi + ${months} mesi. `}{productionArea(state) ? `Alla chiusura i cartoni entrano in ${productionArea(state)}.` : 'Area di carico non impostata: la chiusura non caricherà il magazzino.'}</p>
+      {mustChoose && <div className="line-labels" role="group" aria-label="Scegli l’etichetta">
+        <p className="ipad-help">Più etichette nel catalogo per questo articolo: scegli quella giusta.</p>
+        {choices.filter(l => LABEL_PRINTABLE.includes(l.status)).map(l => <button key={l.id} className="ipad-btn" aria-pressed={false} onClick={() => { setLabelId(l.id); setFileMatches(null); setAskProduct(null); }}><span className="line-label-name">{l.name.replace(/\.nlbl$/i, '')}</span><small>{folderName(l)}</small></button>)}
+      </div>}
       <label className="ipad-field"><span>Operatore</span><input value={operator} onChange={e => setOperator(e.target.value)} placeholder="Nome di chi lavora sulla linea" autoComplete="name"/></label>
       <label className="ipad-field"><span>IDENT.{lastIdent ? ` (ultimo per questo articolo: ${lastIdent})` : ''}</span><input value={ident} onChange={e => setIdent(e.target.value)} maxLength={8} placeholder="Identificativo dell’impasto, es. 63/1"/></label>
-      <button className="ipad-btn primary wide" disabled={busy || !operator.trim() || !ident.trim() || !can('production.start')} onClick={() => void start()}><Play size={24}/>Avvia produzione</button>
+      <button className="ipad-btn primary wide" disabled={busy || mustChoose || !operator.trim() || !ident.trim() || !can('production.start')} onClick={() => void start()}><Play size={24}/>Avvia produzione</button>
       <LabelPreview product={found} lotCode={lot} expiry={expiry} ident={ident.trim()} settings={state.settings}/>
     </div>}
   </section>;
 }
 
-function NewProduct({ reading: r, can, busy, send }: Omit<ViewProps, 'state'> & { reading: LabelScan['reading'] }) {
-  const [code, setCode] = useState(r.code ?? ''); const [name, setName] = useState(r.name ?? ''); const [ean, setEan] = useState(r.ean ?? ''); const [wording, setWording] = useState(r.description ?? '');
-  const [pieces, setPieces] = useState(r.piecesPerCarton ? String(r.piecesPerCarton) : ''); const [weight, setWeight] = useState(r.pieceWeightG ? String(r.pieceWeightG) : ''); const [months, setMonths] = useState(String(r.shelfLifeMonths ?? DEFAULT_SHELF_LIFE_MONTHS));
-  if (!can('product.add')) return <div className="ipad-alert amber"><CircleAlert size={22}/><span>L’articolo {r.code ? `«${r.code}»` : ''} non è nel catalogo. Chiedi all’amministrazione di crearlo (anche da qui, con la stessa foto).</span></div>;
-  async function create() {
-    const product = { code: code.trim(), name: name.trim(), kind: 'finished' as const, unit: 'CRT', unitsPerBox: 1, minStock: 0, ...(ean.trim() ? { ean: ean.trim() } : {}), ...(Number(pieces) > 0 ? { piecesPerCarton: Number(pieces) } : {}), ...(Number(weight) > 0 ? { pieceWeightG: Number(weight) } : {}), ...(Number(months) > 0 ? { shelfLifeMonths: Number(months) } : {}), ...(wording.trim() ? { labelDescription: wording.trim().slice(0, 160) } : {}), ...(r.ingredients ? { ingredients: r.ingredients } : {}), ...(r.storage ? { storage: r.storage } : {}) };
-    // Once saved, the parent recognises the new article from the same reading (code or EAN).
-    await send({ type: 'product.add', product }, `Articolo ${product.code} creato dall’etichetta`);
-  }
-  return <div className="ipad-new"><h2><PackagePlus size={22}/>Nuovo articolo dall’etichetta</h2><p className="ipad-help">Non è nel catalogo. Controlla i dati letti e crealo: unità CRT (giacenza in cartoni).</p>
-    <div className="ipad-grid">
-      <label className="ipad-field"><span>Codice</span><input value={code} onChange={e => setCode(e.target.value)}/></label>
-      <label className="ipad-field"><span>EAN</span><input value={ean} inputMode="numeric" onChange={e => setEan(e.target.value)}/></label>
-      <label className="ipad-field span2"><span>Descrizione articolo (nome nel catalogo)</span><input value={name} onChange={e => setName(e.target.value)}/></label>
-      <label className="ipad-field span3"><span>Dicitura in etichetta</span><input value={wording} maxLength={160} onChange={e => setWording(e.target.value)} placeholder="Es. Prodotto da forno crudo congelato"/></label>
-      <label className="ipad-field"><span>Pezzi per cartone</span><input type="number" inputMode="numeric" value={pieces} onChange={e => setPieces(e.target.value)}/></label>
-      <label className="ipad-field"><span>Peso del pezzo (g)</span><input type="number" inputMode="numeric" value={weight} onChange={e => setWeight(e.target.value)}/></label>
-      <label className="ipad-field"><span>Durata (mesi)</span><input type="number" inputMode="numeric" value={months} onChange={e => setMonths(e.target.value)}/></label>
-    </div>
-    <button className="ipad-btn primary wide" disabled={busy || !code.trim() || !name.trim()} onClick={() => void create()}><Factory size={22}/>Crea l’articolo</button>
-  </div>;
-}

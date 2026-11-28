@@ -1,0 +1,177 @@
+/**
+ * Etichettatrice (decisioni di Teo del 28/11/2026, docs/ETICHETTE-ZEBRA.md).
+ * Modulo separato dal conteggio: il ciclo del ponte chiama solo offer(), che è sincrona e veloce;
+ * lettura dei modelli, composizione e invio avvengono qui, in una coda propria che il ciclo non aspetta mai.
+ * Un problema della stampante non ferma né rallenta il conteggio.
+ *
+ * Regole:
+ * - si stampa solo un invio (job) mandato dal gestionale, una volta sola per id, mai dopo notAfter;
+ * - l'id si segna come fatto subito PRIMA dell'invio: un esito incerto non si ritenta da solo (meglio un'etichetta in meno
+ *   che una doppia); un errore certo prima dell'invio (cartella non pronta, modello diverso) si riprova fino a notAfter;
+ * - la scadenza si confronta con l'ora del gestionale (serverTime), non con l'orologio del PC, e si ricontrolla prima dell'invio;
+ * - prima dell'invio la coda di Windows deve essere pronta e vuota: un'etichetta non resta in attesa per uscire più tardi;
+ * - il modello deve avere l'impronta SHA-256 registrata nel catalogo: se è cambiato, non si stampa;
+ * - si invia solo il blocco dell'etichetta composto e ricontrollato (core/zpl.mjs), mai il blocco con ^JUS.
+ */
+import { createHash } from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { basename, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { composeLabel } from './zpl.mjs';
+
+const DONE_KEPT = 200;
+const SAFE_ZPL = /^[^\\/:*?"<>|]{1,155}\.zpl$/i;
+const PS1 = fileURLToPath(new URL('../stampa-raw.ps1', import.meta.url));
+
+/** Invio con PowerShell e winspool.drv (stessa strada di ZebraDesigner). Asincrono, con tempo massimo. */
+export function powershellSender({ action, queue, file, timeoutMs, onChild }) {
+  const args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', PS1, '-Azione', action, '-Coda', queue, ...(file ? ['-File', file] : [])];
+  return new Promise(resolve => {
+    const child = execFile('powershell.exe', args, { timeout: timeoutMs, windowsHide: true, killSignal: 'SIGKILL' }, (error, stdout, stderr) => {
+      const message = String(stdout || stderr || error?.message || '').trim().split(/\r?\n/).filter(Boolean).at(-1) ?? '';
+      if (error) resolve({ ok: false, message: error.killed ? `Nessuna risposta entro ${Math.round(timeoutMs / 1000)} s.` : message || 'Errore della stampante.' });
+      else resolve({ ok: true, message });
+    });
+    onChild?.(child);
+  });
+}
+
+export class LabelPrinter {
+  constructor({ config, dataDir, store, log, now = Date.now, sender = powershellSender }) {
+    this.config = config;
+    this.dir = join(dataDir, 'etichette');
+    this.store = store;
+    this.log = log;
+    this.now = now;
+    this.sender = sender;
+    this.done = new Set(store.getState('labelJobsDone') ?? []);
+    this.queue = [];
+    this.busy = false;
+    this.state = config.mode === 'spenta' ? null : 'in-verifica';
+    this.message = null;
+    this.templates = null;
+    this.lastJob = store.getState('labelLastJob') ?? null;
+    this.lastStatusAt = -Infinity;
+    this.idle = Promise.resolve();
+    this.skewMs = 0;            // ora del gestionale − ora del PC, dall'ultima lettura
+    this.failedOnce = new Set(); // per non ripetere l'allarme a ogni lettura
+    this.checking = false;
+    this.stopped = false;
+    this.children = new Set();
+  }
+
+  /** Ora del gestionale stimata: le scadenze degli invii sono in ora del server. */
+  serverNow() { return this.now() + this.skewMs; }
+
+  /** Arresto del ponte: niente più invii, processi PowerShell figli terminati. */
+  stop() {
+    this.stopped = true; this.queue = [];
+    for (const c of this.children) { try { c.kill('SIGKILL'); } catch { /* già finito */ } }
+  }
+
+  #send(args) { return this.sender({ ...args, onChild: c => { this.children.add(c); c.once?.('exit', () => this.children.delete(c)); } }); }
+
+  /** Blocco "printer" per il heartbeat (contratto 1.1). */
+  status() {
+    return { mode: this.config.mode, state: this.state, message: this.message, templates: this.templates, lastJob: this.lastJob };
+  }
+
+  /** Chiamata dal ciclo con la lavorazione attiva del gestionale. Sincrona: non legge file e non stampa. */
+  offer(session, serverTime) {
+    try {
+      if (this.config.mode === 'spenta' || this.stopped) return;
+      const st = Date.parse(serverTime ?? '');
+      if (Number.isFinite(st)) this.skewMs = st - this.now();
+      this.#maybeCheck();
+      const label = session?.label; const job = label?.job;
+      if (!job || typeof job.id !== 'string' || this.done.has(job.id) || this.current === job.id || this.queue.some(q => q.job.id === job.id)) return;
+      if (!(Date.parse(job.notAfter) > this.serverNow())) {
+        this.#markDone(job.id);
+        this.#record(job, label, 'scaduta', 'Invio arrivato troppo tardi: non stampato (stampare da ZebraDesigner se serve).');
+        this.log('AVVISO', `Etichetta ${job.id} non stampata: richiesta scaduta alle ${job.notAfter}.`);
+        return;
+      }
+      this.queue.push({ job, label, productCode: session.productCode });
+      this.#kick();
+    } catch (error) { this.log('ERRORE', `Etichettatrice: ${error.message}`); }
+  }
+
+  #kick() {
+    if (this.busy) return;
+    this.busy = true;
+    this.idle = (async () => {
+      try { while (this.queue.length && !this.stopped) { const item = this.queue.shift(); this.current = item.job.id; try { await this.#print(item); } finally { this.current = null; } } }
+      catch (error) { this.log('ERRORE', `Etichettatrice: ${error.message}`); }
+      finally { this.busy = false; }
+    })();
+  }
+
+  async #print({ job, label }) {
+    let sent = false;
+    try {
+      if (!label.zplFile || !SAFE_ZPL.test(label.zplFile) || basename(label.zplFile) !== label.zplFile) throw new Error('nome del modello non valido');
+      const bytes = await readFile(join(this.config.templatesDir, label.zplFile));
+      const sha = createHash('sha256').update(bytes).digest('hex');
+      if (sha !== label.zplSha256) throw new Error('il modello sul PC è diverso da quello del catalogo: rifare il catalogo');
+      const zpl = composeLabel(bytes.toString('utf8'), { lotText: label.lotText, expiryText: label.expiryText, ident: job.ident });
+      await mkdir(this.dir, { recursive: true });
+      const file = join(this.dir, `${job.id.replace(/[^A-Za-z0-9_-]/g, '_')}.zpl`);
+      await writeFile(file, zpl, 'utf8');
+      if (this.stopped) return;
+      if (this.config.mode !== 'automatica') {
+        this.#markDone(job.id);
+        this.#record(job, label, 'anteprima', 'Composta, non inviata (modalità anteprima).');
+        this.log('INFO', `Etichetta ${job.id} composta in anteprima (lotto ${label.lotText}, IDENT. ${job.ident}): ${file}`);
+        return;
+      }
+      // Scadenza ricontrollata subito prima dell'invio (un invio lento davanti può averla fatta passare).
+      if (!(Date.parse(job.notAfter) > this.serverNow())) { this.#markDone(job.id); this.#record(job, label, 'scaduta', 'Invio scaduto prima di partire: non stampato.'); this.log('AVVISO', `Etichetta ${job.id} non stampata: scaduta prima dell'invio.`); return; }
+      // Segnato fatto prima dell'invio: da qui in poi un esito incerto non si ripete (niente doppie etichette).
+      this.#markDone(job.id); sent = true;
+      const result = await this.#send({ action: 'Invia', queue: this.config.queue, file, timeoutMs: this.config.sendTimeoutMs });
+      if (!result.ok) throw new Error(result.message);
+      this.state = 'pronta'; this.message = null;
+      this.#record(job, label, 'inviata', result.message || null);
+      this.log('INFO', `Etichetta ${job.id} inviata alla coda «${this.config.queue}» (lotto ${label.lotText}, scadenza ${label.expiryText}, IDENT. ${job.ident}).`);
+    } catch (error) {
+      if (this.stopped) return;
+      this.#record(job, label, 'errore', String(error.message).slice(0, 200));
+      if (!this.failedOnce.has(job.id)) {
+        this.failedOnce.add(job.id);
+        this.log('ALLARME', `Etichetta ${job.id} NON stampata: ${error.message}.${sent ? '' : ' Si riprova alla prossima lettura finché vale l’invio.'} Il conteggio continua; se serve, stampare da ZebraDesigner.`);
+      }
+    }
+  }
+
+  /** Stato della stampante e numero dei modelli, al massimo ogni statusEveryMs; mai in attesa nel ciclo. */
+  #maybeCheck() {
+    const now = this.now();
+    if (this.checking || this.stopped || now - this.lastStatusAt < this.config.statusEveryMs) return;
+    this.lastStatusAt = now;
+    this.checking = true;
+    void (async () => {
+      try {
+        this.templates = (await readdir(this.config.templatesDir)).filter(f => f.toLowerCase().endsWith('.zpl')).length;
+        if (this.config.mode !== 'automatica') { this.state = 'pronta'; this.message = null; return; }
+        const r = await this.#send({ action: 'Stato', queue: this.config.queue, timeoutMs: this.config.sendTimeoutMs });
+        this.state = r.ok && /^PRONTA$/.test(r.message) ? 'pronta' : r.ok ? 'errore' : 'non-raggiungibile';
+        this.message = this.state === 'pronta' ? null : (r.message || 'Stampante non disponibile.').slice(0, 200);
+      } catch (error) { this.state = 'errore'; this.message = `Cartella dei modelli non leggibile: ${error.code ?? error.message}`.slice(0, 200); }
+      finally { this.checking = false; }
+    })();
+  }
+
+  #markDone(id) {
+    this.done.add(id);
+    const list = [...this.done].slice(-DONE_KEPT);
+    this.done = new Set(list);
+    this.store.setState('labelJobsDone', list);
+  }
+
+  #record(job, label, result, message) {
+    if (this.stopped) return;
+    this.lastJob = { id: job.id, at: new Date(this.now()).toISOString(), result, message, lotText: label.lotText ?? null, ident: job.ident ?? null };
+    this.store.setState('labelLastJob', this.lastJob);
+  }
+}

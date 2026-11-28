@@ -81,6 +81,29 @@ I dati della simulazione stanno in una cartella temporanea o in `bridge\data\sim
 - **Letture corrotte:** valori fuori intervallo o salti oltre `maxStepPerSecond` × secondi trascorsi vengono scartati e segnalati.
 - **Contatore a 32 bit su due registri:** il ponte legge due volte e accetta solo letture uguali, oppure con la stessa parola alta e valore non diminuito. È una **mitigazione**, non una prova che la lettura sia atomica: va verificata sull'impianto. Meglio ancora se il programma LOGO! offre una copia congelata del contatore.
 
+## Etichette Zebra (ponte 1.4.0, 28/11/2026)
+
+Piano e decisioni in `docs/ETICHETTE-ZEBRA.md`. **La stampa è spenta**: senza il blocco `printer` in `ponte.local.json`, oppure con `"mode": "spenta"`, il ponte funziona esattamente come prima.
+
+- **Cosa fa il ponte:**
+  - riceve dal gestionale, nella lettura della lavorazione, l'etichetta fissata all'avvio: modello, impronta, lotto, scadenza, IDENT. e l'ultimo invio;
+  - compone l'etichetta dal modello `.zpl` che sta sul PC (`core/zpl.mjs`) e la manda alla coda di Windows (`stampa-raw.ps1`, invio RAW come ZebraDesigner);
+  - **parte solo il blocco dell'etichetta, mai quello con `^JUS`**.
+- **Separata dal conteggio:** la stampa ha una coda propria (`core/printer.mjs`) che il ciclo non aspetta mai. Una stampante spenta o bloccata non ferma né rallenta il conteggio e la chiusura.
+- **Una stampa per invio:**
+  - ogni invio si stampa una sola volta, anche dopo un riavvio, e mai dopo 10 minuti;
+  - se il modello sul PC è diverso da quello del catalogo (impronta SHA-256), non si stampa;
+  - un esito incerto non si ritenta da solo: la ristampa è un nuovo invio dal gestionale, per esempio un nuovo IDENT.
+- **Modalità** (`printer.mode`):
+  - `spenta`: predefinita;
+  - `anteprima`: compone in `bridge\data\impianto\etichette` senza inviare;
+  - `automatica`: invia; solo dopo la prova finale a linea ferma.
+- **Campi del blocco `printer`:** oltre a `mode`, ci sono `templatesDir` (cartella dei `.zpl`) e `queue` (nome della coda, per esempio `TERMICO DIRETTO`).
+- **Strumenti per il PC del reparto:**
+  - `CATALOGO-ETICHETTE.cmd`: controlla a secco tutti i modelli e scrive `catalogo-etichette.json` da importare nel gestionale (Configurazione → Modelli di etichetta). Non stampa;
+  - `PROVA-ETICHETTA.cmd`: compone un'etichetta, la salva su file e la manda alla stampante **solo se confermato**. Da usare **solo a linea ferma**.
+- **Stato nel gestionale:** il heartbeat porta lo stato dell'etichettatrice e l'ultima etichetta; la pagina Linea li mostra.
+
 ## Diagnosi
 
 - **«Timeout del collegamento Modbus»**: il LOGO! non accetta connessioni su quella porta. Controllare che l'accesso Modbus sia abilitato sul dispositivo e provare le porte da 502 a 510. **«Timeout della risposta Modbus»**: il collegamento c'è, ma il LOGO! non risponde alla richiesta: provare `unitId` 255.

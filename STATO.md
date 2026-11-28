@@ -266,6 +266,30 @@ Secondo pezzo del lavoro sulle etichette Zebra.
 - **Ponte** (contratto 1.1, `docs/CONTRATTO-PONTE.md`): la GET porta l'etichetta e l'ultimo invio; il heartbeat accetta il blocco `printer`, che la pagina Linea mostra. Il ponte 1.3.1 continua a funzionare.
 - Test: `tests/label-catalog.test.ts`, passaggi in `tests/ui/smoke.mjs` e `tests/ui/linea.mjs`.
 
+## Ponte 1.4.0: etichette Zebra, spente (28/11/2026)
+
+Terzo pezzo del lavoro sulle etichette.
+- **Moduli nuovi:**
+  - `core/zpl.mjs`: lettura, controllo con l'elenco dei comandi ammessi e composizione di lotto, scadenza come testo e IDENT.; il blocco `^JUS` non si invia mai;
+  - `core/printer.mjs`: coda separata dal conteggio, una stampa per invio, impronta del modello controllata;
+  - `stampa-raw.ps1`: invio RAW alla coda di Windows.
+- **Strumenti per il PC del reparto:** `CATALOGO-ETICHETTE.cmd` e `PROVA-ETICHETTA.cmd`.
+- **Configurazione:** blocco `printer` facoltativo, spento se assente.
+- Pacchetto 1.4.0. `counter.mjs` e il calcolo dei cartoni non cambiano.
+- Test: `bridge/tests/zpl.test.mjs`, `printer.test.mjs` (con il caso «stampante bloccata, conteggio e chiusura vanno avanti») e `catalog.test.mjs`.
+- **Da provare sul PC del reparto, a linea ferma:** catalogo, anteprima, una prova di stampa vera.
+
+## Pagina Linea: etichetta scelta dalle cartelle (28/11/2026)
+
+Pezzo E3 del lavoro sulle etichette.
+- **Fotocamera e lettura delle foto tolte** dalla pagina Linea, come ha chiesto Teo. Al loro posto:
+  - il pannello con le cartelle delle etichette (dal catalogo);
+  - il caricamento del file `.nlbl`, riconosciuto dall'impronta SHA-256, poi dal nome con la scelta della cartella se il nome è doppio;
+  - il codice o l'EAN scritti a mano.
+- **L'etichetta scelta** va nella lavorazione (`labelId`).
+- **Restano nel repository** il lettore delle foto e le sue dipendenze, ancora usati dalla fotocamera della finestra di avvio del gestionale; la pulizia è un pezzo a parte.
+- Test: `tests/ui/linea.mjs` riscritto per il flusso nuovo.
+
 ## Interruttore della stampa automatica (28/11/2026)
 
 Ultimo pezzo del gestionale per le etichette. In Configurazione c'è «Stampa automatica delle etichette»: spenta di default, chiede conferma per accenderla, e va accesa solo dopo la prova finale a linea ferma. La procedura E5 è in `docs/ETICHETTE-ZEBRA.md`. Test nello smoke.
