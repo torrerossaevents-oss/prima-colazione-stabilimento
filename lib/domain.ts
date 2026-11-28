@@ -131,6 +131,11 @@ export function labelsFor(state:State,code:string):LabelTemplate[]{
  const key=codeKey(code);
  return (state.labels??[]).filter(l=>l.codes.some(c=>codeKey(c)===key)).sort((a,b)=>Number(LABEL_PRINTABLE.includes(b.status))-Number(LABEL_PRINTABLE.includes(a.status))||a.id.localeCompare(b.id));
 }
+/** Articoli finiti abbinati a un modello: solo per codice articolo (non per EAN), la stessa regola di labelsFor. */
+export function labelProducts(state:State,label:LabelTemplate):Product[]{
+ const keys=new Set(label.codes.map(codeKey));
+ return state.products.filter(p=>p.kind==='finished'&&keys.has(codeKey(p.code)));
+}
 /** Scadenza come si stampa sull'etichetta: gg/mm/aaaa. */
 export function labelExpiryText(day:string):string{return day.split('-').reverse().join('/');}
 /** La stampa automatica parte solo se è accesa, la lavorazione è contata dal ponte e il modello è stampabile. */
@@ -595,7 +600,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
  }
  case 'labels.import':{
   // La durata vale quella della scheda del prodotto: una differenza con il modello diventa un avviso (Teo, 28/11/2026).
-  const labels=cleanLabels(action.labels).map(l=>{const diff=l.expiryMonths===undefined?[]:l.codes.map(c=>productByScan(state,c)).filter((x):x is Product=>Boolean(x)&&(x!.shelfLifeMonths??DEFAULT_SHELF_LIFE_MONTHS)!==l.expiryMonths).map(x=>`Durata nel modello ${l.expiryMonths} mesi, nella scheda di ${x.code} ${x.shelfLifeMonths??DEFAULT_SHELF_LIFE_MONTHS}: vale la scheda.`);return diff.length?{...l,warnings:[...(l.warnings??[]),...diff].slice(0,10),status:l.status==='ok'?'avviso' as const:l.status}:l;});state.labels=labels;
+  const labels=cleanLabels(action.labels).map(l=>{const diff=l.expiryMonths===undefined?[]:labelProducts(state,l).filter(x=>(x.shelfLifeMonths??DEFAULT_SHELF_LIFE_MONTHS)!==l.expiryMonths).map(x=>`Durata nel modello ${l.expiryMonths} mesi, nella scheda di ${x.code} ${x.shelfLifeMonths??DEFAULT_SHELF_LIFE_MONTHS}: vale la scheda.`);return diff.length?{...l,warnings:[...(l.warnings??[]),...diff].slice(0,10),status:l.status==='ok'?'avviso' as const:l.status}:l;});state.labels=labels;
   const count=(s:LabelStatus)=>labels.filter(l=>l.status===s).length;
   detail=`Catalogo etichette importato: ${labels.length} modelli (${count('ok')} ok, ${count('avviso')} con avviso, ${count('bloccata')} bloccati, ${count('manca')} mancanti). Le lavorazioni già avviate tengono la loro etichetta.`;break;
  }

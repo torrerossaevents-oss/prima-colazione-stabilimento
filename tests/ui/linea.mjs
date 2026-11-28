@@ -31,6 +31,7 @@ const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('c
 const code = '00210';
 await post({ type: 'product.add', product: { code, name: 'Plumcake PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0, piecesPerCarton: 20, pieceWeightG: 50 } });
 await post({ type: 'product.add', product: { code: '00211', name: 'Plumcake bis PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
+await post({ type: 'product.add', product: { code: '00212', name: 'Plumcake ter PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
 await post({ type: 'settings.update', settings: { productionArea: 'Cella frigo' } });
 const nlbl = Buffer.from('etichetta nlbl PROVA 1');
 const sha = (await import('node:crypto')).createHash('sha256').update(nlbl).digest('hex');
@@ -38,6 +39,7 @@ await post({ type: 'labels.import', labels: [
   { id: 'prova-plumcake', folder: 'PROVA DOLCI', name: 'PLUMCAKE.nlbl', codes: [code], status: 'ok', zplFile: 'PROVA__PLUMCAKE.zpl', zplSha256: 'a'.repeat(64), nlblSha256: sha },
   { id: 'prova-plumcake-bis', folder: 'PROVA ALTRE', name: 'PLUMCAKE.nlbl', codes: ['00211'], status: 'avviso', zplFile: 'PROVA__PLUMCAKE_BIS.zpl', zplSha256: 'b'.repeat(64), nlblSha256: 'c'.repeat(64) },
   { id: 'prova-plumcake-grande', folder: 'PROVA GRANDI', name: 'PLUMCAKE GRANDE.nlbl', codes: [code], status: 'ok', zplFile: 'PROVA__PLUMCAKE_G.zpl', zplSha256: 'e'.repeat(64) },
+  { id: 'prova-comune', folder: 'PROVA COMUNI', name: 'COMUNE.nlbl', codes: ['00211', '00212'], status: 'avviso', zplFile: 'PROVA__COMUNE.zpl', zplSha256: 'f'.repeat(64) },
   { id: 'prova-senza-articolo', folder: 'PROVA VECCHIE', name: 'VECCHIA.nlbl', codes: ['999'], status: 'ok', zplFile: 'PROVA__VECCHIA.zpl', zplSha256: 'd'.repeat(64) },
 ] });
 await page.goto(base + '/linea'); await page.getByText('Etichetta del prodotto').waitFor();
@@ -50,12 +52,24 @@ await page.getByRole('group', { name: 'Etichette della cartella PROVA DOLCI' }).
 await page.getByText('Avvio della produzione').waitFor();
 await page.getByText('Etichetta: PLUMCAKE.nlbl (PROVA DOLCI).').waitFor();
 log('etichetta scelta dalle cartelle come in ZebraDesigner: articolo ' + code + ' pronto da avviare');
+// Pannelli: testo nero o bianco con peso 400 e pulsanti di almeno 44 px.
+{ const bad = await page.evaluate(() => [...document.querySelectorAll('.line-folders button, .line-labels button')].flatMap(b => { const r = b.getBoundingClientRect(); const out = r.height < 44 ? [`${b.textContent} alto ${r.height}`] : []; for (const e of b.querySelectorAll('*')) { if (e.closest('svg')) continue; const s = getComputedStyle(e); if (e.childElementCount === 0 && e.textContent.trim() && (!['rgb(0, 0, 0)', 'rgb(255, 255, 255)'].includes(s.color) || s.fontWeight !== '400')) out.push(`${e.textContent} ${s.color} ${s.fontWeight}`); } return out; }));
+  assert.deepEqual(bad, [], 'pannelli delle etichette: tipografia e 44 px'); }
+// Etichetta usata da due articoli: si chiede per quale, non si sceglie da soli.
+await page.reload(); await page.getByText('Etichetta del prodotto').waitFor();
+await folders.getByRole('button', { name: 'PROVA COMUNI' }).click();
+await page.getByRole('group', { name: 'Etichette della cartella PROVA COMUNI' }).getByRole('button', { name: /COMUNE/ }).click();
+const which = page.getByRole('group', { name: 'Per quale articolo' });
+await which.getByRole('button', { name: /00212/ }).click();
+await page.locator('.ipad-found', { hasText: '00212' }).waitFor();
+await page.getByText('Etichetta: COMUNE.nlbl (PROVA COMUNI).').waitFor();
+log('etichetta di più articoli: si chiede per quale articolo');
 // File .nlbl: riconosciuto dall'impronta; con un file risalvato e un nome doppio si sceglie la cartella.
 await page.reload(); await page.getByText('Etichetta del prodotto').waitFor();
-await page.locator('input[type=file][accept=".nlbl"]').setInputFiles({ name: 'qualunque-nome.nlbl', mimeType: 'application/octet-stream', buffer: nlbl });
+await page.locator('input[type=file]').setInputFiles({ name: 'qualunque-nome.nlbl', mimeType: 'application/octet-stream', buffer: nlbl });
 await page.getByText('Etichetta: PLUMCAKE.nlbl (PROVA DOLCI).').waitFor();
 await page.reload(); await page.getByText('Etichetta del prodotto').waitFor();
-await page.locator('input[type=file][accept=".nlbl"]').setInputFiles({ name: 'PLUMCAKE.nlbl', mimeType: 'application/octet-stream', buffer: Buffer.from('risalvata') });
+await page.locator('input[type=file]').setInputFiles({ name: 'PLUMCAKE.nlbl', mimeType: 'application/octet-stream', buffer: Buffer.from('risalvata') });
 const twins = page.getByRole('group', { name: 'Etichette con lo stesso nome' });
 await twins.getByRole('button', { name: /PROVA ALTRE/ }).waitFor();
 await twins.getByRole('button', { name: /PROVA DOLCI/ }).click();
@@ -85,6 +99,7 @@ await page.getByLabel(/^IDENT\./).fill('63/1');
 await page.locator('.carton-label').getByText(/IDENT\. 63\/1/).waitFor();
 await page.getByRole('button', { name: 'Avvia produzione' }).click();
 await page.locator('.ipad-count-n').waitFor();
+assert.equal((await api()).state.sessions.find(x => x.status === 'active').label.templateId, 'prova-plumcake', 'nella lavorazione c’è proprio l’etichetta scelta');
 await page.getByRole('button', { name: '+5' }).click(); await page.getByText('+5 cartoni').waitFor();
 await page.getByRole('button', { name: '+10' }).click(); await page.locator('.ipad-count-n', { hasText: '15' }).waitFor();
 // IDENT. cambiato durante la lavorazione: il conteggio continua (Teo, 28/11/2026).
