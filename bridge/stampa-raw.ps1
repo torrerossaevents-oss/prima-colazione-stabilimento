@@ -16,6 +16,12 @@ try {
   if ($Azione -eq 'Stato') {
     $p = Get-Printer -Name $Coda
     $s = [string]$p.PrinterStatus
+    # Un'etichetta del ponte rimasta in coda oltre l'attesa (invio interrotto: ponte chiuso o riavviato durante l'attesa)
+    # si toglie: altrimenti uscirebbe alla riaccensione della Zebra, in ritardo. Solo i lavori del ponte, mai gli altri.
+    $limit = (Get-Date).AddSeconds(-($AttesaSecondi + 10))
+    $stale = @(Get-PrintJob -PrinterName $Coda -ErrorAction SilentlyContinue | Where-Object { $_.DocumentName -eq 'Prima Colazione - etichetta' -and $_.SubmittedTime -lt $limit })
+    foreach ($j in $stale) { try { Remove-PrintJob -PrinterName $Coda -ID $j.Id -ErrorAction Stop } catch { } }
+    if ($stale.Count -gt 0) { Write-Output ("NON PRONTA: tolte dalla coda {0} etichette del ponte rimaste da un invio interrotto, non stampate." -f $stale.Count); exit 0 }
     $jobs = @(Get-PrintJob -PrinterName $Coda -ErrorAction SilentlyContinue).Count
     if (($s -eq 'Normal' -or $s -eq '0') -and $jobs -eq 0) { Write-Output 'PRONTA' } else { Write-Output ("NON PRONTA: stato {0}, lavori in coda {1}" -f $s, $jobs) }
     exit 0

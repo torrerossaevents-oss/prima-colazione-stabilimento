@@ -64,3 +64,19 @@ test('catalogo: impronte delle .nlbl in maiuscolo (Get-FileHash) scritte in minu
   assert.equal(a.nlblSha256, upper.toLowerCase());
   assert.ok(catalog.etichette.every(e => (e.zplSha256 ?? 'a'.repeat(64)).match(/^[0-9a-f]{64}$/)));
 });
+
+test('catalogo: codici lunghi fino a 80 come nel gestionale; codice tolto = avviso e nota; nome .zpl con spazi ai lati rifiutato', () => {
+  const long = 'ART-' + '9'.repeat(37);
+  const map = { prodotti: {
+    [long]: { stato: 'ok', etichetta: 'PROVA\\LUNGO.nlbl', zpl: 'A.zpl' },
+    ['X'.repeat(81)]: { stato: 'ok', etichetta: 'PROVA\\TROPPO.nlbl', zpl: 'C.zpl' },
+    S1: { stato: 'ok', etichetta: 'PROVA\\SPAZIO.nlbl', zpl: ' SPAZIO.zpl' },
+  } };
+  const { catalog, zplStats } = buildCatalog({ dir: '.', mappa: map, elenco: { etichette: [] }, read: () => Buffer.from(GOOD) });
+  assert.deepEqual(catalog.etichette.find(e => e.name === 'LUNGO.nlbl').codes, [long]);
+  const tooLong = catalog.etichette.find(e => e.name === 'TROPPO.nlbl');
+  assert.deepEqual([tooLong.codes, tooLong.status], [[], 'avviso']);
+  assert.ok(zplStats.notes.some(n => /Codice articolo non valido/.test(n)));
+  const spaced = catalog.etichette.find(e => e.name === 'SPAZIO.nlbl');
+  assert.deepEqual([spaced.status, spaced.zplFile], ['bloccata', undefined]);
+});

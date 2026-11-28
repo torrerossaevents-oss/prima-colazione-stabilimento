@@ -182,19 +182,19 @@ function BridgeStatusPanel({ status, loading, noRun, printer }: { status: Bridge
 }
 
 /** Esito dell'ultima etichetta attesa: confronta l'invio del gestionale con quello che il ponte dice di aver fatto. Verde solo se è partita l'etichetta attuale. */
-function labelProgress(label: SessionLabel, state: State, last: LivePrinter['lastJob'] | null): { text: string; tone: '' | 'ok' | 'amber' } {
-  if (state.settings?.labelPrint !== 'automatica') return { text: 'stampa automatica spenta in Configurazione: si stampa da ZebraDesigner.', tone: '' };
+function labelProgress(label: SessionLabel, state: State, last: LivePrinter['lastJob'] | null): { text: string; tone: 'info' | 'ok' | 'amber' | 'bad' } {
+  if (state.settings?.labelPrint !== 'automatica') return { text: 'stampa automatica spenta in Configurazione: si stampa da ZebraDesigner.', tone: 'info' };
   const expected = label.jobs.at(-1);
   const manual = { text: `etichetta attuale (IDENT. ${label.ident}) non inviata: stamparla da ZebraDesigner.`, tone: 'amber' as const };
   if (!expected || expected.ident !== label.ident) return manual;
   if (last?.id === expected.id) {
     if (last.result === 'inviata') return { text: `etichetta inviata (IDENT. ${expected.ident}).`, tone: 'ok' };
-    if (last.result === 'anteprima') return { text: 'etichetta composta in anteprima, non stampata.', tone: '' };
-    return { text: 'etichetta NON stampata: stampare da ZebraDesigner.', tone: 'amber' };
+    if (last.result === 'anteprima') return { text: 'etichetta composta in anteprima, non stampata.', tone: 'info' };
+    return { text: 'etichetta NON stampata: stampare da ZebraDesigner.', tone: 'bad' };
   }
   // Modello reso non stampabile o tolto dal catalogo dopo l'avvio: il ponte non riceve l'invio.
   if (!labelJobDue(state, label)) return manual;
-  return { text: `etichetta in attesa del ponte (IDENT. ${expected.ident}).`, tone: '' };
+  return { text: `etichetta in attesa del ponte (IDENT. ${expected.ident}).`, tone: 'info' };
 }
 
 /** Riquadro fisso dopo una chiusura dal pulsante della linea: resta finché non parte la lavorazione successiva. */
@@ -221,7 +221,7 @@ function RunView({ state, sessionId, busy, can, send, now, liveData }: ViewProps
     if (await send({ type: 'production.ident', sessionId, ident: value }, `IDENT. cambiato: ${value}`)) { setEditingIdent(false); setNewIdent(''); }
   }
   const live = liveView(liveData.live, liveData.serverTime, s.id);
-  const labelLine = !s.label ? null : !LABEL_PRINTABLE.includes(s.label.status) ? { text: 'da stampare da ZebraDesigner (modello bloccato o mancante).', tone: 'amber' } : s.label.auto ? labelProgress(s.label, state, liveData.live?.printer?.lastJob ?? null) : { text: 'stampa automatica spenta: si stampa da ZebraDesigner come oggi.', tone: '' };
+  const labelLine = !s.label ? null : !LABEL_PRINTABLE.includes(s.label.status) ? { text: 'da stampare da ZebraDesigner (modello bloccato o mancante).', tone: 'amber' } : s.label.auto ? labelProgress(s.label, state, liveData.live?.printer?.lastJob ?? null) : { text: 'stampa automatica spenta: si stampa da ZebraDesigner come oggi.', tone: 'info' };
   async function close() {
     const scrapN = Number(scrap) || 0;
     const done = await send({ type: 'production.close', sessionId, ...(scrapN > 0 ? { scrapCartons: scrapN, note } : {}), ...(device ? { override: reason, cartons: Number(counted) } : {}) }, autoLoad && area ? 'Lavorazione chiusa e caricata in magazzino' : 'Lavorazione chiusa');
@@ -231,7 +231,7 @@ function RunView({ state, sessionId, busy, can, send, now, liveData }: ViewProps
     <div className="ipad-card ipad-run-head">
       <div><span className="ipad-code">Codice {s.productCode}</span><h1>{s.productName}</h1></div>
       <dl className="ipad-facts"><div><dt>Lotto</dt><dd>{s.lotCode}</dd></div><div><dt>Scadenza</dt><dd>{itDate(s.expiry)}</dd></div><div><dt>IDENT.</dt><dd>{s.ident ?? '—'}</dd></div><div><dt>Operatore</dt><dd>{s.operator}</dd></div><div><dt>Avviata</dt><dd>{time(s.startedAt)}</dd></div></dl>
-      {s.label && labelLine && <p className={'ipad-alert ' + labelLine.tone} role="status"><span>Etichetta {s.label.name}{s.label.folder ? ` (${s.label.folder})` : ''}: {labelLine.text}{s.label.status === 'avviso' ? ' Il modello ha un avviso per l’amministrazione.' : ''}</span></p>}
+      {s.label && labelLine && <p className={'ipad-alert' + (labelLine.tone === 'bad' ? '' : ' ' + labelLine.tone)} role="status"><span>Etichetta {s.label.name}{s.label.folder ? ` (${s.label.folder})` : ''}: {labelLine.text}{s.label.status === 'avviso' ? ' Il modello ha un avviso per l’amministrazione.' : ''}</span></p>}
       {can('production.ident') && (editingIdent
         ? <div className="ipad-row"><label className="ipad-field grow"><span>Nuovo IDENT.</span><input value={newIdent} onChange={e => setNewIdent(e.target.value)} maxLength={8} placeholder={s.ident ?? 'Es. 63/1'} autoFocus/></label><button className="ipad-btn" disabled={busy} onClick={() => { setEditingIdent(false); setNewIdent(''); }}>Annulla</button><button className="ipad-btn primary" disabled={busy || !newIdent.trim() || newIdent.trim() === s.ident} onClick={() => void changeIdent()}><Check size={22}/>Salva IDENT.</button></div>
         : <button className="ipad-btn" disabled={busy} onClick={() => setEditingIdent(true)}>Cambia IDENT.</button>)}
@@ -379,7 +379,7 @@ function StartView({ state, busy, can, send, today, devicesEnabled }: ViewProps 
         <button className={'ipad-btn' + (continuing ? ' primary' : '')} aria-pressed={continuing} onClick={() => setContinueFor(found.id)}>Continua il lotto del {itDate(prevLot.day)} · {prevLot.lotCode}</button>
       </div>}
       {todaysLot && <p className="ipad-help">Oggi questo articolo ha già il lotto {todaysLot.lotCode}: nello stesso giorno un articolo ha un solo lotto.</p>}
-      {(() => { const label = chosenLabel; return (state.labels?.length ?? 0) > 0 && !mustChoose && <p className={'ipad-alert ' + (label && LABEL_PRINTABLE.includes(label.status) ? '' : 'amber')} role="status"><span>{!label ? 'Nessuna etichetta nel catalogo per questo articolo: stampare da ZebraDesigner.' : LABEL_PRINTABLE.includes(label.status) ? `Etichetta: ${label.name}${label.folder ? ` (${label.folder})` : ''}.` : `Etichetta ${label.name}: modello bloccato, stampare da ZebraDesigner.`}</span></p>; })()}
+      {(() => { const label = chosenLabel; return (state.labels?.length ?? 0) > 0 && !mustChoose && <p className={'ipad-alert ' + (label && LABEL_PRINTABLE.includes(label.status) ? 'info' : 'amber')} role="status"><span>{!label ? 'Nessuna etichetta nel catalogo per questo articolo: stampare da ZebraDesigner.' : LABEL_PRINTABLE.includes(label.status) ? `Etichetta: ${label.name}${label.folder ? ` (${label.folder})` : ''}.` : `Etichetta ${label.name}: modello bloccato, stampare da ZebraDesigner.`}</span></p>; })()}
       <dl className="ipad-facts big"><div><dt>Lotto</dt><dd>{lot}</dd></div><div><dt>Scadenza</dt><dd>{itDate(expiry)}</dd></div><div><dt>Cartone</dt><dd>{found.piecesPerCarton ? `${found.piecesPerCarton} pezzi` : '—'}</dd></div></dl>
       <p className="ipad-help">{devicesEnabled ? 'Conteggio dal contapezzi: a fine produzione basta il pulsante sulla linea, la chiusura e il carico avvengono da soli. ' : 'Contapezzi non collegato: conterete i cartoni qui e chiuderete dall’iPad. '}{todaysLot ? 'Lotto e scadenza sono quelli già usati oggi. ' : continuing ? `Lotto e scadenza del ${itDate(prevLot!.day)}. ` : `Lotto = data di oggi (AAMMGG); scadenza = oggi + ${months} mesi. `}{productionArea(state) ? `Alla chiusura i cartoni entrano in ${productionArea(state)}.` : 'Area di carico non impostata: la chiusura non caricherà il magazzino.'}</p>
       {mustChoose && <div className="line-labels" role="group" aria-label="Scegli l’etichetta">

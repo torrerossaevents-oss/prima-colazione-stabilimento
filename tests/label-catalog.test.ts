@@ -183,6 +183,13 @@ test('modello reso bloccato, cambiato o tolto dal catalogo dopo l’avvio: nessu
   // Stesso modello reimportato (stesso id, file e impronta): l'invio resta valido.
   const again = act(started, { type: 'labels.import', labels: catalog });
   assert.equal(labelJobDue(again, activeSession(again)!.label)!.kind, 'avvio');
+  assert.doesNotMatch(again.audit.at(-1)!.detail, /fermata/);
+  // Stesso file e impronta sotto un altro id (voci «-2» di un modello diviso, rifatte con una mappa diversa): resta stampabile.
+  const moved = act(started, { type: 'labels.import', labels: [{ ...catalog[0], id: 'prova-cornetto-2', codes: ['C1', 'X1'] }, catalog[1]] });
+  assert.equal(labelJobDue(moved, activeSession(moved)!.label)!.kind, 'avvio');
+  // Il catalogo nuovo che blocca il modello lo scrive nello storico dell'import.
+  const blockedImport = act(started, { type: 'labels.import', labels: [{ ...catalog[0], status: 'bloccata' }, catalog[1]] });
+  assert.match(blockedImport.audit.at(-1)!.detail, /stampa automatica fermata per C1 · lotto 261128/);
 });
 
 test('nomi dei file ZPL: «..» e nomi riservati con apici rifiutati; stessa regola nel ponte e nel catalogo del PC', async () => {
@@ -211,7 +218,7 @@ test('catalogo preparato sul PC con un nome «..» e impronte in maiuscolo: il g
   assert.equal(cleanLabels([{ ...catalog.etichette[0] as LabelTemplate, nlblSha256: upper, zplSha256: 'A'.repeat(64) }])[0].zplSha256, 'a'.repeat(64));
   // Voci al limite: codici sbagliati, nomi con ^ e ~, impronte non valide, mesi fuori scala: il catalogo passa lo stesso.
   const { fitEntry } = await import('../bridge/catalogo-etichette.mjs');
-  const odd = [fitEntry({ id: 'prova-x', folder: 'A^B', name: '  ', title: '~', codes: ['C1', 'X'.repeat(41), 'A^1', ''], status: 'ok', zplFile: 'X.zpl', zplSha256: 'zz', nlblSha256: 'C'.repeat(64), expiryMonths: 99, warnings: ['', ' ok '] })];
+  const odd = [fitEntry({ id: 'prova-x', folder: 'A^B', name: '  ', title: '~', codes: ['C1', 'X'.repeat(81), 'A^1', ''], status: 'ok', zplFile: 'X.zpl', zplSha256: 'zz', nlblSha256: 'C'.repeat(64), expiryMonths: 99, warnings: ['', ' ok '] })];
   const cleaned = cleanLabels(odd);
   assert.deepEqual([cleaned[0].status, cleaned[0].codes, cleaned[0].zplFile, cleaned[0].nlblSha256, cleaned[0].expiryMonths], ['bloccata', ['C1'], 'X.zpl', 'c'.repeat(64), undefined]);
 });

@@ -167,3 +167,15 @@ test('Zebra spenta: Windows dice «pronta» ma l’etichetta resta in coda; stat
   st = sim.service.printer.status();
   assert.deepEqual([st.state, st.lastJob.result], ['pronta', 'inviata']);
 });
+
+test('nessuna risposta da PowerShell durante l’attesa della coda: non raggiungibile, non ritentata, tempo massimo largo', async t => {
+  const calls = [];
+  const sender = async ({ action, timeoutMs }) => { calls.push({ action, timeoutMs }); return action === 'Stato' ? { ok: true, message: 'PRONTA' } : { ok: false, message: 'Nessuna risposta entro 50 s.' }; };
+  const { sim } = await setup(t, { sender });
+  sim.gestionale.openSession({ id: 'S1', productCode: 'C1', lotCode: '261128', startedAt: new Date(sim.clock.t).toISOString(), label: label(sim, job(sim, 1)) });
+  await sim.cycle(2, 1100); await settle();
+  const invia = calls.filter(c => c.action === 'Invia');
+  assert.equal(invia.length, 1);
+  assert.ok(invia[0].timeoutMs >= 20_000 + 15_000 + 15_000, 'avvio di PowerShell, invio e attesa della coda prima di chiudere il processo');
+  assert.equal(sim.service.printer.status().state, 'non-raggiungibile');
+});

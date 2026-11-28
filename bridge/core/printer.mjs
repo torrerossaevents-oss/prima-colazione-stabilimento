@@ -134,10 +134,12 @@ export class LabelPrinter {
       if (!(Date.parse(job.notAfter) > this.serverNow())) { this.#markDone(job.id); this.#record(job, label, 'scaduta', 'Invio scaduto prima di partire: non stampato.'); this.log('AVVISO', `Etichetta ${job.id} non stampata: scaduta prima dell'invio.`); return; }
       // Segnato fatto prima dell'invio: da qui in poi un esito incerto non si ripete (niente doppie etichette).
       this.#markDone(job.id); sent = true;
-      const result = await this.#send({ action: 'Invia', queue: this.config.queue, file, waitMs: this.config.queueWaitMs, timeoutMs: this.config.sendTimeoutMs + this.config.queueWaitMs });
+      // Tempo massimo: avvio di PowerShell e compilazione (lenti su Windows), invio, attesa della coda, rimozione.
+      // Se il processo venisse chiuso durante l'attesa, l'etichetta resterebbe in coda: la toglie il controllo di stato.
+      const result = await this.#send({ action: 'Invia', queue: this.config.queue, file, waitMs: this.config.queueWaitMs, timeoutMs: Math.max(this.config.sendTimeoutMs, 20_000) + this.config.queueWaitMs + 15_000 });
       if (!result.ok) {
-        // Rimasta nella coda (o esito non verificabile): la stampante non ha preso l'etichetta.
-        if (/NON RAGGIUNGIBILE/.test(result.message)) { this.#setSendOk(false); this.state = 'non-raggiungibile'; }
+        // Rimasta nella coda, esito non verificabile o nessuna risposta: la stampante non ha confermato l'etichetta.
+        if (/NON RAGGIUNGIBILE|Nessuna risposta/.test(result.message)) { this.#setSendOk(false); this.state = 'non-raggiungibile'; }
         else this.state = 'errore';
         this.message = String(result.message).slice(0, 200);
         throw new Error(result.message);
@@ -165,7 +167,7 @@ export class LabelPrinter {
       try {
         this.templates = (await readdir(this.config.templatesDir)).filter(f => f.toLowerCase().endsWith('.zpl')).length;
         if (this.config.mode !== 'automatica') { this.state = 'pronta'; this.message = null; return; }
-        const r = await this.#send({ action: 'Stato', queue: this.config.queue, timeoutMs: this.config.sendTimeoutMs });
+        const r = await this.#send({ action: 'Stato', queue: this.config.queue, waitMs: this.config.queueWaitMs, timeoutMs: this.config.sendTimeoutMs });
         const queueReady = r.ok && /^PRONTA$/.test(r.message);
         // La coda di Windows pronta non dice che la Zebra è accesa: vale l'esito dell'ultima etichetta inviata.
         if (queueReady && this.sendOk === true) { this.state = 'pronta'; this.message = null; }

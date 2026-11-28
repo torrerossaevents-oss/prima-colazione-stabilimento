@@ -41,7 +41,7 @@ try {
   }
   if (!printer.queue) throw new Error('Manca printer.queue in ponte.local.json.');
   const waitMs = printer.queueWaitMs ?? 15_000;
-  const r = await powershellSender({ action: 'Invia', queue: printer.queue, file, waitMs, timeoutMs: 30_000 + waitMs });
+  const r = await powershellSender({ action: 'Invia', queue: printer.queue, file, waitMs, timeoutMs: 45_000 + waitMs });
   console.log(r.ok ? `Inviata alla coda «${printer.queue}»: ${r.message}` : `NON inviata: ${r.message}`);
   process.exit(r.ok ? 0 : 1);
 } catch (error) {

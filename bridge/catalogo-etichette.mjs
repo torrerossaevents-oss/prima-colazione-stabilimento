@@ -32,25 +32,29 @@ export const sha256Text = value => { const v = typeof value === 'string' ? value
 export function fitEntry(entry, notes = []) {
   const e = { ...entry, warnings: [...(entry.warnings ?? [])] };
   const codes = [];
-  for (const c of e.codes ?? []) { const v = String(c).trim(); if (v && v.length <= 40 && !BAD_TEXT.test(v)) codes.push(v); else notes.push(`codice articolo non valido nella voce ${e.name}`); }
-  if (codes.length !== (e.codes ?? []).length) e.warnings.unshift('Un codice articolo non valido è stato tolto: controllare la mappa.');
+  for (const c of e.codes ?? []) { const v = String(c).trim(); if (v && v.length <= 80 && !BAD_TEXT.test(v)) codes.push(v); else notes.push(`Codice articolo non valido tolto dalla voce ${e.name}: ${JSON.stringify(String(c).slice(0, 90))}.`); }
+  // Un codice tolto lascia quell'articolo senza etichetta: la voce passa ad «avviso», così compare in «Da controllare».
+  if (codes.length !== (e.codes ?? []).length) { e.warnings.unshift('Un codice articolo non valido è stato tolto: controllare la mappa.'); if (e.status === 'ok') e.status = 'avviso'; }
   e.codes = [...new Set(codes)].slice(0, 20);
   for (const k of ['folder', 'name', 'title']) if (e[k] !== undefined) e[k] = String(e[k]).replace(/[\^~\x00-\x1f]/g, '-').trim().slice(0, k === 'title' ? 160 : 120);
   if (!e.name) e.name = 'Etichetta senza nome';
   if (!e.title) delete e.title;
   if (e.nlblSha256 !== undefined) { const v = sha256Text(e.nlblSha256); if (v) e.nlblSha256 = v; else { delete e.nlblSha256; e.warnings.push('Impronta del file .nlbl non valida: il file si riconosce solo dal nome.'); } }
   if (e.zplSha256 !== undefined) { const v = sha256Text(e.zplSha256); if (v) e.zplSha256 = v; else delete e.zplSha256; }
-  if (e.zplFile !== undefined && !zplFileAccepted(e.zplFile)) { delete e.zplFile; delete e.zplSha256; }
+  if (e.zplFile !== undefined && !nameAccepted(e.zplFile)) { delete e.zplFile; delete e.zplSha256; }
   if (PRINTABLE.includes(e.status) && (!e.zplFile || !e.zplSha256)) { e.status = 'bloccata'; e.warnings.unshift('Senza file .zpl o impronta valida: si stampa da ZebraDesigner.'); }
   if (e.expiryMonths !== undefined && !(Number.isSafeInteger(e.expiryMonths) && e.expiryMonths >= 1 && e.expiryMonths <= 60)) delete e.expiryMonths;
   const warnings = e.warnings.map(w => String(w).trim().slice(0, 200)).filter(Boolean).slice(0, 10);
   if (warnings.length) e.warnings = warnings; else delete e.warnings;
   return e;
 }
+// Il gestionale toglie gli spazi iniziali e finali prima di controllare il nome: qui un nome con spazi ai lati è rifiutato,
+// perché sul PC indicherebbe un file diverso da quello che il gestionale salverebbe.
+const nameAccepted = name => typeof name === 'string' && name === name.trim() && zplFileAccepted(name);
 export const NAME_REJECTED = 'Nome del file .zpl non accettato dal gestionale: rinominare il file (anche nella mappa e nell\'elenco) e rifare il catalogo.';
 
 export function buildCatalog({ dir, mappa, elenco, read = name => readFileSync(join(dir, name)) }) {
-  const zplStats = { files: 0, ok: 0, problems: [] };
+  const zplStats = { files: 0, ok: 0, problems: [], notes: [] };
   const analyzed = new Map();
   const analyze = name => {
     if (analyzed.has(name)) return analyzed.get(name);
@@ -69,7 +73,7 @@ export function buildCatalog({ dir, mappa, elenco, read = name => readFileSync(j
   for (const [code, p] of products) {
     const status = ['ok', 'avviso', 'bloccata', 'manca'].includes(p.stato) ? p.stato : 'bloccata';
     if (status === 'manca' || !p.zpl) {
-      entries.push(fitEntry({ id: 'manca-' + createHash('sha256').update(code).digest('hex').slice(0, 10), folder: '', name: 'Nessuna etichetta', codes: [code], status: 'manca', warnings: [p.nota || 'Nessuna etichetta: stampare da ZebraDesigner.'].map(w => String(w).slice(0, 200)) }));
+      entries.push(fitEntry({ id: 'manca-' + createHash('sha256').update(code).digest('hex').slice(0, 10), folder: '', name: 'Nessuna etichetta', codes: [code], status: 'manca', warnings: [p.nota || 'Nessuna etichetta: stampare da ZebraDesigner.'].map(w => String(w).slice(0, 200)) }, zplStats.notes));
       continue;
     }
     const zplFile = String(p.zpl).split(/[\\/]/).pop();
@@ -85,7 +89,7 @@ export function buildCatalog({ dir, mappa, elenco, read = name => readFileSync(j
     zplStats.files++;
     // Un nome che il gestionale rifiuterebbe (per esempio «NOME..zpl») farebbe rifiutare tutto il catalogo:
     // la voce diventa «bloccata», senza file né impronta, e le altre si importano.
-    const accepted = zplFileAccepted(item.zplFile);
+    const accepted = nameAccepted(item.zplFile);
     const a = accepted ? analyze(item.zplFile) : { ok: false, problems: [NAME_REJECTED] };
     let status = item.statuses.sort((x, y) => RANK[y] - RANK[x])[0];
     const warnings = [...item.warnings];
@@ -104,7 +108,7 @@ export function buildCatalog({ dir, mappa, elenco, read = name => readFileSync(j
       ...(nlblSha.get(item.zplFile) ? { nlblSha256: nlblSha.get(item.zplFile) } : {}),
       ...(Number.isSafeInteger(item.months) && item.months > 0 && item.months <= 60 ? { expiryMonths: item.months } : {}),
       ...(warnings.length ? { warnings: warnings.slice(0, 10).map(w => w.slice(0, 200)) } : {}),
-    }));
+    }, zplStats.notes));
     }
   }
   return { catalog: { versione: 1, nota: 'Catalogo delle etichette per il gestionale: solo riferimenti, nessun testo ZPL.', etichette: entries }, zplStats };
@@ -126,5 +130,6 @@ if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(f
   if (zplStats.rejectedNames) console.log(`Nomi di file .zpl non accettati dal gestionale: ${zplStats.rejectedNames} (voci bloccate, il resto del catalogo si importa).`);
   console.log(`Catalogo: ${catalog.etichette.length} voci (${count('ok')} ok, ${count('avviso')} con avviso, ${count('bloccata')} bloccate, ${count('manca')} mancanti).`);
   for (const p of zplStats.problems) console.log(`- ${p.file}: ${p.problems.join(' ')}`);
+  for (const n of zplStats.notes) console.log(`- ${n}`);
   console.log(`Scritto ${join(dir, 'catalogo-etichette.json')}: da importare nel gestionale, Configurazione → Modelli di etichetta.`);
 }
