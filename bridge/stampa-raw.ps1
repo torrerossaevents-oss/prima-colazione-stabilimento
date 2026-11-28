@@ -22,7 +22,8 @@ try {
     $stale = @(Get-PrintJob -PrinterName $Coda -ErrorAction SilentlyContinue | Where-Object { $_.DocumentName -eq 'Prima Colazione - etichetta' -and $_.SubmittedTime -lt $limit -and -not (([string]$_.JobStatus) -match 'Printed|Complete') })
     foreach ($j in $stale) { try { Remove-PrintJob -PrinterName $Coda -ID $j.Id -ErrorAction Stop } catch { } }
     if ($stale.Count -gt 0) { Write-Output ("NON PRONTA: tolte dalla coda {0} etichette del ponte rimaste da un invio interrotto, non stampate." -f $stale.Count); exit 0 }
-    $jobs = @(Get-PrintJob -PrinterName $Coda -ErrorAction SilentlyContinue).Count
+    # I lavori gia' stampati e conservati da Windows ("Mantieni i documenti stampati") non contano come in attesa.
+    $jobs = @(Get-PrintJob -PrinterName $Coda -ErrorAction SilentlyContinue | Where-Object { -not (([string]$_.JobStatus) -match 'Printed|Complete') }).Count
     if (($s -eq 'Normal' -or $s -eq '0') -and $jobs -eq 0) { Write-Output 'PRONTA' } else { Write-Output ("NON PRONTA: stato {0}, lavori in coda {1}" -f $s, $jobs) }
     exit 0
   }
@@ -39,7 +40,7 @@ try {
   $printer = Get-Printer -Name $Coda
   $status = [string]$printer.PrinterStatus
   if ($status -ne 'Normal' -and $status -ne '0') { throw ("Stampante non pronta (stato {0}): etichetta non inviata." -f $status) }
-  $pending = @(Get-PrintJob -PrinterName $Coda -ErrorAction SilentlyContinue).Count
+  $pending = @(Get-PrintJob -PrinterName $Coda -ErrorAction SilentlyContinue | Where-Object { -not (([string]$_.JobStatus) -match 'Printed|Complete') }).Count
   if ($pending -gt 0) { throw ("Nella coda ci sono {0} lavori in attesa: etichetta non inviata, per non stamparla in ritardo." -f $pending) }
   Add-Type -TypeDefinition @"
 using System;

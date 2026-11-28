@@ -165,6 +165,8 @@ export class LabelPrinter {
       this.log('INFO', `Etichetta ${job.id} inviata alla coda «${this.config.queue}» (lotto ${label.lotText}, scadenza ${label.expiryText}, IDENT. ${job.ident}).`);
     } catch (error) {
       if (this.stopped) return;
+      // Errore imprevisto dopo l'avvio dell'invio (per esempio il processo non parte): non stampata, niente «in invio» appeso.
+      if (sent) { this.store.setState('labelInFlight', null); if (this.sendState === 'ok' || this.sendState === null) { this.#setSendState('errore'); this.state = 'errore'; this.message = String(error.message).slice(0, 200); } }
       this.#record(job, label, 'errore', String(error.message).slice(0, 200));
       if (!this.failedOnce.has(job.id)) {
         this.failedOnce.add(job.id);
