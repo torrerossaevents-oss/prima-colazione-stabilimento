@@ -23,9 +23,11 @@ try {
   const local = JSON.parse(readFileSync(join(here, 'ponte.local.json'), 'utf8'));
   // Stesse regole e stessi tempi del ponte (validatePrinter); la prova si fa anche con la stampa del ponte spenta.
   const raw = local.printer ?? {};
-  const printer = validatePrinter({ ...raw, mode: raw.mode === 'automatica' ? 'automatica' : 'anteprima', templatesDir: raw.templatesDir ?? arg('cartella') });
+  let printer;
+  try { printer = validatePrinter({ ...raw, mode: raw.mode === 'automatica' ? 'automatica' : 'anteprima', templatesDir: raw.templatesDir ?? arg('cartella') }); }
+  // Il blocco printer sbagliato riguarda solo la stampa: il ponte e il conteggio funzionano lo stesso.
+  catch (error) { throw new Error(`blocco printer di ponte.local.json da correggere (con IMPOSTA-ETICHETTATRICE.cmd o --cartella): ${String(error.message).replace(/\s*Il servizio in modalità impianto non parte\./, '')}`); }
   const templatesDir = printer.templatesDir;
-  if (!templatesDir) throw new Error('Manca printer.templatesDir in ponte.local.json.');
   const modello = arg('modello');
   if (!modello || /[\\/]/.test(modello)) throw new Error('Indicare --modello con il solo nome del file .zpl.');
   const zpl = composeLabel(readFileSync(join(templatesDir, modello), 'utf8'), { lotText: arg('lotto'), expiryText: arg('scadenza'), ident: arg('ident') });

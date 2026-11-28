@@ -196,7 +196,8 @@ function labelProgress(label: SessionLabel, session: Session, state: State, prin
   const last = printer?.lastJob ?? null;
   if (last?.id === expected.id) {
     if (last.result === 'inviata') return { text: `etichetta inviata (IDENT. ${expected.ident}).`, tone: 'ok' };
-    if (last.result === 'anteprima') return { text: 'etichetta composta in anteprima, non stampata.', tone: 'info' };
+    // In anteprima il ponte compone solo un file: l'etichetta va stampata a mano.
+    if (last.result === 'anteprima') return { text: 'etichetta composta in anteprima sul PC, non stampata: stamparla da ZebraDesigner.', tone: 'amber' };
     // Rifiutata prima di partire (coda occupata, stampante non pronta): il ponte riprova da solo finché vale l'invio.
     if (last.result === 'errore' && /^RIFIUTATA:/.test(last.message ?? '') && !(serverTime && Date.parse(serverTime) > Date.parse(expected.notAfter))) return { text: `etichetta non ancora partita (${(last.message ?? '').replace(/^RIFIUTATA:\s*/, '')}): il ponte riprova da solo fino alle ${clock(expected.notAfter).slice(0, 5)}, poi stamparla da ZebraDesigner.`, tone: 'amber' };
     return { text: 'etichetta NON stampata: stampare da ZebraDesigner.', tone: 'bad' };
