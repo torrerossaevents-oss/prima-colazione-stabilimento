@@ -61,10 +61,20 @@ export class LabelPrinter {
     this.checking = false;
     this.stopped = false;
     this.children = new Set();
-    this.sendOk = store.getState('labelSendOk') ?? null; // true: l'ultima etichetta è uscita dalla coda; false: è rimasta
+    // Esito dell'ultima etichetta inviata: 'ok' = uscita dalla coda; 'non-raggiungibile' o 'errore' = non stampata; null = nessuna.
+    this.sendState = store.getState('labelSendState') ?? null;
+    this.latestJobId = undefined; // ultimo invio del gestionale: uno più vecchio, ancora in coda qui, non si stampa più
+    // Invio interrotto (ponte chiuso o PC spento durante l'invio): l'esito non si conosce, vale «non stampata».
+    const inFlight = store.getState('labelInFlight');
+    if (inFlight?.id) {
+      this.lastJob = { id: inFlight.id, at: new Date(now()).toISOString(), result: 'errore', message: 'Invio interrotto dalla chiusura del ponte: esito non verificato. Se manca, stampare da ZebraDesigner.', lotText: inFlight.lotText ?? null, ident: inFlight.ident ?? null };
+      store.setState('labelLastJob', this.lastJob); store.setState('labelInFlight', null);
+      this.sendState = 'errore'; store.setState('labelSendState', 'errore');
+      log('ALLARME', `Etichetta ${inFlight.id}: invio interrotto dalla chiusura del ponte, esito non verificato. Se manca, stampare da ZebraDesigner.`);
+    }
   }
 
-  #setSendOk(value) { this.sendOk = value; this.store.setState('labelSendOk', value); }
+  #setSendState(value) { this.sendState = value; this.store.setState('labelSendState', value); }
 
   /** Ora del gestionale stimata: le scadenze degli invii sono in ora del server. */
   serverNow() { return this.now() + this.skewMs; }
@@ -86,6 +96,7 @@ export class LabelPrinter {
   offer(session, serverTime) {
     try {
       if (this.config.mode === 'spenta' || this.stopped) return;
+      this.latestJobId = session?.label?.job?.id ?? null;
       const st = Date.parse(serverTime ?? '');
       if (Number.isFinite(st)) this.skewMs = st - this.now();
       this.#maybeCheck();
@@ -132,19 +143,24 @@ export class LabelPrinter {
       }
       // Scadenza ricontrollata subito prima dell'invio (un invio lento davanti può averla fatta passare).
       if (!(Date.parse(job.notAfter) > this.serverNow())) { this.#markDone(job.id); this.#record(job, label, 'scaduta', 'Invio scaduto prima di partire: non stampato.'); this.log('AVVISO', `Etichetta ${job.id} non stampata: scaduta prima dell'invio.`); return; }
+      // Superato da un invio più recente (nuovo IDENT., lavorazione chiusa o stampa spenta) mentre aspettava qui: non si stampa.
+      if (this.latestJobId !== undefined && job.id !== this.latestJobId) { this.#markDone(job.id); this.#record(job, label, 'scaduta', 'Superata da un invio più recente o lavorazione chiusa: non stampata.'); this.log('AVVISO', `Etichetta ${job.id} non stampata: superata da un invio più recente.`); return; }
       // Segnato fatto prima dell'invio: da qui in poi un esito incerto non si ripete (niente doppie etichette).
       this.#markDone(job.id); sent = true;
+      this.store.setState('labelInFlight', { id: job.id, lotText: label.lotText ?? null, ident: job.ident ?? null });
       // Tempo massimo: avvio di PowerShell e compilazione (lenti su Windows), invio, attesa della coda, rimozione.
       // Se il processo venisse chiuso durante l'attesa, l'etichetta resterebbe in coda: la toglie il controllo di stato.
       const result = await this.#send({ action: 'Invia', queue: this.config.queue, file, waitMs: this.config.queueWaitMs, timeoutMs: Math.max(this.config.sendTimeoutMs, 20_000) + this.config.queueWaitMs + 15_000 });
+      if (this.stopped) return; // resta «in invio»: alla ripartenza vale interrotto
+      this.store.setState('labelInFlight', null);
       if (!result.ok) {
-        // Rimasta nella coda, esito non verificabile o nessuna risposta: la stampante non ha confermato l'etichetta.
-        if (/NON RAGGIUNGIBILE|Nessuna risposta/.test(result.message)) { this.#setSendOk(false); this.state = 'non-raggiungibile'; }
-        else this.state = 'errore';
+        // Qualsiasi esito non riuscito dopo l'avvio dell'invio: l'etichetta non è stampata e lo stato non torna «pronta» da solo.
+        this.#setSendState(/NON RAGGIUNGIBILE|Nessuna risposta/.test(result.message) ? 'non-raggiungibile' : 'errore');
+        this.state = this.sendState;
         this.message = String(result.message).slice(0, 200);
         throw new Error(result.message);
       }
-      this.#setSendOk(true); this.state = 'pronta'; this.message = null;
+      this.#setSendState('ok'); this.state = 'pronta'; this.message = null;
       this.#record(job, label, 'inviata', result.message || null);
       this.log('INFO', `Etichetta ${job.id} inviata alla coda «${this.config.queue}» (lotto ${label.lotText}, scadenza ${label.expiryText}, IDENT. ${job.ident}).`);
     } catch (error) {
@@ -170,10 +186,15 @@ export class LabelPrinter {
         const r = await this.#send({ action: 'Stato', queue: this.config.queue, waitMs: this.config.queueWaitMs, timeoutMs: this.config.sendTimeoutMs });
         const queueReady = r.ok && /^PRONTA$/.test(r.message);
         // La coda di Windows pronta non dice che la Zebra è accesa: vale l'esito dell'ultima etichetta inviata.
-        if (queueReady && this.sendOk === true) { this.state = 'pronta'; this.message = null; }
-        else if (queueReady && this.sendOk === false) { this.state = 'non-raggiungibile'; this.message = 'L’ultima etichetta è rimasta nella coda di Windows: controllare che la Zebra sia accesa e collegata. Si riprova con la prossima.'; }
+        if (queueReady && this.sendState === 'ok') { this.state = 'pronta'; this.message = null; }
+        else if (queueReady && this.sendState) { this.state = this.sendState; this.message = 'L’ultima etichetta non è stata stampata (vedi «Ultima etichetta»): controllare la Zebra e la coda di Windows. Si riprova con la prossima.'; }
         else if (queueReady) { this.state = 'da-verificare'; this.message = 'Coda di Windows libera; la stampante si conferma con la prima etichetta.'; }
-        else { this.state = r.ok ? 'errore' : 'non-raggiungibile'; this.message = (r.message || 'Stampante non disponibile.').slice(0, 200); }
+        else {
+          // Etichette del ponte rimaste da un invio interrotto e tolte dalla coda: l'ultima non è stampata.
+          if (r.ok && /tolte dalla coda/.test(r.message)) this.#setSendState('non-raggiungibile');
+          this.state = r.ok ? (this.sendState === 'non-raggiungibile' && /tolte dalla coda/.test(r.message) ? 'non-raggiungibile' : 'errore') : 'non-raggiungibile';
+          this.message = (r.message || 'Stampante non disponibile.').slice(0, 200);
+        }
       } catch (error) { this.state = 'errore'; this.message = `Cartella dei modelli non leggibile: ${error.code ?? error.message}`.slice(0, 200); }
       finally { this.checking = false; }
     })();
