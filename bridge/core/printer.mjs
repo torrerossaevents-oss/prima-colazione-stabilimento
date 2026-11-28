@@ -186,7 +186,8 @@ export class LabelPrinter {
         this.message = String(result.message).slice(0, 200);
         throw new Error(result.message);
       }
-      this.#setSendState('ok'); this.state = 'pronta'; this.message = null;
+      // Invio riuscito: stampa-raw.ps1 parte solo con la coda senza lavori in attesa, quindi nessuna etichetta del ponte è ferma lì.
+      this.#setSendState('ok'); this.#setSuspect(null); this.state = 'pronta'; this.message = null;
       this.lastSentAt = new Date(this.now()).toISOString(); this.store.setState('labelLastSentAt', this.lastSentAt);
       this.#record(job, label, 'inviata', result.message || null);
       this.log('INFO', `Etichetta ${job.id} inviata alla coda «${this.config.queue}» (lotto ${label.lotText}, scadenza ${label.expiryText}, IDENT. ${job.ident}).`);
@@ -212,7 +213,8 @@ export class LabelPrinter {
       try {
         this.templates = (await readdir(this.config.templatesDir)).filter(f => f.toLowerCase().endsWith('.zpl')).length;
         if (this.config.mode !== 'automatica') { this.state = 'pronta'; this.message = null; return; }
-        const r = await this.#send({ action: 'Stato', queue: this.config.queue, waitMs: this.config.queueWaitMs, timeoutMs: this.config.sendTimeoutMs });
+        // Lo stato ora può togliere e ricontrollare lavori rimasti (fino a 5 s) dopo l'avvio di PowerShell: tempo largo.
+        const r = await this.#send({ action: 'Stato', queue: this.config.queue, waitMs: this.config.queueWaitMs, timeoutMs: Math.max(this.config.sendTimeoutMs ?? 20_000, 20_000) + 10_000 });
         const queueReady = r.ok && /^PRONTA$/.test(r.message);
         // Coda senza lavori del ponte (PRONTA, o «lavori del ponte 0»): l'avviso fisso dell'etichetta ferma si toglie.
         if (r.ok && this.queueSuspect && (queueReady || /lavori del ponte 0\b/.test(r.message))) this.#setSuspect(null);
