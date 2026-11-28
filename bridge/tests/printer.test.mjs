@@ -27,7 +27,8 @@ async function setup(t, { mode = 'automatica', sender } = {}) {
   return { sim, sent, dataDir, log: () => readFileSync(join(dataDir, 'log', 'ponte.log'), 'utf8') };
 }
 const label = (sim, job, extra = {}) => ({ templateId: 'prova', status: 'ok', zplFile: 'PROVA__CORNETTO.zpl', zplSha256: SHA, lotText: '261128', expiryText: '28/11/2027', ident: job?.ident ?? '63/1', auto: true, job, ...extra });
-const job = (sim, n, ident = '63/1', ttl = 600_000) => ({ id: `S1:${n}`, kind: n === 1 ? 'avvio' : 'ident', at: new Date(sim.clock.t).toISOString(), notAfter: new Date(sim.clock.t + ttl).toISOString(), ident });
+// Le scadenze sono in ora del gestionale: il gestionale finto risponde con l'ora vera (serverTime), non con l'orologio simulato.
+const job = (sim, n, ident = '63/1', ttl = 600_000) => ({ id: `S1:${n}`, kind: n === 1 ? 'avvio' : 'ident', at: new Date().toISOString(), notAfter: new Date(Date.now() + ttl).toISOString(), ident });
 const settle = () => new Promise(r => setTimeout(r, 30));
 
 test('configurazione: senza blocco printer la stampa è spenta; modalità e coda controllate', () => {
@@ -72,7 +73,8 @@ test('invio scaduto o modello cambiato: niente stampa, allarme nel log', async t
 });
 
 test('stampante bloccata: il conteggio e la chiusura vanno avanti lo stesso', async t => {
-  const { sim, log } = await setup(t, { sender: () => new Promise(() => {}) }); // non risponde mai
+  const calls = [];
+  const { sim, log } = await setup(t, { sender: a => { calls.push(a.action); return new Promise(() => {}); } }); // non risponde mai
   await sim.cycle();
   sim.gestionale.openSession({ id: 'S1', productCode: 'C1', lotCode: '261128', startedAt: new Date(sim.clock.t).toISOString(), label: label(sim, job(sim, 1)) });
   await sim.cycle(1, 1100);
@@ -83,6 +85,7 @@ test('stampante bloccata: il conteggio e la chiusura vanno avanti lo stesso', as
   assert.equal(sim.service.store.session('S1').status, 'chiusa');
   assert.equal(sim.service.store.session('S1').cartons, 25);
   assert.doesNotMatch(log(), /Ciclo non completato/);
+  assert.ok(calls.includes('Invia') || calls.includes('Stato'), 'la stampante è stata davvero chiamata (e non risponde)');
 });
 
 test('anteprima: etichetta composta su file, nessun invio', async t => {
@@ -95,5 +98,37 @@ test('anteprima: etichetta composta su file, nessun invio', async t => {
   const dir = join(dataDir, 'etichette');
   assert.ok(existsSync(dir) && readdirSync(dir).length === 1);
   assert.ok(readFileSync(join(dir, readdirSync(dir)[0]), 'utf8').includes('^FD261128^FS'));
-  assert.equal(sim.gestionale.heartbeats.at(-1)?.printer?.lastJob?.result ?? 'anteprima', 'anteprima');
+  await sim.cycle(1, 31_000);
+  assert.equal(sim.gestionale.heartbeats.at(-1).printer.lastJob.result, 'anteprima');
+});
+
+test('orologio del PC sbagliato: conta l’ora del gestionale; errore prima dell’invio: si riprova', async t => {
+  const { sim, sent, log } = await setup(t);
+  await sim.cycle();
+  const tdir = join(sim.config.printer.templatesDir);
+  const file = join(tdir, 'PROVA__CORNETTO.zpl');
+  const original = readFileSync(file, 'utf8');
+  writeFileSync(file, original.replace('CORNETTO PROVA', 'CORNETTO MODIFICATO'), 'utf8'); // modello cambiato: impronta diversa
+  sim.gestionale.openSession({ id: 'S1', productCode: 'C1', lotCode: '261128', startedAt: new Date(sim.clock.t).toISOString(), label: label(sim, job(sim, 1)) });
+  await sim.cycle(1, 1100); await settle();
+  assert.equal(sent.length, 0); assert.match(log(), /diverso da quello del catalogo/);
+  writeFileSync(file, original, 'utf8'); // rimesso a posto: il prossimo giro stampa
+  await sim.cycle(1, 1100); await settle();
+  assert.equal(sent.length, 1, 'un errore prima dell’invio si riprova finché vale l’invio');
+  assert.equal((log().match(/diverso da quello del catalogo/g) ?? []).length, 1, 'allarme scritto una volta sola');
+});
+
+test('blocco printer non valido: il ponte parte lo stesso con la stampa spenta', () => {
+  assert.throws(() => validatePrinter({ mode: 'automatica', templatesDir: 'C:\\x', queue: '-Azione' }), /printer\.queue/);
+  assert.equal(validatePrinter({ mode: 'anteprima', templatesDir: 'C:\\x', queue: null }).mode, 'anteprima', 'queue null del modello 24ce');
+});
+
+test('servizio con blocco printer sbagliato: parte, conta, e scrive l’allarme', async t => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'ponte-stampa-errata-'));
+  const sim = await createSimulation({ dataDir, patch: c => ({ ...c, printer: { mode: 'automatica' } }) });
+  sim.start();
+  t.after(async () => { await sim.close(); rmSync(dataDir, { recursive: true, force: true }); });
+  assert.equal(sim.service.printer.config.mode, 'spenta');
+  await sim.cycle(); sim.cartons(3); await sim.cycle();
+  assert.match(readFileSync(join(dataDir, 'log', 'ponte.log'), 'utf8'), /Blocco printer di ponte\.local\.json non valido/);
 });

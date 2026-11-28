@@ -76,3 +76,32 @@ test('lettura dei comandi: ^A con il font, dati di ^FD fino a ^FS', () => {
   assert.deepEqual(t.map(x => [x.cmd, x.params]), [['XA', ''], ['FT', '1,2'], ['A', '0I,48,48'], ['FD', 'a,b'], ['FS', ''], ['XZ', '']]);
   assert.throws(() => checkBlock('^XA^FDx'), ZplError);
 });
+
+test('revisione del 28/11: comandi nascosti, quantità, orologio, indicatori e codifica rifiutati', () => {
+  const ok = { lotText: '261128', expiryText: '28/11/2027', ident: '72' };
+  const variant = (from, to) => FILE.replace(from, to);
+  const cases = [
+    ['^FDCORNETTO PROVA^FS', '^FDCORNETTO^MTD^PR14^FS', '^ nel testo di un campo'],
+    ['^FDCORNETTO PROVA^FS', '^FDC~JR~PS^FS', '~ nel testo di un campo'],
+    ['^FDCORNETTO PROVA^FS', '^FDx^fs^MTD^FT1,1^FDy^FS', '^fs minuscolo seguito da un comando'],
+    ['^PQ1,0,1,Y', '^PQ50,0,1,Y', 'quantità 50'],
+    ['^PQ1,0,1,Y', '^PQ1,0,1,Y^PQ1', 'due ^PQ'],
+    ['^LS0', '^LS0^XZ^XA', '^XZ in mezzo'],
+    ['^FT1023,111^A0I,48,48^FH\\', '^FT1023,111^A0I,48,48^FH/', 'indicatore di ^FH diverso'],
+    ['^LS0', '^LS0^CI0,36,65', 'rimappatura con ^CI'],
+    ['^LS0', '^LS0^PR14,14', 'velocità ^PR'],
+    ['^FD{d/{m/{Y^FS', '^FD%d/%m/%Y^FS', 'orologio primario (data di oggi)'],
+    ['^FD{d/{m/{Y^FS', '^FDScad. {d/{m/{Y^FS', 'testo accanto alla scadenza'],
+    ['CORNETTO PROVA', 'CORNETTO � PROVA', 'byte non UTF-8'],
+  ];
+  for (const [from, to, why] of cases) assert.throws(() => composeLabel(variant(from, to), ok), ZplError, why);
+  for (const ident of ['   ', ' 63', '63 ', null, 42]) assert.throws(() => composeLabel(FILE, { ...ok, ident }), ZplError, `IDENT. ${JSON.stringify(ident)}`);
+});
+
+test('caratteri UTF-8 diretti sotto ^CI28 e IDENT. nella stessa scritta: composti correttamente', () => {
+  const raw = FILE.replace('Conservare a -18\\C2\\B0C', 'Conservare a -18°C · è conforme');
+  const out = composeLabel(raw, { lotText: '261128', expiryText: '28/11/2027', ident: '72' });
+  assert.ok(out.includes('Conservare a -18°C · è conforme'));
+  const inline = FILE.replace('^FT1180,54^A0I,48,48^FH\\^CI28^FDIDENT.^FS^CI27\r\n^FT1056,54^A0I,48,48^FH\\^CI28^FD63/1^FS^CI27', '^FT1180,54^A0I,48,48^FH\\^CI28^FDIDENT. 63/1^FS^CI27');
+  assert.ok(composeLabel(inline, { lotText: '261128', expiryText: '28/11/2027', ident: '66 PAST.' }).includes('^FDIDENT. 66 PAST.^FS'));
+});

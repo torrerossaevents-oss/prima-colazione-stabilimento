@@ -14,13 +14,15 @@
  */
 
 /** Comandi ammessi nel blocco dell'etichetta (^ seguito da due lettere; ^A con il carattere del font). */
-export const ALLOWED = Object.freeze(new Set(['XA', 'XZ', 'MM', 'PW', 'LL', 'LS', 'LH', 'LT', 'FT', 'FO', 'A', 'FH', 'CI', 'FD', 'FS', 'FP', 'FB', 'FW', 'BY', 'BE', 'BC', 'B3', 'GB', 'PQ', 'PR', 'SL', 'SO', 'FC', 'CF']));
+// Solo i comandi trovati nei 101 modelli veri (verifica del PC del reparto, 28/11/2026) più posizione e riquadri:
+// niente ^PR, ^LT, ^LH, ^CF, che cambiano impostazioni della stampante fino allo spegnimento.
+export const ALLOWED = Object.freeze(new Set(['XA', 'XZ', 'MM', 'PW', 'LL', 'LS', 'FT', 'FO', 'A', 'FH', 'CI', 'FD', 'FS', 'FP', 'FB', 'BY', 'BE', 'GB', 'PQ', 'SL', 'SO', 'FC']));
 /** Comandi che non devono mai partire dal ponte: salvano o cambiano la stampante, o caricano oggetti. */
 export const FORBIDDEN = Object.freeze(['JU', 'JS', 'JM', 'JZ', 'DF', 'XF', 'XG', 'IM', 'DG', 'DY', 'CC', 'CT', 'CD', 'HZ', 'ID', 'JB', 'KD', 'KN', 'MT', 'MN', 'NC', 'ND', 'NI', 'NS', 'PO', 'PM', 'SC', 'SD', 'SE', 'SI', 'SZ', 'TO', 'WD']);
 
 const BOM = '﻿';
 /** Valori ammessi per i campi sostituiti: niente ^, ~, \ o caratteri di controllo. */
-export const IDENT_PATTERN = /^[A-Za-z0-9À-ÖØ-öø-ÿ .\/-]{1,8}$/;
+export const IDENT_PATTERN = /^(?=.{1,8}$)[A-Za-z0-9À-ÖØ-öø-ÿ.\/-](?:[A-Za-z0-9À-ÖØ-öø-ÿ .\/-]*[A-Za-z0-9À-ÖØ-öø-ÿ.\/-])?$/;
 const LOT_PATTERN = /^\d{6}$/;
 const EXPIRY_PATTERN = /^\d{2}\/\d{2}\/\d{4}$/;
 
@@ -61,8 +63,9 @@ export function tokenize(block) {
     const paramsFrom = isFont ? i + 2 : i + 3;
     let end;
     if (cmd === 'FD' || cmd === 'FV') {
-      end = block.indexOf('^FS', paramsFrom);
-      if (end < 0) fail('campo-aperto', 'Campo ^FD senza ^FS.');
+      const m = /\^FS/i.exec(block.slice(paramsFrom));
+      if (!m) fail('campo-aperto', 'Campo ^FD senza ^FS.');
+      end = paramsFrom + m.index;
     } else {
       end = paramsFrom;
       while (end < block.length && block[end] !== '^' && block[end] !== '~') end++;
@@ -78,12 +81,19 @@ export function tokenize(block) {
 export function checkBlock(block) {
   const tokens = tokenize(block);
   if (tokens[0]?.cmd !== 'XA' || tokens.at(-1)?.cmd !== 'XZ') fail('forma', 'Il blocco deve iniziare con ^XA e finire con ^XZ.');
-  for (const t of tokens) {
+  tokens.forEach((t, i) => {
+    if ((t.cmd === 'XA' && i !== 0) || (t.cmd === 'XZ' && i !== tokens.length - 1)) fail('forma', '^XA o ^XZ in mezzo al blocco: più etichette in un invio.');
+    // Nei dati di un campo ^ e ~ sarebbero comandi per la Zebra: ZebraDesigner li scrive sempre come \5E e \7E.
+    if ((t.cmd === 'FD' || t.cmd === 'FV') && /[\^~]/.test(t.params)) fail('comando-nascosto', 'Carattere ^ o ~ dentro il testo di un campo.');
+    if (t.cmd === 'FH' && t.params !== '' && t.params !== '\\') fail('formato', `Indicatore di ^FH diverso da \\: ${t.params}.`);
+    if (t.cmd === 'CI' && !['27', '28'].includes(t.params.trim())) fail('formato', `Codifica ^CI${t.params} diversa da quelle dei modelli.`);
+    if (t.cmd === 'PQ' && !/^1(,0,1,Y)?$/i.test(t.params.trim())) fail('quantita', `Quantità ^PQ${t.params}: l'etichetta deve essere una sola, come oggi.`);
     if (t.cmd.startsWith('~')) fail('comando-vietato', `Comando ${t.cmd} non ammesso nell'etichetta.`);
     if (FORBIDDEN.includes(t.cmd)) fail('comando-vietato', `Comando ^${t.cmd} non ammesso nell'etichetta.`);
     if (!ALLOWED.has(t.cmd)) fail('comando-sconosciuto', `Comando ^${t.cmd} non previsto nei modelli.`);
     if (t.cmd === 'MM' && t.params.trim().toUpperCase() !== 'T') fail('modalita', `Modalità ^MM${t.params} diversa da quella di oggi (^MMT).`);
-  }
+  });
+  if (tokens.filter(t => t.cmd === 'PQ').length !== 1) fail('quantita', 'Serve un solo ^PQ1 nell’etichetta.');
   return tokens;
 }
 
@@ -106,6 +116,7 @@ export function fields(tokens) {
  */
 export function analyzeTemplate(text) {
   const problems = [];
+  if (text.includes('\uFFFD')) problems.push('Il modello contiene byte non UTF-8: va riestratto da ZebraDesigner.');
   let blocks = [];
   try { blocks = splitBlocks(text); } catch (e) { return { ok: false, problems: [e.message] }; }
   const settings = blocks.filter(b => /\^JU/i.test(b));
@@ -119,6 +130,8 @@ export function analyzeTemplate(text) {
   const lot = all.filter(f => !f.clock && LOT_PATTERN.test(f.data));
   if (lot.length !== 1) problems.push(`Campi lotto di 6 cifre: ${lot.length} (atteso 1).`);
   const clock = all.filter(f => f.clock);
+  // Solo l'orologio secondario con lo spostamento della scadenza, senza altro testo nel campo.
+  for (const f of clock) if (!/^\{d\/\{m\/\{Y$/.test(f.data)) problems.push(`Campo con l'orologio diverso dalla scadenza attesa: «${f.data}».`);
   const fixedDate = all.filter(f => !f.clock && /^\d{2}\/\d{2}\/\d{2,4}$/.test(f.data));
   let expiry = null;
   if (clock.length === 1) expiry = { kind: 'orologio', field: clock[0] };
@@ -151,7 +164,7 @@ const replaceAt = (text, from, to, value) => text.slice(0, from) + value + text.
 export function composeLabel(text, { lotText, expiryText, ident }) {
   if (!LOT_PATTERN.test(String(lotText))) fail('valore', 'Lotto non valido per l’etichetta (6 cifre AAMMGG).');
   if (!EXPIRY_PATTERN.test(String(expiryText))) fail('valore', 'Scadenza non valida per l’etichetta (gg/mm/aaaa).');
-  if (!IDENT_PATTERN.test(String(ident))) fail('valore', 'IDENT. non valido per l’etichetta (al massimo 8 tra lettere, cifre, spazio, / . -).');
+  if (typeof ident !== 'string' || !IDENT_PATTERN.test(ident)) fail('valore', 'IDENT. non valido per l’etichetta (al massimo 8 tra lettere, cifre, spazio, / . -).');
   const a = analyzeTemplate(text);
   if (!a.ok) fail('modello', 'Modello non utilizzabile: ' + a.problems.join(' '));
   // Sostituzioni dall'ultima alla prima posizione, così gli indici restano validi.

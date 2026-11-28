@@ -19,6 +19,13 @@ try {
   $text = [System.Text.Encoding]::UTF8.GetString($bytes)
   if (-not $text.StartsWith('^XA') -or -not $text.TrimEnd().EndsWith('^XZ')) { throw 'Il file non e'' un''etichetta ZPL composta dal ponte.' }
   if ($text -match '\^JU|~J|\^DF|\^XF|~DG|~SD|\^MT') { throw 'Comando di impostazione nel file: invio rifiutato.' }
+  # Prima di inviare: stampante pronta e coda vuota. Un'etichetta non deve restare in attesa e uscire piu' tardi,
+  # magari a lavorazione gia' cambiata.
+  $printer = Get-Printer -Name $Coda
+  $status = [string]$printer.PrinterStatus
+  if ($status -ne 'Normal') { throw ("Stampante non pronta (stato {0}): etichetta non inviata." -f $status) }
+  $pending = @(Get-PrintJob -PrinterName $Coda -ErrorAction SilentlyContinue).Count
+  if ($pending -gt 0) { throw ("Nella coda ci sono {0} lavori in attesa: etichetta non inviata, per non stamparla in ritardo." -f $pending) }
   Add-Type -TypeDefinition @"
 using System;
 using System.ComponentModel;

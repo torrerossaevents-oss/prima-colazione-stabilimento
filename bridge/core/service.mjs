@@ -88,6 +88,7 @@ export class BridgeService {
 
   #logResume() {
     const tag = this.config.mode === 'simulazione' ? 'SIMULAZIONE' : 'IMPIANTO';
+    if (this.config.printer?.error) this.log('ALLARME', `Blocco printer di ponte.local.json non valido: ${this.config.printer.error} La stampa delle etichette resta spenta; il conteggio funziona.`);
     this.log('INFO', `Avvio servizio ponte ${BRIDGE_VERSION} — modalità ${tag}, linea ${this.config.line}. Scritture sul PLC: ${this.config.plc.writesEnabled ? 'abilitate' : 'disabilitate'}.`);
     const session = this.store.openSession();
     const queue = this.store.counts()['in-coda'];
@@ -189,7 +190,7 @@ export class BridgeService {
     }
     const remote = result.activeSession;
     // L'etichetta parte anche se il LOGO! non si legge: la stampa non dipende dal conteggio.
-    this.printer.offer(remote);
+    this.printer.offer(remote, result.serverTime);
     const local = this.store.openSession();
     if (local && remote?.id !== local.id) {
       this.store.stopFollowing(local.id, 'lavorazione-non-attiva-sul-gestionale');
@@ -374,6 +375,7 @@ export class BridgeService {
     if (!this.store) return;
     try { this.#writeStatus(); } catch { /* stato non essenziale */ }
     this.log('INFO', message);
+    this.printer?.stop();
     this.store.close();
     this.store = null;
     this.releaseLock();
