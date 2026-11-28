@@ -137,9 +137,11 @@ else {
   await chip('Ponte agganciato').getByText('Nessuna lavorazione').waitFor();
   await chip('LOGO! raggiungibile').getByText('Sì').waitFor();
   assert.match(await chip('Ultimo segnale del ponte').innerText(), /\d{2}:\d{2}:\d{2}\s+\d+ s fa/);
+  await post({ type: 'labels.import', labels: [{ id: 'prova-linea', folder: 'PROVA', name: 'LINEA PROVA.nlbl', codes: [code], status: 'ok', zplFile: 'PROVA__LINEA.zpl', zplSha256: 'b'.repeat(64) }] });
   await post({ type: 'production.start', code, operator: 'Operatore prova', ident: '63/1', counting: 'device' });
   await pc.getByRole('button', { name: 'Aggiorna' }).click();
   await chip('Ponte agganciato').getByText('No').waitFor();
+  await pc.getByText('Etichetta LINEA PROVA.nlbl (PROVA): stampa automatica spenta').waitFor();
   const run = (await api()).state.sessions.find(s => s.status === 'active');
   const t0 = Date.now();
   await beat({ id: run.id, cartons: 37 }, { queueLength: 2, plc: { reachable: false, lastReadAt: new Date().toISOString() } });
@@ -148,6 +150,10 @@ else {
   await chip('Ponte agganciato').getByText('Sì').waitFor();
   await chip('LOGO! raggiungibile').getByText('No').waitFor();
   await chip('Eventi in coda').getByText('2').waitFor();
+  await beat({ id: run.id, cartons: 38 }, { bridgeVersion: '1.4.0', printer: { mode: 'anteprima', state: 'pronta', message: null, templates: 101, lastJob: { id: run.id + ':1', at: new Date().toISOString(), result: 'anteprima', message: null, lotText: run.lotCode, ident: '63/1' } } });
+  await chip('Etichettatrice').getByText('Pronta (solo anteprima)').waitFor({ timeout: 9_000 });
+  await chip('Ultima etichetta').getByText(new RegExp(`anteprima, non stampata · lotto ${run.lotCode} · IDENT. 63/1`)).waitFor();
+  log('etichettatrice nello stato del ponte: pronta in anteprima, ultima etichetta con lotto e IDENT.');
   const head = await pc.locator('.ipad-run-head').innerText();
   for (const v of [run.productCode, run.productName, run.lotCode, run.expiry.split('-').reverse().join('/')]) assert.ok(head.includes(v), `in grande: ${v}`);
   const sizes = await pc.evaluate(() => { const px = s => parseFloat(getComputedStyle(document.querySelector(s)).fontSize); return { count: px('.ipad-count-n'), name: px('.ipad-run-head h1'), lot: px('.ipad-facts dd'), chip: px('.line-status-grid dd') }; });
@@ -158,7 +164,7 @@ else {
   log('PC del reparto: prodotto, lotto, scadenza e cartoni in grande; agganciato sì, LOGO! no, 2 eventi in coda');
   // iPad: stessa pagina, dimensioni di prima.
   const tablet = await (await wide.newContext({ viewport: { width: 1180, height: 820 }, hasTouch: true })).newPage();
-  await tablet.goto(base + '/linea'); await tablet.locator('.ipad-count-n', { hasText: '37' }).waitFor({ timeout: 8_000 });
+  await tablet.goto(base + '/linea'); await tablet.locator('.ipad-count-n', { hasText: '38' }).waitFor({ timeout: 8_000 });
   assert.equal(await tablet.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.ipad-count-n')).fontSize)), 96, 'iPad: numero come prima');
   const smallTablet = await tablet.evaluate(() => [...document.querySelectorAll('button, input')].filter(b => { const r = b.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.height < 44 && b.type !== 'checkbox'; }).length);
   assert.equal(smallTablet, 0, 'iPad: pulsanti di almeno 44 px');

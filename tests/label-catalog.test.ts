@@ -1,0 +1,108 @@
+/**
+ * Etichette Zebra, parte del gestionale (decisioni di Teo del 28/11/2026): catalogo dei modelli (solo riferimenti),
+ * stampa automatica spenta di default, etichetta fissata nella lavorazione, invio a ogni cambio di IDENT.,
+ * dati per il ponte nella GET e stato della stampante nel heartbeat. Solo modelli PROVA inventati.
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { activeSession, applyAction, cleanLabels, initialState, labelsFor, type Action, type Context, type LabelTemplate, type State } from '../lib/domain.ts';
+import { canRecord } from '../lib/permissions.ts';
+import { loadRoute, setEnv, sqliteDb } from './helpers/d1.ts';
+
+let seq = 0;
+const NOW = '2026-11-28T08:00:00.000Z';
+const act = (s: State, a: Action, extra: Context = {}, now = NOW) => applyAction(s, a, { now, id: () => 'id-' + (++seq), devicesEnabled: true, ...extra });
+const sha = (c: string) => c.repeat(64);
+const catalog: LabelTemplate[] = [
+  { id: 'prova-cornetto', folder: 'PROVA CORNETTI', name: 'CORNETTO PROVA.nlbl', codes: ['c1'], status: 'ok', zplFile: 'PROVA__CORNETTO.zpl', zplSha256: sha('a'), nlblSha256: sha('b'), expiryMonths: 12 },
+  { id: 'prova-bloccata', folder: 'PROVA', name: 'BLOCCATA PROVA.nlbl', codes: ['B1'], status: 'bloccata', warnings: ['codice di un altro prodotto'] },
+];
+const base = (print = false) => {
+  let s = act(initialState(), { type: 'product.add', product: { code: 'C1', name: 'Cornetto PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
+  s = act(s, { type: 'product.add', product: { code: 'B1', name: 'Bloccata PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
+  s = act(s, { type: 'labels.import', labels: catalog });
+  if (print) s = act(s, { type: 'settings.update', settings: { labelPrint: 'automatica' } });
+  return s;
+};
+const start = (s: State, code = 'C1', counting: 'device' | 'manual' = 'device', extra = {}) => act(s, { type: 'production.start', code, operator: 'Operatore prova', ident: '63/1', counting, ...extra });
+
+test('catalogo: solo riferimenti validi, nessun comando ZPL, riservato all’amministrazione', () => {
+  assert.equal(cleanLabels(catalog).length, 2);
+  assert.throws(() => cleanLabels([{ ...catalog[0], zplFile: '../segreti.zpl' }]), /file ZPL non valido/);
+  assert.throws(() => cleanLabels([{ ...catalog[0], zplFile: 'C:\\\\x.zpl' }]), /file ZPL non valido/);
+  assert.throws(() => cleanLabels([{ ...catalog[0], zplSha256: 'xyz' }]), /impronta/);
+  assert.throws(() => cleanLabels([{ ...catalog[0], zplFile: undefined }]), /richiede file ZPL/);
+  assert.throws(() => cleanLabels([{ ...catalog[0], name: '^XA^JUS^XZ' }]), /comandi ZPL/);
+  assert.throws(() => cleanLabels([catalog[0], catalog[0]]), /ripetuto/);
+  assert.throws(() => cleanLabels(Array.from({ length: 401 }, (_, i) => ({ ...catalog[1], id: 'x' + i }))), /al massimo 400/);
+  assert.equal(canRecord('laboratorio', 'labels.import'), false);
+  assert.equal(labelsFor(base(), ' c1 ')[0].id, 'prova-cornetto', 'codice confrontato senza spazi e maiuscole');
+});
+
+test('stampa automatica spenta di default: etichetta fissata nella lavorazione, nessun invio', () => {
+  const s = start(base());
+  const label = activeSession(s)!.label!;
+  assert.deepEqual([label.templateId, label.lotText, label.expiryText, label.ident, label.auto, label.jobs.length], ['prova-cornetto', '261128', '28/11/2027', '63/1', false, 0]);
+  assert.equal(base().settings?.labelPrint, undefined);
+});
+
+test('stampa accesa: un invio all’avvio e uno a ogni cambio di IDENT.; mai per lavorazioni manuali o modelli bloccati', () => {
+  let s = start(base(true));
+  const id = activeSession(s)!.id;
+  assert.deepEqual(activeSession(s)!.label!.jobs.map(j => [j.id, j.kind, j.ident]), [[`${id}:1`, 'avvio', '63/1']]);
+  assert.equal(activeSession(s)!.label!.jobs[0].notAfter, '2026-11-28T08:10:00.000Z', 'non si stampa dopo 10 minuti');
+  s = act(s, { type: 'production.ident', sessionId: id, ident: '72' }, {}, '2026-11-28T09:00:00.000Z');
+  assert.deepEqual(activeSession(s)!.label!.jobs.map(j => [j.kind, j.ident]), [['avvio', '63/1'], ['ident', '72']]);
+  assert.equal(activeSession(s)!.label!.ident, '72');
+  assert.match(s.audit.at(-1)!.detail, /Etichetta aggiornata inviata/);
+  assert.equal(start(base(true), 'C1', 'manual').sessions[0].label!.auto, false, 'lavorazione manuale: il ponte non la vede');
+  const blocked = start(base(true), 'B1').sessions[0].label!;
+  assert.deepEqual([blocked.status, blocked.auto, blocked.jobs.length], ['bloccata', false, 0]);
+  // Spegnere la stampa dopo l'avvio non cambia la lavorazione in corso; vale per le successive.
+  const off = act(s, { type: 'settings.update', settings: { labelPrint: 'spenta' } });
+  assert.equal(off.settings?.labelPrint, undefined);
+});
+
+test('etichetta scelta tra quelle abbinate; un modello di un altro articolo è rifiutato', () => {
+  assert.equal(start(base(), 'C1', 'device', { labelId: 'prova-cornetto' }).sessions[0].label!.templateId, 'prova-cornetto');
+  assert.throws(() => start(base(), 'C1', 'device', { labelId: 'prova-bloccata' }), /non abbinata/);
+  assert.equal(start(act(initialState(), { type: 'product.add', product: { code: 'C1', name: 'Cornetto PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } })).sessions[0].label, undefined, 'senza catalogo nessuna etichetta');
+});
+
+test('ponte: la GET porta l’etichetta e l’ultimo invio; il heartbeat porta lo stato della stampante; il ponte vecchio resta valido', async () => {
+  const t = await sqliteDb(); setEnv(t.db);
+  const origin = 'http://127.0.0.1'; const admin = { 'oai-authenticated-user-id': 'admin-prova', 'content-type': 'application/json' };
+  type Route = { GET: (r: Request) => Promise<Response>; POST: (r: Request) => Promise<Response> };
+  const workspace = await loadRoute<Route>('app/api/workspace/route.ts');
+  const devices = await loadRoute<Route>('app/api/devices/route.ts');
+  const production = await loadRoute<Route>('app/api/devices/production/route.ts');
+  const live = await loadRoute<Route>('app/api/workspace/live/route.ts');
+  let version = 0;
+  const post = async (action: Action) => { const res = await workspace.POST(new Request(origin + '/api/workspace', { method: 'POST', headers: { ...admin, origin }, body: JSON.stringify({ action, expectedVersion: version, requestId: 'req-' + crypto.randomUUID() }) })); const body = await res.json() as { version: number; state: State; error?: string }; assert.equal(res.status, 200, body.error); version = body.version; return body.state; };
+  try {
+    await post({ type: 'product.add', product: { code: 'C1', name: 'Cornetto PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
+    await post({ type: 'labels.import', labels: catalog });
+    await post({ type: 'settings.update', settings: { labelPrint: 'automatica' } });
+    const created = await (await devices.POST(new Request(origin + '/api/devices', { method: 'POST', headers: { ...admin, origin }, body: '{"op":"create","name":"PC prova"}' }))).json() as { token: string };
+    const bearer = { authorization: 'Bearer ' + created.token, 'content-type': 'application/json' };
+    const state = await post({ type: 'production.start', code: 'C1', operator: 'Operatore prova', ident: '63/1', counting: 'device' });
+    const read = async () => (await (await production.GET(new Request(origin + '/api/devices/production', { headers: bearer }))).json()) as { activeSession: { label?: { zplFile: string; zplSha256: string; lotText: string; expiryText: string; ident: string; auto: boolean; job: { id: string; ident: string } | null } } };
+    let got = (await read()).activeSession.label!;
+    assert.deepEqual([got.zplFile, got.zplSha256, got.lotText, got.expiryText, got.ident, got.auto, got.job?.id], ['PROVA__CORNETTO.zpl', sha('a'), state.sessions[0].lotCode, state.sessions[0].expiry.split('-').reverse().join('/'), '63/1', true, state.sessions[0].id + ':1']);
+    await post({ type: 'production.ident', sessionId: state.sessions[0].id, ident: '72' });
+    got = (await read()).activeSession.label!;
+    assert.deepEqual([got.ident, got.job?.ident, got.job?.id], ['72', '72', state.sessions[0].id + ':2']);
+    // Heartbeat del ponte 1.3.1 (senza stampante) e del ponte nuovo (con stampante).
+    const beat = (extra: object) => production.POST(new Request(origin + '/api/devices/production', { method: 'POST', headers: bearer, body: JSON.stringify({ eventId: 'hb_' + crypto.randomUUID(), type: 'heartbeat', at: new Date().toISOString(), bridgeVersion: '1.3.1', queueLength: 0, plc: { reachable: true, lastReadAt: new Date().toISOString() }, session: null, ...extra }) }));
+    assert.equal((await beat({})).status, 200);
+    type LiveBody = { live: { printer: { mode: string; state: string; templates: number; lastJob: Record<string, unknown> } | null; bridgeVersion: string } };
+    let liveBody = await (await live.GET(new Request(origin + '/api/workspace/live', { headers: admin }))).json() as LiveBody;
+    assert.equal(liveBody.live.printer, null, 'ponte 1.3.1: nessuno stato della stampante');
+    await t.db.prepare('UPDATE device_status SET last_seen_at = ?').bind('2000-01-01T00:00:00.000Z').run(); // oltre i 5 s tra due heartbeat
+    assert.equal((await beat({ bridgeVersion: '1.4.0', printer: { mode: 'anteprima', state: 'pronta', message: null, templates: 101, lastJob: { id: 'x:1', at: NOW, result: 'anteprima', lotText: '261128', ident: '72', extra: 'scartato' }, zpl: '^XA^JUS^XZ' } })).status, 200);
+    liveBody = await (await live.GET(new Request(origin + '/api/workspace/live', { headers: admin }))).json() as LiveBody;
+    const printer = liveBody.live.printer!;
+    assert.deepEqual([liveBody.live.bridgeVersion, printer.mode, printer.state, printer.templates, printer.lastJob.ident], ['1.4.0', 'anteprima', 'pronta', 101, '72']);
+    assert.ok(!JSON.stringify(liveBody).includes('^XA') && !('extra' in printer.lastJob), 'solo campi in elenco');
+  } finally { await t.close(); }
+});

@@ -32,6 +32,24 @@ Risposta `200`:
 
 `activeSession` è `null` se nessuna lavorazione è aperta, oppure se quella aperta è manuale (`source: "manual"`): il ponte non deve contare per una lavorazione manuale.
 
+### Etichetta (contratto 1.1, 28/11/2026)
+
+Dal 28/11/2026 `activeSession` può contenere `label`. Sono solo campi in più: il ponte 1.3.1 li ignora.
+
+```json
+"label": { "templateId": "…", "status": "ok", "zplFile": "….zpl", "zplSha256": "<64 hex>",
+           "lotText": "261128", "expiryText": "28/11/2027", "ident": "63/1", "auto": false,
+           "job": null }
+```
+
+- **Origine dei dati.** L'etichetta viene dal catalogo importato dall'amministrazione (Configurazione → Modelli di etichetta). È fissata nella lavorazione all'avvio e porta lotto, scadenza come testo e IDENT. attuale.
+- **Il modello resta sul PC del reparto.** `zplFile` e `zplSha256` indicano quale file usare e permettono al ponte di controllare che sia proprio quello; il testo ZPL non passa mai dal gestionale.
+- **`auto`** vale `true` solo se la stampa automatica era accesa all'avvio (`Settings.labelPrint = 'automatica'`, spenta di default), la lavorazione è contata dal ponte e il modello è `ok` o `avviso`.
+- **`job`** è l'ultimo invio da stampare, nella forma `{ id, kind: 'avvio' | 'ident', at, notAfter, ident }`:
+  - ce n'è uno all'avvio e uno nuovo a ogni cambio di IDENT.;
+  - il ponte lo stampa **una sola volta per `id`**, mai dopo `notAfter` (avvio + 10 minuti), e solo con la sua stampa accesa.
+- **Cosa non può fare il ponte.** Non avvia lavorazioni e non le modifica: il cambio di IDENT. lo fa una persona nel gestionale o nella pagina Linea.
+
 ## POST /api/devices/production
 
 Corpo JSON, massimo 16 kB. Ogni evento ha un `eventId` stabile (`[A-Za-z0-9_-]{8,128}`) generato e salvato dal ponte **prima** del primo invio; i ritentativi riusano lo stesso `eventId`.
@@ -57,6 +75,15 @@ Corpo JSON, massimo 16 kB. Ogni evento ha un `eventId` stabile (`[A-Za-z0-9_-]{8
   "plc": { "reachable": true, "lastReadAt": "…" }, "queueLength": 0,
   "session": { "id": "…", "cartons": 57 } }
 ```
+
+Dal ponte 1.4.0 il heartbeat può contenere il blocco facoltativo `printer`. Il server tiene solo i campi in elenco e scarta il resto:
+
+```json
+"printer": { "mode": "spenta|anteprima|automatica", "state": "pronta|non-raggiungibile|errore", "message": "…",
+             "templates": 101, "lastJob": { "id": "…", "at": "…", "result": "inviata|anteprima|errore", "message": "…", "lotText": "261128", "ident": "63/1" } }
+```
+
+La pagina Linea lo mostra come «Etichettatrice» e «Ultima etichetta». Con il ponte 1.3.1 il blocco manca e quei riquadri non compaiono.
 
 Il heartbeat **non** crea ricevute permanenti né versioni dello stato: il server aggiorna una sola riga per dispositivo (`device_status`). Il heartbeat non modifica lo stato operativo: aggiorna soltanto la riga di stato del dispositivo (ultimo contatto, PLC raggiungibile, coda, parziale in corso). Il sito mostra «dato non aggiornato» se l'ultimo contatto supera 90 secondi.
 
