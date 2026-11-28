@@ -51,5 +51,11 @@
   },
   "intervals": { "syncMs": 10000, "heartbeatMs": 30000 },
   "retry": { "baseMs": 5000, "maxMs": 300000 },
-  "log": { "maxBytes": 1048576, "files": 5 }
+  "log": { "maxBytes": 1048576, "files": 5 },
+  "printer": {
+    "_nota": "Etichettatrice (ponte 1.4.0): mode spenta (predefinito), anteprima (compone su file, non stampa) o automatica (solo dopo la prova finale a linea ferma). templatesDir = cartella dei modelli .zpl sul PC; queue = nome della coda di stampa di Windows.",
+    "mode": "spenta",
+    "templatesDir": null,
+    "queue": null
+  }
 }

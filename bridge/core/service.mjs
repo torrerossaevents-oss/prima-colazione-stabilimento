@@ -22,8 +22,9 @@ import { Transmitter } from './transmitter.mjs';
 import { createCounterState, observeCounter, partialOf } from './counter.mjs';
 import { RotatingLog } from './log.mjs';
 import { lockIsLive, lockText, parseLock } from './lock.mjs';
+import { LabelPrinter } from './printer.mjs';
 
-export const BRIDGE_VERSION = '1.3.1';
+export const BRIDGE_VERSION = '1.4.0';
 
 const heldLocks = new Set();
 
@@ -44,7 +45,7 @@ export function acquireLock(dataDir) {
 }
 
 export class BridgeService {
-  constructor({ config, token, access = null, dataDir, plc, now = Date.now, fetchImpl = globalThis.fetch, echo = false }) {
+  constructor({ config, token, access = null, dataDir, plc, now = Date.now, fetchImpl = globalThis.fetch, echo = false, labelSender }) {
     this.config = config;
     this.plc = plc;
     this.now = now;
@@ -62,6 +63,8 @@ export class BridgeService {
       store: this.store, baseUrl: config.server.baseUrl, token, access, timeoutMs: config.server.timeoutMs,
       retry: config.retry, now, fetchImpl, log: (level, message) => this.log(level, message),
     });
+    // Etichettatrice: modulo separato, il ciclo non aspetta mai la stampa (core/printer.mjs).
+    this.printer = new LabelPrinter({ config: config.printer ?? { mode: 'spenta' }, dataDir, store: this.store, log: (level, message) => this.log(level, message), now, ...(labelSender ? { sender: labelSender } : {}) });
     this.counter = this.store.getState('counter');
     this.closeRef = this.store.getState('closeRef');
     this.pendingClose = null;
@@ -184,8 +187,10 @@ export class BridgeService {
       this.log('ALLARME', `Il gestionale associa il token alla linea ${result.line}, la configurazione indica ${this.config.line}: nessuna lavorazione seguita.`);
       return;
     }
-    const local = this.store.openSession();
     const remote = result.activeSession;
+    // L'etichetta parte anche se il LOGO! non si legge: la stampa non dipende dal conteggio.
+    this.printer.offer(remote);
+    const local = this.store.openSession();
     if (local && remote?.id !== local.id) {
       this.store.stopFollowing(local.id, 'lavorazione-non-attiva-sul-gestionale');
       this.log('ALLARME', `La lavorazione ${local.id} non è più attiva sul gestionale: conservata in locale come «non seguita» (${partialOf(this.counter, this.modulo)} cartoni da verificare), non più contata.`);
@@ -297,6 +302,7 @@ export class BridgeService {
         plc: { reachable: this.conditions.plc === true, lastReadAt: this.lastReadAt === null ? null : new Date(this.lastReadAt).toISOString() },
         queueLength: this.store.counts()['in-coda'],
         session: session ? { id: session.id, cartons: partialOf(this.counter, this.modulo) } : null,
+        ...(this.printer.config.mode !== 'spenta' ? { printer: this.printer.status() } : {}),
       }, at);
       if (await this.transmitter.sendHeartbeat()) this.lastHeartbeatSentAt = at;
     }
@@ -318,6 +324,7 @@ export class BridgeService {
       lavorazione: session ? { id: session.id, stato: session.status, baseline: session.baseline,
         cartoni: partialOf(this.counter, this.modulo), anomalie: session.anomalies } : null,
       chiusuraInAttesa: this.pendingClose,
+      etichettatrice: this.printer.config.mode === 'spenta' ? { modalita: 'spenta' } : { modalita: this.printer.config.mode, stato: this.printer.state, messaggio: this.printer.message, modelli: this.printer.templates, ultima: this.printer.lastJob },
       coda: this.store.counts(),
       ultimoHeartbeatInviato: this.lastHeartbeatSentAt,
     };

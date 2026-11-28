@@ -113,7 +113,28 @@ export function validateServiceConfig(input, { allowLoopback = false } = {}) {
     },
   };
   if (config.retry.maxMs < config.retry.baseMs) fail('retry.maxMs', 'deve essere >= retry.baseMs');
+  config.printer = validatePrinter(input.printer);
   return config;
+}
+
+export const PRINTER_MODES = Object.freeze(['spenta', 'anteprima', 'automatica']);
+
+/**
+ * Etichettatrice (dal ponte 1.4.0, facoltativa). Senza il blocco "printer" la stampa è spenta e il ponte
+ * funziona come prima. "anteprima": compone le etichette in bridge\data\…\etichette senza inviarle.
+ * "automatica": le invia alla coda di Windows indicata, solo blocco dell'etichetta, mai ^JUS.
+ */
+export function validatePrinter(input) {
+  if (input === undefined || input === null) return { mode: 'spenta' };
+  if (typeof input !== 'object' || Array.isArray(input)) fail('printer', 'oggetto con mode, templatesDir e queue');
+  if (!PRINTER_MODES.includes(input.mode)) fail('printer.mode', '"spenta", "anteprima" oppure "automatica"');
+  if (input.mode === 'spenta') return { mode: 'spenta' };
+  if (typeof input.templatesDir !== 'string' || !input.templatesDir.trim() || input.templatesDir.length > 260) fail('printer.templatesDir', 'cartella dei modelli ZPL sul PC');
+  const out = { mode: input.mode, templatesDir: input.templatesDir.trim() };
+  if (input.mode === 'automatica' || input.queue !== undefined) out.queue = text(input.queue, 'printer.queue', /^[A-Za-z0-9 _().-]{1,64}$/);
+  out.statusEveryMs = int(input.statusEveryMs ?? 60_000, 10_000, 3_600_000, 'printer.statusEveryMs');
+  out.sendTimeoutMs = int(input.sendTimeoutMs ?? 20_000, 5_000, 120_000, 'printer.sendTimeoutMs');
+  return out;
 }
 
 export function validateToken(value) {

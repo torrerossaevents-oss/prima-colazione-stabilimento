@@ -1,0 +1,60 @@
+# Invio RAW di un'etichetta ZPL alla coda di stampa di Windows (stessa strada di ZebraDesigner), oppure stato della coda.
+# Uso (dal ponte, core/printer.mjs; a mano solo a linea ferma):
+#   powershell -NoProfile -ExecutionPolicy Bypass -File stampa-raw.ps1 -Azione Stato -Coda "TERMICO DIRETTO"
+#   powershell -NoProfile -ExecutionPolicy Bypass -File stampa-raw.ps1 -Azione Invia -Coda "TERMICO DIRETTO" -File etichetta.zpl
+# Il file deve contenere SOLO il blocco dell'etichetta composto dal ponte (mai il blocco con ^JUS): qui si ricontrolla.
+# Nessuna impostazione della stampante o di Windows viene cambiata.
+param([ValidateSet('Invia', 'Stato')][string]$Azione = 'Stato', [string]$Coda, [string]$File)
+$ErrorActionPreference = 'Stop'
+try {
+  if (-not $Coda) { throw 'Manca il nome della coda di stampa.' }
+  if ($Azione -eq 'Stato') {
+    $p = Get-Printer -Name $Coda
+    Write-Output ([string]$p.PrinterStatus)
+    exit 0
+  }
+  if (-not $File -or -not (Test-Path -LiteralPath $File)) { throw 'File dell''etichetta non trovato.' }
+  $bytes = [System.IO.File]::ReadAllBytes($File)
+  if ($bytes.Length -lt 6 -or $bytes.Length -gt 65536) { throw 'Dimensione dell''etichetta non valida.' }
+  $text = [System.Text.Encoding]::UTF8.GetString($bytes)
+  if (-not $text.StartsWith('^XA') -or -not $text.TrimEnd().EndsWith('^XZ')) { throw 'Il file non e'' un''etichetta ZPL composta dal ponte.' }
+  if ($text -match '\^JU|~J|\^DF|\^XF|~DG|~SD|\^MT') { throw 'Comando di impostazione nel file: invio rifiutato.' }
+  Add-Type -TypeDefinition @"
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+public static class PrimaColazioneRaw {
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+  public class DOCINFO { [MarshalAs(UnmanagedType.LPWStr)] public string pDocName; [MarshalAs(UnmanagedType.LPWStr)] public string pOutputFile; [MarshalAs(UnmanagedType.LPWStr)] public string pDataType; }
+  [DllImport("winspool.drv", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool OpenPrinter(string name, out IntPtr h, IntPtr defaults);
+  [DllImport("winspool.drv", SetLastError = true)] static extern bool ClosePrinter(IntPtr h);
+  [DllImport("winspool.drv", CharSet = CharSet.Unicode, SetLastError = true)] static extern int StartDocPrinter(IntPtr h, int level, [In] DOCINFO info);
+  [DllImport("winspool.drv", SetLastError = true)] static extern bool EndDocPrinter(IntPtr h);
+  [DllImport("winspool.drv", SetLastError = true)] static extern bool StartPagePrinter(IntPtr h);
+  [DllImport("winspool.drv", SetLastError = true)] static extern bool EndPagePrinter(IntPtr h);
+  [DllImport("winspool.drv", SetLastError = true)] static extern bool WritePrinter(IntPtr h, byte[] data, int count, out int written);
+  public static int Send(string printer, byte[] data) {
+    IntPtr h;
+    if (!OpenPrinter(printer, out h, IntPtr.Zero)) throw new Win32Exception(Marshal.GetLastWin32Error());
+    try {
+      DOCINFO info = new DOCINFO(); info.pDocName = "Prima Colazione - etichetta"; info.pDataType = "RAW";
+      if (StartDocPrinter(h, 1, info) == 0) throw new Win32Exception(Marshal.GetLastWin32Error());
+      int written = 0;
+      try {
+        if (!StartPagePrinter(h)) throw new Win32Exception(Marshal.GetLastWin32Error());
+        if (!WritePrinter(h, data, data.Length, out written)) throw new Win32Exception(Marshal.GetLastWin32Error());
+        EndPagePrinter(h);
+      } finally { EndDocPrinter(h); }
+      return written;
+    } finally { ClosePrinter(h); }
+  }
+}
+"@
+  $written = [PrimaColazioneRaw]::Send($Coda, $bytes)
+  if ($written -ne $bytes.Length) { throw ("Inviati {0} byte su {1}." -f $written, $bytes.Length) }
+  Write-Output ("INVIATA {0} byte" -f $written)
+  exit 0
+} catch {
+  Write-Output ("ERRORE: " + $_.Exception.Message)
+  exit 1
+}
