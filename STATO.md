@@ -290,6 +290,10 @@ Pezzo E3 del lavoro sulle etichette.
 - **Restano nel repository** il lettore delle foto e le sue dipendenze, ancora usati dalla fotocamera della finestra di avvio del gestionale; la pulizia è un pezzo a parte.
 - Test: `tests/ui/linea.mjs` riscritto per il flusso nuovo.
 
+## Interruttore della stampa automatica (28/11/2026)
+
+Ultimo pezzo del gestionale per le etichette. In Configurazione c'è «Stampa automatica delle etichette»: spenta di default, chiede conferma per accenderla, e va accesa solo dopo la prova finale a linea ferma. La procedura E5 è in `docs/ETICHETTE-ZEBRA.md`. Test nello smoke.
+
 ## Prossimo passo
 
 1. Spostare il ponte sul PC del reparto (cartella sul disco del PC, `INSTALLA-AVVIO-AUTOMATICO.cmd` dalla cartella estratta) e verificare: dispositivo «Attivo»; di nuovo «Attivo» dopo un riavvio; `taskkill /F /IM node.exe` e ripartenza entro 60 s. Poi cancellare le copie dei `.local.json` dalla chiavetta e dallo ZIP.

@@ -15,6 +15,37 @@ Bozza del 28/11/2026. Scritta dalla sessione cloud dopo il risultato di E1 manda
   - **scadenza**: oggi la calcola l'orologio della Zebra; la proposta è scriverla come testo, decisa dal gestionale;
   - **IDENT.**: un valore fisso scritto nel modello.
 
+## Prova finale (E5) sul PC del reparto: passo per passo
+
+Da fare **a linea ferma**, quando sono pubblicati il gestionale con catalogo, pagina Linea e interruttore, e il pacchetto PC 1.4.0. Fino al passo 8 la stampa automatica resta spenta. Se qualcosa non torna: interruttore spento in Configurazione, `printer.mode` su `spenta`, e si torna al ponte 1.3.1 (la copia è sul PC).
+
+1. **Backup.** Nella cartella del ponte, `bridge\STATO-PONTE.cmd` deve mostrare nessuna lavorazione seguita e coda 0. Poi `bridge\BACKUP-ARCHIVIO.cmd`.
+2. **Ponte 1.4.0.** Si aggiorna come per l'1.3.2 (PR 19): contenuto dello ZIP copiato dentro la cartella del ponte, conservando `bridge\data` e i file `*.local.json`. Nel log deve comparire «Avvio servizio ponte 1.4.0».
+3. **Catalogo.** `bridge\CATALOGO-ETICHETTE.cmd` con la cartella dei modelli (`C:\Users\Ufficio\ZPL-etichette`):
+   - controlla tutti i modelli e scrive `catalogo-etichette.json`;
+   - riporta i conteggi; i modelli non componibili diventano «bloccata».
+4. **Import.** Nel gestionale: Configurazione → Modelli di etichetta → scegliere `catalogo-etichette.json` → «Importa il catalogo». Controllare l'elenco «Da controllare».
+5. **Anteprima.** In `bridge\ponte.local.json` aggiungere il blocco:
+   ```json
+   "printer": { "mode": "anteprima", "templatesDir": "C:\\Users\\Ufficio\\ZPL-etichette", "queue": "TERMICO DIRETTO" }
+   ```
+   poi riavviare il ponte. Nella pagina Linea, «Etichettatrice» deve dire «Pronta (solo anteprima)».
+6. **Prova dell'etichetta.** `bridge\PROVA-ETICHETTA.cmd` con un modello, lotto di oggi, scadenza e IDENT.:
+   - controllare il file composto in `bridge\data\impianto\etichette`;
+   - rispondere **S** per stamparla **una volta**;
+   - Teo la confronta a occhio con quella di ZebraDesigner.
+7. **Lettura dalla Zebra**, solo comandi di lettura: modalità, ristampa dell'applicatore e orologio. Devono restare uguali prima e dopo.
+8. **Accensione:**
+   - in `ponte.local.json` mettere `"mode": "automatica"` e riavviare il ponte;
+   - nel gestionale: Configurazione → «Stampa automatica delle etichette» → conferma → Salva.
+9. **Una lavorazione vera breve:**
+   - avvio dalla pagina Linea con l'etichetta e l'IDENT.;
+   - «Ultima etichetta» deve dire «inviata» e l'etichetta esce una volta;
+   - cambio dell'IDENT.: esce l'etichetta nuova;
+   - conteggio di qualche cartone a mano, che deve essere uguale a quello del ponte;
+   - chiusura con CHIUDI.
+10. **Se qualcosa non va:** interruttore spento (ferma subito anche la lavorazione in corso), `printer.mode` su `spenta`, riavvio del ponte. Il conteggio non dipende dalla stampa.
+
 ## Risposte del PC del reparto (28/11/2026)
 
 Arrivate dopo la prima versione di questo documento. Cambiano alcune parti del piano: vedi «Conseguenze sul piano».
