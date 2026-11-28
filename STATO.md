@@ -266,6 +266,17 @@ Secondo pezzo del lavoro sulle etichette Zebra.
 - **Ponte** (contratto 1.1, `docs/CONTRATTO-PONTE.md`): la GET porta l'etichetta e l'ultimo invio; il heartbeat accetta il blocco `printer`, che la pagina Linea mostra. Il ponte 1.3.1 continua a funzionare.
 - Test: `tests/label-catalog.test.ts`, passaggi in `tests/ui/smoke.mjs` e `tests/ui/linea.mjs`.
 
+## Pagina Linea: etichetta scelta dalle cartelle (28/11/2026)
+
+Pezzo E3 del lavoro sulle etichette.
+- **Fotocamera e lettura delle foto tolte** dalla pagina Linea, come ha chiesto Teo. Al loro posto:
+  - il pannello con le cartelle delle etichette (dal catalogo);
+  - il caricamento del file `.nlbl`, riconosciuto dall'impronta SHA-256, poi dal nome con la scelta della cartella se il nome è doppio;
+  - il codice o l'EAN scritti a mano.
+- **L'etichetta scelta** va nella lavorazione (`labelId`).
+- **Restano nel repository** il lettore delle foto e le sue dipendenze, ancora usati dalla fotocamera della finestra di avvio del gestionale; la pulizia è un pezzo a parte.
+- Test: `tests/ui/linea.mjs` riscritto per il flusso nuovo.
+
 ## Prossimo passo
 
 1. Spostare il ponte sul PC del reparto (cartella sul disco del PC, `INSTALLA-AVVIO-AUTOMATICO.cmd` dalla cartella estratta) e verificare: dispositivo «Attivo»; di nuovo «Attivo» dopo un riavvio; `taskkill /F /IM node.exe` e ripartenza entro 60 s. Poi cancellare le copie dei `.local.json` dalla chiavetta e dallo ZIP.

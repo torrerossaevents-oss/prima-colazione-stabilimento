@@ -15,13 +15,11 @@ Un'app web installabile, non un'app dell'App Store. Si trova all'indirizzo del g
 
 ## Uso
 
-1. **Etichetta**: «Inquadra l'etichetta» apre la fotocamera come un **lettore**. Appena riconosce il codice a barre emette un bip, si chiude da sola e:
-   - se l'articolo è nel catalogo, passa subito all'avvio (con «Leggi anche il testo e confronta con la scheda» se serve un controllo);
-   - se è nuovo, legge il testo dello stesso fotogramma e propone la scheda.
-
-   Se il codice a barre non si legge: avvicina l'iPad, accendi la «Luce» se disponibile, oppure «Scatta adesso» e l'app legge il testo. In alternativa «Carica foto o file» o scrivi codice o EAN. Dalla foto o dal fotogramma l'iPad legge:
-   - il **codice a barre EAN**;
-   - il **testo**: codice (COD.), nome, descrizione, pezzi e peso netto, lotto stampato, scadenza, ingredienti e conservazione (l'IDENT. stampato viene ignorato).
+1. **Etichetta** (dal 28/11/2026, decisione di Teo: niente fotocamera).
+   - Si sceglie **la cartella e poi l'etichetta**, come in ZebraDesigner. L'elenco viene dal catalogo importato in Configurazione → Modelli di etichetta, e compaiono solo le etichette abbinate a un articolo del gestionale.
+   - Oppure **«Carica il file dell'etichetta (.nlbl)»**: il file si riconosce dall'impronta. Se è stato risalvato, si riconosce dal nome; se il nome è in più cartelle, si sceglie la cartella. In questi casi un avviso dice che si stamperà il modello del catalogo.
+   - Oppure si scrive il **codice o l'EAN**.
+   - Gli articoli nuovi li crea l'amministrazione nel catalogo del gestionale: dalla pagina Linea non si creano più dalla foto.
 2. **Calcolati in automatico**:
    - peso del pezzo e peso netto: il peso nel nome («90g») vince sul testo letto male;
    - durata in mesi, dalla differenza tra il lotto stampato (data di produzione AAMMGG) e la scadenza stampata;
