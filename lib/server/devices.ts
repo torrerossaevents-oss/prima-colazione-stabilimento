@@ -56,6 +56,7 @@ function cleanPrinter(value: unknown): PrinterStatus | null {
   return {
     mode: oneOf(v.mode, ['spenta', 'anteprima', 'automatica']), state: oneOf(v.state, ['pronta', 'da-verificare', 'non-raggiungibile', 'errore', 'in-verifica']), message: str(v.message, 200),
     templates: typeof v.templates === 'number' && Number.isSafeInteger(v.templates) && v.templates >= 0 ? v.templates : null,
+    lastSentAt: when(v.lastSentAt),
     lastJob: job ? { id: str(job.id, 100), at: when(job.at), result: oneOf(job.result, ['inviata', 'anteprima', 'errore', 'scaduta']), message: str(job.message, 200), lotText: str(job.lotText, 10), ident: str(job.ident, 30) } : null,
   };
 }

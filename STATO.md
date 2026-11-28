@@ -307,6 +307,15 @@ Ultimo pezzo del gestionale per le etichette. In Configurazione c'è «Stampa au
 - **Pacchetto 1.4.1** al posto dell'1.4.0, mai installata. `counter.mjs` e il calcolo dei cartoni non cambiano.
 - Test: `tests/label-catalog.test.ts`, `bridge/tests/catalog.test.mjs`, passaggi in `tests/ui/smoke.mjs`.
 
+## Coda della Zebra e prova finale, ponte 1.4.2 (28/11/2026)
+
+Revisione della PR 28 dal PC reparto.
+- **Coda di Windows** (`stampa-raw-coda.ps1`, provata con coda finta da `bridge/tests/stampa-raw-coda.tests.ps1`, da far girare su Windows): rimozione confermata rileggendo la coda; «uscita» solo senza stati di errore; esiti incerti detti come tali; misura del tempo con un cronometro; scrittura non riuscita annullata con AbortPrinter.
+- **Avviso fisso** sulla Linea quando un'etichetta del ponte può essere ferma nella coda; ora dell'ultima etichetta uscita; messaggio dell'ultima etichetta.
+- **Gestionale:** l'invio vale solo se il modello è ancora abbinato all'articolo e se è più recente dell'ultimo cambio di IDENT. (A → B → A). Linea in ambra se il ponte non può stampare (versione vecchia, stampa spenta o anteprima sul PC, invio scaduto).
+- **Arresto del ponte:** aspetta la fine dell'invio in corso.
+- **Procedura E5** con le prove a Zebra spenta e accesa e gli esiti attesi; `PROVA-ETICHETTA.cmd` con esiti distinti.
+
 ## Prossimo passo
 
 1. Spostare il ponte sul PC del reparto (cartella sul disco del PC, `INSTALLA-AVVIO-AUTOMATICO.cmd` dalla cartella estratta) e verificare: dispositivo «Attivo»; di nuovo «Attivo» dopo un riavvio; `taskkill /F /IM node.exe` e ripartenza entro 60 s. Poi cancellare le copie dei `.local.json` dalla chiavetta e dallo ZIP.

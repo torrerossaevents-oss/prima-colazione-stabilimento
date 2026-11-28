@@ -3,7 +3,7 @@
  * i cartoni entrano in magazzino solo alla chiusura della lavorazione.
  */
 /** Stato dell'etichettatrice dal ponte (dal ponte 1.4.0). */
-export type LivePrinter = { mode: string | null; state: string | null; message: string | null; templates: number | null; lastJob: { id: string | null; at: string | null; result: string | null; message: string | null; lotText: string | null; ident: string | null } | null };
+export type LivePrinter = { mode: string | null; state: string | null; message: string | null; templates: number | null; lastSentAt?: string | null; lastJob: { id: string | null; at: string | null; result: string | null; message: string | null; lotText: string | null; ident: string | null } | null };
 export type Live = { lastSeenAt: string; at: string | null; plcReachable: boolean; sessionId: string | null; cartons: number | null; queueLength?: number | null; bridgeVersion?: string | null; printer?: LivePrinter | null };
 /** Intervallo di lettura dal gestionale; il ponte invia un heartbeat ogni ~6 s se configurato così. */
 export const LIVE_POLL_MS = 6_000;

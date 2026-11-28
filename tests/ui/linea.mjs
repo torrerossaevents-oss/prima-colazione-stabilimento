@@ -170,7 +170,7 @@ await browser.close();
   await chip('LOGO! raggiungibile').getByText('No').waitFor();
   await chip('Eventi in coda').getByText('2').waitFor();
   await beat({ id: run.id, cartons: 38 }, { bridgeVersion: '1.4.0', printer: { mode: 'anteprima', state: 'pronta', message: null, templates: 101, lastJob: { id: run.id + ':1', at: new Date().toISOString(), result: 'anteprima', message: null, lotText: run.lotCode, ident: '63/1' } } });
-  await chip('Etichettatrice').getByText('Pronta (solo anteprima)').waitFor({ timeout: 9_000 });
+  await chip('Etichettatrice').getByText('Pronta (solo anteprima, nessun invio)').waitFor({ timeout: 9_000 });
   await chip('Ultima etichetta').getByText(new RegExp(`anteprima, non stampata · lotto ${run.lotCode} · IDENT. 63/1`)).waitFor();
   log('etichettatrice nello stato del ponte: pronta in anteprima, ultima etichetta con lotto e IDENT.');
   const head = await pc.locator('.ipad-run-head').innerText();
