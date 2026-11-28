@@ -12,7 +12,7 @@ import { BridgeService } from './service.mjs';
 export const SIM_TOKEN = 'pcd_SIMULAZIONE_NON_E_UN_TOKEN_REALE';
 export const SIM_LINE = 'linea-simulazione';
 
-export async function createSimulation({ dataDir, cumulative = 65_400, patch = c => c, realTime = false, echo = false }) {
+export async function createSimulation({ dataDir, cumulative = 65_400, patch = c => c, realTime = false, echo = false, labelSender }) {
   const clock = { t: Date.parse('2026-11-13T07:00:00.000Z') };
   const now = realTime ? () => { clock.t = Math.max(clock.t, Date.now()); return clock.t; } : () => clock.t;
   if (realTime) now();
@@ -25,7 +25,7 @@ export async function createSimulation({ dataDir, cumulative = 65_400, patch = c
   const sim = {
     clock, plc, gestionale, config, now,
     get service() { return service; },
-    start() { service = new BridgeService({ config, token: SIM_TOKEN, dataDir, plc: new ModbusPlc(config.plc), now, echo }); return service; },
+    start() { service = new BridgeService({ config, token: SIM_TOKEN, dataDir, plc: new ModbusPlc(config.plc), now, echo, labelSender }); return service; },
     /** Simula lo spegnimento del PC: il processo si ferma senza altro salvataggio. */
     restart() { service.dispose('Simulazione: processo fermato (riavvio del PC simulato).'); return sim.start(); },
     advance(ms) { clock.t += ms; },

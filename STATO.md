@@ -266,6 +266,19 @@ Secondo pezzo del lavoro sulle etichette Zebra.
 - **Ponte** (contratto 1.1, `docs/CONTRATTO-PONTE.md`): la GET porta l'etichetta e l'ultimo invio; il heartbeat accetta il blocco `printer`, che la pagina Linea mostra. Il ponte 1.3.1 continua a funzionare.
 - Test: `tests/label-catalog.test.ts`, passaggi in `tests/ui/smoke.mjs` e `tests/ui/linea.mjs`.
 
+## Ponte 1.4.0: etichette Zebra, spente (28/11/2026)
+
+Terzo pezzo del lavoro sulle etichette.
+- **Moduli nuovi:**
+  - `core/zpl.mjs`: lettura, controllo con l'elenco dei comandi ammessi e composizione di lotto, scadenza come testo e IDENT.; il blocco `^JUS` non si invia mai;
+  - `core/printer.mjs`: coda separata dal conteggio, una stampa per invio, impronta del modello controllata;
+  - `stampa-raw.ps1`: invio RAW alla coda di Windows.
+- **Strumenti per il PC del reparto:** `CATALOGO-ETICHETTE.cmd` e `PROVA-ETICHETTA.cmd`.
+- **Configurazione:** blocco `printer` facoltativo, spento se assente.
+- Pacchetto 1.4.0. `counter.mjs` e il calcolo dei cartoni non cambiano.
+- Test: `bridge/tests/zpl.test.mjs`, `printer.test.mjs` (con il caso «stampante bloccata, conteggio e chiusura vanno avanti») e `catalog.test.mjs`.
+- **Da provare sul PC del reparto, a linea ferma:** catalogo, anteprima, una prova di stampa vera.
+
 ## Prossimo passo
 
 1. Spostare il ponte sul PC del reparto (cartella sul disco del PC, `INSTALLA-AVVIO-AUTOMATICO.cmd` dalla cartella estratta) e verificare: dispositivo «Attivo»; di nuovo «Attivo» dopo un riavvio; `taskkill /F /IM node.exe` e ripartenza entro 60 s. Poi cancellare le copie dei `.local.json` dalla chiavetta e dallo ZIP.
