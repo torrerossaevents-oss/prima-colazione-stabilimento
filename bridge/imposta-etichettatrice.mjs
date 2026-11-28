@@ -9,7 +9,7 @@
  * - non stampa token, password o indirizzi: solo la modalità, la cartella e la coda.
  * Dopo: riavviare il ponte (vedi docs/ETICHETTE-ZEBRA.md, «Come si riavvia il ponte»).
  */
-import { copyFileSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { constants, copyFileSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
@@ -36,8 +36,14 @@ export function setPrinterBlock(file, { modo, cartella, coda }, stamp = new Date
     if (config.printer?.error) throw new Error(`blocco printer non valido: ${config.printer.error}`);
   } catch (error) { rmSync(check, { force: true }); throw error; }
   const pad = n => String(n).padStart(2, '0');
-  const backup = join(dir, `ponte.prima-${stamp.getFullYear()}${pad(stamp.getMonth() + 1)}${pad(stamp.getDate())}-${pad(stamp.getHours())}${pad(stamp.getMinutes())}${pad(stamp.getSeconds())}.local.json`);
-  copyFileSync(file, backup);
+  const base = `ponte.prima-${stamp.getFullYear()}${pad(stamp.getMonth() + 1)}${pad(stamp.getDate())}-${pad(stamp.getHours())}${pad(stamp.getMinutes())}${pad(stamp.getSeconds())}`;
+  // Mai sovrascrivere una copia: due modifiche nello stesso secondo danno -2, -3…
+  let backup;
+  for (let n = 1; ; n++) {
+    backup = join(dir, `${base}${n > 1 ? `-${n}` : ''}.local.json`);
+    try { copyFileSync(file, backup, constants.COPYFILE_EXCL); break; }
+    catch (error) { if (error.code !== 'EEXIST' || n > 50) { rmSync(check, { force: true }); throw error; } }
+  }
   renameSync(check, file);
   return { backup, block };
 }
@@ -46,10 +52,14 @@ if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(f
   try {
     const { values } = parseArgs({ options: { modo: { type: 'string' }, cartella: { type: 'string' }, coda: { type: 'string' } }, strict: true, allowPositionals: false });
     if (!['spenta', 'anteprima', 'automatica'].includes(values.modo)) throw new Error('Indicare --modo spenta, anteprima oppure automatica.');
-    const { backup, block } = setPrinterBlock(join(here, 'ponte.local.json'), values);
-    console.log(`Etichettatrice impostata: modo ${block.mode}${block.templatesDir ? `, cartella ${block.templatesDir}` : ''}${block.queue ? `, coda «${block.queue}»` : ''}.`);
+    const file = join(here, 'ponte.local.json');
+    const { backup } = setPrinterBlock(file, values);
+    // Riletto dal file con le regole del ponte: un valore perso (per esempio la coda) si vede subito.
+    const p = loadPlantConfig(file).config.printer;
+    console.log(`Etichettatrice impostata (riletta dal file): modo ${p.mode}, cartella ${p.templatesDir ?? 'nessuna'}, coda ${p.queue ? `«${p.queue}»` : 'nessuna'}.`);
+    if (p.mode !== 'spenta' && !p.queue) console.log('ATTENZIONE: nessuna coda di Windows. In anteprima va bene; per la prova di stampa e per «automatica» serve «TERMICO DIRETTO».');
     console.log(`Copia del file di prima: ${backup}`);
-    console.log('Ora riavviare il ponte: nel log deve comparire «Avvio servizio ponte … Etichettatrice: ' + block.mode + '».');
+    console.log('Ora riavviare il ponte: nel log deve comparire «Avvio servizio ponte … Etichettatrice: ' + p.mode + '».');
   } catch (error) {
     console.error(`NON MODIFICATO: ${error.message}`);
     process.exitCode = 1;

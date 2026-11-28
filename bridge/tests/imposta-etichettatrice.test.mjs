@@ -41,7 +41,8 @@ test('imposta-etichettatrice: cambia solo il blocco printer, copia prima, contro
   assert.ok(!readdirSync(dir).includes('ponte.verifica.local.json'));
   assert.equal(loadPlantConfig(file).config.printer.mode, 'anteprima');
   const before = readFileSync(file, 'utf8');
-  setPrinterBlock(file, { modo: 'spenta' }, new Date(2026, 10, 28, 9, 31, 0));
+  setPrinterBlock(file, { modo: 'spenta' }, new Date(2026, 10, 28, 9, 30, 0));
+  assert.ok(readdirSync(dir).includes('ponte.prima-20261128-093000-2.local.json'), 'stesso secondo: la prima copia non si sovrascrive');
   assert.equal(loadPlantConfig(file).config.printer.mode, 'spenta');
   assert.equal(JSON.parse(readFileSync(file, 'utf8')).printer.templatesDir, 'C:/Users/PROVA/ZPL', 'spenta conserva cartella e coda');
   assert.ok(before.length > 0);
