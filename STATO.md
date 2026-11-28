@@ -266,6 +266,10 @@ Secondo pezzo del lavoro sulle etichette Zebra.
 - **Ponte** (contratto 1.1, `docs/CONTRATTO-PONTE.md`): la GET porta l'etichetta e l'ultimo invio; il heartbeat accetta il blocco `printer`, che la pagina Linea mostra. Il ponte 1.3.1 continua a funzionare.
 - Test: `tests/label-catalog.test.ts`, passaggi in `tests/ui/smoke.mjs` e `tests/ui/linea.mjs`.
 
+## Interruttore della stampa automatica (28/11/2026)
+
+Ultimo pezzo del gestionale per le etichette. In Configurazione c'è «Stampa automatica delle etichette»: spenta di default, chiede conferma per accenderla, e va accesa solo dopo la prova finale a linea ferma. La procedura E5 è in `docs/ETICHETTE-ZEBRA.md`. Test nello smoke.
+
 ## Prossimo passo
 
 1. Spostare il ponte sul PC del reparto (cartella sul disco del PC, `INSTALLA-AVVIO-AUTOMATICO.cmd` dalla cartella estratta) e verificare: dispositivo «Attivo»; di nuovo «Attivo» dopo un riavvio; `taskkill /F /IM node.exe` e ripartenza entro 60 s. Poi cancellare le copie dei `.local.json` dalla chiavetta e dallo ZIP.
