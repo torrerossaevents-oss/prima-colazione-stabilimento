@@ -167,6 +167,8 @@ function printerView(printer: LivePrinter): { tone: string; text: string } {
 function BridgeStatusPanel({ status, loading, noRun, printer }: { status: BridgeStatus; loading: boolean; noRun: string; printer: LivePrinter | null }) {
   const pv = printer && !status.silent ? printerView(printer) : null;
   const job = printer?.lastJob;
+  // Rifiutata prima di creare il lavoro: il ponte riprova da solo (ambra), non è un errore finale (rosso).
+  const refused = job?.result === 'errore' && /^RIFIUTATA:/.test(job.message ?? '');
   const tone = (v: boolean | null) => v === null ? '' : v ? 'ok' : 'bad';
   const yesNo = (v: boolean | null, none: string) => v === null ? none : v ? 'Sì' : 'No';
   return <section className="line-status" aria-label="Stato del ponte">
@@ -177,7 +179,7 @@ function BridgeStatusPanel({ status, loading, noRun, printer }: { status: Bridge
       <div className={status.silent ? 'bad' : ''}><dt>Ultimo segnale del ponte</dt><dd>{loading ? '…' : status.lastSeenAt ? <>{clock(status.lastSeenAt)} <small>{status.ageS} s fa</small></> : 'Nessuno'}</dd></div>
       {(status.queueLength ?? 0) > 0 && <div className="warn"><dt>Eventi in coda</dt><dd>{n(status.queueLength!)} <small>da inviare</small></dd></div>}
       {pv && <div className={pv.tone}><dt>Etichettatrice</dt><dd>{pv.text}</dd></div>}
-      {pv && job?.at && <div className={job.result === 'inviata' || job.result === 'anteprima' ? '' : 'bad'}><dt>Ultima etichetta</dt><dd>{clock(job.at).slice(0, 5)} <small>{job.result === 'inviata' ? 'inviata' : job.result === 'anteprima' ? 'anteprima, non stampata' : job.result === 'scaduta' ? 'scaduta, non stampata' : 'non inviata'}{job.lotText ? ` · lotto ${job.lotText}` : ''}{job.ident ? ` · IDENT. ${job.ident}` : ''}{job.result !== 'inviata' && job.message ? ` · ${job.message}` : ''}</small></dd></div>}
+      {pv && job?.at && <div className={job.result === 'inviata' || job.result === 'anteprima' ? '' : refused ? 'warn' : 'bad'}><dt>Ultima etichetta</dt><dd>{clock(job.at).slice(0, 5)} <small>{job.result === 'inviata' ? 'inviata' : job.result === 'anteprima' ? 'anteprima, non stampata' : job.result === 'scaduta' ? 'scaduta, non stampata' : refused ? 'non ancora partita, il ponte riprova' : 'non inviata'}{job.lotText ? ` · lotto ${job.lotText}` : ''}{job.ident ? ` · IDENT. ${job.ident}` : ''}{job.result !== 'inviata' && job.message ? ` · ${job.message}` : ''}</small></dd></div>}
     </dl>
   </section>;
 }
@@ -379,7 +381,7 @@ function StartView({ state, busy, can, send, today, devicesEnabled }: ViewProps 
         <button className="ipad-btn" onClick={() => upload.current?.click()}><FileUp size={22}/>Carica il file dell’etichetta (.nlbl)</button>
       </div>
       {fileMatches && <div className="line-labels" role="group" aria-label="Etichette con lo stesso nome">
-        {fileMismatch ? <p className="ipad-alert amber" role="status"><CircleAlert size={22}/><span>Il file caricato non corrisponde a nessuna etichetta del catalogo: nel catalogo c’è solo un’etichetta con lo stesso nome, che può essere di un’altra cartella o di un altro articolo. Sceglila solo se cartella e articolo sono quelli giusti; altrimenti scegli dalle cartelle o scrivi il codice.</span></p> : <p className="ipad-help">Più etichette con questo nome: scegli la cartella giusta.</p>}
+        {fileMismatch ? <p className="ipad-alert amber" role="status"><CircleAlert size={22}/><span>Il file caricato non corrisponde a nessuna etichetta del catalogo: {fileMatches.length === 1 ? 'nel catalogo c’è solo un’etichetta con lo stesso nome, che può essere' : `nel catalogo ci sono ${fileMatches.length} etichette con lo stesso nome, che possono essere`} di un’altra cartella o di un altro articolo. Scegli solo se cartella e articolo sono quelli giusti; altrimenti scegli dalle cartelle o scrivi il codice.</span></p> : <p className="ipad-help">Più etichette con questo nome: scegli la cartella giusta.</p>}
         {fileMatches.map(l => <button key={l.id} className="ipad-btn" aria-pressed={validLabelId === l.id} onClick={() => pickLabel(l, fileNote, null)}><span className="line-label-name">{folderName(l)}</span><small>{l.name} · articolo {productsOf(l).map(p => p.code).join(', ')}</small></button>)}
       </div>}
       {askProduct && <div className="line-labels" role="group" aria-label="Per quale articolo">

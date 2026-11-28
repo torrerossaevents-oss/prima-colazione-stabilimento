@@ -163,9 +163,15 @@ log('area di carico della produzione scelta in Configurazione');
   assert.equal(await box.isChecked(), false, 'spenta di default');
   page.once('dialog', d => d.dismiss()); await box.click();
   assert.equal(await box.isChecked(), false, 'conferma rifiutata: resta spenta');
+  // Una modifica non ancora salvata negli altri campi resta dopo il salvataggio dell'interruttore.
+  const producer = page.getByLabel('Produttore e indirizzo in etichetta');
+  const producerBefore = await producer.inputValue();
+  await producer.fill('Produttore PROVA non salvato');
   let text = '';
   page.once('dialog', d => { text = d.message(); void d.accept(); }); await box.click();
   await page.getByText('Impostazioni di produzione salvate').first().waitFor();
+  assert.equal(await producer.inputValue(), 'Produttore PROVA non salvato', 'il campo non salvato non si perde');
+  await producer.fill(producerBefore);
   assert.equal((await api()).state.settings.labelPrint, 'automatica', 'salvata subito, senza «Salva impostazioni»');
   assert.match(text, /il ponte collegato non è pronto/, 'senza un ponte 1.4.2 in automatica la conferma lo dice');
   await page.getByLabel(/^Stampa automatica delle etichette/).click();

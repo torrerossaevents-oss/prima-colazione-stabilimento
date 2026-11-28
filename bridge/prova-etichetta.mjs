@@ -20,7 +20,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const { values: opts } = parseArgs({ options: { modello: { type: 'string' }, lotto: { type: 'string' }, scadenza: { type: 'string' }, ident: { type: 'string' }, cartella: { type: 'string' }, invia: { type: 'boolean' } }, strict: true, allowPositionals: false });
 const arg = name => opts[name];
 try {
-  const local = JSON.parse(readFileSync(join(here, 'ponte.local.json'), 'utf8'));
+  const local = JSON.parse(readFileSync(join(here, 'ponte.local.json'), 'utf8').replace(/^\uFEFF/, ''));
   // Stesse regole e stessi tempi del ponte (validatePrinter); la prova si fa anche con la stampa del ponte spenta.
   const raw = local.printer ?? {};
   let printer;
@@ -52,7 +52,9 @@ try {
   else if (QUEUE_SUSPECT.test(r.message)) console.log(`ATTENZIONE, ETICHETTA FORSE ANCORA IN CODA: ${r.message} Toglierla dalla coda di Windows prima di accendere la Zebra.`);
   else if (/ESITO INCERTO/.test(r.message)) console.log(`ESITO INCERTO: ${r.message}`);
   else if (/NON RAGGIUNGIBILE/.test(r.message)) console.log(`NON STAMPATA, TOLTA DALLA CODA: ${r.message}`);
-  else console.log(`NON INVIATA (rifiutata prima dell'invio): ${r.message}`);
+  else if (/^RIFIUTATA:/.test(r.message)) console.log(`NON INVIATA (rifiutata prima dell'invio, niente è partito): ${r.message}`);
+  // Un errore dopo la creazione del lavoro (scrittura a metà, byte mancanti): può essere uscita un'etichetta, anche rovinata.
+  else console.log(`ESITO INCERTO, NON RIPETERE SUBITO: ${r.message} Controllare la Zebra e la coda di Windows prima di un'altra prova.`);
   process.exit(r.ok ? 0 : 1);
 } catch (error) {
   console.error(`Prova non riuscita: ${error.message}`);

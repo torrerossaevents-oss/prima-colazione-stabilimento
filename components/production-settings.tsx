@@ -18,11 +18,13 @@ export default function ProductionSettings({ state, canEdit, disabled, bridge = 
   // Si salva subito, da sola: spegnerla ferma gli invii senza dover premere «Salva impostazioni» (revisione del PC reparto).
   const labelPrint = current.labelPrint === 'automatica';
   const [saving, setSaving] = useState(false);
-  const bridgeReady = Boolean(bridge?.version && /^1\.(?:[5-9]|\d{2,})\.|^1\.4\.(?:[2-9]|\d{2,})/.test(bridge.version) && bridge.printerMode === 'automatica');
+  // Pronto: ponte sentito negli ultimi 2 minuti (altrimenti bridge è null), versione 1.4.2 o successiva, etichettatrice in automatica.
+  const version = (bridge?.version ?? '').match(/^(\d+)\.(\d+)\.(\d+)/)?.slice(1).map(Number);
+  const bridgeReady = Boolean(version && (version[0] * 1e6 + version[1] * 1e3 + version[2] >= 1_004_002) && bridge?.printerMode === 'automatica');
   async function setLabelPrint(on: boolean) {
     if (saving) return;
     if (on) {
-      const warn = bridgeReady ? '' : `\n\nATTENZIONE: il ponte collegato non è pronto per stampare (${bridge?.version ? `versione ${bridge.version}` : 'versione non nota'}, etichettatrice ${bridge?.printerMode ?? 'non configurata'}): le etichette non partirebbero, si stamperebbero da ZebraDesigner.`;
+      const warn = bridgeReady ? '' : `\n\nATTENZIONE: il ponte collegato non è pronto per stampare (${!bridge ? 'nessun segnale negli ultimi 2 minuti' : `${bridge.version ? `versione ${bridge.version}` : 'versione non nota'}, etichettatrice ${bridge.printerMode ?? 'non configurata'}`}): le etichette non partirebbero, si stamperebbero da ZebraDesigner.`;
       if (!confirm('Accendere la stampa automatica delle etichette?\n\nSolo dopo la prova finale a linea ferma con il ponte 1.4.2 in modalità automatica. Da quel momento, all’avvio di una lavorazione contata dal ponte e a ogni cambio di IDENT., l’etichetta parte da sola verso l’etichettatrice.' + warn)) return;
     }
     setSaving(true);

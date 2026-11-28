@@ -44,7 +44,7 @@ export function setPrinterBlock(file, { modo, cartella, coda }, stamp = new Date
     try { copyFileSync(file, backup, constants.COPYFILE_EXCL); break; }
     catch (error) { if (error.code !== 'EEXIST' || n > 50) { rmSync(check, { force: true }); throw error; } }
   }
-  renameSync(check, file);
+  try { renameSync(check, file); } catch (error) { rmSync(check, { force: true }); throw error; }
   return { backup, block };
 }
 

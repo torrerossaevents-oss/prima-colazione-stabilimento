@@ -203,8 +203,10 @@ export class LabelPrinter {
       // Errore imprevisto dopo l'avvio dell'invio (per esempio il processo non parte): non stampata, niente «in invio» appeso.
       if (sent) { this.store.setState('labelInFlight', null); if (this.sendState === 'ok' || this.sendState === null) { this.#setSendState('errore'); this.state = 'errore'; this.message = String(error.message).slice(0, 200); } }
       this.#record(job, label, 'errore', String(error.message).slice(0, 200));
-      if (!this.failedOnce.has(job.id)) {
-        this.failedOnce.add(job.id);
+      // Un allarme per i rifiuti che si riprovano e uno per l'esito finale dopo l'invio: l'ultimo non viene nascosto dal primo.
+      const alarmKey = sent ? job.id : `${job.id}:prima`;
+      if (!this.failedOnce.has(alarmKey)) {
+        this.failedOnce.add(alarmKey);
         this.log('ALLARME', `Etichetta ${job.id} NON stampata: ${error.message}.${sent ? '' : ' Si riprova alla prossima lettura finché vale l’invio.'} Il conteggio continua; se serve, stampare da ZebraDesigner.`);
       }
     }
