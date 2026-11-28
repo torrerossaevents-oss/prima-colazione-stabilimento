@@ -136,6 +136,8 @@ export function validatePrinter(input) {
   if (input.mode === 'automatica' || (input.queue !== undefined && input.queue !== null)) out.queue = text(input.queue, 'printer.queue', /^[A-Za-z0-9_(][A-Za-z0-9 _().-]{0,63}$/);
   out.statusEveryMs = int(input.statusEveryMs ?? 60_000, 10_000, 3_600_000, 'printer.statusEveryMs');
   out.sendTimeoutMs = int(input.sendTimeoutMs ?? 20_000, 5_000, 120_000, 'printer.sendTimeoutMs');
+  // Attesa perché l'etichetta esca dalla coda di Windows dopo l'invio; se resta, si toglie e vale «non stampata».
+  out.queueWaitMs = int(input.queueWaitMs ?? 15_000, 5_000, 60_000, 'printer.queueWaitMs');
   return out;
 }
 

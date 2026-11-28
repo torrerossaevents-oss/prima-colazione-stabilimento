@@ -10,6 +10,9 @@
  *   che una doppia); un errore certo prima dell'invio (cartella non pronta, modello diverso) si riprova fino a notAfter;
  * - la scadenza si confronta con l'ora del gestionale (serverTime), non con l'orologio del PC, e si ricontrolla prima dell'invio;
  * - prima dell'invio la coda di Windows deve essere pronta e vuota: un'etichetta non resta in attesa per uscire più tardi;
+ * - dopo l'invio l'etichetta deve uscire dalla coda entro queueWaitMs: se resta (Zebra spenta o non raggiungibile), si toglie
+ *   e vale «non stampata». Windows dice «pronta» anche con la Zebra spenta: lo stato è «pronta» solo se l'ultima etichetta
+ *   è uscita dalla coda, altrimenti «da-verificare» (nessuna ancora) o «non-raggiungibile» (l'ultima è rimasta in coda);
  * - il modello deve avere l'impronta SHA-256 registrata nel catalogo: se è cambiato, non si stampa;
  * - si invia solo il blocco dell'etichetta composto e ricontrollato (core/zpl.mjs), mai il blocco con ^JUS.
  */
@@ -18,15 +21,14 @@ import { execFile } from 'node:child_process';
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { composeLabel } from './zpl.mjs';
+import { composeLabel, zplFileAccepted } from './zpl.mjs';
 
 const DONE_KEPT = 200;
-const SAFE_ZPL = /^[^\\/:*?"<>|]{1,155}\.zpl$/i;
 const PS1 = fileURLToPath(new URL('../stampa-raw.ps1', import.meta.url));
 
 /** Invio con PowerShell e winspool.drv (stessa strada di ZebraDesigner). Asincrono, con tempo massimo. */
-export function powershellSender({ action, queue, file, timeoutMs, onChild }) {
-  const args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', PS1, '-Azione', action, '-Coda', queue, ...(file ? ['-File', file] : [])];
+export function powershellSender({ action, queue, file, waitMs, timeoutMs, onChild }) {
+  const args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', PS1, '-Azione', action, '-Coda', queue, ...(file ? ['-File', file] : []), ...(waitMs ? ['-AttesaSecondi', String(Math.round(waitMs / 1000))] : [])];
   return new Promise(resolve => {
     const child = execFile('powershell.exe', args, { timeout: timeoutMs, windowsHide: true, killSignal: 'SIGKILL' }, (error, stdout, stderr) => {
       const message = String(stdout || stderr || error?.message || '').trim().split(/\r?\n/).filter(Boolean).at(-1) ?? '';
@@ -59,7 +61,10 @@ export class LabelPrinter {
     this.checking = false;
     this.stopped = false;
     this.children = new Set();
+    this.sendOk = store.getState('labelSendOk') ?? null; // true: l'ultima etichetta è uscita dalla coda; false: è rimasta
   }
+
+  #setSendOk(value) { this.sendOk = value; this.store.setState('labelSendOk', value); }
 
   /** Ora del gestionale stimata: le scadenze degli invii sono in ora del server. */
   serverNow() { return this.now() + this.skewMs; }
@@ -110,7 +115,7 @@ export class LabelPrinter {
   async #print({ job, label }) {
     let sent = false;
     try {
-      if (!label.zplFile || !SAFE_ZPL.test(label.zplFile) || basename(label.zplFile) !== label.zplFile) throw new Error('nome del modello non valido');
+      if (!zplFileAccepted(label.zplFile) || basename(label.zplFile) !== label.zplFile) throw new Error('nome del modello non valido');
       const bytes = await readFile(join(this.config.templatesDir, label.zplFile));
       const sha = createHash('sha256').update(bytes).digest('hex');
       if (sha !== label.zplSha256) throw new Error('il modello sul PC è diverso da quello del catalogo: rifare il catalogo');
@@ -129,9 +134,15 @@ export class LabelPrinter {
       if (!(Date.parse(job.notAfter) > this.serverNow())) { this.#markDone(job.id); this.#record(job, label, 'scaduta', 'Invio scaduto prima di partire: non stampato.'); this.log('AVVISO', `Etichetta ${job.id} non stampata: scaduta prima dell'invio.`); return; }
       // Segnato fatto prima dell'invio: da qui in poi un esito incerto non si ripete (niente doppie etichette).
       this.#markDone(job.id); sent = true;
-      const result = await this.#send({ action: 'Invia', queue: this.config.queue, file, timeoutMs: this.config.sendTimeoutMs });
-      if (!result.ok) throw new Error(result.message);
-      this.state = 'pronta'; this.message = null;
+      const result = await this.#send({ action: 'Invia', queue: this.config.queue, file, waitMs: this.config.queueWaitMs, timeoutMs: this.config.sendTimeoutMs + this.config.queueWaitMs });
+      if (!result.ok) {
+        // Rimasta nella coda (o esito non verificabile): la stampante non ha preso l'etichetta.
+        if (/NON RAGGIUNGIBILE/.test(result.message)) { this.#setSendOk(false); this.state = 'non-raggiungibile'; }
+        else this.state = 'errore';
+        this.message = String(result.message).slice(0, 200);
+        throw new Error(result.message);
+      }
+      this.#setSendOk(true); this.state = 'pronta'; this.message = null;
       this.#record(job, label, 'inviata', result.message || null);
       this.log('INFO', `Etichetta ${job.id} inviata alla coda «${this.config.queue}» (lotto ${label.lotText}, scadenza ${label.expiryText}, IDENT. ${job.ident}).`);
     } catch (error) {
@@ -155,8 +166,12 @@ export class LabelPrinter {
         this.templates = (await readdir(this.config.templatesDir)).filter(f => f.toLowerCase().endsWith('.zpl')).length;
         if (this.config.mode !== 'automatica') { this.state = 'pronta'; this.message = null; return; }
         const r = await this.#send({ action: 'Stato', queue: this.config.queue, timeoutMs: this.config.sendTimeoutMs });
-        this.state = r.ok && /^PRONTA$/.test(r.message) ? 'pronta' : r.ok ? 'errore' : 'non-raggiungibile';
-        this.message = this.state === 'pronta' ? null : (r.message || 'Stampante non disponibile.').slice(0, 200);
+        const queueReady = r.ok && /^PRONTA$/.test(r.message);
+        // La coda di Windows pronta non dice che la Zebra è accesa: vale l'esito dell'ultima etichetta inviata.
+        if (queueReady && this.sendOk === true) { this.state = 'pronta'; this.message = null; }
+        else if (queueReady && this.sendOk === false) { this.state = 'non-raggiungibile'; this.message = 'L’ultima etichetta è rimasta nella coda di Windows: controllare che la Zebra sia accesa e collegata. Si riprova con la prossima.'; }
+        else if (queueReady) { this.state = 'da-verificare'; this.message = 'Coda di Windows libera; la stampante si conferma con la prima etichetta.'; }
+        else { this.state = r.ok ? 'errore' : 'non-raggiungibile'; this.message = (r.message || 'Stampante non disponibile.').slice(0, 200); }
       } catch (error) { this.state = 'errore'; this.message = `Cartella dei modelli non leggibile: ${error.code ?? error.message}`.slice(0, 200); }
       finally { this.checking = false; }
     })();

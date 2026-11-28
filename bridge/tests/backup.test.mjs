@@ -77,7 +77,9 @@ test('interruzione brusca del processo dopo il commit: i dati restano (PC spento
       closedAt: '2026-11-13T09:00:00.000Z', anomalies: [], modulo: 2 ** 32, newCounterState: createCounterState({ baseline: 1200, at: 1 }) });
     process.kill(process.pid, 'SIGKILL');`;
   const child = spawnSync(process.execPath, ['--input-type=module', '-e', code, dbFile], { encoding: 'utf8' });
-  assert.equal(child.signal, 'SIGKILL');
+  // Su Windows un processo ucciso non riporta il segnale: basta un'uscita non riuscita.
+  if (process.platform === 'win32') assert.ok(child.signal === 'SIGKILL' || (child.signal === null && child.status !== 0), `uscita ${child.status} ${child.signal}`);
+  else assert.equal(child.signal, 'SIGKILL');
   const reopened = new BridgeStore(dbFile, options);
   try {
     assert.equal(reopened.session('s-1').cartons, 200);

@@ -294,6 +294,18 @@ Pezzo E3 del lavoro sulle etichette.
 
 Ultimo pezzo del gestionale per le etichette. In Configurazione c'è «Stampa automatica delle etichette»: spenta di default, chiede conferma per accenderla, e va accesa solo dopo la prova finale a linea ferma. La procedura E5 è in `docs/ETICHETTE-ZEBRA.md`. Test nello smoke.
 
+## Rinforzi dopo la revisione del PC reparto, ponte 1.4.1 (28/11/2026)
+
+- **Catalogo:** un nome di file .zpl che il gestionale rifiuta (il modello del prodotto 016 finiva in «..zpl») blocca solo la sua voce, non tutto l'import. Una sola regola dei nomi in gestionale, ponte e catalogo, con test che le confronta; rifiutati anche COM¹, LPT² e simili.
+- **Invii:** niente etichetta vecchia dopo un IDENT. cambiato a stampa spenta, niente stampa con un modello non più stampabile nel catalogo; messaggi «invio preparato per il ponte» solo quando l'invio c'è davvero. La pagina Linea è verde solo se è partita l'etichetta attuale.
+- **Interfaccia:** scelta dell'etichetta obbligatoria con più modelli; anteprima del catalogo con le regole del server (una riga non valida non fa cadere la pagina); import disattivato in modalità prova.
+- **Catalogo del PC:** impronte delle .nlbl in minuscolo (l'E1 le scrive in maiuscolo e il gestionale avrebbe rifiutato tutto); ogni voce controllata con le regole del gestionale prima di scriverla.
+- **Zebra spenta:** dopo l'invio l'etichetta deve uscire dalla coda di Windows entro 15 s, altrimenti si toglie e vale «non stampata». «Pronta» solo se l'ultima etichetta è uscita; prima «da verificare». Da provare a E5.
+- **Test del ponte su Windows:** `backup.test.mjs` accetta l'uscita di un processo ucciso su Windows; `printer.test.mjs` aspetta la fine dell'etichettatrice invece di 30 ms.
+- **Da decidere (Teo):** il modello del 188/VIG stampa la scadenza a +15 mesi, la scheda dice 12. Con la stampa automatica vale la scheda: se la durata giusta è 15 mesi va scritta nella scheda del prodotto.
+- **Pacchetto 1.4.1** al posto dell'1.4.0, mai installata. `counter.mjs` e il calcolo dei cartoni non cambiano.
+- Test: `tests/label-catalog.test.ts`, `bridge/tests/catalog.test.mjs`, passaggi in `tests/ui/smoke.mjs`.
+
 ## Prossimo passo
 
 1. Spostare il ponte sul PC del reparto (cartella sul disco del PC, `INSTALLA-AVVIO-AUTOMATICO.cmd` dalla cartella estratta) e verificare: dispositivo «Attivo»; di nuovo «Attivo» dopo un riavvio; `taskkill /F /IM node.exe` e ripartenza entro 60 s. Poi cancellare le copie dei `.local.json` dalla chiavetta e dallo ZIP.

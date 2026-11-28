@@ -144,6 +144,10 @@ log('area di carico della produzione scelta in Configurazione');
   const catalogFile = { etichette: [{ id: 'prova-cornetto', folder: 'PROVA CORNETTI', name: 'CORNETTO PROVA.nlbl', codes: ['00123'], status: 'ok', zplFile: 'PROVA__CORNETTO.zpl', zplSha256: 'a'.repeat(64) }, { id: 'prova-manca', folder: 'PROVA', name: 'MANCA PROVA.nlbl', codes: ['00124'], status: 'manca', warnings: ['nessuna etichetta'] }] };
   const section = page.getByRole('region', { name: 'Modelli di etichetta' });
   await section.getByText('Nessun catalogo importato.').waitFor();
+  // Una riga che non è un oggetto si segnala con le regole del server, senza far cadere la pagina.
+  await section.locator('input[type=file]').setInputFiles({ name: 'catalogo-rotto.json', mimeType: 'application/json', buffer: Buffer.from('{"etichette":[null]}') });
+  await section.getByRole('alert').getByText('riga 1 non valida').waitFor();
+  assert.equal(await section.getByRole('button', { name: 'Importa il catalogo' }).count(), 0);
   await section.locator('input[type=file]').setInputFiles({ name: 'catalogo-etichette.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(catalogFile)) });
   await section.getByText('2 modelli: 1 ok, 0 con avviso, 0 bloccati, 1 mancanti').first().waitFor();
   await section.getByRole('button', { name: 'Importa il catalogo' }).click();
@@ -315,7 +319,14 @@ log('modalità prova: settimana di esempio, contatore simulato, chiusura, storic
 // Typography rule and layout at three widths.
 const sizes = { telefono: { width: 390, height: 844 }, tablet: { width: 820, height: 1180 }, desktop: { width: 1440, height: 900 } };
 for (const mode of ['archivio', 'prova']) {
-if (mode === 'prova') { await page.setViewportSize(sizes.desktop); await page.goto(base + '/#settings'); await page.getByRole('button', { name: 'Attiva la modalità prova' }).click(); await page.locator('.trial-banner').waitFor(); }
+if (mode === 'prova') {
+  await page.setViewportSize(sizes.desktop); await page.goto(base + '/#settings'); await page.getByRole('button', { name: 'Attiva la modalità prova' }).click(); await page.locator('.trial-banner').waitFor();
+  // In prova il catalogo delle etichette non si importa (i nomi veri dei modelli non finiscono nel browser).
+  await page.goto(base + '/#settings');
+  const labelsSection = page.getByRole('region', { name: 'Modelli di etichetta' });
+  await labelsSection.getByText('In modalità prova il catalogo delle etichette non si importa').waitFor();
+  assert.equal(await labelsSection.locator('input[type=file]').count(), 0, 'nessun import in prova');
+}
 for (const [label, viewport] of Object.entries(sizes)) {
   await page.setViewportSize(viewport);
   for (const view of ['overview', 'inventory', 'production', 'orders', 'history', 'settings']) {

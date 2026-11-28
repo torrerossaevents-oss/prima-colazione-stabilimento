@@ -54,7 +54,7 @@ test('stampa accesa: un invio all’avvio e uno a ogni cambio di IDENT.; mai per
   s = act(s, { type: 'production.ident', sessionId: id, ident: '72' }, {}, '2026-11-28T09:00:00.000Z');
   assert.deepEqual(activeSession(s)!.label!.jobs.map(j => [j.kind, j.ident]), [['avvio', '63/1'], ['ident', '72']]);
   assert.equal(activeSession(s)!.label!.ident, '72');
-  assert.match(s.audit.at(-1)!.detail, /Etichetta aggiornata inviata/);
+  assert.match(s.audit.at(-1)!.detail, /Etichetta aggiornata: invio preparato per il ponte/);
   assert.equal(start(base(true), 'C1', 'manual').sessions[0].label!.auto, false, 'lavorazione manuale: il ponte non la vede');
   const blocked = start(base(true), 'B1').sessions[0].label!;
   assert.deepEqual([blocked.status, blocked.auto, blocked.jobs.length], ['bloccata', false, 0]);
@@ -143,4 +143,75 @@ test('nomi di file ZPL pericolosi e avvisi con testo ZPL: i primi rifiutati, i s
   for (const bad of ['a\nb.zpl', 'LPT1.zpl', 'con.zpl', 'a\tb.zpl', 'x/y.zpl']) assert.throws(() => cleanLabels([{ ...catalog[0], zplFile: bad }]), /file ZPL non valido/, bad);
   assert.equal(cleanLabels([{ ...catalog[1], warnings: ['Non componibile: Blocco ^XA senza ^XZ.'] }]).length, 1);
   assert.throws(() => cleanLabels([{ ...catalog[0], folder: 'A^FS' }]), /\^, ~/);
+});
+
+test('IDENT. cambiato a stampa spenta: riaccendendola non riparte l’etichetta vecchia (revisione del PC reparto, 28/11/2026)', () => {
+  let s = start(base(true));
+  const id = activeSession(s)!.id;
+  assert.equal(labelJobDue(s, activeSession(s)!.label)!.ident, '63/1');
+  s = act(s, { type: 'settings.update', settings: { labelPrint: 'spenta' } });
+  s = act(s, { type: 'production.ident', sessionId: id, ident: '64/2' });
+  assert.match(s.audit.at(-1)!.detail, /non inviata.*ZebraDesigner/);
+  s = act(s, { type: 'settings.update', settings: { labelPrint: 'automatica' } });
+  const label = activeSession(s)!.label!;
+  assert.deepEqual([label.ident, label.jobs.at(-1)!.ident], ['64/2', '63/1']);
+  assert.equal(labelJobDue(s, label), null, 'l’invio vecchio porta l’IDENT. vecchio: la GET non lo passa');
+  // Un nuovo cambio a stampa accesa prepara di nuovo l'invio con l'IDENT. attuale.
+  s = act(s, { type: 'production.ident', sessionId: id, ident: '65/3' });
+  assert.equal(labelJobDue(s, activeSession(s)!.label)!.ident, '65/3');
+  assert.match(s.audit.at(-1)!.detail, /invio preparato per il ponte/);
+});
+
+test('modello reso bloccato, cambiato o tolto dal catalogo dopo l’avvio: nessun invio, nemmeno ai cambi di IDENT.', () => {
+  const started = start(base(true));
+  assert.match(started.audit.at(-1)!.detail, /invio preparato per il ponte/);
+  const id = activeSession(started)!.id;
+  const variants: LabelTemplate[][] = [
+    [{ ...catalog[0], status: 'bloccata' }, catalog[1]],
+    [{ ...catalog[0], zplSha256: sha('c') }, catalog[1]],
+    [{ ...catalog[0], zplFile: 'PROVA ALTRO.zpl' }, catalog[1]],
+    [catalog[1]],
+  ];
+  for (const labels of variants) {
+    let s = act(started, { type: 'labels.import', labels });
+    assert.equal(labelJobDue(s, activeSession(s)!.label), null);
+    const jobs = activeSession(s)!.label!.jobs.length;
+    s = act(s, { type: 'production.ident', sessionId: id, ident: '70/1' });
+    assert.equal(activeSession(s)!.label!.jobs.length, jobs, 'nessun nuovo invio');
+    assert.match(s.audit.at(-1)!.detail, /non inviata/);
+  }
+  // Stesso modello reimportato (stesso id, file e impronta): l'invio resta valido.
+  const again = act(started, { type: 'labels.import', labels: catalog });
+  assert.equal(labelJobDue(again, activeSession(again)!.label)!.kind, 'avvio');
+});
+
+test('nomi dei file ZPL: «..» e nomi riservati con apici rifiutati; stessa regola nel ponte e nel catalogo del PC', async () => {
+  const { ZPL_FILE_NAME, zplFileAccepted } = await import('../bridge/core/zpl.mjs');
+  const { ZPL_FILE, zplFileAccepted: domainAccepted } = await import('../lib/domain.ts');
+  assert.equal(ZPL_FILE_NAME.source, ZPL_FILE.source);
+  assert.equal(ZPL_FILE_NAME.flags, ZPL_FILE.flags);
+  for (const name of ['PROVA..zpl', 'COM¹.zpl', 'LPT².zpl', 'com³.zpl', 'NUL.zpl', 'a/b.zpl', 'a\\b.zpl', '.zpl', 'x.ZPL.txt']) {
+    assert.equal(domainAccepted(name), false, name); assert.equal(zplFileAccepted(name), false, name);
+    assert.throws(() => cleanLabels([{ ...catalog[0], zplFile: name }]), /file ZPL non valido/, name);
+  }
+  for (const name of ['PROVA CORNETTO 100X80.zpl', 'PROVA (1) è.zpl', 'COM10 PROVA.zpl', 'PROVA.Z.zpl']) { assert.equal(domainAccepted(name), true, name); assert.equal(zplFileAccepted(name), true, name); }
+});
+
+test('catalogo preparato sul PC con un nome «..» e impronte in maiuscolo: il gestionale lo importa, con quella sola voce bloccata', async () => {
+  const { buildCatalog } = await import('../bridge/catalogo-etichette.mjs');
+  const zpl = Buffer.from('^XA^MMT^PW1181^LL945^LS0^FT1023,180^A0I,48,48^FC%,{,#^FH\\^CI28^FD{d/{m/{Y^FS^SLS,5^SO2,0,0,1,0,0,0^FT1023,111^A0I,48,48^FD260414^FS^FT1180,54^A0I,48,48^FDIDENT.^FS^FT1056,54^A0I,48,48^FD63/1^FS^PQ1,0,1,Y^XZ');
+  const mappa = { prodotti: { C1: { stato: 'ok', etichetta: 'PROVA\\CORNETTO.nlbl', zpl: 'A.zpl' }, B1: { stato: 'avviso', etichetta: 'PROVA\\PUNTO..nlbl', zpl: 'PUNTO..zpl' } } };
+  const upper = 'AB'.repeat(32);
+  const elenco = { etichette: [{ file: 'PROVA\\CORNETTO.nlbl', zpl: 'A.zpl', sha256: upper, in100X80: true }, { file: 'PROVA\\PUNTO..nlbl', zpl: 'PUNTO..zpl', sha256: 'non-impronta', in100X80: true }] };
+  const { catalog } = buildCatalog({ dir: '.', mappa, elenco, read: () => zpl });
+  const s = act(base(), { type: 'labels.import', labels: catalog.etichette });
+  assert.deepEqual(s.labels!.map(l => [l.codes[0], l.status]).sort(), [['B1', 'bloccata'], ['C1', 'ok']]);
+  assert.equal(s.labels!.find(l => l.codes[0] === 'C1')!.nlblSha256, upper.toLowerCase(), 'impronta .nlbl in minuscolo');
+  // Anche il gestionale accetta un'impronta in maiuscolo e la salva in minuscolo.
+  assert.equal(cleanLabels([{ ...catalog.etichette[0] as LabelTemplate, nlblSha256: upper, zplSha256: 'A'.repeat(64) }])[0].zplSha256, 'a'.repeat(64));
+  // Voci al limite: codici sbagliati, nomi con ^ e ~, impronte non valide, mesi fuori scala: il catalogo passa lo stesso.
+  const { fitEntry } = await import('../bridge/catalogo-etichette.mjs');
+  const odd = [fitEntry({ id: 'prova-x', folder: 'A^B', name: '  ', title: '~', codes: ['C1', 'X'.repeat(41), 'A^1', ''], status: 'ok', zplFile: 'X.zpl', zplSha256: 'zz', nlblSha256: 'C'.repeat(64), expiryMonths: 99, warnings: ['', ' ok '] })];
+  const cleaned = cleanLabels(odd);
+  assert.deepEqual([cleaned[0].status, cleaned[0].codes, cleaned[0].zplFile, cleaned[0].nlblSha256, cleaned[0].expiryMonths], ['bloccata', ['C1'], 'X.zpl', 'c'.repeat(64), undefined]);
 });

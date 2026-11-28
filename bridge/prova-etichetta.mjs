@@ -40,7 +40,8 @@ try {
     if (fresh && st.lavorazione) throw new Error(`il ponte sta seguendo la lavorazione ${st.lavorazione.id}: chiuderla e fermare la linea prima della prova.`);
   }
   if (!printer.queue) throw new Error('Manca printer.queue in ponte.local.json.');
-  const r = await powershellSender({ action: 'Invia', queue: printer.queue, file, timeoutMs: 30_000 });
+  const waitMs = printer.queueWaitMs ?? 15_000;
+  const r = await powershellSender({ action: 'Invia', queue: printer.queue, file, waitMs, timeoutMs: 30_000 + waitMs });
   console.log(r.ok ? `Inviata alla coda «${printer.queue}»: ${r.message}` : `NON inviata: ${r.message}`);
   process.exit(r.ok ? 0 : 1);
 } catch (error) {

@@ -10,7 +10,7 @@
  */
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { Check, CircleAlert, FileUp, FolderOpen, LayoutDashboard, Maximize, Minimize, Play, RefreshCw, Save, ScanLine, Wheat, X } from 'lucide-react';
-import { activeSession, DEFAULT_SHELF_LIFE_MONTHS, LABEL_PRINTABLE, labelProducts, labelsFor, previousLotFor, productByScan, productionArea, productionDay, productionExpiry, productionLot, todayLotFor, todayRome, type Action, type LabelTemplate, type Product, type SessionLabel, type State } from '../lib/domain';
+import { activeSession, DEFAULT_SHELF_LIFE_MONTHS, LABEL_PRINTABLE, labelJobDue, labelProducts, labelsFor, previousLotFor, productByScan, productionArea, productionDay, productionExpiry, productionLot, todayLotFor, todayRome, type Action, type LabelTemplate, type Product, type SessionLabel, type State } from '../lib/domain';
 import { canRecord, roleNames, type Role } from '../lib/permissions';
 import { describeError, listPending, readWorkspaceResponse, removePending, request, writePending } from '../lib/client-api';
 import LabelPreview from './label-preview';
@@ -156,7 +156,10 @@ type ViewProps = { state: State; busy: boolean; can: (t: Action['type']) => bool
 /** Stato dell'etichettatrice in parole semplici: pronta, stampa spenta o problema. */
 function printerView(printer: LivePrinter): { tone: string; text: string } {
   if (printer.mode === 'spenta') return { tone: '', text: 'Stampa spenta' };
-  if (printer.state === 'pronta') return { tone: 'ok', text: printer.mode === 'anteprima' ? 'Pronta (solo anteprima)' : 'Pronta' };
+  if (printer.state === 'pronta') return { tone: 'ok', text: printer.mode === 'anteprima' ? 'Pronta (solo anteprima)' : 'Pronta: l’ultima etichetta è uscita dalla coda' };
+  // Windows dice «pronta» anche con la Zebra spenta: la conferma arriva solo da un'etichetta uscita dalla coda.
+  if (printer.state === 'da-verificare') return { tone: '', text: 'Da verificare: la coda di Windows è libera, la stampante si conferma con la prima etichetta' };
+  if (printer.state === 'in-verifica') return { tone: '', text: 'In verifica' };
   return { tone: 'bad', text: printer.message || 'Non risponde' };
 }
 
@@ -178,15 +181,20 @@ function BridgeStatusPanel({ status, loading, noRun, printer }: { status: Bridge
   </section>;
 }
 
-/** Esito dell'ultima etichetta attesa: confronta l'invio del gestionale con quello che il ponte dice di aver fatto. */
-function labelProgress(label: SessionLabel, state: State, last: LivePrinter['lastJob'] | null): string {
-  if (state.settings?.labelPrint !== 'automatica') return 'stampa automatica spenta in Configurazione: si stampa da ZebraDesigner.';
+/** Esito dell'ultima etichetta attesa: confronta l'invio del gestionale con quello che il ponte dice di aver fatto. Verde solo se è partita l'etichetta attuale. */
+function labelProgress(label: SessionLabel, state: State, last: LivePrinter['lastJob'] | null): { text: string; tone: '' | 'ok' | 'amber' } {
+  if (state.settings?.labelPrint !== 'automatica') return { text: 'stampa automatica spenta in Configurazione: si stampa da ZebraDesigner.', tone: '' };
   const expected = label.jobs.at(-1);
-  if (!expected) return 'nessuna etichetta da inviare.';
-  if (last?.id !== expected.id) return `etichetta in attesa del ponte (IDENT. ${expected.ident}).`;
-  if (last.result === 'inviata') return `etichetta inviata (IDENT. ${expected.ident}).`;
-  if (last.result === 'anteprima') return 'etichetta composta in anteprima, non stampata.';
-  return 'etichetta NON stampata: stampare da ZebraDesigner.';
+  const manual = { text: `etichetta attuale (IDENT. ${label.ident}) non inviata: stamparla da ZebraDesigner.`, tone: 'amber' as const };
+  if (!expected || expected.ident !== label.ident) return manual;
+  if (last?.id === expected.id) {
+    if (last.result === 'inviata') return { text: `etichetta inviata (IDENT. ${expected.ident}).`, tone: 'ok' };
+    if (last.result === 'anteprima') return { text: 'etichetta composta in anteprima, non stampata.', tone: '' };
+    return { text: 'etichetta NON stampata: stampare da ZebraDesigner.', tone: 'amber' };
+  }
+  // Modello reso non stampabile o tolto dal catalogo dopo l'avvio: il ponte non riceve l'invio.
+  if (!labelJobDue(state, label)) return manual;
+  return { text: `etichetta in attesa del ponte (IDENT. ${expected.ident}).`, tone: '' };
 }
 
 /** Riquadro fisso dopo una chiusura dal pulsante della linea: resta finché non parte la lavorazione successiva. */
@@ -213,6 +221,7 @@ function RunView({ state, sessionId, busy, can, send, now, liveData }: ViewProps
     if (await send({ type: 'production.ident', sessionId, ident: value }, `IDENT. cambiato: ${value}`)) { setEditingIdent(false); setNewIdent(''); }
   }
   const live = liveView(liveData.live, liveData.serverTime, s.id);
+  const labelLine = !s.label ? null : !LABEL_PRINTABLE.includes(s.label.status) ? { text: 'da stampare da ZebraDesigner (modello bloccato o mancante).', tone: 'amber' } : s.label.auto ? labelProgress(s.label, state, liveData.live?.printer?.lastJob ?? null) : { text: 'stampa automatica spenta: si stampa da ZebraDesigner come oggi.', tone: '' };
   async function close() {
     const scrapN = Number(scrap) || 0;
     const done = await send({ type: 'production.close', sessionId, ...(scrapN > 0 ? { scrapCartons: scrapN, note } : {}), ...(device ? { override: reason, cartons: Number(counted) } : {}) }, autoLoad && area ? 'Lavorazione chiusa e caricata in magazzino' : 'Lavorazione chiusa');
@@ -222,7 +231,7 @@ function RunView({ state, sessionId, busy, can, send, now, liveData }: ViewProps
     <div className="ipad-card ipad-run-head">
       <div><span className="ipad-code">Codice {s.productCode}</span><h1>{s.productName}</h1></div>
       <dl className="ipad-facts"><div><dt>Lotto</dt><dd>{s.lotCode}</dd></div><div><dt>Scadenza</dt><dd>{itDate(s.expiry)}</dd></div><div><dt>IDENT.</dt><dd>{s.ident ?? '—'}</dd></div><div><dt>Operatore</dt><dd>{s.operator}</dd></div><div><dt>Avviata</dt><dd>{time(s.startedAt)}</dd></div></dl>
-      {s.label && <p className={'ipad-alert ' + (LABEL_PRINTABLE.includes(s.label.status) ? (s.label.auto ? 'ok' : '') : 'amber')} role="status"><span>Etichetta {s.label.name}{s.label.folder ? ` (${s.label.folder})` : ''}: {!LABEL_PRINTABLE.includes(s.label.status) ? 'da stampare da ZebraDesigner (modello bloccato o mancante).' : s.label.auto ? labelProgress(s.label, state, liveData.live?.printer?.lastJob ?? null) : 'stampa automatica spenta: si stampa da ZebraDesigner come oggi.'}{s.label.status === 'avviso' ? ' Il modello ha un avviso per l’amministrazione.' : ''}</span></p>}
+      {s.label && labelLine && <p className={'ipad-alert ' + labelLine.tone} role="status"><span>Etichetta {s.label.name}{s.label.folder ? ` (${s.label.folder})` : ''}: {labelLine.text}{s.label.status === 'avviso' ? ' Il modello ha un avviso per l’amministrazione.' : ''}</span></p>}
       {can('production.ident') && (editingIdent
         ? <div className="ipad-row"><label className="ipad-field grow"><span>Nuovo IDENT.</span><input value={newIdent} onChange={e => setNewIdent(e.target.value)} maxLength={8} placeholder={s.ident ?? 'Es. 63/1'} autoFocus/></label><button className="ipad-btn" disabled={busy} onClick={() => { setEditingIdent(false); setNewIdent(''); }}>Annulla</button><button className="ipad-btn primary" disabled={busy || !newIdent.trim() || newIdent.trim() === s.ident} onClick={() => void changeIdent()}><Check size={22}/>Salva IDENT.</button></div>
         : <button className="ipad-btn" disabled={busy} onClick={() => setEditingIdent(true)}>Cambia IDENT.</button>)}
@@ -297,7 +306,7 @@ function StartView({ state, busy, can, send, today, devicesEnabled }: ViewProps 
     try {
       const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
       const hex = [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
-      const bySha = (state.labels ?? []).filter(l => l.nlblSha256 === hex);
+      const bySha = (state.labels ?? []).filter(l => l.nlblSha256?.toLowerCase() === hex);
       if (bySha.length) {
         const ok = bySha.filter(l => usable.includes(l));
         if (ok.length === 1) { pickLabel(ok[0]); return; }
