@@ -29,3 +29,12 @@ test('catalogo: un modello per file con tutti i suoi articoli, stato peggiore, i
   assert.ok(!JSON.stringify(catalog).includes('^XA'), 'nessun testo ZPL nel catalogo');
   assert.ok(catalog.etichette.every(e => /^[A-Za-z0-9_-]{1,40}$/.test(e.id)));
 });
+
+test('catalogo: un modello usato da più di 20 articoli diventa più voci, senza perdere codici', () => {
+  const many = { prodotti: Object.fromEntries(Array.from({ length: 45 }, (_, i) => [`P${i}`, { nome: `Prova ${i}`, stato: 'ok', etichetta: 'PROVA\\COMUNE.nlbl', zpl: 'A.zpl' }])) };
+  const { catalog } = buildCatalog({ dir: '.', mappa: many, elenco: { etichette: [] }, read: name => files[name] });
+  assert.equal(catalog.etichette.length, 3);
+  assert.deepEqual(catalog.etichette.map(e => e.codes.length), [20, 20, 5]);
+  assert.equal(new Set(catalog.etichette.flatMap(e => e.codes)).size, 45);
+  assert.equal(new Set(catalog.etichette.map(e => e.id)).size, 3);
+});

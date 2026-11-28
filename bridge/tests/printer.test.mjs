@@ -20,7 +20,7 @@ async function setup(t, { mode = 'automatica', sender } = {}) {
   const templatesDir = mkdtempSync(join(tmpdir(), 'ponte-modelli-'));
   writeFileSync(join(templatesDir, 'PROVA__CORNETTO.zpl'), TEMPLATE, 'utf8');
   const sent = [];
-  const labelSender = sender ?? (async ({ action, file, queue }) => { if (action === 'Invia') sent.push({ queue, zpl: readFileSync(file, 'utf8') }); return { ok: true, message: action === 'Stato' ? 'Normal' : 'INVIATA' }; });
+  const labelSender = sender ?? (async ({ action, file, queue }) => { if (action === 'Invia') sent.push({ queue, zpl: readFileSync(file, 'utf8') }); return { ok: true, message: action === 'Stato' ? 'PRONTA' : 'INVIATA' }; });
   const sim = await createSimulation({ dataDir, labelSender, patch: c => ({ ...c, printer: { mode, templatesDir, queue: 'TERMICO PROVA' } }) });
   sim.start();
   t.after(async () => { await sim.close(); rmSync(dataDir, { recursive: true, force: true }); rmSync(templatesDir, { recursive: true, force: true }); });
@@ -90,7 +90,7 @@ test('stampante bloccata: il conteggio e la chiusura vanno avanti lo stesso', as
 
 test('anteprima: etichetta composta su file, nessun invio', async t => {
   const calls = [];
-  const { sim, dataDir } = await setup(t, { mode: 'anteprima', sender: async a => { calls.push(a.action); return { ok: true, message: 'Normal' }; } });
+  const { sim, dataDir } = await setup(t, { mode: 'anteprima', sender: async a => { calls.push(a.action); return { ok: true, message: 'PRONTA' }; } });
   await sim.cycle();
   sim.gestionale.openSession({ id: 'S1', productCode: 'C1', lotCode: '261128', startedAt: new Date(sim.clock.t).toISOString(), label: label(sim, job(sim, 1)) });
   await sim.cycle(1, 1100); await settle();

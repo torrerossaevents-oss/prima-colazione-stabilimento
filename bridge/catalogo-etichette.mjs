@@ -11,7 +11,7 @@
  * A video solo conteggi e nomi dei file: i nomi possono contenere clienti, non vanno copiati fuori dal PC.
  */
 import { createHash } from 'node:crypto';
-import { readFileSync, readdirSync, writeFileSync, existsSync } from 'node:fs';
+import { readFileSync, readdirSync, writeFileSync, existsSync, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { analyzeTemplate } from './core/zpl.mjs';
@@ -58,20 +58,24 @@ export function buildCatalog({ dir, mappa, elenco, read = name => readFileSync(j
     if (!a.ok) { status = 'bloccata'; warnings.unshift('Non componibile in automatico: ' + a.problems.join(' ')); zplStats.problems.push({ file: item.zplFile, problems: a.problems }); }
     else zplStats.ok++;
     if (a.ok && a.expiry?.kind === 'fissa' && status === 'ok') { status = 'avviso'; warnings.push('Scadenza scritta fissa nel modello: viene sostituita con quella del gestionale.'); }
-    const id = 'm' + createHash('sha256').update(item.zplFile).digest('hex').slice(0, 12);
+    // Il gestionale accetta al massimo 20 codici per voce: un modello usato da più articoli diventa più voci.
+    const allCodes = [...new Set(item.codes)];
+    for (let part = 0; part * 20 < allCodes.length; part++) {
+    const id = 'm' + createHash('sha256').update(item.zplFile).digest('hex').slice(0, 12) + (part ? `-${part + 1}` : '');
     entries.push({
       id, folder: item.folder.slice(0, 120), name: item.name.slice(0, 120), ...(item.title ? { title: String(item.title).slice(0, 160) } : {}),
-      codes: [...new Set(item.codes)].slice(0, 20), status,
+      codes: allCodes.slice(part * 20, part * 20 + 20), status,
       ...(a.sha ? { zplFile: item.zplFile, zplSha256: a.sha } : {}),
       ...(nlblSha.get(item.zplFile) ? { nlblSha256: nlblSha.get(item.zplFile) } : {}),
       ...(Number.isSafeInteger(item.months) && item.months > 0 && item.months <= 60 ? { expiryMonths: item.months } : {}),
       ...(warnings.length ? { warnings: warnings.slice(0, 10).map(w => w.slice(0, 200)) } : {}),
     });
+    }
   }
   return { catalog: { versione: 1, nota: 'Catalogo delle etichette per il gestionale: solo riferimenti, nessun testo ZPL.', etichette: entries }, zplStats };
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url))) {
   const dir = resolve(process.argv[2] ?? '.');
   const need = name => { const f = join(dir, name); if (!existsSync(f)) { console.error(`Manca ${name} nella cartella ${dir}.`); process.exit(2); } return JSON.parse(readFileSync(f, 'utf8').replace(/^﻿/, '')); };
   const mappa = need('mappa-prodotti-etichette.json');

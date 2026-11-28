@@ -155,7 +155,7 @@ export class LabelPrinter {
         this.templates = (await readdir(this.config.templatesDir)).filter(f => f.toLowerCase().endsWith('.zpl')).length;
         if (this.config.mode !== 'automatica') { this.state = 'pronta'; this.message = null; return; }
         const r = await this.#send({ action: 'Stato', queue: this.config.queue, timeoutMs: this.config.sendTimeoutMs });
-        this.state = r.ok && /normal|idle|0$/i.test(r.message) ? 'pronta' : r.ok ? 'errore' : 'non-raggiungibile';
+        this.state = r.ok && /^PRONTA$/.test(r.message) ? 'pronta' : r.ok ? 'errore' : 'non-raggiungibile';
         this.message = this.state === 'pronta' ? null : (r.message || 'Stampante non disponibile.').slice(0, 200);
       } catch (error) { this.state = 'errore'; this.message = `Cartella dei modelli non leggibile: ${error.code ?? error.message}`.slice(0, 200); }
       finally { this.checking = false; }
