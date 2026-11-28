@@ -1176,6 +1176,13 @@ fieldset.field > span { margin-bottom: 2px; }
 .line-status-grid dt { font-size: 15px; color: #000; }
 .line-status-grid dd { margin: 2px 0 0; font-size: 26px; color: #000; font-variant-numeric: tabular-nums; }
 .line-status-grid dd small { font-size: 16px; }
+/* Pagina Linea: scelta dell'etichetta dalle cartelle di ZebraDesigner (28/11/2026). */
+.line-folders, .line-labels { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+.line-folders .ipad-btn, .line-labels .ipad-btn { justify-content: flex-start; text-align: left; }
+.line-labels .ipad-btn { flex-direction: column; align-items: flex-start; gap: 2px; padding: 10px 16px; }
+.line-label-name { font-size: 18px; color: inherit; }
+.line-labels .ipad-btn small { font-size: 14px; color: inherit; }
+.line-labels > .ipad-help { grid-column: 1 / -1; }
 /* Pagina Linea: riquadro fisso «Ultima chiusura» (pezzo 3). */
 .line-last-close { border-left: 6px solid #2e8b57; }
 .line-last-close.bad { border-left-color: #d93f2b; }
