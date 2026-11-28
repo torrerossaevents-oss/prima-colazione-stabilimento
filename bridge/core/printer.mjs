@@ -24,6 +24,11 @@ import { fileURLToPath } from 'node:url';
 import { composeLabel, zplFileAccepted } from './zpl.mjs';
 
 const DONE_KEPT = 200;
+/** Esiti di stampa-raw.ps1 dopo i quali un'etichetta del ponte può essere ancora ferma nella coda di Windows. */
+export const QUEUE_SUSPECT = /CODA BLOCCATA|Nessuna risposta/;
+export const QUEUE_SUSPECT_MESSAGE = 'Un’etichetta del ponte può essere ferma nella coda di Windows: toglierla prima di accendere la Zebra.';
+/** Tempo massimo di un invio con attesa della coda e conferma della rimozione (avvio di PowerShell lento su Windows). */
+export const sendTimeout = config => Math.max(config.sendTimeoutMs ?? 20_000, 20_000) + (config.queueWaitMs ?? 15_000) + 25_000;
 const PS1 = fileURLToPath(new URL('../stampa-raw.ps1', import.meta.url));
 
 /** Invio con PowerShell e winspool.drv (stessa strada di ZebraDesigner). Asincrono, con tempo massimo. */
@@ -64,20 +69,39 @@ export class LabelPrinter {
     // Esito dell'ultima etichetta inviata: 'ok' = uscita dalla coda; 'non-raggiungibile' o 'errore' = non stampata; null = nessuna.
     this.sendState = store.getState('labelSendState') ?? null;
     this.latestJobId = undefined; // ultimo invio del gestionale: uno più vecchio, ancora in coda qui, non si stampa più
+    // Etichetta del ponte forse ancora nella coda di Windows (rimozione non confermata, invio interrotto): avviso fisso
+    // finché un controllo di stato non trova la coda senza lavori del ponte.
+    this.queueSuspect = store.getState('labelQueueSuspect') ?? null;
+    this.lastSentAt = store.getState('labelLastSentAt') ?? null;
+    this.closing = false;
     // Invio interrotto (ponte chiuso o PC spento durante l'invio): l'esito non si conosce, vale «non stampata».
     const inFlight = store.getState('labelInFlight');
     if (inFlight?.id) {
       this.lastJob = { id: inFlight.id, at: new Date(now()).toISOString(), result: 'errore', message: 'Invio interrotto dalla chiusura del ponte: esito non verificato. Se manca, stampare da ZebraDesigner.', lotText: inFlight.lotText ?? null, ident: inFlight.ident ?? null };
       store.setState('labelLastJob', this.lastJob); store.setState('labelInFlight', null);
       this.sendState = 'errore'; store.setState('labelSendState', 'errore');
+      this.queueSuspect = { id: inFlight.id, at: this.lastJob.at }; store.setState('labelQueueSuspect', this.queueSuspect);
       log('ALLARME', `Etichetta ${inFlight.id}: invio interrotto dalla chiusura del ponte, esito non verificato. Se manca, stampare da ZebraDesigner.`);
     }
   }
 
   #setSendState(value) { this.sendState = value; this.store.setState('labelSendState', value); }
+  #setSuspect(value) { this.queueSuspect = value; this.store.setState('labelQueueSuspect', value); }
 
   /** Ora del gestionale stimata: le scadenze degli invii sono in ora del server. */
   serverNow() { return this.now() + this.skewMs; }
+
+  /**
+   * Prima dell'arresto: nessun invio nuovo, e quello in corso finisce da solo (fino a maxMs), così toglie dalla coda
+   * la sua etichetta invece di lasciarla lì per la riaccensione della Zebra.
+   */
+  async drain(maxMs = sendTimeout(this.config)) {
+    this.closing = true; this.queue = [];
+    if (!this.busy) return;
+    let timer;
+    await Promise.race([this.idle, new Promise(r => { timer = setTimeout(r, maxMs); })]);
+    clearTimeout(timer);
+  }
 
   /** Arresto del ponte: niente più invii, processi PowerShell figli terminati. */
   stop() {
@@ -89,13 +113,14 @@ export class LabelPrinter {
 
   /** Blocco "printer" per il heartbeat (contratto 1.1). */
   status() {
-    return { mode: this.config.mode, state: this.state, message: this.message, templates: this.templates, lastJob: this.lastJob };
+    const suspect = this.queueSuspect && this.config.mode === 'automatica';
+    return { mode: this.config.mode, state: suspect ? 'non-raggiungibile' : this.state, message: suspect ? QUEUE_SUSPECT_MESSAGE : this.message, templates: this.templates, lastJob: this.lastJob, lastSentAt: this.lastSentAt };
   }
 
   /** Chiamata dal ciclo con la lavorazione attiva del gestionale. Sincrona: non legge file e non stampa. */
   offer(session, serverTime) {
     try {
-      if (this.config.mode === 'spenta' || this.stopped) return;
+      if (this.config.mode === 'spenta' || this.stopped || this.closing) return;
       this.latestJobId = session?.label?.job?.id ?? null;
       const st = Date.parse(serverTime ?? '');
       if (Number.isFinite(st)) this.skewMs = st - this.now();
@@ -150,17 +175,20 @@ export class LabelPrinter {
       this.store.setState('labelInFlight', { id: job.id, lotText: label.lotText ?? null, ident: job.ident ?? null });
       // Tempo massimo: avvio di PowerShell e compilazione (lenti su Windows), invio, attesa della coda, rimozione.
       // Se il processo venisse chiuso durante l'attesa, l'etichetta resterebbe in coda: la toglie il controllo di stato.
-      const result = await this.#send({ action: 'Invia', queue: this.config.queue, file, waitMs: this.config.queueWaitMs, timeoutMs: Math.max(this.config.sendTimeoutMs, 20_000) + this.config.queueWaitMs + 15_000 });
+      const result = await this.#send({ action: 'Invia', queue: this.config.queue, file, waitMs: this.config.queueWaitMs, timeoutMs: sendTimeout(this.config) });
       if (this.stopped) return; // resta «in invio»: alla ripartenza vale interrotto
       this.store.setState('labelInFlight', null);
       if (!result.ok) {
         // Qualsiasi esito non riuscito dopo l'avvio dell'invio: l'etichetta non è stampata e lo stato non torna «pronta» da solo.
         this.#setSendState(/NON RAGGIUNGIBILE|Nessuna risposta/.test(result.message) ? 'non-raggiungibile' : 'errore');
+        if (QUEUE_SUSPECT.test(result.message)) this.#setSuspect({ id: job.id, at: new Date(this.now()).toISOString() });
         this.state = this.sendState;
         this.message = String(result.message).slice(0, 200);
         throw new Error(result.message);
       }
-      this.#setSendState('ok'); this.state = 'pronta'; this.message = null;
+      // Invio riuscito: stampa-raw.ps1 parte solo con la coda senza lavori in attesa, quindi nessuna etichetta del ponte è ferma lì.
+      this.#setSendState('ok'); this.#setSuspect(null); this.state = 'pronta'; this.message = null;
+      this.lastSentAt = new Date(this.now()).toISOString(); this.store.setState('labelLastSentAt', this.lastSentAt);
       this.#record(job, label, 'inviata', result.message || null);
       this.log('INFO', `Etichetta ${job.id} inviata alla coda «${this.config.queue}» (lotto ${label.lotText}, scadenza ${label.expiryText}, IDENT. ${job.ident}).`);
     } catch (error) {
@@ -185,16 +213,21 @@ export class LabelPrinter {
       try {
         this.templates = (await readdir(this.config.templatesDir)).filter(f => f.toLowerCase().endsWith('.zpl')).length;
         if (this.config.mode !== 'automatica') { this.state = 'pronta'; this.message = null; return; }
-        const r = await this.#send({ action: 'Stato', queue: this.config.queue, waitMs: this.config.queueWaitMs, timeoutMs: this.config.sendTimeoutMs });
+        // Lo stato ora può togliere e ricontrollare lavori rimasti (fino a 5 s) dopo l'avvio di PowerShell: tempo largo.
+        const r = await this.#send({ action: 'Stato', queue: this.config.queue, waitMs: this.config.queueWaitMs, timeoutMs: Math.max(this.config.sendTimeoutMs ?? 20_000, 20_000) + 10_000 });
         const queueReady = r.ok && /^PRONTA$/.test(r.message);
+        // Coda senza lavori del ponte (PRONTA, o «lavori del ponte 0»): l'avviso fisso dell'etichetta ferma si toglie.
+        if (r.ok && this.queueSuspect && (queueReady || /lavori del ponte 0\b/.test(r.message))) this.#setSuspect(null);
+        if (r.ok && /CODA BLOCCATA/.test(r.message)) this.#setSuspect({ id: this.queueSuspect?.id ?? null, at: new Date(this.now()).toISOString() });
         // La coda di Windows pronta non dice che la Zebra è accesa: vale l'esito dell'ultima etichetta inviata.
         if (queueReady && this.sendState === 'ok') { this.state = 'pronta'; this.message = null; }
         else if (queueReady && this.sendState) { this.state = this.sendState; this.message = 'L’ultima etichetta non è stata stampata (vedi «Ultima etichetta»): controllare la Zebra e la coda di Windows. Si riprova con la prossima.'; }
         else if (queueReady) { this.state = 'da-verificare'; this.message = 'Coda di Windows libera; la stampante si conferma con la prima etichetta.'; }
         else {
           // Etichette del ponte rimaste da un invio interrotto e tolte dalla coda: l'ultima non è stampata.
-          if (r.ok && /tolte dalla coda/.test(r.message)) this.#setSendState('non-raggiungibile');
-          this.state = r.ok ? (this.sendState === 'non-raggiungibile' && /tolte dalla coda/.test(r.message) ? 'non-raggiungibile' : 'errore') : 'non-raggiungibile';
+          const removed = r.ok && /tolte dalla coda/.test(r.message);
+          if (removed) this.#setSendState('non-raggiungibile');
+          this.state = !r.ok || removed ? 'non-raggiungibile' : 'errore';
           this.message = (r.message || 'Stampante non disponibile.').slice(0, 200);
         }
       } catch (error) { this.state = 'errore'; this.message = `Cartella dei modelli non leggibile: ${error.code ?? error.message}`.slice(0, 200); }

@@ -15,7 +15,7 @@ FILES = [
     "bridge/STATO-PONTE.cmd", "bridge/BACKUP-ARCHIVIO.cmd", "bridge/RIPRISTINA-ARCHIVIO.cmd",
     "bridge/LEGGI-LOGO.cmd", "bridge/PROVA-INGRESSI.cmd", "bridge/_verifica-node.cmd",
     "bridge/INSTALLA-AVVIO-AUTOMATICO.cmd", "bridge/RIMUOVI-AVVIO-AUTOMATICO.cmd", "bridge/avvio-automatico.ps1",
-    "bridge/CATALOGO-ETICHETTE.cmd", "bridge/PROVA-ETICHETTA.cmd", "bridge/stampa-raw.ps1",
+    "bridge/CATALOGO-ETICHETTE.cmd", "bridge/PROVA-ETICHETTA.cmd", "bridge/stampa-raw.ps1", "bridge/stampa-raw-coda.ps1",
     "bridge/catalogo-etichette.mjs", "bridge/prova-etichetta.mjs",
     "bridge/logo.config.example.json", "bridge/ponte.config.example.json", "bridge/token.example.json",
     "bridge/logo.config.24ce.json", "bridge/ponte.config.24ce.json",
@@ -28,7 +28,7 @@ FILES = [
     "bridge/tests/modbus-client.test.mjs", "bridge/tests/modbus.test.mjs", "bridge/tests/sensors.test.mjs",
     "bridge/tests/service.test.mjs",
     "bridge/tests/simulation-folder.test.mjs",
-    "bridge/tests/zpl.test.mjs", "bridge/tests/printer.test.mjs", "bridge/tests/catalog.test.mjs",
+    "bridge/tests/zpl.test.mjs", "bridge/tests/printer.test.mjs", "bridge/tests/catalog.test.mjs", "bridge/tests/stampa-raw-coda.tests.ps1",
     "bridge/tests/access-headers.test.mjs", "bridge/tests/lock.test.mjs", "bridge/tests/store.test.mjs", "bridge/tests/transmitter.test.mjs",
     "docs/COLLEGAMENTO-LOGO.md",
     "docs/PROGRAMMA-LOGO-24CE.md",
@@ -50,8 +50,8 @@ def main():
         payloads[name] = path.read_bytes()
     payloads["MANIFEST.json"] = (json.dumps({
         "package": "Prima Colazione - preparazione LOGO!",
-        "purpose": "Ponte LOGO!-gestionale per il LOGO! 24CE 8.4 del progetto PC-CC01: provato in simulazione, collegato all'impianto il 20/11/2026, collaudo sulla linea del 27/11/2026 superato. Ponte 1.4.1: etichette Zebra in modalita' spenta o anteprima finche' non si fa la prova finale a linea ferma.",
-        "version": "1.4.1",
+        "purpose": "Ponte LOGO!-gestionale per il LOGO! 24CE 8.4 del progetto PC-CC01: provato in simulazione, collegato all'impianto il 20/11/2026, collaudo sulla linea del 27/11/2026 superato. Ponte 1.4.2: etichette Zebra in modalita' spenta o anteprima finche' non si fa la prova finale a linea ferma.",
+        "version": "1.4.2",
         "sha256": {name: sha256(data).hexdigest() for name, data in payloads.items()},
     }, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     output = ROOT / "public/downloads"

@@ -141,21 +141,27 @@ export function labelExpiryText(day:string):string{return day.split('-').reverse
 /** La stampa automatica parte solo se è accesa, la lavorazione è contata dal ponte e il modello è stampabile. */
 export function labelAutoPrint(state:State,status:LabelStatus,source:Session['source'],zplFile?:string,lotCode?:string):boolean{return state.settings?.labelPrint==='automatica'&&source==='device'&&LABEL_PRINTABLE.includes(status)&&Boolean(zplFile)&&(lotCode===undefined||Boolean(productionLotDay(lotCode)));}
 /**
- * Il modello fissato nella lavorazione è ancora nel catalogo attuale e stampabile: stesso file e stessa impronta.
- * Si confronta il file, non l'id: un modello usato da più di 20 articoli è diviso in voci «-2», «-3» che cambiano con la mappa.
+ * Il modello fissato nella lavorazione è ancora nel catalogo attuale, stampabile e abbinato a quell'articolo:
+ * una voce di labelsFor(articolo) con lo stesso file e la stessa impronta. Si confronta il file, non l'id: un modello
+ * usato da più di 20 articoli è diviso in voci «-2», «-3» che cambiano con la mappa.
  */
-export function labelTemplateCurrent(state:State,label:SessionLabel):boolean{return Boolean(label.zplFile&&label.zplSha256&&(state.labels??[]).some(l=>LABEL_PRINTABLE.includes(l.status)&&l.zplFile===label.zplFile&&l.zplSha256===label.zplSha256));}
+export function labelTemplateCurrent(state:State,label:SessionLabel,productCode:string):boolean{return Boolean(label.zplFile&&label.zplSha256&&labelsFor(state,productCode).some(l=>LABEL_PRINTABLE.includes(l.status)&&l.zplFile===label.zplFile&&l.zplSha256===label.zplSha256));}
+/** La lavorazione che contiene questa etichetta (le etichette stanno solo nelle lavorazioni). */
+const sessionOfLabel=(state:State,label:SessionLabel)=>state.sessions.find(x=>x.label===label);
 /** La stampa automatica può preparare un nuovo invio per questa lavorazione adesso. */
-const labelCanSend=(state:State,label:SessionLabel)=>label.auto&&state.settings?.labelPrint==='automatica'&&labelTemplateCurrent(state,label);
+const labelCanSend=(state:State,session:Session)=>Boolean(session.label?.auto&&state.settings?.labelPrint==='automatica'&&labelTemplateCurrent(state,session.label,session.productCode));
 /**
  * L'invio da passare al ponte, oppure null. Vale solo se:
  * - la stampa è accesa adesso: spegnerla in Configurazione ferma subito anche la lavorazione in corso;
- * - porta l'IDENT. attuale: un IDENT. cambiato a stampa spenta non fa ripartire l'etichetta vecchia quando si riaccende;
- * - il modello è ancora stampabile nel catalogo attuale: uno reso «bloccata» o tolto dopo l'avvio non si stampa più.
+ * - è stato creato dopo l'ultimo cambio di IDENT. e porta l'IDENT. attuale: un IDENT. cambiato a stampa spenta (anche
+ *   tornando a quello di prima, A → B → A) non fa ripartire l'etichetta vecchia quando la si riaccende;
+ * - il modello è ancora stampabile e abbinato all'articolo nel catalogo attuale.
  */
-export function labelJobDue(state:State,label:SessionLabel|undefined):LabelJob|null{
- if(!label||!labelCanSend(state,label))return null;
- const job=label.jobs.at(-1);return job&&job.ident===label.ident?job:null;
+export function labelJobDue(state:State,label:SessionLabel|undefined,session:Session|undefined=label?sessionOfLabel(state,label):undefined):LabelJob|null{
+ if(!label||!session||session.label!==label||!labelCanSend(state,session))return null;
+ const job=label.jobs.at(-1);if(!job||job.ident!==label.ident)return null;
+ const lastChange=session.identChanges?.at(-1)?.at;
+ return lastChange&&Date.parse(job.at)<Date.parse(lastChange)?null:job;
 }
 // Numero progressivo che non si ripete anche quando i job più vecchi escono dalla lista (LABEL_JOBS_KEPT).
 const labelJob=(session:Session,kind:LabelJob['kind'],now:string,ident:string):LabelJob=>({id:`${session.id}:${session.label!.jobSeq=(session.label!.jobSeq??session.label!.jobs.length)+1}`,kind,at:now,notAfter:new Date(Date.parse(now)+LABEL_JOB_TTL_MS).toISOString(),ident});
@@ -614,7 +620,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   session.identChanges=[...(session.identChanges??[]),{at:now,from,to:ident}].slice(-IDENT_CHANGES_KEPT);session.ident=ident;
   // Con la stampa automatica fissata all'avvio, l'etichetta aggiornata parte subito.
   let queued=false;
-  if(session.label){session.label.ident=ident;if(labelCanSend(state,session.label)){session.label.jobs=[...session.label.jobs,labelJob(session,'ident',now,ident)].slice(-LABEL_JOBS_KEPT);queued=true;}}
+  if(session.label){session.label.ident=ident;if(labelCanSend(state,session)){session.label.jobs=[...session.label.jobs,labelJob(session,'ident',now,ident)].slice(-LABEL_JOBS_KEPT);queued=true;}}
   detail=`IDENT. cambiato durante la lavorazione ${session.productCode} · lotto ${session.lotCode}: ${from||'—'} → ${ident}.${queued?' Etichetta aggiornata: invio preparato per il ponte.':session.label?.auto?' Etichetta aggiornata non inviata (stampa automatica spenta o modello non più stampabile nel catalogo): stamparla da ZebraDesigner.':''}`;break;
  }
  case 'labels.import':{
@@ -622,7 +628,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const labels=cleanLabels(action.labels).map(l=>{const diff=l.expiryMonths===undefined?[]:labelProducts(state,l).filter(x=>(x.shelfLifeMonths??DEFAULT_SHELF_LIFE_MONTHS)!==l.expiryMonths).map(x=>`Durata nel modello ${l.expiryMonths} mesi, nella scheda di ${x.code} ${x.shelfLifeMonths??DEFAULT_SHELF_LIFE_MONTHS}: vale la scheda.`);return diff.length?{...l,warnings:[...(l.warnings??[]),...diff].slice(0,10),status:l.status==='ok'?'avviso' as const:l.status}:l;});state.labels=labels;
   const count=(s:LabelStatus)=>labels.filter(l=>l.status===s).length;
   // Una lavorazione in corso con la stampa automatica si ferma se il suo modello non è più stampabile nel catalogo nuovo.
-  const stopped=state.sessions.filter(x=>x.status==='active'&&x.label?.auto&&!labelTemplateCurrent(state,x.label));
+  const stopped=state.sessions.filter(x=>x.status==='active'&&x.label?.auto&&!labelTemplateCurrent(state,x.label,x.productCode));
   detail=`Catalogo etichette importato: ${labels.length} modelli (${count('ok')} ok, ${count('avviso')} con avviso, ${count('bloccata')} bloccati, ${count('manca')} mancanti). Le lavorazioni già avviate tengono la loro etichetta${stopped.length?`; stampa automatica fermata per ${stopped.map(x=>`${x.productCode} · lotto ${x.lotCode}`).join(', ')} (modello non più stampabile nel catalogo): stampare da ZebraDesigner`:''}.`;break;
  }
  case 'production.count':{const session=state.sessions.find(row=>row.id===action.sessionId)??fail('Lavorazione non trovata.');if(session.status!=='active')fail('La lavorazione è chiusa.');if(session.source==='device')fail('Questa lavorazione è contata dalle fotocellule: non aggiungere cartoni a mano.');const cartons=number(action.cartons,'Cartoni da aggiungere',1);number(session.cartons+cartons,'Totale cartoni');session.cartons+=cartons;detail=`Conteggio manuale ${session.productCode}: +${cartons} cartoni, parziale ${session.cartons}.`;break;}

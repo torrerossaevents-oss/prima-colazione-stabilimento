@@ -24,7 +24,7 @@ import { RotatingLog } from './log.mjs';
 import { lockIsLive, lockText, parseLock } from './lock.mjs';
 import { LabelPrinter } from './printer.mjs';
 
-export const BRIDGE_VERSION = '1.4.1';
+export const BRIDGE_VERSION = '1.4.2';
 
 const heldLocks = new Set();
 
@@ -368,6 +368,8 @@ export class BridgeService {
     clearTimeout(this.timer);
     this.wake?.();
     await runPromise;
+    // Un'etichetta in invio finisce da sola (fino a circa un minuto): toglie dalla coda la sua etichetta se la Zebra non la prende.
+    try { await this.printer?.drain(); } catch { /* l'arresto continua */ }
     this.dispose('Arresto pulito: stato salvato, archivio chiuso.');
   }
 

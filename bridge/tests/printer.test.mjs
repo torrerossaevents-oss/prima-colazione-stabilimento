@@ -223,3 +223,43 @@ test('invio rifiutato dopo l’avvio (coda occupata): lo stato non torna verde c
   const st = sim.service.printer.status();
   assert.deepEqual([st.state, st.lastJob.result], ['errore', 'errore']);
 });
+
+test('rimozione non confermata: avviso fisso «etichetta ferma nella coda» finché la coda non è senza lavori del ponte', async t => {
+  let stato = 'NON PRONTA: stato Normal, lavori in coda 1, lavori del ponte 1';
+  const sender = async ({ action }) => action === 'Stato' ? { ok: true, message: stato } : { ok: false, message: 'ERRORE: NON RAGGIUNGIBILE: CODA BLOCCATA: rimozione non confermata (stato Deleting): controllare la coda TERMICO PROVA e toglierla prima di accendere la Zebra.' };
+  const { sim } = await setup(t, { sender });
+  sim.gestionale.openSession({ id: 'S1', productCode: 'C1', lotCode: '261128', startedAt: new Date(sim.clock.t).toISOString(), label: label(sim, job(sim, 1)) });
+  await sim.cycle(1, 1100); await settle();
+  let st = sim.service.printer.status();
+  assert.equal(st.state, 'non-raggiungibile'); assert.match(st.message, /ferma nella coda di Windows: toglierla prima di accendere la Zebra/);
+  await sim.cycle(1, 61_000); await settle();
+  assert.match(sim.service.printer.status().message, /ferma nella coda/, 'resta con «lavori in coda 1»');
+  sim.restart(); await sim.cycle(1, 1100); await settle();
+  assert.match(sim.service.printer.status().message, /ferma nella coda/, 'resta anche dopo un riavvio del ponte');
+  stato = 'NON PRONTA: stato Normal, lavori in coda 1, lavori del ponte 0';
+  await sim.cycle(1, 61_000); await settle();
+  st = sim.service.printer.status();
+  assert.doesNotMatch(st.message ?? '', /ferma nella coda/, 'coda senza lavori del ponte: l’avviso si toglie');
+});
+
+test('arresto del ponte durante un invio: aspetta che l’invio finisca invece di chiudere PowerShell', async t => {
+  let release; let killed = false;
+  const sender = async ({ action, onChild }) => {
+    if (action === 'Stato') return { ok: true, message: 'PRONTA' };
+    onChild?.({ kill: () => { killed = true; }, once: () => {} });
+    await new Promise(r => { release = r; });
+    return { ok: true, message: 'INVIATA, uscita dalla coda' };
+  };
+  const { sim } = await setup(t, { sender });
+  sim.gestionale.openSession({ id: 'S1', productCode: 'C1', lotCode: '261128', startedAt: new Date(sim.clock.t).toISOString(), label: label(sim, job(sim, 1)) });
+  await sim.cycle(1, 1100); await new Promise(r => setTimeout(r, 50));
+  const printer = sim.service.printer;
+  let drained = false;
+  const d = printer.drain(5_000).then(() => { drained = true; });
+  await new Promise(r => setTimeout(r, 50));
+  assert.equal(drained, false, 'aspetta l’invio in corso');
+  release(); await d;
+  assert.equal(killed, false, 'nessun processo chiuso a forza');
+  assert.equal(printer.status().lastJob.result, 'inviata');
+  assert.equal(sim.service.store.getState('labelInFlight'), null);
+});

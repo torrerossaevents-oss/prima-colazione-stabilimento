@@ -10,7 +10,7 @@
  */
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { Check, CircleAlert, FileUp, FolderOpen, LayoutDashboard, Maximize, Minimize, Play, RefreshCw, Save, ScanLine, Wheat, X } from 'lucide-react';
-import { activeSession, DEFAULT_SHELF_LIFE_MONTHS, LABEL_PRINTABLE, labelJobDue, labelProducts, labelsFor, previousLotFor, productByScan, productionArea, productionDay, productionExpiry, productionLot, todayLotFor, todayRome, type Action, type LabelTemplate, type Product, type SessionLabel, type State } from '../lib/domain';
+import { activeSession, DEFAULT_SHELF_LIFE_MONTHS, LABEL_PRINTABLE, labelJobDue, labelProducts, labelsFor, previousLotFor, productByScan, productionArea, productionDay, productionExpiry, productionLot, todayLotFor, todayRome, type Action, type LabelTemplate, type Product, type Session, type SessionLabel, type State } from '../lib/domain';
 import { canRecord, roleNames, type Role } from '../lib/permissions';
 import { describeError, listPending, readWorkspaceResponse, removePending, request, writePending } from '../lib/client-api';
 import LabelPreview from './label-preview';
@@ -156,7 +156,8 @@ type ViewProps = { state: State; busy: boolean; can: (t: Action['type']) => bool
 /** Stato dell'etichettatrice in parole semplici: pronta, stampa spenta o problema. */
 function printerView(printer: LivePrinter): { tone: string; text: string } {
   if (printer.mode === 'spenta') return { tone: '', text: 'Stampa spenta' };
-  if (printer.state === 'pronta') return { tone: 'ok', text: printer.mode === 'anteprima' ? 'Pronta (solo anteprima)' : 'Pronta: l’ultima etichetta è uscita dalla coda' };
+  // In anteprima «pronta» vuol dire solo cartella dei modelli leggibile: non si invia niente.
+  if (printer.state === 'pronta') return { tone: 'ok', text: printer.mode === 'anteprima' ? 'Pronta (solo anteprima, nessun invio)' : `Pronta: ultima etichetta uscita dalla coda${printer.lastSentAt ? ` alle ${clock(printer.lastSentAt).slice(0, 5)}` : ''}` };
   // Windows dice «pronta» anche con la Zebra spenta: la conferma arriva solo da un'etichetta uscita dalla coda.
   if (printer.state === 'da-verificare') return { tone: '', text: 'Da verificare: la coda di Windows è libera, la stampante si conferma con la prima etichetta' };
   if (printer.state === 'in-verifica') return { tone: '', text: 'In verifica' };
@@ -176,24 +177,35 @@ function BridgeStatusPanel({ status, loading, noRun, printer }: { status: Bridge
       <div className={status.silent ? 'bad' : ''}><dt>Ultimo segnale del ponte</dt><dd>{loading ? '…' : status.lastSeenAt ? <>{clock(status.lastSeenAt)} <small>{status.ageS} s fa</small></> : 'Nessuno'}</dd></div>
       {(status.queueLength ?? 0) > 0 && <div className="warn"><dt>Eventi in coda</dt><dd>{n(status.queueLength!)} <small>da inviare</small></dd></div>}
       {pv && <div className={pv.tone}><dt>Etichettatrice</dt><dd>{pv.text}</dd></div>}
-      {pv && job?.at && <div className={job.result === 'inviata' || job.result === 'anteprima' ? '' : 'bad'}><dt>Ultima etichetta</dt><dd>{clock(job.at).slice(0, 5)} <small>{job.result === 'inviata' ? 'inviata' : job.result === 'anteprima' ? 'anteprima, non stampata' : job.result === 'scaduta' ? 'scaduta, non stampata' : 'non inviata'}{job.lotText ? ` · lotto ${job.lotText}` : ''}{job.ident ? ` · IDENT. ${job.ident}` : ''}</small></dd></div>}
+      {pv && job?.at && <div className={job.result === 'inviata' || job.result === 'anteprima' ? '' : 'bad'}><dt>Ultima etichetta</dt><dd>{clock(job.at).slice(0, 5)} <small>{job.result === 'inviata' ? 'inviata' : job.result === 'anteprima' ? 'anteprima, non stampata' : job.result === 'scaduta' ? 'scaduta, non stampata' : 'non inviata'}{job.lotText ? ` · lotto ${job.lotText}` : ''}{job.ident ? ` · IDENT. ${job.ident}` : ''}{job.result !== 'inviata' && job.message ? ` · ${job.message}` : ''}</small></dd></div>}
     </dl>
   </section>;
 }
 
-/** Esito dell'ultima etichetta attesa: confronta l'invio del gestionale con quello che il ponte dice di aver fatto. Verde solo se è partita l'etichetta attuale. */
-function labelProgress(label: SessionLabel, state: State, last: LivePrinter['lastJob'] | null): { text: string; tone: 'info' | 'ok' | 'amber' | 'bad' } {
+/**
+ * Esito dell'ultima etichetta attesa: confronta l'invio del gestionale con quello che il ponte dice di aver fatto.
+ * Verde solo se è partita l'etichetta attuale; ambra quando va stampata da ZebraDesigner (anche se il ponte non può stamparla).
+ */
+function labelProgress(label: SessionLabel, session: Session, state: State, printer: LivePrinter | null, serverTime: string | null, liveKnown: boolean): { text: string; tone: 'info' | 'ok' | 'amber' | 'bad' } {
   if (state.settings?.labelPrint !== 'automatica') return { text: 'stampa automatica spenta in Configurazione: si stampa da ZebraDesigner.', tone: 'info' };
   const expected = label.jobs.at(-1);
   const manual = { text: `etichetta attuale (IDENT. ${label.ident}) non inviata: stamparla da ZebraDesigner.`, tone: 'amber' as const };
-  if (!expected || expected.ident !== label.ident) return manual;
+  // Un invio creato prima dell'ultimo cambio di IDENT. non è quello attuale, anche se l'IDENT. è tornato uguale (A → B → A).
+  const lastChange = session.identChanges?.at(-1)?.at;
+  if (!expected || expected.ident !== label.ident || (lastChange && Date.parse(expected.at) < Date.parse(lastChange))) return manual;
+  const last = printer?.lastJob ?? null;
   if (last?.id === expected.id) {
     if (last.result === 'inviata') return { text: `etichetta inviata (IDENT. ${expected.ident}).`, tone: 'ok' };
-    if (last.result === 'anteprima') return { text: 'etichetta composta in anteprima, non stampata.', tone: 'info' };
+    // In anteprima il ponte compone solo un file: l'etichetta va stampata a mano.
+    if (last.result === 'anteprima') return { text: 'etichetta composta in anteprima sul PC, non stampata: stamparla da ZebraDesigner.', tone: 'amber' };
     return { text: 'etichetta NON stampata: stampare da ZebraDesigner.', tone: 'bad' };
   }
   // Modello reso non stampabile o tolto dal catalogo dopo l'avvio: il ponte non riceve l'invio.
-  if (!labelJobDue(state, label)) return manual;
+  if (!labelJobDue(state, label, session)) return manual;
+  // Un ponte che non stampa (versione vecchia, stampa spenta o in anteprima sul PC) non toglierebbe mai l'attesa.
+  if (liveKnown && !printer) return { text: `il ponte non stampa etichette (versione vecchia o stampa spenta sul PC): stampare da ZebraDesigner (IDENT. ${expected.ident}).`, tone: 'amber' };
+  if (printer && printer.mode !== 'automatica') return { text: `stampa del ponte ${printer.mode === 'anteprima' ? 'in anteprima' : 'spenta'} sul PC: stampare da ZebraDesigner (IDENT. ${expected.ident}).`, tone: 'amber' };
+  if (serverTime && Date.parse(serverTime) > Date.parse(expected.notAfter)) return { text: `invio scaduto senza conferma dal ponte: stampare da ZebraDesigner (IDENT. ${expected.ident}).`, tone: 'amber' };
   return { text: `etichetta in attesa del ponte (IDENT. ${expected.ident}).`, tone: 'info' };
 }
 
@@ -221,7 +233,7 @@ function RunView({ state, sessionId, busy, can, send, now, liveData }: ViewProps
     if (await send({ type: 'production.ident', sessionId, ident: value }, `IDENT. cambiato: ${value}`)) { setEditingIdent(false); setNewIdent(''); }
   }
   const live = liveView(liveData.live, liveData.serverTime, s.id);
-  const labelLine = !s.label ? null : !LABEL_PRINTABLE.includes(s.label.status) ? { text: 'da stampare da ZebraDesigner (modello bloccato o mancante).', tone: 'amber' } : s.label.auto ? labelProgress(s.label, state, liveData.live?.printer?.lastJob ?? null) : { text: 'stampa automatica spenta: si stampa da ZebraDesigner come oggi.', tone: 'info' };
+  const labelLine = !s.label ? null : !LABEL_PRINTABLE.includes(s.label.status) ? { text: 'da stampare da ZebraDesigner (modello bloccato o mancante).', tone: 'amber' } : s.label.auto ? labelProgress(s.label, s, state, liveData.live?.printer ?? null, liveData.serverTime, Boolean(liveData.serverTime && liveData.live)) : { text: 'stampa automatica spenta: si stampa da ZebraDesigner come oggi.', tone: 'info' };
   async function close() {
     const scrapN = Number(scrap) || 0;
     const done = await send({ type: 'production.close', sessionId, ...(scrapN > 0 ? { scrapCartons: scrapN, note } : {}), ...(device ? { override: reason, cartons: Number(counted) } : {}) }, autoLoad && area ? 'Lavorazione chiusa e caricata in magazzino' : 'Lavorazione chiusa');

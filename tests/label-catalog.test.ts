@@ -95,14 +95,14 @@ test('ponte: la GET porta l’etichetta e l’ultimo invio; il heartbeat porta l
     // Heartbeat del ponte 1.3.1 (senza stampante) e del ponte nuovo (con stampante).
     const beat = (extra: object) => production.POST(new Request(origin + '/api/devices/production', { method: 'POST', headers: bearer, body: JSON.stringify({ eventId: 'hb_' + crypto.randomUUID(), type: 'heartbeat', at: new Date().toISOString(), bridgeVersion: '1.3.1', queueLength: 0, plc: { reachable: true, lastReadAt: new Date().toISOString() }, session: null, ...extra }) }));
     assert.equal((await beat({})).status, 200);
-    type LiveBody = { live: { printer: { mode: string; state: string; templates: number; lastJob: Record<string, unknown> } | null; bridgeVersion: string } };
+    type LiveBody = { live: { printer: { mode: string; state: string; templates: number; lastSentAt: string | null; lastJob: Record<string, unknown> } | null; bridgeVersion: string } };
     let liveBody = await (await live.GET(new Request(origin + '/api/workspace/live', { headers: admin }))).json() as LiveBody;
     assert.equal(liveBody.live.printer, null, 'ponte 1.3.1: nessuno stato della stampante');
     await t.db.prepare('UPDATE device_status SET last_seen_at = ?').bind('2000-01-01T00:00:00.000Z').run(); // oltre i 5 s tra due heartbeat
-    assert.equal((await beat({ bridgeVersion: '1.4.0', printer: { mode: 'anteprima', state: 'pronta', message: null, templates: 101, lastJob: { id: 'x:1', at: NOW, result: 'anteprima', lotText: '261128', ident: '72', extra: 'scartato' }, zpl: '^XA^JUS^XZ' } })).status, 200);
+    assert.equal((await beat({ bridgeVersion: '1.4.0', printer: { mode: 'anteprima', state: 'da-verificare', message: null, templates: 101, lastSentAt: NOW, lastJob: { id: 'x:1', at: NOW, result: 'anteprima', lotText: '261128', ident: '72', extra: 'scartato' }, zpl: '^XA^JUS^XZ' } })).status, 200);
     liveBody = await (await live.GET(new Request(origin + '/api/workspace/live', { headers: admin }))).json() as LiveBody;
     const printer = liveBody.live.printer!;
-    assert.deepEqual([liveBody.live.bridgeVersion, printer.mode, printer.state, printer.templates, printer.lastJob.ident], ['1.4.0', 'anteprima', 'pronta', 101, '72']);
+    assert.deepEqual([liveBody.live.bridgeVersion, printer.mode, printer.state, printer.templates, printer.lastJob.ident, printer.lastSentAt], ['1.4.0', 'anteprima', 'da-verificare', 101, '72', NOW]);
     assert.ok(!JSON.stringify(liveBody).includes('^XA') && !('extra' in printer.lastJob), 'solo campi in elenco');
   } finally { await t.close(); }
 });
@@ -221,4 +221,26 @@ test('catalogo preparato sul PC con un nome «..» e impronte in maiuscolo: il g
   const odd = [fitEntry({ id: 'prova-x', folder: 'A^B', name: '  ', title: '~', codes: ['C1', 'X'.repeat(81), 'A^1', ''], status: 'ok', zplFile: 'X.zpl', zplSha256: 'zz', nlblSha256: 'C'.repeat(64), expiryMonths: 99, warnings: ['', ' ok '] })];
   const cleaned = cleanLabels(odd);
   assert.deepEqual([cleaned[0].status, cleaned[0].codes, cleaned[0].zplFile, cleaned[0].nlblSha256, cleaned[0].expiryMonths], ['bloccata', ['C1'], 'X.zpl', 'c'.repeat(64), undefined]);
+});
+
+test('modello riassegnato a un altro articolo nel catalogo nuovo: niente più invii per la lavorazione in corso (revisione PC reparto)', () => {
+  const started = start(base(true));
+  // Stesso file e impronta, ma ora abbinato solo a B1; C1 ha un modello diverso.
+  const moved = act(started, { type: 'labels.import', labels: [{ ...catalog[0], codes: ['B1'] }, { ...catalog[0], id: 'prova-altro', zplFile: 'PROVA ALTRO.zpl', zplSha256: sha('d'), codes: ['C1'] }] });
+  assert.equal(labelJobDue(moved, activeSession(moved)!.label), null);
+  assert.match(moved.audit.at(-1)!.detail, /stampa automatica fermata per C1/);
+});
+
+test('IDENT. A → B → A a stampa spenta, poi riaccesa: l’invio vecchio con A non riparte', () => {
+  let s = start(base(true));
+  const id = activeSession(s)!.id;
+  s = act(s, { type: 'settings.update', settings: { labelPrint: 'spenta' } });
+  s = act(s, { type: 'production.ident', sessionId: id, ident: 'B1' }, {}, '2026-11-28T08:05:00.000Z');
+  s = act(s, { type: 'production.ident', sessionId: id, ident: '63/1' }, {}, '2026-11-28T08:06:00.000Z');
+  s = act(s, { type: 'settings.update', settings: { labelPrint: 'automatica' } });
+  const label = activeSession(s)!.label!;
+  assert.deepEqual([label.ident, label.jobs.at(-1)!.ident], ['63/1', '63/1']);
+  assert.equal(labelJobDue(s, label), null, 'invio creato prima dell’ultimo cambio di IDENT.');
+  s = act(s, { type: 'production.ident', sessionId: id, ident: '64/1' }, {}, '2026-11-28T08:07:00.000Z');
+  assert.equal(labelJobDue(s, activeSession(s)!.label)!.ident, '64/1', 'il cambio a stampa accesa riparte');
 });
