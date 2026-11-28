@@ -157,19 +157,26 @@ log('area di carico della produzione scelta in Configurazione');
   await section.getByText('Da controllare: 1 modelli').waitFor();
   log('catalogo etichette importato in Configurazione, stampa automatica spenta');
 }
-// Interruttore della stampa automatica: chiede conferma, si salva, si rispegne.
+// Interruttore della stampa automatica: chiede conferma (con l'avviso del ponte non pronto), si salva subito, si rispegne subito.
 {
   const box = page.getByLabel(/^Stampa automatica delle etichette/);
   assert.equal(await box.isChecked(), false, 'spenta di default');
   page.once('dialog', d => d.dismiss()); await box.click();
   assert.equal(await box.isChecked(), false, 'conferma rifiutata: resta spenta');
-  page.once('dialog', d => d.accept()); await box.click();
-  await page.getByRole('button', { name: 'Salva impostazioni' }).click(); await page.getByText('Impostazioni di produzione salvate').first().waitFor();
-  assert.equal((await api()).state.settings.labelPrint, 'automatica');
+  // Una modifica non ancora salvata negli altri campi resta dopo il salvataggio dell'interruttore.
+  const producer = page.getByLabel('Produttore e indirizzo in etichetta');
+  const producerBefore = await producer.inputValue();
+  await producer.fill('Produttore PROVA non salvato');
+  let text = '';
+  page.once('dialog', d => { text = d.message(); void d.accept(); }); await box.click();
+  await page.getByText('Impostazioni di produzione salvate').first().waitFor();
+  assert.equal(await producer.inputValue(), 'Produttore PROVA non salvato', 'il campo non salvato non si perde');
+  await producer.fill(producerBefore);
+  assert.equal((await api()).state.settings.labelPrint, 'automatica', 'salvata subito, senza «Salva impostazioni»');
+  assert.match(text, /il ponte collegato non è pronto/, 'senza un ponte 1.4.2 in automatica la conferma lo dice');
   await page.getByLabel(/^Stampa automatica delle etichette/).click();
-  await page.getByRole('button', { name: 'Salva impostazioni' }).click();
   await page.waitForFunction(async () => (await (await fetch('/api/workspace')).json()).state.settings.labelPrint === undefined);
-  log('stampa automatica: conferma richiesta per accenderla, salvata, rispenta');
+  log('stampa automatica: conferma con avviso del ponte non pronto, salvata subito, rispenta subito');
 }
 
 // Scenario 7 in the UI: A 200 closes, unknown code refused, B starts from zero.

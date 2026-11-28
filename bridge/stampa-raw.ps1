@@ -12,7 +12,8 @@
 #   ERRORE: NON RAGGIUNGIBILE: ... tolta      -> NON stampata, tolta dalla coda (rilettura confermata)
 #   ERRORE: NON RAGGIUNGIBILE: CODA BLOCCATA  -> rimozione non riuscita o non confermata: togliere a mano prima di accendere la Zebra
 #   ERRORE: ESITO INCERTO: ...                -> non si sa se e' uscita: controllare prima di ristamparla
-#   ERRORE: altro                             -> rifiutata prima dell'invio
+#   RIFIUTATA: ... (codice di uscita 2)       -> rifiutata PRIMA di creare il lavoro (StartDocPrinter): niente e' partito, si puo' riprovare
+#   ERRORE: altro                             -> errore dopo la creazione del lavoro: esito incerto, non si riprova
 param([ValidateSet('Invia', 'Stato')][string]$Azione = 'Stato', [string]$Coda, [string]$File, [ValidateRange(5, 60)][int]$AttesaSecondi = 15)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'stampa-raw-coda.ps1')
@@ -68,6 +69,8 @@ using System;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 public static class PrimaColazioneRaw {
+  // Id del lavoro creato da StartDocPrinter: 0 finche' nessun lavoro e' stato creato (rifiuto certo, niente e' partito).
+  public static int LastJobId = 0;
   [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
   public class DOCINFO { [MarshalAs(UnmanagedType.LPWStr)] public string pDocName; [MarshalAs(UnmanagedType.LPWStr)] public string pOutputFile; [MarshalAs(UnmanagedType.LPWStr)] public string pDataType; }
   [DllImport("winspool.drv", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool OpenPrinter(string name, out IntPtr h, IntPtr defaults);
@@ -79,12 +82,13 @@ public static class PrimaColazioneRaw {
   [DllImport("winspool.drv", SetLastError = true)] static extern bool EndPagePrinter(IntPtr h);
   [DllImport("winspool.drv", SetLastError = true)] static extern bool WritePrinter(IntPtr h, byte[] data, int count, out int written);
   public static int Send(string printer, byte[] data, out int jobId) {
-    IntPtr h; jobId = 0;
+    IntPtr h; jobId = 0; LastJobId = 0;
     if (!OpenPrinter(printer, out h, IntPtr.Zero)) throw new Win32Exception(Marshal.GetLastWin32Error());
     try {
       DOCINFO info = new DOCINFO(); info.pDocName = "Prima Colazione - etichetta"; info.pDataType = "RAW";
       jobId = StartDocPrinter(h, 1, info);
       if (jobId == 0) throw new Win32Exception(Marshal.GetLastWin32Error());
+      LastJobId = jobId;
       int written = 0;
       bool ok = false;
       try {
@@ -119,6 +123,11 @@ public static class PrimaColazioneRaw {
     default { throw ("ESITO INCERTO: etichetta uscita dalla coda dopo stati di errore o letture non riuscite (stati: {0}): controllare se e' stampata prima di ristamparla." -f $visti) }
   }
 } catch {
-  Write-Output ("ERRORE: " + $_.Exception.Message)
+  $messaggio = $_.Exception.Message
+  # Nessun lavoro creato (controlli, coda occupata, Add-Type, OpenPrinter, StartDocPrinter): rifiuto certo, si puo' riprovare.
+  $avviato = $false
+  try { $avviato = ([PrimaColazioneRaw]::LastJobId -ne 0) } catch { $avviato = $false }
+  if ($Azione -eq 'Invia' -and -not $avviato) { Write-Output ("RIFIUTATA: " + $messaggio); exit 2 }
+  Write-Output ("ERRORE: " + $messaggio)
   exit 1
 }

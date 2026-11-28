@@ -89,7 +89,7 @@ export class BridgeService {
   #logResume() {
     const tag = this.config.mode === 'simulazione' ? 'SIMULAZIONE' : 'IMPIANTO';
     if (this.config.printer?.error) this.log('ALLARME', `Blocco printer di ponte.local.json non valido: ${this.config.printer.error} La stampa delle etichette resta spenta; il conteggio funziona.`);
-    this.log('INFO', `Avvio servizio ponte ${BRIDGE_VERSION} — modalità ${tag}, linea ${this.config.line}. Scritture sul PLC: ${this.config.plc.writesEnabled ? 'abilitate' : 'disabilitate'}.`);
+    this.log('INFO', `Avvio servizio ponte ${BRIDGE_VERSION} — modalità ${tag}, linea ${this.config.line}. Scritture sul PLC: ${this.config.plc.writesEnabled ? 'abilitate' : 'disabilitate'}. Etichettatrice: ${this.config.printer?.mode ?? 'spenta'}.`);
     const session = this.store.openSession();
     const queue = this.store.counts()['in-coda'];
     if (this.counter || session || queue) {

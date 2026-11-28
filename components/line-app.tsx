@@ -167,6 +167,8 @@ function printerView(printer: LivePrinter): { tone: string; text: string } {
 function BridgeStatusPanel({ status, loading, noRun, printer }: { status: BridgeStatus; loading: boolean; noRun: string; printer: LivePrinter | null }) {
   const pv = printer && !status.silent ? printerView(printer) : null;
   const job = printer?.lastJob;
+  // Rifiutata prima di creare il lavoro: il ponte riprova da solo (ambra), non è un errore finale (rosso).
+  const refused = job?.result === 'errore' && /^RIFIUTATA:/.test(job.message ?? '');
   const tone = (v: boolean | null) => v === null ? '' : v ? 'ok' : 'bad';
   const yesNo = (v: boolean | null, none: string) => v === null ? none : v ? 'Sì' : 'No';
   return <section className="line-status" aria-label="Stato del ponte">
@@ -177,7 +179,7 @@ function BridgeStatusPanel({ status, loading, noRun, printer }: { status: Bridge
       <div className={status.silent ? 'bad' : ''}><dt>Ultimo segnale del ponte</dt><dd>{loading ? '…' : status.lastSeenAt ? <>{clock(status.lastSeenAt)} <small>{status.ageS} s fa</small></> : 'Nessuno'}</dd></div>
       {(status.queueLength ?? 0) > 0 && <div className="warn"><dt>Eventi in coda</dt><dd>{n(status.queueLength!)} <small>da inviare</small></dd></div>}
       {pv && <div className={pv.tone}><dt>Etichettatrice</dt><dd>{pv.text}</dd></div>}
-      {pv && job?.at && <div className={job.result === 'inviata' || job.result === 'anteprima' ? '' : 'bad'}><dt>Ultima etichetta</dt><dd>{clock(job.at).slice(0, 5)} <small>{job.result === 'inviata' ? 'inviata' : job.result === 'anteprima' ? 'anteprima, non stampata' : job.result === 'scaduta' ? 'scaduta, non stampata' : 'non inviata'}{job.lotText ? ` · lotto ${job.lotText}` : ''}{job.ident ? ` · IDENT. ${job.ident}` : ''}{job.result !== 'inviata' && job.message ? ` · ${job.message}` : ''}</small></dd></div>}
+      {pv && job?.at && <div className={job.result === 'inviata' || job.result === 'anteprima' ? '' : refused ? 'warn' : 'bad'}><dt>Ultima etichetta</dt><dd>{clock(job.at).slice(0, 5)} <small>{job.result === 'inviata' ? 'inviata' : job.result === 'anteprima' ? 'anteprima, non stampata' : job.result === 'scaduta' ? 'scaduta, non stampata' : refused ? 'non ancora partita, il ponte riprova' : 'non inviata'}{job.lotText ? ` · lotto ${job.lotText}` : ''}{job.ident ? ` · IDENT. ${job.ident}` : ''}{job.result !== 'inviata' && job.message ? ` · ${job.message}` : ''}</small></dd></div>}
     </dl>
   </section>;
 }
@@ -198,6 +200,8 @@ function labelProgress(label: SessionLabel, session: Session, state: State, prin
     if (last.result === 'inviata') return { text: `etichetta inviata (IDENT. ${expected.ident}).`, tone: 'ok' };
     // In anteprima il ponte compone solo un file: l'etichetta va stampata a mano.
     if (last.result === 'anteprima') return { text: 'etichetta composta in anteprima sul PC, non stampata: stamparla da ZebraDesigner.', tone: 'amber' };
+    // Rifiutata prima di partire (coda occupata, stampante non pronta): il ponte riprova da solo finché vale l'invio.
+    if (last.result === 'errore' && /^RIFIUTATA:/.test(last.message ?? '') && !(serverTime && Date.parse(serverTime) > Date.parse(expected.notAfter))) return { text: `etichetta non ancora partita (${(last.message ?? '').replace(/^RIFIUTATA:\s*/, '')}): il ponte riprova da solo fino alle ${clock(expected.notAfter).slice(0, 5)}, poi stamparla da ZebraDesigner.`, tone: 'amber' };
     return { text: 'etichetta NON stampata: stampare da ZebraDesigner.', tone: 'bad' };
   }
   // Modello reso non stampabile o tolto dal catalogo dopo l'avvio: il ponte non riceve l'invio.
@@ -279,6 +283,7 @@ function StartView({ state, busy, can, send, today, devicesEnabled }: ViewProps 
   const [folder, setFolder] = useState<string | null>(null);
   const [fileMatches, setFileMatches] = useState<LabelTemplate[] | null>(null);
   const [fileNote, setFileNote] = useState('');
+  const [fileMismatch, setFileMismatch] = useState(false);
   // Modello abbinato a più articoli: si chiede per quale articolo, non si sceglie da soli.
   const [askProduct, setAskProduct] = useState<LabelTemplate | null>(null);
   const [scanError, setScanError] = useState('');
@@ -302,34 +307,38 @@ function StartView({ state, busy, can, send, today, devicesEnabled }: ViewProps 
   const choices = found ? labelsFor(state, found.code) : [];
   const mustChoose = !validLabelId && choices.filter(l => LABEL_PRINTABLE.includes(l.status)).length > 1;
   const chosenLabel = validLabelId ? usable.find(l => l.id === validLabelId) : mustChoose ? undefined : choices[0];
-  function pickLabel(l: LabelTemplate, note = '') {
+  function pickLabel(l: LabelTemplate, note = '', current: Product | undefined | null = found) {
     const products = productsOf(l);
-    setFileMatches(null); setScanError('');
+    setFileMatches(null); setFileMismatch(false); setScanError('');
     if (!products.length) { setScanError('Etichetta non abbinata a un articolo del gestionale.'); return; }
     // L'articolo già scelto resta, se il modello vale anche per lui; altrimenti si chiede quale.
-    const product = found && products.some(p => p.id === found.id) ? found : products.length === 1 ? products[0] : null;
+    // Da un file caricato si riparte da zero: l'articolo della lavorazione precedente non conta (current = null).
+    const product = current && products.some(p => p.id === current.id) ? current : products.length === 1 ? products[0] : null;
     if (!product) { setAskProduct(l); setFileNote(note); return; }
     setAskProduct(null); setChosen(product.id); setLabelId(l.id); setFileNote(note);
   }
   /** File .nlbl: prima l'impronta SHA-256 (su tutto il catalogo), poi il nome con scelta della cartella; mai indovinare. */
   async function onFile(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]; e.target.value = ''; if (!file) return;
-    setChosen(null); setLabelId(null); setAskProduct(null); setFileMatches(null); setFileNote(''); setScanError('');
+    setChosen(null); setLabelId(null); setAskProduct(null); setFileMatches(null); setFileMismatch(false); setFileNote(''); setScanError('');
+    // Un file .nlbl è di pochi kB: uno molto grande non è un'etichetta e non si legge tutto in memoria.
+    if (file.size > 10_000_000) { setScanError(`Il file «${file.name}» è troppo grande per essere un’etichetta: sceglila dalle cartelle o scrivi il codice.`); return; }
     try {
       const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
       const hex = [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
       const bySha = (state.labels ?? []).filter(l => l.nlblSha256?.toLowerCase() === hex);
       if (bySha.length) {
         const ok = bySha.filter(l => usable.includes(l));
-        if (ok.length === 1) { pickLabel(ok[0]); return; }
+        if (ok.length === 1) { pickLabel(ok[0], '', null); return; }
         if (ok.length > 1) { setFileMatches(ok); return; }
         setScanError(`L’etichetta «${file.name}» è nel catalogo ma il suo articolo non è nel gestionale: stamparla da ZebraDesigner.`);
         return;
       }
+      // Impronta diversa: lo stesso nome può essere un'altra etichetta, anche di un'altra cartella e di un altro articolo.
+      // Niente scelta automatica: si mostrano cartella e articoli e si sceglie a mano (revisione del PC reparto).
       const byName = usable.filter(l => l.name.toLowerCase() === file.name.toLowerCase());
-      const note = 'Il file è diverso da quello del catalogo (forse risalvato): si stampa il modello del catalogo. Se l’etichetta è cambiata, rifare il catalogo sul PC del reparto.';
-      if (byName.length === 1) { pickLabel(byName[0], note); return; }
-      if (byName.length > 1) { setFileMatches(byName); setFileNote(note); return; }
+      const note = 'Il file caricato non è quello del catalogo: si stampa il modello del catalogo scelto qui. Se l’etichetta è cambiata, rifare il catalogo sul PC del reparto.';
+      if (byName.length) { setFileMatches(byName); setFileMismatch(true); setFileNote(note); return; }
       setScanError(`Etichetta «${file.name}» non trovata nel catalogo: sceglila dalle cartelle o scrivi il codice.`);
     } catch { setScanError('File non leggibile: sceglila dalle cartelle o scrivi il codice.'); }
   }
@@ -366,14 +375,14 @@ function StartView({ state, busy, can, send, today, devicesEnabled }: ViewProps 
         {folder !== null && <div className="line-labels" role="group" aria-label={`Etichette della cartella ${folder || 'Senza cartella'}`}>
           {inFolder.map(l => { const ps = productsOf(l); return <button key={l.id} className={'ipad-btn' + (validLabelId === l.id ? ' primary' : '')} aria-pressed={validLabelId === l.id} onClick={() => pickLabel(l)}><span className="line-label-name">{l.name.replace(/\.nlbl$/i, '')}</span><small>{ps.length === 1 ? `${ps[0].code} · ${ps[0].name}` : `${ps.length} articoli`}{l.status === 'bloccata' || l.status === 'manca' ? ' · da ZebraDesigner' : ''}</small></button>; })}
         </div>}
-      </> : <p className="ipad-help">Il catalogo delle etichette non è ancora stato importato (Configurazione → Modelli di etichetta): scrivi il codice o l’EAN.</p>}
+      </> : <p className="ipad-help">{(state.labels?.length ?? 0) > 0 ? 'Nel catalogo delle etichette nessuna voce è abbinata ad articoli del gestionale' : 'Il catalogo delle etichette non è ancora stato importato (Configurazione → Modelli di etichetta)'}: scrivi il codice o l’EAN.</p>}
       <div className="ipad-row">
         <input ref={upload} type="file" hidden onChange={onFile} aria-label="File dell’etichetta (.nlbl)"/>
         <button className="ipad-btn" onClick={() => upload.current?.click()}><FileUp size={22}/>Carica il file dell’etichetta (.nlbl)</button>
       </div>
       {fileMatches && <div className="line-labels" role="group" aria-label="Etichette con lo stesso nome">
-        <p className="ipad-help">Più etichette con questo nome: scegli la cartella giusta.</p>
-        {fileMatches.map(l => <button key={l.id} className="ipad-btn" aria-pressed={validLabelId === l.id} onClick={() => pickLabel(l, fileNote)}><span className="line-label-name">{folderName(l)}</span><small>{l.name}</small></button>)}
+        {fileMismatch ? <p className="ipad-alert amber" role="status"><CircleAlert size={22}/><span>Il file caricato non corrisponde a nessuna etichetta del catalogo: {fileMatches.length === 1 ? 'nel catalogo c’è solo un’etichetta con lo stesso nome, che può essere' : `nel catalogo ci sono ${fileMatches.length} etichette con lo stesso nome, che possono essere`} di un’altra cartella o di un altro articolo. Scegli solo se cartella e articolo sono quelli giusti; altrimenti scegli dalle cartelle o scrivi il codice.</span></p> : <p className="ipad-help">Più etichette con questo nome: scegli la cartella giusta.</p>}
+        {fileMatches.map(l => <button key={l.id} className="ipad-btn" aria-pressed={validLabelId === l.id} onClick={() => pickLabel(l, fileNote, null)}><span className="line-label-name">{folderName(l)}</span><small>{l.name} · articolo {productsOf(l).map(p => p.code).join(', ')}</small></button>)}
       </div>}
       {askProduct && <div className="line-labels" role="group" aria-label="Per quale articolo">
         <p className="ipad-help">L’etichetta {askProduct.name} vale per più articoli: per quale articolo è la lavorazione?</p>

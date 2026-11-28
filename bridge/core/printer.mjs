@@ -178,6 +178,13 @@ export class LabelPrinter {
       const result = await this.#send({ action: 'Invia', queue: this.config.queue, file, waitMs: this.config.queueWaitMs, timeoutMs: sendTimeout(this.config) });
       if (this.stopped) return; // resta «in invio»: alla ripartenza vale interrotto
       this.store.setState('labelInFlight', null);
+      // Rifiutata prima di creare il lavoro (coda occupata, stampante non pronta, file): niente è partito, quindi si riprova
+      // alla lettura seguente, finché vale l'invio ed è ancora l'ultimo, con un solo allarme. Mai dopo StartDocPrinter.
+      if (!result.ok && /^RIFIUTATA:/.test(result.message)) {
+        this.#unmarkDone(job.id); sent = false;
+        this.state = 'errore'; this.message = String(result.message).slice(0, 200);
+        throw new Error(result.message);
+      }
       if (!result.ok) {
         // Qualsiasi esito non riuscito dopo l'avvio dell'invio: l'etichetta non è stampata e lo stato non torna «pronta» da solo.
         this.#setSendState(/NON RAGGIUNGIBILE|Nessuna risposta/.test(result.message) ? 'non-raggiungibile' : 'errore');
@@ -196,8 +203,10 @@ export class LabelPrinter {
       // Errore imprevisto dopo l'avvio dell'invio (per esempio il processo non parte): non stampata, niente «in invio» appeso.
       if (sent) { this.store.setState('labelInFlight', null); if (this.sendState === 'ok' || this.sendState === null) { this.#setSendState('errore'); this.state = 'errore'; this.message = String(error.message).slice(0, 200); } }
       this.#record(job, label, 'errore', String(error.message).slice(0, 200));
-      if (!this.failedOnce.has(job.id)) {
-        this.failedOnce.add(job.id);
+      // Un allarme per i rifiuti che si riprovano e uno per l'esito finale dopo l'invio: l'ultimo non viene nascosto dal primo.
+      const alarmKey = sent ? job.id : `${job.id}:prima`;
+      if (!this.failedOnce.has(alarmKey)) {
+        this.failedOnce.add(alarmKey);
         this.log('ALLARME', `Etichetta ${job.id} NON stampata: ${error.message}.${sent ? '' : ' Si riprova alla prossima lettura finché vale l’invio.'} Il conteggio continua; se serve, stampare da ZebraDesigner.`);
       }
     }
@@ -233,6 +242,11 @@ export class LabelPrinter {
       } catch (error) { this.state = 'errore'; this.message = `Cartella dei modelli non leggibile: ${error.code ?? error.message}`.slice(0, 200); }
       finally { this.checking = false; }
     })();
+  }
+
+  #unmarkDone(id) {
+    this.done.delete(id);
+    this.store.setState('labelJobsDone', [...this.done]);
   }
 
   #markDone(id) {

@@ -20,7 +20,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const { values: opts } = parseArgs({ options: { modello: { type: 'string' }, lotto: { type: 'string' }, scadenza: { type: 'string' }, ident: { type: 'string' }, cartella: { type: 'string' }, invia: { type: 'boolean' } }, strict: true, allowPositionals: false });
 const arg = name => opts[name];
 try {
-  const local = JSON.parse(readFileSync(join(here, 'ponte.local.json'), 'utf8'));
+  const local = JSON.parse(readFileSync(join(here, 'ponte.local.json'), 'utf8').replace(/^\uFEFF/, ''));
   // Stesse regole e stessi tempi del ponte (validatePrinter); la prova si fa anche con la stampa del ponte spenta.
   const raw = local.printer ?? {};
   let printer;
@@ -38,12 +38,13 @@ try {
   console.log(`Etichetta composta e controllata: ${file}`);
   if (!opts.invia) { console.log('Non inviata (manca --invia).'); process.exit(0); }
   // Solo a linea ferma: se il ponte sta seguendo una lavorazione, la prova non parte (finirebbe sui cartoni veri).
+  // Senza uno stato recente del ponte non si sa se c'è una lavorazione: la prova non parte (il ponte va tenuto acceso, anche in anteprima).
   const statusFile = resolve(here, 'data', 'impianto', 'stato.json');
-  if (existsSync(statusFile)) {
-    const st = JSON.parse(readFileSync(statusFile, 'utf8'));
-    const fresh = Date.now() - Date.parse(st.aggiornato ?? '') < 120_000;
-    if (fresh && st.lavorazione) throw new Error(`il ponte sta seguendo la lavorazione ${st.lavorazione.id}: chiuderla e fermare la linea prima della prova.`);
-  }
+  if (!existsSync(statusFile)) throw new Error('stato del ponte non trovato: avviare il ponte (anche in anteprima) e riprovare.');
+  const st = JSON.parse(readFileSync(statusFile, 'utf8').replace(/^\uFEFF/, ''));
+  if (!(Date.now() - Date.parse(st.aggiornato ?? '') < 120_000)) throw new Error('il ponte non aggiorna il suo stato da più di 2 minuti: avviarlo e riprovare.');
+  if (st.lavorazione) throw new Error(`il ponte sta seguendo la lavorazione ${st.lavorazione.id}: chiuderla e fermare la linea prima della prova.`);
+  console.log('Controllare anche nel gestionale (Produzione) che non ci siano lavorazioni manuali aperte sulla linea.');
   if (!printer.queue) throw new Error('Manca printer.queue in ponte.local.json.');
   const r = await powershellSender({ action: 'Invia', queue: printer.queue, file, waitMs: printer.queueWaitMs, timeoutMs: sendTimeout(printer) });
   // Esiti distinti per la prova finale (E5): stampata, tolta, forse ancora in coda, incerta, rifiutata.
@@ -51,7 +52,9 @@ try {
   else if (QUEUE_SUSPECT.test(r.message)) console.log(`ATTENZIONE, ETICHETTA FORSE ANCORA IN CODA: ${r.message} Toglierla dalla coda di Windows prima di accendere la Zebra.`);
   else if (/ESITO INCERTO/.test(r.message)) console.log(`ESITO INCERTO: ${r.message}`);
   else if (/NON RAGGIUNGIBILE/.test(r.message)) console.log(`NON STAMPATA, TOLTA DALLA CODA: ${r.message}`);
-  else console.log(`NON INVIATA (rifiutata prima dell'invio): ${r.message}`);
+  else if (/^RIFIUTATA:/.test(r.message)) console.log(`NON INVIATA (rifiutata prima dell'invio, niente è partito): ${r.message}`);
+  // Un errore dopo la creazione del lavoro (scrittura a metà, byte mancanti): può essere uscita un'etichetta, anche rovinata.
+  else console.log(`ESITO INCERTO, NON RIPETERE SUBITO: ${r.message} Controllare la Zebra e la coda di Windows prima di un'altra prova.`);
   process.exit(r.ok ? 0 : 1);
 } catch (error) {
   console.error(`Prova non riuscita: ${error.message}`);

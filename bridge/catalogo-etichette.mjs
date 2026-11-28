@@ -14,7 +14,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, writeFileSync, existsSync, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { analyzeTemplate, zplFileAccepted } from './core/zpl.mjs';
+import { analyzeTemplate, splitBlocks, zplFileAccepted } from './core/zpl.mjs';
 
 const RANK = { ok: 0, avviso: 1, bloccata: 2, manca: 3 };
 // Testi che il gestionale rifiuta nei campi del catalogo (lib/domain.ts, cleanLabels): sostituiti, così una riga non blocca l'import.
@@ -51,6 +51,18 @@ export function fitEntry(entry, notes = []) {
 // Il gestionale toglie gli spazi iniziali e finali prima di controllare il nome: qui un nome con spazi ai lati è rifiutato,
 // perché sul PC indicherebbe un file diverso da quello che il gestionale salverebbe.
 const nameAccepted = name => typeof name === 'string' && name === name.trim() && zplFileAccepted(name);
+/**
+ * Impostazioni della stampante scritte nel blocco 1 (quello con ^JUS, che il ponte non invia mai): tipo di supporto,
+ * velocità e scurezza. Se ZebraDesigner stampa un modello con impostazioni diverse, la Zebra le salva e anche le etichette
+ * del ponte (solo blocco 2) uscirebbero così. Un modello con impostazioni diverse dalla maggioranza diventa «bloccata».
+ */
+export function settingsSignature(text) {
+  try {
+    const block = splitBlocks(text).find(b => /\^JU/i.test(b));
+    if (!block) return '';
+    return (block.match(/\^MT[A-Z]|\^PR[^\^~\r\n]*|~SD[^\^~\r\n]*/gi) ?? []).map(t => t.toUpperCase()).join(' ');
+  } catch { return ''; }
+}
 export const NAME_REJECTED = 'Nome del file .zpl non accettato dal gestionale: rinominare il file (anche nella mappa e nell\'elenco) e rifare il catalogo.';
 
 export function buildCatalog({ dir, mappa, elenco, read = name => readFileSync(join(dir, name)) }) {
@@ -62,7 +74,7 @@ export function buildCatalog({ dir, mappa, elenco, read = name => readFileSync(j
     try {
       const bytes = read(name);
       const a = analyzeTemplate(bytes.toString('utf8'));
-      result = { sha: createHash('sha256').update(bytes).digest('hex'), ...a };
+      result = { sha: createHash('sha256').update(bytes).digest('hex'), settings: settingsSignature(bytes.toString('utf8')), ...a };
     } catch (error) { result = { ok: false, problems: [`File non leggibile: ${error.code ?? error.message}`] }; }
     analyzed.set(name, result);
     return result;
@@ -85,6 +97,11 @@ export function buildCatalog({ dir, mappa, elenco, read = name => readFileSync(j
     byZpl.set(zplFile, item);
   }
   const nlblSha = new Map((elenco?.etichette ?? []).filter(e => e.in100X80 !== false && e.zpl).map(e => [String(e.zpl).split(/[\\/]/).pop(), sha256Text(e.sha256) ?? e.sha256]));
+  // Impostazioni più comuni tra i modelli abbinati: quelle della Zebra della linea (oggi termico diretto).
+  const counts = new Map();
+  for (const item of byZpl.values()) { if (!nameAccepted(item.zplFile)) continue; const sig = analyze(item.zplFile).settings; if (sig) counts.set(sig, (counts.get(sig) ?? 0) + 1); }
+  const standard = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? '';
+  zplStats.settings = standard;
   for (const item of byZpl.values()) {
     zplStats.files++;
     // Un nome che il gestionale rifiuterebbe (per esempio «NOME..zpl») farebbe rifiutare tutto il catalogo:
@@ -96,6 +113,11 @@ export function buildCatalog({ dir, mappa, elenco, read = name => readFileSync(j
     if (!accepted) { status = 'bloccata'; warnings.unshift(NAME_REJECTED); zplStats.problems.push({ file: item.zplFile, problems: a.problems }); zplStats.rejectedNames = (zplStats.rejectedNames ?? 0) + 1; }
     else if (!a.ok) { status = 'bloccata'; warnings.unshift('Non componibile in automatico: ' + a.problems.join(' ')); zplStats.problems.push({ file: item.zplFile, problems: a.problems }); }
     else zplStats.ok++;
+    if (accepted && a.settings && (a.settings !== standard || /\^MTT/.test(a.settings))) {
+      status = 'bloccata';
+      warnings.unshift(`Impostazioni della stampante nel modello (${a.settings}) diverse da quelle degli altri modelli (${standard || 'nessuna'})${/\^MTT/.test(a.settings) ? ', con trasferimento termico (nastro)' : ''}: se stampato da ZebraDesigner cambia la Zebra. Da controllare con Teo.`);
+      zplStats.settingsDifferent = (zplStats.settingsDifferent ?? 0) + 1;
+    }
     if (a.ok && a.expiry?.kind === 'fissa' && status === 'ok') { status = 'avviso'; warnings.push('Scadenza scritta fissa nel modello: viene sostituita con quella del gestionale.'); }
     // Il gestionale accetta al massimo 20 codici per voce: un modello usato da più articoli diventa più voci.
     const allCodes = [...new Set(item.codes)];
@@ -127,6 +149,8 @@ if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(f
   writeFileSync(join(dir, 'catalogo-etichette.json'), JSON.stringify(catalog, null, 1) + '\n', 'utf8');
   const count = s => catalog.etichette.filter(e => e.status === s).length;
   console.log(`Modelli .zpl nella cartella: ${all}; componibili in automatico: ${okAll}.`);
+  if (zplStats.settings) console.log(`Impostazioni della stampante nei modelli (blocco 1, mai inviato dal ponte): ${zplStats.settings}.`);
+  if (zplStats.settingsDifferent) console.log(`Modelli con impostazioni diverse, bloccati: ${zplStats.settingsDifferent}.`);
   if (zplStats.rejectedNames) console.log(`Nomi di file .zpl non accettati dal gestionale: ${zplStats.rejectedNames} (voci bloccate, il resto del catalogo si importa).`);
   console.log(`Catalogo: ${catalog.etichette.length} voci (${count('ok')} ok, ${count('avviso')} con avviso, ${count('bloccata')} bloccate, ${count('manca')} mancanti).`);
   for (const p of zplStats.problems) console.log(`- ${p.file}: ${p.problems.join(' ')}`);

@@ -115,7 +115,8 @@ export function validateServiceConfig(input, { allowLoopback = false } = {}) {
   if (config.retry.maxMs < config.retry.baseMs) fail('retry.maxMs', 'deve essere >= retry.baseMs');
   // Un errore nel blocco della stampante non ferma il ponte: la stampa resta spenta e il motivo va nel log.
   try { config.printer = validatePrinter(input.printer); }
-  catch (error) { config.printer = { mode: 'spenta', error: error.message }; }
+  // Il blocco printer sbagliato non ferma il ponte: si toglie la frase «non parte» del controllo generale.
+  catch (error) { config.printer = { mode: 'spenta', error: String(error.message).replace(/\s*Il servizio in modalità impianto non parte\./, '') }; }
   return config;
 }
 
@@ -165,7 +166,8 @@ function readJson(file, missingMessage) {
   let raw;
   try { raw = readFileSync(file, 'utf8'); }
   catch (error) { if (error.code === 'ENOENT') throw new Error(missingMessage); throw error; }
-  try { return JSON.parse(raw); } catch { throw new Error(`File JSON non leggibile: ${file}`); }
+  // Blocco note («UTF-8 con BOM») e Out-File/Set-Content di PowerShell 5.1 scrivono il BOM: si toglie, il ponte parte lo stesso.
+  try { return JSON.parse(raw.replace(/^\uFEFF/, '')); } catch { throw new Error(`File JSON non leggibile: ${file}`); }
 }
 
 // Campi senza valore predefinito: vanno tutti confermati con il tecnico.

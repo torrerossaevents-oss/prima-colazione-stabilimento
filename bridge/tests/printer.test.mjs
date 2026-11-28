@@ -263,3 +263,39 @@ test('arresto del ponte durante un invio: aspetta che l’invio finisca invece d
   assert.equal(printer.status().lastJob.result, 'inviata');
   assert.equal(sim.service.store.getState('labelInFlight'), null);
 });
+
+test('rifiutata prima di creare il lavoro (coda occupata): si riprova, una sola stampa', async t => {
+  let n = 0; const sent = [];
+  const sender = async ({ action }) => {
+    if (action === 'Stato') return { ok: true, message: 'PRONTA' };
+    n++;
+    if (n === 1) return { ok: false, message: 'RIFIUTATA: Nella coda ci sono 1 lavori in attesa: etichetta non inviata, per non stamparla in ritardo.' };
+    sent.push(n); return { ok: true, message: 'INVIATA 900 byte, uscita dalla coda in 1 s (stati: Printing)' };
+  };
+  const { sim, log } = await setup(t, { sender });
+  sim.gestionale.openSession({ id: 'S1', productCode: 'C1', lotCode: '261128', startedAt: new Date(sim.clock.t).toISOString(), label: label(sim, job(sim, 1)) });
+  await sim.cycle(1, 1100); await settle();
+  assert.equal(sim.service.printer.status().lastJob.result, 'errore');
+  await sim.cycle(1, 11_000); await settle();
+  await sim.cycle(2, 11_000); await settle();
+  assert.deepEqual(sent, [2], 'riprovata una volta e stampata una sola volta');
+  assert.equal(sim.service.printer.status().lastJob.result, 'inviata');
+  assert.equal((log().match(/S1:1 NON stampata/g) ?? []).length, 1, 'un solo allarme');
+});
+
+test('rifiutata e poi non stampata dopo l’invio: due allarmi, l’ultimo dice che non si riprova', async t => {
+  let n = 0;
+  const sender = async ({ action }) => {
+    if (action === 'Stato') return { ok: true, message: 'PRONTA' };
+    n++;
+    return n === 1 ? { ok: false, message: 'RIFIUTATA: Stampante non pronta (stato Paused): etichetta non inviata.' } : { ok: false, message: 'ERRORE: NON RAGGIUNGIBILE: etichetta rimasta nella coda di Windows per 15 s (Zebra spenta o non raggiungibile): tolta dalla coda, NON stampata (stati: Spooling).' };
+  };
+  const { sim, log } = await setup(t, { sender });
+  sim.gestionale.openSession({ id: 'S1', productCode: 'C1', lotCode: '261128', startedAt: new Date(sim.clock.t).toISOString(), label: label(sim, job(sim, 1)) });
+  await sim.cycle(1, 1100); await settle();
+  await sim.cycle(2, 11_000); await settle();
+  const alarms = log().split('\n').filter(l => /S1:1 NON stampata/.test(l));
+  assert.equal(alarms.length, 2);
+  assert.match(alarms[0], /Si riprova/); assert.doesNotMatch(alarms[1], /Si riprova/);
+  assert.equal(n, 2, 'dopo l’invio non si riprova');
+});
