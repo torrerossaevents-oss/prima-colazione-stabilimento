@@ -139,6 +139,20 @@ await page.goto(base + '/#settings'); await page.getByLabel('Area di carico dell
 await page.getByRole('button', { name: 'Salva impostazioni' }).click(); await page.getByText('Impostazioni di produzione salvate').waitFor();
 assert.equal((await api()).state.settings.productionArea, 'Cella frigo');
 log('area di carico della produzione scelta in Configurazione');
+// Catalogo delle etichette (solo riferimenti, modelli PROVA inventati): importato in Configurazione, stampa spenta.
+{
+  const catalogFile = { etichette: [{ id: 'prova-cornetto', folder: 'PROVA CORNETTI', name: 'CORNETTO PROVA.nlbl', codes: ['00123'], status: 'ok', zplFile: 'PROVA__CORNETTO.zpl', zplSha256: 'a'.repeat(64) }, { id: 'prova-manca', folder: 'PROVA', name: 'MANCA PROVA.nlbl', codes: ['00124'], status: 'manca', warnings: ['nessuna etichetta'] }] };
+  const section = page.getByRole('region', { name: 'Modelli di etichetta' });
+  await section.getByText('Nessun catalogo importato.').waitFor();
+  await section.locator('input[type=file]').setInputFiles({ name: 'catalogo-etichette.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(catalogFile)) });
+  await section.getByText('2 modelli: 1 ok, 0 con avviso, 0 bloccati, 1 mancanti').first().waitFor();
+  await section.getByRole('button', { name: 'Importa il catalogo' }).click();
+  await page.getByText('Catalogo etichette importato').first().waitFor();
+  const s = await api(); assert.equal(s.state.labels.length, 2); assert.equal(s.state.settings.labelPrint, undefined, 'stampa automatica spenta');
+  await section.getByText('Stampa automatica: spenta').waitFor();
+  await section.getByText('Da controllare: 1 modelli').waitFor();
+  log('catalogo etichette importato in Configurazione, stampa automatica spenta');
+}
 
 // Scenario 7 in the UI: A 200 closes, unknown code refused, B starts from zero.
 await page.goto(base + '/#production'); await page.getByRole('button', { name: 'Nuova lavorazione' }).first().click();
@@ -150,6 +164,7 @@ await dialog().getByText('Codice non presente nel catalogo').waitFor();
 assert.equal(await dialog().getByRole('button', { name: 'Conferma e avvia' }).isDisabled(), true);
 await dialog().getByPlaceholder('Codice dell’etichetta').fill('00123');
 await dialog().getByText(/^Codice 00123/).waitFor();
+await dialog().getByText('Etichetta: PROVA CORNETTI · CORNETTO PROVA.nlbl.').waitFor();
 // Lot = production day AAMMGG, expiry = +12 months: shown before starting, nothing to type.
 const romeDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 const autoLot = romeDay.slice(2).replaceAll('-', '');

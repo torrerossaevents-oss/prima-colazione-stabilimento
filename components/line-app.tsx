@@ -10,7 +10,7 @@
  */
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { Camera, Check, CircleAlert, Factory, ImageUp, LayoutDashboard, Maximize, Minimize, PackagePlus, Play, RefreshCw, Save, ScanLine, Wheat, X } from 'lucide-react';
-import { activeSession, DEFAULT_SHELF_LIFE_MONTHS, previousLotFor, productByScan, productionArea, productionDay, productionExpiry, productionLot, todayLotFor, todayRome, type Action, type Product, type State } from '../lib/domain';
+import { activeSession, DEFAULT_SHELF_LIFE_MONTHS, LABEL_PRINTABLE, labelsFor, previousLotFor, productByScan, productionArea, productionDay, productionExpiry, productionLot, todayLotFor, todayRome, type Action, type Product, type SessionLabel, type State } from '../lib/domain';
 import { canRecord, roleNames, type Role } from '../lib/permissions';
 import { describeError, listPending, readWorkspaceResponse, removePending, request, writePending } from '../lib/client-api';
 import type { LabelScan } from '../lib/label-reader';
@@ -18,7 +18,7 @@ import LabelPreview from './label-preview';
 import LabelCamera from './label-camera';
 import { useLiveCount } from './live-count';
 import { lastLineClose, type LineClose } from '../lib/line-close';
-import { bridgeStatus, liveMessage, liveView, LINE_IDLE_POLL_MS, LINE_LIVE_POLL_MS, type BridgeStatus, type Live } from '../lib/live';
+import { bridgeStatus, liveMessage, liveView, LINE_IDLE_POLL_MS, LINE_LIVE_POLL_MS, type BridgeStatus, type Live, type LivePrinter } from '../lib/live';
 
 type Resp = { state: State; version: number; role?: Role; error?: string; duplicate?: boolean; devicesEnabled?: boolean };
 type LiveData = { live: Live | null; serverTime: string | null; receivedAt?: number | null };
@@ -26,7 +26,7 @@ const OPERATOR_KEY = 'prima-colazione-linea-operatore';
 const n = (v: number) => new Intl.NumberFormat('it-IT').format(v);
 const itDate = (d: string) => d.split('-').reverse().join('/');
 const time = (v: string) => new Intl.DateTimeFormat('it-IT', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Rome' }).format(new Date(v));
-const clock = (v: string) => new Intl.DateTimeFormat('it-IT', { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'Europe/Rome' }).format(new Date(v));
+const clock = (v: string) => { const d = new Date(v); return Number.isFinite(d.getTime()) ? new Intl.DateTimeFormat('it-IT', { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'Europe/Rome' }).format(d) : '—'; };
 
 export default function LineApp() {
   const [state, setState] = useState<State | null>(null);
@@ -138,7 +138,7 @@ export default function LineApp() {
     <main className="ipad-main">
       {error && <div className="ipad-alert" role="alert"><CircleAlert size={22}/><span>{error}</span><button className="ipad-icon" aria-label="Chiudi avviso" onClick={() => setError('')}><X size={20}/></button></div>}
       {uncertain && !error && <div className="ipad-alert amber" role="status"><CircleAlert size={22}/><span>Un’operazione è in attesa di conferma: se la ripeti non viene registrata due volte.</span></div>}
-      {state && devicesEnabled && <BridgeStatusPanel status={bridgeStatus(liveData.live, liveData.serverTime, deviceRun ? current!.id : null)} loading={!liveData.serverTime} noRun={current ? 'Lavorazione manuale' : 'Nessuna lavorazione'}/>}
+      {state && devicesEnabled && <BridgeStatusPanel status={bridgeStatus(liveData.live, liveData.serverTime, deviceRun ? current!.id : null)} loading={!liveData.serverTime} noRun={current ? 'Lavorazione manuale' : 'Nessuna lavorazione'} printer={liveData.live?.printer ?? null}/>}
       {!state ? <p className="ipad-loading"><RefreshCw size={20} className="spin"/> Collegamento al gestionale…</p>
         : current ? <RunView key={current.id} state={state} sessionId={current.id} busy={busy} can={can} send={send} now={now} liveData={liveData}/>
         : <>{lastClose && <LastCloseCard close={lastClose}/>}<StartView state={state} busy={busy} can={can} send={send} today={today} devicesEnabled={devicesEnabled}/></>}
@@ -155,7 +155,16 @@ export default function LineApp() {
 type ViewProps = { state: State; busy: boolean; can: (t: Action['type']) => boolean; send: (a: Action, m: string) => Promise<boolean> };
 
 /** Stato del ponte, leggibile da lontano sul PC del reparto: agganciato, LOGO!, ultimo segnale, coda. */
-function BridgeStatusPanel({ status, loading, noRun }: { status: BridgeStatus; loading: boolean; noRun: string }) {
+/** Stato dell'etichettatrice in parole semplici: pronta, stampa spenta o problema. */
+function printerView(printer: LivePrinter): { tone: string; text: string } {
+  if (printer.mode === 'spenta') return { tone: '', text: 'Stampa spenta' };
+  if (printer.state === 'pronta') return { tone: 'ok', text: printer.mode === 'anteprima' ? 'Pronta (solo anteprima)' : 'Pronta' };
+  return { tone: 'bad', text: printer.message || 'Non risponde' };
+}
+
+function BridgeStatusPanel({ status, loading, noRun, printer }: { status: BridgeStatus; loading: boolean; noRun: string; printer: LivePrinter | null }) {
+  const pv = printer && !status.silent ? printerView(printer) : null;
+  const job = printer?.lastJob;
   const tone = (v: boolean | null) => v === null ? '' : v ? 'ok' : 'bad';
   const yesNo = (v: boolean | null, none: string) => v === null ? none : v ? 'Sì' : 'No';
   return <section className="line-status" aria-label="Stato del ponte">
@@ -165,8 +174,21 @@ function BridgeStatusPanel({ status, loading, noRun }: { status: BridgeStatus; l
       <div className={tone(status.plcReachable)}><dt>LOGO! raggiungibile</dt><dd>{loading ? '…' : yesNo(status.plcReachable, 'Non noto')}</dd></div>
       <div className={status.silent ? 'bad' : ''}><dt>Ultimo segnale del ponte</dt><dd>{loading ? '…' : status.lastSeenAt ? <>{clock(status.lastSeenAt)} <small>{status.ageS} s fa</small></> : 'Nessuno'}</dd></div>
       {(status.queueLength ?? 0) > 0 && <div className="warn"><dt>Eventi in coda</dt><dd>{n(status.queueLength!)} <small>da inviare</small></dd></div>}
+      {pv && <div className={pv.tone}><dt>Etichettatrice</dt><dd>{pv.text}</dd></div>}
+      {pv && job?.at && <div className={job.result === 'inviata' || job.result === 'anteprima' ? '' : 'bad'}><dt>Ultima etichetta</dt><dd>{clock(job.at).slice(0, 5)} <small>{job.result === 'inviata' ? 'inviata' : job.result === 'anteprima' ? 'anteprima, non stampata' : job.result === 'scaduta' ? 'scaduta, non stampata' : 'non inviata'}{job.lotText ? ` · lotto ${job.lotText}` : ''}{job.ident ? ` · IDENT. ${job.ident}` : ''}</small></dd></div>}
     </dl>
   </section>;
+}
+
+/** Esito dell'ultima etichetta attesa: confronta l'invio del gestionale con quello che il ponte dice di aver fatto. */
+function labelProgress(label: SessionLabel, state: State, last: LivePrinter['lastJob'] | null): string {
+  if (state.settings?.labelPrint !== 'automatica') return 'stampa automatica spenta in Configurazione: si stampa da ZebraDesigner.';
+  const expected = label.jobs.at(-1);
+  if (!expected) return 'nessuna etichetta da inviare.';
+  if (last?.id !== expected.id) return `etichetta in attesa del ponte (IDENT. ${expected.ident}).`;
+  if (last.result === 'inviata') return `etichetta inviata (IDENT. ${expected.ident}).`;
+  if (last.result === 'anteprima') return 'etichetta composta in anteprima, non stampata.';
+  return 'etichetta NON stampata: stampare da ZebraDesigner.';
 }
 
 /** Riquadro fisso dopo una chiusura dal pulsante della linea: resta finché non parte la lavorazione successiva. */
@@ -202,6 +224,7 @@ function RunView({ state, sessionId, busy, can, send, now, liveData }: ViewProps
     <div className="ipad-card ipad-run-head">
       <div><span className="ipad-code">Codice {s.productCode}</span><h1>{s.productName}</h1></div>
       <dl className="ipad-facts"><div><dt>Lotto</dt><dd>{s.lotCode}</dd></div><div><dt>Scadenza</dt><dd>{itDate(s.expiry)}</dd></div><div><dt>IDENT.</dt><dd>{s.ident ?? '—'}</dd></div><div><dt>Operatore</dt><dd>{s.operator}</dd></div><div><dt>Avviata</dt><dd>{time(s.startedAt)}</dd></div></dl>
+      {s.label && <p className={'ipad-alert ' + (LABEL_PRINTABLE.includes(s.label.status) ? (s.label.auto ? 'ok' : '') : 'amber')} role="status"><span>Etichetta {s.label.name}{s.label.folder ? ` (${s.label.folder})` : ''}: {!LABEL_PRINTABLE.includes(s.label.status) ? 'da stampare da ZebraDesigner (modello bloccato o mancante).' : s.label.auto ? labelProgress(s.label, state, liveData.live?.printer?.lastJob ?? null) : 'stampa automatica spenta: si stampa da ZebraDesigner come oggi.'}{s.label.status === 'avviso' ? ' Il modello ha un avviso per l’amministrazione.' : ''}</span></p>}
       {can('production.ident') && (editingIdent
         ? <div className="ipad-row"><label className="ipad-field grow"><span>Nuovo IDENT.</span><input value={newIdent} onChange={e => setNewIdent(e.target.value)} maxLength={8} placeholder={s.ident ?? 'Es. 63/1'} autoFocus/></label><button className="ipad-btn" disabled={busy} onClick={() => { setEditingIdent(false); setNewIdent(''); }}>Annulla</button><button className="ipad-btn primary" disabled={busy || !newIdent.trim() || newIdent.trim() === s.ident} onClick={() => void changeIdent()}><Check size={22}/>Salva IDENT.</button></div>
         : <button className="ipad-btn" disabled={busy} onClick={() => setEditingIdent(true)}>Cambia IDENT.</button>)}
@@ -338,6 +361,7 @@ function StartView({ state, busy, can, send, today, devicesEnabled }: ViewProps 
         <button className={'ipad-btn' + (continuing ? ' primary' : '')} aria-pressed={continuing} onClick={() => setContinueFor(found.id)}>Continua il lotto del {itDate(prevLot.day)} · {prevLot.lotCode}</button>
       </div>}
       {todaysLot && <p className="ipad-help">Oggi questo articolo ha già il lotto {todaysLot.lotCode}: nello stesso giorno un articolo ha un solo lotto.</p>}
+      {(() => { const label = labelsFor(state, found.code)[0]; return (state.labels?.length ?? 0) > 0 && <p className={'ipad-alert ' + (label && LABEL_PRINTABLE.includes(label.status) ? '' : 'amber')} role="status"><span>{!label ? 'Nessuna etichetta nel catalogo per questo articolo: stampare da ZebraDesigner.' : LABEL_PRINTABLE.includes(label.status) ? `Etichetta: ${label.name}${label.folder ? ` (${label.folder})` : ''}.` : `Etichetta ${label.name}: modello bloccato, stampare da ZebraDesigner.`}</span></p>; })()}
       <dl className="ipad-facts big"><div><dt>Lotto</dt><dd>{lot}</dd></div><div><dt>Scadenza</dt><dd>{itDate(expiry)}</dd></div><div><dt>Cartone</dt><dd>{found.piecesPerCarton ? `${found.piecesPerCarton} pezzi` : '—'}</dd></div></dl>
       <p className="ipad-help">{devicesEnabled ? 'Conteggio dal contapezzi: a fine produzione basta il pulsante sulla linea, la chiusura e il carico avvengono da soli. ' : 'Contapezzi non collegato: conterete i cartoni qui e chiuderete dall’iPad. '}{todaysLot ? 'Lotto e scadenza sono quelli già usati oggi. ' : continuing ? `Lotto e scadenza del ${itDate(prevLot!.day)}. ` : `Lotto = data di oggi (AAMMGG); scadenza = oggi + ${months} mesi. `}{productionArea(state) ? `Alla chiusura i cartoni entrano in ${productionArea(state)}.` : 'Area di carico non impostata: la chiusura non caricherà il magazzino.'}</p>
       <label className="ipad-field"><span>Operatore</span><input value={operator} onChange={e => setOperator(e.target.value)} placeholder="Nome di chi lavora sulla linea" autoComplete="name"/></label>

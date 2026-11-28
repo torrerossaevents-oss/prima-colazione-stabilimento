@@ -255,6 +255,17 @@ Decisioni di Teo del 28/11, primo pezzo del lavoro sulle etichette Zebra.
 - Ponte, conteggio e carico non cambiano.
 - Test: `tests/ident-lot.test.ts`, passaggi nuovi in `tests/ui/smoke.mjs` e `tests/ui/linea.mjs`.
 
+## Etichette: catalogo, stampa spenta, dati per il ponte (28/11/2026)
+
+Secondo pezzo del lavoro sulle etichette Zebra.
+- **Catalogo dei modelli** (`state.labels`, azione `labels.import`, solo amministrazione):
+  - contiene solo nomi, codici articolo, stato e impronte SHA-256, mai testo ZPL; si importa in Configurazione → Modelli di etichetta;
+  - è validato: al massimo 400 modelli, nomi di file `.zpl` senza percorsi, impronte di 64 caratteri esadecimali, nessun comando ZPL.
+- **Interruttore della stampa automatica** (`Settings.labelPrint`): spento se non vale espressamente `automatica`. Il pulsante per accenderlo arriva solo con l'ultimo pezzo, dopo la prova finale.
+- **All'avvio la lavorazione fissa la sua etichetta** (`session.label`): modello, lotto, scadenza come testo, IDENT. Con la stampa accesa crea un invio, e un altro a ogni cambio di IDENT.
+- **Ponte** (contratto 1.1, `docs/CONTRATTO-PONTE.md`): la GET porta l'etichetta e l'ultimo invio; il heartbeat accetta il blocco `printer`, che la pagina Linea mostra. Il ponte 1.3.1 continua a funzionare.
+- Test: `tests/label-catalog.test.ts`, passaggi in `tests/ui/smoke.mjs` e `tests/ui/linea.mjs`.
+
 ## Prossimo passo
 
 1. Spostare il ponte sul PC del reparto (cartella sul disco del PC, `INSTALLA-AVVIO-AUTOMATICO.cmd` dalla cartella estratta) e verificare: dispositivo «Attivo»; di nuovo «Attivo» dopo un riavvio; `taskkill /F /IM node.exe` e ripartenza entro 60 s. Poi cancellare le copie dei `.local.json` dalla chiavetta e dallo ZIP.

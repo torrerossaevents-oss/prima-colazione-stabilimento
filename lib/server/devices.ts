@@ -44,6 +44,21 @@ export async function authenticateDevice(db: D1Database, request: Request): Prom
 }
 
 /** Stores only known, bounded heartbeat fields; never touches the operational state. */
+/** Blocco facoltativo dell'etichettatrice nel heartbeat: solo campi brevi in elenco, il resto si scarta. */
+function cleanPrinter(value: unknown): PrinterStatus | null {
+  if (!value || typeof value !== 'object') return null;
+  const v = value as Record<string, unknown>;
+  const str = (x: unknown, max: number) => typeof x === 'string' ? x.slice(0, max) : null;
+  // Solo i valori del contratto 1.1: altro diventa null, così la pagina non mostra «inviata» per un esito sconosciuto.
+  const oneOf = (x: unknown, values: string[]) => typeof x === 'string' && values.includes(x) ? x : null;
+  const when = (x: unknown) => typeof x === 'string' && x.length <= 40 && Number.isFinite(Date.parse(x)) ? x : null;
+  const job = v.lastJob && typeof v.lastJob === 'object' ? v.lastJob as Record<string, unknown> : null;
+  return {
+    mode: oneOf(v.mode, ['spenta', 'anteprima', 'automatica']), state: oneOf(v.state, ['pronta', 'non-raggiungibile', 'errore', 'in-verifica']), message: str(v.message, 200),
+    templates: typeof v.templates === 'number' && Number.isSafeInteger(v.templates) && v.templates >= 0 ? v.templates : null,
+    lastJob: job ? { id: str(job.id, 100), at: when(job.at), result: oneOf(job.result, ['inviata', 'anteprima', 'errore', 'scaduta']), message: str(job.message, 200), lotText: str(job.lotText, 10), ident: str(job.ident, 30) } : null,
+  };
+}
 export async function recordHeartbeat(db: D1Database, deviceId: string, body: Record<string, unknown>) {
   const plc = (body.plc && typeof body.plc === 'object' ? body.plc : {}) as Record<string, unknown>;
   const session = (body.session && typeof body.session === 'object' ? body.session : null) as Record<string, unknown> | null;
@@ -53,6 +68,7 @@ export async function recordHeartbeat(db: D1Database, deviceId: string, body: Re
     at: str(body.at, 40), bridgeVersion: str(body.bridgeVersion, 20), queueLength: int(body.queueLength),
     plc: { reachable: plc.reachable === true, lastReadAt: str(plc.lastReadAt, 40) },
     session: session ? { id: str(session.id, 80), cartons: int(session.cartons) } : null,
+    printer: cleanPrinter(body.printer),
   };
   const now = new Date();
   // At most one stored heartbeat every 5 s per device: a flood costs one cheap conditional write.
@@ -63,11 +79,14 @@ export async function recordHeartbeat(db: D1Database, deviceId: string, body: Re
 
 /** Lettura dal vivo per chi è dentro il gestionale (anche laboratorio): solo campi limitati dell'ultimo heartbeat,
  * nessun identificativo o nome del dispositivo. Il numero è un conteggio in corso, non un carico di magazzino. */
-export type LiveStatus = { lastSeenAt: string; at: string | null; plcReachable: boolean; sessionId: string | null; cartons: number | null; queueLength: number | null };
+import type { LivePrinter } from '../live.ts';
+/** Stato dell'etichettatrice riferito dal ponte (dal ponte 1.4.0; assente con i ponti precedenti). */
+export type PrinterStatus = LivePrinter;
+export type LiveStatus = { lastSeenAt: string; at: string | null; plcReachable: boolean; sessionId: string | null; cartons: number | null; queueLength: number | null; bridgeVersion: string | null; printer: PrinterStatus | null };
 export async function liveStatus(db: D1Database): Promise<LiveStatus | null> {
   const row = await db.prepare('SELECT s.last_seen_at, s.payload FROM device_status s JOIN devices d ON d.id = s.device_id WHERE d.workspace_id = ? AND d.revoked_at IS NULL ORDER BY s.last_seen_at DESC LIMIT 1').bind(WORKSPACE_ID).first<{ last_seen_at: string; payload: string | null }>();
   if (!row) return null;
-  let status: { at?: unknown; queueLength?: unknown; plc?: { reachable?: unknown }; session?: { id?: unknown; cartons?: unknown } | null } = {};
+  let status: { at?: unknown; queueLength?: unknown; bridgeVersion?: unknown; printer?: PrinterStatus | null; plc?: { reachable?: unknown }; session?: { id?: unknown; cartons?: unknown } | null } = {};
   try { status = row.payload ? JSON.parse(row.payload) : {}; } catch { status = {}; }
   const cartons = status.session?.cartons;
   return {
@@ -77,5 +96,7 @@ export async function liveStatus(db: D1Database): Promise<LiveStatus | null> {
     sessionId: typeof status.session?.id === 'string' ? status.session.id : null,
     cartons: typeof cartons === 'number' && Number.isSafeInteger(cartons) && cartons >= 0 ? cartons : null,
     queueLength: typeof status.queueLength === 'number' && Number.isSafeInteger(status.queueLength) && status.queueLength >= 0 ? status.queueLength : null,
+    bridgeVersion: typeof status.bridgeVersion === 'string' ? status.bridgeVersion : null,
+    printer: status.printer && typeof status.printer === 'object' ? status.printer : null,
   };
 }
