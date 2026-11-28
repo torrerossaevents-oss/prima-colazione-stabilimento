@@ -66,3 +66,52 @@ test('bridge transmitter ↔ /api/devices/production: close once, lost response 
     store.close(); server.close(); await t.close(); await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('etichette di punta a punta: catalogo e stampa nel gestionale vero → GET del ponte → composizione e invio (finto)', async () => {
+  const { LabelPrinter } = await import('../bridge/core/printer.mjs');
+  const { createHash } = await import('node:crypto');
+  const { writeFile, readFile } = await import('node:fs/promises');
+  const t = await sqliteDb(); setEnv(t.db);
+  const workspace = await loadRoute<Route>('app/api/workspace/route.ts');
+  const devices = await loadRoute<Route>('app/api/devices/route.ts');
+  const production = await loadRoute<Route>('app/api/devices/production/route.ts');
+  const server = createServer(async (req, res) => {
+    const request = new Request('http://127.0.0.1' + req.url, { method: req.method, headers: req.headers as Record<string, string> });
+    const response = req.url === '/api/devices/production' ? await production.GET(request) : new Response('not found', { status: 404 });
+    res.writeHead(response.status, { 'content-type': 'application/json' }); res.end(await response.text());
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const dir = await mkdtemp(join(tmpdir(), 'ponte etichette e2e '));
+  const zpl = '﻿\x10CT~~CD,~CC^~CT~\r\n^XA~TA000^MTD~SD21^JUS^XZ\r\n^XA\r\n^MMT\r\n^PW1181\r\n^LL945\r\n^LS0\r\n^FT1100,900^A0I,60,60^FH\\^CI28^FDCORNETTO PROVA -18°C^FS^CI27\r\n^SLS,5^SO2,0,0,1,0,0,0\r\n^FT1023,180^A0I,48,48^FC%,{,#^FH\\^CI28^FD{d/{m/{Y^FS^CI27\r\n^FT1023,111^A0I,48,48^FH\\^CI28^FD260414^FS^CI27\r\n^FT1180,54^A0I,48,48^FH\\^CI28^FDIDENT.^FS^CI27\r\n^FT1056,54^A0I,48,48^FH\\^CI28^FD63/1^FS^CI27\r\n^PQ1,0,1,Y^XZ\r\n';
+  await writeFile(join(dir, 'PROVA__CORNETTO.zpl'), zpl, 'utf8');
+  const sha = createHash('sha256').update(Buffer.from(zpl, 'utf8')).digest('hex');
+  let version = 0;
+  const post = async (action: Action) => { const res = await workspace.POST(new Request(origin + '/api/workspace', { method: 'POST', headers: { ...owner, origin }, body: JSON.stringify({ action, expectedVersion: version, requestId: 'req-' + crypto.randomUUID() }) })); const body = await res.json() as { state: State; version: number; error?: string }; assert.equal(res.status, 200, body.error); version = body.version; return body.state; };
+  const store = new BridgeStore(join(dir, 'ponte.sqlite'), { mode: 'simulazione', line: 'linea-1' });
+  try {
+    await post({ type: 'product.add', product: { code: 'C1', name: 'Cornetto PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
+    await post({ type: 'labels.import', labels: [{ id: 'prova-cornetto', folder: 'PROVA', name: 'CORNETTO.nlbl', codes: ['C1'], status: 'ok', zplFile: 'PROVA__CORNETTO.zpl', zplSha256: sha }] });
+    await post({ type: 'settings.update', settings: { labelPrint: 'automatica' } });
+    const created = await (await devices.POST(new Request(origin + '/api/devices', { method: 'POST', headers: { ...owner, origin }, body: '{"op":"create","name":"PC prova"}' }))).json() as { token: string };
+    const state = await post({ type: 'production.start', ident: '63/1', code: 'C1', operator: 'Operatore prova', counting: 'device' });
+    const tx = new Transmitter({ store, baseUrl: origin, token: created.token, timeoutMs: 5000, retry: { baseMs: 10, maxMs: 50 } });
+    const sent: string[] = [];
+    const printer = new LabelPrinter({ config: { mode: 'automatica', templatesDir: dir, queue: 'TERMICO PROVA', statusEveryMs: 60_000, sendTimeoutMs: 5000 }, dataDir: dir, store, log: () => {}, sender: async ({ action, file }: { action: string; file?: string }) => { if (action === 'Invia') sent.push(await readFile(file!, 'utf8')); return { ok: true, message: action === 'Stato' ? 'PRONTA' : 'INVIATA' }; } });
+    const offer = async () => { const a = await tx.getActiveSession(); assert.equal(a.ok, true); printer.offer(a.activeSession, a.serverTime); await new Promise(r => setTimeout(r, 50)); await printer.idle; };
+    await offer();
+    assert.equal(sent.length, 1);
+    const lot = state.sessions[0].lotCode; const expiry = state.sessions[0].expiry.split('-').reverse().join('/');
+    assert.ok(sent[0].startsWith('^XA') && !/\^JU|~SD|\^MTD|\^FC|\^SO|\^SL/.test(sent[0]));
+    assert.ok(sent[0].includes(`^FD${lot}^FS`) && sent[0].includes(`^FD${expiry}^FS`) && sent[0].includes('^FD63/1^FS') && sent[0].includes('-18°C'));
+    await offer();
+    assert.equal(sent.length, 1, 'stesso invio: una sola stampa');
+    await post({ type: 'production.ident', sessionId: state.sessions[0].id, ident: '72' });
+    await offer();
+    assert.equal(sent.length, 2); assert.ok(sent[1].includes('^FD72^FS'));
+    await post({ type: 'settings.update', settings: { labelPrint: 'spenta' } });
+    await post({ type: 'production.ident', sessionId: state.sessions[0].id, ident: '80' });
+    await offer();
+    assert.equal(sent.length, 2, 'stampa spenta nel gestionale: nessun invio');
+  } finally { store.close(); server.close(); await rm(dir, { recursive: true, force: true }); await t.close(); }
+});
