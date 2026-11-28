@@ -47,7 +47,9 @@ Dal 28/11/2026 `activeSession` può contenere `label`. Sono solo campi in più: 
 - **`auto`** vale `true` solo se la stampa automatica era accesa all'avvio (`Settings.labelPrint = 'automatica'`, spenta di default), la lavorazione è contata dal ponte e il modello è `ok` o `avviso`.
 - **`job`** è l'ultimo invio da stampare, nella forma `{ id, kind: 'avvio' | 'ident', at, notAfter, ident }`:
   - ce n'è uno all'avvio e uno nuovo a ogni cambio di IDENT.;
-  - il ponte lo stampa **una sola volta per `id`**, mai dopo `notAfter` (avvio + 10 minuti), e solo con la sua stampa accesa.
+  - il ponte lo stampa **una sola volta per `id`**, mai dopo `job.notAfter` (ogni invio vale 10 minuti da quando è stato creato, all'avvio o al cambio di IDENT.), e solo con la sua stampa accesa;
+  - `job` è presente solo se la stampa automatica era accesa all'avvio **ed è accesa adesso**: spegnerla in Configurazione ferma subito anche la lavorazione in corso;
+  - gli `id` non si ripetono mai nella stessa lavorazione.
 - **Cosa non può fare il ponte.** Non avvia lavorazioni e non le modifica: il cambio di IDENT. lo fa una persona nel gestionale o nella pagina Linea.
 
 ## POST /api/devices/production
@@ -87,7 +89,7 @@ La pagina Linea lo mostra come «Etichettatrice» e «Ultima etichetta». Con il
 
 Il heartbeat **non** crea ricevute permanenti né versioni dello stato: il server aggiorna una sola riga per dispositivo (`device_status`). Il heartbeat non modifica lo stato operativo: aggiorna soltanto la riga di stato del dispositivo (ultimo contatto, PLC raggiungibile, coda, parziale in corso). Il sito mostra «dato non aggiornato» se l'ultimo contatto supera 90 secondi.
 
-**Conteggio dal vivo (20/11/2026).** Il parziale del heartbeat (`session.cartons`) è mostrato sull'iPad e in Produzione tramite `GET /api/workspace/live`, leggibile da amministrazione e laboratorio. La risposta contiene solo ultimo contatto, istante del heartbeat, PLC raggiungibile, lavorazione e cartoni: nessun identificativo, nome o token del dispositivo. Il numero è un conteggio in corso: entra in magazzino solo alla chiusura. Per vederlo quasi in tempo reale il ponte va configurato con `intervals.heartbeatMs` = 6000 (non 5000: il server conserva al massimo un heartbeat ogni 5 secondi). Il sito segnala il dato fermo dopo 30 secondi senza aggiornamenti (fino al 27/11/2026 erano 20); la pagina Linea scrive allora «Ponte non risponde» e mostra anche LOGO! raggiungibile ed eventi in coda (`queueLength`). A 6 s sono circa 14 000 richieste e scritture al giorno con la linea sempre accesa, dentro i limiti gratuiti di Cloudflare.
+**Conteggio dal vivo (20/11/2026).** Il parziale del heartbeat (`session.cartons`) è mostrato sull'iPad e in Produzione tramite `GET /api/workspace/live`, leggibile da amministrazione e laboratorio. La risposta contiene ultimo contatto, istante del heartbeat, PLC raggiungibile, lavorazione, cartoni, eventi in coda, versione del ponte e, dal ponte 1.4.0, lo stato dell'etichettatrice (valori in elenco, testi brevi): nessun identificativo, nome o token del dispositivo. Il numero è un conteggio in corso: entra in magazzino solo alla chiusura. Per vederlo quasi in tempo reale il ponte va configurato con `intervals.heartbeatMs` = 6000 (non 5000: il server conserva al massimo un heartbeat ogni 5 secondi). Il sito segnala il dato fermo dopo 30 secondi senza aggiornamenti (fino al 27/11/2026 erano 20); la pagina Linea scrive allora «Ponte non risponde» e mostra anche LOGO! raggiungibile ed eventi in coda (`queueLength`). A 6 s sono circa 14 000 richieste e scritture al giorno con la linea sempre accesa, dentro i limiti gratuiti di Cloudflare.
 
 ### Risposte
 

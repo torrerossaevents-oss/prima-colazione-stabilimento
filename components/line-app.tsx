@@ -10,7 +10,7 @@
  */
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { Check, CircleAlert, FileUp, FolderOpen, LayoutDashboard, Maximize, Minimize, Play, RefreshCw, Save, ScanLine, Wheat, X } from 'lucide-react';
-import { activeSession, DEFAULT_SHELF_LIFE_MONTHS, LABEL_PRINTABLE, labelsFor, previousLotFor, productByScan, productionArea, productionDay, productionExpiry, productionLot, todayLotFor, todayRome, type Action, type LabelTemplate, type Product, type State } from '../lib/domain';
+import { activeSession, DEFAULT_SHELF_LIFE_MONTHS, LABEL_PRINTABLE, labelsFor, previousLotFor, productByScan, productionArea, productionDay, productionExpiry, productionLot, todayLotFor, todayRome, type Action, type LabelTemplate, type Product, type SessionLabel, type State } from '../lib/domain';
 import { canRecord, roleNames, type Role } from '../lib/permissions';
 import { describeError, listPending, readWorkspaceResponse, removePending, request, writePending } from '../lib/client-api';
 import LabelPreview from './label-preview';
@@ -24,7 +24,7 @@ const OPERATOR_KEY = 'prima-colazione-linea-operatore';
 const n = (v: number) => new Intl.NumberFormat('it-IT').format(v);
 const itDate = (d: string) => d.split('-').reverse().join('/');
 const time = (v: string) => new Intl.DateTimeFormat('it-IT', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Rome' }).format(new Date(v));
-const clock = (v: string) => new Intl.DateTimeFormat('it-IT', { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'Europe/Rome' }).format(new Date(v));
+const clock = (v: string) => { const d = new Date(v); return Number.isFinite(d.getTime()) ? new Intl.DateTimeFormat('it-IT', { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'Europe/Rome' }).format(d) : '—'; };
 
 export default function LineApp() {
   const [state, setState] = useState<State | null>(null);
@@ -173,9 +173,20 @@ function BridgeStatusPanel({ status, loading, noRun, printer }: { status: Bridge
       <div className={status.silent ? 'bad' : ''}><dt>Ultimo segnale del ponte</dt><dd>{loading ? '…' : status.lastSeenAt ? <>{clock(status.lastSeenAt)} <small>{status.ageS} s fa</small></> : 'Nessuno'}</dd></div>
       {(status.queueLength ?? 0) > 0 && <div className="warn"><dt>Eventi in coda</dt><dd>{n(status.queueLength!)} <small>da inviare</small></dd></div>}
       {pv && <div className={pv.tone}><dt>Etichettatrice</dt><dd>{pv.text}</dd></div>}
-      {pv && job?.at && <div className={job.result === 'errore' ? 'bad' : ''}><dt>Ultima etichetta</dt><dd>{clock(job.at).slice(0, 5)} <small>{job.result === 'errore' ? 'non inviata' : job.result === 'anteprima' ? 'anteprima, non stampata' : 'inviata'}{job.lotText ? ` · lotto ${job.lotText}` : ''}{job.ident ? ` · IDENT. ${job.ident}` : ''}</small></dd></div>}
+      {pv && job?.at && <div className={job.result === 'inviata' || job.result === 'anteprima' ? '' : 'bad'}><dt>Ultima etichetta</dt><dd>{clock(job.at).slice(0, 5)} <small>{job.result === 'inviata' ? 'inviata' : job.result === 'anteprima' ? 'anteprima, non stampata' : job.result === 'scaduta' ? 'scaduta, non stampata' : 'non inviata'}{job.lotText ? ` · lotto ${job.lotText}` : ''}{job.ident ? ` · IDENT. ${job.ident}` : ''}</small></dd></div>}
     </dl>
   </section>;
+}
+
+/** Esito dell'ultima etichetta attesa: confronta l'invio del gestionale con quello che il ponte dice di aver fatto. */
+function labelProgress(label: SessionLabel, state: State, last: LivePrinter['lastJob'] | null): string {
+  if (state.settings?.labelPrint !== 'automatica') return 'stampa automatica spenta in Configurazione: si stampa da ZebraDesigner.';
+  const expected = label.jobs.at(-1);
+  if (!expected) return 'nessuna etichetta da inviare.';
+  if (last?.id !== expected.id) return `etichetta in attesa del ponte (IDENT. ${expected.ident}).`;
+  if (last.result === 'inviata') return `etichetta inviata (IDENT. ${expected.ident}).`;
+  if (last.result === 'anteprima') return 'etichetta composta in anteprima, non stampata.';
+  return 'etichetta NON stampata: stampare da ZebraDesigner.';
 }
 
 /** Riquadro fisso dopo una chiusura dal pulsante della linea: resta finché non parte la lavorazione successiva. */
@@ -211,7 +222,7 @@ function RunView({ state, sessionId, busy, can, send, now, liveData }: ViewProps
     <div className="ipad-card ipad-run-head">
       <div><span className="ipad-code">Codice {s.productCode}</span><h1>{s.productName}</h1></div>
       <dl className="ipad-facts"><div><dt>Lotto</dt><dd>{s.lotCode}</dd></div><div><dt>Scadenza</dt><dd>{itDate(s.expiry)}</dd></div><div><dt>IDENT.</dt><dd>{s.ident ?? '—'}</dd></div><div><dt>Operatore</dt><dd>{s.operator}</dd></div><div><dt>Avviata</dt><dd>{time(s.startedAt)}</dd></div></dl>
-      {s.label && <p className={'ipad-alert ' + (LABEL_PRINTABLE.includes(s.label.status) ? (s.label.auto ? 'ok' : '') : 'amber')} role="status"><span>Etichetta {s.label.name}{s.label.folder ? ` (${s.label.folder})` : ''}: {!LABEL_PRINTABLE.includes(s.label.status) ? 'da stampare da ZebraDesigner (modello bloccato o mancante).' : s.label.auto ? `stampa automatica, ${s.label.jobs.length} ${s.label.jobs.length === 1 ? 'invio' : 'invii'}.` : 'stampa automatica spenta: si stampa da ZebraDesigner come oggi.'}{s.label.status === 'avviso' ? ' Il modello ha un avviso per l’amministrazione.' : ''}</span></p>}
+      {s.label && <p className={'ipad-alert ' + (LABEL_PRINTABLE.includes(s.label.status) ? (s.label.auto ? 'ok' : '') : 'amber')} role="status"><span>Etichetta {s.label.name}{s.label.folder ? ` (${s.label.folder})` : ''}: {!LABEL_PRINTABLE.includes(s.label.status) ? 'da stampare da ZebraDesigner (modello bloccato o mancante).' : s.label.auto ? labelProgress(s.label, state, liveData.live?.printer?.lastJob ?? null) : 'stampa automatica spenta: si stampa da ZebraDesigner come oggi.'}{s.label.status === 'avviso' ? ' Il modello ha un avviso per l’amministrazione.' : ''}</span></p>}
       {can('production.ident') && (editingIdent
         ? <div className="ipad-row"><label className="ipad-field grow"><span>Nuovo IDENT.</span><input value={newIdent} onChange={e => setNewIdent(e.target.value)} maxLength={8} placeholder={s.ident ?? 'Es. 63/1'} autoFocus/></label><button className="ipad-btn" disabled={busy} onClick={() => { setEditingIdent(false); setNewIdent(''); }}>Annulla</button><button className="ipad-btn primary" disabled={busy || !newIdent.trim() || newIdent.trim() === s.ident} onClick={() => void changeIdent()}><Check size={22}/>Salva IDENT.</button></div>
         : <button className="ipad-btn" disabled={busy} onClick={() => setEditingIdent(true)}>Cambia IDENT.</button>)}
