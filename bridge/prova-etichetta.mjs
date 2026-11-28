@@ -36,12 +36,13 @@ try {
   console.log(`Etichetta composta e controllata: ${file}`);
   if (!opts.invia) { console.log('Non inviata (manca --invia).'); process.exit(0); }
   // Solo a linea ferma: se il ponte sta seguendo una lavorazione, la prova non parte (finirebbe sui cartoni veri).
+  // Senza uno stato recente del ponte non si sa se c'è una lavorazione: la prova non parte (il ponte va tenuto acceso, anche in anteprima).
   const statusFile = resolve(here, 'data', 'impianto', 'stato.json');
-  if (existsSync(statusFile)) {
-    const st = JSON.parse(readFileSync(statusFile, 'utf8'));
-    const fresh = Date.now() - Date.parse(st.aggiornato ?? '') < 120_000;
-    if (fresh && st.lavorazione) throw new Error(`il ponte sta seguendo la lavorazione ${st.lavorazione.id}: chiuderla e fermare la linea prima della prova.`);
-  }
+  if (!existsSync(statusFile)) throw new Error('stato del ponte non trovato: avviare il ponte (anche in anteprima) e riprovare.');
+  const st = JSON.parse(readFileSync(statusFile, 'utf8').replace(/^\uFEFF/, ''));
+  if (!(Date.now() - Date.parse(st.aggiornato ?? '') < 120_000)) throw new Error('il ponte non aggiorna il suo stato da più di 2 minuti: avviarlo e riprovare.');
+  if (st.lavorazione) throw new Error(`il ponte sta seguendo la lavorazione ${st.lavorazione.id}: chiuderla e fermare la linea prima della prova.`);
+  console.log('Controllare anche nel gestionale (Produzione) che non ci siano lavorazioni manuali aperte sulla linea.');
   if (!printer.queue) throw new Error('Manca printer.queue in ponte.local.json.');
   const r = await powershellSender({ action: 'Invia', queue: printer.queue, file, waitMs: printer.queueWaitMs, timeoutMs: sendTimeout(printer) });
   // Esiti distinti per la prova finale (E5): stampata, tolta, forse ancora in coda, incerta, rifiutata.

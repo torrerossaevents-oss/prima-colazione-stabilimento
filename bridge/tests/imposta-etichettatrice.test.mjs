@@ -1,0 +1,58 @@
+/** Strumento che cambia solo il blocco printer di ponte.local.json. Dati PROVA, file temporanei. */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { loadPlantConfig } from '../core/config.mjs';
+import { setPrinterBlock } from '../imposta-etichettatrice.mjs';
+
+function plantDir() {
+  const dir = mkdtempSync(join(tmpdir(), 'ponte-imposta-test-'));
+  const parsed = JSON.parse(readFileSync(fileURLToPath(new URL('../ponte.config.example.json', import.meta.url)), 'utf8'));
+  const complete = { ...parsed, mapConfirmed: true, line: 'linea-1', server: { baseUrl: 'https://gestionale.example' },
+    plc: { ...parsed.plc, host: '192.168.0.50', unitId: 1, pollIntervalMs: 1000,
+      counter: { functionCode: 3, address: 0, wordOrder: 'BE', modulo: 2 ** 32, maxStepPerSecond: 5 },
+      sensors: { functionCode: 3, address: 2 }, closeRequest: { functionCode: 3, address: 3 }, closeAck: { functionCode: 6, address: 4 } },
+    close: { sensorsFreeStableMs: 2000 } };
+  writeFileSync(join(dir, 'token.local.json'), JSON.stringify({ token: 'pcd_' + 'x'.repeat(43) }));
+  return { dir, complete };
+}
+
+test('ponte.local.json salvato con il BOM (Blocco note, PowerShell 5.1): il ponte lo legge lo stesso', t => {
+  const { dir, complete } = plantDir(); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, 'ponte.local.json'), '\uFEFF' + JSON.stringify(complete), 'utf8');
+  assert.equal(loadPlantConfig(join(dir, 'ponte.local.json')).config.line, 'linea-1');
+});
+
+test('imposta-etichettatrice: cambia solo il blocco printer, copia prima, controlla, scrive senza BOM', t => {
+  const { dir, complete } = plantDir(); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'ponte.local.json');
+  writeFileSync(file, '\uFEFF' + JSON.stringify(complete, null, 2), 'utf8');
+  const { block } = setPrinterBlock(file, { modo: 'anteprima', cartella: 'C:\\Users\\PROVA\\ZPL', coda: 'TERMICO PROVA' }, new Date(2026, 10, 28, 9, 30, 0));
+  assert.deepEqual([block.mode, block.templatesDir, block.queue], ['anteprima', 'C:/Users/PROVA/ZPL', 'TERMICO PROVA']);
+  const raw = readFileSync(file, 'utf8');
+  assert.ok(!raw.startsWith('\uFEFF'), 'scritto senza BOM');
+  const after = JSON.parse(raw);
+  const { printer, ...rest } = after; const { printer: _p, ...restBefore } = complete;
+  assert.deepEqual(rest, restBefore, 'il resto del file non cambia');
+  assert.ok(readdirSync(dir).includes('ponte.prima-20261128-093000.local.json'), 'copia del file di prima');
+  assert.ok(!readdirSync(dir).includes('ponte.verifica.local.json'));
+  assert.equal(loadPlantConfig(file).config.printer.mode, 'anteprima');
+  const before = readFileSync(file, 'utf8');
+  setPrinterBlock(file, { modo: 'spenta' }, new Date(2026, 10, 28, 9, 31, 0));
+  assert.equal(loadPlantConfig(file).config.printer.mode, 'spenta');
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).printer.templatesDir, 'C:/Users/PROVA/ZPL', 'spenta conserva cartella e coda');
+  assert.ok(before.length > 0);
+});
+
+test('imposta-etichettatrice: un valore non valido non tocca il file', t => {
+  const { dir, complete } = plantDir(); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'ponte.local.json');
+  writeFileSync(file, JSON.stringify(complete), 'utf8');
+  const before = readFileSync(file, 'utf8');
+  assert.throws(() => setPrinterBlock(file, { modo: 'automatica', cartella: 'C:/x', coda: '-Azione' }), /printer\.queue/);
+  assert.equal(readFileSync(file, 'utf8'), before);
+  assert.deepEqual(readdirSync(dir).sort(), ['ponte.local.json', 'token.local.json']);
+});

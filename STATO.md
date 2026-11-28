@@ -316,6 +316,19 @@ Revisione della PR 28 dal PC reparto.
 - **Arresto del ponte:** aspetta la fine dell'invio in corso.
 - **Procedura E5** con le prove a Zebra spenta e accesa e gli esiti attesi; `PROVA-ETICHETTA.cmd` con esiti distinti.
 
+## Revisione delle PR 25-27 dal PC reparto (28/11/2026)
+
+- **Linea:** un file .nlbl con impronta diversa non sceglie più da solo un'etichetta con lo stesso nome (poteva essere di un'altra cartella e di un altro articolo). Si mostrano cartella e articoli e si sceglie a mano. Limite di dimensione del file; messaggio corretto quando nessuna voce è abbinata.
+- **Ponte:**
+  - legge `ponte.local.json` anche con il BOM;
+  - `IMPOSTA-ETICHETTATRICE.cmd` cambia solo il blocco printer;
+  - un invio rifiutato prima di creare il lavoro («RIFIUTATA», per esempio con la coda occupata) si riprova, con una sola stampa;
+  - `PROVA-ETICHETTA.cmd` non parte senza la S né senza uno stato recente del ponte;
+  - la modalità dell'etichettatrice compare nella riga di avvio.
+- **Catalogo:** modelli con impostazioni della stampante diverse nel blocco 1 (nastro) bloccati.
+- **Configurazione:** l'interruttore della stampa automatica si salva subito, e accendendolo avvisa se il ponte collegato non è pronto.
+- **Procedura E5:** riavvio e ritorno al ponte di prima, letture della Zebra prima e dopo, anteprima con l'interruttore acceso, applicatore che ripete l'ultima etichetta.
+
 ## Prossimo passo
 
 1. Spostare il ponte sul PC del reparto (cartella sul disco del PC, `INSTALLA-AVVIO-AUTOMATICO.cmd` dalla cartella estratta) e verificare: dispositivo «Attivo»; di nuovo «Attivo» dopo un riavvio; `taskkill /F /IM node.exe` e ripartenza entro 60 s. Poi cancellare le copie dei `.local.json` dalla chiavetta e dallo ZIP.

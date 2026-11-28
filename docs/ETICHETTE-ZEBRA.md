@@ -26,50 +26,108 @@ Bozza del 28/11/2026. Scritta dalla sessione cloud dopo il risultato di E1 manda
 - **Modello riconosciuto da file e impronta**, non dall'id della voce: un modello diviso in voci «-2» resta stampabile dopo un nuovo import. Lo storico dell'import dice per quali lavorazioni in corso la stampa automatica si ferma.
 - **Regole più severe sui dati salvati.** `validateState` ricontrolla catalogo ed etichette delle lavorazioni a ogni lettura e salvataggio, anche alla chiusura dal ponte. Una stretta futura delle regole va accompagnata da una migrazione dei dati salvati, altrimenti si fermano la GET del ponte e le chiusure.
 
+## Come si cambia e si riavvia il ponte sul PC del reparto
+
+Il ponte gira con l'attività pianificata «Prima Colazione Ponte», che lancia `AVVIA-SERVIZIO-IMPIANTO.cmd`: un ciclo che rilancia `node` se si ferma. La cartella è `C:\Users\Ufficio\PonteLOGO\prima-colazione-logo-1.3.0`.
+
+- **Solo il blocco dell'etichettatrice** (`printer` in `ponte.local.json`): non si apre il file a mano. Si usa `bridge\IMPOSTA-ETICHETTATRICE.cmd anteprima` (oppure `spenta`, `automatica`). Lo strumento:
+  - salva prima una copia (`ponte.prima-AAAAMMGG-hhmmss.local.json`);
+  - cambia solo `printer`, con la cartella scritta con le barre dritte (`C:/Users/Ufficio/ZPL-etichette`);
+  - controlla il file con le regole del ponte e lo scrive senza BOM.
+
+  Il resto del file, compreso `"mode": "impianto"` in alto, non si tocca.
+- **Riavvio dopo un cambio del solo `ponte.local.json`:** si ferma solo il `node` del ponte, il ciclo lo rilancia da solo. In PowerShell:
+  ```powershell
+  Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -like '*service.mjs*--impianto*' } | ForEach-Object { Stop-Process -Id $_.ProcessId }
+  ```
+  Mai `taskkill /IM node.exe`: fermerebbe anche altri programmi Node. Il ponte aspetta la fine di un'etichetta in invio (fino a circa un minuto) prima di chiudersi.
+- **Aggiornamento dei file** (nuovo pacchetto):
+  1. fermare prima il ciclo: `schtasks /end /tn "Prima Colazione Ponte"`, poi il `node` come sopra. Sostituire un `.cmd` mentre cmd.exe lo esegue è rischioso;
+  2. copiare il contenuto dello ZIP, conservando `bridge\data` e i `*.local.json`;
+  3. ripartire con `schtasks /run /tn "Prima Colazione Ponte"`.
+- **Dopo ogni riavvio:**
+  - un solo `node` del ponte e un solo ciclo;
+  - nel log, con l'ora nuova, la riga «Avvio servizio ponte 1.4.2 … Etichettatrice: anteprima» (o la modalità scelta).
+- **Ritorno al ponte di prima:**
+  - lo ZIP 1.3.2 (ponte 1.3.1) è la copia conservata sul PC al momento dell'aggiornamento: tenerlo nella cartella `PonteLOGO`;
+  - per tornare: si ferma il ponte come sopra, si ricopiano i file dello ZIP 1.3.2 conservando `bridge\data` e i `*.local.json`, poi `bridge\IMPOSTA-ETICHETTATRICE.cmd spenta` e si riparte;
+  - nel log deve comparire «Avvio servizio ponte 1.3.1»;
+  - si tolgono `PROVA-ETICHETTA.cmd` e `IMPOSTA-ETICHETTATRICE.cmd`, che con la 1.3.1 non servono.
+
 ## Prova finale (E5) sul PC del reparto: passo per passo
 
-Da fare **a linea ferma, con Teo presente**, quando sono pubblicati il gestionale con catalogo, pagina Linea e interruttore, e il pacchetto PC 1.4.2. Fino al passo 8 la stampa automatica resta spenta. Se qualcosa non torna: interruttore spento in Configurazione, `printer.mode` su `spenta`, e si torna al ponte 1.3.1 (la copia è sul PC).
+Da fare **a linea ferma, con Teo presente**, quando sono pubblicati il gestionale con catalogo, pagina Linea e interruttore, e il pacchetto PC 1.4.2. Fino al passo 8 la stampa automatica resta spenta. Se qualcosa non torna: interruttore spento in Configurazione (si salva subito), `IMPOSTA-ETICHETTATRICE.cmd spenta`, e se serve si torna al ponte 1.3.1 come scritto sopra.
 
-**Regola per tutte le prove di stampa:** IDENT. di prova diverso per ogni invio (91/1, 92/1, 93/1…), così un'etichetta uscita in ritardo si riconosce subito. La coda di Windows non si mette mai in pausa; la Zebra si mette in pausa solo con il suo tasto PAUSE e solo con l'ok di Teo.
+**Regole per tutte le prove di stampa:**
+- IDENT. di prova diverso per ogni invio: PROVA1, PROVA2, PROVA3…, così un'etichetta uscita in ritardo si riconosce subito;
+- lotto di un giorno senza produzione;
+- la coda di Windows non si mette mai in pausa; la Zebra si mette in pausa solo con il suo tasto PAUSE, e solo con l'ok di Teo;
+- l'applicatore ripete l'ultima etichetta ricevuta: dopo le prove l'ultima nella Zebra è quella di prova. A fine prova si rimanda l'etichetta giusta (da ZebraDesigner o dal ponte), prima di far ripartire la linea.
 
 1. **Backup.** Nella cartella del ponte, `bridge\STATO-PONTE.cmd` deve mostrare nessuna lavorazione seguita e coda 0. Poi `bridge\BACKUP-ARCHIVIO.cmd`.
-2. **Ponte 1.4.2.** Si aggiorna come per l'1.3.2 (PR 19): contenuto dello ZIP copiato dentro la cartella del ponte, conservando `bridge\data` e i file `*.local.json`. Nel log deve comparire «Avvio servizio ponte 1.4.2». L'1.4.2 sostituisce l'1.4.0 e l'1.4.1, mai installate. Poi le prove della coda senza stampante:
-   `powershell -NoProfile -ExecutionPolicy Bypass -File bridge\tests\stampa-raw-coda.tests.ps1` → deve finire con «PROVE DELLA CODA SUPERATE».
+2. **Ponte 1.4.2.**
+   - si aggiorna come scritto sopra («Aggiornamento dei file»). Nel log deve comparire «Avvio servizio ponte 1.4.2». L'1.4.2 sostituisce l'1.4.0 e l'1.4.1, mai installate;
+   - poi le prove della coda, senza stampante: `powershell -NoProfile -ExecutionPolicy Bypass -File bridge\tests\stampa-raw-coda.tests.ps1`. Devono finire con «PROVE DELLA CODA SUPERATE».
 3. **Catalogo.** `bridge\CATALOGO-ETICHETTE.cmd` con la cartella dei modelli (`C:\Users\Ufficio\ZPL-etichette`):
    - controlla tutti i modelli e scrive `catalogo-etichette.json`;
    - riporta i conteggi; i modelli non componibili diventano «bloccata»;
-   - un nome di file .zpl che il gestionale non accetta (per esempio con «..», da un .nlbl che finisce con un punto) blocca solo la sua voce: rinominare il file .zpl e aggiornare mappa ed elenco, lasciando intatte le .nlbl, poi rifare il catalogo.
+   - un modello con impostazioni della stampante diverse dagli altri nel blocco 1 diventa «bloccata»: tipo di supporto, velocità, scurezza (per esempio con il nastro, ^MTT). Va controllato con Teo;
+   - un nome di file .zpl che il gestionale non accetta (per esempio con «..», da un .nlbl che finisce con un punto) blocca solo la sua voce. Si rinomina il file .zpl e si aggiornano mappa ed elenco, lasciando intatte le .nlbl, poi si rifà il catalogo.
 4. **Import.** Nel gestionale: Configurazione → Modelli di etichetta → scegliere `catalogo-etichette.json` → «Importa il catalogo». Controllare l'elenco «Da controllare».
-5. **Anteprima.** In `bridge\ponte.local.json` aggiungere il blocco:
-   ```json
-   "printer": { "mode": "anteprima", "templatesDir": "C:\\Users\\Ufficio\\ZPL-etichette", "queue": "TERMICO DIRETTO" }
-   ```
-   poi riavviare il ponte. Nella pagina Linea, «Etichettatrice» deve dire «Pronta (solo anteprima, nessun invio)»: in anteprima «pronta» vuol dire solo che la cartella dei modelli si legge.
-5a. **Prova a Zebra SPENTA** (coda a 0, IDENT. 91/1):
-   - `bridge\PROVA-ETICHETTA.cmd` con IDENT. 91/1, risposta **S**;
+5. **Anteprima.**
+   - `bridge\IMPOSTA-ETICHETTATRICE.cmd anteprima`, con cartella `C:/Users/Ufficio/ZPL-etichette` e coda `TERMICO DIRETTO`, poi riavvio del ponte;
+   - nella pagina Linea, «Etichettatrice» deve dire «Pronta (solo anteprima, nessun invio)». In anteprima «pronta» vuol dire solo che la cartella dei modelli si legge.
+5a. **Lettura della Zebra PRIMA delle prove** (vedi passo 7): tipo di supporto, scurezza, velocità, modalità, ristampa dell'applicatore, orologio. Annotare i valori.
+5b. **Prova a Zebra SPENTA** (coda a 0, IDENT. PROVA1):
+   - `bridge\PROVA-ETICHETTA.cmd` con IDENT. PROVA1, risposta **S**. Il ponte deve essere acceso: senza uno stato recente la prova non parte;
    - in un'altra finestra, solo lettura, ogni secondo: `Get-PrintJob -PrinterName "TERMICO DIRETTO" | Select Id, JobStatus`;
    - **atteso entro 15-25 s:** «NON STAMPATA, TOLTA DALLA CODA: … tolta dalla coda, NON stampata (stati: …)». Annotare per quanti secondi il lavoro resta «Deleting» e il risultato di `Get-Printer "TERMICO DIRETTO"` subito dopo;
-   - 2 minuti con la coda a 0, poi Teo accende la Zebra e si guarda per 3 minuti: **non deve uscire nessuna 91/1**;
-   - **STOP** se compare «INVIATA» a Zebra spenta, «FORSE ANCORA IN CODA», «non tolta», «non confermata», «ESITO INCERTO», oppure se la 91/1 esce.
-6. **Prova a Zebra ACCESA** (IDENT. 92/1): `bridge\PROVA-ETICHETTA.cmd`, risposta **S**, una volta sola:
+   - 2 minuti con la coda a 0, poi Teo accende la Zebra e si guarda per 3 minuti: **non deve uscire nessuna PROVA1**;
+   - **STOP** se compare «INVIATA» a Zebra spenta, «FORSE ANCORA IN CODA», «non tolta», «non confermata», «ESITO INCERTO», oppure se la PROVA1 esce.
+6. **Prova a Zebra ACCESA** (IDENT. PROVA2): `bridge\PROVA-ETICHETTA.cmd`, risposta **S**, una volta sola:
    - **atteso in pochi secondi:** «INVIATA E USCITA DALLA CODA … uscita dalla coda in N s (stati: …)»;
-   - annotare i secondi e gli stati: diventano l'elenco degli stati di una stampa buona (`$StatiErroreCoda` in `bridge\stampa-raw-coda.ps1` si corregge con questi). Se i secondi si avvicinano a 15: **STOP**;
-   - controllare il file composto in `bridge\data\impianto\etichette`; Teo confronta l'etichetta a occhio con quella di ZebraDesigner.
-6a. **Facoltativa, solo con l'ok di Teo:** Zebra in pausa con il tasto PAUSE (IDENT. 93/1), mai pausa della coda di Windows. Annotare cosa dice il ponte e se l'etichetta esce alla ripresa.
-7. **Controllo della Zebra, senza inviarle comandi.** Una coda RAW di Windows non restituisce dati dalla stampante: modalità, ristampa dell'applicatore e orologio si leggono sul display della Zebra (menu), prima e dopo le prove, e devono restare uguali. Un controllo diretto dalla rete (porta 9100, comando ~HS) lo decide Teo.
-8. **Accensione:**
-   - in `ponte.local.json` mettere `"mode": "automatica"` e riavviare il ponte;
+   - annotare i secondi e gli stati: diventano l'elenco di una stampa buona, e `$StatiErroreCoda` in `bridge\stampa-raw-coda.ps1` si corregge con questi. Se i secondi si avvicinano a 15: **STOP**;
+   - controllare il file composto in `bridge\data\impianto\etichette`;
+   - Teo confronta l'etichetta a occhio con **un'etichetta già stampata in produzione**. Non con una stampa nuova da ZebraDesigner, che rimanderebbe il blocco 1 con ^JUS.
+6a. **Facoltativa, solo con l'ok di Teo:** Zebra in pausa con il tasto PAUSE (IDENT. PROVA3), mai pausa della coda di Windows. Annotare cosa dice il ponte e se l'etichetta esce alla ripresa.
+7. **Lettura della Zebra DOPO le prove, senza inviarle comandi.**
+   - Una coda RAW di Windows non restituisce dati dalla stampante: tipo di supporto (termico diretto), scurezza, velocità, modalità, ristampa dell'applicatore e orologio si leggono dal display della Zebra (menu). Devono essere uguali a quelli del passo 5a;
+   - mai comandi che impostano o salvano (~JC, ~JD, ~JE, ^JU, setvar, do). Un controllo dalla rete (porta 9100, comando ~HS) lo decide Teo.
+7a. **Anteprima con l'interruttore acceso, solo con l'ok di Teo e a linea ferma.** A interruttore spento il gestionale non crea invii e l'anteprima non compone niente. Con il ponte ancora in **anteprima**:
+   - Configurazione → «Stampa automatica delle etichette» → conferma. Si salva subito;
+   - lavorazione breve dalla pagina Linea con IDENT. PROVA4: nel ponte compare un file composto in `bridge\data\impianto\etichette`. Controllare lotto, scadenza e IDENT.;
+   - cambio di IDENT. in PROVA5: compare un secondo file;
+   - chiusura con 0 cartoni;
+   - nessuna etichetta deve uscire dalla Zebra.
+8. **Accensione**, solo con l'ok di Teo sull'etichetta del passo 6 e con le letture del passo 7 uguali a quelle del 5a:
+   - `bridge\IMPOSTA-ETICHETTATRICE.cmd automatica` e riavvio del ponte;
    - nella pagina Linea «Etichettatrice» deve dire **«Da verificare»** fino alla prima etichetta;
-   - nel gestionale: Configurazione → «Stampa automatica delle etichette» → conferma → Salva.
-9. **Una lavorazione vera breve, prima a Zebra spenta, poi accesa:**
-   - Zebra spenta: avvio dalla pagina Linea con l'etichetta e un IDENT. di prova. Atteso: «Etichettatrice» in rosso «non raggiungibile», riga dell'etichetta in ambra «stampare da ZebraDesigner», conteggio invariato. Chiusura; alla riaccensione della Zebra non deve uscire niente;
-   - Zebra accesa: nuovo avvio. «Ultima etichetta» deve dire «inviata» e l'etichetta esce una volta; «Etichettatrice» dice «Pronta: ultima etichetta uscita dalla coda alle hh:mm»;
+   - nel gestionale: Configurazione → «Stampa automatica delle etichette» → conferma. Si salva subito. Se il ponte collegato non è pronto, la conferma lo dice.
+9. **Una lavorazione vera breve, prima a Zebra spenta, poi accesa.** La linea non parte finché la pagina Linea non dice «etichetta inviata» e l'etichetta nuova non è uscita:
+   - **Zebra spenta:** avvio dalla pagina Linea con l'etichetta e un IDENT. di prova. Atteso:
+     - «Etichettatrice» in rosso «non raggiungibile»;
+     - riga dell'etichetta in ambra «stampare da ZebraDesigner»;
+     - conteggio invariato.
+
+     Chiusura. Alla riaccensione della Zebra non deve uscire niente;
+   - **Zebra accesa:** nuovo avvio. Atteso:
+     - «Ultima etichetta» dice «inviata» e l'etichetta esce una volta;
+     - «Etichettatrice» dice «Pronta: ultima etichetta uscita dalla coda alle hh:mm»;
    - cambio dell'IDENT.: esce l'etichetta nuova, una volta;
    - conteggio di qualche cartone a mano, che deve essere uguale a quello del ponte;
-   - chiusura con CHIUDI.
-10. **Se qualcosa non va:** interruttore spento (ferma subito anche la lavorazione in corso), `printer.mode` su `spenta`, riavvio del ponte. Il conteggio non dipende dalla stampa.
+   - chiusura con CHIUDI;
+   - a fine prova si rimanda l'etichetta giusta per la produzione.
+10. **Se qualcosa non va:**
+    - interruttore spento in Configurazione: si salva subito e ferma subito anche la lavorazione in corso;
+    - `IMPOSTA-ETICHETTATRICE.cmd spenta` e riavvio del ponte.
 
-**Rischio che resta, anche dopo E5.** La coda di Windows conferma che i dati sono usciti dal PC, non che l'etichetta è stampata: una Zebra in pausa o senza nastro può tenerla e stamparla dopo. Per questo la pagina Linea mostra l'ora dell'ultima etichetta uscita, e un'etichetta che manca si stampa da ZebraDesigner. Un controllo diretto della Zebra (~HS sulla porta 9100) lo decide Teo.
+    Il conteggio non dipende dalla stampa.
+
+**Rischio che resta, anche dopo E5.**
+- La coda di Windows conferma che i dati sono usciti dal PC, non che l'etichetta è stampata: una Zebra in pausa o senza nastro può tenerla e stamparla dopo.
+- Per questo la pagina Linea mostra l'ora dell'ultima etichetta uscita, e un'etichetta che manca si stampa da ZebraDesigner.
+- Un controllo diretto della Zebra (~HS sulla porta 9100) lo decide Teo.
+- Le impostazioni della Zebra (blocco 1) le manda solo ZebraDesigner: due modelli hanno impostazioni diverse (nastro) e il catalogo li blocca. La regola d'uso la decide Teo.
 
 ## Risposte del PC del reparto (28/11/2026)
 

@@ -80,3 +80,15 @@ test('catalogo: codici lunghi fino a 80 come nel gestionale; codice tolto = avvi
   const spaced = catalog.etichette.find(e => e.name === 'SPAZIO.nlbl');
   assert.deepEqual([spaced.status, spaced.zplFile], ['bloccata', undefined]);
 });
+
+test('catalogo: modello con impostazioni della stampante diverse (blocco 1, nastro) diventa bloccato', () => {
+  const settingsA = '\uFEFF^XA~TA000^MTD^PR3,3~SD21^JUS^CI27^XZ\r\n';
+  const settingsB = '\uFEFF^XA~TA000^MTT^PR6,6~SD15^JUS^CI27^XZ\r\n';
+  const map = { prodotti: { A1: { stato: 'ok', etichetta: 'PROVA\\A1.nlbl', zpl: 'A1.zpl' }, A2: { stato: 'ok', etichetta: 'PROVA\\A2.nlbl', zpl: 'A2.zpl' }, B1: { stato: 'ok', etichetta: 'PROVA\\B1.nlbl', zpl: 'B1.zpl' } } };
+  const read = name => Buffer.from((name === 'B1.zpl' ? settingsB : settingsA) + GOOD);
+  const { catalog, zplStats } = buildCatalog({ dir: '.', mappa: map, elenco: { etichette: [] }, read });
+  const by = Object.fromEntries(catalog.etichette.map(e => [e.codes[0], e]));
+  assert.deepEqual([by.A1.status, by.A2.status, by.B1.status], ['ok', 'ok', 'bloccata']);
+  assert.match(by.B1.warnings[0], /trasferimento termico/);
+  assert.equal(zplStats.settings, '^MTD ^PR3,3 ~SD21');
+});

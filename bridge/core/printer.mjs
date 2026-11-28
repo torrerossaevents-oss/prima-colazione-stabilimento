@@ -178,6 +178,13 @@ export class LabelPrinter {
       const result = await this.#send({ action: 'Invia', queue: this.config.queue, file, waitMs: this.config.queueWaitMs, timeoutMs: sendTimeout(this.config) });
       if (this.stopped) return; // resta «in invio»: alla ripartenza vale interrotto
       this.store.setState('labelInFlight', null);
+      // Rifiutata prima di creare il lavoro (coda occupata, stampante non pronta, file): niente è partito, quindi si riprova
+      // alla lettura seguente, finché vale l'invio ed è ancora l'ultimo, con un solo allarme. Mai dopo StartDocPrinter.
+      if (!result.ok && /^RIFIUTATA:/.test(result.message)) {
+        this.#unmarkDone(job.id); sent = false;
+        this.state = 'errore'; this.message = String(result.message).slice(0, 200);
+        throw new Error(result.message);
+      }
       if (!result.ok) {
         // Qualsiasi esito non riuscito dopo l'avvio dell'invio: l'etichetta non è stampata e lo stato non torna «pronta» da solo.
         this.#setSendState(/NON RAGGIUNGIBILE|Nessuna risposta/.test(result.message) ? 'non-raggiungibile' : 'errore');
@@ -231,6 +238,11 @@ export class LabelPrinter {
       } catch (error) { this.state = 'errore'; this.message = `Cartella dei modelli non leggibile: ${error.code ?? error.message}`.slice(0, 200); }
       finally { this.checking = false; }
     })();
+  }
+
+  #unmarkDone(id) {
+    this.done.delete(id);
+    this.store.setState('labelJobsDone', [...this.done]);
   }
 
   #markDone(id) {

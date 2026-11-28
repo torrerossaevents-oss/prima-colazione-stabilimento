@@ -73,9 +73,16 @@ await page.locator('input[type=file]').setInputFiles({ name: 'PLUMCAKE.nlbl', mi
 const twins = page.getByRole('group', { name: 'Etichette con lo stesso nome' });
 await twins.getByRole('button', { name: /PROVA ALTRE/ }).waitFor();
 await twins.getByRole('button', { name: /PROVA DOLCI/ }).click();
-await page.getByText(/diverso da quello del catalogo/).waitFor();
+await page.getByText(/Il file caricato non è quello del catalogo/).waitFor();
 await page.getByText('Etichetta: PLUMCAKE.nlbl (PROVA DOLCI).').waitFor();
-log('file .nlbl riconosciuto dall’impronta; nome doppio: scelta della cartella e avviso «file diverso dal catalogo»');
+// Un solo nome uguale ma impronta diversa (può essere un'altra etichetta, di un'altra cartella): niente scelta automatica.
+await page.reload(); await page.getByText('Etichetta del prodotto').waitFor();
+await page.locator('input[type=file]').setInputFiles({ name: 'COMUNE.nlbl', mimeType: 'application/octet-stream', buffer: Buffer.from('altra cartella') });
+const single = page.getByRole('group', { name: 'Etichette con lo stesso nome' });
+await single.getByText(/non corrisponde a nessuna etichetta del catalogo/).waitFor();
+await single.getByRole('button', { name: /PROVA COMUNI.*articolo 00211, 00212/ }).waitFor();
+assert.equal(await page.getByText('Avvio della produzione').count(), 0, 'nessun articolo scelto da solo per nome');
+log('file .nlbl riconosciuto dall’impronta; con impronta diversa niente scelta automatica per nome: cartella e articolo da scegliere a mano');
 // Solo il codice, ma due etichette stampabili per l'articolo: si sceglie, l'avvio aspetta la scelta.
 await page.reload(); await page.getByText('Etichetta del prodotto').waitFor();
 await page.getByPlaceholder('Es. 024 o 8000000004642').fill(code); await page.getByRole('button', { name: 'Cerca' }).click();
