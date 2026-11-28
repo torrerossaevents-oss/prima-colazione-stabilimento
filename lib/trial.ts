@@ -106,7 +106,9 @@ export function readTrialState(raw: string | null, now = new Date()): State {
     try {
       const state = upgradeState(JSON.parse(raw) as State); validateState(state);
       const last = state.audit.at(-1)?.at;
-      if (last && todayRome(last) === todayRome(now)) return state;
+      // Una prova salvata con un catalogo di etichette (nomi veri dei modelli) si ricomincia da capo: in prova non si importa.
+      const realLabels = (state.labels?.length ?? 0) > 0 || state.sessions.some(s => s.label);
+      if (last && todayRome(last) === todayRome(now) && !realLabels) return state;
     } catch { /* rebuilt below */ }
   }
   return buildTrialState(now);

@@ -15,15 +15,27 @@ Bozza del 28/11/2026. Scritta dalla sessione cloud dopo il risultato di E1 manda
   - **scadenza**: oggi la calcola l'orologio della Zebra; la proposta è scriverla come testo, decisa dal gestionale;
   - **IDENT.**: un valore fisso scritto nel modello.
 
+## Regole aggiunte dopo la revisione del PC reparto (28/11/2026)
+
+- **Un nome di file .zpl rifiutato non blocca il catalogo.** Il catalogo del PC usa la stessa regola del gestionale: la voce con un nome non accettato diventa «bloccata», senza file né impronta, e il resto si importa.
+- **Si stampa solo l'etichetta attuale.** Un IDENT. cambiato a stampa spenta non fa ripartire l'invio vecchio quando la si riaccende. Un modello reso «bloccata», tolto o cambiato nel catalogo dopo l'avvio non si stampa più. In tutti e due i casi la pagina Linea scrive di stampare da ZebraDesigner, non in verde.
+- **Con più modelli per lo stesso articolo** la finestra di avvio del gestionale non propone il primo: si sceglie.
+- **In modalità prova il catalogo non si importa**: i nomi dei modelli restano solo nell'archivio vero.
+- **Impronte in maiuscolo.** L'elenco dell'E1 ha le impronte delle .nlbl in maiuscolo (PowerShell): il catalogo le scrive in minuscolo e il gestionale le accetta in tutti e due i modi. Ogni voce del catalogo passa dalle stesse regole del gestionale prima di essere scritta.
+- **Zebra spenta.** Windows dice «pronta» anche con la Zebra spenta. Dopo l'invio l'etichetta deve uscire dalla coda entro 15 s (`printer.queueWaitMs`); se resta, il ponte la toglie e la segna «non stampata», e la pagina Linea scrive «non raggiungibile». «Pronta» vuol dire che l'ultima etichetta è uscita dalla coda; prima della prima etichetta si legge «da verificare». Se il ponte viene chiuso durante l'attesa, il controllo di stato successivo toglie le etichette del ponte rimaste in coda da oltre 25 s (solo le sue, riconosciute dal nome del documento). Da provare a E5 con la Zebra spenta e accesa; resta da valutare il caso di un'etichetta tolta dalla coda a metà trasmissione.
+- **Modello riconosciuto da file e impronta**, non dall'id della voce: un modello diviso in voci «-2» resta stampabile dopo un nuovo import. Lo storico dell'import dice per quali lavorazioni in corso la stampa automatica si ferma.
+- **Regole più severe sui dati salvati.** `validateState` ricontrolla catalogo ed etichette delle lavorazioni a ogni lettura e salvataggio, anche alla chiusura dal ponte. Una stretta futura delle regole va accompagnata da una migrazione dei dati salvati, altrimenti si fermano la GET del ponte e le chiusure.
+
 ## Prova finale (E5) sul PC del reparto: passo per passo
 
-Da fare **a linea ferma**, quando sono pubblicati il gestionale con catalogo, pagina Linea e interruttore, e il pacchetto PC 1.4.0. Fino al passo 8 la stampa automatica resta spenta. Se qualcosa non torna: interruttore spento in Configurazione, `printer.mode` su `spenta`, e si torna al ponte 1.3.1 (la copia è sul PC).
+Da fare **a linea ferma**, quando sono pubblicati il gestionale con catalogo, pagina Linea e interruttore, e il pacchetto PC 1.4.1. Fino al passo 8 la stampa automatica resta spenta. Se qualcosa non torna: interruttore spento in Configurazione, `printer.mode` su `spenta`, e si torna al ponte 1.3.1 (la copia è sul PC).
 
 1. **Backup.** Nella cartella del ponte, `bridge\STATO-PONTE.cmd` deve mostrare nessuna lavorazione seguita e coda 0. Poi `bridge\BACKUP-ARCHIVIO.cmd`.
-2. **Ponte 1.4.0.** Si aggiorna come per l'1.3.2 (PR 19): contenuto dello ZIP copiato dentro la cartella del ponte, conservando `bridge\data` e i file `*.local.json`. Nel log deve comparire «Avvio servizio ponte 1.4.0».
+2. **Ponte 1.4.1.** Si aggiorna come per l'1.3.2 (PR 19): contenuto dello ZIP copiato dentro la cartella del ponte, conservando `bridge\data` e i file `*.local.json`. Nel log deve comparire «Avvio servizio ponte 1.4.1». (L'1.4.1 sostituisce l'1.4.0, mai installata: stessa regola dei nomi dei file .zpl del gestionale.)
 3. **Catalogo.** `bridge\CATALOGO-ETICHETTE.cmd` con la cartella dei modelli (`C:\Users\Ufficio\ZPL-etichette`):
    - controlla tutti i modelli e scrive `catalogo-etichette.json`;
-   - riporta i conteggi; i modelli non componibili diventano «bloccata».
+   - riporta i conteggi; i modelli non componibili diventano «bloccata»;
+   - un nome di file .zpl che il gestionale non accetta (per esempio con «..», da un .nlbl che finisce con un punto) blocca solo la sua voce: rinominare il file .zpl e aggiornare mappa ed elenco, lasciando intatte le .nlbl, poi rifare il catalogo.
 4. **Import.** Nel gestionale: Configurazione → Modelli di etichetta → scegliere `catalogo-etichette.json` → «Importa il catalogo». Controllare l'elenco «Da controllare».
 5. **Anteprima.** In `bridge\ponte.local.json` aggiungere il blocco:
    ```json

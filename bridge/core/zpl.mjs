@@ -20,6 +20,13 @@ export const ALLOWED = Object.freeze(new Set(['XA', 'XZ', 'MM', 'PW', 'LL', 'LS'
 /** Comandi che non devono mai partire dal ponte: salvano o cambiano la stampante, o caricano oggetti. */
 export const FORBIDDEN = Object.freeze(['JU', 'JS', 'JM', 'JZ', 'DF', 'XF', 'XG', 'IM', 'DG', 'DY', 'CC', 'CT', 'CD', 'HZ', 'ID', 'JB', 'KD', 'KN', 'MT', 'MN', 'NC', 'ND', 'NI', 'NS', 'PO', 'PM', 'SC', 'SD', 'SE', 'SI', 'SZ', 'TO', 'WD']);
 
+/**
+ * Nome del file .zpl accettato dal gestionale (stessa regola di ZPL_FILE in lib/domain.ts, controllata da un test):
+ * lettere, cifre e pochi segni, niente percorsi, niente «..», niente nomi riservati di Windows (CON, COM1, LPT¹…).
+ */
+export const ZPL_FILE_NAME = /^(?!(?:CON|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³])\.)[\p{L}\p{N} _().,'&+-]{1,155}\.zpl$/iu;
+export function zplFileAccepted(name) { return typeof name === 'string' && ZPL_FILE_NAME.test(name) && !name.includes('..'); }
+
 const BOM = '﻿';
 /** Valori ammessi per i campi sostituiti: niente ^, ~, \ o caratteri di controllo. */
 export const IDENT_PATTERN = /^(?=.{1,8}$)[A-Za-z0-9À-ÖØ-öø-ÿ.\/-](?:[A-Za-z0-9À-ÖØ-öø-ÿ .\/-]*[A-Za-z0-9À-ÖØ-öø-ÿ.\/-])?$/;

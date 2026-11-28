@@ -22,14 +22,21 @@ async function setup(t, { mode = 'automatica', sender } = {}) {
   const sent = [];
   const labelSender = sender ?? (async ({ action, file, queue }) => { if (action === 'Invia') sent.push({ queue, zpl: readFileSync(file, 'utf8') }); return { ok: true, message: action === 'Stato' ? 'PRONTA' : 'INVIATA' }; });
   const sim = await createSimulation({ dataDir, labelSender, patch: c => ({ ...c, printer: { mode, templatesDir, queue: 'TERMICO PROVA' } }) });
-  sim.start();
+  sim.start(); current = sim;
   t.after(async () => { await sim.close(); rmSync(dataDir, { recursive: true, force: true }); rmSync(templatesDir, { recursive: true, force: true }); });
   return { sim, sent, dataDir, log: () => readFileSync(join(dataDir, 'log', 'ponte.log'), 'utf8') };
 }
 const label = (sim, job, extra = {}) => ({ templateId: 'prova', status: 'ok', zplFile: 'PROVA__CORNETTO.zpl', zplSha256: SHA, lotText: '261128', expiryText: '28/11/2027', ident: job?.ident ?? '63/1', auto: true, job, ...extra });
 // Le scadenze sono in ora del gestionale: il gestionale finto risponde con l'ora vera (serverTime), non con l'orologio simulato.
 const job = (sim, n, ident = '63/1', ttl = 600_000) => ({ id: `S1:${n}`, kind: n === 1 ? 'avvio' : 'ident', at: new Date().toISOString(), notAfter: new Date(Date.now() + ttl).toISOString(), ident });
-const settle = () => new Promise(r => setTimeout(r, 30));
+// Attende che l'etichettatrice abbia finito (coda e controllo di stato), invece di un tempo fisso: su Windows sotto carico
+// 30 ms non bastavano (verifica del PC reparto, 28/11/2026).
+let current = null;
+const settle = async () => {
+  const p = current?.service?.printer;
+  for (let i = 0; i < 400 && p && (p.busy || p.checking || p.queue.length); i++) { await p.idle; await new Promise(r => setTimeout(r, 5)); }
+  await new Promise(r => setTimeout(r, 5));
+};
 
 test('configurazione: senza blocco printer la stampa è spenta; modalità e coda controllate', () => {
   assert.deepEqual(validatePrinter(undefined), { mode: 'spenta' });
@@ -131,4 +138,88 @@ test('servizio con blocco printer sbagliato: parte, conta, e scrive l’allarme'
   assert.equal(sim.service.printer.config.mode, 'spenta');
   await sim.cycle(); sim.cartons(3); await sim.cycle();
   assert.match(readFileSync(join(dataDir, 'log', 'ponte.log'), 'utf8'), /Blocco printer di ponte\.local\.json non valido/);
+});
+
+test('Zebra spenta: Windows dice «pronta» ma l’etichetta resta in coda; stato da verificare, poi non raggiungibile, poi pronta', async t => {
+  let leaves = false; const calls = [];
+  const sender = async ({ action, waitMs, timeoutMs }) => {
+    calls.push({ action, waitMs, timeoutMs });
+    if (action === 'Stato') return { ok: true, message: 'PRONTA' };
+    return leaves ? { ok: true, message: 'INVIATA 900 byte, uscita dalla coda' } : { ok: false, message: 'ERRORE: NON RAGGIUNGIBILE: etichetta rimasta nella coda di Windows per 15 s (Zebra spenta o non raggiungibile): tolta dalla coda, NON stampata.' };
+  };
+  const { sim, log } = await setup(t, { sender });
+  await sim.cycle(1, 1100); await settle();
+  assert.equal(sim.service.printer.status().state, 'da-verificare', 'coda libera ma nessuna etichetta ancora uscita: non «pronta»');
+  sim.gestionale.openSession({ id: 'S1', productCode: 'C1', lotCode: '261128', startedAt: new Date(sim.clock.t).toISOString(), label: label(sim, job(sim, 1)) });
+  await sim.cycle(1, 1100); await settle();
+  const invia = calls.find(c => c.action === 'Invia');
+  assert.equal(invia.waitMs, 15_000); assert.ok(invia.timeoutMs >= invia.waitMs + 5_000, 'il processo non viene chiuso durante l’attesa della coda');
+  let st = sim.service.printer.status();
+  assert.deepEqual([st.state, st.lastJob.result], ['non-raggiungibile', 'errore']);
+  assert.match(log(), /NON stampata/);
+  await sim.cycle(3, 1100); await settle();
+  assert.equal(calls.filter(c => c.action === 'Invia').length, 1, 'esito incerto dopo l’invio: non si ritenta da solo');
+  await sim.cycle(1, 61_000); await settle();
+  assert.equal(sim.service.printer.status().state, 'non-raggiungibile', 'Windows «pronta» non cancella l’etichetta rimasta in coda');
+  leaves = true;
+  sim.gestionale.activeSession.label = label(sim, job(sim, 2, '72'));
+  await sim.cycle(1, 1100); await settle();
+  st = sim.service.printer.status();
+  assert.deepEqual([st.state, st.lastJob.result], ['pronta', 'inviata']);
+});
+
+test('nessuna risposta da PowerShell durante l’attesa della coda: non raggiungibile, non ritentata, tempo massimo largo', async t => {
+  const calls = [];
+  const sender = async ({ action, timeoutMs }) => { calls.push({ action, timeoutMs }); return action === 'Stato' ? { ok: true, message: 'PRONTA' } : { ok: false, message: 'Nessuna risposta entro 50 s.' }; };
+  const { sim } = await setup(t, { sender });
+  sim.gestionale.openSession({ id: 'S1', productCode: 'C1', lotCode: '261128', startedAt: new Date(sim.clock.t).toISOString(), label: label(sim, job(sim, 1)) });
+  await sim.cycle(2, 1100); await settle();
+  const invia = calls.filter(c => c.action === 'Invia');
+  assert.equal(invia.length, 1);
+  assert.ok(invia[0].timeoutMs >= 20_000 + 15_000 + 15_000, 'avvio di PowerShell, invio e attesa della coda prima di chiudere il processo');
+  assert.equal(sim.service.printer.status().state, 'non-raggiungibile');
+});
+
+test('invii superati mentre uno è in corso: si stampa solo l’ultimo (niente etichetta con l’IDENT. vecchio)', async t => {
+  let release; const sentIds = [];
+  const sender = async ({ action, file }) => {
+    if (action === 'Stato') return { ok: true, message: 'PRONTA' };
+    sentIds.push(readFileSync(file, 'utf8').match(/\^FD(\d+\/\d|\d+)\^FS\^CI27\r?\n\^PQ/)?.[1] ?? file);
+    if (sentIds.length === 1) await new Promise(r => { release = r; });
+    return { ok: true, message: 'INVIATA, uscita dalla coda' };
+  };
+  const { sim, log } = await setup(t, { sender });
+  sim.gestionale.openSession({ id: 'S1', productCode: 'C1', lotCode: '261128', startedAt: new Date(sim.clock.t).toISOString(), label: label(sim, job(sim, 1)) });
+  await sim.cycle(1, 1100); await new Promise(r => setTimeout(r, 50));
+  sim.gestionale.activeSession.label = label(sim, job(sim, 2, '72'));
+  await sim.cycle(1, 1100);
+  sim.gestionale.activeSession.label = label(sim, job(sim, 3, '73'));
+  await sim.cycle(1, 1100);
+  release(); await settle();
+  assert.deepEqual(sentIds, ['63/1', '73'], 'l’invio 2, superato dal 3, non parte');
+  assert.match(log(), /S1:2 non stampata: superata/);
+});
+
+test('ponte chiuso durante l’invio: alla ripartenza l’etichetta vale non stampata e lo stato non torna «pronta»', async t => {
+  const sender = async ({ action }) => action === 'Stato' ? { ok: true, message: 'PRONTA' } : { ok: true, message: 'INVIATA, uscita dalla coda' };
+  const { sim, log } = await setup(t, { sender });
+  await sim.cycle(1, 1100); await settle();
+  sim.service.store.setState('labelSendState', 'ok');
+  sim.service.store.setState('labelInFlight', { id: 'S1:4', lotText: '261128', ident: '63/1' });
+  sim.restart(); await sim.cycle(1, 1100); await settle();
+  const st = sim.service.printer.status();
+  assert.deepEqual([st.lastJob.id, st.lastJob.result], ['S1:4', 'errore']);
+  assert.notEqual(st.state, 'pronta');
+  assert.match(log(), /invio interrotto/);
+});
+
+test('invio rifiutato dopo l’avvio (coda occupata): lo stato non torna verde con la coda di nuovo libera', async t => {
+  const sender = async ({ action }) => action === 'Stato' ? { ok: true, message: 'PRONTA' } : { ok: false, message: 'ERRORE: Nella coda ci sono 1 lavori in attesa: etichetta non inviata, per non stamparla in ritardo.' };
+  const { sim } = await setup(t, { sender });
+  sim.service.store.setState('labelSendState', 'ok');
+  sim.gestionale.openSession({ id: 'S1', productCode: 'C1', lotCode: '261128', startedAt: new Date(sim.clock.t).toISOString(), label: label(sim, job(sim, 1)) });
+  await sim.cycle(1, 1100); await settle();
+  await sim.cycle(1, 61_000); await settle();
+  const st = sim.service.printer.status();
+  assert.deepEqual([st.state, st.lastJob.result], ['errore', 'errore']);
 });

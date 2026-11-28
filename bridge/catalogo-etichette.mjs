@@ -14,12 +14,47 @@ import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, writeFileSync, existsSync, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { analyzeTemplate } from './core/zpl.mjs';
+import { analyzeTemplate, zplFileAccepted } from './core/zpl.mjs';
 
 const RANK = { ok: 0, avviso: 1, bloccata: 2, manca: 3 };
+// Testi che il gestionale rifiuta nei campi del catalogo (lib/domain.ts, cleanLabels): sostituiti, così una riga non blocca l'import.
+const clean = text => String(text).replace(/[\^~\x00-\x1f]/g, '-');
+const HEX64 = /^[0-9a-f]{64}$/;
+const BAD_TEXT = /[\^~\x00-\x1f]/;
+const PRINTABLE = ['ok', 'avviso'];
+/** Impronta in minuscolo (PowerShell Get-FileHash la scrive in maiuscolo); null se non è un'impronta SHA-256. */
+export const sha256Text = value => { const v = typeof value === 'string' ? value.trim().toLowerCase() : ''; return HEX64.test(v) ? v : null; };
+/**
+ * Stesse regole di cleanLabels (lib/domain.ts) su ogni voce, prima di scrivere il catalogo: una voce che il gestionale
+ * rifiuterebbe diventa «bloccata» (o perde il dato sbagliato) con un avviso, così l'import non viene mai rifiutato tutto.
+ * Un test in tests/label-catalog.test.ts fa passare il risultato da cleanLabels.
+ */
+export function fitEntry(entry, notes = []) {
+  const e = { ...entry, warnings: [...(entry.warnings ?? [])] };
+  const codes = [];
+  for (const c of e.codes ?? []) { const v = String(c).trim(); if (v && v.length <= 80 && !BAD_TEXT.test(v)) codes.push(v); else notes.push(`Codice articolo non valido tolto dalla voce ${e.name}: ${JSON.stringify(String(c).slice(0, 90))}.`); }
+  // Un codice tolto lascia quell'articolo senza etichetta: la voce passa ad «avviso», così compare in «Da controllare».
+  if (codes.length !== (e.codes ?? []).length) { e.warnings.unshift('Un codice articolo non valido è stato tolto: controllare la mappa.'); if (e.status === 'ok') e.status = 'avviso'; }
+  e.codes = [...new Set(codes)].slice(0, 20);
+  for (const k of ['folder', 'name', 'title']) if (e[k] !== undefined) e[k] = String(e[k]).replace(/[\^~\x00-\x1f]/g, '-').trim().slice(0, k === 'title' ? 160 : 120);
+  if (!e.name) e.name = 'Etichetta senza nome';
+  if (!e.title) delete e.title;
+  if (e.nlblSha256 !== undefined) { const v = sha256Text(e.nlblSha256); if (v) e.nlblSha256 = v; else { delete e.nlblSha256; e.warnings.push('Impronta del file .nlbl non valida: il file si riconosce solo dal nome.'); } }
+  if (e.zplSha256 !== undefined) { const v = sha256Text(e.zplSha256); if (v) e.zplSha256 = v; else delete e.zplSha256; }
+  if (e.zplFile !== undefined && !nameAccepted(e.zplFile)) { delete e.zplFile; delete e.zplSha256; }
+  if (PRINTABLE.includes(e.status) && (!e.zplFile || !e.zplSha256)) { e.status = 'bloccata'; e.warnings.unshift('Senza file .zpl o impronta valida: si stampa da ZebraDesigner.'); }
+  if (e.expiryMonths !== undefined && !(Number.isSafeInteger(e.expiryMonths) && e.expiryMonths >= 1 && e.expiryMonths <= 60)) delete e.expiryMonths;
+  const warnings = e.warnings.map(w => String(w).trim().slice(0, 200)).filter(Boolean).slice(0, 10);
+  if (warnings.length) e.warnings = warnings; else delete e.warnings;
+  return e;
+}
+// Il gestionale toglie gli spazi iniziali e finali prima di controllare il nome: qui un nome con spazi ai lati è rifiutato,
+// perché sul PC indicherebbe un file diverso da quello che il gestionale salverebbe.
+const nameAccepted = name => typeof name === 'string' && name === name.trim() && zplFileAccepted(name);
+export const NAME_REJECTED = 'Nome del file .zpl non accettato dal gestionale: rinominare il file (anche nella mappa e nell\'elenco) e rifare il catalogo.';
 
 export function buildCatalog({ dir, mappa, elenco, read = name => readFileSync(join(dir, name)) }) {
-  const zplStats = { files: 0, ok: 0, problems: [] };
+  const zplStats = { files: 0, ok: 0, problems: [], notes: [] };
   const analyzed = new Map();
   const analyze = name => {
     if (analyzed.has(name)) return analyzed.get(name);
@@ -38,38 +73,42 @@ export function buildCatalog({ dir, mappa, elenco, read = name => readFileSync(j
   for (const [code, p] of products) {
     const status = ['ok', 'avviso', 'bloccata', 'manca'].includes(p.stato) ? p.stato : 'bloccata';
     if (status === 'manca' || !p.zpl) {
-      entries.push({ id: 'manca-' + createHash('sha256').update(code).digest('hex').slice(0, 10), folder: '', name: 'Nessuna etichetta', codes: [code], status: 'manca', warnings: [p.nota || 'Nessuna etichetta: stampare da ZebraDesigner.'].map(w => String(w).slice(0, 200)) });
+      entries.push(fitEntry({ id: 'manca-' + createHash('sha256').update(code).digest('hex').slice(0, 10), folder: '', name: 'Nessuna etichetta', codes: [code], status: 'manca', warnings: [p.nota || 'Nessuna etichetta: stampare da ZebraDesigner.'].map(w => String(w).slice(0, 200)) }, zplStats.notes));
       continue;
     }
     const zplFile = String(p.zpl).split(/[\\/]/).pop();
     const nlbl = String(p.etichetta ?? '').replace(/\//g, '\\');
     const cut = nlbl.lastIndexOf('\\');
-    const item = byZpl.get(zplFile) ?? { zplFile, folder: cut > 0 ? nlbl.slice(0, cut) : '', name: cut >= 0 ? nlbl.slice(cut + 1) : nlbl || zplFile, title: p.titoloEtichetta ?? undefined, codes: [], statuses: [], warnings: [], months: p.scadenza?.mesi };
+    const item = byZpl.get(zplFile) ?? { zplFile, folder: cut > 0 ? nlbl.slice(0, cut) : '', name: (cut >= 0 ? nlbl.slice(cut + 1) : nlbl) || zplFile, title: p.titoloEtichetta ?? undefined, codes: [], statuses: [], warnings: [], months: p.scadenza?.mesi };
     item.codes.push(code); item.statuses.push(status);
     if (p.nota) item.warnings.push(`${code}: ${p.nota}`);
     byZpl.set(zplFile, item);
   }
-  const nlblSha = new Map((elenco?.etichette ?? []).filter(e => e.in100X80 !== false && e.zpl).map(e => [String(e.zpl).split(/[\\/]/).pop(), e.sha256]));
+  const nlblSha = new Map((elenco?.etichette ?? []).filter(e => e.in100X80 !== false && e.zpl).map(e => [String(e.zpl).split(/[\\/]/).pop(), sha256Text(e.sha256) ?? e.sha256]));
   for (const item of byZpl.values()) {
-    const a = analyze(item.zplFile);
     zplStats.files++;
+    // Un nome che il gestionale rifiuterebbe (per esempio «NOME..zpl») farebbe rifiutare tutto il catalogo:
+    // la voce diventa «bloccata», senza file né impronta, e le altre si importano.
+    const accepted = nameAccepted(item.zplFile);
+    const a = accepted ? analyze(item.zplFile) : { ok: false, problems: [NAME_REJECTED] };
     let status = item.statuses.sort((x, y) => RANK[y] - RANK[x])[0];
     const warnings = [...item.warnings];
-    if (!a.ok) { status = 'bloccata'; warnings.unshift('Non componibile in automatico: ' + a.problems.join(' ')); zplStats.problems.push({ file: item.zplFile, problems: a.problems }); }
+    if (!accepted) { status = 'bloccata'; warnings.unshift(NAME_REJECTED); zplStats.problems.push({ file: item.zplFile, problems: a.problems }); zplStats.rejectedNames = (zplStats.rejectedNames ?? 0) + 1; }
+    else if (!a.ok) { status = 'bloccata'; warnings.unshift('Non componibile in automatico: ' + a.problems.join(' ')); zplStats.problems.push({ file: item.zplFile, problems: a.problems }); }
     else zplStats.ok++;
     if (a.ok && a.expiry?.kind === 'fissa' && status === 'ok') { status = 'avviso'; warnings.push('Scadenza scritta fissa nel modello: viene sostituita con quella del gestionale.'); }
     // Il gestionale accetta al massimo 20 codici per voce: un modello usato da più articoli diventa più voci.
     const allCodes = [...new Set(item.codes)];
     for (let part = 0; part * 20 < allCodes.length; part++) {
     const id = 'm' + createHash('sha256').update(item.zplFile).digest('hex').slice(0, 12) + (part ? `-${part + 1}` : '');
-    entries.push({
-      id, folder: item.folder.slice(0, 120), name: item.name.slice(0, 120), ...(item.title ? { title: String(item.title).slice(0, 160) } : {}),
+    entries.push(fitEntry({
+      id, folder: clean(item.folder).slice(0, 120), name: clean(item.name).slice(0, 120), ...(item.title ? { title: clean(item.title).slice(0, 160) } : {}),
       codes: allCodes.slice(part * 20, part * 20 + 20), status,
-      ...(a.sha ? { zplFile: item.zplFile, zplSha256: a.sha } : {}),
+      ...(accepted && a.sha ? { zplFile: item.zplFile, zplSha256: a.sha } : {}),
       ...(nlblSha.get(item.zplFile) ? { nlblSha256: nlblSha.get(item.zplFile) } : {}),
       ...(Number.isSafeInteger(item.months) && item.months > 0 && item.months <= 60 ? { expiryMonths: item.months } : {}),
       ...(warnings.length ? { warnings: warnings.slice(0, 10).map(w => w.slice(0, 200)) } : {}),
-    });
+    }, zplStats.notes));
     }
   }
   return { catalog: { versione: 1, nota: 'Catalogo delle etichette per il gestionale: solo riferimenti, nessun testo ZPL.', etichette: entries }, zplStats };
@@ -88,7 +127,9 @@ if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(f
   writeFileSync(join(dir, 'catalogo-etichette.json'), JSON.stringify(catalog, null, 1) + '\n', 'utf8');
   const count = s => catalog.etichette.filter(e => e.status === s).length;
   console.log(`Modelli .zpl nella cartella: ${all}; componibili in automatico: ${okAll}.`);
+  if (zplStats.rejectedNames) console.log(`Nomi di file .zpl non accettati dal gestionale: ${zplStats.rejectedNames} (voci bloccate, il resto del catalogo si importa).`);
   console.log(`Catalogo: ${catalog.etichette.length} voci (${count('ok')} ok, ${count('avviso')} con avviso, ${count('bloccata')} bloccate, ${count('manca')} mancanti).`);
   for (const p of zplStats.problems) console.log(`- ${p.file}: ${p.problems.join(' ')}`);
+  for (const n of zplStats.notes) console.log(`- ${n}`);
   console.log(`Scritto ${join(dir, 'catalogo-etichette.json')}: da importare nel gestionale, Configurazione → Modelli di etichetta.`);
 }

@@ -43,12 +43,13 @@ Dal 28/11/2026 `activeSession` può contenere `label`. Sono solo campi in più: 
 ```
 
 - **Origine dei dati.** L'etichetta viene dal catalogo importato dall'amministrazione (Configurazione → Modelli di etichetta). È fissata nella lavorazione all'avvio e porta lotto, scadenza come testo e IDENT. attuale.
-- **Il modello resta sul PC del reparto.** `zplFile` e `zplSha256` indicano quale file usare e permettono al ponte di controllare che sia proprio quello; il testo ZPL non passa mai dal gestionale.
+- **Il modello resta sul PC del reparto.** `zplFile` e `zplSha256` indicano quale file usare e permettono al ponte di controllare che sia proprio quello; il testo ZPL non passa mai dal gestionale. Il nome del file segue una sola regola, uguale nel gestionale (`ZPL_FILE` in `lib/domain.ts`), nel ponte e nel catalogo del PC (`ZPL_FILE_NAME` in `bridge/core/zpl.mjs`): lettere, cifre e pochi segni, niente «..» né nomi riservati di Windows.
 - **`auto`** vale `true` solo se la stampa automatica era accesa all'avvio (`Settings.labelPrint = 'automatica'`, spenta di default), la lavorazione è contata dal ponte e il modello è `ok` o `avviso`.
 - **`job`** è l'ultimo invio da stampare, nella forma `{ id, kind: 'avvio' | 'ident', at, notAfter, ident }`:
   - ce n'è uno all'avvio e uno nuovo a ogni cambio di IDENT.;
-  - il ponte lo stampa **una sola volta per `id`**, mai dopo `job.notAfter` (ogni invio vale 10 minuti da quando è stato creato, all'avvio o al cambio di IDENT.), e solo con la sua stampa accesa;
+  - il ponte lo stampa **una sola volta per `id`**, mai dopo `job.notAfter` (ogni invio vale 10 minuti da quando è stato creato, all'avvio o al cambio di IDENT.), e solo con la sua stampa accesa. `notAfter` si confronta con `serverTime` della stessa risposta, non con l'orologio del PC (il ponte 1.4.x tiene la differenza e la ricontrolla subito prima dell'invio);
   - `job` è presente solo se la stampa automatica era accesa all'avvio **ed è accesa adesso**: spegnerla in Configurazione ferma subito anche la lavorazione in corso;
+  - `job` è `null` anche se il suo `ident` non è più l'IDENT. attuale (cambiato a stampa spenta: riaccendendola l'etichetta vecchia non riparte) e se il modello non è più stampabile nel catalogo attuale (reso «bloccata», tolto, o con altro file o altra impronta). In questi casi la pagina Linea dice di stampare da ZebraDesigner;
   - gli `id` non si ripetono mai nella stessa lavorazione.
 - **Cosa non può fare il ponte.** Non avvia lavorazioni e non le modifica: il cambio di IDENT. lo fa una persona nel gestionale o nella pagina Linea.
 
@@ -81,11 +82,13 @@ Corpo JSON, massimo 16 kB. Ogni evento ha un `eventId` stabile (`[A-Za-z0-9_-]{8
 Dal ponte 1.4.0 il heartbeat può contenere il blocco facoltativo `printer`. Il server tiene solo i campi in elenco e scarta il resto:
 
 ```json
-"printer": { "mode": "spenta|anteprima|automatica", "state": "pronta|non-raggiungibile|errore", "message": "…",
+"printer": { "mode": "spenta|anteprima|automatica", "state": "pronta|da-verificare|non-raggiungibile|errore|in-verifica", "message": "…",
              "templates": 101, "lastJob": { "id": "…", "at": "…", "result": "inviata|anteprima|errore", "message": "…", "lotText": "261128", "ident": "63/1" } }
 ```
 
 La pagina Linea lo mostra come «Etichettatrice» e «Ultima etichetta». Con il ponte 1.3.1 il blocco manca e quei riquadri non compaiono.
+
+Dal ponte 1.4.1 `state` vale `pronta` solo se l'ultima etichetta inviata è uscita dalla coda di Windows: con la Zebra spenta Windows dice comunque «Normal» (misurato sul PC del reparto il 28/11/2026). Senza etichette inviate vale `da-verificare`; se l'ultima è rimasta in coda vale `non-raggiungibile` finché un'etichetta successiva non esce. Un'etichetta rimasta in coda oltre `printer.queueWaitMs` (15 s) viene tolta e conta «non stampata» (`lastJob.result` = `errore`). Ogni esito non riuscito dopo l'avvio dell'invio, e un invio interrotto dalla chiusura del ponte, tiene lo stato lontano da `pronta` fino alla prossima etichetta uscita. Un invio rimasto in attesa nel ponte e superato da uno più recente (o dalla chiusura della lavorazione) non si stampa: `lastJob.result` = `scaduta`.
 
 Il heartbeat **non** crea ricevute permanenti né versioni dello stato: il server aggiorna una sola riga per dispositivo (`device_status`). Il heartbeat non modifica lo stato operativo: aggiorna soltanto la riga di stato del dispositivo (ultimo contatto, PLC raggiungibile, coda, parziale in corso). Il sito mostra «dato non aggiornato» se l'ultimo contatto supera 90 secondi.
 

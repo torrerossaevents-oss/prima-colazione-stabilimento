@@ -38,3 +38,45 @@ test('catalogo: un modello usato da più di 20 articoli diventa più voci, senza
   assert.equal(new Set(catalog.etichette.flatMap(e => e.codes)).size, 45);
   assert.equal(new Set(catalog.etichette.map(e => e.id)).size, 3);
 });
+
+test('catalogo: un nome di file .zpl che il gestionale rifiuta blocca solo la sua voce, non tutto il catalogo', async () => {
+  const map = { prodotti: {
+    C1: { nome: 'Cornetto PROVA', stato: 'ok', etichetta: 'PROVA\\CORNETTO.nlbl', zpl: 'A.zpl' },
+    P9: { nome: 'Punto PROVA', stato: 'avviso', etichetta: 'PROVA\\PUNTO..nlbl', zpl: 'PUNTO..zpl' },
+    Q1: { nome: 'Cappuccio PROVA', stato: 'ok', etichetta: 'PROVA^FS\\CAPP~1.nlbl', zpl: 'C.zpl' },
+  } };
+  const { catalog, zplStats } = buildCatalog({ dir: '.', mappa: map, elenco: { etichette: [] }, read: name => ({ ...files, 'PUNTO..zpl': Buffer.from(GOOD), 'C.zpl': Buffer.from(GOOD) })[name] });
+  const bad = catalog.etichette.find(e => e.codes.includes('P9'));
+  assert.equal(bad.status, 'bloccata');
+  assert.equal(bad.zplFile, undefined); assert.equal(bad.zplSha256, undefined);
+  assert.match(bad.warnings[0], /non accettato dal gestionale/);
+  assert.equal(zplStats.rejectedNames, 1);
+  const good = catalog.etichette.find(e => e.codes.includes('C1'));
+  assert.equal(good.status, 'ok');
+  const capp = catalog.etichette.find(e => e.codes.includes('Q1'));
+  assert.deepEqual([capp.folder, capp.name, capp.status], ['PROVA-FS', 'CAPP-1.nlbl', 'ok']);
+});
+
+test('catalogo: impronte delle .nlbl in maiuscolo (Get-FileHash) scritte in minuscolo', () => {
+  const upper = 'C'.repeat(64);
+  const { catalog } = buildCatalog({ dir: '.', mappa, elenco: { etichette: [{ ...elenco.etichette[0], sha256: upper }] }, read: name => files[name] });
+  const a = catalog.etichette.find(e => e.name === 'CORNETTO.nlbl');
+  assert.equal(a.nlblSha256, upper.toLowerCase());
+  assert.ok(catalog.etichette.every(e => (e.zplSha256 ?? 'a'.repeat(64)).match(/^[0-9a-f]{64}$/)));
+});
+
+test('catalogo: codici lunghi fino a 80 come nel gestionale; codice tolto = avviso e nota; nome .zpl con spazi ai lati rifiutato', () => {
+  const long = 'ART-' + '9'.repeat(37);
+  const map = { prodotti: {
+    [long]: { stato: 'ok', etichetta: 'PROVA\\LUNGO.nlbl', zpl: 'A.zpl' },
+    ['X'.repeat(81)]: { stato: 'ok', etichetta: 'PROVA\\TROPPO.nlbl', zpl: 'C.zpl' },
+    S1: { stato: 'ok', etichetta: 'PROVA\\SPAZIO.nlbl', zpl: ' SPAZIO.zpl' },
+  } };
+  const { catalog, zplStats } = buildCatalog({ dir: '.', mappa: map, elenco: { etichette: [] }, read: () => Buffer.from(GOOD) });
+  assert.deepEqual(catalog.etichette.find(e => e.name === 'LUNGO.nlbl').codes, [long]);
+  const tooLong = catalog.etichette.find(e => e.name === 'TROPPO.nlbl');
+  assert.deepEqual([tooLong.codes, tooLong.status], [[], 'avviso']);
+  assert.ok(zplStats.notes.some(n => /Codice articolo non valido/.test(n)));
+  const spaced = catalog.etichette.find(e => e.name === 'SPAZIO.nlbl');
+  assert.deepEqual([spaced.status, spaced.zplFile], ['bloccata', undefined]);
+});
