@@ -260,6 +260,9 @@ export default function StabilimentoApp() {
             // Durante la rilettura l'operazione in sospeso è cambiata o si è chiusa (un'altra verifica, la rilettura stessa):
             // non si tocca più.
             if (retry.current?.id !== entry.id) return;
+            // Come in reload(): non mentre parte «Ripeti la stessa operazione». Se quel POST fallisce il riquadro resta, e si
+            // chiude alla prima rilettura riuscita dopo (la ricevuta ha già detto che è salvata).
+            if (sending.current) { committedPending.current = entry.id; return; }
             if (shown) { clearPending(); setSaveStatus({ kind: 'saved', at: Date.now() }); setToast('L’operazione in sospeso risulta già salvata: non va ripetuta.'); }
             else { committedPending.current = entry.id; setRetry({ ...entry, status: 'uncertain' }); setSaveStatus({ kind: 'uncertain' }); setError(entry.key === LABEL_PRINT_ON_KEY ? 'Accensione salvata sul server, ma la pagina non si è aggiornata: premi «Ricarica dati».' : 'Operazione salvata sul server, ma la pagina non si è aggiornata: premi «Ricarica dati».'); }
         }
@@ -423,6 +426,10 @@ export default function StabilimentoApp() {
             if (!done && left && left.key === JSON.stringify(action) && left.status === 'uncertain') void checkPending(left);
             return done;
         }
+        // Un'accensione in sospeso è superata dallo spegnimento confermato (salvato, già spenta o riletta spenta): si chiude,
+        // così una nuova accensione usa un identificativo nuovo (con quello vecchio il server risponderebbe «già registrata»
+        // e la stampa resterebbe spenta). Non mentre un altro invio è in corso.
+        const closeSupersededOn = () => { if (retry.current?.key === LABEL_PRINT_ON_KEY && !sending.current) { clearPending(); setSaveStatus({ kind: 'saved', at: nowMs() }); } };
         // Lo stato più recente mostrato decide (una risposta vecchia scartata non vale come «spenta»).
         const latest = (data: WorkspaceResponse, seen: typeof applied.current) => { applyResponse(data, seen); return applied.current ?? { version: data.version, state: data.state }; };
         let expected = version;
@@ -432,12 +439,8 @@ export default function StabilimentoApp() {
             try {
                 const res = await request('/api/workspace', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, expectedVersion: expected, requestId: crypto.randomUUID() }) }, 20_000);
                 const data = await readWorkspaceResponse<WorkspaceResponse>(res);
-                if (res.ok) { const now = latest(data, seen); if (now.state.settings?.labelPrint !== 'automatica') {
-                    // Un'accensione in sospeso è superata dallo spegnimento salvato: si chiude, così una nuova accensione usa
-                    // un identificativo nuovo (con quello vecchio il server risponderebbe «già registrata» e resterebbe spenta).
-                    if (retry.current?.key === LABEL_PRINT_ON_KEY && !sending.current) { clearPending(); setSaveStatus({ kind: 'saved', at: nowMs() }); }
-                    setToast('Stampa automatica delle etichette spenta'); return true; } expected = now.version; continue; }
-                if (res.status === 409 && data.state) { const now = latest(data, seen); expected = now.version; if (now.state.settings?.labelPrint !== 'automatica') { setToast('Stampa automatica delle etichette già spenta'); return true; } continue; }
+                if (res.ok) { const now = latest(data, seen); if (now.state.settings?.labelPrint !== 'automatica') { closeSupersededOn(); setToast('Stampa automatica delle etichette spenta'); return true; } expected = now.version; continue; }
+                if (res.status === 409 && data.state) { const now = latest(data, seen); expected = now.version; if (now.state.settings?.labelPrint !== 'automatica') { closeSupersededOn(); setToast('Stampa automatica delle etichette già spenta'); return true; } continue; }
                 if (res.status >= 400 && res.status < 500) { setError(data.error || 'Spegnimento della stampa automatica non riuscito.'); return false; }
                 throw new Error(data.error || 'Risposta non valida.');
             } catch {
@@ -446,7 +449,7 @@ export default function StabilimentoApp() {
                     seen = applied.current;
                     const res = await request('/api/workspace');
                     const data = await readWorkspaceResponse<WorkspaceResponse>(res);
-                    if (res.ok) { const now = latest(data, seen); expected = now.version; if (now.state.settings?.labelPrint !== 'automatica') { setToast('Stampa automatica delle etichette spenta'); return true; } continue; }
+                    if (res.ok) { const now = latest(data, seen); expected = now.version; if (now.state.settings?.labelPrint !== 'automatica') { closeSupersededOn(); setToast('Stampa automatica delle etichette spenta'); return true; } continue; }
                 } catch { /* sotto */ }
                 setError('Spegnimento della stampa automatica non confermato: stato da verificare. Riprova o controlla la Configurazione dopo aver ricaricato la pagina.');
                 return false;
@@ -466,6 +469,7 @@ export default function StabilimentoApp() {
                 // Già salvata: prima si rilegge, così la pagina mostra lo stato salvato (per esempio la casella accesa).
                 const shown = await reload();
                 if (retry.current?.id !== entry.id) return;
+                if (sending.current) { committedPending.current = entry.id; return; }
                 if (shown) { clearPending(); setSaveStatus({ kind: 'saved', at: nowMs() }); setToast('L’operazione risultava già salvata: non è stata scartata.'); }
                 else { committedPending.current = entry.id; setRetry({ ...entry, status: 'uncertain' }); setSaveStatus({ kind: 'uncertain' }); setError(entry.key === LABEL_PRINT_ON_KEY ? 'Accensione già salvata sul server (non scartata), ma la pagina non si è aggiornata: premi «Ricarica dati».' : 'Operazione già salvata sul server (non scartata), ma la pagina non si è aggiornata: premi «Ricarica dati».'); }
                 return;
