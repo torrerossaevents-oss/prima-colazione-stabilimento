@@ -47,7 +47,7 @@ La stessa pagina `/linea` serve anche come schermo della linea sul PC del repart
   - Se il ponte tace da più di 30 s compare la scritta rossa **«Ponte non risponde»**. Compare anche quando è il PC stesso a non raggiungere più il gestionale (rete, accesso scaduto): lo stato non resta fermo su «Sì».
   - **Etichettatrice** e **Ultima etichetta**, con il ponte 1.4.0 o successivo. «Non ancora partita, il ponte riprova» compare solo con il ponte in stampa automatica sul PC, se è l'invio ancora aperto della lavorazione e prima della sua scadenza (10 minuti, ora del server); altrimenti «non partita, non stampata», in rosso (anche con il ponte in anteprima, che non stampa mai, con la stampa spenta in Configurazione o con la lavorazione chiusa). La riga dell'etichetta nella lavorazione usa la stessa regola; con il ponte in anteprima dice di stampare da ZebraDesigner.
   - Con il ponte 1.4.4, una riga ambra in più quando un'etichetta del ponte è sparita dalla coda senza conferma: «forse stampata in ritardo», controllare l'etichetta sull'applicatore. La riga dell'etichetta lo ripete solo per un invio partito verso la coda (esito incerto o «NON RAGGIUNGIBILE») e non più nuovo dell'avviso, con l'IDENT. e il lotto da cercare sull'applicatore; un'etichetta scaduta, non partita o tolta dalla coda dopo l'avviso resta «NON stampata».
-  - Preparato e inattivo finché Teo non approva il ponte 1.4.6: un messaggio che inizia con «NON RIPROVA:» vuol dire che il ponte ha segnato fatto l'invio e non lo stamperà più. «Ultima etichetta» dice «non partita, non stampata» e la riga, rossa, dice la causa, di stamparla da ZebraDesigner con l'IDENT. e di avvisare l'amministrazione. I ponti 1.4.4 e 1.4.5 non scrivono mai questi messaggi.
+  - Preparato e inattivo finché Teo non approva la proposta F1 (NON RIPROVA, ramo `claude/ponte-1-4-6-proposta-20261129`): un messaggio che inizia con «NON RIPROVA:» vuol dire che il ponte ha segnato fatto l'invio e non lo stamperà più. «Ultima etichetta» dice «non partita, non stampata» e la riga, rossa, dice la causa, di stamparla da ZebraDesigner con l'IDENT. e di avvisare l'amministrazione. I ponti 1.4.4, 1.4.5 e 1.4.6 non scrivono mai questi messaggi.
 - **Etichetta forse ferma nella coda di Windows** (avviso del ponte): ogni riga dell'etichetta aggiunge «toglierla e non accendere la Zebra finché c'è un lavoro del ponte, anche «Eliminazione in corso»», e una riga azzurra diventa ambra.
   - Se intanto il ponte riprova lo stesso invio perché la coda è occupata («RIFIUTATA»): toglierla (Annulla) e accendere la Zebra solo quando nella coda non resta nessun lavoro del ponte, neanche «Eliminazione in corso»; il ponte riprova da solo fino all'ora scritta. Non stamparla da ZebraDesigner prima di quell'ora, a meno di spegnere la stampa automatica in Configurazione: dopo lo spegnimento aspettare 2 minuti e non riaccenderla prima di quell'ora.
   - Con un altro errore prima dell'invio (file del modello mancante, modello diverso dal catalogo, nome non valido, composizione) la riga dice la causa, che il ponte riprova fino all'ora scritta, e aggiunge la frase della coda.
@@ -74,13 +74,13 @@ La stessa pagina `/linea` serve anche come schermo della linea sul PC del repart
 
 ## Dati e sicurezza
 
-- Niente foto dal 28/11/2026. Del file .nlbl l'iPad calcola solo l'impronta SHA-256: il file non va al server né a servizi esterni (al server va solo l'impronta, e solo quando non corrisponde al catalogo). Nessun servizio esterno.
+- Niente foto dal 28/11/2026. Del file .nlbl l'iPad calcola solo l'impronta SHA-256: il file non va al server né a servizi esterni (al server va solo l'impronta, e solo quando non corrisponde al catalogo). Nessun servizio esterno. I file `/ocr` del vecchio lettore si copiano ancora nella build (`scripts/run-framework.mjs`) ma nessuna pagina li usa.
 - Ogni operazione passa da `/api/workspace` con versione attesa e identificativo stabile. Una risposta persa lascia l'operazione «da verificare»: ripeterla non crea doppioni (ricevuta sul server).
 - Valgono i profili: creare o aggiornare articoli è dell'amministrazione; avvio, conteggio e chiusura anche del laboratorio.
 
 ## Limiti
 
-- Superati il 28/11/2026: la lettura della foto dell'etichetta e i suoi limiti non valgono più per la pagina Linea (il lettore resta nel repository per la finestra di avvio del gestionale, vedi `STATO.md`).
+- Superati il 28/11/2026: la lettura della foto dell'etichetta e i suoi limiti. Il lettore (`lib/label-reader.ts`, `components/label-camera.tsx`) resta nel repository ma nessuna pagina lo usa, nemmeno la finestra di avvio del gestionale; i file `/ocr` si copiano ancora nella build senza essere usati. La pulizia è un pezzo a parte (vedi `STATO.md`).
 - Non comanda la linea. Con la stampa automatica accesa in Configurazione, l'avvio e il cambio di IDENT. preparano l'invio che il ponte manda alla Zebra.
 
 ## Verifiche

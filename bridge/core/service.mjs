@@ -24,7 +24,7 @@ import { RotatingLog } from './log.mjs';
 import { lockIsLive, lockText, parseLock } from './lock.mjs';
 import { LabelPrinter } from './printer.mjs';
 
-export const BRIDGE_VERSION = '1.4.5';
+export const BRIDGE_VERSION = '1.4.6';
 
 const heldLocks = new Set();
 

@@ -249,7 +249,7 @@ test('«NON RIPROVA:» (proposta F1 (NON RIPROVA, ramo claude/ponte-1-4-6-propos
   const q = labelProgress(run.label!, run, s, printer({ queueSuspect: { at: NOW } }, { id: due.id, result: 'errore', message: 'NON RIPROVA: ' + ENOENT }), BEFORE, true);
   assert.equal(q.tone, 'bad');
   assert.ok(q.text.startsWith(`etichetta NON stampata (${ENOENT}): il ponte non la riprova.`) && q.text.endsWith(QUEUE_SUSPECT_TEXT), q.text);
-  // Solo all'inizio del messaggio: i messaggi dei ponti 1.4.4 e 1.4.5 restano «il ponte riprova».
+  // Solo all'inizio del messaggio: i messaggi dei ponti 1.4.4, 1.4.5 e 1.4.6 restano «il ponte riprova».
   for (const message of [cause, 'RIFIUTATA: coda occupata', 'RIFIUTATA: NON RIPROVA: testo nel mezzo']) {
     const r = printer({}, { id: due.id, result: 'errore', message });
     assert.equal(labelRetrying(r.lastJob, due, BEFORE, AUTO), true, message);

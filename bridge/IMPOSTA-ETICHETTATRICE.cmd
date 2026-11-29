@@ -22,6 +22,13 @@ if /I "%modo%"=="spenta" (
   node "bridge\imposta-etichettatrice.mjs" --modo spenta
   goto :end
 )
+rem Modo scritto male (per esempio automatik): niente cambia e non si chiedono cartella e coda.
+if /I "%modo%"=="anteprima" set "modo=anteprima"
+if /I "%modo%"=="automatica" set "modo=automatica"
+if not "%modo%"=="anteprima" if not "%modo%"=="automatica" (
+  echo NON MODIFICATO: modo non valido: indicare spenta, anteprima oppure automatica.
+  goto :end
+)
 set "cartella="
 set "coda="
 set /p "cartella=Cartella dei modelli .zpl (Invio = quella di prima): "

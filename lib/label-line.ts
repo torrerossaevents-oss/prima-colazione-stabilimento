@@ -32,7 +32,7 @@ export function hhmm(v: string): string {
 const refusedJob = (job: PrinterJob | null | undefined) => Boolean(job && job.result === 'errore' && !notRetried(job) && !/NON RAGGIUNGIBILE|ESITO INCERTO|CODA BLOCCATA/.test(job.message ?? ''));
 /**
  * Errore prima dell'invio che il ponte segna fatto e non riprova (proposta F1 (NON RIPROVA, ramo claude/ponte-1-4-6-proposta-20261129), non approvata da Teo): solo i
- * messaggi che iniziano con «NON RIPROVA:». I ponti 1.4.4 e 1.4.5 non li scrivono mai, quindi con loro non cambia niente.
+ * messaggi che iniziano con «NON RIPROVA:». I ponti 1.4.4, 1.4.5 e 1.4.6 non li scrivono mai, quindi con loro non cambia niente.
  */
 const notRetried = (job: PrinterJob) => job.result === 'errore' && /^NON RIPROVA:/.test(job.message ?? '');
 const pastDeadline = (serverTime: string | null | undefined, notAfter: string) => Boolean(serverTime && Date.parse(serverTime) > Date.parse(notAfter));
