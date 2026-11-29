@@ -102,6 +102,7 @@ export function buildCatalog({ dir, mappa, elenco, read = name => readFileSync(j
   for (const item of byZpl.values()) { if (!nameAccepted(item.zplFile)) continue; const sig = analyze(item.zplFile).settings; if (sig) counts.set(sig, (counts.get(sig) ?? 0) + 1); }
   const standard = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? '';
   zplStats.settings = standard;
+  zplStats.mappedFiles = [...byZpl.keys()];
   for (const item of byZpl.values()) {
     zplStats.files++;
     // Un nome che il gestionale rifiuterebbe (per esempio «NOME..zpl») farebbe rifiutare tutto il catalogo:
@@ -118,12 +119,13 @@ export function buildCatalog({ dir, mappa, elenco, read = name => readFileSync(j
       warnings.unshift(`Impostazioni della stampante nel modello (${a.settings}) diverse da quelle degli altri modelli (${standard || 'nessuna'})${/\^MTT/.test(a.settings) ? ', con trasferimento termico (nastro)' : ''}: se stampato da ZebraDesigner cambia la Zebra. Da controllare con Teo.`);
       zplStats.settingsDifferent = (zplStats.settingsDifferent ?? 0) + 1;
     }
-    // Durata stampata oggi dalla Zebra (^SO) confrontata con la mappa: vale quella del modello, il gestionale la confronta con la scheda.
+    // Durata stampata oggi dalla Zebra (^SO) confrontata con la mappa. In automatico si stampa la durata della scheda del gestionale:
+    // all'import una durata del modello diversa dalla scheda rende la voce «bloccata».
     if (accepted && a.ok && a.expiry?.kind === 'orologio' && a.clockOffset) {
       const { months, days } = a.clockOffset;
       if (days) warnings.push(`Scadenza nel modello a ${months} mesi e ${days} giorni: il gestionale stampa mesi interi, controllare con Teo.`);
       else {
-        if (Number.isSafeInteger(item.months) && item.months !== months) warnings.push(`Durata nel modello (orologio della Zebra) ${months} mesi, nella mappa ${item.months}: vale quella del modello.`);
+        if (Number.isSafeInteger(item.months) && item.months !== months) warnings.push(`Durata nel modello (orologio della Zebra) ${months} mesi, nella mappa ${item.months}: nel catalogo va quella del modello; in automatico si stampa la durata della scheda del gestionale, che all'import la confronta.`);
         if (months > 0 && months <= 60) item.months = months;
       }
     }
@@ -155,7 +157,7 @@ if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(f
   // Controllo a secco anche dei modelli non abbinati a un articolo.
   let all = 0, okAll = 0;
   let otherSettings = 0;
-  const mapped = new Set(catalog.etichette.map(e => e.zplFile).filter(Boolean));
+  const mapped = new Set(zplStats.mappedFiles);
   for (const f of zplFiles) {
     all++;
     try {

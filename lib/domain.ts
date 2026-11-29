@@ -629,7 +629,9 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
  }
  case 'labels.import':{
   // La durata vale quella della scheda del prodotto: una differenza con il modello diventa un avviso (Teo, 28/11/2026).
-  const labels=cleanLabels(action.labels).map(l=>{const diff=l.expiryMonths===undefined?[]:labelProducts(state,l).filter(x=>(x.shelfLifeMonths??DEFAULT_SHELF_LIFE_MONTHS)!==l.expiryMonths).map(x=>`Durata nel modello ${l.expiryMonths} mesi, nella scheda di ${x.code} ${x.shelfLifeMonths??DEFAULT_SHELF_LIFE_MONTHS}: vale la scheda.`);return diff.length?{...l,warnings:[...(l.warnings??[]),...diff].slice(0,10),status:l.status==='ok'?'avviso' as const:l.status}:l;});state.labels=labels;
+  // Durata del modello diversa dalla scheda: in automatico si stamperebbe la scheda, non quello che stampa oggi ZebraDesigner.
+  // La voce diventa «bloccata» finché scheda e modello non coincidono (revisione del PC reparto, 29/11/2026).
+  const labels=cleanLabels(action.labels).map(l=>{const diff=l.expiryMonths===undefined?[]:labelProducts(state,l).filter(x=>(x.shelfLifeMonths??DEFAULT_SHELF_LIFE_MONTHS)!==l.expiryMonths).map(x=>`Durata nel modello ${l.expiryMonths} mesi, nella scheda di ${x.code} ${x.shelfLifeMonths??DEFAULT_SHELF_LIFE_MONTHS}: in automatico si stamperebbe la scheda, quindi bloccata finché non coincidono.`);return diff.length?{...l,warnings:[...diff,...(l.warnings??[])].slice(0,10),status:LABEL_PRINTABLE.includes(l.status)?'bloccata' as const:l.status}:l;});state.labels=labels;
   const count=(s:LabelStatus)=>labels.filter(l=>l.status===s).length;
   // Una lavorazione in corso con la stampa automatica si ferma se il suo modello non è più stampabile nel catalogo nuovo.
   const stopped=state.sessions.filter(x=>x.status==='active'&&x.label?.auto&&!labelTemplateCurrent(state,x.label,x.productCode));

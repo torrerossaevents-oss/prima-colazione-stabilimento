@@ -32,7 +32,7 @@ test('imposta-etichettatrice: cambia solo il blocco printer, copia prima, contro
   writeFileSync(file, '\uFEFF' + JSON.stringify(complete, null, 2), 'utf8');
   const models = join(dir, 'ZPL PROVA'); mkdirSync(models);
   const { block } = setPrinterBlock(file, { modo: 'anteprima', cartella: models + '/', coda: 'TERMICO PROVA' }, new Date(2026, 10, 28, 9, 30, 0));
-  assert.deepEqual([block.mode, block.templatesDir, block.queue], ['anteprima', models, 'TERMICO PROVA']);
+  assert.deepEqual([block.mode, block.templatesDir, block.queue], ['anteprima', models.replace(/\\/g, '/'), 'TERMICO PROVA']); // barre dritte anche su Windows
   const raw = readFileSync(file, 'utf8');
   assert.ok(!raw.startsWith('\uFEFF'), 'scritto senza BOM');
   const after = JSON.parse(raw);
@@ -45,7 +45,7 @@ test('imposta-etichettatrice: cambia solo il blocco printer, copia prima, contro
   setPrinterBlock(file, { modo: 'spenta' }, new Date(2026, 10, 28, 9, 30, 0));
   assert.ok(readdirSync(dir).includes('ponte.prima-20261128-093000-2.local.json'), 'stesso secondo: la prima copia non si sovrascrive');
   assert.equal(loadPlantConfig(file).config.printer.mode, 'spenta');
-  assert.equal(JSON.parse(readFileSync(file, 'utf8')).printer.templatesDir, models, 'spenta conserva cartella e coda');
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).printer.templatesDir, models.replace(/\\/g, '/'), 'spenta conserva cartella e coda');
   assert.ok(before.length > 0);
 });
 

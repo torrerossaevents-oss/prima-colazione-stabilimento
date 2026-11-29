@@ -122,7 +122,7 @@ test('id degli invii mai ripetuti anche oltre i 20 conservati; spegnere la stamp
   assert.equal(labelJobDue(s, activeSession(s)!.label), null, 'la GET non porta più invii');
 });
 
-test('lotto non AAMMGG ereditato: nessun invio; più modelli stampabili: serve la scelta; durata diversa dalla scheda: avviso', () => {
+test('lotto non AAMMGG ereditato: nessun invio; più modelli stampabili: serve la scelta; durata diversa dalla scheda: bloccata', () => {
   let s = act(base(true), { type: 'settings.update', settings: { autoLoad: false } });
   s = act(s, { type: 'production.start', code: 'C1', operator: 'O', ident: '1', counting: 'manual' }, {}, '2026-11-27T08:00:00.000Z');
   // Lavorazione vecchia con un lotto libero di prima del 27/11 (dati storici): continuarla non crea invii.
@@ -135,8 +135,17 @@ test('lotto non AAMMGG ereditato: nessun invio; più modelli stampabili: serve l
   assert.throws(() => start(twin), /Più etichette nel catalogo per C1/);
   assert.equal(start(twin, 'C1', 'device', { labelId: 'prova-cornetto-2' }).sessions[0].label!.templateId, 'prova-cornetto-2');
   const months = act(base(), { type: 'labels.import', labels: [{ ...catalog[0], expiryMonths: 15 }] });
-  assert.equal(months.labels![0].status, 'avviso');
-  assert.match(months.labels![0].warnings!.join(' '), /15 mesi.*12: vale la scheda/);
+  assert.equal(months.labels![0].status, 'bloccata', 'in automatico si stamperebbe la scheda (12), non i 15 del modello');
+  assert.match(months.labels![0].warnings!.join(' '), /15 mesi.*12: in automatico si stamperebbe la scheda/);
+  // Nessun invio per quell'articolo, anche a stampa accesa.
+  const on = act(months, { type: 'settings.update', settings: { labelPrint: 'automatica' } });
+  const started = start(on);
+  assert.deepEqual([activeSession(started)!.label!.auto, labelJobDue(started, activeSession(started)!.label)], [false, null]);
+  // Con la scheda uguale al modello la voce resta stampabile.
+  const product = on.products.find(p => p.code === 'C1')!;
+  const { id: _id, ...fields } = product;
+  const fixed = act(act(on, { type: 'product.update', productId: product.id, product: { ...fields, shelfLifeMonths: 15 } }), { type: 'labels.import', labels: [{ ...catalog[0], expiryMonths: 15 }] });
+  assert.equal(fixed.labels![0].status, 'ok');
 });
 
 test('nomi di file ZPL pericolosi e avvisi con testo ZPL: i primi rifiutati, i secondi ammessi', () => {

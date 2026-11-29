@@ -27,6 +27,7 @@ const DONE_KEPT = 200;
 /** Esiti di stampa-raw.ps1 dopo i quali un'etichetta del ponte può essere ancora ferma nella coda di Windows. */
 export const QUEUE_SUSPECT = /CODA BLOCCATA|Nessuna risposta/;
 export const QUEUE_SUSPECT_MESSAGE = 'Un’etichetta del ponte può essere ferma nella coda di Windows: toglierla prima di accendere la Zebra.';
+const LATE_SHOW_MS = 30 * 60_000;
 export const LATE_MESSAGE = 'Un’etichetta del ponte è sparita dalla coda senza conferma: forse stampata in ritardo. Controllare l’etichetta sull’applicatore.';
 /** Tempo massimo di un invio con attesa della coda e conferma della rimozione (avvio di PowerShell lento su Windows). */
 export const sendTimeout = config => Math.max(config.sendTimeoutMs ?? 20_000, 20_000) + (config.queueWaitMs ?? 15_000) + 25_000;
@@ -80,9 +81,10 @@ export class LabelPrinter {
     // Invio interrotto (ponte chiuso o PC spento durante l'invio): l'esito non si conosce, vale «non stampata».
     const inFlight = store.getState('labelInFlight');
     if (inFlight?.id) {
-      this.lastJob = { id: inFlight.id, at: new Date(now()).toISOString(), result: 'errore', message: 'Invio interrotto dalla chiusura del ponte: esito non verificato. Se manca, stampare da ZebraDesigner.', lotText: inFlight.lotText ?? null, ident: inFlight.ident ?? null };
+      // Esito non verificato: «incerta», non «non stampata» (l'etichetta può essere già sull'applicatore).
+      this.lastJob = { id: inFlight.id, at: new Date(now()).toISOString(), result: 'incerta', message: 'Invio interrotto dalla chiusura del ponte: esito non verificato. Guardare l’applicatore prima di ristamparla da ZebraDesigner.', lotText: inFlight.lotText ?? null, ident: inFlight.ident ?? null };
       store.setState('labelLastJob', this.lastJob); store.setState('labelInFlight', null);
-      this.sendState = 'errore'; store.setState('labelSendState', 'errore');
+      this.sendState = 'incerta'; store.setState('labelSendState', 'incerta');
       this.queueSuspect = { id: inFlight.id, at: this.lastJob.at }; store.setState('labelQueueSuspect', this.queueSuspect);
       log('ALLARME', `Etichetta ${inFlight.id}: invio interrotto dalla chiusura del ponte, esito non verificato. Se manca, stampare da ZebraDesigner.`);
     }
@@ -128,7 +130,8 @@ export class LabelPrinter {
   status() {
     // Avviso fisso anche in anteprima: un'etichetta di un invio precedente può essere ancora nella coda.
     const suspect = Boolean(this.queueSuspect) && this.config.mode !== 'spenta';
-    const late = !suspect && Boolean(this.lateWarning) && this.config.mode !== 'spenta';
+    // L'avviso «forse stampata in ritardo» resta 30 minuti (o fino a un invio riuscito): serve a guardare l'applicatore, non dura per sempre.
+    const late = !suspect && Boolean(this.lateWarning) && this.config.mode !== 'spenta' && this.now() - Date.parse(this.lateWarning.at ?? '') < LATE_SHOW_MS;
     return { mode: this.config.mode, state: suspect ? 'non-raggiungibile' : late ? 'errore' : this.state, message: suspect ? QUEUE_SUSPECT_MESSAGE : late ? LATE_MESSAGE : this.message, templates: this.templates, lastJob: this.lastJob, lastSentAt: this.lastSentAt, queueSuspect: suspect ? { at: this.queueSuspect.at ?? null } : null };
   }
 
@@ -204,14 +207,16 @@ export class LabelPrinter {
       if (result.ok && !/^INVIATA\b/.test(result.message ?? '')) result = { ok: false, message: `ESITO INCERTO: risposta non riconosciuta dallo script di stampa (${String(result.message ?? '').slice(0, 80)}). Controllare la coda di Windows e l'applicatore.` };
       if (!result.ok) {
         // Qualsiasi esito non riuscito dopo l'avvio dell'invio: l'etichetta non è stampata e lo stato non torna «pronta» da solo.
-        this.#setSendState(/NON RAGGIUNGIBILE|Nessuna risposta/.test(result.message) ? 'non-raggiungibile' : 'errore');
-        const uncertain = /ESITO INCERTO|Nessuna risposta/.test(result.message);
+        // Dopo la creazione del lavoro: «NON RAGGIUNGIBILE» = non stampata (tolta, o ferma in coda con l'avviso fisso);
+        // qualsiasi altro errore (ESITO INCERTO, ERRORE generico, nessuna risposta) = non si sa se è uscita.
+        const uncertain = /ESITO INCERTO|Nessuna risposta/.test(result.message) || !/NON RAGGIUNGIBILE/.test(result.message);
+        this.#setSendState(uncertain ? 'incerta' : 'non-raggiungibile');
         if (QUEUE_SUSPECT.test(result.message) || /risposta non riconosciuta/.test(result.message)) this.#setSuspect({ id: job.id, at: new Date(this.now()).toISOString() });
-        this.state = this.sendState;
+        this.state = uncertain ? 'errore' : this.sendState;
         this.message = String(result.message).slice(0, 200);
         const error = new Error(result.message);
-        // «incerta»: non si sa se l'etichetta è uscita (guardare l'applicatore prima di ristamparla).
-        if (uncertain) error.result = 'incerta';
+        // «incerta»: non si sa se l'etichetta è uscita (guardare l'applicatore prima di ristamparla); «errore»: non stampata.
+        error.result = uncertain ? 'incerta' : 'errore';
         throw error;
       }
       // Invio riuscito: stampa-raw.ps1 parte solo con la coda senza lavori in attesa, quindi nessuna etichetta del ponte è ferma lì.
@@ -222,7 +227,9 @@ export class LabelPrinter {
     } catch (error) {
       if (this.stopped) return;
       // Errore imprevisto dopo l'avvio dell'invio (per esempio il processo non parte): non stampata, niente «in invio» appeso.
-      if (sent) { this.store.setState('labelInFlight', null); if (this.sendState === 'ok' || this.sendState === null) { this.#setSendState('errore'); this.state = 'errore'; this.message = String(error.message).slice(0, 200); } }
+      // Errore imprevisto dopo l'avvio dell'invio: non si sa se l'etichetta è uscita, quindi «incerta».
+      if (sent && !error.result) { error.result = 'incerta'; if (this.sendState === 'ok' || this.sendState === null) { this.#setSendState('incerta'); this.state = 'errore'; this.message = String(error.message).slice(0, 200); } }
+      if (sent) this.store.setState('labelInFlight', null);
       this.#record(job, label, error.result ?? 'errore', String(error.message).slice(0, 200));
       // Un allarme per i rifiuti che si riprovano e uno per l'esito finale dopo l'invio: l'ultimo non viene nascosto dal primo.
       const alarmKey = sent ? job.id : `${job.id}:prima`;
@@ -260,6 +267,7 @@ export class LabelPrinter {
         if (this.config.mode !== 'automatica') return;
         // La coda di Windows pronta non dice che la Zebra è accesa: vale l'esito dell'ultima etichetta inviata.
         if (queueReady && this.sendState === 'ok') { this.state = 'pronta'; this.message = null; }
+        else if (queueReady && this.sendState === 'incerta') { this.state = 'errore'; this.message = 'L’ultima etichetta ha un esito incerto (vedi «Ultima etichetta»): guardare l’applicatore prima di ristamparla. Si riprova con la prossima.'; }
         else if (queueReady && this.sendState) { this.state = this.sendState; this.message = 'L’ultima etichetta non è stata stampata (vedi «Ultima etichetta»): controllare la Zebra e la coda di Windows. Si riprova con la prossima.'; }
         else if (queueReady) { this.state = 'da-verificare'; this.message = 'Coda di Windows libera; la stampante si conferma con la prima etichetta.'; }
         else {

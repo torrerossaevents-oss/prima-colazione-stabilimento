@@ -15,10 +15,17 @@ set "coda="
 set /p "cartella=Cartella dei modelli .zpl (Invio = quella di prima): "
 set /p "coda=Coda di Windows (Invio = quella di prima): "
 rem Virgolette tolte; barra finale tolta (con \" Windows unirebbe la cartella alla coda).
-if defined cartella set "cartella=%cartella:"=%"
-if defined cartella if "%cartella:~-1%"=="\" set "cartella=%cartella:~0,-1%"
-if defined cartella if "%cartella:~-1%"=="/" set "cartella=%cartella:~0,-1%"
-if defined coda set "coda=%coda:"=%"
+rem Con una variabile vuota %var:~-1% non si puo' scrivere nemmeno dentro un if: si salta con goto.
+if not defined cartella goto :cartella_fatta
+set "cartella=%cartella:"=%"
+if not defined cartella goto :cartella_fatta
+if "%cartella:~-1%"=="\" set "cartella=%cartella:~0,-1%"
+if not defined cartella goto :cartella_fatta
+if "%cartella:~-1%"=="/" set "cartella=%cartella:~0,-1%"
+:cartella_fatta
+if not defined coda goto :coda_fatta
+set "coda=%coda:"=%"
+:coda_fatta
 set "args=--modo %modo%"
 if defined cartella set args=%args% --cartella "%cartella%"
 if defined coda set args=%args% --coda "%coda%"

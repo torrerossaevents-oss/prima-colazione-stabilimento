@@ -45,9 +45,9 @@ Get-Printer -Name "TERMICO DIRETTO" | Select-Object Name, PrinterStatus, JobCoun
 
 **Il log del ponte** è `bridge\data\impianto\log\ponte.log`: lì c'è la riga «Avvio servizio ponte …». Il file `avvio-automatico.log` ha solo i tentativi del ciclo. Le ore del log sono **UTC**, cioè un'ora indietro rispetto all'ora italiana d'inverno.
 
-**Da verificare sul PC alla prima occasione:**
-- dopo un'uscita senza errori la finestra del ciclo potrebbe restare aperta (`start` di un `.cmd`), e allora il controllo qui sopra la mostrerebbe ancora;
-- il codice di uscita di `node` dopo Stop-Process: deve essere diverso da 0, perché è quello che fa ripartire il ciclo dopo 60 s.
+**Verificato sul PC il 29/11/2026** (con un ciclo di prova uguale a quello vero):
+- dopo Stop-Process `node` esce con il codice -1, quindi il ciclo riparte dopo 60 s;
+- dopo la fine del ciclo la finestra resta aperta (`start` di un `.cmd` usa `cmd /K`), e il controllo in sola lettura la mostra ancora come ciclo. Se `avvio-automatico.log` dice «servizio fermato senza errori», si chiude quella finestra prima di `schtasks /run`: un `cmd.exe` del ciclo senza un `node` figlio è un ciclo finito.
 
 **Regola per ogni riavvio del ponte.** Il ponte si chiude **di colpo**: con Stop-Process il PowerShell di un'etichetta in invio muore insieme a lui (provato sul PC). Quindi:
 1. prima: interruttore «Stampa automatica delle etichette» **spento** in Configurazione, e almeno **1 minuto** di attesa, così non c'è nessuna etichetta in invio;
@@ -89,11 +89,12 @@ Mai `taskkill /IM node.exe`: fermerebbe anche altri programmi Node. Dopo poco pi
 2. `IMPOSTA-ETICHETTATRICE.cmd spenta` **con la 1.4.x ancora installata**: dopo la copia della 1.3.1 lo strumento non funziona più;
 3. fermare ciclo e `node` come per l'aggiornamento (punti 1 e 3);
 4. dalla copia `COPIA-prima-di-…` che contiene davvero la 1.3.1 (`BRIDGE_VERSION` in `bridge\core\service.mjs`), oppure dallo ZIP `public/downloads/ponte-logo-preparazione.zip` del commit 2b05eff (MANIFEST 1.3.2, ponte 1.3.1), ricopiare **solo i file del programma**, senza `bridge\data` e senza i `*.local.json`. Una copia fatta durante un aggiornamento 1.4.x → 1.4.y contiene la 1.4.x, non la 1.3.1;
-5. togliere i 15 file che ci sono solo dalla 1.4.x:
+5. togliere i 17 file che ci sono solo dalla 1.4.x (dalla 1.4.3):
    - `bridge\CATALOGO-ETICHETTE.cmd`, `bridge\IMPOSTA-ETICHETTATRICE.cmd`, `bridge\PROVA-ETICHETTA.cmd`;
    - `bridge\catalogo-etichette.mjs`, `bridge\imposta-etichettatrice.mjs`, `bridge\prova-etichetta.mjs`;
    - `bridge\stampa-raw.ps1`, `bridge\stampa-raw-coda.ps1`, `bridge\core\printer.mjs`, `bridge\core\zpl.mjs`;
-   - `bridge\tests\catalog.test.mjs`, `bridge\tests\imposta-etichettatrice.test.mjs`, `bridge\tests\printer.test.mjs`, `bridge\tests\stampa-raw-coda.tests.ps1`, `bridge\tests\zpl.test.mjs`;
+   - `bridge\tests\catalog.test.mjs`, `bridge\tests\imposta-etichettatrice.test.mjs`, `bridge\tests\printer.test.mjs`, `bridge\tests\prova-etichetta.test.mjs`, `bridge\tests\stampa-raw-coda.tests.ps1`, `bridge\tests\zpl.test.mjs`;
+   - `docs\ETICHETTE-ZEBRA.md`;
 6. `schtasks /run /tn "Prima Colazione Ponte"`; in `ponte.log` «Avvio servizio ponte 1.3.1»; un solo ciclo e un solo `node`;
 7. controllo della coda: regola del riavvio, punti 2-4.
 
@@ -173,7 +174,8 @@ Se qualcosa non torna:
    - Teo ha dato l'ok sull'etichetta del passo 6;
    - le letture del passo 7 sono uguali a quelle del 5a;
    - il passo 6 ha dato «INVIATA E USCITA DALLA CODA»;
-   - Teo ha deciso la regola per i modelli con il nastro e per la coda «TERMICO CON RIBBON».
+   - Teo ha deciso la regola per i modelli con il nastro e per la coda «TERMICO CON RIBBON»;
+   - per ogni articolo in stampa automatica la durata del modello è uguale a quella della scheda del gestionale. In automatico si stampa la scheda: una voce con durata diversa (per esempio il 188/VIG, 15 mesi nel modello, 12 nella scheda) risulta «bloccata» finché Teo non decide e la scheda non coincide.
 
    Poi:
    - `IMPOSTA-ETICHETTATRICE` in automatica e riavvio del ponte con la regola del riavvio;

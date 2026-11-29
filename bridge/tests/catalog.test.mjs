@@ -99,7 +99,7 @@ test('catalogo: durata dall’orologio del modello (^SO2,mesi,giorni,anni), conf
   const { catalog } = buildCatalog({ dir: '.', mappa: map, elenco: { etichette: [] }, read: name => Buffer.from(name === 'V1.zpl' ? fifteen : GOOD) });
   const by = Object.fromEntries(catalog.etichette.map(e => [e.codes[0], e]));
   assert.equal(by.V1.expiryMonths, 15);
-  assert.ok(by.V1.warnings.some(w => /15 mesi, nella mappa 12/.test(w)));
+  assert.ok(by.V1.warnings.some(w => /15 mesi, nella mappa 12.*si stampa la durata della scheda/.test(w)));
   assert.equal(by.N1.expiryMonths, 12);
   assert.equal(by.N1.warnings, undefined);
 });
