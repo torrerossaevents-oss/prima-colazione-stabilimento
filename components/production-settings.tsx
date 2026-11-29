@@ -2,15 +2,15 @@
 /** Configurazione → Produzione ed etichette: carico automatico, area di carico, dati comuni dell'etichetta. */
 import { useState, type FormEvent } from 'react';
 import { Check, PackageCheck } from 'lucide-react';
-import { activeSession, knownAreas, labelJobDue, productionArea, type Settings, type State } from '../lib/domain';
-import { hhmm } from '../lib/label-line';
+import { knownAreas, productionArea, type Settings, type State } from '../lib/domain';
+import { switchOnWarning } from '../lib/label-line';
 
 type SettingsInput = Omit<Settings, 'labelPrint'> & { labelPrint?: 'automatica' | 'spenta' };
 
 /** Ponte collegato, dal heartbeat: versione e modalità dell'etichettatrice (null se non noti). */
 export type BridgePrinterInfo = { version: string | null; printerMode: string | null } | null;
 
-export default function ProductionSettings({ state, canEdit, disabled, bridge = null, onSave, onLabelPrint, switchOnPending = false }: { state: State; canEdit: boolean; disabled: boolean; bridge?: BridgePrinterInfo; onSave: (settings: SettingsInput) => Promise<boolean>; onLabelPrint?: (on: boolean) => Promise<boolean>; switchOnPending?: boolean }) {
+export default function ProductionSettings({ state, canEdit, disabled, bridge = null, serverTime = null, onSave, onLabelPrint, switchOnPending = false }: { state: State; canEdit: boolean; disabled: boolean; bridge?: BridgePrinterInfo; serverTime?: string | null; onSave: (settings: SettingsInput) => Promise<boolean>; onLabelPrint?: (on: boolean) => Promise<boolean>; switchOnPending?: boolean }) {
   const current = state.settings ?? {};
   const [autoLoad, setAutoLoad] = useState(current.autoLoad !== false);
   const [area, setArea] = useState(productionArea(state) ?? '');
@@ -29,9 +29,10 @@ export default function ProductionSettings({ state, canEdit, disabled, bridge = 
     if (on) {
       const warn = bridgeReady ? '' : `\n\nATTENZIONE: il ponte collegato non è pronto per stampare (${!bridge ? 'nessun segnale negli ultimi 2 minuti' : `${bridge.version ? `versione ${bridge.version}` : 'versione non nota'}, etichettatrice ${bridge.printerMode ?? 'non configurata'}`}): le etichette non partirebbero, si stamperebbero da ZebraDesigner.`;
       // Lavorazione aperta con un invio ancora valido (L1, F17 aperta): riaccesa, il ponte può stampare lo stesso invio.
-      const run = activeSession(state);
-      const due = run?.label ? labelJobDue({ ...state, settings: { ...state.settings, labelPrint: 'automatica' } }, run.label, run) : null;
-      const open = due && Date.parse(due.notAfter) > Date.now() ? `\n\nC’è una lavorazione aperta con un invio valido fino alle ${hhmm(due.notAfter)}: accendendo ora il ponte può stamparlo. Se l’etichetta è già stata stampata da ZebraDesigner, non accendere prima di quell’ora.` : '';
+      // Ora del server (quella della pagina Linea) se c'è, altrimenti del browser.
+      const serverMs = serverTime ? Date.parse(serverTime) : NaN;
+      const warning = switchOnWarning(state, Number.isFinite(serverMs) ? serverMs : Date.now());
+      const open = warning ? `\n\n${warning}` : '';
       if (!confirm('Accendere la stampa automatica delle etichette?\n\nSolo dopo la prova finale a linea ferma con il ponte 1.4.3 in modalità automatica. Da quel momento, all’avvio di una lavorazione contata dal ponte e a ogni cambio di IDENT., l’etichetta parte da sola verso l’etichettatrice.' + open + warn)) return;
     }
     setSwitching(true);

@@ -4,7 +4,7 @@
  * Regola fissa: nessuna riga dice di stampare a mano mentre il ponte può ancora stampare lo stesso invio
  * (ponte che riprova o ponte muto prima di notAfter), altrimenti si avrebbero due etichette.
  */
-import { LABEL_PRINTABLE, labelJobDue, type LabelJob, type Session, type SessionLabel, type State } from './domain.ts';
+import { LABEL_PRINTABLE, activeSession, labelJobDue, type LabelJob, type Session, type SessionLabel, type State } from './domain.ts';
 import type { LivePrinter } from './live.ts';
 
 export type LabelLine = { text: string; tone: 'info' | 'ok' | 'amber' | 'bad' };
@@ -17,10 +17,36 @@ export const QUEUE_SILENT_TEXT = 'C’è un’etichetta del ponte ferma nella co
 /** Un'etichetta del ponte è uscita dalla coda senza conferma (dal ponte 1.4.4, campo lateWarning). */
 export const LATE_WARNING_TEXT = 'Un’etichetta del ponte è sparita dalla coda senza conferma: forse stampata in ritardo. Controllare l’etichetta sull’applicatore.';
 
-/** hh:mm nell'ora italiana. */
+/**
+ * hh:mm nell'ora italiana, arrotondata per eccesso al minuto: ogni uso è «fino alle» o «non prima delle», quindi
+ * 09:10:37 si scrive 09:11 (con 09:10 alle 09:10:05 si riaccenderebbe mentre l'invio vale ancora). 09:10:00 resta 09:10.
+ */
 export function hhmm(v: string): string {
-  const d = new Date(v);
-  return Number.isFinite(d.getTime()) ? new Intl.DateTimeFormat('it-IT', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Rome' }).format(d) : '—';
+  const t = Date.parse(v);
+  return Number.isFinite(t) ? new Intl.DateTimeFormat('it-IT', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Rome' }).format(new Date(Math.ceil(t / 60_000) * 60_000)) : '—';
+}
+
+/**
+ * Riga ambra a parte dell'avviso «forse stampata in ritardo», con l'ora dell'avviso (ora italiana con i secondi): dal
+ * ponte 1.4.6 l'avviso resta 30 minuti anche dopo un'etichetta uscita e il riquadro «Etichettatrice» torna «Pronta»,
+ * quindi è l'ora che dice se l'avviso è nuovo. Senza ora valida, niente ora; senza avviso, null.
+ */
+export function lateWarningText(w: { at: string | null } | null | undefined): string | null {
+  if (!w) return null;
+  const t = w.at ? Date.parse(w.at) : NaN;
+  const when = Number.isFinite(t) ? `avviso delle ${new Intl.DateTimeFormat('it-IT', { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'Europe/Rome' }).format(new Date(t))}; ` : '';
+  return `${LATE_WARNING_TEXT} (${when}resta 30 minuti, anche dopo un’etichetta uscita)`;
+}
+
+/**
+ * Avviso della conferma quando si accende la stampa automatica (L1, F17 aperta): con una lavorazione aperta e un invio
+ * che riaccendendo tornerebbe valido, il ponte può stamparlo. now è l'ora del server se c'è (Date.parse(serverTime)),
+ * altrimenti quella del browser: mai le due nello stesso confronto. Testo vuoto se non serve.
+ */
+export function switchOnWarning(state: State, now: number): string {
+  const run = activeSession(state);
+  const due = run?.label ? labelJobDue({ ...state, settings: { ...state.settings, labelPrint: 'automatica' } }, run.label, run) : null;
+  return due && Date.parse(due.notAfter) > now ? `C’è una lavorazione aperta con un invio valido fino alle ${hhmm(due.notAfter)}: accendendo ora il ponte può stamparlo. Se l’etichetta è già stata stampata da ZebraDesigner, non accendere prima di quell’ora.` : '';
 }
 
 /**
@@ -73,8 +99,10 @@ export const SWITCHED_OFF_TEXT = 'stampa automatica spenta in Configurazione: si
  * chiude l'invio già fatto: il ponte può avere già in invio l'etichetta (fine fino a circa 1-2 minuti dopo) e, riaccesa
  * prima di notAfter con la stessa lavorazione e lo stesso IDENT., stampa un invio non chiuso (decisione F17 di Teo
  * aperta: fino ad allora vale questo comportamento, con gli avvisi). expected è l'invio attuale (null se superato).
+ * silent: ponte muto, «Ultima etichetta» non si vede e si guarda l'applicatore. resend: riaccendendo ora, il gestionale
+ * ridarebbe al ponte proprio questo invio (con un catalogo cambiato no: allora niente «Non riaccendere»).
  */
-function switchedOff(expected: LabelJob | null, label: SessionLabel, last: PrinterJob | null, printer: LivePrinter | null, serverTime: string | null): LabelLine {
+function switchedOff(expected: LabelJob | null, label: SessionLabel, last: PrinterJob | null, printer: LivePrinter | null, serverTime: string | null, silent: boolean, resend: boolean): LabelLine {
   const today: LabelLine = { text: SWITCHED_OFF_TEXT, tone: 'info' };
   if (!expected) return today;
   const same = last?.id === expected.id ? last : null;
@@ -86,7 +114,11 @@ function switchedOff(expected: LabelJob | null, label: SessionLabel, last: Print
   }
   const open = !last || last.id !== expected.id || refusedJob(last);
   if (printer?.mode === 'automatica' && !pastDeadline(serverTime, expected.notAfter) && open) {
-    return { text: `${SWITCHED_OFF_TEXT} Prima aspettare 2 minuti dallo spegnimento e guardare «Ultima etichetta»: il ponte può avere già in invio questa etichetta. Non riaccendere la stampa automatica prima delle ${hhmm(expected.notAfter)} con questa lavorazione aperta: il ponte la stamperebbe anche lui.`, tone: 'amber' };
+    const look = silent
+      ? `Il ponte non risponde e l’esito non si vede: dopo 2 minuti dallo spegnimento guardare se sull’applicatore c’è l’etichetta con IDENT. ${expected.ident} e lotto ${label.lotText} prima di stamparla da ZebraDesigner.`
+      : 'Prima aspettare 2 minuti dallo spegnimento e guardare «Ultima etichetta»: il ponte può avere già in invio questa etichetta.';
+    const relight = resend ? ` Non riaccendere la stampa automatica prima delle ${hhmm(expected.notAfter)} con questa lavorazione aperta: il ponte la stamperebbe anche lui.` : '';
+    return { text: `${SWITCHED_OFF_TEXT} ${look}${relight}`, tone: 'amber' };
   }
   return today;
 }
@@ -102,7 +134,11 @@ export function labelProgress(label: SessionLabel, session: Session, state: Stat
   const lastChange = session.identChanges?.at(-1)?.at;
   const current = Boolean(expected && expected.ident === label.ident && !(lastChange && Date.parse(expected.at) < Date.parse(lastChange)));
   const last = printer?.lastJob ?? null;
-  if (state.settings?.labelPrint !== 'automatica') return q(switchedOff(current ? expected! : null, label, last, printer, serverTime));
+  if (state.settings?.labelPrint !== 'automatica') {
+    // Riaccendendo ora, il gestionale ridarebbe al ponte lo stesso invio? (come la conferma dell'accensione)
+    const resend = Boolean(current && labelJobDue({ ...state, settings: { ...state.settings, labelPrint: 'automatica' } }, label, session)?.id === expected!.id);
+    return q(switchedOff(current ? expected! : null, label, last, printer, serverTime, silent, resend));
+  }
   const manual = q({ text: `etichetta attuale (IDENT. ${label.ident}) non inviata: stamparla da ZebraDesigner.`, tone: 'amber' });
   if (!expected || !current) return manual;
   const due = labelJobDue(state, label, session);

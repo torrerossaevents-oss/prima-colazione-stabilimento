@@ -59,7 +59,8 @@ function cleanPrinter(value: unknown): PrinterStatus | null {
     lastSentAt: when(v.lastSentAt),
     // Etichetta del ponte forse ferma nella coda di Windows (dal ponte 1.4.3): solo l'ora.
     queueSuspect: v.queueSuspect && typeof v.queueSuspect === 'object' ? { at: when((v.queueSuspect as Record<string, unknown>).at) } : null,
-    // Etichetta forse stampata in ritardo (dal ponte 1.4.4; finché vale, lo dicono anche state e message): solo l'ora.
+    // Etichetta forse stampata in ritardo (dal ponte 1.4.4), solo l'ora. Dal ponte 1.4.6 resta 30 minuti anche dopo un'etichetta
+    // uscita; state e message lo dicono solo finché l'avviso è più nuovo dell'ultima etichetta uscita (il riquadro torna «Pronta»).
     lateWarning: v.lateWarning && typeof v.lateWarning === 'object' ? { at: when((v.lateWarning as Record<string, unknown>).at) } : null,
     lastJob: job ? { id: str(job.id, 100), at: when(job.at), result: oneOf(job.result, ['inviata', 'anteprima', 'errore', 'scaduta', 'incerta']), message: str(job.message, 200), lotText: str(job.lotText, 10), ident: str(job.ident, 30) } : null,
   };

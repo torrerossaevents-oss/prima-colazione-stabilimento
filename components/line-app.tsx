@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { Check, CircleAlert, FileUp, FolderOpen, LayoutDashboard, Maximize, Minimize, Play, RefreshCw, Save, ScanLine, Wheat, X } from 'lucide-react';
 import { activeSession, DEFAULT_SHELF_LIFE_MONTHS, LABEL_PRINTABLE, labelJobDue, labelProducts, labelsFor, previousLotFor, productByScan, productionArea, productionDay, productionExpiry, productionLot, todayLotFor, todayRome, type Action, type LabelJob, type LabelTemplate, type Product, type State } from '../lib/domain';
-import { LATE_WARNING_TEXT, lastJobView, sessionLabelLine } from '../lib/label-line';
+import { lastJobView, lateWarningText, sessionLabelLine } from '../lib/label-line';
 import { canRecord, roleNames, type Role } from '../lib/permissions';
 import { describeError, listPending, readWorkspaceResponse, removePending, request, writePending } from '../lib/client-api';
 import LabelPreview from './label-preview';
@@ -187,8 +187,9 @@ function BridgeStatusPanel({ status, loading, noRun, printer, due, serverTime }:
       {pv && <div className={pv.tone}><dt>Etichettatrice</dt><dd>{pv.text}</dd></div>}
       {pv && job?.at && jv && <div className={jv.tone}><dt>Ultima etichetta</dt><dd>{clock(job.at).slice(0, 5)} <small>{jv.text}{job.lotText ? ` · lotto ${job.lotText}` : ''}{job.ident ? ` · IDENT. ${job.ident}` : ''}{job.result !== 'inviata' && job.message ? ` · ${job.message}` : ''}</small></dd></div>}
     </dl>
-    {/* Etichetta uscita dalla coda senza conferma (dal ponte 1.4.4): avviso a parte, anche quando lo stato è un altro. */}
-    {printer?.lateWarning && <p className="ipad-alert amber" role="status"><CircleAlert size={22}/><span>{LATE_WARNING_TEXT}</span></p>}
+    {/* Etichetta uscita dalla coda senza conferma (dal ponte 1.4.4): avviso a parte, anche quando lo stato è un altro, con
+        l'ora dell'avviso (dal ponte 1.4.6 resta 30 minuti anche dopo un'etichetta uscita). */}
+    {printer?.lateWarning && <p className="ipad-alert amber" role="status"><CircleAlert size={22}/><span>{lateWarningText(printer.lateWarning)}</span></p>}
   </section>;
 }
 

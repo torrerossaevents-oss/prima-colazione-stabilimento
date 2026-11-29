@@ -16,6 +16,12 @@ const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
 const api = async () => (await (await fetch(base + '/api/workspace')).json());
+/** Rilegge il server dal Node fino a 5 s (waitForFunction con una funzione asincrona potrebbe non riprovare): poi assert. */
+const serverUntil = async (pred, label, ms = 5_000) => {
+  let last = null;
+  for (let t = 0; t <= ms; t += 100) { last = await api(); if (pred(last)) return last; await new Promise(x => setTimeout(x, 100)); }
+  assert.fail(`${label}: dopo ${ms} ms il server dice ${JSON.stringify(last?.state?.settings ?? null)}`);
+};
 const dialog = () => page.getByRole('dialog');
 
 await page.goto(base + '/#overview'); await page.getByText('Archivio connesso').first().waitFor();
@@ -175,7 +181,7 @@ log('area di carico della produzione scelta in Configurazione');
   assert.equal((await api()).state.settings.labelPrint, 'automatica', 'salvata subito, senza «Salva impostazioni»');
   assert.match(text, /il ponte collegato non è pronto/, 'senza un ponte 1.4.2 in automatica la conferma lo dice');
   await page.getByLabel(/^Stampa automatica delle etichette/).click();
-  await page.waitForFunction(async () => (await (await fetch('/api/workspace')).json()).state.settings.labelPrint === undefined);
+  await serverUntil(st => st.state.settings.labelPrint === undefined, 'spenta sul server');
   await page.getByText('Stampa automatica delle etichette spenta').first().waitFor();
   assert.equal(await page.getByLabel(/^Stampa automatica delle etichette/).isChecked(), false, 'la casella torna spenta');
   log('stampa automatica: conferma con avviso del ponte non pronto, salvata subito, rispenta subito');
@@ -239,12 +245,15 @@ log('area di carico della produzione scelta in Configurazione');
   // Il messaggio si controlla subito: la lettura ogni 15 s, bloccata anche lei, può sostituirlo durante la pausa.
   assert.equal(await reloadNote.count(), 1, 'il messaggio');
   assert.equal((await api()).state.settings.labelPrint, 'automatica', 'accesa sul server');
-  await page.waitForTimeout(1_000);
+  // Con SMOKE_ONLINE_40C=1 una rilettura (bloccata anche lei) parte durante la pausa: casella, nota e riquadro non cambiano.
+  if (process.env.SMOKE_ONLINE_40C === '1') { await page.waitForTimeout(300); await page.evaluate(() => window.dispatchEvent(new Event('online'))); await page.waitForTimeout(700); log('40c: evento «online» durante la pausa'); }
+  else await page.waitForTimeout(1_000);
   assert.equal(await box().isChecked(), false, 'pagina non aggiornata: casella ancora spenta…');
   assert.equal(await toVerify.count(), 1, '…ma con la nota accanto alla casella');
   assert.equal(await page.getByRole('button', { name: 'Verifica sul server' }).count(), 1, '…e il riquadro arancione');
   await page.unroute('**/api/workspace');
-  await page.getByRole('button', { name: 'Ricarica dati' }).click();
+  // Una lettura riuscita dopo lo sblocco può aver già aggiornato la pagina: si clicca solo se il pulsante c'è ancora.
+  { const again = page.getByRole('button', { name: 'Ricarica dati' }); if (await again.count()) await again.first().click(); }
   assert.equal(await checkedWithin(true, 3_000), true, '«Ricarica dati»: casella spuntata entro 3 s');
   assert.equal(await toVerify.count(), 0);
   // La ricevuta l'aveva già data per salvata: con la rilettura riuscita il riquadro arancione si chiude da solo.
@@ -255,7 +264,7 @@ log('area di carico della produzione scelta in Configurazione');
   assert.equal((await api()).state.settings.labelPrint, undefined);
   log('accensione salvata ma rilettura fallita: casella spenta solo con nota, messaggio e riquadro arancione; «Ricarica dati» la spunta e chiude il riquadro');
   const verifyButton = () => page.getByRole('button', { name: 'Verifica sul server' });
-  const offOnServer = async () => { await page.waitForFunction(async () => (await (await fetch('/api/workspace')).json()).state.settings.labelPrint === undefined); assert.equal(await checkedWithin(false, 3_000), false); };
+  const offOnServer = async () => { await serverUntil(st => st.state.settings.labelPrint === undefined, 'spenta sul server'); assert.equal(await checkedWithin(false, 3_000), false); };
   // Accensione arrivata al server con la risposta persa e la rilettura bloccata: resta in sospeso, già data per salvata.
   const committedButNotShown = async () => {
     let blocked = false;
@@ -274,7 +283,14 @@ log('area di carico della produzione scelta in Configurazione');
     let releasePost; const postGate = new Promise(x => { releasePost = x; });
     let postSeen; const postArrived = new Promise(x => { postSeen = x; });
     await page.route('**/api/workspace', async r => { if (r.request().method() !== 'POST') return r.continue(); postSeen(); await postGate; await r.abort('connectionreset'); });
-    await page.getByRole('button', { name: 'Ripeti la stessa operazione' }).click();
+    const repeat = page.getByRole('button', { name: 'Ripeti la stessa operazione' });
+    if (!(await repeat.count())) {
+      // Una lettura riuscita dopo lo sblocco ha già chiuso il riquadro (ricevuta «salvata»): lo stato atteso, subito.
+      assert.equal(await checkedWithin(true, 3_000), true); assert.equal(await verifyButton().count(), 0);
+      await page.unroute('**/api/workspace'); await box().click(); await offOnServer();
+      log('40d: riquadro già chiuso da una lettura riuscita prima del clic su «Ripeti» (stato giusto, variante senza clic)');
+    } else {
+    await repeat.click();
     await postArrived;
     const reread = page.waitForResponse(r => r.url().endsWith('/api/workspace') && r.request().method() === 'GET' && r.ok());
     await page.evaluate(() => window.dispatchEvent(new Event('online')));
@@ -289,6 +305,7 @@ log('area di carico della produzione scelta in Configurazione');
     assert.equal(await checkedWithin(true, 3_000), true);
     await box().click(); await offOnServer();
     log('«Ripeti» trattenuto con una rilettura nel mezzo: il riquadro resta finché l’invio non finisce; «Aggiorna dati» lo chiude con «Salvato»');
+    }
   }
   // 40e (S4). Accensione salvata, verifica della ricevuta interrotta, rilettura bloccata e «Scarta»: non scartata, e la
   //      casella non resta spenta senza nota; tolto il blocco, «Ricarica dati» la spunta.
@@ -310,7 +327,7 @@ log('area di carico della produzione scelta in Configurazione');
     assert.equal(await toVerify.count(), 1, '…con la nota accanto alla casella');
     assert.equal(await verifyButton().count(), 1, '…e il riquadro arancione');
     await page.unroute('**/api/workspace/receipt**'); await page.unroute('**/api/workspace');
-    await page.getByRole('button', { name: 'Ricarica dati' }).click();
+    { const again = page.getByRole('button', { name: 'Ricarica dati' }); if (await again.count()) await again.first().click(); }
     assert.equal(await checkedWithin(true, 3_000), true, '«Ricarica dati»: casella spuntata entro 3 s');
     for (let t = 0; t < 3_000 && await verifyButton().count(); t += 100) await page.waitForTimeout(100);
     assert.equal(await verifyButton().count(), 0);
@@ -320,18 +337,20 @@ log('area di carico della produzione scelta in Configurazione');
   // 40f (S1). La verifica partita da sola ha la rilettura trattenuta; intanto «Verifica sul server» riesce e chiude il
   //      riquadro. La rilettura trattenuta poi fallisce: il riquadro non torna.
   {
-    let posted = false; let held = false;
+    let posted = false; let held = false; let receiptDone = false;
     let releaseGet; const getGate = new Promise(x => { releaseGet = x; });
     let getSeen; const getArrived = new Promise(x => { getSeen = x; });
     let failedSent; const getFailed = new Promise(x => { failedSent = x; });
     await page.route('**/api/workspace', async r => {
       if (r.request().method() === 'POST') { await r.fetch(); posted = true; return r.abort('connectionreset'); }
       // Risposta d'errore e non connessione interrotta: Chromium ripete da solo un GET interrotto, che allora riuscirebbe.
-      if (posted && !held) { held = true; getSeen(); await getGate; await r.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"Lettura PROVA non riuscita."}' }); return failedSent(); }
+      if (posted && receiptDone && !held) { held = true; getSeen(); await getGate; await r.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"Lettura PROVA non riuscita."}' }); return failedSent(); }
       return r.continue();
     });
+    await page.route('**/api/workspace/receipt**', async r => { const response = await r.fetch(); receiptDone = true; await r.fulfill({ response }); });
     page.once('dialog', d => void d.accept()); await box().click();
     await getArrived;
+    await page.unroute('**/api/workspace/receipt**');
     await verifyButton().click();
     assert.equal(await checkedWithin(true, 3_000), true, '«Verifica sul server»: casella spuntata');
     for (let t = 0; t < 3_000 && await verifyButton().count(); t += 100) await page.waitForTimeout(100);
@@ -341,6 +360,7 @@ log('area di carico della produzione scelta in Configurazione');
     releaseGet(); await getFailed; await page.waitForTimeout(1_000);
     assert.equal(await page.evaluate(() => { window.__riquadroObs.disconnect(); return window.__riquadro; }), false, 'la rilettura vecchia fallita non riapre il riquadro, neanche per un momento');
     assert.equal(await verifyButton().count(), 0, 'la rilettura vecchia fallita non riapre il riquadro');
+    assert.equal(await page.getByText('Accensione salvata sul server, ma la pagina non si è aggiornata').count(), 0, 'nessun messaggio di pagina non aggiornata');
     assert.equal(await toVerify.count(), 0);
     await page.unroute('**/api/workspace');
     await box().click(); await offOnServer();
@@ -362,11 +382,128 @@ log('area di carico della produzione scelta in Configurazione');
     for (let t = 0; t < 3_000 && await verifyButton().count(); t += 100) await page.waitForTimeout(100);
     assert.equal(await verifyButton().count(), 0, 'spegnimento salvato: l’accensione in sospeso si chiude');
     page.once('dialog', d => void d.accept()); await box().click();
-    await page.waitForFunction(async () => (await (await fetch('/api/workspace')).json()).state.settings.labelPrint === 'automatica', null, { timeout: 5_000 });
+    await serverUntil(st => st.state.settings.labelPrint === 'automatica', 'accesa sul server');
     assert.equal(await checkedWithin(true, 3_000), true, 'accesa al primo clic');
     assert.equal(await page.getByText('Operazione già registrata: nessun doppione.').count(), 0);
     await box().click(); await offOnServer();
     log('accensione in sospeso superata dallo spegnimento: si chiude, la riaccensione al primo clic accende');
+  }
+  // Accensione salvata ma rimasta in sospeso (risposta e verifica automatica perse), poi pagina aggiornata: casella spuntata.
+  const pendingOn = async () => {
+    let first = true;
+    await page.route('**/api/workspace', async r => { if (r.request().method() !== 'POST' || !first) return r.continue(); first = false; await r.fetch(); await r.abort('connectionreset'); });
+    let tried; const receiptTried = new Promise(x => { tried = x; });
+    await page.route('**/api/workspace/receipt**', r => { if (r.request().method() !== 'GET') return r.continue(); tried(); return r.abort('connectionreset'); });
+    page.once('dialog', d => void d.accept()); await box().click();
+    await verifyButton().waitFor({ timeout: 5_000 });
+    // La verifica automatica della ricevuta è partita ed è fallita: dopo lo sblocco non può più chiudere il riquadro da sola.
+    await receiptTried; await page.waitForTimeout(300);
+    await page.unroute('**/api/workspace/receipt**'); await page.unroute('**/api/workspace');
+    await page.getByRole('button', { name: 'Aggiorna dati' }).click();
+    assert.equal(await checkedWithin(true, 3_000), true, 'pagina aggiornata: casella spuntata');
+    assert.equal(await verifyButton().count(), 1, 'l’accensione resta in sospeso');
+  };
+  const onAtFirstClick = async () => {
+    page.once('dialog', d => void d.accept()); await box().click();
+    await serverUntil(st => st.state.settings.labelPrint === 'automatica', 'accesa al primo clic');
+    assert.equal(await checkedWithin(true, 3_000), true, 'accesa al primo clic');
+    assert.equal(await page.getByText('Operazione già registrata: nessun doppione.').count(), 0);
+    await box().click(); await offOnServer();
+  };
+  // 40h (S3, rilettura). Spegnimento arrivato al server con la risposta persa e rilettura riuscita: l'accensione in sospeso si chiude.
+  {
+    await pendingOn();
+    let first = true;
+    await page.route('**/api/workspace', async r => { if (r.request().method() !== 'POST' || !first) return r.continue(); first = false; await r.fetch(); await r.abort('connectionreset'); });
+    await box().click();
+    await page.getByText('Stampa automatica delle etichette spenta').first().waitFor({ timeout: 5_000 });
+    await serverUntil(st => st.state.settings.labelPrint === 'spenta' || st.state.settings.labelPrint === undefined, 'spenta sul server');
+    for (let t = 0; t < 3_000 && await verifyButton().count(); t += 100) await page.waitForTimeout(100);
+    assert.equal(await verifyButton().count(), 0, 'spegnimento riletto: l’accensione in sospeso si chiude');
+    await page.unroute('**/api/workspace');
+    await onAtFirstClick();
+    log('spegnimento con la risposta persa e la rilettura spenta: l’accensione in sospeso si chiude, la riaccensione al primo clic accende');
+  }
+  // 40i (S3, «già spenta»). Primo spegnimento salvato ma senza conferma (letture bloccate), secondo clic con le letture
+  //      ancora bloccate: 409 «già spenta», l'accensione in sospeso si chiude; poi accesa al primo clic.
+  {
+    await pendingOn();
+    let first = true;
+    await page.route('**/api/workspace', async r => {
+      if (r.request().method() === 'POST') { if (!first) return r.continue(); first = false; await r.fetch(); return r.abort('connectionreset'); }
+      // Risposta d'errore e non connessione interrotta: Chromium ripete da solo un GET interrotto.
+      return r.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"Lettura PROVA non riuscita."}' });
+    });
+    await box().click();
+    await page.getByText(/Spegnimento della stampa automatica non confermato/).first().waitFor({ timeout: 5_000 });
+    await serverUntil(st => st.state.settings.labelPrint === 'spenta' || st.state.settings.labelPrint === undefined, 'spenta sul server');
+    assert.equal(await verifyButton().count(), 1, 'spegnimento non confermato: l’accensione resta in sospeso');
+    await box().click();
+    await page.getByText('Stampa automatica delle etichette già spenta').first().waitFor({ timeout: 5_000 });
+    for (let t = 0; t < 3_000 && await verifyButton().count(); t += 100) await page.waitForTimeout(100);
+    assert.equal(await verifyButton().count(), 0, '«già spenta»: l’accensione in sospeso si chiude');
+    await page.unroute('**/api/workspace');
+    await page.getByRole('button', { name: 'Aggiorna dati' }).click();
+    assert.equal(await checkedWithin(false, 3_000), false);
+    await onAtFirstClick();
+    log('secondo spegnimento con risposta «già spenta» (409): l’accensione in sospeso si chiude, la riaccensione al primo clic accende');
+  }
+  // 40j (S1). «Verifica sul server» con la ricevuta trattenuta e «Ripeti» con il POST trattenuto: la ricevuta dice salvata
+  //      mentre «Ripeti» è in corso, il POST poi si interrompe: il riquadro resta; «Aggiorna dati» lo chiude con «Salvato».
+  {
+    await pendingOn();
+    let releaseReceipt; const receiptGate = new Promise(x => { releaseReceipt = x; });
+    let receiptSeen; const receiptArrived = new Promise(x => { receiptSeen = x; });
+    let receiptSent; const receiptDone = new Promise(x => { receiptSent = x; });
+    await page.route('**/api/workspace/receipt**', async r => { if (r.request().method() !== 'GET') return r.continue(); receiptSeen(); await receiptGate; const response = await r.fetch(); await r.fulfill({ response }); receiptSent(); });
+    let releasePost; const postGate = new Promise(x => { releasePost = x; });
+    let postSeen; const postArrived = new Promise(x => { postSeen = x; });
+    await page.route('**/api/workspace', async r => { if (r.request().method() !== 'POST') return r.continue(); postSeen(); await postGate; await r.abort('connectionreset'); });
+    await verifyButton().click();
+    await receiptArrived;
+    await page.getByRole('button', { name: 'Ripeti la stessa operazione' }).click();
+    await postArrived;
+    const reread = page.waitForResponse(r => r.url().endsWith('/api/workspace') && r.request().method() === 'GET' && r.ok());
+    releaseReceipt(); await receiptDone; await reread; await page.waitForTimeout(300);
+    releasePost();
+    await verifyButton().waitFor({ timeout: 3_000 });
+    await page.unroute('**/api/workspace'); await page.unroute('**/api/workspace/receipt**');
+    await page.getByRole('button', { name: 'Aggiorna dati' }).click();
+    for (let t = 0; t < 3_000 && await verifyButton().count(); t += 100) await page.waitForTimeout(100);
+    assert.equal(await verifyButton().count(), 0, '«Aggiorna dati»: riquadro chiuso');
+    await page.getByText(/^Salvato/).first().waitFor({ timeout: 3_000 });
+    assert.equal(await checkedWithin(true, 3_000), true);
+    await box().click(); await offOnServer();
+    log('verifica salvata mentre «Ripeti» è in corso e poi interrotto: il riquadro resta; «Aggiorna dati» lo chiude con «Salvato»');
+  }
+  // 40k (S1). Verifica automatica con la ricevuta trattenuta; intanto pagina aggiornata e spegnimento riuscito (l'accensione
+  //      in sospeso si chiude). La ricevuta arriva dopo con un errore: niente «da verificare» né messaggio d'errore.
+  {
+    let first = true;
+    await page.route('**/api/workspace', async r => { if (r.request().method() !== 'POST' || !first) return r.continue(); first = false; await r.fetch(); await r.abort('connectionreset'); });
+    let releaseReceipt; const receiptGate = new Promise(x => { releaseReceipt = x; });
+    let receiptSeen; const receiptArrived = new Promise(x => { receiptSeen = x; });
+    let receiptSent; const receiptDone = new Promise(x => { receiptSent = x; });
+    await page.route('**/api/workspace/receipt**', async r => { if (r.request().method() !== 'GET') return r.continue(); receiptSeen(); await receiptGate; await r.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"Ricevuta PROVA non disponibile."}' }); receiptSent(); });
+    page.once('dialog', d => void d.accept()); await box().click();
+    await receiptArrived;
+    await page.unroute('**/api/workspace');
+    await page.getByRole('button', { name: 'Aggiorna dati' }).click();
+    assert.equal(await checkedWithin(true, 3_000), true, 'pagina aggiornata: casella spuntata');
+    await box().click(); await offOnServer();
+    for (let t = 0; t < 3_000 && await verifyButton().count(); t += 100) await page.waitForTimeout(100);
+    assert.equal(await verifyButton().count(), 0, 'spegnimento salvato: l’accensione in sospeso si chiude');
+    releaseReceipt(); await receiptDone; await page.waitForTimeout(500);
+    const noTrace = async () => {
+      assert.equal(await toVerify.count(), 0, 'niente «da verificare»');
+      assert.equal(await page.getByText(/Ricevuta PROVA non disponibile|Verifica dell’operazione sospesa non riuscita/).count(), 0, 'nessun messaggio d’errore della verifica vecchia');
+      assert.equal(await verifyButton().count(), 0);
+    };
+    await noTrace();
+    await page.unroute('**/api/workspace/receipt**');
+    await page.getByRole('button', { name: 'Aggiorna dati' }).click(); await page.waitForTimeout(500);
+    await noTrace();
+    log('ricevuta trattenuta e arrivata con un errore dopo lo spegnimento riuscito: nessuna traccia, anche dopo «Aggiorna dati»');
   }
   // 42. Una lettura partita prima dello spegnimento e arrivata dopo non riaccende la casella.
   page.once('dialog', d => void d.accept()); await box().click();

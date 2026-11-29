@@ -6,7 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { activeSession, applyAction, initialState, labelJobDue, type Action, type LabelTemplate, type State } from '../lib/domain.ts';
-import { LATE_WARNING_TEXT, QUEUE_SILENT_TEXT, QUEUE_SUSPECT_TEXT, SWITCHED_OFF_TEXT, hhmm, labelProgress, labelRetrying, lastJobView, sessionLabelLine } from '../lib/label-line.ts';
+import { LATE_WARNING_TEXT, QUEUE_SILENT_TEXT, QUEUE_SUSPECT_TEXT, SWITCHED_OFF_TEXT, hhmm, labelProgress, labelRetrying, lastJobView, lateWarningText, sessionLabelLine, switchOnWarning } from '../lib/label-line.ts';
 import type { LivePrinter } from '../lib/live.ts';
 import { loadRoute, setEnv, sqliteDb } from './helpers/d1.ts';
 
@@ -325,4 +325,97 @@ test('ponte muto con l’ultima modalità anteprima, prima di notAfter: non stam
   // Dopo notAfter come prima.
   assert.deepEqual(labelProgress(run.label!, run, s, printer({ mode: 'anteprima' }), AFTER, true, true), { text: 'ponte non risponde e invio scaduto: stampare da ZebraDesigner (IDENT. 63/1).', tone: 'amber' });
   assert.deepEqual(labelProgress(run.label!, run, s, printer({ mode: 'anteprima' }, { id: due.id, result: 'errore', message: ENOENT }), AFTER, true, true), { text: 'stampa del ponte in anteprima sul PC: stampare da ZebraDesigner (IDENT. 63/1).', tone: 'amber' });
+});
+
+test('ora scritta per eccesso al minuto: «fino alle» e «non prima delle» mai prima della scadenza vera (NUOVO-LINEA-ORA)', () => {
+  assert.equal(hhmm('2026-11-30T08:10:37.000Z'), '09:11');
+  assert.equal(hhmm('2026-11-30T08:10:00.000Z'), '09:10');
+  assert.equal(hhmm('2026-11-30T08:10:00.001Z'), '09:11');
+  assert.equal(hhmm('non è un’ora'), '—');
+  // Riga a stampa spenta con un invio che scade a 08:10:37Z: mai «prima delle 09:10».
+  const s = running(); const run = activeSession(s)!;
+  const job = { ...run.label!.jobs[0], notAfter: '2026-11-28T08:10:37.000Z' };
+  const off = act(s, { type: 'settings.update', settings: { labelPrint: 'spenta' } }); const offRun = activeSession(off)!;
+  offRun.label!.jobs = [job];
+  const l = labelProgress(offRun.label!, offRun, off, printer({}, { id: job.id, result: 'errore', message: 'RIFIUTATA: coda occupata' }), BEFORE, true);
+  assert.match(l.text, /prima delle 09:11 con questa lavorazione aperta/);
+  assert.doesNotMatch(l.text, /09:10/);
+});
+
+test('avviso «forse stampata in ritardo» con la sua ora e i 30 minuti (NUOVO-L6-AVVISO-VECCHIO)', () => {
+  const t = lateWarningText({ at: '2026-11-30T08:01:02.000Z' })!;
+  assert.ok(t.startsWith(LATE_WARNING_TEXT), t);
+  assert.match(t, /avviso delle 09:01:02/);
+  assert.match(t, /resta 30 minuti, anche dopo un’etichetta uscita\)$/);
+  for (const at of [null, 'non è un’ora']) {
+    const n = lateWarningText({ at })!;
+    assert.ok(n.startsWith(LATE_WARNING_TEXT) && /30 minuti/.test(n), n);
+    assert.doesNotMatch(n, /avviso delle|01:00|\d{2}:\d{2}/, n);
+  }
+  assert.equal(lateWarningText(null), null);
+  assert.equal(lateWarningText(undefined), null);
+});
+
+test('stampa spenta e ponte muto con un invio non chiuso: guardare l’applicatore, non «Ultima etichetta» (LINEA-L1-PONTE-MUTO)', () => {
+  const s = running(); const run = activeSession(s)!; const due = labelJobDue(s, run.label)!;
+  const off = act(s, { type: 'settings.update', settings: { labelPrint: 'spenta' } }); const offRun = activeSession(off)!;
+  const p = printer({}, { id: due.id, result: 'errore', message: 'RIFIUTATA: coda occupata' });
+  const muted = sessionLabelLine(offRun, off, p, BEFORE, true, true)!;
+  assert.equal(muted.tone, 'amber');
+  assert.match(muted.text, /sull’applicatore c’è l’etichetta con IDENT\. 63\/1 e lotto/);
+  assert.match(muted.text, /Non riaccendere la stampa automatica prima delle/);
+  assert.doesNotMatch(muted.text, /Ultima etichetta/);
+  assert.doesNotMatch(muted.text, PRINT_NOW);
+  assert.ok(muted.text.startsWith(SWITCHED_OFF_TEXT));
+  // Ponte che risponde: la riga di prima.
+  assert.match(sessionLabelLine(offRun, off, p, BEFORE, true, false)!.text, /Prima aspettare 2 minuti dallo spegnimento e guardare «Ultima etichetta»/);
+});
+
+test('stampa spenta e catalogo poi cambiato: riaccesa non ripartirebbe, niente «Non riaccendere» (LINEA-L1-CATALOGO)', () => {
+  const s = running(); const run = activeSession(s)!; const due = labelJobDue(s, run.label)!;
+  const off = act(s, { type: 'settings.update', settings: { labelPrint: 'spenta' } });
+  const re = act(off, { type: 'labels.import', labels: [{ ...catalog[0], zplSha256: 'c'.repeat(64) }] }); const reRun = activeSession(re)!;
+  const p = printer({}, { id: due.id, result: 'errore', message: 'RIFIUTATA: coda occupata' });
+  const l = labelProgress(reRun.label!, reRun, re, p, BEFORE, true);
+  assert.deepEqual(l, { text: `${SWITCHED_OFF_TEXT} Prima aspettare 2 minuti dallo spegnimento e guardare «Ultima etichetta»: il ponte può avere già in invio questa etichetta.`, tone: 'amber' });
+  assert.doesNotMatch(l.text, /Non riaccendere/);
+  // Catalogo giusto: la riga con «Non riaccendere».
+  const offRun = activeSession(off)!;
+  assert.match(labelProgress(offRun.label!, offRun, off, p, BEFORE, true).text, /Non riaccendere la stampa automatica prima delle/);
+});
+
+test('stampa spenta e IDENT. cambiato: l’esito del vecchio invio non conta (LINEA-L2-PROVA)', () => {
+  const s = running(); const run = activeSession(s)!; const due = labelJobDue(s, run.label)!;
+  const off = act(s, { type: 'settings.update', settings: { labelPrint: 'spenta' } });
+  const one = act(off, { type: 'production.ident', sessionId: run.id, ident: '64/1' }, '2026-11-28T08:01:00.000Z');
+  const back = act(one, { type: 'production.ident', sessionId: run.id, ident: '63/1' }, '2026-11-28T08:01:30.000Z');
+  for (const st of [one, back]) {
+    const r = activeSession(st)!;
+    assert.equal(r.label!.jobs.length, 1, 'un solo invio');
+    for (const result of ['inviata', 'incerta']) {
+      const job = { id: due.id, result, message: result === 'incerta' ? 'ESITO INCERTO: risposta non riconosciuta' : null };
+      assert.deepEqual(labelProgress(r.label!, r, st, printer({}, job), BEFORE, true), { text: SWITCHED_OFF_TEXT, tone: 'info' }, `${r.label!.ident} ${result}`);
+    }
+  }
+});
+
+test('conferma dell’accensione: solo con un invio che tornerebbe valido, sull’ora data (CONF-CONFERMA-ORA)', () => {
+  const s = running(); const run = activeSession(s)!; const due = labelJobDue(s, run.label)!;
+  const off = act(s, { type: 'settings.update', settings: { labelPrint: 'spenta' } });
+  const before = Date.parse(BEFORE); const after = Date.parse(AFTER);
+  assert.equal(switchOnWarning(off, before), `C’è una lavorazione aperta con un invio valido fino alle ${hhmm(due.notAfter)}: accendendo ora il ponte può stamparlo. Se l’etichetta è già stata stampata da ZebraDesigner, non accendere prima di quell’ora.`);
+  assert.match(switchOnWarning(off, before), /fino alle \d{2}:\d{2}:/);
+  assert.equal(switchOnWarning(off, after), '');
+  assert.equal(switchOnWarning(off, Date.parse(due.notAfter)), '', 'alla scadenza esatta non vale più');
+  // IDENT. cambiato a stampa spenta, modello tolto dal catalogo, lavorazione chiusa: niente avviso.
+  assert.equal(switchOnWarning(act(off, { type: 'production.ident', sessionId: run.id, ident: '64/1' }), before), '');
+  assert.equal(switchOnWarning(act(off, { type: 'labels.import', labels: [{ ...catalog[0], codes: ['C2'] }] }), before), '');
+  assert.equal(switchOnWarning(act(off, { type: 'production.close', sessionId: run.id, override: 'Prova etichette', cartons: 0 }), before), '');
+  // Lavorazione con la stampa automatica spenta per lei (file .nlbl diverso): niente avviso.
+  const closed = act(s, { type: 'production.close', sessionId: run.id, override: 'Prova etichette', cartons: 0 });
+  const mism = act(closed, { type: 'production.start', code: 'C1', operator: 'Operatore prova', ident: 'G1', counting: 'device', labelId: 'prova-cornetto', labelFileSha256: 'c'.repeat(64) });
+  assert.equal(activeSession(mism)!.label!.auto, false);
+  assert.equal(switchOnWarning(mism, before), '');
+  // Decide solo l'ora passata (quella del server se c'è): un browser avanti non conta.
+  assert.notEqual(switchOnWarning(off, before), '');
 });
