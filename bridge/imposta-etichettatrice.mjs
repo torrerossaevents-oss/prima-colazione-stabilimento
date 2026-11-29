@@ -13,7 +13,7 @@ import { constants, copyFileSync, existsSync, realpathSync, renameSync, rmSync, 
 import { dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { loadPlantConfig, readTextFile, validatePrinter } from './core/config.mjs';
+import { loadPlantConfig, readJsonFile, validatePrinter } from './core/config.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -25,8 +25,7 @@ export function normalizeDir(text) {
 }
 
 export function setPrinterBlock(file, { modo, cartella, coda }, stamp = new Date()) {
-  const raw = readTextFile(file);
-  const input = JSON.parse(raw);
+  const input = readJsonFile(file);
   if (input.mode !== 'impianto') throw new Error('ponte.local.json non è in modalità impianto: non lo modifico.');
   const before = input.printer ?? {};
   const dirText = cartella === undefined ? before.templatesDir : normalizeDir(cartella);

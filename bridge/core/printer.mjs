@@ -26,16 +26,22 @@ import { composeLabel, zplFileAccepted } from './zpl.mjs';
 const DONE_KEPT = 200;
 /** Esiti di stampa-raw.ps1 dopo i quali un'etichetta del ponte può essere ancora ferma nella coda di Windows. */
 export const QUEUE_SUSPECT = /CODA BLOCCATA|Nessuna risposta/;
-export const QUEUE_SUSPECT_MESSAGE = 'Un’etichetta del ponte può essere ferma nella coda di Windows: toglierla prima di accendere la Zebra.';
-const LATE_SHOW_MS = 30 * 60_000;
+export const QUEUE_SUSPECT_MESSAGE = 'Un’etichetta del ponte può essere ferma nella coda di Windows: toglierla e non accendere la Zebra finché c’è un lavoro del ponte, anche «Eliminazione in corso».';
+export const LATE_SHOW_MS = 30 * 60_000;
 export const LATE_MESSAGE = 'Un’etichetta del ponte è sparita dalla coda senza conferma: forse stampata in ritardo. Controllare l’etichetta sull’applicatore.';
 /** Tempo massimo di un invio con attesa della coda e conferma della rimozione (avvio di PowerShell lento su Windows). */
 export const sendTimeout = config => Math.max(config.sendTimeoutMs ?? 20_000, 20_000) + (config.queueWaitMs ?? 15_000) + 25_000;
 const PS1 = fileURLToPath(new URL('../stampa-raw.ps1', import.meta.url));
 
-/** Invio con PowerShell e winspool.drv (stessa strada di ZebraDesigner). Asincrono, con tempo massimo. */
-export function powershellSender({ action, queue, file, waitMs, timeoutMs, onChild }) {
-  const args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', PS1, '-Azione', action, '-Coda', queue, ...(file ? ['-File', file] : []), ...(waitMs ? ['-AttesaSecondi', String(Math.round(waitMs / 1000))] : [])];
+/**
+ * Invio con PowerShell e winspool.drv (stessa strada di ZebraDesigner). Asincrono, con tempo massimo.
+ * readOnly (solo per «Stato»): la coda si legge e basta, nessun lavoro del ponte viene tolto (-SoloLettura, dal ponte 1.4.4).
+ */
+export function powershellArgs({ action, queue, file, waitMs, readOnly }) {
+  return ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', PS1, '-Azione', action, '-Coda', queue, ...(file ? ['-File', file] : []), ...(waitMs ? ['-AttesaSecondi', String(Math.round(waitMs / 1000))] : []), ...(readOnly && action === 'Stato' ? ['-SoloLettura'] : [])];
+}
+export function powershellSender({ action, queue, file, waitMs, timeoutMs, readOnly, onChild }) {
+  const args = powershellArgs({ action, queue, file, waitMs, readOnly });
   return new Promise(resolve => {
     const child = execFile('powershell.exe', args, { timeout: timeoutMs, windowsHide: true, killSignal: 'SIGKILL' }, (error, stdout, stderr) => {
       const message = String(stdout || stderr || error?.message || '').trim().split(/\r?\n/).filter(Boolean).at(-1) ?? '';
@@ -75,7 +81,8 @@ export class LabelPrinter {
     // finché un controllo di stato non trova la coda senza lavori del ponte.
     this.queueSuspect = store.getState('labelQueueSuspect') ?? null;
     this.lastSentAt = store.getState('labelLastSentAt') ?? null;
-    // Etichetta forse stampata in ritardo (sparita dalla coda senza rimozione confermata): avviso fino al prossimo invio riuscito.
+    // Etichetta forse stampata in ritardo (sparita dalla coda senza rimozione confermata): avviso a parte (lateWarning, dal ponte
+    // 1.4.4) che non cambia state e message; resta 30 minuti o fino al prossimo invio riuscito, poi si azzera anche nello stato salvato.
     this.lateWarning = store.getState('labelLateWarning') ?? null;
     this.closing = false;
     // Invio interrotto (ponte chiuso o PC spento durante l'invio): l'esito non si conosce, vale «non stampata».
@@ -100,8 +107,15 @@ export class LabelPrinter {
     if (!this.lateWarning && value) this.log('ALLARME', LATE_MESSAGE);
     this.lateWarning = value; this.store.setState('labelLateWarning', value);
   }
+  #lateActive() { return Boolean(this.lateWarning) && this.now() - Date.parse(this.lateWarning.at ?? '') < LATE_SHOW_MS; }
   /** Chiamata a ogni ciclo del ponte, anche con il gestionale non raggiungibile: solo il controllo di stato, mai una stampa. */
-  tick() { try { if (this.config.mode !== 'spenta' && !this.stopped && !this.closing) this.#maybeCheck(); } catch (error) { this.log('ERRORE', `Etichettatrice: ${error.message}`); } }
+  tick() {
+    try {
+      // Avviso «forse stampata in ritardo» scaduto (30 minuti): si azzera anche nello stato salvato, così un caso nuovo riscrive l'ALLARME.
+      if (this.lateWarning && !this.#lateActive()) this.#setLate(null);
+      if (this.config.mode !== 'spenta' && !this.stopped && !this.closing) this.#maybeCheck();
+    } catch (error) { this.log('ERRORE', `Etichettatrice: ${error.message}`); }
+  }
 
   /** Ora del gestionale stimata: le scadenze degli invii sono in ora del server. */
   serverNow() { return this.now() + this.skewMs; }
@@ -130,9 +144,10 @@ export class LabelPrinter {
   status() {
     // Avviso fisso anche in anteprima: un'etichetta di un invio precedente può essere ancora nella coda.
     const suspect = Boolean(this.queueSuspect) && this.config.mode !== 'spenta';
-    // L'avviso «forse stampata in ritardo» resta 30 minuti (o fino a un invio riuscito): serve a guardare l'applicatore, non dura per sempre.
-    const late = !suspect && Boolean(this.lateWarning) && this.config.mode !== 'spenta' && this.now() - Date.parse(this.lateWarning.at ?? '') < LATE_SHOW_MS;
-    return { mode: this.config.mode, state: suspect ? 'non-raggiungibile' : late ? 'errore' : this.state, message: suspect ? QUEUE_SUSPECT_MESSAGE : late ? LATE_MESSAGE : this.message, templates: this.templates, lastJob: this.lastJob, lastSentAt: this.lastSentAt, queueSuspect: suspect ? { at: this.queueSuspect.at ?? null } : null };
+    // L'avviso «forse stampata in ritardo» è un campo a parte (dal ponte 1.4.4): non nasconde state e message, resta 30 minuti
+    // (o fino a un invio riuscito) e serve a guardare l'applicatore.
+    const late = this.config.mode !== 'spenta' && this.#lateActive();
+    return { mode: this.config.mode, state: suspect ? 'non-raggiungibile' : this.state, message: suspect ? QUEUE_SUSPECT_MESSAGE : this.message, templates: this.templates, lastJob: this.lastJob, lastSentAt: this.lastSentAt, queueSuspect: suspect ? { at: this.queueSuspect.at ?? null } : null, lateWarning: late ? { at: this.lateWarning.at ?? null } : null };
   }
 
   /** Chiamata dal ciclo con la lavorazione attiva del gestionale. Sincrona: non legge file e non stampa. */
@@ -142,7 +157,7 @@ export class LabelPrinter {
       this.latestJobId = session?.label?.job?.id ?? null;
       const st = Date.parse(serverTime ?? '');
       if (Number.isFinite(st)) this.skewMs = st - this.now();
-      this.#maybeCheck();
+      // Niente controllo di stato da qui: lo avvia tick() a ogni ciclo, e un invio non parte mentre un controllo è in corso.
       const label = session?.label; const job = label?.job;
       if (!job || typeof job.id !== 'string' || this.done.has(job.id) || this.current === job.id || this.queue.some(q => q.job.id === job.id)) return;
       if (!(Date.parse(job.notAfter) > this.serverNow())) {
@@ -157,7 +172,9 @@ export class LabelPrinter {
   }
 
   #kick() {
-    if (this.busy) return;
+    // Invio e controllo di stato non si incrociano mai (dal ponte 1.4.4): l'invio aspetta la fine del controllo in corso,
+    // che lo fa partire dal suo finally. Scadenza e «ultimo invio» si ricontrollano comunque subito prima dell'invio.
+    if (this.busy || this.checking || this.stopped || this.closing) return;
     this.busy = true;
     this.idle = (async () => {
       try { while (this.queue.length && !this.stopped) { const item = this.queue.shift(); this.current = item.job.id; try { await this.#print(item); } finally { this.current = null; } } }
@@ -211,7 +228,11 @@ export class LabelPrinter {
         // qualsiasi altro errore (ESITO INCERTO, ERRORE generico, nessuna risposta) = non si sa se è uscita.
         const uncertain = /ESITO INCERTO|Nessuna risposta/.test(result.message) || !/NON RAGGIUNGIBILE/.test(result.message);
         this.#setSendState(uncertain ? 'incerta' : 'non-raggiungibile');
-        if (QUEUE_SUSPECT.test(result.message) || /risposta non riconosciuta/.test(result.message)) this.#setSuspect({ id: job.id, at: new Date(this.now()).toISOString() });
+        // Avviso fisso per ogni esito dopo l'avvio che non sia «tolta dalla coda, NON stampata» (rimozione confermata): il lavoro
+        // può essere ancora in coda. Lo toglie il primo controllo di stato che trova la coda senza lavori del ponte.
+        if (!/tolta dalla coda, NON stampata/.test(result.message)) this.#setSuspect({ id: job.id, at: new Date(this.now()).toISOString() });
+        // Sparita dalla coda senza rimozione confermata: forse stampata in ritardo (stesso avviso del controllo di stato).
+        if (/forse stampata in ritardo/.test(result.message)) this.#setLate({ at: new Date(this.now()).toISOString() });
         this.state = uncertain ? 'errore' : this.sendState;
         this.message = String(result.message).slice(0, 200);
         const error = new Error(result.message);
@@ -226,9 +247,14 @@ export class LabelPrinter {
       this.log('INFO', `Etichetta ${job.id} inviata alla coda «${this.config.queue}» (lotto ${label.lotText}, scadenza ${label.expiryText}, IDENT. ${job.ident}).`);
     } catch (error) {
       if (this.stopped) return;
-      // Errore imprevisto dopo l'avvio dell'invio (per esempio il processo non parte): non stampata, niente «in invio» appeso.
-      // Errore imprevisto dopo l'avvio dell'invio: non si sa se l'etichetta è uscita, quindi «incerta».
-      if (sent && !error.result) { error.result = 'incerta'; if (this.sendState === 'ok' || this.sendState === null) { this.#setSendState('incerta'); this.state = 'errore'; this.message = String(error.message).slice(0, 200); } }
+      // Errore imprevisto dopo l'avvio dell'invio (per esempio il processo non parte): non si sa se l'etichetta è uscita, quindi
+      // «incerta» in tutti e due i riquadri, qualunque fosse l'esito dell'invio precedente, e avviso fisso finché la coda non è
+      // senza lavori del ponte. Niente «in invio» appeso.
+      if (sent && !error.result) {
+        error.result = 'incerta';
+        this.#setSendState('incerta'); this.state = 'errore'; this.message = String(error.message).slice(0, 200);
+        this.#setSuspect({ id: job.id, at: new Date(this.now()).toISOString() });
+      }
       if (sent) this.store.setState('labelInFlight', null);
       this.#record(job, label, error.result ?? 'errore', String(error.message).slice(0, 200));
       // Un allarme per i rifiuti che si riprovano e uno per l'esito finale dopo l'invio: l'ultimo non viene nascosto dal primo.
@@ -245,40 +271,51 @@ export class LabelPrinter {
   /** Stato della stampante e numero dei modelli, al massimo ogni statusEveryMs; mai in attesa nel ciclo. */
   #maybeCheck() {
     const now = this.now();
-    // Mai durante un invio: il controllo di stato toglie lavori del ponte e non deve incrociarsi con l'attesa della coda.
+    // Mai durante un invio (e nessun invio durante un controllo, vedi #kick): il controllo di stato toglie lavori del ponte
+    // e non deve incrociarsi con l'attesa della coda.
     if (this.checking || this.stopped || this.busy || now - this.lastStatusAt < this.config.statusEveryMs) return;
     this.lastStatusAt = now;
     this.checking = true;
     void (async () => {
       try {
         this.templates = (await readdir(this.config.templatesDir)).filter(f => f.toLowerCase().endsWith('.zpl')).length;
-        if (this.config.mode !== 'automatica') {
+        const automatic = this.config.mode === 'automatica';
+        if (!automatic) {
           this.state = 'pronta'; this.message = null;
           // In anteprima la coda si legge solo per togliere l'avviso di un'etichetta ferma, se la coda è configurata.
           if (!this.queueSuspect || !this.config.queue) return;
         }
-        // Lo stato ora può togliere e ricontrollare lavori rimasti (fino a 5 s) dopo l'avvio di PowerShell: tempo largo.
-        const r = await this.#send({ action: 'Stato', queue: this.config.queue, waitMs: this.config.queueWaitMs, timeoutMs: Math.max(this.config.sendTimeoutMs ?? 20_000, 20_000) + 10_000 });
+        // In automatica lo stato può togliere e ricontrollare lavori del ponte rimasti (fino a 5 s) dopo l'avvio di PowerShell:
+        // tempo largo. In anteprima solo lettura (-SoloLettura): un lavoro fermo si toglie a mano con Annulla.
+        const r = await this.#send({ action: 'Stato', queue: this.config.queue, waitMs: this.config.queueWaitMs, readOnly: !automatic, timeoutMs: Math.max(this.config.sendTimeoutMs ?? 20_000, 20_000) + 10_000 });
         const queueReady = r.ok && /^PRONTA$/.test(r.message);
+        const removed = r.ok ? /tolte dalla coda (\d+)/.exec(r.message ?? '') : null;
+        if (removed) this.log('ALLARME', `Controllo di stato: tolte dalla coda di Windows ${removed[1]} etichette del ponte rimaste da un invio interrotto, non stampate. Guardare l’applicatore prima di far ripartire la linea.`);
         // Coda senza lavori del ponte (PRONTA, o «lavori del ponte 0»): l'avviso fisso dell'etichetta ferma si toglie.
         if (r.ok && this.queueSuspect && (queueReady || /lavori del ponte 0\b/.test(r.message))) this.#setSuspect(null);
         if (r.ok && /CODA BLOCCATA/.test(r.message)) this.#setSuspect({ id: this.queueSuspect?.id ?? null, at: new Date(this.now()).toISOString() });
         if (r.ok && /ESITO INCERTO/.test(r.message)) this.#setLate({ at: new Date(this.now()).toISOString() });
-        if (this.config.mode !== 'automatica') return;
+        if (!automatic) return;
+        // Esito incerto dell'ultima etichetta (dall'invio o da «Ultima etichetta»): i due riquadri dicono la stessa cosa.
+        const lastUncertain = this.sendState === 'incerta' || this.lastJob?.result === 'incerta';
         // La coda di Windows pronta non dice che la Zebra è accesa: vale l'esito dell'ultima etichetta inviata.
         if (queueReady && this.sendState === 'ok') { this.state = 'pronta'; this.message = null; }
-        else if (queueReady && this.sendState === 'incerta') { this.state = 'errore'; this.message = 'L’ultima etichetta ha un esito incerto (vedi «Ultima etichetta»): guardare l’applicatore prima di ristamparla. Si riprova con la prossima.'; }
+        else if (queueReady && lastUncertain) { this.state = 'errore'; this.message = 'L’ultima etichetta ha un esito incerto (vedi «Ultima etichetta»): guardare l’applicatore prima di ristamparla. Si riprova con la prossima.'; }
         else if (queueReady && this.sendState) { this.state = this.sendState; this.message = 'L’ultima etichetta non è stata stampata (vedi «Ultima etichetta»): controllare la Zebra e la coda di Windows. Si riprova con la prossima.'; }
         else if (queueReady) { this.state = 'da-verificare'; this.message = 'Coda di Windows libera; la stampante si conferma con la prima etichetta.'; }
         else {
-          // Etichette del ponte rimaste da un invio interrotto e tolte dalla coda: l'ultima non è stampata.
-          const removed = r.ok && /tolte dalla coda/.test(r.message);
-          if (removed) this.#setSendState('non-raggiungibile');
+          // Etichette del ponte rimaste da un invio interrotto e tolte dalla coda: non stampate. Se l'ultima etichetta ha un
+          // esito incerto resta «incerta»: l'applicatore va guardato lo stesso.
+          if (removed && !lastUncertain) this.#setSendState('non-raggiungibile');
           this.state = !r.ok || removed ? 'non-raggiungibile' : 'errore';
           this.message = (r.message || 'Stampante non disponibile.').slice(0, 200);
         }
       } catch (error) { this.state = 'errore'; this.message = `Cartella dei modelli non leggibile: ${error.code ?? error.message}`.slice(0, 200); }
-      finally { this.checking = false; }
+      finally {
+        this.checking = false;
+        // Un invio arrivato durante il controllo parte adesso (il ciclo non lo aspetta).
+        try { if (this.queue.length) this.#kick(); } catch (error) { this.log('ERRORE', `Etichettatrice: ${error.message}`); }
+      }
     })();
   }
 

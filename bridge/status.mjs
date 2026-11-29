@@ -7,6 +7,7 @@
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { LATE_MESSAGE, QUEUE_SUSPECT_MESSAGE } from './core/printer.mjs';
 
 const args = process.argv.slice(2);
 let mode = 'impianto'; let dataDir = null;
@@ -24,12 +25,15 @@ try {
   console.log(`Ultimo aggiornamento: ${s.aggiornato} (${ageS} s fa)${ageS > 90 ? '  ATTENZIONE: il servizio potrebbe essere fermo' : ''}`);
   console.log(`PLC raggiungibile: ${yes(s.plc.raggiungibile)}; ultima lettura ${s.plc.ultimaLettura ?? 'n.d.'}; cumulativo ${s.plc.cumulativo ?? 'n.d.'}${s.plc.errore ? `; errore: ${s.plc.errore}` : ''}`);
   console.log(`Gestionale raggiungibile: ${yes(s.gestionale.raggiungibile)}; ultimo contatto ${s.gestionale.ultimoContatto ?? 'n.d.'}${s.gestionale.tokenRifiutato ? '; TOKEN RIFIUTATO (401)' : ''}${s.gestionale.errore ? `; errore: ${s.gestionale.errore}` : ''}`);
+  if (s.gestionale.lavorazioneAttiva) console.log(`Lavorazione attiva sul gestionale: ${s.gestionale.lavorazioneAttiva.id}${s.lavorazione?.id === s.gestionale.lavorazioneAttiva.id ? '' : ' (non seguita dal ponte)'}`);
   console.log(s.lavorazione ? `Lavorazione seguita: ${s.lavorazione.id} (${s.lavorazione.stato}), ${s.lavorazione.cartoni} cartoni${s.lavorazione.anomalie.length ? `, anomalie: ${s.lavorazione.anomalie.join(', ')}` : ''}` : 'Nessuna lavorazione seguita.');
   console.log(`Eventi: ${s.coda['in-coda']} in coda, ${s.coda.confermato} confermati, ${s.coda['da-verificare']} da verificare.`);
   if (s.etichettatrice) {
     const e = s.etichettatrice;
     console.log(`Etichettatrice: ${e.modalita}${e.stato ? `, ${e.stato}` : ''}${e.messaggio ? ` — ${e.messaggio}` : ''}`);
-    if (e.etichettaFermaInCoda) console.log('ATTENZIONE: un’etichetta del ponte può essere ferma nella coda di Windows: toglierla prima di accendere la Zebra.');
+    // Stesse frasi del ponte e della pagina Linea (core/printer.mjs).
+    if (e.etichettaFermaInCoda) console.log(`ATTENZIONE: ${QUEUE_SUSPECT_MESSAGE}`);
+    if (e.etichettaForseInRitardo) console.log(`ATTENZIONE: ${LATE_MESSAGE} (dalle ${e.etichettaForseInRitardo.at ?? 'n.d.'}, ora UTC)`);
   }
   console.log(`Scritture sul LOGO!: ${s.scrittureAbilitate ? 'abilitate' : 'disabilitate'}. Ultimo heartbeat inviato: ${s.ultimoHeartbeatInviato ?? 'n.d.'}`);
   console.log(`Log: ${join(dataDir, 'log', 'ponte.log')}`);

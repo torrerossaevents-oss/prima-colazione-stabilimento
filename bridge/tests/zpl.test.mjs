@@ -105,3 +105,13 @@ test('caratteri UTF-8 diretti sotto ^CI28 e IDENT. nella stessa scritta: compost
   const inline = FILE.replace('^FT1180,54^A0I,48,48^FH\\^CI28^FDIDENT.^FS^CI27\r\n^FT1056,54^A0I,48,48^FH\\^CI28^FD63/1^FS^CI27', '^FT1180,54^A0I,48,48^FH\\^CI28^FDIDENT. 63/1^FS^CI27');
   assert.ok(composeLabel(inline, { lotText: '261128', expiryText: '28/11/2027', ident: '66 PAST.' }).includes('^FDIDENT. 66 PAST.^FS'));
 });
+
+test('1.4.4: durata dall’orologio solo con quattro valori interi scritti (^SO2,mesi,giorni,anni)', () => {
+  const withSo = so => analyzeTemplate(FILE.replace('^SO2,0,0,1,0,0,0', so)).clockOffset;
+  assert.deepEqual(withSo('^SO2,3,0,1,0,0,0'), { months: 15, days: 0 });
+  assert.deepEqual(withSo('^SO2,0,0,1'), { months: 12, days: 0 });
+  assert.equal(withSo('^SO2'), null);
+  assert.equal(withSo('^SO2,,,'), null, 'un valore vuoto non vale 0');
+  assert.equal(withSo('^SO2,1.5,0,1'), null);
+  assert.equal(withSo('^SO3,0,0,1'), null, 'solo l’orologio secondario');
+});
