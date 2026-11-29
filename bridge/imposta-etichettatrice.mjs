@@ -71,7 +71,7 @@ if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(f
     console.log(`Etichettatrice impostata (riletta dal file): modo ${p.mode}, cartella ${p.templatesDir ?? 'nessuna'}, coda ${p.queue ? `«${p.queue}»` : 'nessuna'}.`);
     if (p.mode !== 'spenta' && !p.queue) console.log('ATTENZIONE: nessuna coda di Windows. In anteprima va bene; per la prova di stampa e per «automatica» serve «TERMICO DIRETTO».');
     console.log(`Copia del file di prima: ${backup}`);
-    console.log('Ora riavviare il ponte: nel log deve comparire «Avvio servizio ponte … Etichettatrice: ' + p.mode + '».');
+    console.log('Ora riavviare il ponte: in bridge\\data\\impianto\\log\\ponte.log deve comparire «Avvio servizio ponte … Etichettatrice: ' + p.mode + '» (ora UTC).');
   } catch (error) {
     console.error(`NON MODIFICATO: ${error.message}`);
     process.exitCode = 1;
