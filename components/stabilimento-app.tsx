@@ -428,8 +428,10 @@ export default function StabilimentoApp() {
         }
         // Un'accensione in sospeso è superata dallo spegnimento confermato (salvato, già spenta o riletta spenta): si chiude,
         // così una nuova accensione usa un identificativo nuovo (con quello vecchio il server risponderebbe «già registrata»
-        // e la stampa resterebbe spenta). Non mentre un altro invio è in corso.
-        const closeSupersededOn = () => { if (retry.current?.key === LABEL_PRINT_ON_KEY && !sending.current) { clearPending(); setSaveStatus({ kind: 'saved', at: nowMs() }); } };
+        // e la stampa resterebbe spenta). Non mentre un altro invio è in corso, e solo se la versione del server ha già superato
+        // quella dell'accensione: allora il server la rifiuterebbe anche se arrivasse in ritardo. Altrimenti (per esempio
+        // un'accensione presa da un'altra finestra) il riquadro resta, con «Verifica sul server» e «Scarta».
+        const closeSupersededOn = (serverVersion: number) => { const p = retry.current; if (p?.key === LABEL_PRINT_ON_KEY && !sending.current && p.version < serverVersion) { clearPending(); setSaveStatus({ kind: 'saved', at: nowMs() }); } };
         // Lo stato più recente mostrato decide (una risposta vecchia scartata non vale come «spenta»).
         const latest = (data: WorkspaceResponse, seen: typeof applied.current) => { applyResponse(data, seen); return applied.current ?? { version: data.version, state: data.state }; };
         let expected = version;
@@ -439,8 +441,8 @@ export default function StabilimentoApp() {
             try {
                 const res = await request('/api/workspace', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, expectedVersion: expected, requestId: crypto.randomUUID() }) }, 20_000);
                 const data = await readWorkspaceResponse<WorkspaceResponse>(res);
-                if (res.ok) { const now = latest(data, seen); if (now.state.settings?.labelPrint !== 'automatica') { closeSupersededOn(); setToast('Stampa automatica delle etichette spenta'); return true; } expected = now.version; continue; }
-                if (res.status === 409 && data.state) { const now = latest(data, seen); expected = now.version; if (now.state.settings?.labelPrint !== 'automatica') { closeSupersededOn(); setToast('Stampa automatica delle etichette già spenta'); return true; } continue; }
+                if (res.ok) { const now = latest(data, seen); if (now.state.settings?.labelPrint !== 'automatica') { closeSupersededOn(now.version); setToast('Stampa automatica delle etichette spenta'); return true; } expected = now.version; continue; }
+                if (res.status === 409 && data.state) { const now = latest(data, seen); expected = now.version; if (now.state.settings?.labelPrint !== 'automatica') { closeSupersededOn(now.version); setToast('Stampa automatica delle etichette già spenta'); return true; } continue; }
                 if (res.status >= 400 && res.status < 500) { setError(data.error || 'Spegnimento della stampa automatica non riuscito.'); return false; }
                 throw new Error(data.error || 'Risposta non valida.');
             } catch {
@@ -449,7 +451,7 @@ export default function StabilimentoApp() {
                     seen = applied.current;
                     const res = await request('/api/workspace');
                     const data = await readWorkspaceResponse<WorkspaceResponse>(res);
-                    if (res.ok) { const now = latest(data, seen); expected = now.version; if (now.state.settings?.labelPrint !== 'automatica') { closeSupersededOn(); setToast('Stampa automatica delle etichette spenta'); return true; } continue; }
+                    if (res.ok) { const now = latest(data, seen); expected = now.version; if (now.state.settings?.labelPrint !== 'automatica') { closeSupersededOn(now.version); setToast('Stampa automatica delle etichette spenta'); return true; } continue; }
                 } catch { /* sotto */ }
                 setError('Spegnimento della stampa automatica non confermato: stato da verificare. Riprova o controlla la Configurazione dopo aver ricaricato la pagina.');
                 return false;
