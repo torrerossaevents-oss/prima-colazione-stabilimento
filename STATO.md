@@ -385,7 +385,7 @@ Dal ricontrollo del PC reparto su main dc7826b (ponte 1.4.3): tutte le correzion
 - **Invio e controllo di stato** non si incrociano più: un invio arrivato durante un controllo parte appena il controllo finisce (pochi secondi; al massimo circa 30 s se PowerShell non risponde). Prima un controllo lento poteva rimettere «lavori del ponte 1» dopo un invio riuscito.
 - **Anteprima:** il controllo di stato è in sola lettura (`stampa-raw.ps1 -SoloLettura`): non toglie lavori dalla coda; un lavoro fermo si toglie a mano con Annulla. In automatica «tolte dalla coda N» scrive un ALLARME.
 - **Esiti coerenti:** con l'ultima etichetta «incerta» anche «Etichettatrice» dice «esito incerto»; avviso fisso «etichetta ferma nella coda» per ogni esito dopo l'avvio che non sia «tolta, NON stampata»; dopo un annullamento la coda si rilegge per quell'Id; ritorni di EndPagePrinter, EndDocPrinter e AbortPrinter letti.
-- **«Forse stampata in ritardo»** è un avviso a parte (`lateWarning` nel heartbeat, `etichettaForseInRitardo` in `stato.json` e in `STATO-PONTE.cmd`): non nasconde più lo stato; dopo 30 minuti si azzera anche nello stato salvato. Il gestionale accetta il campo (`lib/server/devices.ts`); la pagina Linea lo mostrerà con la modifica dell'interfaccia, finché non c'è l'avviso si vede solo in `STATO-PONTE.cmd` e in `ponte.log`.
+- **«Forse stampata in ritardo»:** campo `lateWarning` nel heartbeat (`etichettaForseInRitardo` in `stato.json` e in `STATO-PONTE.cmd`); finché vale lo dicono anche lo stato e il messaggio dell'etichettatrice. Dopo 30 minuti si azzera anche nello stato salvato. La pagina Linea lo mostra (riga ambra a parte, e la riga dell'etichetta dice di guardare l'applicatore).
 - **PROVA-ETICHETTA:** non parte con una lavorazione attiva sul gestionale che il ponte non segue (scritta in `stato.json`), né in automatica con LOGO! o gestionale non raggiungibili.
 - **Strumenti:** `readJsonFile` con il nome del file nel messaggio; UTF-16 BE con un byte dispari; `CATALOGO-ETICHETTE.cmd` con «Nessuna cartella indicata: niente fatto.» e tutte le barre finali tolte; durata `^SO` letta solo con quattro interi, altrimenti voce «bloccata»; conteggio dei modelli non abbinati con impostazioni diverse in una funzione provata.
 - **Guida E5** (`docs/ETICHETTE-ZEBRA.md`): una sola definizione di STOP; «NON INVIATA» e «Prova non riuscita» non sono STOP; IDENT. di prova fissi (PROVA1-PROVA13); lotto sempre «Lotto di oggi»; cartoni di prova tolti con «Correggi cartoni»; mai Annulla durante l'attesa; coda di Windows e finestra della coda distinte; ritorno alla 1.3.1 dallo ZIP con impronta e robocopy; nuove condizioni del passo 8.
@@ -393,6 +393,19 @@ Dal ricontrollo del PC reparto su main dc7826b (ponte 1.4.3): tutte le correzion
 - **Pacchetto:** ogni modifica a un file di `FILES` vuol dire ZIP, MANIFEST e versione nuovi; la CI lo controlla (`scripts/check-logo-package.py`).
 - **Da decidere (Teo), segnati nella guida:** data di E5; 188/VIG 15 o 12 mesi; cartoni delle prove e carico automatico; IDENT. lungo su 245 e 243; regola del nastro e coda «TERMICO CON RIBBON» (e se arriva alla stessa Zebra); tempo massimo di un lavoro «in eliminazione»; 6a sì o no; stampe in più al passo 6; chi legge il menu della Zebra.
 - Test: `bridge/tests/printer.test.mjs`, `prova-etichetta.test.mjs`, `imposta-etichettatrice.test.mjs`, `catalog.test.mjs`, `zpl.test.mjs`, `stampa-raw-coda.tests.ps1` (da far girare su Windows), `tests/label-catalog.test.ts`.
+
+## Gestionale: etichette dopo il secondo ricontrollo del PC reparto (29/11/2026)
+
+Dal ricontrollo su `dc7826b`, la parte del gestionale (punti 7, 14, 29, 30, 36-42); il pacchetto del ponte è a parte.
+- **Righe dell'etichetta sulla Linea** in `lib/label-line.ts`, con prove in `tests/label-line.test.ts`: mentre il ponte può ancora stampare lo stesso invio, nessuna riga dice di stamparla subito.
+- **«Il ponte riprova»:** una sola regola per la riga dell'etichetta e per il riquadro «Ultima etichetta» (invio aperto, prima di `notAfter` sull'ora del server). Correzione della voce di sopra: il riquadro «Ultima etichetta» lo diceva per ogni rifiutata; ora, fuori da quella regola, dice «non partita, non stampata» in rosso.
+- **Etichetta ferma nella coda:** la frase del ponte (anche «Eliminazione in corso») in ogni riga, calcolata una volta; azzurro e verde diventano ambra. Con il ponte che riprova: toglierla, accendere la Zebra, niente stampa a mano prima dell'ora. Con il ponte muto: solo «toglierla prima di accendere la Zebra»; la regola dell'attesa fino a `notAfter` resta quella di Teo.
+- **«Forse stampata in ritardo»:** campo `lateWarning` del ponte nel segnale di stato, mostrato come riga ambra a parte.
+- **File .nlbl diverso:** l'impronta resta legata alle etichette omonime mostrate; la stessa etichetta presa poi dalla cartella o con il codice parte comunque senza stampa automatica. Si azzera con un altro file o dopo l'avvio.
+- **Interruttore in Configurazione:**
+  - un'accensione senza risposta controlla subito la ricevuta: casella spuntata se salvata, altrimenti «Accensione da verificare» accanto alla casella;
+  - con un'operazione in sospeso e nessuna finestra aperta, il messaggio rimanda al riquadro arancione;
+  - una risposta più vecchia di quella mostrata (versione minore) si scarta, e lo spegnimento decide sullo stato più recente.
 
 ## Prossimo passo
 

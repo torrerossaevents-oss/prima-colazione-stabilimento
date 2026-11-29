@@ -17,7 +17,9 @@ Un'app web installabile, non un'app dell'App Store. Si trova all'indirizzo del g
 
 1. **Etichetta** (dal 28/11/2026, decisione di Teo: niente fotocamera).
    - Si sceglie **la cartella e poi l'etichetta**, come in ZebraDesigner. L'elenco viene dal catalogo importato in Configurazione → Modelli di etichetta, e compaiono solo le etichette abbinate a un articolo del gestionale.
-   - Oppure **«Carica il file dell'etichetta (.nlbl)»**: il file si riconosce dall'impronta. Se è stato risalvato, si riconosce dal nome; se il nome è in più cartelle, si sceglie la cartella. In questi casi un avviso dice che si stamperà il modello del catalogo.
+   - Oppure **«Carica il file dell'etichetta (.nlbl)»**: il file si riconosce dall'impronta (SHA-256) e l'etichetta si sceglie da sola.
+     - Con un'impronta diversa (file risalvato o cambiato) compaiono le etichette del catalogo con lo stesso nome, con cartella e articolo: si sceglie a mano, mai in automatico, anche se ce n'è una sola.
+     - Con una di quelle etichette, scelta dall'elenco, dalla cartella o con il codice, la lavorazione parte **senza stampa automatica** (l'impronta va al server, `labelFileSha256`, e la lavorazione porta `fileMismatch`): l'etichetta si stampa da ZebraDesigner e il catalogo va rifatto sul PC del reparto. Un'altra etichetta, o un altro file, toglie l'impronta.
    - Oppure si scrive il **codice o l'EAN**.
    - Gli articoli nuovi li crea l'amministrazione nel catalogo del gestionale: dalla pagina Linea non si creano più dalla foto.
 2. **Calcolati in automatico**:
@@ -46,6 +48,11 @@ La stessa pagina `/linea` serve anche come schermo della linea sul PC del repart
   - **ultimo segnale del ponte**, con l'ora e i secondi passati;
   - **eventi in coda**, solo se ce ne sono.
   - Se il ponte tace da più di 30 s compare la scritta rossa **«Ponte non risponde»**. Compare anche quando è il PC stesso a non raggiungere più il gestionale (rete, accesso scaduto): lo stato non resta fermo su «Sì».
+  - **Etichettatrice** e **Ultima etichetta**, con il ponte 1.4.0 o successivo. «Non ancora partita, il ponte riprova» compare solo se è l'invio ancora aperto della lavorazione e prima della sua scadenza (10 minuti, ora del server); altrimenti «non partita, non stampata», in rosso. La riga dell'etichetta nella lavorazione usa la stessa regola.
+  - Con il ponte 1.4.4, una riga ambra in più quando un'etichetta del ponte è sparita dalla coda senza conferma: «forse stampata in ritardo», controllare l'etichetta sull'applicatore.
+- **Etichetta forse ferma nella coda di Windows** (avviso del ponte): ogni riga dell'etichetta aggiunge «toglierla e non accendere la Zebra finché c'è un lavoro del ponte, anche «Eliminazione in corso»», e una riga azzurra diventa ambra.
+  - Se intanto il ponte riprova lo stesso invio: toglierla (Annulla), poi accendere la Zebra; il ponte riprova da solo fino all'ora scritta. Non stamparla da ZebraDesigner prima di quell'ora, a meno di spegnere la stampa automatica in Configurazione.
+  - Con il ponte che non risponde resta la regola di Teo: non stamparla a mano prima dell'ora dell'invio. La riga dice solo di togliere l'etichetta ferma prima di accendere la Zebra.
 - **Aggiornamento**:
   - con una lavorazione da fotocellule aperta si legge ogni **3 s**; il ponte manda un segnale ogni 6 s, quindi il numero arriva con al massimo ~9 s di ritardo;
   - senza lavorazione si legge ogni 10 s, solo per lo stato del ponte;

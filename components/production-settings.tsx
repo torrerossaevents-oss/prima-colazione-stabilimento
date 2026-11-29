@@ -9,7 +9,7 @@ type SettingsInput = Omit<Settings, 'labelPrint'> & { labelPrint?: 'automatica' 
 /** Ponte collegato, dal heartbeat: versione e modalità dell'etichettatrice (null se non noti). */
 export type BridgePrinterInfo = { version: string | null; printerMode: string | null } | null;
 
-export default function ProductionSettings({ state, canEdit, disabled, bridge = null, onSave, onLabelPrint }: { state: State; canEdit: boolean; disabled: boolean; bridge?: BridgePrinterInfo; onSave: (settings: SettingsInput) => Promise<boolean>; onLabelPrint?: (on: boolean) => Promise<boolean> }) {
+export default function ProductionSettings({ state, canEdit, disabled, bridge = null, onSave, onLabelPrint, switchOnPending = false }: { state: State; canEdit: boolean; disabled: boolean; bridge?: BridgePrinterInfo; onSave: (settings: SettingsInput) => Promise<boolean>; onLabelPrint?: (on: boolean) => Promise<boolean>; switchOnPending?: boolean }) {
   const current = state.settings ?? {};
   const [autoLoad, setAutoLoad] = useState(current.autoLoad !== false);
   const [area, setArea] = useState(productionArea(state) ?? '');
@@ -44,6 +44,8 @@ export default function ProductionSettings({ state, canEdit, disabled, bridge = 
     <form className="panel-body stack" onSubmit={save}>
       {/* Fuori dal gruppo disattivato: spegnere la stampa automatica resta possibile anche con un'altra operazione in corso. */}
       <label className="check-label"><input type="checkbox" checked={labelPrint} disabled={!canEdit || switching || ((disabled || saving) && !labelPrint)} onChange={e => void setLabelPrint(e.target.checked)}/>Stampa automatica delle etichette (si salva subito): all’avvio di una lavorazione contata dal ponte e a ogni cambio di IDENT. l’etichetta parte da sola verso l’etichettatrice (serve il ponte 1.4.3 in modalità automatica). Accendere solo dopo la prova finale a linea ferma; spegnendola, si fermano subito gli invii anche della lavorazione in corso.{labelPrint && !bridgeReady ? ' Attenzione: il ponte collegato non risulta pronto per stampare, le etichette vanno stampate da ZebraDesigner.' : ''}</label>
+      {/* Accensione senza risposta del server: non si sa se è salvata, lo dice la verifica della ricevuta. */}
+      {switchOnPending && !labelPrint && <p className="form-help" role="status">Accensione da verificare: usa «Verifica sul server» nel riquadro arancione in alto.</p>}
       <fieldset className="stack" disabled={!canEdit || disabled || saving}>
         <label className="check-label"><input type="checkbox" checked={autoLoad} onChange={e => setAutoLoad(e.target.checked)}/>Carico automatico alla chiusura: i cartoni buoni (letti − scarti) entrano in magazzino quando la lavorazione viene chiusa, anche dal pulsante del contapezzi.</label>
         <div className="form-grid">

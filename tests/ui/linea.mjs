@@ -35,13 +35,14 @@ await post({ type: 'product.add', product: { code: '00212', name: 'Plumcake ter 
 await post({ type: 'settings.update', settings: { productionArea: 'Cella frigo' } });
 const nlbl = Buffer.from('etichetta nlbl PROVA 1');
 const sha = (await import('node:crypto')).createHash('sha256').update(nlbl).digest('hex');
-await post({ type: 'labels.import', labels: [
+const catalog = [
   { id: 'prova-plumcake', folder: 'PROVA DOLCI', name: 'PLUMCAKE.nlbl', codes: [code], status: 'ok', zplFile: 'PROVA__PLUMCAKE.zpl', zplSha256: 'a'.repeat(64), nlblSha256: sha },
   { id: 'prova-plumcake-bis', folder: 'PROVA ALTRE', name: 'PLUMCAKE.nlbl', codes: ['00211'], status: 'avviso', zplFile: 'PROVA__PLUMCAKE_BIS.zpl', zplSha256: 'b'.repeat(64), nlblSha256: 'c'.repeat(64) },
   { id: 'prova-plumcake-grande', folder: 'PROVA GRANDI', name: 'PLUMCAKE GRANDE.nlbl', codes: [code], status: 'ok', zplFile: 'PROVA__PLUMCAKE_G.zpl', zplSha256: 'e'.repeat(64) },
   { id: 'prova-comune', folder: 'PROVA COMUNI', name: 'COMUNE.nlbl', codes: ['00211', '00212'], status: 'avviso', zplFile: 'PROVA__COMUNE.zpl', zplSha256: 'f'.repeat(64) },
   { id: 'prova-senza-articolo', folder: 'PROVA VECCHIE', name: 'VECCHIA.nlbl', codes: ['999'], status: 'ok', zplFile: 'PROVA__VECCHIA.zpl', zplSha256: 'd'.repeat(64) },
-] });
+];
+await post({ type: 'labels.import', labels: catalog });
 await page.goto(base + '/linea'); await page.getByText('Etichetta del prodotto').waitFor();
 assert.equal(await page.getByRole('button', { name: /Inquadra/ }).count(), 0, 'fotocamera tolta');
 const folders = page.getByRole('group', { name: 'Cartelle delle etichette' });
@@ -88,9 +89,18 @@ await page.locator('input[type=file]').setInputFiles({ name: 'PLUMCAKE GRANDE.nl
 const lone = page.getByRole('group', { name: 'Etichette con lo stesso nome' });
 await lone.getByText(/c’è solo un’etichetta con lo stesso nome/).waitFor();
 assert.equal(await page.getByText('Avvio della produzione').count(), 0, 'un solo articolo: comunque non scelto da solo');
-await lone.getByRole('button', { name: /PROVA GRANDI/ }).click();
+await lone.getByRole('button', { name: /PROVA GRANDI.*articolo 00210/ }).click();
 await page.getByText('Avvio della produzione').waitFor();
-log('file .nlbl riconosciuto dall’impronta; con impronta diversa niente scelta automatica per nome: cartella e articolo da scegliere a mano');
+await page.getByText(/Il file caricato non è quello del catalogo/).waitFor();
+// Dalla pagina al server: l'impronta del file arriva con l'avvio e la lavorazione parte senza stampa automatica.
+await page.getByLabel('Operatore').fill('Operatore prova'); await page.getByLabel(/^IDENT\./).fill('G1');
+await page.getByRole('button', { name: 'Avvia produzione' }).click();
+await page.locator('.ipad-run-head').waitFor();
+{ const run = (await api()).state.sessions.find(x => x.status === 'active');
+  assert.deepEqual([run.ident, run.label.templateId, run.label.fileMismatch, run.label.auto, run.label.jobs.length], ['G1', 'prova-plumcake-grande', true, false, 0], 'file diverso: fileMismatch dal server');
+  await page.locator('.ipad-run-head .ipad-alert', { hasText: 'file caricato diverso dal catalogo: stampare da ZebraDesigner e rifare il catalogo' }).waitFor();
+  await post({ type: 'production.close', sessionId: run.id }); }
+log('file .nlbl riconosciuto dall’impronta; con impronta diversa niente scelta automatica per nome: scelta a mano, avvio con fileMismatch dal server');
 // Solo il codice, ma due etichette stampabili per l'articolo: si sceglie, l'avvio aspetta la scelta.
 await page.reload(); await page.getByText('Etichetta del prodotto').waitFor();
 await page.getByPlaceholder('Es. 024 o 8000000004642').fill(code); await page.getByRole('button', { name: 'Cerca' }).click();
@@ -114,7 +124,8 @@ await page.getByLabel(/^IDENT\./).fill('63/1');
 await page.locator('.carton-label').getByText(/IDENT\. 63\/1/).waitFor();
 await page.getByRole('button', { name: 'Avvia produzione' }).click();
 await page.locator('.ipad-count-n').waitFor();
-assert.equal((await api()).state.sessions.find(x => x.status === 'active').label.templateId, 'prova-plumcake', 'nella lavorazione c’è proprio l’etichetta scelta');
+const first = (await api()).state.sessions.find(x => x.status === 'active');
+assert.equal(first.label.templateId, 'prova-plumcake', 'nella lavorazione c’è proprio l’etichetta scelta');
 await page.getByRole('button', { name: '+5' }).click(); await page.getByText('+5 cartoni').waitFor();
 await page.getByRole('button', { name: '+10' }).click(); await page.locator('.ipad-count-n', { hasText: '15' }).waitFor();
 // IDENT. cambiato durante la lavorazione: il conteggio continua (Teo, 28/11/2026).
@@ -130,7 +141,7 @@ log('produzione avviata dall’iPad, lotto ' + lot + ', 15 cartoni contati con i
 await page.getByRole('button', { name: 'Chiudi e carica in magazzino' }).click();
 await page.getByLabel('Ho verificato articolo e cartoni.').check();
 await page.getByRole('button', { name: 'Conferma chiusura' }).click(); await page.getByText('Lavorazione chiusa e caricata in magazzino').waitFor();
-s = await api(); const run = s.state.sessions[0]; const stock = s.state.lots.find(l => l.id === run.loadedLotId);
+s = await api(); const run = s.state.sessions.find(x => x.id === first.id); const stock = s.state.lots.find(l => l.id === run.loadedLotId);
 assert.equal(run.status, 'closed'); assert.equal(stock.code, lot); assert.equal(stock.quantity, 15); assert.equal(stock.area, 'Cella frigo');
 log('chiusura dall’iPad: 15 cartoni caricati nel lotto ' + lot + ' in Cella frigo');
 
@@ -249,6 +260,105 @@ await browser.close();
   await pc.screenshot({ path: `${out}/linea-carico-non-fatto.png` });
   log('carico non eseguito: in rosso con cosa fare');
   await post({ type: 'settings.update', settings: { autoLoad: true } });
+  // 9. Etichetta con il ponte collegato e la stampa automatica accesa (ricontrollo del PC reparto, punti 7, 14, 29, 30, 37, 38, 39).
+  //    Avvii veri dalla pagina, controllati sul server; il segnale del ponte è simulato sulla sola pagina, per cambiarlo al volo
+  //    (il heartbeat vero con lateWarning è in tests/label-line.test.ts).
+  {
+    await post({ type: 'labels.import', labels: catalog });
+    await post({ type: 'settings.update', settings: { labelPrint: 'automatica' } });
+    const lp = await (await wide.newContext({ viewport: { width: 1180, height: 820 }, hasTouch: true })).newPage();
+    const lpErrors = []; lp.on('pageerror', e => lpErrors.push(e.message)); lp.on('console', m => { if (m.type() === 'error') lpErrors.push(m.text()); });
+    let sig = {};
+    const liveOf = o => { const server = Date.now() + (o.shiftMs ?? 0); return { serverTime: new Date(server).toISOString(), live: { lastSeenAt: new Date(server - (o.ageMs ?? 0)).toISOString(), at: null, plcReachable: true, sessionId: o.sessionId ?? null, cartons: 0, queueLength: 0, bridgeVersion: '1.4.4', printer: { mode: 'automatica', state: 'pronta', message: null, templates: 5, lastSentAt: null, queueSuspect: null, lateWarning: null, lastJob: null, ...o.printer } } }; };
+    await lp.route('**/api/workspace/live', r => r.fulfill({ json: liveOf(sig) }));
+    const fromFolder = async (folder, name) => { await lp.getByRole('group', { name: 'Cartelle delle etichette' }).getByRole('button', { name: folder }).click(); await lp.getByRole('group', { name: `Etichette della cartella ${folder}` }).getByRole('button', { name }).click(); await lp.getByText('Avvio della produzione').waitFor(); };
+    const otherFile = async () => { await lp.locator('input[type=file]').setInputFiles({ name: 'PLUMCAKE GRANDE.nlbl', mimeType: 'application/octet-stream', buffer: Buffer.from('altra versione') }); await lp.getByRole('group', { name: 'Etichette con lo stesso nome' }).getByText(/c’è solo un’etichetta con lo stesso nome/).waitFor(); };
+    const note = () => lp.getByText('Il file caricato non è quello del catalogo: per questa lavorazione niente stampa automatica');
+    const startHere = async ident => {
+      await lp.getByLabel('Operatore').fill('Operatore prova'); await lp.getByLabel(/^IDENT\./).fill(ident);
+      await lp.getByRole('button', { name: 'Avvia produzione' }).click(); await lp.locator('.ipad-run-head').waitFor();
+      const r = (await api()).state.sessions.find(x => x.status === 'active'); assert.equal(r.ident, ident); return r;
+    };
+    const closeRun = async r => { await post({ type: 'production.close', sessionId: r.id, override: 'Prova etichette', cartons: 0 }); await lp.reload(); await lp.getByText('Etichetta del prodotto').waitFor(); };
+    const summary = r => [r.label.templateId, r.label.fileMismatch ?? null, r.label.auto, r.label.jobs.length];
+    await lp.goto(base + '/linea'); await lp.getByText('Etichetta del prodotto').waitFor();
+    // File diverso, omonima scelta dall'elenco: niente stampa automatica e nessun invio.
+    await otherFile(); await lp.getByRole('group', { name: 'Etichette con lo stesso nome' }).getByRole('button', { name: /PROVA GRANDI.*articolo 00210/ }).click();
+    let r = await startHere('G1');
+    assert.deepEqual(summary(r), ['prova-plumcake-grande', true, false, 0], 'file diverso: stampa automatica non attiva, nessun invio');
+    await lp.locator('.ipad-run-head .ipad-alert', { hasText: 'file caricato diverso dal catalogo' }).waitFor();
+    await closeRun(r);
+    // File diverso, poi la stessa etichetta presa dalla cartella o con il codice: resta senza stampa automatica.
+    await otherFile(); await fromFolder('PROVA GRANDI', /PLUMCAKE GRANDE/); await note().waitFor();
+    r = await startHere('G3'); assert.deepEqual(summary(r), ['prova-plumcake-grande', true, false, 0], 'stessa etichetta dalla cartella');
+    await closeRun(r);
+    await otherFile(); await lp.getByPlaceholder('Es. 024 o 8000000004642').fill(code); await lp.getByRole('button', { name: 'Cerca' }).click();
+    await lp.getByRole('group', { name: 'Scegli l’etichetta' }).getByRole('button', { name: /PLUMCAKE GRANDE/ }).click(); await note().waitFor();
+    r = await startHere('G4'); assert.deepEqual(summary(r), ['prova-plumcake-grande', true, false, 0], 'stessa etichetta con il codice');
+    await closeRun(r);
+    // File diverso, poi un'altra etichetta: l'impronta non conta più.
+    await otherFile(); await fromFolder('PROVA DOLCI', /PLUMCAKE/);
+    assert.equal(await note().count(), 0, 'un’altra etichetta: nessun avviso del file');
+    r = await startHere('G5'); assert.deepEqual(summary(r), ['prova-plumcake', null, true, 1], 'un’altra etichetta: stampa automatica normale');
+    await closeRun(r);
+    // Senza file, dalla cartella: stampa automatica e un invio per il ponte.
+    await fromFolder('PROVA GRANDI', /PLUMCAKE GRANDE/);
+    r = await startHere('G2'); assert.deepEqual(summary(r), ['prova-plumcake-grande', null, true, 1], 'dalla cartella: un invio');
+    log('dalla pagina al server: file diverso → nessuna stampa automatica, anche con l’etichetta presa poi dalla cartella o con il codice; un’altra etichetta o nessun file → un invio');
+    const job = r.label.jobs[0];
+    const row = lp.locator('.ipad-run-head .ipad-alert');
+    const lineStatus = lp.getByRole('region', { name: 'Stato del ponte' });
+    const box = name => lineStatus.locator('.line-status-grid > div').filter({ has: lp.locator('dt', { hasText: new RegExp(`^${name}$`) }) });
+    const refused = { id: job.id, at: new Date().toISOString(), result: 'errore', message: 'RIFIUTATA: coda occupata', lotText: r.lotCode, ident: 'G2' };
+    // Ora dell'ultima etichetta uscita: con la data se non è di oggi.
+    sig = { sessionId: r.id, printer: { lastSentAt: new Date(Date.now() - 36 * 3_600_000).toISOString() } };
+    await box('Etichettatrice').getByText(/^Pronta: ultima etichetta uscita dalla coda il \d{2}\/\d{2} alle \d{2}:\d{2}$/).waitFor({ timeout: 8_000 });
+    sig = { sessionId: r.id, printer: { lastSentAt: new Date().toISOString() } };
+    await box('Etichettatrice').getByText(/^Pronta: ultima etichetta uscita dalla coda alle \d{2}:\d{2}$/).waitFor({ timeout: 8_000 });
+    await row.filter({ hasText: 'etichetta in attesa del ponte (IDENT. G2).' }).waitFor();
+    // Rifiutata prima di partire, invio aperto e valido: il ponte riprova, anche nel riquadro «Ultima etichetta».
+    sig = { sessionId: r.id, printer: { lastJob: refused } };
+    await row.filter({ hasText: /non ancora partita \(coda occupata\): il ponte riprova da solo fino alle \d{2}:\d{2}, poi stamparla/ }).waitFor({ timeout: 8_000 });
+    await box('Ultima etichetta').getByText(/non ancora partita, il ponte riprova/).waitFor();
+    assert.match(await box('Ultima etichetta').getAttribute('class'), /warn/);
+    // Con un'etichetta ferma nella coda: toglierla e accendere la Zebra, niente stampa a mano prima dell'ora.
+    sig = { sessionId: r.id, printer: { lastJob: refused, queueSuspect: { at: new Date().toISOString() } } };
+    await row.filter({ hasText: 'Toglierla (Annulla), poi accendere la Zebra: il ponte riprova da solo fino alle' }).waitFor({ timeout: 8_000 });
+    { const t = await row.innerText();
+      assert.match(t, /Non stamparla da ZebraDesigner prima di quell’ora, a meno che non si spenga la stampa automatica in Configurazione\./);
+      assert.ok(!t.includes('poi stamparla da ZebraDesigner') && !t.includes('e stampare da ZebraDesigner'), 'nessuna stampa a mano mentre il ponte riprova: ' + t); }
+    // Stessa rifiutata dopo la scadenza dell'invio (ora del server): non partirà più.
+    sig = { sessionId: r.id, shiftMs: Date.parse(job.notAfter) - Date.now() + 60_000, printer: { lastJob: refused } };
+    await box('Ultima etichetta').getByText(/non partita, non stampata/).waitFor({ timeout: 8_000 });
+    assert.match(await box('Ultima etichetta').getAttribute('class'), /bad/);
+    await row.filter({ hasText: 'etichetta NON stampata: stampare da ZebraDesigner.' }).waitFor();
+    log('«il ponte riprova» solo per l’invio aperto e prima della scadenza, uguale nella riga e in «Ultima etichetta»; con l’etichetta ferma nella coda niente stampa a mano prima dell’ora');
+    // Ponte muto da oltre 30 s, prima della scadenza: non stamparla a mano; l'etichetta ferma si toglie, senza «stampare».
+    sig = { sessionId: r.id, ageMs: 40_000, printer: { queueSuspect: { at: new Date().toISOString() } } };
+    await lp.locator('.line-silent', { hasText: 'Ponte non risponde da' }).waitFor({ timeout: 8_000 });
+    await row.filter({ hasText: /ponte non risponde: se torna entro le \d{2}:\d{2} l’etichetta parte da sola, quindi non stamparla a mano prima\./ }).waitFor();
+    assert.match(await row.innerText(), /C’è un’etichetta del ponte ferma nella coda di Windows: toglierla prima di accendere la Zebra\.$/);
+    log('ponte muto oltre 30 s: «non stamparla a mano prima», e l’etichetta ferma da togliere senza dire di stampare');
+    // Etichetta forse ferma nella coda in una riga che era azzurra: ambra, con la frase della coda.
+    sig = { sessionId: r.id, printer: { queueSuspect: { at: new Date().toISOString() } } };
+    await row.filter({ hasText: 'etichetta in attesa del ponte (IDENT. G2). Un’etichetta del ponte può essere ferma nella coda di Windows: toglierla e non accendere la Zebra finché c’è un lavoro del ponte, anche «Eliminazione in corso».' }).waitFor({ timeout: 8_000 });
+    assert.match(await row.getAttribute('class'), /amber/);
+    // Etichetta uscita dalla coda senza conferma: riga ambra in più, anche con lo stato «non raggiungibile».
+    sig = { sessionId: r.id, printer: { state: 'non-raggiungibile', message: 'NON RAGGIUNGIBILE: prova', lateWarning: { at: new Date().toISOString() } } };
+    const late = lineStatus.locator('.ipad-alert.amber', { hasText: 'Un’etichetta del ponte è sparita dalla coda senza conferma: forse stampata in ritardo. Controllare l’etichetta sull’applicatore.' });
+    await late.waitFor({ timeout: 8_000 });
+    await box('Etichettatrice').getByText('NON RAGGIUNGIBILE: prova').waitFor();
+    { const ink = await lp.evaluate(() => [...document.querySelectorAll('.line-status *, .ipad-run-head .ipad-alert *')].filter(e => e.childElementCount === 0 && e.textContent.trim() && !e.closest('svg')).map(e => { const s = getComputedStyle(e); return [e.textContent.trim().slice(0, 30), s.color, s.fontWeight]; }).filter(([, c, w]) => !['rgb(0, 0, 0)', 'rgb(255, 255, 255)'].includes(c) || w !== '400'));
+      assert.deepEqual(ink, [], 'avvisi dell’etichetta: testo nero o bianco, peso 400'); }
+    await lp.evaluate(() => window.scrollTo(0, 0)); await lp.screenshot({ path: `${out}/linea-etichetta-in-ritardo.png` });
+    sig = { sessionId: r.id };
+    await late.waitFor({ state: 'detached', timeout: 8_000 });
+    log('«forse stampata in ritardo»: riga ambra a parte, sparisce senza l’avviso');
+    await post({ type: 'production.close', sessionId: r.id, override: 'Prova etichette', cartons: 0 });
+    await post({ type: 'settings.update', settings: { labelPrint: 'spenta' } });
+    assert.equal((await api()).state.settings.labelPrint, undefined, 'stampa automatica di nuovo spenta');
+    assert.deepEqual(lpErrors.filter(e => !/Failed to load resource|net::/.test(e)), [], 'nessun errore nella pagina');
+  }
   assert.deepEqual(pcErrors.filter(e => !/Failed to load resource|net::/.test(e)), [], 'nessun errore nella pagina');
   await wide.close();
   await fetch(base + '/api/devices', { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ op: 'revoke', id: created.device.id }) });

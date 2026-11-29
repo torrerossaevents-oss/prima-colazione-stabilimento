@@ -180,6 +180,71 @@ log('area di carico della produzione scelta in Configurazione');
   assert.equal(await page.getByLabel(/^Stampa automatica delle etichette/).isChecked(), false, 'la casella torna spenta');
   log('stampa automatica: conferma con avviso del ponte non pronto, salvata subito, rispenta subito');
 }
+// Interruttore con risposte perse, trattenute o vecchie (ricontrollo del PC reparto, punti 40, 41 e 42).
+{
+  const box = () => page.getByLabel(/^Stampa automatica delle etichette/);
+  const producer = page.getByLabel('Produttore e indirizzo in etichetta');
+  const before = await producer.inputValue();
+  const toVerify = page.getByText('Accensione da verificare: usa «Verifica sul server» nel riquadro arancione in alto.');
+  const checkedWithin = async (want, ms) => { for (let t = 0; t < ms && (await box().isChecked()) !== want; t += 100) await page.waitForTimeout(100); return box().isChecked(); };
+  // 40a. Accensione trattenuta e interrotta prima del server: non salvata, accanto alla casella «da verificare».
+  let first = true;
+  await page.route('**/api/workspace', async r => { if (r.request().method() !== 'POST' || !first) return r.continue(); first = false; await new Promise(x => setTimeout(x, 1_000)); await r.abort('connectionreset'); });
+  page.once('dialog', d => void d.accept()); await box().click();
+  await toVerify.waitFor({ timeout: 3_000 });
+  assert.equal(await box().isChecked(), false, 'non salvata: casella spenta');
+  assert.equal((await api()).state.settings.labelPrint, undefined);
+  await page.unroute('**/api/workspace');
+  // 41a. Con l'operazione in sospeso e nessuna finestra aperta il messaggio indica il riquadro arancione; il campo resta.
+  await producer.fill('Produttore PROVA in attesa');
+  await page.getByRole('button', { name: 'Salva impostazioni' }).click();
+  await page.getByText('Prima verifica l’operazione in sospeso con i pulsanti del riquadro arancione in alto.').waitFor();
+  assert.equal(await page.getByText(/Chiudi questa finestra/).count(), 0, 'nessuna finestra da chiudere');
+  assert.equal(await producer.inputValue(), 'Produttore PROVA in attesa', 'il campo non si perde');
+  await producer.fill(before);
+  // 40b. Ripetuta: arriva al server ma la risposta si perde; la ricevuta si controlla subito e la casella si spunta.
+  await page.route('**/api/workspace', async r => { if (r.request().method() !== 'POST') return r.continue(); await r.fetch(); await r.abort('connectionreset'); });
+  page.once('dialog', d => void d.accept()); await box().click();
+  assert.equal(await checkedWithin(true, 3_000), true, 'salvata sul server: casella spuntata entro 3 s');
+  await page.getByText('L’operazione in sospeso risulta già salvata: non va ripetuta.').first().waitFor();
+  assert.equal(await toVerify.count(), 0);
+  assert.equal((await api()).state.settings.labelPrint, 'automatica');
+  await page.unroute('**/api/workspace');
+  log('accensione senza risposta: ricevuta controllata subito, casella spuntata se salvata, altrimenti «da verificare»; messaggio senza «finestra»');
+  // 41b. «Salva impostazioni» trattenuto 3 s e intanto lo spegnimento: spenta sul server, il salvataggio vecchio riceve 409, il campo resta.
+  await page.route('**/api/workspace', async r => { if (r.request().method() === 'POST' && (r.request().postData() ?? '').includes('labelProducer')) await new Promise(x => setTimeout(x, 3_000)); return r.continue(); });
+  await producer.fill('Produttore PROVA trattenuto');
+  await page.getByRole('button', { name: 'Salva impostazioni' }).click();
+  await page.waitForTimeout(300);
+  await box().click();
+  await page.getByText('Stampa automatica delle etichette spenta').first().waitFor();
+  assert.equal((await api()).state.settings.labelPrint, undefined, 'spenta sul server');
+  await page.getByText(/aggiornato i dati|aggiornati da un altro dispositivo/).first().waitFor({ timeout: 6_000 });
+  assert.equal(await producer.inputValue(), 'Produttore PROVA trattenuto', 'il campo resta compilato dopo il 409');
+  assert.notEqual((await api()).state.settings.labelProducer, 'Produttore PROVA trattenuto', 'il salvataggio vecchio non è passato');
+  assert.equal(await box().isChecked(), false);
+  await page.unroute('**/api/workspace');
+  await producer.fill(before);
+  log('salvataggio trattenuto e spegnimento nel frattempo: spenta sul server, il salvataggio vecchio riceve 409, il campo resta');
+  // 42. Una lettura partita prima dello spegnimento e arrivata dopo non riaccende la casella.
+  page.once('dialog', d => void d.accept()); await box().click();
+  await page.getByText('Stampa automatica delle etichette accesa').first().waitFor();
+  let fetched; const gotOld = new Promise(x => { fetched = x; });
+  let release; const gate = new Promise(x => { release = x; });
+  let delivered; const arrived = new Promise(x => { delivered = x; });
+  let heldGet = true;
+  await page.route('**/api/workspace', async r => { if (r.request().method() !== 'GET' || !heldGet) return r.continue(); heldGet = false; const response = await r.fetch(); fetched(); await gate; await r.fulfill({ response }); delivered(); });
+  await page.getByRole('button', { name: 'Aggiorna dati' }).click();
+  await gotOld;
+  await box().click();
+  await page.getByText('Stampa automatica delle etichette spenta').first().waitFor();
+  assert.equal(await box().isChecked(), false);
+  release(); await arrived; await page.waitForTimeout(500);
+  assert.equal(await box().isChecked(), false, 'la risposta vecchia non riaccende la casella');
+  assert.equal((await api()).state.settings.labelPrint, undefined);
+  await page.unroute('**/api/workspace');
+  log('lettura vecchia arrivata dopo lo spegnimento: scartata, la casella resta spenta');
+}
 
 // Scenario 7 in the UI: A 200 closes, unknown code refused, B starts from zero.
 await page.goto(base + '/#production'); await page.getByRole('button', { name: 'Nuova lavorazione' }).first().click();
