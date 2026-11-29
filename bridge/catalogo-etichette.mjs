@@ -102,6 +102,7 @@ export function buildCatalog({ dir, mappa, elenco, read = name => readFileSync(j
   for (const item of byZpl.values()) { if (!nameAccepted(item.zplFile)) continue; const sig = analyze(item.zplFile).settings; if (sig) counts.set(sig, (counts.get(sig) ?? 0) + 1); }
   const standard = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? '';
   zplStats.settings = standard;
+  zplStats.mappedFiles = [...byZpl.keys()];
   for (const item of byZpl.values()) {
     zplStats.files++;
     // Un nome che il gestionale rifiuterebbe (per esempio «NOME..zpl») farebbe rifiutare tutto il catalogo:
@@ -156,7 +157,7 @@ if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(f
   // Controllo a secco anche dei modelli non abbinati a un articolo.
   let all = 0, okAll = 0;
   let otherSettings = 0;
-  const mapped = new Set(catalog.etichette.map(e => e.zplFile).filter(Boolean));
+  const mapped = new Set(zplStats.mappedFiles);
   for (const f of zplFiles) {
     all++;
     try {

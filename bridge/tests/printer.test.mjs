@@ -208,7 +208,7 @@ test('ponte chiuso durante l’invio: alla ripartenza l’etichetta vale non sta
   sim.service.store.setState('labelInFlight', { id: 'S1:4', lotText: '261128', ident: '63/1' });
   sim.restart(); await sim.cycle(1, 1100); await settle();
   const st = sim.service.printer.status();
-  assert.deepEqual([st.lastJob.id, st.lastJob.result], ['S1:4', 'errore']);
+  assert.deepEqual([st.lastJob.id, st.lastJob.result], ['S1:4', 'incerta']);
   assert.notEqual(st.state, 'pronta');
   assert.match(log(), /invio interrotto/);
 });
@@ -221,7 +221,7 @@ test('invio rifiutato dopo l’avvio (coda occupata): lo stato non torna verde c
   await sim.cycle(1, 1100); await settle();
   await sim.cycle(1, 61_000); await settle();
   const st = sim.service.printer.status();
-  assert.deepEqual([st.state, st.lastJob.result], ['errore', 'errore']);
+  assert.deepEqual([st.state, st.lastJob.result], ['errore', 'incerta'], 'un ERRORE generico dopo la creazione del lavoro è un esito incerto');
 });
 
 test('rimozione non confermata: avviso fisso «etichetta ferma nella coda» finché la coda non è senza lavori del ponte', async t => {
@@ -336,6 +336,9 @@ test('1.4.3: controllo di stato anche con il gestionale giù, mai durante un inv
   const st = sim.service.printer.status();
   assert.equal(st.state, 'errore'); assert.match(st.message, /forse stampata in ritardo/);
   assert.match(log(), /forse stampata in ritardo/);
+  // L'avviso serve a guardare l'applicatore: dopo 30 minuti non resta più.
+  sim.clock.t += 31 * 60_000;
+  assert.doesNotMatch(sim.service.printer.status().message ?? '', /forse stampata in ritardo/);
 });
 
 test('1.4.3: risposta non riconosciuta o esito incerto dopo l’invio = «incerta», con avviso fisso per la risposta strana', async t => {
