@@ -1,6 +1,6 @@
 # Stato di avanzamento
 
-Ultimo aggiornamento: 23 novembre 2026 (spostamento del ponte, pacchetto 1.3.1). Prima stesura: 13 novembre 2026 · branch `claude/ottimizzazione-stabilimento-20261113` · base `main` 31ecaf5.
+Ultimo aggiornamento: 29 novembre 2026 (ponte 1.4.4, guida della prova finale E5 rivista). Prima stesura: 13 novembre 2026 · branch `claude/ottimizzazione-stabilimento-20261113` · base `main` 31ecaf5.
 Riprendere da «Prossimo passo». Documento operativo: decisioni, comandi, risultati, problemi aperti.
 
 ## Baseline registrata prima delle modifiche (31ecaf5, Linux, Node 22.23.4, npm 10.9.9)
@@ -300,7 +300,7 @@ Ultimo pezzo del gestionale per le etichette. In Configurazione c'è «Stampa au
 - **Invii:** niente etichetta vecchia dopo un IDENT. cambiato a stampa spenta, niente stampa con un modello non più stampabile nel catalogo; messaggi «invio preparato per il ponte» solo quando l'invio c'è davvero. La pagina Linea è verde solo se è partita l'etichetta attuale.
 - **Interfaccia:** scelta dell'etichetta obbligatoria con più modelli; anteprima del catalogo con le regole del server (una riga non valida non fa cadere la pagina); import disattivato in modalità prova.
 - **Catalogo del PC:** impronte delle .nlbl in minuscolo (l'E1 le scrive in maiuscolo e il gestionale avrebbe rifiutato tutto); ogni voce controllata con le regole del gestionale prima di scriverla.
-- **Zebra spenta:** dopo l'invio l'etichetta deve uscire dalla coda di Windows entro 15 s, altrimenti si toglie e vale «non stampata». «Pronta» solo se l'ultima etichetta è uscita; prima «da verificare». Un'etichetta rimasta da un invio interrotto si toglie al controllo di stato e vale non stampata; un invio superato da uno più recente mentre aspettava nel ponte non parte. Da provare a E5.
+- **Zebra spenta:** dopo l'invio l'etichetta deve uscire dalla coda di Windows entro 15 s, altrimenti si toglie e vale «non stampata». «Pronta» solo se l'ultima etichetta è uscita; prima «da verificare». Un'etichetta rimasta da un invio interrotto si toglie al controllo di stato e vale non stampata (precisazione del 29/11/2026: solo in automatica, circa ogni minuto; in anteprima, in spenta e con la 1.3.1 mai, quindi dopo ogni riavvio la coda si legge a mano); un invio superato da uno più recente mentre aspettava nel ponte non parte. Da provare a E5.
 - **Dopo la revisione:** stati neutri della Linea in azzurro (non più in rosso), «NON stampata» in rosso; scelta dell'etichetta azzerata quando cambia l'articolo; codici articolo fino a 80 caratteri nel catalogo; nome .zpl con spazi ai lati rifiutato sul PC.
 - **Test del ponte su Windows:** `backup.test.mjs` accetta l'uscita di un processo ucciso su Windows; `printer.test.mjs` aspetta la fine dell'etichettatrice invece di 30 ms.
 - **Da decidere (Teo):** il modello del 188/VIG stampa la scadenza a +15 mesi, la scheda dice 12. Con la stampa automatica vale la scheda: se la durata giusta è 15 mesi va scritta nella scheda del prodotto.
@@ -313,7 +313,7 @@ Revisione della PR 28 dal PC reparto.
 - **Coda di Windows** (`stampa-raw-coda.ps1`, provata con coda finta da `bridge/tests/stampa-raw-coda.tests.ps1`, da far girare su Windows): rimozione confermata rileggendo la coda; «uscita» solo senza stati di errore; esiti incerti detti come tali; misura del tempo con un cronometro; scrittura non riuscita annullata con AbortPrinter.
 - **Avviso fisso** sulla Linea quando un'etichetta del ponte può essere ferma nella coda; ora dell'ultima etichetta uscita; messaggio dell'ultima etichetta.
 - **Gestionale:** l'invio vale solo se il modello è ancora abbinato all'articolo e se è più recente dell'ultimo cambio di IDENT. (A → B → A). Linea in ambra se il ponte non può stampare (versione vecchia, stampa spenta o anteprima sul PC, invio scaduto).
-- **Arresto del ponte:** aspetta la fine dell'invio in corso.
+- **Arresto del ponte:** aspetta la fine dell'invio in corso (precisazione del 29/11/2026: solo con Ctrl+C; con Stop-Process, come nei riavvii della guida, il ponte si chiude di colpo).
 - **Procedura E5** con le prove a Zebra spenta e accesa e gli esiti attesi; `PROVA-ETICHETTA.cmd` con esiti distinti.
 
 ## Revisione delle PR 25-27 dal PC reparto (28/11/2026)
@@ -331,7 +331,7 @@ Revisione della PR 28 dal PC reparto.
 
 ## Guida della prova finale rivista (29/11/2026)
 
-Ricontrollo consolidato del PC reparto sulle PR 29 e 30. Solo la guida in `docs/ETICHETTE-ZEBRA.md`, il pacchetto del ponte non cambia.
+Ricontrollo consolidato del PC reparto sulle PR 29 e 30. Solo la guida in `docs/ETICHETTE-ZEBRA.md`, il pacchetto del ponte non cambia. *(Precisazione del 29/11/2026: la guida fa parte del pacchetto, quindi ogni sua modifica vuol dire ZIP, MANIFEST e versione nuovi; vedi «Regola del pacchetto» in `README.md`. Così erano nati due ZIP diversi, tutti e due 1.4.3.)*
 - **Riavvio:** come gira davvero il ciclo dell'attività pianificata (`schtasks /end` non lo ferma); arresto di ciclo e `node` con i controlli in sola lettura; copia della cartella installata prima dell'aggiornamento; ritorno alla 1.3.1 nell'ordine giusto, con i 15 file da togliere.
 - **Coda:** il ponte si chiude di colpo, quindi prima di ogni riavvio l'interruttore va spento, e dopo si controlla la coda (lavori del ponte annullati, mai pausa).
 - **Prova finale:**
@@ -379,10 +379,23 @@ Dal ricontrollo consolidato del PC reparto, parte del codice.
   - con un esito incerto rilegge lo stato e lo dice;
   - la casella resta usabile per spegnere anche durante un'altra operazione.
 
+## Ponte 1.4.4 (29/11/2026)
+
+Dal ricontrollo del PC reparto su main dc7826b (ponte 1.4.3): tutte le correzioni del pacchetto in una sola versione. `counter.mjs` e il calcolo dei cartoni non cambiano; niente cambia su Zebra, driver o LOGO!.
+- **Invio e controllo di stato** non si incrociano più: un invio arrivato durante un controllo parte appena il controllo finisce (pochi secondi; al massimo circa 30 s se PowerShell non risponde). Prima un controllo lento poteva rimettere «lavori del ponte 1» dopo un invio riuscito.
+- **Anteprima:** il controllo di stato è in sola lettura (`stampa-raw.ps1 -SoloLettura`): non toglie lavori dalla coda; un lavoro fermo si toglie a mano con Annulla. In automatica «tolte dalla coda N» scrive un ALLARME.
+- **Esiti coerenti:** con l'ultima etichetta «incerta» anche «Etichettatrice» dice «esito incerto»; avviso fisso «etichetta ferma nella coda» per ogni esito dopo l'avvio che non sia «tolta, NON stampata»; dopo un annullamento la coda si rilegge per quell'Id; ritorni di EndPagePrinter, EndDocPrinter e AbortPrinter letti.
+- **«Forse stampata in ritardo»** è un avviso a parte (`lateWarning` nel heartbeat, `etichettaForseInRitardo` in `stato.json` e in `STATO-PONTE.cmd`): non nasconde più lo stato; dopo 30 minuti si azzera anche nello stato salvato. Il gestionale accetta il campo (`lib/server/devices.ts`); la pagina Linea lo mostrerà con la modifica dell'interfaccia, finché non c'è l'avviso si vede solo in `STATO-PONTE.cmd` e in `ponte.log`.
+- **PROVA-ETICHETTA:** non parte con una lavorazione attiva sul gestionale che il ponte non segue (scritta in `stato.json`), né in automatica con LOGO! o gestionale non raggiungibili.
+- **Strumenti:** `readJsonFile` con il nome del file nel messaggio; UTF-16 BE con un byte dispari; `CATALOGO-ETICHETTE.cmd` con «Nessuna cartella indicata: niente fatto.» e tutte le barre finali tolte; durata `^SO` letta solo con quattro interi, altrimenti voce «bloccata»; conteggio dei modelli non abbinati con impostazioni diverse in una funzione provata.
+- **Guida E5** (`docs/ETICHETTE-ZEBRA.md`): una sola definizione di STOP; «NON INVIATA» e «Prova non riuscita» non sono STOP; IDENT. di prova fissi (PROVA1-PROVA13); lotto sempre «Lotto di oggi»; cartoni di prova tolti con «Correggi cartoni»; mai Annulla durante l'attesa; coda di Windows e finestra della coda distinte; ritorno alla 1.3.1 dallo ZIP con impronta e robocopy; nuove condizioni del passo 8.
+- **Regola degli stati nel codice** (Deleting o Deleted senza Printed o Complete = incerto): **non** è nella 1.4.4. PR e versione nuova dopo la misura dei passi 5b e 6 di E5, prima del passo 8; poi si rifanno le prove della coda e il passo 6.
+- **Pacchetto:** ogni modifica a un file di `FILES` vuol dire ZIP, MANIFEST e versione nuovi; la CI lo controlla (`scripts/check-logo-package.py`).
+- **Da decidere (Teo), segnati nella guida:** data di E5; 188/VIG 15 o 12 mesi; cartoni delle prove e carico automatico; IDENT. lungo su 245 e 243; regola del nastro e coda «TERMICO CON RIBBON» (e se arriva alla stessa Zebra); tempo massimo di un lavoro «in eliminazione»; 6a sì o no; stampe in più al passo 6; chi legge il menu della Zebra.
+- Test: `bridge/tests/printer.test.mjs`, `prova-etichetta.test.mjs`, `imposta-etichettatrice.test.mjs`, `catalog.test.mjs`, `zpl.test.mjs`, `stampa-raw-coda.tests.ps1` (da far girare su Windows), `tests/label-catalog.test.ts`.
+
 ## Prossimo passo
 
-1. Spostare il ponte sul PC del reparto (cartella sul disco del PC, `INSTALLA-AVVIO-AUTOMATICO.cmd` dalla cartella estratta) e verificare: dispositivo «Attivo»; di nuovo «Attivo» dopo un riavvio; lo Stop-Process del solo `node` del ponte (docs/ETICHETTE-ZEBRA.md, «Come si cambia e si riavvia il ponte»; mai `taskkill /IM node.exe`) e ripartenza dopo poco più di 60 s. Poi cancellare le copie dei `.local.json` dalla chiavetta e dallo ZIP.
-2. LOGO!: finire il collaudo con almeno 100 cartoni contati anche a mano e le cinque prove del foglio di collaudo; prenotare nel router l'indirizzo del LOGO! e dell'etichettatrice.
-3. Catalogo dall'Excel del gestionale contabile.
-4. Etichettatrice, dai file ZPL di prova.
-5. Nuove pubblicazioni: Actions → «Pubblica su Cloudflare» → Run workflow, dopo un backup.
+1. **Prova finale E5** sul PC del reparto con il pacchetto più recente (ponte 1.4.4), seguendo `docs/ETICHETTE-ZEBRA.md`, «Prova finale (E5)», con Teo presente e le sue decisioni scritte prima dei passi indicati.
+2. Poi, se Teo lo conferma, solo ciò che è ancora aperto: indirizzi del LOGO! e dell'etichettatrice prenotati nel router; catalogo dall'Excel del gestionale contabile.
+3. Nuove pubblicazioni: Actions → «Pubblica su Cloudflare» → Run workflow, dopo un backup.

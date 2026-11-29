@@ -95,7 +95,7 @@ test('ponte: la GET porta l’etichetta e l’ultimo invio; il heartbeat porta l
     // Heartbeat del ponte 1.3.1 (senza stampante) e del ponte nuovo (con stampante).
     const beat = (extra: object) => production.POST(new Request(origin + '/api/devices/production', { method: 'POST', headers: bearer, body: JSON.stringify({ eventId: 'hb_' + crypto.randomUUID(), type: 'heartbeat', at: new Date().toISOString(), bridgeVersion: '1.3.1', queueLength: 0, plc: { reachable: true, lastReadAt: new Date().toISOString() }, session: null, ...extra }) }));
     assert.equal((await beat({})).status, 200);
-    type LiveBody = { live: { printer: { mode: string; state: string; templates: number; lastSentAt: string | null; queueSuspect: { at: string | null } | null; lastJob: Record<string, unknown> } | null; bridgeVersion: string } };
+    type LiveBody = { live: { printer: { mode: string; state: string; templates: number; lastSentAt: string | null; queueSuspect: { at: string | null } | null; lateWarning?: { at: string | null } | null; lastJob: Record<string, unknown> } | null; bridgeVersion: string } };
     let liveBody = await (await live.GET(new Request(origin + '/api/workspace/live', { headers: admin }))).json() as LiveBody;
     assert.equal(liveBody.live.printer, null, 'ponte 1.3.1: nessuno stato della stampante');
     await t.db.prepare('UPDATE device_status SET last_seen_at = ?').bind('2000-01-01T00:00:00.000Z').run(); // oltre i 5 s tra due heartbeat
@@ -104,6 +104,16 @@ test('ponte: la GET porta l’etichetta e l’ultimo invio; il heartbeat porta l
     const printer = liveBody.live.printer!;
     assert.deepEqual([liveBody.live.bridgeVersion, printer.mode, printer.state, printer.templates, printer.lastJob.ident, printer.lastSentAt, printer.lastJob.result, printer.queueSuspect], ['1.4.0', 'anteprima', 'da-verificare', 101, '72', NOW, 'incerta', { at: NOW }]);
     assert.ok(!JSON.stringify(liveBody).includes('^XA') && !('extra' in printer.lastJob), 'solo campi in elenco');
+    assert.equal(printer.lateWarning, null, 'ponte 1.4.0-1.4.3: nessun avviso «in ritardo» a parte');
+    // Ponte 1.4.4: avviso «forse stampata in ritardo» in un campo a parte, solo l'ora.
+    await t.db.prepare('UPDATE device_status SET last_seen_at = ?').bind('2000-01-01T00:00:00.000Z').run();
+    assert.equal((await beat({ bridgeVersion: '1.4.4', printer: { mode: 'automatica', state: 'non-raggiungibile', message: 'x', templates: 101, lastSentAt: NOW, queueSuspect: null, lateWarning: { at: NOW, extra: 'scartato' }, lastJob: null } })).status, 200);
+    liveBody = await (await live.GET(new Request(origin + '/api/workspace/live', { headers: admin }))).json() as LiveBody;
+    assert.deepEqual([liveBody.live.printer!.state, liveBody.live.printer!.lateWarning], ['non-raggiungibile', { at: NOW }]);
+    await t.db.prepare('UPDATE device_status SET last_seen_at = ?').bind('2000-01-01T00:00:00.000Z').run();
+    assert.equal((await beat({ bridgeVersion: '1.4.4', printer: { mode: 'automatica', state: 'pronta', lateWarning: { at: 'non è una data' } } })).status, 200);
+    liveBody = await (await live.GET(new Request(origin + '/api/workspace/live', { headers: admin }))).json() as LiveBody;
+    assert.deepEqual(liveBody.live.printer!.lateWarning, { at: null }, 'ora non valida scartata');
   } finally { await t.close(); }
 });
 

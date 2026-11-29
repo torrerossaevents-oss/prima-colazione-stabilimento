@@ -19,6 +19,8 @@ jobs:
       - run: npm test
       - run: npm run check
       - run: npm run test:bridge
+      - name: Pacchetto del ponte uguale ai sorgenti (voci, SHA-256, versione, elenco FILES)
+        run: python3 scripts/check-logo-package.py
       - run: npm run bridge:simulate
       - run: npm run build
       - name: Prova di pubblicazione Cloudflare (valori fittizi, nessun invio)

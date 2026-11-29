@@ -630,7 +630,9 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
  case 'labels.import':{
   // La durata vale quella della scheda del prodotto: una differenza con il modello diventa un avviso (Teo, 28/11/2026).
   // Durata del modello diversa dalla scheda: in automatico si stamperebbe la scheda, non quello che stampa oggi ZebraDesigner.
-  // La voce diventa «bloccata» finché scheda e modello non coincidono (revisione del PC reparto, 29/11/2026).
+  // La voce diventa «bloccata» finché scheda e modello non coincidono (revisione del PC reparto, 29/11/2026). Dopo la decisione
+  // di Teo si sblocca solo con un nuovo import: se cambia solo la scheda (Durata) si reimporta lo stesso catalogo-etichette.json,
+  // se cambia il modello prima si rifà il catalogo sul PC (CATALOGO-ETICHETTE.cmd). Il controllo si fa solo qui, all'import.
   const labels=cleanLabels(action.labels).map(l=>{const diff=l.expiryMonths===undefined?[]:labelProducts(state,l).filter(x=>(x.shelfLifeMonths??DEFAULT_SHELF_LIFE_MONTHS)!==l.expiryMonths).map(x=>`Durata nel modello ${l.expiryMonths} mesi, nella scheda di ${x.code} ${x.shelfLifeMonths??DEFAULT_SHELF_LIFE_MONTHS}: in automatico si stamperebbe la scheda, quindi bloccata finché non coincidono.`);return diff.length?{...l,warnings:[...diff,...(l.warnings??[])].slice(0,10),status:LABEL_PRINTABLE.includes(l.status)?'bloccata' as const:l.status}:l;});state.labels=labels;
   const count=(s:LabelStatus)=>labels.filter(l=>l.status===s).length;
   // Una lavorazione in corso con la stampa automatica si ferma se il suo modello non è più stampabile nel catalogo nuovo.
