@@ -28,12 +28,13 @@ FILES = [
     "bridge/tests/modbus-client.test.mjs", "bridge/tests/modbus.test.mjs", "bridge/tests/sensors.test.mjs",
     "bridge/tests/service.test.mjs",
     "bridge/tests/simulation-folder.test.mjs",
-    "bridge/tests/zpl.test.mjs", "bridge/tests/printer.test.mjs", "bridge/tests/catalog.test.mjs", "bridge/tests/stampa-raw-coda.tests.ps1", "bridge/tests/imposta-etichettatrice.test.mjs",
+    "bridge/tests/zpl.test.mjs", "bridge/tests/printer.test.mjs", "bridge/tests/catalog.test.mjs", "bridge/tests/stampa-raw-coda.tests.ps1", "bridge/tests/imposta-etichettatrice.test.mjs", "bridge/tests/prova-etichetta.test.mjs",
     "bridge/tests/access-headers.test.mjs", "bridge/tests/lock.test.mjs", "bridge/tests/store.test.mjs", "bridge/tests/transmitter.test.mjs",
     "docs/COLLEGAMENTO-LOGO.md",
     "docs/PROGRAMMA-LOGO-24CE.md",
     "docs/FOGLIO-COLLAUDO-LINEA.md",
     "docs/CONTRATTO-PONTE.md",
+    "docs/ETICHETTE-ZEBRA.md",
 ]
 # Mai nel pacchetto: configurazioni locali, token, archivi, log, backup.
 FORBIDDEN = (".local.json", ".sqlite", ".db", ".log", "/data/", "/output/")
@@ -50,8 +51,8 @@ def main():
         payloads[name] = path.read_bytes()
     payloads["MANIFEST.json"] = (json.dumps({
         "package": "Prima Colazione - preparazione LOGO!",
-        "purpose": "Ponte LOGO!-gestionale per il LOGO! 24CE 8.4 del progetto PC-CC01: provato in simulazione, collegato all'impianto il 20/11/2026, collaudo sulla linea del 27/11/2026 superato. Ponte 1.4.2: etichette Zebra in modalita' spenta o anteprima finche' non si fa la prova finale a linea ferma.",
-        "version": "1.4.2",
+        "purpose": "Ponte LOGO!-gestionale per il LOGO! 24CE 8.4 del progetto PC-CC01: provato in simulazione, collegato all'impianto il 20/11/2026, collaudo sulla linea del 27/11/2026 superato. Ponte 1.4.3: etichette Zebra in modalita' spenta o anteprima finche' non si fa la prova finale a linea ferma.",
+        "version": "1.4.3",
         "sha256": {name: sha256(data).hexdigest() for name, data in payloads.items()},
     }, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     output = ROOT / "public/downloads"

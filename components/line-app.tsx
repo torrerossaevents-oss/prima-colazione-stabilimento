@@ -179,7 +179,7 @@ function BridgeStatusPanel({ status, loading, noRun, printer }: { status: Bridge
       <div className={status.silent ? 'bad' : ''}><dt>Ultimo segnale del ponte</dt><dd>{loading ? '…' : status.lastSeenAt ? <>{clock(status.lastSeenAt)} <small>{status.ageS} s fa</small></> : 'Nessuno'}</dd></div>
       {(status.queueLength ?? 0) > 0 && <div className="warn"><dt>Eventi in coda</dt><dd>{n(status.queueLength!)} <small>da inviare</small></dd></div>}
       {pv && <div className={pv.tone}><dt>Etichettatrice</dt><dd>{pv.text}</dd></div>}
-      {pv && job?.at && <div className={job.result === 'inviata' || job.result === 'anteprima' ? '' : refused ? 'warn' : 'bad'}><dt>Ultima etichetta</dt><dd>{clock(job.at).slice(0, 5)} <small>{job.result === 'inviata' ? 'inviata' : job.result === 'anteprima' ? 'anteprima, non stampata' : job.result === 'scaduta' ? 'scaduta, non stampata' : refused ? 'non ancora partita, il ponte riprova' : 'non inviata'}{job.lotText ? ` · lotto ${job.lotText}` : ''}{job.ident ? ` · IDENT. ${job.ident}` : ''}{job.result !== 'inviata' && job.message ? ` · ${job.message}` : ''}</small></dd></div>}
+      {pv && job?.at && <div className={job.result === 'inviata' || job.result === 'anteprima' ? '' : refused || job.result === 'incerta' ? 'warn' : 'bad'}><dt>Ultima etichetta</dt><dd>{clock(job.at).slice(0, 5)} <small>{job.result === 'inviata' ? 'inviata' : job.result === 'anteprima' ? 'anteprima, non stampata' : job.result === 'scaduta' ? 'scaduta, non stampata' : refused ? 'non ancora partita, il ponte riprova' : job.result === 'incerta' ? 'esito incerto, guardare l’applicatore' : 'non inviata'}{job.lotText ? ` · lotto ${job.lotText}` : ''}{job.ident ? ` · IDENT. ${job.ident}` : ''}{job.result !== 'inviata' && job.message ? ` · ${job.message}` : ''}</small></dd></div>}
     </dl>
   </section>;
 }
@@ -196,13 +196,17 @@ function labelProgress(label: SessionLabel, session: Session, state: State, prin
   const lastChange = session.identChanges?.at(-1)?.at;
   if (!expected || expected.ident !== label.ident || (lastChange && Date.parse(expected.at) < Date.parse(lastChange))) return manual;
   const last = printer?.lastJob ?? null;
+  // Un'etichetta del ponte può essere ferma nella coda: va tolta prima di accendere la Zebra, poi si stampa a mano.
+  const stuck = printer?.queueSuspect ? ' Prima togliere l’etichetta ferma nella coda di Windows, poi accendere la Zebra e stampare da ZebraDesigner.' : '';
   if (last?.id === expected.id) {
     if (last.result === 'inviata') return { text: `etichetta inviata (IDENT. ${expected.ident}).`, tone: 'ok' };
     // In anteprima il ponte compone solo un file: l'etichetta va stampata a mano.
     if (last.result === 'anteprima') return { text: 'etichetta composta in anteprima sul PC, non stampata: stamparla da ZebraDesigner.', tone: 'amber' };
     // Rifiutata prima di partire (coda occupata, stampante non pronta): il ponte riprova da solo finché vale l'invio.
-    if (last.result === 'errore' && /^RIFIUTATA:/.test(last.message ?? '') && !(serverTime && Date.parse(serverTime) > Date.parse(expected.notAfter))) return { text: `etichetta non ancora partita (${(last.message ?? '').replace(/^RIFIUTATA:\s*/, '')}): il ponte riprova da solo fino alle ${clock(expected.notAfter).slice(0, 5)}, poi stamparla da ZebraDesigner.`, tone: 'amber' };
-    return { text: 'etichetta NON stampata: stampare da ZebraDesigner.', tone: 'bad' };
+    if (last.result === 'errore' && /^RIFIUTATA:/.test(last.message ?? '') && !(serverTime && Date.parse(serverTime) > Date.parse(expected.notAfter))) return { text: `etichetta non ancora partita (${(last.message ?? '').replace(/^RIFIUTATA:\s*/, '')}): il ponte riprova da solo fino alle ${clock(expected.notAfter).slice(0, 5)}, poi stamparla da ZebraDesigner.${stuck}`, tone: 'amber' };
+    // Esito incerto: non si sa se l'etichetta è uscita. Si guarda l'applicatore prima di ristamparla.
+    if (last.result === 'incerta') return { text: `esito incerto: guardare se l’etichetta è uscita prima di ristamparla da ZebraDesigner.${stuck}`, tone: 'amber' };
+    return { text: `etichetta NON stampata: stampare da ZebraDesigner.${stuck}`, tone: 'bad' };
   }
   // Modello reso non stampabile o tolto dal catalogo dopo l'avvio: il ponte non riceve l'invio.
   if (!labelJobDue(state, label, session)) return manual;

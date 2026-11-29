@@ -35,16 +35,17 @@ try {
     $limit = (Get-Date).AddSeconds(-($AttesaSecondi + 10))
     $tutti = @(& $Leggi)
     $vecchi = @($tutti | Where-Object { $_.DocumentName -eq $NomeDocumento -and $_.SubmittedTime -lt $limit -and -not (([string]$_.JobStatus) -match $StatiStampato) })
-    $tolte = 0; $rimaste = 0
+    $tolte = 0; $rimaste = 0; $incerte = 0
     if ($vecchi.Count -gt 0) {
       $r = Remove-LavoriPonte -Vecchi $vecchi -Leggi $Leggi -Togli $Togli -Ora $Ora -Pausa $Pausa
-      $tolte = $r.Tolte; $rimaste = $r.Rimaste
+      $tolte = $r.Tolte; $rimaste = $r.Rimaste; $incerte = $r.Incerte
       $tutti = @(& $Leggi)
     }
     # I lavori gia' stampati e conservati da Windows ("Mantieni i documenti stampati") non contano come in attesa.
     $attesa = @($tutti | Where-Object { -not (([string]$_.JobStatus) -match $StatiStampato) })
     $ponte = @($attesa | Where-Object { $_.DocumentName -eq $NomeDocumento }).Count
-    if ($rimaste -gt 0) { Write-Output ("NON PRONTA: CODA BLOCCATA: {0} etichette del ponte ancora in coda dopo la rimozione: toglierle a mano prima di accendere la Zebra; lavori del ponte {1}" -f $rimaste, $ponte); exit 0 }
+    if ($rimaste -gt 0) { Write-Output ("NON PRONTA: CODA BLOCCATA: {0} etichette del ponte ancora in coda dopo la rimozione: toglierle a mano e non accendere la Zebra finche' c'e' un lavoro del ponte, anche in eliminazione; lavori del ponte {1}" -f $rimaste, $ponte); exit 0 }
+    if ($incerte -gt 0) { Write-Output ("NON PRONTA: ESITO INCERTO: {0} etichette del ponte sparite dalla coda senza conferma della rimozione: forse stampate in ritardo, controllare l'etichetta sull'applicatore; lavori del ponte {1}" -f $incerte, $ponte); exit 0 }
     if ($tolte -gt 0) { Write-Output ("NON PRONTA: tolte dalla coda {0} etichette del ponte rimaste da un invio interrotto, non stampate; lavori del ponte {1}" -f $tolte, $ponte); exit 0 }
     if (($s -eq 'Normal' -or $s -eq '0') -and $attesa.Count -eq 0) { Write-Output 'PRONTA' } else { Write-Output ("NON PRONTA: stato {0}, lavori in coda {1}, lavori del ponte {2}" -f $s, $attesa.Count, $ponte) }
     exit 0
@@ -62,7 +63,8 @@ try {
   $printer = Get-Printer -Name $Coda
   $status = [string]$printer.PrinterStatus
   if ($status -ne 'Normal' -and $status -ne '0') { throw ("Stampante non pronta (stato {0}): etichetta non inviata." -f $status) }
-  $pending = @(Get-PrintJob -PrinterName $Coda -ErrorAction SilentlyContinue | Where-Object { -not (([string]$_.JobStatus) -match $StatiStampato) }).Count
+  # Coda letta con -ErrorAction Stop: se non si legge, l'invio e' rifiutato (RIFIUTATA), non si manda alla cieca.
+  $pending = @(Get-PrintJob -PrinterName $Coda -ErrorAction Stop | Where-Object { -not (([string]$_.JobStatus) -match $StatiStampato) }).Count
   if ($pending -gt 0) { throw ("Nella coda ci sono {0} lavori in attesa: etichetta non inviata, per non stamparla in ritardo." -f $pending) }
   Add-Type -TypeDefinition @"
 using System;
@@ -94,6 +96,8 @@ public static class PrimaColazioneRaw {
       try {
         if (!StartPagePrinter(h)) throw new Win32Exception(Marshal.GetLastWin32Error());
         if (!WritePrinter(h, data, data.Length, out written)) throw new Win32Exception(Marshal.GetLastWin32Error());
+        // Scritti meno byte del file: il lavoro si annulla (AbortPrinter nel finally), non si chiude a meta'.
+        if (written != data.Length) throw new Exception("Inviati " + written + " byte su " + data.Length + ": lavoro annullato.");
         EndPagePrinter(h);
         ok = true;
       } finally {
@@ -116,8 +120,9 @@ public static class PrimaColazioneRaw {
   switch ($w.Esito) {
     'uscita' { Write-Output ("INVIATA {0} byte, uscita dalla coda in {1} s (stati: {2})" -f $written, $w.Secondi, $visti); exit 0 }
     'tolta' { throw ("NON RAGGIUNGIBILE: etichetta rimasta nella coda di Windows per {0} s (Zebra spenta o non raggiungibile): tolta dalla coda, NON stampata (stati: {1})." -f $w.Secondi, $visti) }
-    'non-confermata' { throw ("NON RAGGIUNGIBILE: CODA BLOCCATA: rimozione non confermata (stato {0}): controllare la coda {1} e toglierla prima di accendere la Zebra." -f $w.Ultimo, $Coda) }
-    'non-tolta' { throw ("NON RAGGIUNGIBILE: CODA BLOCCATA: etichetta non tolta dalla coda: toglierla a mano dalla coda {0} prima di accendere la Zebra." -f $Coda) }
+    'tolta-incerta' { throw ("ESITO INCERTO: lettura della coda non riuscita durante l'attesa; l'etichetta e' stata tolta dalla coda dopo {0} s (stati: {1}): controllare se e' uscita prima di ristamparla." -f $w.Secondi, $visti) }
+    'non-confermata' { throw ("NON RAGGIUNGIBILE: CODA BLOCCATA: rimozione non confermata (stato {0}): toglierla dalla coda {1} e non accendere la Zebra finche' c'e' un lavoro del ponte, anche in eliminazione." -f $w.Ultimo, $Coda) }
+    'non-tolta' { throw ("NON RAGGIUNGIBILE: CODA BLOCCATA: etichetta non tolta dalla coda: toglierla a mano dalla coda {0} e non accendere la Zebra finche' c'e' un lavoro del ponte, anche in eliminazione." -f $Coda) }
     'uscita-tardi' { throw ("ESITO INCERTO: rimozione non riuscita ma l'etichetta non e' piu' in coda: forse stampata in ritardo (stati: {0}). Controllare prima di ristamparla." -f $visti) }
     'non-leggibile' { throw ("ESITO INCERTO: CODA BLOCCATA: coda di Windows non leggibile dopo l'invio: controllare la coda {0} prima di accendere la Zebra." -f $Coda) }
     default { throw ("ESITO INCERTO: etichetta uscita dalla coda dopo stati di errore o letture non riuscite (stati: {0}): controllare se e' stampata prima di ristamparla." -f $visti) }

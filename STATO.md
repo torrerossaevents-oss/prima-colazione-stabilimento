@@ -344,6 +344,29 @@ Ricontrollo consolidato del PC reparto sulle PR 29 e 30. Solo la guida in `docs/
   - lettura della Zebra dal display senza toccare niente;
   - regola per i modelli con il nastro tra le condizioni dell'accensione.
 
+## Ponte 1.4.3 (29/11/2026)
+
+Dal ricontrollo consolidato del PC reparto, parte del codice.
+- **Coda:**
+  - stati separati da « | »;
+  - rimozioni contate per Id (tolte, forse stampate in ritardo, rimaste);
+  - coda non leggibile prima dell'invio = rifiutata;
+  - meno byte scritti = lavoro annullato.
+- **Avvisi:**
+  - l'avviso fisso dell'etichetta ferma nella coda c'è anche in anteprima, in `stato.json` e in `STATO-PONTE.cmd`;
+  - nuovo avviso «forse stampata in ritardo»;
+  - esito «incerta» distinto da «non stampata».
+- **Controllo di stato:** a ogni ciclo, anche con il gestionale non raggiungibile, mai durante un invio.
+- **Strumenti:**
+  - `ponte.local.json` letto anche in UTF-16;
+  - IMPOSTA-ETICHETTATRICE controlla che la cartella esista, toglie virgolette e barra finale;
+  - PROVA-ETICHETTA fa i controlli prima della domanda S/N.
+- **Catalogo:**
+  - durata dall'orologio del modello (^SO), confrontata con la mappa. In automatico si stampa la durata della scheda: all'import una voce con durata del modello diversa dalla scheda diventa «bloccata» (oggi il 188/VIG, 15 mesi nel modello e 12 nella scheda, finché Teo non decide);
+  - numero dei modelli non abbinati con impostazioni diverse.
+- **Pagina Linea:** «esito incerto», ed etichetta ferma da togliere prima di accendere la Zebra.
+- **Documenti:** guida nel pacchetto; README e foglio di collaudo senza `taskkill /IM node.exe`.
+
 ## Prossimo passo
 
 1. Spostare il ponte sul PC del reparto (cartella sul disco del PC, `INSTALLA-AVVIO-AUTOMATICO.cmd` dalla cartella estratta) e verificare: dispositivo «Attivo»; di nuovo «Attivo» dopo un riavvio; lo Stop-Process del solo `node` del ponte (docs/ETICHETTE-ZEBRA.md, «Come si cambia e si riavvia il ponte»; mai `taskkill /IM node.exe`) e ripartenza dopo poco più di 60 s. Poi cancellare le copie dei `.local.json` dalla chiavetta e dallo ZIP.

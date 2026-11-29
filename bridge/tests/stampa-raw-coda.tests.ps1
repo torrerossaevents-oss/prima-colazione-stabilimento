@@ -65,7 +65,7 @@ Check 'rimozione fallita, Id sparito: uscita-tardi' 'uscita-tardi' (Run $sc).Esi
 $sc = New-Scenario { param($st) if ($st.Letture -eq 1) { throw 'spooler occupato' }; if ($st.Ms -lt 2000) { Job 7 'Spooling' } } { param($st, $id) }
 $r = Run $sc
 Check 'una lettura fallita poi sparito: incerto' 'incerto' $r.Esito
-Check 'lettura fallita riportata' 'lettura non riuscita, Spooling' $r.Stati
+Check 'lettura fallita riportata' 'lettura non riuscita | Spooling' $r.Stati
 
 # 9. Coda sempre illeggibile: si prova a togliere, poi non leggibile.
 $sc = New-Scenario { param($st) throw 'spooler fermo' } { param($st, $id) $st.Tolto = $true }
@@ -77,11 +77,27 @@ $r = Run $sc
 Check 'stampato e conservato: uscita' 'uscita' $r.Esito
 Check 'stampato e conservato: nessuna rimozione' $false $sc.Stato.Tolto
 
+# 10b. Stato di Windows con piu' flag ("Deleting, Printing"): resta un solo stato visto, separato dagli altri da " | ".
+$sc = New-Scenario { param($st) if ($st.Ms -le 1000) { Job 7 'Deleting, Printing' } elseif ($st.Ms -le 1500) { Job 7 'Deleted' } } { param($st, $id) }
+$r = Run $sc
+Check 'Deleting, Printing poi Deleted: incerto' 'incerto' $r.Esito
+Check 'stati con virgola tenuti interi' 'Deleting, Printing | Deleted' $r.Stati
+
+# 10c. Lettura fallita durante l'attesa, poi rimozione riuscita e lavoro sparito: tolta ma incerta.
+$sc = New-Scenario { param($st) if ($st.Letture -eq 2) { throw 'spooler occupato' }; if (-not $st.Tolto) { Job 7 'Spooling' } } { param($st, $id) $st.Tolto = $true }
+Check 'lettura fallita, poi tolta: tolta-incerta' 'tolta-incerta' (Run $sc).Esito
+
 # 11. Rimozione dei lavori del ponte rimasti: conta solo quelli spariti davvero.
 $sc = New-Scenario { param($st) @(3, 4) | Where-Object { -not ($st.Tolto -and $_ -eq 3) } | ForEach-Object { Job $_ 'Spooling' } } { param($st, $id) if ($id -eq 3) { $st.Tolto = $true } else { throw 'bloccato' } }
 $r = Remove-LavoriPonte -Vecchi @((Job 3 'Spooling'), (Job 4 'Spooling')) -Leggi $LeggiFinta -Togli $TogliFinta -Ora $OraFinta -Pausa $PausaFinta
 Check 'pulizia: tolta una' 1 $r.Tolte
 Check 'pulizia: rimasta una' 1 $r.Rimaste
+Check 'pulizia: nessuna incerta' 0 $r.Incerte
+
+# 12. Rimozione fallita ma lavoro sparito: incerta (forse stampata in ritardo), non tolta.
+$sc = New-Scenario { param($st) if ($st.Ms -lt 500) { Job 5 'Spooling' } } { param($st, $id) throw 'gia in invio' }
+$r = Remove-LavoriPonte -Vecchi @((Job 5 'Spooling')) -Leggi $LeggiFinta -Togli $TogliFinta -Ora $OraFinta -Pausa $PausaFinta
+Check 'pulizia: rimozione fallita, sparito: incerta' '0 1 0' ("{0} {1} {2}" -f $r.Tolte, $r.Incerte, $r.Rimaste)
 
 if ($script:falliti -gt 0) { Write-Output ("PROVE NON SUPERATE: {0}" -f $script:falliti); exit 1 }
 Write-Output 'PROVE DELLA CODA SUPERATE'

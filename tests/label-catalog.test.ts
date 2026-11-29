@@ -95,14 +95,14 @@ test('ponte: la GET porta l’etichetta e l’ultimo invio; il heartbeat porta l
     // Heartbeat del ponte 1.3.1 (senza stampante) e del ponte nuovo (con stampante).
     const beat = (extra: object) => production.POST(new Request(origin + '/api/devices/production', { method: 'POST', headers: bearer, body: JSON.stringify({ eventId: 'hb_' + crypto.randomUUID(), type: 'heartbeat', at: new Date().toISOString(), bridgeVersion: '1.3.1', queueLength: 0, plc: { reachable: true, lastReadAt: new Date().toISOString() }, session: null, ...extra }) }));
     assert.equal((await beat({})).status, 200);
-    type LiveBody = { live: { printer: { mode: string; state: string; templates: number; lastSentAt: string | null; lastJob: Record<string, unknown> } | null; bridgeVersion: string } };
+    type LiveBody = { live: { printer: { mode: string; state: string; templates: number; lastSentAt: string | null; queueSuspect: { at: string | null } | null; lastJob: Record<string, unknown> } | null; bridgeVersion: string } };
     let liveBody = await (await live.GET(new Request(origin + '/api/workspace/live', { headers: admin }))).json() as LiveBody;
     assert.equal(liveBody.live.printer, null, 'ponte 1.3.1: nessuno stato della stampante');
     await t.db.prepare('UPDATE device_status SET last_seen_at = ?').bind('2000-01-01T00:00:00.000Z').run(); // oltre i 5 s tra due heartbeat
-    assert.equal((await beat({ bridgeVersion: '1.4.0', printer: { mode: 'anteprima', state: 'da-verificare', message: null, templates: 101, lastSentAt: NOW, lastJob: { id: 'x:1', at: NOW, result: 'anteprima', lotText: '261128', ident: '72', extra: 'scartato' }, zpl: '^XA^JUS^XZ' } })).status, 200);
+    assert.equal((await beat({ bridgeVersion: '1.4.0', printer: { mode: 'anteprima', state: 'da-verificare', message: null, templates: 101, lastSentAt: NOW, queueSuspect: { at: NOW, extra: 'scartato' }, lastJob: { id: 'x:1', at: NOW, result: 'incerta', lotText: '261128', ident: '72', extra: 'scartato' }, zpl: '^XA^JUS^XZ' } })).status, 200);
     liveBody = await (await live.GET(new Request(origin + '/api/workspace/live', { headers: admin }))).json() as LiveBody;
     const printer = liveBody.live.printer!;
-    assert.deepEqual([liveBody.live.bridgeVersion, printer.mode, printer.state, printer.templates, printer.lastJob.ident, printer.lastSentAt], ['1.4.0', 'anteprima', 'da-verificare', 101, '72', NOW]);
+    assert.deepEqual([liveBody.live.bridgeVersion, printer.mode, printer.state, printer.templates, printer.lastJob.ident, printer.lastSentAt, printer.lastJob.result, printer.queueSuspect], ['1.4.0', 'anteprima', 'da-verificare', 101, '72', NOW, 'incerta', { at: NOW }]);
     assert.ok(!JSON.stringify(liveBody).includes('^XA') && !('extra' in printer.lastJob), 'solo campi in elenco');
   } finally { await t.close(); }
 });
@@ -122,7 +122,7 @@ test('id degli invii mai ripetuti anche oltre i 20 conservati; spegnere la stamp
   assert.equal(labelJobDue(s, activeSession(s)!.label), null, 'la GET non porta più invii');
 });
 
-test('lotto non AAMMGG ereditato: nessun invio; più modelli stampabili: serve la scelta; durata diversa dalla scheda: avviso', () => {
+test('lotto non AAMMGG ereditato: nessun invio; più modelli stampabili: serve la scelta; durata diversa dalla scheda: bloccata', () => {
   let s = act(base(true), { type: 'settings.update', settings: { autoLoad: false } });
   s = act(s, { type: 'production.start', code: 'C1', operator: 'O', ident: '1', counting: 'manual' }, {}, '2026-11-27T08:00:00.000Z');
   // Lavorazione vecchia con un lotto libero di prima del 27/11 (dati storici): continuarla non crea invii.
@@ -135,8 +135,17 @@ test('lotto non AAMMGG ereditato: nessun invio; più modelli stampabili: serve l
   assert.throws(() => start(twin), /Più etichette nel catalogo per C1/);
   assert.equal(start(twin, 'C1', 'device', { labelId: 'prova-cornetto-2' }).sessions[0].label!.templateId, 'prova-cornetto-2');
   const months = act(base(), { type: 'labels.import', labels: [{ ...catalog[0], expiryMonths: 15 }] });
-  assert.equal(months.labels![0].status, 'avviso');
-  assert.match(months.labels![0].warnings!.join(' '), /15 mesi.*12: vale la scheda/);
+  assert.equal(months.labels![0].status, 'bloccata', 'in automatico si stamperebbe la scheda (12), non i 15 del modello');
+  assert.match(months.labels![0].warnings!.join(' '), /15 mesi.*12: in automatico si stamperebbe la scheda/);
+  // Nessun invio per quell'articolo, anche a stampa accesa.
+  const on = act(months, { type: 'settings.update', settings: { labelPrint: 'automatica' } });
+  const started = start(on);
+  assert.deepEqual([activeSession(started)!.label!.auto, labelJobDue(started, activeSession(started)!.label)], [false, null]);
+  // Con la scheda uguale al modello la voce resta stampabile.
+  const product = on.products.find(p => p.code === 'C1')!;
+  const { id: _id, ...fields } = product;
+  const fixed = act(act(on, { type: 'product.update', productId: product.id, product: { ...fields, shelfLifeMonths: 15 } }), { type: 'labels.import', labels: [{ ...catalog[0], expiryMonths: 15 }] });
+  assert.equal(fixed.labels![0].status, 'ok');
 });
 
 test('nomi di file ZPL pericolosi e avvisi con testo ZPL: i primi rifiutati, i secondi ammessi', () => {

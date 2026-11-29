@@ -102,6 +102,7 @@ export function buildCatalog({ dir, mappa, elenco, read = name => readFileSync(j
   for (const item of byZpl.values()) { if (!nameAccepted(item.zplFile)) continue; const sig = analyze(item.zplFile).settings; if (sig) counts.set(sig, (counts.get(sig) ?? 0) + 1); }
   const standard = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? '';
   zplStats.settings = standard;
+  zplStats.mappedFiles = [...byZpl.keys()];
   for (const item of byZpl.values()) {
     zplStats.files++;
     // Un nome che il gestionale rifiuterebbe (per esempio «NOME..zpl») farebbe rifiutare tutto il catalogo:
@@ -117,6 +118,16 @@ export function buildCatalog({ dir, mappa, elenco, read = name => readFileSync(j
       status = 'bloccata';
       warnings.unshift(`Impostazioni della stampante nel modello (${a.settings}) diverse da quelle degli altri modelli (${standard || 'nessuna'})${/\^MTT/.test(a.settings) ? ', con trasferimento termico (nastro)' : ''}: se stampato da ZebraDesigner cambia la Zebra. Da controllare con Teo.`);
       zplStats.settingsDifferent = (zplStats.settingsDifferent ?? 0) + 1;
+    }
+    // Durata stampata oggi dalla Zebra (^SO) confrontata con la mappa. In automatico si stampa la durata della scheda del gestionale:
+    // all'import una durata del modello diversa dalla scheda rende la voce «bloccata».
+    if (accepted && a.ok && a.expiry?.kind === 'orologio' && a.clockOffset) {
+      const { months, days } = a.clockOffset;
+      if (days) warnings.push(`Scadenza nel modello a ${months} mesi e ${days} giorni: il gestionale stampa mesi interi, controllare con Teo.`);
+      else {
+        if (Number.isSafeInteger(item.months) && item.months !== months) warnings.push(`Durata nel modello (orologio della Zebra) ${months} mesi, nella mappa ${item.months}: nel catalogo va quella del modello; in automatico si stampa la durata della scheda del gestionale, che all'import la confronta.`);
+        if (months > 0 && months <= 60) item.months = months;
+      }
     }
     if (a.ok && a.expiry?.kind === 'fissa' && status === 'ok') { status = 'avviso'; warnings.push('Scadenza scritta fissa nel modello: viene sostituita con quella del gestionale.'); }
     // Il gestionale accetta al massimo 20 codici per voce: un modello usato da più articoli diventa più voci.
@@ -145,12 +156,24 @@ if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(f
   const { catalog, zplStats } = buildCatalog({ dir, mappa, elenco });
   // Controllo a secco anche dei modelli non abbinati a un articolo.
   let all = 0, okAll = 0;
-  for (const f of zplFiles) { all++; try { if (analyzeTemplate(readFileSync(join(dir, f), 'utf8')).ok) okAll++; } catch { /* contato come problema */ } }
+  let otherSettings = 0;
+  const mapped = new Set(zplStats.mappedFiles);
+  for (const f of zplFiles) {
+    all++;
+    try {
+      const text = readFileSync(join(dir, f), 'utf8');
+      if (analyzeTemplate(text).ok) okAll++;
+      const sig = settingsSignature(text);
+      if (!mapped.has(f) && sig && zplStats.settings && sig !== zplStats.settings) otherSettings++;
+    } catch { /* contato come problema */ }
+  }
   writeFileSync(join(dir, 'catalogo-etichette.json'), JSON.stringify(catalog, null, 1) + '\n', 'utf8');
   const count = s => catalog.etichette.filter(e => e.status === s).length;
   console.log(`Modelli .zpl nella cartella: ${all}; componibili in automatico: ${okAll}.`);
   if (zplStats.settings) console.log(`Impostazioni della stampante nei modelli (blocco 1, mai inviato dal ponte): ${zplStats.settings}.`);
   if (zplStats.settingsDifferent) console.log(`Modelli con impostazioni diverse, bloccati: ${zplStats.settingsDifferent}.`);
+  // Solo il numero: i modelli non abbinati non entrano nel catalogo, ma se stampati da ZebraDesigner cambiano la Zebra.
+  if (otherSettings) console.log(`Modelli NON abbinati con impostazioni della stampante diverse (per esempio con il nastro): ${otherSettings}. Non entrano nel catalogo; la regola d'uso la decide Teo.`);
   if (zplStats.rejectedNames) console.log(`Nomi di file .zpl non accettati dal gestionale: ${zplStats.rejectedNames} (voci bloccate, il resto del catalogo si importa).`);
   console.log(`Catalogo: ${catalog.etichette.length} voci (${count('ok')} ok, ${count('avviso')} con avviso, ${count('bloccata')} bloccate, ${count('manca')} mancanti).`);
   for (const p of zplStats.problems) console.log(`- ${p.file}: ${p.problems.join(' ')}`);

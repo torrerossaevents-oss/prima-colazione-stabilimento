@@ -9,24 +9,37 @@
  * - non stampa token, password o indirizzi: solo la modalità, la cartella e la coda.
  * Dopo: riavviare il ponte (vedi docs/ETICHETTE-ZEBRA.md, «Come si riavvia il ponte»).
  */
-import { constants, copyFileSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { constants, copyFileSync, existsSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { loadPlantConfig, validatePrinter } from './core/config.mjs';
+import { loadPlantConfig, readTextFile, validatePrinter } from './core/config.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
+/** Cartella scritta dal tecnico: senza virgolette, con le barre dritte, senza barra finale. */
+export function normalizeDir(text) {
+  const v = String(text).trim();
+  if (/["']/.test(v)) throw new Error('la cartella non può contenere virgolette.');
+  return v.replace(/\\/g, '/').replace(/\/+$/, '');
+}
+
 export function setPrinterBlock(file, { modo, cartella, coda }, stamp = new Date()) {
-  const raw = readFileSync(file, 'utf8').replace(/^\uFEFF/, '');
+  const raw = readTextFile(file);
   const input = JSON.parse(raw);
   if (input.mode !== 'impianto') throw new Error('ponte.local.json non è in modalità impianto: non lo modifico.');
   const before = input.printer ?? {};
+  const dirText = cartella === undefined ? before.templatesDir : normalizeDir(cartella);
+  const queueText = coda === undefined ? before.queue : String(coda).trim();
+  if (/["']/.test(String(queueText ?? ''))) throw new Error('il nome della coda non può contenere virgolette.');
+  if (modo !== 'spenta' && (!dirText || !existsSync(dirText))) throw new Error(`la cartella dei modelli ${dirText ?? '(non indicata)'} non esiste su questo PC.`);
   const block = modo === 'spenta'
     ? { mode: 'spenta', ...(before.templatesDir ? { templatesDir: before.templatesDir } : {}), ...(before.queue ? { queue: before.queue } : {}) }
-    : { mode: modo, templatesDir: String(cartella ?? before.templatesDir ?? '').replace(/\\/g, '/'), queue: coda ?? before.queue ?? null };
+    : { mode: modo, templatesDir: dirText, queue: queueText || null };
   for (const k of ['statusEveryMs', 'sendTimeoutMs', 'queueWaitMs']) if (before[k] !== undefined) block[k] = before[k];
-  validatePrinter(block); // stesso controllo del ponte: errore chiaro prima di scrivere
+  try { validatePrinter(block); } // stesso controllo del ponte: errore chiaro prima di scrivere
+  // Il blocco printer sbagliato riguarda solo la stampa: il ponte parte lo stesso, quindi niente «non parte».
+  catch (error) { throw new Error(String(error.message).replace(/\s*Il servizio in modalità impianto non parte\./, '')); }
   const next = { ...input, printer: block };
   const dir = dirname(file);
   const check = join(dir, 'ponte.verifica.local.json');

@@ -24,7 +24,7 @@ import { RotatingLog } from './log.mjs';
 import { lockIsLive, lockText, parseLock } from './lock.mjs';
 import { LabelPrinter } from './printer.mjs';
 
-export const BRIDGE_VERSION = '1.4.2';
+export const BRIDGE_VERSION = '1.4.3';
 
 const heldLocks = new Set();
 
@@ -325,7 +325,7 @@ export class BridgeService {
       lavorazione: session ? { id: session.id, stato: session.status, baseline: session.baseline,
         cartoni: partialOf(this.counter, this.modulo), anomalie: session.anomalies } : null,
       chiusuraInAttesa: this.pendingClose,
-      etichettatrice: this.printer.config.mode === 'spenta' ? { modalita: 'spenta' } : { modalita: this.printer.config.mode, stato: this.printer.state, messaggio: this.printer.message, modelli: this.printer.templates, ultima: this.printer.lastJob },
+      etichettatrice: this.printer.config.mode === 'spenta' ? { modalita: 'spenta' } : (() => { const st = this.printer.status(); return { modalita: st.mode, stato: st.state, messaggio: st.message, modelli: st.templates, ultima: st.lastJob, etichettaFermaInCoda: st.queueSuspect }; })(),
       coda: this.store.counts(),
       ultimoHeartbeatInviato: this.lastHeartbeatSentAt,
     };
@@ -345,6 +345,8 @@ export class BridgeService {
       this.#trackSensors(reading, now);
       this.#processCounter(reading, now);
     }
+    // Controllo di stato dell'etichettatrice a ogni ciclo (senza aspettarlo), anche con il gestionale non raggiungibile.
+    this.printer.tick();
     await this.#sync(now);
     if (reading) this.#handleClose(reading, now);
     await this.#acknowledge();

@@ -18,14 +18,14 @@ export default function ProductionSettings({ state, canEdit, disabled, bridge = 
   // Si salva subito, da sola: spegnerla ferma gli invii senza dover premere «Salva impostazioni» (revisione del PC reparto).
   const labelPrint = current.labelPrint === 'automatica';
   const [saving, setSaving] = useState(false);
-  // Pronto: ponte sentito negli ultimi 2 minuti (altrimenti bridge è null), versione 1.4.2 o successiva, etichettatrice in automatica.
+  // Pronto: ponte sentito negli ultimi 2 minuti (altrimenti bridge è null), versione 1.4.3 o successiva, etichettatrice in automatica.
   const version = (bridge?.version ?? '').match(/^(\d+)\.(\d+)\.(\d+)/)?.slice(1).map(Number);
-  const bridgeReady = Boolean(version && (version[0] * 1e6 + version[1] * 1e3 + version[2] >= 1_004_002) && bridge?.printerMode === 'automatica');
+  const bridgeReady = Boolean(version && (version[0] * 1e6 + version[1] * 1e3 + version[2] >= 1_004_003) && bridge?.printerMode === 'automatica');
   async function setLabelPrint(on: boolean) {
     if (saving) return;
     if (on) {
       const warn = bridgeReady ? '' : `\n\nATTENZIONE: il ponte collegato non è pronto per stampare (${!bridge ? 'nessun segnale negli ultimi 2 minuti' : `${bridge.version ? `versione ${bridge.version}` : 'versione non nota'}, etichettatrice ${bridge.printerMode ?? 'non configurata'}`}): le etichette non partirebbero, si stamperebbero da ZebraDesigner.`;
-      if (!confirm('Accendere la stampa automatica delle etichette?\n\nSolo dopo la prova finale a linea ferma con il ponte 1.4.2 in modalità automatica. Da quel momento, all’avvio di una lavorazione contata dal ponte e a ogni cambio di IDENT., l’etichetta parte da sola verso l’etichettatrice.' + warn)) return;
+      if (!confirm('Accendere la stampa automatica delle etichette?\n\nSolo dopo la prova finale a linea ferma con il ponte 1.4.3 in modalità automatica. Da quel momento, all’avvio di una lavorazione contata dal ponte e a ogni cambio di IDENT., l’etichetta parte da sola verso l’etichettatrice.' + warn)) return;
     }
     setSaving(true);
     try { await onSave({ labelPrint: on ? 'automatica' : 'spenta' }); } finally { setSaving(false); }
@@ -42,7 +42,7 @@ export default function ProductionSettings({ state, canEdit, disabled, bridge = 
     <form className="panel-body stack" onSubmit={save}>
       <fieldset className="stack" disabled={!canEdit || disabled || saving}>
         <label className="check-label"><input type="checkbox" checked={autoLoad} onChange={e => setAutoLoad(e.target.checked)}/>Carico automatico alla chiusura: i cartoni buoni (letti − scarti) entrano in magazzino quando la lavorazione viene chiusa, anche dal pulsante del contapezzi.</label>
-        <label className="check-label"><input type="checkbox" checked={labelPrint} onChange={e => void setLabelPrint(e.target.checked)}/>Stampa automatica delle etichette (si salva subito): all’avvio di una lavorazione contata dal ponte e a ogni cambio di IDENT. l’etichetta parte da sola verso l’etichettatrice (serve il ponte 1.4.2 in modalità automatica). Accendere solo dopo la prova finale a linea ferma; spegnendola, si fermano subito gli invii anche della lavorazione in corso.{labelPrint && !bridgeReady ? ' Attenzione: il ponte collegato non risulta pronto per stampare, le etichette vanno stampate da ZebraDesigner.' : ''}</label>
+        <label className="check-label"><input type="checkbox" checked={labelPrint} onChange={e => void setLabelPrint(e.target.checked)}/>Stampa automatica delle etichette (si salva subito): all’avvio di una lavorazione contata dal ponte e a ogni cambio di IDENT. l’etichetta parte da sola verso l’etichettatrice (serve il ponte 1.4.3 in modalità automatica). Accendere solo dopo la prova finale a linea ferma; spegnendola, si fermano subito gli invii anche della lavorazione in corso.{labelPrint && !bridgeReady ? ' Attenzione: il ponte collegato non risulta pronto per stampare, le etichette vanno stampate da ZebraDesigner.' : ''}</label>
         <div className="form-grid">
           <label className="field"><span>Area di carico della produzione</span><input value={area} list="production-areas" maxLength={60} onChange={e => setArea(e.target.value)} required={autoLoad} placeholder="Scegli dove entra la produzione"/><datalist id="production-areas">{areas.map(a => <option key={a} value={a}/>)}</datalist><small>{area.trim() ? '' : 'Obbligatoria per il carico automatico. '}Fino a tre aree in tutto. Ora: {areas.length ? areas.join(', ') : 'nessuna'}.</small></label>
           <label className="field span-2"><span>Produttore e indirizzo in etichetta</span><input value={producer} maxLength={300} onChange={e => setProducer(e.target.value)} placeholder="Ragione sociale e indirizzo dello stabilimento"/></label>
