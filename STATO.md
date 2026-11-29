@@ -459,7 +459,7 @@ Dal ricontrollo del PC reparto su main f71934a (ponte 1.4.5): le correzioni dei 
 
 1. **Prova finale E5** sul PC del reparto con lo ZIP 1.4.5 del `main`, SHA-256 `E10CB22564B9BAC5BBFE0FBD9E379E934E1805A49B989FD652FA3EE6797BA662` (verificato dal PC il 29/11/2026), o una versione successiva verificata dal PC, seguendo `docs/ETICHETTE-ZEBRA.md`, «Prova finale (E5)», con Teo presente e le sue decisioni scritte prima dei passi indicati. Mai la 1.4.4 (`056E612F…`), gli altri ZIP 1.4.5 della PR 36 (`3DC19FE6…`) o quello della testa b4a9cbc (`0173B278…`).
    - Prima del passo 2: impronta SHA-256 dello ZIP (`(Get-FileHash -Algorithm SHA256 -LiteralPath <ZIP>).Hash`) uguale a quella scritta qui (se no STOP), e ultima «Pubblica su Cloudflare» riuscita partita dal main f71934a o successivo.
-   - Ponte 1.4.6: ZIP SHA-256 `CB6D73580EAC13C0F298C7B68BBDE6F37242637950986F439595F586CBC6CF7D`, da verificare dal PC; fino alla verifica per E5 vale lo ZIP 1.4.5 `E10CB225…`.
+   - Ponte 1.4.6: ZIP SHA-256 `FBB071E3E1D5D33EE1D8F236779B72907CEF77435BA3968E17A2075B943F2B55`, da verificare dal PC; fino alla verifica per E5 vale lo ZIP 1.4.5 `E10CB225…`.
    - L'impronta dello ZIP si scrive solo qui: un file dello ZIP non può contenere quella dello ZIP. Una versione nuova, verificata dal PC, cambia l'impronta qui.
 2. Poi, se Teo lo conferma, solo ciò che è ancora aperto (F12): indirizzi del LOGO! e dell'etichettatrice prenotati nel router; catalogo dall'Excel del gestionale contabile.
 3. Nuove pubblicazioni: Actions → «Pubblica su Cloudflare» → Run workflow dal `main`, dopo «Controlli» verde sullo stesso commit e dopo un backup. Finché l'ambiente «cloudflare» in GitHub non ammette solo `main` (F19), il limite al ramo sta solo nel file del flusso del ramo scelto.

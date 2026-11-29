@@ -233,9 +233,12 @@ test('ponte chiuso durante l’invio: alla ripartenza l’etichetta vale non sta
 });
 
 test('errore generico dopo la creazione del lavoro: lo stato non torna verde con la coda di nuovo libera', async t => {
-  // Testo vero di stampa-raw.ps1 dopo la creazione del lavoro (byte scritti meno del file), con «ERRORE: » del catch.
-  const reply = psReply('Inviati {0} byte su {1}.', 512, 900);
-  assert.equal(reply, 'ERRORE: Inviati 512 byte su 900.');
+  // Strada vera di stampa-raw.ps1: un'eccezione imprevista dopo la creazione del lavoro, senza annullamento tentato (per
+  // esempio durante l'attesa della coda), esce dall'ultima riga del catch come «ERRORE: » più la causa, senza ESITO INCERTO
+  // né NON RAGGIUNGIBILE. Un invio non completo invece passa da Join-Causa con ESITO INCERTO (prove più sotto).
+  assert.match(PS1, /\r?\n  Write-Output \("ERRORE: " \+ \$messaggio\)\r?\n  exit 1\r?\n\}/);
+  assert.doesNotMatch(PS1, /throw \("Inviati \{0\} byte su \{1\}\."/, 'controllo morto tolto: Send lancia da sé con meno byte');
+  const reply = 'ERRORE: Impossibile eseguire il cmdlet durante l\'attesa della coda.';
   const sender = async ({ action }) => action === 'Stato' ? { ok: true, message: 'PRONTA' } : { ok: false, message: reply };
   const { sim } = await setup(t, { sender });
   sim.service.store.setState('labelSendState', 'ok');

@@ -111,7 +111,7 @@ public static class PrimaColazioneRaw {
 "@
   $jobId = 0
   $written = [PrimaColazioneRaw]::Send($Coda, $bytes, [ref]$jobId)
-  if ($written -ne $bytes.Length) { throw ("Inviati {0} byte su {1}." -f $written, $bytes.Length) }
+  # Send non torna mai con meno byte del file: in quel caso lancia "Inviati N byte su M: lavoro annullato." (vedi sopra).
   # Chiusura del lavoro non riuscita: non si sa se e' completo ne' se resta in coda. Errore di Windows accorciato a 40 caratteri
   # e "Zebra spenta" prima del nome della coda: la risposta resta entro i 200 caratteri che il ponte tiene.
   if ([PrimaColazioneRaw]::EndError) {
