@@ -6,6 +6,8 @@ Run from any directory: python scripts/package-logo.py
 Regola: ogni modifica a un file di FILES (o all'elenco) vuol dire ZIP, MANIFEST e versione nuovi e piu' alti (BRIDGE_VERSION
 in bridge/core/service.mjs e "version" qui sotto, sempre uguali). scripts/check-logo-package.py controlla ZIP, impronte e
 versione; con --base confronta con lo ZIP della base (PR: il ramo di destinazione; push su main: il commit prima del push).
+Tra due commit del main uno dopo l'altro mai due ZIP diversi con la stessa versione. Dentro una PR non ancora unita lo ZIP puo'
+cambiare con lo stesso numero: vale solo quello della testa unita, e il PC del reparto lega ogni verifica allo SHA-256 dello ZIP.
 Non dice che il pacchetto funziona sul PC del reparto.
 """
 from hashlib import sha256
