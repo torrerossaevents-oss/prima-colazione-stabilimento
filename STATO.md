@@ -346,7 +346,7 @@ Ricontrollo consolidato del PC reparto sulle PR 29 e 30. Solo la guida in `docs/
 
 ## Prossimo passo
 
-1. Spostare il ponte sul PC del reparto (cartella sul disco del PC, `INSTALLA-AVVIO-AUTOMATICO.cmd` dalla cartella estratta) e verificare: dispositivo «Attivo»; di nuovo «Attivo» dopo un riavvio; lo Stop-Process del solo `node` del ponte (docs/ETICHETTE-ZEBRA.md, «Come si cambia e si riavvia il ponte»; mai `taskkill /IM node.exe`) e ripartenza entro 60 s. Poi cancellare le copie dei `.local.json` dalla chiavetta e dallo ZIP.
+1. Spostare il ponte sul PC del reparto (cartella sul disco del PC, `INSTALLA-AVVIO-AUTOMATICO.cmd` dalla cartella estratta) e verificare: dispositivo «Attivo»; di nuovo «Attivo» dopo un riavvio; lo Stop-Process del solo `node` del ponte (docs/ETICHETTE-ZEBRA.md, «Come si cambia e si riavvia il ponte»; mai `taskkill /IM node.exe`) e ripartenza dopo poco più di 60 s. Poi cancellare le copie dei `.local.json` dalla chiavetta e dallo ZIP.
 2. LOGO!: finire il collaudo con almeno 100 cartoni contati anche a mano e le cinque prove del foglio di collaudo; prenotare nel router l'indirizzo del LOGO! e dell'etichettatrice.
 3. Catalogo dall'Excel del gestionale contabile.
 4. Etichettatrice, dai file ZPL di prova.
