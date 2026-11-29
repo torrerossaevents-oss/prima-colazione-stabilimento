@@ -184,10 +184,10 @@ export default function StabilimentoApp() {
     const retry = useRef<Pending | null>(null);
     const pending = pendingInfo !== null;
     const sending = useRef(false);
-    function setRetry(value: Pending | null) { const previous = retry.current; retry.current = value; setPendingInfo(value?.status === 'sending' ? null : value); if (value) writePending(value); else if (previous) removePending(previous.id); }
-    function clearPending() { committedPending.current = null; setRetry(null); }
     // Id di un'operazione che la ricevuta dà già per salvata ma la cui rilettura non era riuscita.
     const committedPending = useRef<string | null>(null);
+    function setRetry(value: Pending | null) { const previous = retry.current; retry.current = value; setPendingInfo(value?.status === 'sending' ? null : value); if (value) writePending(value); else if (previous) removePending(previous.id); }
+    function clearPending() { committedPending.current = null; setRetry(null); }
     const today = todayRome(new Date(now));
     const index = useMemo(() => stockIndex(state, today), [state, today]);
     const productsById = useMemo(() => new Map(state.products.map(p => [p.id, p])), [state.products]);
@@ -238,7 +238,8 @@ export default function StabilimentoApp() {
         setError('');
         // Operazione già confermata dalla ricevuta, rimasta in sospeso solo perché la rilettura non era riuscita: ora la
         // pagina mostra lo stato salvato, quindi il riquadro arancione si toglie (e le altre operazioni tornano libere).
-        if (confirmedId && retry.current?.id === confirmedId) { committedPending.current = null; setRetry(null); setSaveStatus({ kind: 'saved', at: Date.now() }); setToast('L’operazione in sospeso risulta già salvata: non va ripetuta.'); }
+        // Non mentre parte «Ripeti la stessa operazione»: se quel POST poi fallisce, il riquadro deve restare.
+        if (confirmedId && retry.current?.id === confirmedId && !sending.current) { committedPending.current = null; setRetry(null); setSaveStatus({ kind: 'saved', at: Date.now() }); setToast('L’operazione in sospeso risulta già salvata: non va ripetuta.'); }
         return true;
     }
     catch (e) {
@@ -255,7 +256,11 @@ export default function StabilimentoApp() {
         const data = await res.json() as { committed?: boolean; error?: string };
         if (!res.ok) throw new Error(data.error || 'Verifica non riuscita.');
         if (data.committed) {
-            if (await reload()) { retry.current = entry; clearPending(); setSaveStatus({ kind: 'saved', at: Date.now() }); setToast('L’operazione in sospeso risulta già salvata: non va ripetuta.'); }
+            const shown = await reload();
+            // Durante la rilettura l'operazione in sospeso è cambiata o si è chiusa (un'altra verifica, la rilettura stessa):
+            // non si tocca più.
+            if (retry.current?.id !== entry.id) return;
+            if (shown) { clearPending(); setSaveStatus({ kind: 'saved', at: Date.now() }); setToast('L’operazione in sospeso risulta già salvata: non va ripetuta.'); }
             else { committedPending.current = entry.id; setRetry({ ...entry, status: 'uncertain' }); setSaveStatus({ kind: 'uncertain' }); setError(entry.key === LABEL_PRINT_ON_KEY ? 'Accensione salvata sul server, ma la pagina non si è aggiornata: premi «Ricarica dati».' : 'Operazione salvata sul server, ma la pagina non si è aggiornata: premi «Ricarica dati».'); }
         }
         else setSaveStatus({ kind: 'uncertain' });
@@ -427,7 +432,11 @@ export default function StabilimentoApp() {
             try {
                 const res = await request('/api/workspace', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, expectedVersion: expected, requestId: crypto.randomUUID() }) }, 20_000);
                 const data = await readWorkspaceResponse<WorkspaceResponse>(res);
-                if (res.ok) { const now = latest(data, seen); if (now.state.settings?.labelPrint !== 'automatica') { setToast('Stampa automatica delle etichette spenta'); return true; } expected = now.version; continue; }
+                if (res.ok) { const now = latest(data, seen); if (now.state.settings?.labelPrint !== 'automatica') {
+                    // Un'accensione in sospeso è superata dallo spegnimento salvato: si chiude, così una nuova accensione usa
+                    // un identificativo nuovo (con quello vecchio il server risponderebbe «già registrata» e resterebbe spenta).
+                    if (retry.current?.key === LABEL_PRINT_ON_KEY && !sending.current) { clearPending(); setSaveStatus({ kind: 'saved', at: nowMs() }); }
+                    setToast('Stampa automatica delle etichette spenta'); return true; } expected = now.version; continue; }
                 if (res.status === 409 && data.state) { const now = latest(data, seen); expected = now.version; if (now.state.settings?.labelPrint !== 'automatica') { setToast('Stampa automatica delle etichette già spenta'); return true; } continue; }
                 if (res.status >= 400 && res.status < 500) { setError(data.error || 'Spegnimento della stampa automatica non riuscito.'); return false; }
                 throw new Error(data.error || 'Risposta non valida.');
@@ -453,9 +462,16 @@ export default function StabilimentoApp() {
             const res = await request('/api/workspace/receipt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: entry.id }) });
             const data = await res.json() as { committed?: boolean; error?: string };
             if (!res.ok) throw new Error(data.error || 'Operazione non riuscita.');
+            if (data.committed) {
+                // Già salvata: prima si rilegge, così la pagina mostra lo stato salvato (per esempio la casella accesa).
+                const shown = await reload();
+                if (retry.current?.id !== entry.id) return;
+                if (shown) { clearPending(); setSaveStatus({ kind: 'saved', at: nowMs() }); setToast('L’operazione risultava già salvata: non è stata scartata.'); }
+                else { committedPending.current = entry.id; setRetry({ ...entry, status: 'uncertain' }); setSaveStatus({ kind: 'uncertain' }); setError(entry.key === LABEL_PRINT_ON_KEY ? 'Accensione già salvata sul server (non scartata), ma la pagina non si è aggiornata: premi «Ricarica dati».' : 'Operazione già salvata sul server (non scartata), ma la pagina non si è aggiornata: premi «Ricarica dati».'); }
+                return;
+            }
             retry.current = entry; clearPending();
-            if (data.committed) { setSaveStatus({ kind: 'saved', at: nowMs() }); setToast('L’operazione risultava già salvata: non è stata scartata.'); }
-            else { setSaveStatus({ kind: 'idle' }); setToast('Operazione scartata: non è stata registrata.'); }
+            setSaveStatus({ kind: 'idle' }); setToast('Operazione scartata: non è stata registrata.');
             await reload();
         } catch (e) { setError(describeError(e, 'Impossibile scartare l’operazione: riprova quando la connessione è disponibile.')); }
     }

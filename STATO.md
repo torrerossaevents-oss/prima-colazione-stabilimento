@@ -430,6 +430,21 @@ Dal ricontrollo su `208d132`, la parte del gestionale (B1, C1-C7); i file del po
 - **Prove:** `tests/label-line.test.ts` con i messaggi veri del ponte e gli stati veri (stampa spenta, riaccesa, lavorazione chiusa, file diverso); `tests/response-order.test.ts`; `tests/ui/linea.mjs` blocco 9 in try/finally (stampa automatica rispenta e dispositivo revocato anche dopo un errore, prova con `LINEA_ERRORE_FORZATO=1`); `tests/ui/smoke.mjs` con l'accensione salvata e la rilettura fallita.
 - **Da sapere (Teo):** spenta e riaccesa entro 10 minuti dall'avvio o dal cambio di IDENT., la stampa automatica rimanda lo stesso invio, che il ponte può ancora stampare.
 
+## Gestionale: etichette dopo il quarto ricontrollo del PC reparto (29/11/2026)
+
+Dal ricontrollo su `f71934a`, la parte del gestionale (L1-L4, R37-INTERRUTTORE-3 e 4, il «Ripeti» di be5e950, R37-SMOKE-40C, R37-C6-PROVE); i file del ponte sono a parte.
+- **Stampa automatica spenta con una lavorazione aperta** (L1, `lib/label-line.ts`): lo spegnimento non chiude l'invio già fatto. Con il ponte in automatica sul PC, prima dell'ora dell'invio e con l'invio non ancora chiuso (rifiutata, errore prima dell'invio, mai ricevuto) la riga è ambra: aspettare 2 minuti dallo spegnimento e guardare «Ultima etichetta»; non riaccendere prima dell'ora dell'invio con quella lavorazione aperta, o il ponte la stamperebbe anche lui. Altrimenti la riga di oggi. La conferma dell'accensione lo dice se c'è una lavorazione aperta con un invio ancora valido. Anche la riga della coda occupata ricorda i 2 minuti e l'ora.
+- **Esito dello stesso invio a stampa spenta** (L2): «etichetta inviata (IDENT. …)» in verde; con esito incerto o «forse stampata in ritardo» ambra, guardare l'applicatore con IDENT. e lotto prima di ZebraDesigner.
+- **Causa nella riga rossa** (L3): un errore prima dell'invio, dopo l'ora dell'invio, dice la causa («etichetta NON stampata (…): stampare da ZebraDesigner.»).
+- **Ponte muto con l'ultima modalità anteprima o spenta** (L4): prima dell'ora dell'invio «non stamparla a mano prima delle hh:mm» (un ponte ripartito in automatica stamperebbe lo stesso invio), dopo come oggi.
+- **Operazioni in sospeso** (`components/stabilimento-app.tsx`):
+  - una verifica che finisce dopo un'altra verifica non riapre il riquadro arancione a pagina aggiornata;
+  - lo spegnimento salvato chiude un'accensione in sospeso, così la riaccensione accende al primo clic;
+  - «Scarta» su un'operazione già salvata rilegge prima la pagina: se la rilettura non riesce resta da verificare con il messaggio «già salvata sul server (non scartata)…», mai la casella spenta senza nota;
+  - la rilettura non chiude il riquadro mentre parte «Ripeti la stessa operazione».
+- **Prove:** `tests/label-line.test.ts`, `tests/response-order.test.ts` (6 casi), `tests/ui/linea.mjs`, `tests/ui/smoke.mjs` (blocchi 40d-40g; il messaggio di 40c si controlla subito, prima della pausa).
+- **Da decidere (Teo), aperta:** F17, stampa spenta e riaccesa prima dell'ora dell'invio con la stessa lavorazione aperta. A) come oggi: il ponte stampa l'invio non chiuso, con gli avvisi sopra; B) lo spegnimento chiude l'invio (campo nuovo), poi ZebraDesigner fino al cambio di IDENT. Fino alla risposta vale A; con A e con B restano i 2 minuti di attesa.
+
 ## Prossimo passo
 
 1. **Prova finale E5** sul PC del reparto con lo ZIP 1.4.4 del main (SHA-256 `056E612FE8CEB068B0ED34564C47BD1E18F9A1AE52FDB37A70AB3F5842A4A890`) o una versione successiva verificata dal PC, mai quello della testa b4a9cbc (`0173B278…`), seguendo `docs/ETICHETTE-ZEBRA.md`, «Prova finale (E5)», con Teo presente e le sue decisioni scritte prima dei passi indicati.

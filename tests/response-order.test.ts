@@ -52,3 +52,18 @@ test('archivio riportato indietro sul server (ripristino o pulizia): la versione
   const held = p.start(); assert.equal(p.start()(4), true); assert.equal(held(3), false);
   assert.equal(p.start()(5), true);
 });
+
+test('archivio vuoto, poi una versione alta, poi di nuovo vuoto: ogni risposta senza altre nel frattempo si mostra', () => {
+  const p = page();
+  assert.equal(p.start()(0), true);
+  assert.equal(p.start()(5000), true);
+  assert.equal(p.start()(0), true);
+  assert.equal(p.shown?.version, 0);
+});
+
+test('archivio riportato indietro, poi lo spegnimento: il 409 alla versione bassa si applica, poi la versione dopo', () => {
+  const p = page(); p.start()(40, 'accesa');
+  assert.equal(p.start()(3, 'accesa'), true, 'POST con 409 alla versione 3 (archivio ripristinato): si mostra');
+  assert.equal(p.start()(4, 'spenta'), true);
+  assert.deepEqual(p.shown, { version: 4, label: 'spenta' });
+});

@@ -340,13 +340,13 @@ await browser.close();
         sig = { sessionId: r.id, printer: { lastJob: refused, queueSuspect: { at: new Date().toISOString() } } };
         await row.filter({ hasText: 'Toglierla (Annulla) e accendere la Zebra solo quando nella coda non resta nessun lavoro del ponte, neanche «Eliminazione in corso»: il ponte riprova da solo fino alle' }).waitFor({ timeout: 8_000 });
         { const t = await row.innerText();
-          assert.match(t, /Non stamparla da ZebraDesigner prima di quell’ora, a meno che non si spenga la stampa automatica in Configurazione\./);
+          assert.match(t, /Non stamparla da ZebraDesigner prima di quell’ora, a meno che non si spenga la stampa automatica in Configurazione: dopo lo spegnimento aspettare 2 minuti e non riaccenderla prima delle \d{2}:\d{2}\./);
           assert.ok(!t.includes('poi stamparla da ZebraDesigner') && !t.includes('e stampare da ZebraDesigner'), 'nessuna stampa a mano mentre il ponte riprova: ' + t); }
         // Stessa rifiutata dopo la scadenza dell'invio (ora del server): non partirà più.
         sig = { sessionId: r.id, shiftMs: Date.parse(job.notAfter) - Date.now() + 60_000, printer: { lastJob: refused } };
         await box('Ultima etichetta').getByText(/non partita, non stampata/).waitFor({ timeout: 8_000 });
         assert.match(await box('Ultima etichetta').getAttribute('class'), /bad/);
-        await row.filter({ hasText: 'etichetta NON stampata: stampare da ZebraDesigner.' }).waitFor();
+        await row.filter({ hasText: 'etichetta NON stampata (coda occupata): stampare da ZebraDesigner.' }).waitFor();
         log('«il ponte riprova» solo per l’invio aperto e prima della scadenza, uguale nella riga e in «Ultima etichetta»; con l’etichetta ferma nella coda niente stampa a mano prima dell’ora');
         // Stampa spenta in Configurazione con la stessa rifiutata: non partirà più; riaccesa prima della scadenza, il ponte la riprova.
         sig = { sessionId: r.id, printer: { lastJob: refused } };
@@ -356,6 +356,9 @@ await browser.close();
         await box('Ultima etichetta').getByText(/non partita, non stampata/).waitFor({ timeout: 8_000 });
         assert.match(await box('Ultima etichetta').getAttribute('class'), /bad/);
         await row.filter({ hasText: 'stampa automatica spenta in Configurazione: si stampa da ZebraDesigner.' }).waitFor();
+        // Invio non chiuso con il ponte in automatica, prima della scadenza: ambra, aspettare 2 minuti e non riaccendere prima dell'ora.
+        assert.match(await row.getAttribute('class'), /amber/);
+        assert.match(await row.innerText(), /Prima aspettare 2 minuti dallo spegnimento e guardare «Ultima etichetta»: il ponte può avere già in invio questa etichetta\. Non riaccendere la stampa automatica prima delle \d{2}:\d{2} con questa lavorazione aperta: il ponte la stamperebbe anche lui\./);
         await post({ type: 'settings.update', settings: { labelPrint: 'automatica' } });
         await lp.getByRole('button', { name: 'Aggiorna' }).click();
         await box('Ultima etichetta').getByText(/non ancora partita, il ponte riprova/).waitFor({ timeout: 8_000 });
