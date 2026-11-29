@@ -378,6 +378,8 @@ await browser.close();
         sig = { sessionId: r.id, printer: { state: 'non-raggiungibile', message: 'NON RAGGIUNGIBILE: prova', lateWarning: { at: new Date().toISOString() } } };
         const late = lineStatus.locator('.ipad-alert.amber', { hasText: 'Un’etichetta del ponte è sparita dalla coda senza conferma: forse stampata in ritardo. Controllare l’etichetta sull’applicatore.' });
         await late.waitFor({ timeout: 8_000 });
+        // Con l'ora dell'avviso (ora italiana, con i secondi) e i 30 minuti: dal ponte 1.4.6 l'avviso resta anche dopo un'etichetta uscita.
+        assert.match(await late.innerText(), /\(avviso delle \d{2}:\d{2}:\d{2}; resta 30 minuti, anche dopo un’etichetta uscita\)/);
         await box('Etichettatrice').getByText('NON RAGGIUNGIBILE: prova').waitFor();
         { const ink = await lp.evaluate(() => [...document.querySelectorAll('.line-status *, .ipad-run-head .ipad-alert *')].filter(e => e.childElementCount === 0 && e.textContent.trim() && !e.closest('svg')).map(e => { const s = getComputedStyle(e); return [e.textContent.trim().slice(0, 30), s.color, s.fontWeight]; }).filter(([, c, w]) => !['rgb(0, 0, 0)', 'rgb(255, 255, 255)'].includes(c) || w !== '400'));
           assert.deepEqual(ink, [], 'avvisi dell’etichetta: testo nero o bianco, peso 400'); }
