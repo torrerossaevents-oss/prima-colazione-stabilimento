@@ -169,13 +169,15 @@ log('area di carico della produzione scelta in Configurazione');
   await producer.fill('Produttore PROVA non salvato');
   let text = '';
   page.once('dialog', d => { text = d.message(); void d.accept(); }); await box.click();
-  await page.getByText('Impostazioni di produzione salvate').first().waitFor();
+  await page.getByText('Stampa automatica delle etichette accesa').first().waitFor();
   assert.equal(await producer.inputValue(), 'Produttore PROVA non salvato', 'il campo non salvato non si perde');
   await producer.fill(producerBefore);
   assert.equal((await api()).state.settings.labelPrint, 'automatica', 'salvata subito, senza «Salva impostazioni»');
   assert.match(text, /il ponte collegato non è pronto/, 'senza un ponte 1.4.2 in automatica la conferma lo dice');
   await page.getByLabel(/^Stampa automatica delle etichette/).click();
   await page.waitForFunction(async () => (await (await fetch('/api/workspace')).json()).state.settings.labelPrint === undefined);
+  await page.getByText('Stampa automatica delle etichette spenta').first().waitFor();
+  assert.equal(await page.getByLabel(/^Stampa automatica delle etichette/).isChecked(), false, 'la casella torna spenta');
   log('stampa automatica: conferma con avviso del ponte non pronto, salvata subito, rispenta subito');
 }
 

@@ -82,6 +82,14 @@ const single = page.getByRole('group', { name: 'Etichette con lo stesso nome' })
 await single.getByText(/non corrisponde a nessuna etichetta del catalogo/).waitFor();
 await single.getByRole('button', { name: /PROVA COMUNI.*articolo 00211, 00212/ }).waitFor();
 assert.equal(await page.getByText('Avvio della produzione').count(), 0, 'nessun articolo scelto da solo per nome');
+// Omonima di un'altra cartella abbinata a un solo articolo: anche qui niente scelta automatica, si sceglie a mano.
+await page.reload(); await page.getByText('Etichetta del prodotto').waitFor();
+await page.locator('input[type=file]').setInputFiles({ name: 'PLUMCAKE GRANDE.nlbl', mimeType: 'application/octet-stream', buffer: Buffer.from('altra versione') });
+const lone = page.getByRole('group', { name: 'Etichette con lo stesso nome' });
+await lone.getByText(/c’è solo un’etichetta con lo stesso nome/).waitFor();
+assert.equal(await page.getByText('Avvio della produzione').count(), 0, 'un solo articolo: comunque non scelto da solo');
+await lone.getByRole('button', { name: /PROVA GRANDI/ }).click();
+await page.getByText('Avvio della produzione').waitFor();
 log('file .nlbl riconosciuto dall’impronta; con impronta diversa niente scelta automatica per nome: cartella e articolo da scegliere a mano');
 // Solo il codice, ma due etichette stampabili per l'articolo: si sceglie, l'avvio aspetta la scelta.
 await page.reload(); await page.getByText('Etichetta del prodotto').waitFor();

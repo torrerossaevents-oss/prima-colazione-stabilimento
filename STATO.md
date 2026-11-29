@@ -367,6 +367,18 @@ Dal ricontrollo consolidato del PC reparto, parte del codice.
 - **Pagina Linea:** «esito incerto», ed etichetta ferma da togliere prima di accendere la Zebra.
 - **Documenti:** guida nel pacchetto; README e foglio di collaudo senza `taskkill /IM node.exe`.
 
+## Gestionale: etichette dopo il ricontrollo del PC reparto (29/11/2026)
+
+- **File .nlbl diverso dal catalogo** e scelto a mano sulla Linea: la lavorazione parte senza stampa automatica (`labelFileSha256` in `production.start`, `fileMismatch` nell'etichetta). La riga ambra dice di stampare da ZebraDesigner e rifare il catalogo.
+- **Ponte che non risponde:** la riga dell'etichetta passa ad ambra «ponte non risponde: stampare da ZebraDesigner».
+- **«Il ponte riprova»** compare solo se l'invio è ancora valido e il ponte risponde.
+- **Ora dell'ultima etichetta uscita:** con la data quando non è di oggi.
+- **Spegnimento dell'interruttore:**
+  - non aspetta altre operazioni in sospeso;
+  - riprova da solo se la versione è cambiata;
+  - con un esito incerto rilegge lo stato e lo dice;
+  - la casella resta usabile per spegnere anche durante un'altra operazione.
+
 ## Prossimo passo
 
 1. Spostare il ponte sul PC del reparto (cartella sul disco del PC, `INSTALLA-AVVIO-AUTOMATICO.cmd` dalla cartella estratta) e verificare: dispositivo «Attivo»; di nuovo «Attivo» dopo un riavvio; lo Stop-Process del solo `node` del ponte (docs/ETICHETTE-ZEBRA.md, «Come si cambia e si riavvia il ponte»; mai `taskkill /IM node.exe`) e ripartenza dopo poco più di 60 s. Poi cancellare le copie dei `.local.json` dalla chiavetta e dallo ZIP.

@@ -244,3 +244,15 @@ test('IDENT. A → B → A a stampa spenta, poi riaccesa: l’invio vecchio con 
   s = act(s, { type: 'production.ident', sessionId: id, ident: '64/1' }, {}, '2026-11-28T08:07:00.000Z');
   assert.equal(labelJobDue(s, activeSession(s)!.label)!.ident, '64/1', 'il cambio a stampa accesa riparte');
 });
+
+test('file .nlbl caricato con impronta diversa dal catalogo: nessuna stampa automatica per quella lavorazione', () => {
+  const s = start(base(true), 'C1', 'device', { labelFileSha256: 'E'.repeat(64) });
+  const label = activeSession(s)!.label!;
+  assert.deepEqual([label.auto, label.jobs.length, label.fileMismatch], [false, 0, true]);
+  assert.equal(labelJobDue(s, label), null);
+  assert.match(s.audit.at(-1)!.detail, /file caricato diverso dal catalogo/);
+  // Stessa impronta del catalogo (anche in maiuscolo): stampa automatica normale.
+  const same = start(base(true), 'C1', 'device', { labelFileSha256: 'B'.repeat(64) });
+  assert.deepEqual([activeSession(same)!.label!.auto, activeSession(same)!.label!.fileMismatch], [true, undefined]);
+  assert.throws(() => start(base(true), 'C1', 'device', { labelFileSha256: 'non-impronta' }), /Impronta del file/);
+});

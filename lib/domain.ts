@@ -36,7 +36,7 @@ export type LabelJob={id:string;kind:'avvio'|'ident';at:string;notAfter:string;i
 export const LABEL_JOB_TTL_MS=10*60_000;
 export const LABEL_JOBS_KEPT=20;
 /** Etichetta fissata nella lavorazione all'avvio: non cambia se il catalogo cambia dopo. */
-export type SessionLabel={templateId:string;folder:string;name:string;status:LabelStatus;zplFile?:string;zplSha256?:string;lotText:string;expiryText:string;ident:string;auto:boolean;jobs:LabelJob[];jobSeq?:number};
+export type SessionLabel={templateId:string;folder:string;name:string;status:LabelStatus;zplFile?:string;zplSha256?:string;lotText:string;expiryText:string;ident:string;auto:boolean;jobs:LabelJob[];jobSeq?:number;fileMismatch?:true};
 export type State = {products:Product[];lots:Lot[];orders:Order[];sessions:Session[];audit:Audit[];areas?:string[];settings?:Settings;labels?:LabelTemplate[]};
 export type Action =
  | {type:'product.add';product:Omit<Product,'id'>}
@@ -53,7 +53,7 @@ export type Action =
  | {type:'order.prepare'|'order.cancel';orderId:string}
  | {type:'order.dispatch';orderId:string;documentRef:string;quantities?:{lotId:string;quantity:number}[];note?:string}
  | {type:'order.document';orderId:string;documentRef:string}
- | {type:'production.start';code:string;operator:string;ident?:string;lotCode?:string;expiry?:string;continueLot?:boolean;labelId?:string;counting?:'manual'|'device'}
+ | {type:'production.start';code:string;operator:string;ident?:string;lotCode?:string;expiry?:string;continueLot?:boolean;labelId?:string;labelFileSha256?:string;counting?:'manual'|'device'}
  | {type:'labels.import';labels:LabelTemplate[]}
  | {type:'production.ident';sessionId:string;ident:string}
  | {type:'production.adjust';sessionId:string;delta:number;reason:string;responsible:string}
@@ -370,7 +370,7 @@ export function upgradeState(input:State):State{
 /** Whole-workspace invariants. Linear in the number of rows (indexes, no nested scans). */
 export function validateState(state:State):void{
  if(state.labels!==undefined)cleanLabels(state.labels);
- for(const s of state.sessions)if(s.label&&(typeof s.label!=='object'||!Array.isArray(s.label.jobs)||(s.label.zplFile!==undefined&&!ZPL_FILE.test(s.label.zplFile))))fail('Etichetta di una lavorazione non valida.');
+ for(const s of state.sessions)if(s.label&&(typeof s.label!=='object'||!Array.isArray(s.label.jobs)||(s.label.zplFile!==undefined&&!ZPL_FILE.test(s.label.zplFile))||(s.label.fileMismatch!==undefined&&s.label.fileMismatch!==true)))fail('Etichetta di una lavorazione non valida.');
  if(!state||typeof state!=='object')fail('Archivio non valido.');
  for(const key of ['products','lots','orders','sessions','audit'] as const){if(!Array.isArray(state[key]))fail('Archivio non valido.');if(new Set(state[key].map(row=>row.id)).size!==state[key].length)fail('Identificativi duplicati nell’archivio.');}
  if(new Set(state.products.map(p=>p.code)).size!==state.products.length)fail('Codici articolo duplicati.');
@@ -602,14 +602,18 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   if((action.labelId===undefined||action.labelId==='')&&choices.filter(l=>LABEL_PRINTABLE.includes(l.status)).length>1)fail(`Più etichette nel catalogo per ${p.code}: scegli quella giusta.`);
   const template=action.labelId===undefined||action.labelId===''?choices[0]:choices.find(l=>l.id===action.labelId)??fail('Etichetta non abbinata a questo articolo nel catalogo.');
   const session:Session={id:id(),productId:p.id,productCode:p.code,productName:p.name,unitsPerBox:p.unitsPerBox,unit:p.unit,line:PRODUCTION_LINE,day:today,operator:text(action.operator,'Operatore',100),lotCode,expiry,ident,...(continuedFrom?{continuedFrom}:{}),status:'active',cartons:0,startedAt:now,source:counting,stockLoaded:false,...(p.piecesPerCarton?{piecesPerCarton:p.piecesPerCarton}:{}),...(p.pieceWeightG?{pieceWeightG:p.pieceWeightG}:{})};
+  // File .nlbl caricato sulla Linea con un'impronta diversa da quella del catalogo (scelto a mano per nome): l'etichetta
+  // vera può essere cambiata, quindi niente stampa automatica per questa lavorazione (revisione del PC reparto).
+  const fileSha=action.labelFileSha256===undefined||action.labelFileSha256===''?undefined:typeof action.labelFileSha256==='string'&&/^[0-9a-f]{64}$/i.test(action.labelFileSha256)?action.labelFileSha256.toLowerCase():fail('Impronta del file dell’etichetta non valida.');
+  const fileMismatch=Boolean(template&&fileSha&&template.nlblSha256!==fileSha);
   if(template){
-   const auto=labelAutoPrint(state,template.status,counting,template.zplFile,lotCode);
-   session.label={templateId:template.id,folder:template.folder,name:template.name,status:template.status,...(template.zplFile?{zplFile:template.zplFile}:{}),...(template.zplSha256?{zplSha256:template.zplSha256}:{}),lotText:lotCode,expiryText:labelExpiryText(expiry),ident,auto,jobs:[]};
+   const auto=!fileMismatch&&labelAutoPrint(state,template.status,counting,template.zplFile,lotCode);
+   session.label={templateId:template.id,folder:template.folder,name:template.name,status:template.status,...(template.zplFile?{zplFile:template.zplFile}:{}),...(template.zplSha256?{zplSha256:template.zplSha256}:{}),lotText:lotCode,expiryText:labelExpiryText(expiry),ident,auto,jobs:[],...(fileMismatch?{fileMismatch:true as const}:{})};
    if(auto)session.label.jobs.push(labelJob(session,'avvio',now,ident));
   }
   state.sessions.push(session);p.inUse=true;
   const lotNotPrintable=session.label&&!session.label.auto&&state.settings?.labelPrint==='automatica'&&counting==='device'&&LABEL_PRINTABLE.includes(session.label.status)&&!productionLotDay(lotCode);
-  detail=`Lavorazione ${counting==='device'?'con conteggio fotocellule':'manuale'} avviata: ${p.code} · ${p.name} · lotto ${session.lotCode}${continuedFrom?` (continuato dal ${continuedFrom.day.split('-').reverse().join('/')})`:''}, scadenza ${session.expiry} · IDENT. ${ident} · ${session.operator}.${session.label?` Etichetta ${session.label.name} (${session.label.status})${session.label.auto?': invio preparato per il ponte':lotNotPrintable?': lotto non nel formato AAMMGG, stampare da ZebraDesigner':''}.`:''}`;break;
+  detail=`Lavorazione ${counting==='device'?'con conteggio fotocellule':'manuale'} avviata: ${p.code} · ${p.name} · lotto ${session.lotCode}${continuedFrom?` (continuato dal ${continuedFrom.day.split('-').reverse().join('/')})`:''}, scadenza ${session.expiry} · IDENT. ${ident} · ${session.operator}.${session.label?` Etichetta ${session.label.name} (${session.label.status})${session.label.fileMismatch?': file caricato diverso dal catalogo, stampa automatica non attiva: stampare da ZebraDesigner e rifare il catalogo':session.label.auto?': invio preparato per il ponte':lotNotPrintable?': lotto non nel formato AAMMGG, stampare da ZebraDesigner':''}.`:''}`;break;
  }
  case 'production.ident':{
   // L'IDENT. si cambia in qualsiasi momento della lavorazione, senza toccare il conteggio (Teo, 28/11/2026).
