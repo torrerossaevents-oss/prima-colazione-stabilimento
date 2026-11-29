@@ -81,7 +81,7 @@ I dati della simulazione stanno in una cartella temporanea o in `bridge\data\sim
 - **Letture corrotte:** valori fuori intervallo o salti oltre `maxStepPerSecond` × secondi trascorsi vengono scartati e segnalati.
 - **Contatore a 32 bit su due registri:** il ponte legge due volte e accetta solo letture uguali, oppure con la stessa parola alta e valore non diminuito. È una **mitigazione**, non una prova che la lettura sia atomica: va verificata sull'impianto. Meglio ancora se il programma LOGO! offre una copia congelata del contatore.
 
-## Etichette Zebra (ponte 1.4.5, 29/11/2026)
+## Etichette Zebra (ponte 1.4.6, proposta, 29/11/2026)
 
 Piano e decisioni in `docs/ETICHETTE-ZEBRA.md`. **La stampa è spenta**: senza il blocco `printer` in `ponte.local.json`, oppure con `"mode": "spenta"`, il ponte funziona esattamente come prima.
 
@@ -93,6 +93,7 @@ Piano e decisioni in `docs/ETICHETTE-ZEBRA.md`. **La stampa è spenta**: senza i
 - **Una stampa per invio:**
   - ogni invio si stampa una sola volta, anche dopo un riavvio, e mai dopo 10 minuti;
   - se il modello sul PC è diverso da quello del catalogo (impronta SHA-256), non si stampa;
+  - dal ponte 1.4.6 (**proposta B1, da decidere con Teo**): un errore prima dell'invio che senza una persona non passa (nome del modello non valido, modello diverso dal catalogo, modello o valori non componibili) non si riprova: «Ultima etichetta» comincia con «NON RIPROVA: » e l'etichetta si stampa da ZebraDesigner. Coda occupata o stampante non pronta («RIFIUTATA»), modello occupato o mancante si riprovano fino a 10 minuti;
   - un esito incerto non si ritenta da solo: la ristampa è un nuovo invio dal gestionale, per esempio un nuovo IDENT.
 - **Modalità** (`printer.mode`):
   - `spenta`: predefinita;

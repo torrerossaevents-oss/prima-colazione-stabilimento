@@ -421,6 +421,15 @@ Dal ricontrollo del PC reparto su main 208d132 (ponte 1.4.4): le correzioni dei 
 - **Proposta B1 (ponte 1.4.6), non unita:** ramo `claude/ponte-1-4-6-proposta-20261129`, errori senza soluzione automatica segnati «NON RIPROVA» e non riprovati. Si unisce solo se Teo dice sì (F1).
 - Test: `bridge/tests/printer.test.mjs`, `prova-etichetta.test.mjs`, `imposta-etichettatrice.test.mjs` (anche ASCII e CRLF di tutti i `.cmd` e `.ps1`), `stampa-raw-coda.tests.ps1` (da far girare su Windows).
 
+## Ponte 1.4.6 (proposta B1, 29/11/2026): da unire solo se Teo dice sì
+
+Sopra la 1.4.5, solo la proposta del PC reparto per gli errori prima dell'invio (F1, non approvata da Teo).
+- **Non si riprovano**, e «Ultima etichetta» comincia con «NON RIPROVA: »: nome del modello non valido, modello sul PC diverso da quello del catalogo («rifare il catalogo»), modello o valori non componibili (`ZplError`). L'id si segna fatto: lo stesso invio non riparte nemmeno se il file torna giusto prima di `notAfter`; un ALLARME, senza «Si riprova».
+- **Restano riprovati** fino a `notAfter`: «RIFIUTATA:» (coda occupata, stampante non pronta), modello occupato (EBUSY, EPERM) e modello mancante (ENOENT).
+- Il gestionale riconosce il segno solo con il commit separato della sua PR; con la 1.4.4 e la 1.4.5 non cambia niente.
+- ZIP 1.4.6 della proposta: SHA-256 `95FFBAC1DD92DBBA83E2DCD8542E0A7A7A0F40F4D0F3CD9DCAF82AA545299871` (solo su questo ramo; da verificare dal PC prima di usarlo).
+- Test: `bridge/tests/printer.test.mjs` (modello diverso poi rimesso: nessun invio; nome non valido e IDENT. non componibile; ENOENT e RIFIUTATA riprovati, una stampa).
+
 ## Prossimo passo
 
 1. **Prova finale E5** sul PC del reparto con lo ZIP 1.4.4 del main (SHA-256 `056E612FE8CEB068B0ED34564C47BD1E18F9A1AE52FDB37A70AB3F5842A4A890`) o una versione successiva verificata dal PC, mai quello della testa b4a9cbc (`0173B278…`), seguendo `docs/ETICHETTE-ZEBRA.md`, «Prova finale (E5)», con Teo presente e le sue decisioni scritte prima dei passi indicati.

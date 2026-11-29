@@ -7,7 +7,11 @@
  * Regole:
  * - si stampa solo un invio (job) mandato dal gestionale, una volta sola per id, mai dopo notAfter;
  * - l'id si segna come fatto subito PRIMA dell'invio: un esito incerto non si ritenta da solo (meglio un'etichetta in meno
- *   che una doppia); un errore certo prima dell'invio (cartella non pronta, modello diverso) si riprova fino a notAfter;
+ *   che una doppia); un errore certo prima dell'invio che può passare da solo (coda occupata o stampante non pronta,
+ *   «RIFIUTATA:»; modello occupato EBUSY/EPERM; modello mancante ENOENT) si riprova fino a notAfter;
+ * - proposta del ponte 1.4.6 (B1, da decidere con Teo): un errore prima dell'invio che senza una persona non passa (nome del
+ *   modello non valido, modello sul PC diverso dal catalogo, modello o valori non componibili: ZplError) non si riprova:
+ *   l'id si segna fatto e il messaggio comincia con «NON RIPROVA: »;
  * - la scadenza si confronta con l'ora del gestionale (serverTime), non con l'orologio del PC, e si ricontrolla prima dell'invio;
  * - prima dell'invio la coda di Windows deve essere pronta e vuota: un'etichetta non resta in attesa per uscire più tardi;
  * - dopo l'invio l'etichetta deve uscire dalla coda entro queueWaitMs: se resta (Zebra spenta o non raggiungibile), si toglie
@@ -21,9 +25,12 @@ import { execFile } from 'node:child_process';
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { composeLabel, zplFileAccepted } from './zpl.mjs';
+import { composeLabel, zplFileAccepted, ZplError } from './zpl.mjs';
 
 const DONE_KEPT = 200;
+/** Segno degli errori prima dell'invio che il ponte non riprova (proposta 1.4.6): la pagina Linea lo riconosce. */
+export const FINAL_PREFIX = 'NON RIPROVA: ';
+const finalError = message => Object.assign(new Error(message), { final: true });
 /** Esiti di stampa-raw.ps1 dopo i quali un'etichetta del ponte può essere ancora ferma nella coda di Windows. */
 export const QUEUE_SUSPECT = /CODA BLOCCATA|Nessuna risposta/;
 export const QUEUE_SUSPECT_MESSAGE = 'Un’etichetta del ponte può essere ferma nella coda di Windows: toglierla e non accendere la Zebra finché c’è un lavoro del ponte, anche «Eliminazione in corso».';
@@ -188,11 +195,15 @@ export class LabelPrinter {
   async #print({ job, label }) {
     let sent = false;
     try {
-      if (!zplFileAccepted(label.zplFile) || basename(label.zplFile) !== label.zplFile) throw new Error('nome del modello non valido');
+      // Errori che senza una persona non passano: «final», non si riprovano (proposta 1.4.6). Un file mancante (ENOENT) o
+      // occupato (EBUSY, EPERM) di readFile resta un errore normale: si riprova fino a notAfter.
+      if (!zplFileAccepted(label.zplFile) || basename(label.zplFile) !== label.zplFile) throw finalError('nome del modello non valido');
       const bytes = await readFile(join(this.config.templatesDir, label.zplFile));
       const sha = createHash('sha256').update(bytes).digest('hex');
-      if (sha !== label.zplSha256) throw new Error('il modello sul PC è diverso da quello del catalogo: rifare il catalogo');
-      const zpl = composeLabel(bytes.toString('utf8'), { lotText: label.lotText, expiryText: label.expiryText, ident: job.ident });
+      if (sha !== label.zplSha256) throw finalError('il modello sul PC è diverso da quello del catalogo: rifare il catalogo');
+      let zpl;
+      try { zpl = composeLabel(bytes.toString('utf8'), { lotText: label.lotText, expiryText: label.expiryText, ident: job.ident }); }
+      catch (error) { if (error instanceof ZplError) error.final = true; throw error; }
       await mkdir(this.dir, { recursive: true });
       const file = join(this.dir, `${job.id.replace(/[^A-Za-z0-9_-]/g, '_')}.zpl`);
       await writeFile(file, zpl, 'utf8');
@@ -258,6 +269,9 @@ export class LabelPrinter {
         this.#setSuspect({ id: job.id, at: new Date(this.now()).toISOString() });
       }
       if (sent) this.store.setState('labelInFlight', null);
+      // Errore senza soluzione automatica prima dell'invio: niente è partito e non si riprova (stesso invio = stesso errore).
+      // Mai per RIFIUTATA, EBUSY, EPERM o ENOENT, che restano riprovati fino a notAfter.
+      if (!sent && error.final) { this.#markDone(job.id); error.message = FINAL_PREFIX + error.message; }
       this.#record(job, label, error.result ?? 'errore', String(error.message).slice(0, 200));
       // Un allarme per i rifiuti che si riprovano e uno per l'esito finale dopo l'invio: l'ultimo non viene nascosto dal primo.
       const alarmKey = sent ? job.id : `${job.id}:prima`;
@@ -265,7 +279,7 @@ export class LabelPrinter {
         this.failedOnce.add(alarmKey);
         this.log('ALLARME', error.result === 'incerta'
           ? `Etichetta ${job.id}: esito incerto: ${error.message} Guardare se l'etichetta è uscita prima di ristamparla da ZebraDesigner. Il conteggio continua.`
-          : `Etichetta ${job.id} NON stampata: ${error.message}.${sent ? '' : ' Si riprova alla prossima lettura finché vale l’invio.'} Il conteggio continua; se serve, stampare da ZebraDesigner.`);
+          : `Etichetta ${job.id} NON stampata: ${error.message}.${sent || error.final ? '' : ' Si riprova alla prossima lettura finché vale l’invio.'} Il conteggio continua; se serve, stampare da ZebraDesigner.`);
       }
     }
   }
