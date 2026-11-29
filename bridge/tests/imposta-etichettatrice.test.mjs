@@ -116,3 +116,23 @@ test('1.4.5: IMPOSTA-ETICHETTATRICE.cmd con il modo vuoto (Invio, spazi, virgole
     assert.equal(raw.toString('ascii').split('\n').length - 1, raw.toString('ascii').split('\r\n').length - 1, `${f}: solo CRLF`);
   }
 });
+
+test('1.4.6: IMPOSTA-ETICHETTATRICE.cmd con un modo scritto male non cambia niente e non chiede cartella e coda', () => {
+  const bridgeDir = fileURLToPath(new URL('..', import.meta.url));
+  const lines = readFileSync(join(bridgeDir, 'IMPOSTA-ETICHETTATRICE.cmd')).toString('ascii').split('\r\n');
+  const ask = lines.indexOf('set /p "cartella=Cartella dei modelli .zpl (Invio = quella di prima): "');
+  const check = lines.indexOf('if not "%modo%"=="anteprima" if not "%modo%"=="automatica" (');
+  assert.ok(ask > 0 && check > 0 && check < ask, 'controllo del modo prima della domanda sulla cartella');
+  assert.equal(lines[check - 2], 'if /I "%modo%"=="anteprima" set "modo=anteprima"');
+  assert.equal(lines[check - 1], 'if /I "%modo%"=="automatica" set "modo=automatica"');
+  assert.equal(lines[check + 1], '  echo NON MODIFICATO: modo non valido: indicare spenta, anteprima oppure automatica.');
+  assert.equal(lines[check + 2], '  goto :end');
+  assert.equal(lines[check + 3], ')');
+  assert.doesNotMatch(lines[check + 1].slice(2), /[()]/, 'niente parentesi nell’echo dentro il blocco');
+  // Dopo la spenta (che va a :end) e prima del controllo: nessuna domanda.
+  const spenta = lines.indexOf('if /I "%modo%"=="spenta" (');
+  assert.ok(spenta > 0 && spenta < check);
+  assert.ok(!lines.slice(spenta, check).some(l => l.startsWith('set /p')));
+  // Coda di soli spazi = Invio (dal ponte 1.4.5), ancora com'era.
+  assert.ok(lines.includes('if "%coda: =%"=="" set "coda="'));
+});

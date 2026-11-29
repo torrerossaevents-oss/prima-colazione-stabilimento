@@ -82,8 +82,10 @@ export class LabelPrinter {
     this.queueSuspect = store.getState('labelQueueSuspect') ?? null;
     this.lastSentAt = store.getState('labelLastSentAt') ?? null;
     // Etichetta forse stampata in ritardo (sparita dalla coda senza rimozione confermata): campo a parte (lateWarning, dal ponte
-    // 1.4.4). Finché vale, status() dà anche state 'errore' e message LATE_MESSAGE (salvo l'avviso dell'etichetta ferma, che ha la
-    // precedenza); resta 30 minuti o fino al prossimo invio riuscito, poi si azzera anche nello stato salvato.
+    // 1.4.4). Resta 30 minuti, poi si azzera anche nello stato salvato; dal ponte 1.4.6 un invio riuscito non lo toglie più (la
+    // riga a parte della pagina Linea resta i suoi 30 minuti). Lo stato e il messaggio dell'etichettatrice dicono LATE_MESSAGE
+    // solo se l'avviso è più nuovo dell'ultimo invio riuscito, come nella 1.4.5 (salvo l'avviso dell'etichetta ferma, che ha la
+    // precedenza).
     this.lateWarning = store.getState('labelLateWarning') ?? null;
     this.closing = false;
     // Invio interrotto (ponte chiuso o PC spento durante l'invio): l'esito non si conosce, vale «non stampata».
@@ -105,10 +107,23 @@ export class LabelPrinter {
     this.queueSuspect = value; this.store.setState('labelQueueSuspect', value);
   }
   #setLate(value) {
-    if (!this.lateWarning && value) this.log('ALLARME', LATE_MESSAGE);
+    // Un allarme per ogni caso nuovo: anche con l'avviso di prima ancora valido, se nel frattempo un invio è riuscito.
+    if (value && (!this.lateWarning || !this.#lateNewerThanSent())) this.log('ALLARME', LATE_MESSAGE);
     this.lateWarning = value; this.store.setState('labelLateWarning', value);
   }
   #lateActive() { return Boolean(this.lateWarning) && this.now() - Date.parse(this.lateWarning.at ?? '') < LATE_SHOW_MS; }
+  /** L'avviso «in ritardo» cambia stato e messaggio solo se è più nuovo dell'ultimo invio riuscito (come nella 1.4.5). */
+  #lateNewerThanSent() { return !(Date.parse(this.lastSentAt ?? '') >= Date.parse(this.lateWarning?.at ?? '')); }
+  /**
+   * Messaggio di un invio scaduto (dal ponte 1.4.6): se lo stesso invio aveva avuto un errore prima dell'invio (modello diverso,
+   * file mancante, coda occupata…), la causa resta nel messaggio, entro i 200 caratteri.
+   */
+  #expiredMessage(job, base) {
+    const prev = this.lastJob?.id === job.id && this.lastJob.result === 'errore' ? String(this.lastJob.message ?? '') : '';
+    if (!prev) return base;
+    const head = `${base} Ultimo errore: `;
+    return `${head}${prev.slice(0, Math.max(0, 200 - head.length - 1))}.`.slice(0, 200);
+  }
   /** Chiamata a ogni ciclo del ponte, anche con il gestionale non raggiungibile: solo il controllo di stato, mai una stampa. */
   tick() {
     try {
@@ -145,11 +160,13 @@ export class LabelPrinter {
   status() {
     // Avviso fisso anche in anteprima: un'etichetta di un invio precedente può essere ancora nella coda.
     const suspect = Boolean(this.queueSuspect) && this.config.mode !== 'spenta';
-    // L'avviso «forse stampata in ritardo» è un campo a parte (dal ponte 1.4.4) e, finché vale (30 minuti o fino a un invio
-    // riuscito), state diventa 'errore' e message LATE_MESSAGE: serve a guardare l'applicatore. L'ultimo invio resta in lastJob.
+    // L'avviso «forse stampata in ritardo» è un campo a parte (dal ponte 1.4.4) e vale 30 minuti (dal ponte 1.4.6 anche dopo un
+    // invio riuscito). State 'errore' e message LATE_MESSAGE solo finché l'avviso è più nuovo dell'ultimo invio riuscito: serve a
+    // guardare l'applicatore. L'ultimo invio resta in lastJob.
     const late = this.config.mode !== 'spenta' && this.#lateActive();
+    const lateBox = late && this.#lateNewerThanSent();
     // Il riquadro «Etichettatrice» non deve dire «Pronta» o «non stampata» mentre un'etichetta può essere uscita in ritardo.
-    return { mode: this.config.mode, state: suspect ? 'non-raggiungibile' : late ? 'errore' : this.state, message: suspect ? QUEUE_SUSPECT_MESSAGE : late ? LATE_MESSAGE : this.message, templates: this.templates, lastJob: this.lastJob, lastSentAt: this.lastSentAt, queueSuspect: suspect ? { at: this.queueSuspect.at ?? null } : null, lateWarning: late ? { at: this.lateWarning.at ?? null } : null };
+    return { mode: this.config.mode, state: suspect ? 'non-raggiungibile' : lateBox ? 'errore' : this.state, message: suspect ? QUEUE_SUSPECT_MESSAGE : lateBox ? LATE_MESSAGE : this.message, templates: this.templates, lastJob: this.lastJob, lastSentAt: this.lastSentAt, queueSuspect: suspect ? { at: this.queueSuspect.at ?? null } : null, lateWarning: late ? { at: this.lateWarning.at ?? null } : null };
   }
 
   /** Chiamata dal ciclo con la lavorazione attiva del gestionale. Sincrona: non legge file e non stampa. */
@@ -164,7 +181,7 @@ export class LabelPrinter {
       if (!job || typeof job.id !== 'string' || this.done.has(job.id) || this.current === job.id || this.queue.some(q => q.job.id === job.id)) return;
       if (!(Date.parse(job.notAfter) > this.serverNow())) {
         this.#markDone(job.id);
-        this.#record(job, label, 'scaduta', 'Invio arrivato troppo tardi: non stampato (stampare da ZebraDesigner se serve).');
+        this.#record(job, label, 'scaduta', this.#expiredMessage(job, 'Invio arrivato troppo tardi: non stampato (stampare da ZebraDesigner se serve).'));
         this.log('AVVISO', `Etichetta ${job.id} non stampata: richiesta scaduta alle ${job.notAfter}.`);
         return;
       }
@@ -204,7 +221,7 @@ export class LabelPrinter {
         return;
       }
       // Scadenza ricontrollata subito prima dell'invio (un invio lento davanti può averla fatta passare).
-      if (!(Date.parse(job.notAfter) > this.serverNow())) { this.#markDone(job.id); this.#record(job, label, 'scaduta', 'Invio scaduto prima di partire: non stampato.'); this.log('AVVISO', `Etichetta ${job.id} non stampata: scaduta prima dell'invio.`); return; }
+      if (!(Date.parse(job.notAfter) > this.serverNow())) { this.#markDone(job.id); this.#record(job, label, 'scaduta', this.#expiredMessage(job, 'Invio scaduto prima di partire: non stampato.')); this.log('AVVISO', `Etichetta ${job.id} non stampata: scaduta prima dell'invio.`); return; }
       // Superato da un invio più recente (nuovo IDENT., lavorazione chiusa o stampa spenta) mentre aspettava qui: non si stampa.
       if (this.latestJobId !== undefined && job.id !== this.latestJobId) { this.#markDone(job.id); this.#record(job, label, 'scaduta', 'Superata da un invio più recente o lavorazione chiusa: non stampata.'); this.log('AVVISO', `Etichetta ${job.id} non stampata: superata da un invio più recente.`); return; }
       // Segnato fatto prima dell'invio: da qui in poi un esito incerto non si ripete (niente doppie etichette).
@@ -243,7 +260,8 @@ export class LabelPrinter {
         throw error;
       }
       // Invio riuscito: stampa-raw.ps1 parte solo con la coda senza lavori in attesa, quindi nessuna etichetta del ponte è ferma lì.
-      this.#setSendState('ok'); this.#setSuspect(null); this.#setLate(null); this.state = 'pronta'; this.message = null;
+      // L'avviso «in ritardo» di un'etichetta precedente resta i suoi 30 minuti (dal ponte 1.4.6): lo stato torna «pronta» lo stesso.
+      this.#setSendState('ok'); this.#setSuspect(null); this.state = 'pronta'; this.message = null;
       this.lastSentAt = new Date(this.now()).toISOString(); this.store.setState('labelLastSentAt', this.lastSentAt);
       this.#record(job, label, 'inviata', result.message || null);
       this.log('INFO', `Etichetta ${job.id} inviata alla coda «${this.config.queue}» (lotto ${label.lotText}, scadenza ${label.expiryText}, IDENT. ${job.ident}).`);
@@ -306,6 +324,7 @@ export class LabelPrinter {
             this.#setSendState('incerta');
             this.lastJob = { ...this.lastJob, result: 'incerta', message: 'Sparita dalla coda senza rimozione confermata: forse stampata in ritardo. Guardare l’applicatore prima di ristamparla.' };
             this.store.setState('labelLastJob', this.lastJob);
+            this.log('ALLARME', `Etichetta ${this.lastJob.id} (IDENT. ${this.lastJob.ident ?? 'n.d.'}): sparita dalla coda senza rimozione confermata, ora «incerta» (forse stampata in ritardo): guardare l’applicatore prima di ristamparla.`);
           }
         }
         if (!automatic) return;

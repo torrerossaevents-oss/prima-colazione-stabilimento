@@ -25,6 +25,27 @@ function ConvertTo-RigaUnica([string]$Testo) {
   return ($Testo -replace '\s*[\r\n]+\s*', ' ').Trim()
 }
 
+# Causa di un errore per il ponte (dal ponte 1.4.6): l'eccezione interna, se c'e' (per Send PowerShell aggiunge davanti
+# "Eccezione durante la chiamata di "Send" con "3" argomento/i"), altrimenti il messaggio; sempre su una riga sola.
+function Get-CausaEccezione($Eccezione) {
+  $e = $Eccezione
+  if ($e -and $e.InnerException -and [string]$e.InnerException.Message) { $e = $e.InnerException }
+  return ConvertTo-RigaUnica ([string]$e.Message)
+}
+
+# Testo con la causa in fondo, tra parentesi (dal ponte 1.4.6): la causa si accorcia perche' tutto resti entro $Massimo
+# caratteri (il ponte ne tiene 200). Se basta il testo a superarli si taglia il testo: le parti da non perdere stanno
+# prima del nome della coda.
+function Join-Causa([string]$Testo, [string]$Causa, [int]$Massimo = 200) {
+  $spazio = $Massimo - $Testo.Length - 3
+  if ($spazio -lt 1) {
+    if ($Testo.Length -gt $Massimo) { return $Testo.Substring(0, $Massimo) }
+    return $Testo
+  }
+  if ($Causa.Length -gt $spazio) { $Causa = $Causa.Substring(0, $spazio) }
+  return ("{0} ({1})" -f $Testo, $Causa)
+}
+
 function Add-StatoVisto([System.Collections.Generic.List[string]]$Elenco, [string]$Stato) {
   if ($Stato -and -not $Elenco.Contains($Stato)) { $Elenco.Add($Stato) }
 }
