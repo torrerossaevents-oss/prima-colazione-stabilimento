@@ -362,7 +362,7 @@ Dal ricontrollo consolidato del PC reparto, parte del codice.
   - IMPOSTA-ETICHETTATRICE controlla che la cartella esista, toglie virgolette e barra finale;
   - PROVA-ETICHETTA fa i controlli prima della domanda S/N.
 - **Catalogo:**
-  - durata dall'orologio del modello (^SO), confrontata con la mappa;
+  - durata dall'orologio del modello (^SO), confrontata con la mappa. In automatico si stampa la durata della scheda: all'import una voce con durata del modello diversa dalla scheda diventa «bloccata» (oggi il 188/VIG, 15 mesi nel modello e 12 nella scheda, finché Teo non decide);
   - numero dei modelli non abbinati con impostazioni diverse.
 - **Pagina Linea:** «esito incerto», ed etichetta ferma da togliere prima di accendere la Zebra.
 - **Documenti:** guida nel pacchetto; README e foglio di collaudo senza `taskkill /IM node.exe`.
