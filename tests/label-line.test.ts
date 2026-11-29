@@ -78,7 +78,7 @@ test('etichetta forse ferma nella coda: la frase compare una volta in ogni riga,
     [{ id: due.id, result: 'inviata' }, {}, 'ok'],
     [{ id: due.id, result: 'anteprima' }, {}, 'amber'],
     [{ id: due.id, result: 'incerta' }, {}, 'amber'],
-    [{ id: due.id, result: 'errore', message: 'tolta dalla coda, NON stampata' }, {}, 'bad'],
+    [{ id: due.id, result: 'errore', message: 'ERRORE: NON RAGGIUNGIBILE: etichetta rimasta nella coda di Windows per 15 s: tolta dalla coda, NON stampata' }, {}, 'bad'],
     [null, { mode: 'anteprima' }, 'amber'],
   ];
   for (const [job, extra, tone] of cases) {
@@ -124,4 +124,29 @@ test('heartbeat: lateWarning del ponte salvato a parte, solo l’ora; letto dall
     assert.equal((await beat({ mode: 'automatica', state: 'pronta', lateWarning: 'sì' })).lateWarning, null);
     assert.match(LATE_WARNING_TEXT, /forse stampata in ritardo\. Controllare l’etichetta sull’applicatore\.$/);
   } finally { await t.close(); }
+});
+
+test('errore prima della creazione del lavoro (cartella non pronta, modello diverso): il ponte riprova, niente stampa a mano prima dell’ora', () => {
+  const s = running(); const run = activeSession(s)!; const due = labelJobDue(s, run.label)!;
+  for (const message of ['ENOENT: cartella dei modelli non pronta', 'il modello sul PC è diverso da quello del catalogo: rifare il catalogo']) {
+    const p = printer({}, { id: due.id, result: 'errore', message });
+    const line = labelProgress(run.label!, run, s, p, BEFORE, true);
+    assert.equal(line.tone, 'amber');
+    assert.match(line.text, /il ponte riprova da solo fino alle/);
+    assert.ok(!PRINT_NOW.test(line.text.replace(/, poi stamparla da ZebraDesigner\.$/, '')), line.text);
+    assert.deepEqual(lastJobView(p.lastJob!, due, BEFORE), { text: 'non ancora partita, il ponte riprova', tone: 'warn' });
+  }
+  // Esiti dopo l'invio: non si riprovano.
+  for (const message of ['ERRORE: NON RAGGIUNGIBILE: etichetta rimasta nella coda … tolta dalla coda, NON stampata', 'ERRORE: NON RAGGIUNGIBILE: CODA BLOCCATA: rimozione non confermata']) {
+    assert.equal(labelRetrying({ id: due.id, at: NOW, result: 'errore', message, lotText: null, ident: '63/1' }, due, BEFORE), false, message);
+  }
+});
+
+test('avviso «forse stampata in ritardo»: la riga non dice di stamparla, dice di guardare l’applicatore', () => {
+  const s = running(); const run = activeSession(s)!; const due = labelJobDue(s, run.label)!;
+  const p = printer({ lateWarning: { at: NOW } }, { id: due.id, result: 'errore', message: 'ERRORE: NON RAGGIUNGIBILE: etichetta rimasta nella coda … tolta dalla coda, NON stampata' });
+  const line = labelProgress(run.label!, run, s, p, AFTER, true);
+  assert.equal(line.tone, 'amber');
+  assert.match(line.text, /forse stampata in ritardo: guardare l’etichetta sull’applicatore/);
+  assert.doesNotMatch(line.text, /NON stampata/);
 });

@@ -23,7 +23,12 @@ export function hhmm(v: string): string {
   return Number.isFinite(d.getTime()) ? new Intl.DateTimeFormat('it-IT', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Rome' }).format(d) : '—';
 }
 
-const refusedJob = (job: PrinterJob | null | undefined) => Boolean(job && job.result === 'errore' && /^RIFIUTATA:/.test(job.message ?? ''));
+/**
+ * Errore che il ponte riprova da solo finché vale l'invio: rifiutata prima di partire (RIFIUTATA) e ogni errore prima
+ * della creazione del lavoro (cartella dei modelli non pronta, modello diverso, nome non valido), registrati come «errore».
+ * Non si riprovano gli esiti dopo l'invio: «NON RAGGIUNGIBILE» (tolta o ferma in coda) ed «ESITO INCERTO».
+ */
+const refusedJob = (job: PrinterJob | null | undefined) => Boolean(job && job.result === 'errore' && !/NON RAGGIUNGIBILE|ESITO INCERTO|CODA BLOCCATA/.test(job.message ?? ''));
 const pastDeadline = (serverTime: string | null | undefined, notAfter: string) => Boolean(serverTime && Date.parse(serverTime) > Date.parse(notAfter));
 
 /**
@@ -77,8 +82,10 @@ export function labelProgress(label: SessionLabel, session: Session, state: Stat
       if (silent) return waitSilent;
       // Etichetta ferma nella coda: il ponte riprova quando la coda è libera, quindi niente stampa a mano prima di notAfter.
       if (printer?.queueSuspect) return { text: `etichetta non ancora partita: un’etichetta del ponte è ferma nella coda di Windows. Toglierla (Annulla), poi accendere la Zebra: il ponte riprova da solo fino alle ${until}. Non stamparla da ZebraDesigner prima di quell’ora, a meno che non si spenga la stampa automatica in Configurazione.`, tone: 'amber' };
-      return { text: `etichetta non ancora partita (${(last.message ?? '').replace(/^RIFIUTATA:\s*/, '')}): il ponte riprova da solo fino alle ${until}, poi stamparla da ZebraDesigner.`, tone: 'amber' };
+      return { text: `etichetta non ancora partita (${(last.message ?? '').replace(/^(?:RIFIUTATA|ERRORE):\s*/, '').slice(0, 120)}): il ponte riprova da solo fino alle ${until}, poi stamparla da ZebraDesigner.`, tone: 'amber' };
     }
+    // Etichetta sparita dalla coda senza rimozione confermata (lateWarning): forse stampata in ritardo, non dire di stamparla.
+    if (printer?.lateWarning && last.result !== 'inviata') return q({ text: 'forse stampata in ritardo: guardare l’etichetta sull’applicatore prima di ristamparla da ZebraDesigner.', tone: 'amber' });
     // Esito incerto: non si sa se l'etichetta è uscita. Si guarda l'applicatore prima di ristamparla.
     if (last.result === 'incerta') return q({ text: 'esito incerto: guardare se l’etichetta è uscita prima di ristamparla da ZebraDesigner.', tone: 'amber' });
     return q({ text: 'etichetta NON stampata: stampare da ZebraDesigner.', tone: 'bad' });
