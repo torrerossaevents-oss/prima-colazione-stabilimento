@@ -22,7 +22,11 @@ jobs:
       - run: npm run check
       - run: npm run test:bridge
       - name: Pacchetto del ponte uguale ai sorgenti (voci, SHA-256, versione, elenco FILES)
-        run: python3 scripts/check-logo-package.py ${{ github.event_name == 'pull_request' && format('--base origin/{0}', github.base_ref) || '--base HEAD~1' }}
+        # PR: confronto con il ramo di destinazione. Push su main: con il commit prima del push (tutti i commit del push,
+        # non solo l'ultimo); con una base di soli zeri (primo push) il confronto si salta e lo script lo scrive.
+        env:
+          PACCHETTO_BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}
+        run: python3 scripts/check-logo-package.py --base "$PACCHETTO_BASE"
       - run: npm run bridge:simulate
       - run: npm run build
       - name: Prova di pubblicazione Cloudflare (valori fittizi, nessun invio)

@@ -21,8 +21,11 @@ const here = dirname(fileURLToPath(import.meta.url));
 /**
  * Solo a linea ferma: se il ponte sta seguendo una lavorazione, la prova non parte (finirebbe sui cartoni veri).
  * Senza uno stato recente del ponte non si sa se c'è una lavorazione: la prova non parte (il ponte va tenuto acceso, anche in anteprima).
- * Dal ponte 1.4.4 non parte nemmeno con una lavorazione attiva sul gestionale che il ponte non segue (per esempio con il LOGO!
- * giù: l'etichetta della lavorazione parte lo stesso), né in automatica con il LOGO! o il gestionale non raggiungibili.
+ * Dal ponte 1.4.4 non parte nemmeno con una lavorazione del ponte (con le fotocellule) attiva sul gestionale che il ponte non
+ * segue (per esempio con il LOGO! giù: l'etichetta della lavorazione parte lo stesso), né in automatica con il LOGO! o il
+ * gestionale non raggiungibili. Dal ponte 1.4.5, in tutti i modi, non parte se il ponte non ha una lettura valida del gestionale
+ * (rete, token rifiutato, token di un'altra linea, mai letto): non si sa se c'è una lavorazione attiva.
+ * Le lavorazioni manuali il ponte non le vede: si controllano nel gestionale, in Produzione, prima di rispondere S.
  */
 export function checkBridgeIdle(statusFile, now = Date.now()) {
   if (!existsSync(statusFile)) throw new Error('stato del ponte non trovato: avviare il ponte (anche in anteprima) e riprovare.');
@@ -37,6 +40,9 @@ export function checkBridgeIdle(statusFile, now = Date.now()) {
     if (st.gestionale?.raggiungibile !== true) throw new Error('il ponte è in automatica e il gestionale non risulta raggiungibile: non si sa se c’è una lavorazione attiva. Controllare la rete e riprovare.');
   }
   if (st.etichettatrice?.etichettaFermaInCoda) throw new Error('il ponte segnala un’etichetta forse ferma nella coda di Windows: toglierla prima della prova.');
+  // In tutti i modi (dal ponte 1.4.5): senza una lettura valida del gestionale non si sa se c'è una lavorazione attiva.
+  const g = st.gestionale;
+  if (!g || g.tokenRifiutato === true || g.raggiungibile !== true || !('lavorazioneAttiva' in g)) throw new Error('il ponte non riesce a leggere il gestionale (rete, token o linea): non si sa se c’è una lavorazione attiva. Controllare e riprovare.');
   return st;
 }
 

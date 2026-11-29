@@ -7,13 +7,23 @@
 # - dopo una rimozione si rilegge la coda: "tolta" solo se il lavoro non c'e' piu';
 # - ogni esito non certo lo dice, con gli stati visti, perche' il ponte non lo tratti come stampato o come tolto.
 # Elenco degli stati di errore provvisorio: si conferma alla prova finale (E5) con gli stati di una stampa buona.
-# La regola degli stati (Deleting o Deleted senza Printed o Complete = esito incerto) NON e' ancora qui: si scrive con una PR
-# e una versione nuova del ponte solo dopo le misure dei passi 5b e 6 di E5, prima del passo 8 (docs/ETICHETTE-ZEBRA.md).
+# Oggi (codice invariato): Deleting e' fra gli stati di errore, Deleted no; un lavoro sparito senza stati di errore visti,
+# anche mai visto ("stati: nessuno") o con Deleted senza Printed o Complete, risulta "uscita".
+# Regola degli stati, da decidere con Teo dopo i passi 5b e 6 di E5 e non ancora nel ponte: esito incerto per un lavoro mai
+# visto ("stati: nessuno") e per Deleting o Deleted senza Printed o Complete; un lavoro con soli stati normali (per esempio
+# "Spooling | Printing") e poi sparito resta "uscita", salvo che le misure del passo 6 dicano altro.
+# Si scrive con una PR e una versione nuova del ponte, prima del passo 8 (docs/ETICHETTE-ZEBRA.md).
 
 $StatiErroreCoda = 'Error|Offline|PaperOut|PaperJam|UserIntervention|Blocked|Deleting|Paused|Restart'
 $StatiStampato = 'Printed|Complete'
 # Separatore degli stati visti: JobStatus di Windows unisce gia' i suoi flag con ", ", quindi qui si usa " | ".
 $SeparatoreStati = ' | '
+
+# Il ponte legge solo l'ultima riga della risposta: gli a capo di un messaggio (per esempio un'eccezione di Windows su piu'
+# righe) diventano uno spazio, e gli spazi in testa e in coda si tolgono. Usata nel catch di stampa-raw.ps1.
+function ConvertTo-RigaUnica([string]$Testo) {
+  return ($Testo -replace '\s*[\r\n]+\s*', ' ').Trim()
+}
 
 function Add-StatoVisto([System.Collections.Generic.List[string]]$Elenco, [string]$Stato) {
   if ($Stato -and -not $Elenco.Contains($Stato)) { $Elenco.Add($Stato) }
