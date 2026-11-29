@@ -184,7 +184,7 @@ export function DevicesPanel({ devices, onChange, now }: { devices: DeviceInfo[]
 }
 
 /** Full backup download; restore only into an empty archive, verified by digest. */
-export function BackupPanel({ emptyArchive, onRestored }: { emptyArchive: boolean; onRestored: () => Promise<void> | void }) {
+export function BackupPanel({ emptyArchive, onRestored }: { emptyArchive: boolean; onRestored: () => Promise<unknown> | void }) {
   const [busy, setBusy] = useState(false); const [message, setMessage] = useState(''); const [error, setError] = useState('');
   async function restore(file: File) {
     setBusy(true); setError(''); setMessage('');

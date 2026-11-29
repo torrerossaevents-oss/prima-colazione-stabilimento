@@ -13,6 +13,7 @@ import { useLiveCount } from './live-count';
 import { liveMessage, liveView } from '../lib/live';
 import { ProductionSummaryPanel, HistoryPanel, ArchivedOrders, DevicesPanel, BackupPanel, DeviceStatusNotice, type DeviceInfo } from './operations-panels';
 import { request, describeError, readWorkspaceResponse, listPending, writePending, SENDING_GRACE_MS, removePending, PENDING_STORAGE_KEY, type Pending } from '../lib/client-api';
+import { staleResponse } from '../lib/response-order';
 import CatalogPanel from './catalog-panel';
 import StockByProduct from './stock-by-product';
 import LogoPreparationPanel from './logo-preparation-panel';
@@ -197,12 +198,13 @@ export default function StabilimentoApp() {
     const lows = state.products.filter(p => p.minStock > 0 && index.totals(p.id).available < p.minStock);
     const producedToday = state.sessions.filter(s => s.day === today);
     const product = (id: string) => productsById.get(id);
-    // Ultima versione mostrata: una risposta più vecchia (per esempio una lettura partita prima di uno spegnimento della
-    // stampa automatica e arrivata dopo) non riporta indietro la pagina. La stessa versione si accetta.
+    // Ultima risposta mostrata. Prima di ogni richiesta che riporta lo stato si annota (seen): all'arrivo la risposta si scarta
+    // solo se nel frattempo se n'è applicata un'altra più nuova (per esempio una lettura partita prima di uno spegnimento della
+    // stampa automatica e arrivata dopo). Un archivio davvero riportato indietro sul server si mostra (lib/response-order.ts).
     const applied = useRef<{ version: number; state: State } | null>(null);
-    /** Applies a server answer unless it is older than the one already shown; returns whether it was applied. */
-    function applyResponse(data: WorkspaceResponse): boolean {
-        if (applied.current && data.version < applied.current.version) return false;
+    /** Applies a server answer unless a newer one was applied while it travelled; returns whether it was applied. */
+    function applyResponse(data: WorkspaceResponse, seen: typeof applied.current): boolean {
+        if (staleResponse(applied.current, seen, data.version)) return false;
         applied.current = { version: data.version, state: data.state };
         // The line's button closed the run (bridge): say so, with what entered stock.
         const was = activeLive.current;
@@ -217,25 +219,39 @@ export default function StabilimentoApp() {
         if (data.role === 'amministrazione' || data.role === 'laboratorio') setRole(data.role);
         return true;
     }
-    const reload = useCallback(async function reload() { try {
+    /**
+     * Rilegge lo stato dal server. true se la pagina mostra ora quello stato o uno più nuovo (una risposta scartata vuol dire
+     * che nel frattempo se n'è applicata una con versione più alta); false se la lettura non è riuscita.
+     */
+    const reload = useCallback(async function reload(): Promise<boolean> { try {
+        const seen = applied.current;
         const res = await request('/api/workspace');
         const data = await readWorkspaceResponse<WorkspaceResponse>(res);
         if (!res.ok)
             throw new Error(data.error || 'Impossibile leggere i dati.');
-        applyResponse(data);
+        applyResponse(data, seen);
         setLoaded(true);
         setNow(Date.now());
         setError('');
+        return true;
     }
     catch (e) {
         setError(describeError(e, 'Connessione non disponibile. I dati mostrati possono non essere aggiornati.'));
+        return false;
     } }, []);
-    /** Read-only check of an uncertain request: committed → done; otherwise the user decides. */
+    /**
+     * Read-only check of an uncertain request: committed → done once the page shows the saved state; otherwise the user
+     * decides. Salvata ma rilettura fallita: l'operazione resta «da verificare» con il riquadro arancione e il messaggio,
+     * così la casella della stampa automatica non resta spenta senza spiegazione.
+     */
     async function checkPending(entry: Pending) { try {
         const res = await request('/api/workspace/receipt?id=' + encodeURIComponent(entry.id));
         const data = await res.json() as { committed?: boolean; error?: string };
         if (!res.ok) throw new Error(data.error || 'Verifica non riuscita.');
-        if (data.committed) { retry.current = entry; clearPending(); setSaveStatus({ kind: 'saved', at: Date.now() }); setToast('L’operazione in sospeso risulta già salvata: non va ripetuta.'); await reload(); }
+        if (data.committed) {
+            if (await reload()) { retry.current = entry; clearPending(); setSaveStatus({ kind: 'saved', at: Date.now() }); setToast('L’operazione in sospeso risulta già salvata: non va ripetuta.'); }
+            else { setRetry({ ...entry, status: 'uncertain' }); setSaveStatus({ kind: 'uncertain' }); setError(entry.key === LABEL_PRINT_ON_KEY ? 'Accensione salvata sul server, ma la pagina non si è aggiornata: premi «Ricarica dati».' : 'Operazione salvata sul server, ma la pagina non si è aggiornata: premi «Ricarica dati».'); }
+        }
         else setSaveStatus({ kind: 'uncertain' });
     } catch (e) { setSaveStatus({ kind: 'uncertain' }); setError(describeError(e, 'Verifica dell’operazione sospesa non riuscita.')); } }
     useEffect(() => {
@@ -352,16 +368,17 @@ export default function StabilimentoApp() {
         setRetry(entry);
         let uncertain = true;
         try {
+            const seen = applied.current;
             const res = await request('/api/workspace', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, expectedVersion: entry.version, requestId: entry.id }) }, 20_000);
             // A non-JSON or incomplete answer (e.g. login page after an expired session) is uncertain, never «saved».
             const data = await readWorkspaceResponse<WorkspaceResponse>(res);
             if (!res.ok) {
                 // A JSON 4xx: the server certainly did not apply this request. 5xx: outcome unknown, keep it pending.
                 if (res.status >= 400 && res.status < 500) { uncertain = false; clearPending(); }
-                if (res.status === 409 && data.state) { applyResponse(data); setLoaded(true); }
+                if (res.status === 409 && data.state) { applyResponse(data, seen); setLoaded(true); }
                 throw new Error(data.error || 'Salvataggio non riuscito.');
             }
-            applyResponse(data);
+            applyResponse(data, seen);
             clearPending();
             setSaveStatus({ kind: 'saved', at: nowMs() });
             setModal(null);
@@ -396,23 +413,25 @@ export default function StabilimentoApp() {
             return done;
         }
         // Lo stato più recente mostrato decide (una risposta vecchia scartata non vale come «spenta»).
-        const latest = (data: WorkspaceResponse) => { applyResponse(data); return applied.current ?? { version: data.version, state: data.state }; };
+        const latest = (data: WorkspaceResponse, seen: typeof applied.current) => { applyResponse(data, seen); return applied.current ?? { version: data.version, state: data.state }; };
         let expected = version;
         setError('');
         for (let attempt = 0; attempt < 3; attempt++) {
+            let seen = applied.current;
             try {
                 const res = await request('/api/workspace', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, expectedVersion: expected, requestId: crypto.randomUUID() }) }, 20_000);
                 const data = await readWorkspaceResponse<WorkspaceResponse>(res);
-                if (res.ok) { const now = latest(data); if (now.state.settings?.labelPrint !== 'automatica') { setToast('Stampa automatica delle etichette spenta'); return true; } expected = now.version; continue; }
-                if (res.status === 409 && data.state) { const now = latest(data); expected = now.version; if (now.state.settings?.labelPrint !== 'automatica') { setToast('Stampa automatica delle etichette già spenta'); return true; } continue; }
+                if (res.ok) { const now = latest(data, seen); if (now.state.settings?.labelPrint !== 'automatica') { setToast('Stampa automatica delle etichette spenta'); return true; } expected = now.version; continue; }
+                if (res.status === 409 && data.state) { const now = latest(data, seen); expected = now.version; if (now.state.settings?.labelPrint !== 'automatica') { setToast('Stampa automatica delle etichette già spenta'); return true; } continue; }
                 if (res.status >= 400 && res.status < 500) { setError(data.error || 'Spegnimento della stampa automatica non riuscito.'); return false; }
                 throw new Error(data.error || 'Risposta non valida.');
             } catch {
                 // Esito incerto: si rilegge lo stato vero dal server prima di dire qualcosa.
                 try {
+                    seen = applied.current;
                     const res = await request('/api/workspace');
                     const data = await readWorkspaceResponse<WorkspaceResponse>(res);
-                    if (res.ok) { const now = latest(data); expected = now.version; if (now.state.settings?.labelPrint !== 'automatica') { setToast('Stampa automatica delle etichette spenta'); return true; } continue; }
+                    if (res.ok) { const now = latest(data, seen); expected = now.version; if (now.state.settings?.labelPrint !== 'automatica') { setToast('Stampa automatica delle etichette spenta'); return true; } continue; }
                 } catch { /* sotto */ }
                 setError('Spegnimento della stampa automatica non confermato: stato da verificare. Riprova o controlla la Configurazione dopo aver ricaricato la pagina.');
                 return false;
@@ -624,7 +643,7 @@ export default function StabilimentoApp() {
  <section className="panel" style={{ marginTop: 16 }}><div className="panel-head"><h2>Lavorazioni salvate</h2><span className="chip gray">{state.sessions.filter(s => s.status === 'closed').length} negli ultimi 30 giorni</span></div>{state.sessions.some(s => s.status === 'closed') ? <div className="table-wrap"><table className="data-table"><thead><tr><th>Articolo</th><th>Lotto</th><th>Operatore</th><th>Giorno / orari</th><th>Cartoni letti</th><th>Scarti</th><th>Unità</th><th>Origine</th></tr></thead><tbody>{[...state.sessions].reverse().filter(s => s.status === 'closed').map(s => <tr key={s.id}><td><b>{s.productName}</b><span className="cell-sub">{s.productCode}</span></td><td>{s.lotCode}</td><td>{s.operator}</td><td>{date(s.day)}<small className="cell-sub">{date(s.startedAt, true)} → {s.closedAt ? date(s.closedAt, true) : '—'}</small></td><td>{n(s.cartons)}</td><td>{n(s.scrapCartons || 0)}</td><td>{n(s.cartons * s.unitsPerBox)} {s.unit || ''}</td><td>{s.closedBy === 'device' ? 'Ponte' : s.closedBy === 'manual-override' ? 'Chiusura manuale (ponte)' : 'Manuale'}{s.device?.anomalies.length ? <small className="cell-sub">Da verificare: {s.device.anomalies.join(', ')}</small> : null}{s.closeNote && <small className="cell-sub">{s.closeNote}</small>}</td></tr>)}</tbody></table></div> : <div className="panel-body"><p className="muted">Le lavorazioni chiuse appariranno qui. Chiudere non cancella mai lo storico.</p></div>}</section></>}
  {view === 'orders' && <OrdersPanel orders={state.orders} lots={id => lotsById.get(id)} {...orderProps} filter={orderFilter as OrderFilter} onFilter={setOrderFilter} search={search} onSearch={setSearch} onNew={can('order.create') ? () => open('order') : undefined} archived={(orderFilter === 'closed' || orderFilter === 'all') && (archiveCounts.order || 0) > 0 ? <ArchivedOrders search={search} count={archiveCounts.order || 0} renderOrder={orderCard} hotOrderIds={new Set(state.orders.map(o => o.id))} refreshKey={version}/> : null}/>}
  {view === 'history' && <HistoryPanel recent={recentAudit} total={archiveCounts.audit || 0} today={today} local={trial?.audit} onExport={() => DownloadFile((trial ? 'prima-colazione-PROVA-stato-' : 'prima-colazione-stato-operativo-') + today + '.json', JSON.stringify({ exportedAt: new Date().toISOString(), version: trial ? null : version, ...(trial ? { prova: 'Dati di esempio della modalità prova: non sono registrazioni reali.' } : {}), note: 'Esportazione dello stato operativo (non è un backup completo: usa Configurazione → Backup).', state }, null, 2), 'application/json')} loaded={loaded}/>}
- {view === 'settings' && <><section className={'panel trial-card' + (trial ? ' on' : '')}><div className="panel-body split"><div className="trial-card-text"><span className="quick-icon"><FlaskConical size={22}/></span><div><h2>Modalità prova</h2><p className="muted">Simula una settimana di produzione, magazzino, ordini e storico con dati di esempio. Funziona solo in questo browser: l’archivio vero, i dispositivi e i backup non vengono toccati.</p></div></div><div className="page-actions">{trial ? <><button className="button secondary" onClick={resetTrial}><RotateCcw size={16}/>Ricomincia</button><button className="button dark" onClick={exitTrial}><LogOut size={16}/>Esci dalla prova</button></> : <button className="button primary" onClick={startTrial}><FlaskConical size={16}/>Attiva la modalità prova</button>}</div></div></section><ProductionSettings key={JSON.stringify({ ...(state.settings ?? {}), labelPrint: undefined }) + (trial ? 'p' : '')} state={state} canEdit={isAdmin} disabled={disabled} bridge={liveCount.live && liveCount.serverTime && Date.parse(liveCount.serverTime) - Date.parse(liveCount.live.lastSeenAt) < 120_000 ? { version: liveCount.live.bridgeVersion ?? null, printerMode: liveCount.live.printer?.mode ?? null } : null} onSave={settings => act({ type: 'settings.update', settings }, 'Impostazioni di produzione salvate')} onLabelPrint={setLabelPrint} switchOnPending={!trial && pendingInfo?.key === LABEL_PRINT_ON_KEY}/><LabelCatalog state={state} canEdit={isAdmin && !trial} trial={Boolean(trial)} disabled={disabled} onImport={labels => act({ type: 'labels.import', labels }, 'Catalogo etichette importato')}/><section className="panel" style={{ margin: '0 0 24px' }} aria-labelledby="line-app-title"><div className="panel-head"><div><h2 id="line-app-title">App Linea per l’iPad</h2><p>Avvio della produzione dalla foto dell’etichetta, contatore grande e chiusura con carico. Usa lo stesso archivio e lo stesso accesso.</p></div><a className="button secondary small" href="/linea"><Tablet size={15}/>Apri l’app</a></div><div className="panel-body"><ol className="install-steps"><li>Sull’iPad apri <b>Safari</b> e vai su questo indirizzo, aggiungendo <b>/linea</b> alla fine.</li><li>Entra con la Gmail dello stabilimento e il codice via email.</li><li>Tocca <b>Condividi</b> (il quadrato con la freccia) → <b>Aggiungi alla schermata Home</b> → <b>Aggiungi</b>.</li><li>Apri l’icona <b>Linea</b>: parte a schermo intero. La prima lettura di un’etichetta scarica il lettore (circa 13 MB, una volta sola).</li></ol><p className="form-help">Foto e testo dell’etichetta sono letti sull’iPad: non vengono inviati a servizi esterni né salvati.</p></div></section><div className="integration-grid">{[{ title: 'Archivio del gestionale', icon: ShieldCheck, status: loaded ? 'Connesso' : 'Non raggiungibile', ready: loaded, text: 'Catalogo, giacenze, ordini e lavorazioni vengono salvati sul server. Accesso riservato al proprietario.' }, { title: 'Conta-cartoni / Siemens LOGO!', icon: Cable, status: devicesOn ? 'Ponte collegato · collaudo in corso' : 'Da collegare', ready: false, text: 'Il ponte sul PC della linea legge il LOGO! e chiude la lavorazione dal pulsante. Alla chiusura i cartoni buoni entrano in magazzino se il carico è attivo in Configurazione. Collaudo in corso: confronta ogni chiusura con il conteggio a mano.' }, { title: 'TeamSystem', icon: FileText, status: 'Da verificare', ready: false, text: 'La contabilità rimane nel gestionale esistente. Qui puoi associare il riferimento di un documento a una consegna.' }, { title: 'Etichettatrice e ricette', icon: ScanLine, status: 'Da verificare', ready: false, text: 'Macchina, formato dei codici e ricette devono essere verificati prima di attivare automatismi.' }].map(c => <section className="panel integration-card" key={c.title}><div className="split"><span className="quick-icon"><c.icon size={24}/></span><span className={'chip ' + (c.ready ? 'green' : 'amber')}>{c.status}</span></div><h2>{c.title}</h2><p className="muted">{c.text}</p></section>)}</div>{trial ? <div className="notice trial-notice" style={{ marginTop: 16 }}><FlaskConical size={20}/><div><b>Dispositivi e backup</b><p>Durante la prova restano quelli dell’archivio vero e non sono mostrati qui. Esci dalla prova per gestirli.</p></div></div> : <>{canUse(role, 'devices') && <DevicesPanel devices={devices} onChange={loadDevices} now={now}/>}<LogoPreparationPanel/>{canUse(role, 'backup') ? <BackupPanel emptyArchive={loaded && version === 0} onRestored={reload}/> : <div className="notice blue" style={{ marginTop: 16 }}><ShieldCheck size={20}/><div><b>Accesso del laboratorio</b><p>Dispositivi del conta-cartoni, backup, catalogo, nuovi ordini, blocchi, rettifiche e scarti sono gestiti dall’amministrazione.</p></div></div>}</>}<section className="panel" style={{ marginTop: 24 }}><div className="panel-head"><h2>Le regole condivise</h2></div><div className="panel-body form-grid"><div><h3>Un catalogo unico</h3><p className="muted">Codici univoci e confezionamento dichiarato. Fino a tre aree interne; i nomi si definiscono registrando le entrate.</p></div><div><h3>Dati e codice separati</h3><p className="muted">Il codice del progetto è trasferibile. Scorte, ordini e operatori restano nell’archivio riservato e non vanno pubblicati su GitHub.</p></div><div><h3>Accesso attuale</h3><p className="muted">Prima versione riservata al proprietario. Inviti e ruoli distinti per gli operatori devono ancora essere configurati.</p></div><div><h3>Esportazioni e backup</h3><p className="muted">Le esportazioni (giacenze CSV, stato JSON) servono per consultare i dati. Il backup completo qui sopra comprende anche storico, archivio e ricevute ed è l’unico da usare per un ripristino.</p><button className="section-link" onClick={() => go('history')}>Apri lo storico<ArrowRight size={15}/></button></div></div></section></>}
+ {view === 'settings' && <><section className={'panel trial-card' + (trial ? ' on' : '')}><div className="panel-body split"><div className="trial-card-text"><span className="quick-icon"><FlaskConical size={22}/></span><div><h2>Modalità prova</h2><p className="muted">Simula una settimana di produzione, magazzino, ordini e storico con dati di esempio. Funziona solo in questo browser: l’archivio vero, i dispositivi e i backup non vengono toccati.</p></div></div><div className="page-actions">{trial ? <><button className="button secondary" onClick={resetTrial}><RotateCcw size={16}/>Ricomincia</button><button className="button dark" onClick={exitTrial}><LogOut size={16}/>Esci dalla prova</button></> : <button className="button primary" onClick={startTrial}><FlaskConical size={16}/>Attiva la modalità prova</button>}</div></div></section><ProductionSettings key={JSON.stringify({ ...(state.settings ?? {}), labelPrint: undefined }) + (trial ? 'p' : '')} state={state} canEdit={isAdmin} disabled={disabled} bridge={liveCount.live && liveCount.serverTime && Date.parse(liveCount.serverTime) - Date.parse(liveCount.live.lastSeenAt) < 120_000 ? { version: liveCount.live.bridgeVersion ?? null, printerMode: liveCount.live.printer?.mode ?? null } : null} onSave={settings => act({ type: 'settings.update', settings }, 'Impostazioni di produzione salvate')} onLabelPrint={setLabelPrint} switchOnPending={!trial && pendingInfo?.key === LABEL_PRINT_ON_KEY}/><LabelCatalog state={state} canEdit={isAdmin && !trial} trial={Boolean(trial)} disabled={disabled} onImport={labels => act({ type: 'labels.import', labels }, 'Catalogo etichette importato')}/><section className="panel" style={{ margin: '0 0 24px' }} aria-labelledby="line-app-title"><div className="panel-head"><div><h2 id="line-app-title">App Linea per l’iPad</h2><p>Avvio della produzione con l’etichetta scelta dalle cartelle, dal file .nlbl o con il codice, contatore grande e chiusura con carico. Usa lo stesso archivio e lo stesso accesso.</p></div><a className="button secondary small" href="/linea"><Tablet size={15}/>Apri l’app</a></div><div className="panel-body"><ol className="install-steps"><li>Sull’iPad apri <b>Safari</b> e vai su questo indirizzo, aggiungendo <b>/linea</b> alla fine.</li><li>Entra con la Gmail dello stabilimento e il codice via email.</li><li>Tocca <b>Condividi</b> (il quadrato con la freccia) → <b>Aggiungi alla schermata Home</b> → <b>Aggiungi</b>.</li><li>Apri l’icona <b>Linea</b>: parte a schermo intero.</li></ol><p className="form-help">Dal 28/11/2026 niente fotocamera. Del file .nlbl l’iPad calcola solo l’impronta: il file non viene inviato a servizi esterni né salvato.</p></div></section><div className="integration-grid">{[{ title: 'Archivio del gestionale', icon: ShieldCheck, status: loaded ? 'Connesso' : 'Non raggiungibile', ready: loaded, text: 'Catalogo, giacenze, ordini e lavorazioni vengono salvati sul server. Accesso riservato al proprietario.' }, { title: 'Conta-cartoni / Siemens LOGO!', icon: Cable, status: devicesOn ? 'Ponte collegato · collaudo in corso' : 'Da collegare', ready: false, text: 'Il ponte sul PC della linea legge il LOGO! e chiude la lavorazione dal pulsante. Alla chiusura i cartoni buoni entrano in magazzino se il carico è attivo in Configurazione. Collaudo in corso: confronta ogni chiusura con il conteggio a mano.' }, { title: 'TeamSystem', icon: FileText, status: 'Da verificare', ready: false, text: 'La contabilità rimane nel gestionale esistente. Qui puoi associare il riferimento di un documento a una consegna.' }, { title: 'Etichettatrice e ricette', icon: ScanLine, status: 'Da verificare', ready: false, text: 'Macchina, formato dei codici e ricette devono essere verificati prima di attivare automatismi.' }].map(c => <section className="panel integration-card" key={c.title}><div className="split"><span className="quick-icon"><c.icon size={24}/></span><span className={'chip ' + (c.ready ? 'green' : 'amber')}>{c.status}</span></div><h2>{c.title}</h2><p className="muted">{c.text}</p></section>)}</div>{trial ? <div className="notice trial-notice" style={{ marginTop: 16 }}><FlaskConical size={20}/><div><b>Dispositivi e backup</b><p>Durante la prova restano quelli dell’archivio vero e non sono mostrati qui. Esci dalla prova per gestirli.</p></div></div> : <>{canUse(role, 'devices') && <DevicesPanel devices={devices} onChange={loadDevices} now={now}/>}<LogoPreparationPanel/>{canUse(role, 'backup') ? <BackupPanel emptyArchive={loaded && version === 0} onRestored={reload}/> : <div className="notice blue" style={{ marginTop: 16 }}><ShieldCheck size={20}/><div><b>Accesso del laboratorio</b><p>Dispositivi del conta-cartoni, backup, catalogo, nuovi ordini, blocchi, rettifiche e scarti sono gestiti dall’amministrazione.</p></div></div>}</>}<section className="panel" style={{ marginTop: 24 }}><div className="panel-head"><h2>Le regole condivise</h2></div><div className="panel-body form-grid"><div><h3>Un catalogo unico</h3><p className="muted">Codici univoci e confezionamento dichiarato. Fino a tre aree interne; i nomi si definiscono registrando le entrate.</p></div><div><h3>Dati e codice separati</h3><p className="muted">Il codice del progetto è trasferibile. Scorte, ordini e operatori restano nell’archivio riservato e non vanno pubblicati su GitHub.</p></div><div><h3>Accesso attuale</h3><p className="muted">Prima versione riservata al proprietario. Inviti e ruoli distinti per gli operatori devono ancora essere configurati.</p></div><div><h3>Esportazioni e backup</h3><p className="muted">Le esportazioni (giacenze CSV, stato JSON) servono per consultare i dati. Il backup completo qui sopra comprende anche storico, archivio e ricevute ed è l’unico da usare per un ripristino.</p><button className="section-link" onClick={() => go('history')}>Apri lo storico<ArrowRight size={15}/></button></div></div></section></>}
  <footer className="page-footer"><span>Prima Colazione, stabilimento</span><span>Premi <kbd>Ctrl K</kbd> per cercare o aprire un’operazione</span></footer>
  </main></div>
  <CommandPalette open={palette} onClose={() => setPalette(false)} state={state} canAct={!disabled} allowed={a => can(({ receive: 'lot.receive', return: 'lot.return', order: 'order.create', start: 'production.start', product: 'product.add' } as const)[a])} onNavigate={paletteNavigate} onAction={paletteAction} onProduct={code => { go('inventory'); setTab('catalog'); setCatalogFocus({ code, nonce: Date.now() }); }} onLot={code => { go('inventory'); setTab('lots'); setSearch(code); }} onOrder={customer => { go('orders'); setOrderFilter('all'); setSearch(customer); }} trial={Boolean(trial)} onTrial={trial ? exitTrial : startTrial} navHidden={navHidden} onToggleNav={toggleNav}/>
