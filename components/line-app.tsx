@@ -153,11 +153,16 @@ export default function LineApp() {
 type ViewProps = { state: State; busy: boolean; can: (t: Action['type']) => boolean; send: (a: Action, m: string) => Promise<boolean> };
 
 /** Stato del ponte, leggibile da lontano sul PC del reparto: agganciato, LOGO!, ultimo segnale, coda. */
+/** «alle hh:mm» se è di oggi, altrimenti «il gg/mm alle hh:mm»: un'ora di ieri non deve sembrare di oggi. */
+function sentWhen(at: string): string {
+  const day = todayRome(at); const today = todayRome(new Date().toISOString());
+  return day === today ? `alle ${clock(at).slice(0, 5)}` : `il ${day.slice(8, 10)}/${day.slice(5, 7)} alle ${clock(at).slice(0, 5)}`;
+}
 /** Stato dell'etichettatrice in parole semplici: pronta, stampa spenta o problema. */
 function printerView(printer: LivePrinter): { tone: string; text: string } {
   if (printer.mode === 'spenta') return { tone: '', text: 'Stampa spenta' };
   // In anteprima «pronta» vuol dire solo cartella dei modelli leggibile: non si invia niente.
-  if (printer.state === 'pronta') return { tone: 'ok', text: printer.mode === 'anteprima' ? 'Pronta (solo anteprima, nessun invio)' : `Pronta: ultima etichetta uscita dalla coda${printer.lastSentAt ? ` alle ${clock(printer.lastSentAt).slice(0, 5)}` : ''}` };
+  if (printer.state === 'pronta') return { tone: 'ok', text: printer.mode === 'anteprima' ? 'Pronta (solo anteprima, nessun invio)' : `Pronta: ultima etichetta uscita dalla coda${printer.lastSentAt ? ` ${sentWhen(printer.lastSentAt)}` : ''}` };
   // Windows dice «pronta» anche con la Zebra spenta: la conferma arriva solo da un'etichetta uscita dalla coda.
   if (printer.state === 'da-verificare') return { tone: '', text: 'Da verificare: la coda di Windows è libera, la stampante si conferma con la prima etichetta' };
   if (printer.state === 'in-verifica') return { tone: '', text: 'In verifica' };
@@ -188,7 +193,7 @@ function BridgeStatusPanel({ status, loading, noRun, printer }: { status: Bridge
  * Esito dell'ultima etichetta attesa: confronta l'invio del gestionale con quello che il ponte dice di aver fatto.
  * Verde solo se è partita l'etichetta attuale; ambra quando va stampata da ZebraDesigner (anche se il ponte non può stamparla).
  */
-function labelProgress(label: SessionLabel, session: Session, state: State, printer: LivePrinter | null, serverTime: string | null, liveKnown: boolean): { text: string; tone: 'info' | 'ok' | 'amber' | 'bad' } {
+function labelProgress(label: SessionLabel, session: Session, state: State, printer: LivePrinter | null, serverTime: string | null, liveKnown: boolean, silent = false): { text: string; tone: 'info' | 'ok' | 'amber' | 'bad' } {
   if (state.settings?.labelPrint !== 'automatica') return { text: 'stampa automatica spenta in Configurazione: si stampa da ZebraDesigner.', tone: 'info' };
   const expected = label.jobs.at(-1);
   const manual = { text: `etichetta attuale (IDENT. ${label.ident}) non inviata: stamparla da ZebraDesigner.`, tone: 'amber' as const };
@@ -196,6 +201,9 @@ function labelProgress(label: SessionLabel, session: Session, state: State, prin
   const lastChange = session.identChanges?.at(-1)?.at;
   if (!expected || expected.ident !== label.ident || (lastChange && Date.parse(expected.at) < Date.parse(lastChange))) return manual;
   const last = printer?.lastJob ?? null;
+  // Finché l'invio vale (notAfter) un ponte muto può ancora tornare e stamparlo: niente stampa a mano prima, o si avrebbero due etichette.
+  const beforeDeadline = !(serverTime && Date.parse(serverTime) > Date.parse(expected.notAfter));
+  const waitSilent = { text: `ponte non risponde: se torna entro le ${clock(expected.notAfter).slice(0, 5)} l’etichetta parte da sola, quindi non stamparla a mano prima. Dopo quell’ora, stamparla da ZebraDesigner (IDENT. ${expected.ident}).`, tone: 'amber' as const };
   // Un'etichetta del ponte può essere ferma nella coda: va tolta prima di accendere la Zebra, poi si stampa a mano.
   const stuck = printer?.queueSuspect ? ' Prima togliere l’etichetta ferma nella coda di Windows, poi accendere la Zebra e stampare da ZebraDesigner.' : '';
   if (last?.id === expected.id) {
@@ -203,13 +211,19 @@ function labelProgress(label: SessionLabel, session: Session, state: State, prin
     // In anteprima il ponte compone solo un file: l'etichetta va stampata a mano.
     if (last.result === 'anteprima') return { text: 'etichetta composta in anteprima sul PC, non stampata: stamparla da ZebraDesigner.', tone: 'amber' };
     // Rifiutata prima di partire (coda occupata, stampante non pronta): il ponte riprova da solo finché vale l'invio.
-    if (last.result === 'errore' && /^RIFIUTATA:/.test(last.message ?? '') && !(serverTime && Date.parse(serverTime) > Date.parse(expected.notAfter))) return { text: `etichetta non ancora partita (${(last.message ?? '').replace(/^RIFIUTATA:\s*/, '')}): il ponte riprova da solo fino alle ${clock(expected.notAfter).slice(0, 5)}, poi stamparla da ZebraDesigner.${stuck}`, tone: 'amber' };
+    // «Il ponte riprova» solo se è vero: invio ancora valido e aperto, ponte che risponde.
+    const retrying = last.result === 'errore' && /^RIFIUTATA:/.test(last.message ?? '') && labelJobDue(state, label, session)?.id === expected.id && beforeDeadline;
+    if (retrying && silent) return waitSilent;
+    if (retrying) return { text: `etichetta non ancora partita (${(last.message ?? '').replace(/^RIFIUTATA:\s*/, '')}): il ponte riprova da solo fino alle ${clock(expected.notAfter).slice(0, 5)}, poi stamparla da ZebraDesigner.${stuck}`, tone: 'amber' };
     // Esito incerto: non si sa se l'etichetta è uscita. Si guarda l'applicatore prima di ristamparla.
     if (last.result === 'incerta') return { text: `esito incerto: guardare se l’etichetta è uscita prima di ristamparla da ZebraDesigner.${stuck}`, tone: 'amber' };
     return { text: `etichetta NON stampata: stampare da ZebraDesigner.${stuck}`, tone: 'bad' };
   }
   // Modello reso non stampabile o tolto dal catalogo dopo l'avvio: il ponte non riceve l'invio.
   if (!labelJobDue(state, label, session)) return manual;
+  // Ponte che non risponde: l'etichetta non arriverà, si stampa a mano.
+  if (silent && beforeDeadline) return waitSilent;
+  if (silent) return { text: `ponte non risponde e invio scaduto: stampare da ZebraDesigner (IDENT. ${expected.ident}).${stuck}`, tone: 'amber' };
   // Un ponte che non stampa (versione vecchia, stampa spenta o in anteprima sul PC) non toglierebbe mai l'attesa.
   if (liveKnown && !printer) return { text: `il ponte non stampa etichette (versione vecchia o stampa spenta sul PC): stampare da ZebraDesigner (IDENT. ${expected.ident}).`, tone: 'amber' };
   if (printer && printer.mode !== 'automatica') return { text: `stampa del ponte ${printer.mode === 'anteprima' ? 'in anteprima' : 'spenta'} sul PC: stampare da ZebraDesigner (IDENT. ${expected.ident}).`, tone: 'amber' };
@@ -241,7 +255,11 @@ function RunView({ state, sessionId, busy, can, send, now, liveData }: ViewProps
     if (await send({ type: 'production.ident', sessionId, ident: value }, `IDENT. cambiato: ${value}`)) { setEditingIdent(false); setNewIdent(''); }
   }
   const live = liveView(liveData.live, liveData.serverTime, s.id);
-  const labelLine = !s.label ? null : !LABEL_PRINTABLE.includes(s.label.status) ? { text: 'da stampare da ZebraDesigner (modello bloccato o mancante).', tone: 'amber' } : s.label.auto ? labelProgress(s.label, s, state, liveData.live?.printer ?? null, liveData.serverTime, Boolean(liveData.serverTime && liveData.live)) : { text: 'stampa automatica spenta: si stampa da ZebraDesigner come oggi.', tone: 'info' };
+  const silentBridge = bridgeStatus(liveData.live, liveData.serverTime, s.id).silent;
+  const labelLine = !s.label ? null : !LABEL_PRINTABLE.includes(s.label.status) ? { text: 'da stampare da ZebraDesigner (modello bloccato o mancante).', tone: 'amber' }
+    : s.label.fileMismatch ? { text: 'file caricato diverso dal catalogo: stampare da ZebraDesigner e rifare il catalogo sul PC del reparto.', tone: 'amber' }
+    : s.label.auto ? labelProgress(s.label, s, state, liveData.live?.printer ?? null, liveData.serverTime, Boolean(liveData.serverTime && liveData.live), silentBridge)
+    : { text: 'stampa automatica spenta: si stampa da ZebraDesigner come oggi.', tone: 'info' };
   async function close() {
     const scrapN = Number(scrap) || 0;
     const done = await send({ type: 'production.close', sessionId, ...(scrapN > 0 ? { scrapCartons: scrapN, note } : {}), ...(device ? { override: reason, cartons: Number(counted) } : {}) }, autoLoad && area ? 'Lavorazione chiusa e caricata in magazzino' : 'Lavorazione chiusa');
@@ -288,6 +306,8 @@ function StartView({ state, busy, can, send, today, devicesEnabled }: ViewProps 
   const [fileMatches, setFileMatches] = useState<LabelTemplate[] | null>(null);
   const [fileNote, setFileNote] = useState('');
   const [fileMismatch, setFileMismatch] = useState(false);
+  // Impronta del file .nlbl caricato quando non corrisponde al catalogo: va al server, che non attiva la stampa automatica.
+  const [mismatchSha, setMismatchSha] = useState<string | null>(null);
   // Modello abbinato a più articoli: si chiede per quale articolo, non si sceglie da soli.
   const [askProduct, setAskProduct] = useState<LabelTemplate | null>(null);
   const [scanError, setScanError] = useState('');
@@ -324,7 +344,7 @@ function StartView({ state, busy, can, send, today, devicesEnabled }: ViewProps 
   /** File .nlbl: prima l'impronta SHA-256 (su tutto il catalogo), poi il nome con scelta della cartella; mai indovinare. */
   async function onFile(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]; e.target.value = ''; if (!file) return;
-    setChosen(null); setLabelId(null); setAskProduct(null); setFileMatches(null); setFileMismatch(false); setFileNote(''); setScanError('');
+    setChosen(null); setLabelId(null); setAskProduct(null); setFileMatches(null); setFileMismatch(false); setMismatchSha(null); setFileNote(''); setScanError('');
     // Un file .nlbl è di pochi kB: uno molto grande non è un'etichetta e non si legge tutto in memoria.
     if (file.size > 10_000_000) { setScanError(`Il file «${file.name}» è troppo grande per essere un’etichetta: sceglila dalle cartelle o scrivi il codice.`); return; }
     try {
@@ -341,12 +361,12 @@ function StartView({ state, busy, can, send, today, devicesEnabled }: ViewProps 
       // Impronta diversa: lo stesso nome può essere un'altra etichetta, anche di un'altra cartella e di un altro articolo.
       // Niente scelta automatica: si mostrano cartella e articoli e si sceglie a mano (revisione del PC reparto).
       const byName = usable.filter(l => l.name.toLowerCase() === file.name.toLowerCase());
-      const note = 'Il file caricato non è quello del catalogo: si stampa il modello del catalogo scelto qui. Se l’etichetta è cambiata, rifare il catalogo sul PC del reparto.';
-      if (byName.length) { setFileMatches(byName); setFileMismatch(true); setFileNote(note); return; }
+      const note = 'Il file caricato non è quello del catalogo: per questa lavorazione niente stampa automatica, l’etichetta si stampa da ZebraDesigner. Rifare il catalogo sul PC del reparto.';
+      if (byName.length) { setFileMatches(byName); setFileMismatch(true); setMismatchSha(hex); setFileNote(note); return; }
       setScanError(`Etichetta «${file.name}» non trovata nel catalogo: sceglila dalle cartelle o scrivi il codice.`);
     } catch { setScanError('File non leggibile: sceglila dalle cartelle o scrivi il codice.'); }
   }
-  function findTyped() { const p = productByScan(state, typed); if (p) { setChosen(p.id); setLabelId(null); setAskProduct(null); setFileMatches(null); setFileNote(''); setScanError(''); } else setScanError(`Nessun prodotto finito con codice o EAN «${typed.trim()}».`); }
+  function findTyped() { const p = productByScan(state, typed); if (p) { setChosen(p.id); setLabelId(null); setMismatchSha(null); setAskProduct(null); setFileMatches(null); setFileNote(''); setScanError(''); } else setScanError(`Nessun prodotto finito con codice o EAN «${typed.trim()}».`); }
 
   const months = found?.shelfLifeMonths ?? DEFAULT_SHELF_LIFE_MONTHS;
   // Un solo lotto per prodotto e giorno; «continua il lotto» dell'ultimo giorno di produzione entro 7 giorni (Teo, 28/11/2026).
@@ -366,7 +386,7 @@ function StartView({ state, busy, can, send, today, devicesEnabled }: ViewProps 
   async function start() {
     if (!found) return;
     try { localStorage.setItem(OPERATOR_KEY, operator.trim()); } catch { /* not remembered */ }
-    if (await send({ type: 'production.start', code: found.code, operator: operator.trim(), ident: ident.trim(), ...(continuing ? { continueLot: true } : {}), ...(validLabelId ? { labelId: validLabelId } : {}), counting: devicesEnabled ? 'device' : 'manual' }, `Produzione avviata: ${found.code}, lotto ${lot}`)) { setChosen(null); setLabelId(null); setFolder(null); setAskProduct(null); setIdentFor(null); setContinueFor(null); setFileNote(''); }
+    if (await send({ type: 'production.start', code: found.code, operator: operator.trim(), ident: ident.trim(), ...(continuing ? { continueLot: true } : {}), ...(validLabelId ? { labelId: validLabelId } : {}), ...(validLabelId && mismatchSha ? { labelFileSha256: mismatchSha } : {}), counting: devicesEnabled ? 'device' : 'manual' }, `Produzione avviata: ${found.code}, lotto ${lot}`)) { setChosen(null); setLabelId(null); setFolder(null); setAskProduct(null); setIdentFor(null); setContinueFor(null); setFileNote(''); }
   }
   return <section className="ipad-start" aria-label="Avvio della produzione">
     <div className="ipad-card">
@@ -377,7 +397,7 @@ function StartView({ state, busy, can, send, today, devicesEnabled }: ViewProps 
           {folders.map(f => <button key={f || '-'} className={'ipad-btn' + (folder === f ? ' primary' : '')} aria-pressed={folder === f} onClick={() => setFolder(folder === f ? null : f)}><FolderOpen size={22}/>{f || 'Senza cartella'}</button>)}
         </div>
         {folder !== null && <div className="line-labels" role="group" aria-label={`Etichette della cartella ${folder || 'Senza cartella'}`}>
-          {inFolder.map(l => { const ps = productsOf(l); return <button key={l.id} className={'ipad-btn' + (validLabelId === l.id ? ' primary' : '')} aria-pressed={validLabelId === l.id} onClick={() => pickLabel(l)}><span className="line-label-name">{l.name.replace(/\.nlbl$/i, '')}</span><small>{ps.length === 1 ? `${ps[0].code} · ${ps[0].name}` : `${ps.length} articoli`}{l.status === 'bloccata' || l.status === 'manca' ? ' · da ZebraDesigner' : ''}</small></button>; })}
+          {inFolder.map(l => { const ps = productsOf(l); return <button key={l.id} className={'ipad-btn' + (validLabelId === l.id ? ' primary' : '')} aria-pressed={validLabelId === l.id} onClick={() => { setMismatchSha(null); pickLabel(l); }}><span className="line-label-name">{l.name.replace(/\.nlbl$/i, '')}</span><small>{ps.length === 1 ? `${ps[0].code} · ${ps[0].name}` : `${ps.length} articoli`}{l.status === 'bloccata' || l.status === 'manca' ? ' · da ZebraDesigner' : ''}</small></button>; })}
         </div>}
       </> : <p className="ipad-help">{(state.labels?.length ?? 0) > 0 ? 'Nel catalogo delle etichette nessuna voce è abbinata ad articoli del gestionale' : 'Il catalogo delle etichette non è ancora stato importato (Configurazione → Modelli di etichetta)'}: scrivi il codice o l’EAN.</p>}
       <div className="ipad-row">
@@ -409,7 +429,7 @@ function StartView({ state, busy, can, send, today, devicesEnabled }: ViewProps 
       <p className="ipad-help">{devicesEnabled ? 'Conteggio dal contapezzi: a fine produzione basta il pulsante sulla linea, la chiusura e il carico avvengono da soli. ' : 'Contapezzi non collegato: conterete i cartoni qui e chiuderete dall’iPad. '}{todaysLot ? 'Lotto e scadenza sono quelli già usati oggi. ' : continuing ? `Lotto e scadenza del ${itDate(prevLot!.day)}. ` : `Lotto = data di oggi (AAMMGG); scadenza = oggi + ${months} mesi. `}{productionArea(state) ? `Alla chiusura i cartoni entrano in ${productionArea(state)}.` : 'Area di carico non impostata: la chiusura non caricherà il magazzino.'}</p>
       {mustChoose && <div className="line-labels" role="group" aria-label="Scegli l’etichetta">
         <p className="ipad-help">Più etichette nel catalogo per questo articolo: scegli quella giusta.</p>
-        {choices.filter(l => LABEL_PRINTABLE.includes(l.status)).map(l => <button key={l.id} className="ipad-btn" aria-pressed={false} onClick={() => { setLabelId(l.id); setFileMatches(null); setAskProduct(null); }}><span className="line-label-name">{l.name.replace(/\.nlbl$/i, '')}</span><small>{folderName(l)}</small></button>)}
+        {choices.filter(l => LABEL_PRINTABLE.includes(l.status)).map(l => <button key={l.id} className="ipad-btn" aria-pressed={false} onClick={() => { setLabelId(l.id); setFileMatches(null); setMismatchSha(null); setAskProduct(null); }}><span className="line-label-name">{l.name.replace(/\.nlbl$/i, '')}</span><small>{folderName(l)}</small></button>)}
       </div>}
       <label className="ipad-field"><span>Operatore</span><input value={operator} onChange={e => setOperator(e.target.value)} placeholder="Nome di chi lavora sulla linea" autoComplete="name"/></label>
       <label className="ipad-field"><span>IDENT.{lastIdent ? ` (ultimo per questo articolo: ${lastIdent})` : ''}</span><input value={ident} onChange={e => setIdent(e.target.value)} maxLength={8} placeholder="Identificativo dell’impasto, es. 63/1"/></label>
