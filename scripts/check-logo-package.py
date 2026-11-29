@@ -13,7 +13,9 @@ from hashlib import sha256
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from zipfile import ZipFile
+import io
 import json
+import subprocess
 import re
 import sys
 
@@ -77,6 +79,22 @@ def main():
     for copy, source in COPIES.items():
         if (ROOT / "public/downloads" / copy).read_bytes() != (ROOT / source).read_bytes():
             problems.append(f"public/downloads/{copy} diverso da {source}.")
+    # Confronto con la base (per esempio origin/main in una PR): file del pacchetto cambiati con la stessa versione = due
+    # pacchetti diversi con lo stesso numero. Uso: --base origin/main (se la base non si legge, il confronto si salta e lo dice).
+    if "--base" in sys.argv:
+        base = sys.argv[sys.argv.index("--base") + 1]
+        try:
+            raw = subprocess.run(["git", "show", f"{base}:public/downloads/ponte-logo-preparazione.zip"], cwd=ROOT, capture_output=True, check=True).stdout
+            with ZipFile(io.BytesIO(raw)) as old:
+                old_manifest = json.loads(old.read(PREFIX + "MANIFEST.json").decode("utf-8"))
+                old_hashes = old_manifest.get("sha256", {})
+            changed = sorted(n for n in set(files) | set(old_hashes) if old_hashes.get(n) != sha256((ROOT / n).read_bytes()).hexdigest() if (ROOT / n).exists()) + sorted(n for n in old_hashes if not (ROOT / n).exists())
+            if changed and old_manifest.get("version") == bridge_version:
+                problems.append(f"File del pacchetto cambiati rispetto a {base} ({', '.join(changed[:8])}{'…' if len(changed) > 8 else ''}) con la stessa versione {bridge_version}: serve una versione nuova del ponte.")
+            else:
+                print(f"Confronto con {base}: {len(changed)} file del pacchetto cambiati, versione {old_manifest.get('version')} -> {bridge_version}.")
+        except (subprocess.CalledProcessError, KeyError, ValueError) as error:
+            print(f"Confronto con {base} non eseguito: {error}")
     if problems:
         print("PACCHETTO DEL PONTE NON ALLINEATO AI SORGENTI:")
         for p in problems:

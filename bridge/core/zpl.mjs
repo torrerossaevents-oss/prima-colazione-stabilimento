@@ -158,7 +158,9 @@ export function analyzeTemplate(text) {
   // quattro valori interi scritti (un valore vuoto non vale 0): altrimenti la durata non si legge (null).
   const so = tokens.filter(t => t.cmd === 'SO').map(t => String(t.params ?? '').split(',').map(v => v.trim()));
   const soValues = so.length === 1 && so[0].length >= 4 && so[0].slice(0, 4).every(v => /^-?\d{1,4}$/.test(v)) ? so[0].slice(0, 4).map(Number) : null;
-  const clockOffset = soValues && soValues[0] === 2 && soValues.every(Number.isSafeInteger)
+  // Ore, minuti e secondi (5°-7° valore), se scritti, devono essere 0: altrimenti la data stampata cambia e la durata non si legge.
+  const restZero = so.length === 1 && so[0].slice(4).every(v => v === '' || /^0+$/.test(v));
+  const clockOffset = soValues && restZero && soValues[0] === 2 && soValues.every(Number.isSafeInteger)
     ? { months: soValues[1] + 12 * soValues[3], days: soValues[2] } : null;
   return {
     ok: problems.length === 0, problems, settingsBlocks: settings.length, label,

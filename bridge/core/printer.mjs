@@ -147,7 +147,8 @@ export class LabelPrinter {
     // L'avviso «forse stampata in ritardo» è un campo a parte (dal ponte 1.4.4): non nasconde state e message, resta 30 minuti
     // (o fino a un invio riuscito) e serve a guardare l'applicatore.
     const late = this.config.mode !== 'spenta' && this.#lateActive();
-    return { mode: this.config.mode, state: suspect ? 'non-raggiungibile' : this.state, message: suspect ? QUEUE_SUSPECT_MESSAGE : this.message, templates: this.templates, lastJob: this.lastJob, lastSentAt: this.lastSentAt, queueSuspect: suspect ? { at: this.queueSuspect.at ?? null } : null, lateWarning: late ? { at: this.lateWarning.at ?? null } : null };
+    // Il riquadro «Etichettatrice» non deve dire «Pronta» o «non stampata» mentre un'etichetta può essere uscita in ritardo.
+    return { mode: this.config.mode, state: suspect ? 'non-raggiungibile' : late ? 'errore' : this.state, message: suspect ? QUEUE_SUSPECT_MESSAGE : late ? LATE_MESSAGE : this.message, templates: this.templates, lastJob: this.lastJob, lastSentAt: this.lastSentAt, queueSuspect: suspect ? { at: this.queueSuspect.at ?? null } : null, lateWarning: late ? { at: this.lateWarning.at ?? null } : null };
   }
 
   /** Chiamata dal ciclo con la lavorazione attiva del gestionale. Sincrona: non legge file e non stampa. */

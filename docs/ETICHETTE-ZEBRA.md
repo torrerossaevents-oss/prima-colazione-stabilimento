@@ -49,7 +49,7 @@ Get-Printer -Name "TERMICO DIRETTO" | Select-Object Name, PrinterStatus, JobCoun
 Le due letture della coda si fanno anche **prima di ogni accensione della Zebra**.
 
 **Due nomi da non confondere:**
-- **coda di Windows**: la finestra di Windows con i lavori e il comando **Annulla**. Si apre da Impostazioni → Bluetooth e dispositivi → Stampanti e scanner → TERMICO DIRETTO → Apri coda di stampa (percorso da controllare sul PC e da correggere qui se è diverso);
+- **coda di Windows**: la finestra di Windows con i lavori e il comando **Annulla**. Si apre con il comando `rundll32 printui.dll,PrintUIEntry /o /n "TERMICO DIRETTO"` (provato sul PC reparto il 29/11/2026: si apre la finestra «TERMICO DIRETTO»); in alternativa da Impostazioni → Bluetooth e dispositivi → Stampanti e scanner → TERMICO DIRETTO → Apri coda di stampa (percorso da controllare con Teo).
 - **finestra della coda**: il ciclo PowerShell in sola lettura delle prove di stampa (vedi «Regole per tutte le prove di stampa»). Non toglie niente.
 
 **Il log del ponte** è `bridge\data\impianto\log\ponte.log`: lì c'è la riga «Avvio servizio ponte …». Il file `avvio-automatico.log` ha i tentativi del ciclo e gli errori di avvio di `node`. Le ore del log sono **UTC**, cioè un'ora indietro rispetto all'ora italiana d'inverno.
@@ -120,7 +120,7 @@ Se dice «Etichettatrice: spenta» e si aspettava un altro modo, guardare subito
      ```
      robocopy "<cartella estratta>\prima-colazione-logo" "C:\Users\Ufficio\PonteLOGO\prima-colazione-logo-1.3.0" /E /IS /XD data /XF *.local.json
      ```
-     Un'uscita di robocopy da 0 a 7 vuol dire riuscita; da 8 in su fermarsi;
+     Subito dopo robocopy, nella stessa finestra di PowerShell, `$LASTEXITCODE` mostra il codice di uscita (robocopy non lo scrive): da 0 a 7 vuol dire riuscita; da 8 in su fermarsi;
 5. togliere i 17 file che ci sono solo dalla 1.4.x (dalla 1.4.3):
    - `bridge\CATALOGO-ETICHETTE.cmd`, `bridge\IMPOSTA-ETICHETTATRICE.cmd`, `bridge\PROVA-ETICHETTA.cmd`;
    - `bridge\catalogo-etichette.mjs`, `bridge\imposta-etichettatrice.mjs`, `bridge\prova-etichetta.mjs`;
@@ -149,7 +149,7 @@ Se poi si torna indietro: `IMPOSTA-ETICHETTATRICE.cmd spenta` e riavvio del pont
   - PROVA1 al passo 5b, PROVA2 al passo 6, PROVA3 al passo 6a, PROVA4 e PROVA5 al passo 7a;
   - PROVA6WW e PROVA7WW per l'IDENT. lungo (passo 6), PROVA8, PROVA9 e PROVA10 per le stampe in più del passo 6;
   - al passo 9, con IDENT. di prova: PROVA11 a Zebra spenta, PROVA12 a Zebra accesa, PROVA13 per il cambio di IDENT.;
-  - **nessun IDENT. di prova si usa due volte**: una prova ripetuta (dopo «NON INVIATA» o «Prova non riuscita») prende il primo numero libero dopo PROVA13 (PROVA14, PROVA15…) e si annota.
+  - **nessun IDENT. di prova si usa due volte**: una prova ripetuta (dopo «NON INVIATA» o «Prova non riuscita») prende il primo numero libero dopo PROVA13 (PROVA14, PROVA15…) e si annota. Per l'IDENT. lungo le ripetizioni restano di 8 caratteri larghi: WWPROVA1, WWPROVA2… Quando il passo 6 si rifà con una versione nuova del ponte: PROVA20, PROVA21… e, per l'IDENT. lungo, WWPROVA5, WWPROVA6….
 - **Lotto:** con `PROVA-ETICHETTA.cmd` il lotto di un giorno senza produzione. Le lavorazioni dei passi 7a e 9 si avviano **sempre con «Lotto di oggi»**, mai con «Continua il lotto del …». Il giorno senza produzione di quell'articolo serve solo a non mescolare la prova con la produzione di quel giorno.
 - **Cartoni di prova** (passi 7a e 9). Una prova chiusa con dei cartoni vale come produzione: per 7 giorni l'avvio di quell'articolo propone «Continua il lotto del …», e solo «Correggi cartoni» fino a 0 la toglie.
   - Con un IDENT. vero i cartoni sono veri e restano in magazzino.
@@ -171,7 +171,7 @@ Se poi si torna indietro: `IMPOSTA-ETICHETTATRICE.cmd spenta` e riavvio del pont
   ```
   Alla prima riga del lavoro, `SubmittedTime` deve essere a pochi secondi dall'ora della lettura. Se è diverso (per esempio di un'ora) si annota e decide Teo: il ponte usa `SubmittedTime` per togliere i suoi lavori rimasti in coda (`Get-StatoCoda` in `stampa-raw-coda.ps1`).
 
-1. **Backup.** Nella cartella del ponte, `bridge\STATO-PONTE.cmd` deve mostrare nessuna lavorazione seguita, nessuna «Lavorazione attiva sul gestionale» e coda 0. Poi `bridge\BACKUP-ARCHIVIO.cmd`.
+1. **Backup.** Nella cartella del ponte, `bridge\STATO-PONTE.cmd` deve mostrare nessuna lavorazione seguita ed «Eventi: 0 in coda» (sono gli eventi del ponte verso il gestionale, non la coda di stampa di Windows). La riga «Lavorazione attiva sul gestionale» c'è solo dal ponte 1.4.4: con la 1.3.1 installata si controlla invece nel gestionale, in Produzione, che non ci sia nessuna lavorazione aperta, anche manuale. Poi `bridge\BACKUP-ARCHIVIO.cmd`.
 2. **Ponte nuovo.**
    - si aggiorna come scritto sopra («Aggiornamento dei file»), con la copia della cartella installata prima di tutto;
    - in `ponte.log` deve comparire «Avvio servizio ponte» con la versione del ponte (`BRIDGE_VERSION` in `bridge\core\service.mjs`, oggi 1.4.4);
@@ -202,7 +202,7 @@ Se poi si torna indietro: `IMPOSTA-ETICHETTATRICE.cmd spenta` e riavvio del pont
    - **Unico esito buono:** «INVIATA E USCITA DALLA CODA … uscita dalla coda in N s (stati: …)», in pochi secondi.
    - **STOP per qualsiasi altro esito**, salvo «NON INVIATA» e «Prova non riuscita» (regole sopra). Con «ESITO INCERTO» non si ripete.
    - Non si toglie mai un lavoro solo perché è «Deleting», e mai durante l'attesa (regole sopra).
-   - Annotare i secondi e tutti gli stati visti (dalla risposta e dalla finestra): sono l'elenco degli stati di una stampa buona. Se i secondi si avvicinano a 15: STOP.
+   - Annotare i secondi e tutti gli stati visti (dalla risposta e dalla finestra): sono l'elenco degli stati di una stampa buona. Con 10 secondi o più: STOP.
    - **Regola dell'elenco degli stati:** una stampa è buona solo con Printed o Complete tra gli stati visti e nessuno stato di errore; Deleting o Deleted senza Printed o Complete resta incerto. Il ponte 1.4.4 non la applica ancora: con «stati: nessuno», con «Spooling | Deleted», «Printing, Deleted» e simili risponde comunque INVIATA. Quindi qui STOP solo con un INVIATA che riporta «stati: nessuno», oppure Deleting o Deleted senza Printed o Complete (nella risposta o nella finestra della coda). Una stampa con soli stati normali (per esempio «Spooling | Printing», poi sparita) va bene; gli stati si annotano comunque, perché servono per la regola nel codice.
    - **Elenco degli stati di errore e regola degli stati nel codice.** Si correggono solo con una PR e una versione nuova del ponte, dopo le misure dei passi 5b e 6 e prima del passo 8. Installata la versione nuova, si rifanno le prove della coda del passo 2 (`stampa-raw-coda.tests.ps1`) e questo passo 6, con IDENT. nuovi; i passi 6a, 7 e 7a si fanno dopo, con la versione nuova. Se la stampa buona passa da «Deleting», con l'elenco attuale l'esito sarebbe «ESITO INCERTO».
    - Altre 2-3 stampe, con IDENT. PROVA8, PROVA9 e PROVA10, solo con l'ok di Teo: servono anche a vedere se compare Deleting.

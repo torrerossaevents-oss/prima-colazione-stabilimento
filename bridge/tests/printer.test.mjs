@@ -337,7 +337,7 @@ test('1.4.3: controllo di stato anche con il gestionale giù, mai durante un inv
   const st = sim.service.printer.status();
   // Dal ponte 1.4.4 l'avviso è un campo a parte: state e message restano quelli del controllo di stato.
   assert.ok(st.lateWarning?.at, 'avviso «in ritardo» a parte');
-  assert.doesNotMatch(st.message ?? '', /forse stampata in ritardo/);
+  assert.match(st.message ?? '', /forse stampata in ritardo/, 'il riquadro «Etichettatrice» non dice «Pronta» né «non stampata» mentre vale l’avviso');
   assert.match(log(), /forse stampata in ritardo/);
   // L'avviso serve a guardare l'applicatore: dopo 30 minuti non resta più.
   sim.clock.t += 31 * 60_000;
@@ -442,7 +442,8 @@ test('1.4.4: avviso «in ritardo» a parte: non nasconde lo stato, e dopo 30 min
   sim.gestionale.openSession({ id: 'S1', productCode: 'C1', lotCode: '261128', startedAt: new Date(sim.clock.t).toISOString(), label: label(sim, job(sim, 1)) });
   await sim.cycle(1, 1100); await settle();
   let st = sim.service.printer.status();
-  assert.equal(st.state, 'non-raggiungibile', 'lo stato dell’ultimo invio si vede');
+  assert.equal(st.state, 'errore', 'mentre vale l’avviso «in ritardo» il riquadro lo mostra; l’ultimo invio si vede in «Ultima etichetta»');
+  assert.equal(st.lastJob.result, 'errore');
   assert.ok(st.lateWarning?.at, 'e l’avviso salvato si vede a parte');
   const lateAlarms = () => log().split('\n').filter(l => l.includes('ALLARME') && l.includes(LATE_MESSAGE)).length;
   stato = 'NON PRONTA: ESITO INCERTO: 1 etichette del ponte sparite dalla coda senza conferma della rimozione: forse stampate in ritardo, controllare l\'etichetta sull\'applicatore; lavori del ponte 0';

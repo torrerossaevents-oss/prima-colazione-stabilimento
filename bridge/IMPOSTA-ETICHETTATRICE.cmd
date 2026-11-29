@@ -6,6 +6,10 @@ pushd "%~dp0.." || goto :end
 call "%~dp0_verifica-node.cmd" || goto :end
 set "modo=%~1"
 if "%modo%"=="" set /p "modo=Modo (spenta, anteprima, automatica): "
+rem Virgolette tolte anche dal modo: con una virgoletta sola la riga seguente non si potrebbe leggere.
+if not defined modo goto :modo_fatto
+set "modo=%modo:"=%"
+:modo_fatto
 if /I "%modo%"=="spenta" (
   node "bridge\imposta-etichettatrice.mjs" --modo spenta
   goto :end

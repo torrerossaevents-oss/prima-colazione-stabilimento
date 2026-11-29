@@ -115,3 +115,12 @@ test('1.4.4: durata dall’orologio solo con quattro valori interi scritti (^SO2
   assert.equal(withSo('^SO2,1.5,0,1'), null);
   assert.equal(withSo('^SO3,0,0,1'), null, 'solo l’orologio secondario');
 });
+
+test('^SO con ore, minuti o secondi diversi da 0: durata non leggibile (la data stampata cambierebbe)', async () => {
+  const { analyzeTemplate } = await import('../core/zpl.mjs');
+  const base = '^XA^MMT^PW1181^LL945^LS0^FT1023,180^A0I,48,48^FC%,{,#^FH\\^CI28^FD{d/{m/{Y^FS^SLS,5^SO2,0,0,1,0,0,0^FT1023,111^A0I,48,48^FD260414^FS^FT1180,54^A0I,48,48^FDIDENT.^FS^FT1056,54^A0I,48,48^FD63/1^FS^PQ1,0,1,Y^XZ';
+  assert.deepEqual(analyzeTemplate(base).clockOffset, { months: 12, days: 0 });
+  assert.equal(analyzeTemplate(base.replace('^SO2,0,0,1,0,0,0', '^SO2,12,0,0,24,0,0')).clockOffset, null);
+  assert.equal(analyzeTemplate(base.replace('^SO2,0,0,1,0,0,0', '^SO2,12,0,0,0,30,0')).clockOffset, null);
+  assert.deepEqual(analyzeTemplate(base.replace('^SO2,0,0,1,0,0,0', '^SO2,3,0,1')).clockOffset, { months: 15, days: 0 });
+});
