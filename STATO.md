@@ -329,9 +329,24 @@ Revisione della PR 28 dal PC reparto.
 - **Configurazione:** l'interruttore della stampa automatica si salva subito, e accendendolo avvisa se il ponte collegato non è pronto.
 - **Procedura E5:** riavvio e ritorno al ponte di prima, letture della Zebra prima e dopo, anteprima con l'interruttore acceso, applicatore che ripete l'ultima etichetta.
 
+## Guida della prova finale rivista (29/11/2026)
+
+Ricontrollo consolidato del PC reparto sulle PR 29 e 30. Solo la guida in `docs/ETICHETTE-ZEBRA.md`, il pacchetto del ponte non cambia.
+- **Riavvio:** come gira davvero il ciclo dell'attività pianificata (`schtasks /end` non lo ferma); arresto di ciclo e `node` con i controlli in sola lettura; copia della cartella installata prima dell'aggiornamento; ritorno alla 1.3.1 nell'ordine giusto, con i 15 file da togliere.
+- **Coda:** il ponte si chiude di colpo, quindi prima di ogni riavvio l'interruttore va spento, e dopo si controlla la coda (lavori del ponte annullati, mai pausa).
+- **Prova finale:**
+  - finestra della coda con Id, stato e ora;
+  - un solo esito buono al passo 6;
+  - interruttore rispento a fine 7a;
+  - esiti attesi a Zebra spenta;
+  - lotto e cartoni di prova;
+  - IDENT. lungo sul 245 e sul 243;
+  - lettura della Zebra dal display senza toccare niente;
+  - regola per i modelli con il nastro tra le condizioni dell'accensione.
+
 ## Prossimo passo
 
-1. Spostare il ponte sul PC del reparto (cartella sul disco del PC, `INSTALLA-AVVIO-AUTOMATICO.cmd` dalla cartella estratta) e verificare: dispositivo «Attivo»; di nuovo «Attivo» dopo un riavvio; `taskkill /F /IM node.exe` e ripartenza entro 60 s. Poi cancellare le copie dei `.local.json` dalla chiavetta e dallo ZIP.
+1. Spostare il ponte sul PC del reparto (cartella sul disco del PC, `INSTALLA-AVVIO-AUTOMATICO.cmd` dalla cartella estratta) e verificare: dispositivo «Attivo»; di nuovo «Attivo» dopo un riavvio; lo Stop-Process del solo `node` del ponte (docs/ETICHETTE-ZEBRA.md, «Come si cambia e si riavvia il ponte»; mai `taskkill /IM node.exe`) e ripartenza dopo poco più di 60 s. Poi cancellare le copie dei `.local.json` dalla chiavetta e dallo ZIP.
 2. LOGO!: finire il collaudo con almeno 100 cartoni contati anche a mano e le cinque prove del foglio di collaudo; prenotare nel router l'indirizzo del LOGO! e dell'etichettatrice.
 3. Catalogo dall'Excel del gestionale contabile.
 4. Etichettatrice, dai file ZPL di prova.
