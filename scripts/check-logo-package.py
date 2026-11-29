@@ -77,6 +77,9 @@ def compare_with_base(base, files, bridge_version, problems):
     if old_key is None or new_key is None:
         problems.append(f"Versione non confrontabile con {base}: base {old_version!r}, attuale {bridge_version!r} (servono numeri separati da punti).")
         return
+    # Regola: tra due commit del main uno dopo l'altro mai due ZIP diversi con la stessa versione. Dentro una PR non ancora unita
+    # lo ZIP puo' cambiare con lo stesso numero: vale solo quello della testa unita, e il PC del reparto lega ogni verifica allo
+    # SHA-256 dello ZIP. Qui si confrontano le impronte dei file con il MANIFEST dello ZIP della base, non i byte dei due ZIP.
     if changed and new_key <= old_key:
         problems.append(f"File del pacchetto cambiati rispetto a {base} ({', '.join(changed[:8])}{'…' if len(changed) > 8 else ''}) con la versione {bridge_version}, non piu' alta di {old_version}: serve una versione nuova del ponte.")
         return
