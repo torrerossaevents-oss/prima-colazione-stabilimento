@@ -21,14 +21,16 @@ export default function ProductionSettings({ state, canEdit, disabled, bridge = 
   // Pronto: ponte sentito negli ultimi 2 minuti (altrimenti bridge è null), versione 1.4.3 o successiva, etichettatrice in automatica.
   const version = (bridge?.version ?? '').match(/^(\d+)\.(\d+)\.(\d+)/)?.slice(1).map(Number);
   const bridgeReady = Boolean(version && (version[0] * 1e6 + version[1] * 1e3 + version[2] >= 1_004_003) && bridge?.printerMode === 'automatica');
+  // Stato a parte per l'interruttore: spegnerlo resta possibile anche mentre si salvano le altre impostazioni.
+  const [switching, setSwitching] = useState(false);
   async function setLabelPrint(on: boolean) {
-    if (saving) return;
+    if (switching || (on && saving)) return;
     if (on) {
       const warn = bridgeReady ? '' : `\n\nATTENZIONE: il ponte collegato non è pronto per stampare (${!bridge ? 'nessun segnale negli ultimi 2 minuti' : `${bridge.version ? `versione ${bridge.version}` : 'versione non nota'}, etichettatrice ${bridge.printerMode ?? 'non configurata'}`}): le etichette non partirebbero, si stamperebbero da ZebraDesigner.`;
       if (!confirm('Accendere la stampa automatica delle etichette?\n\nSolo dopo la prova finale a linea ferma con il ponte 1.4.3 in modalità automatica. Da quel momento, all’avvio di una lavorazione contata dal ponte e a ogni cambio di IDENT., l’etichetta parte da sola verso l’etichettatrice.' + warn)) return;
     }
-    setSaving(true);
-    try { if (onLabelPrint) await onLabelPrint(on); else await onSave({ labelPrint: on ? 'automatica' : 'spenta' }); } finally { setSaving(false); }
+    setSwitching(true);
+    try { if (onLabelPrint) await onLabelPrint(on); else await onSave({ labelPrint: on ? 'automatica' : 'spenta' }); } finally { setSwitching(false); }
   }
   const areas = knownAreas(state);
   const dirty = autoLoad !== (current.autoLoad !== false) || area !== (productionArea(state) ?? '') || producer !== (current.labelProducer ?? '') ;
@@ -41,7 +43,7 @@ export default function ProductionSettings({ state, canEdit, disabled, bridge = 
     <div className="panel-head"><div><h2 id="production-settings-title">Produzione ed etichette</h2><p>Valgono per tutte le lavorazioni. Lotto e scadenza si calcolano dalla data di produzione e dalla durata di ogni prodotto.</p></div></div>
     <form className="panel-body stack" onSubmit={save}>
       {/* Fuori dal gruppo disattivato: spegnere la stampa automatica resta possibile anche con un'altra operazione in corso. */}
-      <label className="check-label"><input type="checkbox" checked={labelPrint} disabled={!canEdit || saving || (disabled && !labelPrint)} onChange={e => void setLabelPrint(e.target.checked)}/>Stampa automatica delle etichette (si salva subito): all’avvio di una lavorazione contata dal ponte e a ogni cambio di IDENT. l’etichetta parte da sola verso l’etichettatrice (serve il ponte 1.4.3 in modalità automatica). Accendere solo dopo la prova finale a linea ferma; spegnendola, si fermano subito gli invii anche della lavorazione in corso.{labelPrint && !bridgeReady ? ' Attenzione: il ponte collegato non risulta pronto per stampare, le etichette vanno stampate da ZebraDesigner.' : ''}</label>
+      <label className="check-label"><input type="checkbox" checked={labelPrint} disabled={!canEdit || switching || ((disabled || saving) && !labelPrint)} onChange={e => void setLabelPrint(e.target.checked)}/>Stampa automatica delle etichette (si salva subito): all’avvio di una lavorazione contata dal ponte e a ogni cambio di IDENT. l’etichetta parte da sola verso l’etichettatrice (serve il ponte 1.4.3 in modalità automatica). Accendere solo dopo la prova finale a linea ferma; spegnendola, si fermano subito gli invii anche della lavorazione in corso.{labelPrint && !bridgeReady ? ' Attenzione: il ponte collegato non risulta pronto per stampare, le etichette vanno stampate da ZebraDesigner.' : ''}</label>
       <fieldset className="stack" disabled={!canEdit || disabled || saving}>
         <label className="check-label"><input type="checkbox" checked={autoLoad} onChange={e => setAutoLoad(e.target.checked)}/>Carico automatico alla chiusura: i cartoni buoni (letti − scarti) entrano in magazzino quando la lavorazione viene chiusa, anche dal pulsante del contapezzi.</label>
         <div className="form-grid">

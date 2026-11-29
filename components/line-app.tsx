@@ -201,6 +201,9 @@ function labelProgress(label: SessionLabel, session: Session, state: State, prin
   const lastChange = session.identChanges?.at(-1)?.at;
   if (!expected || expected.ident !== label.ident || (lastChange && Date.parse(expected.at) < Date.parse(lastChange))) return manual;
   const last = printer?.lastJob ?? null;
+  // Finché l'invio vale (notAfter) un ponte muto può ancora tornare e stamparlo: niente stampa a mano prima, o si avrebbero due etichette.
+  const beforeDeadline = !(serverTime && Date.parse(serverTime) > Date.parse(expected.notAfter));
+  const waitSilent = { text: `ponte non risponde: se torna entro le ${clock(expected.notAfter).slice(0, 5)} l’etichetta parte da sola, quindi non stamparla a mano prima. Dopo quell’ora, stamparla da ZebraDesigner (IDENT. ${expected.ident}).`, tone: 'amber' as const };
   // Un'etichetta del ponte può essere ferma nella coda: va tolta prima di accendere la Zebra, poi si stampa a mano.
   const stuck = printer?.queueSuspect ? ' Prima togliere l’etichetta ferma nella coda di Windows, poi accendere la Zebra e stampare da ZebraDesigner.' : '';
   if (last?.id === expected.id) {
@@ -209,7 +212,9 @@ function labelProgress(label: SessionLabel, session: Session, state: State, prin
     if (last.result === 'anteprima') return { text: 'etichetta composta in anteprima sul PC, non stampata: stamparla da ZebraDesigner.', tone: 'amber' };
     // Rifiutata prima di partire (coda occupata, stampante non pronta): il ponte riprova da solo finché vale l'invio.
     // «Il ponte riprova» solo se è vero: invio ancora valido e aperto, ponte che risponde.
-    if (last.result === 'errore' && /^RIFIUTATA:/.test(last.message ?? '') && !silent && labelJobDue(state, label, session)?.id === expected.id && !(serverTime && Date.parse(serverTime) > Date.parse(expected.notAfter))) return { text: `etichetta non ancora partita (${(last.message ?? '').replace(/^RIFIUTATA:\s*/, '')}): il ponte riprova da solo fino alle ${clock(expected.notAfter).slice(0, 5)}, poi stamparla da ZebraDesigner.${stuck}`, tone: 'amber' };
+    const retrying = last.result === 'errore' && /^RIFIUTATA:/.test(last.message ?? '') && labelJobDue(state, label, session)?.id === expected.id && beforeDeadline;
+    if (retrying && silent) return waitSilent;
+    if (retrying) return { text: `etichetta non ancora partita (${(last.message ?? '').replace(/^RIFIUTATA:\s*/, '')}): il ponte riprova da solo fino alle ${clock(expected.notAfter).slice(0, 5)}, poi stamparla da ZebraDesigner.${stuck}`, tone: 'amber' };
     // Esito incerto: non si sa se l'etichetta è uscita. Si guarda l'applicatore prima di ristamparla.
     if (last.result === 'incerta') return { text: `esito incerto: guardare se l’etichetta è uscita prima di ristamparla da ZebraDesigner.${stuck}`, tone: 'amber' };
     return { text: `etichetta NON stampata: stampare da ZebraDesigner.${stuck}`, tone: 'bad' };
@@ -217,7 +222,8 @@ function labelProgress(label: SessionLabel, session: Session, state: State, prin
   // Modello reso non stampabile o tolto dal catalogo dopo l'avvio: il ponte non riceve l'invio.
   if (!labelJobDue(state, label, session)) return manual;
   // Ponte che non risponde: l'etichetta non arriverà, si stampa a mano.
-  if (silent) return { text: `ponte non risponde: stampare da ZebraDesigner (IDENT. ${expected.ident}).${stuck}`, tone: 'amber' };
+  if (silent && beforeDeadline) return waitSilent;
+  if (silent) return { text: `ponte non risponde e invio scaduto: stampare da ZebraDesigner (IDENT. ${expected.ident}).${stuck}`, tone: 'amber' };
   // Un ponte che non stampa (versione vecchia, stampa spenta o in anteprima sul PC) non toglierebbe mai l'attesa.
   if (liveKnown && !printer) return { text: `il ponte non stampa etichette (versione vecchia o stampa spenta sul PC): stampare da ZebraDesigner (IDENT. ${expected.ident}).`, tone: 'amber' };
   if (printer && printer.mode !== 'automatica') return { text: `stampa del ponte ${printer.mode === 'anteprima' ? 'in anteprima' : 'spenta'} sul PC: stampare da ZebraDesigner (IDENT. ${expected.ident}).`, tone: 'amber' };
@@ -355,7 +361,7 @@ function StartView({ state, busy, can, send, today, devicesEnabled }: ViewProps 
       // Impronta diversa: lo stesso nome può essere un'altra etichetta, anche di un'altra cartella e di un altro articolo.
       // Niente scelta automatica: si mostrano cartella e articoli e si sceglie a mano (revisione del PC reparto).
       const byName = usable.filter(l => l.name.toLowerCase() === file.name.toLowerCase());
-      const note = 'Il file caricato non è quello del catalogo: si stampa il modello del catalogo scelto qui. Se l’etichetta è cambiata, rifare il catalogo sul PC del reparto.';
+      const note = 'Il file caricato non è quello del catalogo: per questa lavorazione niente stampa automatica, l’etichetta si stampa da ZebraDesigner. Rifare il catalogo sul PC del reparto.';
       if (byName.length) { setFileMatches(byName); setFileMismatch(true); setMismatchSha(hex); setFileNote(note); return; }
       setScanError(`Etichetta «${file.name}» non trovata nel catalogo: sceglila dalle cartelle o scrivi il codice.`);
     } catch { setScanError('File non leggibile: sceglila dalle cartelle o scrivi il codice.'); }

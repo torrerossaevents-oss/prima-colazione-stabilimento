@@ -370,7 +370,7 @@ Dal ricontrollo consolidato del PC reparto, parte del codice.
 ## Gestionale: etichette dopo il ricontrollo del PC reparto (29/11/2026)
 
 - **File .nlbl diverso dal catalogo** e scelto a mano sulla Linea: la lavorazione parte senza stampa automatica (`labelFileSha256` in `production.start`, `fileMismatch` nell'etichetta). La riga ambra dice di stampare da ZebraDesigner e rifare il catalogo.
-- **Ponte che non risponde:** la riga dell'etichetta passa ad ambra «ponte non risponde: stampare da ZebraDesigner».
+- **Ponte che non risponde:** la riga dell'etichetta passa ad ambra. Finché l'invio vale (10 minuti) dice di non stamparla a mano, perché il ponte, se torna, la stampa da solo; dopo quell'ora dice di stamparla da ZebraDesigner.
 - **«Il ponte riprova»** compare solo se l'invio è ancora valido e il ponte risponde.
 - **Ora dell'ultima etichetta uscita:** con la data quando non è di oggi.
 - **Spegnimento dell'interruttore:**
