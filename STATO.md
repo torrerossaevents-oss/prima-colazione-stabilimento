@@ -379,6 +379,19 @@ Dal ricontrollo consolidato del PC reparto, parte del codice.
   - con un esito incerto rilegge lo stato e lo dice;
   - la casella resta usabile per spegnere anche durante un'altra operazione.
 
+## Gestionale: etichette dopo il secondo ricontrollo del PC reparto (29/11/2026)
+
+Dal ricontrollo su `dc7826b`, la parte del gestionale (punti 7, 14, 29, 30, 36-42); il pacchetto del ponte è a parte.
+- **Righe dell'etichetta sulla Linea** in `lib/label-line.ts`, con prove in `tests/label-line.test.ts`: mentre il ponte può ancora stampare lo stesso invio, nessuna riga dice di stamparla subito.
+- **«Il ponte riprova»:** una sola regola per la riga dell'etichetta e per il riquadro «Ultima etichetta» (invio aperto, prima di `notAfter` sull'ora del server). Correzione della voce di sopra: il riquadro «Ultima etichetta» lo diceva per ogni rifiutata; ora, fuori da quella regola, dice «non partita, non stampata» in rosso.
+- **Etichetta ferma nella coda:** la frase del ponte (anche «Eliminazione in corso») in ogni riga, calcolata una volta; azzurro e verde diventano ambra. Con il ponte che riprova: toglierla, accendere la Zebra, niente stampa a mano prima dell'ora. Con il ponte muto: solo «toglierla prima di accendere la Zebra»; la regola dell'attesa fino a `notAfter` resta quella di Teo.
+- **«Forse stampata in ritardo»:** campo `lateWarning` del ponte nel segnale di stato, mostrato come riga ambra a parte.
+- **File .nlbl diverso:** l'impronta resta legata alle etichette omonime mostrate; la stessa etichetta presa poi dalla cartella o con il codice parte comunque senza stampa automatica. Si azzera con un altro file o dopo l'avvio.
+- **Interruttore in Configurazione:**
+  - un'accensione senza risposta controlla subito la ricevuta: casella spuntata se salvata, altrimenti «Accensione da verificare» accanto alla casella;
+  - con un'operazione in sospeso e nessuna finestra aperta, il messaggio rimanda al riquadro arancione;
+  - una risposta più vecchia di quella mostrata (versione minore) si scarta, e lo spegnimento decide sullo stato più recente.
+
 ## Prossimo passo
 
 1. Spostare il ponte sul PC del reparto (cartella sul disco del PC, `INSTALLA-AVVIO-AUTOMATICO.cmd` dalla cartella estratta) e verificare: dispositivo «Attivo»; di nuovo «Attivo» dopo un riavvio; lo Stop-Process del solo `node` del ponte (docs/ETICHETTE-ZEBRA.md, «Come si cambia e si riavvia il ponte»; mai `taskkill /IM node.exe`) e ripartenza dopo poco più di 60 s. Poi cancellare le copie dei `.local.json` dalla chiavetta e dallo ZIP.
