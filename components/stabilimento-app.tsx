@@ -185,7 +185,9 @@ export default function StabilimentoApp() {
     const pending = pendingInfo !== null;
     const sending = useRef(false);
     function setRetry(value: Pending | null) { const previous = retry.current; retry.current = value; setPendingInfo(value?.status === 'sending' ? null : value); if (value) writePending(value); else if (previous) removePending(previous.id); }
-    function clearPending() { setRetry(null); }
+    function clearPending() { committedPending.current = null; setRetry(null); }
+    // Id di un'operazione che la ricevuta dà già per salvata ma la cui rilettura non era riuscita.
+    const committedPending = useRef<string | null>(null);
     const today = todayRome(new Date(now));
     const index = useMemo(() => stockIndex(state, today), [state, today]);
     const productsById = useMemo(() => new Map(state.products.map(p => [p.id, p])), [state.products]);
@@ -225,6 +227,7 @@ export default function StabilimentoApp() {
      */
     const reload = useCallback(async function reload(): Promise<boolean> { try {
         const seen = applied.current;
+        const confirmedId = committedPending.current;
         const res = await request('/api/workspace');
         const data = await readWorkspaceResponse<WorkspaceResponse>(res);
         if (!res.ok)
@@ -233,6 +236,9 @@ export default function StabilimentoApp() {
         setLoaded(true);
         setNow(Date.now());
         setError('');
+        // Operazione già confermata dalla ricevuta, rimasta in sospeso solo perché la rilettura non era riuscita: ora la
+        // pagina mostra lo stato salvato, quindi il riquadro arancione si toglie (e le altre operazioni tornano libere).
+        if (confirmedId && retry.current?.id === confirmedId) { committedPending.current = null; setRetry(null); setSaveStatus({ kind: 'saved', at: Date.now() }); setToast('L’operazione in sospeso risulta già salvata: non va ripetuta.'); }
         return true;
     }
     catch (e) {
@@ -250,7 +256,7 @@ export default function StabilimentoApp() {
         if (!res.ok) throw new Error(data.error || 'Verifica non riuscita.');
         if (data.committed) {
             if (await reload()) { retry.current = entry; clearPending(); setSaveStatus({ kind: 'saved', at: Date.now() }); setToast('L’operazione in sospeso risulta già salvata: non va ripetuta.'); }
-            else { setRetry({ ...entry, status: 'uncertain' }); setSaveStatus({ kind: 'uncertain' }); setError(entry.key === LABEL_PRINT_ON_KEY ? 'Accensione salvata sul server, ma la pagina non si è aggiornata: premi «Ricarica dati».' : 'Operazione salvata sul server, ma la pagina non si è aggiornata: premi «Ricarica dati».'); }
+            else { committedPending.current = entry.id; setRetry({ ...entry, status: 'uncertain' }); setSaveStatus({ kind: 'uncertain' }); setError(entry.key === LABEL_PRINT_ON_KEY ? 'Accensione salvata sul server, ma la pagina non si è aggiornata: premi «Ricarica dati».' : 'Operazione salvata sul server, ma la pagina non si è aggiornata: premi «Ricarica dati».'); }
         }
         else setSaveStatus({ kind: 'uncertain' });
     } catch (e) { setSaveStatus({ kind: 'uncertain' }); setError(describeError(e, 'Verifica dell’operazione sospesa non riuscita.')); } }
