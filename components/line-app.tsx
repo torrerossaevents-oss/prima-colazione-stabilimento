@@ -1,8 +1,7 @@
 "use client";
 /**
  * App «Linea» per l'iPad della produzione (/linea, installabile dalla schermata Home).
- * 1. Foto o file dell'etichetta → codice a barre e testo letti sull'iPad → articolo riconosciuto
- *    (o proposto all'amministrazione da creare/aggiornare con i dati letti).
+ * 1. Etichetta scelta dalle cartelle, dal file .nlbl (impronta) o con il codice → articolo del gestionale.
  * 2. Avvio con lotto (AAMMGG di oggi) e scadenza calcolati, operatore ricordato.
  * 3. Contatore grande, chiusura con carico in magazzino.
  * Stesso archivio e stesse regole del gestionale: ogni operazione passa da /api/workspace con
@@ -173,9 +172,9 @@ function printerView(printer: LivePrinter): { tone: string; text: string } {
 function BridgeStatusPanel({ status, loading, noRun, printer, due, serverTime }: { status: BridgeStatus; loading: boolean; noRun: string; printer: LivePrinter | null; due: LabelJob | null; serverTime: string | null }) {
   const pv = printer && !status.silent ? printerView(printer) : null;
   const job = printer?.lastJob;
-  // Rifiutata prima di creare il lavoro: «il ponte riprova» (ambra) solo per l'invio ancora aperto e prima della sua scadenza;
-  // altrimenti non partirà più ed è «non partita, non stampata» (rosso), come la riga dell'etichetta.
-  const jv = job ? lastJobView(job, due, serverTime) : null;
+  // Rifiutata prima di creare il lavoro: «il ponte riprova» (ambra) solo con il ponte in automatica, per l'invio ancora aperto
+  // e prima della sua scadenza; altrimenti non partirà più ed è «non partita, non stampata» (rosso), come la riga dell'etichetta.
+  const jv = job ? lastJobView(job, due, serverTime, printer?.mode) : null;
   const tone = (v: boolean | null) => v === null ? '' : v ? 'ok' : 'bad';
   const yesNo = (v: boolean | null, none: string) => v === null ? none : v ? 'Sì' : 'No';
   return <section className="line-status" aria-label="Stato del ponte">
