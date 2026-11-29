@@ -427,14 +427,14 @@ Sopra la 1.4.5, solo la proposta del PC reparto per gli errori prima dell'invio 
 - **Non si riprovano**, e «Ultima etichetta» comincia con «NON RIPROVA: »: nome del modello non valido, modello sul PC diverso da quello del catalogo («rifare il catalogo»), modello o valori non componibili (`ZplError`). L'id si segna fatto: lo stesso invio non riparte nemmeno se il file torna giusto prima di `notAfter`; un ALLARME, senza «Si riprova».
 - **Restano riprovati** fino a `notAfter`: «RIFIUTATA:» (coda occupata, stampante non pronta), modello occupato (EBUSY, EPERM) e modello mancante (ENOENT).
 - Il gestionale riconosce il segno solo con il commit separato della sua PR; con la 1.4.4 e la 1.4.5 non cambia niente.
-- ZIP 1.4.6 della proposta: SHA-256 `95FFBAC1DD92DBBA83E2DCD8542E0A7A7A0F40F4D0F3CD9DCAF82AA545299871` (solo su questo ramo; da verificare dal PC prima di usarlo).
+- ZIP 1.4.6 della proposta: SHA-256 `6A00863CB7DC7DB12784DBB1BF8F2F7C00B9510BA531DCA1BC882E1DBE669A75` (solo su questo ramo; da verificare dal PC prima di usarlo).
 - Test: `bridge/tests/printer.test.mjs` (modello diverso poi rimesso: nessun invio; nome non valido e IDENT. non componibile; ENOENT e RIFIUTATA riprovati, una stampa).
 
 ## Prossimo passo
 
 1. **Prova finale E5** sul PC del reparto con lo ZIP 1.4.4 del main (SHA-256 `056E612FE8CEB068B0ED34564C47BD1E18F9A1AE52FDB37A70AB3F5842A4A890`) o una versione successiva verificata dal PC, mai quello della testa b4a9cbc (`0173B278…`), seguendo `docs/ETICHETTE-ZEBRA.md`, «Prova finale (E5)», con Teo presente e le sue decisioni scritte prima dei passi indicati.
    - Prima del passo 2: impronta SHA-256 dello ZIP (`(Get-FileHash -Algorithm SHA256 -LiteralPath <ZIP>).Hash`) uguale a quella scritta qui, e ultima «Pubblica su Cloudflare» riuscita partita dal main 208d132 o successivo.
-   - Ponte 1.4.5 (quando unito al main): ZIP SHA-256 `9E7B256B09787DCB2C833C93376AC9E4FB683BADC8AEDF4FED1FEEB9A366D4EC`, da verificare dal PC prima di usarlo.
+   - Ponte 1.4.5 (quando unito al main): ZIP SHA-256 `3DC19FE6719477BA3F550E0E18E50A10555339FFBAA806D0672CDC011C54C3CA`, da verificare dal PC prima di usarlo; gli ZIP dei commit precedenti di questo ramo, anche se segnati 1.4.5, non valgono.
    - L'impronta dello ZIP si scrive solo qui: un file dello ZIP non può contenere quella dello ZIP.
 2. Poi, se Teo lo conferma, solo ciò che è ancora aperto: indirizzi del LOGO! e dell'etichettatrice prenotati nel router; catalogo dall'Excel del gestionale contabile.
 3. Nuove pubblicazioni: Actions → «Pubblica su Cloudflare» → Run workflow, dopo un backup.
