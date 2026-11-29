@@ -170,7 +170,7 @@ Se poi si torna indietro: `IMPOSTA-ETICHETTATRICE.cmd spenta` e riavvio del pont
   - «ATTENZIONE, ETICHETTA FORSE ANCORA IN CODA» vuol dire non ripetere: STOP, **Annulla** del lavoro nella coda di Windows e Zebra spenta finché nella coda c'è un lavoro del ponte.
 - **Mai Annulla durante l'attesa.** Mai Annulla di un lavoro del ponte finché il suo esito non è scritto: un lavoro sparito senza «Eliminazione in corso» vale «INVIATA E USCITA». Quanto si aspetta:
   - `PROVA-ETICHETTA.cmd`: circa 25 s dopo la **S**, fino all'esito scritto nella finestra;
-  - il ponte: fino a circa 1 minuto dopo l'avvio della lavorazione o il cambio di IDENT., finché «Ultima etichetta» sulla pagina Linea (con la sua ora e il suo IDENT.) o `STATO-PONTE.cmd` non ne mostra l'esito;
+  - il ponte: fino a circa 1 minuto dopo l'avvio della lavorazione o il cambio di IDENT., finché «Ultima etichetta» sulla pagina Linea, oppure la riga «Ultima etichetta» di `STATO-PONTE.cmd` (dal ponte 1.4.5, ora UTC), non mostra l'esito di quell'invio: stessa ora (dopo l'avvio o il cambio) e stesso IDENT.;
   - oppure con l'interruttore spento da almeno 1 minuto.
 - **Lavoro «in eliminazione» troppo a lungo:** se un lavoro del ponte resta «Eliminazione in corso» (Deleting) oltre il tempo deciso da Teo (… secondi, da scrivere prima del passo 5b): STOP, Zebra spenta, decide Teo. Lo spooler di stampa o il PC si riavviano solo con lui.
 - **Finestra della coda:** durante ogni prova di stampa, in un'altra finestra, in sola lettura, una lettura al secondo, con l'ora di ogni lettura (si ferma con Ctrl+C). JobStatus unisce gli stati con «, », quindi si annotano Id, stato e ora; con la coda vuota si vede solo l'ora:
@@ -199,6 +199,13 @@ Se poi si torna indietro: `IMPOSTA-ETICHETTATRICE.cmd spenta` e riavvio del pont
    - Dal display della Zebra, nel menu delle impostazioni, si annotano: tipo di supporto (termico diretto), scurezza, velocità, modalità di stampa, ristampa dell'applicatore, orologio.
    - **Si scorre soltanto**: mai i tasti +/−, mai una conferma, e si esce senza salvare.
    - L'etichetta di configurazione della Zebra si stampa solo con l'ok di Teo, e conta come etichetta di prova.
+**Dati delle prove con `PROVA-ETICHETTA.cmd`** (passi 5b, 6, 6a e ripetizioni), uguali per tutte, decisi con Teo prima del 5b e annotati:
+- **modello**: il file `.zpl` dell'articolo scelto per E5, letto nella mappa (`mappa-prodotti-etichette.json`, campo `zpl`), con stato «ok» o «avviso» nel catalogo (mai uno «bloccata»); per l'IDENT. lungo i modelli del 245 e del 243;
+- **lotto**: la data AAMMGG di un giorno senza produzione di quell'articolo;
+- **scadenza**: quella che il gestionale stamperebbe per quel lotto, cioè la data del lotto più la durata della scheda dell'articolo, scritta gg/mm/aaaa.
+
+Così l'etichetta del passo 6 è la stessa che uscirebbe in automatico, e Teo la confronta con un'etichetta già stampata in produzione.
+
 5b. **Prova a Zebra SPENTA** (coda a 0, IDENT. PROVA1):
    - `bridge\PROVA-ETICHETTA.cmd` con IDENT. PROVA1, risposta **S**. Il ponte deve essere acceso e collegato al gestionale: senza uno stato recente, o (dal ponte 1.4.5) senza una lettura valida del gestionale, la prova non parte;
    - finestra della coda aperta (vedi regole);

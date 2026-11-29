@@ -38,6 +38,9 @@ goto :cartella_barra
 :cartella_fatta
 if not defined coda goto :coda_fatta
 set "coda=%coda:"=%"
+rem Una risposta di soli spazi vale come Invio (resta la coda di prima); gli spazi dentro il nome restano.
+if not defined coda goto :coda_fatta
+if "%coda: =%"=="" set "coda="
 :coda_fatta
 set "args=--modo %modo%"
 if defined cartella set args=%args% --cartella "%cartella%"

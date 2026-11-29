@@ -34,6 +34,9 @@ try {
     const e = s.etichettatrice;
     console.log(`Etichettatrice: ${e.modalita}${e.stato ? `, ${e.stato}` : ''}${e.messaggio ? ` — ${e.messaggio}` : ''}`);
     // Stesse frasi del ponte e della pagina Linea (core/printer.mjs).
+    // Ultima etichetta: ora (UTC), esito, IDENT. e lotto, come «Ultima etichetta» sulla pagina Linea.
+    const u = e.ultima;
+    console.log(u ? `Ultima etichetta: ${u.at ?? 'n.d.'} (ora UTC), ${u.result ?? 'n.d.'}${u.ident ? `, IDENT. ${u.ident}` : ''}${u.lotText ? `, lotto ${u.lotText}` : ''}${u.message && u.result !== 'inviata' ? ` — ${u.message}` : ''}` : 'Ultima etichetta: nessuna.');
     if (e.etichettaFermaInCoda) console.log(`ATTENZIONE: ${QUEUE_SUSPECT_MESSAGE}`);
     if (e.etichettaForseInRitardo) console.log(`ATTENZIONE: ${LATE_MESSAGE} (dalle ${e.etichettaForseInRitardo.at ?? 'n.d.'}, ora UTC)`);
   }

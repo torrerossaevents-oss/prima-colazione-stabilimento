@@ -425,7 +425,7 @@ Dal ricontrollo del PC reparto su main 208d132 (ponte 1.4.4): le correzioni dei 
 
 1. **Prova finale E5** sul PC del reparto con lo ZIP 1.4.4 del main (SHA-256 `056E612FE8CEB068B0ED34564C47BD1E18F9A1AE52FDB37A70AB3F5842A4A890`) o una versione successiva verificata dal PC, mai quello della testa b4a9cbc (`0173B278…`), seguendo `docs/ETICHETTE-ZEBRA.md`, «Prova finale (E5)», con Teo presente e le sue decisioni scritte prima dei passi indicati.
    - Prima del passo 2: impronta SHA-256 dello ZIP (`(Get-FileHash -Algorithm SHA256 -LiteralPath <ZIP>).Hash`) uguale a quella scritta qui, e ultima «Pubblica su Cloudflare» riuscita partita dal main 208d132 o successivo.
-   - Ponte 1.4.5 (quando unito al main): ZIP SHA-256 `3DC19FE6719477BA3F550E0E18E50A10555339FFBAA806D0672CDC011C54C3CA`, da verificare dal PC prima di usarlo; gli ZIP dei commit precedenti di questo ramo, anche se segnati 1.4.5, non valgono.
+   - Ponte 1.4.5 (quando unito al main): ZIP SHA-256 `E10CB22564B9BAC5BBFE0FBD9E379E934E1805A49B989FD652FA3EE6797BA662`, da verificare dal PC prima di usarlo; gli ZIP dei commit precedenti di questo ramo, anche se segnati 1.4.5, non valgono.
    - L'impronta dello ZIP si scrive solo qui: un file dello ZIP non può contenere quella dello ZIP.
 2. Poi, se Teo lo conferma, solo ciò che è ancora aperto: indirizzi del LOGO! e dell'etichettatrice prenotati nel router; catalogo dall'Excel del gestionale contabile.
 3. Nuove pubblicazioni: Actions → «Pubblica su Cloudflare» → Run workflow, dopo un backup.

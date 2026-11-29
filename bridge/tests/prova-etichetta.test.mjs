@@ -84,3 +84,15 @@ test('1.4.5: prova-etichetta non parte, in nessun modo, se il ponte non ha una l
   write('automatica', { ...ok, raggiungibile: false });
   assert.throws(() => checkBridgeIdle(file, now), /automatica e il gestionale non risulta raggiungibile/, 'in automatica resta il messaggio di prima');
 });
+
+test('STATO-PONTE mostra l’ultima etichetta (ora UTC, esito, IDENT., lotto): serve per sapere quando un invio del ponte è finito', async t => {
+  const { spawnSync } = await import('node:child_process');
+  const { fileURLToPath } = await import('node:url');
+  const dir = mkdtempSync(join(tmpdir(), 'stato-ponte-test-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const base = { tipo: 'IMPIANTO', linea: 'linea-1', versione: '1.4.5', aggiornato: new Date().toISOString(), plc: { raggiungibile: true }, gestionale: { raggiungibile: true, lavorazioneAttiva: null }, lavorazione: null, coda: { 'in-coda': 0, confermato: 0, 'da-verificare': 0 }, scrittureAbilitate: false };
+  const run = stato => { writeFileSync(join(dir, 'stato.json'), JSON.stringify(stato)); return spawnSync(process.execPath, [fileURLToPath(new URL('../status.mjs', import.meta.url)), '--dati', dir], { encoding: 'utf8' }).stdout; };
+  const out = run({ ...base, etichettatrice: { modalita: 'automatica', stato: 'pronta', messaggio: null, ultima: { id: 'S1:2', at: '2026-11-29T08:00:00.000Z', result: 'inviata', message: 'INVIATA 900 byte', lotText: '261129', ident: 'PROVA13' } } });
+  assert.match(out, /Ultima etichetta: 2026-11-29T08:00:00\.000Z \(ora UTC\), inviata, IDENT\. PROVA13, lotto 261129/);
+  assert.doesNotMatch(out, /INVIATA 900 byte/, 'messaggio solo per gli esiti non riusciti');
+  assert.match(run({ ...base, etichettatrice: { modalita: 'anteprima', stato: 'pronta', ultima: null } }), /Ultima etichetta: nessuna\./);
+});
