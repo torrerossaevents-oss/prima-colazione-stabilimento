@@ -147,6 +147,12 @@ Check 'annullato ma ancora in coda: atteso 5 s' 5000 $sc.Stato.Ms
 $sc = New-Scenario { param($st) throw 'spooler fermo' } { param($st, $id) }
 Check 'coda illeggibile dopo l annullamento: non-leggibile' 'non-leggibile' (Sparizione $sc)
 
+# --- Riga unica per il ponte (ConvertTo-RigaUnica, catch di stampa-raw.ps1, dal ponte 1.4.5) ---
+# 20. Un messaggio su piu' righe (per esempio un'eccezione di Send) diventa una riga sola, con uno spazio per ogni a capo.
+Check 'a capo diventano spazi' 'Eccezione: riga uno riga due' (ConvertTo-RigaUnica "Eccezione:`r`n  riga uno`nriga due`r`n")
+# 21. Una riga sola resta com'e', senza gli spazi in testa e in coda.
+Check 'riga sola invariata' 'RIFIUTATA: niente' (ConvertTo-RigaUnica '  RIFIUTATA: niente  ')
+
 if ($script:falliti -gt 0) { Write-Output ("PROVE NON SUPERATE: {0}" -f $script:falliti); exit 1 }
 Write-Output 'PROVE DELLA CODA SUPERATE'
 exit 0

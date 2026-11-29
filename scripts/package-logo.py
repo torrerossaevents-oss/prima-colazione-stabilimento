@@ -3,8 +3,10 @@
 Never include local configuration, ledgers, logs, exports or credentials.
 Run from any directory: python scripts/package-logo.py
 
-Regola: ogni modifica a un file di FILES vuol dire ZIP, MANIFEST e versione nuovi (BRIDGE_VERSION in bridge/core/service.mjs
-e "version" qui sotto, sempre uguali). La CI lo controlla con scripts/check-logo-package.py.
+Regola: ogni modifica a un file di FILES (o all'elenco) vuol dire ZIP, MANIFEST e versione nuovi e piu' alti (BRIDGE_VERSION
+in bridge/core/service.mjs e "version" qui sotto, sempre uguali). scripts/check-logo-package.py controlla ZIP, impronte e
+versione; con --base confronta con lo ZIP della base (PR: il ramo di destinazione; push su main: il commit prima del push).
+Non dice che il pacchetto funziona sul PC del reparto.
 """
 from hashlib import sha256
 from pathlib import Path
@@ -54,8 +56,8 @@ def main():
         payloads[name] = path.read_bytes()
     payloads["MANIFEST.json"] = (json.dumps({
         "package": "Prima Colazione - preparazione LOGO!",
-        "purpose": "Ponte LOGO!-gestionale per il LOGO! 24CE 8.4 del progetto PC-CC01: provato in simulazione, collegato all'impianto il 20/11/2026, collaudo sulla linea del 27/11/2026 superato. Ponte 1.4.4: etichette Zebra in modalita' spenta o anteprima finche' non si fa la prova finale a linea ferma.",
-        "version": "1.4.4",
+        "purpose": "Ponte LOGO!-gestionale per il LOGO! 24CE 8.4 del progetto PC-CC01: provato in simulazione, collegato all'impianto il 20/11/2026, collaudo sulla linea del 27/11/2026 superato. Ponte 1.4.5: etichette Zebra in modalita' spenta o anteprima finche' non si fa la prova finale a linea ferma.",
+        "version": "1.4.5",
         "sha256": {name: sha256(data).hexdigest() for name, data in payloads.items()},
     }, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     output = ROOT / "public/downloads"

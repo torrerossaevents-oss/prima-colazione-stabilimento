@@ -1,6 +1,6 @@
 # Stato di avanzamento
 
-Ultimo aggiornamento: 29 novembre 2026 (ponte 1.4.4, guida della prova finale E5 rivista). Prima stesura: 13 novembre 2026 · branch `claude/ottimizzazione-stabilimento-20261113` · base `main` 31ecaf5.
+Ultimo aggiornamento: 29 novembre 2026 (ponte 1.4.5, guida della prova finale E5 rivista). Prima stesura: 13 novembre 2026 · branch `claude/ottimizzazione-stabilimento-20261113` · base `main` 31ecaf5.
 Riprendere da «Prossimo passo». Documento operativo: decisioni, comandi, risultati, problemi aperti.
 
 ## Baseline registrata prima delle modifiche (31ecaf5, Linux, Node 22.23.4, npm 10.9.9)
@@ -384,13 +384,13 @@ Dal ricontrollo consolidato del PC reparto, parte del codice.
 Dal ricontrollo del PC reparto su main dc7826b (ponte 1.4.3): tutte le correzioni del pacchetto in una sola versione. `counter.mjs` e il calcolo dei cartoni non cambiano; niente cambia su Zebra, driver o LOGO!.
 - **Invio e controllo di stato** non si incrociano più: un invio arrivato durante un controllo parte appena il controllo finisce (pochi secondi; al massimo circa 30 s se PowerShell non risponde). Prima un controllo lento poteva rimettere «lavori del ponte 1» dopo un invio riuscito.
 - **Anteprima:** il controllo di stato è in sola lettura (`stampa-raw.ps1 -SoloLettura`): non toglie lavori dalla coda; un lavoro fermo si toglie a mano con Annulla. In automatica «tolte dalla coda N» scrive un ALLARME.
-- **Esiti coerenti:** con l'ultima etichetta «incerta» anche «Etichettatrice» dice «esito incerto»; avviso fisso «etichetta ferma nella coda» per ogni esito dopo l'avvio che non sia «tolta, NON stampata»; dopo un annullamento la coda si rilegge per quell'Id; ritorni di EndPagePrinter, EndDocPrinter e AbortPrinter letti.
+- **Esiti coerenti:** con l'ultima etichetta «incerta», in automatica, anche «Etichettatrice» dice «esito incerto» (in anteprima resta «pronta», salvo gli avvisi); avviso fisso «etichetta ferma nella coda» per ogni esito dopo l'avvio che non sia «tolta, NON stampata»; dopo un annullamento la coda si rilegge per quell'Id; ritorni di EndPagePrinter, EndDocPrinter e AbortPrinter letti.
 - **«Forse stampata in ritardo»:** campo `lateWarning` nel heartbeat (`etichettaForseInRitardo` in `stato.json` e in `STATO-PONTE.cmd`); finché vale lo dicono anche lo stato e il messaggio dell'etichettatrice. Dopo 30 minuti si azzera anche nello stato salvato. La pagina Linea lo mostra (riga ambra a parte, e la riga dell'etichetta dice di guardare l'applicatore).
-- **PROVA-ETICHETTA:** non parte con una lavorazione attiva sul gestionale che il ponte non segue (scritta in `stato.json`), né in automatica con LOGO! o gestionale non raggiungibili.
+- **PROVA-ETICHETTA:** non parte con una lavorazione del ponte (con le fotocellule) attiva sul gestionale che il ponte non segue (scritta in `stato.json`), né in automatica con LOGO! o gestionale non raggiungibili. Le lavorazioni manuali il ponte non le vede: si controllano nel gestionale, in Produzione. Correzione del 29/11/2026: con il token rifiutato, un'altra linea o il gestionale giù in spenta e anteprima la prova partiva lo stesso; dalla 1.4.5 non parte (vedi sotto).
 - **Strumenti:** `readJsonFile` con il nome del file nel messaggio; UTF-16 BE con un byte dispari; `CATALOGO-ETICHETTE.cmd` con «Nessuna cartella indicata: niente fatto.» e tutte le barre finali tolte; durata `^SO` letta solo con quattro interi, altrimenti voce «bloccata»; conteggio dei modelli non abbinati con impostazioni diverse in una funzione provata.
 - **Guida E5** (`docs/ETICHETTE-ZEBRA.md`): una sola definizione di STOP; «NON INVIATA» e «Prova non riuscita» non sono STOP; IDENT. di prova fissi (PROVA1-PROVA13); lotto sempre «Lotto di oggi»; cartoni di prova tolti con «Correggi cartoni»; mai Annulla durante l'attesa; coda di Windows e finestra della coda distinte; ritorno alla 1.3.1 dallo ZIP con impronta e robocopy; nuove condizioni del passo 8.
-- **Regola degli stati nel codice** (Deleting o Deleted senza Printed o Complete = incerto): **non** è nella 1.4.4. PR e versione nuova dopo la misura dei passi 5b e 6 di E5, prima del passo 8; poi si rifanno le prove della coda e il passo 6.
-- **Pacchetto:** ogni modifica a un file di `FILES` vuol dire ZIP, MANIFEST e versione nuovi; la CI lo controlla (`scripts/check-logo-package.py`).
+- **Regola degli stati nel codice:** **non** è nella 1.4.4 né nella 1.4.5. Regola degli stati, da decidere con Teo dopo i passi 5b e 6 di E5 e non ancora nel ponte: esito incerto per un lavoro mai visto («stati: nessuno») e per Deleting o Deleted senza Printed o Complete; un lavoro con soli stati normali (per esempio «Spooling | Printing») e poi sparito resta «uscita», salvo che le misure del passo 6 dicano altro. PR e versione nuova prima del passo 8; poi si rifanno le prove della coda e il passo 6.
+- **Pacchetto:** ogni modifica a un file di `FILES` (o all'elenco) vuol dire ZIP, MANIFEST e versione nuovi e più alti. `scripts/check-logo-package.py` controlla voci, impronte e versione dello ZIP; dal 29/11/2026, nella CI, anche il confronto con la base (PR: il ramo di destinazione; push su main: il commit prima del push), con la versione più alta a numeri e la base non leggibile come errore. Non dice che il pacchetto funziona sul PC del reparto.
 - **Da decidere (Teo), segnati nella guida:** data di E5; 188/VIG 15 o 12 mesi; cartoni delle prove e carico automatico; IDENT. lungo su 245 e 243; regola del nastro e coda «TERMICO CON RIBBON» (e se arriva alla stessa Zebra); tempo massimo di un lavoro «in eliminazione»; 6a sì o no; stampe in più al passo 6; chi legge il menu della Zebra.
 - Test: `bridge/tests/printer.test.mjs`, `prova-etichetta.test.mjs`, `imposta-etichettatrice.test.mjs`, `catalog.test.mjs`, `zpl.test.mjs`, `stampa-raw-coda.tests.ps1` (da far girare su Windows), `tests/label-catalog.test.ts`.
 
@@ -407,8 +407,25 @@ Dal ricontrollo su `dc7826b`, la parte del gestionale (punti 7, 14, 29, 30, 36-4
   - con un'operazione in sospeso e nessuna finestra aperta, il messaggio rimanda al riquadro arancione;
   - una risposta più vecchia di quella mostrata (versione minore) si scarta, e lo spegnimento decide sullo stato più recente.
 
+## Ponte 1.4.5 (29/11/2026)
+
+Dal ricontrollo del PC reparto su main 208d132 (ponte 1.4.4): le correzioni dei file del pacchetto in una sola versione, tranne la regola degli stati e CODA-INVIO-6 (dipendono dalle misure di E5) e la proposta B1. `counter.mjs` e il calcolo dei cartoni non cambiano; niente cambia su Zebra, driver o LOGO!; il blocco 1 con `^JUS` non si invia mai.
+- **PROVA-ETICHETTA:** in tutti i modi non parte senza una lettura valida del gestionale (non raggiungibile, token rifiutato, token di un'altra linea, nessuna lettura dall'avvio): non si sa se c'è una lavorazione attiva. Con il token di un'altra linea `stato.json` non tiene più la lavorazione dell'ultima lettura.
+- **STATO-PONTE:** «Lavorazione del ponte attiva sul gestionale» e, sempre, una riga: le manuali si controllano in Produzione.
+- **«Ultima etichetta» dopo una rimozione non confermata:** se poi il controllo della coda la trova sparita senza conferma («ESITO INCERTO»), passa da «non stampata» a «incerta» (forse stampata in ritardo: guardare l'applicatore). Prima, dopo 31 minuti, poteva dire «non è stata stampata» e portare a un doppione.
+- **Risposte di `stampa-raw.ps1`:** rimozione non confermata e chiusura non riuscita (anche con l'errore 995) entro i 200 caratteri, con «Eliminazione in corso» e «Zebra spenta» prima del nome della coda; gli a capo del catch in `ConvertTo-RigaUnica`, provata in `stampa-raw-coda.tests.ps1`. Nei casi «annullamento non riuscito» e «annullato ma ancora in coda» la causa (eccezione di Windows) può ancora essere tagliata a 200 caratteri: resta l'indicazione per il tecnico.
+- **`IMPOSTA-ETICHETTATRICE.cmd`:** modo vuoto, soli spazi o virgolette = «NON MODIFICATO».
+- **Testi allineati al codice:** l'avviso «in ritardo» cambia anche stato e messaggio finché vale; «esito incerto» nell'etichettatrice solo in automatica.
+- **Guida E5:** regole per ZebraDesigner durante E5, code vuote prima di ogni accensione, nessuna lavorazione aperta (anche manuale) prima di PROVA-ETICHETTA; attese prima di un Annulla (PROVA-ETICHETTA circa 25 s, il ponte fino a circa 1 minuto); regola degli stati in due parti; esiti del passo 9 con `PrinterStatus` diverso da Normal; IDENT. lungo con WWWWWWWM e 12345678; cartoni pieni con l'etichetta di prova e prova del nastro come proposte.
+- **Da decidere (Teo), con segnaposto «decisa da Teo il …» nella guida:** cartoni pieni con l'IDENT. di prova (F5); IDENT. lungo con cifre intere e lettere tagliate (F6); prova del nastro a E5 (F7, consigliata dal PC: nessuna prova).
+- **Proposta B1 (ponte 1.4.6), non unita:** ramo `claude/ponte-1-4-6-proposta-20261129`, errori senza soluzione automatica segnati «NON RIPROVA» e non riprovati. Si unisce solo se Teo dice sì (F1).
+- Test: `bridge/tests/printer.test.mjs`, `prova-etichetta.test.mjs`, `imposta-etichettatrice.test.mjs` (anche ASCII e CRLF di tutti i `.cmd` e `.ps1`), `stampa-raw-coda.tests.ps1` (da far girare su Windows).
+
 ## Prossimo passo
 
-1. **Prova finale E5** sul PC del reparto con il pacchetto più recente (ponte 1.4.4), seguendo `docs/ETICHETTE-ZEBRA.md`, «Prova finale (E5)», con Teo presente e le sue decisioni scritte prima dei passi indicati.
+1. **Prova finale E5** sul PC del reparto con lo ZIP 1.4.4 del main (SHA-256 `056E612FE8CEB068B0ED34564C47BD1E18F9A1AE52FDB37A70AB3F5842A4A890`) o una versione successiva verificata dal PC, mai quello della testa b4a9cbc (`0173B278…`), seguendo `docs/ETICHETTE-ZEBRA.md`, «Prova finale (E5)», con Teo presente e le sue decisioni scritte prima dei passi indicati.
+   - Prima del passo 2: impronta SHA-256 dello ZIP (`(Get-FileHash -Algorithm SHA256 -LiteralPath <ZIP>).Hash`) uguale a quella scritta qui, e ultima «Pubblica su Cloudflare» riuscita partita dal main 208d132 o successivo.
+   - Ponte 1.4.5 (quando unito al main): ZIP SHA-256 `E10CB22564B9BAC5BBFE0FBD9E379E934E1805A49B989FD652FA3EE6797BA662`, da verificare dal PC prima di usarlo; gli ZIP dei commit precedenti di questo ramo, anche se segnati 1.4.5, non valgono.
+   - L'impronta dello ZIP si scrive solo qui: un file dello ZIP non può contenere quella dello ZIP.
 2. Poi, se Teo lo conferma, solo ciò che è ancora aperto: indirizzi del LOGO! e dell'etichettatrice prenotati nel router; catalogo dall'Excel del gestionale contabile.
 3. Nuove pubblicazioni: Actions → «Pubblica su Cloudflare» → Run workflow, dopo un backup.

@@ -11,10 +11,19 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createSimulation } from '../core/sim-harness.mjs';
 import { validatePrinter } from '../core/config.mjs';
-import { LATE_MESSAGE, powershellArgs } from '../core/printer.mjs';
+import { LATE_MESSAGE, QUEUE_SUSPECT, powershellArgs } from '../core/printer.mjs';
 
 const TEMPLATE = '\uFEFF\x10CT~~CD,~CC^~CT~\r\n^XA~TA000~JSN^MTD^PR3,3~SD21^JUS^CI27^XZ\r\n^XA\r\n^MMT\r\n^PW1181\r\n^LL945\r\n^LS0\r\n^FT1100,900^A0I,60,60^FH\\^CI28^FDCORNETTO PROVA^FS^CI27\r\n^SLS,5^SO2,0,0,1,0,0,0\r\n^FT1023,180^A0I,48,48^FC%,{,#^FH\\^CI28^FD{d/{m/{Y^FS^CI27\r\n^FT1023,111^A0I,48,48^FH\\^CI28^FD260414^FS^CI27\r\n^FT1180,54^A0I,48,48^FH\\^CI28^FDIDENT.^FS^CI27\r\n^FT1056,54^A0I,48,48^FH\\^CI28^FD63/1^FS^CI27\r\n^PQ1,0,1,Y^XZ\r\n';
 const SHA = createHash('sha256').update(Buffer.from(TEMPLATE, 'utf8')).digest('hex');
+// Testi veri delle risposte di stampa-raw.ps1 (dal ponte 1.4.5): il formato si legge dalla riga dello script che contiene
+// `marker`, i valori vanno al posto di {0}, {1}…; un throw arriva al ponte con «ERRORE: » davanti (catch dello script).
+const PS1 = readFileSync(new URL('../stampa-raw.ps1', import.meta.url), 'utf8');
+function psReply(marker, ...values) {
+  const line = PS1.split(/\r?\n/).find(l => l.includes(marker));
+  assert.ok(line, `riga di stampa-raw.ps1 con ${marker}`);
+  const [, kind, format] = /(throw|Write-Output) \("([^"]*)" -f/.exec(line);
+  return (kind === 'throw' ? 'ERRORE: ' : '') + format.replace(/\{(\d)\}/g, (_, i) => values[Number(i)]);
+}
 
 async function setup(t, { mode = 'automatica', sender } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), 'ponte-stampa-test-'));
@@ -227,12 +236,16 @@ test('invio rifiutato dopo l’avvio (coda occupata): lo stato non torna verde c
 
 test('rimozione non confermata: avviso fisso «etichetta ferma nella coda» finché la coda non è senza lavori del ponte', async t => {
   let stato = 'NON PRONTA: stato Normal, lavori in coda 1, lavori del ponte 1';
-  const sender = async ({ action }) => action === 'Stato' ? { ok: true, message: stato } : { ok: false, message: 'ERRORE: NON RAGGIUNGIBILE: CODA BLOCCATA: rimozione non confermata (stato Deleting): controllare la coda TERMICO PROVA e toglierla prima di accendere la Zebra.' };
+  // Testo vero di stampa-raw.ps1 (dal ponte 1.4.5), con uno stato di Windows con la virgola.
+  const reply = psReply("'non-confermata'", 'Deleting, Printing', 'TERMICO PROVA');
+  const sender = async ({ action }) => action === 'Stato' ? { ok: true, message: stato } : { ok: false, message: reply };
   const { sim } = await setup(t, { sender });
   sim.gestionale.openSession({ id: 'S1', productCode: 'C1', lotCode: '261128', startedAt: new Date(sim.clock.t).toISOString(), label: label(sim, job(sim, 1)) });
   await sim.cycle(1, 1100); await settle();
   let st = sim.service.printer.status();
   assert.equal(st.state, 'non-raggiungibile'); assert.match(st.message, /ferma nella coda di Windows: toglierla e non accendere la Zebra finché c’è un lavoro del ponte, anche «Eliminazione in corso»/);
+  assert.match(st.lastJob.message, /Eliminazione in corso/, '«Ultima etichetta» tiene anche «Eliminazione in corso» (entro 200 caratteri)');
+  assert.equal(st.lastJob.result, 'errore', 'NON RAGGIUNGIBILE: non stampata');
   await sim.cycle(1, 61_000); await settle();
   assert.match(sim.service.printer.status().message, /ferma nella coda/, 'resta con «lavori in coda 1»');
   sim.restart(); await sim.cycle(1, 1100); await settle();
@@ -335,7 +348,7 @@ test('1.4.3: controllo di stato anche con il gestionale giù, mai durante un inv
   sim.gestionale.offline = true;
   await sim.cycle(1, 61_000); await settle();
   const st = sim.service.printer.status();
-  // Dal ponte 1.4.4 l'avviso è un campo a parte: state e message restano quelli del controllo di stato.
+  // Dal ponte 1.4.4 l'avviso è un campo a parte (lateWarning) e, finché vale, state 'errore' e message lo dicono anche loro.
   assert.ok(st.lateWarning?.at, 'avviso «in ritardo» a parte');
   assert.match(st.message ?? '', /forse stampata in ritardo/, 'il riquadro «Etichettatrice» non dice «Pronta» né «non stampata» mentre vale l’avviso');
   assert.match(log(), /forse stampata in ritardo/);
@@ -433,7 +446,7 @@ test('1.4.4: esito incerto, poi coda pronta: «Etichettatrice» e «Ultima etich
   assert.match(log(), new RegExp(LATE_MESSAGE.slice(0, 40)));
 });
 
-test('1.4.4: avviso «in ritardo» a parte: non nasconde lo stato, e dopo 30 minuti si azzera anche nello stato salvato (nuovo ALLARME al caso dopo)', async t => {
+test('1.4.4: avviso «in ritardo» a parte: finché vale state e message lo dicono, e dopo 30 minuti si azzera anche nello stato salvato (nuovo ALLARME al caso dopo)', async t => {
   let stato = 'PRONTA';
   const sender = async ({ action }) => action === 'Stato' ? { ok: true, message: stato } : { ok: false, message: 'ERRORE: NON RAGGIUNGIBILE: etichetta rimasta nella coda di Windows per 15 s (Zebra spenta o non raggiungibile): tolta dalla coda, NON stampata (stati: Spooling).' };
   const { sim, log } = await setup(t, { sender });
@@ -471,4 +484,187 @@ test('1.4.4: stato.json dice la lavorazione attiva sul gestionale anche con il L
   assert.equal(st.lavorazione, null, 'il ponte non la segue senza LOGO!');
   assert.deepEqual(st.gestionale.lavorazioneAttiva, { id: 'S1' });
   assert.equal(st.plc.raggiungibile, false);
+});
+
+// --- Ponte 1.4.5 ---------------------------------------------------------------------------------------------------
+
+const STATO_SPARITA = 'NON PRONTA: ESITO INCERTO: 1 etichette del ponte sparite dalla coda senza conferma della rimozione: forse stampate in ritardo, guardare l\'applicatore; lavori del ponte 0';
+
+test('1.4.5: risposte di stampa-raw.ps1 entro 200 caratteri: «Eliminazione in corso» e «Zebra spenta» non si tagliano', () => {
+  // Valori più lunghi possibili: stato accorciato a 22 caratteri, errore di Windows a 40 (per esempio il 995, in inglese).
+  assert.match(PS1, /\$ultimoStato\.Substring\(0, 22\)/); assert.match(PS1, /\$erroreChiusura\.Substring\(0, 40\)/);
+  const e995 = 'EndDocPrinter: The I/O operation has been aborted because of either a thread exit or an application request.'.slice(0, 40);
+  for (const queue of ['TERMICO DIRETTO', 'C'.repeat(64)]) {
+    const nonConfermata = psReply("'non-confermata'", 'Deleting, Printing, Err'.slice(0, 22), queue);
+    assert.ok(nonConfermata.slice(0, 200).includes("anche 'Eliminazione in corso'"), `non confermata, coda di ${queue.length} caratteri`);
+    assert.match(nonConfermata, /NON RAGGIUNGIBILE/); assert.match(nonConfermata, QUEUE_SUSPECT); assert.doesNotMatch(nonConfermata, /tolta dalla coda, NON stampata/);
+    const chiusura = psReply('chiusura del lavoro non riuscita', e995, queue);
+    assert.ok(chiusura.slice(0, 200).includes("Zebra spenta finche' c'e' un lavoro del ponte"), `chiusura, coda di ${queue.length} caratteri`);
+    assert.match(chiusura, /ESITO INCERTO/); assert.match(chiusura, QUEUE_SUSPECT);
+  }
+  assert.ok(psReply("'non-confermata'", 'x'.repeat(22), 'TERMICO DIRETTO').length <= 200);
+  assert.ok(psReply('chiusura del lavoro non riuscita', e995, 'TERMICO DIRETTO').length <= 200);
+});
+
+test('1.4.5: chiusura del lavoro non riuscita (errore 995): «incerta», avviso fisso, «Zebra spenta» nel messaggio, nessun nuovo invio', async t => {
+  const reply = psReply('chiusura del lavoro non riuscita', 'EndDocPrinter: The I/O operation has bee', 'TERMICO PROVA');
+  let n = 0;
+  const { sim } = await setup(t, { sender: async ({ action }) => { if (action === 'Stato') return { ok: true, message: 'PRONTA' }; n++; return { ok: false, message: reply }; } });
+  sim.gestionale.openSession({ id: 'S1', productCode: 'C1', lotCode: '261128', startedAt: new Date(sim.clock.t).toISOString(), label: label(sim, job(sim, 1)) });
+  await sim.cycle(1, 1100); await settle();
+  const st = sim.service.printer.status();
+  assert.equal(st.lastJob.result, 'incerta'); assert.ok(st.queueSuspect);
+  assert.match(st.lastJob.message, /Zebra spenta/);
+  await sim.cycle(2, 11_000); await settle();
+  assert.equal(n, 1, 'esito incerto: nessun nuovo tentativo');
+});
+
+test('1.4.5: invio riuscito, poi Stato «ESITO INCERTO … lavori del ponte 0»: per 30 minuti «errore» con l’avviso «in ritardo», poi «pronta»', async t => {
+  let stato = 'PRONTA';
+  const sender = async ({ action }) => action === 'Stato' ? { ok: true, message: stato } : { ok: true, message: 'INVIATA 900 byte, uscita dalla coda in 1 s (stati: Printing)' };
+  const { sim } = await setup(t, { sender });
+  sim.gestionale.openSession({ id: 'S1', productCode: 'C1', lotCode: '261128', startedAt: new Date(sim.clock.t).toISOString(), label: label(sim, job(sim, 1)) });
+  await sim.cycle(1, 1100); await settle();
+  let st = sim.service.printer.status();
+  assert.deepEqual([st.state, st.lastJob.result], ['pronta', 'inviata']);
+  stato = STATO_SPARITA;
+  await sim.cycle(1, 61_000); await settle();
+  stato = 'PRONTA';
+  await sim.cycle(1, 61_000); await settle();
+  st = sim.service.printer.status();
+  assert.deepEqual([st.state, st.message], ['errore', LATE_MESSAGE], 'state e message lo dicono mentre vale l’avviso');
+  assert.ok(st.lateWarning?.at);
+  assert.equal(st.lastJob.result, 'inviata', 'nessuna etichetta ferma segnata: l’ultimo invio resta «inviata»');
+  sim.clock.t += 31 * 60_000;
+  st = sim.service.printer.status();
+  assert.deepEqual([st.state, st.lateWarning], ['pronta', null]);
+});
+
+test('1.4.5: rimozione non confermata, poi Stato «ESITO INCERTO … lavori del ponte 0»: «Ultima etichetta» incerta, mai «non stampata»', async t => {
+  let stato = 'NON PRONTA: stato Normal, lavori in coda 1, lavori del ponte 1';
+  const reply = psReply("'non-confermata'", 'Deleting', 'TERMICO PROVA');
+  const sender = async ({ action }) => action === 'Stato' ? { ok: true, message: stato } : { ok: false, message: reply };
+  const { sim } = await setup(t, { sender });
+  sim.gestionale.openSession({ id: 'S1', productCode: 'C1', lotCode: '261128', startedAt: new Date(sim.clock.t).toISOString(), label: label(sim, job(sim, 1)) });
+  await sim.cycle(1, 1100); await settle();
+  let st = sim.service.printer.status();
+  assert.deepEqual([st.lastJob.result, Boolean(st.queueSuspect)], ['errore', true]);
+  stato = STATO_SPARITA;
+  await sim.cycle(1, 61_000); await settle();
+  st = sim.service.printer.status();
+  assert.equal(st.lastJob.result, 'incerta', 'sparita senza conferma: forse stampata');
+  assert.match(st.lastJob.message, /applicatore/);
+  assert.equal(st.queueSuspect, null); assert.ok(st.lateWarning?.at);
+  assert.equal(sim.service.store.getState('labelLastJob').result, 'incerta', 'anche nello stato salvato');
+  stato = 'PRONTA';
+  await sim.cycle(1, 61_000); await settle();
+  sim.clock.t += 31 * 60_000;
+  await sim.cycle(1, 61_000); await settle();
+  st = sim.service.printer.status();
+  assert.equal(st.lateWarning, null);
+  assert.equal(st.state, 'errore'); assert.match(st.message, /applicatore/); assert.doesNotMatch(st.message, /non è stata stampata/);
+  assert.equal(st.lastJob.result, 'incerta');
+});
+
+test('1.4.5: Stato «ESITO INCERTO» senza invii del ponte: nessuna «Ultima etichetta» inventata, dopo 30 minuti «da verificare»', async t => {
+  let stato = STATO_SPARITA;
+  const { sim } = await setup(t, { sender: async ({ action }) => action === 'Stato' ? { ok: true, message: stato } : { ok: true, message: 'INVIATA' } });
+  await sim.cycle(1, 1100); await settle();
+  let st = sim.service.printer.status();
+  assert.equal(st.lastJob, null); assert.ok(st.lateWarning?.at);
+  stato = 'PRONTA';
+  sim.clock.t += 31 * 60_000;
+  await sim.cycle(1, 61_000); await settle();
+  st = sim.service.printer.status();
+  assert.deepEqual([st.state, st.lateWarning, st.lastJob], ['da-verificare', null, null]);
+});
+
+test('1.4.5: invio interrotto, poi «tolte dalla coda», poi PRONTA: resta «incerta» (guardare l’applicatore), mai «non stampata»', async t => {
+  let stato = 'NON PRONTA: tolte dalla coda 1 etichette del ponte rimaste da un invio interrotto, non stampate; lavori del ponte 0';
+  const { sim, log } = await setup(t, { sender: async ({ action }) => action === 'Stato' ? { ok: true, message: stato } : { ok: true, message: 'INVIATA' } });
+  await sim.cycle(1, 1100); await settle();
+  sim.service.store.setState('labelInFlight', { id: 'S1:4', lotText: '261128', ident: 'PROVA1' });
+  sim.restart(); await sim.cycle(1, 61_000); await settle();
+  let st = sim.service.printer.status();
+  assert.deepEqual([st.lastJob.result, st.queueSuspect, st.state], ['incerta', null, 'non-raggiungibile'], 'tolte dalla coda: avviso fisso tolto, riquadro rosso');
+  assert.match(log(), /ALLARME.*tolte dalla coda di Windows 1 etichette/);
+  stato = 'PRONTA';
+  await sim.cycle(1, 61_000); await settle();
+  st = sim.service.printer.status();
+  assert.equal(st.state, 'errore'); assert.match(st.message, /esito incerto.*applicatore/); assert.doesNotMatch(st.message, /non è stata stampata/);
+  assert.equal(st.lastJob.result, 'incerta');
+});
+
+test('1.4.5: Invia «uscita-tardi» (forse stampata in ritardo), poi PRONTA dopo 61 s: avviso fisso tolto, «in ritardo» per 30 minuti, poi «incerta»', async t => {
+  const reply = psReply("'uscita-tardi'", 'Spooling');
+  let n = 0;
+  const { sim } = await setup(t, { sender: async ({ action }) => { if (action === 'Stato') return { ok: true, message: 'PRONTA' }; n++; return { ok: false, message: reply }; } });
+  sim.gestionale.openSession({ id: 'S1', productCode: 'C1', lotCode: '261128', startedAt: new Date(sim.clock.t).toISOString(), label: label(sim, job(sim, 1)) });
+  await sim.cycle(1, 1100); await settle();
+  let st = sim.service.printer.status();
+  assert.equal(st.lastJob.result, 'incerta'); assert.ok(st.queueSuspect); assert.ok(sim.service.printer.lateWarning?.at);
+  await sim.cycle(1, 61_000); await settle();
+  st = sim.service.printer.status();
+  assert.equal(st.queueSuspect, null, 'coda pronta: avviso fisso tolto');
+  assert.deepEqual([st.state, st.message], ['errore', LATE_MESSAGE]);
+  sim.clock.t += 31 * 60_000;
+  st = sim.service.printer.status();
+  assert.equal(st.lateWarning, null); assert.equal(st.state, 'errore'); assert.match(st.message, /applicatore/);
+  assert.equal(n, 1, 'mai un secondo invio');
+});
+
+test('1.4.5: Invia ESITO INCERTO (stati di errore), poi PRONTA dopo 61 s: «incerta» nei due riquadri, nessun avviso «in ritardo»', async t => {
+  const reply = psReply('etichetta uscita dalla coda dopo stati di errore', 'Error, Printing | Printing');
+  let n = 0;
+  const { sim } = await setup(t, { sender: async ({ action }) => { if (action === 'Stato') return { ok: true, message: 'PRONTA' }; n++; return { ok: false, message: reply }; } });
+  sim.gestionale.openSession({ id: 'S1', productCode: 'C1', lotCode: '261128', startedAt: new Date(sim.clock.t).toISOString(), label: label(sim, job(sim, 1)) });
+  await sim.cycle(1, 1100); await settle();
+  let st = sim.service.printer.status();
+  assert.deepEqual([st.lastJob.result, Boolean(st.queueSuspect)], ['incerta', true]);
+  await sim.cycle(1, 61_000); await settle();
+  st = sim.service.printer.status();
+  assert.deepEqual([st.queueSuspect, st.lateWarning, st.state, st.lastJob.result], [null, null, 'errore', 'incerta']);
+  assert.match(st.message, /applicatore/); assert.doesNotMatch(st.message, /non è stata stampata/);
+  assert.equal(n, 1);
+});
+
+test('1.4.5: scrittura non riuscita dopo la creazione del lavoro (catch di stampa-raw.ps1, testo vero): «incerta» e avviso fisso nei tre casi', async t => {
+  // Eccezione di Send come la passa PowerShell 5.1 in italiano (forma della MethodInvocationException, non letta sul PC):
+  // il catch di stampa-raw.ps1 la mette su una riga sola (ConvertTo-RigaUnica, provata in stampa-raw-coda.tests.ps1).
+  const send = 'Eccezione durante la chiamata di "Send" con "3" argomento/i: "Inviati 512 byte su 900: lavoro annullato."';
+  const replies = [
+    psReply("$esitoCoda -eq 'sparito'", send),
+    psReply('if (-not $annullato) { Write-Output', 'TERMICO PROVA', send, 'AbortPrinter: Accesso negato.'),
+    psReply('lavoro annullato ma ancora in coda o coda non leggibile', 'TERMICO PROVA', send),
+  ];
+  for (const r of replies) assert.match(r, /^ERRORE: ESITO INCERTO: /);
+  let stato = 'NON PRONTA: stato Normal, lavori in coda 1, lavori del ponte 1'; let sends = 0;
+  const sender = async ({ action }) => { if (action === 'Stato') return { ok: true, message: stato }; sends++; return { ok: false, message: replies[sends - 1] }; };
+  const { sim } = await setup(t, { sender });
+  sim.gestionale.openSession({ id: 'S1', productCode: 'C1', lotCode: '261128', startedAt: new Date(sim.clock.t).toISOString(), label: label(sim, job(sim, 1)) });
+  for (let n = 1; n <= 3; n++) {
+    if (n > 1) sim.gestionale.activeSession.label = label(sim, job(sim, n, `7${n}`));
+    await sim.cycle(1, 1100); await settle();
+    const st = sim.service.printer.status();
+    assert.deepEqual([st.lastJob.id, st.lastJob.result, Boolean(st.queueSuspect), st.state], [`S1:${n}`, 'incerta', true, 'non-raggiungibile'], `caso ${n}`);
+    // Entro i 200 caratteri resta l'indicazione per il tecnico; la causa (eccezione di Send) nei casi 2 e 3 può essere tagliata.
+    assert.match(st.lastJob.message, n === 1 ? /guardare se e' uscita/ : /Zebra spenta finche' c'e' un lavoro del ponte/);
+  }
+  await sim.cycle(1, 61_000); await settle();
+  assert.ok(sim.service.printer.status().queueSuspect, 'resta con un lavoro del ponte in coda');
+  stato = 'NON PRONTA: stato Normal, lavori in coda 1, lavori del ponte 0';
+  await sim.cycle(1, 61_000); await settle();
+  const st = sim.service.printer.status();
+  assert.equal(st.queueSuspect, null, 'coda senza lavori del ponte: avviso tolto');
+  assert.equal(st.lastJob.result, 'incerta');
+  assert.equal(sends, 3, 'un invio per id, nessun nuovo tentativo');
+});
+
+test('1.4.5: con il token di un’altra linea stato.json non ha la lavorazione attiva «letta» (PROVA-ETICHETTA non parte)', async t => {
+  const { sim } = await setup(t, { mode: 'anteprima' });
+  await sim.cycle(1, 1100);
+  assert.equal(sim.service.status().gestionale.lavorazioneAttiva, null, 'letta: nessuna lavorazione attiva');
+  sim.gestionale.line = 'linea-PROVA-altra';
+  await sim.cycle(1, 11_000);
+  assert.ok(!('lavorazioneAttiva' in sim.service.status().gestionale), 'altra linea: la lettura non vale');
 });

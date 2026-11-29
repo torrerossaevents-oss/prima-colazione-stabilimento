@@ -9,7 +9,15 @@ if "%modo%"=="" set /p "modo=Modo (spenta, anteprima, automatica): "
 rem Virgolette tolte anche dal modo: con una virgoletta sola la riga seguente non si potrebbe leggere.
 if not defined modo goto :modo_fatto
 set "modo=%modo:"=%"
+rem Solo virgolette: il modo ora e' vuoto e la riga degli spazi non si potrebbe scrivere.
+if not defined modo goto :modo_fatto
+set "modo=%modo: =%"
 :modo_fatto
+rem Modo vuoto (solo Invio, soli spazi, solo virgolette): niente cambia.
+if not defined modo (
+  echo NON MODIFICATO: indicare il modo: spenta, anteprima oppure automatica.
+  goto :end
+)
 if /I "%modo%"=="spenta" (
   node "bridge\imposta-etichettatrice.mjs" --modo spenta
   goto :end
@@ -30,6 +38,9 @@ goto :cartella_barra
 :cartella_fatta
 if not defined coda goto :coda_fatta
 set "coda=%coda:"=%"
+rem Una risposta di soli spazi vale come Invio (resta la coda di prima); gli spazi dentro il nome restano.
+if not defined coda goto :coda_fatta
+if "%coda: =%"=="" set "coda="
 :coda_fatta
 set "args=--modo %modo%"
 if defined cartella set args=%args% --cartella "%cartella%"

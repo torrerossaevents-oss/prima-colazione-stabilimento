@@ -81,8 +81,9 @@ export class LabelPrinter {
     // finché un controllo di stato non trova la coda senza lavori del ponte.
     this.queueSuspect = store.getState('labelQueueSuspect') ?? null;
     this.lastSentAt = store.getState('labelLastSentAt') ?? null;
-    // Etichetta forse stampata in ritardo (sparita dalla coda senza rimozione confermata): avviso a parte (lateWarning, dal ponte
-    // 1.4.4) che non cambia state e message; resta 30 minuti o fino al prossimo invio riuscito, poi si azzera anche nello stato salvato.
+    // Etichetta forse stampata in ritardo (sparita dalla coda senza rimozione confermata): campo a parte (lateWarning, dal ponte
+    // 1.4.4). Finché vale, status() dà anche state 'errore' e message LATE_MESSAGE (salvo l'avviso dell'etichetta ferma, che ha la
+    // precedenza); resta 30 minuti o fino al prossimo invio riuscito, poi si azzera anche nello stato salvato.
     this.lateWarning = store.getState('labelLateWarning') ?? null;
     this.closing = false;
     // Invio interrotto (ponte chiuso o PC spento durante l'invio): l'esito non si conosce, vale «non stampata».
@@ -144,8 +145,8 @@ export class LabelPrinter {
   status() {
     // Avviso fisso anche in anteprima: un'etichetta di un invio precedente può essere ancora nella coda.
     const suspect = Boolean(this.queueSuspect) && this.config.mode !== 'spenta';
-    // L'avviso «forse stampata in ritardo» è un campo a parte (dal ponte 1.4.4): non nasconde state e message, resta 30 minuti
-    // (o fino a un invio riuscito) e serve a guardare l'applicatore.
+    // L'avviso «forse stampata in ritardo» è un campo a parte (dal ponte 1.4.4) e, finché vale (30 minuti o fino a un invio
+    // riuscito), state diventa 'errore' e message LATE_MESSAGE: serve a guardare l'applicatore. L'ultimo invio resta in lastJob.
     const late = this.config.mode !== 'spenta' && this.#lateActive();
     // Il riquadro «Etichettatrice» non deve dire «Pronta» o «non stampata» mentre un'etichetta può essere uscita in ritardo.
     return { mode: this.config.mode, state: suspect ? 'non-raggiungibile' : late ? 'errore' : this.state, message: suspect ? QUEUE_SUSPECT_MESSAGE : late ? LATE_MESSAGE : this.message, templates: this.templates, lastJob: this.lastJob, lastSentAt: this.lastSentAt, queueSuspect: suspect ? { at: this.queueSuspect.at ?? null } : null, lateWarning: late ? { at: this.lateWarning.at ?? null } : null };
@@ -292,10 +293,21 @@ export class LabelPrinter {
         const queueReady = r.ok && /^PRONTA$/.test(r.message);
         const removed = r.ok ? /tolte dalla coda (\d+)/.exec(r.message ?? '') : null;
         if (removed) this.log('ALLARME', `Controllo di stato: tolte dalla coda di Windows ${removed[1]} etichette del ponte rimaste da un invio interrotto, non stampate. Guardare l’applicatore prima di far ripartire la linea.`);
+        // Etichetta ferma letta PRIMA che la riga sotto tolga l'avviso: serve a riconoscere un'etichetta sparita senza conferma.
+        const suspectId = this.queueSuspect?.id ?? null;
         // Coda senza lavori del ponte (PRONTA, o «lavori del ponte 0»): l'avviso fisso dell'etichetta ferma si toglie.
         if (r.ok && this.queueSuspect && (queueReady || /lavori del ponte 0\b/.test(r.message))) this.#setSuspect(null);
         if (r.ok && /CODA BLOCCATA/.test(r.message)) this.#setSuspect({ id: this.queueSuspect?.id ?? null, at: new Date(this.now()).toISOString() });
-        if (r.ok && /ESITO INCERTO/.test(r.message)) this.#setLate({ at: new Date(this.now()).toISOString() });
+        if (r.ok && /ESITO INCERTO/.test(r.message)) {
+          this.#setLate({ at: new Date(this.now()).toISOString() });
+          // L'etichetta ferma era l'ultima e non risulta uscita: è sparita senza rimozione confermata, quindi forse stampata in
+          // ritardo. Vale «incerta» (guardare l'applicatore), non più «non stampata»: niente ristampa che faccia un doppione.
+          if (suspectId && this.lastJob?.id === suspectId && this.lastJob.result !== 'inviata') {
+            this.#setSendState('incerta');
+            this.lastJob = { ...this.lastJob, result: 'incerta', message: 'Sparita dalla coda senza rimozione confermata: forse stampata in ritardo. Guardare l’applicatore prima di ristamparla.' };
+            this.store.setState('labelLastJob', this.lastJob);
+          }
+        }
         if (!automatic) return;
         // Esito incerto dell'ultima etichetta (dall'invio o da «Ultima etichetta»): i due riquadri dicono la stessa cosa.
         const lastUncertain = this.sendState === 'incerta' || this.lastJob?.result === 'incerta';
