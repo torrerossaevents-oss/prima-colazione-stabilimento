@@ -418,16 +418,17 @@ Dal ricontrollo del PC reparto su main 208d132 (ponte 1.4.4): le correzioni dei 
 - **Testi allineati al codice:** l'avviso «in ritardo» cambia anche stato e messaggio finché vale; «esito incerto» nell'etichettatrice solo in automatica.
 - **Guida E5:** regole per ZebraDesigner durante E5, code vuote prima di ogni accensione, nessuna lavorazione aperta (anche manuale) prima di PROVA-ETICHETTA; attese prima di un Annulla (PROVA-ETICHETTA circa 25 s, il ponte fino a circa 1 minuto); regola degli stati in due parti; esiti del passo 9 con `PrinterStatus` diverso da Normal; IDENT. lungo con WWWWWWWM e 12345678; cartoni pieni con l'etichetta di prova e prova del nastro come proposte.
 - **Da decidere (Teo), con segnaposto «decisa da Teo il …» nella guida:** cartoni pieni con l'IDENT. di prova (F5); IDENT. lungo con cifre intere e lettere tagliate (F6); prova del nastro a E5 (F7, consigliata dal PC: nessuna prova).
-- **Proposta B1 (ponte 1.4.6), non unita:** ramo `claude/ponte-1-4-6-proposta-20261129`, errori senza soluzione automatica segnati «NON RIPROVA» e non riprovati. Si unisce solo se Teo dice sì (F1).
+- **Proposta B1 (ponte 1.4.7), non unita:** ramo `claude/ponte-1-4-6-proposta-20261129`, errori senza soluzione automatica segnati «NON RIPROVA» e non riprovati. Si unisce solo se Teo dice sì (F1).
 - Test: `bridge/tests/printer.test.mjs`, `prova-etichetta.test.mjs`, `imposta-etichettatrice.test.mjs` (anche ASCII e CRLF di tutti i `.cmd` e `.ps1`), `stampa-raw-coda.tests.ps1` (da far girare su Windows).
 
-## Ponte 1.4.6 (proposta B1, 29/11/2026): da unire solo se Teo dice sì
+## Ponte 1.4.7 (proposta B1, 29/11/2026): da unire solo se Teo dice sì
 
 Sopra la 1.4.5, solo la proposta del PC reparto per gli errori prima dell'invio (F1, non approvata da Teo).
 - **Non si riprovano**, e «Ultima etichetta» comincia con «NON RIPROVA: »: nome del modello non valido, modello sul PC diverso da quello del catalogo («rifare il catalogo»), modello o valori non componibili (`ZplError`). L'id si segna fatto: lo stesso invio non riparte nemmeno se il file torna giusto prima di `notAfter`; un ALLARME, senza «Si riprova».
 - **Restano riprovati** fino a `notAfter`: «RIFIUTATA:» (coda occupata, stampante non pronta), modello occupato (EBUSY, EPERM) e modello mancante (ENOENT).
 - Il gestionale riconosce il segno solo con il commit separato della sua PR; con la 1.4.4 e la 1.4.5 non cambia niente.
-- ZIP 1.4.6 della proposta: SHA-256 `6A00863CB7DC7DB12784DBB1BF8F2F7C00B9510BA531DCA1BC882E1DBE669A75` (solo su questo ramo; da verificare dal PC prima di usarlo).
+- ZIP 1.4.7 della proposta: SHA-256 `CD2F2F3941ED7E31FDA3320A2C61069522A7EDB36F5E93538D3F0E84740804E2` (solo su questo ramo; da verificare dal PC prima di usarlo).
+- **Numero:** rinumerata da 1.4.6 a 1.4.7 il 29/11/2026, perché la 1.4.6 è la versione delle correzioni del quarto ricontrollo. Se Teo dice sì, il ramo si ribasa sull'ultima versione del main e prende il primo numero libero; il nome del ramo resta quello di prima.
 - Test: `bridge/tests/printer.test.mjs` (modello diverso poi rimesso: nessun invio; nome non valido e IDENT. non componibile; ENOENT e RIFIUTATA riprovati, una stampa).
 
 ## Prossimo passo

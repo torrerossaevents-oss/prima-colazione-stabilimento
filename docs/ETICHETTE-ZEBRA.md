@@ -132,7 +132,7 @@ Se dice «Etichettatrice: spenta» e si aspettava un altro modo, guardare subito
 
 ## Prova finale (E5) sul PC del reparto: passo per passo
 
-Da fare **a linea ferma, con Teo presente**, in un giorno senza produzione dell'articolo usato per le prove. Servono pubblicati il gestionale con catalogo, pagina Linea e interruttore, e il pacchetto del ponte più recente del main, verificato dal PC (oggi il ponte 1.4.6; l'impronta SHA-256 dello ZIP è in `STATO.md`, «Prossimo passo»): si installa quello, non una versione precedente. Fino al passo 8 la stampa automatica resta spenta, salvo il passo 7a.
+Da fare **a linea ferma, con Teo presente**, in un giorno senza produzione dell'articolo usato per le prove. Servono pubblicati il gestionale con catalogo, pagina Linea e interruttore, e il pacchetto del ponte più recente del main, verificato dal PC (oggi il ponte 1.4.7; l'impronta SHA-256 dello ZIP è in `STATO.md`, «Prossimo passo»): si installa quello, non una versione precedente. Fino al passo 8 la stampa automatica resta spenta, salvo il passo 7a.
 
 **STOP**, in tutta questa sezione, vuol dire sempre e solo questo:
 - non si va avanti;
@@ -182,7 +182,7 @@ Se poi si torna indietro: `IMPOSTA-ETICHETTATRICE.cmd spenta` e riavvio del pont
 1. **Backup.** Nella cartella del ponte, `bridge\STATO-PONTE.cmd` deve mostrare nessuna lavorazione seguita ed «Eventi: 0 in coda» (sono gli eventi del ponte verso il gestionale, non la coda di stampa di Windows). La riga «Lavorazione del ponte attiva sul gestionale» (con la 1.4.4 «Lavorazione attiva sul gestionale») c'è solo dal ponte 1.4.4 e solo per le lavorazioni con le fotocellule: in ogni caso si controlla anche nel gestionale, in Produzione, che non ci sia nessuna lavorazione aperta, anche manuale (con la 1.3.1 installata si controlla solo lì). Poi `bridge\BACKUP-ARCHIVIO.cmd`.
 2. **Ponte nuovo.**
    - si aggiorna come scritto sopra («Aggiornamento dei file»), con la copia della cartella installata prima di tutto;
-   - in `ponte.log` deve comparire «Avvio servizio ponte» con la versione del ponte (`BRIDGE_VERSION` in `bridge\core\service.mjs`, oggi 1.4.6);
+   - in `ponte.log` deve comparire «Avvio servizio ponte» con la versione del ponte (`BRIDGE_VERSION` in `bridge\core\service.mjs`, oggi 1.4.7);
    - poi le prove della coda, senza stampante, dalla cartella installata: `powershell -NoProfile -ExecutionPolicy Bypass -File bridge\tests\stampa-raw-coda.tests.ps1`. Devono finire con «PROVE DELLA CODA SUPERATE».
 3. **Catalogo.** `bridge\CATALOGO-ETICHETTE.cmd` con la cartella dei modelli (`C:\Users\Ufficio\ZPL-etichette`):
    - controlla tutti i modelli e scrive `catalogo-etichette.json`;

@@ -9,7 +9,7 @@
  * - l'id si segna come fatto subito PRIMA dell'invio: un esito incerto non si ritenta da solo (meglio un'etichetta in meno
  *   che una doppia); un errore certo prima dell'invio che può passare da solo (coda occupata o stampante non pronta,
  *   «RIFIUTATA:»; modello occupato EBUSY/EPERM; modello mancante ENOENT) si riprova fino a notAfter;
- * - proposta del ponte 1.4.6 (B1, da decidere con Teo): un errore prima dell'invio che senza una persona non passa (nome del
+ * - proposta del ponte 1.4.7 (B1, da decidere con Teo): un errore prima dell'invio che senza una persona non passa (nome del
  *   modello non valido, modello sul PC diverso dal catalogo, modello o valori non componibili: ZplError) non si riprova:
  *   l'id si segna fatto e il messaggio comincia con «NON RIPROVA: »;
  * - la scadenza si confronta con l'ora del gestionale (serverTime), non con l'orologio del PC, e si ricontrolla prima dell'invio;
@@ -28,7 +28,7 @@ import { fileURLToPath } from 'node:url';
 import { composeLabel, zplFileAccepted, ZplError } from './zpl.mjs';
 
 const DONE_KEPT = 200;
-/** Segno degli errori prima dell'invio che il ponte non riprova (proposta 1.4.6): la pagina Linea lo riconosce. */
+/** Segno degli errori prima dell'invio che il ponte non riprova (proposta 1.4.7): la pagina Linea lo riconosce. */
 export const FINAL_PREFIX = 'NON RIPROVA: ';
 const finalError = message => Object.assign(new Error(message), { final: true });
 /** Esiti di stampa-raw.ps1 dopo i quali un'etichetta del ponte può essere ancora ferma nella coda di Windows. */
@@ -195,7 +195,7 @@ export class LabelPrinter {
   async #print({ job, label }) {
     let sent = false;
     try {
-      // Errori che senza una persona non passano: «final», non si riprovano (proposta 1.4.6). Un file mancante (ENOENT) o
+      // Errori che senza una persona non passano: «final», non si riprovano (proposta 1.4.7). Un file mancante (ENOENT) o
       // occupato (EBUSY, EPERM) di readFile resta un errore normale: si riprova fino a notAfter.
       if (!zplFileAccepted(label.zplFile) || basename(label.zplFile) !== label.zplFile) throw finalError('nome del modello non valido');
       const bytes = await readFile(join(this.config.templatesDir, label.zplFile));

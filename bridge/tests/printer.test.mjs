@@ -138,7 +138,7 @@ test('orologio del PC sbagliato: conta l’ora del gestionale; modello mancante 
   assert.match(log(), /Si riprova alla prossima lettura/);
 });
 
-test('1.4.6 (proposta): modello diverso dal catalogo: «NON RIPROVA», nessun invio anche se il file torna giusto prima di notAfter', async t => {
+test('1.4.7 (proposta): modello diverso dal catalogo: «NON RIPROVA», nessun invio anche se il file torna giusto prima di notAfter', async t => {
   const { sim, sent, log } = await setup(t);
   await sim.cycle();
   const file = join(sim.config.printer.templatesDir, 'PROVA__CORNETTO.zpl');
@@ -163,7 +163,7 @@ test('1.4.6 (proposta): modello diverso dal catalogo: «NON RIPROVA», nessun in
   assert.equal(sent.length, 1);
 });
 
-test('1.4.6 (proposta): nome del modello non valido e valori non componibili (ZplError): «NON RIPROVA», nessun invio', async t => {
+test('1.4.7 (proposta): nome del modello non valido e valori non componibili (ZplError): «NON RIPROVA», nessun invio', async t => {
   const { sim, sent, log } = await setup(t);
   await sim.cycle();
   sim.gestionale.openSession({ id: 'S1', productCode: 'C1', lotCode: '261128', startedAt: new Date(sim.clock.t).toISOString(), label: label(sim, job(sim, 1), { zplFile: 'PROVA/../CORNETTO.zpl' }) });
@@ -345,7 +345,7 @@ test('rifiutata prima di creare il lavoro (coda occupata): si riprova, una sola 
   assert.deepEqual(sent, [2], 'riprovata una volta e stampata una sola volta');
   assert.equal(sim.service.printer.status().lastJob.result, 'inviata');
   assert.equal((log().match(/S1:1 NON stampata/g) ?? []).length, 1, 'un solo allarme');
-  assert.doesNotMatch(log(), /NON RIPROVA/, 'RIFIUTATA non è un errore finale (proposta 1.4.6)');
+  assert.doesNotMatch(log(), /NON RIPROVA/, 'RIFIUTATA non è un errore finale (proposta 1.4.7)');
 });
 
 test('rifiutata e poi non stampata dopo l’invio: due allarmi, l’ultimo dice che non si riprova', async t => {
