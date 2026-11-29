@@ -31,6 +31,8 @@ Provato solo in simulazione e con test automatici (anche ponte reale ↔ API rea
 
 Dopo una modifica ai file del ponte, rigenerare il download con `python scripts/package-logo.py` (Python 3.9+; sola libreria standard). Il pacchetto usa un elenco esplicito di sorgenti e test: configurazioni locali, database e chiavi non vengono inclusi.
 
+**Regola del pacchetto:** ogni modifica a un file dell'elenco `FILES` di `scripts/package-logo.py` (compresi i documenti in `docs/` che ne fanno parte) vuol dire ZIP, MANIFEST e versione nuovi: `BRIDGE_VERSION` in `bridge/core/service.mjs` e `version` in `scripts/package-logo.py` aumentano insieme, poi si rifà lo ZIP. Mai due ZIP diversi con la stessa versione. La CI lo controlla con `python3 scripts/check-logo-package.py`: voci dello ZIP uguali ai sorgenti, impronte SHA-256 uguali al MANIFEST, versione del MANIFEST uguale a `BRIDGE_VERSION`, elenco delle voci uguale a `FILES`.
+
 ## Pubblicazione su Cloudflare
 
 Pubblicato il 14/11/2026 dietro Cloudflare Access; nuove pubblicazioni dal flusso GitHub «Pubblica su Cloudflare». Guida in [docs/CLOUDFLARE.md](docs/CLOUDFLARE.md) (account, dominio, Cloudflare Access, database D1, pubblicazione da GitHub, trasferimento dei dati da Sites). Prova senza account: `node scripts/cloudflare-deploy.mjs --check`.

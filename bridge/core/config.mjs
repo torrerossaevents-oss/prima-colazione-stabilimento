@@ -168,8 +168,10 @@ export function validateAccess(tokenJson) {
  */
 export function readTextFile(file) {
   const bytes = readFileSync(file);
-  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) return bytes.subarray(2).toString('utf16le');
-  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) { const le = Buffer.from(bytes.subarray(2)); le.swap16(); return le.toString('utf16le'); }
+  // UTF-16: un ultimo byte dispari (file troncato) si scarta, in tutti e due i versi (swap16 rifiuta una lunghezza dispari).
+  const even = b => b.subarray(0, b.length - (b.length % 2));
+  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) return even(bytes.subarray(2)).toString('utf16le');
+  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) { const le = Buffer.from(even(bytes.subarray(2))); le.swap16(); return le.toString('utf16le'); }
   return bytes.toString('utf8').replace(/^\uFEFF/, '');
 }
 
@@ -179,6 +181,9 @@ function readJson(file, missingMessage) {
   catch (error) { if (error.code === 'ENOENT') throw new Error(missingMessage); throw error; }
   try { return JSON.parse(raw); } catch { throw new Error(`File JSON non leggibile: ${file} (salvarlo in UTF-8 con Blocco note).`); }
 }
+
+/** File JSON del PC (configurazione, stato del ponte) con lo stesso messaggio del ponte: nome del file e come salvarlo. */
+export function readJsonFile(file, missingMessage = `File non trovato: ${file}.`) { return readJson(file, missingMessage); }
 
 // Campi senza valore predefinito: vanno tutti confermati con il tecnico.
 export const PLANT_REQUIRED = Object.freeze(['line', 'server.baseUrl', 'plc.host', 'plc.port', 'plc.unitId', 'plc.timeoutMs', 'plc.pollIntervalMs',

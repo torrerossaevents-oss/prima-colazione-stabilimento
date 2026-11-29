@@ -14,19 +14,28 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { composeLabel } from './core/zpl.mjs';
 import { powershellSender, QUEUE_SUSPECT, sendTimeout } from './core/printer.mjs';
-import { readTextFile, validatePrinter } from './core/config.mjs';
+import { readJsonFile, validatePrinter } from './core/config.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
 /**
  * Solo a linea ferma: se il ponte sta seguendo una lavorazione, la prova non parte (finirebbe sui cartoni veri).
  * Senza uno stato recente del ponte non si sa se c'è una lavorazione: la prova non parte (il ponte va tenuto acceso, anche in anteprima).
+ * Dal ponte 1.4.4 non parte nemmeno con una lavorazione attiva sul gestionale che il ponte non segue (per esempio con il LOGO!
+ * giù: l'etichetta della lavorazione parte lo stesso), né in automatica con il LOGO! o il gestionale non raggiungibili.
  */
 export function checkBridgeIdle(statusFile, now = Date.now()) {
   if (!existsSync(statusFile)) throw new Error('stato del ponte non trovato: avviare il ponte (anche in anteprima) e riprovare.');
-  const st = JSON.parse(readTextFile(statusFile));
+  const st = readJsonFile(statusFile);
   if (!(now - Date.parse(st.aggiornato ?? '') < 120_000)) throw new Error('il ponte non aggiorna il suo stato da più di 2 minuti: avviarlo e riprovare.');
   if (st.lavorazione) throw new Error(`il ponte sta seguendo la lavorazione ${st.lavorazione.id}: chiuderla e fermare la linea prima della prova.`);
+  const remote = st.gestionale?.lavorazioneAttiva;
+  if (remote) throw new Error(`sul gestionale è attiva la lavorazione ${remote.id ?? '(senza codice)'}: chiuderla e fermare la linea prima della prova.`);
+  if (st.etichettatrice?.modalita === 'automatica') {
+    // In automatica il ponte manda da solo l'etichetta di una lavorazione nuova: senza LOGO! o gestionale non si sa se ce n'è una.
+    if (st.plc?.raggiungibile !== true) throw new Error('il ponte è in automatica e il LOGO! non risulta raggiungibile: non si sa se c’è una lavorazione in corso. Controllare il LOGO! e riprovare.');
+    if (st.gestionale?.raggiungibile !== true) throw new Error('il ponte è in automatica e il gestionale non risulta raggiungibile: non si sa se c’è una lavorazione attiva. Controllare la rete e riprovare.');
+  }
   if (st.etichettatrice?.etichettaFermaInCoda) throw new Error('il ponte segnala un’etichetta forse ferma nella coda di Windows: toglierla prima della prova.');
   return st;
 }
@@ -48,7 +57,7 @@ if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(f
   const { values: opts } = parseArgs({ options: { modello: { type: 'string' }, lotto: { type: 'string' }, scadenza: { type: 'string' }, ident: { type: 'string' }, cartella: { type: 'string' }, invia: { type: 'boolean' } }, strict: true, allowPositionals: false });
   const arg = name => opts[name];
   try {
-    const local = JSON.parse(readTextFile(join(here, 'ponte.local.json')));
+    const local = readJsonFile(join(here, 'ponte.local.json'), `Configurazione assente: ${join(here, 'ponte.local.json')}.`);
     // Stesse regole e stessi tempi del ponte (validatePrinter); la prova si fa anche con la stampa del ponte spenta.
     const raw = local.printer ?? {};
     let printer;

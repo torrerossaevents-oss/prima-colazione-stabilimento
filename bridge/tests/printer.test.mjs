@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createSimulation } from '../core/sim-harness.mjs';
 import { validatePrinter } from '../core/config.mjs';
+import { LATE_MESSAGE, powershellArgs } from '../core/printer.mjs';
 
 const TEMPLATE = '\uFEFF\x10CT~~CD,~CC^~CT~\r\n^XA~TA000~JSN^MTD^PR3,3~SD21^JUS^CI27^XZ\r\n^XA\r\n^MMT\r\n^PW1181\r\n^LL945\r\n^LS0\r\n^FT1100,900^A0I,60,60^FH\\^CI28^FDCORNETTO PROVA^FS^CI27\r\n^SLS,5^SO2,0,0,1,0,0,0\r\n^FT1023,180^A0I,48,48^FC%,{,#^FH\\^CI28^FD{d/{m/{Y^FS^CI27\r\n^FT1023,111^A0I,48,48^FH\\^CI28^FD260414^FS^CI27\r\n^FT1180,54^A0I,48,48^FH\\^CI28^FDIDENT.^FS^CI27\r\n^FT1056,54^A0I,48,48^FH\\^CI28^FD63/1^FS^CI27\r\n^PQ1,0,1,Y^XZ\r\n';
 const SHA = createHash('sha256').update(Buffer.from(TEMPLATE, 'utf8')).digest('hex');
@@ -231,7 +232,7 @@ test('rimozione non confermata: avviso fisso «etichetta ferma nella coda» finc
   sim.gestionale.openSession({ id: 'S1', productCode: 'C1', lotCode: '261128', startedAt: new Date(sim.clock.t).toISOString(), label: label(sim, job(sim, 1)) });
   await sim.cycle(1, 1100); await settle();
   let st = sim.service.printer.status();
-  assert.equal(st.state, 'non-raggiungibile'); assert.match(st.message, /ferma nella coda di Windows: toglierla prima di accendere la Zebra/);
+  assert.equal(st.state, 'non-raggiungibile'); assert.match(st.message, /ferma nella coda di Windows: toglierla e non accendere la Zebra finché c’è un lavoro del ponte, anche «Eliminazione in corso»/);
   await sim.cycle(1, 61_000); await settle();
   assert.match(sim.service.printer.status().message, /ferma nella coda/, 'resta con «lavori in coda 1»');
   sim.restart(); await sim.cycle(1, 1100); await settle();
@@ -334,11 +335,13 @@ test('1.4.3: controllo di stato anche con il gestionale giù, mai durante un inv
   sim.gestionale.offline = true;
   await sim.cycle(1, 61_000); await settle();
   const st = sim.service.printer.status();
-  assert.equal(st.state, 'errore'); assert.match(st.message, /forse stampata in ritardo/);
+  // Dal ponte 1.4.4 l'avviso è un campo a parte: state e message restano quelli del controllo di stato.
+  assert.ok(st.lateWarning?.at, 'avviso «in ritardo» a parte');
+  assert.match(st.message ?? '', /forse stampata in ritardo/, 'il riquadro «Etichettatrice» non dice «Pronta» né «non stampata» mentre vale l’avviso');
   assert.match(log(), /forse stampata in ritardo/);
   // L'avviso serve a guardare l'applicatore: dopo 30 minuti non resta più.
   sim.clock.t += 31 * 60_000;
-  assert.doesNotMatch(sim.service.printer.status().message ?? '', /forse stampata in ritardo/);
+  assert.equal(sim.service.printer.status().lateWarning, null);
 });
 
 test('1.4.3: risposta non riconosciuta o esito incerto dopo l’invio = «incerta», con avviso fisso per la risposta strana', async t => {
@@ -355,4 +358,117 @@ test('1.4.3: risposta non riconosciuta o esito incerto dopo l’invio = «incert
   assert.equal(st.lastJob.result, 'incerta');
   assert.match(log(), /esito incerto/);
   assert.equal(n, 2, 'nessun nuovo tentativo dopo un esito incerto');
+});
+
+test('1.4.4: in anteprima il controllo di stato è in sola lettura (-SoloLettura); in automatica no, e «tolte dalla coda N» scrive un ALLARME', async t => {
+  assert.ok(powershellArgs({ action: 'Stato', queue: 'TERMICO PROVA', readOnly: true }).includes('-SoloLettura'));
+  assert.ok(!powershellArgs({ action: 'Stato', queue: 'TERMICO PROVA', readOnly: false }).includes('-SoloLettura'));
+  assert.ok(!powershellArgs({ action: 'Invia', queue: 'TERMICO PROVA', file: 'x.zpl', readOnly: true }).includes('-SoloLettura'), 'mai con Invia');
+  const calls = [];
+  const sender = async ({ action, readOnly }) => { calls.push({ action, readOnly }); return { ok: true, message: 'NON PRONTA: stato Normal, lavori in coda 1, lavori del ponte 1' }; };
+  const { sim } = await setup(t, { sender, mode: 'anteprima' });
+  sim.service.store.setState('labelQueueSuspect', { id: 'S1:1', at: new Date().toISOString() });
+  sim.restart(); await sim.cycle(1, 1100); await settle();
+  assert.deepEqual(calls.filter(c => c.action === 'Stato').map(c => c.readOnly), [true], 'anteprima: solo lettura, nessun lavoro tolto');
+  assert.ok(sim.service.printer.status().queueSuspect, 'l’avviso resta finché il lavoro non si toglie a mano');
+
+  const calls2 = [];
+  const sender2 = async ({ action, readOnly }) => { calls2.push({ action, readOnly }); return { ok: true, message: 'NON PRONTA: tolte dalla coda 2 etichette del ponte rimaste da un invio interrotto, non stampate; lavori del ponte 0' }; };
+  const auto = await setup(t, { sender: sender2 });
+  await auto.sim.cycle(1, 1100); await settle();
+  assert.deepEqual(calls2.filter(c => c.action === 'Stato').map(c => c.readOnly), [false]);
+  assert.match(auto.log(), /ALLARME.*tolte dalla coda di Windows 2 etichette del ponte/);
+  assert.equal(auto.sim.service.printer.status().state, 'non-raggiungibile');
+});
+
+test('1.4.4: invio e controllo di stato non si incrociano: l’invio aspetta lo Stato lento e lo Stato vecchio non cambia l’esito', async t => {
+  let releaseStato; const order = [];
+  const sender = async ({ action }) => {
+    order.push(action);
+    if (action === 'Stato' && order.length === 1) { await new Promise(r => { releaseStato = r; }); return { ok: true, message: 'NON PRONTA: stato Normal, lavori in coda 1, lavori del ponte 1' }; }
+    if (action === 'Stato') return { ok: true, message: 'PRONTA' };
+    return { ok: true, message: 'INVIATA 900 byte, uscita dalla coda in 1 s (stati: Printing)' };
+  };
+  const { sim } = await setup(t, { sender });
+  await sim.cycle(1, 1100); // tick(): parte lo Stato, che resta in attesa
+  sim.gestionale.openSession({ id: 'S1', productCode: 'C1', lotCode: '261128', startedAt: new Date(sim.clock.t).toISOString(), label: label(sim, job(sim, 1)) });
+  await sim.cycle(1, 1100); await new Promise(r => setTimeout(r, 30));
+  assert.deepEqual(order, ['Stato'], 'nessun invio mentre lo Stato è in corso');
+  releaseStato(); await new Promise(r => setTimeout(r, 30)); await settle();
+  assert.deepEqual(order, ['Stato', 'Invia'], 'l’invio parte alla fine dello Stato, una volta');
+  const st = sim.service.printer.status();
+  assert.deepEqual([st.state, st.lastJob.result, st.queueSuspect], ['pronta', 'inviata', null], 'lo Stato vecchio non lascia «lavori del ponte 1» dopo un invio riuscito');
+  assert.equal(sim.service.store.getState('labelSendState'), 'ok');
+});
+
+test('1.4.4: esito incerto, poi coda pronta: «Etichettatrice» e «Ultima etichetta» dicono tutte e due «incerta»', async t => {
+  let n = 0;
+  const sender = async ({ action }) => {
+    if (action === 'Stato') return { ok: true, message: 'PRONTA' };
+    n++;
+    if (n === 1) return { ok: false, message: 'ERRORE: NON RAGGIUNGIBILE: etichetta rimasta nella coda di Windows per 15 s (Zebra spenta o non raggiungibile): tolta dalla coda, NON stampata (stati: Spooling).' };
+    if (n === 2) throw new Error('processo non partito');
+    return { ok: false, message: 'ERRORE: ESITO INCERTO: rimozione non riuscita ma l\'etichetta non e\' piu\' in coda: forse stampata in ritardo (stati: Spooling). Controllare prima di ristamparla.' };
+  };
+  const { sim, log } = await setup(t, { sender });
+  sim.gestionale.openSession({ id: 'S1', productCode: 'C1', lotCode: '261128', startedAt: new Date(sim.clock.t).toISOString(), label: label(sim, job(sim, 1)) });
+  await sim.cycle(1, 1100); await settle();
+  let st = sim.service.printer.status();
+  assert.deepEqual([st.state, st.lastJob.result, st.queueSuspect], ['non-raggiungibile', 'errore', null], 'tolta e confermata: nessun avviso fisso');
+  // Secondo invio: eccezione dopo l'avvio con l'esito precedente «non-raggiungibile».
+  sim.gestionale.activeSession.label = label(sim, job(sim, 2, '72'));
+  await sim.cycle(1, 1100); await settle();
+  st = sim.service.printer.status();
+  assert.equal(st.lastJob.result, 'incerta');
+  assert.ok(st.queueSuspect, 'errore dopo l’avvio: avviso fisso finché la coda non è senza lavori del ponte');
+  await sim.cycle(1, 61_000); await settle();
+  st = sim.service.printer.status();
+  assert.equal(st.queueSuspect, null, 'coda pronta: avviso tolto');
+  assert.match(st.message, /applicatore/); assert.doesNotMatch(st.message, /non è stata stampata/);
+  // Terzo invio: «forse stampata in ritardo» dall'invio stesso = anche l'avviso a parte.
+  sim.gestionale.activeSession.label = label(sim, job(sim, 3, '73'));
+  await sim.cycle(1, 1100); await settle();
+  st = sim.service.printer.status();
+  assert.ok(st.lateWarning?.at, 'avviso «in ritardo» anche da Invia');
+  assert.match(log(), new RegExp(LATE_MESSAGE.slice(0, 40)));
+});
+
+test('1.4.4: avviso «in ritardo» a parte: non nasconde lo stato, e dopo 30 minuti si azzera anche nello stato salvato (nuovo ALLARME al caso dopo)', async t => {
+  let stato = 'PRONTA';
+  const sender = async ({ action }) => action === 'Stato' ? { ok: true, message: stato } : { ok: false, message: 'ERRORE: NON RAGGIUNGIBILE: etichetta rimasta nella coda di Windows per 15 s (Zebra spenta o non raggiungibile): tolta dalla coda, NON stampata (stati: Spooling).' };
+  const { sim, log } = await setup(t, { sender });
+  sim.service.store.setState('labelLateWarning', { at: new Date(sim.clock.t).toISOString() });
+  sim.restart();
+  sim.gestionale.openSession({ id: 'S1', productCode: 'C1', lotCode: '261128', startedAt: new Date(sim.clock.t).toISOString(), label: label(sim, job(sim, 1)) });
+  await sim.cycle(1, 1100); await settle();
+  let st = sim.service.printer.status();
+  assert.equal(st.state, 'errore', 'mentre vale l’avviso «in ritardo» il riquadro lo mostra; l’ultimo invio si vede in «Ultima etichetta»');
+  assert.equal(st.lastJob.result, 'errore');
+  assert.ok(st.lateWarning?.at, 'e l’avviso salvato si vede a parte');
+  const lateAlarms = () => log().split('\n').filter(l => l.includes('ALLARME') && l.includes(LATE_MESSAGE)).length;
+  stato = 'NON PRONTA: ESITO INCERTO: 1 etichette del ponte sparite dalla coda senza conferma della rimozione: forse stampate in ritardo, controllare l\'etichetta sull\'applicatore; lavori del ponte 0';
+  sim.clock.t += 31 * 60_000;
+  await sim.cycle(1, 1100); await settle();
+  assert.equal(lateAlarms(), 1, 'avviso scaduto e azzerato: il caso nuovo scrive l’ALLARME');
+  sim.clock.t += 31 * 60_000;
+  await sim.cycle(1, 1100); await settle();
+  assert.equal(lateAlarms(), 2, 'un secondo caso dopo 31 minuti: secondo ALLARME');
+  sim.clock.t += 31 * 60_000;
+  stato = 'PRONTA';
+  await sim.cycle(1, 1100); await settle();
+  assert.equal(sim.service.store.getState('labelLateWarning'), null, 'azzerato anche nello stato salvato');
+  assert.equal(sim.service.status().etichettatrice.etichettaForseInRitardo, null);
+});
+
+test('1.4.4: stato.json dice la lavorazione attiva sul gestionale anche con il LOGO! giù (per PROVA-ETICHETTA)', async t => {
+  const { sim } = await setup(t, { mode: 'anteprima' });
+  await sim.cycle(1, 1100);
+  assert.equal(sim.service.status().gestionale.lavorazioneAttiva, null, 'nessuna lavorazione attiva');
+  sim.service.plc.read = async () => { throw new Error('LOGO! non raggiungibile (prova)'); };
+  sim.gestionale.openSession({ id: 'S1', productCode: 'C1', lotCode: '261128', startedAt: new Date(sim.clock.t).toISOString(), label: label(sim, job(sim, 1)) });
+  await sim.cycle(1, 11_000); await settle();
+  const st = sim.service.status();
+  assert.equal(st.lavorazione, null, 'il ponte non la segue senza LOGO!');
+  assert.deepEqual(st.gestionale.lavorazioneAttiva, { id: 'S1' });
+  assert.equal(st.plc.raggiungibile, false);
 });

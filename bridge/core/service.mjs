@@ -24,7 +24,7 @@ import { RotatingLog } from './log.mjs';
 import { lockIsLive, lockText, parseLock } from './lock.mjs';
 import { LabelPrinter } from './printer.mjs';
 
-export const BRIDGE_VERSION = '1.4.3';
+export const BRIDGE_VERSION = '1.4.4';
 
 const heldLocks = new Set();
 
@@ -78,6 +78,9 @@ export class BridgeService {
     this.lastHeartbeatAt = -Infinity;
     this.lastHeartbeatSentAt = null;
     this.conditions = { plc: null, internet: null };
+    // Lavorazione attiva sul gestionale all'ultima lettura riuscita (anche se il ponte non la segue ancora, per esempio con il
+    // LOGO! giù): scritta in stato.json, così PROVA-ETICHETTA non parte mentre il gestionale ne ha una. undefined = mai letta.
+    this.remoteSessionId = undefined;
     this.lastErrors = { plc: null, internet: null };
     this.writesNoticeShown = false;
     this.stopping = false;
@@ -189,6 +192,7 @@ export class BridgeService {
       return;
     }
     const remote = result.activeSession;
+    this.remoteSessionId = remote?.id ?? null;
     // L'etichetta parte anche se il LOGO! non si legge: la stampa non dipende dal conteggio.
     this.printer.offer(remote, result.serverTime);
     const local = this.store.openSession();
@@ -321,11 +325,13 @@ export class BridgeService {
       plc: { raggiungibile: this.conditions.plc === true, ultimaLettura: this.lastReadAt === null ? null : new Date(this.lastReadAt).toISOString(),
         cumulativo: this.lastReading?.cumulative ?? null, sensori: this.lastReading?.sensors ?? null, errore: this.lastErrors.plc },
       gestionale: { raggiungibile: this.conditions.internet === true, ultimoContatto: this.transmitter.lastContactAt,
-        tokenRifiutato: this.transmitter.authPaused, errore: this.lastErrors.internet ?? this.transmitter.lastError },
+        tokenRifiutato: this.transmitter.authPaused, errore: this.lastErrors.internet ?? this.transmitter.lastError,
+        // Ultima lettura riuscita (l'ultima nota se ora non risponde); null = nessuna lavorazione attiva, assente = mai letta.
+        ...(this.remoteSessionId !== undefined ? { lavorazioneAttiva: this.remoteSessionId ? { id: this.remoteSessionId } : null } : {}) },
       lavorazione: session ? { id: session.id, stato: session.status, baseline: session.baseline,
         cartoni: partialOf(this.counter, this.modulo), anomalie: session.anomalies } : null,
       chiusuraInAttesa: this.pendingClose,
-      etichettatrice: this.printer.config.mode === 'spenta' ? { modalita: 'spenta' } : (() => { const st = this.printer.status(); return { modalita: st.mode, stato: st.state, messaggio: st.message, modelli: st.templates, ultima: st.lastJob, etichettaFermaInCoda: st.queueSuspect }; })(),
+      etichettatrice: this.printer.config.mode === 'spenta' ? { modalita: 'spenta' } : (() => { const st = this.printer.status(); return { modalita: st.mode, stato: st.state, messaggio: st.message, modelli: st.templates, ultima: st.lastJob, etichettaFermaInCoda: st.queueSuspect, etichettaForseInRitardo: st.lateWarning }; })(),
       coda: this.store.counts(),
       ultimoHeartbeatInviato: this.lastHeartbeatSentAt,
     };
