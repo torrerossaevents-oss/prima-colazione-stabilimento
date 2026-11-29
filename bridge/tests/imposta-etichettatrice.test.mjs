@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadPlantConfig } from '../core/config.mjs';
+import { loadPlantConfig, readJsonFile, readTextFile } from '../core/config.mjs';
 import { normalizeDir, setPrinterBlock } from '../imposta-etichettatrice.mjs';
 
 function plantDir() {
@@ -79,4 +79,19 @@ test('ponte.local.json salvato in UTF-16 da PowerShell 5.1 (Out-File, «>»): il
   setPrinterBlock(file, { modo: 'spenta' }, new Date(2026, 10, 29, 8, 0, 0));
   assert.equal(readFileSync(file)[0], '{'.charCodeAt(0), 'riscritto in UTF-8 senza BOM');
   assert.equal(loadPlantConfig(file).config.printer.mode, 'spenta');
+});
+
+test('1.4.4: file UTF-16 BE con un byte dispari in fondo e file vuoto: letti o rifiutati con un messaggio chiaro', t => {
+  const { dir, complete } = plantDir(); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'ponte.local.json');
+  const be = Buffer.from(JSON.stringify(complete), 'utf16le'); be.swap16();
+  writeFileSync(file, Buffer.concat([Buffer.from([0xfe, 0xff]), be, Buffer.from([0x00])])); // troncato: un byte in più
+  assert.equal(JSON.parse(readTextFile(file)).line, 'linea-1');
+  assert.equal(loadPlantConfig(file).config.line, 'linea-1');
+  writeFileSync(file, Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(JSON.stringify(complete), 'utf16le'), Buffer.from([0x00])]));
+  assert.equal(readJsonFile(file).line, 'linea-1');
+  writeFileSync(file, '');
+  assert.throws(() => readJsonFile(file), /File JSON non leggibile: .*ponte\.local\.json \(salvarlo in UTF-8 con Blocco note\)/);
+  assert.throws(() => setPrinterBlock(file, { modo: 'spenta' }), /salvarlo in UTF-8 con Blocco note/);
+  assert.throws(() => readJsonFile(join(dir, 'manca.json')), /File non trovato/);
 });

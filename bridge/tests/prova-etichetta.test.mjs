@@ -32,3 +32,27 @@ test('prova-etichetta: un esito per caso, mai «non inviata» dopo la creazione 
   assert.match(outcomeText({ ok: false, message: 'RIFIUTATA: Nella coda ci sono 1 lavori in attesa' }, q), /^NON INVIATA/);
   assert.match(outcomeText({ ok: false, message: 'ERRORE: Inviati 512 byte su 900: lavoro annullato.' }, q), /^ESITO INCERTO, NON RIPETERE SUBITO/);
 });
+
+test('1.4.4: prova-etichetta non parte con una lavorazione attiva sul gestionale, né in automatica con LOGO! o gestionale giù', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'prova-etichetta-test-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'stato.json');
+  const now = Date.parse('2026-11-29T09:00:00.000Z');
+  const base = { aggiornato: '2026-11-29T08:59:30.000Z', lavorazione: null, plc: { raggiungibile: true }, gestionale: { raggiungibile: true, lavorazioneAttiva: null }, etichettatrice: { modalita: 'automatica' } };
+  const write = patch => writeFileSync(file, JSON.stringify({ ...base, ...patch }));
+  write({});
+  assert.ok(checkBridgeIdle(file, now), 'automatica, tutto raggiungibile, nessuna lavorazione');
+  write({ plc: { raggiungibile: false } });
+  assert.throws(() => checkBridgeIdle(file, now), /automatica e il LOGO! non risulta raggiungibile/);
+  write({ gestionale: { raggiungibile: false, lavorazioneAttiva: null } });
+  assert.throws(() => checkBridgeIdle(file, now), /automatica e il gestionale non risulta raggiungibile/);
+  // Anteprima con il LOGO! giù: il ponte non segue la lavorazione, ma il gestionale ne ha una (l'etichetta parte lo stesso).
+  write({ plc: { raggiungibile: false }, gestionale: { raggiungibile: true, lavorazioneAttiva: { id: 'S9' } }, etichettatrice: { modalita: 'anteprima' } });
+  assert.throws(() => checkBridgeIdle(file, now), /sul gestionale è attiva la lavorazione S9/);
+  // Anteprima con il gestionale giù: vale l'ultima lettura riuscita.
+  write({ gestionale: { raggiungibile: false, lavorazioneAttiva: { id: 'S9' } }, etichettatrice: { modalita: 'anteprima' } });
+  assert.throws(() => checkBridgeIdle(file, now), /sul gestionale è attiva la lavorazione S9/);
+  write({ plc: { raggiungibile: false }, etichettatrice: { modalita: 'anteprima' } });
+  assert.ok(checkBridgeIdle(file, now), 'anteprima senza lavorazioni: la prova si può fare anche con il LOGO! giù');
+  writeFileSync(file, '');
+  assert.throws(() => checkBridgeIdle(file, now), /File JSON non leggibile/);
+});

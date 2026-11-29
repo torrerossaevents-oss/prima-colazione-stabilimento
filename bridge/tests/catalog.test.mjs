@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { buildCatalog } from '../catalogo-etichette.mjs';
+import { buildCatalog, scanTemplates } from '../catalogo-etichette.mjs';
 
 const GOOD = '^XA^MMT^PW1181^LL945^LS0^FT1023,180^A0I,48,48^FC%,{,#^FH\\^CI28^FD{d/{m/{Y^FS^SLS,5^SO2,0,0,1,0,0,0^FT1023,111^A0I,48,48^FD260414^FS^FT1180,54^A0I,48,48^FDIDENT.^FS^FT1056,54^A0I,48,48^FD63/1^FS^PQ1,0,1,Y^XZ';
 const BAD = GOOD.replace('^FD260414^FS', '^FDABC^FS');
@@ -102,4 +102,28 @@ test('catalogo: durata dall’orologio del modello (^SO2,mesi,giorni,anni), conf
   assert.ok(by.V1.warnings.some(w => /15 mesi, nella mappa 12.*si stampa la durata della scheda/.test(w)));
   assert.equal(by.N1.expiryMonths, 12);
   assert.equal(by.N1.warnings, undefined);
+});
+
+test('1.4.4: durata del modello non leggibile (^SO senza valori, con giorni, fuori da 1-60): voce bloccata, nessun mese della mappa', () => {
+  const variants = { S1: GOOD.replace('^SO2,0,0,1,0,0,0', '^SO2'), S2: GOOD.replace('^SO2,0,0,1,0,0,0', '^SO2,0,10,1,0,0,0'), S3: GOOD.replace('^SO2,0,0,1,0,0,0', '^SO2,0,0,6,0,0,0'), S4: GOOD.replace('^SO2,0,0,1,0,0,0', '^SO2,,,,'), OK: GOOD };
+  const map = { prodotti: Object.fromEntries(Object.keys(variants).map(k => [k, { stato: 'ok', etichetta: `PROVA\\${k}.nlbl`, zpl: `${k}.zpl`, scadenza: { mesi: 12 } }])) };
+  const { catalog } = buildCatalog({ dir: '.', mappa: map, elenco: { etichette: [] }, read: name => Buffer.from(variants[name.replace('.zpl', '')]) });
+  const by = Object.fromEntries(catalog.etichette.map(e => [e.codes[0], e]));
+  for (const k of ['S1', 'S2', 'S3', 'S4']) {
+    assert.equal(by[k].status, 'bloccata', `${k}: non «ok»`);
+    assert.equal(by[k].expiryMonths, undefined, `${k}: nessun mese della mappa nel catalogo`);
+    assert.match(by[k].warnings[0], /Durata del modello non leggibile \(\^SO\)/);
+  }
+  assert.match(by.S2.warnings[0], /10 giorni/);
+  assert.deepEqual([by.OK.status, by.OK.expiryMonths], ['ok', 12]);
+});
+
+test('1.4.4: modelli NON abbinati con impostazioni diverse: contati da una funzione; un modello abbinato non conta', () => {
+  const td = '﻿^XA~TA000^MTD^PR3,3~SD21^JUS^CI27^XZ\r\n';
+  const tt = '﻿^XA~TA000^MTT^PR3,3~SD21^JUS^CI27^XZ\r\n';
+  const texts = { 'A.zpl': td + GOOD, 'NASTRO.zpl': tt + GOOD, 'NASTRO-ABBINATO.zpl': tt + GOOD, 'B.zpl': td + GOOD };
+  const read = name => Buffer.from(texts[name]);
+  const r = scanTemplates({ files: Object.keys(texts), mapped: ['A.zpl', 'NASTRO-ABBINATO.zpl'], standard: '^MTD ^PR3,3 ~SD21', read });
+  assert.deepEqual(r, { all: 4, okAll: 4, otherSettings: 1 });
+  assert.equal(scanTemplates({ files: ['NASTRO.zpl'], mapped: [], standard: '', read }).otherSettings, 1, 'con il nastro conta anche senza modelli abbinati');
 });

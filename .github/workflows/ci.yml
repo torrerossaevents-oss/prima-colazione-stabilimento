@@ -11,6 +11,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 22.13.0
@@ -19,6 +21,8 @@ jobs:
       - run: npm test
       - run: npm run check
       - run: npm run test:bridge
+      - name: Pacchetto del ponte uguale ai sorgenti (voci, SHA-256, versione, elenco FILES)
+        run: python3 scripts/check-logo-package.py ${{ github.event_name == 'pull_request' && format('--base origin/{0}', github.base_ref) || '--base HEAD~1' }}
       - run: npm run bridge:simulate
       - run: npm run build
       - name: Prova di pubblicazione Cloudflare (valori fittizi, nessun invio)

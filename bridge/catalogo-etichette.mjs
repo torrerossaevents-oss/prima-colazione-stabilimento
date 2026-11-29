@@ -121,12 +121,17 @@ export function buildCatalog({ dir, mappa, elenco, read = name => readFileSync(j
     }
     // Durata stampata oggi dalla Zebra (^SO) confrontata con la mappa. In automatico si stampa la durata della scheda del gestionale:
     // all'import una durata del modello diversa dalla scheda rende la voce «bloccata».
-    if (accepted && a.ok && a.expiry?.kind === 'orologio' && a.clockOffset) {
-      const { months, days } = a.clockOffset;
-      if (days) warnings.push(`Scadenza nel modello a ${months} mesi e ${days} giorni: il gestionale stampa mesi interi, controllare con Teo.`);
-      else {
+    // Durata non leggibile (^SO mancante o strano, con giorni, fuori da 1-60 mesi): voce «bloccata» e nessun mese della mappa nel
+    // catalogo, perché il gestionale non potrebbe confrontarla con la scheda (dal ponte 1.4.4).
+    if (accepted && a.ok && a.expiry?.kind === 'orologio') {
+      const { months, days } = a.clockOffset ?? {};
+      const readable = a.clockOffset && Number.isSafeInteger(months) && Number.isSafeInteger(days) && days === 0 && months >= 1 && months <= 60;
+      if (!readable) {
+        status = 'bloccata'; item.months = undefined;
+        warnings.unshift(days ? `Durata del modello non leggibile (^SO): ${months} mesi e ${days} giorni, il gestionale stampa mesi interi. Controllare con Teo.` : 'Durata del modello non leggibile (^SO): controllare con Teo.');
+      } else {
         if (Number.isSafeInteger(item.months) && item.months !== months) warnings.push(`Durata nel modello (orologio della Zebra) ${months} mesi, nella mappa ${item.months}: nel catalogo va quella del modello; in automatico si stampa la durata della scheda del gestionale, che all'import la confronta.`);
-        if (months > 0 && months <= 60) item.months = months;
+        item.months = months;
       }
     }
     if (a.ok && a.expiry?.kind === 'fissa' && status === 'ok') { status = 'avviso'; warnings.push('Scadenza scritta fissa nel modello: viene sostituita con quella del gestionale.'); }
@@ -147,6 +152,26 @@ export function buildCatalog({ dir, mappa, elenco, read = name => readFileSync(j
   return { catalog: { versione: 1, nota: 'Catalogo delle etichette per il gestionale: solo riferimenti, nessun testo ZPL.', etichette: entries }, zplStats };
 }
 
+/**
+ * Controllo a secco di tutti i modelli della cartella, anche quelli non abbinati a un articolo: quanti sono, quanti componibili,
+ * e quanti NON abbinati hanno impostazioni della stampante diverse da quelle dei modelli abbinati (o con il nastro, ^MTT).
+ * Questi non entrano nel catalogo, ma se stampati da ZebraDesigner cambiano la Zebra: si conta solo il numero.
+ */
+export function scanTemplates({ files, mapped, standard, read }) {
+  let all = 0, okAll = 0, otherSettings = 0;
+  const known = new Set(mapped ?? []);
+  for (const f of files) {
+    all++;
+    try {
+      const text = read(f).toString('utf8');
+      if (analyzeTemplate(text).ok) okAll++;
+      const sig = settingsSignature(text);
+      if (!known.has(f) && sig && ((standard && sig !== standard) || /\^MTT/.test(sig))) otherSettings++;
+    } catch { /* contato come problema */ }
+  }
+  return { all, okAll, otherSettings };
+}
+
 if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url))) {
   const dir = resolve(process.argv[2] ?? '.');
   const need = name => { const f = join(dir, name); if (!existsSync(f)) { console.error(`Manca ${name} nella cartella ${dir}.`); process.exit(2); } return JSON.parse(readFileSync(f, 'utf8').replace(/^﻿/, '')); };
@@ -155,18 +180,7 @@ if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(f
   const zplFiles = readdirSync(dir).filter(f => f.toLowerCase().endsWith('.zpl'));
   const { catalog, zplStats } = buildCatalog({ dir, mappa, elenco });
   // Controllo a secco anche dei modelli non abbinati a un articolo.
-  let all = 0, okAll = 0;
-  let otherSettings = 0;
-  const mapped = new Set(zplStats.mappedFiles);
-  for (const f of zplFiles) {
-    all++;
-    try {
-      const text = readFileSync(join(dir, f), 'utf8');
-      if (analyzeTemplate(text).ok) okAll++;
-      const sig = settingsSignature(text);
-      if (!mapped.has(f) && sig && zplStats.settings && sig !== zplStats.settings) otherSettings++;
-    } catch { /* contato come problema */ }
-  }
+  const { all, okAll, otherSettings } = scanTemplates({ files: zplFiles, mapped: zplStats.mappedFiles, standard: zplStats.settings, read: f => readFileSync(join(dir, f)) });
   writeFileSync(join(dir, 'catalogo-etichette.json'), JSON.stringify(catalog, null, 1) + '\n', 'utf8');
   const count = s => catalog.etichette.filter(e => e.status === s).length;
   console.log(`Modelli .zpl nella cartella: ${all}; componibili in automatico: ${okAll}.`);
