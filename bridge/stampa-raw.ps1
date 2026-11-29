@@ -112,29 +112,35 @@ public static class PrimaColazioneRaw {
   $jobId = 0
   $written = [PrimaColazioneRaw]::Send($Coda, $bytes, [ref]$jobId)
   if ($written -ne $bytes.Length) { throw ("Inviati {0} byte su {1}." -f $written, $bytes.Length) }
-  # Chiusura del lavoro non riuscita: non si sa se e' completo ne' se resta in coda.
-  if ([PrimaColazioneRaw]::EndError) { throw ("ESITO INCERTO: CODA BLOCCATA: chiusura del lavoro non riuscita ({0}): controllare la coda {1}, Zebra spenta finche' c'e' un lavoro del ponte." -f [PrimaColazioneRaw]::EndError, $Coda) }
+  # Chiusura del lavoro non riuscita: non si sa se e' completo ne' se resta in coda. Errore di Windows accorciato a 40 caratteri
+  # e "Zebra spenta" prima del nome della coda: la risposta resta entro i 200 caratteri che il ponte tiene.
+  if ([PrimaColazioneRaw]::EndError) {
+    $erroreChiusura = [string][PrimaColazioneRaw]::EndError
+    if ($erroreChiusura.Length -gt 40) { $erroreChiusura = $erroreChiusura.Substring(0, 40) }
+    throw ("ESITO INCERTO: CODA BLOCCATA: chiusura del lavoro non riuscita: Zebra spenta finche' c'e' un lavoro del ponte; controllare la coda {1} ({0})." -f $erroreChiusura, $Coda)
+  }
   # Il lavoro deve uscire dalla coda (o risultare stampato, se Windows conserva i documenti stampati), senza stati di errore.
   $Leggi = { Get-PrintJob -PrinterName $Coda -ErrorAction Stop }
   $Togli = { param($id) Remove-PrintJob -PrinterName $Coda -ID $id -ErrorAction Stop }
   $w = Wait-UscitaLavoro -JobId $jobId -AttesaSecondi $AttesaSecondi -Leggi $Leggi -Togli $Togli -Ora $Ora -Pausa $Pausa
   $visti = if ($w.Stati) { $w.Stati } else { 'nessuno' }
-  # Ultimo stato visto, accorciato: la risposta deve restare entro i 200 caratteri anche con "Deleting, Printing".
+  # Ultimo stato visto, accorciato a 22 caratteri: la risposta, con "ERRORE: " davanti, resta entro i 200 caratteri che il
+  # ponte tiene anche con "Deleting, Printing"; "Eliminazione in corso" viene prima del nome della coda.
   $ultimoStato = [string]$w.Ultimo
-  if ($ultimoStato.Length -gt 30) { $ultimoStato = $ultimoStato.Substring(0, 30) }
+  if ($ultimoStato.Length -gt 22) { $ultimoStato = $ultimoStato.Substring(0, 22) }
   switch ($w.Esito) {
     'uscita' { Write-Output ("INVIATA {0} byte, uscita dalla coda in {1} s (stati: {2})" -f $written, $w.Secondi, $visti); exit 0 }
     'tolta' { throw ("NON RAGGIUNGIBILE: etichetta rimasta nella coda di Windows per {0} s (Zebra spenta o non raggiungibile): tolta dalla coda, NON stampata (stati: {1})." -f $w.Secondi, $visti) }
     'tolta-incerta' { throw ("ESITO INCERTO: lettura della coda non riuscita durante l'attesa; l'etichetta e' stata tolta dalla coda dopo {0} s (stati: {1}): controllare se e' uscita prima di ristamparla." -f $w.Secondi, $visti) }
-    'non-confermata' { throw ("NON RAGGIUNGIBILE: CODA BLOCCATA: rimozione non confermata: toglierla dalla coda {1}, Zebra spenta finche' c'e' un lavoro del ponte (stato {0})." -f $ultimoStato, $Coda) }
+    'non-confermata' { throw ("NON RAGGIUNGIBILE: CODA BLOCCATA: rimozione non confermata ({0}): Zebra spenta finche' c'e' un lavoro del ponte, anche 'Eliminazione in corso'; toglierla da {1}." -f $ultimoStato, $Coda) }
     'non-tolta' { throw ("NON RAGGIUNGIBILE: CODA BLOCCATA: etichetta non tolta: toglierla a mano dalla coda {0}, Zebra spenta finche' c'e' un lavoro del ponte, anche 'Eliminazione in corso'." -f $Coda) }
     'uscita-tardi' { throw ("ESITO INCERTO: rimozione non riuscita ma l'etichetta non e' piu' in coda: forse stampata in ritardo (stati: {0}). Controllare prima di ristamparla." -f $visti) }
     'non-leggibile' { throw ("ESITO INCERTO: CODA BLOCCATA: coda di Windows non leggibile dopo l'invio: controllare la coda {0} prima di accendere la Zebra." -f $Coda) }
     default { throw ("ESITO INCERTO: etichetta uscita dalla coda dopo stati di errore o letture non riuscite (stati: {0}): controllare se e' stampata prima di ristamparla." -f $visti) }
   }
 } catch {
-  # Il ponte legge solo l'ultima riga: gli a capo del messaggio diventano spazi.
-  $messaggio = (([string]$_.Exception.Message) -replace '\s*[\r\n]+\s*', ' ').Trim()
+  # Il ponte legge solo l'ultima riga: gli a capo del messaggio diventano spazi (ConvertTo-RigaUnica in stampa-raw-coda.ps1).
+  $messaggio = ConvertTo-RigaUnica ([string]$_.Exception.Message)
   # Nessun lavoro creato (controlli, coda occupata, Add-Type, OpenPrinter, StartDocPrinter): rifiuto certo, si puo' riprovare.
   $avviato = $false
   try { $avviato = ([PrimaColazioneRaw]::LastJobId -ne 0) } catch { $avviato = $false }

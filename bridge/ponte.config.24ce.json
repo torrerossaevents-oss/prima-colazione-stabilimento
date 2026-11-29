@@ -53,7 +53,7 @@
   "retry": { "baseMs": 5000, "maxMs": 300000 },
   "log": { "maxBytes": 1048576, "files": 5 },
   "printer": {
-    "_nota": "Etichettatrice (ponte 1.4.4): mode spenta (predefinito), anteprima (compone su file, non stampa) o automatica (solo dopo la prova finale a linea ferma). templatesDir = cartella dei modelli .zpl sul PC; queue = nome della coda di stampa di Windows; queueWaitMs (facoltativo, 15000) = attesa perché l'etichetta esca dalla coda, poi si toglie e vale non stampata.",
+    "_nota": "Etichettatrice (ponte 1.4.5): mode spenta (predefinito), anteprima (compone su file, non stampa) o automatica (solo dopo la prova finale a linea ferma). templatesDir = cartella dei modelli .zpl sul PC; queue = nome della coda di stampa di Windows; queueWaitMs (facoltativo, 15000) = attesa perché l'etichetta esca dalla coda, poi si toglie e vale non stampata.",
     "mode": "spenta",
     "templatesDir": null,
     "queue": null

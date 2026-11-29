@@ -93,7 +93,9 @@ Dal ponte 1.4.1 `state` vale `pronta` solo se l'ultima etichetta inviata è usci
 Dal ponte 1.4.4:
 - `lateWarning` c'è quando un'etichetta del ponte è sparita dalla coda senza rimozione confermata (forse stampata in ritardo: guardare l'applicatore). È un campo a parte e, finché vale, anche `state` = `errore` e `message` lo dicono (salvo l'avviso dell'etichetta ferma in coda, che ha la precedenza): il riquadro «Etichettatrice» non dice «Pronta» né «non stampata» per un'etichetta forse uscita in ritardo. Dura 30 minuti, o fino alla prossima etichetta uscita dalla coda; poi vale `null` anche nello stato salvato del ponte. Il server tiene solo l'ora (`at`). Con i ponti precedenti manca, e l'avviso era in `state` = `errore` e `message`.
 - `queueSuspect` c'è anche dopo ogni esito non riuscito successivo all'avvio dell'invio che non sia «tolta dalla coda, NON stampata» (rimozione confermata).
-- Con l'ultima etichetta `incerta`, `state` e `message` dicono «esito incerto» anche quando un controllo della coda la trova libera.
+- In `automatica`, con l'ultima etichetta `incerta`, `state` e `message` dicono «esito incerto» anche quando un controllo della coda la trova libera; in `anteprima` `state` resta `pronta` (salvo gli avvisi dell'etichetta ferma e «in ritardo»).
+
+Dal ponte 1.4.5: se un controllo della coda trova sparita senza rimozione confermata (`ESITO INCERTO`) l'etichetta segnata come ferma nella coda, ed era l'ultima, `lastJob.result` passa da `errore` a `incerta` (forse stampata in ritardo: guardare l'applicatore, non ristamparla subito). Le risposte di `stampa-raw.ps1` con «CODA BLOCCATA» tengono entro 200 caratteri «Zebra spenta» e, per la rimozione non confermata, «Eliminazione in corso».
 
 Il heartbeat **non** crea ricevute permanenti né versioni dello stato: il server aggiorna una sola riga per dispositivo (`device_status`). Il heartbeat non modifica lo stato operativo: aggiorna soltanto la riga di stato del dispositivo (ultimo contatto, PLC raggiungibile, coda, parziale in corso). Il sito mostra «dato non aggiornato» se l'ultimo contatto supera 90 secondi.
 

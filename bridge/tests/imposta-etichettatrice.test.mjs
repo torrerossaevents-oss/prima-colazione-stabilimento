@@ -95,3 +95,24 @@ test('1.4.4: file UTF-16 BE con un byte dispari in fondo e file vuoto: letti o r
   assert.throws(() => setPrinterBlock(file, { modo: 'spenta' }), /salvarlo in UTF-8 con Blocco note/);
   assert.throws(() => readJsonFile(join(dir, 'manca.json')), /File non trovato/);
 });
+
+test('1.4.5: IMPOSTA-ETICHETTATRICE.cmd con il modo vuoto (Invio, spazi, virgolette) non cambia niente; .cmd e .ps1 in ASCII con CRLF', () => {
+  const bridgeDir = fileURLToPath(new URL('..', import.meta.url));
+  const cmd = readFileSync(join(bridgeDir, 'IMPOSTA-ETICHETTATRICE.cmd'));
+  const lines = cmd.toString('ascii').split('\r\n');
+  const at = lines.indexOf(':modo_fatto');
+  assert.ok(at > 0, 'etichetta :modo_fatto');
+  assert.equal(lines[at + 2], 'if not defined modo (', 'subito dopo :modo_fatto (e il suo commento) il controllo del modo vuoto');
+  assert.match(lines[at + 3], /^ {2}echo NON MODIFICATO: /);
+  assert.equal(lines[at + 4], '  goto :end');
+  // Soli spazi: prima di togliere gli spazi, il modo vuoto dopo le virgolette salta con goto (riga a sé).
+  const spaces = lines.indexOf('set "modo=%modo: =%"');
+  assert.ok(spaces > 0 && spaces < at && lines[spaces - 1] === 'if not defined modo goto :modo_fatto');
+  const files = [...readdirSync(bridgeDir).filter(f => /\.(cmd|ps1)$/i.test(f)).map(f => join(bridgeDir, f)), join(bridgeDir, 'tests', 'stampa-raw-coda.tests.ps1')];
+  assert.ok(files.length >= 15);
+  for (const f of files) {
+    const raw = readFileSync(f);
+    assert.ok(raw.every(b => b < 128), `${f}: solo ASCII`);
+    assert.equal(raw.toString('ascii').split('\n').length - 1, raw.toString('ascii').split('\r\n').length - 1, `${f}: solo CRLF`);
+  }
+});

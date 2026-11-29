@@ -24,7 +24,7 @@ import { RotatingLog } from './log.mjs';
 import { lockIsLive, lockText, parseLock } from './lock.mjs';
 import { LabelPrinter } from './printer.mjs';
 
-export const BRIDGE_VERSION = '1.4.4';
+export const BRIDGE_VERSION = '1.4.5';
 
 const heldLocks = new Set();
 
@@ -189,6 +189,8 @@ export class BridgeService {
     this.#condition('internet', true, '', 'Gestionale di nuovo raggiungibile: invio della coda ripreso.');
     if (result.line && result.line !== this.config.line) {
       this.log('ALLARME', `Il gestionale associa il token alla linea ${result.line}, la configurazione indica ${this.config.line}: nessuna lavorazione seguita.`);
+      // Lettura non valida per questa linea: in stato.json la lavorazione attiva torna «non letta» (PROVA-ETICHETTA non parte).
+      this.remoteSessionId = undefined;
       return;
     }
     const remote = result.activeSession;
