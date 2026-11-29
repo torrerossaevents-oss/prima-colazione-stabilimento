@@ -51,7 +51,7 @@ Get-Printer -Name "TERMICO DIRETTO" | Select-Object Name, PrinterStatus, JobCoun
 
 **Regola per ogni riavvio del ponte.** Il ponte si chiude **di colpo**: con Stop-Process il PowerShell di un'etichetta in invio muore insieme a lui (provato sul PC). Quindi:
 1. prima: interruttore «Stampa automatica delle etichette» **spento** in Configurazione, e almeno **1 minuto** di attesa, così non c'è nessuna etichetta in invio;
-2. dopo, se il ponte riparte in `spenta` o `anteprima` o è la 1.3.1, e prima di accendere la Zebra: leggere la coda. L'avviso fisso «etichetta ferma nella coda» c'è solo in `automatica`;
+2. dopo il riavvio, e prima di accendere la Zebra: leggere la coda. L'avviso fisso «etichetta ferma nella coda» c'è in `automatica` e, dal ponte 1.4.3, anche in `anteprima` (anche in `STATO-PONTE.cmd`); in `spenta` e con la 1.3.1 non c'è, quindi la lettura della coda serve sempre;
 3. un lavoro «Prima Colazione - etichetta» nella coda si toglie con **Annulla** dalla finestra della coda di Windows (mai «Sospendi», mai pausa della coda) e si ricontrolla;
 4. la Zebra resta spenta finché c'è un lavoro del ponte nella coda, anche «in eliminazione».
 
@@ -145,7 +145,7 @@ Se qualcosa non torna:
 5b. **Prova a Zebra SPENTA** (coda a 0, IDENT. PROVA1):
    - `bridge\PROVA-ETICHETTA.cmd` con IDENT. PROVA1, risposta **S**. Il ponte deve essere acceso: senza uno stato recente la prova non parte;
    - finestra della coda aperta (vedi regole);
-   - **atteso entro 15-25 s:** «NON STAMPATA, TOLTA DALLA CODA: … tolta dalla coda, NON stampata (stati: …)». Annotare per quanti secondi il lavoro resta «Deleting» e il risultato di `Get-Printer -Name "TERMICO DIRETTO" | Select-Object Name, PrinterStatus, JobCount` subito dopo;
+   - **atteso entro 15-25 s:** «NON STAMPATA, TOLTA DALLA CODA: … tolta dalla coda, NON stampata (stati: …)». Nella risposta gli stati visti sono separati da « | »; uno stato di Windows può contenere già una virgola («Deleting, Printing»). Annotare per quanti secondi il lavoro resta «Deleting» e il risultato di `Get-Printer -Name "TERMICO DIRETTO" | Select-Object Name, PrinterStatus, JobCount` subito dopo;
    - 2 minuti con la coda a 0, poi Teo accende la Zebra e si guarda per 3 minuti: **non deve uscire nessuna PROVA1**;
    - **STOP** per ogni esito diverso da «NON STAMPATA, TOLTA DALLA CODA»: «INVIATA» a Zebra spenta, «FORSE ANCORA IN CODA», «non tolta», «non confermata», «ESITO INCERTO», oppure se la PROVA1 esce.
 6. **Prova a Zebra ACCESA** (IDENT. PROVA2): `bridge\PROVA-ETICHETTA.cmd`, risposta **S**, una volta sola, con la finestra della coda aperta.
