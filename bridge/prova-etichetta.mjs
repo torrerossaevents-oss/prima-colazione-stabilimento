@@ -32,6 +32,8 @@ export function checkBridgeIdle(statusFile, now = Date.now()) {
   const st = readJsonFile(statusFile);
   if (!(now - Date.parse(st.aggiornato ?? '') < 120_000)) throw new Error('il ponte non aggiorna il suo stato da più di 2 minuti: avviarlo e riprovare.');
   if (st.lavorazione) throw new Error(`il ponte sta seguendo la lavorazione ${st.lavorazione.id}: chiuderla e fermare la linea prima della prova.`);
+  // Token rifiutato (dal ponte 1.4.6 detto per primo): la lavorazione dell'ultima lettura non vale, qualunque sia.
+  if (st.gestionale?.tokenRifiutato === true) throw new Error('il gestionale rifiuta il token del ponte (401): l’ultima lettura delle lavorazioni non vale. Controllare il token in Configurazione, riavviare il ponte e riprovare.');
   const remote = st.gestionale?.lavorazioneAttiva;
   if (remote) throw new Error(`sul gestionale è attiva la lavorazione ${remote.id ?? '(senza codice)'}: chiuderla e fermare la linea prima della prova.`);
   if (st.etichettatrice?.modalita === 'automatica') {

@@ -17,12 +17,21 @@ const TEMPLATE = '\uFEFF\x10CT~~CD,~CC^~CT~\r\n^XA~TA000~JSN^MTD^PR3,3~SD21^JUS^
 const SHA = createHash('sha256').update(Buffer.from(TEMPLATE, 'utf8')).digest('hex');
 // Testi veri delle risposte di stampa-raw.ps1 (dal ponte 1.4.5): il formato si legge dalla riga dello script che contiene
 // `marker`, i valori vanno al posto di {0}, {1}…; un throw arriva al ponte con «ERRORE: » davanti (catch dello script).
+// Dal ponte 1.4.6 le righe con Join-Causa (stampa-raw-coda.ps1): il formato prende la coda ({0}) e l'ultimo valore è la causa,
+// messa in fondo tra parentesi e accorciata perché tutto resti entro 200 caratteri (stessa regola di Join-Causa).
 const PS1 = readFileSync(new URL('../stampa-raw.ps1', import.meta.url), 'utf8');
+const PS1_CODA = readFileSync(new URL('../stampa-raw-coda.ps1', import.meta.url), 'utf8');
+function joinCausa(text, cause, max = 200) {
+  const room = max - text.length - 3;
+  if (room < 1) return text.length > max ? text.slice(0, max) : text;
+  return `${text} (${String(cause).slice(0, room)})`;
+}
 function psReply(marker, ...values) {
   const line = PS1.split(/\r?\n/).find(l => l.includes(marker));
   assert.ok(line, `riga di stampa-raw.ps1 con ${marker}`);
-  const [, kind, format] = /(throw|Write-Output) \("([^"]*)" -f/.exec(line);
-  return (kind === 'throw' ? 'ERRORE: ' : '') + format.replace(/\{(\d)\}/g, (_, i) => values[Number(i)]);
+  const [, kind, join, format] = /(throw|Write-Output) \((Join-Causa \()?"([^"]*)" -f/.exec(line);
+  const text = (kind === 'throw' ? 'ERRORE: ' : '') + format.replace(/\{(\d)\}/g, (_, i) => values[Number(i)]);
+  return join ? joinCausa(text, values.at(-1)) : text;
 }
 
 async function setup(t, { mode = 'automatica', sender } = {}) {
@@ -223,8 +232,14 @@ test('ponte chiuso durante l’invio: alla ripartenza l’etichetta vale non sta
   assert.match(log(), /invio interrotto/);
 });
 
-test('invio rifiutato dopo l’avvio (coda occupata): lo stato non torna verde con la coda di nuovo libera', async t => {
-  const sender = async ({ action }) => action === 'Stato' ? { ok: true, message: 'PRONTA' } : { ok: false, message: 'ERRORE: Nella coda ci sono 1 lavori in attesa: etichetta non inviata, per non stamparla in ritardo.' };
+test('errore generico dopo la creazione del lavoro: lo stato non torna verde con la coda di nuovo libera', async t => {
+  // Strada vera di stampa-raw.ps1: un'eccezione imprevista dopo la creazione del lavoro, senza annullamento tentato (per
+  // esempio durante l'attesa della coda), esce dall'ultima riga del catch come «ERRORE: » più la causa, senza ESITO INCERTO
+  // né NON RAGGIUNGIBILE. Un invio non completo invece passa da Join-Causa con ESITO INCERTO (prove più sotto).
+  assert.match(PS1, /\r?\n  Write-Output \("ERRORE: " \+ \$messaggio\)\r?\n  exit 1\r?\n\}/);
+  assert.doesNotMatch(PS1, /throw \("Inviati \{0\} byte su \{1\}\."/, 'controllo morto tolto: Send lancia da sé con meno byte');
+  const reply = 'ERRORE: Impossibile eseguire il cmdlet durante l\'attesa della coda.';
+  const sender = async ({ action }) => action === 'Stato' ? { ok: true, message: 'PRONTA' } : { ok: false, message: reply };
   const { sim } = await setup(t, { sender });
   sim.service.store.setState('labelSendState', 'ok');
   sim.gestionale.openSession({ id: 'S1', productCode: 'C1', lotCode: '261128', startedAt: new Date(sim.clock.t).toISOString(), label: label(sim, job(sim, 1)) });
@@ -544,7 +559,7 @@ test('1.4.5: rimozione non confermata, poi Stato «ESITO INCERTO … lavori del 
   let stato = 'NON PRONTA: stato Normal, lavori in coda 1, lavori del ponte 1';
   const reply = psReply("'non-confermata'", 'Deleting', 'TERMICO PROVA');
   const sender = async ({ action }) => action === 'Stato' ? { ok: true, message: stato } : { ok: false, message: reply };
-  const { sim } = await setup(t, { sender });
+  const { sim, log } = await setup(t, { sender });
   sim.gestionale.openSession({ id: 'S1', productCode: 'C1', lotCode: '261128', startedAt: new Date(sim.clock.t).toISOString(), label: label(sim, job(sim, 1)) });
   await sim.cycle(1, 1100); await settle();
   let st = sim.service.printer.status();
@@ -554,6 +569,8 @@ test('1.4.5: rimozione non confermata, poi Stato «ESITO INCERTO … lavori del 
   st = sim.service.printer.status();
   assert.equal(st.lastJob.result, 'incerta', 'sparita senza conferma: forse stampata');
   assert.match(st.lastJob.message, /applicatore/);
+  // Dal ponte 1.4.6 il passaggio a «incerta» è scritto nel log, con l'id e l'IDENT.
+  assert.match(log(), /ALLARME.*Etichetta S1:1 \(IDENT\. 63\/1\): sparita dalla coda senza rimozione confermata/);
   assert.equal(st.queueSuspect, null); assert.ok(st.lateWarning?.at);
   assert.equal(sim.service.store.getState('labelLastJob').result, 'incerta', 'anche nello stato salvato');
   stato = 'PRONTA';
@@ -629,12 +646,13 @@ test('1.4.5: Invia ESITO INCERTO (stati di errore), poi PRONTA dopo 61 s: «ince
 });
 
 test('1.4.5: scrittura non riuscita dopo la creazione del lavoro (catch di stampa-raw.ps1, testo vero): «incerta» e avviso fisso nei tre casi', async t => {
-  // Eccezione di Send come la passa PowerShell 5.1 in italiano (forma della MethodInvocationException, non letta sul PC):
-  // il catch di stampa-raw.ps1 la mette su una riga sola (ConvertTo-RigaUnica, provata in stampa-raw-coda.tests.ps1).
-  const send = 'Eccezione durante la chiamata di "Send" con "3" argomento/i: "Inviati 512 byte su 900: lavoro annullato."';
+  // Eccezione di Send come la passa PowerShell 5.1 in italiano (MethodInvocationException; letta sul PC il 29/11/2026: uguale):
+  // dal ponte 1.4.6 il catch di stampa-raw.ps1 tiene solo l'eccezione interna, su una riga sola (Get-CausaEccezione, con
+  // ConvertTo-RigaUnica, provate in stampa-raw-coda.tests.ps1).
+  const send = 'Inviati 512 byte su 900: lavoro annullato.';
   const replies = [
-    psReply("$esitoCoda -eq 'sparito'", send),
-    psReply('if (-not $annullato) { Write-Output', 'TERMICO PROVA', send, 'AbortPrinter: Accesso negato.'),
+    psReply("$esitoCoda -eq 'sparito'", 'TERMICO PROVA', send),
+    psReply('if (-not $annullato) { Write-Output', 'TERMICO PROVA', `AbortPrinter: Accesso negato.; ${send}`),
     psReply('lavoro annullato ma ancora in coda o coda non leggibile', 'TERMICO PROVA', send),
   ];
   for (const r of replies) assert.match(r, /^ERRORE: ESITO INCERTO: /);
@@ -647,7 +665,7 @@ test('1.4.5: scrittura non riuscita dopo la creazione del lavoro (catch di stamp
     await sim.cycle(1, 1100); await settle();
     const st = sim.service.printer.status();
     assert.deepEqual([st.lastJob.id, st.lastJob.result, Boolean(st.queueSuspect), st.state], [`S1:${n}`, 'incerta', true, 'non-raggiungibile'], `caso ${n}`);
-    // Entro i 200 caratteri resta l'indicazione per il tecnico; la causa (eccezione di Send) nei casi 2 e 3 può essere tagliata.
+    // Entro i 200 caratteri resta l'indicazione per il tecnico; la causa, in fondo, nei casi 2 e 3 può essere accorciata.
     assert.match(st.lastJob.message, n === 1 ? /guardare se e' uscita/ : /Zebra spenta finche' c'e' un lavoro del ponte/);
   }
   await sim.cycle(1, 61_000); await settle();
@@ -667,4 +685,98 @@ test('1.4.5: con il token di un’altra linea stato.json non ha la lavorazione a
   sim.gestionale.line = 'linea-PROVA-altra';
   await sim.cycle(1, 11_000);
   assert.ok(!('lavorazioneAttiva' in sim.service.status().gestionale), 'altra linea: la lettura non vale');
+});
+
+// --- Ponte 1.4.6 ---------------------------------------------------------------------------------------------------
+
+test('1.4.6: catch di stampa-raw.ps1: causa dall’eccezione interna su una riga sola; risposte entro 200 caratteri anche con la coda di 64', () => {
+  // Il catch usa Get-CausaEccezione, che passa da ConvertTo-RigaUnica (rosso se una delle due cambia strada).
+  assert.match(PS1, /\} catch \{[\s\S]{0,400}\$messaggio = Get-CausaEccezione \$_\.Exception/);
+  assert.match(PS1_CODA, /function Get-CausaEccezione\(\$Eccezione\) \{[\s\S]{0,300}return ConvertTo-RigaUnica/);
+  assert.match(PS1_CODA, /function Join-Causa\(\[string\]\$Testo, \[string\]\$Causa, \[int\]\$Massimo = 200\)/);
+  const send = 'Inviati 512 byte su 900: lavoro annullato.';
+  const cases = queue => [
+    psReply("$esitoCoda -eq 'sparito'", queue, send),
+    psReply('if (-not $annullato) { Write-Output', queue, `AbortPrinter: Accesso negato.; ${send}`),
+    psReply('lavoro annullato ma ancora in coda o coda non leggibile', queue, send),
+  ];
+  const [a, b, c] = cases('TERMICO DIRETTO');
+  assert.deepEqual([a.length, b.length, c.length], [197, 200, 200]);
+  assert.ok(a.includes('Inviati 512 byte'), 'causa intera nel caso 1');
+  assert.ok(b.indexOf('AbortPrinter') < b.indexOf('Inviati'), 'AbortPrinter prima della causa');
+  for (const r of cases('C'.repeat(64))) {
+    assert.ok(r.length <= 200);
+    assert.ok(r.startsWith('ERRORE: ESITO INCERTO: '));
+  }
+  for (const r of cases('C'.repeat(64)).slice(1)) {
+    assert.ok(r.slice(0, 200).includes('CODA BLOCCATA') && r.slice(0, 200).includes("Zebra spenta finche'"), r);
+    assert.match(r, QUEUE_SUSPECT);
+  }
+  // Etichetta non tolta: «Eliminazione in corso» e «Zebra spenta» prima del nome della coda, anche con 64 caratteri.
+  const nonTolta = psReply("'non-tolta'", 'C'.repeat(64));
+  // Il ponte tiene i primi 200 caratteri: lì ci sono CODA BLOCCATA, «Zebra spenta» e «Eliminazione in corso».
+  const head = nonTolta.slice(0, 200);
+  assert.ok(head.includes('CODA BLOCCATA') && head.includes("Zebra spenta finche'") && head.includes("anche 'Eliminazione in corso'"), head);
+  assert.ok(psReply("'non-tolta'", 'TERMICO DIRETTO').length <= 200);
+  assert.ok(nonTolta.indexOf('Eliminazione in corso') < nonTolta.indexOf('C'.repeat(64)));
+});
+
+test('1.4.6: un invio riuscito non toglie l’avviso «in ritardo» (resta i suoi 30 minuti); il riquadro torna «pronta» come nella 1.4.5', async t => {
+  let stato = 'NON PRONTA: stato Normal, lavori in coda 1, lavori del ponte 1';
+  const replies = [psReply("'non-confermata'", 'Deleting', 'TERMICO PROVA'), 'RIFIUTATA: Nella coda ci sono 1 lavori in attesa: etichetta non inviata, per non stamparla in ritardo.'];
+  let sends = 0;
+  const sender = async ({ action }) => {
+    if (action === 'Stato') return { ok: true, message: stato };
+    sends++;
+    const r = replies[sends - 1];
+    return r ? { ok: false, message: r } : { ok: true, message: 'INVIATA 900 byte, uscita dalla coda in 1 s (stati: Printing)' };
+  };
+  const { sim } = await setup(t, { sender });
+  // A: rimozione non confermata (etichetta ferma).
+  sim.gestionale.openSession({ id: 'S1', productCode: 'C1', lotCode: '261128', startedAt: new Date(sim.clock.t).toISOString(), label: label(sim, job(sim, 1)) });
+  await sim.cycle(1, 1100); await settle();
+  // B: IDENT. nuovo, rifiutato (coda occupata).
+  sim.gestionale.activeSession.label = label(sim, job(sim, 2, '72'));
+  await sim.cycle(1, 1100); await settle();
+  assert.equal(sim.service.printer.status().lastJob.result, 'errore');
+  // Controllo di stato: A sparita senza conferma (forse stampata in ritardo).
+  stato = STATO_SPARITA;
+  await sim.cycle(1, 61_000); await settle();
+  let st = sim.service.printer.status();
+  assert.ok(st.lateWarning?.at);
+  // B riprovata e inviata.
+  stato = 'PRONTA';
+  await sim.cycle(1, 11_000); await settle();
+  st = sim.service.printer.status();
+  assert.equal(st.lastJob.id, 'S1:2'); assert.equal(st.lastJob.result, 'inviata');
+  assert.ok(st.lateWarning?.at, 'l’avviso «in ritardo» resta dopo l’invio riuscito');
+  assert.deepEqual([st.state, st.message], ['pronta', null], 'il riquadro «Etichettatrice» come nella 1.4.5');
+  assert.ok(sim.service.status().etichettatrice.etichettaForseInRitardo?.at, 'anche in stato.json');
+  sim.clock.t += 31 * 60_000;
+  st = sim.service.printer.status();
+  assert.equal(st.lateWarning, null, 'dopo 31 minuti si azzera');
+  assert.equal(st.state, 'pronta');
+});
+
+test('1.4.6: un invio che scade dopo un errore prima dell’invio tiene la causa (modello diverso); senza errore prima il messaggio di oggi', async t => {
+  const { sim, sent } = await setup(t);
+  await sim.cycle();
+  const file = join(sim.config.printer.templatesDir, 'PROVA__CORNETTO.zpl');
+  writeFileSync(file, readFileSync(file, 'utf8').replace('CORNETTO PROVA', 'CORNETTO MODIFICATO'), 'utf8');
+  sim.gestionale.openSession({ id: 'S1', productCode: 'C1', lotCode: '261128', startedAt: new Date(sim.clock.t).toISOString(), label: label(sim, job(sim, 1, '63/1', 400)) });
+  await sim.cycle(1, 1100); await settle();
+  let st = sim.service.printer.status();
+  assert.equal(st.lastJob.result, 'errore'); assert.match(st.lastJob.message, /diverso da quello del catalogo/);
+  await new Promise(r => setTimeout(r, 500)); // l'ora del gestionale passa notAfter
+  await sim.cycle(1, 1100); await settle();
+  st = sim.service.printer.status();
+  assert.equal(st.lastJob.result, 'scaduta');
+  assert.match(st.lastJob.message, /^Invio arrivato troppo tardi: non stampato \(stampare da ZebraDesigner se serve\)\. Ultimo errore: il modello sul PC è diverso da quello del catalogo/);
+  assert.ok(st.lastJob.message.length <= 200);
+  assert.equal(sent.length, 0, 'nessun invio');
+  // Un altro invio già scaduto all'arrivo, senza errori prima: il messaggio di oggi.
+  sim.gestionale.activeSession.label = label(sim, job(sim, 2, '72', -1000));
+  await sim.cycle(1, 1100); await settle();
+  st = sim.service.printer.status();
+  assert.deepEqual([st.lastJob.id, st.lastJob.result, st.lastJob.message], ['S1:2', 'scaduta', 'Invio arrivato troppo tardi: non stampato (stampare da ZebraDesigner se serve).']);
 });

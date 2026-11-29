@@ -153,6 +153,21 @@ Check 'a capo diventano spazi' 'Eccezione: riga uno riga due' (ConvertTo-RigaUni
 # 21. Una riga sola resta com'e', senza gli spazi in testa e in coda.
 Check 'riga sola invariata' 'RIFIUTATA: niente' (ConvertTo-RigaUnica '  RIFIUTATA: niente  ')
 
+# --- Causa e lunghezza delle risposte (Get-CausaEccezione e Join-Causa, catch di stampa-raw.ps1, dal ponte 1.4.6) ---
+# 22. Eccezione con una interna (come quella di Send passata da PowerShell): vale l'interna, su una riga sola.
+$interna = New-Object System.Exception ("Inviati 512 byte su 900:`r`nlavoro annullato.")
+Check 'causa dall eccezione interna' 'Inviati 512 byte su 900: lavoro annullato.' (Get-CausaEccezione (New-Object System.Exception ('Eccezione durante la chiamata di "Send"', $interna)))
+# 23. Senza eccezione interna: il messaggio.
+Check 'causa senza eccezione interna' 'Stampante non pronta' (Get-CausaEccezione (New-Object System.Exception ('Stampante non pronta')))
+# 24. Causa lunga: accorciata, totale 200 caratteri, testo intero.
+$lunga = Join-Causa ('T' * 150) ('C' * 100)
+Check 'causa accorciata: 200 caratteri' 200 $lunga.Length
+Check 'causa accorciata: testo intero' (('T' * 150) + ' (') $lunga.Substring(0, 152)
+# 25. Causa corta: intera, tra parentesi.
+Check 'causa corta intera' 'testo (causa)' (Join-Causa 'testo' 'causa')
+# 26. Testo gia' oltre i 200 caratteri: tagliato a 200, senza causa.
+Check 'testo lungo tagliato' 200 (Join-Causa ('T' * 230) 'causa').Length
+
 if ($script:falliti -gt 0) { Write-Output ("PROVE NON SUPERATE: {0}" -f $script:falliti); exit 1 }
 Write-Output 'PROVE DELLA CODA SUPERATE'
 exit 0

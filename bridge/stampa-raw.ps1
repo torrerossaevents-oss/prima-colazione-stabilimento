@@ -111,7 +111,7 @@ public static class PrimaColazioneRaw {
 "@
   $jobId = 0
   $written = [PrimaColazioneRaw]::Send($Coda, $bytes, [ref]$jobId)
-  if ($written -ne $bytes.Length) { throw ("Inviati {0} byte su {1}." -f $written, $bytes.Length) }
+  # Send non torna mai con meno byte del file: in quel caso lancia "Inviati N byte su M: lavoro annullato." (vedi sopra).
   # Chiusura del lavoro non riuscita: non si sa se e' completo ne' se resta in coda. Errore di Windows accorciato a 40 caratteri
   # e "Zebra spenta" prima del nome della coda: la risposta resta entro i 200 caratteri che il ponte tiene.
   if ([PrimaColazioneRaw]::EndError) {
@@ -133,14 +133,15 @@ public static class PrimaColazioneRaw {
     'tolta' { throw ("NON RAGGIUNGIBILE: etichetta rimasta nella coda di Windows per {0} s (Zebra spenta o non raggiungibile): tolta dalla coda, NON stampata (stati: {1})." -f $w.Secondi, $visti) }
     'tolta-incerta' { throw ("ESITO INCERTO: lettura della coda non riuscita durante l'attesa; l'etichetta e' stata tolta dalla coda dopo {0} s (stati: {1}): controllare se e' uscita prima di ristamparla." -f $w.Secondi, $visti) }
     'non-confermata' { throw ("NON RAGGIUNGIBILE: CODA BLOCCATA: rimozione non confermata ({0}): Zebra spenta finche' c'e' un lavoro del ponte, anche 'Eliminazione in corso'; toglierla da {1}." -f $ultimoStato, $Coda) }
-    'non-tolta' { throw ("NON RAGGIUNGIBILE: CODA BLOCCATA: etichetta non tolta: toglierla a mano dalla coda {0}, Zebra spenta finche' c'e' un lavoro del ponte, anche 'Eliminazione in corso'." -f $Coda) }
+    'non-tolta' { throw ("NON RAGGIUNGIBILE: CODA BLOCCATA: etichetta non tolta: Zebra spenta finche' c'e' un lavoro del ponte, anche 'Eliminazione in corso'; toglierla a mano dalla coda {0}." -f $Coda) }
     'uscita-tardi' { throw ("ESITO INCERTO: rimozione non riuscita ma l'etichetta non e' piu' in coda: forse stampata in ritardo (stati: {0}). Controllare prima di ristamparla." -f $visti) }
     'non-leggibile' { throw ("ESITO INCERTO: CODA BLOCCATA: coda di Windows non leggibile dopo l'invio: controllare la coda {0} prima di accendere la Zebra." -f $Coda) }
     default { throw ("ESITO INCERTO: etichetta uscita dalla coda dopo stati di errore o letture non riuscite (stati: {0}): controllare se e' stampata prima di ristamparla." -f $visti) }
   }
 } catch {
   # Il ponte legge solo l'ultima riga: gli a capo del messaggio diventano spazi (ConvertTo-RigaUnica in stampa-raw-coda.ps1).
-  $messaggio = ConvertTo-RigaUnica ([string]$_.Exception.Message)
+  # Dal ponte 1.4.6 la causa e' l'eccezione interna (Get-CausaEccezione), senza il testo di PowerShell sulla chiamata di Send.
+  $messaggio = Get-CausaEccezione $_.Exception
   # Nessun lavoro creato (controlli, coda occupata, Add-Type, OpenPrinter, StartDocPrinter): rifiuto certo, si puo' riprovare.
   $avviato = $false
   try { $avviato = ([PrimaColazioneRaw]::LastJobId -ne 0) } catch { $avviato = $false }
@@ -157,9 +158,11 @@ public static class PrimaColazioneRaw {
       $LeggiDopo = { Get-PrintJob -PrinterName $Coda -ErrorAction Stop }
       try { $esitoCoda = Wait-SparizioneLavoro -JobId ([PrimaColazioneRaw]::LastJobId) -ConfermaSecondi 5 -Leggi $LeggiDopo -Ora $Ora -Pausa $Pausa } catch { $esitoCoda = 'non-leggibile' }
     }
-    if ($esitoCoda -eq 'sparito') { Write-Output ("ERRORE: ESITO INCERTO: invio non completo, lavoro annullato e tolto dalla coda: guardare se e' uscita un'etichetta, anche rovinata, prima di ristamparla ({0})" -f $messaggio); exit 1 }
-    if (-not $annullato) { Write-Output ("ERRORE: ESITO INCERTO: CODA BLOCCATA: annullamento non riuscito: toglierla a mano dalla coda {0}, Zebra spenta finche' c'e' un lavoro del ponte ({1}; {2})" -f $Coda, $messaggio, [PrimaColazioneRaw]::EndError); exit 1 }
-    Write-Output ("ERRORE: ESITO INCERTO: CODA BLOCCATA: lavoro annullato ma ancora in coda o coda non leggibile: toglierlo a mano dalla coda {0}, Zebra spenta finche' c'e' un lavoro del ponte ({1})" -f $Coda, $messaggio)
+    # Causa in fondo e accorciata (Join-Causa): entro i 200 caratteri restano sempre ESITO INCERTO, CODA BLOCCATA e "Zebra
+    # spenta", scritti prima del nome della coda. Nell'annullamento non riuscito l'errore di AbortPrinter viene prima della causa.
+    if ($esitoCoda -eq 'sparito') { Write-Output (Join-Causa ("ERRORE: ESITO INCERTO: invio non completo, lavoro annullato e tolto dalla coda: guardare se e' uscita un'etichetta, anche rovinata, prima di ristamparla" -f $Coda) $messaggio); exit 1 }
+    if (-not $annullato) { Write-Output (Join-Causa ("ERRORE: ESITO INCERTO: CODA BLOCCATA: annullamento non riuscito: Zebra spenta finche' c'e' un lavoro del ponte; toglierla a mano dalla coda {0}" -f $Coda) ("{0}; {1}" -f [PrimaColazioneRaw]::EndError, $messaggio)); exit 1 }
+    Write-Output (Join-Causa ("ERRORE: ESITO INCERTO: CODA BLOCCATA: lavoro annullato ma ancora in coda o coda non leggibile: Zebra spenta finche' c'e' un lavoro del ponte; toglierlo a mano dalla coda {0}" -f $Coda) $messaggio)
     exit 1
   }
   Write-Output ("ERRORE: " + $messaggio)
