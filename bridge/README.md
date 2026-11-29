@@ -81,7 +81,7 @@ I dati della simulazione stanno in una cartella temporanea o in `bridge\data\sim
 - **Letture corrotte:** valori fuori intervallo o salti oltre `maxStepPerSecond` × secondi trascorsi vengono scartati e segnalati.
 - **Contatore a 32 bit su due registri:** il ponte legge due volte e accetta solo letture uguali, oppure con la stessa parola alta e valore non diminuito. È una **mitigazione**, non una prova che la lettura sia atomica: va verificata sull'impianto. Meglio ancora se il programma LOGO! offre una copia congelata del contatore.
 
-## Etichette Zebra (ponte 1.4.2, 28/11/2026)
+## Etichette Zebra (ponte 1.4.3, 29/11/2026)
 
 Piano e decisioni in `docs/ETICHETTE-ZEBRA.md`. **La stampa è spenta**: senza il blocco `printer` in `ponte.local.json`, oppure con `"mode": "spenta"`, il ponte funziona esattamente come prima.
 
@@ -98,8 +98,8 @@ Piano e decisioni in `docs/ETICHETTE-ZEBRA.md`. **La stampa è spenta**: senza i
   - `spenta`: predefinita;
   - `anteprima`: compone in `bridge\data\impianto\etichette` senza inviare;
   - `automatica`: invia; solo dopo la prova finale a linea ferma.
-- **Coda di Windows** (dal ponte 1.4.1, rivista nell'1.4.2): dopo l'invio l'etichetta deve uscire dalla coda entro `printer.queueWaitMs` (15 s). Se resta, si toglie e si rilegge la coda per confermarlo; un esito non certo lo dice con gli stati visti. Le funzioni sono in `stampa-raw-coda.ps1`, provate senza stampante da `tests\stampa-raw-coda.tests.ps1`.
-- **Stati dell'etichettatrice:** `pronta` solo dopo un'etichetta uscita dalla coda (in anteprima: cartella dei modelli leggibile); `da-verificare` prima della prima etichetta; `non-raggiungibile` se l'ultima è rimasta in coda o se un'etichetta del ponte può essere ancora ferma lì (avviso fisso finché la coda non è senza lavori del ponte); `errore` per gli altri problemi.
+- **Coda di Windows** (dal ponte 1.4.1, rivista nell'1.4.2 e nell'1.4.3): dopo l'invio l'etichetta deve uscire dalla coda entro `printer.queueWaitMs` (15 s). Se resta, si toglie e si rilegge la coda per confermarlo; un esito non certo lo dice con gli stati visti. Le funzioni sono in `stampa-raw-coda.ps1`, provate senza stampante da `tests\stampa-raw-coda.tests.ps1`.
+- **Stati dell'etichettatrice:** `pronta` solo dopo un'etichetta uscita dalla coda (in anteprima: cartella dei modelli leggibile); `da-verificare` prima della prima etichetta; `non-raggiungibile` se l'ultima è rimasta in coda o se un'etichetta del ponte può essere ancora ferma lì. Quest'ultimo è un avviso fisso, dal ponte 1.4.3 anche in anteprima e anche in `STATO-PONTE.cmd`, e resta finché un controllo della coda non la trova senza lavori del ponte. `errore` per gli altri problemi, compresa un'etichetta sparita dalla coda senza rimozione confermata (forse stampata in ritardo: controllare l'applicatore). Esito `incerta` dell'ultima etichetta: non si sa se è uscita, si guarda l'applicatore prima di ristamparla. Il controllo di stato gira a ogni ciclo, anche con il gestionale non raggiungibile, mai durante un invio.
 - **Arresto:** il ponte aspetta la fine dell'invio in corso (circa un minuto al massimo) prima di chiudersi.
 - **Cambiare il blocco printer:** `IMPOSTA-ETICHETTATRICE.cmd anteprima` (o `spenta`, `automatica`) cambia solo quel blocco di `ponte.local.json`, con una copia del file di prima e il controllo delle regole del ponte; poi si riavvia il ponte (`docs/ETICHETTE-ZEBRA.md`, «Come si cambia e si riavvia il ponte»). Il ponte legge `ponte.local.json` anche se salvato con il BOM.
 - **Catalogo:** un modello con impostazioni della stampante (blocco 1) diverse dagli altri, per esempio con il nastro, diventa «bloccata».
@@ -139,7 +139,7 @@ Piano e decisioni in `docs/ETICHETTE-ZEBRA.md`. **La stampa è spenta**: senza i
 
 1. Entro 30 secondi `STATO-PONTE.cmd` mostra il ponte aggiornato e nel gestionale (Configurazione → Dispositivi) il PC di linea è «Attivo».
 2. Riavviare il PC e accedere: entro un minuto di nuovo «Attivo», senza aprire nulla a mano.
-3. Da una finestra nera `taskkill /F /IM node.exe`: entro circa 60 secondi il ponte riparte da solo (riga «nuovo tentativo» nel log di avvio).
+3. Da PowerShell, solo il `node` del ponte (mai `taskkill /IM node.exe`, che ferma anche altri programmi Node): `Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -like '*service.mjs*--impianto*' } | ForEach-Object { Stop-Process -Id $_.ProcessId }`. Entro circa 60 secondi il ponte riparte da solo (riga «nuovo tentativo» nel log di avvio). Con la stampa delle etichette accesa: prima interruttore spento e 1 minuto di attesa, dopo controllo della coda (docs/ETICHETTE-ZEBRA.md, «Come si cambia e si riavvia il ponte»).
 4. Un doppio clic su `AVVIA-SERVIZIO-IMPIANTO.cmd` mentre il ponte automatico è attivo viene rifiutato con «Servizio già in esecuzione»: corretto.
 
 ## PC della linea: impostazioni consigliate

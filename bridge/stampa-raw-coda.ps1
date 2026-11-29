@@ -10,6 +10,8 @@
 
 $StatiErroreCoda = 'Error|Offline|PaperOut|PaperJam|UserIntervention|Blocked|Deleting|Paused|Restart'
 $StatiStampato = 'Printed|Complete'
+# Separatore degli stati visti: JobStatus di Windows unisce gia' i suoi flag con ", ", quindi qui si usa " | ".
+$SeparatoreStati = ' | '
 
 function Add-StatoVisto([System.Collections.Generic.List[string]]$Elenco, [string]$Stato) {
   if ($Stato -and -not $Elenco.Contains($Stato)) { $Elenco.Add($Stato) }
@@ -18,7 +20,7 @@ function Add-StatoVisto([System.Collections.Generic.List[string]]$Elenco, [strin
 # Attenzione: in PowerShell i nomi delle variabili non distinguono maiuscole e minuscole ($ora e' $Ora).
 # Le funzioni ricevono come blocchi lettura e rimozione della coda, orologio in millisecondi e pausa: niente GetNewClosure,
 # i blocchi del chiamante vedono le sue variabili.
-# Esito: uscita | incerto | tolta | non-confermata | non-tolta | uscita-tardi | non-leggibile
+# Esito: uscita | incerto | tolta | tolta-incerta | non-confermata | non-tolta | uscita-tardi | non-leggibile
 function Wait-UscitaLavoro {
   param(
     [int]$JobId, [int]$AttesaSecondi, [int]$ConfermaSecondi = 5,
@@ -48,7 +50,7 @@ function Wait-UscitaLavoro {
   if (-not $presente) {
     $errori = @($stati | Where-Object { $_ -match $StatiErroreCoda -or $_ -eq 'lettura non riuscita' })
     $esito = if ($errori.Count -eq 0) { 'uscita' } else { 'incerto' }
-    return [pscustomobject]@{ Esito = $esito; Secondi = $secondi; Stati = ($stati -join ', ') }
+    return [pscustomobject]@{ Esito = $esito; Secondi = $secondi; Stati = ($stati -join $SeparatoreStati) }
   }
   # Ancora in coda (o coda non leggibile) alla scadenza: si toglie e si controlla che sia davvero sparito.
   $tolto = $true
@@ -70,33 +72,41 @@ function Wait-UscitaLavoro {
   }
   if (-not $lettoDopo) { $esito = 'non-leggibile' }
   elseif ($sparito -and $tolto -and -not $letturaFallita) { $esito = 'tolta' }
+  elseif ($sparito -and $tolto) { $esito = 'tolta-incerta' }
   elseif ($sparito) { $esito = 'uscita-tardi' }
   elseif ($tolto) { $esito = 'non-confermata' }
   else { $esito = 'non-tolta' }
-  return [pscustomobject]@{ Esito = $esito; Secondi = $secondi; Stati = ($stati -join ', '); Ultimo = $ultimo }
+  return [pscustomobject]@{ Esito = $esito; Secondi = $secondi; Stati = ($stati -join $SeparatoreStati); Ultimo = $ultimo }
 }
 
-# Lavori del ponte (dal nome del documento) rimasti in coda oltre il limite: si tolgono e si conta quanti sono spariti davvero.
+# Lavori del ponte (dal nome del documento) rimasti in coda oltre il limite: si tolgono e si guarda, per ogni Id,
+# se la rimozione e' riuscita e se il lavoro e' sparito davvero.
+#   Tolte    = rimozione riuscita e lavoro sparito (non stampate)
+#   Incerte  = rimozione non riuscita ma lavoro sparito: forse stampate in ritardo
+#   Rimaste  = ancora in coda (o coda non leggibile)
 function Remove-LavoriPonte {
   param(
     [object[]]$Vecchi, [int]$ConfermaSecondi = 5,
     [scriptblock]$Leggi, [scriptblock]$Togli, [scriptblock]$Ora, [scriptblock]$Pausa
   )
   $ids = @($Vecchi | ForEach-Object { $_.Id })
-  foreach ($id in $ids) { try { & $Togli $id } catch { } }
+  $riusciti = @{}
+  foreach ($id in $ids) { $riusciti[$id] = $true; try { & $Togli $id } catch { $riusciti[$id] = $false } }
   $t1 = [double](& $Ora)
-  $rimasti = $ids.Count
+  $presenti = $ids
   $letto = $false
   while ($true) {
     try {
       $correnti = @(& $Leggi)
       $letto = $true
-      $rimasti = @($ids | Where-Object { $cercato = $_; @($correnti | Where-Object { $_.Id -eq $cercato }).Count -gt 0 }).Count
-      if ($rimasti -eq 0) { break }
+      $presenti = @($ids | Where-Object { $cercato = $_; @($correnti | Where-Object { $_.Id -eq $cercato }).Count -gt 0 })
+      if ($presenti.Count -eq 0) { break }
     } catch { }
     if ((([double](& $Ora)) - $t1) -ge ($ConfermaSecondi * 1000)) { break }
     & $Pausa
   }
-  if (-not $letto) { $rimasti = $ids.Count }
-  return [pscustomobject]@{ Tolte = ($ids.Count - $rimasti); Rimaste = $rimasti }
+  if (-not $letto) { $presenti = $ids }
+  $spariti = @($ids | Where-Object { $presenti -notcontains $_ })
+  $tolte = @($spariti | Where-Object { $riusciti[$_] }).Count
+  return [pscustomobject]@{ Tolte = $tolte; Incerte = ($spariti.Count - $tolte); Rimaste = $presenti.Count }
 }

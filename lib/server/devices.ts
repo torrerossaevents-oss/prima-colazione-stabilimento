@@ -57,7 +57,9 @@ function cleanPrinter(value: unknown): PrinterStatus | null {
     mode: oneOf(v.mode, ['spenta', 'anteprima', 'automatica']), state: oneOf(v.state, ['pronta', 'da-verificare', 'non-raggiungibile', 'errore', 'in-verifica']), message: str(v.message, 200),
     templates: typeof v.templates === 'number' && Number.isSafeInteger(v.templates) && v.templates >= 0 ? v.templates : null,
     lastSentAt: when(v.lastSentAt),
-    lastJob: job ? { id: str(job.id, 100), at: when(job.at), result: oneOf(job.result, ['inviata', 'anteprima', 'errore', 'scaduta']), message: str(job.message, 200), lotText: str(job.lotText, 10), ident: str(job.ident, 30) } : null,
+    // Etichetta del ponte forse ferma nella coda di Windows (dal ponte 1.4.3): solo l'ora.
+    queueSuspect: v.queueSuspect && typeof v.queueSuspect === 'object' ? { at: when((v.queueSuspect as Record<string, unknown>).at) } : null,
+    lastJob: job ? { id: str(job.id, 100), at: when(job.at), result: oneOf(job.result, ['inviata', 'anteprima', 'errore', 'scaduta', 'incerta']), message: str(job.message, 200), lotText: str(job.lotText, 10), ident: str(job.ident, 30) } : null,
   };
 }
 export async function recordHeartbeat(db: D1Database, deviceId: string, body: Record<string, unknown>) {

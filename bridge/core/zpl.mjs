@@ -154,9 +154,13 @@ export function analyzeTemplate(text) {
     const inline = all.filter(f => /^IDENT\.?:?\s+\S/i.test(f.data.trim()));
     if (inline.length === 1) ident = { ...inline[0], inline: true }; else problems.push(`Scritta IDENT. trovata ${identLabel.length + inline.length} volte (attesa 1).`);
   }
+  // Spostamento dell'orologio secondario (^SO2,mesi,giorni,anni,…): la durata che oggi stampa la Zebra.
+  const so = tokens.filter(t => t.cmd === 'SO').map(t => String(t.params ?? '').split(',').map(v => Number(v.trim())));
+  const clockOffset = so.length === 1 && so[0][0] === 2 && so[0].slice(1, 4).every(Number.isFinite)
+    ? { months: so[0][1] + 12 * so[0][3], days: so[0][2] } : null;
   return {
     ok: problems.length === 0, problems, settingsBlocks: settings.length, label,
-    lot: lot[0] ?? null, expiry, ident,
+    lot: lot[0] ?? null, expiry, ident, clockOffset,
     bytes: Buffer.byteLength(label, 'utf8'),
     mm: tokens.filter(t => t.cmd === 'MM').map(t => t.params),
   };

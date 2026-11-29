@@ -299,3 +299,57 @@ test('rifiutata e poi non stampata dopo l’invio: due allarmi, l’ultimo dice 
   assert.match(alarms[0], /Si riprova/); assert.doesNotMatch(alarms[1], /Si riprova/);
   assert.equal(n, 2, 'dopo l’invio non si riprova');
 });
+
+test('1.4.3: avviso fisso anche in anteprima, tolto solo da una lettura senza lavori del ponte', async t => {
+  let stato = 'NON PRONTA: stato Normal, lavori in coda 1, lavori del ponte 1'; const calls = [];
+  const sender = async ({ action }) => { calls.push(action); return action === 'Stato' ? { ok: true, message: stato } : { ok: true, message: 'INVIATA' }; };
+  const { sim } = await setup(t, { sender, mode: 'anteprima' });
+  sim.service.store.setState('labelQueueSuspect', { id: 'S1:1', at: new Date().toISOString() });
+  sim.restart(); await sim.cycle(1, 1100); await settle();
+  let st = sim.service.printer.status();
+  assert.equal(st.state, 'non-raggiungibile'); assert.ok(st.queueSuspect, 'avviso anche in anteprima');
+  assert.ok(calls.includes('Stato'), 'in anteprima con l’avviso si legge la coda');
+  stato = 'NON PRONTA: stato Normal, lavori in coda 1, lavori del ponte 0';
+  await sim.cycle(1, 61_000); await settle();
+  st = sim.service.printer.status();
+  assert.deepEqual([st.state, st.queueSuspect], ['pronta', null]);
+  assert.ok(!calls.includes('Invia'), 'in anteprima nessun invio');
+});
+
+test('1.4.3: controllo di stato anche con il gestionale giù, mai durante un invio; etichetta sparita senza conferma = avviso «in ritardo»', async t => {
+  let release; let during = 0; let busyNow = false;
+  const sender = async ({ action }) => {
+    if (action === 'Stato') { if (busyNow) during++; return { ok: true, message: 'NON PRONTA: ESITO INCERTO: 1 etichette del ponte sparite dalla coda senza conferma della rimozione: forse stampate in ritardo, controllare l\'etichetta sull\'applicatore; lavori del ponte 0' }; }
+    busyNow = true; await new Promise(r => { release = r; }); busyNow = false;
+    return { ok: true, message: 'INVIATA 900 byte, uscita dalla coda in 1 s (stati: Printing)' };
+  };
+  const { sim, log } = await setup(t, { sender });
+  sim.gestionale.openSession({ id: 'S1', productCode: 'C1', lotCode: '261128', startedAt: new Date(sim.clock.t).toISOString(), label: label(sim, job(sim, 1)) });
+  await sim.cycle(1, 1100); await new Promise(r => setTimeout(r, 30));
+  await sim.cycle(1, 61_000); await new Promise(r => setTimeout(r, 30));
+  assert.equal(during, 0, 'nessun controllo di stato mentre l’invio aspetta la coda');
+  release(); await settle();
+  assert.equal(sim.service.printer.status().lastJob.result, 'inviata');
+  // Gestionale giù: il controllo di stato gira lo stesso.
+  sim.gestionale.offline = true;
+  await sim.cycle(1, 61_000); await settle();
+  const st = sim.service.printer.status();
+  assert.equal(st.state, 'errore'); assert.match(st.message, /forse stampata in ritardo/);
+  assert.match(log(), /forse stampata in ritardo/);
+});
+
+test('1.4.3: risposta non riconosciuta o esito incerto dopo l’invio = «incerta», con avviso fisso per la risposta strana', async t => {
+  let n = 0;
+  const sender = async ({ action }) => { if (action === 'Stato') return { ok: true, message: 'PRONTA' }; n++; return n === 1 ? { ok: true, message: 'qualcosa di strano' } : { ok: false, message: 'ERRORE: ESITO INCERTO: etichetta uscita dalla coda dopo stati di errore (stati: Error | Printing): controllare se e\' stampata prima di ristamparla.' }; };
+  const { sim, log } = await setup(t, { sender });
+  sim.gestionale.openSession({ id: 'S1', productCode: 'C1', lotCode: '261128', startedAt: new Date(sim.clock.t).toISOString(), label: label(sim, job(sim, 1)) });
+  await sim.cycle(1, 1100); await settle();
+  let st = sim.service.printer.status();
+  assert.deepEqual([st.lastJob.result, Boolean(st.queueSuspect)], ['incerta', true]);
+  sim.gestionale.activeSession.label = label(sim, job(sim, 2, '72'));
+  await sim.cycle(1, 1100); await settle();
+  st = sim.service.printer.status();
+  assert.equal(st.lastJob.result, 'incerta');
+  assert.match(log(), /esito incerto/);
+  assert.equal(n, 2, 'nessun nuovo tentativo dopo un esito incerto');
+});

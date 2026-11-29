@@ -35,7 +35,7 @@ Regole per tutto il collaudo: fermare gli arrivi e far uscire l'ultimo cartone p
 | Pulsante due volte | a fine lavorazione premere CHIUDI, poi di nuovo dopo 5 s | una sola chiusura; la seconda pressione viene ignorata | ☐ OK ☐ NO |
 | Cartone sotto le fotocellule | tenere premuto CHIUDI con un cartone che copre una fotocellula | il ponte aspetta: chiude solo 2 s dopo che le fotocellule sono libere | ☐ OK ☐ NO |
 | Internet staccato | durante una lavorazione staccare il cavo Internet del router; chiudere; riattaccare dopo qualche minuto | la chiusura arriva al gestionale dopo, una volta sola, con il numero giusto | ☐ OK ☐ NO |
-| Ponte riavviato | durante una lavorazione fermare il ponte e riavviarlo (o `taskkill /F /IM node.exe` con l'avvio automatico) | riprende la stessa lavorazione senza perdere cartoni | ☐ OK ☐ NO |
+| Ponte riavviato | durante una lavorazione fermare il ponte e riavviarlo (o, con l'avvio automatico, Stop-Process del solo `node` del ponte come in `bridge/README.md`; mai `taskkill /IM node.exe`) | riprende la stessa lavorazione senza perdere cartoni | ☐ OK ☐ NO |
 | LOGO! riavviato | durante una lavorazione spegnere e riaccendere il LOGO! | TOT non si azzera; la lavorazione continua oppure è «da verificare», mai numeri inventati | ☐ OK ☐ NO |
 
 ## 4. Punti aperti delle prime prove

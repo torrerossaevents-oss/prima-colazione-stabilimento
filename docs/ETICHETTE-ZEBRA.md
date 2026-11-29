@@ -1,6 +1,6 @@
 # Etichette Zebra automatiche (E2–E5): piano
 
-Bozza del 28/11/2026. Scritta dalla sessione cloud dopo il risultato di E1 mandato dalla sessione sul PC del reparto. **Nessun codice è ancora cambiato**: questo documento serve a decidere. Ogni pezzo diventerà una PR separata con test e prova nel browser.
+Nato come bozza il 28/11/2026, poi aggiornato a ogni PR: i pezzi E2–E4 sono fatti (PR 22-30). Per il PC del reparto contano le sezioni «Come si cambia e si riavvia il ponte sul PC del reparto» e «Prova finale (E5)». Il documento è anche nel pacchetto del ponte (`docs/ETICHETTE-ZEBRA.md`).
 
 ## Cosa è già stato verificato (E1, PC del reparto)
 

@@ -10,11 +10,18 @@ if /I "%modo%"=="spenta" (
   node "bridge\imposta-etichettatrice.mjs" --modo spenta
   goto :end
 )
+set "cartella="
+set "coda="
 set /p "cartella=Cartella dei modelli .zpl (Invio = quella di prima): "
 set /p "coda=Coda di Windows (Invio = quella di prima): "
+rem Virgolette tolte; barra finale tolta (con \" Windows unirebbe la cartella alla coda).
+if defined cartella set "cartella=%cartella:"=%"
+if defined cartella if "%cartella:~-1%"=="\" set "cartella=%cartella:~0,-1%"
+if defined cartella if "%cartella:~-1%"=="/" set "cartella=%cartella:~0,-1%"
+if defined coda set "coda=%coda:"=%"
 set "args=--modo %modo%"
-if not "%cartella%"=="" set args=%args% --cartella "%cartella%"
-if not "%coda%"=="" set args=%args% --coda "%coda%"
+if defined cartella set args=%args% --cartella "%cartella%"
+if defined coda set args=%args% --coda "%coda%"
 node "bridge\imposta-etichettatrice.mjs" %args%
 :end
 echo.

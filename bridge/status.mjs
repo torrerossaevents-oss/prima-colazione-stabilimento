@@ -26,6 +26,11 @@ try {
   console.log(`Gestionale raggiungibile: ${yes(s.gestionale.raggiungibile)}; ultimo contatto ${s.gestionale.ultimoContatto ?? 'n.d.'}${s.gestionale.tokenRifiutato ? '; TOKEN RIFIUTATO (401)' : ''}${s.gestionale.errore ? `; errore: ${s.gestionale.errore}` : ''}`);
   console.log(s.lavorazione ? `Lavorazione seguita: ${s.lavorazione.id} (${s.lavorazione.stato}), ${s.lavorazione.cartoni} cartoni${s.lavorazione.anomalie.length ? `, anomalie: ${s.lavorazione.anomalie.join(', ')}` : ''}` : 'Nessuna lavorazione seguita.');
   console.log(`Eventi: ${s.coda['in-coda']} in coda, ${s.coda.confermato} confermati, ${s.coda['da-verificare']} da verificare.`);
+  if (s.etichettatrice) {
+    const e = s.etichettatrice;
+    console.log(`Etichettatrice: ${e.modalita}${e.stato ? `, ${e.stato}` : ''}${e.messaggio ? ` — ${e.messaggio}` : ''}`);
+    if (e.etichettaFermaInCoda) console.log('ATTENZIONE: un’etichetta del ponte può essere ferma nella coda di Windows: toglierla prima di accendere la Zebra.');
+  }
   console.log(`Scritture sul LOGO!: ${s.scrittureAbilitate ? 'abilitate' : 'disabilitate'}. Ultimo heartbeat inviato: ${s.ultimoHeartbeatInviato ?? 'n.d.'}`);
   console.log(`Log: ${join(dataDir, 'log', 'ponte.log')}`);
 } catch (error) {
