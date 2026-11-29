@@ -233,3 +233,25 @@ test('«forse stampata in ritardo» solo per un invio partito e non più nuovo d
     assert.equal(l.tone, 'bad', l.text);
   }
 });
+
+test('«NON RIPROVA:» (proposta del ponte 1.4.6): il ponte non la riprova, riga rossa subito; senza il prefisso non cambia niente', () => {
+  const s = running(); const run = activeSession(s)!; const due = labelJobDue(s, run.label)!;
+  const cause = 'il modello sul PC è diverso da quello del catalogo: rifare il catalogo';
+  const p = printer({}, { id: due.id, result: 'errore', message: 'NON RIPROVA: ' + cause });
+  // Prima della scadenza dell'invio, anche con il ponte muto: il ponte l'ha segnata fatta e non la stamperà.
+  for (const silent of [false, true]) {
+    assert.deepEqual(labelProgress(run.label!, run, s, p, BEFORE, true, silent), { text: `etichetta NON stampata (${cause}): il ponte non la riprova. Stamparla da ZebraDesigner (IDENT. 63/1) e avvisare l’amministrazione.`, tone: 'bad' });
+  }
+  assert.equal(labelRetrying(p.lastJob, due, BEFORE, AUTO), false);
+  assert.deepEqual(lastJobView(p.lastJob!, due, BEFORE, AUTO), { text: 'non partita, non stampata', tone: 'bad' });
+  // Con un'etichetta del ponte forse ferma in coda: la frase della coda, sempre rossa.
+  const q = labelProgress(run.label!, run, s, printer({ queueSuspect: { at: NOW } }, { id: due.id, result: 'errore', message: 'NON RIPROVA: ' + ENOENT }), BEFORE, true);
+  assert.equal(q.tone, 'bad');
+  assert.ok(q.text.startsWith(`etichetta NON stampata (${ENOENT}): il ponte non la riprova.`) && q.text.endsWith(QUEUE_SUSPECT_TEXT), q.text);
+  // Solo all'inizio del messaggio: i messaggi dei ponti 1.4.4 e 1.4.5 restano «il ponte riprova».
+  for (const message of [cause, 'RIFIUTATA: coda occupata', 'RIFIUTATA: NON RIPROVA: testo nel mezzo']) {
+    const r = printer({}, { id: due.id, result: 'errore', message });
+    assert.equal(labelRetrying(r.lastJob, due, BEFORE, AUTO), true, message);
+    assert.match(labelProgress(run.label!, run, s, r, BEFORE, true).text, /il ponte riprova da solo fino alle/);
+  }
+});

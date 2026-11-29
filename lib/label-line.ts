@@ -29,7 +29,12 @@ export function hhmm(v: string): string {
  * valido, composizione), registrati come «errore». Non si riprovano gli esiti dopo l'invio: «NON RAGGIUNGIBILE» (tolta o
  * ferma in coda) ed «ESITO INCERTO».
  */
-const refusedJob = (job: PrinterJob | null | undefined) => Boolean(job && job.result === 'errore' && !/NON RAGGIUNGIBILE|ESITO INCERTO|CODA BLOCCATA/.test(job.message ?? ''));
+const refusedJob = (job: PrinterJob | null | undefined) => Boolean(job && job.result === 'errore' && !notRetried(job) && !/NON RAGGIUNGIBILE|ESITO INCERTO|CODA BLOCCATA/.test(job.message ?? ''));
+/**
+ * Errore prima dell'invio che il ponte segna fatto e non riprova (proposta del ponte 1.4.6, non approvata da Teo): solo i
+ * messaggi che iniziano con «NON RIPROVA:». I ponti 1.4.4 e 1.4.5 non li scrivono mai, quindi con loro non cambia niente.
+ */
+const notRetried = (job: PrinterJob) => job.result === 'errore' && /^NON RIPROVA:/.test(job.message ?? '');
 const pastDeadline = (serverTime: string | null | undefined, notAfter: string) => Boolean(serverTime && Date.parse(serverTime) > Date.parse(notAfter));
 /** Causa dell'errore come la scrive il ponte (al massimo 200 caratteri), senza il prefisso. */
 const causeOf = (job: PrinterJob) => (job.message ?? '').replace(/^(?:RIFIUTATA|ERRORE):\s*/, '').slice(0, 200);
@@ -48,6 +53,7 @@ export function lastJobView(job: PrinterJob, due: LabelJob | null | undefined, s
   const retrying = labelRetrying(job, due, serverTime, mode);
   const text = job.result === 'inviata' ? 'inviata' : job.result === 'anteprima' ? 'anteprima, non stampata' : job.result === 'scaduta' ? 'scaduta, non stampata'
     : refusedJob(job) ? (retrying ? 'non ancora partita, il ponte riprova' : 'non partita, non stampata')
+    : notRetried(job) ? 'non partita, non stampata'
     : job.result === 'incerta' ? 'esito incerto, guardare l’applicatore' : 'non inviata';
   const tone = job.result === 'inviata' || job.result === 'anteprima' ? '' : retrying || job.result === 'incerta' ? 'warn' : 'bad';
   return { text, tone };
@@ -90,6 +96,8 @@ export function labelProgress(label: SessionLabel, session: Session, state: Stat
       if (printer?.queueSuspect && /^RIFIUTATA:/.test(last.message ?? '')) return { text: `etichetta non ancora partita: un’etichetta del ponte è ferma nella coda di Windows. Toglierla (Annulla) e accendere la Zebra solo quando nella coda non resta nessun lavoro del ponte, neanche «Eliminazione in corso»: il ponte riprova da solo fino alle ${until}. Non stamparla da ZebraDesigner prima di quell’ora, a meno che non si spenga la stampa automatica in Configurazione.`, tone: 'amber' };
       return q({ text: `etichetta non ancora partita (${causeOf(last)}): il ponte riprova da solo fino alle ${until}, poi stamparla da ZebraDesigner.`, tone: 'amber' });
     }
+    // «NON RIPROVA:»: il ponte ha segnato fatto questo invio e non lo stamperà più; si stampa subito e si avvisa l'amministrazione.
+    if (notRetried(last)) return q({ text: `etichetta NON stampata (${(last.message ?? '').replace(/^NON RIPROVA:\s*/, '').slice(0, 200)}): il ponte non la riprova. Stamparla da ZebraDesigner (IDENT. ${expected.ident}) e avvisare l’amministrazione.`, tone: 'bad' });
     // Rifiutata con il ponte in anteprima o spento sul PC: il ponte non la stamperà, si stampa da ZebraDesigner.
     if (refusedJob(last) && printer && printer.mode !== 'automatica') return q({ text: `stampa del ponte ${printer.mode === 'anteprima' ? 'in anteprima' : 'spenta'} sul PC: stampare da ZebraDesigner (IDENT. ${expected.ident}).`, tone: 'amber' });
     // Etichetta mandata alla coda e sparita senza rimozione confermata (lateWarning): forse stampata in ritardo. Solo per un
