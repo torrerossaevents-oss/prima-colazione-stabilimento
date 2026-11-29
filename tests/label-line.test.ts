@@ -6,7 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { activeSession, applyAction, initialState, labelJobDue, type Action, type LabelTemplate, type State } from '../lib/domain.ts';
-import { LATE_WARNING_TEXT, QUEUE_SILENT_TEXT, QUEUE_SUSPECT_TEXT, SWITCHED_OFF_TEXT, hhmm, labelProgress, labelRetrying, lastJobView, lateWarningText, sessionLabelLine, switchOnWarning } from '../lib/label-line.ts';
+import { LATE_WARNING_TEXT, QUEUE_SILENT_TEXT, QUEUE_SUSPECT_TEXT, SWITCHED_OFF_TEXT, hhmm, labelProgress, labelRetrying, confirmNow, lastJobView, lateWarningText, sessionLabelLine, switchOnWarning } from '../lib/label-line.ts';
 import type { LivePrinter } from '../lib/live.ts';
 import { loadRoute, setEnv, sqliteDb } from './helpers/d1.ts';
 
@@ -416,6 +416,13 @@ test('conferma dell’accensione: solo con un invio che tornerebbe valido, sull�
   const mism = act(closed, { type: 'production.start', code: 'C1', operator: 'Operatore prova', ident: 'G1', counting: 'device', labelId: 'prova-cornetto', labelFileSha256: 'c'.repeat(64) });
   assert.equal(activeSession(mism)!.label!.auto, false);
   assert.equal(switchOnWarning(mism, before), '');
-  // Decide solo l'ora passata (quella del server se c'è): un browser avanti non conta.
-  assert.notEqual(switchOnWarning(off, before), '');
+  // Ora del server se valida, altrimenti del browser (confirmNow), come la usa la conferma in Configurazione.
+  assert.notEqual(switchOnWarning(off, confirmNow(BEFORE, after)), '', 'browser dopo notAfter, server prima: avviso');
+  assert.equal(switchOnWarning(off, confirmNow(AFTER, before)), '', 'browser prima di notAfter, server dopo: niente avviso');
+  for (const bad of [null, undefined, '', 'non è un’ora']) {
+    assert.equal(confirmNow(bad, before), before, String(bad));
+    assert.notEqual(switchOnWarning(off, confirmNow(bad, before)), '', `senza ora del server valida (${String(bad)}): browser`);
+    assert.equal(switchOnWarning(off, confirmNow(bad, after)), '', `senza ora del server valida (${String(bad)}): browser dopo`);
+  }
+  assert.equal(confirmNow(BEFORE, after), before);
 });

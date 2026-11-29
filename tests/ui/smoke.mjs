@@ -413,6 +413,8 @@ log('area di carico della produzione scelta in Configurazione');
   // 40h (S3, rilettura). Spegnimento arrivato al server con la risposta persa e rilettura riuscita: l'accensione in sospeso si chiude.
   {
     await pendingOn();
+    // Il messaggio «spenta» di 40g (dura 4,5 s) deve essere sparito: quello che si aspetta qui è dello spegnimento nuovo.
+    await page.getByText('Stampa automatica delle etichette spenta').first().waitFor({ state: 'hidden', timeout: 6_000 });
     let first = true;
     await page.route('**/api/workspace', async r => { if (r.request().method() !== 'POST' || !first) return r.continue(); first = false; await r.fetch(); await r.abort('connectionreset'); });
     await box().click();
@@ -477,14 +479,16 @@ log('area di carico della produzione scelta in Configurazione');
     log('verifica salvata mentre «Ripeti» è in corso e poi interrotto: il riquadro resta; «Aggiorna dati» lo chiude con «Salvato»');
   }
   // 40k (S1). Verifica automatica con la ricevuta trattenuta; intanto pagina aggiornata e spegnimento riuscito (l'accensione
-  //      in sospeso si chiude). La ricevuta arriva dopo con un errore: niente «da verificare» né messaggio d'errore.
-  {
+  //      in sospeso si chiude). La ricevuta arriva dopo con un errore (503 con JSON, poi connessione interrotta): niente
+  //      «Da verificare» nel chip in alto né messaggio d'errore.
+  const saveChip = page.locator('.topbar-right [role=status]');
+  for (const variant of ['503', 'interrotta']) {
     let first = true;
     await page.route('**/api/workspace', async r => { if (r.request().method() !== 'POST' || !first) return r.continue(); first = false; await r.fetch(); await r.abort('connectionreset'); });
     let releaseReceipt; const receiptGate = new Promise(x => { releaseReceipt = x; });
     let receiptSeen; const receiptArrived = new Promise(x => { receiptSeen = x; });
     let receiptSent; const receiptDone = new Promise(x => { receiptSent = x; });
-    await page.route('**/api/workspace/receipt**', async r => { if (r.request().method() !== 'GET') return r.continue(); receiptSeen(); await receiptGate; await r.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"Ricevuta PROVA non disponibile."}' }); receiptSent(); });
+    await page.route('**/api/workspace/receipt**', async r => { if (r.request().method() !== 'GET') return r.continue(); receiptSeen(); await receiptGate; if (variant === '503') await r.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"Ricevuta PROVA non disponibile."}' }); else await r.abort('connectionreset'); receiptSent(); });
     page.once('dialog', d => void d.accept()); await box().click();
     await receiptArrived;
     await page.unroute('**/api/workspace');
@@ -496,14 +500,15 @@ log('area di carico della produzione scelta in Configurazione');
     releaseReceipt(); await receiptDone; await page.waitForTimeout(500);
     const noTrace = async () => {
       assert.equal(await toVerify.count(), 0, 'niente «da verificare»');
-      assert.equal(await page.getByText(/Ricevuta PROVA non disponibile|Verifica dell’operazione sospesa non riuscita/).count(), 0, 'nessun messaggio d’errore della verifica vecchia');
+      assert.match(await saveChip.innerText(), /^Salvato/, `chip in alto «Salvato», non «Da verificare» (${variant})`);
+      assert.equal(await page.getByText(/Ricevuta PROVA non disponibile|Verifica dell’operazione sospesa non riuscita|Connessione al server non riuscita/).count(), 0, 'nessun messaggio d’errore della verifica vecchia');
       assert.equal(await verifyButton().count(), 0);
     };
     await noTrace();
     await page.unroute('**/api/workspace/receipt**');
     await page.getByRole('button', { name: 'Aggiorna dati' }).click(); await page.waitForTimeout(500);
     await noTrace();
-    log('ricevuta trattenuta e arrivata con un errore dopo lo spegnimento riuscito: nessuna traccia, anche dopo «Aggiorna dati»');
+    log(`ricevuta trattenuta e arrivata con un errore (${variant}) dopo lo spegnimento riuscito: nessuna traccia, chip «Salvato», anche dopo «Aggiorna dati»`);
   }
   // 42. Una lettura partita prima dello spegnimento e arrivata dopo non riaccende la casella.
   page.once('dialog', d => void d.accept()); await box().click();

@@ -472,13 +472,15 @@ Dal ricontrollo su `f71934a`, la parte del gestionale (L1-L4, R37-INTERRUTTORE-3
 
 ## Gestionale: etichette dopo il quinto ricontrollo del PC reparto (29/11/2026)
 
-Dal ricontrollo su `067eb2f`, solo le parti fuori dallo ZIP; le altre (frase della guida sull'avviso vecchio, orologio del PC, ora dell'invio nella guida, testi del contratto) aspettano la versione 1.4.8 del ponte, dopo le misure di E5. Lo ZIP del ponte 1.4.6 non cambia.
+Dal ricontrollo su `067eb2f`, solo le parti fuori dallo ZIP. Lo ZIP del ponte 1.4.6 non cambia.
+- **Prossima versione del ponte (1.4.8, una sola, primo numero libero: la 1.4.7 è del ramo della proposta F1):** P2 (frase della guida sull'avviso «forse stampata in ritardo» che resta 30 minuti, con l'ora), NUOVO-L6-OROLOGIO (riquadro «Etichettatrice» con l'orologio del PC indietro), P8 (dove leggere l'ora dell'invio prima di riaccendere), P9 (testo del contratto per «Superata…»), P10 (la guida non accetta più un ponte 1.4.5), NUOVO-GUIDA-DATI-PROVE (modello «ok» o «avviso» dopo l'import); insieme alla regola degli stati (F13) e a C15, dopo le misure dei passi 5b e 6 di E5 e prima del passo 8. Nessuno ZIP solo per uno di questi.
 - **Avviso «forse stampata in ritardo»** sulla Linea con l'ora dell'avviso (ora italiana, con i secondi) e «resta 30 minuti, anche dopo un'etichetta uscita»: dal ponte 1.4.6 è l'ora a dire se l'avviso è nuovo (il riquadro «Etichettatrice» torna «Pronta»).
 - **Ore scritte per eccesso al minuto** («fino alle», «non prima delle»): un invio che scade alle 09:10:37 si scrive 09:11.
 - **Stampa spenta con il ponte muto**: la riga dice di guardare l'applicatore (IDENT. e lotto) dopo 2 minuti, perché «Ultima etichetta» non si vede; con un catalogo cambiato dopo lo spegnimento niente «Non riaccendere…» (riaccesa, l'invio non ripartirebbe).
 - **Conferma dell'accensione** calcolata con l'ora del server (quella della Linea) se c'è.
 - **Operazioni in sospeso:** una verifica che arriva dopo la chiusura dell'operazione (per esempio dopo «Ripeti» o uno spegnimento riuscito) non cambia più niente.
-- **Prove:** `tests/label-line.test.ts` (ora per eccesso, avviso con l'ora, ponte muto, catalogo cambiato, IDENT. cambiato a stampa spenta, conferma); `tests/ui/smoke.mjs` con «già spenta» (409) e spegnimento con lettura in sospeso, verifica in volo durante «Ripeti» e una ricevuta che arriva dopo lo spegnimento, server letto dal Node invece di `waitForFunction` con funzioni asincrone.
+- **Non fatto:** LINEA-NOTAFTER-INVIO (facoltativa, conta dopo E5). Rischio: un invio partito poco prima di `notAfter` può durare fino a 60 s, quindi nei primi 2 minuti dopo `notAfter` la riga può già dire di stampare da ZebraDesigner mentre l'etichetta sta ancora uscendo (doppione se la si stampa a mano). Si fa con la 1.4.8.
+- **Prove:** `tests/label-line.test.ts` (ora per eccesso, avviso con l'ora, ponte muto, catalogo cambiato, IDENT. cambiato a stampa spenta, conferma e scelta dell'ora con `confirmNow`); `tests/ui/smoke.mjs` con «già spenta» (409) e spegnimento con lettura in sospeso, verifica in volo durante «Ripeti» e una ricevuta che arriva dopo lo spegnimento, server letto dal Node invece di `waitForFunction` con funzioni asincrone.
 
 ## Prossimo passo
 

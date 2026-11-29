@@ -3,7 +3,7 @@
 import { useState, type FormEvent } from 'react';
 import { Check, PackageCheck } from 'lucide-react';
 import { knownAreas, productionArea, type Settings, type State } from '../lib/domain';
-import { switchOnWarning } from '../lib/label-line';
+import { confirmNow, switchOnWarning } from '../lib/label-line';
 
 type SettingsInput = Omit<Settings, 'labelPrint'> & { labelPrint?: 'automatica' | 'spenta' };
 
@@ -30,8 +30,7 @@ export default function ProductionSettings({ state, canEdit, disabled, bridge = 
       const warn = bridgeReady ? '' : `\n\nATTENZIONE: il ponte collegato non è pronto per stampare (${!bridge ? 'nessun segnale negli ultimi 2 minuti' : `${bridge.version ? `versione ${bridge.version}` : 'versione non nota'}, etichettatrice ${bridge.printerMode ?? 'non configurata'}`}): le etichette non partirebbero, si stamperebbero da ZebraDesigner.`;
       // Lavorazione aperta con un invio ancora valido (L1, F17 aperta): riaccesa, il ponte può stampare lo stesso invio.
       // Ora del server (quella della pagina Linea) se c'è, altrimenti del browser.
-      const serverMs = serverTime ? Date.parse(serverTime) : NaN;
-      const warning = switchOnWarning(state, Number.isFinite(serverMs) ? serverMs : Date.now());
+      const warning = switchOnWarning(state, confirmNow(serverTime, Date.now()));
       const open = warning ? `\n\n${warning}` : '';
       if (!confirm('Accendere la stampa automatica delle etichette?\n\nSolo dopo la prova finale a linea ferma con il ponte 1.4.3 in modalità automatica. Da quel momento, all’avvio di una lavorazione contata dal ponte e a ogni cambio di IDENT., l’etichetta parte da sola verso l’etichettatrice.' + open + warn)) return;
     }
