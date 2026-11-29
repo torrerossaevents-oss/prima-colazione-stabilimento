@@ -1,6 +1,6 @@
 # App «Linea» per l'iPad della produzione
 
-Richiesta di Teo del 14/11/2026: un'app sull'iPad della linea che parte dalla foto (o dal file) dell'etichetta del cartone, ricava i dati e avvia la produzione.
+Richiesta di Teo del 14/11/2026: un'app sull'iPad della linea che parte dall'etichetta del cartone e avvia la produzione. Dal 28/11/2026 niente foto: vedi «Uso», punto 1.
 
 ## Che cos'è
 
@@ -11,25 +11,22 @@ Un'app web installabile, non un'app dell'App Store. Si trova all'indirizzo del g
 1. Apri **Safari** e vai su `https://<indirizzo del gestionale>/linea`.
 2. Entra con l'email autorizzata e il codice ricevuto via email.
 3. Tocca **Condividi** (il quadrato con la freccia), poi **Aggiungi alla schermata Home**, poi **Aggiungi**.
-4. Apri l'icona **Linea**. Alla prima lettura di un'etichetta l'iPad scarica il lettore (circa 13 MB, una volta sola).
+4. Apri l'icona **Linea**.
 
 ## Uso
 
 1. **Etichetta** (dal 28/11/2026, decisione di Teo: niente fotocamera).
    - Si sceglie **la cartella e poi l'etichetta**, come in ZebraDesigner. L'elenco viene dal catalogo importato in Configurazione → Modelli di etichetta, e compaiono solo le etichette abbinate a un articolo del gestionale.
-   - Oppure **«Carica il file dell'etichetta (.nlbl)»**: il file si riconosce dall'impronta (SHA-256) e l'etichetta si sceglie da sola.
+   - Oppure **«Carica il file dell'etichetta (.nlbl)»**: il file si riconosce dall'impronta (SHA-256).
+     - Una sola etichetta del catalogo con quell'impronta: si sceglie da sola; se vale per più articoli, si chiede per quale.
+     - Più etichette con quell'impronta: si sceglie la cartella giusta.
      - Con un'impronta diversa (file risalvato o cambiato) compaiono le etichette del catalogo con lo stesso nome, con cartella e articolo: si sceglie a mano, mai in automatico, anche se ce n'è una sola.
-     - Con una di quelle etichette, scelta dall'elenco, dalla cartella o con il codice, la lavorazione parte **senza stampa automatica** (l'impronta va al server, `labelFileSha256`, e la lavorazione porta `fileMismatch`): l'etichetta si stampa da ZebraDesigner e il catalogo va rifatto sul PC del reparto. Un'altra etichetta, o un altro file, toglie l'impronta.
+     - Con una di quelle etichette, scelta dall'elenco, dalla cartella o con il codice, la lavorazione parte **senza stampa automatica** (l'impronta va al server, `labelFileSha256`, e la lavorazione porta `fileMismatch`): l'etichetta si stampa da ZebraDesigner e il catalogo va rifatto sul PC del reparto.
+     - Un'altra etichetta (non omonima) parte con la stampa automatica normale. L'impronta però resta in memoria fino a un altro file, alla ricarica della pagina o all'avvio: se poi si torna su una delle omonime, la lavorazione parte di nuovo senza stampa automatica.
    - Oppure si scrive il **codice o l'EAN**.
    - Gli articoli nuovi li crea l'amministrazione nel catalogo del gestionale: dalla pagina Linea non si creano più dalla foto.
-2. **Calcolati in automatico**:
-   - peso del pezzo e peso netto: il peso nel nome («90g») vince sul testo letto male;
-   - durata in mesi, dalla differenza tra il lotto stampato (data di produzione AAMMGG) e la scadenza stampata;
-   - lotto e scadenza della nuova produzione (oggi AAMMGG, oggi + durata).
-3. **Articolo**:
-   - se c'è già nel catalogo (riconosciuto da EAN o codice), compare con l'anteprima dell'etichetta;
-   - se l'etichetta è diversa dalla scheda (EAN, pezzi, peso, durata), l'amministrazione la aggiorna con un tocco;
-   - se manca, l'amministrazione lo crea dai dati letti (unità CRT); il laboratorio vede un avviso.
+2. **Calcolati in automatico**: lotto e scadenza della nuova produzione (oggi AAMMGG, oggi + durata della scheda, 12 mesi se non indicata), oppure il lotto dell'ultimo giorno di produzione entro 7 giorni con «continua il lotto».
+3. **Articolo**: quello del gestionale abbinato all'etichetta (per codice). Superati il 28/11/2026, con la foto: peso e durata ricavati dal testo letto, aggiornamento della scheda e creazione dell'articolo dai dati letti.
 4. **Avvio**: operatore (ricordato sull'iPad), lotto e scadenza mostrati, «Avvia produzione».
 5. **In lavorazione**:
    - contatore grande con +1, +5, +10 o un numero libero;
@@ -48,11 +45,12 @@ La stessa pagina `/linea` serve anche come schermo della linea sul PC del repart
   - **ultimo segnale del ponte**, con l'ora e i secondi passati;
   - **eventi in coda**, solo se ce ne sono.
   - Se il ponte tace da più di 30 s compare la scritta rossa **«Ponte non risponde»**. Compare anche quando è il PC stesso a non raggiungere più il gestionale (rete, accesso scaduto): lo stato non resta fermo su «Sì».
-  - **Etichettatrice** e **Ultima etichetta**, con il ponte 1.4.0 o successivo. «Non ancora partita, il ponte riprova» compare solo se è l'invio ancora aperto della lavorazione e prima della sua scadenza (10 minuti, ora del server); altrimenti «non partita, non stampata», in rosso. La riga dell'etichetta nella lavorazione usa la stessa regola.
-  - Con il ponte 1.4.4, una riga ambra in più quando un'etichetta del ponte è sparita dalla coda senza conferma: «forse stampata in ritardo», controllare l'etichetta sull'applicatore.
+  - **Etichettatrice** e **Ultima etichetta**, con il ponte 1.4.0 o successivo. «Non ancora partita, il ponte riprova» compare solo con il ponte in stampa automatica sul PC, se è l'invio ancora aperto della lavorazione e prima della sua scadenza (10 minuti, ora del server); altrimenti «non partita, non stampata», in rosso (anche con il ponte in anteprima, che non stampa mai, con la stampa spenta in Configurazione o con la lavorazione chiusa). La riga dell'etichetta nella lavorazione usa la stessa regola; con il ponte in anteprima dice di stampare da ZebraDesigner.
+  - Con il ponte 1.4.4, una riga ambra in più quando un'etichetta del ponte è sparita dalla coda senza conferma: «forse stampata in ritardo», controllare l'etichetta sull'applicatore. La riga dell'etichetta lo ripete solo per un invio partito verso la coda (esito incerto o «NON RAGGIUNGIBILE») e non più nuovo dell'avviso, con l'IDENT. e il lotto da cercare sull'applicatore; un'etichetta scaduta, non partita o tolta dalla coda dopo l'avviso resta «NON stampata».
 - **Etichetta forse ferma nella coda di Windows** (avviso del ponte): ogni riga dell'etichetta aggiunge «toglierla e non accendere la Zebra finché c'è un lavoro del ponte, anche «Eliminazione in corso»», e una riga azzurra diventa ambra.
-  - Se intanto il ponte riprova lo stesso invio: toglierla (Annulla), poi accendere la Zebra; il ponte riprova da solo fino all'ora scritta. Non stamparla da ZebraDesigner prima di quell'ora, a meno di spegnere la stampa automatica in Configurazione.
-  - Con il ponte che non risponde resta la regola di Teo: non stamparla a mano prima dell'ora dell'invio. La riga dice solo di togliere l'etichetta ferma prima di accendere la Zebra.
+  - Se intanto il ponte riprova lo stesso invio perché la coda è occupata («RIFIUTATA»): toglierla (Annulla) e accendere la Zebra solo quando nella coda non resta nessun lavoro del ponte, neanche «Eliminazione in corso»; il ponte riprova da solo fino all'ora scritta. Non stamparla da ZebraDesigner prima di quell'ora, a meno di spegnere la stampa automatica in Configurazione.
+  - Con un altro errore prima dell'invio (file del modello mancante, modello diverso dal catalogo, nome non valido, composizione) la riga dice la causa, che il ponte riprova fino all'ora scritta, e aggiunge la frase della coda.
+  - Con il ponte che non risponde resta la regola di oggi, finché Teo non decide: non stamparla a mano prima dell'ora dell'invio. La riga dice solo di toglierla e di accendere la Zebra quando nella coda non resta nessun lavoro del ponte, neanche «Eliminazione in corso».
 - **Aggiornamento**:
   - con una lavorazione da fotocellule aperta si legge ogni **3 s**; il ponte manda un segnale ogni 6 s, quindi il numero arriva con al massimo ~9 s di ritardo;
   - senza lavorazione si legge ogni 10 s, solo per lo stato del ponte;
@@ -69,25 +67,23 @@ La stessa pagina `/linea` serve anche come schermo della linea sul PC del repart
 
 ## Dati e sicurezza
 
-- Foto e testo sono letti **sull'iPad** (`@zxing/library` per il codice a barre, `tesseract.js` con il modello italiano per il testo, entrambi Apache-2.0). I file del lettore sono serviti dal nostro dominio protetto (`/ocr`, copiati da `node_modules` a ogni compilazione da `scripts/copy-ocr-assets.mjs`). Nessun servizio esterno, nessuna foto salvata.
+- Niente foto dal 28/11/2026. Del file .nlbl l'iPad calcola solo l'impronta SHA-256: il file non va al server né a servizi esterni (al server va solo l'impronta, e solo quando non corrisponde al catalogo). Nessun servizio esterno.
 - Ogni operazione passa da `/api/workspace` con versione attesa e identificativo stabile. Una risposta persa lascia l'operazione «da verificare»: ripeterla non crea doppioni (ricevuta sul server).
 - Valgono i profili: creare o aggiornare articoli è dell'amministrazione; avvio, conteggio e chiusura anche del laboratorio.
 
 ## Limiti
 
-- La lettura dipende dalla foto: serve buona luce, etichetta intera e niente riflessi. I campi non letti restano vuoti con un avviso; niente viene inventato.
-- Come legge: immagine portata a 3000 px sul lato lungo, prima lettura in grigio con contrasto aumentato, seconda lettura a colori solo se manca qualche dato; i dati si uniscono campo per campo. Le parole tipiche delle etichette sbagliate di una lettera vengono corrette («orudo» → «crudo») e una dicitura già presente nel catalogo viene ripresa identica.
-- Sulla foto reale del Fagottino (16/11/2026), sia ridotta sia originale, l'app legge codice, descrizione articolo, dicitura in etichetta, EAN, pezzi, peso, lotto, scadenza e durata senza errori. L'IDENT. stampato viene ignorato.
-- I PDF non vengono letti: si carica una foto o un'immagine.
-- Non comanda la linea e non stampa etichette.
+- Superati il 28/11/2026: la lettura della foto dell'etichetta e i suoi limiti non valgono più per la pagina Linea (il lettore resta nel repository per la finestra di avvio del gestionale, vedi `STATO.md`).
+- Non comanda la linea. Con la stampa automatica accesa in Configurazione, l'avvio e il cambio di IDENT. preparano l'invio che il ponte manda alla Zebra.
 
 ## Verifiche
 
-- `tests/label-parse.test.ts`: testo dell'etichetta pulito, testo OCR reale della foto (con produttore e indirizzo sostituiti), errori tipici dell'OCR.
-- `tests/ui/linea.mjs`: su una vista da iPad (1180×820, tocco) prova questo percorso, con un'etichetta di prova generata dalla modalità prova (il lettore dal vivo con una fotocamera simulata che inquadra l'etichetta: riconoscimento, chiusura automatica, articolo pronto all'avvio):
-  1. immagine letta, con il codice a barre;
-  2. articolo creato;
-  3. avvio con lotto automatico;
-  4. +5 e +10;
+- `tests/label-line.test.ts`: righe dell'etichetta sulla Linea e riquadro «Ultima etichetta» (`lib/label-line.ts`), con i messaggi veri del ponte; regola fissa: mentre il ponte può ancora stampare lo stesso invio nessuna riga dice di stamparla subito.
+- `tests/ui/linea.mjs`, con un archivio vuoto e dati di prova inventati, su una vista da iPad (1180×820, tocco) e da PC del reparto (1600×900):
+  1-3. scelta dell'etichetta dalle cartelle, etichetta di più articoli, file .nlbl (impronta giusta e diversa), codice con due etichette;
+  4. avvio con lotto automatico, IDENT. cambiato durante la lavorazione, +5 e +10;
   5. chiusura con carico di 15 cartoni;
-  6. regola tipografica e pulsanti di almeno 44 px.
+  7. PC del reparto: stato del ponte, numeri grandi, ponte muto, chiusura dal ponte;
+  8. «Ultima chiusura» fissa, carico fatto e non fatto;
+  9. etichetta con la stampa automatica accesa: file .nlbl diverso, «il ponte riprova», etichetta ferma in coda, stampa spenta e riaccesa, ponte muto, «forse stampata in ritardo», lavorazione chiusa; alla fine (anche dopo un errore) la stampa automatica si rispegne e il dispositivo di prova si revoca.
+  Il punto 6 controlla la regola tipografica e i pulsanti di almeno 44 px.
