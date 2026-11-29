@@ -308,7 +308,7 @@ await browser.close();
     const job = r.label.jobs[0];
     const row = lp.locator('.ipad-run-head .ipad-alert');
     const lineStatus = lp.getByRole('region', { name: 'Stato del ponte' });
-    const box = name => lineStatus.locator('.line-status-grid > div', { hasText: name });
+    const box = name => lineStatus.locator('.line-status-grid > div').filter({ has: lp.locator('dt', { hasText: new RegExp(`^${name}$`) }) });
     const refused = { id: job.id, at: new Date().toISOString(), result: 'errore', message: 'RIFIUTATA: coda occupata', lotText: r.lotCode, ident: 'G2' };
     // Ora dell'ultima etichetta uscita: con la data se non è di oggi.
     sig = { sessionId: r.id, printer: { lastSentAt: new Date(Date.now() - 36 * 3_600_000).toISOString() } };
@@ -350,7 +350,7 @@ await browser.close();
     await box('Etichettatrice').getByText('NON RAGGIUNGIBILE: prova').waitFor();
     { const ink = await lp.evaluate(() => [...document.querySelectorAll('.line-status *, .ipad-run-head .ipad-alert *')].filter(e => e.childElementCount === 0 && e.textContent.trim() && !e.closest('svg')).map(e => { const s = getComputedStyle(e); return [e.textContent.trim().slice(0, 30), s.color, s.fontWeight]; }).filter(([, c, w]) => !['rgb(0, 0, 0)', 'rgb(255, 255, 255)'].includes(c) || w !== '400'));
       assert.deepEqual(ink, [], 'avvisi dell’etichetta: testo nero o bianco, peso 400'); }
-    await lp.screenshot({ path: `${out}/linea-etichetta-in-ritardo.png` });
+    await lp.evaluate(() => window.scrollTo(0, 0)); await lp.screenshot({ path: `${out}/linea-etichetta-in-ritardo.png` });
     sig = { sessionId: r.id };
     await late.waitFor({ state: 'detached', timeout: 8_000 });
     log('«forse stampata in ritardo»: riga ambra a parte, sparisce senza l’avviso');
