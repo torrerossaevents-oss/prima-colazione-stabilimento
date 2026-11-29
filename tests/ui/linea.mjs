@@ -170,197 +170,245 @@ await browser.close();
   // Il server conserva al massimo un heartbeat ogni 5 s per dispositivo (il ponte vero ne manda uno ogni 6 s).
   const beat = async (session, extra = {}) => { const wait = 5_200 - (Date.now() - lastBeat); if (wait > 0) await new Promise(r => setTimeout(r, wait)); lastBeat = Date.now(); return toBridge({ eventId: 'hb_' + crypto.randomUUID(), type: 'heartbeat', at: new Date().toISOString(), bridgeVersion: '1.3.1', queueLength: 0, plc: { reachable: true, lastReadAt: new Date().toISOString() }, session, ...extra }); };
   const wide = await chromium.launch();
-  const pc = await (await wide.newContext({ viewport: { width: 1600, height: 900 } })).newPage();
-  const pcErrors = []; pc.on('pageerror', e => pcErrors.push(e.message)); pc.on('console', m => { if (m.type() === 'error') pcErrors.push(m.text()); });
-  await pc.goto(base + '/linea');
-  const status = pc.getByRole('region', { name: 'Stato del ponte' });
-  const chip = label => status.locator('.line-status-grid > div', { hasText: label });
-  await pc.locator('.line-silent', { hasText: 'Ponte non risponde: nessun segnale ricevuto' }).waitFor();
-  log('nessun segnale dal ponte: scritta rossa «Ponte non risponde»');
-  await beat(null);
-  await pc.locator('.line-silent').waitFor({ state: 'detached', timeout: 15_000 });
-  await chip('Ponte agganciato').getByText('Nessuna lavorazione').waitFor();
-  await chip('LOGO! raggiungibile').getByText('Sì').waitFor();
-  assert.match(await chip('Ultimo segnale del ponte').innerText(), /\d{2}:\d{2}:\d{2}\s+\d+ s fa/);
-  await post({ type: 'labels.import', labels: [{ id: 'prova-linea', folder: 'PROVA', name: 'LINEA PROVA.nlbl', codes: [code], status: 'ok', zplFile: 'PROVA__LINEA.zpl', zplSha256: 'b'.repeat(64) }] });
-  await post({ type: 'production.start', code, operator: 'Operatore prova', ident: '63/1', counting: 'device' });
-  await pc.getByRole('button', { name: 'Aggiorna' }).click();
-  await chip('Ponte agganciato').getByText('No').waitFor();
-  await pc.getByText('Etichetta LINEA PROVA.nlbl (PROVA): stampa automatica spenta').waitFor();
-  const run = (await api()).state.sessions.find(s => s.status === 'active');
-  const t0 = Date.now();
-  await beat({ id: run.id, cartons: 37 }, { queueLength: 2, plc: { reachable: false, lastReadAt: new Date().toISOString() } });
-  await pc.locator('.ipad-count-n', { hasText: '37' }).waitFor({ timeout: 8_000 });
-  log(`conteggio dal vivo sul PC del reparto aggiornato in ${((Date.now() - t0) / 1000).toFixed(1)} s (lettura ogni 3 s con lavorazione aperta)`);
-  await chip('Ponte agganciato').getByText('Sì').waitFor();
-  await chip('LOGO! raggiungibile').getByText('No').waitFor();
-  await chip('Eventi in coda').getByText('2').waitFor();
-  await beat({ id: run.id, cartons: 38 }, { bridgeVersion: '1.4.0', printer: { mode: 'anteprima', state: 'pronta', message: null, templates: 101, lastJob: { id: run.id + ':1', at: new Date().toISOString(), result: 'anteprima', message: null, lotText: run.lotCode, ident: '63/1' } } });
-  await chip('Etichettatrice').getByText('Pronta (solo anteprima, nessun invio)').waitFor({ timeout: 9_000 });
-  await chip('Ultima etichetta').getByText(new RegExp(`anteprima, non stampata · lotto ${run.lotCode} · IDENT. 63/1`)).waitFor();
-  log('etichettatrice nello stato del ponte: pronta in anteprima, ultima etichetta con lotto e IDENT.');
-  const head = await pc.locator('.ipad-run-head').innerText();
-  for (const v of [run.productCode, run.productName, run.lotCode, run.expiry.split('-').reverse().join('/')]) assert.ok(head.includes(v), `in grande: ${v}`);
-  const sizes = await pc.evaluate(() => { const px = s => parseFloat(getComputedStyle(document.querySelector(s)).fontSize); return { count: px('.ipad-count-n'), name: px('.ipad-run-head h1'), lot: px('.ipad-facts dd'), chip: px('.line-status-grid dd') }; });
-  assert.ok(sizes.count >= 150 && sizes.name >= 40 && sizes.lot >= 32 && sizes.chip >= 30, 'da leggere a distanza: ' + JSON.stringify(sizes));
-  const ink = await pc.evaluate(() => [...document.querySelectorAll('.line-status *, .ipad-run-head *, .ipad-count *')].filter(e => e.childElementCount === 0 && e.textContent.trim() && !e.closest('svg')).map(e => { const s = getComputedStyle(e); return [e.textContent.trim().slice(0, 30), s.color, s.fontWeight]; }).filter(([, c, w]) => !['rgb(0, 0, 0)', 'rgb(255, 255, 255)'].includes(c) || w !== '400'));
-  assert.deepEqual(ink, [], 'testo nero o bianco, peso 400');
-  await pc.screenshot({ path: `${out}/linea-pc-reparto.png` });
-  log('PC del reparto: prodotto, lotto, scadenza e cartoni in grande; agganciato sì, LOGO! no, 2 eventi in coda');
-  // iPad: stessa pagina, dimensioni di prima.
-  const tablet = await (await wide.newContext({ viewport: { width: 1180, height: 820 }, hasTouch: true })).newPage();
-  await tablet.goto(base + '/linea'); await tablet.locator('.ipad-count-n', { hasText: '38' }).waitFor({ timeout: 8_000 });
-  assert.equal(await tablet.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.ipad-count-n')).fontSize)), 96, 'iPad: numero come prima');
-  const smallTablet = await tablet.evaluate(() => [...document.querySelectorAll('button, input')].filter(b => { const r = b.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.height < 44 && b.type !== 'checkbox'; }).length);
-  assert.equal(smallTablet, 0, 'iPad: pulsanti di almeno 44 px');
-  log('iPad: stato del ponte visibile, numeri e pulsanti come prima');
-  // Se è il PC del reparto a non raggiungere più il gestionale, lo stato non resta fermo su «Sì».
-  await pc.route('**/api/workspace/live', r => r.abort());
-  await pc.locator('.line-silent', { hasText: 'Ponte non risponde da' }).waitFor({ timeout: 45_000 });
-  await pc.unroute('**/api/workspace/live');
-  await beat({ id: run.id, cartons: 37 });
-  await pc.locator('.line-silent').waitFor({ state: 'detached', timeout: 15_000 });
-  log('PC senza collegamento al gestionale: dopo 30 s «Ponte non risponde», poi torna normale');
-  // Chiusura dal pulsante: come il ponte vero, prima il segnale di stato senza lavorazione, poi la chiusura.
-  // La pagina rilegge subito e di nuovo dopo 4 s, senza aspettare il giro di 15 s.
-  await beat(null);
-  const t1 = Date.now();
-  await new Promise(r => setTimeout(r, 1_500));
-  await toBridge({ eventId: 'evt_linea_reparto_1', type: 'session.close', sessionId: run.id, closeRequestId: 'req_linea_reparto_1', counterStart: 1000, counterEnd: 1037, cartons: 37, closedAt: new Date().toISOString(), anomalies: [] });
-  await pc.getByText('Etichetta del prodotto').waitFor({ timeout: 9_000 });
-  log(`chiusura dal ponte vista sul PC del reparto in ${((Date.now() - t1) / 1000).toFixed(1)} s`);
-  // 8. «Chiusura ricevuta» fissa: ora, cartoni, lotto, carico; resta dopo un ricaricamento, sparisce al prossimo avvio.
-  const card = pc.getByRole('region', { name: 'Ultima chiusura' });
-  const hhmm = new Intl.DateTimeFormat('it-IT', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Rome' });
-  await card.getByText(new RegExp(`Ultima chiusura: ore \\d{2}:\\d{2} – 37 cartoni – lotto ${run.lotCode}`)).waitFor();
-  await card.getByText(`Carico a magazzino fatto: 37 CRT nel lotto ${run.lotCode} in Cella frigo.`).waitFor();
-  assert.equal(await pc.getByText('Chiusa dal contapezzi').count(), 0, 'nessun avviso che sparisce');
-  await pc.waitForTimeout(4_500);
-  await pc.reload(); await card.getByText('Carico a magazzino fatto').waitFor();
-  const shown = (await card.locator('h2').innerText()).match(/ore (\d{2}:\d{2})/)[1];
-  assert.ok([0, 1, 2].map(m => hhmm.format(new Date(Date.now() - m * 60_000))).includes(shown), 'ora della chiusura: ' + shown);
-  await pc.screenshot({ path: `${out}/linea-ultima-chiusura.png` });
-  log('ultima chiusura fissa: ore, 37 cartoni, lotto, carico fatto; resta dopo il ricaricamento');
-  // Carico non eseguito: scritto in rosso (bianco su rosso pieno) con cosa fare.
-  await post({ type: 'settings.update', settings: { autoLoad: false } });
-  await post({ type: 'production.start', code, operator: 'Operatore prova', ident: '63/1', counting: 'device' });
-  await pc.getByRole('button', { name: 'Aggiorna' }).click();
-  await card.waitFor({ state: 'detached' });
-  log('il riquadro sparisce quando parte la lavorazione successiva');
-  const run2 = (await api()).state.sessions.find(s => s.status === 'active');
-  await toBridge({ eventId: 'evt_linea_reparto_2', type: 'session.close', sessionId: run2.id, closeRequestId: 'req_linea_reparto_2', counterStart: 1037, counterEnd: 1049, cartons: 12, closedAt: new Date().toISOString(), anomalies: [] });
-  await pc.getByRole('button', { name: 'Aggiorna' }).click();
-  const bad = card.locator('.line-load.bad', { hasText: 'Carico a magazzino NON fatto: carico automatico disattivato.' });
-  await bad.waitFor();
-  await card.getByText(new RegExp(`Avvisa l’amministrazione: registrare a mano l’entrata di 12 CRT nel lotto ${run2.lotCode}, scadenza \\d{2}/\\d{2}/\\d{4}`)).waitFor();
-  const badInk = await bad.evaluate(e => { const s = getComputedStyle(e); return [s.color, s.backgroundColor, s.fontWeight]; });
-  assert.deepEqual(badInk, ['rgb(255, 255, 255)', 'rgb(138, 31, 18)', '400'], 'scritta bianca su rosso pieno, peso 400');
-  const cardInk = await pc.evaluate(() => [...document.querySelectorAll('.line-last-close *')].filter(e => e.childElementCount === 0 && e.textContent.trim() && !e.closest('svg')).map(e => { const s = getComputedStyle(e); return [e.textContent.trim().slice(0, 30), s.color, s.fontWeight]; }).filter(([, c, w]) => !['rgb(0, 0, 0)', 'rgb(255, 255, 255)'].includes(c) || w !== '400'));
-  assert.deepEqual(cardInk, [], 'riquadro: testo nero o bianco, peso 400');
-  await pc.screenshot({ path: `${out}/linea-carico-non-fatto.png` });
-  log('carico non eseguito: in rosso con cosa fare');
-  await post({ type: 'settings.update', settings: { autoLoad: true } });
-  // 9. Etichetta con il ponte collegato e la stampa automatica accesa (ricontrollo del PC reparto, punti 7, 14, 29, 30, 37, 38, 39).
-  //    Avvii veri dalla pagina, controllati sul server; il segnale del ponte è simulato sulla sola pagina, per cambiarlo al volo
-  //    (il heartbeat vero con lateWarning è in tests/label-line.test.ts).
-  {
-    await post({ type: 'labels.import', labels: catalog });
-    await post({ type: 'settings.update', settings: { labelPrint: 'automatica' } });
-    const lp = await (await wide.newContext({ viewport: { width: 1180, height: 820 }, hasTouch: true })).newPage();
-    const lpErrors = []; lp.on('pageerror', e => lpErrors.push(e.message)); lp.on('console', m => { if (m.type() === 'error') lpErrors.push(m.text()); });
-    let sig = {};
-    const liveOf = o => { const server = Date.now() + (o.shiftMs ?? 0); return { serverTime: new Date(server).toISOString(), live: { lastSeenAt: new Date(server - (o.ageMs ?? 0)).toISOString(), at: null, plcReachable: true, sessionId: o.sessionId ?? null, cartons: 0, queueLength: 0, bridgeVersion: '1.4.4', printer: { mode: 'automatica', state: 'pronta', message: null, templates: 5, lastSentAt: null, queueSuspect: null, lateWarning: null, lastJob: null, ...o.printer } } }; };
-    await lp.route('**/api/workspace/live', r => r.fulfill({ json: liveOf(sig) }));
-    const fromFolder = async (folder, name) => { await lp.getByRole('group', { name: 'Cartelle delle etichette' }).getByRole('button', { name: folder }).click(); await lp.getByRole('group', { name: `Etichette della cartella ${folder}` }).getByRole('button', { name }).click(); await lp.getByText('Avvio della produzione').waitFor(); };
-    const otherFile = async () => { await lp.locator('input[type=file]').setInputFiles({ name: 'PLUMCAKE GRANDE.nlbl', mimeType: 'application/octet-stream', buffer: Buffer.from('altra versione') }); await lp.getByRole('group', { name: 'Etichette con lo stesso nome' }).getByText(/c’è solo un’etichetta con lo stesso nome/).waitFor(); };
-    const note = () => lp.getByText('Il file caricato non è quello del catalogo: per questa lavorazione niente stampa automatica');
-    const startHere = async ident => {
-      await lp.getByLabel('Operatore').fill('Operatore prova'); await lp.getByLabel(/^IDENT\./).fill(ident);
-      await lp.getByRole('button', { name: 'Avvia produzione' }).click(); await lp.locator('.ipad-run-head').waitFor();
-      const r = (await api()).state.sessions.find(x => x.status === 'active'); assert.equal(r.ident, ident); return r;
-    };
-    const closeRun = async r => { await post({ type: 'production.close', sessionId: r.id, override: 'Prova etichette', cartons: 0 }); await lp.reload(); await lp.getByText('Etichetta del prodotto').waitFor(); };
-    const summary = r => [r.label.templateId, r.label.fileMismatch ?? null, r.label.auto, r.label.jobs.length];
-    await lp.goto(base + '/linea'); await lp.getByText('Etichetta del prodotto').waitFor();
-    // File diverso, omonima scelta dall'elenco: niente stampa automatica e nessun invio.
-    await otherFile(); await lp.getByRole('group', { name: 'Etichette con lo stesso nome' }).getByRole('button', { name: /PROVA GRANDI.*articolo 00210/ }).click();
-    let r = await startHere('G1');
-    assert.deepEqual(summary(r), ['prova-plumcake-grande', true, false, 0], 'file diverso: stampa automatica non attiva, nessun invio');
-    await lp.locator('.ipad-run-head .ipad-alert', { hasText: 'file caricato diverso dal catalogo' }).waitFor();
-    await closeRun(r);
-    // File diverso, poi la stessa etichetta presa dalla cartella o con il codice: resta senza stampa automatica.
-    await otherFile(); await fromFolder('PROVA GRANDI', /PLUMCAKE GRANDE/); await note().waitFor();
-    r = await startHere('G3'); assert.deepEqual(summary(r), ['prova-plumcake-grande', true, false, 0], 'stessa etichetta dalla cartella');
-    await closeRun(r);
-    await otherFile(); await lp.getByPlaceholder('Es. 024 o 8000000004642').fill(code); await lp.getByRole('button', { name: 'Cerca' }).click();
-    await lp.getByRole('group', { name: 'Scegli l’etichetta' }).getByRole('button', { name: /PLUMCAKE GRANDE/ }).click(); await note().waitFor();
-    r = await startHere('G4'); assert.deepEqual(summary(r), ['prova-plumcake-grande', true, false, 0], 'stessa etichetta con il codice');
-    await closeRun(r);
-    // File diverso, poi un'altra etichetta: l'impronta non conta più.
-    await otherFile(); await fromFolder('PROVA DOLCI', /PLUMCAKE/);
-    assert.equal(await note().count(), 0, 'un’altra etichetta: nessun avviso del file');
-    r = await startHere('G5'); assert.deepEqual(summary(r), ['prova-plumcake', null, true, 1], 'un’altra etichetta: stampa automatica normale');
-    await closeRun(r);
-    // Senza file, dalla cartella: stampa automatica e un invio per il ponte.
-    await fromFolder('PROVA GRANDI', /PLUMCAKE GRANDE/);
-    r = await startHere('G2'); assert.deepEqual(summary(r), ['prova-plumcake-grande', null, true, 1], 'dalla cartella: un invio');
-    log('dalla pagina al server: file diverso → nessuna stampa automatica, anche con l’etichetta presa poi dalla cartella o con il codice; un’altra etichetta o nessun file → un invio');
-    const job = r.label.jobs[0];
-    const row = lp.locator('.ipad-run-head .ipad-alert');
-    const lineStatus = lp.getByRole('region', { name: 'Stato del ponte' });
-    const box = name => lineStatus.locator('.line-status-grid > div').filter({ has: lp.locator('dt', { hasText: new RegExp(`^${name}$`) }) });
-    const refused = { id: job.id, at: new Date().toISOString(), result: 'errore', message: 'RIFIUTATA: coda occupata', lotText: r.lotCode, ident: 'G2' };
-    // Ora dell'ultima etichetta uscita: con la data se non è di oggi.
-    sig = { sessionId: r.id, printer: { lastSentAt: new Date(Date.now() - 36 * 3_600_000).toISOString() } };
-    await box('Etichettatrice').getByText(/^Pronta: ultima etichetta uscita dalla coda il \d{2}\/\d{2} alle \d{2}:\d{2}$/).waitFor({ timeout: 8_000 });
-    sig = { sessionId: r.id, printer: { lastSentAt: new Date().toISOString() } };
-    await box('Etichettatrice').getByText(/^Pronta: ultima etichetta uscita dalla coda alle \d{2}:\d{2}$/).waitFor({ timeout: 8_000 });
-    await row.filter({ hasText: 'etichetta in attesa del ponte (IDENT. G2).' }).waitFor();
-    // Rifiutata prima di partire, invio aperto e valido: il ponte riprova, anche nel riquadro «Ultima etichetta».
-    sig = { sessionId: r.id, printer: { lastJob: refused } };
-    await row.filter({ hasText: /non ancora partita \(coda occupata\): il ponte riprova da solo fino alle \d{2}:\d{2}, poi stamparla/ }).waitFor({ timeout: 8_000 });
-    await box('Ultima etichetta').getByText(/non ancora partita, il ponte riprova/).waitFor();
-    assert.match(await box('Ultima etichetta').getAttribute('class'), /warn/);
-    // Con un'etichetta ferma nella coda: toglierla e accendere la Zebra, niente stampa a mano prima dell'ora.
-    sig = { sessionId: r.id, printer: { lastJob: refused, queueSuspect: { at: new Date().toISOString() } } };
-    await row.filter({ hasText: 'Toglierla (Annulla), poi accendere la Zebra: il ponte riprova da solo fino alle' }).waitFor({ timeout: 8_000 });
-    { const t = await row.innerText();
-      assert.match(t, /Non stamparla da ZebraDesigner prima di quell’ora, a meno che non si spenga la stampa automatica in Configurazione\./);
-      assert.ok(!t.includes('poi stamparla da ZebraDesigner') && !t.includes('e stampare da ZebraDesigner'), 'nessuna stampa a mano mentre il ponte riprova: ' + t); }
-    // Stessa rifiutata dopo la scadenza dell'invio (ora del server): non partirà più.
-    sig = { sessionId: r.id, shiftMs: Date.parse(job.notAfter) - Date.now() + 60_000, printer: { lastJob: refused } };
-    await box('Ultima etichetta').getByText(/non partita, non stampata/).waitFor({ timeout: 8_000 });
-    assert.match(await box('Ultima etichetta').getAttribute('class'), /bad/);
-    await row.filter({ hasText: 'etichetta NON stampata: stampare da ZebraDesigner.' }).waitFor();
-    log('«il ponte riprova» solo per l’invio aperto e prima della scadenza, uguale nella riga e in «Ultima etichetta»; con l’etichetta ferma nella coda niente stampa a mano prima dell’ora');
-    // Ponte muto da oltre 30 s, prima della scadenza: non stamparla a mano; l'etichetta ferma si toglie, senza «stampare».
-    sig = { sessionId: r.id, ageMs: 40_000, printer: { queueSuspect: { at: new Date().toISOString() } } };
-    await lp.locator('.line-silent', { hasText: 'Ponte non risponde da' }).waitFor({ timeout: 8_000 });
-    await row.filter({ hasText: /ponte non risponde: se torna entro le \d{2}:\d{2} l’etichetta parte da sola, quindi non stamparla a mano prima\./ }).waitFor();
-    assert.match(await row.innerText(), /C’è un’etichetta del ponte ferma nella coda di Windows: toglierla prima di accendere la Zebra\.$/);
-    log('ponte muto oltre 30 s: «non stamparla a mano prima», e l’etichetta ferma da togliere senza dire di stampare');
-    // Etichetta forse ferma nella coda in una riga che era azzurra: ambra, con la frase della coda.
-    sig = { sessionId: r.id, printer: { queueSuspect: { at: new Date().toISOString() } } };
-    await row.filter({ hasText: 'etichetta in attesa del ponte (IDENT. G2). Un’etichetta del ponte può essere ferma nella coda di Windows: toglierla e non accendere la Zebra finché c’è un lavoro del ponte, anche «Eliminazione in corso».' }).waitFor({ timeout: 8_000 });
-    assert.match(await row.getAttribute('class'), /amber/);
-    // Etichetta uscita dalla coda senza conferma: riga ambra in più, anche con lo stato «non raggiungibile».
-    sig = { sessionId: r.id, printer: { state: 'non-raggiungibile', message: 'NON RAGGIUNGIBILE: prova', lateWarning: { at: new Date().toISOString() } } };
-    const late = lineStatus.locator('.ipad-alert.amber', { hasText: 'Un’etichetta del ponte è sparita dalla coda senza conferma: forse stampata in ritardo. Controllare l’etichetta sull’applicatore.' });
-    await late.waitFor({ timeout: 8_000 });
-    await box('Etichettatrice').getByText('NON RAGGIUNGIBILE: prova').waitFor();
-    { const ink = await lp.evaluate(() => [...document.querySelectorAll('.line-status *, .ipad-run-head .ipad-alert *')].filter(e => e.childElementCount === 0 && e.textContent.trim() && !e.closest('svg')).map(e => { const s = getComputedStyle(e); return [e.textContent.trim().slice(0, 30), s.color, s.fontWeight]; }).filter(([, c, w]) => !['rgb(0, 0, 0)', 'rgb(255, 255, 255)'].includes(c) || w !== '400'));
-      assert.deepEqual(ink, [], 'avvisi dell’etichetta: testo nero o bianco, peso 400'); }
-    await lp.evaluate(() => window.scrollTo(0, 0)); await lp.screenshot({ path: `${out}/linea-etichetta-in-ritardo.png` });
-    sig = { sessionId: r.id };
-    await late.waitFor({ state: 'detached', timeout: 8_000 });
-    log('«forse stampata in ritardo»: riga ambra a parte, sparisce senza l’avviso');
-    await post({ type: 'production.close', sessionId: r.id, override: 'Prova etichette', cartons: 0 });
-    await post({ type: 'settings.update', settings: { labelPrint: 'spenta' } });
-    assert.equal((await api()).state.settings.labelPrint, undefined, 'stampa automatica di nuovo spenta');
-    assert.deepEqual(lpErrors.filter(e => !/Failed to load resource|net::/.test(e)), [], 'nessun errore nella pagina');
+  // Wide e dispositivo di prova si chiudono e si revocano anche se una prova fallisce (lo script fallisce lo stesso).
+  let outerOk = false;
+  try {
+    const pc = await (await wide.newContext({ viewport: { width: 1600, height: 900 } })).newPage();
+    const pcErrors = []; pc.on('pageerror', e => pcErrors.push(e.message)); pc.on('console', m => { if (m.type() === 'error') pcErrors.push(m.text()); });
+    await pc.goto(base + '/linea');
+    const status = pc.getByRole('region', { name: 'Stato del ponte' });
+    const chip = label => status.locator('.line-status-grid > div', { hasText: label });
+    await pc.locator('.line-silent', { hasText: 'Ponte non risponde: nessun segnale ricevuto' }).waitFor();
+    log('nessun segnale dal ponte: scritta rossa «Ponte non risponde»');
+    await beat(null);
+    await pc.locator('.line-silent').waitFor({ state: 'detached', timeout: 15_000 });
+    await chip('Ponte agganciato').getByText('Nessuna lavorazione').waitFor();
+    await chip('LOGO! raggiungibile').getByText('Sì').waitFor();
+    assert.match(await chip('Ultimo segnale del ponte').innerText(), /\d{2}:\d{2}:\d{2}\s+\d+ s fa/);
+    await post({ type: 'labels.import', labels: [{ id: 'prova-linea', folder: 'PROVA', name: 'LINEA PROVA.nlbl', codes: [code], status: 'ok', zplFile: 'PROVA__LINEA.zpl', zplSha256: 'b'.repeat(64) }] });
+    await post({ type: 'production.start', code, operator: 'Operatore prova', ident: '63/1', counting: 'device' });
+    await pc.getByRole('button', { name: 'Aggiorna' }).click();
+    await chip('Ponte agganciato').getByText('No').waitFor();
+    await pc.getByText('Etichetta LINEA PROVA.nlbl (PROVA): stampa automatica spenta').waitFor();
+    const run = (await api()).state.sessions.find(s => s.status === 'active');
+    const t0 = Date.now();
+    await beat({ id: run.id, cartons: 37 }, { queueLength: 2, plc: { reachable: false, lastReadAt: new Date().toISOString() } });
+    await pc.locator('.ipad-count-n', { hasText: '37' }).waitFor({ timeout: 8_000 });
+    log(`conteggio dal vivo sul PC del reparto aggiornato in ${((Date.now() - t0) / 1000).toFixed(1)} s (lettura ogni 3 s con lavorazione aperta)`);
+    await chip('Ponte agganciato').getByText('Sì').waitFor();
+    await chip('LOGO! raggiungibile').getByText('No').waitFor();
+    await chip('Eventi in coda').getByText('2').waitFor();
+    await beat({ id: run.id, cartons: 38 }, { bridgeVersion: '1.4.0', printer: { mode: 'anteprima', state: 'pronta', message: null, templates: 101, lastJob: { id: run.id + ':1', at: new Date().toISOString(), result: 'anteprima', message: null, lotText: run.lotCode, ident: '63/1' } } });
+    await chip('Etichettatrice').getByText('Pronta (solo anteprima, nessun invio)').waitFor({ timeout: 9_000 });
+    await chip('Ultima etichetta').getByText(new RegExp(`anteprima, non stampata · lotto ${run.lotCode} · IDENT. 63/1`)).waitFor();
+    log('etichettatrice nello stato del ponte: pronta in anteprima, ultima etichetta con lotto e IDENT.');
+    const head = await pc.locator('.ipad-run-head').innerText();
+    for (const v of [run.productCode, run.productName, run.lotCode, run.expiry.split('-').reverse().join('/')]) assert.ok(head.includes(v), `in grande: ${v}`);
+    const sizes = await pc.evaluate(() => { const px = s => parseFloat(getComputedStyle(document.querySelector(s)).fontSize); return { count: px('.ipad-count-n'), name: px('.ipad-run-head h1'), lot: px('.ipad-facts dd'), chip: px('.line-status-grid dd') }; });
+    assert.ok(sizes.count >= 150 && sizes.name >= 40 && sizes.lot >= 32 && sizes.chip >= 30, 'da leggere a distanza: ' + JSON.stringify(sizes));
+    const ink = await pc.evaluate(() => [...document.querySelectorAll('.line-status *, .ipad-run-head *, .ipad-count *')].filter(e => e.childElementCount === 0 && e.textContent.trim() && !e.closest('svg')).map(e => { const s = getComputedStyle(e); return [e.textContent.trim().slice(0, 30), s.color, s.fontWeight]; }).filter(([, c, w]) => !['rgb(0, 0, 0)', 'rgb(255, 255, 255)'].includes(c) || w !== '400'));
+    assert.deepEqual(ink, [], 'testo nero o bianco, peso 400');
+    await pc.screenshot({ path: `${out}/linea-pc-reparto.png` });
+    log('PC del reparto: prodotto, lotto, scadenza e cartoni in grande; agganciato sì, LOGO! no, 2 eventi in coda');
+    // iPad: stessa pagina, dimensioni di prima.
+    const tablet = await (await wide.newContext({ viewport: { width: 1180, height: 820 }, hasTouch: true })).newPage();
+    await tablet.goto(base + '/linea'); await tablet.locator('.ipad-count-n', { hasText: '38' }).waitFor({ timeout: 8_000 });
+    assert.equal(await tablet.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.ipad-count-n')).fontSize)), 96, 'iPad: numero come prima');
+    const smallTablet = await tablet.evaluate(() => [...document.querySelectorAll('button, input')].filter(b => { const r = b.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.height < 44 && b.type !== 'checkbox'; }).length);
+    assert.equal(smallTablet, 0, 'iPad: pulsanti di almeno 44 px');
+    log('iPad: stato del ponte visibile, numeri e pulsanti come prima');
+    // Se è il PC del reparto a non raggiungere più il gestionale, lo stato non resta fermo su «Sì».
+    await pc.route('**/api/workspace/live', r => r.abort());
+    await pc.locator('.line-silent', { hasText: 'Ponte non risponde da' }).waitFor({ timeout: 45_000 });
+    await pc.unroute('**/api/workspace/live');
+    await beat({ id: run.id, cartons: 37 });
+    await pc.locator('.line-silent').waitFor({ state: 'detached', timeout: 15_000 });
+    log('PC senza collegamento al gestionale: dopo 30 s «Ponte non risponde», poi torna normale');
+    // Chiusura dal pulsante: come il ponte vero, prima il segnale di stato senza lavorazione, poi la chiusura.
+    // La pagina rilegge subito e di nuovo dopo 4 s, senza aspettare il giro di 15 s.
+    await beat(null);
+    const t1 = Date.now();
+    await new Promise(r => setTimeout(r, 1_500));
+    await toBridge({ eventId: 'evt_linea_reparto_1', type: 'session.close', sessionId: run.id, closeRequestId: 'req_linea_reparto_1', counterStart: 1000, counterEnd: 1037, cartons: 37, closedAt: new Date().toISOString(), anomalies: [] });
+    await pc.getByText('Etichetta del prodotto').waitFor({ timeout: 9_000 });
+    log(`chiusura dal ponte vista sul PC del reparto in ${((Date.now() - t1) / 1000).toFixed(1)} s`);
+    // 8. «Chiusura ricevuta» fissa: ora, cartoni, lotto, carico; resta dopo un ricaricamento, sparisce al prossimo avvio.
+    const card = pc.getByRole('region', { name: 'Ultima chiusura' });
+    const hhmm = new Intl.DateTimeFormat('it-IT', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Rome' });
+    await card.getByText(new RegExp(`Ultima chiusura: ore \\d{2}:\\d{2} – 37 cartoni – lotto ${run.lotCode}`)).waitFor();
+    await card.getByText(`Carico a magazzino fatto: 37 CRT nel lotto ${run.lotCode} in Cella frigo.`).waitFor();
+    assert.equal(await pc.getByText('Chiusa dal contapezzi').count(), 0, 'nessun avviso che sparisce');
+    await pc.waitForTimeout(4_500);
+    await pc.reload(); await card.getByText('Carico a magazzino fatto').waitFor();
+    const shown = (await card.locator('h2').innerText()).match(/ore (\d{2}:\d{2})/)[1];
+    assert.ok([0, 1, 2].map(m => hhmm.format(new Date(Date.now() - m * 60_000))).includes(shown), 'ora della chiusura: ' + shown);
+    await pc.screenshot({ path: `${out}/linea-ultima-chiusura.png` });
+    log('ultima chiusura fissa: ore, 37 cartoni, lotto, carico fatto; resta dopo il ricaricamento');
+    // Carico non eseguito: scritto in rosso (bianco su rosso pieno) con cosa fare.
+    await post({ type: 'settings.update', settings: { autoLoad: false } });
+    await post({ type: 'production.start', code, operator: 'Operatore prova', ident: '63/1', counting: 'device' });
+    await pc.getByRole('button', { name: 'Aggiorna' }).click();
+    await card.waitFor({ state: 'detached' });
+    log('il riquadro sparisce quando parte la lavorazione successiva');
+    const run2 = (await api()).state.sessions.find(s => s.status === 'active');
+    await toBridge({ eventId: 'evt_linea_reparto_2', type: 'session.close', sessionId: run2.id, closeRequestId: 'req_linea_reparto_2', counterStart: 1037, counterEnd: 1049, cartons: 12, closedAt: new Date().toISOString(), anomalies: [] });
+    await pc.getByRole('button', { name: 'Aggiorna' }).click();
+    const bad = card.locator('.line-load.bad', { hasText: 'Carico a magazzino NON fatto: carico automatico disattivato.' });
+    await bad.waitFor();
+    await card.getByText(new RegExp(`Avvisa l’amministrazione: registrare a mano l’entrata di 12 CRT nel lotto ${run2.lotCode}, scadenza \\d{2}/\\d{2}/\\d{4}`)).waitFor();
+    const badInk = await bad.evaluate(e => { const s = getComputedStyle(e); return [s.color, s.backgroundColor, s.fontWeight]; });
+    assert.deepEqual(badInk, ['rgb(255, 255, 255)', 'rgb(138, 31, 18)', '400'], 'scritta bianca su rosso pieno, peso 400');
+    const cardInk = await pc.evaluate(() => [...document.querySelectorAll('.line-last-close *')].filter(e => e.childElementCount === 0 && e.textContent.trim() && !e.closest('svg')).map(e => { const s = getComputedStyle(e); return [e.textContent.trim().slice(0, 30), s.color, s.fontWeight]; }).filter(([, c, w]) => !['rgb(0, 0, 0)', 'rgb(255, 255, 255)'].includes(c) || w !== '400'));
+    assert.deepEqual(cardInk, [], 'riquadro: testo nero o bianco, peso 400');
+    await pc.screenshot({ path: `${out}/linea-carico-non-fatto.png` });
+    log('carico non eseguito: in rosso con cosa fare');
+    await post({ type: 'settings.update', settings: { autoLoad: true } });
+    // 9. Etichetta con il ponte collegato e la stampa automatica accesa (ricontrolli del PC reparto su dc7826b e 208d132).
+    //    Avvii veri dalla pagina, controllati sul server; il segnale del ponte è simulato sulla sola pagina, per cambiarlo al volo
+    //    (il heartbeat vero con lateWarning è in tests/label-line.test.ts). Prove: file .nlbl diverso (anche con l’etichetta
+    //    ferma in coda), «il ponte riprova» solo per l’invio aperto, etichetta ferma in coda, stampa spenta e riaccesa,
+    //    ponte muto, «forse stampata in ritardo», lavorazione chiusa. Con un errore la stampa automatica si rispegne e
+    //    la lavorazione aperta si chiude comunque (finally); LINEA_ERRORE_FORZATO=1 (subito dopo l'accensione) o
+    //    LINEA_ERRORE_FORZATO=avvio (con la lavorazione G2 aperta) provano questa pulizia: lo script esce con errore.
+    {
+      await post({ type: 'labels.import', labels: catalog });
+      await post({ type: 'settings.update', settings: { labelPrint: 'automatica' } });
+      let ok9 = false;
+      try {
+        if (process.env.LINEA_ERRORE_FORZATO === '1') throw new Error('Errore forzato subito dopo l’accensione della stampa automatica (LINEA_ERRORE_FORZATO=1).');
+        const lp = await (await wide.newContext({ viewport: { width: 1180, height: 820 }, hasTouch: true })).newPage();
+        const lpErrors = []; lp.on('pageerror', e => lpErrors.push(e.message)); lp.on('console', m => { if (m.type() === 'error') lpErrors.push(m.text()); });
+        let sig = {};
+        const liveOf = o => { const server = Date.now() + (o.shiftMs ?? 0); return { serverTime: new Date(server).toISOString(), live: { lastSeenAt: new Date(server - (o.ageMs ?? 0)).toISOString(), at: null, plcReachable: true, sessionId: o.sessionId ?? null, cartons: 0, queueLength: 0, bridgeVersion: '1.4.4', printer: { mode: 'automatica', state: 'pronta', message: null, templates: 5, lastSentAt: null, queueSuspect: null, lateWarning: null, lastJob: null, ...o.printer } } }; };
+        await lp.route('**/api/workspace/live', r => r.fulfill({ json: liveOf(sig) }));
+        const fromFolder = async (folder, name) => { await lp.getByRole('group', { name: 'Cartelle delle etichette' }).getByRole('button', { name: folder }).click(); await lp.getByRole('group', { name: `Etichette della cartella ${folder}` }).getByRole('button', { name }).click(); await lp.getByText('Avvio della produzione').waitFor(); };
+        const otherFile = async () => { await lp.locator('input[type=file]').setInputFiles({ name: 'PLUMCAKE GRANDE.nlbl', mimeType: 'application/octet-stream', buffer: Buffer.from('altra versione') }); await lp.getByRole('group', { name: 'Etichette con lo stesso nome' }).getByText(/c’è solo un’etichetta con lo stesso nome/).waitFor(); };
+        const note = () => lp.getByText('Il file caricato non è quello del catalogo: per questa lavorazione niente stampa automatica');
+        const startHere = async ident => {
+          await lp.getByLabel('Operatore').fill('Operatore prova'); await lp.getByLabel(/^IDENT\./).fill(ident);
+          await lp.getByRole('button', { name: 'Avvia produzione' }).click(); await lp.locator('.ipad-run-head').waitFor();
+          const r = (await api()).state.sessions.find(x => x.status === 'active'); assert.equal(r.ident, ident); return r;
+        };
+        const closeRun = async r => { await post({ type: 'production.close', sessionId: r.id, override: 'Prova etichette', cartons: 0 }); await lp.reload(); await lp.getByText('Etichetta del prodotto').waitFor(); };
+        const summary = r => [r.label.templateId, r.label.fileMismatch ?? null, r.label.auto, r.label.jobs.length];
+        await lp.goto(base + '/linea'); await lp.getByText('Etichetta del prodotto').waitFor();
+        // File diverso, omonima scelta dall'elenco: niente stampa automatica e nessun invio.
+        await otherFile(); await lp.getByRole('group', { name: 'Etichette con lo stesso nome' }).getByRole('button', { name: /PROVA GRANDI.*articolo 00210/ }).click();
+        let r = await startHere('G1');
+        assert.deepEqual(summary(r), ['prova-plumcake-grande', true, false, 0], 'file diverso: stampa automatica non attiva, nessun invio');
+        await lp.locator('.ipad-run-head .ipad-alert', { hasText: 'file caricato diverso dal catalogo' }).waitFor();
+        // Con un'etichetta del ponte forse ferma nella coda: la stessa riga, ambra, con la frase della coda.
+        sig = { printer: { queueSuspect: { at: new Date().toISOString() } } };
+        await lp.locator('.ipad-run-head .ipad-alert.amber', { hasText: 'file caricato diverso dal catalogo: stampare da ZebraDesigner e rifare il catalogo sul PC del reparto. Un’etichetta del ponte può essere ferma nella coda di Windows' }).waitFor({ timeout: 8_000 });
+        sig = {};
+        await closeRun(r);
+        // File diverso, poi la stessa etichetta presa dalla cartella o con il codice: resta senza stampa automatica.
+        await otherFile(); await fromFolder('PROVA GRANDI', /PLUMCAKE GRANDE/); await note().waitFor();
+        r = await startHere('G3'); assert.deepEqual(summary(r), ['prova-plumcake-grande', true, false, 0], 'stessa etichetta dalla cartella');
+        await closeRun(r);
+        await otherFile(); await lp.getByPlaceholder('Es. 024 o 8000000004642').fill(code); await lp.getByRole('button', { name: 'Cerca' }).click();
+        await lp.getByRole('group', { name: 'Scegli l’etichetta' }).getByRole('button', { name: /PLUMCAKE GRANDE/ }).click(); await note().waitFor();
+        r = await startHere('G4'); assert.deepEqual(summary(r), ['prova-plumcake-grande', true, false, 0], 'stessa etichetta con il codice');
+        await closeRun(r);
+        // File diverso, poi un'altra etichetta: l'impronta non conta più.
+        await otherFile(); await fromFolder('PROVA DOLCI', /PLUMCAKE/);
+        assert.equal(await note().count(), 0, 'un’altra etichetta: nessun avviso del file');
+        r = await startHere('G5'); assert.deepEqual(summary(r), ['prova-plumcake', null, true, 1], 'un’altra etichetta: stampa automatica normale');
+        await closeRun(r);
+        // Senza file, dalla cartella: stampa automatica e un invio per il ponte.
+        await fromFolder('PROVA GRANDI', /PLUMCAKE GRANDE/);
+        r = await startHere('G2'); assert.deepEqual(summary(r), ['prova-plumcake-grande', null, true, 1], 'dalla cartella: un invio');
+        if (process.env.LINEA_ERRORE_FORZATO === 'avvio') throw new Error('Errore forzato con la lavorazione G2 aperta e la stampa automatica accesa (LINEA_ERRORE_FORZATO=avvio).');
+        log('dalla pagina al server: file diverso → nessuna stampa automatica, anche con l’etichetta presa poi dalla cartella o con il codice; un’altra etichetta o nessun file → un invio');
+        const job = r.label.jobs[0];
+        const row = lp.locator('.ipad-run-head .ipad-alert');
+        const lineStatus = lp.getByRole('region', { name: 'Stato del ponte' });
+        const box = name => lineStatus.locator('.line-status-grid > div').filter({ has: lp.locator('dt', { hasText: new RegExp(`^${name}$`) }) });
+        const refused = { id: job.id, at: new Date().toISOString(), result: 'errore', message: 'RIFIUTATA: coda occupata', lotText: r.lotCode, ident: 'G2' };
+        // Ora dell'ultima etichetta uscita: con la data se non è di oggi.
+        sig = { sessionId: r.id, printer: { lastSentAt: new Date(Date.now() - 36 * 3_600_000).toISOString() } };
+        await box('Etichettatrice').getByText(/^Pronta: ultima etichetta uscita dalla coda il \d{2}\/\d{2} alle \d{2}:\d{2}$/).waitFor({ timeout: 8_000 });
+        sig = { sessionId: r.id, printer: { lastSentAt: new Date().toISOString() } };
+        await box('Etichettatrice').getByText(/^Pronta: ultima etichetta uscita dalla coda alle \d{2}:\d{2}$/).waitFor({ timeout: 8_000 });
+        await row.filter({ hasText: 'etichetta in attesa del ponte (IDENT. G2).' }).waitFor();
+        // Rifiutata prima di partire, invio aperto e valido: il ponte riprova, anche nel riquadro «Ultima etichetta».
+        sig = { sessionId: r.id, printer: { lastJob: refused } };
+        await row.filter({ hasText: /non ancora partita \(coda occupata\): il ponte riprova da solo fino alle \d{2}:\d{2}, poi stamparla/ }).waitFor({ timeout: 8_000 });
+        await box('Ultima etichetta').getByText(/non ancora partita, il ponte riprova/).waitFor();
+        assert.match(await box('Ultima etichetta').getAttribute('class'), /warn/);
+        // Con un'etichetta ferma nella coda: toglierla, Zebra accesa solo con la coda senza lavori del ponte, niente stampa a mano prima dell'ora.
+        sig = { sessionId: r.id, printer: { lastJob: refused, queueSuspect: { at: new Date().toISOString() } } };
+        await row.filter({ hasText: 'Toglierla (Annulla) e accendere la Zebra solo quando nella coda non resta nessun lavoro del ponte, neanche «Eliminazione in corso»: il ponte riprova da solo fino alle' }).waitFor({ timeout: 8_000 });
+        { const t = await row.innerText();
+          assert.match(t, /Non stamparla da ZebraDesigner prima di quell’ora, a meno che non si spenga la stampa automatica in Configurazione\./);
+          assert.ok(!t.includes('poi stamparla da ZebraDesigner') && !t.includes('e stampare da ZebraDesigner'), 'nessuna stampa a mano mentre il ponte riprova: ' + t); }
+        // Stessa rifiutata dopo la scadenza dell'invio (ora del server): non partirà più.
+        sig = { sessionId: r.id, shiftMs: Date.parse(job.notAfter) - Date.now() + 60_000, printer: { lastJob: refused } };
+        await box('Ultima etichetta').getByText(/non partita, non stampata/).waitFor({ timeout: 8_000 });
+        assert.match(await box('Ultima etichetta').getAttribute('class'), /bad/);
+        await row.filter({ hasText: 'etichetta NON stampata: stampare da ZebraDesigner.' }).waitFor();
+        log('«il ponte riprova» solo per l’invio aperto e prima della scadenza, uguale nella riga e in «Ultima etichetta»; con l’etichetta ferma nella coda niente stampa a mano prima dell’ora');
+        // Stampa spenta in Configurazione con la stessa rifiutata: non partirà più; riaccesa prima della scadenza, il ponte la riprova.
+        sig = { sessionId: r.id, printer: { lastJob: refused } };
+        await box('Ultima etichetta').getByText(/non ancora partita, il ponte riprova/).waitFor({ timeout: 8_000 });
+        await post({ type: 'settings.update', settings: { labelPrint: 'spenta' } });
+        await lp.getByRole('button', { name: 'Aggiorna' }).click();
+        await box('Ultima etichetta').getByText(/non partita, non stampata/).waitFor({ timeout: 8_000 });
+        assert.match(await box('Ultima etichetta').getAttribute('class'), /bad/);
+        await row.filter({ hasText: 'stampa automatica spenta in Configurazione: si stampa da ZebraDesigner.' }).waitFor();
+        await post({ type: 'settings.update', settings: { labelPrint: 'automatica' } });
+        await lp.getByRole('button', { name: 'Aggiorna' }).click();
+        await box('Ultima etichetta').getByText(/non ancora partita, il ponte riprova/).waitFor({ timeout: 8_000 });
+        await row.filter({ hasText: /il ponte riprova da solo fino alle \d{2}:\d{2}/ }).waitFor();
+        log('stampa spenta in Configurazione: «non partita, non stampata» e «si stampa da ZebraDesigner»; riaccesa prima della scadenza: «il ponte riprova»');
+        // Ponte muto da oltre 30 s, prima della scadenza: non stamparla a mano; l'etichetta ferma si toglie, senza «stampare».
+        sig = { sessionId: r.id, ageMs: 40_000, printer: { queueSuspect: { at: new Date().toISOString() } } };
+        await lp.locator('.line-silent', { hasText: 'Ponte non risponde da' }).waitFor({ timeout: 8_000 });
+        await row.filter({ hasText: /ponte non risponde: se torna entro le \d{2}:\d{2} l’etichetta parte da sola, quindi non stamparla a mano prima\./ }).waitFor();
+        assert.match(await row.innerText(), /C’è un’etichetta del ponte ferma nella coda di Windows: toglierla e accendere la Zebra solo quando nella coda non resta nessun lavoro del ponte, neanche «Eliminazione in corso»\.$/);
+        log('ponte muto oltre 30 s: «non stamparla a mano prima», e l’etichetta ferma da togliere senza dire di stampare');
+        // Etichetta forse ferma nella coda in una riga che era azzurra: ambra, con la frase della coda.
+        sig = { sessionId: r.id, printer: { queueSuspect: { at: new Date().toISOString() } } };
+        await row.filter({ hasText: 'etichetta in attesa del ponte (IDENT. G2). Un’etichetta del ponte può essere ferma nella coda di Windows: toglierla e non accendere la Zebra finché c’è un lavoro del ponte, anche «Eliminazione in corso».' }).waitFor({ timeout: 8_000 });
+        assert.match(await row.getAttribute('class'), /amber/);
+        // Etichetta uscita dalla coda senza conferma: riga ambra in più, anche con lo stato «non raggiungibile».
+        sig = { sessionId: r.id, printer: { state: 'non-raggiungibile', message: 'NON RAGGIUNGIBILE: prova', lateWarning: { at: new Date().toISOString() } } };
+        const late = lineStatus.locator('.ipad-alert.amber', { hasText: 'Un’etichetta del ponte è sparita dalla coda senza conferma: forse stampata in ritardo. Controllare l’etichetta sull’applicatore.' });
+        await late.waitFor({ timeout: 8_000 });
+        await box('Etichettatrice').getByText('NON RAGGIUNGIBILE: prova').waitFor();
+        { const ink = await lp.evaluate(() => [...document.querySelectorAll('.line-status *, .ipad-run-head .ipad-alert *')].filter(e => e.childElementCount === 0 && e.textContent.trim() && !e.closest('svg')).map(e => { const s = getComputedStyle(e); return [e.textContent.trim().slice(0, 30), s.color, s.fontWeight]; }).filter(([, c, w]) => !['rgb(0, 0, 0)', 'rgb(255, 255, 255)'].includes(c) || w !== '400'));
+          assert.deepEqual(ink, [], 'avvisi dell’etichetta: testo nero o bianco, peso 400'); }
+        await lp.evaluate(() => window.scrollTo(0, 0)); await lp.screenshot({ path: `${out}/linea-etichetta-in-ritardo.png` });
+        sig = { sessionId: r.id };
+        await late.waitFor({ state: 'detached', timeout: 8_000 });
+        log('«forse stampata in ritardo»: riga ambra a parte, sparisce senza l’avviso');
+        // Lavorazione chiusa con la stampa ancora accesa: la stessa rifiutata non ha più un invio aperto.
+        await post({ type: 'production.close', sessionId: r.id, override: 'Prova etichette', cartons: 0 });
+        sig = { sessionId: null, printer: { lastJob: refused } };
+        await lp.getByText('Etichetta del prodotto').waitFor({ timeout: 9_000 });
+        await box('Ultima etichetta').getByText(/non partita, non stampata/).waitFor({ timeout: 8_000 });
+        assert.match(await box('Ultima etichetta').getAttribute('class'), /bad/);
+        log('lavorazione chiusa con la stampa accesa: «Ultima etichetta» non partita, non stampata, in rosso');
+        assert.deepEqual(lpErrors.filter(e => !/Failed to load resource|net::/.test(e)), [], 'nessun errore nella pagina');
+        ok9 = true;
+      } finally {
+        // Pulizia anche dopo un errore: lavorazione aperta chiusa, stampa automatica spenta e controllata sul server.
+        try {
+          const open = (await api()).state.sessions.find(x => x.status === 'active');
+          if (open) await post({ type: 'production.close', sessionId: open.id, override: 'Prova etichette', cartons: 0 });
+          await post({ type: 'settings.update', settings: { labelPrint: 'spenta' } });
+          assert.equal((await api()).state.settings.labelPrint, undefined, 'stampa automatica di nuovo spenta');
+        } catch (e) { if (ok9) throw e; console.error('Pulizia del blocco 9 dopo l’errore non riuscita:', e); }
+      }
+    }
+    assert.deepEqual(pcErrors.filter(e => !/Failed to load resource|net::/.test(e)), [], 'nessun errore nella pagina');
+    outerOk = true;
+  } finally {
+    try {
+      await wide.close();
+      const revoked = await fetch(base + '/api/devices', { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ op: 'revoke', id: created.device.id }) });
+      assert.equal(revoked.status, 200, 'dispositivo di prova revocato');
+    } catch (e) { if (outerOk) throw e; console.error('Pulizia dopo l’errore non riuscita:', e); }
   }
-  assert.deepEqual(pcErrors.filter(e => !/Failed to load resource|net::/.test(e)), [], 'nessun errore nella pagina');
-  await wide.close();
-  await fetch(base + '/api/devices', { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ op: 'revoke', id: created.device.id }) });
 }
 console.log('APP LINEA SUPERATA');

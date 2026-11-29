@@ -226,6 +226,33 @@ log('area di carico della produzione scelta in Configurazione');
   await page.unroute('**/api/workspace');
   await producer.fill(before);
   log('salvataggio trattenuto e spegnimento nel frattempo: spenta sul server, il salvataggio vecchio riceve 409, il campo resta');
+  // 40c. Accensione arrivata al server con la risposta persa, ricevuta «salvata» ma rilettura fallita: la casella non resta
+  //      spenta senza spiegazione (nota accanto alla casella, messaggio e riquadro arancione); «Ricarica dati» la spunta.
+  let blockGet = false;
+  await page.route('**/api/workspace', async r => {
+    if (r.request().method() === 'POST') { await r.fetch(); blockGet = true; return r.abort('connectionreset'); }
+    return blockGet ? r.abort('connectionreset') : r.continue();
+  });
+  page.once('dialog', d => void d.accept()); await box().click();
+  const reloadNote = page.getByText('Accensione salvata sul server, ma la pagina non si è aggiornata: premi «Ricarica dati».');
+  await reloadNote.waitFor({ timeout: 5_000 });
+  assert.equal((await api()).state.settings.labelPrint, 'automatica', 'accesa sul server');
+  await page.waitForTimeout(1_000);
+  assert.equal(await box().isChecked(), false, 'pagina non aggiornata: casella ancora spenta…');
+  assert.equal(await toVerify.count(), 1, '…ma con la nota accanto alla casella');
+  assert.equal(await reloadNote.count(), 1, '…e il messaggio');
+  assert.equal(await page.getByRole('button', { name: 'Verifica sul server' }).count(), 1, '…e il riquadro arancione');
+  await page.unroute('**/api/workspace');
+  await page.getByRole('button', { name: 'Ricarica dati' }).click();
+  assert.equal(await checkedWithin(true, 3_000), true, '«Ricarica dati»: casella spuntata entro 3 s');
+  assert.equal(await toVerify.count(), 0);
+  // La ricevuta l'aveva già data per salvata: con la rilettura riuscita il riquadro arancione si chiude da solo.
+  await page.getByText('L’operazione in sospeso risulta già salvata: non va ripetuta.').first().waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Verifica sul server' }).count(), 0, 'riquadro arancione chiuso senza «Verifica sul server»');
+  await box().click();
+  await page.getByText('Stampa automatica delle etichette spenta').first().waitFor();
+  assert.equal((await api()).state.settings.labelPrint, undefined);
+  log('accensione salvata ma rilettura fallita: casella spenta solo con nota, messaggio e riquadro arancione; «Ricarica dati» la spunta e chiude il riquadro');
   // 42. Una lettura partita prima dello spegnimento e arrivata dopo non riaccende la casella.
   page.once('dialog', d => void d.accept()); await box().click();
   await page.getByText('Stampa automatica delle etichette accesa').first().waitFor();

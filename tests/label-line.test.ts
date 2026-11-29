@@ -27,6 +27,12 @@ const BEFORE = '2026-11-28T08:02:00.000Z'; // l'invio vale 10 minuti
 const AFTER = '2026-11-28T08:11:00.000Z';
 // Un'istruzione di stampa immediata: «…: stampare da ZebraDesigner», «…. Stamparla da ZebraDesigner» o «… e stampare da ZebraDesigner».
 const PRINT_NOW = /[.:]\s*stampa(re|rla) da ZebraDesigner|\be stampar(e|la) da ZebraDesigner/i;
+const AUTO = 'automatica' as const;
+// Messaggio vero di Node quando il file ZPL manca nella cartella dei modelli: in inglese e, con un percorso vero, oltre 120 caratteri.
+const ENOENT = "ENOENT: no such file or directory, open 'C:\\modelli\\PROVA__CORNETTO.zpl'";
+const ENOENT_LONG = "ENOENT: no such file or directory, open 'C:\\Users\\Reparto\\Documents\\Modelli etichette PROVA\\PROVA CORNETTI\\PROVA__CORNETTO_GRANDE.zpl'";
+/** Invio aperto come lo calcola la pagina Linea (components/line-app.tsx): solo per la lavorazione attiva. */
+const pageDue = (st: State) => { const cur = activeSession(st); return cur?.label ? labelJobDue(st, cur.label, cur) : null; };
 
 test('il ponte riprova solo per l’invio aperto e prima di notAfter: riga e «Ultima etichetta» d’accordo', () => {
   const s = running(); const run = activeSession(s)!; const due = labelJobDue(s, run.label)!;
@@ -34,15 +40,43 @@ test('il ponte riprova solo per l’invio aperto e prima di notAfter: riga e «U
   const line = labelProgress(run.label!, run, s, printer({}, refused), BEFORE, true);
   assert.equal(line.tone, 'amber');
   assert.match(line.text, /non ancora partita \(coda occupata\): il ponte riprova da solo fino alle \d{2}:\d{2}, poi stamparla/);
-  assert.deepEqual(lastJobView(printer({}, refused).lastJob!, due, BEFORE), { text: 'non ancora partita, il ponte riprova', tone: 'warn' });
-  // Dopo notAfter, con un invio vecchio o con la stampa spenta: non partirà più, rosso e «non partita, non stampata».
-  for (const [job, d, at] of [[refused, due, AFTER], [{ ...refused, id: run.id + ':0' }, due, BEFORE], [refused, null, BEFORE]] as const) {
-    assert.equal(labelRetrying(printer({}, job).lastJob, d, at), false);
-    assert.deepEqual(lastJobView(printer({}, job).lastJob!, d, at), { text: 'non partita, non stampata', tone: 'bad' });
+  assert.deepEqual(lastJobView(printer({}, refused).lastJob!, due, BEFORE, AUTO), { text: 'non ancora partita, il ponte riprova', tone: 'warn' });
+  // Dopo notAfter o con un invio vecchio: non partirà più, rosso e «non partita, non stampata» (stampa spenta e lavorazione
+  // chiusa, con gli stati veri, nel test seguente).
+  for (const [job, d, at] of [[refused, due, AFTER], [{ ...refused, id: run.id + ':0' }, due, BEFORE]] as const) {
+    assert.equal(labelRetrying(printer({}, job).lastJob, d, at, AUTO), false);
+    assert.deepEqual(lastJobView(printer({}, job).lastJob!, d, at, AUTO), { text: 'non partita, non stampata', tone: 'bad' });
   }
   assert.match(labelProgress(run.label!, run, s, printer({}, refused), AFTER, true).text, /^etichetta NON stampata: stampare da ZebraDesigner\.$/);
   // Senza ora del server si resta prudenti: il ponte può ancora stampare.
-  assert.equal(labelRetrying(printer({}, refused).lastJob, due, null), true);
+  assert.equal(labelRetrying(printer({}, refused).lastJob, due, null, AUTO), true);
+});
+
+test('stampa spenta, riaccesa e lavorazione chiusa, sugli stati veri: riga e «Ultima etichetta» d’accordo', () => {
+  const s = running(); const run = activeSession(s)!; const due = labelJobDue(s, run.label)!;
+  const p = printer({}, { id: due.id, result: 'errore', message: 'RIFIUTATA: coda occupata' });
+  // Spenta in Configurazione: il ponte non riceve più l'invio.
+  const off = act(s, { type: 'settings.update', settings: { labelPrint: 'spenta' } }); const offRun = activeSession(off)!;
+  assert.equal(pageDue(off), null);
+  assert.deepEqual(lastJobView(p.lastJob!, pageDue(off), BEFORE, AUTO), { text: 'non partita, non stampata', tone: 'bad' });
+  assert.deepEqual(sessionLabelLine(offRun, off, p, BEFORE, true), { text: 'stampa automatica spenta in Configurazione: si stampa da ZebraDesigner.', tone: 'info' });
+  // Riaccesa prima della scadenza: lo stesso invio (nessuno nuovo) torna aperto e il ponte lo riprova.
+  const on = act(off, { type: 'settings.update', settings: { labelPrint: 'automatica' } }); const onRun = activeSession(on)!;
+  assert.equal(onRun.label!.jobs.length, 1, 'un solo invio');
+  assert.equal(pageDue(on)?.id, due.id);
+  assert.deepEqual(lastJobView(p.lastJob!, pageDue(on), BEFORE, AUTO), { text: 'non ancora partita, il ponte riprova', tone: 'warn' });
+  const onLine = sessionLabelLine(onRun, on, p, BEFORE, true)!;
+  assert.equal(onLine.tone, 'amber'); assert.match(onLine.text, /il ponte riprova da solo fino alle \d{2}:\d{2}/);
+  // Lavorazione chiusa con la stampa accesa: nessun invio aperto.
+  const closed = act(s, { type: 'production.close', sessionId: run.id, override: 'Prova etichette', cartons: 0 });
+  assert.equal(activeSession(closed), undefined); assert.equal(pageDue(closed), null);
+  assert.deepEqual(lastJobView(p.lastJob!, pageDue(closed), BEFORE, AUTO), { text: 'non partita, non stampata', tone: 'bad' });
+  // Poi un avvio con un file .nlbl diverso dal catalogo: niente stampa automatica, nessun invio.
+  const mism = act(closed, { type: 'production.start', code: 'C1', operator: 'Operatore prova', ident: 'G1', counting: 'device', labelId: 'prova-cornetto', labelFileSha256: 'c'.repeat(64) });
+  const mRun = activeSession(mism)!;
+  assert.deepEqual([mRun.label!.fileMismatch, mRun.label!.auto, mRun.label!.jobs.length], [true, false, 0]);
+  assert.equal(pageDue(mism), null);
+  assert.deepEqual(sessionLabelLine(mRun, mism, printer({ queueSuspect: { at: NOW } }), BEFORE, true), { text: 'file caricato diverso dal catalogo: stampare da ZebraDesigner e rifare il catalogo sul PC del reparto. ' + QUEUE_SUSPECT_TEXT, tone: 'amber' });
 });
 
 test('etichetta ferma nella coda mentre il ponte riprova: toglierla, accendere la Zebra, niente stampa a mano prima dell’ora', () => {
@@ -50,8 +84,11 @@ test('etichetta ferma nella coda mentre il ponte riprova: toglierla, accendere l
   const p = printer({ queueSuspect: { at: NOW } }, { id: due.id, result: 'errore', message: 'RIFIUTATA: coda occupata' });
   const line = labelProgress(run.label!, run, s, p, BEFORE, true);
   assert.equal(line.tone, 'amber');
-  assert.match(line.text, /^etichetta non ancora partita: un’etichetta del ponte è ferma nella coda di Windows\. Toglierla \(Annulla\), poi accendere la Zebra: il ponte riprova da solo fino alle \d{2}:\d{2}\. Non stamparla da ZebraDesigner prima di quell’ora, a meno che non si spenga la stampa automatica in Configurazione\.$/);
+  assert.match(line.text, /^etichetta non ancora partita: un’etichetta del ponte è ferma nella coda di Windows\. Toglierla \(Annulla\) e accendere la Zebra solo quando nella coda non resta nessun lavoro del ponte, neanche «Eliminazione in corso»: il ponte riprova da solo fino alle \d{2}:\d{2}\. Non stamparla da ZebraDesigner prima di quell’ora, a meno che non si spenga la stampa automatica in Configurazione\.$/);
   assert.ok(!line.text.includes('poi stamparla da ZebraDesigner') && !line.text.includes('e stampare da ZebraDesigner') && !line.text.includes(QUEUE_SUSPECT_TEXT));
+  // La frase del ponte muto: niente Zebra accesa con un lavoro del ponte ancora in coda, e nessun «stampa».
+  assert.equal(QUEUE_SILENT_TEXT, 'C’è un’etichetta del ponte ferma nella coda di Windows: toglierla e accendere la Zebra solo quando nella coda non resta nessun lavoro del ponte, neanche «Eliminazione in corso».');
+  assert.doesNotMatch(QUEUE_SILENT_TEXT, /stampa/);
 });
 
 test('nessuna istruzione di stampa immediata mentre il ponte può ancora stampare lo stesso invio', () => {
@@ -126,19 +163,43 @@ test('heartbeat: lateWarning del ponte salvato a parte, solo l’ora; letto dall
   } finally { await t.close(); }
 });
 
-test('errore prima della creazione del lavoro (cartella non pronta, modello diverso): il ponte riprova, niente stampa a mano prima dell’ora', () => {
+test('errore prima della creazione del lavoro (messaggi veri del ponte 1.4.4): il ponte riprova, causa intera, niente stampa a mano prima dell’ora', () => {
   const s = running(); const run = activeSession(s)!; const due = labelJobDue(s, run.label)!;
-  for (const message of ['ENOENT: cartella dei modelli non pronta', 'il modello sul PC è diverso da quello del catalogo: rifare il catalogo']) {
+  // bridge/core/printer.mjs: file mancante (readFile), nome non valido, impronta diversa, composeLabel (ZplError).
+  const messages = [ENOENT, ENOENT_LONG, 'nome del modello non valido', 'il modello sul PC è diverso da quello del catalogo: rifare il catalogo', 'Modello non utilizzabile: manca il campo del lotto.'];
+  assert.ok(ENOENT_LONG.length > 120, 'il messaggio vero può superare i 120 caratteri');
+  for (const message of messages) {
     const p = printer({}, { id: due.id, result: 'errore', message });
     const line = labelProgress(run.label!, run, s, p, BEFORE, true);
     assert.equal(line.tone, 'amber');
-    assert.match(line.text, /il ponte riprova da solo fino alle/);
+    const until = line.text.match(/fino alle (\d{2}:\d{2})/)?.[1];
+    assert.equal(line.text, `etichetta non ancora partita (${message}): il ponte riprova da solo fino alle ${until}, poi stamparla da ZebraDesigner.`, `causa intera (${message.length} caratteri)`);
     assert.ok(!PRINT_NOW.test(line.text.replace(/, poi stamparla da ZebraDesigner\.$/, '')), line.text);
-    assert.deepEqual(lastJobView(p.lastJob!, due, BEFORE), { text: 'non ancora partita, il ponte riprova', tone: 'warn' });
+    assert.deepEqual(lastJobView(p.lastJob!, due, BEFORE, AUTO), { text: 'non ancora partita, il ponte riprova', tone: 'warn' });
+    // Con un'etichetta del ponte forse ferma in coda: stessa riga con la causa e la frase della coda; «Toglierla (Annulla)»
+    // vale solo per «RIFIUTATA:» (coda occupata).
+    const qLine = labelProgress(run.label!, run, s, printer({ queueSuspect: { at: NOW } }, { id: due.id, result: 'errore', message }), BEFORE, true);
+    assert.deepEqual(qLine, { text: `${line.text} ${QUEUE_SUSPECT_TEXT}`, tone: 'amber' });
+    assert.ok(!qLine.text.includes('Toglierla (Annulla)'), qLine.text);
   }
+  // Ponte in anteprima (o spento) sul PC: compone solo il file, non stampa mai. Mai «il ponte riprova», né nella riga né nel riquadro.
+  for (const mode of ['anteprima', 'spenta'] as const) {
+    const p = printer({ mode }, { id: due.id, result: 'errore', message: ENOENT });
+    const line = labelProgress(run.label!, run, s, p, BEFORE, true);
+    assert.deepEqual(line, { text: `stampa del ponte ${mode === 'anteprima' ? 'in anteprima' : 'spenta'} sul PC: stampare da ZebraDesigner (IDENT. 63/1).`, tone: 'amber' });
+    assert.equal(labelRetrying(p.lastJob, due, BEFORE, mode), false);
+    assert.deepEqual(lastJobView(p.lastJob!, due, BEFORE, mode), { text: 'non partita, non stampata', tone: 'bad' });
+    assert.doesNotMatch(labelProgress(run.label!, run, s, p, BEFORE, true, true).text, /riprova|parte da sola/);
+  }
+  // Catalogo reimportato con un'altra impronta del modello: l'invio non è più aperto (labelJobDue null), riga rossa subito.
+  const re = act(s, { type: 'labels.import', labels: [{ ...catalog[0], zplSha256: 'c'.repeat(64) }] }); const reRun = activeSession(re)!;
+  const reDue = labelJobDue(re, reRun.label); assert.equal(reDue, null); assert.equal(pageDue(re), null);
+  const reP = printer({}, { id: due.id, result: 'errore', message: 'il modello sul PC è diverso da quello del catalogo: rifare il catalogo' });
+  assert.deepEqual(labelProgress(reRun.label!, reRun, re, reP, BEFORE, true), { text: 'etichetta NON stampata: stampare da ZebraDesigner.', tone: 'bad' });
+  assert.deepEqual(lastJobView(reP.lastJob!, reDue, BEFORE, AUTO), { text: 'non partita, non stampata', tone: 'bad' });
   // Esiti dopo l'invio: non si riprovano.
   for (const message of ['ERRORE: NON RAGGIUNGIBILE: etichetta rimasta nella coda … tolta dalla coda, NON stampata', 'ERRORE: NON RAGGIUNGIBILE: CODA BLOCCATA: rimozione non confermata']) {
-    assert.equal(labelRetrying({ id: due.id, at: NOW, result: 'errore', message, lotText: null, ident: '63/1' }, due, BEFORE), false, message);
+    assert.equal(labelRetrying({ id: due.id, at: NOW, result: 'errore', message, lotText: null, ident: '63/1' }, due, BEFORE, AUTO), false, message);
   }
 });
 
@@ -147,6 +208,50 @@ test('avviso «forse stampata in ritardo»: la riga non dice di stamparla, dice 
   const p = printer({ lateWarning: { at: NOW } }, { id: due.id, result: 'errore', message: 'ERRORE: NON RAGGIUNGIBILE: etichetta rimasta nella coda … tolta dalla coda, NON stampata' });
   const line = labelProgress(run.label!, run, s, p, AFTER, true);
   assert.equal(line.tone, 'amber');
-  assert.match(line.text, /forse stampata in ritardo: guardare l’etichetta sull’applicatore/);
+  assert.equal(line.text, `forse stampata in ritardo: guardare se sull’applicatore c’è l’etichetta con IDENT. 63/1 e lotto ${run.label!.lotText}; se manca, stamparla da ZebraDesigner.`);
   assert.doesNotMatch(line.text, /NON stampata/);
+});
+
+test('«forse stampata in ritardo» solo per un invio partito e non più nuovo dell’avviso', () => {
+  const s = running(); const run = activeSession(s)!; const due = labelJobDue(s, run.label)!;
+  const LATE = `forse stampata in ritardo: guardare se sull’applicatore c’è l’etichetta con IDENT. 63/1 e lotto ${run.label!.lotText}; se manca, stamparla da ZebraDesigner.`;
+  const T1 = '2026-11-28T08:01:00.000Z'; const T2 = '2026-11-28T08:03:00.000Z';
+  const line = (job: Partial<NonNullable<LivePrinter['lastJob']>>, lateAt: string) => labelProgress(run.label!, run, s, printer({ lateWarning: { at: lateAt } }, { id: due.id, ...job }), AFTER, true);
+  // Caso vero: rimozione non confermata (CODA BLOCCATA), poi l'avviso del controllo di stato, più nuovo.
+  assert.deepEqual(line({ at: T1, result: 'errore', message: 'ERRORE: NON RAGGIUNGIBILE: CODA BLOCCATA: rimozione non confermata (Deleting): toglierla da TERMICO DIRETTO' }, T2), { text: LATE, tone: 'amber' });
+  // «incerta» che lo dice da sé, alla stessa ora dell'avviso.
+  const same = line({ at: T1, result: 'incerta', message: 'ESITO INCERTO: sparita dalla coda senza conferma: forse stampata in ritardo' }, T1);
+  assert.deepEqual(same, { text: LATE, tone: 'amber' }); assert.doesNotMatch(same.text, /NON stampata/);
+  // Non partita (scaduta, errore prima dell'invio dopo notAfter) o «tolta» più nuova dell'avviso: niente «forse stampata», rosso.
+  for (const job of [
+    { at: T1, result: 'scaduta', message: 'Invio scaduto prima di partire: non stampato.' },
+    { at: T1, result: 'errore', message: ENOENT },
+    { at: T2, result: 'errore', message: 'ERRORE: NON RAGGIUNGIBILE: etichetta rimasta nella coda di Windows per 15 s: tolta dalla coda, NON stampata' },
+  ]) {
+    const l = line(job, T1);
+    assert.doesNotMatch(l.text, /forse stampata/, JSON.stringify(job));
+    assert.equal(l.tone, 'bad', l.text);
+  }
+});
+
+test('«NON RIPROVA:» (proposta del ponte 1.4.6): il ponte non la riprova, riga rossa subito; senza il prefisso non cambia niente', () => {
+  const s = running(); const run = activeSession(s)!; const due = labelJobDue(s, run.label)!;
+  const cause = 'il modello sul PC è diverso da quello del catalogo: rifare il catalogo';
+  const p = printer({}, { id: due.id, result: 'errore', message: 'NON RIPROVA: ' + cause });
+  // Prima della scadenza dell'invio, anche con il ponte muto: il ponte l'ha segnata fatta e non la stamperà.
+  for (const silent of [false, true]) {
+    assert.deepEqual(labelProgress(run.label!, run, s, p, BEFORE, true, silent), { text: `etichetta NON stampata (${cause}): il ponte non la riprova. Stamparla da ZebraDesigner (IDENT. 63/1) e avvisare l’amministrazione.`, tone: 'bad' });
+  }
+  assert.equal(labelRetrying(p.lastJob, due, BEFORE, AUTO), false);
+  assert.deepEqual(lastJobView(p.lastJob!, due, BEFORE, AUTO), { text: 'non partita, non stampata', tone: 'bad' });
+  // Con un'etichetta del ponte forse ferma in coda: la frase della coda, sempre rossa.
+  const q = labelProgress(run.label!, run, s, printer({ queueSuspect: { at: NOW } }, { id: due.id, result: 'errore', message: 'NON RIPROVA: ' + ENOENT }), BEFORE, true);
+  assert.equal(q.tone, 'bad');
+  assert.ok(q.text.startsWith(`etichetta NON stampata (${ENOENT}): il ponte non la riprova.`) && q.text.endsWith(QUEUE_SUSPECT_TEXT), q.text);
+  // Solo all'inizio del messaggio: i messaggi dei ponti 1.4.4 e 1.4.5 restano «il ponte riprova».
+  for (const message of [cause, 'RIFIUTATA: coda occupata', 'RIFIUTATA: NON RIPROVA: testo nel mezzo']) {
+    const r = printer({}, { id: due.id, result: 'errore', message });
+    assert.equal(labelRetrying(r.lastJob, due, BEFORE, AUTO), true, message);
+    assert.match(labelProgress(run.label!, run, s, r, BEFORE, true).text, /il ponte riprova da solo fino alle/);
+  }
 });
