@@ -11,6 +11,11 @@ jobs:
     environment: cloudflare
     timeout-minutes: 20
     steps:
+      - name: Solo dal ramo main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "Pubblicazione rifiutata: avviare «Pubblica su Cloudflare» dal ramo main (ora: ${GITHUB_REF})."
+          exit 1
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
@@ -19,6 +24,8 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run check
+      - name: Pacchetto del ponte uguale ai sorgenti (voci, SHA-256, versione, elenco FILES)
+        run: python3 scripts/check-logo-package.py
       - name: Migrazioni e pubblicazione
         run: node scripts/cloudflare-deploy.mjs
         env:

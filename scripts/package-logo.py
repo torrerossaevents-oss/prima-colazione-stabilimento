@@ -3,8 +3,10 @@
 Never include local configuration, ledgers, logs, exports or credentials.
 Run from any directory: python scripts/package-logo.py
 
-Regola: ogni modifica a un file di FILES vuol dire ZIP, MANIFEST e versione nuovi (BRIDGE_VERSION in bridge/core/service.mjs
-e "version" qui sotto, sempre uguali). La CI lo controlla con scripts/check-logo-package.py.
+Regola: ogni modifica a un file di FILES (o all'elenco) vuol dire ZIP, MANIFEST e versione nuovi e piu' alti (BRIDGE_VERSION
+in bridge/core/service.mjs e "version" qui sotto, sempre uguali). scripts/check-logo-package.py controlla ZIP, impronte e
+versione; con --base confronta con lo ZIP della base (PR: il ramo di destinazione; push su main: il commit prima del push).
+Non dice che il pacchetto funziona sul PC del reparto.
 """
 from hashlib import sha256
 from pathlib import Path
