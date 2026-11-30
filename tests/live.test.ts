@@ -7,7 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Action, State } from '../lib/domain.ts';
 import { loadRoute, setEnv, sqliteDb } from './helpers/d1.ts';
-import { bridgeStatus, liveMessage, liveView, startBridgeWarning, LIVE_STALE_MS, START_SILENT_TEXT } from '../lib/live.ts';
+import { bridgeStatus, liveMessage, liveView, startBridgeWarning, startWarningReady, LIVE_POLL_MS, LIVE_STALE_MS, START_SILENT_TEXT, START_WARNING_GRACE_MS } from '../lib/live.ts';
 
 type Route = { GET: (r: Request) => Promise<Response>; POST: (r: Request) => Promise<Response> };
 const origin = 'http://127.0.0.1';
@@ -100,6 +100,27 @@ test('avvio da fotocellule con il ponte che non risponde: avviso (non blocca), s
   assert.equal(startBridgeWarning({ lastSeenAt: ago(5), serverTime: server, receivedAt: t, now: t + 26_000 }), START_SILENT_TEXT);
   // Modalità prova: mai (non si legge il server).
   for (const lastSeenAt of [null, ago(600), ago(5)]) assert.equal(startBridgeWarning({ lastSeenAt, serverTime: null, now: t, trial: true }), '');
+  // Il tempo dall'ultima lettura non va mai sotto zero (orologio della pagina tornato indietro).
+  assert.equal(startBridgeWarning({ lastSeenAt: ago(31), serverTime: server, receivedAt: t, now: t - 60_000 }), START_SILENT_TEXT);
+  // Orologio della pagina diverso da quello del server: conta solo la differenza tra le ore della pagina.
+  assert.equal(startBridgeWarning({ lastSeenAt: ago(5), serverTime: server, receivedAt: t + 3_600_000, now: t + 3_600_000 }), '');
+  assert.equal(startBridgeWarning({ lastSeenAt: ago(31), serverTime: server, receivedAt: t - 3_600_000, now: t - 3_600_000 }), START_SILENT_TEXT);
   // Testo per l'operatore.
   assert.equal(START_SILENT_TEXT, 'Il ponte non risponde: i cartoni non verranno contati finché non compare «Ponte agganciato». Avvia la linea solo dopo.');
+});
+
+test('finestra di avvio: niente lampo dell’avviso prima di una lettura fresca, al più 10 s dall’apertura', () => {
+  const t = Date.parse('2026-11-30T10:00:00.000Z');
+  // Nessuna lettura dall'apertura: niente avviso fino a START_WARNING_GRACE_MS.
+  assert.equal(startWarningReady({ openedAt: t, receivedAt: null, now: t }), false);
+  assert.equal(startWarningReady({ openedAt: t, receivedAt: null, now: t + START_WARNING_GRACE_MS - 1 }), false);
+  assert.equal(startWarningReady({ openedAt: t, receivedAt: null, now: t + START_WARNING_GRACE_MS }), true);
+  // Lettura vecchia (di prima dell'apertura, oltre un giro di lettura): come nessuna lettura.
+  assert.equal(startWarningReady({ openedAt: t, receivedAt: t - LIVE_POLL_MS - 1, now: t + 1_000 }), false);
+  // Lettura dopo l'apertura, o al più un giro prima: si decide subito.
+  assert.equal(startWarningReady({ openedAt: t, receivedAt: t - LIVE_POLL_MS, now: t }), true);
+  assert.equal(startWarningReady({ openedAt: t, receivedAt: t + 500, now: t + 500 }), true);
+  // Fuori dalla finestra di avvio nessun filtro.
+  assert.equal(startWarningReady({ openedAt: null, receivedAt: null, now: t }), true);
+  assert.ok(START_WARNING_GRACE_MS > 8_000, 'oltre il timeout di una lettura');
 });

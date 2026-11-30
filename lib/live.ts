@@ -35,6 +35,20 @@ export function startBridgeWarning(input: { lastSeenAt: string | null | undefine
   return server + sinceRead - seen > LIVE_STALE_MS ? START_SILENT_TEXT : '';
 }
 
+/** Oltre il timeout di una lettura (8 s): senza una lettura fresca dall'apertura della finestra di avvio, l'avviso compare lo stesso. */
+export const START_WARNING_GRACE_MS = 10_000;
+
+/**
+ * La finestra di avvio mostra l'avviso del ponte muto solo con una lettura fatta dopo la sua apertura (o al più un giro
+ * di lettura prima), oppure trascorsi START_WARNING_GRACE_MS dall'apertura: niente lampo con dati vecchi o non ancora
+ * arrivati, che insegnerebbe a ignorare l'avviso. openedAt, receivedAt e now sono ore di questa pagina.
+ */
+export function startWarningReady(input: { openedAt: number | null; receivedAt: number | null | undefined; now: number }): boolean {
+  if (input.openedAt == null) return true;
+  if (input.receivedAt != null && input.receivedAt >= input.openedAt - LIVE_POLL_MS) return true;
+  return input.now - input.openedAt >= START_WARNING_GRACE_MS;
+}
+
 export type LiveView = { state: 'loading' | 'unknown' | 'stale' | 'waiting' | 'live'; cartons: number | null; ageS: number | null; plcReachable: boolean };
 
 /** Stato da mostrare per una lavorazione: età calcolata sull'orologio del server, nessuna stima. */

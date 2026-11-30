@@ -700,6 +700,33 @@ await dialog().locator('input[name=counting][value=device]').check();
 await startWarn.waitFor();
 assert.equal(await dialog().getByRole('button', { name: 'Conferma e avvia' }).isEnabled(), true, 'l’avviso non blocca l’avvio');
 log('avvio con le fotocellule e ponte che non risponde: avviso prima di confermare, non blocca');
+// Scelta del conteggio controllata: «Manuale», «Indietro» e riapertura tornano alle fotocellule, con l'avviso.
+await dialog().locator('input[name=counting][value=manual]').check();
+await dialog().getByRole('button', { name: 'Indietro' }).click(); await dialog().waitFor({ state: 'detached' });
+await page.getByRole('button', { name: 'Nuova lavorazione' }).first().click();
+assert.equal(await dialog().locator('input[name=counting][value=device]').isChecked(), true, 'riaperta: fotocellule scelte');
+assert.equal(await dialog().locator('input[name=counting][value=manual]').isChecked(), false);
+await dialog().locator('input[name=counting][value=device]').check();
+await startWarn.waitFor();
+// Il ponte risponde (un segnale): l'avviso sparisce alla lettura dopo.
+const hbStart = await fetch(base + '/api/devices/production', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + device.token }, body: JSON.stringify({ eventId: 'hb_' + crypto.randomUUID(), type: 'heartbeat', at: new Date().toISOString(), bridgeVersion: '1.0.0', queueLength: 0, plc: { reachable: true, lastReadAt: new Date().toISOString() }, session: null }) });
+assert.equal(hbStart.status, 200, await hbStart.text());
+await startWarn.waitFor({ state: 'detached', timeout: 15_000 });
+log('scelta del conteggio controllata dopo la riapertura; avviso tolto quando il ponte risponde');
+// Ponte vivo e pagina ricaricata: aprendo la finestra di avvio l'avviso non deve mai comparire, nemmeno per un attimo.
+await dialog().getByRole('button', { name: 'Indietro' }).click(); await dialog().waitFor({ state: 'detached' });
+const hbFresh = await fetch(base + '/api/devices/production', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + device.token }, body: JSON.stringify({ eventId: 'hb_' + crypto.randomUUID(), type: 'heartbeat', at: new Date().toISOString(), bridgeVersion: '1.0.0', queueLength: 0, plc: { reachable: true, lastReadAt: new Date().toISOString() }, session: null }) });
+assert.equal(hbFresh.status, 200, await hbFresh.text());
+await page.reload();
+await page.evaluate(() => { window.__flashWarn = 0; new MutationObserver(() => { if (document.body.innerText.includes('Il ponte non risponde: i cartoni')) window.__flashWarn++; }).observe(document.body, { childList: true, subtree: true, characterData: true }); });
+await page.getByRole('button', { name: 'Nuova lavorazione' }).first().click();
+await page.waitForTimeout(12_000);
+assert.equal(await page.evaluate(() => window.__flashWarn), 0, 'ponte vivo: nessun lampo dell’avviso all’apertura');
+assert.equal(await startWarn.count(), 0);
+log('ponte vivo: nessun lampo dell’avviso nei 12 s dopo l’apertura della finestra di avvio');
+await dialog().getByPlaceholder('Codice dell’etichetta').fill('00123'); await dialog().getByText(/^Codice 00123/).waitFor();
+await dialog().getByLabel('Operatore').fill('Operatore prova');
+await dialog().getByLabel(/^IDENT\./).fill('63/1');
 await dialog().getByRole('button', { name: 'Conferma e avvia' }).click(); await dialog().waitFor({ state: 'detached' });
 const runId = (await api()).state.sessions.find(x => x.status === 'active').id;
 // Live count: the bridge heartbeat shows the cartons read so far, without any click.
