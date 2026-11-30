@@ -38,7 +38,7 @@ export function lateWarningText(w: { at: string | null } | null | undefined): st
   return `${LATE_WARNING_TEXT} (${when}resta 30 minuti, anche dopo un’etichetta uscita)`;
 }
 
-/** Ora per la conferma dell'accensione: quella del server (la stessa della pagina Linea) se valida, altrimenti del browser. */
+/** Ora per la conferma dell'accensione: l'ora del server dell'ultima lettura, se c'è e valida, altrimenti del browser. */
 export function confirmNow(serverTime: string | null | undefined, browserNow: number): number {
   const t = serverTime ? Date.parse(serverTime) : NaN;
   return Number.isFinite(t) ? t : browserNow;
@@ -46,7 +46,7 @@ export function confirmNow(serverTime: string | null | undefined, browserNow: nu
 
 /**
  * Avviso della conferma quando si accende la stampa automatica (L1, F17 aperta): con una lavorazione aperta e un invio
- * che riaccendendo tornerebbe valido, il ponte può stamparlo. now è l'ora del server se c'è (Date.parse(serverTime)),
+ * che riaccendendo tornerebbe valido, il ponte può stamparlo. now è l'ora del server dell'ultima lettura se c'è (confirmNow),
  * altrimenti quella del browser: mai le due nello stesso confronto. Testo vuoto se non serve.
  */
 export function switchOnWarning(state: State, now: number): string {

@@ -510,6 +510,61 @@ log('area di carico della produzione scelta in Configurazione');
     await noTrace();
     log(`ricevuta trattenuta e arrivata con un errore (${variant}) dopo lo spegnimento riuscito: nessuna traccia, chip «Salvato», anche dopo «Aggiorna dati»`);
   }
+  // 40l (S1, guardia dopo la ricevuta). Accensione interrotta prima del server; la verifica automatica legge subito la
+  //      ricevuta («non salvata») e la risposta resta trattenuta; «Ripeti la stessa operazione» riesce; poi la ricevuta
+  //      vecchia arriva: niente «Da verificare» nel chip in alto, nessuna nota, nessun riquadro.
+  {
+    let first = true;
+    await page.route('**/api/workspace', async r => { if (r.request().method() !== 'POST' || !first) return r.continue(); first = false; await r.abort('connectionreset'); });
+    let releaseReceipt; const receiptGate = new Promise(x => { releaseReceipt = x; });
+    let receiptRead; const receiptFetched = new Promise(x => { receiptRead = x; });
+    let receiptSent; const receiptDone = new Promise(x => { receiptSent = x; });
+    let held = false;
+    await page.route('**/api/workspace/receipt**', async r => { if (r.request().method() !== 'GET' || held) return r.continue(); held = true; const response = await r.fetch(); receiptRead(); await receiptGate; await r.fulfill({ response }); receiptSent(); });
+    page.once('dialog', d => void d.accept()); await box().click();
+    await receiptFetched;
+    await page.getByRole('button', { name: 'Ripeti la stessa operazione' }).click();
+    await page.getByText('Stampa automatica delle etichette accesa').first().waitFor({ timeout: 5_000 });
+    await serverUntil(st => st.state.settings.labelPrint === 'automatica', 'accesa con «Ripeti»');
+    for (let t = 0; t < 3_000 && await verifyButton().count(); t += 100) await page.waitForTimeout(100);
+    assert.equal(await verifyButton().count(), 0, '«Ripeti» riuscito: riquadro chiuso');
+    releaseReceipt(); await receiptDone; await page.waitForTimeout(500);
+    assert.match(await saveChip.innerText(), /^Salvato/, 'ricevuta «non salvata» arrivata dopo «Ripeti»: chip «Salvato», non «Da verificare»');
+    assert.equal(await toVerify.count(), 0);
+    assert.equal(await verifyButton().count(), 0);
+    assert.equal(await checkedWithin(true, 3_000), true);
+    await page.unroute('**/api/workspace/receipt**'); await page.unroute('**/api/workspace');
+    await box().click(); await offOnServer();
+    log('ricevuta «non salvata» letta prima di «Ripeti» e arrivata dopo il suo successo: chip «Salvato», nessuna traccia');
+  }
+  // 40m (S1, verifica in volo durante «Ripeti»). Accensione interrotta prima del server; la verifica automatica resta
+  //      trattenuta e poi risponde 503 mentre il POST di «Ripeti» è trattenuto; il POST poi riesce: subito dopo
+  //      «accesa» nessun errore della verifica e chip «Salvato».
+  {
+    let first = true;
+    let releasePost; const postGate = new Promise(x => { releasePost = x; });
+    let postSeen; const postArrived = new Promise(x => { postSeen = x; });
+    await page.route('**/api/workspace', async r => { if (r.request().method() !== 'POST') return r.continue(); if (first) { first = false; return r.abort('connectionreset'); } postSeen(); await postGate; await r.continue(); });
+    let releaseReceipt; const receiptGate = new Promise(x => { releaseReceipt = x; });
+    let receiptSeen; const receiptArrived = new Promise(x => { receiptSeen = x; });
+    let receiptSent; const receiptDone = new Promise(x => { receiptSent = x; });
+    let held = false;
+    await page.route('**/api/workspace/receipt**', async r => { if (r.request().method() !== 'GET' || held) return r.continue(); held = true; receiptSeen(); await receiptGate; await r.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"Ricevuta PROVA non disponibile."}' }); receiptSent(); });
+    page.once('dialog', d => void d.accept()); await box().click();
+    await receiptArrived;
+    await page.getByRole('button', { name: 'Ripeti la stessa operazione' }).click();
+    await postArrived;
+    releaseReceipt(); await receiptDone; await page.waitForTimeout(300);
+    releasePost();
+    await page.getByText('Stampa automatica delle etichette accesa').first().waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByText('Ricevuta PROVA non disponibile').count(), 0, 'verifica fallita durante «Ripeti» riuscito: nessun errore');
+    assert.match(await saveChip.innerText(), /^Salvato/, 'chip in alto «Salvato»');
+    await serverUntil(st => st.state.settings.labelPrint === 'automatica', 'accesa con «Ripeti»');
+    await page.unroute('**/api/workspace/receipt**'); await page.unroute('**/api/workspace');
+    assert.equal(await checkedWithin(true, 3_000), true);
+    await box().click(); await offOnServer();
+    log('verifica in 503 mentre «Ripeti» è in corso, poi «Ripeti» riuscito: nessun errore, chip «Salvato»');
+  }
   // 42. Una lettura partita prima dello spegnimento e arrivata dopo non riaccende la casella.
   page.once('dialog', d => void d.accept()); await box().click();
   await page.getByText('Stampa automatica delle etichette accesa').first().waitFor();

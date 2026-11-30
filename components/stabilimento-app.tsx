@@ -268,8 +268,9 @@ export default function StabilimentoApp() {
             if (shown) { clearPending(); setSaveStatus({ kind: 'saved', at: Date.now() }); setToast('L’operazione in sospeso risulta già salvata: non va ripetuta.'); }
             else { committedPending.current = entry.id; setRetry({ ...entry, status: 'uncertain' }); setSaveStatus({ kind: 'uncertain' }); setError(entry.key === LABEL_PRINT_ON_KEY ? 'Accensione salvata sul server, ma la pagina non si è aggiornata: premi «Ricarica dati».' : 'Operazione salvata sul server, ma la pagina non si è aggiornata: premi «Ricarica dati».'); }
         }
-        else setSaveStatus({ kind: 'uncertain' });
-    } catch (e) { if (retry.current?.id !== entry.id) return; setSaveStatus({ kind: 'uncertain' }); setError(describeError(e, 'Verifica dell’operazione sospesa non riuscita.')); } }
+        // Mentre parte «Ripeti la stessa operazione» decide il suo esito (se fallisce mostra il suo errore).
+        else if (!sending.current) setSaveStatus({ kind: 'uncertain' });
+    } catch (e) { if (retry.current?.id !== entry.id || sending.current) return; setSaveStatus({ kind: 'uncertain' }); setError(describeError(e, 'Verifica dell’operazione sospesa non riuscita.')); } }
     useEffect(() => {
         // Requests another live tab is still sending are shown only after the grace period.
         const recover = () => { if (sending.current || retry.current) return; const saved = listPending({ foreignOnly: true })[0]; if (saved) { retry.current = saved; setPendingInfo(saved); setSaveStatus({ kind: 'uncertain' }); void checkPending(saved); } };
