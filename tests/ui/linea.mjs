@@ -187,8 +187,10 @@ await browser.close();
     const startWarn = pc.getByRole('alert').filter({ hasText: 'Il ponte non risponde: i cartoni non verranno contati finché non compare «Ponte agganciato». Avvia la linea solo dopo.' });
     await startWarn.waitFor();
     assert.equal(await pc.getByRole('button', { name: 'Avvia produzione' }).isVisible(), true, 'l’avviso non toglie il pulsante di avvio');
-    { const w = await startWarn.boundingBox(); const b = await pc.getByRole('button', { name: 'Avvia produzione' }).boundingBox();
-      assert.ok(w && b && w.y + w.height <= b.y, 'l’avviso sta sopra «Avvia produzione»'); }
+    { // La pagina può ancora disporsi (anteprima dell'etichetta, stato del ponte): si rilegge fino a 5 s.
+      let w = null, b = null;
+      for (let i = 0; i < 25; i++) { w = await startWarn.boundingBox(); b = await pc.getByRole('button', { name: 'Avvia produzione' }).boundingBox(); if (w && b && w.y + w.height <= b.y) break; await pc.waitForTimeout(200); }
+      assert.ok(w && b && w.y + w.height <= b.y, `l’avviso sta sopra «Avvia produzione» (avviso ${JSON.stringify(w)}, pulsante ${JSON.stringify(b)})`); }
     log('avvio con il ponte che non risponde: avviso sopra «Avvia produzione»');
     await beat(null);
     await pc.locator('.line-silent').waitFor({ state: 'detached', timeout: 15_000 });
