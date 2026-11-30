@@ -52,6 +52,7 @@ await folders.getByRole('button', { name: 'PROVA DOLCI' }).click();
 await page.getByRole('group', { name: 'Etichette della cartella PROVA DOLCI' }).getByRole('button', { name: /PLUMCAKE/ }).click();
 await page.getByText('Avvio della produzione').waitFor();
 await page.getByText('Etichetta: PLUMCAKE.nlbl (PROVA DOLCI).').waitFor();
+assert.equal(await page.getByText('Il ponte non risponde: i cartoni non verranno contati finché non compare «Ponte agganciato». Avvia la linea solo dopo.').count(), 0, 'senza ponte (dispositivi spenti): nessun avviso del ponte all’avvio');
 log('etichetta scelta dalle cartelle come in ZebraDesigner: articolo ' + code + ' pronto da avviare');
 // Pannelli: testo nero o bianco con peso 400 e pulsanti di almeno 44 px.
 { const bad = await page.evaluate(() => [...document.querySelectorAll('.line-folders button, .line-labels button')].flatMap(b => { const r = b.getBoundingClientRect(); const out = r.height < 44 ? [`${b.textContent} alto ${r.height}`] : []; for (const e of b.querySelectorAll('*')) { if (e.closest('svg')) continue; const s = getComputedStyle(e); if (e.childElementCount === 0 && e.textContent.trim() && (!['rgb(0, 0, 0)', 'rgb(255, 255, 255)'].includes(s.color) || s.fontWeight !== '400')) out.push(`${e.textContent} ${s.color} ${s.fontWeight}`); } return out; }));
@@ -186,6 +187,10 @@ await browser.close();
     const startWarn = pc.getByRole('alert').filter({ hasText: 'Il ponte non risponde: i cartoni non verranno contati finché non compare «Ponte agganciato». Avvia la linea solo dopo.' });
     await startWarn.waitFor();
     assert.equal(await pc.getByRole('button', { name: 'Avvia produzione' }).isVisible(), true, 'l’avviso non toglie il pulsante di avvio');
+    { // La pagina può ancora disporsi (anteprima dell'etichetta, stato del ponte): si rilegge fino a 5 s.
+      let w = null, b = null;
+      for (let i = 0; i < 25; i++) { w = await startWarn.boundingBox(); b = await pc.getByRole('button', { name: 'Avvia produzione' }).boundingBox(); if (w && b && w.y + w.height <= b.y) break; await pc.waitForTimeout(200); }
+      assert.ok(w && b && w.y + w.height <= b.y, `l’avviso sta sopra «Avvia produzione» (avviso ${JSON.stringify(w)}, pulsante ${JSON.stringify(b)})`); }
     log('avvio con il ponte che non risponde: avviso sopra «Avvia produzione»');
     await beat(null);
     await pc.locator('.line-silent').waitFor({ state: 'detached', timeout: 15_000 });
@@ -313,7 +318,11 @@ await browser.close();
         await closeRun(r);
         // File diverso, poi la stessa etichetta presa dalla cartella o con il codice: resta senza stampa automatica.
         await otherFile(); await fromFolder('PROVA GRANDI', /PLUMCAKE GRANDE/); await note().waitFor();
-        r = await startHere('G3'); assert.deepEqual(summary(r), ['prova-plumcake-grande', true, false, 0], 'stessa etichetta dalla cartella');
+        // Ponte muto (ultimo segnale di 40 s fa): l'avviso compare e l'avvio riesce lo stesso.
+        sig = { ageMs: 40_000 };
+        await lp.getByRole('alert').filter({ hasText: 'Il ponte non risponde: i cartoni non verranno contati finché non compare «Ponte agganciato». Avvia la linea solo dopo.' }).waitFor({ timeout: 15_000 });
+        r = await startHere('G3');
+        sig = {}; assert.deepEqual(summary(r), ['prova-plumcake-grande', true, false, 0], 'stessa etichetta dalla cartella');
         await closeRun(r);
         await otherFile(); await lp.getByPlaceholder('Es. 024 o 8000000004642').fill(code); await lp.getByRole('button', { name: 'Cerca' }).click();
         await lp.getByRole('group', { name: 'Scegli l’etichetta' }).getByRole('button', { name: /PLUMCAKE GRANDE/ }).click(); await note().waitFor();
