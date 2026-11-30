@@ -482,6 +482,13 @@ Dal ricontrollo su `067eb2f`, solo le parti fuori dallo ZIP. Lo ZIP del ponte 1.
 - **Non fatto:** LINEA-NOTAFTER-INVIO (facoltativa, conta dopo E5). Rischio: un invio partito poco prima di `notAfter` può durare fino a 60 s, quindi nei primi 2 minuti dopo `notAfter` la riga può già dire di stampare da ZebraDesigner mentre l'etichetta sta ancora uscendo (doppione se la si stampa a mano). Si fa con la 1.4.8.
 - **Prove:** `tests/label-line.test.ts` (ora per eccesso, avviso con l'ora, ponte muto, catalogo cambiato, IDENT. cambiato a stampa spenta, conferma e scelta dell'ora con `confirmNow`); `tests/ui/smoke.mjs` con «già spenta» (409) e spegnimento con lettura in sospeso, verifica in volo durante «Ripeti» e una ricevuta che arriva dopo lo spegnimento, server letto dal Node invece di `waitForFunction` con funzioni asincrone.
 
+## Gestionale: etichette dopo il sesto ricontrollo del PC reparto (30/11/2026)
+
+Dal ricontrollo su `3b221e3`, solo le parti fuori dallo ZIP. Lo ZIP del ponte 1.4.6 non cambia.
+- **Verifica durante «Ripeti la stessa operazione»:** una ricevuta «non salvata» o una verifica fallita mentre «Ripeti» è in corso non cambiano più il chip in alto né l'errore: decide l'esito di «Ripeti».
+- **Conferma dell'accensione:** i testi dicono «ora del server dell'ultima lettura»; la pagina Linea aggiunge il tempo passato dall'ultima lettura, la conferma no (con una lettura vecchia avvisa di più).
+- **Prove:** `tests/ui/smoke.mjs` 40l (ricevuta «non salvata» letta prima di «Ripeti» e arrivata dopo il suo successo: chip «Salvato») e 40m (verifica in 503 durante «Ripeti» poi riuscito: nessun errore); provate senza ciascuna guardia di `checkPending` (rosse quelle attese).
+
 ## Prossimo passo
 
 1. **Prova finale E5** sul PC del reparto con lo ZIP 1.4.6 del `main`, SHA-256 `FBB071E3E1D5D33EE1D8F236779B72907CEF77435BA3968E17A2075B943F2B55` (verificato dal PC il 29/11/2026 sul main 91c1f12 e 067eb2f e online), o una versione successiva verificata dal PC, seguendo `docs/ETICHETTE-ZEBRA.md`, «Prova finale (E5)», con Teo presente e le sue decisioni scritte prima dei passi indicati. Non più la 1.4.5 (`E10CB225…`, sostituita dalla 1.4.6); mai la 1.4.4 (`056E612F…`), gli altri ZIP 1.4.5 della PR 36 (`3DC19FE6…`), lo ZIP 1.4.6 della testa d13bbcf (`CB6D7358…`) o quello della testa b4a9cbc (`0173B278…`).
