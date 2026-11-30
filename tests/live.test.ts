@@ -115,6 +115,7 @@ test('finestra di avvio: niente lampo dell’avviso prima di una lettura fresca,
   assert.equal(startWarningReady({ openedAt: t, receivedAt: null, now: t }), false);
   assert.equal(startWarningReady({ openedAt: t, receivedAt: null, now: t + START_WARNING_GRACE_MS - 1 }), false);
   assert.equal(startWarningReady({ openedAt: t, receivedAt: null, now: t + START_WARNING_GRACE_MS }), true);
+  assert.equal(startWarningReady({ openedAt: t, receivedAt: null, now: t + 10_000 }), true, 'al più 10 s dall’apertura');
   // Lettura vecchia (di prima dell'apertura, oltre un giro di lettura): come nessuna lettura.
   assert.equal(startWarningReady({ openedAt: t, receivedAt: t - LIVE_POLL_MS - 1, now: t + 1_000 }), false);
   // Lettura dopo l'apertura, o al più un giro prima: si decide subito.
@@ -123,4 +124,5 @@ test('finestra di avvio: niente lampo dell’avviso prima di una lettura fresca,
   // Fuori dalla finestra di avvio nessun filtro.
   assert.equal(startWarningReady({ openedAt: null, receivedAt: null, now: t }), true);
   assert.ok(START_WARNING_GRACE_MS > 8_000, 'oltre il timeout di una lettura');
+  assert.ok(START_WARNING_GRACE_MS <= 10_000, 'l’avviso arriva al più 10 s dopo l’apertura');
 });

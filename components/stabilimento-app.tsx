@@ -206,7 +206,11 @@ export default function StabilimentoApp() {
         if (!startWatch) { setStartOpenedAt(null); return; }
         const t0 = Date.now(); setStartOpenedAt(t0); setStartClock(t0);
         const tick = setInterval(() => setStartClock(Date.now()), 5_000);
-        return () => clearInterval(tick);
+        // Pagina nascosta: l'avviso si sospende; tornata visibile si riparte come a una nuova apertura (una lettura fresca,
+        // o al più 10 s), così dati vecchi di prima non fanno lampeggiare l'avviso.
+        const visible = () => { if (document.visibilityState === 'visible') { const t = Date.now(); setStartOpenedAt(t); setStartClock(t); } else setStartOpenedAt(null); };
+        document.addEventListener('visibilitychange', visible);
+        return () => { clearInterval(tick); document.removeEventListener('visibilitychange', visible); };
     }, [startWatch]);
     const openOrders = state.orders.filter(o => !['dispatched', 'cancelled'].includes(o.status));
     const near = expiringLots(state, today, 7);

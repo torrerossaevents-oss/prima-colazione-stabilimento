@@ -700,8 +700,15 @@ await dialog().locator('input[name=counting][value=device]').check();
 await startWarn.waitFor();
 assert.equal(await dialog().getByRole('button', { name: 'Conferma e avvia' }).isEnabled(), true, 'l’avviso non blocca l’avvio');
 log('avvio con le fotocellule e ponte che non risponde: avviso prima di confermare, non blocca');
-// Scelta del conteggio controllata: «Manuale», «Indietro» e riapertura tornano alle fotocellule, con l'avviso.
+// Scelta del conteggio controllata. Con la finestra aperta, «Nuova lavorazione» dalla ricerca (Ctrl K) non la riapre:
+// resta «Manuale», senza avviso.
 await dialog().locator('input[name=counting][value=manual]').check();
+await page.keyboard.press('Control+k'); await page.locator('[cmdk-input]').fill('Nuova lavorazione'); await page.keyboard.press('Enter');
+await page.locator('[cmdk-input]').waitFor({ state: 'detached' });
+assert.equal(await dialog().locator('input[name=counting][value=manual]').isChecked(), true, 'ricerca con la finestra aperta: resta «Manuale»');
+assert.equal(await dialog().locator('input[name=counting][value=device]').isChecked(), false);
+assert.equal(await startWarn.count(), 0, 'ricerca con la finestra aperta: nessun avviso');
+// «Manuale», «Indietro» e riapertura tornano alle fotocellule, con l'avviso.
 await dialog().getByRole('button', { name: 'Indietro' }).click(); await dialog().waitFor({ state: 'detached' });
 await page.getByRole('button', { name: 'Nuova lavorazione' }).first().click();
 assert.equal(await dialog().locator('input[name=counting][value=device]').isChecked(), true, 'riaperta: fotocellule scelte');
@@ -724,6 +731,17 @@ await page.waitForTimeout(12_000);
 assert.equal(await page.evaluate(() => window.__flashWarn), 0, 'ponte vivo: nessun lampo dell’avviso all’apertura');
 assert.equal(await startWarn.count(), 0);
 log('ponte vivo: nessun lampo dell’avviso nei 12 s dopo l’apertura della finestra di avvio');
+// Letture del ponte che non arrivano: niente avviso nei primi secondi, poi compare entro 12 s dall'apertura.
+await dialog().getByRole('button', { name: 'Indietro' }).click(); await dialog().waitFor({ state: 'detached' });
+await page.route('**/api/workspace/live', r => r.abort());
+await page.reload();
+await page.getByRole('button', { name: 'Nuova lavorazione' }).first().click();
+const openedGrace = Date.now();
+await page.waitForTimeout(5_000);
+assert.equal(await startWarn.count(), 0, 'letture non arrivate: niente avviso a 5 s');
+await startWarn.waitFor({ timeout: Math.max(1_000, 12_000 - (Date.now() - openedGrace)) });
+await page.unroute('**/api/workspace/live');
+log('letture del ponte non arrivate: niente avviso a 5 s, avviso entro 12 s dall’apertura');
 await dialog().getByPlaceholder('Codice dell’etichetta').fill('00123'); await dialog().getByText(/^Codice 00123/).waitFor();
 await dialog().getByLabel('Operatore').fill('Operatore prova');
 await dialog().getByLabel(/^IDENT\./).fill('63/1');
