@@ -1,6 +1,6 @@
 # Stato di avanzamento
 
-Ultimo aggiornamento: 29 novembre 2026 (ponte 1.4.6, gestionale dal main 3b221e3 o successivo; prova finale E5 da fare). Prima stesura: 13 novembre 2026 · branch `claude/ottimizzazione-stabilimento-20261113` · base `main` 31ecaf5.
+Ultimo aggiornamento: 30 novembre 2026 (ponte 1.4.6, gestionale dal main 3b221e3 o successivo; prova finale E5 da fare). Prima stesura: 13 novembre 2026 · branch `claude/ottimizzazione-stabilimento-20261113` · base `main` 31ecaf5.
 Riprendere da «Prossimo passo». Documento operativo: decisioni, comandi, risultati, problemi aperti.
 
 ## Baseline registrata prima delle modifiche (31ecaf5, Linux, Node 22.23.4, npm 10.9.9)
@@ -487,7 +487,8 @@ Dal ricontrollo su `067eb2f`, solo le parti fuori dallo ZIP. Lo ZIP del ponte 1.
 Dal ricontrollo su `3b221e3`, solo le parti fuori dallo ZIP. Lo ZIP del ponte 1.4.6 non cambia.
 - **Verifica durante «Ripeti la stessa operazione»:** una ricevuta «non salvata» o una verifica fallita mentre «Ripeti» è in corso non cambiano più il chip in alto né l'errore: decide l'esito di «Ripeti».
 - **Conferma dell'accensione:** i testi dicono «ora del server dell'ultima lettura»; la pagina Linea aggiunge il tempo passato dall'ultima lettura, la conferma no (con una lettura vecchia avvisa di più).
-- **Prove:** `tests/ui/smoke.mjs` 40l (ricevuta «non salvata» letta prima di «Ripeti» e arrivata dopo il suo successo: chip «Salvato») e 40m (verifica in 503 durante «Ripeti» poi riuscito: nessun errore); provate senza ciascuna guardia di `checkPending` (rosse quelle attese).
+- **Prove:** `tests/ui/smoke.mjs` 40l (ricevuta «non salvata» letta prima di «Ripeti» e arrivata dopo il suo successo: chip «Salvato») e 40m (verifica in 503 durante «Ripeti» poi riuscito: nessun errore); provate senza ciascuna guardia di `checkPending` (rosse quelle attese). Senza `!sending.current` nel ramo «non salvata» di `checkPending` nessuna prova diventa rossa: cambia solo il chip durante «Ripeti» («Da verificare» invece di «Salvataggio in corso…»).
+- **Rischio noto** (già su 3b221e3): una lettura che fallisce mentre «Ripeti» è in corso (quella della verifica, un evento «online» o il ritorno alla pagina) lascia l'avviso rosso anche dopo il successo, fino alla lettura dopo; i dati sono giusti.
 
 ## Prossimo passo
 
