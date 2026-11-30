@@ -16,6 +16,25 @@ export const LINE_IDLE_POLL_MS = 10_000;
 /** Oltre questo ritardo il dato è fermo e la pagina Linea scrive «Ponte non risponde» (ponte chiuso, PC in pausa, finestra bloccata). */
 export const LIVE_STALE_MS = 30_000;
 
+/** Avviso all'avvio di una lavorazione da fotocellule con il ponte che non risponde (osservazione dal campo del 30/11/2026). */
+export const START_SILENT_TEXT = 'Il ponte non risponde: i cartoni non verranno contati finché non compare «Ponte agganciato». Avvia la linea solo dopo.';
+
+/**
+ * Avviso (non blocca) prima di avviare una lavorazione contata dalle fotocellule: il ponte non risponde se non c'è
+ * nessun segnale, o se l'ultimo è più vecchio di LIVE_STALE_MS (lo stesso criterio di «Ponte non risponde»).
+ * Età sull'ora del server dell'ultima lettura (serverTime), più il tempo passato qui da quella lettura (now - receivedAt),
+ * così l'avviso compare anche quando è questa pagina a non leggere più. Senza nessuna lettura dal server non si sa:
+ * avviso. In modalità prova mai (non si legge il server).
+ */
+export function startBridgeWarning(input: { lastSeenAt: string | null | undefined; serverTime: string | null | undefined; receivedAt?: number | null; now: number; trial?: boolean }): string {
+  if (input.trial) return '';
+  const server = input.serverTime ? Date.parse(input.serverTime) : NaN;
+  const seen = input.lastSeenAt ? Date.parse(input.lastSeenAt) : NaN;
+  if (!Number.isFinite(server) || !Number.isFinite(seen)) return START_SILENT_TEXT;
+  const sinceRead = input.receivedAt != null && Number.isFinite(input.receivedAt) ? Math.max(0, input.now - input.receivedAt) : 0;
+  return server + sinceRead - seen > LIVE_STALE_MS ? START_SILENT_TEXT : '';
+}
+
 export type LiveView = { state: 'loading' | 'unknown' | 'stale' | 'waiting' | 'live'; cartons: number | null; ageS: number | null; plcReachable: boolean };
 
 /** Stato da mostrare per una lavorazione: età calcolata sull'orologio del server, nessuna stima. */

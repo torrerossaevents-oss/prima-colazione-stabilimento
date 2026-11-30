@@ -180,8 +180,17 @@ await browser.close();
     const chip = label => status.locator('.line-status-grid > div', { hasText: label });
     await pc.locator('.line-silent', { hasText: 'Ponte non risponde: nessun segnale ricevuto' }).waitFor();
     log('nessun segnale dal ponte: scritta rossa «Ponte non risponde»');
+    // Avvio con le fotocellule e il ponte che non risponde: avviso prima di avviare, non blocca.
+    await pc.getByLabel('Oppure scrivi il codice o l’EAN').fill(code);
+    await pc.getByRole('button', { name: 'Cerca' }).click();
+    const startWarn = pc.getByRole('alert').filter({ hasText: 'Il ponte non risponde: i cartoni non verranno contati finché non compare «Ponte agganciato». Avvia la linea solo dopo.' });
+    await startWarn.waitFor();
+    assert.equal(await pc.getByRole('button', { name: 'Avvia produzione' }).isVisible(), true, 'l’avviso non toglie il pulsante di avvio');
+    log('avvio con il ponte che non risponde: avviso sopra «Avvia produzione»');
     await beat(null);
     await pc.locator('.line-silent').waitFor({ state: 'detached', timeout: 15_000 });
+    await startWarn.waitFor({ state: 'detached', timeout: 15_000 });
+    log('ponte di nuovo in linea: l’avviso all’avvio sparisce');
     await chip('Ponte agganciato').getByText('Nessuna lavorazione').waitFor();
     await chip('LOGO! raggiungibile').getByText('Sì').waitFor();
     assert.match(await chip('Ultimo segnale del ponte').innerText(), /\d{2}:\d{2}:\d{2}\s+\d+ s fa/);

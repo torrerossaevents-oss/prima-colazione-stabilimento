@@ -7,7 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Action, State } from '../lib/domain.ts';
 import { loadRoute, setEnv, sqliteDb } from './helpers/d1.ts';
-import { bridgeStatus, liveMessage, liveView, LIVE_STALE_MS } from '../lib/live.ts';
+import { bridgeStatus, liveMessage, liveView, startBridgeWarning, LIVE_STALE_MS, START_SILENT_TEXT } from '../lib/live.ts';
 
 type Route = { GET: (r: Request) => Promise<Response>; POST: (r: Request) => Promise<Response> };
 const origin = 'http://127.0.0.1';
@@ -78,4 +78,28 @@ test('bridgeStatus (pagina Linea): agganciato, LOGO!, ultimo segnale, coda, «Po
   assert.equal(silent.plcReachable, null, 'ponte muto: stato del LOGO! non noto');
   assert.deepEqual(bridgeStatus(null, now, 'S1'), { known: false, silent: true, ageS: null, lastSeenAt: null, hooked: false, plcReachable: null, queueLength: null }, 'nessun segnale mai ricevuto');
   assert.equal(bridgeStatus(null, null, 'S1').silent, false, 'prima lettura in corso: nessun allarme');
+});
+
+test('avvio da fotocellule con il ponte che non risponde: avviso (non blocca), stesso limite di 30 s', () => {
+  const server = '2026-11-30T10:00:00.000Z';
+  const t = Date.parse(server);
+  const ago = (s: number) => new Date(t - s * 1000).toISOString();
+  // Ultimo segnale più vecchio di 30 s: avviso.
+  assert.equal(startBridgeWarning({ lastSeenAt: ago(31), serverTime: server, receivedAt: t, now: t }), START_SILENT_TEXT);
+  assert.equal(startBridgeWarning({ lastSeenAt: ago(600), serverTime: server, now: t }), START_SILENT_TEXT);
+  // Più nuovo (anche esattamente 30 s): nessun avviso.
+  assert.equal(startBridgeWarning({ lastSeenAt: ago(5), serverTime: server, receivedAt: t, now: t }), '');
+  assert.equal(startBridgeWarning({ lastSeenAt: ago(LIVE_STALE_MS / 1000), serverTime: server, receivedAt: t, now: t }), '');
+  // Nessun segnale, o nessuna lettura dal server: avviso.
+  assert.equal(startBridgeWarning({ lastSeenAt: null, serverTime: server, now: t }), START_SILENT_TEXT);
+  assert.equal(startBridgeWarning({ lastSeenAt: undefined, serverTime: server, now: t }), START_SILENT_TEXT);
+  assert.equal(startBridgeWarning({ lastSeenAt: ago(5), serverTime: null, now: t }), START_SILENT_TEXT);
+  assert.equal(startBridgeWarning({ lastSeenAt: 'non è un’ora', serverTime: server, now: t }), START_SILENT_TEXT);
+  // La pagina non legge più: conta anche il tempo passato dall'ultima lettura riuscita.
+  assert.equal(startBridgeWarning({ lastSeenAt: ago(5), serverTime: server, receivedAt: t, now: t + 25_000 }), '');
+  assert.equal(startBridgeWarning({ lastSeenAt: ago(5), serverTime: server, receivedAt: t, now: t + 26_000 }), START_SILENT_TEXT);
+  // Modalità prova: mai (non si legge il server).
+  for (const lastSeenAt of [null, ago(600), ago(5)]) assert.equal(startBridgeWarning({ lastSeenAt, serverTime: null, now: t, trial: true }), '');
+  // Testo per l'operatore.
+  assert.equal(START_SILENT_TEXT, 'Il ponte non risponde: i cartoni non verranno contati finché non compare «Ponte agganciato». Avvia la linea solo dopo.');
 });

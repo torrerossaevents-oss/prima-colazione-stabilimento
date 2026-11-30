@@ -16,7 +16,7 @@ import { describeError, listPending, readWorkspaceResponse, removePending, reque
 import LabelPreview from './label-preview';
 import { useLiveCount } from './live-count';
 import { lastLineClose, type LineClose } from '../lib/line-close';
-import { bridgeStatus, liveMessage, liveView, LINE_IDLE_POLL_MS, LINE_LIVE_POLL_MS, type BridgeStatus, type Live, type LivePrinter } from '../lib/live';
+import { bridgeStatus, liveMessage, liveView, startBridgeWarning, LINE_IDLE_POLL_MS, LINE_LIVE_POLL_MS, type BridgeStatus, type Live, type LivePrinter } from '../lib/live';
 
 type Resp = { state: State; version: number; role?: Role; error?: string; duplicate?: boolean; devicesEnabled?: boolean };
 type LiveData = { live: Live | null; serverTime: string | null; receivedAt?: number | null };
@@ -139,7 +139,7 @@ export default function LineApp() {
       {state && devicesEnabled && <BridgeStatusPanel status={bridgeStatus(liveData.live, liveData.serverTime, deviceRun ? current!.id : null)} loading={!liveData.serverTime} noRun={current ? 'Lavorazione manuale' : 'Nessuna lavorazione'} printer={liveData.live?.printer ?? null} due={current?.label ? labelJobDue(state, current.label, current) : null} serverTime={liveData.serverTime}/>}
       {!state ? <p className="ipad-loading"><RefreshCw size={20} className="spin"/> Collegamento al gestionale…</p>
         : current ? <RunView key={current.id} state={state} sessionId={current.id} busy={busy} can={can} send={send} now={now} liveData={liveData}/>
-        : <>{lastClose && <LastCloseCard close={lastClose}/>}<StartView state={state} busy={busy} can={can} send={send} today={today} devicesEnabled={devicesEnabled}/></>}
+        : <>{lastClose && <LastCloseCard close={lastClose}/>}<StartView state={state} busy={busy} can={can} send={send} today={today} devicesEnabled={devicesEnabled} bridgeWarning={devicesEnabled ? startBridgeWarning({ lastSeenAt: polled.live?.lastSeenAt, serverTime: polled.serverTime, receivedAt: polled.receivedAt, now: clockNow }) : ''}/></>}
       {day && day.totals.runs > 0 && <section className="ipad-card ipad-today" aria-label="Produzione di oggi">
         <h2>Oggi</h2>
         <div className="ipad-today-totals"><span><b>{n(day.totals.confirmedCartons)}</b> cartoni confermati</span><span><b>{n(day.totals.runs)}</b> lavorazioni</span>{day.totals.activeCartons > 0 && <span><b>{n(day.totals.activeCartons)}</b> in corso</span>}</div>
@@ -255,7 +255,7 @@ function RunView({ state, sessionId, busy, can, send, now, liveData }: ViewProps
   </section>;
 }
 
-function StartView({ state, busy, can, send, today, devicesEnabled }: ViewProps & { today: string; devicesEnabled: boolean }) {
+function StartView({ state, busy, can, send, today, devicesEnabled, bridgeWarning }: ViewProps & { today: string; devicesEnabled: boolean; bridgeWarning: string }) {
   // Teo, 28/11/2026: niente fotocamera; si sceglie l'etichetta dalle cartelle di ZebraDesigner, dal file .nlbl
   // oppure scrivendo il codice. L'etichetta scelta va nella lavorazione e (con la stampa accesa) all'etichettatrice.
   const [typed, setTyped] = useState('');
@@ -394,6 +394,8 @@ function StartView({ state, busy, can, send, today, devicesEnabled }: ViewProps 
       </div>}
       <label className="ipad-field"><span>Operatore</span><input value={operator} onChange={e => setOperator(e.target.value)} placeholder="Nome di chi lavora sulla linea" autoComplete="name"/></label>
       <label className="ipad-field"><span>IDENT.{lastIdent ? ` (ultimo per questo articolo: ${lastIdent})` : ''}</span><input value={ident} onChange={e => setIdent(e.target.value)} maxLength={8} placeholder="Identificativo dell’impasto, es. 63/1"/></label>
+      {/* Lavorazione da fotocellule con il ponte che non risponde: avviso, non blocca (bloccare lo decide Teo). */}
+      {bridgeWarning && <p className="ipad-alert amber" role="alert"><CircleAlert size={22}/><span>{bridgeWarning}</span></p>}
       <button className="ipad-btn primary wide" disabled={busy || mustChoose || !operator.trim() || !ident.trim() || !can('production.start')} onClick={() => void start()}><Play size={24}/>Avvia produzione</button>
       <LabelPreview product={found} lotCode={lot} expiry={expiry} ident={ident.trim()} settings={state.settings}/>
     </div>}

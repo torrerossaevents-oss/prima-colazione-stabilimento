@@ -691,6 +691,15 @@ await dialog().getByPlaceholder('Codice dell’etichetta').fill('00123'); await 
 await dialog().getByLabel('Operatore').fill('Operatore prova');
 await dialog().getByLabel(/^IDENT\./).fill('63/1');
 assert.equal(await dialog().locator('input[name=counting][value=device]').isChecked(), true, 'with a bridge the counting comes from the line by default');
+// Ponte che non risponde (nessun segnale ancora): avviso prima di confermare, solo con le fotocellule; non blocca l'avvio.
+const startWarn = dialog().getByRole('alert').filter({ hasText: 'Il ponte non risponde: i cartoni non verranno contati finché non compare «Ponte agganciato». Avvia la linea solo dopo.' });
+await startWarn.waitFor();
+await dialog().locator('input[name=counting][value=manual]').check();
+assert.equal(await startWarn.count(), 0, 'conteggio manuale: nessun avviso del ponte');
+await dialog().locator('input[name=counting][value=device]').check();
+await startWarn.waitFor();
+assert.equal(await dialog().getByRole('button', { name: 'Conferma e avvia' }).isEnabled(), true, 'l’avviso non blocca l’avvio');
+log('avvio con le fotocellule e ponte che non risponde: avviso prima di confermare, non blocca');
 await dialog().getByRole('button', { name: 'Conferma e avvia' }).click(); await dialog().waitFor({ state: 'detached' });
 const runId = (await api()).state.sessions.find(x => x.status === 'active').id;
 // Live count: the bridge heartbeat shows the cartons read so far, without any click.
