@@ -5,6 +5,7 @@
  * The SHA-256 digest detects accidental corruption, NOT forgery: restore only files from a trusted source.
  */
 import { parseState, sha256, WORKSPACE_ID } from './workspace.ts';
+import { AUDIT_DETAIL_MAX } from '../domain.ts';
 
 export const BACKUP_FORMAT = 'prima-colazione-backup';
 type Data = {
@@ -63,7 +64,7 @@ function validateData(d: Data) {
   for (const r of d.receipts) if (!isStr(r.id, 128) || !/^[a-f0-9]{64}$/.test(String(r.digest)) || !isInt(r.version) || r.version > w.version || !iso(r.created_at)) fail('ricevute');
   unique(d.receipts, 'ricevute');
   for (const a of d.audit) {
-    if (!isStr(a.id, 160) || !iso(a.at) || !isStr(a.action, 60) || !isStr(a.detail, 4_000) || (a.actor !== null && !isStr(a.actor, 200)) || !isInt(a.version) || a.version > w.version) fail('storico');
+    if (!isStr(a.id, 160) || !iso(a.at) || !isStr(a.action, 60) || !isStr(a.detail, AUDIT_DETAIL_MAX) || (a.actor !== null && !isStr(a.actor, 200)) || !isInt(a.version) || a.version > w.version) fail('storico');
     if (a.moves !== null) { const moves = parseJson(a.moves); if (!Array.isArray(moves) || moves.some(m => !m || typeof m.lotId !== 'string' || !Number.isSafeInteger(m.delta))) fail('movimenti dello storico'); }
   }
   unique(d.audit, 'storico');

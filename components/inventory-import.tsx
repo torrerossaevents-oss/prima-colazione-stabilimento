@@ -101,13 +101,14 @@ export default function InventoryImport({ state, busy, disabled, trial, saveErro
               : <span className="row-flag">Non caricata</span>}{r.note && <small>Nota: {r.note}</small>}</td>
           </tr>)}</tbody></table></div>
           {shown.length < rows.length && <button type="button" className="text-button catalog-show-all" onClick={() => setShowAll(true)}>Mostra tutte le {rows.length} righe</button>}
+          <p className="catalog-section-hint">L’anteprima controlla i lotti in giacenza e le lavorazioni: se un lotto già esaurito e archiviato ha un’altra scadenza, lo dice il server alla conferma e niente viene caricato.</p>
           {ready && <fieldset className="inventory-confirm"><legend>Conferma</legend>
             <label className="field"><span>Responsabile del conteggio</span><input value={responsible} onChange={e => setResponsible(e.target.value)} maxLength={100} placeholder="Nome di chi ha contato" disabled={lock}/></label>
             <label className="check-label"><input type="checkbox" checked={counted} onChange={e => setCounted(e.target.checked)} disabled={lock}/>Ho contato i cartoni reali in cella: le quantità del file sono quelle vere.</label>
           </fieldset>}
         </>}
       </div>
-      <footer><button type="button" className="button secondary" onClick={onClose} disabled={busy}>Chiudi</button><button type="button" className="button primary" disabled={!canSave} onClick={save}><Check size={18}/>{busy ? 'Caricamento…' : ready ? `Carica ${plan && typeof plan !== 'string' ? plan.loadRows : 0} ${plan && typeof plan !== 'string' && plan.loadRows === 1 ? 'riga' : 'righe'}` : 'Carica inventario'}</button></footer>
+      <footer><button type="button" className="button secondary" onClick={onClose} disabled={busy}>Chiudi</button>{!(plan && typeof plan !== 'string' && plan.alreadyLoaded) && <button type="button" className="button primary" disabled={!canSave} onClick={save}><Check size={18}/>{busy ? 'Caricamento…' : ready ? `Carica ${plan && typeof plan !== 'string' ? plan.loadRows : 0} ${plan && typeof plan !== 'string' && plan.loadRows === 1 ? 'riga' : 'righe'}` : 'Carica inventario'}</button>}</footer>
     </section>
   </div>;
 }

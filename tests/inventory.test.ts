@@ -3,9 +3,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import Excel from 'exceljs';
 import JSZip from 'jszip';
-import { applyAction, availableForLot, auditGroupOf, initialState, planInventoryImport, INVENTORY_EXPIRED, type Action, type InventoryRowInput, type State } from '../lib/domain.ts';
+import { applyAction, availableForLot, auditGroupOf, initialState, planInventoryImport, AUDIT_DETAIL_MAX, INVENTORY_EXPIRED, type Action, type InventoryRowInput, type State } from '../lib/domain.ts';
 import { inventoryDay, inventoryWorkbook, parseInventoryCsv, parseInventoryRows, readInventoryFile } from '../lib/inventory-io.ts';
 import { archiveNeeds, lotRef } from '../lib/archive.ts';
+import { sqliteDb, setEnv } from './helpers/d1.ts';
 import { canRecord } from '../lib/permissions.ts';
 
 let sequence = 0;
@@ -202,10 +203,10 @@ test('lotto della lavorazione aperta: errore nell’inventario; dopo la chiusura
   const session = state.sessions.find(s => s.status === 'active')!;
   state = act(state, { type: 'production.count', sessionId: session.id, cartons: 5 });
   const same = row({ row: 2, lot: session.lotCode, expiry: session.expiry, quantity: 5 });
-  assert.match(planInventoryImport(state, [same], today).rows[0].errors.join(' '), /lotto in produzione adesso \(lavorazione aperta\)/);
-  assert.throws(() => act(state, inventory([same])), /Inventario non caricato: 1 riga da correggere\. Riga 2: lotto in produzione adesso/);
+  assert.match(planInventoryImport(state, [same], today).rows[0].errors.join(' '), /lotto in lavorazione adesso: i cartoni entrano in magazzino alla chiusura; chiudi la lavorazione prima dell’inventario/);
+  assert.throws(() => act(state, inventory([same])), /Inventario non caricato: 1 riga da correggere\. Riga 2: lotto in lavorazione adesso/);
   // «Carica comunque» non scavalca l'errore.
-  assert.throws(() => act(state, inventory([{ ...same, loadExisting: true }])), /lotto in produzione adesso/);
+  assert.throws(() => act(state, inventory([{ ...same, loadExisting: true }])), /lotto in lavorazione adesso/);
   state = act(state, { type: 'production.close', sessionId: session.id });
   const lot = () => state.lots.find(l => l.productId === session.productId && l.code === session.lotCode)!;
   assert.equal(lot().quantity, 5);
@@ -265,10 +266,129 @@ test('lettura Excel: formule con il valore salvato (data, numero, testo) caricat
   const bs = broken.addWorksheet('Inventario');
   bs.addRow(['Codice articolo', 'Lotto', 'Scadenza (gg/mm/aaaa)', 'Quantità']);
   bs.addRow(['PROVA1', 'L-G', { formula: 'TODAY()+365' }, 3]);
-  await assert.rejects(readInventoryFile(new File([new Uint8Array(await broken.xlsx.writeBuffer())], 'rotta.xlsx')), /Riga 2, Scadenza: la formula non ha un valore salvato utilizzabile/);
+  const rotta = await readInventoryFile(new File([new Uint8Array(await broken.xlsx.writeBuffer())], 'rotta.xlsx'));
+  // Errore della riga (nell'anteprima), non del file intero.
+  assert.deepEqual(rotta.rows[0].issues?.map(i => i.field), ['expiry']);
+  assert.match(rotta.rows[0].issues![0].text, /^Scadenza: la formula non ha un valore salvato utilizzabile/);
+  const plan = planInventoryImport(fixture(), rotta.rows, today);
+  assert.deepEqual(plan.rows[0].errors, [rotta.rows[0].issues![0].text], 'nessun altro errore sulla scadenza');
 });
 
 test('lettura Excel: i messaggi del file parlano dell’inventario, non del catalogo', async () => {
   const empty = await new JSZip().generateAsync({ type: 'uint8array' });
   await assert.rejects(readInventoryFile(new File([new Uint8Array(empty)], 'vuoto.xlsx')), /Copia l’inventario nel modello disponibile/);
+});
+
+test('backup: un inventario di 350 righe con le note si esporta e si ripristina; il dettaglio dello storico resta entro il limite', async () => {
+  const { commit } = await import('../lib/server/workspace.ts');
+  const { exportBackup, restoreBackup } = await import('../lib/server/backup.ts');
+  const source = await sqliteDb(); const target = await sqliteDb();
+  try {
+    setEnv(source.db);
+    let version = 0;
+    const run = async (action: Action) => { const r = await commit(source.db, { action, expectedVersion: version, requestId: `inv-${version}-${action.type}`, actor: 'admin-prova' }); assert.ok(r.ok, r.ok ? '' : r.error); version = r.version; return r; };
+    await run({ type: 'product.add', product: { code: 'PROVA1', name: 'Cornetto di prova', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
+    await run({ type: 'settings.update', settings: { productionArea: 'Cella prova' } });
+    const rows = Array.from({ length: 350 }, (_, i) => row({ row: i + 2, lot: `LOTTO-PROVA-${String(i).padStart(3, '0')}`, quantity: 1 + (i % 9), note: `nota di prova della riga ${i + 2}, cartoni contati in cella` }));
+    const done = await run(inventory(rows));
+    const entry = done.recentAudit.find(a => a.action === 'inventory.import')!;
+    assert.ok(entry.detail.length <= AUDIT_DETAIL_MAX, `dettaglio di ${entry.detail.length} caratteri`);
+    assert.match(entry.detail, /… e altre \d+/);
+    assert.equal(entry.moves!.length, 350);
+    assert.equal(done.state.inventoryImports![0].notes!.length, 350, 'le note restano con l’inventario');
+    const backup = await exportBackup(source.db);
+    setEnv(target.db);
+    const restored = await restoreBackup(target.db, JSON.parse(JSON.stringify(backup)));
+    assert.equal(restored.counts.audit, backup.data.audit.length);
+  } finally { await source.close(); await target.close(); }
+});
+
+test('il dettaglio di qualsiasi operazione resta entro il limite dello storico', () => {
+  let state = fixture();
+  const p = state.products[0];
+  for (let i = 0; i < 200; i++) state = act(state, { type: 'lot.receive', lot: { productId: p.id, code: `LUNGO-PROVA-${String(i).padStart(3, '0')}-${'X'.repeat(50)}`, expiry: '2027-12-31', area: 'Cella prova', quantity: 2 } });
+  state = act(state, { type: 'order.create', order: { customer: 'Cliente prova', destination: 'Destinazione prova', date: today, lines: [{ productId: p.id, quantity: 330 }] } });
+  const detail = state.audit.at(-1)!.detail;
+  assert.ok(detail.length <= AUDIT_DETAIL_MAX, `dettaglio di ${detail.length} caratteri`);
+  assert.ok(detail.endsWith('…'));
+});
+
+test('lotto già in un inventario caricato prima: avviso anche se oggi è a zero, caricato solo con «Carica comunque»', () => {
+  let state = fixture();
+  state = act(state, inventory([row({ row: 2, lot: 'GIRO', quantity: 3 }), row({ row: 3, lot: '261130', expiry: '2027-11-30', quantity: 133 })]));
+  const lot = state.lots.find(l => l.code === 'GIRO')!;
+  state = act(state, { type: 'lot.adjust', lotId: lot.id, delta: -3, reason: 'Merce partita, prova', responsible: 'Responsabile prova' });
+  const plan = planInventoryImport(state, [row({ row: 2, lot: 'GIRO', quantity: 3 }), row({ row: 3, lot: '261130', expiry: '2027-11-30', quantity: 4 })], today);
+  assert.equal(plan.rows[0].existing, 'lotto già in un inventario caricato prima (oggi a zero: la merce può essere partita)');
+  assert.equal(plan.rows[0].load, false);
+  // Anche la riga non caricata del primo inventario (lotto già presente) è ricordata.
+  assert.match(plan.rows[1].existing!, /lotto già presente nel gestionale: 133 CRT in Cella prova; lotto già in un inventario caricato prima$/);
+  const forced = planInventoryImport(state, [row({ row: 2, lot: 'GIRO', quantity: 3, loadExisting: true })], today);
+  assert.equal(forced.rows[0].load, true);
+});
+
+test('lotti trasformati in numero da Excel, codice e lotto non testo: errori della riga', () => {
+  const state = fixture();
+  const plan = planInventoryImport(state, [
+    row({ row: 2, lot: '261130,0' }),
+    row({ row: 3, lot: '261130.00' }),
+    row({ row: 4, lot: '2,6113E+05' }),
+    { ...row({ row: 5 }), code: 8 as unknown as string },
+    { ...row({ row: 6 }), lot: 261130 as unknown as string },
+  ], today);
+  assert.match(plan.rows[0].errors.join(' '), /lotto con decimali \(«261130,0»\): Excel l’ha trasformato in numero, scrivilo come testo/);
+  assert.match(plan.rows[1].errors.join(' '), /lotto con decimali/);
+  assert.match(plan.rows[2].errors.join(' '), /lotto in notazione scientifica \(«2,6113E\+05»\)/);
+  assert.match(plan.rows[3].errors.join(' '), /codice articolo non valido: scrivilo come testo/);
+  assert.match(plan.rows[4].errors.join(' '), /lotto non valido: scrivilo come testo/);
+});
+
+test('note troppo lunghe in tutto il file: errore dalla riga che supera il totale', () => {
+  const plan = planInventoryImport(fixture(), Array.from({ length: 80 }, (_, i) => row({ row: i + 2, lot: `N${i}`, note: 'x'.repeat(300) })), today);
+  assert.equal(plan.rows[65].errors.length, 0);
+  assert.match(plan.rows[66].errors.join(' '), /note troppo lunghe nel file: in tutto al massimo 20\.000 caratteri/);
+});
+
+test('scadenza di una lavorazione chiusa senza carico: stessa regola del carico manuale', () => {
+  let state = fixture();
+  state = act(state, { type: 'settings.update', settings: { autoLoad: false } });
+  state = act(state, { type: 'production.start', code: 'PROVA1', operator: 'Operatore prova', ident: 'P2' });
+  const session = state.sessions.find(s => s.status === 'active')!;
+  state = act(state, { type: 'production.count', sessionId: session.id, cartons: 3 });
+  state = act(state, { type: 'production.close', sessionId: session.id });
+  assert.equal(state.lots.some(l => l.code === session.lotCode), false, 'senza carico non c’è il lotto');
+  const plan = planInventoryImport(state, [row({ row: 2, lot: session.lotCode, expiry: '2030-01-01' })], today);
+  assert.match(plan.rows[0].errors.join(' '), new RegExp(`il lotto ${session.lotCode} è stato prodotto con scadenza ${session.expiry.split('-').reverse().join('/')}: usa la stessa scadenza`));
+  assert.equal(planInventoryImport(state, [row({ row: 2, lot: session.lotCode, expiry: session.expiry })], today).rows[0].errors.length, 0);
+});
+
+test('lettura: celle sbagliate come errori della riga; colonne ignorate, Area mancante e intestazione ripetuta', () => {
+  const parsed = parseInventoryRows([
+    ['Codice articolo', 'Lotto', 'Scadenza', 'Quantità', 'Area', 'Note', 'Colore'],
+    [new Date(Date.UTC(2027, 0, 1)), { text: 'L-1', hyperlink: 'https://example.invalid' }, '30/11/2027', 3, { error: '#N/A' }, new Date(Date.UTC(2027, 10, 30)), 'rosso'],
+    ['PROVA1', 'L-2', { error: '#VALUE!' }, { error: '#DIV/0!' }, '', 'ok', ''],
+  ]);
+  assert.match(parsed.warnings.join(' '), /Colonne non riconosciute e ignorate: «Colore»/);
+  assert.deepEqual(parsed.rows[0].issues!.map(i => i.field), ['code', 'lot', 'area']);
+  assert.match(parsed.rows[0].issues![0].text, /^Codice articolo: la cella è una data/);
+  assert.match(parsed.rows[0].issues![1].text, /^Lotto: la cella è un collegamento/);
+  assert.match(parsed.rows[0].issues![2].text, /^Area: la cella contiene un errore di Excel \(#N\/A\)/);
+  assert.equal(parsed.rows[0].note, '30/11/2027', 'una data nelle note diventa testo gg/mm/aaaa');
+  assert.deepEqual(parsed.rows[1].issues!.map(i => i.field), ['expiry', 'quantity']);
+  const plan = planInventoryImport(fixture(), parsed.rows, today);
+  assert.equal(plan.rows[0].errors.length, 3, 'solo gli errori delle celle: niente «manca il codice/lotto»');
+  assert.match(parseInventoryRows([['Codice articolo', 'Lotto', 'Scadenza', 'Quantità'], ['PROVA1', 'L', '30/11/2027', 1]]).warnings.join(' '), /Manca la colonna Area: tutte le righe vanno nell’area di produzione/);
+  assert.throws(() => parseInventoryRows([['Codice articolo', 'Codice articolo', 'Lotto', 'Scadenza', 'Quantità'], ['PROVA1', 'X', 'L', '30/11/2027', 1]]), /La colonna Codice articolo compare più volte nell’intestazione/);
+});
+
+test('modello: codice, lotto, scadenza, area e note sono colonne di testo; cambia solo la quantità → contenuto nuovo', async () => {
+  const workbook = new Excel.Workbook();
+  await workbook.xlsx.load((await inventoryWorkbook(fixture().products)) as unknown as Parameters<typeof workbook.xlsx.load>[0]);
+  const sheet = workbook.getWorksheet('Inventario')!;
+  assert.deepEqual([1, 2, 3, 4, 5, 6].map(c => sheet.getColumn(c).numFmt ?? ''), ['@', '@', '@', '', '@', '@']);
+  let state = fixture();
+  state = act(state, inventory([row({ row: 2, lot: 'Q', quantity: 5 })]));
+  const changed = planInventoryImport(state, [row({ row: 2, lot: 'Q', quantity: 6 })], today);
+  assert.equal(changed.alreadyLoaded, undefined, 'solo la quantità cambiata: non è lo stesso inventario');
+  assert.match(changed.rows[0].existing!, /già presente/);
 });

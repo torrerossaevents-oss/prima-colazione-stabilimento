@@ -5,7 +5,7 @@
  */
 import type { CellValue, Worksheet } from 'exceljs';
 import { checkXlsxArchive, csvTable, decodeCsv, downloadBytes, isEmpty, MAX_FILE_BYTES, newWorkbook, simpleExcelValue, XLSX_TYPE } from './catalog-io.ts';
-import { INVENTORY_MAX_ROWS, todayRome, type InventoryRowInput, type Product } from './domain.ts';
+import { INVENTORY_MAX_ROWS, todayRome, type InventoryField, type InventoryRowInput, type Product } from './domain.ts';
 
 export type InventoryFile = { rows: InventoryRowInput[]; warnings: string[] };
 type Field = 'code' | 'lot' | 'expiry' | 'quantity' | 'area' | 'note';
@@ -34,28 +34,30 @@ function normalizedHeader(value: unknown): string {
   return typeof value === 'string' ? value.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '') : '';
 }
 type Mapping = Partial<Record<Field, number>>;
-function mapHeader(row: unknown[]): { mapping: Mapping; repeated?: Field } {
-  const mapping: Mapping = {};
+/** Tutta la riga d'intestazione: anche le colonne ripetute e quelle che non si riconoscono. */
+function mapHeader(row: unknown[]): { mapping: Mapping; repeated: Field[]; unknown: string[] } {
+  const mapping: Mapping = {}; const repeated: Field[] = []; const unknown: string[] = [];
   for (let column = 0; column < row.length; column++) {
     const key = normalizedHeader(row[column]);
     const field = Object.hasOwn(aliases, key) ? aliases[key] : undefined;
-    if (!field) continue;
-    if (mapping[field] !== undefined) return { mapping, repeated: field };
+    if (!field) { if (!isEmpty(row[column]) && typeof row[column] === 'string') unknown.push(`«${String(row[column]).trim()}»`); continue; }
+    if (mapping[field] !== undefined) { if (!repeated.includes(field)) repeated.push(field); continue; }
     mapping[field] = column;
   }
-  return { mapping };
+  return { mapping, repeated, unknown };
 }
-function locateHeader(rows: unknown[][]): { index: number; mapping: Mapping } | null {
+function locateHeader(rows: unknown[][]): { index: number; mapping: Mapping; unknown: string[] } | null {
   for (let index = 0; index < Math.min(rows.length, HEADER_SCAN_ROWS); index++) {
-    const { mapping, repeated } = mapHeader(rows[index] ?? []);
+    const { mapping, repeated, unknown } = mapHeader(rows[index] ?? []);
     if (required.every(field => mapping[field] !== undefined)) {
-      if (repeated) throw new Error(`La colonna ${titleOf(repeated)} compare più volte.`);
-      return { index, mapping };
+      if (repeated.length) throw new Error(`${repeated.length === 1 ? 'La colonna' : 'Le colonne'} ${repeated.map(titleOf).join(', ')} ${repeated.length === 1 ? 'compare' : 'compaiono'} più volte nell’intestazione: lasciane una sola.`);
+      return { index, mapping, unknown };
     }
   }
   return null;
 }
 const pad = (n: number) => String(n).padStart(2, '0');
+const dayText = (value: Date) => `${pad(value.getUTCDate())}/${pad(value.getUTCMonth() + 1)}/${value.getUTCFullYear()}`;
 /** Scadenza scritta: gg/mm/aaaa (anche con - o .), oppure AAAA-MM-GG. Se non è una data vera si passa il testo così com'è. */
 export function inventoryDay(value: unknown): string {
   if (value instanceof Date && Number.isFinite(value.getTime())) return `${value.getUTCFullYear()}-${pad(value.getUTCMonth() + 1)}-${pad(value.getUTCDate())}`;
@@ -68,50 +70,55 @@ export function inventoryDay(value: unknown): string {
   if (!Number.isFinite(date.getTime()) || date.getUTCFullYear() !== y || date.getUTCMonth() !== m - 1 || date.getUTCDate() !== d) return text;
   return `${y}-${pad(m)}-${pad(d)}`;
 }
-/** Quantità: un numero resta numero (anche con decimali, li segnala il controllo); un testo di sole cifre diventa numero; il resto resta testo. */
-function quantityOf(value: unknown): number | string {
-  if (typeof value === 'number') return value;
-  if (isEmpty(value)) return '';
-  const text = String(value).trim();
-  return /^\d{1,10}$/.test(text) ? Number(text) : text;
-}
-function cellText(value: unknown, label: string, row: number): string {
-  if (isEmpty(value)) return '';
-  if (typeof value === 'string') return value.trim();
-  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
-  if (value instanceof Date) throw new Error(`Riga ${row}, ${label}: la cella è una data. Scrivi il valore come testo.`);
-  throw new Error(`Riga ${row}, ${label}: usa un valore semplice, senza errori o collegamenti.`);
+/** Che cosa c'è in una cella che non è un valore semplice (per il messaggio della riga). */
+function oddCell(value: unknown): string {
+  if (value === FORMULA_WITHOUT_VALUE) return 'la formula non ha un valore salvato utilizzabile: apri il file in Excel, ricalcola e salva, oppure incolla i valori';
+  if (value instanceof Date) return 'la cella è una data: scrivi il valore come testo';
+  if (value && typeof value === 'object' && 'error' in value) return `la cella contiene un errore di Excel (${String((value as { error: unknown }).error)}): correggila`;
+  if (value && typeof value === 'object' && ('hyperlink' in value || 'text' in value)) return 'la cella è un collegamento: scrivi il valore come testo semplice';
+  return 'usa un valore semplice (testo o numero)';
 }
 
-/** Righe del foglio (array di celle) → righe dell'inventario. Errori di forma del file: eccezione; errori dei dati: nell'anteprima. */
+/**
+ * Righe del foglio (array di celle) → righe dell'inventario. Errori di forma del file (intestazioni, limiti): eccezione.
+ * Una cella sbagliata (data, collegamento, errore, formula senza valore) è un errore di quella riga, nell'anteprima.
+ */
 export function parseInventoryRows(table: unknown[][]): InventoryFile {
   if (table.length > MAX_SHEET_ROWS) throw new Error(`Il foglio ha ${table.length} righe: il limite è ${MAX_SHEET_ROWS} righe (intestazione compresa) e ${INVENTORY_MAX_ROWS} righe di inventario.`);
   const header = locateHeader(table);
   if (!header) throw new Error(`Intestazioni mancanti: servono ${required.map(titleOf).join(', ')} nella stessa riga, entro le prime ${HEADER_SCAN_ROWS}. Usa il modello dell’inventario.`);
   const warnings: string[] = [];
+  if (header.unknown.length) warnings.push(`Colonne non riconosciute e ignorate: ${header.unknown.join(', ')}.`);
+  if (header.mapping.area === undefined) warnings.push('Manca la colonna Area: tutte le righe vanno nell’area di produzione scelta in Configurazione.');
   const rows: InventoryRowInput[] = [];
   let numericCodes = 0, numericLots = 0;
   for (let index = header.index + 1; index < table.length; index++) {
     const cells = table[index] ?? [];
     if (!cells.some(value => value === FORMULA_WITHOUT_VALUE || !isEmpty(value))) continue;
     const number = index + 1;
-    const at = (field: Field) => {
-      const value = header.mapping[field] === undefined ? undefined : cells[header.mapping[field]!];
-      if (value === FORMULA_WITHOUT_VALUE) throw new Error(`Riga ${number}, ${titleOf(field).replace(/ \(.*\)$/, '')}: la formula non ha un valore salvato utilizzabile. Apri il file in Excel, ricalcola e salva, oppure incolla i valori.`);
-      return value;
+    const issues: { field: InventoryField; text: string }[] = [];
+    const raw = (field: Field) => header.mapping[field] === undefined ? undefined : cells[header.mapping[field]!];
+    const label = (field: Field) => titleOf(field).replace(/ \(.*\)$/, '');
+    const odd = (field: Field, value: unknown) => { issues.push({ field, text: `${label(field)}: ${oddCell(value)}.` }); return ''; };
+    /** Testo semplice; un numero diventa testo (con l'avviso sugli zeri iniziali); il resto è un errore della riga. */
+    const plain = (field: Field): string => {
+      const value = raw(field);
+      if (isEmpty(value)) return '';
+      if (typeof value === 'string') return value.trim();
+      if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+      if (field === 'note' && value instanceof Date && Number.isFinite(value.getTime())) return dayText(value);
+      return odd(field, value);
     };
-    const code = at('code'), lot = at('lot');
+    const code = raw('code'), lot = raw('lot');
     if (typeof code === 'number') numericCodes++;
     if (typeof lot === 'number') numericLots++;
-    rows.push({
-      row: number,
-      code: cellText(code, 'Codice articolo', number).toUpperCase(),
-      lot: cellText(lot, 'Lotto', number),
-      expiry: inventoryDay(at('expiry')),
-      quantity: quantityOf(at('quantity')),
-      area: cellText(at('area'), 'Area', number),
-      note: cellText(at('note'), 'Note', number),
-    });
+    const expiryRaw = raw('expiry');
+    const expiry = expiryRaw === undefined || isEmpty(expiryRaw) || expiryRaw instanceof Date || typeof expiryRaw === 'string' || typeof expiryRaw === 'number' ? inventoryDay(expiryRaw) : odd('expiry', expiryRaw);
+    const quantityRaw = raw('quantity');
+    const quantity: number | string = typeof quantityRaw === 'number' ? quantityRaw : isEmpty(quantityRaw) ? '' : typeof quantityRaw === 'string' ? (/^\d{1,10}$/.test(quantityRaw.trim()) ? Number(quantityRaw.trim()) : quantityRaw.trim()) : odd('quantity', quantityRaw);
+    const row: InventoryRowInput = { row: number, code: plain('code').toUpperCase(), lot: plain('lot'), expiry, quantity, area: plain('area'), note: plain('note') };
+    if (issues.length) row.issues = issues;
+    rows.push(row);
   }
   if (!rows.length) throw new Error('Il file non contiene righe di inventario. Compila almeno una riga del modello, dalla riga 2.');
   if (rows.length > INVENTORY_MAX_ROWS) throw new Error(`Il file contiene ${rows.length} righe: al massimo ${INVENTORY_MAX_ROWS} righe per file. Dividilo in più file.`);
@@ -186,6 +193,8 @@ export async function inventoryWorkbook(products: Product[]): Promise<Uint8Array
   sheet.getColumn('code').numFmt = '@';
   sheet.getColumn('lot').numFmt = '@';
   sheet.getColumn('expiry').numFmt = '@';
+  sheet.getColumn('area').numFmt = '@';
+  sheet.getColumn('note').numFmt = '@';
   const header = sheet.getRow(1); header.height = 30;
   header.eachCell(cell => { cell.font = { name: 'Calibri', bold: true, color: { argb: 'FFFFFFFF' }, size: 12 }; cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF007D75' } }; cell.alignment = { vertical: 'middle', wrapText: true }; });
   const list = workbook.addWorksheet('Articoli');

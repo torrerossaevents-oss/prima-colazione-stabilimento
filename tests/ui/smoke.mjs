@@ -179,7 +179,7 @@ log('area di carico della produzione scelta in Configurazione');
   await inv.getByText(/lotto già presente nel gestionale: 12 CRT in Cella frigo/).waitFor();
   await inv.getByText(/lotto già presente nel gestionale: 3 CRT in Area A/).waitFor();
   await inv.getByText(/Questo inventario è già stato caricato il \d{2}\/\d{2}\/\d{4} \(file «inventario-prova\.csv»\): allora 2 righe caricate e 1 non caricata/).waitFor();
-  assert.equal(await inv.getByRole('button', { name: 'Carica inventario' }).isDisabled(), true, 'già caricato e tutto già presente: niente da caricare');
+  assert.equal(await inv.getByRole('button', { name: /^Carica/ }).count(), 0, 'già caricato: niente pulsante per caricarlo di nuovo');
   await inv.getByRole('button', { name: 'Chiudi', exact: true }).click(); await inv.waitFor({ state: 'detached' });
   assert.equal((await api()).state.inventoryImports.length, 1);
   await page.goto(base + '/#settings'); // i passi seguenti partono da Configurazione
