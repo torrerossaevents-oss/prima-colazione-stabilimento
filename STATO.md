@@ -536,6 +536,13 @@ Note del registro, stessi giorni:
 - 01/12/2026: dopo la riaccensione della Zebra la prima etichetta automatica è uscita regolarmente (dal PC reparto). È il primo caso buono dopo una riaccensione, contro i due falliti del 30/11.
 - Spostamento di 3 mm (C5): scelta la strada veloce (^LS35 al posto di ^LS0 direttamente nei modelli .zpl, poi un nuovo import del catalogo delle etichette), **cambio SOSPESO fino alle prove di stampa**: nessun modello in uso è cambiato, e una stima del PC reparto dice che ^LS35 potrebbe tagliare «COD.xxx» su fino a 22 modelli. Per ora l'impostazione in Configurazione non serve; se mai si aggiunge, deve partire da 0, altrimenti lo spostamento si somma.
 
+**Pubblicazione della PR 47 (quando Teo dà l'ok):**
+- c'è la migrazione nuova `0003_audit_continuazioni`;
+- prima di pubblicare si scarica un backup completo;
+- si pubblica solo con il flusso «Pubblica su Cloudflare»: lo script applica le migrazioni PRIMA del codice e si ferma se un passo non riesce;
+- mai `wrangler deploy` a mano fuori dallo script: il codice nuovo senza la `0003` risponde 500;
+- nel log di Actions si controlla che «0003_audit_continuazioni» risulti applicata.
+
 ## Prossimo passo
 
 1. **Prova finale E5, il resto.** Sul PC del reparto è installato il ponte 1.4.6, ZIP SHA-256 `FBB071E3E1D5D33EE1D8F236779B72907CEF77435BA3968E17A2075B943F2B55` (verificato dal PC il 29/11/2026 sul main 91c1f12 e 067eb2f e online). La parte 1 di E5 è fatta il 30/11/2026 (vedi «Prova finale E5, parte 1»): il passo 9 a Zebra accesa è FALLITO, e la stampa automatica è accesa in produzione per scelta di Teo. Il resto di E5 si fa con il ponte 1.4.8 (C1 se Teo lo approva, regola degli stati F13 rifatta), con la data da decidere con Teo: prove della coda del passo 2, passo 6 (con PROVA8, PROVA9 e IDENT. lungo su 245 e 243), passi 7 e 7a, passo 9 a Zebra accesa (con cambio di IDENT. e conteggio a mano). Fino ad allora vale lo ZIP 1.4.6 qui sopra, o una versione successiva verificata dal PC; si segue `docs/ETICHETTE-ZEBRA.md`, «Prova finale (E5)», con Teo presente e le sue decisioni scritte prima dei passi indicati. Non più la 1.4.5 (`E10CB225…`, sostituita dalla 1.4.6); mai la 1.4.4 (`056E612F…`), gli altri ZIP 1.4.5 della PR 36 (`3DC19FE6…`), lo ZIP 1.4.6 della testa d13bbcf (`CB6D7358…`) o quello della testa b4a9cbc (`0173B278…`).

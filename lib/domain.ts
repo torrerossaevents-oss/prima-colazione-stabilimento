@@ -696,7 +696,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const file=text(action.file,'Nome del file',160);const responsible=text(action.responsible,'Responsabile',100);
   if(action.counted!==true)fail('Conferma di aver contato i cartoni reali prima di caricare l’inventario.');
   const plan=planInventoryImport(state,action.rows,today);
-  if(plan.errors){const bad=plan.rows.filter(r=>r.errors.length);fail(`Inventario non caricato: ${bad.length===1?'1 riga da correggere':`${bad.length} righe da correggere`}. ${bad.slice(0,5).map(r=>`Riga ${r.row}: ${r.errors.join(' ')}`).join(' ')}${bad.length>5?` Altre ${bad.length-5} righe.`:''}`);}
+  if(plan.errors){const bad=plan.rows.filter(r=>r.errors.length);fail(`Inventario non caricato: ${bad.length===1?'1 riga da correggere':`${bad.length} righe da correggere`}. ${bad.slice(0,5).map(r=>`Riga ${r.row}: ${r.errors.join(' ')}`).join(' ')}${bad.length>5?` ${bad.length-5===1?'Altra 1 riga.':`Altre ${bad.length-5} righe.`}`:''}`);}
   if(plan.alreadyLoaded)fail(inventoryAlreadyLoadedText(plan.alreadyLoaded));
   const rows=plan.rows.filter(r=>r.load);
   if(!rows.length)fail(`Nessuna riga da caricare: ${inventorySkipReasons(plan)}.`);

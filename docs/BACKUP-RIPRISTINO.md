@@ -37,6 +37,9 @@ Le ricevute delle richieste vengono ripristinate: un vecchio invio ripetuto dopo
 
 - Prima di pubblicare una versione con nuove migrazioni: scarica un backup completo.
 - La migrazione `0002` è additiva. Al primo salvataggio successivo, il vecchio JSON viene conservato in `workspace_snapshots` (motivo «Copia prima del trasferimento dello storico in archivio»).
+- La migrazione `0003` (`0003_audit_continuazioni`) è additiva: aggiunge a `workspace_audit` la colonna `continuation` (1 = riga «(continua …)» di un evento diviso su più righe), con un indice, e segna le righe già scritte. Il formato del backup non cambia: il ripristino calcola la colonna dal dettaglio.
+- **Un backup fatto dopo la `0003` si ripristina con la stessa versione del codice o una più nuova.** Se un codice più vecchio lo ripristina in un database che ha già la `0003`, le righe «(continua …)» restano con `continuation = 0` e contano come operazioni: si corregge una volta con
+  `UPDATE workspace_audit SET continuation = 1 WHERE continuation = 0 AND substr(detail, 1, 10) = '(continua ';`
 - Se qualcosa va storto: non cancellare tabelle. Ripristina il backup in un ambiente nuovo e confronta; la copia in `workspace_snapshots` è un secondo punto di recupero leggibile con una query in sola lettura.
 
 ## Ponte LOGO! (PC di linea)

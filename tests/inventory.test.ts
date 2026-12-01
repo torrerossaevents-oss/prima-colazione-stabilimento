@@ -529,3 +529,31 @@ test('migrazione 0003: le righe «(continua …)» già scritte diventano contin
   assert.match(sql, /UPDATE `workspace_audit` SET `continuation` = 1 WHERE substr\(`detail`, 1, 10\) = '\(continua '/);
   assert.equal('(continua '.length, 10);
 });
+
+test('migrazione 0003 su un database con le 0000-0002: le righe «(continua …)» già scritte diventano continuazioni, «(Continua» no', async () => {
+  const { readFile, readdir } = await import('node:fs/promises');
+  const { DatabaseSync } = await import('node:sqlite');
+  const dir = new URL('../drizzle/', import.meta.url);
+  const files = (await readdir(dir)).filter(f => f.endsWith('.sql')).sort();
+  const statements = async (file: string) => (await readFile(new URL(file, dir), 'utf8')).split('--> statement-breakpoint').map(s => s.trim()).filter(Boolean);
+  const sql = new DatabaseSync(':memory:');
+  try {
+    for (const file of files.filter(f => f < '0003')) for (const s of await statements(file)) sql.exec(s);
+    const insert = sql.prepare('INSERT INTO workspace_audit (id, workspace_id, at, action, detail, actor, moves, version) VALUES (?, ?, ?, ?, ?, NULL, NULL, 1)');
+    insert.run('evento-01', 'w', '2026-12-01T10:00:00.000Z', 'inventory.import', 'Inventario iniziale dal file «prova.xlsx»: … (1/2, continua)');
+    insert.run('evento-00', 'w', '2026-12-01T10:00:00.000Z', 'inventory.import', '(continua 2/2 · Inventario iniziale dal file «prova.xlsx») PROVA1 lotto L-2');
+    insert.run('altro', 'w', '2026-12-01T10:01:00.000Z', 'lot.receive', '(Continua) testo scritto a mano, non una continuazione');
+    insert.run('normale', 'w', '2026-12-01T10:02:00.000Z', 'lot.receive', 'Carico manuale di prova');
+    for (const s of await statements('0003_audit_continuazioni.sql')) sql.exec(s);
+    const rows = sql.prepare('SELECT id, continuation FROM workspace_audit ORDER BY id').all() as { id: string; continuation: number }[];
+    assert.deepEqual(rows.map(r => [r.id, r.continuation]), [['altro', 0], ['evento-00', 1], ['evento-01', 0], ['normale', 0]]);
+    // Una riga nuova senza la colonna indicata vale 0 (DEFAULT).
+    insert.run('dopo', 'w', '2026-12-01T10:03:00.000Z', 'lot.receive', 'Carico dopo la migrazione');
+    assert.equal((sql.prepare("SELECT continuation FROM workspace_audit WHERE id = 'dopo'").get() as { continuation: number }).continuation, 0);
+    assert.ok((sql.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'workspace_audit_events'").all() as unknown[]).length === 1);
+  } finally { sql.close(); }
+});
+
+test('errori oltre i primi 5: «Altra 1 riga» al singolare', () => {
+  assert.throws(() => act(fixture(), inventory(Array.from({ length: 6 }, (_, i) => row({ row: i + 2, code: 'NONCE' + i })))), /6 righe da correggere\. .*Altra 1 riga\.$/);
+});
