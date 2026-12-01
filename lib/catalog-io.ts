@@ -215,19 +215,20 @@ export function csvTable(input: string, limits: CsvLimits): string[][] {
 }
 
 /** Check archive metadata before ExcelJS allocates the workbook in browser memory. */
-export function checkXlsxArchive(bytes: Uint8Array): void {
+/** `subject` names what the file should contain in the messages (catalog by default). */
+export function checkXlsxArchive(bytes: Uint8Array, subject = 'il catalogo'): void {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let end = -1;
   for (let index = bytes.length - 22; index >= Math.max(0, bytes.length - 65557); index--) if (view.getUint32(index, true) === 0x06054b50) { end = index; break; }
   if (end < 0) throw new Error('Il file non è un XLSX valido. Esportalo nuovamente da Excel.');
   const entries = view.getUint16(end + 10, true), start = view.getUint32(end + 16, true);
-  if (entries > 1000 || entries === 0 || start >= bytes.length || view.getUint16(end + 4, true) !== 0 || view.getUint16(end + 6, true) !== 0) throw new Error('Il file Excel è troppo complesso. Copia il catalogo nel modello disponibile.');
+  if (entries > 1000 || entries === 0 || start >= bytes.length || view.getUint16(end + 4, true) !== 0 || view.getUint16(end + 6, true) !== 0) throw new Error(`Il file Excel è troppo complesso. Copia ${subject} nel modello disponibile.`);
   let offset = start, expanded = 0;
   for (let index = 0; index < entries; index++) {
     if (offset + 46 > bytes.length || view.getUint32(offset, true) !== 0x02014b50) throw new Error('Archivio Excel non valido.');
     if (view.getUint16(offset + 8, true) & 1) throw new Error('Il file Excel è protetto: salva una copia senza password.');
     expanded += view.getUint32(offset + 24, true);
-    if (expanded > 20 * 1024 * 1024) throw new Error('Il contenuto Excel supera 20 MB. Usa un file contenente soltanto il catalogo.');
+    if (expanded > 20 * 1024 * 1024) throw new Error(`Il contenuto Excel supera 20 MB. Usa un file contenente soltanto ${subject}.`);
     offset += 46 + view.getUint16(offset + 28, true) + view.getUint16(offset + 30, true) + view.getUint16(offset + 32, true);
   }
 }

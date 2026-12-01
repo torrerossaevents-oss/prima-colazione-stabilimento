@@ -93,9 +93,13 @@ export function parseInventoryRows(table: unknown[][]): InventoryFile {
   let numericCodes = 0, numericLots = 0;
   for (let index = header.index + 1; index < table.length; index++) {
     const cells = table[index] ?? [];
-    if (!cells.some(value => !isEmpty(value))) continue;
+    if (!cells.some(value => value === FORMULA_WITHOUT_VALUE || !isEmpty(value))) continue;
     const number = index + 1;
-    const at = (field: Field) => header.mapping[field] === undefined ? undefined : cells[header.mapping[field]!];
+    const at = (field: Field) => {
+      const value = header.mapping[field] === undefined ? undefined : cells[header.mapping[field]!];
+      if (value === FORMULA_WITHOUT_VALUE) throw new Error(`Riga ${number}, ${titleOf(field).replace(/ \(.*\)$/, '')}: la formula non ha un valore salvato utilizzabile. Apri il file in Excel, ricalcola e salva, oppure incolla i valori.`);
+      return value;
+    };
     const code = at('code'), lot = at('lot');
     if (typeof code === 'number') numericCodes++;
     if (typeof lot === 'number') numericLots++;
@@ -123,14 +127,31 @@ export function parseInventoryCsv(input: string): InventoryFile {
     rows: () => `Il CSV supera ${MAX_SHEET_ROWS} righe: il limite è ${MAX_SHEET_ROWS} righe e ${INVENTORY_MAX_ROWS} righe di inventario.`,
   }));
 }
-function sheetTable(sheet: Worksheet): unknown[][] {
+/** Cella con formula senza un valore salvato utilizzabile: la riga lo dice, la formula non si esegue mai. */
+export const FORMULA_WITHOUT_VALUE = Symbol('formula senza valore');
+function isFormulaCell(value: unknown): value is { result?: unknown } { return !!value && typeof value === 'object' && ('formula' in value || 'sharedFormula' in value); }
+/** Valore di una cella: per una formula il risultato salvato (data, numero o testo), mai la formula. */
+function cellValue(value: CellValue): unknown {
+  if (isFormulaCell(value)) {
+    const result = value.result;
+    if (result instanceof Date || typeof result === 'number' || typeof result === 'string') return result;
+    return FORMULA_WITHOUT_VALUE;
+  }
+  return simpleExcelValue(value);
+}
+function sheetTable(sheet: Worksheet): { table: unknown[][]; formulas: number } {
   let lastRow = 0, lastColumn = 0;
-  sheet.eachRow((row, rowNumber) => row.eachCell((cell, column) => { if (!isEmpty(simpleExcelValue(cell.value as CellValue))) { lastRow = rowNumber; lastColumn = Math.max(lastColumn, column); } }));
+  sheet.eachRow((row, rowNumber) => row.eachCell((cell, column) => { if (isFormulaCell(cell.value) || !isEmpty(simpleExcelValue(cell.value as CellValue))) { lastRow = rowNumber; lastColumn = Math.max(lastColumn, column); } }));
   if (lastRow > MAX_SHEET_ROWS) throw new Error(`Il foglio «${sheet.name}» ha ${lastRow} righe: il limite è ${MAX_SHEET_ROWS}.`);
   if (lastColumn > MAX_COLUMNS) throw new Error(`Il foglio «${sheet.name}» ha ${lastColumn} colonne: il limite è ${MAX_COLUMNS}.`);
   const rows: unknown[][] = [];
-  for (let r = 1; r <= lastRow; r++) { const row: unknown[] = []; for (let c = 1; c <= lastColumn; c++) row.push(simpleExcelValue(sheet.getCell(r, c).value)); rows.push(row); }
-  return rows;
+  let formulas = 0;
+  for (let r = 1; r <= lastRow; r++) {
+    const row: unknown[] = [];
+    for (let c = 1; c <= lastColumn; c++) { const raw = sheet.getCell(r, c).value; const value = cellValue(raw); if (isFormulaCell(raw) && value !== FORMULA_WITHOUT_VALUE) formulas++; row.push(value); }
+    rows.push(row);
+  }
+  return { table: rows, formulas };
 }
 export async function readInventoryFile(file: File): Promise<InventoryFile> {
   if (file.size > MAX_FILE_BYTES) throw new Error('Il file supera il limite di 5 MB.');
@@ -144,13 +165,15 @@ export async function readInventoryFile(file: File): Promise<InventoryFile> {
   }
   if (extension !== 'xlsx') throw new Error('Scegli un file Excel .xlsx oppure un CSV. Per i vecchi .xls, salva prima una copia .xlsx.');
   const bytes = new Uint8Array(await file.arrayBuffer());
-  checkXlsxArchive(bytes);
+  checkXlsxArchive(bytes, 'l’inventario');
   const workbook = await newWorkbook();
   try { await workbook.xlsx.load(bytes as unknown as Parameters<typeof workbook.xlsx.load>[0]); }
   catch { throw new Error('Non riesco a leggere il file Excel. Salvalo come .xlsx senza password e riprova.'); }
-  const candidates = workbook.worksheets.map(sheet => ({ sheet, table: sheetTable(sheet) })).filter(item => { try { return locateHeader(item.table) !== null; } catch { return true; } });
+  const candidates = workbook.worksheets.map(sheet => ({ sheet, ...sheetTable(sheet) })).filter(item => { try { return locateHeader(item.table) !== null; } catch { return true; } });
   if (candidates.length !== 1) throw new Error(candidates.length ? 'Più fogli contengono un inventario. Salva un file con un solo foglio da caricare.' : `Nessun foglio contiene ${required.map(titleOf).join(', ')}. Usa il modello dell’inventario.`);
-  return parseInventoryRows(candidates[0].table);
+  const result = parseInventoryRows(candidates[0].table);
+  if (candidates[0].formulas) result.warnings.unshift(`${candidates[0].formulas} ${candidates[0].formulas === 1 ? 'cella con formula' : 'celle con formula'}: caricato il valore già calcolato e salvato nel file; le formule non vengono eseguite.`);
+  return result;
 }
 
 /** Modello .xlsx: foglio Inventario vuoto (codice e lotto come Testo), foglio Articoli con i codici del catalogo e Istruzioni. */

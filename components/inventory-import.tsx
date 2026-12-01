@@ -6,14 +6,16 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, CircleAlert, Download, FileSpreadsheet, Upload, X } from 'lucide-react';
-import { INVENTORY_EXPIRED, planInventoryImport, todayRome, type Action, type State } from '../lib/domain';
+import { INVENTORY_EXPIRED, inventoryAlreadyLoadedText, planInventoryImport, todayRome, type Action, type State } from '../lib/domain';
 import { downloadInventoryTemplate, readInventoryFile, type InventoryFile } from '../lib/inventory-io';
 
 const date = (iso: string) => iso ? iso.split('-').reverse().join('/') : '—';
 const n = (value: number) => value.toLocaleString('it-IT');
 
-export default function InventoryImport({ state, busy, disabled, trial, saveError, onAction, onClose }: {
+export default function InventoryImport({ state, busy, disabled, trial, saveError, pending = false, onClearError, onAction, onClose }: {
   state: State; busy: boolean; disabled: boolean; trial: boolean; saveError?: string;
+  /** Un salvataggio senza risposta del server: il riquadro arancione con «Verifica» è dietro questa finestra. */
+  pending?: boolean; onClearError?: () => void;
   onAction: (action: Action, message: string) => Promise<boolean>; onClose: () => void;
 }) {
   const [file, setFile] = useState<{ name: string; data: InventoryFile } | null>(null);
@@ -46,17 +48,17 @@ export default function InventoryImport({ state, busy, disabled, trial, saveErro
   async function read(chosen?: File) {
     if (!chosen || lock) return;
     const request = ++sequence.current;
-    setReading(true); setLocalError(''); setFile(null); setForced(new Set()); setCounted(false); setShowAll(false);
+    onClearError?.(); setReading(true); setLocalError(''); setFile(null); setForced(new Set()); setCounted(false); setShowAll(false);
     try { const data = await readInventoryFile(chosen); if (request === sequence.current) setFile({ name: chosen.name, data }); }
     catch (e) { if (request === sequence.current) setLocalError(e instanceof Error ? e.message : 'Non riesco a leggere questo file.'); }
     finally { if (request === sequence.current) setReading(false); }
   }
   async function template() {
     if (lock) return;
-    setLocalError('');
+    onClearError?.(); setLocalError('');
     try { await downloadInventoryTemplate(state.products); } catch (e) { setLocalError(e instanceof Error ? e.message : 'Download del modello non riuscito.'); }
   }
-  const ready = plan && typeof plan !== 'string' && !plan.errors && plan.loadRows > 0;
+  const ready = plan && typeof plan !== 'string' && !plan.errors && !plan.alreadyLoaded && plan.loadRows > 0;
   const canSave = Boolean(ready && responsible.trim() && counted && !lock && !disabled);
   async function save() {
     if (!canSave || !file || !plan || typeof plan === 'string') return;
@@ -77,6 +79,8 @@ export default function InventoryImport({ state, busy, disabled, trial, saveErro
         <button type="button" className="text-button catalog-template" onClick={template} disabled={lock}><Download size={16}/>Scarica il modello Excel</button>
         <p className="catalog-section-hint">Colonne: Codice articolo, Lotto, Scadenza (gg/mm/aaaa), Quantità (nell’unità dell’articolo, CRT = cartoni), Area (vuota = area di produzione), Note. Una riga per articolo, lotto e area.</p>
         {error && <div className="catalog-error" role="alert"><CircleAlert size={19}/><span>{error}</span></div>}
+        {pending && <div className="catalog-import-warnings" role="status"><span>Caricamento non confermato dal server: potrebbe essere già salvato. Chiudi questa finestra e usa «Verifica sul server» nel riquadro arancione in alto. Ripeterlo non crea doppioni.</span></div>}
+        {plan && typeof plan !== 'string' && plan.alreadyLoaded && <div className="catalog-error inventory-stop" role="alert"><CircleAlert size={19}/><span>{inventoryAlreadyLoadedText(plan.alreadyLoaded)}</span></div>}
         {plan && typeof plan !== 'string' && file && <>
           <div className="catalog-import-counts"><div><strong>{n(rows.length)}</strong><span>Righe lette</span></div><div><strong>{n(plan.loadRows)}</strong><span>Da caricare{crt ? ` · ${n(crt)} CRT` : ''}</span></div><div><strong>{n(plan.errors)}</strong><span>Con errori</span></div></div>
           {plan.errors > 0 && <div className="catalog-error inventory-stop" role="alert"><CircleAlert size={19}/><span>{plan.errors === 1 ? '1 riga ha un errore' : `${plan.errors} righe hanno un errore`}: finché ci sono errori non si carica niente. Correggi il file e caricalo di nuovo.</span></div>}
