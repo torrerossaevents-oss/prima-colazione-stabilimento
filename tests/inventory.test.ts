@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import Excel from 'exceljs';
 import JSZip from 'jszip';
-import { applyAction, auditEventCount, availableForLot, auditGroupOf, initialState, isAuditContinuation, planInventoryImport, splitAuditDetail, AUDIT_DETAIL_MAX, INVENTORY_COVERED_MAX, INVENTORY_EXPIRED, type Action, type InventoryRowInput, type State } from '../lib/domain.ts';
+import { applyAction, auditEventCount, availableForLot, auditGroupOf, initialState, isAuditContinuation, planInventoryImport, splitAuditDetail, AUDIT_DETAIL_MAX, INVENTORY_COVERED_MAX, type Action, type InventoryRowInput, type State } from '../lib/domain.ts';
 import { inventoryDay, inventoryWorkbook, parseInventoryCsv, parseInventoryRows, readInventoryFile } from '../lib/inventory-io.ts';
 import { archiveNeeds, lotRef } from '../lib/archive.ts';
 import { sqliteDb, setEnv } from './helpers/d1.ts';
@@ -71,27 +71,29 @@ test('anteprima: righe doppie e scadenze diverse nello stesso file sono errori; 
   assert.match(planInventoryImport(noArea, [row({ row: 2 })], today).rows[0].errors.join(' '), /area vuota e area di produzione non impostata/);
 });
 
-test('anteprima: lotto già presente non caricato di base, scaduto caricato bloccato, imballaggio senza scadenza', () => {
+test('anteprima: lotto già presente non caricato di base, scaduto mai caricato (anche con «Carica comunque»), imballaggio senza scadenza', () => {
   const state = fixture();
   const plan = planInventoryImport(state, [
     row({ row: 2, lot: '261130', expiry: '2027-11-30' }),
     row({ row: 3, lot: '261130', expiry: '2027-11-30', area: 'Secco prova', loadExisting: true }),
     row({ row: 4, lot: 'VECCHIO', expiry: '2026-11-30', note: 'cartoni in fondo alla cella' }),
     row({ row: 5, code: 'IMB-PROVA', lot: 'C-1', expiry: '', quantity: 500 }),
+    row({ row: 6, lot: 'VECCHIO-2', expiry: '2026-11-30', loadExisting: true }),
   ], today);
   assert.equal(plan.errors, 0);
   assert.match(plan.rows[0].existing!, /lotto già presente nel gestionale: 133 CRT in Cella prova/);
   assert.equal(plan.rows[0].load, false);
   assert.equal(plan.rows[1].load, true);
-  assert.equal(INVENTORY_EXPIRED, 'blocca');
-  assert.deepEqual([plan.rows[2].expired, plan.rows[2].load, plan.rows[2].blocked], [true, true, true]);
+  // Decisione di Teo del 01/12/2026: la merce scaduta non si carica, nemmeno forzata.
+  assert.deepEqual([plan.rows[2].expired, plan.rows[2].load, plan.rows[2].skip], [true, false, 'scaduta']);
+  assert.deepEqual([plan.rows[4].load, plan.rows[4].skip], [false, 'scaduta']);
   assert.equal(plan.rows[3].load, true);
-  assert.equal(plan.skipped, 1);
+  assert.deepEqual([plan.skipped, plan.skippedPresent, plan.skippedExpired], [3, 1, 2]);
   const prova1 = plan.byProduct.find(t => t.code === 'PROVA1')!;
-  assert.deepEqual([prova1.rows, prova1.quantity, prova1.blocked], [2, 20, 10]);
+  assert.deepEqual([prova1.rows, prova1.quantity], [1, 10]);
 });
 
-test('inventory.import: una sola operazione, movimenti di carico, scaduti bloccati, lotto presente saltato', () => {
+test('inventory.import: una sola operazione, movimenti di carico, scaduti non caricati, lotto presente saltato', () => {
   let state = fixture();
   const before = state.audit.length;
   state = act(state, inventory([
@@ -105,17 +107,14 @@ test('inventory.import: una sola operazione, movimenti di carico, scaduti blocca
   const entry = state.audit.at(-1)!;
   assert.equal(entry.action, 'inventory.import');
   assert.equal(auditGroupOf(entry.action), 'inventory');
-  assert.equal(entry.moves!.length, 4);
+  assert.equal(entry.moves!.length, 3);
   assert.ok(entry.moves!.every(m => m.kind === 'receive' && m.delta > 0));
-  assert.match(entry.detail, /Inventario iniziale dal file «inventario-prova\.xlsx»: 4 righe caricate/);
-  assert.match(entry.detail, /PROVA1 \d+ CRT, di cui 7 bloccati perché scaduti/);
-  assert.match(entry.detail, /PROVA1 lotto VECCHIO scad\. 30\/11\/2026 × 7 in Cella prova \(scaduto: bloccato\) \[nota: in fondo\]/);
-  assert.match(entry.detail, /Non caricata 1 riga \(1 lotto presente con giacenza\)/);
+  assert.match(entry.detail, /Inventario iniziale dal file «inventario-prova\.xlsx»: 3 righe caricate/);
+  assert.match(entry.detail, /PROVA1 lotto VECCHIO scad\. 30\/11\/2026 × 7 in Cella prova \[nota: in fondo\] — scaduto: non caricato/);
+  assert.match(entry.detail, /Non caricate 2 righe \(1 lotto presente con giacenza, 1 scaduta\)/);
   assert.match(entry.detail, /Responsabile: Responsabile prova/);
   const p = state.products[0];
-  const old = state.lots.find(l => l.productId === p.id && l.code === 'VECCHIO')!;
-  assert.deepEqual([old.quantity, old.blocked], [7, 7]);
-  assert.equal(availableForLot(state, old.id, today), 0);
+  assert.equal(state.lots.some(l => l.productId === p.id && l.code === 'VECCHIO'), false, 'la merce scaduta non entra in magazzino');
   assert.equal(state.lots.find(l => l.productId === p.id && l.code === '261130')!.quantity, 133, 'la produzione già caricata non si conta due volte');
   assert.equal(state.lots.find(l => l.code === 'L-PRIMA')!.quantity, 6);
   assert.equal(state.inventoryImports!.length, 1);

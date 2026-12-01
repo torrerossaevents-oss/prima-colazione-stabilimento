@@ -1,5 +1,5 @@
 /**
- * Inventario iniziale da Excel o CSV (richiesta del PC reparto con l'ok di Teo, 01/12/2026; da confermare da Teo).
+ * Inventario iniziale da Excel o CSV (richiesta del PC reparto con l'ok di Teo, 01/12/2026).
  * Qui si legge soltanto il file: ogni controllo sui dati (articolo, lotto, scadenza, quantità, area, doppioni) è in
  * planInventoryImport di lib/domain.ts, uguale per l'anteprima e per il server. Stessi limiti e messaggi del catalogo.
  */
@@ -206,7 +206,7 @@ export async function inventoryWorkbook(products: Product[]): Promise<Uint8Array
     ['Inventario iniziale', 'Una riga per articolo + lotto + area, dalla riga 2 del foglio Inventario. Solo merce contata davvero.'],
     ['Codice articolo', 'Il codice del catalogo (foglio Articoli). La colonna è Testo: gli zeri iniziali restano.'],
     ['Lotto', 'Il lotto scritto sul cartone, come testo. Al massimo 80 caratteri.'],
-    ['Scadenza', 'gg/mm/aaaa, per esempio 30/11/2027. Facoltativa solo per gli imballaggi. Lo stesso lotto ha sempre la stessa scadenza.'],
+    ['Scadenza', 'gg/mm/aaaa, per esempio 30/11/2027. Facoltativa solo per gli imballaggi. Lo stesso lotto ha sempre la stessa scadenza. La merce già scaduta non si carica (decisione di Teo): scriverla non serve.'],
     ['Quantità', 'Numero intero da 1 in su, nell’unità dell’articolo (CRT = cartoni).'],
     ['Area', 'Una delle aree del gestionale. Vuota = area di produzione scelta in Configurazione.'],
     ['Note', 'Facoltative, finiscono nello storico con la riga. Al massimo 300 caratteri per riga e 20.000 in tutto il file.'],
