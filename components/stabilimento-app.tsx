@@ -643,7 +643,7 @@ export default function StabilimentoApp() {
         inventory: `${n(state.products.length)} articoli, ${n(state.lots.filter(l => l.quantity > 0).length)} lotti in giacenza, ${new Set(state.lots.map(l => l.area)).size} aree`,
         production: current ? `Linea 1 in lavorazione: ${current.productName}` : 'Linea 1 ferma. Identifica l’articolo per iniziare.',
         orders: `${plural(openOrders.length, 'ordine da completare', 'ordini da completare')}, ${n(dueSoon)} in consegna entro domani`,
-        history: trial ? `${n(trial.audit.length)} operazioni di prova, solo in questo browser` : `${n(archiveCounts.audit || 0)} operazioni registrate`,
+        history: trial ? `${n(trial.audit.filter(a => !isAuditContinuation(a)).length)} operazioni di prova, solo in questo browser` : `${n(archiveCounts.audit || 0)} operazioni registrate`,
         settings: 'Collegamenti, dispositivi del conta-cartoni e backup.',
     };
     function navButton(item: (typeof navigation)[number]) {

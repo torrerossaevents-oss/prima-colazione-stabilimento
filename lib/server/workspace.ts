@@ -12,8 +12,8 @@ export const MAX_REQUEST_BYTES = 500_000;
 /** Max bytes of JSON bound to a single statement (D1 limit per value is 2 MB). */
 const CHUNK_BYTES = 800_000;
 const RECENT_AUDIT = 20;
-/** LIKE per le righe di continuazione: il prefisso, con i caratteri speciali di LIKE protetti. */
-const CONTINUATION_LIKE = AUDIT_CONTINUATION_PREFIX.replace(/[\\%_]/g, m => '\\' + m) + '%';
+/** Colonna continuation (1 = riga «(continua …)»), calcolata nel database dal dettaglio scritto da splitAuditDetail. */
+export const CONTINUATION_SQL = `CASE WHEN substr(json_extract(value, '$.detail'), 1, ${AUDIT_CONTINUATION_PREFIX.length}) = '${AUDIT_CONTINUATION_PREFIX}' THEN 1 ELSE 0 END`;
 
 type Row = { payload: string; version: number; last_request_id: string | null; updated_at?: string | null };
 type Receipt = { id: string; digest: string; version: number };
@@ -60,7 +60,7 @@ export async function auditPage(db: D1Database, options: { before?: { at: string
   const { fromAt, toAt } = auditBounds(options);
   if (fromAt) { where.push('at >= ?'); binds.push(fromAt); }
   if (toAt) { where.push('at < ?'); binds.push(toAt); }
-  if (options.heads) { where.push("detail NOT LIKE ? ESCAPE '\\'"); binds.push(CONTINUATION_LIKE); }
+  if (options.heads) where.push('continuation = 0');
   if (options.group) { const prefixes = AUDIT_GROUP_PREFIX[options.group]; where.push('(' + prefixes.map(() => 'action LIKE ?').join(' OR ') + ')'); binds.push(...prefixes.map(p => p + '%')); }
   const { results } = await db.prepare(`SELECT id, at, action, detail, actor, moves FROM workspace_audit WHERE ${where.join(' AND ')} ORDER BY at DESC, id DESC LIMIT ?`).bind(...binds, limit + 1).all<Parameters<typeof auditFromRow>[0]>();
   let items = results.map(auditFromRow);
@@ -98,7 +98,8 @@ export async function archivePage(db: D1Database, query: ArchiveQuery) {
 export async function archiveCounts(db: D1Database) {
   const { results } = await db.prepare('SELECT kind, count(*) AS n FROM workspace_archive WHERE workspace_id = ? GROUP BY kind').bind(WORKSPACE_ID).all<{ kind: string; n: number }>();
   // Operazioni, non righe: le righe «(continua …)» di un evento diviso non contano.
-  const audit = await db.prepare("SELECT count(*) AS n FROM workspace_audit WHERE workspace_id = ? AND detail NOT LIKE ? ESCAPE '\\'").bind(WORKSPACE_ID, CONTINUATION_LIKE).first<{ n: number }>();
+  // Con l'indice workspace_audit_events (migrazione 0003): si contano senza leggere il dettaglio.
+  const audit = await db.prepare('SELECT count(*) AS n FROM workspace_audit WHERE workspace_id = ? AND continuation = 0').bind(WORKSPACE_ID).first<{ n: number }>();
   const counts: Record<string, number> = { order: 0, session: 0, lot: 0, audit: audit?.n ?? 0 };
   for (const r of results) counts[r.kind] = r.n;
   return counts;
@@ -199,7 +200,7 @@ export async function commit(db: D1Database, input: CommitInput): Promise<Commit
     // A legacy payload still holding the full log: keep a recovery copy before moving it.
     if (stored.audit.length) statements.push(db.prepare(`INSERT OR IGNORE INTO workspace_snapshots (id, workspace_id, version, reason, payload, created_at) SELECT ?, ?, ?, ?, ?, ? WHERE ${guard}`).bind(`pre-archivio-${row.version}`, WORKSPACE_ID, row.version, 'Copia prima del trasferimento dello storico in archivio', row.payload, now, ...guardBinds));
     for (const part of chunks(audit.map(a => ({ id: a.id, at: a.at, action: a.action, detail: a.detail, actor: a.actor ?? null, moves: a.moves ? JSON.stringify(a.moves) : null })))) {
-      statements.push(db.prepare(`INSERT OR IGNORE INTO workspace_audit (id, workspace_id, at, action, detail, actor, moves, version) SELECT json_extract(value, '$.id'), ?, json_extract(value, '$.at'), json_extract(value, '$.action'), json_extract(value, '$.detail'), json_extract(value, '$.actor'), json_extract(value, '$.moves'), ? FROM json_each(?) WHERE ${guard}`).bind(WORKSPACE_ID, version, JSON.stringify(part), ...guardBinds));
+      statements.push(db.prepare(`INSERT OR IGNORE INTO workspace_audit (id, workspace_id, at, action, detail, actor, moves, version, continuation) SELECT json_extract(value, '$.id'), ?, json_extract(value, '$.at'), json_extract(value, '$.action'), json_extract(value, '$.detail'), json_extract(value, '$.actor'), json_extract(value, '$.moves'), ?, ${CONTINUATION_SQL} FROM json_each(?) WHERE ${guard}`).bind(WORKSPACE_ID, version, JSON.stringify(part), ...guardBinds));
     }
     for (const part of chunks<ArchiveRow>(rows)) {
       statements.push(db.prepare(`INSERT INTO workspace_archive (workspace_id, kind, id, day, ref, search, payload, archived_version) SELECT ?, json_extract(value, '$.kind'), json_extract(value, '$.id'), json_extract(value, '$.day'), json_extract(value, '$.ref'), json_extract(value, '$.search'), json_extract(value, '$.payload'), ? FROM json_each(?) WHERE ${guard} ON CONFLICT (workspace_id, kind, id) DO UPDATE SET day = excluded.day, ref = excluded.ref, search = excluded.search, payload = excluded.payload, archived_version = excluded.archived_version`).bind(WORKSPACE_ID, version, JSON.stringify(part), ...guardBinds));

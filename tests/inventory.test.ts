@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import Excel from 'exceljs';
 import JSZip from 'jszip';
-import { applyAction, availableForLot, auditGroupOf, initialState, isAuditContinuation, planInventoryImport, splitAuditDetail, AUDIT_DETAIL_MAX, INVENTORY_COVERED_MAX, INVENTORY_EXPIRED, type Action, type InventoryRowInput, type State } from '../lib/domain.ts';
+import { applyAction, auditEventCount, availableForLot, auditGroupOf, initialState, isAuditContinuation, planInventoryImport, splitAuditDetail, AUDIT_DETAIL_MAX, INVENTORY_COVERED_MAX, INVENTORY_EXPIRED, type Action, type InventoryRowInput, type State } from '../lib/domain.ts';
 import { inventoryDay, inventoryWorkbook, parseInventoryCsv, parseInventoryRows, readInventoryFile } from '../lib/inventory-io.ts';
 import { archiveNeeds, lotRef } from '../lib/archive.ts';
 import { sqliteDb, setEnv } from './helpers/d1.ts';
@@ -110,7 +110,7 @@ test('inventory.import: una sola operazione, movimenti di carico, scaduti blocca
   assert.match(entry.detail, /Inventario iniziale dal file «inventario-prova\.xlsx»: 4 righe caricate/);
   assert.match(entry.detail, /PROVA1 \d+ CRT, di cui 7 bloccati perché scaduti/);
   assert.match(entry.detail, /PROVA1 lotto VECCHIO scad\. 30\/11\/2026 × 7 in Cella prova \(scaduto: bloccato\) \[nota: in fondo\]/);
-  assert.match(entry.detail, /Non caricate 1 righe \(1 lotto presente con giacenza\)/);
+  assert.match(entry.detail, /Non caricata 1 riga \(1 lotto presente con giacenza\)/);
   assert.match(entry.detail, /Responsabile: Responsabile prova/);
   const p = state.products[0];
   const old = state.lots.find(l => l.productId === p.id && l.code === 'VECCHIO')!;
@@ -141,7 +141,7 @@ test('inventory.import: niente salvato con un errore, senza conferma del contegg
   assert.throws(() => act(state, inventory([row({ row: 2 }), row({ row: 3, code: 'NONCE' })])), /Inventario non caricato: 1 riga da correggere\. Riga 3: l’articolo NONCE non è nel catalogo/);
   assert.throws(() => act(state, inventory([row({ row: 2 })], { counted: false })), /Conferma di aver contato i cartoni reali/);
   assert.throws(() => act(state, inventory([row({ row: 2 })], { responsible: ' ' })), /Responsabile/);
-  assert.throws(() => act(state, inventory([row({ row: 2, lot: '261130', expiry: '2027-11-30' })])), /Nessuna riga da caricare/);
+  assert.throws(() => act(state, inventory([row({ row: 2, lot: '261130', expiry: '2027-11-30' })])), /Nessuna riga da caricare: 1 lotto presente con giacenza\./);
   assert.throws(() => act(state, inventory([])), /nessuna riga/);
   assert.throws(() => act(state, inventory(Array.from({ length: 351 }, (_, i) => row({ row: i + 2, lot: `L${i}` })))), /al massimo 350 righe/);
 });
@@ -328,6 +328,10 @@ test('backup: inventario di 350 righe con note (anche emoji) e ordine FEFO lungo
     setEnv(target.db);
     const restored = await restoreBackup(target.db, JSON.parse(JSON.stringify(backup)));
     assert.equal(restored.counts.audit, backup.data.audit.length);
+    const { archiveCounts } = await import('../lib/server/workspace.ts');
+    assert.equal(restored.counts.events, auditEventCount(audit), 'operazioni = eventi');
+    assert.equal((await archiveCounts(target.db)).audit, restored.counts.events, 'dopo il ripristino la colonna continuation torna dal dettaglio');
+    assert.equal(Number((await target.raw('SELECT count(*) AS n FROM workspace_audit WHERE continuation = 1'))[0].n), audit.filter(a => isAuditContinuation(a)).length);
   } finally { await source.close(); await target.close(); }
 });
 
@@ -509,4 +513,19 @@ test('testo «già caricato» con i motivi salvati delle righe non caricate', ()
   const saved = state.inventoryImports!.at(-1)!;
   assert.deepEqual([saved.skippedPresent, saved.skippedCovered, saved.skippedExpired], [1, 1, undefined]);
   assert.throws(() => act(state, inventory(rows)), /allora 1 riga caricata e 2 non caricate \(1 lotto presente con giacenza, 1 lotto già in un inventario\)/);
+});
+
+test('conteggio per evento: una riga «(continua …)» trovata da sola conta come 1 operazione', () => {
+  assert.equal(auditEventCount([{ id: 'abc-def-01' }]), 1);
+  assert.equal(auditEventCount([{ id: 'evento-02' }, { id: 'evento-01' }, { id: 'evento-00' }, { id: 'altro' }]), 2);
+  assert.equal(auditEventCount([]), 0);
+});
+
+test('migrazione 0003: le righe «(continua …)» già scritte diventano continuazioni', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const sql = await readFile(new URL('../drizzle/0003_audit_continuazioni.sql', import.meta.url), 'utf8');
+  assert.match(sql, /ADD `continuation` integer DEFAULT 0 NOT NULL/);
+  assert.match(sql, /CREATE INDEX `workspace_audit_events`/);
+  assert.match(sql, /UPDATE `workspace_audit` SET `continuation` = 1 WHERE substr\(`detail`, 1, 10\) = '\(continua '/);
+  assert.equal('(continua '.length, 10);
 });

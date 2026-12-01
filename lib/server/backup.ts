@@ -4,7 +4,7 @@
  * Device tokens are never exported: after a restore, devices must be registered again.
  * The SHA-256 digest detects accidental corruption, NOT forgery: restore only files from a trusted source.
  */
-import { parseState, sha256, WORKSPACE_ID } from './workspace.ts';
+import { CONTINUATION_SQL, parseState, sha256, WORKSPACE_ID } from './workspace.ts';
 import { AUDIT_CONTINUATION_PREFIX, AUDIT_DETAIL_MAX } from '../domain.ts';
 
 export const BACKUP_FORMAT = 'prima-colazione-backup';
@@ -108,7 +108,7 @@ export async function restoreBackup(db: D1Database, input: unknown): Promise<{ d
     db.prepare('INSERT INTO workspaces (id, payload, version, request_ids, updated_at, last_request_id) VALUES (?, ?, ?, ?, ?, ?)').bind(w, d.workspace!.payload, d.workspace!.version, '[]', d.workspace!.updated_at, d.workspace!.last_request_id),
   ];
   for (const part of chunk(d.receipts)) statements.push(db.prepare("INSERT INTO workspace_requests (id, workspace_id, digest, version, created_at) SELECT json_extract(value,'$.id'), ?, json_extract(value,'$.digest'), json_extract(value,'$.version'), json_extract(value,'$.created_at') FROM json_each(?)").bind(w, JSON.stringify(part)));
-  for (const part of chunk(d.audit)) statements.push(db.prepare("INSERT INTO workspace_audit (id, workspace_id, at, action, detail, actor, moves, version) SELECT json_extract(value,'$.id'), ?, json_extract(value,'$.at'), json_extract(value,'$.action'), json_extract(value,'$.detail'), json_extract(value,'$.actor'), json_extract(value,'$.moves'), json_extract(value,'$.version') FROM json_each(?)").bind(w, JSON.stringify(part)));
+  for (const part of chunk(d.audit)) statements.push(db.prepare(`INSERT INTO workspace_audit (id, workspace_id, at, action, detail, actor, moves, version, continuation) SELECT json_extract(value,'$.id'), ?, json_extract(value,'$.at'), json_extract(value,'$.action'), json_extract(value,'$.detail'), json_extract(value,'$.actor'), json_extract(value,'$.moves'), json_extract(value,'$.version'), ${CONTINUATION_SQL} FROM json_each(?)`).bind(w, JSON.stringify(part)));
   for (const part of chunk(d.archive)) statements.push(db.prepare("INSERT INTO workspace_archive (workspace_id, kind, id, day, ref, search, payload, archived_version) SELECT ?, json_extract(value,'$.kind'), json_extract(value,'$.id'), json_extract(value,'$.day'), json_extract(value,'$.ref'), json_extract(value,'$.search'), json_extract(value,'$.payload'), json_extract(value,'$.archived_version') FROM json_each(?)").bind(w, JSON.stringify(part)));
   for (const s of d.snapshots) statements.push(db.prepare('INSERT INTO workspace_snapshots (id, workspace_id, version, reason, payload, created_at) VALUES (?, ?, ?, ?, ?, ?)').bind(s.id, w, s.version, s.reason, s.payload, s.created_at));
   await db.batch(statements);

@@ -2,7 +2,7 @@
 /** Panels backed by the paginated archive and device APIs. Plain Italian, explicit units. */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Activity, CalendarDays, ChevronLeft, ChevronRight, Download, KeyRound, RefreshCw, Search, ShieldCheck, Upload } from 'lucide-react';
-import { addDays, auditFilter, auditGroupOf, isAuditContinuation, productionSummary, todayRome, type Audit, type AuditGroup, type Lot, type Order, type Session } from '../lib/domain';
+import { addDays, auditEventCount, auditFilter, auditGroupOf, isAuditContinuation, productionSummary, todayRome, type Audit, type AuditGroup, type Lot, type Order, type Session } from '../lib/domain';
 import { describeError, request } from '../lib/client-api';
 
 export type DeviceInfo = { id: string; name: string; line: string; createdAt: string; revokedAt: string | null; lastSeenAt: string | null; status: { at?: string | null; bridgeVersion?: string | null; queueLength?: number | null; plc?: { reachable?: boolean; lastReadAt?: string | null }; session?: { id?: string | null; cartons?: number | null } | null } | null };
@@ -118,7 +118,7 @@ export function HistoryPanel({ recent, total, onExport, loaded, today, local }: 
       </div>
       {error && <div role="alert" className="alert-error">{error} <button className="button small secondary" onClick={() => load(null)}>Riprova</button></div>}
       {days.length ? <div className="history-days">{days.map(([d, rows], i) => <section className="history-day" key={d} aria-label={dayTitle(d, today)}>
-        <h3 className="history-day-head"><button className="link-button" onClick={() => pick(d)} title="Mostra solo questo giorno">{dayTitle(d, today)}</button>{!(more && i === days.length - 1) && <span>{rows.filter(a => !isAuditContinuation(a)).length === 1 ? '1 operazione' : `${n(rows.filter(a => !isAuditContinuation(a)).length)} operazioni`}</span>}</h3>
+        <h3 className="history-day-head"><button className="link-button" onClick={() => pick(d)} title="Mostra solo questo giorno">{dayTitle(d, today)}</button>{!(more && i === days.length - 1) && <span>{auditEventCount(rows) === 1 ? '1 operazione' : `${n(auditEventCount(rows))} operazioni`}</span>}</h3>
         <ol className="timeline">{rows.map(a => { const g = auditGroupOf(a.action); return <li className="timeline-item" key={a.id}><span className={'timeline-dot ' + (g ?? '')}/><div><b>{a.detail}</b><small>{hour(a.at)}{g ? ' · ' + groupName[g] : ''}{a.id.startsWith('prova-') ? '' : ' · ' + a.id.slice(0, 8)}{a.actor?.startsWith('dispositivo:') ? ' · ponte' : ''}</small></div></li>; })}</ol>
       </section>)}</div> : !loading && !waiting && !error && <p className="muted">{filtered ? `Nessuna operazione${selectedDay ? ' il ' + day(selectedDay) : ''}${group ? ' di tipo ' + groupName[group].toLowerCase() : ''}${q.trim() ? ' con «' + q.trim() + '»' : ''}.` : 'Lo storico parte dalla prima operazione salvata.'}</p>}
       {(loading || (waiting && !error)) && <Loading>Caricamento…</Loading>}

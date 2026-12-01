@@ -254,6 +254,10 @@ export function safeSlice(text:string,max:number):string{
 /** Riga di continuazione di un evento diviso su più righe (splitAuditDetail): non conta come operazione a sé. */
 export const AUDIT_CONTINUATION_PREFIX='(continua ';
 export function isAuditContinuation(entry:{detail:string}):boolean{return entry.detail.startsWith(AUDIT_CONTINUATION_PREFIX);}
+/** Evento a cui appartiene una riga dello storico: l'id senza il «-NN» finale delle righe di un evento diviso. */
+export function auditEventKey(entry:{id:string}):string{return entry.id.replace(/-\d{2}$/,'');}
+/** Operazioni (eventi) fra le righe dello storico mostrate: mai 0 se c'è almeno una riga. */
+export function auditEventCount(rows:{id:string}[]):number{return new Set(rows.map(auditEventKey)).size;}
 /** Titolo breve di un evento per le sue righe di continuazione: il testo prima dei «:» se è corto, altrimenti l'inizio. */
 export function auditTitle(detail:string):string{
  const colon=detail.indexOf(':');
@@ -295,7 +299,6 @@ function inventoryFingerprint(rows:{code:string;lot:string;expiry:string;quantit
  return fnv(0x811c9dc5)+fnv(0x2a9f4c11)+'-'+String(rows.length);
 }
 const coveredKey=(productId:string,lot:string)=>`${productId}|${lot}`;
-/** Testo unico per un inventario già caricato (anteprima e server). */
 /** Motivi delle righe non caricate, per i testi: «2 lotti presenti con giacenza, 1 lotto già in un inventario». */
 export function inventorySkipReasons(c:{skipped?:number;skippedPresent?:number;skippedCovered?:number;skippedExpired?:number}):string{
  const parts=[c.skippedPresent?`${c.skippedPresent} ${c.skippedPresent===1?'lotto presente':'lotti presenti'} con giacenza`:'',c.skippedCovered?`${c.skippedCovered} ${c.skippedCovered===1?'lotto':'lotti'} già in un inventario`:'',c.skippedExpired?`${c.skippedExpired} ${c.skippedExpired===1?'scaduta':'scadute'}`:''].filter(Boolean);
@@ -696,7 +699,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   if(plan.errors){const bad=plan.rows.filter(r=>r.errors.length);fail(`Inventario non caricato: ${bad.length===1?'1 riga da correggere':`${bad.length} righe da correggere`}. ${bad.slice(0,5).map(r=>`Riga ${r.row}: ${r.errors.join(' ')}`).join(' ')}${bad.length>5?` Altre ${bad.length-5} righe.`:''}`);}
   if(plan.alreadyLoaded)fail(inventoryAlreadyLoadedText(plan.alreadyLoaded));
   const rows=plan.rows.filter(r=>r.load);
-  if(!rows.length)fail(`Nessuna riga da caricare: tutte le righe sono lotti già presenti nel gestionale${INVENTORY_EXPIRED==='salta'?' o merce scaduta':''}.`);
+  if(!rows.length)fail(`Nessuna riga da caricare: ${inventorySkipReasons(plan)}.`);
   for(const r of rows){
    const p=state.products.find(x=>x.id===r.productId)!;const area=ensureArea(state,r.area);
    const target=state.lots.find(l=>l.productId===p.id&&l.code===r.lot&&l.area===area)??(()=>{const lot:Lot={id:id(),productId:p.id,code:r.lot,expiry:r.expiry,area,quantity:0,blocked:0};state.lots.push(lot);return lot;})();
@@ -713,7 +716,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const line=(r:InventoryRowPlan)=>`${r.code} lotto ${r.lot} scad. ${r.expiry?labelExpiryText(r.expiry):'—'} × ${r.quantity} in ${r.area}${r.blocked?' (scaduto: bloccato)':''}${r.note?` [nota: ${r.note}]`:''}`;
   const skipped=plan.rows.filter(r=>!r.load);
   const why=(r:InventoryRowPlan)=>r.skip==='presente'?'lotto presente con giacenza':r.skip==='inventariato'?'lotto già in un inventario':'scaduto';
-  detail=`Inventario iniziale dal file «${file}»: ${rows.length===1?'1 riga caricata':`${rows.length} righe caricate`} (${plan.byProduct.map(t=>`${t.code} ${t.quantity} ${t.unit}${t.blocked?`, di cui ${t.blocked} bloccati perché scaduti`:''}`).join(', ')}). Responsabile: ${responsible}. Cartoni contati dal vero: sì.${skipped.length?` Non caricate ${skipped.length} righe (${inventorySkipReasons(plan)}).`:''}\nRighe caricate: ${rows.map(line).join('; ')}.${skipped.length?`\nRighe non caricate: ${skipped.map(r=>`${line(r)} — ${why(r)}`).join('; ')}.`:''}`;break;
+  detail=`Inventario iniziale dal file «${file}»: ${rows.length===1?'1 riga caricata':`${rows.length} righe caricate`} (${plan.byProduct.map(t=>`${t.code} ${t.quantity} ${t.unit}${t.blocked?`, di cui ${t.blocked} bloccati perché scaduti`:''}`).join(', ')}). Responsabile: ${responsible}. Cartoni contati dal vero: sì.${skipped.length?` ${skipped.length===1?'Non caricata 1 riga':`Non caricate ${skipped.length} righe`} (${inventorySkipReasons(plan)}).`:''}\nRighe caricate: ${rows.map(line).join('; ')}.${skipped.length?`\nRighe non caricate: ${skipped.map(r=>`${line(r)} — ${why(r)}`).join('; ')}.`:''}`;break;
  }
  case 'lot.block':{
   const lot=lotById(action.lotId);const blocked=number(action.blocked,'Quantità bloccata');if(blocked>lot.quantity-(reservations().get(lot.id)??0))fail('La quantità bloccata comprende merce già prenotata. Libera prima la prenotazione.');lot.blocked=blocked;detail=`Lotto ${lot.code}: quantità bloccata impostata a ${blocked}.`;break;
