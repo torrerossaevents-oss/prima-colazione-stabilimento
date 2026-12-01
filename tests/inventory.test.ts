@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import Excel from 'exceljs';
 import JSZip from 'jszip';
-import { applyAction, availableForLot, auditGroupOf, initialState, planInventoryImport, splitAuditDetail, AUDIT_DETAIL_MAX, INVENTORY_COVERED_MAX, INVENTORY_EXPIRED, type Action, type InventoryRowInput, type State } from '../lib/domain.ts';
+import { applyAction, availableForLot, auditGroupOf, initialState, isAuditContinuation, planInventoryImport, splitAuditDetail, AUDIT_DETAIL_MAX, INVENTORY_COVERED_MAX, INVENTORY_EXPIRED, type Action, type InventoryRowInput, type State } from '../lib/domain.ts';
 import { inventoryDay, inventoryWorkbook, parseInventoryCsv, parseInventoryRows, readInventoryFile } from '../lib/inventory-io.ts';
 import { archiveNeeds, lotRef } from '../lib/archive.ts';
 import { sqliteDb, setEnv } from './helpers/d1.ts';
@@ -110,7 +110,7 @@ test('inventory.import: una sola operazione, movimenti di carico, scaduti blocca
   assert.match(entry.detail, /Inventario iniziale dal file «inventario-prova\.xlsx»: 4 righe caricate/);
   assert.match(entry.detail, /PROVA1 \d+ CRT, di cui 7 bloccati perché scaduti/);
   assert.match(entry.detail, /PROVA1 lotto VECCHIO scad\. 30\/11\/2026 × 7 in Cella prova \(scaduto: bloccato\) \[nota: in fondo\]/);
-  assert.match(entry.detail, /Non caricate 1 righe \(1 lotti presenti con giacenza\)/);
+  assert.match(entry.detail, /Non caricate 1 righe \(1 lotto presente con giacenza\)/);
   assert.match(entry.detail, /Responsabile: Responsabile prova/);
   const p = state.products[0];
   const old = state.lots.find(l => l.productId === p.id && l.code === 'VECCHIO')!;
@@ -286,7 +286,7 @@ function eventRows(audit: { id: string; action: string; detail: string; moves?: 
   const base = /^(.*)-\d{2}$/.exec(main.id)?.[1] ?? main.id;
   return audit.filter(a => a.action === action && (a.id === base || a.id.startsWith(base + '-'))).sort((x, y) => y.id.localeCompare(x.id));
 }
-const joined = (rows: { detail: string }[]) => rows.map(r => r.detail.replace(/ \(1\/\d+, continua\)$/, '').replace(/^\(continua \d+\/\d+\) /, '')).join(' ');
+const joined = (rows: { detail: string }[]) => rows.map(r => r.detail.replace(/ \(1\/\d+, continua\)$/, '').replace(/^\(continua \d+\/\d+ · .*?\) /, '')).join(' ');
 
 test('backup: inventario di 350 righe con note (anche emoji) e ordine FEFO lungo: tutto nello storico, su più righe, ripristinabile', async () => {
   const { commit } = await import('../lib/server/workspace.ts');
@@ -346,7 +346,7 @@ test('divisione dello storico: entro il limite, dopo «; », mai dentro un’emo
   const list = Array.from({ length: 1000 }, (_, i) => `voce ${i}`).join('; ');
   const split = splitAuditDetail(list);
   assert.match(split[0], /; \(1\/\d+, continua\)$|voce \d+; \(1/);
-  assert.match(split[1], /^\(continua 2\/\d+\) voce \d+/);
+  assert.match(split[1], /^\(continua 2\/\d+ · voce 0; voce 1; .*…\) voce \d+/);
   // Nello stato: la prima parte (con i movimenti) è l'ultima voce; le altre hanno lo stesso inizio dell'id.
   let state = fixture();
   state = act(state, inventory(Array.from({ length: 200 }, (_, i) => row({ row: i + 2, lot: `DIV-${i}`, note: 'nota lunga di prova '.repeat(5) }))));
@@ -383,7 +383,7 @@ test('righe non caricate contate per motivo; lotti come «2411E2» accettati', (
   assert.deepEqual([plan.skippedPresent, plan.skippedCovered, plan.skipped], [1, 1, 2]);
   assert.equal(plan.rows[2].errors.length, 0, '2411E2 è un lotto valido, come nel carico manuale');
   state = act(state, inventory([row({ row: 2, lot: '261130', expiry: '2027-11-30' }), row({ row: 3, lot: 'Z' }), row({ row: 4, lot: 'NUOVO' })]));
-  assert.match(state.audit.at(-1)!.detail, /Non caricate 2 righe \(1 lotti presenti con giacenza, 1 lotti già in un inventario\)/);
+  assert.match(state.audit.at(-1)!.detail, /Non caricate 2 righe \(1 lotto presente con giacenza, 1 lotto già in un inventario\)/);
   assert.match(state.audit.at(-1)!.detail, /Righe non caricate: .*PROVA1 lotto 261130 .* — lotto presente con giacenza; PROVA1 lotto Z .* — lotto già in un inventario/);
 });
 
@@ -465,4 +465,48 @@ test('modello: codice, lotto, scadenza, area e note sono colonne di testo; cambi
   const changed = planInventoryImport(state, [row({ row: 2, lot: 'Q', quantity: 6 })], today);
   assert.equal(changed.alreadyLoaded, undefined, 'solo la quantità cambiata: non è lo stesso inventario');
   assert.match(changed.rows[0].existing!, /già presente/);
+});
+
+test('divisione: dopo «, » prima che allo spazio, così un lotto con spazi non si spezza; le continuazioni dicono di quale evento sono', () => {
+  const entries = Array.from({ length: 220 }, (_, i) => `lotto CELLA ${i} FILA B × ${i + 1}`);
+  const text = `Ordine Cliente prova · Destinazione prova: merce prenotata. Lotti assegnati per scadenza più vicina: PROVA1 ${entries.join(', ')}.`;
+  const parts = splitAuditDetail(text);
+  assert.ok(parts.length > 1);
+  const bodies = parts.map(p => p.replace(/ \(1\/\d+, continua\)$/, '').replace(/^\(continua \d+\/\d+ · .*?\) /, ''));
+  for (const e of entries) assert.ok(bodies.some(b => b.includes(e)), `voce intera: ${e}`);
+  for (const p of parts.slice(1)) assert.match(p, /^\(continua \d+\/\d+ · Ordine Cliente prova · Destinazione prova\) lotto CELLA/);
+  assert.match(parts[0], /, \(1\/\d+, continua\)$|× \d+, \(1/);
+});
+
+test('storico sul server: attività recenti e conteggio per operazione, senza le righe «(continua …)»; la ricerca le trova', async () => {
+  const { commit, auditPage, archiveCounts } = await import('../lib/server/workspace.ts');
+  const t = await sqliteDb();
+  try {
+    setEnv(t.db);
+    let version = 0;
+    const run = async (action: Action) => { const r = await commit(t.db, { action, expectedVersion: version, requestId: `rec-${version}-${action.type}`, actor: 'admin-prova' }); assert.ok(r.ok, r.ok ? '' : r.error); version = r.version; return r; };
+    await run({ type: 'product.add', product: { code: 'PROVA1', name: 'Cornetto di prova', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
+    await run({ type: 'settings.update', settings: { productionArea: 'Cella prova' } });
+    const done = await run(inventory(Array.from({ length: 300 }, (_, i) => row({ row: i + 2, lot: `RECENTE-${String(i).padStart(3, '0')}`, note: 'nota di prova abbastanza lunga per dividere' }))));
+    assert.ok(done.recentAudit.every(a => !isAuditContinuation(a)), 'attività recenti senza continuazioni');
+    assert.deepEqual(done.recentAudit.map(a => a.action), ['inventory.import', 'settings.update', 'product.add']);
+    assert.equal((await archiveCounts(t.db)).audit, 3, 'tre operazioni, non le righe');
+    const found = await auditPage(t.db, { q: 'RECENTE-299' });
+    assert.equal(found.items.length, 1);
+    assert.match(found.items[0].detail, /^\(continua \d+\/\d+ · Inventario iniziale dal file «inventario-prova\.xlsx»\)/);
+    const all = await auditPage(t.db, { limit: 200 });
+    assert.ok(all.items.length > 3, 'lo storico completo ha tutte le righe');
+  } finally { await t.close(); }
+});
+
+test('testo «già caricato» con i motivi salvati delle righe non caricate', () => {
+  let state = fixture();
+  state = act(state, inventory([row({ row: 2, lot: 'Z', quantity: 3 })]));
+  const z = state.lots.find(l => l.code === 'Z')!;
+  state = act(state, { type: 'lot.adjust', lotId: z.id, delta: -3, reason: 'Merce partita, prova', responsible: 'Responsabile prova' });
+  const rows = [row({ row: 2, lot: '261130', expiry: '2027-11-30' }), row({ row: 3, lot: 'Z' }), row({ row: 4, lot: 'NUOVO' })];
+  state = act(state, inventory(rows));
+  const saved = state.inventoryImports!.at(-1)!;
+  assert.deepEqual([saved.skippedPresent, saved.skippedCovered, saved.skippedExpired], [1, 1, undefined]);
+  assert.throws(() => act(state, inventory(rows)), /allora 1 riga caricata e 2 non caricate \(1 lotto presente con giacenza, 1 lotto già in un inventario\)/);
 });

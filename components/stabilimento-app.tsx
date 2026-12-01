@@ -8,7 +8,7 @@ import OrdersPanel, { OrderCard, type OrderFilter } from './orders-panel';
 import ProductionSettings from './production-settings';
 import LabelCatalog from './label-catalog';
 import { canRecord, canUse, roleNames, type Role } from '../lib/permissions';
-import { initialState, applyAction, allocateFefo, productByScan, productionLot, productionLotDay, PRODUCTION_LOT_FORMAT, productionExpiry, todayLotFor, previousLotFor, labelsFor, LABEL_PRINTABLE, productionArea, DEFAULT_SHELF_LIFE_MONTHS, activeSession, stockIndex, expiringLots, todayRome, addDays, type State, type Action, type Audit } from '../lib/domain';
+import { initialState, applyAction, allocateFefo, productByScan, productionLot, productionLotDay, PRODUCTION_LOT_FORMAT, productionExpiry, todayLotFor, previousLotFor, labelsFor, LABEL_PRINTABLE, productionArea, DEFAULT_SHELF_LIFE_MONTHS, activeSession, stockIndex, expiringLots, todayRome, addDays, isAuditContinuation, safeSlice, type State, type Action, type Audit } from '../lib/domain';
 import { useLiveCount } from './live-count';
 import { liveMessage, liveView, startBridgeWarning, startWarningReady } from '../lib/live';
 import { ProductionSummaryPanel, HistoryPanel, ArchivedOrders, DevicesPanel, BackupPanel, DeviceStatusNotice, type DeviceInfo } from './operations-panels';
@@ -129,7 +129,8 @@ export default function StabilimentoApp() {
     const [liveState, setState] = useState<State>(initialState);
     const state = trial ?? liveState;
     const [liveRecent, setRecentAudit] = useState<Audit[]>([]);
-    const recentAudit = useMemo(() => trial ? trial.audit.slice(-20).reverse() : liveRecent, [trial, liveRecent]);
+    // Attività recenti: una voce per operazione (senza le righe «(continua …)»).
+    const recentAudit = useMemo(() => trial ? trial.audit.filter(a => !isAuditContinuation(a)).slice(-20).reverse() : liveRecent, [trial, liveRecent]);
     const [liveArchive, setArchiveCounts] = useState<Record<string, number>>({});
     const archiveCounts = trial ? NO_ARCHIVE : liveArchive;
     const [navHidden, setNavHidden] = useState(false);
@@ -678,7 +679,7 @@ export default function StabilimentoApp() {
    <section className={'line-card ' + (current ? 'running' : 'idle')} aria-labelledby="line-title"><div className="split"><h2 id="line-title">Linea 1</h2><span className="line-state">{current ? (current.source === 'device' ? 'In lavorazione, fotocellule' : 'In lavorazione') : 'Ferma'}</span></div>
     {current ? <><p className="line-product">{current.productName}</p><div className="line-meta"><span>Codice {current.productCode}</span><span>Lotto {current.lotCode}</span><span>Dalle {time(current.startedAt)}</span></div><div className="line-count">{current.source === 'device' ? '—' : n(current.cartons)}<small>{current.source === 'device' ? 'conteggio dal ponte' : 'cartoni'}</small></div><small>Operatore: {current.operator}</small><button className="button" disabled={!loaded} onClick={() => go('production')}><Factory size={16}/>Apri la postazione</button></> : <><p className="line-product">Nessuna lavorazione aperta</p><div className="line-steps"><span>1. Identifica l’articolo</span><span>2. Conta i cartoni</span><span>3. Chiudi e salva</span></div><button className="button" disabled={disabled} onClick={() => open('start')}><ScanLine size={16}/>Nuova lavorazione</button></>}
     <p className="form-help">Oggi {n(cartonsToday)} cartoni letti in {producedToday.length} {producedToday.length === 1 ? 'lavorazione' : 'lavorazioni'}.</p></section>
-   <section className="panel"><div className="panel-head"><h2>Attività recenti</h2><button className="section-link" onClick={() => go('history')}>Tutto lo storico<ArrowRight size={15}/></button></div><div className="panel-body">{recentAudit.length ? <div className="timeline">{recentAudit.slice(0, 5).map(a => <div className="timeline-item" key={a.id}><span className="timeline-dot"/><div><b>{a.detail}</b><small>{date(a.at, true)}</small></div></div>)}</div> : <p className="muted">Le nuove operazioni compariranno qui dopo il salvataggio.</p>}</div></section>
+   <section className="panel"><div className="panel-head"><h2>Attività recenti</h2><button className="section-link" onClick={() => go('history')}>Tutto lo storico<ArrowRight size={15}/></button></div><div className="panel-body">{recentAudit.length ? <div className="timeline">{recentAudit.filter(a => !isAuditContinuation(a)).slice(0, 5).map(a => <div className="timeline-item" key={a.id}><span className="timeline-dot"/><div><b>{a.detail.length > 220 ? `${safeSlice(a.detail, 220).trimEnd()}…` : a.detail}</b><small>{date(a.at, true)}</small></div></div>)}</div> : <p className="muted">Le nuove operazioni compariranno qui dopo il salvataggio.</p>}</div></section>
   </div>
  </div>
  </>}

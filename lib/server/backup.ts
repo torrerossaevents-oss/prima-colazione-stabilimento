@@ -5,7 +5,7 @@
  * The SHA-256 digest detects accidental corruption, NOT forgery: restore only files from a trusted source.
  */
 import { parseState, sha256, WORKSPACE_ID } from './workspace.ts';
-import { AUDIT_DETAIL_MAX } from '../domain.ts';
+import { AUDIT_CONTINUATION_PREFIX, AUDIT_DETAIL_MAX } from '../domain.ts';
 
 export const BACKUP_FORMAT = 'prima-colazione-backup';
 type Data = {
@@ -33,7 +33,8 @@ async function readData(db: D1Database): Promise<Data> {
     archive: archive.results as Data['archive'], snapshots: snapshots.results as Data['snapshots'],
   };
 }
-const countsOf = (d: Data) => ({ version: d.workspace?.version ?? 0, receipts: d.receipts.length, audit: d.audit.length, archive: d.archive.length, snapshots: d.snapshots.length });
+// audit: righe dello storico; events: operazioni (senza le righe «(continua …)» di un evento diviso).
+const countsOf = (d: Data) => ({ version: d.workspace?.version ?? 0, receipts: d.receipts.length, audit: d.audit.length, events: d.audit.filter(a => !String(a.detail).startsWith(AUDIT_CONTINUATION_PREFIX)).length, archive: d.archive.length, snapshots: d.snapshots.length });
 export const digestOf = (d: Data) => sha256(JSON.stringify(d));
 
 export async function exportBackup(db: D1Database): Promise<Backup> {
