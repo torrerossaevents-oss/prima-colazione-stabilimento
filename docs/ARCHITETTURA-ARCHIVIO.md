@@ -29,7 +29,7 @@ Per non allentare i vincoli quando i lotti escono dallo stato operativo: gli art
 
 ## Migrazione
 
-`drizzle/0002_archivio_dispositivi.sql` è solo additiva (nuove tabelle, indici, una colonna nullable). Le migrazioni `0000` e `0001` non sono cambiate. Al primo salvataggio dopo l'aggiornamento lo storico contenuto nel vecchio JSON viene copiato in `workspace_audit` e, nella stessa transazione, l'intero JSON precedente è salvato in `workspace_snapshots` come punto di recupero. Provato con 3.000 voci storiche.
+`drizzle/0002_archivio_dispositivi.sql` è solo additiva (nuove tabelle, indici, una colonna nullable). Le migrazioni `0000` e `0001` non sono cambiate. Dopo, `drizzle/0003_audit_continuazioni.sql` (anche questa additiva) aggiunge a `workspace_audit` la colonna `continuation` con l'indice `workspace_audit_events`, per contare le operazioni senza le righe «(continua …)» di un evento diviso su più righe; le righe già scritte sono riconosciute dal dettaglio. Al primo salvataggio dopo l'aggiornamento lo storico contenuto nel vecchio JSON viene copiato in `workspace_audit` e, nella stessa transazione, l'intero JSON precedente è salvato in `workspace_snapshots` come punto di recupero. Provato con 3.000 voci storiche.
 
 ## Risultato misurato (stesso script, stessi dati)
 

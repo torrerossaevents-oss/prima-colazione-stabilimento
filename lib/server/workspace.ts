@@ -3,7 +3,7 @@
  * hot state + durable receipt + audit rows + archive moves, all conditioned on the
  * same compare-and-swap result, so either everything is stored or nothing is.
  */
-import { applyAction, auditBounds, auditFilter, AUDIT_GROUP_PREFIX, DomainError, initialState, todayRome, upgradeState, validateState, type Action, type Audit, type AuditGroup, type State } from '../domain.ts';
+import { applyAction, auditBounds, auditFilter, AUDIT_CONTINUATION_PREFIX, AUDIT_GROUP_PREFIX, DomainError, initialState, isAuditContinuation, todayRome, upgradeState, validateState, type Action, type Audit, type AuditGroup, type State } from '../domain.ts';
 import { archiveNeeds, partition, rehydrate, type ArchiveKind, type ArchiveRow } from '../archive.ts';
 
 export const WORKSPACE_ID = 'prima-colazione';
@@ -12,6 +12,8 @@ export const MAX_REQUEST_BYTES = 500_000;
 /** Max bytes of JSON bound to a single statement (D1 limit per value is 2 MB). */
 const CHUNK_BYTES = 800_000;
 const RECENT_AUDIT = 20;
+/** Colonna continuation (1 = riga «(continua …)»), calcolata nel database dal dettaglio scritto da splitAuditDetail. */
+export const CONTINUATION_SQL = `CASE WHEN substr(json_extract(value, '$.detail'), 1, ${AUDIT_CONTINUATION_PREFIX.length}) = '${AUDIT_CONTINUATION_PREFIX}' THEN 1 ELSE 0 END`;
 
 type Row = { payload: string; version: number; last_request_id: string | null; updated_at?: string | null };
 type Receipt = { id: string; digest: string; version: number };
@@ -47,7 +49,8 @@ function auditFromRow(row: { id: string; at: string; action: string; detail: str
 }
 
 /** Latest audit entries: archived table plus any legacy entries still inside the hot payload. */
-export async function auditPage(db: D1Database, options: { before?: { at: string; id: string }; limit?: number; q?: string; from?: string; to?: string; group?: AuditGroup; legacy?: Audit[] } = {}): Promise<{ items: Audit[]; next: { at: string; id: string } | null }> {
+/** heads: solo la prima riga di ogni evento (attività recenti), senza le righe «(continua …)»; la ricerca le trova sempre. */
+export async function auditPage(db: D1Database, options: { before?: { at: string; id: string }; limit?: number; q?: string; from?: string; to?: string; group?: AuditGroup; legacy?: Audit[]; heads?: boolean } = {}): Promise<{ items: Audit[]; next: { at: string; id: string } | null }> {
   const limit = Math.min(Math.max(options.limit ?? 50, 1), 200);
   const q = options.q?.trim().toLocaleLowerCase('it') || '';
   const where = ['workspace_id = ?']; const binds: unknown[] = [WORKSPACE_ID];
@@ -57,12 +60,13 @@ export async function auditPage(db: D1Database, options: { before?: { at: string
   const { fromAt, toAt } = auditBounds(options);
   if (fromAt) { where.push('at >= ?'); binds.push(fromAt); }
   if (toAt) { where.push('at < ?'); binds.push(toAt); }
+  if (options.heads) where.push('continuation = 0');
   if (options.group) { const prefixes = AUDIT_GROUP_PREFIX[options.group]; where.push('(' + prefixes.map(() => 'action LIKE ?').join(' OR ') + ')'); binds.push(...prefixes.map(p => p + '%')); }
   const { results } = await db.prepare(`SELECT id, at, action, detail, actor, moves FROM workspace_audit WHERE ${where.join(' AND ')} ORDER BY at DESC, id DESC LIMIT ?`).bind(...binds, limit + 1).all<Parameters<typeof auditFromRow>[0]>();
   let items = results.map(auditFromRow);
   if (options.legacy?.length) {
     const before = options.before; const matches = auditFilter({ q, from: options.from, to: options.to, group: options.group });
-    const extra = options.legacy.filter(a => (!before || a.at < before.at || (a.at === before.at && a.id < before.id)) && matches(a));
+    const extra = options.legacy.filter(a => (!before || a.at < before.at || (a.at === before.at && a.id < before.id)) && matches(a) && !(options.heads && isAuditContinuation(a)));
     items = [...items, ...extra].sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id));
   }
   const page = items.slice(0, limit);
@@ -93,7 +97,9 @@ export async function archivePage(db: D1Database, query: ArchiveQuery) {
 
 export async function archiveCounts(db: D1Database) {
   const { results } = await db.prepare('SELECT kind, count(*) AS n FROM workspace_archive WHERE workspace_id = ? GROUP BY kind').bind(WORKSPACE_ID).all<{ kind: string; n: number }>();
-  const audit = await db.prepare('SELECT count(*) AS n FROM workspace_audit WHERE workspace_id = ?').bind(WORKSPACE_ID).first<{ n: number }>();
+  // Operazioni, non righe: le righe «(continua …)» di un evento diviso non contano.
+  // Con l'indice workspace_audit_events (migrazione 0003): si contano senza leggere il dettaglio.
+  const audit = await db.prepare('SELECT count(*) AS n FROM workspace_audit WHERE workspace_id = ? AND continuation = 0').bind(WORKSPACE_ID).first<{ n: number }>();
   const counts: Record<string, number> = { order: 0, session: 0, lot: 0, audit: audit?.n ?? 0 };
   for (const r of results) counts[r.kind] = r.n;
   return counts;
@@ -118,7 +124,7 @@ export async function abandonRequest(db: D1Database, id: string): Promise<{ comm
 export async function readWorkspace(db: D1Database) {
   const row = await readRow(db);
   const state = parseState(row?.payload ?? null);
-  const recent = await auditPage(db, { limit: RECENT_AUDIT, legacy: state.audit });
+  const recent = await auditPage(db, { limit: RECENT_AUDIT, legacy: state.audit, heads: true });
   return { state: { ...state, audit: [] }, version: row?.version ?? 0, recentAudit: recent.items, archive: await archiveCounts(db) };
 }
 
@@ -194,7 +200,7 @@ export async function commit(db: D1Database, input: CommitInput): Promise<Commit
     // A legacy payload still holding the full log: keep a recovery copy before moving it.
     if (stored.audit.length) statements.push(db.prepare(`INSERT OR IGNORE INTO workspace_snapshots (id, workspace_id, version, reason, payload, created_at) SELECT ?, ?, ?, ?, ?, ? WHERE ${guard}`).bind(`pre-archivio-${row.version}`, WORKSPACE_ID, row.version, 'Copia prima del trasferimento dello storico in archivio', row.payload, now, ...guardBinds));
     for (const part of chunks(audit.map(a => ({ id: a.id, at: a.at, action: a.action, detail: a.detail, actor: a.actor ?? null, moves: a.moves ? JSON.stringify(a.moves) : null })))) {
-      statements.push(db.prepare(`INSERT OR IGNORE INTO workspace_audit (id, workspace_id, at, action, detail, actor, moves, version) SELECT json_extract(value, '$.id'), ?, json_extract(value, '$.at'), json_extract(value, '$.action'), json_extract(value, '$.detail'), json_extract(value, '$.actor'), json_extract(value, '$.moves'), ? FROM json_each(?) WHERE ${guard}`).bind(WORKSPACE_ID, version, JSON.stringify(part), ...guardBinds));
+      statements.push(db.prepare(`INSERT OR IGNORE INTO workspace_audit (id, workspace_id, at, action, detail, actor, moves, version, continuation) SELECT json_extract(value, '$.id'), ?, json_extract(value, '$.at'), json_extract(value, '$.action'), json_extract(value, '$.detail'), json_extract(value, '$.actor'), json_extract(value, '$.moves'), ?, ${CONTINUATION_SQL} FROM json_each(?) WHERE ${guard}`).bind(WORKSPACE_ID, version, JSON.stringify(part), ...guardBinds));
     }
     for (const part of chunks<ArchiveRow>(rows)) {
       statements.push(db.prepare(`INSERT INTO workspace_archive (workspace_id, kind, id, day, ref, search, payload, archived_version) SELECT ?, json_extract(value, '$.kind'), json_extract(value, '$.id'), json_extract(value, '$.day'), json_extract(value, '$.ref'), json_extract(value, '$.search'), json_extract(value, '$.payload'), ? FROM json_each(?) WHERE ${guard} ON CONFLICT (workspace_id, kind, id) DO UPDATE SET day = excluded.day, ref = excluded.ref, search = excluded.search, payload = excluded.payload, archived_version = excluded.archived_version`).bind(WORKSPACE_ID, version, JSON.stringify(part), ...guardBinds));
@@ -209,7 +215,7 @@ export async function commit(db: D1Database, input: CommitInput): Promise<Commit
       return { ok: false, status: 409, error: 'Dati aggiornati da un altro dispositivo. Controlla le quantità e riprova.', ...(await readWorkspace(db)) };
     }
     if (results[1].meta.changes !== 1) throw new Error('Durable receipt was not committed');
-    const recent = await auditPage(db, { limit: RECENT_AUDIT });
+    const recent = await auditPage(db, { limit: RECENT_AUDIT, heads: true });
     return { ok: true, state: hot, version, recentAudit: recent.items };
   }
   return { ok: false, status: 503, error: 'Archivio molto occupato: riprova fra poco con lo stesso identificativo.' };

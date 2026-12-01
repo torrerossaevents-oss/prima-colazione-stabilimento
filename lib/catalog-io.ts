@@ -7,7 +7,7 @@ export type CatalogImport = { products: ProductInput[]; warnings: string[] };
 export type ExportScope = 'all' | 'filtered';
 export type ExportOptions = { scope?: ExportScope; format?: 'xlsx' | 'csv' };
 type Field = 'category' | 'code' | 'name' | 'unit' | 'priceGelCor' | 'priceGelitria' | 'priceDistribution' | 'kind' | 'unitsPerBox' | 'minStock';
-const MAX_FILE_BYTES = 5 * 1024 * 1024;
+export const MAX_FILE_BYTES = 5 * 1024 * 1024;
 const MAX_ROWS = 350;
 const MAX_SHEET_ROWS = 1000;
 const MAX_COLUMNS = 60;
@@ -38,7 +38,7 @@ const aliases: Record<string, Field> = {
 function normalizedHeader(value: unknown): string {
   return typeof value === 'string' ? value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '') : '';
 }
-function isEmpty(value: unknown): boolean { return value === null || value === undefined || (typeof value === 'string' && !value.trim()); }
+export function isEmpty(value: unknown): boolean { return value === null || value === undefined || (typeof value === 'string' && !value.trim()); }
 /** Text that a spreadsheet could read as a formula or control sequence (OWASP CSV injection). */
 const FORMULA_START = /^[=+\-@\t\r]/;
 function isFormula(value: unknown): boolean { return !!value && typeof value === 'object' && ('formula' in value || 'sharedFormula' in value); }
@@ -171,6 +171,16 @@ export function parseCatalogCsv(input: string): CatalogImport {
   return parseCsvText(input);
 }
 function parseCsvText(input: string): CatalogImport {
+  return parseCatalogRows(csvTable(input, {
+    columns: row => `Il CSV, alla riga ${row}, supera ${MAX_COLUMNS} colonne: il limite è ${MAX_COLUMNS}. Elimina le colonne estranee al catalogo.`,
+    rows: () => `Il CSV supera ${MAX_SHEET_ROWS} righe: il limite è ${MAX_SHEET_ROWS} righe (intestazione e righe vuote comprese) e ${MAX_ROWS} prodotti. Elimina le righe estranee al catalogo.`,
+  }));
+}
+/** Limits of a CSV table: messages say what the file is for. */
+export type CsvLimits = { maxRows?: number; maxColumns?: number; columns: (row: number) => string; rows: () => string };
+/** RFC4180-style CSV tokenizer shared by the catalog and the inventory import (BOM, sep= hint, quotes, CRLF). */
+export function csvTable(input: string, limits: CsvLimits): string[][] {
+  const maxRows = limits.maxRows ?? MAX_SHEET_ROWS, maxColumns = limits.maxColumns ?? MAX_COLUMNS;
   let text = input.replace(/^\uFEFF/, '');
   let delimiter = '';
   const hint = text.match(/^sep=([;,\t])\r?\n/i);
@@ -188,8 +198,8 @@ function parseCsvText(input: string): CatalogImport {
   }
   const rows: string[][] = []; let row: string[] = [], cell = '', quoted = false, closed = false;
   // Stop as soon as a limit is crossed instead of materialising an oversized table.
-  const finishCell = () => { row.push(cell); cell = ''; closed = false; if (row.length > MAX_COLUMNS) throw new Error(`Il CSV, alla riga ${rows.length + 1}, supera ${MAX_COLUMNS} colonne: il limite è ${MAX_COLUMNS}. Elimina le colonne estranee al catalogo.`); };
-  const finishRow = () => { finishCell(); rows.push(row); row = []; if (rows.length > MAX_SHEET_ROWS) throw new Error(`Il CSV supera ${MAX_SHEET_ROWS} righe: il limite è ${MAX_SHEET_ROWS} righe (intestazione e righe vuote comprese) e ${MAX_ROWS} prodotti. Elimina le righe estranee al catalogo.`); };
+  const finishCell = () => { row.push(cell); cell = ''; closed = false; if (row.length > maxColumns) throw new Error(limits.columns(rows.length + 1)); };
+  const finishRow = () => { finishCell(); rows.push(row); row = []; if (rows.length > maxRows) throw new Error(limits.rows()); };
   for (let index = 0; index < text.length; index++) {
     const char = text[index];
     if (quoted) { if (char === '"') { if (text[index + 1] === '"') { cell += '"'; index++; } else { quoted = false; closed = true; } } else cell += char; continue; }
@@ -201,28 +211,29 @@ function parseCsvText(input: string): CatalogImport {
   }
   if (quoted) throw new Error('CSV non valido: una cella tra virgolette non è stata chiusa. Controlla le virgolette (") nel file.');
   if (cell || row.length || closed) finishRow();
-  return parseCatalogRows(rows);
+  return rows;
 }
 
 /** Check archive metadata before ExcelJS allocates the workbook in browser memory. */
-function checkXlsxArchive(bytes: Uint8Array): void {
+/** `subject` names what the file should contain in the messages (catalog by default). */
+export function checkXlsxArchive(bytes: Uint8Array, subject = 'il catalogo'): void {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let end = -1;
   for (let index = bytes.length - 22; index >= Math.max(0, bytes.length - 65557); index--) if (view.getUint32(index, true) === 0x06054b50) { end = index; break; }
   if (end < 0) throw new Error('Il file non è un XLSX valido. Esportalo nuovamente da Excel.');
   const entries = view.getUint16(end + 10, true), start = view.getUint32(end + 16, true);
-  if (entries > 1000 || entries === 0 || start >= bytes.length || view.getUint16(end + 4, true) !== 0 || view.getUint16(end + 6, true) !== 0) throw new Error('Il file Excel è troppo complesso. Copia il catalogo nel modello disponibile.');
+  if (entries > 1000 || entries === 0 || start >= bytes.length || view.getUint16(end + 4, true) !== 0 || view.getUint16(end + 6, true) !== 0) throw new Error(`Il file Excel è troppo complesso. Copia ${subject} nel modello disponibile.`);
   let offset = start, expanded = 0;
   for (let index = 0; index < entries; index++) {
     if (offset + 46 > bytes.length || view.getUint32(offset, true) !== 0x02014b50) throw new Error('Archivio Excel non valido.');
     if (view.getUint16(offset + 8, true) & 1) throw new Error('Il file Excel è protetto: salva una copia senza password.');
     expanded += view.getUint32(offset + 24, true);
-    if (expanded > 20 * 1024 * 1024) throw new Error('Il contenuto Excel supera 20 MB. Usa un file contenente soltanto il catalogo.');
+    if (expanded > 20 * 1024 * 1024) throw new Error(`Il contenuto Excel supera 20 MB. Usa un file contenente soltanto ${subject}.`);
     offset += 46 + view.getUint16(offset + 28, true) + view.getUint16(offset + 30, true) + view.getUint16(offset + 32, true);
   }
 }
 /** Formulas are never evaluated: the value Excel last calculated and saved in the file is used. */
-function simpleExcelValue(value: CellValue): unknown {
+export function simpleExcelValue(value: CellValue): unknown {
   if (value && typeof value === 'object' && 'richText' in value) return value.richText.map(run => run.text).join('');
   if (isFormula(value)) { const result = (value as { result?: unknown }).result; return typeof result === 'string' || typeof result === 'number' ? result : value; }
   return value;
@@ -246,13 +257,13 @@ function sheetRows(sheet: Worksheet): SheetData {
   }
   return { rows, formulas };
 }
-async function newWorkbook(): Promise<Workbook> {
+export async function newWorkbook(): Promise<Workbook> {
   const exceljs = await import('exceljs');
   const Excel = exceljs.default ?? exceljs;
   return new Excel.Workbook();
 }
 /** Excel saves CSV as UTF-8 (with BOM), ANSI/Windows-1252 or UTF-16 ("Testo Unicode"). */
-function decodeCsv(bytes: Uint8Array): { text: string; warning?: string } {
+export function decodeCsv(bytes: Uint8Array): { text: string; warning?: string } {
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return { text: new TextDecoder('utf-16le').decode(bytes) };
   if (bytes[0] === 0xfe && bytes[1] === 0xff) return { text: new TextDecoder('utf-16be').decode(bytes) };
   try { return { text: new TextDecoder('utf-8', { fatal: true }).decode(bytes) }; }
@@ -285,14 +296,14 @@ export async function readCatalogFile(file: File): Promise<CatalogImport> {
   return result;
 }
 
-function downloadBytes(fileName: string, bytes: Uint8Array, type: string): void {
+export function downloadBytes(fileName: string, bytes: Uint8Array, type: string): void {
   const name = trialFileName(fileName);
   const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type }));
   const anchor = document.createElement('a'); anchor.href = url; anchor.download = name; document.body.appendChild(anchor); anchor.click(); anchor.remove();
   // Keep the object URL alive long enough for browsers to begin their download.
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+export const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const kindNames = { finished: 'Prodotto finito', raw: 'Materia prima', packaging: 'Imballaggio' };
 const scopeNames: Record<ExportScope, string> = { all: 'tutti', filtered: 'filtrati' };
 /** e.g. Catalogo_Prima_Colazione_tutti_2026-11-13.xlsx or ..._filtrati_... */

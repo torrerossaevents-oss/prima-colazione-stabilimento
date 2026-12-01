@@ -22,6 +22,13 @@
       "when": 1794562099299,
       "tag": "0002_archivio_dispositivi",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1796122465143,
+      "tag": "0003_audit_continuazioni",
+      "breakpoints": true
     }
   ]
 }

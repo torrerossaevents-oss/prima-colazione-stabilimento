@@ -215,7 +215,7 @@ for (const engine of ['sqlite', 'd1'] as const) {
       const res = await backupRoute.GET(new Request(origin + '/api/workspace/backup', { headers: owner }));
       assert.match(res.headers.get('content-disposition')!, /attachment/);
       const text = await res.text(); const backup = JSON.parse(text);
-      assert.deepEqual(backup.counts, { version: 2, receipts: 2, audit: 2, archive: 0, snapshots: 0 });
+      assert.deepEqual(backup.counts, { version: 2, receipts: 2, audit: 2, events: 2, archive: 0, snapshots: 0 });
       // Restoring over existing data is refused.
       assert.equal((await backupRoute.POST(new Request(origin + '/api/workspace/backup', { method: 'POST', headers: owner, body: text }))).status, 422);
       // A tampered backup is refused.

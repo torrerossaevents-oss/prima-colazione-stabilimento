@@ -3,7 +3,7 @@
  * keeps what daily work needs; closed history moves to indexed archive tables in
  * the same D1 transaction. Pure functions: no I/O, deterministic for a given day.
  */
-import { activeOrder, addDays, todayRome, type Action, type Audit, type Lot, type Order, type Session, type State } from './domain.ts';
+import { activeOrder, addDays, AUDIT_DETAIL_MAX, safeSlice, todayRome, type Action, type Audit, type Lot, type Order, type Session, type State } from './domain.ts';
 
 /** Closed orders and sessions stay in the hot state for this many calendar days. */
 export const HOT_DAYS = 30;
@@ -20,8 +20,9 @@ function orderLastDay(order: Order): string {
   return todayRome(stamps.sort().at(-1)!);
 }
 
+/** search: solo per la ricerca (LIKE), tagliato come il ripristino del backup accetta (AUDIT_DETAIL_MAX). */
 export function orderRow(order: Order): ArchiveRow {
-  return { kind: 'order', id: order.id, day: orderLastDay(order), ref: '', search: lower(order.customer, order.destination, ...order.documents.map(d => d.reference)), payload: JSON.stringify(order) };
+  return { kind: 'order', id: order.id, day: orderLastDay(order), ref: '', search: safeSlice(lower(order.customer, order.destination, ...order.documents.map(d => d.reference)), AUDIT_DETAIL_MAX), payload: JSON.stringify(order) };
 }
 export function sessionRow(session: Session): ArchiveRow {
   return { kind: 'session', id: session.id, day: session.day, ref: session.productId, search: lower(session.productCode, session.productName, session.lotCode, session.operator), payload: JSON.stringify(session) };
@@ -75,6 +76,18 @@ export function archiveNeeds(action: Action, state: State): ArchiveNeeds {
     case 'lot.receive': case 'lot.return': {
       const lot = a.lot as { productId?: unknown; code?: unknown } | undefined;
       if (lot && typeof lot.productId === 'string' && typeof lot.code === 'string') needs.lotRef.push(lotRef(lot.productId, lot.code.trim()));
+      break;
+    }
+    case 'inventory.import': {
+      // Inventario iniziale: per ogni riga, una riga vuota archiviata dello stesso lotto torna indietro (stessa scadenza, nessun doppione).
+      const rows = a.rows;
+      if (!Array.isArray(rows)) break;
+      const byCode = new Map(state.products.map(p => [p.code.toUpperCase(), p.id]));
+      for (const row of rows.slice(0, 350)) {
+        const r = row as { code?: unknown; lot?: unknown } | null;
+        const productId = typeof r?.code === 'string' ? byCode.get(r.code.trim().toUpperCase()) : undefined;
+        if (productId && typeof r?.lot === 'string' && r.lot.trim()) needs.lotRef.push(lotRef(productId, r.lot.trim()));
+      }
       break;
     }
     case 'order.create': {

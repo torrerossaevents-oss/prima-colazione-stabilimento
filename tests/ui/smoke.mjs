@@ -6,7 +6,7 @@
 import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)('playwright');
 import assert from 'node:assert/strict';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 
 const base = process.argv[2] || 'http://localhost:5173';
 const out = process.argv[3] || 'ui-smoke-output';
@@ -145,6 +145,50 @@ await page.goto(base + '/#settings'); await page.getByLabel('Area di carico dell
 await page.getByRole('button', { name: 'Salva impostazioni' }).click(); await page.getByText('Impostazioni di produzione salvate').waitFor();
 assert.equal((await api()).state.settings.productionArea, 'Cella frigo');
 log('area di carico della produzione scelta in Configurazione');
+// Inventario iniziale da Excel: modello, anteprima con un errore, file corretto, conferma, giacenze aggiornate; lo stesso file due volte no.
+{
+  await page.goto(base + '/#inventory'); await page.getByRole('tab', { name: /Giacenze e lotti/ }).click();
+  await page.getByRole('button', { name: 'Inventario da Excel' }).click();
+  const inv = page.getByRole('dialog', { name: 'Inventario iniziale da Excel' });
+  const [download] = await Promise.all([page.waitForEvent('download'), inv.getByRole('button', { name: 'Scarica il modello Excel' }).click()]);
+  assert.match(download.suggestedFilename(), /^Modello_inventario_Prima_Colazione_\d{4}-\d{2}-\d{2}\.xlsx$/);
+  assert.equal(readFileSync(await download.path()).subarray(0, 2).toString(), 'PK', 'il modello è un file .xlsx');
+  const head = 'Codice articolo;Lotto;Scadenza (gg/mm/aaaa);Quantità;Area;Note\r\n';
+  const csv = rows => ({ name: 'inventario-prova.csv', mimeType: 'text/csv', buffer: Buffer.from('﻿' + head + rows.join('\r\n') + '\r\n', 'utf8') });
+  const input = inv.locator('input[type=file]');
+  await input.setInputFiles(csv(['00123;INV-PROVA-1;31/12/2099;12;;prima fila', 'NONCE;INV-PROVA-2;31/12/2099;3;;', '00123;LOT-PROVA-1;31/12/2099;5;Area A;']));
+  await inv.getByText('1 riga ha un errore').waitFor();
+  await inv.getByText('l’articolo NONCE non è nel catalogo.').waitFor();
+  await inv.getByText(/lotto già presente nel gestionale: 126 CRT in Area A/).waitFor();
+  assert.equal(await inv.getByRole('button', { name: 'Carica inventario' }).isDisabled(), true, 'con un errore non si carica niente');
+  await input.setInputFiles(csv(['00123;INV-PROVA-1;31/12/2099;12;;prima fila', '00123;INV-PROVA-2;31/12/2099;3;Area A;', '00123;LOT-PROVA-1;31/12/2099;5;Area A;', '00123;INV-SCADUTO;01/01/2020;4;Area A;in fondo']));
+  await inv.getByRole('button', { name: 'Carica 2 righe' }).waitFor();
+  // Merce scaduta: non si carica e non si può forzare (decisione di Teo del 01/12/2026).
+  await inv.locator('tr', { hasText: 'INV-SCADUTO' }).getByText('Scaduto: non caricato', { exact: true }).waitFor();
+  assert.equal(await inv.locator('tr', { hasText: 'INV-SCADUTO' }).getByRole('checkbox').count(), 0, 'niente «Carica comunque» per la merce scaduta');
+  assert.equal(await inv.getByText('1 riga ha un errore').count(), 0);
+  await inv.getByLabel('Responsabile del conteggio').fill('Responsabile prova');
+  assert.equal(await inv.getByRole('button', { name: 'Carica 2 righe' }).isDisabled(), true, 'serve «Ho contato i cartoni reali»');
+  await inv.getByLabel(/Ho contato i cartoni reali/).check();
+  await inv.getByRole('button', { name: 'Carica 2 righe' }).click(); await inv.waitFor({ state: 'detached' });
+  await page.getByText('Inventario iniziale caricato: 2 righe').waitFor();
+  s = await api();
+  assert.deepEqual(s.state.lots.filter(l => l.code.startsWith('INV-PROVA')).map(l => [l.code, l.area, l.quantity, l.blocked]).sort(), [['INV-PROVA-1', 'Cella frigo', 12, 0], ['INV-PROVA-2', 'Area A', 3, 0]]);
+  assert.equal(s.state.lots[0].quantity, 126, 'il lotto già presente non si carica di nuovo');
+  assert.equal(s.state.lots.some(l => l.code === 'INV-SCADUTO'), false, 'la merce scaduta non entra in magazzino');
+  assert.equal(s.state.inventoryImports.length, 1);
+  // Lo stesso file una seconda volta: il server lo rifiuta e niente cambia.
+  await page.getByRole('button', { name: 'Inventario da Excel' }).click();
+  await input.setInputFiles(csv(['00123;INV-PROVA-1;31/12/2099;12;;prima fila', '00123;INV-PROVA-2;31/12/2099;3;Area A;', '00123;LOT-PROVA-1;31/12/2099;5;Area A;', '00123;INV-SCADUTO;01/01/2020;4;Area A;in fondo']));
+  await inv.getByText(/lotto già presente nel gestionale: 12 CRT in Cella frigo/).waitFor();
+  await inv.getByText(/lotto già presente nel gestionale: 3 CRT in Area A/).waitFor();
+  await inv.getByText(/Questo inventario è già stato caricato il \d{2}\/\d{2}\/\d{4} \(file «inventario-prova\.csv»\): allora 2 righe caricate e 2 non caricate \(1 lotto presente con giacenza, 1 scaduta\)/).waitFor();
+  assert.equal(await inv.getByRole('button', { name: /^Carica/ }).count(), 0, 'già caricato: niente pulsante per caricarlo di nuovo');
+  await inv.getByRole('button', { name: 'Chiudi', exact: true }).click(); await inv.waitFor({ state: 'detached' });
+  assert.equal((await api()).state.inventoryImports.length, 1);
+  await page.goto(base + '/#settings'); // i passi seguenti partono da Configurazione
+}
+log('inventario iniziale da Excel: modello scaricato, anteprima con errore e lotto già presente, file corretto caricato in una sola operazione, ripetizione senza righe da caricare');
 // Catalogo delle etichette (solo riferimenti, modelli PROVA inventati): importato in Configurazione, stampa spenta.
 {
   const catalogFile = { etichette: [{ id: 'prova-cornetto', folder: 'PROVA CORNETTI', name: 'CORNETTO PROVA.nlbl', codes: ['00123'], status: 'ok', zplFile: 'PROVA__CORNETTO.zpl', zplSha256: 'a'.repeat(64) }, { id: 'prova-manca', folder: 'PROVA', name: 'MANCA PROVA.nlbl', codes: ['00124'], status: 'manca', warnings: ['nessuna etichetta'] }] };

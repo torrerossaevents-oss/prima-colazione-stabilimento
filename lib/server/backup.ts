@@ -4,7 +4,8 @@
  * Device tokens are never exported: after a restore, devices must be registered again.
  * The SHA-256 digest detects accidental corruption, NOT forgery: restore only files from a trusted source.
  */
-import { parseState, sha256, WORKSPACE_ID } from './workspace.ts';
+import { CONTINUATION_SQL, parseState, sha256, WORKSPACE_ID } from './workspace.ts';
+import { AUDIT_CONTINUATION_PREFIX, AUDIT_DETAIL_MAX } from '../domain.ts';
 
 export const BACKUP_FORMAT = 'prima-colazione-backup';
 type Data = {
@@ -32,7 +33,8 @@ async function readData(db: D1Database): Promise<Data> {
     archive: archive.results as Data['archive'], snapshots: snapshots.results as Data['snapshots'],
   };
 }
-const countsOf = (d: Data) => ({ version: d.workspace?.version ?? 0, receipts: d.receipts.length, audit: d.audit.length, archive: d.archive.length, snapshots: d.snapshots.length });
+// audit: righe dello storico; events: operazioni (senza le righe «(continua …)» di un evento diviso).
+const countsOf = (d: Data) => ({ version: d.workspace?.version ?? 0, receipts: d.receipts.length, audit: d.audit.length, events: d.audit.filter(a => !String(a.detail).startsWith(AUDIT_CONTINUATION_PREFIX)).length, archive: d.archive.length, snapshots: d.snapshots.length });
 export const digestOf = (d: Data) => sha256(JSON.stringify(d));
 
 export async function exportBackup(db: D1Database): Promise<Backup> {
@@ -63,7 +65,7 @@ function validateData(d: Data) {
   for (const r of d.receipts) if (!isStr(r.id, 128) || !/^[a-f0-9]{64}$/.test(String(r.digest)) || !isInt(r.version) || r.version > w.version || !iso(r.created_at)) fail('ricevute');
   unique(d.receipts, 'ricevute');
   for (const a of d.audit) {
-    if (!isStr(a.id, 160) || !iso(a.at) || !isStr(a.action, 60) || !isStr(a.detail, 4_000) || (a.actor !== null && !isStr(a.actor, 200)) || !isInt(a.version) || a.version > w.version) fail('storico');
+    if (!isStr(a.id, 160) || !iso(a.at) || !isStr(a.action, 60) || !isStr(a.detail, AUDIT_DETAIL_MAX) || (a.actor !== null && !isStr(a.actor, 200)) || !isInt(a.version) || a.version > w.version) fail('storico');
     if (a.moves !== null) { const moves = parseJson(a.moves); if (!Array.isArray(moves) || moves.some(m => !m || typeof m.lotId !== 'string' || !Number.isSafeInteger(m.delta))) fail('movimenti dello storico'); }
   }
   unique(d.audit, 'storico');
@@ -106,7 +108,7 @@ export async function restoreBackup(db: D1Database, input: unknown): Promise<{ d
     db.prepare('INSERT INTO workspaces (id, payload, version, request_ids, updated_at, last_request_id) VALUES (?, ?, ?, ?, ?, ?)').bind(w, d.workspace!.payload, d.workspace!.version, '[]', d.workspace!.updated_at, d.workspace!.last_request_id),
   ];
   for (const part of chunk(d.receipts)) statements.push(db.prepare("INSERT INTO workspace_requests (id, workspace_id, digest, version, created_at) SELECT json_extract(value,'$.id'), ?, json_extract(value,'$.digest'), json_extract(value,'$.version'), json_extract(value,'$.created_at') FROM json_each(?)").bind(w, JSON.stringify(part)));
-  for (const part of chunk(d.audit)) statements.push(db.prepare("INSERT INTO workspace_audit (id, workspace_id, at, action, detail, actor, moves, version) SELECT json_extract(value,'$.id'), ?, json_extract(value,'$.at'), json_extract(value,'$.action'), json_extract(value,'$.detail'), json_extract(value,'$.actor'), json_extract(value,'$.moves'), json_extract(value,'$.version') FROM json_each(?)").bind(w, JSON.stringify(part)));
+  for (const part of chunk(d.audit)) statements.push(db.prepare(`INSERT INTO workspace_audit (id, workspace_id, at, action, detail, actor, moves, version, continuation) SELECT json_extract(value,'$.id'), ?, json_extract(value,'$.at'), json_extract(value,'$.action'), json_extract(value,'$.detail'), json_extract(value,'$.actor'), json_extract(value,'$.moves'), json_extract(value,'$.version'), ${CONTINUATION_SQL} FROM json_each(?)`).bind(w, JSON.stringify(part)));
   for (const part of chunk(d.archive)) statements.push(db.prepare("INSERT INTO workspace_archive (workspace_id, kind, id, day, ref, search, payload, archived_version) SELECT ?, json_extract(value,'$.kind'), json_extract(value,'$.id'), json_extract(value,'$.day'), json_extract(value,'$.ref'), json_extract(value,'$.search'), json_extract(value,'$.payload'), json_extract(value,'$.archived_version') FROM json_each(?)").bind(w, JSON.stringify(part)));
   for (const s of d.snapshots) statements.push(db.prepare('INSERT INTO workspace_snapshots (id, workspace_id, version, reason, payload, created_at) VALUES (?, ?, ?, ?, ?, ?)').bind(s.id, w, s.version, s.reason, s.payload, s.created_at));
   await db.batch(statements);

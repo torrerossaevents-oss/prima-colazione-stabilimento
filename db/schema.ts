@@ -30,7 +30,9 @@ export const workspaceAudit = sqliteTable('workspace_audit', {
  actor: text('actor'),
  moves: text('moves'),
  version: integer('version').notNull(),
-}, table => [index('workspace_audit_time').on(table.workspaceId, table.at, table.id)]);
+ // 1 = riga «(continua …)» di un evento diviso su più righe (splitAuditDetail): non conta come operazione.
+ continuation: integer('continuation').notNull().default(0),
+}, table => [index('workspace_audit_time').on(table.workspaceId, table.at, table.id), index('workspace_audit_events').on(table.workspaceId, table.continuation, table.at, table.id)]);
 
 // Closed orders/sessions and empty lots, moved out of the hot state without changes.
 export const workspaceArchive = sqliteTable('workspace_archive', {
