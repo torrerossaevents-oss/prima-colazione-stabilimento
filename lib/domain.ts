@@ -366,7 +366,7 @@ export function planInventoryImport(state:State,input:unknown,today=todayRome())
   const before=product&&lot&&covered.has(coveredKey(product.id,lot));
   const existing=[present.length?`lotto già presente nel gestionale: ${present.map(l=>`${l.quantity} ${product!.unit} in ${l.area}`).join(', ')}`:'',before?`lotto già in un inventario caricato prima${present.length?'':' (oggi a zero: la merce può essere partita)'}`:''].filter(Boolean).join('; ');
   const expired=Boolean(expiry&&isoDay(expiry)&&expiry<today);
-  return {row,code,lot,expiry,quantity:Number.isSafeInteger(quantity)?quantity:0,area,note,...(product?{productId:product.id,productName:product.name,unit:product.unit}:{}),errors,...(existing?{existing}:{}),present:present.length>0,covered:Boolean(before),expired,blocked:false,load:false};
+  return {row,code,lot,expiry,quantity:Number.isSafeInteger(quantity)?quantity:0,area,note,...(product?{productId:product.id,productName:product.name,unit:product.unit}:{}),errors,...(existing?{existing}:{}),present:present.length>0,covered:Boolean(before),expired,load:false};
  });
  // Nello stesso file: una riga per articolo + lotto + area, e una sola scadenza per articolo + lotto.
  const seenPlace=new Map<string,number>();const seenExpiry=new Map<string,{expiry:string;row:number}>();
@@ -703,8 +703,9 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   }
   state.inventoryImports=[...(state.inventoryImports??[]),{id:id(),at:now,file,fingerprint:plan.fingerprint,rows:rows.length,...(plan.skipped?{skipped:plan.skipped}:{}),...(plan.skippedPresent?{skippedPresent:plan.skippedPresent}:{}),...(plan.skippedCovered?{skippedCovered:plan.skippedCovered}:{}),...(plan.skippedExpired?{skippedExpired:plan.skippedExpired}:{}),responsible,...(context.actor?{actor:context.actor}:{})}].slice(-INVENTORY_IMPORTS_KEPT);
   // Articolo e lotto di ogni riga valida, caricata o no: un inventario dopo lo avvisa anche se il lotto è a zero.
+  // Non le righe scadute: non sono mai entrate in magazzino, quindi non c'è niente da contare due volte.
   // Una chiave ripresa va in fondo, così il limite toglie per prime le più vecchie; se ne toglie, l'anteprima lo dice.
-  const covered=state.inventoryCovered??[];const keys=new Set(plan.rows.filter(r=>r.productId).map(r=>coveredKey(r.productId!,r.lot)));
+  const covered=state.inventoryCovered??[];const keys=new Set(plan.rows.filter(r=>r.productId&&r.skip!=='scaduta').map(r=>coveredKey(r.productId!,r.lot)));
   const all=[...covered.filter(k=>!keys.has(k)),...keys];
   if(all.length>INVENTORY_COVERED_MAX)state.inventoryCoveredTrimmed=true;
   state.inventoryCovered=all.slice(-INVENTORY_COVERED_MAX);
