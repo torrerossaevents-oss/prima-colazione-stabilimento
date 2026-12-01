@@ -164,7 +164,7 @@ log('area di carico della produzione scelta in Configurazione');
   await input.setInputFiles(csv(['00123;INV-PROVA-1;31/12/2099;12;;prima fila', '00123;INV-PROVA-2;31/12/2099;3;Area A;', '00123;LOT-PROVA-1;31/12/2099;5;Area A;', '00123;INV-SCADUTO;01/01/2020;4;Area A;in fondo']));
   await inv.getByRole('button', { name: 'Carica 2 righe' }).waitFor();
   // Merce scaduta: non si carica e non si può forzare (decisione di Teo del 01/12/2026).
-  await inv.getByText('Scaduto: non caricato').waitFor();
+  await inv.locator('tr', { hasText: 'INV-SCADUTO' }).getByText('Scaduto: non caricato', { exact: true }).waitFor();
   assert.equal(await inv.locator('tr', { hasText: 'INV-SCADUTO' }).getByRole('checkbox').count(), 0, 'niente «Carica comunque» per la merce scaduta');
   assert.equal(await inv.getByText('1 riga ha un errore').count(), 0);
   await inv.getByLabel('Responsabile del conteggio').fill('Responsabile prova');
