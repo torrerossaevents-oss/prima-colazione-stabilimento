@@ -77,6 +77,18 @@ export function archiveNeeds(action: Action, state: State): ArchiveNeeds {
       if (lot && typeof lot.productId === 'string' && typeof lot.code === 'string') needs.lotRef.push(lotRef(lot.productId, lot.code.trim()));
       break;
     }
+    case 'inventory.import': {
+      // Inventario iniziale: per ogni riga, una riga vuota archiviata dello stesso lotto torna indietro (stessa scadenza, nessun doppione).
+      const rows = a.rows;
+      if (!Array.isArray(rows)) break;
+      const byCode = new Map(state.products.map(p => [p.code.toUpperCase(), p.id]));
+      for (const row of rows.slice(0, 350)) {
+        const r = row as { code?: unknown; lot?: unknown } | null;
+        const productId = typeof r?.code === 'string' ? byCode.get(r.code.trim().toUpperCase()) : undefined;
+        if (productId && typeof r?.lot === 'string' && r.lot.trim()) needs.lotRef.push(lotRef(productId, r.lot.trim()));
+      }
+      break;
+    }
     case 'order.create': {
       const lines = (a.order as { lines?: unknown } | undefined)?.lines;
       if (Array.isArray(lines)) for (const line of lines.slice(0, 350)) addLot((line as { lotId?: unknown } | null)?.lotId);

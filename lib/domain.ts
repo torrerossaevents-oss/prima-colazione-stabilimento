@@ -37,7 +37,15 @@ export const LABEL_JOB_TTL_MS=10*60_000;
 export const LABEL_JOBS_KEPT=20;
 /** Etichetta fissata nella lavorazione all'avvio: non cambia se il catalogo cambia dopo. */
 export type SessionLabel={templateId:string;folder:string;name:string;status:LabelStatus;zplFile?:string;zplSha256?:string;lotText:string;expiryText:string;ident:string;auto:boolean;jobs:LabelJob[];jobSeq?:number;fileMismatch?:true};
-export type State = {products:Product[];lots:Lot[];orders:Order[];sessions:Session[];audit:Audit[];areas?:string[];settings?:Settings;labels?:LabelTemplate[]};
+/**
+ * Inventario iniziale da Excel (richiesta del PC reparto con l'ok di Teo, 01/12/2026; da confermare da Teo): una riga del file
+ * come la legge lib/inventory-io.ts. Scadenza AAAA-MM-GG se il file aveva una data valida, altrimenti il testo scritto; quantità
+ * come numero se il file aveva un numero, altrimenti il testo: i controlli sono tutti in planInventoryImport.
+ */
+export type InventoryRowInput={row:number;code:string;lot:string;expiry:string;quantity:number|string;area?:string;note?:string;loadExisting?:boolean};
+/** Un caricamento di inventario già fatto: l'impronta del contenuto impedisce di caricare due volte lo stesso file. */
+export type InventoryImport={id:string;at:string;file:string;fingerprint:string;rows:number;responsible:string;actor?:string};
+export type State = {products:Product[];lots:Lot[];orders:Order[];sessions:Session[];audit:Audit[];areas?:string[];settings?:Settings;labels?:LabelTemplate[];inventoryImports?:InventoryImport[]};
 export type Action =
  | {type:'product.add';product:Omit<Product,'id'>}
  | {type:'product.update';productId:string;product:Omit<Product,'id'>}
@@ -49,6 +57,7 @@ export type Action =
  | {type:'lot.scrap';lotId:string;quantity:number;fromBlocked:boolean;reason:string;responsible:string}
  | {type:'lot.consume';lotId:string;quantity:number;reason:string;responsible:string}
  | {type:'lot.return';lot:Omit<Lot,'id'|'blocked'>;reason:string;reference:string}
+ | {type:'inventory.import';file:string;rows:InventoryRowInput[];responsible:string;counted:boolean}
  | {type:'order.create';order:{customer:string;destination:string;date:string;lines:({lotId:string;quantity:number}|{productId:string;quantity:number})[]}}
  | {type:'order.prepare'|'order.cancel';orderId:string}
  | {type:'order.dispatch';orderId:string;documentRef:string;quantities?:{lotId:string;quantity:number}[];note?:string}
@@ -217,10 +226,84 @@ export function productByScan(state:State,scanned:string){
 }
 /** Area in cui la chiusura carica la produzione: solo quella scelta in Configurazione (nessuna scelta implicita). */
 export function productionArea(state:State):string|undefined{return state.settings?.productionArea||undefined;}
+/**
+ * Merce già scaduta nell'inventario iniziale: decisione aperta di Teo. 'blocca' = caricata come quantità bloccata, con la nota
+ * nello storico (proposta del PC reparto: sono cartoni veri in cella); 'salta' = non caricata. Si cambia solo qui.
+ */
+export const INVENTORY_EXPIRED:'blocca'|'salta'='blocca';
+export const INVENTORY_MAX_ROWS=350;
+export const INVENTORY_IMPORTS_KEPT=50;
+export type InventoryRowPlan={row:number;code:string;lot:string;expiry:string;quantity:number;area:string;note:string;productId?:string;productName?:string;unit?:string;errors:string[];existing?:string;expired:boolean;blocked:boolean;load:boolean};
+export type InventoryPlan={rows:InventoryRowPlan[];errors:number;fingerprint:string;byProduct:{productId:string;code:string;name:string;unit:string;rows:number;quantity:number;blocked:number}[];loadRows:number;skipped:number};
+const ISO_DAY=/^\d{4}-\d{2}-\d{2}$/;
+const isoDay=(value:string)=>ISO_DAY.test(value)&&new Date(value+'T00:00:00Z').toISOString().slice(0,10)===value;
+/** Impronta del contenuto (non della forma) di un inventario: righe ordinate, senza note né numeri di riga. Non è una firma di sicurezza. */
+function inventoryFingerprint(rows:{code:string;lot:string;expiry:string;quantity:unknown;area:string}[]):string{
+ const text=rows.map(r=>[r.code,r.lot,r.expiry,String(r.quantity),r.area.toLocaleLowerCase('it')].join('\u0001')).sort().join('\u0002');
+ const fnv=(seed:number)=>{let h=seed>>>0;for(let i=0;i<text.length;i++){h^=text.charCodeAt(i);h=Math.imul(h,0x01000193)>>>0;}return h.toString(16).padStart(8,'0');};
+ return fnv(0x811c9dc5)+fnv(0x2a9f4c11)+'-'+String(rows.length);
+}
+/**
+ * Controlla le righe dell'inventario iniziale contro lo stato attuale, senza cambiare niente. Usata dall'anteprima e, uguale,
+ * dall'azione inventory.import sul server. Per ogni riga: errori (allora nessuna riga si carica), lotto già presente con
+ * giacenza (di base non caricato, solo con la scelta della riga), scaduto (INVENTORY_EXPIRED).
+ */
+export function planInventoryImport(state:State,input:unknown,today=todayRome()):InventoryPlan{
+ if(!Array.isArray(input)||!input.length)fail('Inventario: nessuna riga da controllare.');
+ const list=input as unknown[];
+ if(list.length>INVENTORY_MAX_ROWS)fail(`Inventario: al massimo ${INVENTORY_MAX_ROWS} righe per file.`);
+ const byCode=new Map(state.products.map(p=>[p.code.toUpperCase(),p]));const areas=knownAreas(state);const defaultArea=productionArea(state);
+ const str=(v:unknown)=>typeof v==='string'?v.trim():typeof v==='number'&&Number.isFinite(v)?String(v):'';
+ const rows:InventoryRowPlan[]=list.map((raw,index)=>{
+  const r=(raw&&typeof raw==='object'?raw:{}) as Partial<InventoryRowInput>;const errors:string[]=[];
+  const row=Number.isSafeInteger(r.row)&&(r.row as number)>0?r.row as number:index+1;
+  const code=str(r.code).toUpperCase();const lot=str(r.lot);const expiry=str(r.expiry);const note=str(r.note);const areaText=str(r.area);
+  const product=code?byCode.get(code):undefined;
+  if(!code)errors.push('manca il codice articolo.');else if(!product)errors.push(`l’articolo ${code} non è nel catalogo.`);
+  if(!lot)errors.push('manca il lotto.');else if(lot.length>80||/[\x00-\x1f]/.test(lot))errors.push('lotto troppo lungo o con caratteri non validi (al massimo 80 caratteri).');
+  if(!expiry){if(!product||product.kind!=='packaging')errors.push('manca la scadenza (gg/mm/aaaa). È facoltativa solo per gli imballaggi.');}
+  else if(!isoDay(expiry))errors.push(`scadenza «${expiry}» non valida: scrivila come gg/mm/aaaa (es. 30/11/2027).`);
+  const quantity=typeof r.quantity==='number'?r.quantity:NaN;
+  if(!Number.isSafeInteger(quantity)||quantity<1||quantity>1_000_000_000)errors.push(`quantità «${str(r.quantity)||'vuota'}» non valida: scrivi un numero intero da 1 in su${product?` (in ${product.unit})`:''}, senza decimali.`);
+  let area=areaText;
+  if(!areaText){if(defaultArea)area=defaultArea;else errors.push('area vuota e area di produzione non impostata in Configurazione: scrivi l’area.');}
+  else{const known=areas.find(a=>a.toLocaleLowerCase('it')===areaText.toLocaleLowerCase('it'));if(known)area=known;else errors.push(`area «${areaText}» sconosciuta: usa ${areas.length?areas.map(a=>`«${a}»`).join(', '):'un’area già presente'}.`);}
+  if(note.length>300)errors.push('nota troppo lunga (al massimo 300 caratteri).');
+  // Un lotto ha una sola scadenza: stesse regole del carico manuale (lotti, lavorazione in corso e lavorazioni chiuse).
+  if(product&&lot&&isoDay(expiry)){
+   const other=state.lots.find(l=>l.productId===product.id&&l.code===lot&&l.expiry!==expiry);
+   const produced=state.sessions.find(x=>x.productId===product.id&&x.lotCode===lot&&x.expiry!==expiry);
+   if(other)errors.push(`il lotto ${lot} è già presente con scadenza ${other.expiry?labelExpiryText(other.expiry):'non indicata'}: usa la stessa scadenza.`);
+   else if(produced)errors.push(`il lotto ${lot} è stato prodotto con scadenza ${labelExpiryText(produced.expiry)}: usa la stessa scadenza.`);
+  }
+  const present=product&&lot?state.lots.filter(l=>l.productId===product.id&&l.code===lot&&l.quantity>0):[];
+  const existing=present.length?`lotto già presente nel gestionale: ${present.map(l=>`${l.quantity} ${product!.unit} in ${l.area}`).join(', ')}`:undefined;
+  const expired=Boolean(expiry&&isoDay(expiry)&&expiry<today);
+  return {row,code,lot,expiry,quantity:Number.isSafeInteger(quantity)?quantity:0,area,note,...(product?{productId:product.id,productName:product.name,unit:product.unit}:{}),errors,...(existing?{existing}:{}),expired,blocked:false,load:false};
+ });
+ // Nello stesso file: una riga per articolo + lotto + area, e una sola scadenza per articolo + lotto.
+ const seenPlace=new Map<string,number>();const seenExpiry=new Map<string,{expiry:string;row:number}>();
+ for(const r of rows){
+  if(!r.productId||!r.lot)continue;
+  const place=`${r.productId}\u0001${r.lot}\u0001${r.area.toLocaleLowerCase('it')}`;const first=seenPlace.get(place);
+  if(first!==undefined)r.errors.push(`riga doppia: stesso articolo, lotto e area della riga ${first}. Scrivi una riga sola con la quantità totale.`);else seenPlace.set(place,r.row);
+  const lotKey=`${r.productId}\u0001${r.lot}`;const seen=seenExpiry.get(lotKey);
+  if(seen&&seen.expiry!==r.expiry)r.errors.push(`il lotto ${r.lot} ha un’altra scadenza alla riga ${seen.row}: un lotto ha una sola scadenza.`);else if(!seen)seenExpiry.set(lotKey,{expiry:r.expiry,row:r.row});
+ }
+ rows.forEach((r,i)=>{
+  if(r.errors.length)return;
+  const forced=(list[i] as Partial<InventoryRowInput>|null)?.loadExisting===true;
+  r.load=(!r.existing||forced)&&!(r.expired&&INVENTORY_EXPIRED==='salta');
+  r.blocked=r.load&&r.expired;
+ });
+ const totals=new Map<string,InventoryPlan['byProduct'][number]>();
+ for(const r of rows){if(!r.load||!r.productId)continue;const t=totals.get(r.productId)??{productId:r.productId,code:r.code,name:r.productName??'',unit:r.unit??'',rows:0,quantity:0,blocked:0};t.rows++;t.quantity+=r.quantity;if(r.blocked)t.blocked+=r.quantity;totals.set(r.productId,t);}
+ return {rows,errors:rows.filter(r=>r.errors.length).length,fingerprint:inventoryFingerprint(rows),byProduct:[...totals.values()].sort((a,b)=>a.code.localeCompare(b.code)),loadRows:rows.filter(r=>r.load).length,skipped:rows.filter(r=>!r.errors.length&&!r.load).length};
+}
 /** History filters: days are Rome calendar days, both ends included. */
 export type AuditGroup='corrections'|'production'|'inventory'|'orders'|'catalog';
 /** Operation prefixes per history tab. «Correzioni» = carton corrections and stock adjustments (also listed in their own tab). */
-export const AUDIT_GROUP_PREFIX:Record<AuditGroup,string[]>={corrections:['production.adjust','lot.adjust'],production:['production.'],inventory:['lot.'],orders:['order.'],catalog:['product.','settings.']};
+export const AUDIT_GROUP_PREFIX:Record<AuditGroup,string[]>={corrections:['production.adjust','lot.adjust'],production:['production.'],inventory:['lot.','inventory.'],orders:['order.'],catalog:['product.','settings.']};
 export type AuditFilter={from?:string;to?:string;q?:string;group?:AuditGroup};
 export function auditGroupOf(action:string):AuditGroup|undefined{
  return (Object.keys(AUDIT_GROUP_PREFIX) as AuditGroup[]).find(g=>AUDIT_GROUP_PREFIX[g].some(prefix=>action.startsWith(prefix)));
@@ -370,6 +453,7 @@ export function upgradeState(input:State):State{
 /** Whole-workspace invariants. Linear in the number of rows (indexes, no nested scans). */
 export function validateState(state:State):void{
  if(state.labels!==undefined)cleanLabels(state.labels);
+ if(state.inventoryImports!==undefined&&(!Array.isArray(state.inventoryImports)||state.inventoryImports.length>INVENTORY_IMPORTS_KEPT))fail('Archivio non valido: elenco degli inventari caricati.');
  for(const s of state.sessions)if(s.label&&(typeof s.label!=='object'||!Array.isArray(s.label.jobs)||(s.label.zplFile!==undefined&&!ZPL_FILE.test(s.label.zplFile))||(s.label.fileMismatch!==undefined&&s.label.fileMismatch!==true)))fail('Etichetta di una lavorazione non valida.');
  if(!state||typeof state!=='object')fail('Archivio non valido.');
  for(const key of ['products','lots','orders','sessions','audit'] as const){if(!Array.isArray(state[key]))fail('Archivio non valido.');if(new Set(state[key].map(row=>row.id)).size!==state[key].length)fail('Identificativi duplicati nell’archivio.');}
@@ -511,6 +595,25 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const target=state.lots.find(row=>row.productId===lot.productId&&row.code===lot.code&&row.area===lot.area)??(state.lots.push(lot),lot);
   number(target.quantity+quantity,'Giacenza');move(target,quantity,isReturn?'return':'receive');if(isReturn)target.blocked+=quantity;p.inUse=true;
   detail=isReturn?`Reso da controllare: ${quantity} ${p.unit} · ${p.code} · lotto ${target.code} · ${target.area}, bloccato fino alla verifica. Motivo: ${reason}. Riferimento: ${reference}.`:`Carico manuale: ${quantity} ${p.unit} · ${p.code} · lotto ${target.code} · ${target.area}.`;break;
+ }
+ case 'inventory.import':{
+  // Inventario iniziale da Excel: una sola operazione, tutte le righe o nessuna, con movimenti espliciti di carico.
+  const file=text(action.file,'Nome del file',160);const responsible=text(action.responsible,'Responsabile',100);
+  if(action.counted!==true)fail('Conferma di aver contato i cartoni reali prima di caricare l’inventario.');
+  const plan=planInventoryImport(state,action.rows,today);
+  if(plan.errors){const bad=plan.rows.filter(r=>r.errors.length);fail(`Inventario non caricato: ${bad.length===1?'1 riga da correggere':`${bad.length} righe da correggere`}. ${bad.slice(0,5).map(r=>`Riga ${r.row}: ${r.errors.join(' ')}`).join(' ')}${bad.length>5?` Altre ${bad.length-5} righe.`:''}`);}
+  const done=(state.inventoryImports??[]).find(i=>i.fingerprint===plan.fingerprint);
+  if(done)fail(`Questo inventario è già stato caricato il ${labelExpiryText(todayRome(done.at))} (file «${done.file}»): niente caricato una seconda volta.`);
+  const rows=plan.rows.filter(r=>r.load);
+  if(!rows.length)fail(`Nessuna riga da caricare: tutte le righe sono lotti già presenti nel gestionale${INVENTORY_EXPIRED==='salta'?' o merce scaduta':''}.`);
+  for(const r of rows){
+   const p=state.products.find(x=>x.id===r.productId)!;const area=ensureArea(state,r.area);
+   const target=state.lots.find(l=>l.productId===p.id&&l.code===r.lot&&l.area===area)??(()=>{const lot:Lot={id:id(),productId:p.id,code:r.lot,expiry:r.expiry,area,quantity:0,blocked:0};state.lots.push(lot);return lot;})();
+   number(target.quantity+r.quantity,'Giacenza');move(target,r.quantity,'receive');if(r.blocked)target.blocked+=r.quantity;p.inUse=true;
+  }
+  state.inventoryImports=[...(state.inventoryImports??[]),{id:id(),at:now,file,fingerprint:plan.fingerprint,rows:rows.length,responsible,...(context.actor?{actor:context.actor}:{})}].slice(-INVENTORY_IMPORTS_KEPT);
+  const blocked=rows.filter(r=>r.blocked);
+  detail=`Inventario iniziale dal file «${file}»: ${rows.length===1?'1 riga caricata':`${rows.length} righe caricate`} (${plan.byProduct.map(t=>`${t.code} ${t.quantity} ${t.unit}`).join(', ')}).${blocked.length?` Scaduti, caricati come bloccati: ${blocked.map(r=>`${r.code} lotto ${r.lot} × ${r.quantity}`).join(', ')}.`:''}${plan.skipped?` Non caricate ${plan.skipped} righe (lotti già presenti${INVENTORY_EXPIRED==='salta'?' o scaduti':''}).`:''} Righe: ${rows.map(r=>`${r.code} lotto ${r.lot} scad. ${r.expiry||'—'} × ${r.quantity} in ${r.area}${r.note?` (${r.note})`:''}`).join('; ')}. Cartoni contati dal vero: sì. Responsabile: ${responsible}.`;break;
  }
  case 'lot.block':{
   const lot=lotById(action.lotId);const blocked=number(action.blocked,'Quantità bloccata');if(blocked>lot.quantity-(reservations().get(lot.id)??0))fail('La quantità bloccata comprende merce già prenotata. Libera prima la prenotazione.');lot.blocked=blocked;detail=`Lotto ${lot.code}: quantità bloccata impostata a ${blocked}.`;break;

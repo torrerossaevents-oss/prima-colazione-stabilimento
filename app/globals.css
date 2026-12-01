@@ -1254,3 +1254,14 @@ fieldset.field > span { margin-bottom: 2px; }
 .stock-lot-list li.expired { opacity: .7; }
 .stock-lot-code { display: inline-flex; align-items: center; gap: 8px; min-width: 160px; font-size: 15px; }
 @media (pointer: coarse) { .stock-toggle { min-height: 44px; } }
+/* Inventario iniziale da Excel: stessa finestra dell'importazione del catalogo, testo nero 400. */
+.inventory-import .inventory-body { padding: 0 22px 16px; }
+.inventory-import .inventory-body > .catalog-error { margin: 14px 0 0; }
+.inventory-import .inventory-table td { vertical-align: top; }
+.inventory-import .inventory-table small { display: block; }
+.inventory-row-error, .inventory-row-note { display: block; max-width: 420px; white-space: normal; font-size: 13px; line-height: 1.5; }
+.inventory-row-error .row-flag, .inventory-row-note .row-flag { white-space: nowrap; }
+.inventory-force { margin-top: 4px; }
+.inventory-confirm { display: grid; gap: 10px; margin: 16px 0 0; padding: 14px; border: 1px solid var(--line); border-radius: var(--radius-m); }
+.inventory-confirm .field input { max-width: 360px; }
+@media (pointer: coarse) { .inventory-import .check-label { min-height: 44px; align-items: center; } }
