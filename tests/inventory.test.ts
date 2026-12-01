@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import Excel from 'exceljs';
 import JSZip from 'jszip';
-import { applyAction, auditEventCount, availableForLot, auditGroupOf, initialState, isAuditContinuation, planInventoryImport, splitAuditDetail, AUDIT_DETAIL_MAX, INVENTORY_COVERED_MAX, type Action, type InventoryRowInput, type State } from '../lib/domain.ts';
+import { applyAction, auditEventCount, auditGroupOf, initialState, isAuditContinuation, planInventoryImport, splitAuditDetail, AUDIT_DETAIL_MAX, INVENTORY_COVERED_MAX, type Action, type InventoryRowInput, type State } from '../lib/domain.ts';
 import { inventoryDay, inventoryWorkbook, parseInventoryCsv, parseInventoryRows, readInventoryFile } from '../lib/inventory-io.ts';
 import { archiveNeeds, lotRef } from '../lib/archive.ts';
 import { sqliteDb, setEnv } from './helpers/d1.ts';
@@ -91,6 +91,24 @@ test('anteprima: lotto già presente non caricato di base, scaduto mai caricato 
   assert.deepEqual([plan.skipped, plan.skippedPresent, plan.skippedExpired], [3, 1, 2]);
   const prova1 = plan.byProduct.find(t => t.code === 'PROVA1')!;
   assert.deepEqual([prova1.rows, prova1.quantity], [1, 10]);
+});
+
+test('riga scaduta non caricata: il lotto non resta ricordato come «già in un inventario»', () => {
+  let state = fixture();
+  state = act(state, inventory([
+    row({ row: 2, lot: 'L-VALIDO', quantity: 3 }),
+    row({ row: 3, lot: 'SCAD-1', expiry: '2026-11-30', quantity: 4 }),
+  ]));
+  const p = state.products[0];
+  assert.equal(state.lots.some(l => l.productId === p.id && l.code === 'SCAD-1'), false, 'la riga scaduta non entra in magazzino');
+  assert.equal(state.inventoryCovered!.some(k => k.endsWith('SCAD-1')), false, 'il lotto scaduto non caricato non è ricordato');
+  assert.equal(state.inventoryCovered!.some(k => k.endsWith('L-VALIDO')), true, 'la riga caricata resta ricordata');
+  // Un secondo file con lo stesso lotto e una scadenza valida: si carica senza l'avviso «già in un inventario».
+  const plan = planInventoryImport(state, [row({ row: 2, lot: 'SCAD-1', expiry: '2027-06-30', quantity: 4 })], today);
+  assert.deepEqual([plan.rows[0].covered, plan.rows[0].skip, plan.rows[0].load, plan.rows[0].errors], [false, undefined, true, []]);
+  assert.doesNotMatch(plan.rows[0].existing ?? '', /già in un inventario/);
+  state = act(state, inventory([row({ row: 2, lot: 'SCAD-1', expiry: '2027-06-30', quantity: 4 })], { file: 'secondo-prova.xlsx' }));
+  assert.equal(state.lots.find(l => l.productId === p.id && l.code === 'SCAD-1')!.quantity, 4);
 });
 
 test('inventory.import: una sola operazione, movimenti di carico, scaduti non caricati, lotto presente saltato', () => {
