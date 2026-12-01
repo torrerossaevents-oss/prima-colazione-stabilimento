@@ -47,9 +47,10 @@ export type InventoryField='code'|'lot'|'expiry'|'quantity'|'area'|'note';
 export type InventoryRowInput={row:number;code:string;lot:string;expiry:string;quantity:number|string;area?:string;note?:string;loadExisting?:boolean;issues?:{field:InventoryField;text:string}[]};
 /** Un caricamento di inventario già fatto: l'impronta del contenuto impedisce di caricare due volte lo stesso file. */
 export type InventoryImport={id:string;at:string;file:string;fingerprint:string;rows:number;skipped?:number;responsible:string;actor?:string;
- /** Note delle righe caricate: nello storico va solo un riassunto (dettaglio al massimo AUDIT_DETAIL_MAX caratteri). */
- notes?:{row:number;code:string;lot:string;note:string}[]};
+};
 export type State = {products:Product[];lots:Lot[];orders:Order[];sessions:Session[];audit:Audit[];areas?:string[];settings?:Settings;labels?:LabelTemplate[];inventoryImports?:InventoryImport[];
+ /** Vero se l'elenco inventoryCovered ha perso le voci più vecchie (limite INVENTORY_COVERED_MAX). */
+ inventoryCoveredTrimmed?:true;
  /** Articolo e lotto (productId|lotto) di ogni riga valida di un inventario già caricato, anche non caricata: avviso nei caricamenti dopo. */
  inventoryCovered?:string[]};
 export type Action =
@@ -238,15 +239,40 @@ export function productionArea(state:State):string|undefined{return state.settin
  */
 export const INVENTORY_EXPIRED:'blocca'|'salta'='blocca';
 export const INVENTORY_MAX_ROWS=350;
-/** Inventari ricordati (impronta e note): pochi, per lo stato operativo di 2 MB. */
-export const INVENTORY_IMPORTS_KEPT=10;
+/** Inventari ricordati (impronta e conteggi; le righe e le note sono nello storico). */
+export const INVENTORY_IMPORTS_KEPT=50;
 /** Note di un file, in tutto: restano salvate con l'inventario. */
 export const INVENTORY_NOTES_MAX=20_000;
 export const INVENTORY_COVERED_MAX=3000;
 /** Dettaglio di un evento dello storico: il ripristino del backup non accetta di più (lib/server/backup.ts). */
 export const AUDIT_DETAIL_MAX=4000;
-export type InventoryRowPlan={row:number;code:string;lot:string;expiry:string;quantity:number;area:string;note:string;productId?:string;productName?:string;unit?:string;errors:string[];existing?:string;expired:boolean;blocked:boolean;load:boolean};
-export type InventoryPlan={rows:InventoryRowPlan[];errors:number;fingerprint:string;alreadyLoaded?:InventoryImport;byProduct:{productId:string;code:string;name:string;unit:string;rows:number;quantity:number;blocked:number}[];loadRows:number;skipped:number};
+/** Testo tagliato a `max` unità senza spezzare una coppia surrogata (emoji). */
+export function safeSlice(text:string,max:number):string{
+ if(text.length<=max)return text;
+ const code=text.charCodeAt(max-1);return text.slice(0,code>=0xd800&&code<=0xdbff?max-1:max);
+}
+/**
+ * Divide un dettaglio dello storico in parti entro `max` caratteri, di preferenza dopo «; » o un a capo, mai dentro una coppia
+ * surrogata. Più parti: «(1/n, continua)» in fondo alla prima, «(continua k/n)» all'inizio delle altre. Niente si perde.
+ */
+export function splitAuditDetail(text:string,max=AUDIT_DETAIL_MAX):string[]{
+ if(text.length<=max)return [text];
+ const budget=max-24;const chunks:string[]=[];let rest=text;
+ while(rest.length>budget){
+  const window=safeSlice(rest,budget);
+  const at=Math.max(window.lastIndexOf('; ')+2,window.lastIndexOf('\n')+1);
+  const space=window.lastIndexOf(' ')+1;
+  const cut=at>budget/2?at:space>budget/2?space:window.length;
+  chunks.push(rest.slice(0,cut).trimEnd());rest=rest.slice(cut).trimStart();
+ }
+ if(rest)chunks.push(rest);
+ const n=chunks.length;
+ return chunks.map((c,i)=>i===0?`${c} (1/${n}, continua)`:`(continua ${i+1}/${n}) ${c}`);
+}
+export type InventoryRowPlan={row:number;code:string;lot:string;expiry:string;quantity:number;area:string;note:string;productId?:string;productName?:string;unit?:string;errors:string[];existing?:string;present:boolean;covered:boolean;expired:boolean;blocked:boolean;load:boolean};
+export type InventoryPlan={rows:InventoryRowPlan[];errors:number;fingerprint:string;alreadyLoaded?:InventoryImport;byProduct:{productId:string;code:string;name:string;unit:string;rows:number;quantity:number;blocked:number}[];loadRows:number;skipped:number;
+ /** Righe non caricate: lotto presente con giacenza; solo già in un inventario prima (anche a zero); scadute non caricate. */
+ skippedPresent:number;skippedCovered:number;skippedExpired:number;coveredTrimmed:boolean};
 const ISO_DAY=/^\d{4}-\d{2}-\d{2}$/;
 const isoDay=(value:string)=>ISO_DAY.test(value)&&new Date(value+'T00:00:00Z').toISOString().slice(0,10)===value;
 /** Impronta del contenuto (non della forma) di un inventario: righe ordinate, senza note né numeri di riga. Non è una firma di sicurezza. */
@@ -292,7 +318,7 @@ export function planInventoryImport(state:State,input:unknown,today=todayRome())
    else if(lot.length>80||/[\x00-\x1f]/.test(lot))errors.push('lotto troppo lungo o con caratteri non validi (al massimo 80 caratteri).');
    // Excel ha trasformato il lotto in numero: sarebbe un lotto nuovo e sfuggirebbe al controllo dei lotti già presenti.
    else if(/^\d+[.,]0+$/.test(lot))errors.push(`lotto con decimali («${lot}»): Excel l’ha trasformato in numero, scrivilo come testo.`);
-   else if(/^[+-]?\d+(?:[.,]\d+)?e[+-]?\d+$/i.test(lot))errors.push(`lotto in notazione scientifica («${lot}»): Excel l’ha trasformato in numero, ripristina il lotto completo come testo.`);
+   else if(/^\d+(?:[.,]\d+)?E[+-]\d+$/i.test(lot))errors.push(`lotto in notazione scientifica («${lot}»): Excel l’ha trasformato in numero, ripristina il lotto completo come testo.`);
   }
   if(!flagged('expiry')){
    if(!expiry){if(!product||product.kind!=='packaging')errors.push('manca la scadenza (gg/mm/aaaa). È facoltativa solo per gli imballaggi.');}
@@ -305,7 +331,7 @@ export function planInventoryImport(state:State,input:unknown,today=todayRome())
    if(!areaText){if(defaultArea)area=defaultArea;else errors.push('area vuota e area di produzione non impostata in Configurazione: scrivi l’area.');}
    else{const known=areas.find(a=>a.toLocaleLowerCase('it')===areaText.toLocaleLowerCase('it'));if(known)area=known;else errors.push(`area «${areaText}» sconosciuta: usa ${areas.length?areas.map(a=>`«${a}»`).join(', '):'un’area già presente'}.`);}
   }
-  if(!flagged('note')){if(note.length>300)errors.push('nota troppo lunga (al massimo 300 caratteri).');else if((notes+=note.length)>INVENTORY_NOTES_MAX)errors.push(`note troppo lunghe nel file: in tutto al massimo ${INVENTORY_NOTES_MAX.toLocaleString('it-IT')} caratteri (superato a questa riga).`);}
+  if(!flagged('note')){if(note.length>300)errors.push('nota troppo lunga (al massimo 300 caratteri).');else if(note&&(notes+=note.length)>INVENTORY_NOTES_MAX)errors.push(`note troppo lunghe nel file: in tutto al massimo ${INVENTORY_NOTES_MAX.toLocaleString('it-IT')} caratteri (superato a questa riga).`);}
   // Un lotto ha una sola scadenza: stesse regole del carico manuale (lotti, lavorazione in corso e lavorazioni chiuse).
   // Con la scadenza vuota solo per gli imballaggi, dove è ammessa; il confronto è sul testo.
   if(product&&lot&&(isoDay(expiry)||(expiry===''&&product.kind==='packaging'))){
@@ -321,7 +347,7 @@ export function planInventoryImport(state:State,input:unknown,today=todayRome())
   const before=product&&lot&&covered.has(coveredKey(product.id,lot));
   const existing=[present.length?`lotto già presente nel gestionale: ${present.map(l=>`${l.quantity} ${product!.unit} in ${l.area}`).join(', ')}`:'',before?`lotto già in un inventario caricato prima${present.length?'':' (oggi a zero: la merce può essere partita)'}`:''].filter(Boolean).join('; ');
   const expired=Boolean(expiry&&isoDay(expiry)&&expiry<today);
-  return {row,code,lot,expiry,quantity:Number.isSafeInteger(quantity)?quantity:0,area,note,...(product?{productId:product.id,productName:product.name,unit:product.unit}:{}),errors,...(existing?{existing}:{}),expired,blocked:false,load:false};
+  return {row,code,lot,expiry,quantity:Number.isSafeInteger(quantity)?quantity:0,area,note,...(product?{productId:product.id,productName:product.name,unit:product.unit}:{}),errors,...(existing?{existing}:{}),present:present.length>0,covered:Boolean(before),expired,blocked:false,load:false};
  });
  // Nello stesso file: una riga per articolo + lotto + area, e una sola scadenza per articolo + lotto.
  const seenPlace=new Map<string,number>();const seenExpiry=new Map<string,{expiry:string;row:number}>();
@@ -341,18 +367,9 @@ export function planInventoryImport(state:State,input:unknown,today=todayRome())
  const totals=new Map<string,InventoryPlan['byProduct'][number]>();
  for(const r of rows){if(!r.load||!r.productId)continue;const t=totals.get(r.productId)??{productId:r.productId,code:r.code,name:r.productName??'',unit:r.unit??'',rows:0,quantity:0,blocked:0};t.rows++;t.quantity+=r.quantity;if(r.blocked)t.blocked+=r.quantity;totals.set(r.productId,t);}
  const fingerprint=inventoryFingerprint(rows);const alreadyLoaded=(state.inventoryImports??[]).find(i=>i.fingerprint===fingerprint);
- return {rows,errors:rows.filter(r=>r.errors.length).length,fingerprint,...(alreadyLoaded?{alreadyLoaded}:{}),byProduct:[...totals.values()].sort((a,b)=>a.code.localeCompare(b.code)),loadRows:rows.filter(r=>r.load).length,skipped:rows.filter(r=>!r.errors.length&&!r.load).length};
-}
-/** Elenco tagliato per stare in `budget` caratteri: «…, e altre N». */
-function listWithin(items:string[],budget:number,sep=', '):string{
- let out='';let used=0;
- for(let i=0;i<items.length;i++){
-  const rest=items.length-i;const tail=` … e altre ${rest}`;
-  const next=(used?sep:'')+items[i];
-  if(out.length+next.length+(rest>1?tail.length+6:0)>budget)return out+(used?tail:`${items.length} voci`);
-  out+=next;used++;
- }
- return out;
+ return {rows,errors:rows.filter(r=>r.errors.length).length,fingerprint,...(alreadyLoaded?{alreadyLoaded}:{}),byProduct:[...totals.values()].sort((a,b)=>a.code.localeCompare(b.code)),loadRows:rows.filter(r=>r.load).length,skipped:rows.filter(r=>!r.errors.length&&!r.load).length,
+  skippedPresent:rows.filter(r=>!r.errors.length&&!r.load&&r.present).length,skippedCovered:rows.filter(r=>!r.errors.length&&!r.load&&!r.present&&r.covered).length,
+  skippedExpired:rows.filter(r=>!r.errors.length&&!r.load&&!r.present&&!r.covered&&r.expired).length,coveredTrimmed:state.inventoryCoveredTrimmed===true};
 }
 /** History filters: days are Rome calendar days, both ends included. */
 export type AuditGroup='corrections'|'production'|'inventory'|'orders'|'catalog';
@@ -665,19 +682,18 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
    const target=state.lots.find(l=>l.productId===p.id&&l.code===r.lot&&l.area===area)??(()=>{const lot:Lot={id:id(),productId:p.id,code:r.lot,expiry:r.expiry,area,quantity:0,blocked:0};state.lots.push(lot);return lot;})();
    number(target.quantity+r.quantity,'Giacenza');move(target,r.quantity,'receive');if(r.blocked)target.blocked+=r.quantity;p.inUse=true;
   }
-  const noteRows=rows.filter(r=>r.note).map(r=>({row:r.row,code:r.code,lot:r.lot,note:r.note}));
-  state.inventoryImports=[...(state.inventoryImports??[]),{id:id(),at:now,file,fingerprint:plan.fingerprint,rows:rows.length,...(plan.skipped?{skipped:plan.skipped}:{}),responsible,...(context.actor?{actor:context.actor}:{}),...(noteRows.length?{notes:noteRows}:{})}].slice(-INVENTORY_IMPORTS_KEPT);
+  state.inventoryImports=[...(state.inventoryImports??[]),{id:id(),at:now,file,fingerprint:plan.fingerprint,rows:rows.length,...(plan.skipped?{skipped:plan.skipped}:{}),responsible,...(context.actor?{actor:context.actor}:{})}].slice(-INVENTORY_IMPORTS_KEPT);
   // Articolo e lotto di ogni riga valida, caricata o no: un inventario dopo lo avvisa anche se il lotto è a zero.
-  const covered=new Set(state.inventoryCovered??[]);for(const r of plan.rows)if(r.productId)covered.add(coveredKey(r.productId,r.lot));
-  state.inventoryCovered=[...covered].slice(-INVENTORY_COVERED_MAX);
-  const blocked=rows.filter(r=>r.blocked);
-  // Riassunto entro AUDIT_DETAIL_MAX: il backup con un dettaglio più lungo non si potrebbe ripristinare. Le note restano nell'inventario salvato.
-  const head=`Inventario iniziale dal file «${file}»: ${rows.length===1?'1 riga caricata':`${rows.length} righe caricate`} (${listWithin(plan.byProduct.map(t=>`${t.code} ${t.quantity} ${t.unit}`),900)}).`;
-  const blockedText=blocked.length?` Scaduti, caricati come bloccati: ${listWithin(blocked.map(r=>`${r.code} lotto ${r.lot} × ${r.quantity}`),500)}.`:'';
-  const skippedText=plan.skipped?` Non caricate ${plan.skipped} righe (lotti già presenti${INVENTORY_EXPIRED==='salta'?' o scaduti':''}).`:'';
-  const tail=` ${noteRows.length?`Note di ${noteRows.length} righe salvate con l’inventario. `:''}Cartoni contati dal vero: sì. Responsabile: ${responsible}.`;
-  const room=AUDIT_DETAIL_MAX-head.length-blockedText.length-skippedText.length-tail.length-12;
-  detail=`${head}${blockedText}${skippedText} Righe: ${listWithin(rows.map(r=>`${r.code} lotto ${r.lot} scad. ${r.expiry||'—'} × ${r.quantity} in ${r.area}`),Math.max(40,room),'; ')}.${tail}`;break;
+  // Una chiave ripresa va in fondo, così il limite toglie per prime le più vecchie; se ne toglie, l'anteprima lo dice.
+  const covered=state.inventoryCovered??[];const keys=new Set(plan.rows.filter(r=>r.productId).map(r=>coveredKey(r.productId!,r.lot)));
+  const all=[...covered.filter(k=>!keys.has(k)),...keys];
+  if(all.length>INVENTORY_COVERED_MAX)state.inventoryCoveredTrimmed=true;
+  state.inventoryCovered=all.slice(-INVENTORY_COVERED_MAX);
+  // Lo storico tiene tutto: righe caricate e non caricate, con le note. Se è lungo va su più righe (splitAuditDetail).
+  const line=(r:InventoryRowPlan)=>`${r.code} lotto ${r.lot} scad. ${r.expiry?labelExpiryText(r.expiry):'—'} × ${r.quantity} in ${r.area}${r.blocked?' (scaduto: bloccato)':''}${r.note?` [nota: ${r.note}]`:''}`;
+  const skipped=plan.rows.filter(r=>!r.load);
+  const why=(r:InventoryRowPlan)=>r.present?'lotto presente con giacenza':r.covered?'lotto già in un inventario':'scaduto';
+  detail=`Inventario iniziale dal file «${file}»: ${rows.length===1?'1 riga caricata':`${rows.length} righe caricate`} (${plan.byProduct.map(t=>`${t.code} ${t.quantity} ${t.unit}${t.blocked?`, di cui ${t.blocked} bloccati perché scaduti`:''}`).join(', ')}). Responsabile: ${responsible}. Cartoni contati dal vero: sì.${skipped.length?` Non caricate ${skipped.length} righe (${[plan.skippedPresent?`${plan.skippedPresent} lotti presenti con giacenza`:'',plan.skippedCovered?`${plan.skippedCovered} lotti già in un inventario`:'',plan.skippedExpired?`${plan.skippedExpired} scadute`:''].filter(Boolean).join(', ')}).`:''}\nRighe caricate: ${rows.map(line).join('; ')}.${skipped.length?`\nRighe non caricate: ${skipped.map(r=>`${line(r)} — ${why(r)}`).join('; ')}.`:''}`;break;
  }
  case 'lot.block':{
   const lot=lotById(action.lotId);const blocked=number(action.blocked,'Quantità bloccata');if(blocked>lot.quantity-(reservations().get(lot.id)??0))fail('La quantità bloccata comprende merce già prenotata. Libera prima la prenotazione.');lot.blocked=blocked;detail=`Lotto ${lot.code}: quantità bloccata impostata a ${blocked}.`;break;
@@ -865,6 +881,9 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
  }
  default:fail('Operazione non riconosciuta.');
  }
- if(detail.length>AUDIT_DETAIL_MAX)detail=detail.slice(0,AUDIT_DETAIL_MAX-1)+'…';
- state.audit.push({id:id(),at:now,action:action.type,detail,...(context.actor?{actor:context.actor}:{}),...(moves.length?{moves}:{})});validateState(state);return state;
+ // Un dettaglio oltre AUDIT_DETAIL_MAX va su più righe dello stesso evento: stessa operazione, ora e autore, id con lo stesso
+ // inizio; i movimenti solo sulla prima. Si inseriscono dall'ultima alla prima, così la prima resta l'ultima voce dello stato.
+ const parts=splitAuditDetail(detail);const eventId=id();const actor=context.actor?{actor:context.actor}:{};
+ if(parts.length===1)state.audit.push({id:eventId,at:now,action:action.type,detail,...actor,...(moves.length?{moves}:{})});
+ else for(let k=parts.length;k>=1;k--)state.audit.push({id:`${eventId}-${String(parts.length-k).padStart(2,'0')}`,at:now,action:action.type,detail:parts[k-1],...actor,...(k===1&&moves.length?{moves}:{})});validateState(state);return state;
 }

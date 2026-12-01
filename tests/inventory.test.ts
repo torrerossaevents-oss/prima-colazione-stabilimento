@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import Excel from 'exceljs';
 import JSZip from 'jszip';
-import { applyAction, availableForLot, auditGroupOf, initialState, planInventoryImport, AUDIT_DETAIL_MAX, INVENTORY_EXPIRED, type Action, type InventoryRowInput, type State } from '../lib/domain.ts';
+import { applyAction, availableForLot, auditGroupOf, initialState, planInventoryImport, splitAuditDetail, AUDIT_DETAIL_MAX, INVENTORY_COVERED_MAX, INVENTORY_EXPIRED, type Action, type InventoryRowInput, type State } from '../lib/domain.ts';
 import { inventoryDay, inventoryWorkbook, parseInventoryCsv, parseInventoryRows, readInventoryFile } from '../lib/inventory-io.ts';
 import { archiveNeeds, lotRef } from '../lib/archive.ts';
 import { sqliteDb, setEnv } from './helpers/d1.ts';
@@ -108,8 +108,9 @@ test('inventory.import: una sola operazione, movimenti di carico, scaduti blocca
   assert.equal(entry.moves!.length, 4);
   assert.ok(entry.moves!.every(m => m.kind === 'receive' && m.delta > 0));
   assert.match(entry.detail, /Inventario iniziale dal file «inventario-prova\.xlsx»: 4 righe caricate/);
-  assert.match(entry.detail, /Scaduti, caricati come bloccati: PROVA1 lotto VECCHIO × 7/);
-  assert.match(entry.detail, /Non caricate 1 righe \(lotti già presenti\)/);
+  assert.match(entry.detail, /PROVA1 \d+ CRT, di cui 7 bloccati perché scaduti/);
+  assert.match(entry.detail, /PROVA1 lotto VECCHIO scad\. 30\/11\/2026 × 7 in Cella prova \(scaduto: bloccato\) \[nota: in fondo\]/);
+  assert.match(entry.detail, /Non caricate 1 righe \(1 lotti presenti con giacenza\)/);
   assert.match(entry.detail, /Responsabile: Responsabile prova/);
   const p = state.products[0];
   const old = state.lots.find(l => l.productId === p.id && l.code === 'VECCHIO')!;
@@ -279,7 +280,15 @@ test('lettura Excel: i messaggi del file parlano dell’inventario, non del cata
   await assert.rejects(readInventoryFile(new File([new Uint8Array(empty)], 'vuoto.xlsx')), /Copia l’inventario nel modello disponibile/);
 });
 
-test('backup: un inventario di 350 righe con le note si esporta e si ripristina; il dettaglio dello storico resta entro il limite', async () => {
+/** Righe dello storico di un evento (anche diviso su più righe), dalla prima: lo stesso inizio dell'id. */
+function eventRows(audit: { id: string; action: string; detail: string; moves?: unknown[] }[], action: string, first: RegExp = /./) {
+  const main = audit.find(a => a.action === action && first.test(a.detail) && !/^\(continua/.test(a.detail))!;
+  const base = /^(.*)-\d{2}$/.exec(main.id)?.[1] ?? main.id;
+  return audit.filter(a => a.action === action && (a.id === base || a.id.startsWith(base + '-'))).sort((x, y) => y.id.localeCompare(x.id));
+}
+const joined = (rows: { detail: string }[]) => rows.map(r => r.detail.replace(/ \(1\/\d+, continua\)$/, '').replace(/^\(continua \d+\/\d+\) /, '')).join(' ');
+
+test('backup: inventario di 350 righe con note (anche emoji) e ordine FEFO lungo: tutto nello storico, su più righe, ripristinabile', async () => {
   const { commit } = await import('../lib/server/workspace.ts');
   const { exportBackup, restoreBackup } = await import('../lib/server/backup.ts');
   const source = await sqliteDb(); const target = await sqliteDb();
@@ -289,28 +298,93 @@ test('backup: un inventario di 350 righe con le note si esporta e si ripristina;
     const run = async (action: Action) => { const r = await commit(source.db, { action, expectedVersion: version, requestId: `inv-${version}-${action.type}`, actor: 'admin-prova' }); assert.ok(r.ok, r.ok ? '' : r.error); version = r.version; return r; };
     await run({ type: 'product.add', product: { code: 'PROVA1', name: 'Cornetto di prova', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
     await run({ type: 'settings.update', settings: { productionArea: 'Cella prova' } });
-    const rows = Array.from({ length: 350 }, (_, i) => row({ row: i + 2, lot: `LOTTO-PROVA-${String(i).padStart(3, '0')}`, quantity: 1 + (i % 9), note: `nota di prova della riga ${i + 2}, cartoni contati in cella` }));
-    const done = await run(inventory(rows));
-    const entry = done.recentAudit.find(a => a.action === 'inventory.import')!;
-    assert.ok(entry.detail.length <= AUDIT_DETAIL_MAX, `dettaglio di ${entry.detail.length} caratteri`);
-    assert.match(entry.detail, /… e altre \d+/);
-    assert.equal(entry.moves!.length, 350);
-    assert.equal(done.state.inventoryImports![0].notes!.length, 350, 'le note restano con l’inventario');
+    const rows = Array.from({ length: 350 }, (_, i) => row({ row: i + 2, lot: `LOTTO-PROVA-${String(i).padStart(3, '0')}`, quantity: 1 + (i % 9), note: `nota ${i + 2} 🍞🥐 cartoni in cella${'🍞'.repeat(i % 7)}` }));
+    await run(inventory(rows));
+    // Un ordine che prende 300 lotti: l'assegnazione FEFO intera nello storico (le prenotazioni non hanno movimenti).
+    const p = (await run({ type: 'product.add', product: { code: 'PROVA2', name: 'Prova FEFO', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } })).state.products.find(x => x.code === 'PROVA2')!;
+    await run(inventory(Array.from({ length: 300 }, (_, i) => row({ row: i + 2, code: 'PROVA2', lot: `FEFO-${String(i).padStart(3, '0')}-${'Y'.repeat(30)}`, quantity: 1 })), { file: 'fefo.xlsx' }));
+    await run({ type: 'order.create', order: { customer: 'Cliente prova', destination: 'Destinazione prova', date: today, lines: [{ productId: p.id, quantity: 300 }] } });
     const backup = await exportBackup(source.db);
+    const audit = backup.data.audit.map(a => ({ ...a, moves: a.moves ? JSON.parse(String(a.moves)) as unknown[] : undefined }));
+    assert.ok(audit.every(a => a.detail.length <= AUDIT_DETAIL_MAX));
+    assert.equal(new Set(audit.map(a => a.id)).size, audit.length, 'id unici');
+    const invRows = eventRows(audit, 'inventory.import', /file «inventario-prova\.xlsx»/);
+    assert.ok(invRows.length > 1, 'inventario su più righe dello storico');
+    assert.equal(invRows.filter(a => a.moves).length, 1, 'movimenti solo sulla prima riga');
+    assert.equal((invRows[0].moves as unknown[]).length, 350);
+    const text = joined(invRows);
+    for (const r of rows) { assert.ok(text.includes(`${r.lot} scad.`), r.lot); assert.ok(text.includes(`[nota: ${r.note}]`), `nota della riga ${r.row}`); }
+    assert.doesNotMatch(text, /�/);
+    const order = eventRows(audit, 'order.create');
+    assert.ok(order.length > 1, 'ordine su più righe');
+    assert.ok(order.every(a => !a.moves), 'una prenotazione non muove il fisico');
+    const fefo = joined(order);
+    for (let i = 0; i < 300; i++) assert.ok(fefo.includes(`lotto FEFO-${String(i).padStart(3, '0')}-${'Y'.repeat(30)} × 1`), `lotto ${i}`);
+    // Ogni movimento contato una volta: la somma dei movimenti è la giacenza.
+    const sums = new Map<string, number>();
+    for (const a of audit) for (const m of (a.moves ?? []) as { lotId: string; delta: number }[]) sums.set(m.lotId, (sums.get(m.lotId) ?? 0) + m.delta);
+    const state = JSON.parse(backup.data.workspace!.payload) as State;
+    for (const lot of state.lots) assert.equal(sums.get(lot.id) ?? 0, lot.quantity, lot.code);
     setEnv(target.db);
     const restored = await restoreBackup(target.db, JSON.parse(JSON.stringify(backup)));
     assert.equal(restored.counts.audit, backup.data.audit.length);
   } finally { await source.close(); await target.close(); }
 });
 
-test('il dettaglio di qualsiasi operazione resta entro il limite dello storico', () => {
+test('divisione dello storico: entro il limite, dopo «; », mai dentro un’emoji; prima riga con i movimenti e ultima voce dello stato', () => {
+  const emoji = 'ab; ' + 'x'.repeat(AUDIT_DETAIL_MAX - 30) + '🍞'.repeat(40);
+  const parts = splitAuditDetail(emoji);
+  assert.ok(parts.length > 1);
+  for (const part of parts) {
+    assert.ok(part.length <= AUDIT_DETAIL_MAX);
+    assert.ok(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(part), 'nessuna metà di emoji');
+  }
+  assert.equal(joined(parts.map(detail => ({ detail }))).replace(/\s+/g, ''), emoji.replace(/\s+/g, ''));
+  const hard = splitAuditDetail('🍞'.repeat(AUDIT_DETAIL_MAX));
+  assert.ok(hard.every(p => p.length <= AUDIT_DETAIL_MAX && !/[\uD800-\uDBFF]$/.test(p.replace(/ \(1\/\d+, continua\)$/, ''))));
+  assert.equal(joined(hard.map(detail => ({ detail }))).replace(/ /g, ''), '🍞'.repeat(AUDIT_DETAIL_MAX), 'niente perso');
+  const list = Array.from({ length: 1000 }, (_, i) => `voce ${i}`).join('; ');
+  const split = splitAuditDetail(list);
+  assert.match(split[0], /; \(1\/\d+, continua\)$|voce \d+; \(1/);
+  assert.match(split[1], /^\(continua 2\/\d+\) voce \d+/);
+  // Nello stato: la prima parte (con i movimenti) è l'ultima voce; le altre hanno lo stesso inizio dell'id.
   let state = fixture();
-  const p = state.products[0];
-  for (let i = 0; i < 200; i++) state = act(state, { type: 'lot.receive', lot: { productId: p.id, code: `LUNGO-PROVA-${String(i).padStart(3, '0')}-${'X'.repeat(50)}`, expiry: '2027-12-31', area: 'Cella prova', quantity: 2 } });
-  state = act(state, { type: 'order.create', order: { customer: 'Cliente prova', destination: 'Destinazione prova', date: today, lines: [{ productId: p.id, quantity: 330 }] } });
-  const detail = state.audit.at(-1)!.detail;
-  assert.ok(detail.length <= AUDIT_DETAIL_MAX, `dettaglio di ${detail.length} caratteri`);
-  assert.ok(detail.endsWith('…'));
+  state = act(state, inventory(Array.from({ length: 200 }, (_, i) => row({ row: i + 2, lot: `DIV-${i}`, note: 'nota lunga di prova '.repeat(5) }))));
+  const main = state.audit.at(-1)!;
+  assert.equal(main.action, 'inventory.import');
+  assert.equal(main.moves!.length, 200);
+  assert.match(main.detail, /\(1\/\d+, continua\)$/);
+  const others = state.audit.filter(a => a !== main && a.action === 'inventory.import');
+  assert.ok(others.length > 0 && others.every(a => !a.moves && a.id.slice(0, -3) === main.id.slice(0, -3)));
+});
+
+test('lotti degli inventari: una chiave ripresa va in fondo; al limite l’anteprima dice che i controlli vecchi non valgono più', () => {
+  let state = fixture();
+  state.inventoryCovered = Array.from({ length: INVENTORY_COVERED_MAX - 1 }, (_, i) => `vecchio-${i}|L`);
+  state = act(state, inventory([row({ row: 2, lot: 'A' }), row({ row: 3, lot: 'B' })]));
+  assert.equal(state.inventoryCovered!.length, INVENTORY_COVERED_MAX);
+  assert.equal(state.inventoryCoveredTrimmed, true);
+  assert.equal(state.inventoryCovered![0], 'vecchio-1|L');
+  const plan = planInventoryImport(state, [row({ row: 2, lot: 'C' })], today);
+  assert.equal(plan.coveredTrimmed, true);
+  // A ripresa: torna in fondo all'elenco.
+  const lot = state.lots.find(l => l.code === 'A')!;
+  state = act(state, { type: 'lot.adjust', lotId: lot.id, delta: -10, reason: 'Merce partita, prova', responsible: 'Responsabile prova' });
+  state = act(state, inventory([row({ row: 2, lot: 'A', quantity: 2, loadExisting: true }), row({ row: 3, lot: 'D' })]));
+  assert.equal(state.inventoryCovered!.at(-2), `${state.products[0].id}|A`);
+});
+
+test('righe non caricate contate per motivo; lotti come «2411E2» accettati', () => {
+  let state = fixture();
+  state = act(state, inventory([row({ row: 2, lot: 'Z', quantity: 3 })]));
+  const z = state.lots.find(l => l.code === 'Z')!;
+  state = act(state, { type: 'lot.adjust', lotId: z.id, delta: -3, reason: 'Merce partita, prova', responsible: 'Responsabile prova' });
+  const plan = planInventoryImport(state, [row({ row: 2, lot: '261130', expiry: '2027-11-30' }), row({ row: 3, lot: 'Z' }), row({ row: 4, lot: '2411E2' })], today);
+  assert.deepEqual([plan.skippedPresent, plan.skippedCovered, plan.skipped], [1, 1, 2]);
+  assert.equal(plan.rows[2].errors.length, 0, '2411E2 è un lotto valido, come nel carico manuale');
+  state = act(state, inventory([row({ row: 2, lot: '261130', expiry: '2027-11-30' }), row({ row: 3, lot: 'Z' }), row({ row: 4, lot: 'NUOVO' })]));
+  assert.match(state.audit.at(-1)!.detail, /Non caricate 2 righe \(1 lotti presenti con giacenza, 1 lotti già in un inventario\)/);
+  assert.match(state.audit.at(-1)!.detail, /Righe non caricate: .*PROVA1 lotto 261130 .* — lotto presente con giacenza; PROVA1 lotto Z .* — lotto già in un inventario/);
 });
 
 test('lotto già in un inventario caricato prima: avviso anche se oggi è a zero, caricato solo con «Carica comunque»', () => {

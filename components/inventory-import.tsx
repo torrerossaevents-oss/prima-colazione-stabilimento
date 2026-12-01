@@ -68,7 +68,9 @@ export default function InventoryImport({ state, busy, disabled, trial, saveErro
   }
   const rows = plan && typeof plan !== 'string' ? plan.rows : [];
   const shown = showAll ? rows : rows.filter(r => r.errors.length || r.existing || r.expired).concat(rows.filter(r => !r.errors.length && !r.existing && !r.expired)).slice(0, Math.max(20, rows.filter(r => r.errors.length || r.existing || r.expired).length));
-  const existingSkipped = rows.filter(r => r.existing && !r.load && !r.errors.length).length;
+  const skippedPresent = plan && typeof plan !== 'string' ? plan.skippedPresent : 0;
+  const skippedCovered = plan && typeof plan !== 'string' ? plan.skippedCovered : 0;
+  const trimmed = plan && typeof plan !== 'string' && plan.coveredTrimmed;
   const crt = plan && typeof plan !== 'string' ? plan.byProduct.filter(t => t.unit === 'CRT').reduce((sum, t) => sum + t.quantity, 0) : 0;
   const error = localError || (typeof plan === 'string' ? plan : '') || saveError || '';
   return <div className="modal-backdrop catalog-modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget && !busy) onClose(); }}>
@@ -84,10 +86,12 @@ export default function InventoryImport({ state, busy, disabled, trial, saveErro
         {plan && typeof plan !== 'string' && file && <>
           <div className="catalog-import-counts"><div><strong>{n(rows.length)}</strong><span>Righe lette</span></div><div><strong>{n(plan.loadRows)}</strong><span>Da caricare{crt ? ` · ${n(crt)} CRT` : ''}</span></div><div><strong>{n(plan.errors)}</strong><span>Con errori</span></div></div>
           {plan.errors > 0 && <div className="catalog-error inventory-stop" role="alert"><CircleAlert size={19}/><span>{plan.errors === 1 ? '1 riga ha un errore' : `${plan.errors} righe hanno un errore`}: finché ci sono errori non si carica niente. Correggi il file e caricalo di nuovo.</span></div>}
-          {(file.data.warnings.length > 0 || rows.some(r => r.expired && !r.errors.length) || existingSkipped > 0) && <div className="catalog-import-warnings"><span>Da sapere prima di caricare</span><ul>
+          {(file.data.warnings.length > 0 || rows.some(r => r.expired && !r.errors.length) || skippedPresent > 0 || skippedCovered > 0 || trimmed) && <div className="catalog-import-warnings"><span>Da sapere prima di caricare</span><ul>
             {file.data.warnings.map((w, i) => <li key={i}>{w}</li>)}
             {rows.some(r => r.expired && !r.errors.length) && <li>{INVENTORY_EXPIRED === 'blocca' ? 'Merce già scaduta: si carica come bloccata (non si può prenotare né spedire) e lo storico lo dice. Scelta ancora da confermare da Teo.' : 'Merce già scaduta: non si carica.'}</li>}
-            {existingSkipped > 0 && <li>{existingSkipped === 1 ? '1 riga è un lotto già presente' : `${existingSkipped} righe sono lotti già presenti`} nel gestionale (per esempio dalla produzione contata dalle fotocellule): di base non si caricano, per non contarli due volte. Spunta «Carica comunque» solo se quei cartoni non sono già nel gestionale.</li>}
+            {skippedPresent > 0 && <li>{skippedPresent === 1 ? '1 riga è un lotto presente' : `${skippedPresent} righe sono lotti presenti`} con giacenza nel gestionale (per esempio dalla produzione contata dalle fotocellule): di base non si caricano, per non contarli due volte. Spunta «Carica comunque» solo se quei cartoni non sono già nel gestionale.</li>}
+            {skippedCovered > 0 && <li>{skippedCovered === 1 ? '1 riga è un lotto' : `${skippedCovered} righe sono lotti`} già in un inventario caricato prima, anche se oggi a zero (la merce può essere partita): di base non si caricano. Spunta «Carica comunque» solo se sono cartoni nuovi.</li>}
+            {trimmed && <li>L’elenco dei lotti degli inventari è arrivato al limite: i controlli degli inventari più vecchi non valgono più.</li>}
           </ul></div>}
           {plan.byProduct.length > 0 && <><div className="catalog-import-preview-head"><h3>Totali da caricare per articolo</h3><span>{plan.byProduct.length} {plan.byProduct.length === 1 ? 'articolo' : 'articoli'}</span></div>
             <div className="catalog-import-preview"><table className="catalog-table"><thead><tr><th>Articolo</th><th>Righe</th><th>Quantità</th><th>Di cui bloccata</th></tr></thead><tbody>{plan.byProduct.map(t => <tr key={t.productId}><td><span className="mono">{t.code}</span><small>{t.name}</small></td><td>{n(t.rows)}</td><td>{n(t.quantity)} {t.unit}</td><td>{t.blocked ? `${n(t.blocked)} ${t.unit}` : '—'}</td></tr>)}</tbody></table></div></>}

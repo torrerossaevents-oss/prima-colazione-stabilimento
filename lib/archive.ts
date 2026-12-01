@@ -3,7 +3,7 @@
  * keeps what daily work needs; closed history moves to indexed archive tables in
  * the same D1 transaction. Pure functions: no I/O, deterministic for a given day.
  */
-import { activeOrder, addDays, todayRome, type Action, type Audit, type Lot, type Order, type Session, type State } from './domain.ts';
+import { activeOrder, addDays, AUDIT_DETAIL_MAX, safeSlice, todayRome, type Action, type Audit, type Lot, type Order, type Session, type State } from './domain.ts';
 
 /** Closed orders and sessions stay in the hot state for this many calendar days. */
 export const HOT_DAYS = 30;
@@ -20,8 +20,9 @@ function orderLastDay(order: Order): string {
   return todayRome(stamps.sort().at(-1)!);
 }
 
+/** search: solo per la ricerca (LIKE), tagliato come il ripristino del backup accetta (AUDIT_DETAIL_MAX). */
 export function orderRow(order: Order): ArchiveRow {
-  return { kind: 'order', id: order.id, day: orderLastDay(order), ref: '', search: lower(order.customer, order.destination, ...order.documents.map(d => d.reference)), payload: JSON.stringify(order) };
+  return { kind: 'order', id: order.id, day: orderLastDay(order), ref: '', search: safeSlice(lower(order.customer, order.destination, ...order.documents.map(d => d.reference)), AUDIT_DETAIL_MAX), payload: JSON.stringify(order) };
 }
 export function sessionRow(session: Session): ArchiveRow {
   return { kind: 'session', id: session.id, day: session.day, ref: session.productId, search: lower(session.productCode, session.productName, session.lotCode, session.operator), payload: JSON.stringify(session) };

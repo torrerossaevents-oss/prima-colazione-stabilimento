@@ -209,7 +209,7 @@ export async function inventoryWorkbook(products: Product[]): Promise<Uint8Array
     ['Scadenza', 'gg/mm/aaaa, per esempio 30/11/2027. Facoltativa solo per gli imballaggi. Lo stesso lotto ha sempre la stessa scadenza.'],
     ['Quantità', 'Numero intero da 1 in su, nell’unità dell’articolo (CRT = cartoni).'],
     ['Area', 'Una delle aree del gestionale. Vuota = area di produzione scelta in Configurazione.'],
-    ['Note', 'Facoltative, finiscono nello storico.'],
+    ['Note', 'Facoltative, finiscono nello storico con la riga. Al massimo 300 caratteri per riga e 20.000 in tutto il file.'],
     ['Prima di salvare', 'Il gestionale mostra l’anteprima riga per riga. Con un errore non si carica niente: correggi il file e caricalo di nuovo. Un lotto già presente nel gestionale non si carica, salvo scelta esplicita. Lo stesso file non si carica due volte.'],
     ['Limiti', `Al massimo ${INVENTORY_MAX_ROWS} righe, ${MAX_COLUMNS} colonne e 5 MB. Le formule non vengono eseguite: si usa il valore salvato.`],
   ]);
