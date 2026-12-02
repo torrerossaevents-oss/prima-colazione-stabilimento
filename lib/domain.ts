@@ -701,6 +701,24 @@ export function customerMatches(c:Customer,query:string):boolean{
 }
 /** Testo di un indirizzo di consegna per elenchi e documenti. */
 export function addressText(a:{label?:string;address:string}):string{return a.label?`${a.label}: ${a.address}`:a.address;}
+/**
+ * Che cosa manca perché un cliente sia completo (decisione di Teo del 02/12/2026: «il cliente si puo salvare anche senza
+ * tutti i dati e deve uscire da completare», «Se manca qualcosa»). Lista vuota = completo. Non blocca mai il salvataggio.
+ */
+export function customerMissing(c:{vatNumber?:string;taxCode?:string;legalAddress?:string;legalCap?:string;legalCity?:string;legalProvince?:string;delivery?:DeliveryMode|'';addresses:{address:string}[]}):string[]{
+ const missing:string[]=[];
+ if(!c.vatNumber)missing.push('partita IVA');
+ if(!c.taxCode)missing.push('codice fiscale');
+ if(!c.legalAddress)missing.push('indirizzo della sede legale');
+ if(!c.legalCap)missing.push('CAP');
+ if(!c.legalCity)missing.push('comune');
+ if(!c.legalProvince)missing.push('provincia');
+ if(!c.delivery)missing.push('consegna (noi o ritira)');
+ else if(c.delivery==='noi'&&!c.addresses.length)missing.push('indirizzo di consegna');
+ return missing;
+}
+/** Testo unico per elenco, scheda e anteprima: «Da completare: partita IVA, CAP.» */
+export function customerMissingText(missing:string[]):string{return missing.length?`Da completare: ${missing.join(', ')}.`:'';}
 const CUSTOMER_FIELD_NAMES:Record<CustomerField,string>={code:'Codice',secondaryCode:'Codice secondario',name:'Ragione sociale',vatNumber:'Partita IVA',taxCode:'Codice fiscale',legalAddress:'Indirizzo sede legale',legalCap:'CAP',legalCity:'Comune',legalProvince:'Provincia',delivery:'Consegna',addresses:'Indirizzi di consegna',note:'Note'};
 export type CustomerImportStatus='nuovo'|'aggiornato'|'invariato'|'errore';
 export type CustomerRowPlan={row:number;code:string;name:string;status:CustomerImportStatus;errors:string[];warnings:string[];changes:string[];next?:CustomerInput;customerId?:string};
@@ -752,11 +770,13 @@ export function planCustomerImport(state:State,input:unknown):CustomerImportPlan
    return false;
   };
   const FIELD_LABELS:Partial<Record<CustomerField,string>>={secondaryCode:'Codice secondario',name:'Ragione sociale',vatNumber:'Partita IVA',taxCode:'Codice fiscale',legalAddress:'Indirizzo sede legale',legalCap:'CAP',legalCity:'Comune',legalProvince:'Provincia',note:'Note',addresses:'Indirizzo di consegna'};
-  const notValue=(field:CustomerField,shown:string)=>errors.push(`${FIELD_LABELS[field]??field} «${shown}»: non è un valore. Lascia la cella vuota per tenere il valore salvato, oppure scrivi il valore giusto.`);
+  // Cliente già presente: la cella vuota tiene il valore salvato; cliente nuovo: la cella vuota vuol dire dato mancante.
+  const leaveEmpty=previous?'Lascia la cella vuota per tenere il valore salvato, oppure scrivi il valore giusto.':'Lascia la cella vuota oppure scrivi il valore giusto.';
+  const notValue=(field:CustomerField,shown:string)=>errors.push(`${FIELD_LABELS[field]??field} «${shown}»: non è un valore. ${leaveEmpty}`);
   for(const field of ['secondaryCode','name','vatNumber','taxCode','legalAddress','legalCap','legalCity','legalProvince','note'] as const){const original=raw?.[field];if(placeholder(field,original))notValue(field,String(original).trim());}
   const addressParts=str(raw?.addresses)?String(raw!.addresses).split('|').filter(part=>part.trim()):[];
   for(const part of addressParts){const m=/^\s*\[([^\]]*)\]\s*(.*)$/.exec(part);const text=m?m[2]:part;if(text.trim()&&placeholder('addresses',text))notValue('addresses',text.trim());}
-  const cell=(field:'vatNumber'|'taxCode',name:string,normalize:(v:string)=>string)=>{const v=str(raw?.[field]);const n=v?normalize(v):'';if(v&&!n&&!placeholder(field,raw?.[field]))errors.push(`${name} «${v}»: non è un valore. Lascia la cella vuota per tenere il valore salvato, oppure scrivi il numero giusto.`);return n;};
+  const cell=(field:'vatNumber'|'taxCode',name:string,normalize:(v:string)=>string)=>{const v=str(raw?.[field]);const n=v?normalize(v):'';if(v&&!n&&!placeholder(field,raw?.[field]))errors.push(`${name} «${v}»: non è un valore. ${leaveEmpty}`);return n;};
   const vatText=cell('vatNumber','Partita IVA',normalizeVatNumber),taxText=cell('taxCode','Codice fiscale',normalizeTaxCode);
   const pick=(field:'name'|'legalAddress'|'legalCap'|'legalCity'|'legalProvince'|'note')=>{const v=str(raw?.[field]);return v||(previous?.[field]??'');};
   const deliveryText=str(raw?.delivery).toLocaleLowerCase('it');
@@ -780,10 +800,9 @@ export function planCustomerImport(state:State,input:unknown):CustomerImportPlan
   if(!errors.length){try{normalized=normalizeCustomer(next);}catch(e){if(e instanceof DomainError)errors.push(e.message);else throw e;}}
   const changes=normalized&&previous?customerChanges(normalizeCustomer(previous),normalized):[];
   if(normalized){
-   if(!normalized.vatNumber&&!normalized.taxCode)warnings.push('Partita IVA e codice fiscale mancanti: da completare.');
+   const missing=customerMissing(normalized);if(missing.length)warnings.push(customerMissingText(missing));
    const others=normalized.vatNumber?[...finalVat].filter(([c,v])=>c!==code&&v===normalized!.vatNumber).map(([c])=>c):[];
    if(others.length)warnings.push(`Partita IVA uguale a quella ${others.length===1?`del cliente ${others[0]}`:`dei clienti ${others.slice(0,5).join(', ')}`}.`);
-   if(!normalized.delivery)warnings.push('Consegna non indicata: il nuovo ordine la chiederà.');
   }
   const status:CustomerImportStatus=errors.length?'errore':!previous?'nuovo':changes.length?'aggiornato':'invariato';
   plan.rows.push({row,code,name:normalized?.name??str(raw?.name),status,errors,warnings,changes,...(normalized?{next:{...normalized,delivery:normalized.delivery??''}}:{}),...(previous?{customerId:previous.id}:{})});

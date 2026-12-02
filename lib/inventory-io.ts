@@ -169,6 +169,13 @@ export function headTable(sheet: Worksheet, rows = HEADER_SCAN_ROWS, columns = M
   for (let r = 1; r <= Math.min(rows, sheet.rowCount); r++) { const row: unknown[] = []; for (let c = 1; c <= columns; c++) row.push(cellValue(sheet.getCell(r, c).value)); out.push(row); }
   return out;
 }
+/**
+ * Nessun foglio con le intestazioni nelle prime colonne lette: se un foglio ha più colonne del limite, le intestazioni
+ * possono stare oltre, quindi vale il messaggio esplicito dei limiti, non «nessun foglio contiene…».
+ */
+export function tooWide(sheets: Worksheet[], maxColumns = MAX_COLUMNS): void {
+  for (const sheet of sheets) { const columns = sheet.actualColumnCount; if (columns > maxColumns) throw new Error(`Il foglio «${sheet.name}» ha ${columns} colonne: il limite è ${maxColumns}.`); }
+}
 export async function readInventoryFile(file: File): Promise<InventoryFile> {
   if (file.size > MAX_FILE_BYTES) throw new Error('Il file supera il limite di 5 MB.');
   if (!file.size) throw new Error('Il file è vuoto.');
@@ -186,6 +193,7 @@ export async function readInventoryFile(file: File): Promise<InventoryFile> {
   try { await workbook.xlsx.load(bytes as unknown as Parameters<typeof workbook.xlsx.load>[0]); }
   catch { throw new Error('Non riesco a leggere il file Excel. Salvalo come .xlsx senza password e riprova.'); }
   const found = workbook.worksheets.filter(sheet => { try { return locateHeader(headTable(sheet)) !== null; } catch { return true; } });
+  if (!found.length) tooWide(workbook.worksheets);
   const candidates = found.length === 1 ? [{ sheet: found[0], ...sheetTable(found[0]) }] : found.map(sheet => ({ sheet, table: [] as unknown[][], formulas: 0 }));
   if (candidates.length !== 1) throw new Error(candidates.length ? 'Più fogli contengono un inventario. Salva un file con un solo foglio da caricare.' : `Nessun foglio contiene ${required.map(titleOf).join(', ')}. Usa il modello dell’inventario.`);
   const result = parseInventoryRows(candidates[0].table);

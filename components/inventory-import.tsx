@@ -4,6 +4,7 @@
  * Modello → file → anteprima riga per riga → conferma con responsabile e «ho contato i cartoni reali». I controlli sono
  * quelli di planInventoryImport (lib/domain.ts), gli stessi che il server rifà su inventory.import.
  */
+import { lockScroll } from '../lib/scroll-lock';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, CircleAlert, Download, FileSpreadsheet, Upload, X } from 'lucide-react';
 import { inventoryAlreadyLoadedText, planInventoryImport, todayRome, type Action, type State } from '../lib/domain';
@@ -42,8 +43,8 @@ export default function InventoryImport({ state, busy, disabled, trial, saveErro
     dialogRef.current?.focus();
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape' && !closeRef.current.busy) closeRef.current.onClose(); };
     document.addEventListener('keydown', key);
-    const old = document.body.style.overflow; document.body.style.overflow = 'hidden';
-    return () => { document.removeEventListener('keydown', key); document.body.style.overflow = old; before?.focus(); };
+    const unlock = lockScroll();
+    return () => { document.removeEventListener('keydown', key); unlock(); before?.focus(); };
   }, []);
   async function read(chosen?: File) {
     if (!chosen || lock) return;

@@ -4,6 +4,7 @@
  * Modello → file → anteprima (nuovi, aggiornati, già uguali, errori) → conferma. I controlli sono quelli di
  * planCustomerImport (lib/domain.ts), gli stessi che il server rifà su customer.import. Mai cancellazioni.
  */
+import { lockScroll } from '../lib/scroll-lock';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, CircleAlert, Download, FileSpreadsheet, Upload, X } from 'lucide-react';
 import { DELIVERY_NAMES, planCustomerImport, type Action, type CustomerImportStatus, type State } from '../lib/domain';
@@ -32,8 +33,8 @@ export default function CustomerImport({ state, busy, disabled, trial, saveError
     dialogRef.current?.focus();
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape' && !closeRef.current.busy) closeRef.current.onClose(); };
     document.addEventListener('keydown', key);
-    const old = document.body.style.overflow; document.body.style.overflow = 'hidden';
-    return () => { document.removeEventListener('keydown', key); document.body.style.overflow = old; before?.focus(); };
+    const unlock = lockScroll();
+    return () => { document.removeEventListener('keydown', key); unlock(); before?.focus(); };
   }, []);
   async function read(chosen?: File) {
     if (!chosen || lock) return;
@@ -75,9 +76,10 @@ export default function CustomerImport({ state, busy, disabled, trial, saveError
           {plan.fileError && <div className="catalog-error inventory-stop" role="alert"><CircleAlert size={19}/><span>{plan.fileError}</span></div>}
           {plan.errors > 0 && <div className="catalog-error inventory-stop" role="alert"><CircleAlert size={19}/><span>{plan.errors === 1 ? '1 riga ha un errore' : `${plan.errors} righe hanno un errore`}: finché ci sono errori non si importa niente. Correggi il file e caricalo di nuovo.</span></div>}
           {!plan.errors && !plan.fileError && !changed && <div className="catalog-import-warnings" role="status"><span>Tutte le righe sono già uguali all’anagrafica: non c’è niente da importare.</span></div>}
-          {(changed > 0 || plan.errors > 0 || Boolean(plan.fileError)) && (file.data.warnings.length > 0 || warned > 0) && <div className="catalog-import-warnings"><span>Da sapere prima di importare</span><ul>
+          {/* Gli avvisi del file (per esempio colonne ignorate) si vedono sempre: spiegano anche perché niente cambia. */}
+          {(file.data.warnings.length > 0 || (warned > 0 && (changed > 0 || plan.errors > 0 || Boolean(plan.fileError)))) && <div className="catalog-import-warnings"><span>Da sapere prima di importare</span><ul>
             {file.data.warnings.map((w, i) => <li key={i}>{w}</li>)}
-            {warned > 0 && <li>{warned === 1 ? '1 riga ha un avviso' : `${warned} righe hanno un avviso`} (per esempio P.IVA e codice fiscale mancanti, o consegna non indicata): si importa lo stesso, da completare dopo.</li>}
+            {warned > 0 && (changed > 0 || plan.errors > 0 || Boolean(plan.fileError)) && <li>{warned === 1 ? '1 riga ha un avviso' : `${warned} righe hanno un avviso`} (per esempio «Da completare» quando manca qualche dato): si importa lo stesso, e il cliente resta da completare.</li>}
           </ul></div>}
           <div className="catalog-import-preview-head"><h3>Anteprima</h3><span>{shown.length} di {rows.length} righe</span></div>
           <div className="catalog-import-preview"><table className="catalog-table inventory-table"><thead><tr><th>Riga</th><th>Codice</th><th>Ragione sociale</th><th>P.IVA / Cod. fiscale</th><th>CAP</th><th>Consegna</th><th>Esito</th></tr></thead><tbody>{shown.map(r => <tr key={r.row}>

@@ -545,7 +545,7 @@ Note del registro, stessi giorni:
 
 ## Clienti: anagrafica e import (02/12/2026)
 
-Richiesta di Teo dal PC reparto (02/12/2026), **da confermare da Teo**. Questa è la PR 1: anagrafica, pagina «Clienti» e import. La consegna o il ritiro nel nuovo ordine arriva con la PR 2; finché non c'è, l'ordine non cambia. Dettagli in `docs/CLIENTI.md`.
+Richiesta di Teo dal PC reparto (02/12/2026); unione solo con l'ok di Teo. Questa è la PR 1: anagrafica, pagina «Clienti» e import. La consegna o il ritiro nel nuovo ordine arriva con la PR 2; finché non c'è, l'ordine non cambia. Dettagli in `docs/CLIENTI.md`.
 - **Dove stanno i dati.** Nello stato operativo, in `state.customers`: niente migrazione. Il backup completo li contiene e `validateState` li controlla anche nel ripristino.
   - Limiti: 300 clienti, 5 indirizzi di consegna per cliente, 300 righe per file.
   - I clienti non si archiviano.
@@ -554,12 +554,16 @@ Richiesta di Teo dal PC reparto (02/12/2026), **da confermare da Teo**. Questa �
   - partita IVA con la cifra di controllo;
   - codice fiscale di 16 caratteri con il carattere di controllo, oppure 11 cifre;
   - CAP di 5 cifre e provincia di 2 lettere.
-  - **Partita IVA e codice fiscale possono mancare tutti e due**: «da completare», per un cliente aggiunto al volo. Scelta da confermare con Teo.
+  - **Da completare: decisione di Teo del 02/12/2026**. Le sue parole: «elenco completo ; il cliente si puo salvare anche senza tutti i dati e deve uscire da completare ;», «Se manca qualcosa».
+    - Un dato mancante non blocca mai il salvataggio né l'import.
+    - Il cliente è «da completare» se manca la P.IVA, il codice fiscale, un dato della sede legale (indirizzo, CAP, comune o provincia), la consegna, oppure, con consegna «noi», un indirizzo di consegna.
+    - Una sola funzione, `customerMissing`; il risultato si vede nell'elenco (etichetta e filtro), nella scheda e nell'anteprima dell'import.
+    - Una consegna vuota resta «non indicata».
 - **Azioni.** `customer.add`, `customer.update`, `customer.active` e `customer.import`. Sono solo dell'amministrazione e stanno nel gruppo «Ordini» dello storico.
   - `customer.import`: tutte le righe o nessuna, per codice. Una cella vuota tiene il valore salvato e gli indirizzi si aggiungono. Non cancella e non disattiva mai nessun cliente.
   - L'anteprima e il server usano la stessa `planCustomerImport`.
 - **Interfaccia.** Pagina «Clienti» nel menu: ricerca, filtri attivi e disattivati, scheda con modifica, indirizzi e disattivazione. Import da CSV (`;`) o `.xlsx` in Configurazione e nella pagina, con modello scaricabile e anteprima (nuovi, aggiornati, già uguali, errori).
-- **Modalità prova.** Quattro clienti inventati con «PROVA» nel nome; uno è disattivato. Partita IVA e codice fiscale sono calcolati, non di aziende o persone vere. Anche una prova salvata prima, lo stesso giorno, riceve i clienti di esempio. In prova l'import dei clienti non è disponibile (un file di clienti veri resterebbe nei dati di prova): si scarica solo il modello.
+- **Modalità prova.** Quattro clienti inventati con «PROVA» nel nome: completi (9001, 9003), da completare (9002, senza codice fiscale) e uno disattivato. Partita IVA e codice fiscale sono calcolati, non di aziende o persone vere. Anche una prova salvata prima, lo stesso giorno, riceve i clienti di esempio. In prova l'import dei clienti non è disponibile (un file di clienti veri resterebbe nei dati di prova): si scarica solo il modello.
 - **Dopo le revisioni della PR 49:**
   - una cella P.IVA con «-», «.» o «IT» è un errore e non cancella mai il valore salvato;
   - la consegna accetta solo noi/ritira/ritiro o le scritte della scheda;

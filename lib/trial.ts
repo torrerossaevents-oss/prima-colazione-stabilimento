@@ -22,9 +22,9 @@ export function trialVat(body10: string): string {
 /** Codice fiscale di prova (persona inventata) con il carattere di controllo calcolato. */
 export function trialTaxCode(first15: string): string { return first15 + taxCodeCheckChar(first15); }
 
-/** Clienti di esempio: inventati, con «PROVA» nel nome; P.IVA e codice fiscale calcolati, non di aziende vere. */
+/** Clienti di esempio: inventati, con «PROVA» nel nome; P.IVA e codice fiscale calcolati, non di aziende vere. 9001 e 9003 completi, 9002 «da completare» (senza codice fiscale), 9004 disattivato. */
 const customers: CustomerInput[] = [
-  { code: '9001', secondaryCode: '1', name: 'Bar Centrale PROVA', vatNumber: trialVat('9000000001'), legalAddress: 'Via di Prova 1', legalCap: '00100', legalCity: 'Città di Prova', legalProvince: 'RM', delivery: 'noi', addresses: [{ label: 'Bancone', address: 'Via Roma 1 (prova)' }] },
+  { code: '9001', secondaryCode: '1', name: 'Bar Centrale PROVA', vatNumber: trialVat('9000000001'), taxCode: trialVat('9000000001'), legalAddress: 'Via di Prova 1', legalCap: '00100', legalCity: 'Città di Prova', legalProvince: 'RM', delivery: 'noi', addresses: [{ label: 'Bancone', address: 'Via Roma 1 (prova)' }] },
   { code: '9002', secondaryCode: '1', name: 'Pasticceria Sole PROVA', vatNumber: trialVat('9000000002'), legalAddress: 'Viale Esempio 22', legalCap: '00100', legalCity: 'Città di Prova', legalProvince: 'RM', delivery: 'noi', addresses: [{ address: 'Piazza Garibaldi 3 (prova)' }, { label: 'Laboratorio', address: 'Via del Forno 8 (prova)' }] },
   { code: '9003', name: 'Ditta individuale PROVA Mario Esempio', vatNumber: trialVat('9000000003'), taxCode: trialTaxCode('PRVMRA80A01H501'), legalAddress: 'Vicolo Inventato 5', legalCap: '00100', legalCity: 'Città di Prova', legalProvince: 'RM', delivery: 'ritira', note: 'Ritira il martedì (prova).' },
   { code: '9004', name: 'Rivendita Chiusa PROVA', vatNumber: trialVat('9000000004'), delivery: 'noi', note: 'Cliente di prova disattivato.' },

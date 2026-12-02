@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import Excel from 'exceljs';
-import { applyAction, auditGroupOf, customerMatches, initialState, normalizeCustomer, parseAddressCell, planCustomerImport, taxCodeCheckChar, taxCodeValid, vatNumberValid, validateState, CUSTOMERS_MAX, type Action, type CustomerRowInput, type State } from '../lib/domain.ts';
+import { applyAction, auditGroupOf, customerMatches, customerMissing, customerMissingText, initialState, normalizeCustomer, parseAddressCell, planCustomerImport, taxCodeCheckChar, taxCodeValid, vatNumberValid, validateState, CUSTOMERS_MAX, type Action, type CustomerRowInput, type State } from '../lib/domain.ts';
 import { customerWorkbook, parseCustomerCsv, parseCustomerRows, readCustomerFile } from '../lib/customer-io.ts';
 import { buildTrialState, readTrialState, trialTaxCode, trialVat } from '../lib/trial.ts';
 import { canRecord } from '../lib/permissions.ts';
@@ -145,7 +145,7 @@ test('import: un errore in una riga ferma tutto il file; doppioni, consegna e ce
   assert.match(plan.rows[4].errors.join(' '), /Ragione sociale/);
   assert.match(plan.rows[5].errors.join(' '), /data/);
   assert.match(plan.rows[6].warnings.join(' '), /uguale a quella del cliente 7001/);
-  assert.match(plan.rows[2].warnings.join(' ') + plan.rows[0].warnings.join(' '), /Consegna non indicata/);
+  assert.match(plan.rows[2].warnings.join(' ') + plan.rows[0].warnings.join(' '), /Da completare: .*consegna \(noi o ritira\)/);
   assert.throws(() => act(state, importAction(rows)), /Clienti non importati: 5 righe da correggere\. Riga 3: Partita IVA/);
   assert.equal(act(state, importAction([rows[0]])).customers!.length, 2);
 });
@@ -366,6 +366,62 @@ test('modalità prova: una prova salvata oggi senza clienti li riceve', () => {
   const now = new Date('2026-12-02T09:00:00Z');
   const old = buildTrialState(now); delete old.customers;
   const state = readTrialState(JSON.stringify(old), now);
-  assert.ok(state.customers!.length >= 3);
+  assert.deepEqual(state.customers!.map(c => [c.code, c.name, c.active, c.delivery]), [
+    ['9001', 'Bar Centrale PROVA', true, 'noi'], ['9002', 'Pasticceria Sole PROVA', true, 'noi'],
+    ['9003', 'Ditta individuale PROVA Mario Esempio', true, 'ritira'], ['9004', 'Rivendita Chiusa PROVA', false, 'noi'],
+  ]);
+  assert.deepEqual(state.customers!.map(c => customerMissing(c).length > 0), [false, true, false, true], 'completi e da completare, per vederli tutti e due');
   assert.equal(state.products.length, old.products.length, 'il resto della prova non cambia');
+});
+
+test('da completare (decisione di Teo del 02/12/2026): ogni dato mancante, e «noi» senza indirizzo ma non «ritira»', () => {
+  const full = { vatNumber: VAT_A, taxCode: VAT_A, legalAddress: 'Via Uno 1', legalCap: '00100', legalCity: 'Città di Prova', legalProvince: 'RM', delivery: 'noi' as const, addresses: [{ address: 'Via Due 2' }] };
+  assert.deepEqual(customerMissing(full), []);
+  assert.equal(customerMissingText([]), '');
+  const cases: [Partial<typeof full>, string][] = [
+    [{ vatNumber: '' }, 'partita IVA'], [{ taxCode: '' }, 'codice fiscale'], [{ legalAddress: '' }, 'indirizzo della sede legale'],
+    [{ legalCap: '' }, 'CAP'], [{ legalCity: '' }, 'comune'], [{ legalProvince: '' }, 'provincia'],
+    [{ delivery: '' as never }, 'consegna (noi o ritira)'], [{ addresses: [] }, 'indirizzo di consegna'],
+  ];
+  for (const [change, missing] of cases) assert.deepEqual(customerMissing({ ...full, ...change }), [missing], missing);
+  assert.deepEqual(customerMissing({ ...full, delivery: 'ritira', addresses: [] }), [], '«ritira» non ha bisogno di un indirizzo');
+  assert.equal(customerMissingText(['partita IVA', 'CAP']), 'Da completare: partita IVA, CAP.');
+  // Dati mancanti: si importa lo stesso, con l'avviso per riga; e si salva dalla scheda.
+  const plan = planCustomerImport(initialState(), [{ row: 2, code: '7050', name: 'Solo il nome PROVA' }]);
+  assert.deepEqual([plan.rows[0].status, plan.errors], ['nuovo', 0]);
+  assert.match(plan.rows[0].warnings.join(' '), /^Da completare: partita IVA, codice fiscale, indirizzo della sede legale, CAP, comune, provincia, consegna \(noi o ritira\)\.$/);
+  const state = act(initialState(), importAction([{ row: 2, code: '7050', name: 'Solo il nome PROVA' }]));
+  assert.equal(state.customers!.length, 1);
+  assert.equal(act(initialState(), { type: 'customer.add', customer: { code: '7051', name: 'Al volo PROVA' } }).customers!.length, 1);
+});
+
+test('segnaposto per un cliente nuovo: «lascia la cella vuota», senza «tenere il valore salvato»', () => {
+  const plan = planCustomerImport(initialState(), [{ row: 2, code: '7060', name: 'Nuovo PROVA', legalCity: '-', vatNumber: 'IT' }]);
+  const text = plan.rows[0].errors.join(' ');
+  assert.match(text, /Comune «-»: non è un valore\. Lascia la cella vuota oppure scrivi il valore giusto\./);
+  assert.match(text, /Partita IVA «IT»: non è un valore\. Lascia la cella vuota oppure scrivi il valore giusto\./);
+  assert.doesNotMatch(text, /tenere il valore salvato/);
+});
+
+test('intestazioni secondarie accanto alle principali: ignorate con un avviso; testo libero in «Modo di consegna» è un errore', () => {
+  const file = parseCustomerCsv('codice;ragione_sociale;Comune;Località;consegna;Modo di consegna;indirizzo_consegna;Indirizzo di consegna\r\n7001;Cliente A PROVA;Città di Prova;Frazione;noi;Vettore;Via Uno 1;Via Due 2\r\n');
+  assert.deepEqual([file.rows[0].legalCity, file.rows[0].delivery, file.rows[0].addresses], ['Città di Prova', 'noi', 'Via Uno 1']);
+  assert.match(file.warnings.join(' '), /Colonne ignorate perché c’è già quella principale: «Località» \(c’è già «Comune»\), «Modo di consegna» \(c’è già «consegna»\), «Indirizzo di consegna» \(c’è già «indirizzo_consegna»\)/);
+  assert.throws(() => parseCustomerCsv('codice;ragione_sociale;Comune;Città\r\n1;A;B;C\r\n'), /stessa colonna: «Comune» e «Città»/);
+  const only = parseCustomerCsv('codice;ragione_sociale;Modo di consegna\r\n7001;Cliente A PROVA;Vettore\r\n');
+  assert.match(planCustomerImport(initialState(), only.rows).rows[0].errors.join(' '), /Consegna «Vettore»: scrivi «noi» oppure «ritira»/);
+});
+
+test('file Excel: intestazioni oltre le colonne lette danno il messaggio dei limiti; inventario con un altro foglio grande', async () => {
+  const wb = new Excel.Workbook();
+  const sheet = wb.addWorksheet('Clienti');
+  const header: string[] = Array.from({ length: 45 }, (_, i) => `vuota ${i + 1}`); header.push('codice', 'ragione_sociale');
+  sheet.addRow(header);
+  await assert.rejects(readCustomerFile(new File([new Uint8Array(await wb.xlsx.writeBuffer())], 'clienti-prova.xlsx')), /Il foglio «Clienti» ha 47 colonne: il limite è 40\./);
+  const inv = new Excel.Workbook();
+  const big = inv.addWorksheet('Dati grandi'); for (let r = 1; r <= 2000; r++) big.addRow([`riga ${r}`, r]);
+  const s2 = inv.addWorksheet('Inventario'); s2.addRow(['Codice articolo', 'Lotto', 'Scadenza (gg/mm/aaaa)', 'Quantità']); s2.addRow(['PROVA1', 'L-1', '30/06/2027', 3]);
+  const { readInventoryFile } = await import('../lib/inventory-io.ts');
+  const read = await readInventoryFile(new File([new Uint8Array(await inv.xlsx.writeBuffer())], 'inventario-prova.xlsx'));
+  assert.deepEqual([read.rows.length, read.rows[0].code, read.rows[0].lot], [1, 'PROVA1', 'L-1']);
 });

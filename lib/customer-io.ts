@@ -4,7 +4,7 @@
  * di lib/domain.ts, uguali per l'anteprima e per il server. Stessi limiti e messaggi dell'inventario e del catalogo.
  */
 import { checkXlsxArchive, csvTable, decodeCsv, downloadBytes, isEmpty, MAX_FILE_BYTES, newWorkbook, XLSX_TYPE } from './catalog-io.ts';
-import { FORMULA_WITHOUT_VALUE, headTable, oddCell, sheetTable } from './inventory-io.ts';
+import { FORMULA_WITHOUT_VALUE, headTable, oddCell, sheetTable, tooWide } from './inventory-io.ts';
 import { CUSTOMER_ADDRESSES_MAX, CUSTOMER_IMPORT_MAX_ROWS, CUSTOMERS_MAX, todayRome, type CustomerField, type CustomerRowInput } from './domain.ts';
 
 export type CustomerFile = { rows: CustomerRowInput[]; warnings: string[] };
@@ -46,24 +46,34 @@ function normalizedHeader(value: unknown): string {
   return typeof value === 'string' ? value.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '') : '';
 }
 type Mapping = Partial<Record<CustomerField, number>>;
+/** Intestazioni secondarie: se nella stessa riga c'è anche quella principale della colonna, si ignorano con un avviso. */
+const secondaryAliases = new Set(['localita', 'sedelegalelocalita', 'mododiconsegna', 'consegnaabituale', 'indirizzodiconsegna']);
+type HeaderCell = { column: number; title: string; secondary: boolean };
 /** repeated: per ogni colonna ripetuta, le intestazioni come sono scritte nel file (per il messaggio). */
-function mapHeader(row: unknown[]): { mapping: Mapping; repeated: string[][]; unknown: string[] } {
-  const mapping: Mapping = {}; const titles: Partial<Record<CustomerField, string[]>> = {}; const unknown: string[] = [];
+function mapHeader(row: unknown[]): { mapping: Mapping; repeated: string[][]; unknown: string[]; ignored: string[] } {
+  const mapping: Mapping = {}; const found: Partial<Record<CustomerField, HeaderCell[]>> = {}; const unknown: string[] = []; const ignored: string[] = [];
   for (let column = 0; column < row.length; column++) {
     const key = normalizedHeader(row[column]);
     const field = Object.hasOwn(aliases, key) ? aliases[key] : undefined;
     if (!field) { if (!isEmpty(row[column]) && typeof row[column] === 'string') unknown.push(`«${String(row[column]).trim()}»`); continue; }
-    (titles[field] ??= []).push(String(row[column]).trim());
-    if (mapping[field] === undefined) mapping[field] = column;
+    (found[field] ??= []).push({ column, title: String(row[column]).trim(), secondary: secondaryAliases.has(key) });
   }
-  return { mapping, repeated: Object.values(titles).filter(list => list!.length > 1) as string[][], unknown };
+  const repeated: string[][] = [];
+  for (const [field, list] of Object.entries(found) as [CustomerField, HeaderCell[]][]) {
+    const primary = list.filter(x => !x.secondary);
+    const used = primary.length ? primary : list;
+    if (used.length > 1) repeated.push(used.map(x => x.title));
+    mapping[field] = used[0].column;
+    if (primary.length) for (const x of list.filter(y => y.secondary)) ignored.push(`«${x.title}» (c’è già «${primary[0].title}»)`);
+  }
+  return { mapping, repeated, unknown, ignored };
 }
-function locateHeader(rows: unknown[][]): { index: number; mapping: Mapping; unknown: string[] } | null {
+function locateHeader(rows: unknown[][]): { index: number; mapping: Mapping; unknown: string[]; ignored: string[] } | null {
   for (let index = 0; index < Math.min(rows.length, HEADER_SCAN_ROWS); index++) {
-    const { mapping, repeated, unknown } = mapHeader(rows[index] ?? []);
+    const { mapping, repeated, unknown, ignored } = mapHeader(rows[index] ?? []);
     if (required.every(field => mapping[field] !== undefined)) {
       if (repeated.length) throw new Error(`Intestazioni che indicano la stessa colonna: ${repeated.map(list => list.map(t => `«${t}»`).join(' e ')).join('; ')}. Lasciane una sola per colonna.`);
-      return { index, mapping, unknown };
+      return { index, mapping, unknown, ignored };
     }
   }
   return null;
@@ -81,6 +91,7 @@ export function parseCustomerRows(table: unknown[][]): CustomerFile {
   if (!header) throw new Error(`Intestazioni mancanti: servono almeno ${required.map(titleOf).join(' e ')} nella stessa riga, entro le prime ${HEADER_SCAN_ROWS}. Usa il modello dei clienti.`);
   const warnings: string[] = [];
   if (header.unknown.length) warnings.push(`Colonne non riconosciute e ignorate: ${header.unknown.join(', ')}.`);
+  if (header.ignored.length) warnings.push(`Colonne ignorate perché c’è già quella principale: ${header.ignored.join(', ')}.`);
   const rows: CustomerRowInput[] = [];
   let paddedVat = 0, paddedCap = 0, numericCodes = 0;
   for (let index = header.index + 1; index < table.length; index++) {
@@ -144,6 +155,7 @@ export async function readCustomerFile(file: File): Promise<CustomerFile> {
   try { await workbook.xlsx.load(bytes as unknown as Parameters<typeof workbook.xlsx.load>[0]); }
   catch { throw new Error('Non riesco a leggere il file Excel. Salvalo come .xlsx senza password e riprova.'); }
   const found = workbook.worksheets.filter(sheet => { try { return locateHeader(headTable(sheet, HEADER_SCAN_ROWS, MAX_COLUMNS)) !== null; } catch { return true; } });
+  if (!found.length) tooWide(workbook.worksheets, MAX_COLUMNS);
   const candidates = found.length === 1 ? [{ sheet: found[0], ...sheetTable(found[0], MAX_SHEET_ROWS, MAX_COLUMNS) }] : found.map(sheet => ({ sheet, table: [] as unknown[][], formulas: 0 }));
   if (candidates.length !== 1) throw new Error(candidates.length ? 'Più fogli contengono dei clienti. Salva un file con un solo foglio da importare.' : `Nessun foglio contiene le colonne ${required.map(titleOf).join(' e ')}. Usa il modello dei clienti.`);
   const result = parseCustomerRows(candidates[0].table);

@@ -4,9 +4,10 @@
  * modifica, indirizzi di consegna, disattivazione. Solo l'amministrazione modifica; i controlli sono quelli di
  * normalizeCustomer (lib/domain.ts), gli stessi del server. In prova niente arriva al server.
  */
+import { lockScroll } from '../lib/scroll-lock';
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { CircleAlert, Pencil, Plus, Search, Trash2, Upload, Users, X } from 'lucide-react';
-import { addressText, customerMatches, CUSTOMER_ADDRESSES_MAX, DELIVERY_NAMES, type Action, type Customer, type CustomerInput, type State } from '../lib/domain';
+import { addressText, customerMatches, customerMissing, customerMissingText, CUSTOMER_ADDRESSES_MAX, DELIVERY_NAMES, type Action, type Customer, type CustomerInput, type State } from '../lib/domain';
 
 type Draft = { code: string; secondaryCode: string; name: string; vatNumber: string; taxCode: string; legalAddress: string; legalCap: string; legalCity: string; legalProvince: string; delivery: '' | 'noi' | 'ritira'; addresses: { id?: string; label: string; address: string }[]; note: string };
 const empty: Draft = { code: '', secondaryCode: '', name: '', vatNumber: '', taxCode: '', legalAddress: '', legalCap: '', legalCity: '', legalProvince: '', delivery: '', addresses: [], note: '' };
@@ -28,14 +29,16 @@ export default function CustomersPanel({ state, canEdit, busy, disabled, saveErr
 }) {
   const customers = state.customers ?? [];
   const [query, setQuery] = useState('');
-  const [filter, setFilter] = useState<'active' | 'inactive' | 'all'>('active');
+  const [filter, setFilter] = useState<'active' | 'incomplete' | 'inactive' | 'all'>('active');
   const [dialog, setDialog] = useState<{ mode: 'new' | 'edit' | 'view'; id?: string } | null>(null);
   const [draft, setDraft] = useState<Draft>(empty);
   const dialogRef = useRef<HTMLElement>(null);
   const selected = dialog?.id ? customers.find(c => c.id === dialog.id) : undefined;
-  const matches = useMemo(() => customers.filter(c => (filter === 'all' || (filter === 'active') === c.active) && customerMatches(c, query)).sort((a, b) => a.code.localeCompare(b.code, 'it', { numeric: true })), [customers, filter, query]);
-  const counts = { active: customers.filter(c => c.active).length, inactive: customers.filter(c => !c.active).length, all: customers.length };
+  const matches = useMemo(() => customers.filter(c => (filter === 'all' || (filter === 'incomplete' ? c.active && customerMissing(c).length > 0 : (filter === 'active') === c.active)) && customerMatches(c, query)).sort((a, b) => a.code.localeCompare(b.code, 'it', { numeric: true })), [customers, filter, query]);
+  // «Da completare» (decisione di Teo del 02/12/2026): clienti attivi a cui manca qualcosa (customerMissing).
+  const counts = { active: customers.filter(c => c.active).length, incomplete: customers.filter(c => c.active && customerMissing(c).length > 0).length, inactive: customers.filter(c => !c.active).length, all: customers.length };
   const lock = busy || disabled || pending;
+  const draftMissing = dialog ? customerMissing({ vatNumber: draft.vatNumber.trim(), taxCode: draft.taxCode.trim(), legalAddress: draft.legalAddress.trim(), legalCap: draft.legalCap.trim(), legalCity: draft.legalCity.trim(), legalProvince: draft.legalProvince.trim(), delivery: draft.delivery, addresses: draft.addresses.filter(a => a.address.trim()) }) : [];
   const dirty = Boolean(dialog && (dialog.mode === 'new' ? JSON.stringify(draft) !== JSON.stringify(empty) : selected && JSON.stringify(draft) !== JSON.stringify(draftOf(selected))));
   useEffect(() => { onDialogChange?.(Boolean(dialog), dirty); }, [dialog, dirty, onDialogChange]);
   useEffect(() => () => onDialogChange?.(false, false), [onDialogChange]);
@@ -49,7 +52,7 @@ export default function CustomersPanel({ state, canEdit, busy, disabled, saveErr
     // In sola lettura il primo campo non si può attivare: prende il fuoco la scheda.
     const first = dialog.mode === 'view' ? null : el?.querySelector<HTMLElement>('[data-autofocus]:not(:disabled)');
     (first ?? el)?.focus();
-    const focusable = () => Array.from(el?.querySelectorAll<HTMLElement>('button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),a[href]') ?? []);
+    const focusable = () => Array.from(el?.querySelectorAll<HTMLElement>('button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),a[href]') ?? []).filter(x => !x.closest('fieldset:disabled'));
     const key = (e: KeyboardEvent) => {
       // Esc della ricerca (Ctrl K) chiude solo la ricerca, non la scheda.
       if (e.key === 'Escape') { if (!document.querySelector('.palette')) closeRef.current(); return; }
@@ -61,8 +64,8 @@ export default function CustomersPanel({ state, canEdit, busy, disabled, saveErr
       else if (!e.shiftKey && document.activeElement === lastItem) { e.preventDefault(); firstItem.focus(); }
     };
     document.addEventListener('keydown', key);
-    const old = document.body.style.overflow; document.body.style.overflow = 'hidden';
-    return () => { document.removeEventListener('keydown', key); document.body.style.overflow = old; before?.focus(); };
+    const unlock = lockScroll();
+    return () => { document.removeEventListener('keydown', key); unlock(); before?.focus(); };
   }, [dialog?.mode, dialog?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const change = <K extends keyof Draft>(key: K, value: Draft[K]) => setDraft(d => ({ ...d, [key]: value }));
   const changeAddress = (i: number, key: 'label' | 'address', value: string) => setDraft(d => ({ ...d, addresses: d.addresses.map((a, k) => k === i ? { ...a, [key]: value } : a) }));
@@ -86,12 +89,12 @@ export default function CustomersPanel({ state, canEdit, busy, disabled, saveErr
     </div>
     {!dialog && saveError && <div className="catalog-error" role="alert"><CircleAlert size={19}/><span>{saveError}</span></div>}
     <div className="catalog-searchbar"><div className="catalog-search-area"><div className="catalog-search-input"><Search size={21}/><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Cerca per codice, nome, P.IVA, codice fiscale o comune…" aria-label="Cerca clienti"/></div></div></div>
-    <div className="catalog-filters"><div className="tabs" role="group" aria-label="Filtra clienti">{([['active', 'Attivi'], ['inactive', 'Disattivati'], ['all', 'Tutti']] as const).map(([k, label]) => <button key={k} type="button" className={'tab ' + (filter === k ? 'active' : '')} aria-pressed={filter === k} onClick={() => setFilter(k)}>{label}<span>{counts[k]}</span></button>)}</div></div>
+    <div className="catalog-filters"><div className="tabs" role="group" aria-label="Filtra clienti">{([['active', 'Attivi'], ['incomplete', 'Da completare'], ['inactive', 'Disattivati'], ['all', 'Tutti']] as const).map(([k, label]) => <button key={k} type="button" className={'tab ' + (filter === k ? 'active' : '')} aria-pressed={filter === k} onClick={() => setFilter(k)}>{label}<span>{counts[k]}</span></button>)}</div></div>
     {matches.length ? <div className="catalog-table-scroll"><table className="catalog-table customers-table"><caption className="sr-only">Clienti con codice, ragione sociale, dati fiscali, sede, consegna e indirizzi</caption><thead><tr><th>Codice</th><th>Ragione sociale</th><th>P.IVA / Cod. fiscale</th><th>Sede legale</th><th>Consegna</th><th>Indirizzi di consegna</th><th><span className="sr-only">Azioni</span></th></tr></thead><tbody>
       {matches.map(c => <tr key={c.id}>
         <td className="mono" data-label="Codice">{c.secondaryCode ? `${c.code}/${c.secondaryCode}` : c.code}</td>
-        <td data-label="Ragione sociale"><button type="button" className="text-button customer-name" onClick={() => open(canEdit ? 'edit' : 'view', c)}>{c.name}</button>{!c.active && <small>Disattivato</small>}</td>
-        <td className="mono" data-label="P.IVA / Cod. fiscale">{c.vatNumber || '—'}{c.taxCode && c.taxCode !== c.vatNumber && <small>{c.taxCode}</small>}{!c.vatNumber && !c.taxCode && <small>da completare</small>}</td>
+        <td data-label="Ragione sociale"><button type="button" className="text-button customer-name" onClick={() => open(canEdit ? 'edit' : 'view', c)}>{c.name}</button>{!c.active && <small>Disattivato</small>}{customerMissing(c).length > 0 && <span className="row-flag warn customer-incomplete" title={customerMissingText(customerMissing(c))}>Da completare</span>}</td>
+        <td className="mono" data-label="P.IVA / Cod. fiscale">{c.vatNumber || '—'}{c.taxCode && c.taxCode !== c.vatNumber && <small>{c.taxCode}</small>}</td>
         <td data-label="Sede legale">{legal(c) || '—'}</td>
         <td data-label="Consegna">{c.delivery ? DELIVERY_NAMES[c.delivery] : 'Non indicata'}</td>
         <td data-label="Indirizzi di consegna">{c.addresses.length ? c.addresses.map(a => <small key={a.id}>{addressText(a)}</small>) : '—'}</td>
@@ -103,6 +106,7 @@ export default function CustomersPanel({ state, canEdit, busy, disabled, saveErr
     {dialog && <div className="modal-backdrop catalog-modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) close(); }}><section ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="customer-dialog-title" className="modal catalog-modal customer-modal">
       <header><div><h2 id="customer-dialog-title">{dialog.mode === 'new' ? 'Nuovo cliente' : dialog.mode === 'edit' ? 'Modifica cliente' : 'Scheda cliente'}</h2><p>{selected ? `${selected.code} · ${selected.name}${selected.active ? '' : ' · disattivato'}` : 'Codice di TeamSystem e ragione sociale sono obbligatori; il resto si può completare dopo.'}</p></div><button type="button" className="modal-close" onClick={close} disabled={busy} aria-label="Chiudi la scheda cliente"><X size={20}/></button></header>
       {saveError && <div className="catalog-error" role="alert"><CircleAlert size={19}/><span>{saveError}</span></div>}
+      {draftMissing.length > 0 && <div className="catalog-import-warnings customer-pending" role="status"><span>{customerMissingText(draftMissing)} Il cliente si salva lo stesso e resta «da completare».</span></div>}
       {pending && dialog.mode !== 'view' && <div className="catalog-import-warnings customer-pending" role="status"><span>Un’operazione aspetta la conferma del server: chiudi la scheda e usa «Verifica sul server» nel riquadro arancione in alto. Le modifiche di questa scheda non sono salvate.</span></div>}
       <form onSubmit={save} className="product-form" autoComplete="off">
         <fieldset className={'catalog-form-fields' + (dialog.mode === 'view' ? ' customer-readonly' : '')} disabled={lock || dialog.mode === 'view'}>

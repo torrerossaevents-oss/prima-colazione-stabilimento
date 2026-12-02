@@ -234,8 +234,21 @@ log('inventario iniziale da Excel: modello scaricato, anteprima con errore e lot
   assert.deepEqual(a.addresses.map(x => [x.label ?? '', x.address]), [['', 'Via del Banco 4 (prova)'], ['Bar', 'Piazza Prova 2']], 'gli indirizzi nuovi si aggiungono');
   assert.deepEqual([a.legalCap, b.secondaryCode, b.delivery, b.active], ['00184', '7', 'ritira', true]);
   await page.goto(base + '/#customers'); await page.getByRole('button', { name: 'Secondo cliente PROVA' }).waitFor();
-  // Import pronto, poi la modalità prova dalla ricerca (Ctrl K): la finestra si chiude e niente entra nella prova né sul server.
+  // Da completare (decisione di Teo del 02/12/2026): etichetta sulla riga e filtro con il numero; ai due manca qualcosa.
+  await page.locator('tr', { hasText: 'Secondo cliente PROVA' }).getByText('Da completare', { exact: true }).waitFor();
+  await page.getByRole('button', { name: /^Da completare\s*2$/ }).click();
+  assert.equal(await page.locator('.customers-table tbody tr').count(), 2, 'il filtro mostra i due clienti da completare');
+  await page.getByRole('button', { name: 'Modifica il cliente 9102' }).click();
+  await page.getByRole('dialog', { name: 'Modifica cliente' }).getByText(/Da completare: codice fiscale, indirizzo della sede legale, CAP, comune, provincia\. Il cliente si salva lo stesso/).waitFor();
+  await page.keyboard.press('Escape'); await page.getByRole('dialog', { name: 'Modifica cliente' }).waitFor({ state: 'detached' });
+  // Lo stesso file con una colonna in più: niente da importare, ma l'avviso delle colonne ignorate resta visibile.
   await page.goto(base + '/#settings');
+  await page.getByRole('button', { name: 'Importa clienti' }).click();
+  await imp.locator('input[type=file]').setInputFiles({ name: 'clienti-prova.csv', mimeType: 'text/csv', buffer: Buffer.from('﻿' + head.replace('\r\n', ';colonna_strana\r\n') + `9101;1;Cliente UI PROVA;;;Via di Prova 9;00184;Città di Prova;RM;noi;[Bar] Piazza Prova 2;;x\r\n`, 'utf8') });
+  await imp.getByText('Tutte le righe sono già uguali all’anagrafica: non c’è niente da importare.').waitFor();
+  await imp.getByText('Colonne non riconosciute e ignorate: «colonna_strana».').waitFor();
+  await imp.getByRole('button', { name: 'Chiudi', exact: true }).click(); await imp.waitFor({ state: 'detached' });
+  // Import pronto, poi la modalità prova dalla ricerca (Ctrl K): la finestra si chiude e niente entra nella prova né sul server.
   await page.getByRole('button', { name: 'Importa clienti' }).click();
   await imp.locator('input[type=file]').setInputFiles(csv([`9103;;Cliente da non importare PROVA;${vat('9100000003')};;;;;;noi;;`]));
   await imp.getByRole('button', { name: 'Importa 1 cliente' }).waitFor();

@@ -1,6 +1,6 @@
 # Anagrafica clienti
 
-Richiesta di Teo dal PC reparto, 02/12/2026. Da confermare da Teo. Questa è la prima parte: anagrafica, pagina «Clienti» e import da file. La scelta tra consegna e ritiro nel nuovo ordine arriva con una PR successiva; finché non c'è, l'ordine si fa come prima.
+Richiesta di Teo dal PC reparto, 02/12/2026; unione e pubblicazione solo con l'ok di Teo. Questa è la prima parte: anagrafica, pagina «Clienti» e import da file. La scelta tra consegna e ritiro nel nuovo ordine arriva con una PR successiva; finché non c'è, l'ordine si fa come prima.
 
 **Privacy.** Il repository è pubblico. I dati veri dei clienti stanno solo nell'archivio riservato del gestionale e nel backup. Non vanno mai in Git: niente codice, test, esempi, schermate, `STATO.md` o testi delle PR. Nei test e nella modalità prova ci sono solo clienti inventati, con «PROVA» nel nome e partita IVA e codice fiscale calcolati.
 
@@ -19,7 +19,21 @@ Richiesta di Teo dal PC reparto, 02/12/2026. Da confermare da Teo. Questa è la 
 | Note | Facoltative, al massimo 300 caratteri. |
 | Attivo | Un cliente disattivato non compare nei nuovi ordini; i suoi dati e lo storico restano. Si può riattivare. |
 
-**Partita IVA e codice fiscale possono mancare tutti e due**, per esempio per un cliente aggiunto al volo. In quel caso l'anteprima e l'elenco dicono «da completare». Se ci sono, devono essere giusti.
+**Da completare: decisione di Teo del 02/12/2026.** Le sue parole: «elenco completo ; il cliente si puo salvare anche senza tutti i dati e deve uscire da completare ;». Quando? «Se manca qualcosa».
+
+- Un cliente si salva e si importa anche senza tutti i dati: un dato mancante non blocca mai.
+- Un valore scritto sbagliato invece è sempre un errore: cifra di controllo, CAP, provincia, segnaposto.
+- Il cliente è **«da completare»** quando manca almeno una di queste cose:
+  - partita IVA;
+  - codice fiscale;
+  - sede legale (indirizzo, CAP, comune, provincia);
+  - consegna (noi o ritira);
+  - con consegna «noi», almeno un indirizzo di consegna.
+- La regola è una sola, `customerMissing` in `lib/domain.ts`. Il cliente da completare compare:
+  - nell'elenco, con l'etichetta «Da completare» e il filtro «Da completare»;
+  - nella scheda, con l'elenco di quello che manca;
+  - nell'anteprima dell'import, riga per riga.
+- Una consegna vuota resta «non indicata»: la chiederà il nuovo ordine.
 
 **Limiti:**
 - al massimo 300 clienti in tutto e 300 righe per file;
@@ -61,6 +75,7 @@ codice;cod_secondario;ragione_sociale;partita_iva;codice_fiscale;sede_legale_ind
 
 - Le colonne `codice` e `ragione_sociale` devono esserci sempre. La cella `ragione_sociale` è obbligatoria per un cliente nuovo; per un cliente già presente una cella vuota tiene il nome salvato. Le altre colonne possono mancare.
 - Nel `codice` si può scrivere anche «1234/56»: il gestionale lo divide da solo in codice 1234 e codice secondario 56.
+- Attenzione: anche una colonna intitolata «Modo di consegna» o «Consegna abituale» ora si legge come `consegna`. Un testo libero lì («Vettore», «Corriere») è un errore della riga: rinomina la colonna oppure scrivi noi o ritira. Se nel file c'è anche la colonna `consegna`, quella secondaria si ignora con un avviso; lo stesso vale per «Località» accanto a «Comune» e per «Indirizzo di consegna» accanto a `indirizzo_consegna`.
 - `consegna`: solo «noi», «ritira», «ritiro» oppure le due scritte della scheda, «La consegniamo noi» e «Ritira il cliente (a suo carico)». Maiuscole e minuscole non contano. Qualsiasi altro testo è un errore della riga. Vuota vuol dire non indicata, oppure, per un cliente già presente, invariata. L'anteprima mostra la consegna letta.
 - Nel `codice` si può scrivere «101/1» anche con `cod_secondario` pieno, purché dica lo stesso numero; se i due numeri sono diversi è un errore della riga.
 - `indirizzo_consegna`: più indirizzi si separano con « | ». Un nome facoltativo va tra parentesi quadre all'inizio, per esempio `[Magazzino] Via di Prova 1, 00100 Città | [Bar] Piazza Prova 2`.
