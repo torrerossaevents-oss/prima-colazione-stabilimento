@@ -1,12 +1,13 @@
 /**
- * Foglio di preparazione (M1, solo lettura): righe aperte dell'ordine, ordine area → codice → scadenza,
- * «SCADE PRIMA», scadenza stampata a mano sui cartoni, titolo dell'etichetta anche dopo uno spostamento,
- * nota del lotto più vecchio, lotti più vecchi per l'ufficio con le quantità, pagine. Dati inventati.
+ * Foglio di preparazione (M1, solo lettura): righe aperte dell'ordine in ordine codice → scadenza, «SCADE PRIMA»,
+ * lotto scaduto (da non preparare, fuori dai totali), titolo dell'etichetta anche dopo uno spostamento, nota del lotto
+ * più vecchio, lotti più vecchi per l'ufficio con le quantità, pagine, data consigliata, e cosa entra in una riga
+ * (`pickRowLayout`, `fitText`, misure vere dei caratteri). Dati inventati.
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applyAction, initialState, type Action, type Context, type LabelTemplate, type Lot, type Order, type Product, type State } from '../lib/domain.ts';
-import { fitPt, fitText, looseText, olderPages, olderRowMm, orderDate, pickBatch, pickDateText, pickList, pickPages, PICK_OLDER_PAGE_MM, PICK_ROWS_LAST_PAGE, PICK_ROWS_PER_PAGE, type OlderLot } from '../lib/pick-list.ts';
+import { bigWidthMm, fitPt, fitText, looseText, olderPages, olderRowMm, orderDate, pickBatch, pickCartonsText, pickDateText, pickList, pickPages, pickRowLayout, pickTotalsText, PICK_COL, PICK_EXPIRED_OFFICE, PICK_OLDER_PAGE_MM, PICK_OTHER_TITLES_SHORT, PICK_ROW_CONTENT_MM, PICK_ROWS_LAST_PAGE, PICK_ROWS_PER_PAGE, type OlderLot, type PickRow } from '../lib/pick-list.ts';
 
 const TODAY = '2026-12-02';
 let seq = 0;
@@ -44,6 +45,7 @@ test('foglio: solo righe aperte, ordine codice → scadenza (area su ogni riga),
   assert.equal(list.totalRows, 4);
   assert.equal(list.totalCartons, 15 + 2 + 30 + 10);
   assert.deepEqual(list.loose, [{ unit: 'PZ', quantity: 6 }]);
+  assert.equal(pickTotalsText(list), '4 righe · 57 cartoni + 6 PZ sciolti', 'senza lotti scaduti niente «da preparare»');
 });
 
 test('foglio: scadenza in ordine crescente per articolo e «SCADE PRIMA» sulla prima riga di ogni articolo', () => {
@@ -122,6 +124,13 @@ test('foglio: lotto assegnato e poi scaduto: riga «LOTTO SCADUTO», mai «SCADE
   assert.deepEqual(before.map(r => [r.lot, r.expired, r.firstOfArticle]), [['261203', false, true], ['270101', false, false]]);
   const after = pickList(s, s.orders[0], '2026-12-05').rows;
   assert.deepEqual(after.map(r => [r.lot, r.expired, r.firstOfArticle]), [['261203', true, false], ['270101', false, true]]);
+  // Totali solo delle righe da preparare: il lotto scaduto (10) è a parte.
+  const beforeList = pickList(s, s.orders[0], '2026-11-25');
+  assert.equal(pickTotalsText(beforeList), '2 righe · 15 cartoni');
+  const list = pickList(s, s.orders[0], '2026-12-05');
+  assert.deepEqual([list.totalRows, list.totalCartons, list.expiredRows, list.expired], [1, 5, 1, [{ unit: 'CRT', quantity: 10 }]]);
+  assert.equal(pickCartonsText(list), '5 cartoni', '«Cartoni contati» del controllo finale');
+  assert.equal(pickTotalsText(list), '1 riga da preparare · 5 cartoni (+ 10 CRT di lotti scaduti: non preparare)');
 });
 
 test('foglio: senza lavorazioni e con più titoli nel catalogo, «titolo non certo»', () => {
@@ -234,14 +243,76 @@ test('allegato dell’ufficio diviso per altezza', () => {
   assert.ok(pages.every(p => p.reduce((t, l) => t + olderRowMm(l), 0) <= PICK_OLDER_PAGE_MM));
 });
 
-test('carattere della riga grande: mai a capo, scende fino a circa 24 pt per 8 caratteri', () => {
-  assert.equal(fitText('UN-LOTTO-MOLTO-LUNGO-PROVA', 42).fits, false, 'troppo largo: «…» e testo intero sotto');
-  assert.equal(fitText('T04/PAXY', 42).fits, true);
+// Larghezze vere (mm) a 22 pt, misurate: Edge sul PC reparto (revisione del 02/12/2026) e Chromium con Liberation Sans
+// (stesse misure di Arial) e DejaVu Sans (più largo). La stima deve restare sempre sopra.
+const MEASURED: [string, string, number][] = [
+  ['Edge PC reparto', '245/MARME', 43.1],
+  ['Liberation Sans', '245/MARME', 44.0], ['Liberation Sans', '985/MWHN', 40.1], ['Liberation Sans', 'ABCD1234', 38.8], ['Liberation Sans', 'C-PROVA', 34.8],
+  ['Liberation Sans', 'T04/PAXY', 35.7], ['Liberation Sans', '260918', 25.9], ['Liberation Sans', '120 CRT', 30.9], ['Liberation Sans', 'WWWWWW', 43.9],
+  ['DejaVu Sans', '245/MARME', 46.4], ['DejaVu Sans', '985/MWHN', 43.4], ['DejaVu Sans', 'ABCD1234', 41.6], ['DejaVu Sans', 'C-PROVA', 34.4],
+  ['DejaVu Sans', 'T04/PAXY', 36.8], ['DejaVu Sans', '260918', 29.6], ['DejaVu Sans', '120 CRT', 32.3], ['DejaVu Sans', 'WWWWWW', 46.0],
+  ['DejaVu Sans', 'MMMM/WW', 44.7], ['DejaVu Sans', '0000000', 34.6], ['DejaVu Sans', 'T11/PROVA-LUNGO', 73.6],
+];
+
+test('riga grande: la stima della larghezza non è mai sotto la misura vera', () => {
+  for (const [font, text, mm] of MEASURED) assert.ok(bigWidthMm(text, 22) >= mm, `${font} «${text}»: stima ${bigWidthMm(text, 22).toFixed(1)} mm < ${mm} mm`);
+  // Con il carattere scelto da fitText il testo misurato sta nella colonna (misura vera riportata al carattere scelto).
+  for (const [font, text, mm] of MEASURED) {
+    const fit = fitText(text, PICK_COL.code);
+    if (fit.fits) assert.ok(mm / 22 * fit.pt <= PICK_COL.code, `${font} «${text}» a ${fit.pt} pt esce dalla colonna`);
+  }
+});
+
+test('carattere della riga grande: mai a capo, mai sotto 14 pt; «…» solo quando non entra nemmeno a 14 pt', () => {
   assert.equal(fitPt('T01', 42), 30);
-  assert.ok(fitPt('T04/PAX', 42) >= 24 && fitPt('T04/PAX', 42) < 30);
-  assert.ok(fitPt('T04/PAXY', 42) >= 24);
-  assert.ok(fitPt('120 CRT', 37) >= 24);
+  assert.ok(fitPt('T04/PAX', 42) >= 20 && fitPt('T04/PAX', 42) < 30);
+  assert.ok(fitPt('245/MARME', 42) < 22, 'nella revisione a 22 pt usciva dalla colonna');
+  assert.equal(fitText('UN-LOTTO-MOLTO-LUNGO-PROVA', 42).fits, false);
   assert.equal(fitPt('UN-LOTTO-MOLTO-LUNGO-PROVA', 42), 14, 'mai sotto il minimo');
+  assert.equal(fitText('T04/PAXY', 42).fits, true);
+});
+
+const row = (over: Partial<PickRow> = {}): PickRow => ({ lotId: 'l', productId: 'p', code: 'T01', name: 'Cornetto PROVA', lot: '261120', expiry: '20/11/2027', expired: false, firstOfArticle: true, area: 'Cella 1 PROVA', quantity: 6, unit: 'CRT', cartons: 6, loose: 0, title: 'CORNETTO PROVA', ...over });
+
+test('riga del foglio: titolo quando c’è spazio, mai oltre l’altezza', () => {
+  const l = pickRowLayout(row(), false);
+  assert.deepEqual(l.notes, []);
+  assert.ok(l.titleLines >= 1, 'riga semplice: il titolo c’è');
+  assert.ok(l.showInfo);
+  for (const office of [false, true]) for (const expired of [false, true]) for (const code of ['T01', 'T11/PROVA-LUNGO', 'CODICE-PROVA-MOLTO-LUNGO']) for (const lot of ['261120', 'LOTTO-PROVA-123']) {
+    const r = row({ expired, code, lot, olderNote: 'lotto più vecchio già prenotato (ordine 6A120379)', otherTitles: ['PRIMO TITOLO PROVA', 'SECONDO TITOLO PROVA'] });
+    assert.ok(pickRowLayout(r, office).usedMm <= PICK_ROW_CONTENT_MM, `${code} ${lot} scaduto=${expired} ufficio=${office}`);
+  }
+});
+
+test('riga del foglio: testo intero quando c’è «…», tenuto per ultimo', () => {
+  const r = row({ code: 'T11/PROVA-LUNGO', lot: 'LOTTO-PROVA-123', olderNote: 'lotto più vecchio già prenotato (ordine 6A120379)', otherTitles: ['PRIMO TITOLO PROVA', 'SECONDO TITOLO PROVA'] });
+  const l = pickRowLayout(r, false);
+  assert.deepEqual([l.code.fits, l.lot.fits], [false, false]);
+  assert.ok(l.notes.includes('intero: T11/PROVA-LUNGO · LOTTO-PROVA-123'), 'il testo intero resta');
+  assert.ok(!l.notes.some(x => x.startsWith('lotto più vecchio')), 'la nota del lotto più vecchio si toglie prima');
+  assert.equal(l.titleLines, 0, 'il titolo si toglie per primo');
+  assert.equal(pickRowLayout(row(), false).notes.some(x => x.startsWith('intero')), false, 'niente testo intero se entra');
+});
+
+test('riga del foglio: «etichette diverse» resta (anche accorciata) e il titolo si toglie prima', () => {
+  const l = pickRowLayout(row({ otherTitles: ['PRIMO TITOLO DELL’ETICHETTA PROVA MOLTO LUNGO', 'SECONDO TITOLO DELL’ETICHETTA PROVA MOLTO LUNGO'] }), false);
+  assert.ok(l.notes.some(x => x === PICK_OTHER_TITLES_SHORT || x.startsWith('etichette diverse: ')), 'mai tolta quando è l’unica nota');
+  assert.ok(l.usedMm <= PICK_ROW_CONTENT_MM);
+  const short = pickRowLayout(row({ otherTitles: ['A PROVA', 'B PROVA'] }), false);
+  assert.ok(short.notes.includes('etichette diverse: A PROVA / B PROVA'));
+});
+
+test('riga del foglio: lotto scaduto con l’avviso, codice al massimo 24 pt, nota dell’ufficio solo nella sua copia', () => {
+  const r = row({ expired: true, code: 'T11/PROVA-LUNGO', lot: 'LOTTO-PROVA-123' });
+  const cella = pickRowLayout(r, false); const office = pickRowLayout(r, true);
+  assert.ok(cella.code.pt <= 24 && cella.lot.pt <= 24 && cella.amount.pt <= 24);
+  assert.ok(!cella.notes.includes(PICK_EXPIRED_OFFICE) && office.notes.includes(PICK_EXPIRED_OFFICE));
+  assert.ok(cella.notes.includes('intero: T11/PROVA-LUNGO · LOTTO-PROVA-123') && office.notes.includes('intero: T11/PROVA-LUNGO · LOTTO-PROVA-123'));
+  assert.ok(cella.showInfo, 'nella copia della cella c’è posto per l’area');
+  assert.equal(office.showInfo, false, 'nella copia dell’ufficio l’area si toglie prima del testo intero');
+  const shortCode = pickRowLayout(row({ expired: true, code: 'S1' }), true);
+  assert.ok(shortCode.showInfo && shortCode.notes.includes(PICK_EXPIRED_OFFICE), 'codice corto: area e nota dell’ufficio');
 });
 
 /** Ordine senza data (decisione di Teo: la data diventa facoltativa, «Data consigliata»). */

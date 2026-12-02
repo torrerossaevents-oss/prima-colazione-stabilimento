@@ -1285,12 +1285,13 @@ fieldset.field > span { margin-bottom: 2px; }
 .pick-customer { font-size: 18pt; line-height: 1.15; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pick-copy { font-size: 16pt; border: 0.6mm solid #000; padding: 0.5mm 2mm; white-space: nowrap; }
 .pick-delivery { font-size: 24pt; line-height: 1.15; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pick-head-info { display: flex; flex-wrap: wrap; gap: 0 5mm; font-size: 14pt; line-height: 1.15; }
+.pick-head-info { font-size: 14pt; line-height: 1.15; }
+.pick-head-info p { margin: 0; display: flex; flex-wrap: wrap; gap: 0 5mm; }
 .pick-cols { display: grid; grid-template-columns: 22mm minmax(0, 1fr) 33mm; font-size: 14pt; line-height: 1.15; padding: 0.5mm 0; }
 .pick-cols .pick-big { padding: 0 3mm; }
 .pick-cols .pick-big > * { font-size: 14pt !important; }
 .pick-rows { display: flex; flex-direction: column; border-top: 0.8mm solid #000; }
-.pick-row { height: 48.5mm; display: grid; grid-template-columns: 22mm minmax(0, 1fr) 33mm; border: 0.8mm solid #000; border-top-width: 0; overflow: hidden; }
+.pick-row { /* altezza: PICK_ROW_MM in lib/pick-list.ts, scritta sulla riga */ display: grid; grid-template-columns: 22mm minmax(0, 1fr) 33mm; border: 0.8mm solid #000; border-top-width: 0; overflow: hidden; }
 .pick-side .pick-check { flex-wrap: wrap; }
 .pick-side { display: flex; flex-direction: column; gap: 1mm; line-height: 1.15; padding: 1.5mm 2mm; border-right: 0.6mm solid #000; }
 .pick-side.right { border-right: 0; border-left: 0.6mm solid #000; }
@@ -1306,6 +1307,8 @@ fieldset.field > span { margin-bottom: 2px; }
 .pick-older h2 { font-size: 18pt; margin: 3mm 0 1mm; }
 .pick-older table { width: 100%; border-collapse: collapse; margin-top: 2mm; }
 .pick-older th, .pick-older td { border: 0.5mm solid #000; padding: 1mm 1.5mm; font-size: 14pt; text-align: left; vertical-align: top; }
+/* Codice e lotto lunghi senza spazi vanno a capo dove serve, senza allargare la tabella oltre la pagina. */
+.pick-older td:nth-child(1), .pick-older td:nth-child(2) { overflow-wrap: anywhere; }
 .pick-code, .pick-lot, .pick-qty { font-size: 30pt; line-height: 1.1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pick-qty { text-align: right; }
 .pick-info { font-size: 14pt; margin: 0; line-height: 1.2; }
@@ -1322,6 +1325,9 @@ fieldset.field > span { margin-bottom: 2px; }
 .pick-foot { margin-top: 2mm; border: 0.8mm solid #000; padding: 1.5mm 3mm; display: flex; flex-direction: column; gap: 1mm; line-height: 1.15; }
 .pick-foot h2 { font-size: 16pt; margin: 0; }
 .pick-foot-checks { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5mm 6mm; }
+.pick-foot-wide { grid-column: 1 / -1; }
+.pick-foot-head { display: flex; justify-content: space-between; align-items: center; gap: 4mm; }
+.pick-foot .pick-box { width: 6mm; height: 6mm; }
 .pick-foot-line { margin: 0; font-size: 14pt; display: flex; align-items: flex-end; gap: 2mm; flex-wrap: wrap; }
 .pick-foot-checks .pick-foot-line { align-items: center; flex-wrap: nowrap; white-space: nowrap; gap: 3mm; }
 .pick-rule { margin: 0; font-size: 14pt; border-top: 0.6mm solid #000; padding-top: 1mm; }

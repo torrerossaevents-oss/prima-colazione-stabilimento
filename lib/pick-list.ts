@@ -43,7 +43,11 @@ export type OlderLot = { productId: string; code: string; name: string; lot: str
 
 /** Sciolti per unità: unità diverse non si sommano. */
 export type LooseTotal = { unit: string; quantity: number };
-export type PickList = { rows: PickRow[]; totalRows: number; totalCartons: number; loose: LooseTotal[]; olderUnassigned: OlderLot[] };
+/**
+ * Totali del foglio: righe, cartoni e sciolti SOLO delle righe da preparare. Le righe di lotti scaduti (da non
+ * preparare) sono a parte, con la quantità per unità.
+ */
+export type PickList = { rows: PickRow[]; totalRows: number; totalCartons: number; loose: LooseTotal[]; expiredRows: number; expired: LooseTotal[]; olderUnassigned: OlderLot[] };
 
 /** Id corto dell'ordine, come sulla scheda dell'ordine. */
 export const shortOrderId = (id: string) => id.slice(0, 8).toUpperCase();
@@ -79,6 +83,16 @@ export function pickBatch(orders: Order[], tomorrow: string): Order[] {
 
 /** Sciolti del foglio come testo: «6 PZ + 5 KG». */
 export const looseText = (loose: LooseTotal[]) => loose.map(l => `${new Intl.NumberFormat('it-IT').format(l.quantity)} ${l.unit}`).join(' + ');
+const count = (v: number) => new Intl.NumberFormat('it-IT').format(v);
+/** Cartoni e sciolti da preparare: «150 cartoni + 18 PZ sciolti». */
+export function pickCartonsText(list: PickList): string {
+  return `${count(list.totalCartons)} ${list.totalCartons === 1 ? 'cartone' : 'cartoni'}${list.loose.length ? ` + ${looseText(list.loose)} sciolti` : ''}`;
+}
+/** Righe e cartoni da preparare in testa al foglio; con lotti scaduti «(+ 10 CRT di lotti scaduti: non preparare)». */
+export function pickTotalsText(list: PickList): string {
+  const rows = `${count(list.totalRows)} ${list.totalRows === 1 ? 'riga' : 'righe'}${list.expiredRows ? ' da preparare' : ''}`;
+  return `${rows} · ${pickCartonsText(list)}${list.expired.length ? ` (+ ${looseText(list.expired)} di lotti scaduti: non preparare)` : ''}`;
+}
 
 const isCrt = (unit: string) => unit.trim().toUpperCase() === 'CRT';
 /** Ordine «umano» (numeri, maiuscole) con spareggio esatto: T01 e T1 restano due codici diversi. */
@@ -154,8 +168,13 @@ export function pickList(state: State, order: Order, today: string): PickList {
   const firstRow = new Map<string, number>();
   rows.forEach((r, i) => { const key = r.productId || r.lotId; if (r.expiry && !r.expired && !firstRow.has(key)) firstRow.set(key, i); });
   const done: PickRow[] = rows.map((r, i) => ({ ...r, firstOfArticle: firstRow.get(r.productId || r.lotId) === i }));
+  // Totali solo delle righe da preparare; i lotti scaduti si contano a parte (non si preparano).
+  const toPrepare = done.filter(r => !r.expired);
   const loose = new Map<string, number>();
-  for (const r of done) if (r.loose) loose.set(r.unit, (loose.get(r.unit) ?? 0) + r.loose);
+  for (const r of toPrepare) if (r.loose) loose.set(r.unit, (loose.get(r.unit) ?? 0) + r.loose);
+  const expired = new Map<string, number>();
+  for (const r of done) if (r.expired) expired.set(r.unit, (expired.get(r.unit) ?? 0) + r.quantity);
+  const byUnit = (m: Map<string, number>) => [...m].map(([unit, quantity]) => ({ unit, quantity })).sort((a, b) => cmp(a.unit, b.unit));
   // Copia dell'ufficio: lotti presenti dello stesso articolo, non sul foglio, che scadono prima di un lotto ancora da preparare.
   const assigned = new Set(order.lines.filter(l => open(l) > 0).map(l => l.lotId));
   const latest = new Map<string, string>();
@@ -175,7 +194,7 @@ export function pickList(state: State, order: Order, today: string): PickList {
       return { productId: l.productId, code: product?.code ?? '—', name: product?.name ?? 'Articolo non disponibile', lot: l.code, expiry: labelExpiryText(l.expiry), area: l.area, quantity: l.quantity, unit, reason: reasons.join('; ') };
     })
     .sort((a, b) => cmp(a.code, b.code) || a.expiry.split('/').reverse().join('-').localeCompare(b.expiry.split('/').reverse().join('-')) || cmp(a.lot, b.lot) || cmp(a.area, b.area));
-  return { rows: done, totalRows: done.length, totalCartons: done.reduce((t, r) => t + r.cartons, 0), loose: [...loose].map(([unit, quantity]) => ({ unit, quantity })).sort((a, b) => cmp(a.unit, b.unit)), olderUnassigned };
+  return { rows: done, totalRows: toPrepare.length, totalCartons: toPrepare.reduce((t, r) => t + r.cartons, 0), loose: byUnit(loose), expiredRows: done.length - toPrepare.length, expired: byUnit(expired), olderUnassigned };
 }
 
 /** Righe per pagina del foglio (A4 verticale, righe ad altezza fissa) e righe sull'ultima pagina, che ha il controllo finale. */
@@ -215,15 +234,106 @@ export function olderPages(lots: OlderLot[], pageMm = PICK_OLDER_PAGE_MM): Older
   return pages;
 }
 
-/** Stima prudente della larghezza media di un carattere maiuscolo o di una cifra (em). */
-const EM = 0.6; const MM_PER_PT = 0.3528;
+const MM_PER_PT = 0.3528;
+/**
+ * Larghezza prudente (em) di un testo della riga grande: maiuscole, cifre e «/» 0,72 em (M 0,95, W 1,05), minuscole
+ * 0,56, spazio 0,3, altri segni 0,45. Misure di riferimento in tests/pick-list.test.ts: la stima resta sopra la
+ * larghezza vera in Edge (PC reparto), con Arial (Liberation Sans) e con DejaVu Sans, più largo.
+ */
+export function bigEm(text: string): number {
+  return [...text].reduce((t, c) => t + (c === 'W' ? 1.05 : c === 'M' ? 0.95 : /[A-ZÀ-Ý0-9/\\]/.test(c) ? 0.72 : /[a-zà-ÿ]/.test(c) ? 0.56 : c === ' ' ? 0.3 : 0.45), 0);
+}
+/** Larghezza stimata (mm) di un testo della riga grande a `pt`. */
+export const bigWidthMm = (text: string, pt: number) => bigEm(text) * pt * MM_PER_PT;
 /**
  * Carattere (pt) perché un testo stia su una riga sola in una colonna larga `widthMm`: al massimo `max`, al minimo
  * `min`. `fits` è falso se nemmeno al minimo ci sta: allora il foglio mostra «…» e ripete il testo intero sotto.
  */
 export function fitText(text: string, widthMm: number, max = 30, min = 14): { pt: number; fits: boolean } {
-  const chars = Math.max(1, [...text].length);
-  const pt = Math.max(min, Math.min(max, Math.floor(widthMm / (chars * EM * MM_PER_PT))));
-  return { pt, fits: chars * EM * MM_PER_PT * pt <= widthMm };
+  const em = Math.max(0.72, bigEm(text));
+  const pt = Math.max(min, Math.min(max, Math.floor(widthMm / (em * MM_PER_PT))));
+  return { pt, fits: em * MM_PER_PT * pt <= widthMm };
 }
 export function fitPt(text: string, widthMm: number, max = 30, min = 14): number { return fitText(text, widthMm, max, min).pt; }
+
+/**
+ * Riga del foglio ad altezza fissa (mm). Il contenuto ha l'altezza della riga meno il bordo (0,8 mm), i margini
+ * interni (1,5 + 1,5 mm) e 0,2 mm di sicurezza.
+ */
+export const PICK_ROW_MM = 47;
+export const PICK_ROW_CONTENT_MM = PICK_ROW_MM - 4;
+/** Colonne della riga grande (mm): codice, lotto e quantità stanno sempre su una riga, con il carattere che scende se serve. */
+export const PICK_COL = { code: 42, lot: 42, qty: 37 } as const;
+/**
+ * Altezze stimate (mm) dentro la riga: riga grande (30 pt; 24 pt sul lotto scaduto), «SCADE IL» (24 pt), riquadro
+ * del lotto scaduto (16 pt su due righe), una riga a 14 pt, una riga di titolo a 18 pt.
+ */
+export const PICK_LINE_MM = { big: 12, bigExpired: 9.5, when: 9.5, expired: 15, small: 6.1, title: 7.3 } as const;
+export const PICK_EXPIRED_TEXT = 'LOTTO SCADUTO: NON PREPARARE, AVVISA L’UFFICIO';
+export const PICK_EXPIRED_OFFICE = 'Ufficio: annullare il residuo e reinserire l’ordine.';
+export const PICK_OTHER_TITLES_SHORT = 'ETICHETTE DIVERSE';
+
+/** Larghezza stimata (em) di un testo a 14 pt: maiuscole e cifre più larghe (calibrata sugli esempi, con margine per Arial). */
+export function smallEm(text: string): number {
+  return [...text].reduce((t, c) => t + (/[MW]/.test(c) ? 0.9 : /[A-ZÀ-Ý]/.test(c) ? 0.68 : /\d/.test(c) ? 0.6 : /[a-zà-ÿ]/.test(c) ? 0.5 : c === ' ' ? 0.27 : 0.35), 0);
+}
+/** Righe stimate di un testo a 14 pt nella colonna centrale (circa 25,5 em per riga; nell'esempio la colonna ne tiene 25,8). */
+export const smallLines = (text: string) => Math.max(1, Math.ceil(smallEm(text) / 25.5));
+
+export type RowLayout = {
+  qty: string;
+  code: { pt: number; fits: boolean }; lot: { pt: number; fits: boolean }; amount: { pt: number; fits: boolean };
+  /** Area, cartoni e sciolti; `showInfo` falso solo sul lotto scaduto senza spazio. */
+  info: string; showInfo: boolean;
+  /** Note sotto la riga, nell'ordine in cui si stampano. */
+  notes: string[];
+  titleText: string; titleLines: number;
+  /** Altezza stimata del contenuto (mm), titolo compreso: mai oltre `PICK_ROW_CONTENT_MM`. */
+  usedMm: number;
+};
+
+type Slot = 'others' | 'older' | 'info' | 'whole';
+
+/**
+ * Cosa entra in una riga del foglio. Con poco spazio si toglie prima il titolo, poi «etichette diverse» (prima
+ * accorciata in «ETICHETTE DIVERSE»), poi la nota del lotto più vecchio (la copia dell'ufficio lo elenca comunque)
+ * e per ultimo il testo intero di codice, lotto o quantità che non entrano nella colonna. Sul lotto scaduto, che
+ * non si prepara, anche l'area si toglie prima del testo intero. Mai la nota dell'ufficio sul lotto scaduto e il
+ * nome del gestionale.
+ */
+export function pickRowLayout(row: PickRow, office: boolean): RowLayout {
+  const split = row.unit.trim().toUpperCase() !== 'CRT' && (row.cartons > 0 || row.loose > 0);
+  const qty = `${count(row.quantity)} ${row.unit}`.trim();
+  // Lotto scaduto: codice, lotto e quantità al massimo a 24 pt per lasciare spazio all'avviso.
+  const max = row.expired ? 24 : 30;
+  const code = fitText(row.code, PICK_COL.code, max); const lot = fitText(row.lot, PICK_COL.lot, max); const amount = fitText(qty, PICK_COL.qty, max);
+  const info = [row.area ? `Area ${row.area}` : '', split ? `${count(row.cartons)} cartoni${row.loose ? ` + ${count(row.loose)} ${row.unit} sciolti` : ''}` : ''].filter(Boolean).join(' · ');
+  // Testo intero di quello che non entra nella colonna (con «…»), su una riga.
+  const whole = [!code.fits ? row.code : '', !lot.fits ? row.lot : '', !amount.fits ? qty : ''].filter(Boolean).join(' · ');
+  const officeNote = row.expired && office ? PICK_EXPIRED_OFFICE : '';
+  const others = row.otherTitles ? `etichette diverse: ${row.otherTitles.join(' / ')}` : '';
+  const wholeNote = whole ? `intero: ${whole}` : '';
+  // Testi che si possono togliere, ognuno con le sue versioni dalla più lunga: si accorcia o si toglie dal primo.
+  const slots: { key: Slot; versions: string[] }[] = [
+    { key: 'others', versions: others ? [others, PICK_OTHER_TITLES_SHORT] : [] },
+    { key: 'older', versions: row.olderNote ? [row.olderNote] : [] },
+    ...(row.expired ? [{ key: 'info' as const, versions: info ? [info] : [] }] : []),
+    { key: 'whole', versions: wholeNote ? [wholeNote] : [] },
+  ];
+  const height = (texts: string[]) => texts.filter(Boolean).reduce((t, x) => t + smallLines(x) * PICK_LINE_MM.small, 0);
+  const fixed = (row.expired ? PICK_LINE_MM.bigExpired + PICK_LINE_MM.expired : PICK_LINE_MM.big + PICK_LINE_MM.when)
+    + height(row.expired ? [officeNote] : [info]) + PICK_LINE_MM.small;
+  const current = () => slots.map(slot => slot.versions[0] ?? '');
+  while (fixed + height(current()) > PICK_ROW_CONTENT_MM) {
+    const slot = slots.find(x => x.versions.length);
+    if (!slot) break;
+    slot.versions.shift();
+  }
+  const kept = (key: Slot) => slots.find(x => x.key === key)?.versions[0] ?? '';
+  const showInfo = row.expired ? Boolean(kept('info')) : Boolean(info);
+  const notes = [kept('whole'), officeNote, kept('older'), kept('others')].filter(Boolean);
+  const titleText = row.title ?? (row.uncertainTitles ? `titolo non certo: ${row.uncertainTitles.join(' / ')}` : 'Titolo dell’etichetta non nel catalogo');
+  const usedNoTitle = fixed + height(current());
+  const titleLines = Math.max(0, Math.min(2, Math.floor((PICK_ROW_CONTENT_MM - usedNoTitle) / PICK_LINE_MM.title)));
+  return { qty, code, lot, amount, info, showInfo, notes, titleText, titleLines, usedMm: usedNoTitle + titleLines * PICK_LINE_MM.title };
+}
