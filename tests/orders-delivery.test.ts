@@ -1,7 +1,7 @@
 /** Ordini: consegna o ritiro, cliente dall'anagrafica, nuovo o scritto a mano (02/12/2026). Solo dati inventati, con «PROVA». */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyAction, initialState, orderDeliveryText, orderSearchText, validateState, DELIVERY_NAMES, type Action, type State } from '../lib/domain.ts';
+import { applyAction, initialState, orderDateText, orderDeliveryText, orderSearchText, validateState, DELIVERY_NAMES, type Action, type State } from '../lib/domain.ts';
 import { orderRow } from '../lib/archive.ts';
 import { buildTrialState } from '../lib/trial.ts';
 import { customerOptionLabel, customerPickList, emptyOrderHead, orderHeadInput, orderHeadProblem, MANUAL_ADDRESS } from '../lib/order-head.ts';
@@ -181,4 +181,76 @@ test('senza cliente o senza «ritira / consegniamo noi» l’ordine non si crea 
   // Server: senza cliente (né anagrafica né scritto a mano) e senza scelta, niente ordine.
   assert.throws(() => act(s, { type: 'order.create', order: { delivery: 'ritira', date: '2026-12-03', lines: lines(s) } }), /Cliente/);
   assert.throws(() => act(s, { type: 'order.create', order: { customerId: c.id, date: '2026-12-03', lines: lines(s) } }), /ritira il cliente/);
+});
+
+// Data consigliata facoltativa (decisione di Teo del 02/12/2026): «Nessuna data al momento … potremmo mettere una data consigliata».
+function dated(): State {
+  let s = act(initialState(), { type: 'product.add', product: { code: 'T02', name: 'Crostata PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
+  const productId = s.products[0].id;
+  s = act(s, { type: 'lot.receive', lot: { productId, code: 'L-PRIMA', expiry: '2026-12-09', area: 'Cella PROVA', quantity: 5 } });
+  s = act(s, { type: 'lot.receive', lot: { productId, code: 'L-GIORNO', expiry: '2026-12-10', area: 'Cella PROVA', quantity: 5 } });
+  return s;
+}
+const codesOf = (s: State) => s.orders.at(-1)!.lines.map(l => s.lots.find(x => x.id === l.lotId)!.code);
+
+test('data consigliata facoltativa: un ordine senza data si crea, si rilegge e vale come oggi', () => {
+  const s = dated();
+  const next = act(s, { type: 'order.create', order: { customer: 'Bar PROVA', delivery: 'ritira', lines: [{ productId: s.products[0].id, quantity: 6 }] } });
+  const o = next.orders.at(-1)!;
+  assert.equal('date' in o, false, 'campo assente, non vuoto');
+  assert.deepEqual(codesOf(next), ['L-PRIMA', 'L-GIORNO'], 'senza data: lotti validi oggi, prima quello che scade prima');
+  assert.equal(orderDateText(o), 'Senza data');
+  assert.match(orderSearchText(o), /Senza data/);
+  validateState(next);
+  validateState(JSON.parse(JSON.stringify(next)) as State);
+  assert.equal(act(s, { type: 'order.create', order: { customer: 'Bar PROVA', delivery: 'ritira', date: '', lines: [{ productId: s.products[0].id, quantity: 1 }] } }).orders.at(-1)!.date, undefined, 'data vuota = senza data');
+  assert.throws(() => validateState({ ...next, orders: [{ ...o, date: '' }] }), /data di un ordine/);
+});
+
+test('con la data consigliata: escluso il lotto che scade il giorno prima, incluso quello che scade quel giorno', () => {
+  const s = dated(); const productId = s.products[0].id;
+  const next = act(s, { type: 'order.create', order: { customer: 'Bar PROVA', delivery: 'ritira', date: '2026-12-10', lines: [{ productId, quantity: 5 }] } });
+  assert.deepEqual(codesOf(next), ['L-GIORNO']);
+  assert.equal(next.orders.at(-1)!.date, '2026-12-10');
+  assert.match(next.audit.at(-1)!.detail, /Data consigliata 10\/12\/2026/);
+  assert.throws(() => act(s, { type: 'order.create', order: { customer: 'Bar PROVA', delivery: 'ritira', date: '2026-12-10', lines: [{ productId, quantity: 6 }] } }),
+    /disponibili solo 5 CRT \(esclusi scaduti, bloccati e prenotati; altri 5 CRT scadono prima della data consigliata 10\/12\/2026\)/);
+  // Un lotto senza scadenza vale sempre.
+  let pack = act(s, { type: 'product.add', product: { code: 'IMB-PROVA', name: 'Vassoio PROVA', kind: 'packaging', unit: 'PZ', unitsPerBox: 1, minStock: 0 } });
+  const packId = pack.products.find(p => p.code === 'IMB-PROVA')!.id;
+  pack = act(pack, { type: 'lot.receive', lot: { productId: packId, code: 'L-SENZA', expiry: '', area: 'Cella PROVA', quantity: 3 } });
+  assert.deepEqual(codesOf(act(pack, { type: 'order.create', order: { customer: 'Bar PROVA', delivery: 'ritira', date: '2026-12-31', lines: [{ productId: packId, quantity: 3 }] } })), ['L-SENZA']);
+  assert.throws(() => act(s, { type: 'order.create', order: { customer: 'Bar PROVA', delivery: 'ritira', date: '2026-02-30', lines: [{ productId, quantity: 1 }] } }), /Data consigliata: data non valida/);
+});
+
+test('ordini di prima (con la data) e archivio di un ordine senza data', () => {
+  const s = dated(); const productId = s.products[0].id;
+  const old = { id: 'ord-prima', customer: 'Bar di prima PROVA', destination: 'Via del Passato 1', date: '2026-11-20', status: 'reserved' as const, lines: [], documents: [] };
+  validateState({ ...s, orders: [old] });
+  assert.equal(orderDateText(old), 'Data consigliata 20/11/2026');
+  let next = act(s, { type: 'order.create', order: { customer: 'Bar PROVA', delivery: 'ritira', lines: [{ productId, quantity: 1 }] } });
+  next = act(next, { type: 'order.cancel', orderId: next.orders.at(-1)!.id });
+  const row = orderRow(next.orders.at(-1)!);
+  assert.match(row.day, /^\d{4}-\d{2}-\d{2}$/, 'giorno dall’annullamento');
+  assert.match(row.search, /senza data/);
+});
+
+test('backup di prima (ordine con data, senza consegna) ripristinato e letto', async () => {
+  const { commit, readWorkspace } = await import('../lib/server/workspace.ts');
+  const { exportBackup, restoreBackup, digestOf } = await import('../lib/server/backup.ts');
+  const source = await sqliteDb(); const target = await sqliteDb();
+  try {
+    setEnv(source.db);
+    const r = await commit(source.db, { action: { type: 'product.add', product: { code: 'T03', name: 'Treccia PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } }, expectedVersion: 0, requestId: 'prima-0', actor: 'admin-prova' });
+    assert.ok(r.ok);
+    const backup = await exportBackup(source.db);
+    const payload = JSON.parse(backup.data.workspace!.payload) as State;
+    payload.orders.push({ id: 'ord-prima', customer: 'Bar di prima PROVA', destination: 'Via del Passato 1', date: '2026-11-20', status: 'cancelled', lines: [], documents: [], closedAt: '2026-11-21T08:00:00.000Z' });
+    backup.data.workspace!.payload = JSON.stringify(payload);
+    backup.digest = await digestOf(backup.data);
+    setEnv(target.db);
+    await restoreBackup(target.db, JSON.parse(JSON.stringify(backup)));
+    const { state } = await readWorkspace(target.db);
+    assert.deepEqual(state.orders.map(o => [o.customer, o.destination, o.date, o.delivery]), [['Bar di prima PROVA', 'Via del Passato 1', '2026-11-20', undefined]]);
+  } finally { source.close(); target.close(); }
 });

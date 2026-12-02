@@ -298,6 +298,7 @@ log('anagrafica clienti: nuovo cliente con errore corretto senza perdere i dati,
   await d.getByText('Di solito: la consegniamo noi.').waitFor();
   assert.equal(await d.getByRole('radio', { name: 'La consegniamo noi' }).isChecked(), false, 'niente proposto');
   assert.equal(await d.getByRole('radio', { name: 'Ritira il cliente (a suo carico)' }).isChecked(), false, 'niente proposto');
+  assert.equal(await d.getByLabel('Data consigliata (facoltativa)').inputValue(), '', 'data consigliata facoltativa, vuota (Teo, 02/12/2026)');
   await d.locator('.order-row select').first().selectOption({ index: 1 }); await d.getByLabel('Quantità da prenotare').fill('1');
   const before = (await trialState()).orders.length;
   await d.getByRole('button', { name: 'Conferma e prenota' }).click(); await page.waitForTimeout(300);
@@ -315,6 +316,7 @@ log('anagrafica clienti: nuovo cliente con errore corretto senza perdere i dati,
   await page.getByText('Ordine prenotato · la consegniamo noi').first().waitFor();
   const orderCard = page.locator('article.oc').filter({ hasText: '9001 · Bar Centrale PROVA' }).filter({ hasText: 'Segna pronto' });
   await orderCard.getByText('La consegniamo noi: Via Roma 1 (prova)').waitFor();
+  await orderCard.getByText('Senza data').first().waitFor();
   assert.ok((await trialState()).orders.some(o => o.customerCode === '9001' && o.customer === 'Bar Centrale PROVA' && o.delivery === 'noi' && o.deliveryAddress === 'Via Roma 1 (prova)' && o.status === 'reserved'), 'ordine di prova salvato con cliente, consegna e indirizzo');
   await page.keyboard.press('Control+k');
   await page.getByRole('option', { name: /Esci dalla modalità prova/ }).click();

@@ -111,8 +111,8 @@ export function buildTrialState(now: Date = new Date()): State {
       const run0 = state.sessions.filter(x => x.day === day && x.status === 'closed')[0];
       if (run0) run({ type: 'production.adjust', sessionId: run0.id, delta: 2, reason: 'Due cartoni non letti dalla fotocellula (prova)', responsible: 'Ufficio PROVA' }, at(day, 1020));
     }
-    // Ordine aperto di un cliente che ritira (a suo carico): niente indirizzo.
-    if (d === 5) run({ type: 'order.create', order: { customerId: state.customers!.find(c => c.code === '9003')!.id, delivery: 'ritira', date: addDays(day, 1), lines: [{ lotId: lotOf('00124', 10).id, quantity: 10 }] } }, at(day, 950));
+    // Ordine aperto di un cliente che ritira (a suo carico): niente indirizzo e niente data consigliata (facoltativa).
+    if (d === 5) run({ type: 'order.create', order: { customerId: state.customers!.find(c => c.code === '9003')!.id, delivery: 'ritira', lines: [{ lotId: lotOf('00124', 10).id, quantity: 10 }] } }, at(day, 950));
   }
 
   // Today: one closed run if the morning has passed, then an open one to advance with the simulated counter.

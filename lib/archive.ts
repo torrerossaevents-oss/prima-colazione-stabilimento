@@ -16,7 +16,8 @@ export const lotRef = (productId: string, code: string) => `${productId}|${code}
 
 function orderLastDay(order: Order): string {
   const stamps = [order.closedAt, ...order.documents.map(d => d.at)].filter(Boolean) as string[];
-  if (!stamps.length) return order.date;
+  // Un ordine archiviato è chiuso, quindi ha closedAt; la data consigliata è facoltativa (Teo, 02/12/2026).
+  if (!stamps.length) return order.date ?? todayRome();
   return todayRome(stamps.sort().at(-1)!);
 }
 

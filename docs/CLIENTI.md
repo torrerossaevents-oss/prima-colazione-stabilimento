@@ -124,6 +124,11 @@ Decisioni di Teo del 02/12/2026: «per il ritira lui o consegnamo noi mettimi la
 - L'ordine tiene id, codice e nome del cliente com'erano al momento dell'ordine: si legge anche se poi il cliente cambia o viene disattivato.
 - Sulla scheda dell'ordine, nella ricerca degli ordini, nella ricerca rapida (Ctrl K) e nell'archivio compaiono codice cliente, consegna o ritiro e indirizzo.
 - Gli ordini di prima hanno solo il testo «Destinazione»: si leggono come «Destinazione (scritta a mano): …».
+- **Data consigliata, facoltativa** (decisione di Teo del 02/12/2026: «Nessuna data al momento poi piu avanti quanto è tutto in lienea capiamo cosa fare . sicuramente potremmo mettere una data consigliata che ne pensi ?», poi sulla proposta «Sì, va bene»). Il campo si chiama «Data consigliata (facoltativa)»: il giorno vero lo decide il magazziniere.
+  - Senza data i lotti assegnati sono quelli validi oggi, come prima.
+  - Con la data si assegnano solo lotti che scadono quel giorno o dopo, o senza scadenza: un lotto che scade il giorno prima è escluso, uno che scade quel giorno è incluso. Il messaggio «disponibili solo …» dice anche quante unità scadono prima della data consigliata, e l'anteprima dei lotti nella finestra segue la stessa regola.
+  - Scheda e ricerca: «Data consigliata gg/mm» oppure «Senza data». In elenco prima gli ordini con la data, per data, poi quelli senza data nell'ordine in cui sono stati creati. Un ordine senza data non è mai «in ritardo».
+  - Gli ordini di prima hanno tutti una data e restano validi; nello stato un ordine senza data non ha il campo `date`.
 
 ## Backup
 
