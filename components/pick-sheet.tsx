@@ -5,18 +5,25 @@
  */
 import { Fragment } from 'react';
 import type { Order, State } from '../lib/domain';
-import { PICK_OLDER_PER_PAGE, pickDelivery, pickList, pickPages, shortOrderId, type OlderLot, type PickList, type PickRow } from '../lib/pick-list';
+import { fitPt, PICK_OLDER_PER_PAGE, pickDelivery, pickList, pickPages, shortOrderId, type OlderLot, type PickList, type PickRow } from '../lib/pick-list';
 
 const n = (v: number) => new Intl.NumberFormat('it-IT').format(v);
 const longDay = (d: string) => new Intl.DateTimeFormat('it-IT', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Rome' }).format(new Date(d + 'T12:00:00Z'));
 const stamp = (iso: string) => new Intl.DateTimeFormat('it-IT', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Rome' }).format(new Date(iso)).replace(', ', ' alle ');
-/** Testi lunghi in una riga a misura fissa: carattere più piccolo, mai tagliati. */
-const sizeClass = (text: string) => text.length > 14 ? ' xlong' : text.length > 8 ? ' long' : '';
+/** Colonne della riga grande (mm): codice, lotto e quantità stanno sempre su una riga, con il carattere che scende se serve. */
+const COL = { code: 42, lot: 42, qty: 37 } as const;
+const fit = (text: string, width: number) => ({ fontSize: `${fitPt(text, width)}pt` });
 const cartonsText = (list: PickList) => `${n(list.totalCartons)} ${list.totalCartons === 1 ? 'cartone' : 'cartoni'}${list.totalLoose ? ` + ${n(list.totalLoose)} sciolti` : ''}`;
 const Box = ({ label }: { label: string }) => <span className="pick-check"><span className="pick-box" aria-hidden="true"/>{label}</span>;
 
 function Row({ row, index, total }: { row: PickRow; index: number; total: number }) {
   const split = row.unit.trim().toUpperCase() !== 'CRT' && (row.cartons > 0 || row.loose > 0);
+  const qty = `${n(row.quantity)} ${row.unit}`.trim();
+  // Area, cartoni e pezzi sciolti, scadenza sul cartone: la riga che non si taglia (va a capo se serve).
+  const info = [row.area ? `Area ${row.area}` : '', split ? `${n(row.cartons)} cartoni${row.loose ? ` + ${n(row.loose)} ${row.unit} sciolti` : ''}` : '', row.cartonExpiry ? `sul cartone: ${row.cartonExpiry.join(', ')}` : ''].filter(Boolean).join(' · ');
+  const notes = [row.olderNote, row.otherTitles ? `etichette diverse: ${row.otherTitles.join(' / ')}` : ''].filter((x): x is string => Boolean(x));
+  // Altezza fissa della riga: con note o un'informazione lunga il titolo sta su una riga sola.
+  const titleOne = notes.length > 0 || info.length > 60;
   return <div className="pick-row">
     <div className="pick-side">
       <span className="pick-rown">riga {index + 1} di {total}</span>
@@ -25,18 +32,18 @@ function Row({ row, index, total }: { row: PickRow; index: number; total: number
     </div>
     <div className="pick-main">
       <div className="pick-big">
-        <span className={'pick-code' + sizeClass(row.code)}>{row.code}</span>
-        <span className={'pick-lot' + sizeClass(row.lot)}>{row.lot}</span>
-        <span className="pick-qty">{n(row.quantity)} {row.unit}</span>
+        <span className="pick-code" style={fit(row.code, COL.code)}>{row.code}</span>
+        <span className="pick-lot" style={fit(row.lot, COL.lot)}>{row.lot}</span>
+        <span className="pick-qty" style={fit(qty, COL.qty)}>{qty}</span>
       </div>
       <div className="pick-when">
         {row.firstOfArticle && <span className="pick-first">SCADE PRIMA</span>}
         <span className="pick-exp">{row.expiry ? `SCADE IL ${row.expiry}` : 'SENZA SCADENZA'}</span>
       </div>
-      {row.cartonExpiry && <p className="pick-sub">sul cartone: {row.cartonExpiry}</p>}
-      {row.title ? <p className={'pick-title' + (row.cartonExpiry && row.olderNote ? ' one' : '')}>{row.title}</p> : <p className="pick-title none">Titolo dell’etichetta non nel catalogo</p>}
-      <p className="pick-sub">{row.name}{split ? ` · ${n(row.cartons)} cartoni${row.loose ? ` + ${n(row.loose)} ${row.unit} sciolti` : ''}` : ''}{row.area ? ` · Area ${row.area}` : ''}</p>
-      {row.olderNote && <p className="pick-sub pick-note">{row.olderNote}</p>}
+      {row.title ? <p className={'pick-title' + (titleOne ? ' one' : '')}>{row.title}</p> : <p className="pick-title none">Titolo dell’etichetta non nel catalogo</p>}
+      {info && <p className="pick-info">{info}</p>}
+      {notes.map(note => <p key={note} className="pick-info">{note}</p>)}
+      <p className="pick-sub">{row.name}</p>
     </div>
     <div className="pick-side right">
       <Box label="CONTROLLO"/>
@@ -101,11 +108,9 @@ export function PickSheet({ state, order, today, printedAt, copy }: { state: Sta
     <div className="pick-cols" aria-hidden="true"><span/><span className="pick-big"><span className="pick-code">CODICE</span><span className="pick-lot">LOTTO</span><span className="pick-qty">QUANTITÀ</span></span><span/></div>
     <div className="pick-rows">{rows.map(i => <Row key={list.rows[i].lotId} row={list.rows[i]} index={i} total={list.rows.length}/>)}</div>
     {p === pages.length - 1 && <Footer list={list}/>}
-    <p className="pick-pageno">Ordine {shortOrderId(order.id)} · {copy} · pag. {p + 1} di {total}</p>
   </section>)}{olderPages.map((lots, k) => <section key={'older' + k} className="pick-page" aria-label={`${copy}, pagina ${pages.length + k + 1} di ${total}`}>
     <Head order={order} list={list} copy={copy} printedAt={printedAt} page={pages.length + k + 1} pages={total}/>
     <OlderTable lots={lots}/>
-    <p className="pick-pageno">Ordine {shortOrderId(order.id)} · {copy} · pag. {pages.length + k + 1} di {total}</p>
   </section>)}</>;
 }
 

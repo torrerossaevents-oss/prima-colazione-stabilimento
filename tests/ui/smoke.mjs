@@ -73,6 +73,9 @@ const pickText = await page.locator('.pick-print').textContent();
 for (const t of ['COPIA CELLA', 'COPIA UFFICIO', 'Cliente fittizio', 'Destinazione fittizia', 'pag. 1 di 1', 'riga 1 di 1', 'SCADE PRIMA', 'SCADE IL 31/12/2099', 'CERCA IL LOTTO CHE SCADE PRIMA', 'IL LOTTO LO DECIDE IL FOGLIO', 'Controllo finale', '30 CRT'])
   assert.ok(pickText.includes(t), `foglio di preparazione: «${t}»`);
 assert.equal(await page.locator('.pick-print .pick-page').count(), 2, 'una pagina per copia');
+await page.emulateMedia({ media: 'print' });
+assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.pick-print .pick-page, .pick-print .pick-row')].filter(el => el.scrollHeight > el.clientHeight).map(el => el.className)), [], 'in stampa ogni pagina e ogni riga stanno nella loro altezza');
+await page.emulateMedia({ media: 'screen' });
 assert.equal(await page.locator('.pick-print .pick-foot').count(), 2, 'controllo finale sull’ultima pagina di ogni copia');
 await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
 await page.locator('.pick-print').waitFor({ state: 'detached' });
