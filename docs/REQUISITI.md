@@ -22,7 +22,7 @@ Dal 9 novembre 2026 il catalogo prevede anche categoria commerciale e tre listin
 | --- | --- |
 | Ricezione o inventario iniziale | Aumenta il fisico della quantità effettivamente contata |
 | Prenotazione di un ordine | Riduce il disponibile, non il fisico |
-| Preparazione | Mantiene il fisico e l'impegno |
+| Preparazione (pronto con le quantità di ogni uscita, dal 02/12/2026) | Mantiene il fisico e l'impegno; la partenza scarica solo quello che è pronto |
 | Partenza con riferimento documento | Riduce il fisico e chiude l'impegno della quantità partita |
 | Partenza parziale | Conserva il residuo da consegnare |
 | Annullamento del residuo | Libera soltanto la quantità non partita |
