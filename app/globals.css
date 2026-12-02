@@ -1254,6 +1254,47 @@ fieldset.field > span { margin-bottom: 2px; }
 .stock-lot-list li.expired { opacity: .7; }
 .stock-lot-code { display: inline-flex; align-items: center; gap: 8px; min-width: 160px; font-size: 15px; }
 @media (pointer: coarse) { .stock-toggle { min-height: 44px; } }
+.stock-note { margin: 0 0 10px; color: #000; }
+
+/* Ordini e disponibilità (pagina Produzione): righe come la giacenza per prodotto, testo nero 400. */
+.order-demand { margin-top: 24px; }
+.order-demand .panel-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.demand-intro { margin: 0 0 14px; color: #000; font-size: 15px; line-height: 1.5; }
+.demand-empty { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; color: #000; }
+.demand-printed { display: none; margin: 4px 0 0; color: #000; font-size: 13px; }
+.demand-table td, .demand-table th { vertical-align: top; color: #000; font-weight: 400; }
+.demand-name { display: inline-flex; align-items: center; min-height: 40px; padding-left: 26px; font-size: 15px; }
+.demand-box { display: block; font-size: 13px; color: #000; }
+.demand-warnings { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: 14px; line-height: 1.45; color: #000; }
+.demand-warnings .button { margin-top: 4px; }
+.demand-row.open td { background: var(--primary-soft); }
+.demand-orders td { padding: 0 !important; background: var(--paper-2); }
+.demand-orders.print-only-row { display: none; }
+.demand-order-list { margin: 0; padding: 6px 14px 10px 40px; list-style: none; display: flex; flex-direction: column; }
+.demand-order-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 14px; color: #000; }
+.demand-order-list li:last-child { border-bottom: 0; }
+.demand-order-head, .demand-order-lots { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
+.demand-order-lots { flex-basis: 100%; }
+@media (pointer: coarse) { .demand-name { min-height: 44px; } }
+@media (max-width: 760px) {
+  .demand-table thead { display: none; }
+  .demand-table, .demand-table tbody, .demand-table tr, .demand-table td { display: block; width: 100%; }
+  .demand-table tr.demand-row { padding: 8px 0; border-bottom: 1px solid var(--line); }
+  .demand-table td { border: 0; padding: 4px 8px; text-align: left; }
+  .demand-table td[data-label]::before { content: attr(data-label); display: block; font-size: 13px; }
+  .demand-order-list { padding-left: 14px; }
+}
+@page demand { size: A4 portrait; margin: 12mm; }
+@media print {
+  .printing-demand .page-content > *:not(.order-demand) { display: none !important; }
+  .printing-demand .order-demand { page: demand; break-inside: auto; margin: 0; border: 0; box-shadow: none; }
+  .printing-demand .order-demand .demand-printed { display: block; }
+  .printing-demand .order-demand .demand-orders.print-only-row { display: table-row; }
+  .printing-demand .order-demand .button, .printing-demand .order-demand .stock-toggle svg { display: none !important; }
+  .printing-demand .order-demand .demand-row.open td, .printing-demand .order-demand .demand-orders td { background: #fff; }
+  .printing-demand .order-demand .chip { border: 1px solid #000; background: #fff; }
+  .printing-demand .order-demand tr { break-inside: avoid; }
+}
 /* Inventario iniziale da Excel: stessa finestra dell'importazione del catalogo, testo nero 400. */
 .inventory-import .inventory-body { padding: 0 22px 16px; }
 .inventory-import .inventory-body > .catalog-error { margin: 14px 0 0; }
