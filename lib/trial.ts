@@ -101,7 +101,8 @@ export function buildTrialState(now: Date = new Date()): State {
     run({ type: 'lot.consume', lotId: lotOf('MP-FAR0', 4).id, quantity: 4, reason: 'Impasti del giorno (prova)', responsible: operators[d % 2] }, at(day, 350));
     plans[d % plans.length].forEach((r, i) => produce(day, r, i, true, (d + i) % 4 === 1 ? 1 + (d % 2) : 0));
     if (d === 3) {
-      run({ type: 'order.create', order: { customer: 'Bar Centrale PROVA', destination: 'Via Roma 1 (prova)', date: day, lines: [{ lotId: lotOf('00123', 30).id, quantity: 30 }, { lotId: lotOf('00210', 12).id, quantity: 12 }] } }, at(day, 930));
+      const bar = state.customers!.find(c => c.code === '9001')!;
+      run({ type: 'order.create', order: { customerId: bar.id, delivery: 'noi', deliveryAddressId: bar.addresses[0].id, date: day, lines: [{ lotId: lotOf('00123', 30).id, quantity: 30 }, { lotId: lotOf('00210', 12).id, quantity: 12 }] } }, at(day, 930));
       const order = state.orders.at(-1)!;
       run({ type: 'order.prepare', orderId: order.id }, at(day, 960));
       run({ type: 'order.dispatch', orderId: order.id, documentRef: 'DDT PROVA 101' }, at(day, 1000));
@@ -110,7 +111,8 @@ export function buildTrialState(now: Date = new Date()): State {
       const run0 = state.sessions.filter(x => x.day === day && x.status === 'closed')[0];
       if (run0) run({ type: 'production.adjust', sessionId: run0.id, delta: 2, reason: 'Due cartoni non letti dalla fotocellula (prova)', responsible: 'Ufficio PROVA' }, at(day, 1020));
     }
-    if (d === 5) run({ type: 'order.create', order: { customer: 'Pasticceria Sole PROVA', destination: 'Piazza Garibaldi 3 (prova)', date: addDays(day, 1), lines: [{ lotId: lotOf('00124', 10).id, quantity: 10 }] } }, at(day, 950));
+    // Ordine aperto di un cliente che ritira (a suo carico): niente indirizzo e niente data consigliata (facoltativa).
+    if (d === 5) run({ type: 'order.create', order: { customerId: state.customers!.find(c => c.code === '9003')!.id, delivery: 'ritira', lines: [{ lotId: lotOf('00124', 10).id, quantity: 10 }] } }, at(day, 950));
   }
 
   // Today: one closed run if the morning has passed, then an open one to advance with the simulated counter.

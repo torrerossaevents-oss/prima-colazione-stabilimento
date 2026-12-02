@@ -4,7 +4,7 @@
  * cartone, il lotto deciso dal gestionale (FEFO) e le quantità. Nessun cambio a stato, regole o API.
  * Decisione di Teo: «è importante che gli diamo da cercare il lotto che scade prima».
  */
-import { activeOrder, labelExpiryText, labelsFor, stockIndex, type Lot, type Order, type Session, type State } from './domain.ts';
+import { activeOrder, labelExpiryText, labelsFor, orderDateText, stockIndex, type Lot, type Order, type Session, type State } from './domain.ts';
 
 export type PickRow = {
   lotId: string;
@@ -53,31 +53,25 @@ export type PickList = { rows: PickRow[]; totalRows: number; totalCartons: numbe
 export const shortOrderId = (id: string) => id.slice(0, 8).toUpperCase();
 
 /**
- * Consegna o ritiro, in grande sul foglio. Finché l'ordine non ha la scelta «La consegniamo noi / Ritira il
- * cliente» (decisione di Teo: scelta esplicita su ogni ordine, PR a parte) il foglio mostra la destinazione: si cambia solo qui.
+ * Consegna o ritiro, in grande sul foglio e sul cartello (decisione di Teo: scelta esplicita su ogni ordine, PR 51).
+ * `mode` è «CONSEGNIAMO NOI» o «RITIRA IL CLIENTE»; `address` l'indirizzo di consegna. Gli ordini di prima, senza
+ * la scelta, non hanno `mode` e mostrano la destinazione scritta allora.
  */
-export function pickDelivery(order: Order): string { return order.destination; }
+export function pickDelivery(order: Order): { mode: string; address: string } {
+  if (order.delivery === 'ritira') return { mode: 'RITIRA IL CLIENTE', address: '' };
+  if (order.delivery === 'noi') return { mode: 'CONSEGNIAMO NOI', address: order.deliveryAddress ?? order.destination };
+  return { mode: '', address: order.destination };
+}
 
-/**
- * Data dell'ordine (decisione di Teo: «Data consigliata», facoltativa; il giorno vero lo sceglie il magazziniere).
- * Letta così compila sia con `date` obbligatoria sia con `date` facoltativa.
- */
-export function orderDate(order: Order): string | undefined {
-  const value = (order as { date?: unknown }).date;
-  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : undefined;
-}
-/** Testo della data sul foglio e sul cartello: «Data consigliata: gg/mm» oppure «Senza data». */
-export function pickDateText(order: Order): string {
-  const day = orderDate(order);
-  return day ? `Data consigliata: ${day.slice(8, 10)}/${day.slice(5, 7)}` : 'Senza data';
-}
+/** Data dell'ordine sul foglio e sul cartello, con l'aiuto della PR 51: «Data consigliata gg/mm/aaaa» oppure «Senza data». */
+export const pickDateText = (order: Order) => orderDateText(order);
 /**
  * Ordini di «Stampa fogli di oggi, domani e senza data»: da preparare, con data fino a domani (anche in ritardo)
  * oppure senza data. Prima quelli con la data (dalla più vicina), poi quelli senza; a parità per cliente.
  */
 export function pickBatch(orders: Order[], tomorrow: string): Order[] {
-  const key = (o: Order) => orderDate(o) ?? '9999-12-31';
-  return orders.filter(o => o.status === 'reserved' && (!orderDate(o) || orderDate(o)! <= tomorrow))
+  const key = (o: Order) => o.date || '9999-12-31';
+  return orders.filter(o => o.status === 'reserved' && (!o.date || o.date <= tomorrow))
     .sort((a, b) => key(a).localeCompare(key(b)) || a.customer.localeCompare(b.customer, 'it'));
 }
 

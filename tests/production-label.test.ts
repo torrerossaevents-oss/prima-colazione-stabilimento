@@ -104,7 +104,7 @@ test('rettifica dei cartoni: solo amministrazione, con causale e responsabile, a
   s = act(s, { type: 'production.adjust', sessionId: id, delta: -6, reason: 'Riconteggio in cella', responsible: 'Ufficio' });
   assert.equal(s.sessions[0].cartons, 50); assert.equal(s.lots[0].quantity, 50); assert.equal(s.sessions[0].corrections!.length, 2);
   // Merce già prenotata non si può togliere con una rettifica di produzione.
-  s = act(s, { type: 'order.create', order: { customer: 'Cliente prova', destination: 'Destinazione prova', date: '2026-10-03', lines: [{ lotId: s.lots[0].id, quantity: 48 }] } });
+  s = act(s, { type: 'order.create', order: { delivery: 'noi', customer: 'Cliente prova', destination: 'Destinazione prova', date: '2026-10-03', lines: [{ lotId: s.lots[0].id, quantity: 48 }] } });
   assert.throws(() => act(s, { type: 'production.adjust', sessionId: id, delta: -5, reason: 'Errore', responsible: 'Ufficio' }), /disponibili/);
   assert.throws(() => act(s, { type: 'production.adjust', sessionId: id, delta: -51, reason: 'Errore', responsible: 'Ufficio' }), /sotto zero|disponibili/);
 });

@@ -22,7 +22,7 @@ function assertLedger(state:State){
 test('scenario 4: 150 present, 2 blocked, order 30 → 118; prepare; ship 20; cancel; invoice',()=>{
  let state=fixture();const lotId=state.lots[0].id;
  state=act(state,{type:'lot.block',lotId,blocked:2});
- state=act(state,{type:'order.create',order:{customer:'Cliente prova',destination:'Destinazione prova',date:today,lines:[{lotId,quantity:30}]}});
+ state=act(state,{type:'order.create',order:{delivery: 'noi', customer:'Cliente prova',destination:'Destinazione prova',date:today,lines:[{lotId,quantity:30}]}});
  assert.equal(availableForLot(state,lotId,today),118);assert.equal(state.lots[0].quantity,150);
  const orderId=state.orders[0].id;
  state=act(state,{type:'order.prepare',orderId});assert.equal(state.lots[0].quantity,150);assert.equal(availableForLot(state,lotId,today),118);
@@ -36,7 +36,7 @@ test('scenario 4: 150 present, 2 blocked, order 30 → 118; prepare; ship 20; ca
 test('stockIndex equals per-lot and per-product functions',()=>{
  let state=fixture();const lotId=state.lots[0].id;
  state=act(state,{type:'lot.transfer',lotId,quantity:40,area:'Area B'});
- state=act(state,{type:'order.create',order:{customer:'C',destination:'D',date:today,lines:[{lotId,quantity:25},{lotId:state.lots[1].id,quantity:5}]}});
+ state=act(state,{type:'order.create',order:{delivery: 'noi', customer:'C',destination:'D',date:today,lines:[{lotId,quantity:25},{lotId:state.lots[1].id,quantity:5}]}});
  state=act(state,{type:'lot.block',lotId:state.lots[1].id,blocked:3});
  const index=stockIndex(state,today);
  for(const lot of state.lots){assert.equal(index.lot(lot.id).available,availableForLot(state,lot.id,today));assert.equal(index.lot(lot.id).reserved,reservedForLot(state,lot.id));}
@@ -51,7 +51,7 @@ test('scrap, internal consumption and returns are explicit moves; no hidden bala
  state=act(state,{type:'lot.scrap',lotId,quantity:4,fromBlocked:true,reason:'Cartoni schiacciati',responsible:'Resp'});
  assert.equal(state.lots[0].quantity,146);assert.equal(state.lots[0].blocked,6);
  assert.throws(()=>act(state,{type:'lot.scrap',lotId,quantity:1,fromBlocked:false,reason:'',responsible:'Resp'}),/Motivo/);
- state=act(state,{type:'order.create',order:{customer:'C',destination:'D',date:today,lines:[{lotId,quantity:100}]}});
+ state=act(state,{type:'order.create',order:{delivery: 'noi', customer:'C',destination:'D',date:today,lines:[{lotId,quantity:100}]}});
  assert.throws(()=>act(state,{type:'lot.consume',lotId,quantity:41,reason:'Assaggi',responsible:'Resp'}),/non prenotata/);
  state=act(state,{type:'lot.consume',lotId,quantity:40,reason:'Prove di laboratorio',responsible:'Resp'});
  assert.equal(state.lots[0].quantity,106);assert.equal(availableForLot(state,lotId,today),0);
@@ -64,7 +64,7 @@ test('scrap, internal consumption and returns are explicit moves; no hidden bala
 
 test('expired lots: no reservation, no consumption, scrap allowed',()=>{
  const state=fixture();const lotId=state.lots[0].id;const later={now:'2027-02-01T10:00:00.000Z'};
- assert.throws(()=>act(state,{type:'order.create',order:{customer:'C',destination:'D',date:'2027-02-01',lines:[{lotId,quantity:1}]}},later),/scaduto/);
+ assert.throws(()=>act(state,{type:'order.create',order:{delivery: 'noi', customer:'C',destination:'D',date:'2027-02-01',lines:[{lotId,quantity:1}]}},later),/scaduto/);
  assert.throws(()=>act(state,{type:'lot.consume',lotId,quantity:1,reason:'x',responsible:'y'},later),/scaduto/);
  const scrapped=act(state,{type:'lot.scrap',lotId,quantity:150,fromBlocked:false,reason:'Scaduto',responsible:'Resp'},later);assert.equal(scrapped.lots[0].quantity,0);
 });

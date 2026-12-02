@@ -40,10 +40,10 @@ state = await receive('IM-CRT40', 'C-0099', '', 'Area spedizioni', 1800);
 state = await receive('IM-FLOW', 'FL-77', '', 'Area spedizioni', 4);
 const lot = code => state.lots.find(l => l.code === code).id;
 state = await act({ type: 'lot.block', lotId: lot('L2611A'), blocked: 2 });
-state = await act({ type: 'order.create', order: { customer: 'Bar Centrale (prova)', destination: 'Via di Prova 1, Velletri', date: day(1), lines: [{ lotId: lot('L2611A'), quantity: 30 }, { lotId: lot('L2611G'), quantity: 40 }] } });
-state = await act({ type: 'order.create', order: { customer: 'Pasticceria Esempio', destination: 'Piazza Fittizia 3', date: day(0), lines: [{ lotId: lot('L2611D'), quantity: 20 }] } });
+state = await act({ type: 'order.create', order: { delivery: 'noi', customer: 'Bar Centrale (prova)', destination: 'Via di Prova 1, Velletri', date: day(1), lines: [{ lotId: lot('L2611A'), quantity: 30 }, { lotId: lot('L2611G'), quantity: 40 }] } });
+state = await act({ type: 'order.create', order: { delivery: 'noi', customer: 'Pasticceria Esempio', destination: 'Piazza Fittizia 3', date: day(0), lines: [{ lotId: lot('L2611D'), quantity: 20 }] } });
 state = await act({ type: 'order.prepare', orderId: state.orders[1].id });
-state = await act({ type: 'order.create', order: { customer: 'Distributore Test Sud', destination: 'Magazzino di prova, Latina', date: day(0), lines: [{ lotId: lot('L2611G'), quantity: 60 }] } });
+state = await act({ type: 'order.create', order: { delivery: 'noi', customer: 'Distributore Test Sud', destination: 'Magazzino di prova, Latina', date: day(0), lines: [{ lotId: lot('L2611G'), quantity: 60 }] } });
 state = await act({ type: 'order.prepare', orderId: state.orders[2].id });
 state = await act({ type: 'order.dispatch', orderId: state.orders[2].id, documentRef: 'DDT 412/2026 (prova)', quantities: [{ lotId: lot('L2611G'), quantity: 40 }], note: 'Il resto al prossimo giro' });
 for (const [code, lotCode, cartons] of [['00123', '261101', 200], ['00124', '261102', 150], ['00123', '261101', 54]]) {

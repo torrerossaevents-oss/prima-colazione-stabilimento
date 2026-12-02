@@ -3,7 +3,7 @@
  * keeps what daily work needs; closed history moves to indexed archive tables in
  * the same D1 transaction. Pure functions: no I/O, deterministic for a given day.
  */
-import { activeOrder, addDays, AUDIT_DETAIL_MAX, safeSlice, todayRome, type Action, type Audit, type Lot, type Order, type Session, type State } from './domain.ts';
+import { activeOrder, addDays, AUDIT_DETAIL_MAX, orderSearchText, safeSlice, todayRome, type Action, type Audit, type Lot, type Order, type Session, type State } from './domain.ts';
 
 /** Closed orders and sessions stay in the hot state for this many calendar days. */
 export const HOT_DAYS = 30;
@@ -16,13 +16,14 @@ export const lotRef = (productId: string, code: string) => `${productId}|${code}
 
 function orderLastDay(order: Order): string {
   const stamps = [order.closedAt, ...order.documents.map(d => d.at)].filter(Boolean) as string[];
-  if (!stamps.length) return order.date;
+  // Un ordine archiviato è chiuso, quindi ha closedAt; la data consigliata è facoltativa (Teo, 02/12/2026).
+  if (!stamps.length) return order.date ?? todayRome();
   return todayRome(stamps.sort().at(-1)!);
 }
 
 /** search: solo per la ricerca (LIKE), tagliato come il ripristino del backup accetta (AUDIT_DETAIL_MAX). */
 export function orderRow(order: Order): ArchiveRow {
-  return { kind: 'order', id: order.id, day: orderLastDay(order), ref: '', search: safeSlice(lower(order.customer, order.destination, ...order.documents.map(d => d.reference)), AUDIT_DETAIL_MAX), payload: JSON.stringify(order) };
+  return { kind: 'order', id: order.id, day: orderLastDay(order), ref: '', search: safeSlice(lower(orderSearchText(order), ...order.documents.map(d => d.reference)), AUDIT_DETAIL_MAX), payload: JSON.stringify(order) };
 }
 export function sessionRow(session: Session): ArchiveRow {
   return { kind: 'session', id: session.id, day: session.day, ref: session.productId, search: lower(session.productCode, session.productName, session.lotCode, session.operator), payload: JSON.stringify(session) };

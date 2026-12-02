@@ -2,7 +2,7 @@
 
 Alternativa a Sites, decisa da Teo il 13/11/2026. **Pubblicato e collaudato il 14/11/2026**: dominio dedicato, accesso con l'email dello stabilimento, si parte da un archivio vuoto. La configurazione Sites resta nel repository, non usata.
 
-Per una nuova pubblicazione: scarica un backup, poi GitHub → Actions → **Pubblica su Cloudflare** → Run workflow (ramo `main`).
+Per una nuova pubblicazione: scarica un backup, poi GitHub → Actions → **Pubblica su Cloudflare** → Run workflow (ramo `main`). Subito dopo la pubblicazione, ricaricare tutte le pagine aperte (PC ufficio, iPad linea, telefoni): una pagina con la versione di prima mostra «Pagina non aggiornata: ricarica (F5)» e non salva finché non si ricarica (`lib/app-version.ts`).
 
 ## Come è protetto
 

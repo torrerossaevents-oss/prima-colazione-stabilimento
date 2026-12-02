@@ -44,10 +44,16 @@ function Row({ row, index, total, office }: { row: PickRow; index: number; total
   </div>;
 }
 
+/** Consegna o ritiro in grande: «CONSEGNIAMO NOI» con l'indirizzo, «RITIRA IL CLIENTE», o la destinazione di un ordine di prima. */
+function Delivery({ order }: { order: Order }) {
+  const { mode, address } = pickDelivery(order);
+  return <div className="pick-delivery">{mode && <span className="pick-mode">{mode}</span>}{address && <span className="pick-address">{address}</span>}</div>;
+}
+
 function Head({ order, list, copy, printedAt, page, pages }: { order: Order; list: PickList; copy: string; printedAt: string; page: number; pages: number }) {
   return <header className="pick-head">
     <div className="pick-head-top"><span className="pick-customer">{order.customer}</span><span className="pick-copy">{copy}</span></div>
-    <div className="pick-delivery">{pickDelivery(order)}</div>
+    <Delivery order={order}/>
     {/* Tre righe fisse: lo spazio della testa non dipende dalla lunghezza dei totali. */}
     <div className="pick-head-info">
       <p><span>{pickDateText(order)}</span><span>Ordine {shortOrderId(order.id)}</span><span>pag. {page} di {pages}</span></p>
@@ -109,7 +115,8 @@ export function PickSheet({ state, order, today, printedAt, copy }: { state: Sta
 export function OrderSign({ order }: { order: Order }) {
   return <section className="pick-sign" aria-label={`Cartello ordine ${shortOrderId(order.id)}`}>
     <p className="sign-customer">{order.customer}</p>
-    <p className="sign-delivery">{pickDelivery(order)}</p>
+    {pickDelivery(order).mode && <p className="sign-mode">{pickDelivery(order).mode}</p>}
+    {pickDelivery(order).address && <p className="sign-delivery">{pickDelivery(order).address}</p>}
     <p className="sign-id">ORDINE {shortOrderId(order.id)}</p>
     <p className="sign-day">{pickDateText(order)}</p>
     <p className="sign-line">PEDANA<span className="pick-line"/>DI<span className="pick-line"/></p>

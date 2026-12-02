@@ -7,7 +7,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applyAction, initialState, type Action, type Context, type LabelTemplate, type Lot, type Order, type Product, type State } from '../lib/domain.ts';
-import { bigWidthMm, fitPt, fitText, looseText, olderPages, olderRowMm, orderDate, pickBatch, pickCartonsText, pickDateText, pickList, pickPages, pickRowLayout, pickTotalsText, PICK_COL, PICK_EXPIRED_OFFICE, PICK_OLDER_PAGE_MM, PICK_OTHER_TITLES_SHORT, PICK_ROW_CONTENT_MM, PICK_ROWS_LAST_PAGE, PICK_ROWS_PER_PAGE, type OlderLot, type PickRow } from '../lib/pick-list.ts';
+import { bigWidthMm, fitPt, fitText, looseText, olderPages, olderRowMm, pickBatch, pickCartonsText, pickDateText, pickDelivery, pickList, pickPages, pickRowLayout, pickTotalsText, PICK_COL, PICK_EXPIRED_OFFICE, PICK_OLDER_PAGE_MM, PICK_OTHER_TITLES_SHORT, PICK_ROW_CONTENT_MM, PICK_ROWS_LAST_PAGE, PICK_ROWS_PER_PAGE, type OlderLot, type PickRow } from '../lib/pick-list.ts';
 
 const TODAY = '2026-12-02';
 let seq = 0;
@@ -99,7 +99,7 @@ test('foglio: titolo dalla lavorazione del lotto anche dopo lot.transfer (nuovo 
   s = act(s, { type: 'lot.transfer', lotId: loaded.id, quantity: 20, area: 'Cella 2 PROVA' });
   const moved = s.lots.find(l => l.area === 'Cella 2 PROVA')!;
   assert.notEqual(moved.id, loaded.id, 'lo spostamento crea un lotto nuovo');
-  s = act(s, { type: 'order.create', order: { customer: 'Cliente PROVA', destination: 'Via Prova 1', date: TODAY, lines: [{ lotId: moved.id, quantity: 10 }] } });
+  s = act(s, { type: 'order.create', order: { customer: 'Cliente PROVA', delivery: 'noi', destination: 'Via Prova 1', date: TODAY, lines: [{ lotId: moved.id, quantity: 10 }] } });
   const row = pickList(s, s.orders[0], TODAY).rows[0];
   assert.equal(row.title, 'FAGOTTINO DELLA LAVORAZIONE PROVA', 'non il primo modello del catalogo');
   assert.equal(row.otherTitles, undefined);
@@ -114,12 +114,12 @@ test('foglio: titolo dalla lavorazione del lotto anche dopo lot.transfer (nuovo 
 });
 
 test('foglio: lotto assegnato e poi scaduto: riga «LOTTO SCADUTO», mai «SCADE PRIMA»', () => {
-  // Ordine del 25/11 per il 05/12; FEFO assegna il lotto che scade il 03/12; il foglio si stampa il 05/12.
+  // Ordine del 25/11 senza data (con una data consigliata il 05/12 il lotto del 03/12 non si proporrebbe); FEFO assegna il lotto che scade il 03/12; il foglio si stampa il 05/12.
   let s = act(initialState(), { type: 'product.add', product: { code: 'H60', name: 'Ciambella PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } }, ctx('2026-11-25T08:00:00.000Z'));
   const p = s.products[0].id;
   s = act(s, { type: 'lot.receive', lot: { productId: p, code: '261203', expiry: '2026-12-03', area: 'Cella PROVA', quantity: 10 } }, ctx('2026-11-25T08:01:00.000Z'));
   s = act(s, { type: 'lot.receive', lot: { productId: p, code: '270101', expiry: '2027-01-01', area: 'Cella PROVA', quantity: 10 } }, ctx('2026-11-25T08:02:00.000Z'));
-  s = act(s, { type: 'order.create', order: { customer: 'Cliente PROVA', destination: 'Via Prova 1', date: '2026-12-05', lines: [{ productId: p, quantity: 15 }] } }, ctx('2026-11-25T08:03:00.000Z'));
+  s = act(s, { type: 'order.create', order: { customer: 'Cliente PROVA', delivery: 'noi', destination: 'Via Prova 1', lines: [{ productId: p, quantity: 15 }] } }, ctx('2026-11-25T08:03:00.000Z'));
   const before = pickList(s, s.orders[0], '2026-11-25').rows;
   assert.deepEqual(before.map(r => [r.lot, r.expired, r.firstOfArticle]), [['261203', false, true], ['270101', false, false]]);
   const after = pickList(s, s.orders[0], '2026-12-05').rows;
@@ -161,7 +161,7 @@ function twoLots() {
   s = act(s, { type: 'lot.receive', lot: { productId: p, code: '261220', expiry: '2027-12-20', area: 'Cella PROVA', quantity: 30 } });
   return { s, p, old: s.lots[0], fresh: s.lots[1] };
 }
-const orderOn = (s: State, lotId: string, quantity: number, customer = 'Cliente PROVA') => act(s, { type: 'order.create', order: { customer, destination: 'Via Prova 1', date: TODAY, lines: [{ lotId, quantity }] } });
+const orderOn = (s: State, lotId: string, quantity: number, customer = 'Cliente PROVA') => act(s, { type: 'order.create', order: { customer, delivery: 'noi', destination: 'Via Prova 1', date: TODAY, lines: [{ lotId, quantity }] } });
 
 test('nota del lotto più vecchio: solo se è prenotato da un altro ordine e non ha merce libera', () => {
   const { s: s0, old, fresh } = twoLots();
@@ -200,7 +200,7 @@ test('copia dell’ufficio: lotto più vecchio liberato dopo l’ordine (create 
 
 test('copia dell’ufficio: righe già partite fuori dal confronto (partenza parziale del lotto più vecchio, poi un’entrata)', () => {
   const { s: s0, p, old, fresh } = twoLots();
-  let s = act(s0, { type: 'order.create', order: { customer: 'Principale PROVA', destination: 'Via Prova 1', date: TODAY, lines: [{ lotId: old.id, quantity: 20 }, { lotId: fresh.id, quantity: 10 }] } });
+  let s = act(s0, { type: 'order.create', order: { customer: 'Principale PROVA', delivery: 'noi', destination: 'Via Prova 1', date: TODAY, lines: [{ lotId: old.id, quantity: 20 }, { lotId: fresh.id, quantity: 10 }] } });
   const id = s.orders[0].id;
   s = act(s, { type: 'order.prepare', orderId: id });
   s = act(s, { type: 'order.dispatch', orderId: id, documentRef: 'DDT PROVA 1', quantities: [{ lotId: old.id, quantity: 20 }], note: 'resto domani (prova)' });
@@ -318,14 +318,25 @@ test('riga del foglio: lotto scaduto con l’avviso, codice al massimo 24 pt, no
 /** Ordine senza data (decisione di Teo: la data diventa facoltativa, «Data consigliata»). */
 const undated = (o: Order): Order => { const copy: Partial<Order> = { ...o }; delete copy.date; return copy as Order; };
 
-test('data dell’ordine: «Data consigliata: gg/mm» oppure «Senza data»', () => {
+test('data dell’ordine (aiuto della PR 51): «Data consigliata gg/mm/aaaa» oppure «Senza data»', () => {
   const s = base();
-  assert.equal(pickDateText(s.orders[0]), 'Data consigliata: 02/12');
+  assert.equal(pickDateText(s.orders[0]), 'Data consigliata 02/12/2026');
   const none = undated(s.orders[0]);
-  assert.equal(orderDate(none), undefined);
   assert.equal(pickDateText(none), 'Senza data');
-  assert.equal(pickDateText({ ...s.orders[0], date: '' }), 'Senza data', 'data vuota');
   assert.equal(pickList(s, none, TODAY).rows.length, 4, 'il foglio funziona anche senza data');
+});
+
+test('consegna o ritiro in grande: modo e indirizzo, destinazione per gli ordini di prima', () => {
+  const s = base();
+  assert.deepEqual(pickDelivery({ ...s.orders[0], delivery: 'noi', deliveryAddress: 'Via Consegna 5 (prova)' }), { mode: 'CONSEGNIAMO NOI', address: 'Via Consegna 5 (prova)' });
+  assert.deepEqual(pickDelivery({ ...s.orders[0], delivery: 'ritira', destination: 'Ritira il cliente (a suo carico)' }), { mode: 'RITIRA IL CLIENTE', address: '' });
+  assert.deepEqual(pickDelivery(s.orders[0]), { mode: '', address: 'Via Prova 1' }, 'ordine di prima: la destinazione scritta allora');
+  // Ordine nuovo creato con applyAction.
+  let t = act(initialState(), { type: 'product.add', product: { code: 'Z1', name: 'Prova', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
+  t = act(t, { type: 'lot.receive', lot: { productId: t.products[0].id, code: '261201', expiry: '2027-12-01', area: 'Cella PROVA', quantity: 5 } });
+  t = act(t, { type: 'order.create', order: { customer: 'Cliente PROVA', delivery: 'ritira', lines: [{ productId: t.products[0].id, quantity: 2 }] } });
+  assert.deepEqual(pickDelivery(t.orders[0]), { mode: 'RITIRA IL CLIENTE', address: '' });
+  assert.equal(pickDateText(t.orders[0]), 'Senza data');
 });
 
 test('«Stampa fogli di oggi, domani e senza data»: da preparare fino a domani o senza data', () => {

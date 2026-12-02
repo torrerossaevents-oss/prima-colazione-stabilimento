@@ -320,7 +320,7 @@ test('backup: inventario di 350 righe con note (anche emoji) e ordine FEFO lungo
     // Un ordine che prende 300 lotti: l'assegnazione FEFO intera nello storico (le prenotazioni non hanno movimenti).
     const p = (await run({ type: 'product.add', product: { code: 'PROVA2', name: 'Prova FEFO', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } })).state.products.find(x => x.code === 'PROVA2')!;
     await run(inventory(Array.from({ length: 300 }, (_, i) => row({ row: i + 2, code: 'PROVA2', lot: `FEFO-${String(i).padStart(3, '0')}-${'Y'.repeat(30)}`, quantity: 1 })), { file: 'fefo.xlsx' }));
-    await run({ type: 'order.create', order: { customer: 'Cliente prova', destination: 'Destinazione prova', date: today, lines: [{ productId: p.id, quantity: 300 }] } });
+    await run({ type: 'order.create', order: { delivery: 'noi', customer: 'Cliente prova', destination: 'Destinazione prova', date: today, lines: [{ productId: p.id, quantity: 300 }] } });
     const backup = await exportBackup(source.db);
     const audit = backup.data.audit.map(a => ({ ...a, moves: a.moves ? JSON.parse(String(a.moves)) as unknown[] : undefined }));
     assert.ok(audit.every(a => a.detail.length <= AUDIT_DETAIL_MAX));

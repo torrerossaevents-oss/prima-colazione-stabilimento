@@ -1,5 +1,7 @@
 /**
  * Campioni e controllo di stampa del foglio di preparazione, con dati INVENTATI.
+ * - consegna o ritiro (PR 51): l'ordine di 2 righe lo ritira il cliente, gli altri li consegniamo noi; l'ordine di 1 riga è
+ *   senza data consigliata;
  * - ordine di 30 righe (codici di 7-8 caratteri con «/», sciolti in PZ e KG, un lotto spostato con lot.transfer, un lotto
  *   più vecchio con un codice di 21 caratteri senza spazi nell'allegato dell'ufficio; T10 ha due titoli nel catalogo,
  *   «titolo non certo»), ordini di 1, 2, 3, 5 e 6 righe, cartello;
@@ -30,6 +32,8 @@ const post = async action => {
   }
 };
 assert.equal((await api()).version, 0, 'database di prova vuoto');
+const day = (n) => new Date(Date.now() + n * 864e5).toLocaleDateString('sv-SE', { timeZone: 'Europe/Rome' });
+
 
 const names = ['Cornetto vuoto PROVA', 'Cornetto albicocca PROVA', 'Treccia crema PROVA', 'Girella cacao PROVA', 'Fagottino mela PROVA', 'Saccottino PROVA', 'Ciambella fritta PROVA', 'Lunetta crema PROVA', 'Biscotto burro PROVA', 'Crostatina PROVA'];
 const codes = ['T01', 'T02', 'T03', 'T04/PAX', 'T05/PAXY', 'T06', 'T07', 'T08', 'T09', 'T10'];
@@ -53,17 +57,16 @@ await post({ type: 'labels.import', labels: names.map((n, i) => ({ id: `prova-${
 s = await api();
 const lotsOf = i => s.state.lots.filter(l => l.productId === pid(i) && l.expiry >= '2027-09-01').sort((a, b) => a.expiry.localeCompare(b.expiry) || a.area.localeCompare(b.area));
 // Un altro ordine prenota TUTTO il lotto più vecchio dell'articolo 1 (nota sulla riga).
-await post({ type: 'order.create', order: { customer: 'Altro cliente PROVA', destination: 'Via Altra 2 (prova)', date: '2026-12-03', lines: [{ lotId: lotsOf(0)[0].id, quantity: 300 }] } });
+await post({ type: 'order.create', order: { customer: 'Altro cliente PROVA con una ragione sociale molto lunga per provare il cartello S.r.l.', delivery: 'noi', deliveryAddress: 'Via Altra 2, località di prova con un nome molto lungo, presso il magazzino del cliente, piano terra (prova)', date: day(1), lines: [{ lotId: lotsOf(0)[0].id, quantity: 300 }] } });
 const all = [];
 for (let i = 0; i < 10; i++) lotsOf(i).forEach((l, k) => { if (i === 0 && k === 0) return; all.push({ lotId: l.id, quantity: units[i] ? 100 + k * 7 : 5 + ((i + k) % 6) }); });
 const BIG = 30;
 assert.equal(all.length, BIG, `${BIG} lotti per l'ordine grande`);
 const sizes = [BIG, 1, 2, 3, 5, 6];
-for (const size of sizes) await post({ type: 'order.create', order: { customer: `Cliente ${size} righe PROVA`, destination: size === BIG ? 'Via dell’Esempio 10, Città di prova' : `Via Prova ${size} (prova)`, date: '2026-12-03', lines: all.slice(0, size).map(l => ({ ...l, quantity: Math.min(l.quantity, 3) * (size === BIG ? 2 : 1) })) } });
+for (const size of sizes) await post({ type: 'order.create', order: { customer: `Cliente ${size} righe PROVA`, ...(size === 2 ? { delivery: 'ritira' } : { delivery: 'noi', deliveryAddress: size === BIG ? 'Via dell’Esempio 10, Città di prova' : `Via Prova ${size} (prova)` }), ...(size === 1 ? {} : { date: day(1) }), lines: all.slice(0, size).map(l => ({ ...l, quantity: Math.min(l.quantity, 3) * (size === BIG ? 2 : 1) })) } });
 // Allegato dell'ufficio: lotto più vecchio di T07, arrivato dopo gli ordini, con un codice lungo senza spazi né trattini.
 await post({ type: 'lot.receive', lot: { productId: pid(6), code: 'LOTTOLUNGHISSIMO2026X', expiry: '2027-09-01', area: 'Cella 2 PROVA', quantity: 7 } });
 // Ordine con lotti che scadono domani: il foglio si stampa con l'orologio del browser fra 3 giorni (lotti scaduti).
-const day = (n) => new Date(Date.now() + n * 864e5).toLocaleDateString('sv-SE', { timeZone: 'Europe/Rome' });
 await post({ type: 'lot.receive', lot: { productId: pid(10), code: 'LOTTO-PROVA-123', expiry: day(1), area: 'Cella 1 PROVA', quantity: 20 } });
 await post({ type: 'lot.receive', lot: { productId: pid(10), code: '261130', expiry: '2027-11-30', area: 'Cella 1 PROVA', quantity: 20 } });
 await post({ type: 'lot.receive', lot: { productId: pid(10), code: '261020', expiry: '2027-10-20', area: 'Cella 1 PROVA', quantity: 10 } });
@@ -72,12 +75,12 @@ await post({ type: 'lot.receive', lot: { productId: pid(11), code: '261201', exp
 for (const [code, expiry] of [['261210', '2027-12-10'], ['261220', '2027-12-20']]) await post({ type: 'lot.receive', lot: { productId: pid(11), code, expiry, area: 'Cella 2 PROVA', quantity: 10 } });
 s = await api();
 // Un altro ordine prenota tutto il lotto 261020: la riga 261130 avrebbe anche la nota del lotto più vecchio.
-await post({ type: 'order.create', order: { customer: 'Altro cliente T11 PROVA', destination: 'Via Altra 3 (prova)', date: day(1), lines: [{ lotId: s.state.lots.find(l => l.code === '261020').id, quantity: 10 }] } });
+await post({ type: 'order.create', order: { customer: 'Altro cliente T11 PROVA', delivery: 'noi', deliveryAddress: 'Via Altra 3 (prova)', date: day(1), lines: [{ lotId: s.state.lots.find(l => l.code === '261020').id, quantity: 10 }] } });
 s = await api();
 const lotId = code => s.state.lots.find(l => l.code === code).id;
 // Da preparare: T11 261130 ×5 e T12 261201, 261210, 261220 ×5 (20 cartoni; 6 righe, l'ultima pagina ne ha 2).
 // Scaduti: T11 ×5 e T12 ×10 (15 CRT, non si preparano).
-await post({ type: 'order.create', order: { customer: 'Cliente scaduto PROVA', destination: 'Via Scaduta 1 (prova)', date: day(1), lines: [{ lotId: lotId('LOTTO-PROVA-123'), quantity: 5 }, { lotId: lotId('261130'), quantity: 5 }, { lotId: lotId('261105'), quantity: 10 }, { lotId: lotId('261201'), quantity: 5 }, { lotId: lotId('261210'), quantity: 5 }, { lotId: lotId('261220'), quantity: 5 }] } });
+await post({ type: 'order.create', order: { customer: 'Cliente scaduto PROVA', delivery: 'noi', deliveryAddress: 'Via Scaduta 1 (prova)', date: day(1), lines: [{ lotId: lotId('LOTTO-PROVA-123'), quantity: 5 }, { lotId: lotId('261130'), quantity: 5 }, { lotId: lotId('261105'), quantity: 10 }, { lotId: lotId('261201'), quantity: 5 }, { lotId: lotId('261210'), quantity: 5 }, { lotId: lotId('261220'), quantity: 5 }] } });
 s = await api();
 console.log('ordini', s.state.orders.map(o => `${o.customer}: ${o.lines.length}`).join(' | '));
 
@@ -135,7 +138,10 @@ const A4 = { width: 794, height: 1123 };
 async function sheet(font, name, size, shots) {
   await openPrint(page, name, 'Foglio di preparazione', '.pick-print .pick-page', A4);
   await measure(page, `${font.label}, ordine di ${size} righe`, font.slackMm, font.family);
-  if (size === BIG && !(await page.locator('.pick-print').innerText()).includes('titolo non certo: ')) failures.push(`ordine di ${BIG} righe: manca «titolo non certo» (T10)`);
+  const text = await page.locator('.pick-print').innerText();
+  // Consegna o ritiro in grande (PR 51); l'ordine di 1 riga è senza data.
+  const expect = { [BIG]: ['CONSEGNIAMO NOI', 'Via dell’Esempio 10', 'titolo non certo: '], 2: ['RITIRA IL CLIENTE'], 1: ['Senza data'] }[size] ?? [];
+  for (const t of expect) if (!text.includes(t)) failures.push(`ordine di ${size} righe: manca «${t}»`);
   if (shots) {
     const labels = await page.locator('.pick-print .pick-page').evaluateAll(els => els.map(e => e.getAttribute('aria-label')));
     const cellaLast = labels.filter(x => x.startsWith('COPIA CELLA')).length - 1;
@@ -179,6 +185,11 @@ for (const [f, font] of FONTS.entries()) {
     await page.locator('.pick-print .pick-sign').screenshot({ path: `${out}/cartello-ordine-PROVA.png` });
     await page.pdf({ path: `${out}/cartello-ordine-PROVA.pdf`, preferCSSPageSize: true, printBackground: true });
   }
+  await closePrint(page);
+  // Cartello con cliente e indirizzo lunghi: al massimo 2 righe ciascuno, tutto nella pagina.
+  await openPrint(page, 'Altro cliente PROVA con', 'Stampa cartello ordine', '.pick-print .pick-sign', { width: 1123, height: 794 });
+  await measure(page, `${font.label}, cartello con testi lunghi`, 0, font.family);
+  if (samples) await page.locator('.pick-print .pick-sign').screenshot({ path: `${out}/cartello-ordine-lungo-PROVA.png` });
   await closePrint(page);
 }
 await ctx.close();

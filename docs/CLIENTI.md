@@ -1,6 +1,6 @@
 # Anagrafica clienti
 
-Richiesta di Teo dal PC reparto, 02/12/2026; unione e pubblicazione solo con l'ok di Teo. Questa è la prima parte: anagrafica, pagina «Clienti» e import da file. La scelta tra consegna e ritiro nel nuovo ordine arriva con una PR successiva; finché non c'è, l'ordine si fa come prima.
+Richiesta di Teo dal PC reparto, 02/12/2026; unione e pubblicazione solo con l'ok di Teo. La prima parte è l'anagrafica, con la pagina «Clienti» e l'import da file; la seconda è la scelta tra consegna e ritiro nel nuovo ordine (sezione «Nuovo ordine» qui sotto).
 
 **Privacy.** Il repository è pubblico. I dati veri dei clienti stanno solo nell'archivio riservato del gestionale e nel backup. Non vanno mai in Git: niente codice, test, esempi, schermate, `STATO.md` o testi delle PR. Nei test e nella modalità prova ci sono solo clienti inventati, con «PROVA» nel nome e partita IVA e codice fiscale calcolati.
 
@@ -14,7 +14,7 @@ Richiesta di Teo dal PC reparto, 02/12/2026; unione e pubblicazione solo con l'o
 | Partita IVA | 11 cifre, controllate con la cifra di controllo. Spazi, punti e il prefisso `IT` si tolgono da soli. |
 | Codice fiscale | 16 caratteri di persona, anche per una ditta individuale, controllati con il carattere di controllo; oppure 11 cifre, controllate come la partita IVA. |
 | Sede legale | Indirizzo, CAP (5 cifre), comune e provincia: la sigla italiana di 2 lettere (per esempio RM, NA, SU), oppure EE per l'estero; ogni altra sigla è un errore. Non è un indirizzo di consegna. |
-| Consegna abituale | «La consegniamo noi» oppure «Ritira il cliente (a suo carico)», oppure non indicata. Il nuovo ordine la proporrà e si potrà sempre cambiare. |
+| Consegna abituale | Facoltativa: «La consegniamo noi», «Ritira il cliente (a suo carico)» oppure non indicata. Nel nuovo ordine compare solo come suggerimento («Di solito: …»): la scelta si fa ogni volta. |
 | Indirizzi di consegna | Da 0 a 5, ognuno con un nome facoltativo (per esempio «Magazzino»). Diversi dalla sede legale. |
 | Note | Facoltative, al massimo 300 caratteri. |
 | Attivo | Un cliente disattivato non compare nei nuovi ordini; i suoi dati e lo storico restano. Si può riattivare. |
@@ -27,13 +27,13 @@ Richiesta di Teo dal PC reparto, 02/12/2026; unione e pubblicazione solo con l'o
   - partita IVA;
   - codice fiscale;
   - sede legale (indirizzo, CAP, comune, provincia);
-  - consegna (noi o ritira);
-  - con consegna «noi», almeno un indirizzo di consegna.
+  - se la consegna abituale è «noi», almeno un indirizzo di consegna.
+- Il modo di consegna abituale **non** rende un cliente «da completare»: decisione di Teo del 02/12/2026, «No, toglila». È facoltativo.
 - La regola è una sola, `customerMissing` in `lib/domain.ts`. Il cliente da completare compare:
   - nell'elenco, con l'etichetta «Da completare» e il filtro «Da completare»;
   - nella scheda, con l'elenco di quello che manca;
   - nell'anteprima dell'import, riga per riga.
-- Una consegna vuota resta «non indicata»: la chiederà il nuovo ordine.
+- Una consegna abituale vuota resta «non indicata»: consegna o ritiro si sceglie comunque in ogni ordine.
 
 **Limiti:**
 - al massimo 300 clienti in tutto e 300 righe per file;
@@ -105,9 +105,32 @@ In pratica:
 Per togliere un dato o un indirizzo si usa la scheda del cliente.
 
 **Avvisi, che non bloccano:**
-- partita IVA e codice fiscale mancanti;
-- consegna non indicata;
+- dati mancanti («da completare»: partita IVA, codice fiscale, sede legale; con consegna abituale «noi», un indirizzo di consegna);
 - la stessa partita IVA di un altro cliente.
+
+## Nuovo ordine: consegna o ritiro
+
+Decisioni di Teo del 02/12/2026: «per il ritira lui o consegnamo noi mettimi la scelta ogni volta che creiamo l'ordine» e «il ritira o consegnamo noi deve uscire al momento in cui si genera l ordine».
+
+- Nella finestra «Nuovo ordine», dopo aver scelto il cliente e prima di «Conferma e prenota», ci sono sempre i due pulsanti «Ritira il cliente (a suo carico)» e «La consegniamo noi» (sotto 700 px uno sotto l'altro). Nessuno dei due parte scelto: senza la scelta l'ordine non si registra. Lo controlla anche il server (`order.create` in `lib/domain.ts`).
+- Il modo abituale del cliente compare solo come suggerimento accanto ai pulsanti («Di solito: …»).
+- Con «La consegniamo noi» si sceglie l'indirizzo nella stessa finestra: uno degli indirizzi del cliente oppure «Scritto a mano». Nessun indirizzo parte scelto. Massimo 300 caratteri.
+- Con «Ritira il cliente (a suo carico)» l'ordine non ha indirizzo.
+- Il cliente (Teo: «creami un menu a tendina in modo da agganciare velocemente il cliente»):
+  - **elenco a tendina con ricerca**: scrivendo una parte del codice di TeamSystem, di «codice/secondario», del nome (parole in qualsiasi ordine), della P.IVA o del comune, l'elenco si restringe subito. Ogni voce è «codice/secondario · ragione sociale · comune» (più «da completare» se manca qualcosa). Si usa con le frecce e Invio o toccando la voce. Si scelgono solo i clienti attivi: un disattivato che corrisponde compare in fondo, «disattivato», e non si sceglie. Un cliente «da completare» si può usare;
+  - ultima voce **«Cliente non in elenco: aggiungilo»** (solo amministrazione): apre la scheda «Nuovo cliente» nella stessa finestra. Codice e ragione sociale bastano, il resto risulta «da completare». Se quello che si è scritto è un codice («9105» o «9105/1»), va nel campo codice, altrimenti nella ragione sociale. Con «Salva il cliente», o Invio in uno dei due campi, il cliente entra nell'anagrafica ed è già scelto nell'ordine; l'ordine non parte. Un codice già usato: se è di un cliente disattivato il messaggio dice di riattivarlo nella pagina Clienti e poi sceglierlo dall'elenco, se è di un cliente attivo dice di chi è;
+  - **«Cliente non in anagrafica: scrivilo a mano»**: l'ordine a mano resta sempre possibile ed è segnato «Cliente non in anagrafica». Senza clienti attivi (prima dell'import, o tutti disattivati) la finestra parte da qui; per l'amministrazione c'è «Aggiungi il cliente all'anagrafica», che apre la scheda «Nuovo cliente» con il nome già scritto.
+  - Con un lotto scritto nella riga (non assegnato per scadenza) e la data consigliata, anche il server rifiuta un lotto che scade prima di quella data.
+  - Senza cliente (né dall'elenco né scritto a mano) l'ordine non si registra.
+  - **«Cambia cliente»** toglie il cliente scelto, consegna o ritiro e indirizzo e riapre l'elenco: finché non se ne sceglie un altro l'ordine non si registra (mai per il cliente di prima). Anche passare a «Scritto a mano» svuota l'indirizzo. Il messaggio dopo la conferma dice il cliente.
+- L'ordine tiene id, codice e nome del cliente com'erano al momento dell'ordine: si legge anche se poi il cliente cambia o viene disattivato.
+- Sulla scheda dell'ordine, nella ricerca degli ordini, nella ricerca rapida (Ctrl K) e nell'archivio compaiono codice cliente, consegna o ritiro e indirizzo.
+- Gli ordini di prima hanno solo il testo «Destinazione»: si leggono come «Destinazione (scritta a mano): …».
+- **Data consigliata, facoltativa** (decisione di Teo del 02/12/2026: «Nessuna data al momento poi piu avanti quanto è tutto in lienea capiamo cosa fare . sicuramente potremmo mettere una data consigliata che ne pensi ?», poi sulla proposta «Sì, va bene»). Il campo si chiama «Data consigliata (facoltativa)»: il giorno vero lo decide il magazziniere.
+  - Senza data i lotti assegnati sono quelli validi oggi, come prima.
+  - Con la data si assegnano solo lotti che scadono quel giorno o dopo, o senza scadenza: un lotto che scade il giorno prima è escluso, uno che scade quel giorno è incluso. Il messaggio «disponibili solo …» dice anche quante unità scadono prima della data consigliata, e l'anteprima dei lotti nella finestra segue la stessa regola.
+  - Scheda e ricerca: «Data consigliata gg/mm» oppure «Senza data». In elenco prima gli ordini con la data, per data, poi quelli senza data nell'ordine in cui sono stati creati. Un ordine senza data non è mai «in ritardo».
+  - Gli ordini di prima hanno tutti una data e restano validi; nello stato un ordine senza data non ha il campo `date`.
 
 ## Backup
 
