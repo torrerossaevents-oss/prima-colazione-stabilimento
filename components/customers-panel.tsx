@@ -139,7 +139,7 @@ export default function CustomersPanel({ state, canEdit, busy, disabled, saveErr
             <Field label="Comune"><input value={draft.legalCity} maxLength={80} onChange={e => change('legalCity', e.target.value)}/></Field>
             <Field label="Provincia" hint="2 lettere, es. RM."><input value={draft.legalProvince} maxLength={2} onChange={e => change('legalProvince', e.target.value.toUpperCase())}/></Field>
           </div></section>
-          <section className="form-section"><div className="form-section-head"><h3>Consegna</h3><p>Il modo abituale lo proporrà il nuovo ordine, che si potrà sempre cambiare.</p></div><div className="form-section-body">
+          <section className="form-section"><div className="form-section-head"><h3>Consegna</h3><p>Facoltativa. Nel nuovo ordine compare solo come suggerimento: consegna o ritiro si sceglie ogni volta.</p></div><div className="form-section-body">
             <fieldset className="field segmented-field"><legend>Consegna abituale</legend><div className="segmented" role="radiogroup">{([['noi', DELIVERY_NAMES.noi], ['ritira', DELIVERY_NAMES.ritira], ['', 'Non indicata']] as const).map(([key, label]) => <label key={key || 'none'} className={draft.delivery === key ? 'active' : ''}><input type="radio" name="customer-delivery" value={key} checked={draft.delivery === key} onChange={() => change('delivery', key)}/>{label}</label>)}</div></fieldset>
             <div className="customer-addresses">{draft.addresses.map((a, i) => <div className="customer-address-row" key={a.id ?? `new-${i}`}>
               <Field label={`Nome dell’indirizzo ${i + 1}`}><input value={a.label} maxLength={60} onChange={e => changeAddress(i, 'label', e.target.value)} placeholder="Es. Magazzino"/></Field>

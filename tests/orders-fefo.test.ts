@@ -28,21 +28,21 @@ test('assegnazione FEFO: prima i lotti che scadono prima, anche su più lotti; s
 
 test('ordine per prodotto: lotti assegnati in automatico e scritti nello storico', () => {
   const { s, p } = stock();
-  const o = act(s, { type: 'order.create', order: { customer: 'Bar prova', destination: 'Via di prova', date: '2026-11-17', lines: [{ productId: p, quantity: 45 }] } });
+  const o = act(s, { type: 'order.create', order: { delivery: 'noi', customer: 'Bar prova', destination: 'Via di prova', date: '2026-11-17', lines: [{ productId: p, quantity: 45 }] } });
   const order = o.orders[0];
   assert.deepEqual(order.lines.map(l => [o.lots.find(x => x.id === l.lotId)!.code, l.quantity]), [['261002', 30], ['261105', 15]]);
   assert.match(o.audit.at(-1)!.detail, /scadenza più vicina.*261002 × 30.*261105 × 15/);
   // A second order continues from what is still free: 261105 (5 left), then 261110.
-  const o2 = act(o, { type: 'order.create', order: { customer: 'Bar due', destination: 'Via due', date: '2026-11-17', lines: [{ productId: p, quantity: 10 }] } });
+  const o2 = act(o, { type: 'order.create', order: { delivery: 'noi', customer: 'Bar due', destination: 'Via due', date: '2026-11-17', lines: [{ productId: p, quantity: 10 }] } });
   assert.deepEqual(o2.orders[1].lines.map(l => [o2.lots.find(x => x.id === l.lotId)!.code, l.quantity]), [['261105', 5], ['261110', 5]]);
-  assert.throws(() => act(o2, { type: 'order.create', order: { customer: 'X', destination: 'Y', date: '2026-11-17', lines: [{ productId: p, quantity: 36 }] } }), /disponibili solo 35/);
+  assert.throws(() => act(o2, { type: 'order.create', order: { delivery: 'noi', customer: 'X', destination: 'Y', date: '2026-11-17', lines: [{ productId: p, quantity: 36 }] } }), /disponibili solo 35/);
 });
 
 test('merce bloccata non viene assegnata; ordine a lotti espliciti ancora possibile', () => {
   const { s, p } = stock(); const first = s.lots.find(l => l.code === '261002')!;
   const blocked = act(s, { type: 'lot.block', lotId: first.id, blocked: 30 });
   assert.equal(allocateFefo(blocked, p, 10, '2026-11-16').lines[0].lotId, s.lots.find(l => l.code === '261105')!.id);
-  const explicit = act(s, { type: 'order.create', order: { customer: 'X', destination: 'Y', date: '2026-11-17', lines: [{ lotId: s.lots.find(l => l.code === '261110')!.id, quantity: 5 }] } });
+  const explicit = act(s, { type: 'order.create', order: { delivery: 'noi', customer: 'X', destination: 'Y', date: '2026-11-17', lines: [{ lotId: s.lots.find(l => l.code === '261110')!.id, quantity: 5 }] } });
   assert.equal(explicit.orders[0].lines[0].quantity, 5);
-  assert.throws(() => act(s, { type: 'order.create', order: { customer: 'X', destination: 'Y', date: '2026-11-17', lines: [{ productId: p, quantity: 1 }, { productId: p, quantity: 2 }] } }), /una sola volta/);
+  assert.throws(() => act(s, { type: 'order.create', order: { delivery: 'noi', customer: 'X', destination: 'Y', date: '2026-11-17', lines: [{ productId: p, quantity: 1 }, { productId: p, quantity: 2 }] } }), /una sola volta/);
 });

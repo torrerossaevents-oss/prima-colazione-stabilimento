@@ -875,6 +875,25 @@ fieldset.field > span { margin-bottom: 2px; }
 .segmented label:has(input:focus-visible) { outline: 2px solid var(--ring); outline-offset: -2px; }
 .segmented-field:disabled .segmented { opacity: .6; }
 .segmented-field:disabled label { cursor: not-allowed; }
+.segmented.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.order-customer { display: grid; gap: 12px; margin-bottom: 16px; }
+.order-customer > .segmented-field { border: 0; margin: 0; min-width: 0; }
+/* Cliente del nuovo ordine: elenco a tendina con ricerca (Teo, 02/12/2026). Testo nero, peso 400; voci di almeno 44 px. */
+.customer-pick { display: grid; gap: 6px; }
+.customer-pick .field-label { font-size: 14px; color: #000; }
+.customer-pick .link-button { justify-self: start; font-size: 14px; min-height: 44px; }
+.combo { position: relative; }
+.combo input { width: 100%; min-height: 44px; padding: 8px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-s); background: #fff; color: #000; font: inherit; }
+.combo input:focus-visible { outline: none; border-color: var(--primary); box-shadow: 0 0 0 3px rgb(0 128 111 / 16%); }
+.combo-list { position: absolute; z-index: 5; left: 0; right: 0; top: calc(100% + 4px); max-height: min(320px, 50vh); overflow-y: auto; margin: 0; padding: 4px 0; list-style: none; border: 1px solid var(--line-strong); border-radius: var(--radius-s); background: #fff; box-shadow: 0 8px 24px rgb(0 0 0 / 12%); }
+.combo-option { display: flex; align-items: center; min-height: 44px; padding: 6px 12px; color: #000; font-size: 15px; line-height: 1.35; cursor: pointer; overflow-wrap: anywhere; }
+.combo-option.active { background: var(--paper-2); box-shadow: inset 3px 0 0 var(--primary); }
+.combo-option.disabled { cursor: not-allowed; background: repeating-linear-gradient(135deg, #fff 0 6px, var(--paper-2) 6px 12px); }
+.combo-option.add { border-top: 1px solid var(--line-strong); }
+.combo-more { padding: 8px 12px; color: #000; font-size: 13px; }
+.customer-picked { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-height: 44px; padding: 6px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-s); background: var(--paper-2); color: #000; }
+.customer-picked span { flex: 1 1 200px; overflow-wrap: anywhere; }
+.customer-new { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-s); }
 .quick-units { display: flex; gap: 6px; margin-top: 2px; }
 .quick-units .chip { cursor: pointer; }
 .quick-units .chip::before { display: none; }
@@ -894,6 +913,8 @@ fieldset.field > span { margin-bottom: 2px; }
   .segmented { grid-template-columns: minmax(0, 1fr); }
   .segmented label { border-left: 0; border-top: 1px solid var(--line-strong); }
   .segmented label:first-child { border-top: 0; }
+  /* Consegna o ritiro: sotto 700 px i due pulsanti uno sopra l'altro, separati dalla riga (la regola .two vale anche qui). */
+  .segmented.two { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* Pannello laterale: scorre solo il contenuto, intestazione e pulsanti restano separati */

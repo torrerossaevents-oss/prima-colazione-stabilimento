@@ -57,8 +57,10 @@ log('entrata 150 e blocco 2 registrati');
 
 // Scenario 4 in the UI: order 30 → 118 available; prepare; partial 20 with reason; cancel; invoice.
 await page.goto(base + '/#orders'); await page.getByRole('button', { name: 'Nuovo ordine' }).first().click();
-await dialog().getByLabel('Cliente / destinatario').fill('Cliente fittizio'); await dialog().getByLabel('Destinazione').fill('Destinazione fittizia');
-await dialog().locator('select').first().selectOption({ index: 1 }); await dialog().getByLabel('Quantità da prenotare').fill('30');
+// Anagrafica ancora vuota: si parte dal cliente scritto a mano; consegna o ritiro obbligatorio.
+await dialog().getByLabel('Cliente (scritto a mano)').fill('Cliente fittizio');
+await dialog().getByRole('radio', { name: 'La consegniamo noi' }).check({ force: true }); await dialog().getByLabel('Indirizzo di consegna').fill('Destinazione fittizia');
+await dialog().locator('.order-row select').first().selectOption({ index: 1 }); await dialog().getByLabel('Quantità da prenotare').fill('30');
 await dialog().locator('.fefo-plan').getByText(/Lotti assegnati in automatico/).waitFor(); // FEFO preview before confirming
 await dialog().getByRole('button', { name: 'Conferma e prenota' }).click(); await dialog().waitFor({ state: 'detached' });
 s = await api(); const lotId = s.state.lots[0].id;
@@ -265,6 +267,153 @@ log('inventario iniziale da Excel: modello scaricato, anteprima con errore e lot
   await page.goto(base + '/#settings'); // i passi seguenti partono da Configurazione
 }
 log('anagrafica clienti: nuovo cliente con errore corretto senza perdere i dati, import con anteprima, errore e file corretto; indirizzi aggiunti, niente cancellato; con la prova attivata a import pronto niente viene importato');
+// Nuovo ordine (prova, dati inventati): cliente dall'elenco a tendina con ricerca, cliente aggiunto dalla finestra,
+// poi «Ritira il cliente / La consegniamo noi» nella stessa finestra, senza niente proposto (Teo, 02/12/2026).
+{
+  await page.keyboard.press('Control+k');
+  await page.getByRole('option', { name: /Attiva la modalità prova/ }).click();
+  await page.goto(base + '/#orders'); await page.getByRole('button', { name: 'Nuovo ordine' }).first().click();
+  const d = dialog();
+  const combo = d.getByRole('combobox', { name: 'Cliente' });
+  const opts = () => d.getByRole('listbox', { name: 'Clienti' }).getByRole('option');
+  const trialState = () => page.evaluate(() => JSON.parse(localStorage.getItem('prima-colazione-prova-v1') ?? '{}'));
+  // Ricerca: codice/secondario, nome a pezzi in qualsiasi ordine, comune; il disattivato si vede ma non si sceglie.
+  await combo.fill('9001/1'); assert.deepEqual(await opts().allTextContents(), ['9001/1 · Bar Centrale PROVA · Città di Prova', 'Cliente non in elenco: aggiungilo']);
+  await combo.fill('centrale bar'); assert.equal(await opts().first().textContent(), '9001/1 · Bar Centrale PROVA · Città di Prova');
+  await combo.fill('rivendita'); const off = opts().filter({ hasText: 'disattivato' });
+  assert.equal(await off.getAttribute('aria-disabled'), 'true'); await off.click({ force: true });
+  assert.equal(await d.locator('.customer-picked').count(), 0, 'il cliente disattivato non si sceglie');
+  await combo.fill('città di prova'); assert.ok((await opts().count()) >= 4, 'ricerca per comune');
+  // Cliente non in elenco: aggiunto dalla finestra, poi già scelto nell'ordine.
+  await combo.fill('Bar Nuovo PROVA'); await opts().filter({ hasText: 'Cliente non in elenco: aggiungilo' }).click();
+  const card = d.getByRole('region', { name: 'Nuovo cliente' });
+  assert.equal(await card.getByLabel('Ragione sociale').inputValue(), 'Bar Nuovo PROVA');
+  // Invio nel campo del codice salva il cliente, non manda l'ordine: la finestra resta aperta.
+  const ordersBeforeNew = (await trialState()).orders.length;
+  await card.getByLabel('Codice cliente').fill('9105'); await card.getByLabel('Codice cliente').press('Enter');
+  await d.locator('.customer-picked').getByText('9105 · Bar Nuovo PROVA').waitFor();
+  assert.equal(await d.count(), 1, 'Invio nel cliente nuovo: la finestra resta aperta');
+  assert.equal((await trialState()).orders.length, ordersBeforeNew, 'Invio nel cliente nuovo: nessun ordine');
+  assert.ok((await trialState()).customers.some(c => c.code === '9105' && c.active), 'cliente nuovo salvato (in prova)');
+  // Tastiera: cambio cliente, ricerca e Invio.
+  await d.getByRole('button', { name: 'Cambia cliente' }).click(); await combo.fill('9001'); await combo.press('Enter');
+  await d.locator('.customer-picked').getByText('9001/1 · Bar Centrale PROVA · Città di Prova').waitFor();
+  // Il fuoco resta nella finestra: sul pulsante «Cambia cliente» del cliente scelto.
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Cambia cliente', 'fuoco su «Cambia cliente» dopo la scelta');
+  await d.getByRole('group', { name: 'Cliente scelto: 9001/1 · Bar Centrale PROVA · Città di Prova' }).waitFor();
+  // Consegna o ritiro: niente proposto, il modo abituale è solo un suggerimento; senza la scelta nessun ordine.
+  await d.getByText('Di solito: la consegniamo noi.').waitFor();
+  assert.equal(await d.getByRole('radio', { name: 'La consegniamo noi' }).isChecked(), false, 'niente proposto');
+  assert.equal(await d.getByRole('radio', { name: 'Ritira il cliente (a suo carico)' }).isChecked(), false, 'niente proposto');
+  assert.equal(await d.getByLabel('Data consigliata (facoltativa)').inputValue(), '', 'data consigliata facoltativa, vuota (Teo, 02/12/2026)');
+  await d.locator('.order-row select').first().selectOption({ index: 1 }); await d.getByLabel('Quantità da prenotare').fill('1');
+  const before = (await trialState()).orders.length;
+  await d.getByRole('button', { name: 'Conferma e prenota' }).click(); await page.waitForTimeout(300);
+  assert.equal(await d.count(), 1, 'senza consegna o ritiro la finestra resta aperta');
+  assert.equal((await trialState()).orders.length, before, 'senza consegna o ritiro nessun ordine');
+  await d.getByRole('radio', { name: 'Ritira il cliente (a suo carico)' }).check({ force: true });
+  await d.getByText('l’ordine non ha un indirizzo di consegna').waitFor();
+  await d.getByRole('radio', { name: 'La consegniamo noi' }).check({ force: true });
+  assert.equal(await d.getByRole('radio', { name: 'Bancone: Via Roma 1 (prova)' }).isChecked(), false, 'indirizzo non proposto');
+  await d.getByRole('radio', { name: 'Scrivi un indirizzo' }).check({ force: true });
+  await d.getByLabel('Indirizzo scritto a mano').fill('Via del Furgone 7 (prova)');
+  await d.getByRole('radio', { name: 'Bancone: Via Roma 1 (prova)' }).check({ force: true });
+  assert.equal(await d.getByLabel('Indirizzo scritto a mano').count(), 0, 'indirizzo del cliente scelto: niente campo a mano');
+  await d.getByRole('button', { name: 'Conferma e prenota' }).click(); await d.waitFor({ state: 'detached' });
+  await page.getByText('Ordine prenotato · la consegniamo noi · 9001/1 · Bar Centrale PROVA').first().waitFor();
+  const orderCard = page.locator('article.oc').filter({ hasText: '9001 · Bar Centrale PROVA' }).filter({ hasText: 'Segna pronto' });
+  await orderCard.getByText('La consegniamo noi: Via Roma 1 (prova)').waitFor();
+  await orderCard.getByText('Senza data').first().waitFor();
+  assert.ok((await trialState()).orders.some(o => o.customerCode === '9001' && o.customer === 'Bar Centrale PROVA' && o.delivery === 'noi' && o.deliveryAddress === 'Via Roma 1 (prova)' && o.status === 'reserved'), 'ordine di prova salvato con cliente, consegna e indirizzo');
+  // «Cambia cliente» (revisione del PC reparto): scelto 9001 con consegna e indirizzo, poi «Cambia cliente» e 9003
+  // scritto ma non scelto: «Conferma e prenota» non registra niente, tanto meno per 9001.
+  await page.getByRole('button', { name: 'Nuovo ordine' }).first().click();
+  assert.equal(await d.getByRole('radio', { name: 'La consegniamo noi' }).count(), 0, 'consegna o ritiro solo dopo il cliente');
+  await d.locator('.order-row select').first().selectOption({ index: 1 }); await d.getByLabel('Quantità da prenotare').fill('1');
+  await combo.fill('9001'); await combo.press('Enter');
+  await d.getByRole('radio', { name: 'La consegniamo noi' }).check({ force: true });
+  await d.getByRole('radio', { name: 'Bancone: Via Roma 1 (prova)' }).check({ force: true });
+  const ordersBefore = (await trialState()).orders.length;
+  await d.getByRole('button', { name: 'Cambia cliente' }).click();
+  assert.equal(await d.locator('.customer-picked').count(), 0, '«Cambia cliente» toglie il cliente scelto');
+  assert.equal(await d.getByRole('radio', { name: 'La consegniamo noi' }).count(), 0, '«Cambia cliente» toglie consegna e indirizzo');
+  await combo.fill('9003');
+  await d.getByRole('button', { name: 'Conferma e prenota' }).click(); await page.waitForTimeout(300);
+  await d.getByRole('alert').filter({ hasText: /Scegli il cliente/ }).waitFor();
+  assert.equal(await d.count(), 1, 'la finestra resta aperta');
+  assert.equal((await trialState()).orders.length, ordersBefore, 'nessun ordine, né per 9001 né per 9003');
+  // Scelto 9003 con Invio: consegna e indirizzo ripartono da capo; il fuoco è nella finestra ed Esc la chiude ancora.
+  await combo.press('Enter');
+  await d.locator('.customer-picked').getByText('9003 · ').waitFor();
+  assert.equal(await d.getByRole('radio', { name: 'La consegniamo noi' }).isChecked(), false, 'consegna non ereditata dal cliente di prima');
+  assert.equal(await page.evaluate(() => Boolean(document.activeElement?.closest('[role=dialog]'))), true, 'fuoco dentro la finestra');
+  await page.keyboard.press('Escape'); await d.waitFor({ state: 'detached' });
+  await page.keyboard.press('Control+k');
+  await page.getByRole('option', { name: /Esci dalla modalità prova/ }).click();
+  await page.goto(base + '/#settings'); // i passi seguenti partono da Configurazione
+}
+log('nuovo ordine (prova): elenco a tendina dei clienti (codice/secondario, nome a pezzi, comune; disattivato non sceglibile), cliente aggiunto dalla finestra e già scelto, tastiera; ritira/consegniamo senza niente proposto e obbligatorio; indirizzo del cliente scelto; scheda con la consegna; «Cambia cliente» con un altro codice scritto: nessun ordine');
+
+// Controllo della versione: il server risponde con un'altra versione (pubblicazione nel frattempo) → avviso fisso e
+// niente salvataggi finché non si ricarica; la modalità prova continua a funzionare.
+{
+  // Pagina ferma che non ha riletto i dati dopo la pubblicazione: il primo invio porta la versione vecchia, il server lo
+  // rifiuta senza registrare niente e la pagina mostra l'avviso.
+  await page.route('**/api/workspace', async r => {
+    if (r.request().method() !== 'POST') return r.continue();
+    await r.continue({ postData: JSON.stringify({ ...JSON.parse(r.request().postData() ?? '{}'), appVersion: 'versione-vecchia-prova' }) });
+  });
+  await page.goto(base + '/#customers'); await page.getByRole('heading', { name: 'Clienti', level: 1 }).waitFor();
+  await page.getByRole('button', { name: 'Nuovo cliente' }).click();
+  const card = page.getByRole('dialog', { name: 'Nuovo cliente' });
+  await card.getByLabel(/^Codice cliente/).fill('9199');
+  await card.getByLabel(/^Ragione sociale/).fill('Cliente pagina vecchia PROVA');
+  await card.getByRole('button', { name: 'Aggiungi cliente' }).click();
+  await page.getByText(/finché non la ricarichi non si salva niente/).first().waitFor();
+  assert.equal(await card.getByLabel(/^Ragione sociale/).inputValue(), 'Cliente pagina vecchia PROVA', 'i dati inseriti restano');
+  assert.equal((await api()).state.customers.some(c => c.code === '9199'), false, 'pagina vecchia: niente salvato');
+  await page.unroute('**/api/workspace');
+  // Uscita con la scheda compilata: si conferma l'uscita dalla pagina (solo per questa ricarica).
+  const leave = d => { if (d.type() === 'beforeunload') void d.accept(); };
+  page.on('dialog', leave);
+  await page.goto(base + '/#orders'); await page.reload();
+  page.off('dialog', leave);
+  await page.route('**/api/workspace', async r => {
+    if (r.request().method() !== 'GET') return r.continue();
+    const res = await r.fetch(); const body = await res.json();
+    await r.fulfill({ response: res, json: { ...body, appVersion: 'versione-nuova-prova' } });
+  });
+  await page.goto(base + '/#orders'); await page.reload();
+  await page.getByRole('alert').filter({ hasText: 'Pagina non aggiornata: ricarica (F5)' }).waitFor();
+  await page.getByRole('button', { name: 'Ricarica la pagina' }).waitFor();
+  assert.equal(await page.locator('.page-actions button', { hasText: 'Nuovo ordine' }).first().isDisabled(), true, 'pagina vecchia: niente nuovi ordini');
+  await page.keyboard.press('Control+k');
+  await page.getByRole('option', { name: /Attiva la modalità prova/ }).click();
+  await page.goto(base + '/#orders');
+  assert.equal(await page.getByText('Pagina non aggiornata: ricarica (F5)').count(), 0, 'in prova nessun avviso');
+  await page.locator('.page-actions button:not([disabled])', { hasText: 'Nuovo ordine' }).first().click(); // in prova si lavora
+  {
+    const d = dialog(); const trialOrders = () => page.evaluate(() => JSON.parse(localStorage.getItem('prima-colazione-prova-v1') ?? '{}').orders?.length ?? 0);
+    const before = await trialOrders();
+    await d.locator('.order-row select').first().selectOption({ index: 1 }); await d.getByLabel('Quantità da prenotare').fill('1');
+    await d.getByRole('combobox', { name: 'Cliente' }).fill('9003'); await d.getByRole('combobox', { name: 'Cliente' }).press('Enter');
+    await d.getByRole('radio', { name: 'Ritira il cliente (a suo carico)' }).check({ force: true });
+    await d.getByRole('button', { name: 'Conferma e prenota' }).click(); await d.waitFor({ state: 'detached' });
+    assert.equal(await trialOrders(), before + 1, 'in prova l’ordine si salva anche con la pagina vecchia');
+  }
+  await page.keyboard.press('Control+k');
+  await page.getByRole('option', { name: /Esci dalla modalità prova/ }).click();
+  await page.unroute('**/api/workspace');
+  await page.goto(base + '/#orders'); await page.reload();
+  // Pulsante attivo appena caricati i dati: con la stessa versione nessun avviso.
+  await page.locator('.page-actions button:not([disabled])', { hasText: 'Nuovo ordine' }).first().waitFor();
+  assert.equal(await page.getByText('Pagina non aggiornata: ricarica (F5)').count(), 0, 'stessa versione: nessun avviso');
+  // La ricarica riporta il magazzino alla vista «Per prodotto»: i passi seguenti (ricerca globale) si aspettano «Per lotto».
+  await page.goto(base + '/#inventory'); await page.getByRole('tab', { name: /Giacenze e lotti/ }).click();
+  await page.getByRole('group', { name: 'Vista della giacenza' }).getByRole('button', { name: 'Per lotto' }).click();
+  await page.goto(base + '/#settings'); // i passi seguenti partono da Configurazione
+}
+log('versione diversa: invio di una pagina vecchia rifiutato dal server senza salvare; avviso «Pagina non aggiornata: ricarica (F5)» e salvataggi bloccati; in prova si lavora (ordine di prova salvato); stessa versione nessun avviso');
 // Catalogo delle etichette (solo riferimenti, modelli PROVA inventati): importato in Configurazione, stampa spenta.
 {
   const catalogFile = { etichette: [{ id: 'prova-cornetto', folder: 'PROVA CORNETTI', name: 'CORNETTO PROVA.nlbl', codes: ['00123'], status: 'ok', zplFile: 'PROVA__CORNETTO.zpl', zplSha256: 'a'.repeat(64) }, { id: 'prova-manca', folder: 'PROVA', name: 'MANCA PROVA.nlbl', codes: ['00124'], status: 'manca', warnings: ['nessuna etichetta'] }] };

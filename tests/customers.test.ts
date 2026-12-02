@@ -145,7 +145,8 @@ test('import: un errore in una riga ferma tutto il file; doppioni, consegna e ce
   assert.match(plan.rows[4].errors.join(' '), /Ragione sociale/);
   assert.match(plan.rows[5].errors.join(' '), /data/);
   assert.match(plan.rows[6].warnings.join(' '), /uguale a quella del cliente 7001/);
-  assert.match(plan.rows[2].warnings.join(' ') + plan.rows[0].warnings.join(' '), /Da completare: .*consegna \(noi o ritira\)/);
+  assert.match(plan.rows[2].warnings.join(' ') + plan.rows[0].warnings.join(' '), /Da completare: /);
+  assert.doesNotMatch(plan.rows.flatMap(r => r.warnings).join(' '), /consegna \(noi o ritira\)/, 'il modo di consegna non rende «da completare» («No, toglila»)');
   assert.throws(() => act(state, importAction(rows)), /Clienti non importati: 5 righe da correggere\. Riga 3: Partita IVA/);
   assert.equal(act(state, importAction([rows[0]])).customers!.length, 2);
 });
@@ -374,22 +375,25 @@ test('modalità prova: una prova salvata oggi senza clienti li riceve', () => {
   assert.equal(state.products.length, old.products.length, 'il resto della prova non cambia');
 });
 
-test('da completare (decisione di Teo del 02/12/2026): ogni dato mancante, e «noi» senza indirizzo ma non «ritira»', () => {
+test('da completare (decisioni di Teo del 02/12/2026): ogni dato mancante, il modo di consegna no («No, toglila»), «noi» senza indirizzo sì', () => {
   const full = { vatNumber: VAT_A, taxCode: VAT_A, legalAddress: 'Via Uno 1', legalCap: '00100', legalCity: 'Città di Prova', legalProvince: 'RM', delivery: 'noi' as const, addresses: [{ address: 'Via Due 2' }] };
   assert.deepEqual(customerMissing(full), []);
   assert.equal(customerMissingText([]), '');
   const cases: [Partial<typeof full>, string][] = [
     [{ vatNumber: '' }, 'partita IVA'], [{ taxCode: '' }, 'codice fiscale'], [{ legalAddress: '' }, 'indirizzo della sede legale'],
     [{ legalCap: '' }, 'CAP'], [{ legalCity: '' }, 'comune'], [{ legalProvince: '' }, 'provincia'],
-    [{ delivery: '' as never }, 'consegna (noi o ritira)'], [{ addresses: [] }, 'indirizzo di consegna'],
+    [{ addresses: [] }, 'indirizzo di consegna'],
   ];
   for (const [change, missing] of cases) assert.deepEqual(customerMissing({ ...full, ...change }), [missing], missing);
   assert.deepEqual(customerMissing({ ...full, delivery: 'ritira', addresses: [] }), [], '«ritira» non ha bisogno di un indirizzo');
+  // Modo di consegna abituale facoltativo: P.IVA, CF e sede legale completi bastano.
+  assert.deepEqual(customerMissing({ ...full, delivery: undefined, addresses: [] }), [], 'senza modo di consegna non è da completare');
+  assert.deepEqual(customerMissing({ ...full, delivery: '' as never, addresses: [] }), []);
   assert.equal(customerMissingText(['partita IVA', 'CAP']), 'Da completare: partita IVA, CAP.');
   // Dati mancanti: si importa lo stesso, con l'avviso per riga; e si salva dalla scheda.
   const plan = planCustomerImport(initialState(), [{ row: 2, code: '7050', name: 'Solo il nome PROVA' }]);
   assert.deepEqual([plan.rows[0].status, plan.errors], ['nuovo', 0]);
-  assert.match(plan.rows[0].warnings.join(' '), /^Da completare: partita IVA, codice fiscale, indirizzo della sede legale, CAP, comune, provincia, consegna \(noi o ritira\)\.$/);
+  assert.match(plan.rows[0].warnings.join(' '), /^Da completare: partita IVA, codice fiscale, indirizzo della sede legale, CAP, comune, provincia\.$/);
   const state = act(initialState(), importAction([{ row: 2, code: '7050', name: 'Solo il nome PROVA' }]));
   assert.equal(state.customers!.length, 1);
   assert.equal(act(initialState(), { type: 'customer.add', customer: { code: '7051', name: 'Al volo PROVA' } }).customers!.length, 1);
