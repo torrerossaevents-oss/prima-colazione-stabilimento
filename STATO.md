@@ -556,9 +556,9 @@ Richiesta di Teo dal PC reparto (02/12/2026); unione solo con l'ok di Teo. Quest
   - CAP di 5 cifre; provincia solo tra le sigle italiane (le 107 in uso, SU compresa, più le sigle sarde storiche CI, OG, OT, VS) più EE per l'estero; le nuove sigle sarde del 2025 non sono ancora nell'elenco.
   - **Da completare: decisione di Teo del 02/12/2026**. Le sue parole: «elenco completo ; il cliente si puo salvare anche senza tutti i dati e deve uscire da completare ;», «Se manca qualcosa».
     - Un dato mancante non blocca mai il salvataggio né l'import.
-    - Il cliente è «da completare» se manca la P.IVA, il codice fiscale, un dato della sede legale (indirizzo, CAP, comune o provincia), la consegna, oppure, con consegna «noi», un indirizzo di consegna.
+    - Il cliente è «da completare» se manca la P.IVA, il codice fiscale, un dato della sede legale (indirizzo, CAP, comune o provincia) oppure, con consegna abituale «noi», un indirizzo di consegna. Il modo di consegna abituale non conta più: decisione di Teo del 02/12/2026, «No, toglila» (PR 2).
     - Una sola funzione, `customerMissing`; il risultato si vede nell'elenco (etichetta e filtro), nella scheda e nell'anteprima dell'import.
-    - Una consegna vuota resta «non indicata».
+    - Una consegna abituale vuota resta «non indicata»: è facoltativa.
 - **Azioni.** `customer.add`, `customer.update`, `customer.active` e `customer.import`. Sono solo dell'amministrazione e stanno nel gruppo «Ordini» dello storico.
   - `customer.import`: tutte le righe o nessuna, per codice. Una cella vuota tiene il valore salvato e gli indirizzi si aggiungono. Non cancella e non disattiva mai nessun cliente.
   - L'anteprima e il server usano la stessa `planCustomerImport`.
@@ -577,6 +577,17 @@ Richiesta di Teo dal PC reparto (02/12/2026); unione solo con l'ok di Teo. Quest
 - **Prove.**
   - `tests/customers.test.ts`: controlli, azioni, permessi, import (nuovi, aggiornati, mai cancellazioni, errori per riga, limite), lettura CSV ed Excel, stato e backup esportato e ripristinato.
   - `tests/ui/smoke.mjs`: nuovo cliente con un errore corretto senza perdere i dati, import con un errore e poi con il file corretto.
+
+## Ordini: consegna o ritiro nel nuovo ordine (02/12/2026)
+
+PR 2 dell'anagrafica clienti, da confermare da Teo; unione solo con il suo ok. Decisioni di Teo del 02/12/2026: «per il ritira lui o consegnamo noi mettimi la scelta ogni volta che creiamo l'ordine», «il ritira o consegnamo noi deve uscire al momento in cui si genera l ordine», e sul modo di consegna abituale nel «da completare»: «No, toglila».
+- **Nuovo ordine.** Nella finestra, prima di «Conferma e prenota», i pulsanti «Ritira il cliente (a suo carico)» e «La consegniamo noi»: nessuno parte scelto, la scelta è obbligatoria (anche sul server, `order.create`). Il modo abituale del cliente è solo un suggerimento («Di solito: …»). Con «noi» l'indirizzo si sceglie lì: uno del cliente o scritto a mano (massimo 300 caratteri), nessuno proposto. Con «ritira» niente indirizzo (un indirizzo con «ritira» è rifiutato).
+- **Cliente.** Dall'anagrafica (ricerca per codice o nome; «da completare» si può usare, disattivato no), nuovo al volo (codice e nome, entra nell'anagrafica nello stesso evento dell'ordine e risulta «da completare»; se l'ordine non passa non entra nemmeno lui) oppure scritto a mano («Cliente non in anagrafica»).
+- **Dati dell'ordine.** Campi nuovi, tutti facoltativi nello stato: `delivery`, `deliveryAddress`, `deliveryAddressId`, `customerId`, `customerCode`. `destination` resta: negli ordini nuovi ripete l'indirizzo o «Ritira il cliente (a suo carico)», così una versione precedente o il ripristino di un backup leggono un testo giusto. Gli ordini di prima (solo `destination`) restano validi e si mostrano come «Destinazione (scritta a mano): …». Nessuna migrazione. `validateState` controlla i campi nuovi quando ci sono.
+- **Dove si vede.** Scheda dell'ordine (codice cliente, consegna o ritiro con l'indirizzo, «Cliente non in anagrafica»), ricerca degli ordini, ricerca rapida, «Da fare adesso», archivio degli ordini (`orderRow.search`), testo dello storico e messaggio dopo la conferma. Funzioni `orderDeliveryText` e `orderSearchText` in `lib/domain.ts`.
+- **Foglio di preparazione (PR 50).** Quando si uniscono tutte e due, `pickDelivery` del foglio va portato su `order.delivery` / `orderDeliveryText`.
+- **Modalità prova.** Ordini di esempio dai clienti inventati: uno con consegna (9001, indirizzo del cliente) e uno con ritiro (9003).
+- **Prove.** `tests/orders-delivery.test.ts` (le due modalità, indirizzo obbligatorio con «noi», cliente sconosciuto o disattivato, cliente nuovo al volo in un solo evento, cliente scritto a mano, ordini di prima, ricerca e archivio, modulo, prova, backup esportato e ripristinato); `tests/customers.test.ts` (il modo di consegna non rende «da completare»); `tests/ui/smoke.mjs` (nella finestra «Nuovo ordine»: niente proposto, senza scelta nessun ordine, ritiro poi consegna, indirizzo del cliente, scheda).
 
 ## Prossimo passo
 

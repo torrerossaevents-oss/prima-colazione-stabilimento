@@ -6,7 +6,7 @@
 import { useEffect, useRef } from 'react';
 import { Command } from 'cmdk';
 import { ArrowDownToLine, Box, ClipboardList, Download, Factory, FlaskConical, History, LayoutDashboard, Package, PanelLeft, Plus, ScanLine, Settings2, Truck, Undo2, Users } from 'lucide-react';
-import type { State } from '../lib/domain';
+import { orderDeliveryText, orderSearchText, type State } from '../lib/domain';
 
 export type PaletteView = 'overview' | 'inventory' | 'production' | 'orders' | 'customers' | 'history' | 'settings';
 export type PaletteAction = 'receive' | 'return' | 'order' | 'start' | 'product';
@@ -74,7 +74,7 @@ export default function CommandPalette({ open, onClose, state, canAct, allowed =
             {lots.map(l => { const p = productOf(l.productId); return <Command.Item key={l.id} value={`lotto ${l.code} ${p?.code ?? ''} ${p?.name ?? ''} ${l.area}`} onSelect={() => run(() => onLot(l.code))}><Package aria-hidden="true"/><span>Lotto {l.code} · {p?.name}</span><small>{l.quantity} {p?.unit} · {l.area}</small></Command.Item>; })}
           </Command.Group>}
           {state.orders.length > 0 && <Command.Group heading="Ordini">
-            {state.orders.map(o => <Command.Item key={o.id} value={`ordine ${o.customer} ${o.destination} ${o.id.slice(0, 8)} ${o.documents.map(d => d.reference).join(' ')}`} onSelect={() => run(() => onOrder(o.customer))}><Truck aria-hidden="true"/><span>{o.customer}</span><small>{o.destination}</small></Command.Item>)}
+            {state.orders.map(o => <Command.Item key={o.id} value={`ordine ${orderSearchText(o)} ${o.id.slice(0, 8)} ${o.documents.map(d => d.reference).join(' ')}`} onSelect={() => run(() => onOrder(o.customer))}><Truck aria-hidden="true"/><span>{o.customer}</span><small>{orderDeliveryText(o)}</small></Command.Item>)}
           </Command.Group>}
         </Command.List>
       </Command>

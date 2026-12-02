@@ -6,7 +6,15 @@ export type ProductInput = Omit<Product,'id'>;
 export type Lot = { id:string; productId:string; code:string; expiry:string; area:string; quantity:number; blocked:number };
 export type OrderLine = { lotId:string; quantity:number; shipped:number };
 export type OrderDocument = {reference:string;at:string;quantities:{lotId:string;quantity:number}[];note?:string};
-export type Order = { id:string; customer:string; destination:string; date:string; status:'reserved'|'prepared'|'partial'|'dispatched'|'cancelled'; lines:OrderLine[]; documentRef?:string; documents:OrderDocument[]; closedAt?:string };
+/**
+ * Ordine. customer è il nome mostrato (per un cliente dell'anagrafica, la ragione sociale al momento dell'ordine).
+ * Dal 02/12/2026 (consegna o ritiro, richiesta di Teo): delivery dice chi porta la merce; deliveryAddress è l'indirizzo di
+ * consegna con «noi» (scelto fra quelli del cliente, deliveryAddressId, oppure scritto a mano), vuoto con «ritira».
+ * customerId collega l'ordine all'anagrafica; senza, il cliente è scritto a mano («cliente non in anagrafica»).
+ * destination resta per gli ordini di prima (testo libero) e, negli ordini nuovi, ripete in breve consegna o ritiro,
+ * così chi legge solo destination (versioni precedenti, ripristino di un backup) vede comunque un testo giusto.
+ */
+export type Order = { id:string; customer:string; destination:string; customerId?:string; customerCode?:string; delivery?:DeliveryMode; deliveryAddress?:string; deliveryAddressId?:string; date:string; status:'reserved'|'prepared'|'partial'|'dispatched'|'cancelled'; lines:OrderLine[]; documentRef?:string; documents:OrderDocument[]; closedAt?:string };
 export const PRODUCTION_LINE='linea-1';
 export type DeviceClose = {eventId:string;deviceId:string;counterStart:number;counterEnd:number;counterModulo?:number;deviceClosedAt:string;anomalies:string[]};
 /** cartons = cartoni letti; scrapCartons = scarti dichiarati alla chiusura. La quantità buona non viene caricata a magazzino. */
@@ -56,6 +64,18 @@ export type InventoryImport={id:string;at:string;file:string;fingerprint:string;
 export type DeliveryMode='noi'|'ritira';
 export const DELIVERY_NAMES:Record<DeliveryMode,string>={noi:'La consegniamo noi',ritira:'Ritira il cliente (a suo carico)'};
 export type DeliveryAddress={id:string;label?:string;address:string};
+/** Lunghezza massima dell'indirizzo di consegna di un ordine. */
+export const ORDER_ADDRESS_MAX=300;
+/** Consegna o ritiro di un ordine in una riga: ordini nuovi con delivery, quelli di prima con il testo scritto allora. */
+export function orderDeliveryText(o:{delivery?:DeliveryMode;deliveryAddress?:string;destination?:string}):string{
+ if(o.delivery==='ritira')return DELIVERY_NAMES.ritira;
+ if(o.delivery==='noi')return `${DELIVERY_NAMES.noi}${o.deliveryAddress?`: ${o.deliveryAddress}`:''}`;
+ return o.destination?`Destinazione (scritta a mano): ${o.destination}`:'Consegna o ritiro non indicato';
+}
+/** Testo di ricerca di un ordine: cliente, codice cliente, consegna o ritiro, indirizzo, destinazione di prima. */
+export function orderSearchText(o:{customer:string;customerCode?:string;delivery?:DeliveryMode;deliveryAddress?:string;destination?:string}):string{
+ return [o.customer,o.customerCode??'',o.delivery?DELIVERY_NAMES[o.delivery]:'',o.deliveryAddress??'',o.destination??''].join(' ');
+}
 export type Customer={id:string;code:string;secondaryCode?:string;name:string;vatNumber?:string;taxCode?:string;legalAddress?:string;legalCap?:string;legalCity?:string;legalProvince?:string;
  /** Modo di consegna abituale: lo propone il nuovo ordine. Assente = non indicato. */
  delivery?:DeliveryMode;addresses:DeliveryAddress[];note?:string;active:boolean};
@@ -89,7 +109,7 @@ export type Action =
  | {type:'customer.update';customerId:string;customer:CustomerInput}
  | {type:'customer.active';customerId:string;active:boolean}
  | {type:'customer.import';file:string;rows:CustomerRowInput[]}
- | {type:'order.create';order:{customer:string;destination:string;date:string;lines:({lotId:string;quantity:number}|{productId:string;quantity:number})[]}}
+ | {type:'order.create';order:{customer?:string;customerId?:string;newCustomer?:{code:string;name:string};delivery?:DeliveryMode;deliveryAddress?:string;deliveryAddressId?:string;destination?:string;date:string;lines:({lotId:string;quantity:number}|{productId:string;quantity:number})[]}}
  | {type:'order.prepare'|'order.cancel';orderId:string}
  | {type:'order.dispatch';orderId:string;documentRef:string;quantities?:{lotId:string;quantity:number}[];note?:string}
  | {type:'order.document';orderId:string;documentRef:string}
@@ -582,6 +602,12 @@ export function validateState(state:State):void{
  if(knownAreas(state).length>3)fail('Sono previste al massimo 3 aree.');
  const productIds=new Set(state.products.map(p=>p.id));const lotIds=new Set(state.lots.map(l=>l.id));const reservations=reservationIndex(state);
  for(const lot of state.lots){if(!productIds.has(lot.productId))fail('Articolo del lotto inesistente.');number(lot.quantity,'Giacenza');number(lot.blocked,'Quantità bloccata');if(lot.blocked+(reservations.get(lot.id)??0)>lot.quantity)fail('Giacenza insufficiente per blocchi e prenotazioni.');}
+ for(const order of state.orders){
+  // Campi di consegna o ritiro (ordini dal 02/12/2026): facoltativi, così gli ordini di prima restano validi.
+  if(typeof order.customer!=='string'||typeof order.destination!=='string')fail('Archivio non valido: cliente o destinazione di un ordine.');
+  if(order.delivery!==undefined&&order.delivery!=='noi'&&order.delivery!=='ritira')fail('Archivio non valido: consegna o ritiro di un ordine.');
+  for(const key of ['customerId','customerCode','deliveryAddress','deliveryAddressId'] as const){const v=order[key];if(v!==undefined&&(typeof v!=='string'||v.length>ORDER_ADDRESS_MAX))fail('Archivio non valido: dati del cliente di un ordine.');}
+ }
  for(const order of state.orders)for(const line of order.lines){if(!lotIds.has(line.lotId))fail('Lotto ordine inesistente.');number(line.quantity,'Quantità richiesta',1);number(line.shipped,'Quantità spedita');if(line.shipped>line.quantity)fail('La quantità spedita supera quella richiesta.');}
  for(const session of state.sessions){number(session.cartons,'Cartoni');if(session.scrapCartons!==undefined&&(number(session.scrapCartons,'Scarti')>session.cartons))fail('Gli scarti superano i cartoni letti.');}
 }
@@ -719,8 +745,9 @@ export function customerMissing(c:{vatNumber?:string;taxCode?:string;legalAddres
  if(!c.legalCap)missing.push('CAP');
  if(!c.legalCity)missing.push('comune');
  if(!c.legalProvince)missing.push('provincia');
- if(!c.delivery)missing.push('consegna (noi o ritira)');
- else if(c.delivery==='noi'&&!c.addresses.length)missing.push('indirizzo di consegna');
+ // Il modo di consegna abituale è facoltativo (decisione di Teo del 02/12/2026: «No, toglila»): consegna o ritiro si
+ // sceglie in ogni ordine. Se l'abituale è «noi», serve almeno un indirizzo di consegna.
+ if(c.delivery==='noi'&&!c.addresses.length)missing.push('indirizzo di consegna');
  return missing;
 }
 /** Testo unico per elenco, scheda e anteprima: «Da completare: partita IVA, CAP.» */
@@ -854,6 +881,15 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
  const moves:Move[]=[];const move=(lot:Lot,delta:number,kind:Move['kind'])=>{lot.quantity+=delta;moves.push({lotId:lot.id,delta,kind});};
  const free=(lot:Lot)=>lot.quantity-lot.blocked-(reservations().get(lot.id)??0);
  let detail='';
+ /** Nuovo cliente con i controlli dell'anagrafica: da customer.add e dal cliente aggiunto al volo nel nuovo ordine. */
+ const addCustomer=(st:State,raw:CustomerInput):Customer=>{
+  const customers=st.customers??=[];
+  if(customers.length>=CUSTOMERS_MAX)fail(`L'anagrafica prevede al massimo ${CUSTOMERS_MAX} clienti.`);
+  const input=normalizeCustomer(raw);
+  if(customers.some(c=>c.code===input.code))fail(`Il codice cliente ${input.code} esiste già: sceglilo dall'anagrafica.`);
+  const customer:Customer={id:id(),...input,addresses:input.addresses.map(a=>({...a,id:id()})),active:true};
+  customers.push(customer);return customer;
+ };
  /** Carico della produzione (decisione di Teo, 14/11/2026): solo con carico attivo e area scelta; movimento esplicito. */
  const loadInto=(session:Session,quantity:number,kind:Move['kind']):string=>{
   const product=state.products.find(p=>p.id===session.productId)!;const unit=session.unit??product.unit;
@@ -953,12 +989,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   detail=`Inventario iniziale dal file «${file}»: ${rows.length===1?'1 riga caricata':`${rows.length} righe caricate`} (${plan.byProduct.map(t=>`${t.code} ${t.quantity} ${t.unit}`).join(', ')}). Responsabile: ${responsible}. Cartoni contati dal vero: sì.${skipped.length?` ${skipped.length===1?'Non caricata 1 riga':`Non caricate ${skipped.length} righe`} (${inventorySkipReasons(plan)}).`:''}\nRighe caricate: ${rows.map(line).join('; ')}.${skipped.length?`\nRighe non caricate: ${skipped.map(r=>`${line(r)} — ${why(r)}`).join('; ')}.`:''}`;break;
  }
  case 'customer.add':{
-  const customers=state.customers??=[];
-  if(customers.length>=CUSTOMERS_MAX)fail(`L'anagrafica prevede al massimo ${CUSTOMERS_MAX} clienti.`);
-  const input=normalizeCustomer(action.customer);
-  if(customers.some(c=>c.code===input.code))fail(`Il codice cliente ${input.code} esiste già.`);
-  const customer:Customer={id:id(),...input,addresses:input.addresses.map(a=>({...a,id:id()})),active:true};
-  customers.push(customer);detail=`Cliente ${customerSummary(customer)} creato.`;break;
+  const customer=addCustomer(state,action.customer);detail=`Cliente ${customerSummary(customer)} creato.`;break;
  }
  case 'customer.update':{
   const customers=state.customers??[];
@@ -1042,7 +1073,34 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   if(new Set(expanded.map(l=>l.lotId)).size!==expanded.length)fail('Ogni lotto può comparire una sola volta nell’ordine.');
   const index=reservations();
   const lines=expanded.map(line=>{const lot=lotById(line.lotId);const quantity=number(line.quantity,'Quantità richiesta',1);if(lot.expiry&&lot.expiry<today)fail(`Il lotto ${lot.code} è scaduto.`);if(quantity>lotAvailable(lot,index.get(lot.id)??0,today))fail(`Disponibilità insufficiente per il lotto ${lot.code}.`);return {lotId:lot.id,quantity,shipped:0};});
-  const order:Order={id:id(),customer:text(input.customer,'Cliente'),destination:text(input.destination,'Destinazione'),date:date(input.date,'Data ordine'),status:'reserved',lines,documents:[]};state.orders.push(order);detail=`Ordine ${order.customer} · ${order.destination}: merce prenotata, giacenza fisica invariata.${fefo.length?` Lotti assegnati per scadenza più vicina: ${fefo.join('; ')}.`:''}`;break;
+  // Consegna o ritiro (obbligatorio per gli ordini nuovi). Con «noi» serve l'indirizzo: uno del cliente o scritto a mano.
+  // destination è accettato ancora come indirizzo scritto a mano (chiamate di prima).
+  const delivery:DeliveryMode=input.delivery==='noi'||input.delivery==='ritira'?input.delivery:fail('Indica se la merce la consegniamo noi o la ritira il cliente.');
+  // Cliente: dall'anagrafica (customerId), nuovo al volo (newCustomer: codice e nome, poi «da completare») o scritto a mano.
+  let linked:Customer|undefined;
+  if(input.customerId!==undefined&&input.newCustomer!==undefined)fail('Scegli un cliente dell’anagrafica oppure aggiungine uno nuovo, non tutti e due.');
+  if(input.customerId!==undefined){
+   linked=(state.customers??[]).find(c=>c.id===input.customerId)??fail('Cliente dell’ordine non trovato nell’anagrafica.');
+   if(!linked.active)fail(`Il cliente ${linked.code} · ${linked.name} è disattivato: riattivalo nella pagina Clienti prima di fare un ordine.`);
+  }else if(input.newCustomer!==undefined){
+   const nc=input.newCustomer;if(!nc||typeof nc!=='object')fail('Dati del cliente nuovo non validi.');
+   linked=addCustomer(state,{code:nc.code,name:nc.name});
+  }
+  const customerName=linked?linked.name:text(input.customer,'Cliente');
+  let deliveryAddress:string|undefined;let deliveryAddressId:string|undefined;
+  if(delivery==='noi'){
+   if(input.deliveryAddressId!==undefined){
+    const a=linked?.addresses.find(x=>x.id===input.deliveryAddressId)??fail('Indirizzo di consegna non trovato fra quelli del cliente.');
+    deliveryAddress=a.address;deliveryAddressId=a.id;
+   }else{
+    const written=typeof input.deliveryAddress==='string'&&input.deliveryAddress.trim()?input.deliveryAddress:input.destination;
+    deliveryAddress=text(written,'Indirizzo di consegna',ORDER_ADDRESS_MAX);
+   }
+  }else if(input.deliveryAddressId!==undefined||(typeof input.deliveryAddress==='string'&&input.deliveryAddress.trim()))fail('Ritira il cliente: l’ordine non ha un indirizzo di consegna.');
+  const head={customer:customerName,...(linked?{customerId:linked.id,customerCode:linked.code}:{}),delivery,...(deliveryAddress?{deliveryAddress}:{}),...(deliveryAddressId?{deliveryAddressId}:{})};
+  const order:Order={id:id(),...head,destination:delivery==='noi'?deliveryAddress!:DELIVERY_NAMES.ritira,date:date(input.date,'Data ordine'),status:'reserved',lines,documents:[]};state.orders.push(order);
+  const who=linked?`${linked.code} · ${linked.name}${input.newCustomer!==undefined?' (cliente nuovo, da completare nella pagina Clienti)':''}`:`${customerName} (cliente non in anagrafica)`;
+  detail=`Ordine ${who} · ${orderDeliveryText(order)}: merce prenotata, giacenza fisica invariata.${fefo.length?` Lotti assegnati per scadenza più vicina: ${fefo.join('; ')}.`:''}`;break;
  }
  case 'order.prepare':{const order=orderById(action.orderId);if(order.status!=='reserved')fail('Puoi preparare soltanto un ordine prenotato.');order.status='prepared';detail=`Ordine ${order.customer}: preparazione completata. Giacenza fisica invariata.`;break;}
  case 'order.dispatch':{

@@ -10,7 +10,7 @@ function fixture(){
  state.settings={productionArea:'Area A'}; // production loads into an area chosen explicitly
  return state;
 }
-function reserve(state:State,quantity=30){return act(state,{type:'order.create',order:{customer:'Cliente di prova',destination:'Destinazione di prova',date:'2026-11-07',lines:[{lotId:state.lots[0].id,quantity}]}});}
+function reserve(state:State,quantity=30){return act(state,{type:'order.create',order:{delivery: 'noi', customer:'Cliente di prova',destination:'Destinazione di prova',date:'2026-11-07',lines:[{lotId:state.lots[0].id,quantity}]}});}
 test('reservations reduce promiseable stock and leave physical stock unchanged',()=>{
  const start=fixture();const state=reserve(start);assert.equal(state.lots[0].quantity,150);assert.equal(availableForLot(state,state.lots[0].id,'2026-11-07'),120);assert.equal(start.orders.length,0);assert.equal(start.audit.length,2);
 });
@@ -55,7 +55,7 @@ test('codes normalize and reject duplicates, quantities reject fractions/negativ
  const state=fixture();assert.throws(()=>act(state,{type:'product.add',product:{...state.products[0],code:' pc001 '}}),/esiste già/);assert.throws(()=>reserve(state,1.5),/intero/);assert.throws(()=>reserve(state,-1),/intero/);
 });
 test('duplicate lines cannot bypass reservation limits',()=>{
- const state=fixture();const lotId=state.lots[0].id;assert.throws(()=>act(state,{type:'order.create',order:{customer:'C',destination:'D',date:'2026-11-07',lines:[{lotId,quantity:100},{lotId,quantity:100}]}}),/una sola volta/);
+ const state=fixture();const lotId=state.lots[0].id;assert.throws(()=>act(state,{type:'order.create',order:{delivery: 'noi', customer:'C',destination:'D',date:'2026-11-07',lines:[{lotId,quantity:100},{lotId,quantity:100}]}}),/una sola volta/);
 });
 test('invalid dates and conflicting expiration for same lot are rejected',()=>{
  const state=fixture();assert.throws(()=>act(state,{type:'lot.receive',lot:{...state.lots[0],code:'B',expiry:'2026-02-30'}}),/data non valida/);assert.throws(()=>act(state,{type:'lot.receive',lot:{...state.lots[0],area:'Area B',expiry:'2027-01-01'}}),/scadenza diversa/);

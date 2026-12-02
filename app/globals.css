@@ -875,6 +875,9 @@ fieldset.field > span { margin-bottom: 2px; }
 .segmented label:has(input:focus-visible) { outline: 2px solid var(--ring); outline-offset: -2px; }
 .segmented-field:disabled .segmented { opacity: .6; }
 .segmented-field:disabled label { cursor: not-allowed; }
+.segmented.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.order-customer { display: grid; gap: 12px; margin-bottom: 16px; }
+.order-customer > .segmented-field { border: 0; margin: 0; min-width: 0; }
 .quick-units { display: flex; gap: 6px; margin-top: 2px; }
 .quick-units .chip { cursor: pointer; }
 .quick-units .chip::before { display: none; }

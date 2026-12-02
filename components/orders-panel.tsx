@@ -7,7 +7,7 @@
  */
 import type { ReactNode } from 'react';
 import { Ban, CalendarDays, Check, CircleCheck, ClipboardList, FileText, MapPin, PackageCheck, Plus, Search, Truck } from 'lucide-react';
-import { addDays, type Action, type Lot, type Order, type Product } from '../lib/domain';
+import { addDays, orderDeliveryText, orderSearchText, type Action, type Lot, type Order, type Product } from '../lib/domain';
 
 export type OrderFilter = 'open' | 'reserved' | 'prepared' | 'partial' | 'closed' | 'all';
 type Common = { today: string; product: (id: string) => Product | undefined; can: (type: Action['type']) => boolean; disabled: boolean; onPrepare: (orderId: string) => void; onOpen: (type: 'dispatch' | 'document' | 'cancel', orderId: string) => void };
@@ -51,7 +51,7 @@ export function OrderCard({ order: o, lots, today, product, can, disabled, onPre
   })();
   return <article className={'oc state-' + o.status} aria-label={`Ordine ${o.customer}`}>
     <header className="oc-head">
-      <div className="oc-title"><h3>{o.customer}</h3><p><MapPin size={14} aria-hidden="true"/>{o.destination}<span className="oc-id">Ordine {o.id.slice(0, 8).toUpperCase()}</span></p></div>
+      <div className="oc-title"><h3>{o.customerCode ? `${o.customerCode} · ` : ''}{o.customer}</h3>{!o.customerId && o.delivery && <p className="oc-free">Cliente non in anagrafica</p>}<p className="oc-delivery"><MapPin size={14} aria-hidden="true"/>{orderDeliveryText(o)}<span className="oc-id">Ordine {o.id.slice(0, 8).toUpperCase()}</span></p></div>
       <div className="oc-when"><span className={'chip ' + d.tone}>{d.label}</span><small><CalendarDays size={13} aria-hidden="true"/>{shortDate(o.date)}</small></div>
     </header>
     <ol className="oc-steps" aria-label="Passaggi dell’ordine">{stepNames.map((name, i) => <li key={name} className={state[i]} aria-current={state[i] === 'current' ? 'step' : undefined}><span className="oc-step-dot" aria-hidden="true">{state[i] === 'done' ? <Check size={13}/> : state[i] === 'stopped' ? <Ban size={12}/> : i + 1}</span><span>{name}{i === 3 ? <small> (fattura, facoltativo)</small> : null}</span></li>)}</ol>
@@ -80,7 +80,7 @@ export function OrderCard({ order: o, lots, today, product, can, disabled, onPre
 export default function OrdersPanel(props: Common & { orders: Order[]; lots: (id: string) => Lot | undefined; filter: OrderFilter; onFilter: (f: OrderFilter) => void; search: string; onSearch: (q: string) => void; onNew?: () => void; archived?: ReactNode }) {
   const { orders, filter, onFilter, search, onSearch, onNew, archived, today } = props;
   const words = search.trim().toLowerCase();
-  const visible = orders.filter(o => !words || `${o.customer} ${o.destination} ${o.id.slice(0, 8)} ${o.documents.map(d => d.reference).join(' ')}`.toLowerCase().includes(words));
+  const visible = orders.filter(o => !words || `${orderSearchText(o)} ${o.id.slice(0, 8)} ${o.documents.map(d => d.reference).join(' ')}`.toLowerCase().includes(words));
   const count = (f: OrderFilter) => visible.filter(o => match(o, f)).length;
   const late = visible.filter(o => active(o) && o.date < today).length;
   function match(o: Order, f: OrderFilter) { return f === 'all' || (f === 'open' ? active(o) : f === 'closed' ? !active(o) : o.status === f); }

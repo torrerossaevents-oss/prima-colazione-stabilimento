@@ -57,8 +57,10 @@ log('entrata 150 e blocco 2 registrati');
 
 // Scenario 4 in the UI: order 30 → 118 available; prepare; partial 20 with reason; cancel; invoice.
 await page.goto(base + '/#orders'); await page.getByRole('button', { name: 'Nuovo ordine' }).first().click();
-await dialog().getByLabel('Cliente / destinatario').fill('Cliente fittizio'); await dialog().getByLabel('Destinazione').fill('Destinazione fittizia');
-await dialog().locator('select').first().selectOption({ index: 1 }); await dialog().getByLabel('Quantità da prenotare').fill('30');
+// Anagrafica ancora vuota: si parte dal cliente scritto a mano; consegna o ritiro obbligatorio.
+await dialog().getByLabel('Cliente (scritto a mano)').fill('Cliente fittizio');
+await dialog().getByRole('radio', { name: 'La consegniamo noi' }).check({ force: true }); await dialog().getByLabel('Indirizzo di consegna').fill('Destinazione fittizia');
+await dialog().locator('.order-row select').first().selectOption({ index: 1 }); await dialog().getByLabel('Quantità da prenotare').fill('30');
 await dialog().locator('.fefo-plan').getByText(/Lotti assegnati in automatico/).waitFor(); // FEFO preview before confirming
 await dialog().getByRole('button', { name: 'Conferma e prenota' }).click(); await dialog().waitFor({ state: 'detached' });
 s = await api(); const lotId = s.state.lots[0].id;
@@ -265,6 +267,44 @@ log('inventario iniziale da Excel: modello scaricato, anteprima con errore e lot
   await page.goto(base + '/#settings'); // i passi seguenti partono da Configurazione
 }
 log('anagrafica clienti: nuovo cliente con errore corretto senza perdere i dati, import con anteprima, errore e file corretto; indirizzi aggiunti, niente cancellato; con la prova attivata a import pronto niente viene importato');
+// Nuovo ordine da un cliente dell'anagrafica (prova): consegna o ritiro scelto ogni volta, indirizzo scelto, scheda.
+{
+  await page.keyboard.press('Control+k');
+  await page.getByRole('option', { name: /Attiva la modalità prova/ }).click();
+  await page.goto(base + '/#orders'); await page.getByRole('button', { name: 'Nuovo ordine' }).first().click();
+  const d = dialog();
+  await d.getByLabel('Cerca cliente').fill('9001');
+  const pick = d.getByLabel('Cliente dell’anagrafica');
+  await pick.selectOption(await pick.locator('option', { hasText: '9001' }).getAttribute('value'));
+  // Consegna o ritiro si sceglie ogni volta (Teo, 02/12/2026): niente proposto, il modo abituale è solo un suggerimento.
+  await d.getByText('Di solito: la consegniamo noi.').waitFor();
+  assert.equal(await d.getByRole('radio', { name: 'La consegniamo noi' }).isChecked(), false, 'niente proposto');
+  assert.equal(await d.getByRole('radio', { name: 'Ritira il cliente (a suo carico)' }).isChecked(), false, 'niente proposto');
+  await d.locator('.order-row select').first().selectOption({ index: 1 }); await d.getByLabel('Quantità da prenotare').fill('1');
+  const before = await page.evaluate(() => (JSON.parse(localStorage.getItem('prima-colazione-prova-v1') ?? '{}').orders ?? []).length);
+  await d.getByRole('button', { name: 'Conferma e prenota' }).click();
+  await page.waitForTimeout(300);
+  assert.equal(await d.count(), 1, 'senza consegna o ritiro la finestra resta aperta');
+  assert.equal(await page.evaluate(() => (JSON.parse(localStorage.getItem('prima-colazione-prova-v1') ?? '{}').orders ?? []).length), before, 'senza consegna o ritiro nessun ordine');
+  await d.getByRole('radio', { name: 'Ritira il cliente (a suo carico)' }).check({ force: true });
+  await d.getByText('l’ordine non ha un indirizzo di consegna').waitFor();
+  await d.getByRole('radio', { name: 'La consegniamo noi' }).check({ force: true });
+  assert.equal(await d.getByRole('radio', { name: 'Bancone: Via Roma 1 (prova)' }).isChecked(), false, 'indirizzo non proposto');
+  await d.getByRole('radio', { name: 'Scritto a mano' }).last().check({ force: true });
+  await d.getByLabel('Indirizzo scritto a mano').fill('Via del Furgone 7 (prova)');
+  await d.getByRole('radio', { name: 'Bancone: Via Roma 1 (prova)' }).check({ force: true });
+  assert.equal(await d.getByLabel('Indirizzo scritto a mano').count(), 0, 'indirizzo del cliente scelto: niente campo a mano');
+  await d.getByRole('button', { name: 'Conferma e prenota' }).click(); await d.waitFor({ state: 'detached' });
+  await page.getByText('Ordine prenotato · la consegniamo noi').first().waitFor();
+  const card = page.locator('article.oc').filter({ hasText: '9001 · Bar Centrale PROVA' }).filter({ hasText: 'Segna pronto' });
+  await card.getByText('La consegniamo noi: Via Roma 1 (prova)').waitFor();
+  const trialOrders = await page.evaluate(() => JSON.parse(localStorage.getItem('prima-colazione-prova-v1') ?? '{}').orders ?? []);
+  assert.ok(trialOrders.some(o => o.customerCode === '9001' && o.delivery === 'noi' && o.deliveryAddress === 'Via Roma 1 (prova)' && o.status === 'reserved'), 'ordine di prova salvato con consegna e indirizzo');
+  await page.keyboard.press('Control+k');
+  await page.getByRole('option', { name: /Esci dalla modalità prova/ }).click();
+  await page.goto(base + '/#settings'); // i passi seguenti partono da Configurazione
+}
+log('nuovo ordine da un cliente dell’anagrafica (prova): niente proposto, senza consegna o ritiro nessun ordine, ritiro poi consegna, indirizzo del cliente scelto, scheda con la consegna');
 // Catalogo delle etichette (solo riferimenti, modelli PROVA inventati): importato in Configurazione, stampa spenta.
 {
   const catalogFile = { etichette: [{ id: 'prova-cornetto', folder: 'PROVA CORNETTI', name: 'CORNETTO PROVA.nlbl', codes: ['00123'], status: 'ok', zplFile: 'PROVA__CORNETTO.zpl', zplSha256: 'a'.repeat(64) }, { id: 'prova-manca', folder: 'PROVA', name: 'MANCA PROVA.nlbl', codes: ['00124'], status: 'manca', warnings: ['nessuna etichetta'] }] };
