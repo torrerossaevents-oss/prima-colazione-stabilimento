@@ -189,6 +189,82 @@ log('area di carico della produzione scelta in Configurazione');
   await page.goto(base + '/#settings'); // i passi seguenti partono da Configurazione
 }
 log('inventario iniziale da Excel: modello scaricato, anteprima con errore e lotto già presente, file corretto caricato in una sola operazione, ripetizione senza righe da caricare');
+// Anagrafica clienti (inventati, «PROVA»): nuovo cliente con un errore poi corretto, import con anteprima, errore, file corretto.
+{
+  // P.IVA inventata con la cifra di controllo calcolata (non è di un'azienda vera).
+  const vat = body => { const sum = [...body].reduce((t, c, i) => { let d = Number(c); if (i % 2 === 1) { d *= 2; if (d > 9) d -= 9; } return t + d; }, 0); return body + ((10 - sum % 10) % 10); };
+  await page.goto(base + '/#customers'); await page.getByRole('heading', { name: 'Clienti', level: 1 }).waitFor();
+  await page.getByRole('button', { name: 'Nuovo cliente' }).click();
+  const card = page.getByRole('dialog', { name: 'Nuovo cliente' });
+  await card.getByLabel(/^Codice cliente/).fill('9101');
+  await card.getByLabel(/^Ragione sociale/).fill('Cliente UI PROVA');
+  await card.getByLabel(/^Partita IVA/).fill('12345678901');
+  await card.getByRole('button', { name: 'Aggiungi cliente' }).click();
+  await card.getByText(/Partita IVA 12345678901: servono 11 cifre/).waitFor();
+  assert.equal(await card.getByLabel(/^Ragione sociale/).inputValue(), 'Cliente UI PROVA', 'l’errore non cancella i dati inseriti');
+  await card.getByLabel(/^Partita IVA/).fill(vat('9100000001'));
+  await card.getByRole('button', { name: 'Aggiungi indirizzo di consegna' }).click();
+  await card.getByRole('textbox', { name: 'Indirizzo di consegna 1', exact: true }).fill('Via del Banco 4 (prova)');
+  await card.getByRole('button', { name: 'Aggiungi cliente' }).click(); await card.waitFor({ state: 'detached' });
+  await page.getByText('Cliente 9101 aggiunto').waitFor();
+  await page.getByLabel('Cerca clienti').fill('ui prova');
+  await page.getByRole('button', { name: 'Cliente UI PROVA' }).waitFor();
+  // Import da Configurazione: modello, anteprima con un errore (CAP), file corretto, conferma.
+  await page.goto(base + '/#settings');
+  await page.getByRole('button', { name: 'Importa clienti' }).click();
+  const imp = page.getByRole('dialog', { name: 'Importa clienti da file' });
+  const [download] = await Promise.all([page.waitForEvent('download'), imp.getByRole('button', { name: 'Scarica il modello Excel' }).click()]);
+  assert.match(download.suggestedFilename(), /^Modello_clienti_Prima_Colazione_\d{4}-\d{2}-\d{2}\.xlsx$/);
+  const head = 'codice;cod_secondario;ragione_sociale;partita_iva;codice_fiscale;sede_legale_indirizzo;sede_legale_cap;sede_legale_comune;sede_legale_prov;consegna;indirizzo_consegna;note\r\n';
+  const csv = rows => ({ name: 'clienti-prova.csv', mimeType: 'text/csv', buffer: Buffer.from('﻿' + head + rows.join('\r\n') + '\r\n', 'utf8') });
+  const input = imp.locator('input[type=file]');
+  await input.setInputFiles(csv([`9101;1;Cliente UI PROVA;;;Via di Prova 9;184;Città di Prova;RM;noi;[Bar] Piazza Prova 2;`, `9102/7;;Secondo cliente PROVA;${vat('9100000002')};;;;;;ritira;;`]));
+  await imp.getByText('1 riga ha un errore').waitFor();
+  await imp.getByText('CAP 184: 3 cifre invece di 5, zeri iniziali persi', { exact: false }).waitFor();
+  assert.equal(await imp.getByRole('button', { name: /^Importa/ }).isDisabled(), true, 'con un errore non si importa niente');
+  await input.setInputFiles(csv([`9101;1;Cliente UI PROVA;;;Via di Prova 9;00184;Città di Prova;RM;noi;[Bar] Piazza Prova 2;`, `9102/7;;Secondo cliente PROVA;${vat('9100000002')};;;;;;ritira;;`]));
+  await imp.getByRole('button', { name: 'Importa 2 clienti' }).waitFor();
+  await imp.locator('tr', { hasText: '9101' }).getByText('Aggiornato', { exact: true }).waitFor();
+  await imp.locator('tr', { hasText: '9102' }).getByText('Nuovo', { exact: true }).waitFor();
+  await imp.getByRole('button', { name: 'Importa 2 clienti' }).click(); await imp.waitFor({ state: 'detached' });
+  await page.getByText('Clienti importati: 1 nuovo, 1 aggiornato').waitFor();
+  const saved = (await api()).state.customers;
+  const a = saved.find(c => c.code === '9101'), b = saved.find(c => c.code === '9102');
+  assert.equal(a.vatNumber, vat('9100000001'), 'cella vuota: resta la P.IVA salvata');
+  assert.deepEqual(a.addresses.map(x => [x.label ?? '', x.address]), [['', 'Via del Banco 4 (prova)'], ['Bar', 'Piazza Prova 2']], 'gli indirizzi nuovi si aggiungono');
+  assert.deepEqual([a.legalCap, b.secondaryCode, b.delivery, b.active], ['00184', '7', 'ritira', true]);
+  await page.goto(base + '/#customers'); await page.getByRole('button', { name: 'Secondo cliente PROVA' }).waitFor();
+  // Da completare (decisione di Teo del 02/12/2026): etichetta sulla riga e filtro con il numero; ai due manca qualcosa.
+  await page.locator('tr', { hasText: 'Secondo cliente PROVA' }).getByText('Da completare', { exact: true }).waitFor();
+  await page.getByRole('button', { name: /^Da completare\s*2$/ }).click();
+  assert.equal(await page.locator('.customers-table tbody tr').count(), 2, 'il filtro mostra i due clienti da completare');
+  await page.getByRole('button', { name: 'Modifica il cliente 9102' }).click();
+  await page.getByRole('dialog', { name: 'Modifica cliente' }).getByText(/Da completare: codice fiscale, indirizzo della sede legale, CAP, comune, provincia\. Il cliente si salva lo stesso/).waitFor();
+  await page.keyboard.press('Escape'); await page.getByRole('dialog', { name: 'Modifica cliente' }).waitFor({ state: 'detached' });
+  // Lo stesso file con una colonna in più: niente da importare, ma l'avviso delle colonne ignorate resta visibile.
+  await page.goto(base + '/#settings');
+  await page.getByRole('button', { name: 'Importa clienti' }).click();
+  await imp.locator('input[type=file]').setInputFiles({ name: 'clienti-prova.csv', mimeType: 'text/csv', buffer: Buffer.from('﻿' + head.replace('\r\n', ';colonna_strana\r\n') + `9101;1;Cliente UI PROVA;;;Via di Prova 9;00184;Città di Prova;RM;noi;[Bar] Piazza Prova 2;;x\r\n`, 'utf8') });
+  await imp.getByText('Tutte le righe sono già uguali all’anagrafica: non c’è niente da importare.').waitFor();
+  await imp.getByText('Colonne non riconosciute e ignorate: «colonna_strana».').waitFor();
+  await imp.getByRole('button', { name: 'Chiudi', exact: true }).click(); await imp.waitFor({ state: 'detached' });
+  // Import pronto, poi la modalità prova dalla ricerca (Ctrl K): la finestra si chiude e niente entra nella prova né sul server.
+  await page.getByRole('button', { name: 'Importa clienti' }).click();
+  await imp.locator('input[type=file]').setInputFiles(csv([`9103;;Cliente da non importare PROVA;${vat('9100000003')};;;;;;noi;;`]));
+  await imp.getByRole('button', { name: 'Importa 1 cliente' }).waitFor();
+  await page.keyboard.press('Control+k');
+  await page.getByRole('option', { name: /Attiva la modalità prova/ }).click();
+  await imp.waitFor({ state: 'detached' });
+  await page.goto(base + '/#customers'); await page.getByRole('heading', { name: 'Clienti', level: 1 }).waitFor();
+  await page.getByLabel('Cerca clienti').fill('9103');
+  await page.getByText('Nessun cliente con questi filtri').waitFor();
+  assert.equal(await page.evaluate(() => (localStorage.getItem('prima-colazione-prova-v1') ?? '').includes('9103')), false, 'il file non è nei dati di prova');
+  await page.keyboard.press('Control+k');
+  await page.getByRole('option', { name: /Esci dalla modalità prova/ }).click();
+  assert.equal((await api()).state.customers.some(c => c.code === '9103'), false, 'niente sul server');
+  await page.goto(base + '/#settings'); // i passi seguenti partono da Configurazione
+}
+log('anagrafica clienti: nuovo cliente con errore corretto senza perdere i dati, import con anteprima, errore e file corretto; indirizzi aggiunti, niente cancellato; con la prova attivata a import pronto niente viene importato');
 // Catalogo delle etichette (solo riferimenti, modelli PROVA inventati): importato in Configurazione, stampa spenta.
 {
   const catalogFile = { etichette: [{ id: 'prova-cornetto', folder: 'PROVA CORNETTI', name: 'CORNETTO PROVA.nlbl', codes: ['00123'], status: 'ok', zplFile: 'PROVA__CORNETTO.zpl', zplSha256: 'a'.repeat(64) }, { id: 'prova-manca', folder: 'PROVA', name: 'MANCA PROVA.nlbl', codes: ['00124'], status: 'manca', warnings: ['nessuna etichetta'] }] };
