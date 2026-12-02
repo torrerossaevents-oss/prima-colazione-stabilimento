@@ -2,7 +2,9 @@
  * Campioni e controllo di stampa del foglio di preparazione, con dati INVENTATI.
  * - ordine di 28 righe (codici di 7-8 caratteri con «/», un lotto spostato con lot.transfer), ordine di 2 righe, cartello;
  * - controllo: per ordini di 1, 2, 3, 5, 6 e 28 righe ogni .pick-page e ogni .pick-row stanno nella loro altezza
- *   (scrollHeight ≤ clientHeight) e codice, lotto e quantità non escono dalla colonna (scrollWidth ≤ clientWidth).
+ *   (scrollHeight ≤ clientHeight) con almeno 5 mm liberi in fondo alla pagina, e codice, lotto e quantità non escono
+ *   dalla colonna (scrollWidth ≤ clientWidth; se un testo non entra il foglio mostra «…» e lo ripete intero sotto).
+ * - Gli esempi usano il carattere di questo browser (Inter), non quello del PC dell'ufficio: per questo il margine di 5 mm.
  * Uso: npm run dev (altro terminale, database locale nuovo), poi: node tests/ui/foglio-stampa.mjs http://localhost:5173 [cartella]
  * Non fa parte di `npm test`. Gli esempi in docs/esempi/ vengono da qui. Esce con errore se qualcosa non sta nella pagina.
  */
@@ -58,12 +60,20 @@ const failures = [];
 async function measure(label) {
   const r = await page.evaluate(() => {
     const bad = [];
-    document.querySelectorAll('.pick-print .pick-page, .pick-print .pick-sign').forEach(el => { if (el.scrollHeight > el.clientHeight) bad.push(`${el.getAttribute('aria-label')}: pagina ${el.scrollHeight} > ${el.clientHeight}`); });
+    // Margine libero in fondo a ogni pagina del foglio: almeno 5 mm (≈ 19 px), per un carattere più largo sul PC dell'ufficio.
+    let minSlack = Infinity;
+    document.querySelectorAll('.pick-print .pick-page, .pick-print .pick-sign').forEach(el => {
+      if (el.scrollHeight > el.clientHeight) bad.push(`${el.getAttribute('aria-label')}: pagina ${el.scrollHeight} > ${el.clientHeight}`);
+      if (!el.classList.contains('pick-page')) return;
+      const bottom = Math.max(...[...el.children].map(c => c.getBoundingClientRect().bottom));
+      const slack = el.getBoundingClientRect().bottom - bottom; minSlack = Math.min(minSlack, slack);
+      if (slack < 18.9) bad.push(`${el.getAttribute('aria-label')}: margine libero ${slack.toFixed(1)} px < 5 mm`);
+    });
     document.querySelectorAll('.pick-print .pick-row').forEach((el, i) => { if (el.scrollHeight > el.clientHeight) bad.push(`riga ${i + 1}: ${el.scrollHeight} > ${el.clientHeight}`); const m = el.querySelector('.pick-main'); if (m && m.scrollHeight > m.clientHeight) bad.push(`riga ${i + 1} (contenuto): ${m.scrollHeight} > ${m.clientHeight}`); });
     document.querySelectorAll('.pick-print .pick-code, .pick-print .pick-lot, .pick-print .pick-qty').forEach(el => { if (el.closest('.pick-cols')) return; if (el.scrollWidth > el.clientWidth) bad.push(`«${el.textContent}» esce dalla colonna: ${el.scrollWidth} > ${el.clientWidth}`); });
-    return { bad, pages: document.querySelectorAll('.pick-print .pick-page').length };
+    return { bad, pages: document.querySelectorAll('.pick-print .pick-page, .pick-print .pick-sign').length, minSlack };
   });
-  console.log(`${label}: ${r.pages} pagine, ${r.bad.length ? 'PROBLEMI ' + r.bad.join(' | ') : 'tutto dentro'}`);
+  console.log(`${label}: ${r.pages} pagine, margine minimo ${Number.isFinite(r.minSlack) ? (r.minSlack / 3.78).toFixed(1) + ' mm' : '—'}, ${r.bad.length ? 'PROBLEMI ' + r.bad.join(' | ') : 'tutto dentro'}`);
   failures.push(...r.bad.map(b => `${label}: ${b}`));
 }
 async function sheet(name, size, shots) {

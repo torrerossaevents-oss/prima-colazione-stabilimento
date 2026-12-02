@@ -70,7 +70,7 @@ await page.getByRole('button', { name: 'Foglio di preparazione' }).click();
 await page.waitForFunction(() => window.__prints === 1);
 assert.ok(await page.evaluate(() => document.body.classList.contains('printing-pick')), 'pagina pronta per la stampa del foglio');
 const pickText = await page.locator('.pick-print').textContent();
-for (const t of ['Data consigliata: ', 'COPIA CELLA', 'COPIA UFFICIO', 'Cliente fittizio', 'Destinazione fittizia', 'pag. 1 di 1', 'riga 1 di 1', 'SCADE PRIMA', 'SCADE IL 31/12/2099', 'CERCA IL LOTTO CHE SCADE PRIMA', 'IL LOTTO LO DECIDE IL FOGLIO', 'Controllo finale', '30 CRT'])
+for (const t of ['Data consigliata: ', 'COPIA CELLA', 'COPIA UFFICIO', 'Cliente fittizio', 'Destinazione fittizia', 'pag. 1 di 1', 'riga 1 di 1', 'SCADE PRIMA', 'SCADE IL 31/12/2099', 'CERCA IL LOTTO CHE SCADE PRIMA', 'SE LA SCADENZA SUL CARTONE È DIVERSA, CONTA IL LOTTO', 'IL LOTTO LO DECIDE IL FOGLIO', 'Controllo finale', '30 CRT'])
   assert.ok(pickText.includes(t), `foglio di preparazione: «${t}»`);
 assert.equal(await page.locator('.pick-print .pick-page').count(), 2, 'una pagina per copia');
 await page.emulateMedia({ media: 'print' });
@@ -80,7 +80,7 @@ assert.equal(await page.locator('.pick-print .pick-foot').count(), 2, 'controllo
 await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
 await page.locator('.pick-print').waitFor({ state: 'detached' });
 assert.ok(!(await page.evaluate(() => document.body.classList.contains('printing-pick'))));
-await page.getByText(/Foglio di preparazione stampato il \d\d\/\d\d alle \d\d:\d\d/).waitFor();
+await page.getByText(/Foglio di preparazione mandato in stampa il \d\d\/\d\d alle \d\d:\d\d/).waitFor();
 await page.getByRole('button', { name: 'Stampa cartello ordine' }).click();
 await page.waitForFunction(() => window.__prints === 2);
 assert.equal(await page.locator('.pick-print .pick-sign').count(), 1, 'cartello ordine, A4 orizzontale a parte');
@@ -946,7 +946,7 @@ let againMessage = '';
 page.once('dialog', d => { againMessage = d.message(); void d.dismiss(); });
 await page.getByRole('button', { name: 'Stampa fogli di oggi, domani e senza data' }).click();
 await page.waitForTimeout(300);
-assert.match(againMessage, /già il foglio stampato/);
+assert.match(againMessage, /già il foglio mandato in stampa/);
 assert.equal(await page.evaluate(() => window.__prints), 1, 'annullando la ristampa non si stampa niente');
 log('modalità prova: fogli di oggi, domani e senza data stampati, ristampa solo su richiesta');
 await page.getByRole('button', { name: 'Esci dalla prova' }).first().click(); await page.getByText('Archivio connesso').first().waitFor();

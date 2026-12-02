@@ -5,8 +5,8 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyAction, initialState, labelExpiryText, productionExpiry, type Action, type Context, type LabelTemplate, type Lot, type Order, type Product, type State } from '../lib/domain.ts';
-import { fitPt, orderDate, pickBatch, pickDateText, pickList, pickPages, PICK_ROWS_LAST_PAGE, PICK_ROWS_PER_PAGE } from '../lib/pick-list.ts';
+import { applyAction, initialState, type Action, type Context, type LabelTemplate, type Lot, type Order, type Product, type State } from '../lib/domain.ts';
+import { fitPt, fitText, looseText, olderPages, olderRowMm, orderDate, pickBatch, pickDateText, pickList, pickPages, PICK_OLDER_PAGE_MM, PICK_ROWS_LAST_PAGE, PICK_ROWS_PER_PAGE, type OlderLot } from '../lib/pick-list.ts';
 
 const TODAY = '2026-12-02';
 let seq = 0;
@@ -34,16 +34,16 @@ function base(): State {
   return s;
 }
 
-test('foglio: solo righe aperte, ordine area → codice → scadenza, totali', () => {
+test('foglio: solo righe aperte, ordine codice → scadenza (area su ogni riga), totali', () => {
   const s = base();
   const list = pickList(s, s.orders[0], TODAY);
-  assert.deepEqual(list.rows.map(r => [r.area, r.code, r.lot]), [['Cella 1 PROVA', 'B20', '261110'], ['Cella 1 PROVA', 'C30', 'C-PROVA'], ['Cella 2 PROVA', 'A10', '261101'], ['Cella 2 PROVA', 'A10', '261120']]);
+  assert.deepEqual(list.rows.map(r => [r.code, r.lot, r.area]), [['A10', '261101', 'Cella 2 PROVA'], ['A10', '261120', 'Cella 2 PROVA'], ['B20', '261110', 'Cella 1 PROVA'], ['C30', 'C-PROVA', 'Cella 1 PROVA']]);
   assert.equal(list.rows.find(r => r.lot === '261110')!.quantity, 15, 'residuo dopo una partenza parziale');
   const done = { ...s.orders[0], lines: s.orders[0].lines.map(l => l.lotId === 'c1' ? { ...l, shipped: 30 } : l) };
   assert.equal(pickList(s, done, TODAY).rows.some(r => r.lot === 'C-PROVA'), false, 'riga già partita: fuori dal foglio');
   assert.equal(list.totalRows, 4);
   assert.equal(list.totalCartons, 15 + 2 + 30 + 10);
-  assert.equal(list.totalLoose, 6);
+  assert.deepEqual(list.loose, [{ unit: 'PZ', quantity: 6 }]);
 });
 
 test('foglio: scadenza in ordine crescente per articolo e «SCADE PRIMA» sulla prima riga di ogni articolo', () => {
@@ -52,8 +52,13 @@ test('foglio: scadenza in ordine crescente per articolo e «SCADE PRIMA» sulla 
   const a = rows.filter(r => r.code === 'A10');
   assert.deepEqual(a.map(r => r.expiry), ['01/11/2027', '20/11/2027']);
   assert.deepEqual(a.map(r => r.firstOfArticle), [true, false]);
-  assert.deepEqual(rows.filter(r => r.firstOfArticle).map(r => r.code), ['B20', 'C30', 'A10']);
+  assert.deepEqual(rows.filter(r => r.firstOfArticle).map(r => r.code), ['A10', 'B20'], 'mai «SCADE PRIMA» su «senza scadenza»');
   assert.equal(rows.find(r => r.code === 'C30')!.expiry, '', 'lotto senza scadenza');
+  // Stesso articolo in due aree: per scadenza, non per area; «SCADE PRIMA» sulla prima riga.
+  s.lots.push(lot('a3', 'pA', '261020', '2027-10-20', 9, 'Cella 9 PROVA'));
+  s.orders[0].lines.push({ lotId: 'a3', quantity: 2, shipped: 0 });
+  const two = pickList(s, s.orders[0], TODAY).rows.filter(r => r.code === 'A10');
+  assert.deepEqual(two.map(r => [r.lot, r.area, r.firstOfArticle]), [['261020', 'Cella 9 PROVA', true], ['261101', 'Cella 2 PROVA', false], ['261120', 'Cella 2 PROVA', false]]);
 });
 
 test('foglio: unità diversa da CRT con cartoni e pezzi sciolti', () => {
@@ -106,17 +111,37 @@ test('foglio: titolo dalla lavorazione del lotto anche dopo lot.transfer (nuovo 
   assert.deepEqual(again.otherTitles, ['FAGOTTINO DELLA LAVORAZIONE PROVA']);
 });
 
-test('foglio: scadenza sui cartoni stampati a mano con un modello di durata diversa dalla scheda', () => {
-  let s = produced(15);
-  assert.equal(s.labels!.find(l => l.id === 'f40-b')!.status, 'manca', 'modello non stampabile in automatico: si stampa a mano');
-  s = act(s, { type: 'order.create', order: { customer: 'Cliente PROVA', destination: 'Via Prova 1', date: TODAY, lines: [{ lotId: s.lots[0].id, quantity: 10 }] } });
-  const row = pickList(s, s.orders[0], TODAY).rows[0];
-  assert.equal(row.expiry, labelExpiryText(productionExpiry(TODAY, 12)), 'scadenza del lotto: 12 mesi della scheda');
-  assert.deepEqual(row.cartonExpiry, [labelExpiryText(productionExpiry(TODAY, 15))], 'sui cartoni: 15 mesi del modello');
-  // Stessa durata della scheda: niente nota.
-  let same = produced(12);
-  same = act(same, { type: 'order.create', order: { customer: 'Cliente PROVA', destination: 'Via Prova 1', date: TODAY, lines: [{ lotId: same.lots[0].id, quantity: 10 }] } });
-  assert.equal(pickList(same, same.orders[0], TODAY).rows[0].cartonExpiry, undefined);
+test('foglio: lotto assegnato e poi scaduto: riga «LOTTO SCADUTO», mai «SCADE PRIMA»', () => {
+  // Ordine del 25/11 per il 05/12; FEFO assegna il lotto che scade il 03/12; il foglio si stampa il 05/12.
+  let s = act(initialState(), { type: 'product.add', product: { code: 'H60', name: 'Ciambella PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } }, ctx('2026-11-25T08:00:00.000Z'));
+  const p = s.products[0].id;
+  s = act(s, { type: 'lot.receive', lot: { productId: p, code: '261203', expiry: '2026-12-03', area: 'Cella PROVA', quantity: 10 } }, ctx('2026-11-25T08:01:00.000Z'));
+  s = act(s, { type: 'lot.receive', lot: { productId: p, code: '270101', expiry: '2027-01-01', area: 'Cella PROVA', quantity: 10 } }, ctx('2026-11-25T08:02:00.000Z'));
+  s = act(s, { type: 'order.create', order: { customer: 'Cliente PROVA', destination: 'Via Prova 1', date: '2026-12-05', lines: [{ productId: p, quantity: 15 }] } }, ctx('2026-11-25T08:03:00.000Z'));
+  const before = pickList(s, s.orders[0], '2026-11-25').rows;
+  assert.deepEqual(before.map(r => [r.lot, r.expired, r.firstOfArticle]), [['261203', false, true], ['270101', false, false]]);
+  const after = pickList(s, s.orders[0], '2026-12-05').rows;
+  assert.deepEqual(after.map(r => [r.lot, r.expired, r.firstOfArticle]), [['261203', true, false], ['270101', false, true]]);
+});
+
+test('foglio: senza lavorazioni e con più titoli nel catalogo, «titolo non certo»', () => {
+  const s = base();
+  s.labels!.push(label('lab-A2', ['A10'], 'CORNETTO PICCOLO PROVA'));
+  const row = pickList(s, s.orders[0], TODAY).rows.find(r => r.code === 'A10')!;
+  assert.equal(row.title, undefined);
+  assert.deepEqual(row.uncertainTitles, ['CORNETTO GRANDE PROVA', 'CORNETTO PICCOLO PROVA']);
+});
+
+test('foglio: T01 e T1 restano due articoli diversi; sciolti per unità', () => {
+  const s = initialState();
+  s.products = [product('p1', 'T01', 'Primo PROVA', 'PZ', 10), product('p2', 'T1', 'Secondo PROVA', 'KG', 4)];
+  s.lots = [lot('x1', 'p1', 'L1', '2027-01-01', 50), lot('x2', 'p2', 'L2', '2026-12-31', 50), lot('x3', 'p1', 'L3', '2027-02-01', 50)];
+  s.orders = [order('o-1', [['x1', 16], ['x2', 9], ['x3', 3]])];
+  const list = pickList(s, s.orders[0], TODAY);
+  assert.deepEqual(list.rows.map(r => r.code), ['T01', 'T01', 'T1'], 'le righe dello stesso articolo stanno insieme');
+  assert.deepEqual(list.rows.map(r => r.firstOfArticle), [true, false, true]);
+  assert.deepEqual(list.loose, [{ unit: 'KG', quantity: 1 }, { unit: 'PZ', quantity: 9 }]);
+  assert.equal(looseText(list.loose), '1 KG + 9 PZ');
 });
 
 /** Un lotto vecchio O (20) e uno nuovo N (30) dello stesso articolo; l'ordine principale prende N. */
@@ -200,7 +225,18 @@ test('pagine: al massimo N righe, l’ultima con il controllo finale ha meno rig
   }
 });
 
+test('allegato dell’ufficio diviso per altezza', () => {
+  const short: OlderLot = { productId: 'p', code: 'A1', name: 'n', lot: '261001', expiry: '01/10/2027', area: 'Cella', quantity: 1, unit: 'CRT', reason: '1 bloccati' };
+  const tall: OlderLot = { ...short, reason: 'x'.repeat(200) };
+  assert.ok(olderRowMm(tall) > olderRowMm(short));
+  const pages = olderPages([...Array(30)].map(() => short).concat([...Array(5)].map(() => tall)));
+  assert.equal(pages.flat().length, 35);
+  assert.ok(pages.every(p => p.reduce((t, l) => t + olderRowMm(l), 0) <= PICK_OLDER_PAGE_MM));
+});
+
 test('carattere della riga grande: mai a capo, scende fino a circa 24 pt per 8 caratteri', () => {
+  assert.equal(fitText('UN-LOTTO-MOLTO-LUNGO-PROVA', 42).fits, false, 'troppo largo: «…» e testo intero sotto');
+  assert.equal(fitText('T04/PAXY', 42).fits, true);
   assert.equal(fitPt('T01', 42), 30);
   assert.ok(fitPt('T04/PAX', 42) >= 24 && fitPt('T04/PAX', 42) < 30);
   assert.ok(fitPt('T04/PAXY', 42) >= 24);
