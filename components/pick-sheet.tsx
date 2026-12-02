@@ -4,8 +4,8 @@
  * «pag. x di y» e «riga n di N» non dipendono dal browser. Ogni stampa del foglio fa due copie: CELLA e UFFICIO.
  */
 import { Fragment } from 'react';
-import type { Order, State } from '../lib/domain';
-import { olderPages, pickCartonsText, pickDateText, pickDelivery, pickList, pickPages, pickRowLayout, pickTotalsText, PICK_EXPIRED_TEXT, PICK_ROW_MM, shortOrderId, type OlderLot, type PickList, type PickRow } from '../lib/pick-list';
+import { nextShipmentNumber, type Order, type State } from '../lib/domain';
+import { olderPages, pickCartonsText, pickDateText, pickDelivery, pickList, pickPages, pickResidualText, pickRowLayout, pickTotalsText, PICK_EXPIRED_TEXT, PICK_ROW_MM, shortOrderId, type OlderLot, type PickList, type PickRow } from '../lib/pick-list';
 
 const n = (v: number) => new Intl.NumberFormat('it-IT').format(v);
 const stamp = (iso: string) => new Intl.DateTimeFormat('it-IT', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Rome' }).format(new Date(iso)).replace(', ', ' alle ');
@@ -51,14 +51,17 @@ function Delivery({ order }: { order: Order }) {
 }
 
 function Head({ order, list, copy, printedAt, page, pages }: { order: Order; list: PickList; copy: string; printedAt: string; page: number; pages: number }) {
+  const residual = pickResidualText(list);
   return <header className="pick-head">
-    <div className="pick-head-top"><span className="pick-customer">{order.customer}</span><span className="pick-copy">{copy}</span></div>
+    <div className="pick-head-top"><span className="pick-customer">{order.customer}</span><span className="pick-exit">USCITA {list.exit.n}</span><span className="pick-copy">{copy}</span></div>
     <Delivery order={order}/>
     {/* Tre righe fisse: lo spazio della testa non dipende dalla lunghezza dei totali. */}
     <div className="pick-head-info">
       <p><span>{pickDateText(order)}</span><span>Ordine {shortOrderId(order.id)}</span><span>pag. {page} di {pages}</span></p>
       <p>{pickTotalsText(list)}</p>
       <p>Stampato il {stamp(printedAt)}</p>
+      {/* Uscita 2 e successive: una riga in più, su una sola riga (con i puntini se è lunga). */}
+      {residual && <p className="pick-residual">{residual}</p>}
     </div>
   </header>;
 }
@@ -117,7 +120,7 @@ export function OrderSign({ order }: { order: Order }) {
     <p className="sign-customer">{order.customer}</p>
     {pickDelivery(order).mode && <p className="sign-mode">{pickDelivery(order).mode}</p>}
     {pickDelivery(order).address && <p className="sign-delivery">{pickDelivery(order).address}</p>}
-    <p className="sign-id">ORDINE {shortOrderId(order.id)}</p>
+    <p className="sign-id">ORDINE {shortOrderId(order.id)} · USCITA {nextShipmentNumber(order)}</p>
     <p className="sign-day">{pickDateText(order)}</p>
     <p className="sign-line">PEDANA<span className="pick-line"/>DI<span className="pick-line"/></p>
     <p className="sign-line">CARTONI SU QUESTA PEDANA<span className="pick-line"/></p>

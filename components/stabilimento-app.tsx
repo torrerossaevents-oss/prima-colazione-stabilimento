@@ -8,9 +8,10 @@ import OrdersPanel, { OrderCard, type OrderFilter } from './orders-panel';
 import ProductionSettings from './production-settings';
 import LabelCatalog from './label-catalog';
 import PickPrint from './pick-sheet';
-import { pickBatch } from '../lib/pick-list';
+import { asksCustomer, pickBatch } from '../lib/pick-list';
+import { PrepareForm } from './order-prepare';
 import { canRecord, canUse, roleNames, type Role } from '../lib/permissions';
-import { initialState, applyAction, orderDateText, orderDeliveryText, allocateFefo, productByScan, productionLot, productionLotDay, PRODUCTION_LOT_FORMAT, productionExpiry, todayLotFor, previousLotFor, labelsFor, LABEL_PRINTABLE, productionArea, DEFAULT_SHELF_LIFE_MONTHS, activeSession, stockIndex, expiringLots, todayRome, addDays, isAuditContinuation, safeSlice, type State, type Action, type Audit } from '../lib/domain';
+import { initialState, applyAction, nextShipmentNumber, openOrderLines, orderShipments, PREPARED_REASONS, type PreparedReason, orderDateText, orderDeliveryText, allocateFefo, productByScan, productionLot, productionLotDay, PRODUCTION_LOT_FORMAT, productionExpiry, todayLotFor, previousLotFor, labelsFor, LABEL_PRINTABLE, productionArea, DEFAULT_SHELF_LIFE_MONTHS, activeSession, stockIndex, expiringLots, todayRome, addDays, isAuditContinuation, safeSlice, type State, type Action, type Audit } from '../lib/domain';
 import { useLiveCount } from './live-count';
 import { liveMessage, liveView, startBridgeWarning, startWarningReady } from '../lib/live';
 import { ProductionSummaryPanel, HistoryPanel, ArchivedOrders, DevicesPanel, BackupPanel, DeviceStatusNotice, type DeviceInfo } from './operations-panels';
@@ -64,10 +65,16 @@ const plural = (count: number, one: string, many: string) => `${n(count)} ${coun
 const nowMs = () => Date.now();
 /** Per-browser preferences: menu visibility and whether the trial mode is open. */
 const NAV_KEY = 'prima-colazione-menu-nascosto';
-/** Fogli di preparazione già mandati in stampa da questo browser (id ordine → ora): solo un promemoria, non un dato del gestionale. */
+/**
+ * Fogli di preparazione già mandati in stampa da questo browser (id ordine → ora e uscita): solo un promemoria, non
+ * un dato del gestionale. I valori di prima, con la sola ora, valgono per l'uscita 1.
+ */
 const PICK_PRINTED_KEY = 'prima-colazione-fogli-stampati';
-/** Conferma prima di «Segna pronto»: il passaggio oggi non si annulla. */
-const PREPARE_CONFIRM = 'Hai il foglio firmato e hai deciso le differenze? Oggi «pronto» non si annulla.';
+type PickPrinted = { at: string; n: number };
+/** Uscita in corso di un ordine: quella del pronto, altrimenti la prossima. */
+const exitOf = (o: State['orders'][number]) => o.prepared?.n ?? nextShipmentNumber(o);
+/** Motivi dell'annullamento di un ordine o del residuo. */
+const CANCEL_REASONS = ['Il cliente non lo vuole più', 'Sostituito da un altro ordine', 'Prodotto non più disponibile', 'Altro'];
 const TRIAL_ACTIVE_KEY = 'prima-colazione-prova-attiva';
 const NO_ARCHIVE: Record<string, number> = {};
 /** Simulated counter: one carton per second, recorded every 10 like a counter reading. */
@@ -194,8 +201,10 @@ export default function StabilimentoApp() {
     // Avvio con le fotocellule scelto nella finestra di avvio (per l'avviso del ponte che non risponde).
     const [startDevice, setStartDevice] = useState(true);
     /** Stampa del foglio di preparazione (due copie per ordine) o del cartello ordine: solo lettura. */
-    const [pickJob, setPickJob] = useState<{ kind: 'sheet' | 'sign'; ids: string[]; at: string } | null>(null);
-    const [pickPrinted, setPickPrinted] = useState<Record<string, string>>({});
+    const [pickJob, setPickJob] = useState<{ kind: 'sheet' | 'sign'; ids: string[]; at: string; ns: Record<string, number> } | null>(null);
+    const [pickPrinted, setPickPrinted] = useState<Record<string, PickPrinted>>({});
+    const [prepareDiff, setPrepareDiff] = useState(false);
+    const [cancelReason, setCancelReason] = useState('');
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     const [toast, setToast] = useState('');
@@ -373,9 +382,9 @@ export default function StabilimentoApp() {
         window.addEventListener('afterprint', finish);
         const frame = requestAnimationFrame(() => {
             if (pickJob.kind === 'sheet') setPickPrinted(prev => {
-                const next = { ...prev, ...Object.fromEntries(pickJob.ids.map(id => [id, pickJob.at])) };
+                const next = { ...prev, ...Object.fromEntries(pickJob.ids.map(id => [id, { at: pickJob.at, n: pickJob.ns[id] ?? 1 }])) };
                 // Promemoria limitato agli ultimi 200 ordini.
-                const trimmed = Object.fromEntries(Object.entries(next).sort((a, b) => b[1].localeCompare(a[1])).slice(0, 200));
+                const trimmed = Object.fromEntries(Object.entries(next).sort((a, b) => b[1].at.localeCompare(a[1].at)).slice(0, 200));
                 try { localStorage.setItem(PICK_PRINTED_KEY, JSON.stringify(trimmed)); } catch { /* solo promemoria */ }
                 return trimmed;
             });
@@ -391,8 +400,10 @@ export default function StabilimentoApp() {
             const stored = localStorage.getItem(TRIAL_STORAGE_KEY);
             if (stored && /"labels":\[\{|"label":\{/.test(stored)) localStorage.removeItem(TRIAL_STORAGE_KEY);
             const saved = localStorage.getItem(TRIAL_ACTIVE_KEY) === '1' ? readTrialState(localStorage.getItem(TRIAL_STORAGE_KEY)) : null;
-            let printedMap: Record<string, string> = {};
-            try { const raw = JSON.parse(localStorage.getItem(PICK_PRINTED_KEY) || '{}'); if (raw && typeof raw === 'object') printedMap = Object.fromEntries(Object.entries(raw).filter(([, v]) => typeof v === 'string')) as Record<string, string>; } catch { /* promemoria illeggibile: si riparte vuoti */ }
+            let printedMap: Record<string, PickPrinted> = {};
+            // Promemoria di prima: la sola ora vale per l'uscita 1.
+            const printedValue = (v: unknown): PickPrinted | undefined => typeof v === 'string' ? { at: v, n: 1 } : v && typeof v === 'object' && typeof (v as PickPrinted).at === 'string' && Number.isSafeInteger((v as PickPrinted).n) && (v as PickPrinted).n > 0 ? { at: (v as PickPrinted).at, n: (v as PickPrinted).n } : undefined;
+            try { const raw = JSON.parse(localStorage.getItem(PICK_PRINTED_KEY) || '{}'); if (raw && typeof raw === 'object') printedMap = Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, printedValue(v)]).filter((e): e is [string, PickPrinted] => Boolean(e[1]))); } catch { /* promemoria illeggibile: si riparte vuoti */ }
             queueMicrotask(() => { setNavHidden(hidden); if (saved) setTrial(saved); setPickPrinted(printedMap); });
         } catch { /* storage unavailable: defaults */ }
     }, []);
@@ -436,7 +447,7 @@ export default function StabilimentoApp() {
     }, []);
     useEffect(() => { const closeMenu = (e: KeyboardEvent) => { if (e.key === 'Escape') setMobile(false); }; if (mobile) document.addEventListener('keydown', closeMenu); return () => document.removeEventListener('keydown', closeMenu); }, [mobile]);
     function go(v: View) { setView(v); window.history.pushState(null, '', '#' + v); setSearch(''); setMobile(false); if (v !== 'overview') setNow(nowMs()); }
-    function open(type: string, id?: string) { if (type === 'close' && simulating) stopSim(); if (type === 'product') { setModal(null); go('inventory'); setTab('catalog'); setCreateRequested(true); setError(''); return; } setReceiveProductId(type === 'receive' ? id || '' : ''); setError(''); setCode(''); setLotChoice(null); setManualLot(''); setIdentDraft(''); setStartDevice(true); setCamera(false); setOrderRows([{ productId: '', quantity: 1 }]); setOrderHead(emptyOrderHead(state.customers ?? [])); setOrderDate(''); setModal({ type, id }); }
+    function open(type: string, id?: string) { if (type === 'close' && simulating) stopSim(); if (type === 'product') { setModal(null); go('inventory'); setTab('catalog'); setCreateRequested(true); setError(''); return; } setReceiveProductId(type === 'receive' ? id || '' : ''); setError(''); setCode(''); setLotChoice(null); setManualLot(''); setIdentDraft(''); setStartDevice(true); setCamera(false); setOrderRows([{ productId: '', quantity: 1 }]); setOrderHead(emptyOrderHead(state.customers ?? [])); setOrderDate(''); setPrepareDiff(false); setCancelReason(''); setModal({ type, id }); }
     /** keepOpen: la finestra resta aperta (cliente aggiunto dalla finestra «Nuovo ordine»). */
     async function act(action: Action, message = 'Operazione salvata', { keepOpen = false }: { keepOpen?: boolean } = {}) {
         if (busy)
@@ -644,14 +655,36 @@ export default function StabilimentoApp() {
             case 'document':
                 action = { type: 'order.document', orderId: id, documentRef: str('documentRef') };
                 break;
-            case 'dispatch': {
+            case 'prepare': {
                 const order = state.orders.find(o => o.id === id)!;
-                action = { type: 'order.dispatch', orderId: id, documentRef: str('documentRef'), quantities: order.lines.filter(l => l.shipped < l.quantity).map(l => ({ lotId: l.lotId, quantity: num('qty-' + l.lotId) })).filter(l => l.quantity > 0), ...(str('note') ? { note: str('note') } : {}) };
+                const reason = (lotId: string) => { const r = str('pr-' + lotId); return PREPARED_REASONS.includes(r as PreparedReason) ? r as PreparedReason : undefined; };
+                // Sempre righe esplicite: se l'ordine è cambiato nel frattempo, il server lo dice e niente si salva.
+                action = { type: 'order.prepare', orderId: id, lines: openOrderLines(order).map(l => ({ lotId: l.lotId, quantity: num('pq-' + l.lotId), ...(reason(l.lotId) ? { reason: reason(l.lotId) } : {}), ...(str('pn-' + l.lotId) ? { note: str('pn-' + l.lotId) } : {}) })) };
                 break;
             }
-            case 'cancel':
-                action = { type: 'order.cancel', orderId: id };
+            case 'unprepare':
+                action = { type: 'order.unprepare', orderId: id, reason: str('reason') };
                 break;
+            case 'dispatch': {
+                const order = state.orders.find(o => o.id === id)!;
+                const reference = str('documentRef');
+                // Doppioni del numero del documento (solo una conferma: gli ordini in archivio non si guardano).
+                const same = orderShipments(order).find(sh => sh.reference === reference);
+                const other = state.orders.find(o => o.id !== id && orderShipments(o).some(sh => sh.reference === reference));
+                const linked = state.orders.find(o => o.documents.some(d => !d.quantities?.length && d.reference === reference));
+                if (same && !confirm(`${reference} è già l’uscita ${same.n} di questo ordine: è una correzione dell’uscita ${same.n}? Falla lo stesso giorno.`)) return;
+                if (!same && other && !confirm(`${reference} è già registrata sull’ordine ${other.id.slice(0, 8).toUpperCase()} (uscita ${orderShipments(other).find(sh => sh.reference === reference)?.n}): è lo stesso documento?`)) return;
+                if (linked && !confirm(`${reference} è la fattura collegata all’ordine ${linked.id.slice(0, 8).toUpperCase()}: per una fattura usa «Collega documento», non «Registra partenza». Registrare lo stesso la partenza?`)) return;
+                const ready = order.prepared ? order.prepared.lines.filter(l => l.quantity > 0) : openOrderLines(order).map(l => ({ lotId: l.lotId, quantity: l.quantity - l.shipped }));
+                action = { type: 'order.dispatch', orderId: id, documentRef: reference, quantities: ready.map(l => ({ lotId: l.lotId, quantity: num('qty-' + l.lotId) })).filter(l => l.quantity > 0), ...(str('note') ? { note: str('note') } : {}) };
+                break;
+            }
+            case 'cancel': {
+                const choice = str('cancelReason');
+                if (choice === 'Altro' && !str('cancelNote')) { setError('Con «Altro» scrivi il motivo dell’annullamento.'); return; }
+                action = { type: 'order.cancel', orderId: id, reason: choice === 'Altro' ? `Altro: ${str('cancelNote')}` : choice };
+                break;
+            }
             default: return;
         }
         await act(action);
@@ -682,27 +715,40 @@ export default function StabilimentoApp() {
     const filteredLots = state.lots.filter(l => { if (lotFilter !== 'all' && !lotState(l)[lotFilter]) return false; if (areaFilter && l.area !== areaFilter) return false; const hay = (product(l.productId)?.name + ' ' + product(l.productId)?.code + ' ' + l.code + ' ' + l.area).toLocaleLowerCase('it'); return words.every(w => hay.includes(w)); }).sort((a, b) => (a.expiry || '9999-99-99').localeCompare(b.expiry || '9999-99-99') || a.code.localeCompare(b.code));
     // Per prodotto: i numeri dell'articolo cambiano solo con l'area (filtro e ricerca scelgono cosa elencare).
     const areaLots = areaFilter ? state.lots.filter(l => l.area === areaFilter) : state.lots;
-    const printPick = (kind: 'sheet' | 'sign', ids: string[]) => { if (ids.length) setPickJob({ kind, ids, at: new Date(now).toISOString() }); };
+    const printPick = (kind: 'sheet' | 'sign', ids: string[]) => { if (ids.length) setPickJob({ kind, ids, at: new Date(now).toISOString(), ns: Object.fromEntries(ids.map(id => { const o = state.orders.find(x => x.id === id); return [id, o ? exitOf(o) : 1]; })) }); };
     /** «Stampa fogli di oggi, domani e senza data»: ordini da preparare con data fino a domani (anche in ritardo) o senza data; chiede prima di ristampare. */
     function printDueSheets() {
         const due = pickBatch(state.orders, addDays(today, 1));
         if (!due.length) { setToast('Nessun ordine da preparare per oggi, domani o senza data.'); return; }
-        const fresh = due.filter(o => !pickPrinted[o.id]);
+        // «Già stampato» solo se il promemoria è della stessa uscita.
+        const fresh = due.filter(o => pickPrinted[o.id]?.n !== exitOf(o));
         let ids = fresh.map(o => o.id);
         const old = due.length - fresh.length;
         if (old && confirm(`${old === 1 ? 'Un ordine ha' : `${old} ordini hanno`} già il foglio mandato in stampa. Ristampare anche ${old === 1 ? 'quello' : 'quelli'}?\n\nOK: ristampa tutti (${due.length}). Annulla: ${fresh.length ? `stampa solo ${fresh.length === 1 ? 'il nuovo' : `i ${fresh.length} nuovi`}` : 'non stampa niente'}.`)) ids = due.map(o => o.id);
         printPick('sheet', ids);
     }
-    const orderProps = { today, product, can, disabled, onPrepare: (orderId: string) => { if (confirm(PREPARE_CONFIRM)) void act({ type: 'order.prepare', orderId }, 'Ordine pronto alla partenza'); }, onOpen: (type: 'dispatch' | 'document' | 'cancel', orderId: string) => open(type, orderId), onPickSheet: (orderId: string) => printPick('sheet', [orderId]), onSign: (orderId: string) => printPick('sign', [orderId]), printedAt: (orderId: string) => pickPrinted[orderId] };
+    const orderProps = { today, product, can, disabled, onPrepare: (orderId: string) => open('prepare', orderId), onOpen: (type: 'dispatch' | 'document' | 'cancel' | 'unprepare', orderId: string) => open(type, orderId), onPickSheet: (orderId: string) => printPick('sheet', [orderId]), onSign: (orderId: string) => printPick('sign', [orderId]), printed: (orderId: string) => pickPrinted[orderId] };
     function orderCard(o: State['orders'][number], extraLots?: Map<string, State['lots'][number]>) {
         return <OrderCard key={o.id} order={o} lots={id => lotsById.get(id) ?? extraLots?.get(id)} {...orderProps}/>;
     }
     // «Da fare adesso»: what needs attention, most urgent first, each with its operation.
-    type QueueItem = { key: string; tone: 'stop' | 'warn' | 'info'; icon: typeof Box; title: string; detail: string; action: string; run?: () => void; prepareOrderId?: string; needs?: Action['type'] };
+    type QueueItem = { key: string; tone: 'stop' | 'warn' | 'info'; icon: typeof Box; title: string; detail: string; action: string; run?: () => void; needs?: Action['type'] };
     const tomorrow = addDays(today, 1);
     const queue: QueueItem[] = [];
     for (const l of state.lots) { const p = product(l.productId); if (l.quantity > 0 && l.expiry && l.expiry < today) queue.push({ key: 'exp' + l.id, tone: 'stop', icon: Ban, title: `Lotto ${l.code} scaduto`, detail: `${p?.name}: ${n(l.quantity)} ${p?.unit} in ${l.area}`, action: 'Registra scarto', run: () => open('scrap', l.id), needs: 'lot.scrap' }); }
-    for (const o of state.orders) { if (o.status === 'prepared') queue.push({ key: 'o' + o.id, tone: 'info', icon: Truck, title: `${o.delivery === 'ritira' ? 'Pronto per il ritiro' : 'Pronto alla partenza'}: ${o.customer}`, detail: `${orderDeliveryText(o)}, ${orderDateText(o).toLocaleLowerCase('it')}`, action: 'Registra partenza', run: () => open('dispatch', o.id) }); else if (o.status === 'partial') queue.push({ key: 'o' + o.id, tone: 'warn', icon: Truck, title: `${o.delivery === 'ritira' ? 'Residuo da ritirare' : 'Residuo da consegnare'}: ${o.customer}`, detail: `${orderDeliveryText(o)}, ${orderDateText(o).toLocaleLowerCase('it')}`, action: 'Registra partenza', run: () => open('dispatch', o.id) }); else if (o.status === 'reserved' && (!o.date || o.date <= tomorrow)) queue.push({ key: 'o' + o.id, tone: 'info', icon: ClipboardList, title: `Da preparare: ${o.customer}`, detail: `${o.delivery ? (o.delivery === 'ritira' ? 'Ritira il cliente' : 'La consegniamo noi') + ', ' : ''}${!o.date ? 'senza data (decide il magazziniere)' : o.date < today ? `data consigliata ${date(o.date)} (passata)` : o.date === today ? 'data consigliata: oggi' : 'data consigliata: domani'}, ${o.lines.length} ${o.lines.length === 1 ? 'riga' : 'righe'}`, action: 'Segna pronto', prepareOrderId: o.id }); }
+    // Ordini: pronti alla partenza, residui da preparare (uscita successiva), da preparare. I residui «senti il cliente» dopo.
+    const askLater: QueueItem[] = [];
+    for (const o of state.orders) {
+        const exit = exitOf(o); const exitText = exit > 1 ? ` (uscita ${exit})` : '';
+        if (o.status === 'prepared') queue.push({ key: 'o' + o.id, tone: 'info', icon: Truck, title: `${o.delivery === 'ritira' ? 'Pronto per il ritiro' : 'Pronto alla partenza'}: ${o.customer}${exitText}`, detail: `${orderDeliveryText(o)}, ${orderDateText(o).toLocaleLowerCase('it')}`, action: 'Registra partenza', run: () => open('dispatch', o.id), needs: 'order.dispatch' });
+        else if (o.status === 'partial') {
+            const shipments = orderShipments(o); const sent = shipments.reduce((t, sh) => t + sh.quantities.reduce((a, q) => a + q.quantity, 0), 0); const last = shipments.at(-1);
+            const item: QueueItem = { key: 'o' + o.id, tone: 'warn', icon: Truck, title: `${asksCustomer(o) ? 'Residuo: senti il cliente' : 'Residuo da preparare'}: ${o.customer} (uscita ${exit})`, detail: `già partiti ${n(sent)}${last ? ` il ${date(last.at.slice(0, 10))}` : ''}, ${o.delivery === 'ritira' ? 'ritira il cliente' : o.delivery === 'noi' ? 'la consegniamo noi' : orderDeliveryText(o)}`, action: 'Segna pronto', run: () => open('prepare', o.id), needs: 'order.prepare' };
+            (asksCustomer(o) ? askLater : queue).push(item);
+        }
+        else if (o.status === 'reserved' && (!o.date || o.date <= tomorrow)) queue.push({ key: 'o' + o.id, tone: 'info', icon: ClipboardList, title: `Da preparare: ${o.customer}`, detail: `${o.delivery ? (o.delivery === 'ritira' ? 'Ritira il cliente' : 'La consegniamo noi') + ', ' : ''}${!o.date ? 'senza data (decide il magazziniere)' : o.date < today ? `data consigliata ${date(o.date)} (passata)` : o.date === today ? 'data consigliata: oggi' : 'data consigliata: domani'}, ${o.lines.length} ${o.lines.length === 1 ? 'riga' : 'righe'}`, action: 'Segna pronto', run: () => open('prepare', o.id), needs: 'order.prepare' });
+    }
+    queue.push(...askLater);
     for (const l of state.lots) { const p = product(l.productId); if (l.blocked > 0 && !(l.expiry && l.expiry < today)) queue.push({ key: 'b' + l.id, tone: 'warn', icon: TriangleAlert, title: `${n(l.blocked)} ${p?.unit} bloccati nel lotto ${l.code}`, detail: `${p?.name}, ${l.area}: da controllare, sbloccare o scartare`, action: 'Gestisci blocco', run: () => open('block', l.id), needs: 'lot.block' }); }
     for (const l of near) { if (l.expiry < today) continue; const p = product(l.productId); queue.push({ key: 'n' + l.id, tone: 'warn', icon: Clock, title: `Lotto ${l.code} in scadenza il ${date(l.expiry)}`, detail: `${p?.name}: ${n(l.quantity)} ${p?.unit} in ${l.area}`, action: 'Vedi lotto', run: () => { go('inventory'); setTab('lots'); setSearch(l.code); } }); }
     for (const p of lows) queue.push({ key: 'm' + p.id, tone: 'warn', icon: PackageMinus, title: `${p.name} sotto scorta`, detail: `Disponibili ${n(index.totals(p.id).available)} ${p.unit}, minimo ${n(p.minStock)}`, action: 'Registra entrata', run: () => open('receive', p.id) });
@@ -747,7 +793,7 @@ export default function StabilimentoApp() {
  </div>
  <div className="overview-grid">
   <section className="panel" aria-labelledby="queue-title"><div className="panel-head"><div><h2 id="queue-title">Da fare adesso</h2><p>In ordine di urgenza. Ogni riga apre l’operazione.</p></div>{queue.length > 0 && <span className="chip gray plain">{queue.length}</span>}</div>
-   {!loaded ? <p className="panel-body" role="status">Caricamento dei dati…</p> : queue.length ? <ul className="queue">{queue.slice(0, 9).map(q => <li key={q.key} className={'queue-item ' + q.tone}><span className="queue-icon"><q.icon aria-hidden="true"/></span><span className="queue-text"><b>{q.title}</b><small>{q.detail}</small></span>{(!q.needs || can(q.needs)) ? <button className="button secondary small" disabled={disabled} onClick={() => q.prepareOrderId ? (confirm(PREPARE_CONFIRM) && act({ type: 'order.prepare', orderId: q.prepareOrderId }, 'Ordine pronto alla partenza')) : q.run?.()}>{q.action}</button> : <span className="form-help">Per l’amministrazione</span>}</li>)}</ul> : <div className="queue-done"><CheckCircle2 size={22} aria-hidden="true"/><div><b>Nessuna attività in sospeso</b><p className="form-help">Scadenze, scorte e ordini sono in regola. Le nuove segnalazioni compariranno qui.</p></div></div>}
+   {!loaded ? <p className="panel-body" role="status">Caricamento dei dati…</p> : queue.length ? <ul className="queue">{queue.slice(0, 9).map(q => <li key={q.key} className={'queue-item ' + q.tone}><span className="queue-icon"><q.icon aria-hidden="true"/></span><span className="queue-text"><b>{q.title}</b><small>{q.detail}</small></span>{(!q.needs || can(q.needs)) ? <button className="button secondary small" disabled={disabled} onClick={() => q.run?.()}>{q.action}</button> : <span className="form-help">Per l’amministrazione</span>}</li>)}</ul> : <div className="queue-done"><CheckCircle2 size={22} aria-hidden="true"/><div><b>Nessuna attività in sospeso</b><p className="form-help">Scadenze, scorte e ordini sono in regola. Le nuove segnalazioni compariranno qui.</p></div></div>}
    {queue.length > 9 && <p className="form-help" style={{ padding: '0 18px 14px' }}>Altre {queue.length - 9} segnalazioni in Magazzino e Ordini.</p>}
    {loaded && !state.products.length && <div className="panel-body step-list" style={{ borderTop: '1px solid var(--line)' }}>{[{ title: 'Inserisci gli articoli', text: 'Codice, unità e pezzi per cartone, oppure importa il file Excel', done: state.products.length > 0, type: 'product' }, { title: 'Registra le scorte iniziali', text: 'Quantità reali, lotti e ubicazioni', done: state.lots.length > 0, type: 'receive' }, { title: 'Registra il primo ordine', text: 'Destinazione e merce da preparare', done: state.orders.length > 0, type: 'order' }].map((s, i) => <button className="step-row" key={s.title} disabled={disabled} onClick={() => open(s.type)}><span className={'step-number ' + (s.done ? 'done' : '')}>{s.done ? <Check size={15}/> : i + 1}</span><span><b>{s.title}</b><small>{s.text}</small></span><ChevronRight size={16}/></button>)}</div>}
   </section>
@@ -780,7 +826,7 @@ export default function StabilimentoApp() {
  {toast && <div role="status" aria-live="polite" className="toast"><CheckCircle2 size={19}/>{toast}</div>}
  {modal && <div className="modal-backdrop" onClick={e => { if (e.target === e.currentTarget && !busy)
             setModal(null); }}><section ref={dialog} className="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title" onKeyDown={e => { if (e.key === 'Escape' && !busy)
-            setModal(null); }}><header><div><h2 id="modal-title">{({ product: 'Nuovo articolo', receive: 'Registra un’entrata', order: 'Nuovo ordine', start: 'Nuova lavorazione', ident: 'Cambia IDENT.', count: 'Aggiungi cartoni', close: 'Chiudi / salva lavorazione', block: 'Quantità bloccata', transfer: 'Sposta in un’altra area', adjust: 'Rettifica motivata', dispatch: 'Registra la partenza', document: 'Collega un documento', cancel: 'Annulla il residuo', correct: 'Correggi i cartoni', help: 'Come usare lo stabilimento', scrap: 'Registra uno scarto', consume: 'Consumo interno', return: 'Registra un reso da controllare' } as Record<string, string>)[modal.type]}</h2></div><button className="icon-button" aria-label="Chiudi finestra" disabled={busy} onClick={() => setModal(null)}><X size={20}/></button></header>
+            setModal(null); }}><header><div><h2 id="modal-title">{(selectedOrder && { prepare: `Segna pronto – Uscita ${exitOf(selectedOrder)}`, dispatch: `Registra la partenza – Uscita ${exitOf(selectedOrder)}`, unprepare: `Annulla pronto – Uscita ${exitOf(selectedOrder)}`, cancel: selectedOrder.status === 'prepared' ? `Annulla tutto, anche la pedana pronta (uscita ${exitOf(selectedOrder)})` : selectedOrder.status === 'partial' ? 'Annulla il residuo' : 'Annulla l’ordine' }[modal.type as 'prepare']) || ({ product: 'Nuovo articolo', receive: 'Registra un’entrata', order: 'Nuovo ordine', start: 'Nuova lavorazione', ident: 'Cambia IDENT.', count: 'Aggiungi cartoni', close: 'Chiudi / salva lavorazione', block: 'Quantità bloccata', transfer: 'Sposta in un’altra area', adjust: 'Rettifica motivata', dispatch: 'Registra la partenza', document: 'Collega un documento', cancel: 'Annulla il residuo', correct: 'Correggi i cartoni', help: 'Come usare lo stabilimento', scrap: 'Registra uno scarto', consume: 'Consumo interno', return: 'Registra un reso da controllare' } as Record<string, string>)[modal.type]}</h2></div><button className="icon-button" aria-label="Chiudi finestra" disabled={busy} onClick={() => setModal(null)}><X size={20}/></button></header>
  {modal.type === 'help' ? <div className="panel-body stack"><p>Inizia da <b>Magazzino → Prodotti</b>, poi registra le quantità realmente presenti.</p><p>In <b>Produzione</b> identifica l’articolo, apri la lavorazione e aggiungi i cartoni contati. <b>Chiudi / salva</b> conserva la lavorazione e libera la postazione.</p><p>In <b>Ordini</b> prenota la merce per una destinazione, segna l’ordine pronto e registra la partenza con il riferimento del DDT.</p><p>In <b>Storico attività</b> controlla lo storico o esporta l’archivio. In <b>Configurazione</b> trovi lo stato dei collegamenti.</p><div className="notice amber">Questa versione usa registrazioni manuali. Le fotocellule non sono ancora collegate.</div></div> : <form onSubmit={submit} autoComplete="off"><div className="panel-body stack">{error && <div role="alert" className="alert-error">{error}</div>}
  {modal.type === 'receive' && (state.products.length ? <div className="form-grid"><Field label="Articolo" wide><select name="productId" required value={receiveProductId} onChange={e => setReceiveProductId(e.target.value)}><option value="">Seleziona un articolo</option>{state.products.map(p => <option key={p.id} value={p.id}>{p.code} · {p.name} ({p.unit})</option>)}</select></Field><Field label="Lotto"><input name="lotCode" required placeholder="Codice lotto reale"/></Field><Field label="Scadenza" hint="Obbligatoria per prodotti e materie prime; facoltativa per gli imballaggi."><input name="expiry" type="date"/></Field><Field label="Ubicazione" hint="Fino a tre aree interne."><input name="area" required list="areas" placeholder="Nome dell’area"/></Field><Field label="Quantità effettiva" hint={receiveProductId ? `Quantità in ${product(receiveProductId)?.unit}. CRT indica cartoni.` : "Seleziona l’articolo per verificare l’unità di misura."}><input name="quantity" type="number" required min="1" step="1"/></Field><p className="form-help span-2">Registra solo la merce ricevuta o contata. La stessa combinazione articolo, lotto e area viene aggiornata, non duplicata.</p></div> : <div className="notice">Prima inserisci almeno un articolo nel catalogo.<button className="button secondary" type="button" onClick={() => open('product')}>Inserisci articolo</button></div>)}
  {modal.type === 'start' && <><Field label="Scansiona o digita il codice articolo"><div className="search-field"><ScanLine size={19}/><input value={code} onChange={e => setCode(e.target.value)} onKeyDown={e => { if (e.key === 'Enter')
@@ -793,13 +839,15 @@ export default function StabilimentoApp() {
  {modal.type === 'block' && <><p>{product(selectedLot?.productId || '')?.name} · Lotto {selectedLot?.code}</p><Field label="Quantità totale da tenere bloccata" hint="Inserisci 0 per sbloccare. La merce prenotata non può essere bloccata."><input name="blocked" type="number" min="0" step="1" defaultValue={selectedLot?.blocked} required/></Field></>}
  {modal.type === 'transfer' && <div className="form-grid"><Field label="Quantità da spostare"><input name="quantity" type="number" min="1" step="1" required/></Field><Field label="Area di destinazione"><input name="area" list="areas" required/></Field><p className="form-help span-2">Sposta solo quantità non bloccate e non prenotate. Il totale dello stabilimento rimane invariato.</p></div>}
  {modal.type === 'adjust' && <div className="form-grid"><Field label="Variazione di quantità" hint="Numero negativo per ridurre, positivo per aggiungere."><input name="delta" type="number" step="1" required/></Field><Field label="Responsabile della verifica"><input name="responsible" required/></Field><Field label="Motivo della rettifica" wide><textarea name="reason" required placeholder="Spiega il risultato del riconteggio o il motivo del movimento."/></Field><label className="check-label span-2"><input type="checkbox" required/>Ho verificato la quantità reale e sono autorizzato alla rettifica.</label></div>}
- {modal.type === 'dispatch' && <><p className="notice amber">Scrivi, riga per riga, le quantità della fattura o del DDT (quelle del foglio controllato), non quelle proposte. Se sono meno, scrivi il motivo.</p><p>Registra le quantità che partono realmente. Lascia a zero ciò che rimane da consegnare.</p>{selectedOrder?.lines.filter(l => l.shipped < l.quantity).map(l => { const lot = state.lots.find(x => x.id === l.lotId); return <Field key={l.lotId} label={`${product(lot?.productId || '')?.name} · Lotto ${lot?.code}`} hint={`Residuo: ${l.quantity - l.shipped}`}><input name={'qty-' + l.lotId} type="number" min="0" max={l.quantity - l.shipped} step="1" defaultValue={l.quantity - l.shipped} required/></Field>; })}<Field label="Riferimento DDT / documento di partenza"><input name="documentRef" required placeholder="Numero e data"/></Field><Field label="Motivo della differenza" hint="Obbligatorio se parte meno del residuo: resta nello storico dell’ordine."><input name="note" maxLength={300} placeholder="es. merce non pronta, richiesta del cliente"/></Field><label className="check-label"><input type="checkbox" required/>Confermo la partenza effettiva della merce indicata.</label></>}
+ {modal.type === 'prepare' && selectedOrder && <PrepareForm key={selectedOrder.id + ':' + version} order={selectedOrder} exitN={exitOf(selectedOrder)} lot={id => lotsById.get(id)} product={product} diff={prepareDiff} onDiff={() => setPrepareDiff(true)} busy={busy} onAll={() => { void act({ type: 'order.prepare', orderId: selectedOrder.id, lines: openOrderLines(selectedOrder).map(l => ({ lotId: l.lotId, quantity: l.quantity - l.shipped })) }, `Pronto per l’uscita ${exitOf(selectedOrder)}`); }}/>}
+ {modal.type === 'unprepare' && <><p>La merce della pedana torna al suo posto in cella. L’ordine di <b>{selectedOrder?.customer}</b> torna da preparare; il foglio dell’uscita {selectedOrder ? exitOf(selectedOrder) : ''} resta valido.</p><Field label="Motivo"><textarea name="reason" required maxLength={300}/></Field></>}
+ {modal.type === 'dispatch' && selectedOrder && <><p className="notice amber">Registra quando la merce è uscita davvero (ritirata o caricata sul furgone). Scrivi le quantità del documento (fattura accompagnatoria o DDT): sono già quelle del pronto, cambiale solo se il documento è diverso.</p>{(selectedOrder.prepared ? selectedOrder.prepared.lines.filter(l => l.quantity > 0) : openOrderLines(selectedOrder).map(l => ({ lotId: l.lotId, quantity: l.quantity - l.shipped }))).map(l => { const lot = state.lots.find(x => x.id === l.lotId); return <Field key={l.lotId} label={`${product(lot?.productId || '')?.code} · ${product(lot?.productId || '')?.name} · Lotto ${lot?.code}`} hint={selectedOrder.prepared ? `Pronto: ${l.quantity}` : `Residuo: ${l.quantity}`}><input name={'qty-' + l.lotId} type="number" min="0" max={l.quantity} step="1" defaultValue={l.quantity} required/></Field>; })}<Field label="Riferimento DDT / documento di partenza"><input name="documentRef" required placeholder="Numero e data"/></Field><Field label="Motivo della differenza" hint="Obbligatorio se parte meno del pronto: resta nello storico dell’ordine. Rimetti al loro posto in cella, oggi stesso, i cartoni rimasti sulla pedana."><input name="note" maxLength={300} placeholder="es. merce non caricata, richiesta del cliente"/></Field><label className="check-label"><input type="checkbox" required/>Confermo la partenza effettiva della merce indicata.</label></>}
  {modal.type === 'document' && <><Field label="Riferimento del documento"><input name="documentRef" required placeholder="es. Fattura n. … del …"/></Field><p className="form-help">Il documento viene associato all’ordine e conservato nello storico. Non scarica di nuovo la merce.</p></>}
- {modal.type === 'cancel' && <p>Il residuo dell’ordine di <b>{selectedOrder?.customer}</b> non verrà più consegnato. Le prenotazioni residue verranno liberate; le quantità già partite rimangono nello storico.</p>}
+ {modal.type === 'cancel' && <><p>{selectedOrder?.lines.some(l => l.shipped > 0) ? 'Il residuo' : 'L’ordine'} di <b>{selectedOrder?.customer}</b> non verrà più consegnato. Le prenotazioni verranno liberate; le quantità già partite rimangono nello storico.</p>{selectedOrder?.status === 'prepared' && <p className="notice amber">Se il cliente vuole la parte pronta, registra prima la partenza e poi annulla il resto. La pedana pronta va rimessa a posto in cella.</p>}<Field label="Motivo"><select name="cancelReason" required value={cancelReason} onChange={e => setCancelReason(e.target.value)}><option value="">Scegli il motivo</option>{CANCEL_REASONS.map(r => <option key={r} value={r}>{r}</option>)}</select></Field>{cancelReason === 'Altro' && <Field label="Scrivi il motivo"><input name="cancelNote" required maxLength={280}/></Field>}</>}
  {(modal.type === 'scrap' || modal.type === 'consume') && <><p>{product(selectedLot?.productId || '')?.code} · {product(selectedLot?.productId || '')?.name} · Lotto {selectedLot?.code} · {selectedLot?.area}</p><p className="form-help">Presenti {n(selectedLot?.quantity || 0)} · bloccati {n(selectedLot?.blocked || 0)} · disponibili {n(selectedLot ? index.lot(selectedLot.id).available : 0)} {product(selectedLot?.productId || '')?.unit}. {modal.type === 'scrap' ? 'Lo scarto riduce il fisico con un movimento esplicito.' : 'Il consumo interno riduce il fisico; non vale per merce scaduta, bloccata o prenotata.'}</p><div className="form-grid"><Field label={modal.type === 'scrap' ? 'Quantità scartata' : 'Quantità consumata'}><input name="quantity" type="number" min="1" step="1" required autoFocus/></Field><Field label="Responsabile"><input name="responsible" required/></Field><Field label="Motivo" wide><textarea name="reason" required/></Field>{modal.type === 'scrap' && <label className="check-label span-2"><input type="checkbox" name="fromBlocked" defaultChecked={(selectedLot?.blocked || 0) > 0}/>Scarta dalla quantità bloccata (es. reso o merce danneggiata già messa da parte)</label>}</div></>}
  {modal.type === 'return' && (state.products.length ? <div className="form-grid"><Field label="Articolo" wide><select name="productId" required value={receiveProductId} onChange={e => setReceiveProductId(e.target.value)}><option value="">Seleziona un articolo</option>{state.products.map(p => <option key={p.id} value={p.id}>{p.code} · {p.name} ({p.unit})</option>)}</select></Field><Field label="Lotto"><input name="lotCode" required/></Field><Field label="Scadenza"><input name="expiry" type="date"/></Field><Field label="Ubicazione"><input name="area" required list="areas"/></Field><Field label="Quantità resa"><input name="quantity" type="number" min="1" step="1" required/></Field><Field label="Riferimento (cliente, documento)"><input name="reference" required/></Field><Field label="Motivo del reso" wide><textarea name="reason" required/></Field><p className="form-help span-2">Il reso entra come merce bloccata da controllare: non è prenotabile finché non la sblocchi (Blocco → 0) o la scarti.</p></div> : <div className="notice">Prima inserisci almeno un articolo nel catalogo.</div>)}
  <datalist id="areas">{[...new Set(state.lots.map(l => l.area))].map(area => <option value={area} key={area}/>)}</datalist>
- </div><footer><button type="button" className="button secondary" disabled={busy} onClick={() => setModal(null)}>Indietro</button><button className="button primary" disabled={disabled || (modal.type === 'start' && !matched) || ((modal.type === 'receive' || modal.type === 'return') && !state.products.length)} type="submit">{busy ? 'Salvataggio…' : modal.type === 'start' ? 'Conferma e avvia' : modal.type === 'close' ? 'Salva lavorazione' : modal.type === 'correct' ? 'Registra la correzione' : modal.type === 'order' ? 'Conferma e prenota' : 'Conferma e salva'}<Check size={17}/></button></footer></form>}
+ </div><footer><button type="button" className="button secondary" disabled={busy} onClick={() => setModal(null)}>Indietro</button><button className="button primary" hidden={modal.type === 'prepare' && !prepareDiff} disabled={disabled || (modal.type === 'start' && !matched) || ((modal.type === 'receive' || modal.type === 'return') && !state.products.length)} type="submit">{busy ? 'Salvataggio…' : modal.type === 'start' ? 'Conferma e avvia' : modal.type === 'close' ? 'Salva lavorazione' : modal.type === 'correct' ? 'Registra la correzione' : modal.type === 'order' ? 'Conferma e prenota' : 'Conferma e salva'}<Check size={17}/></button></footer></form>}
  </section></div>}
  </div>;
 }

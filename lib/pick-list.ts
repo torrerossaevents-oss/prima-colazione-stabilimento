@@ -4,7 +4,7 @@
  * cartone, il lotto deciso dal gestionale (FEFO) e le quantità. Nessun cambio a stato, regole o API.
  * Decisione di Teo: «è importante che gli diamo da cercare il lotto che scade prima».
  */
-import { activeOrder, labelExpiryText, labelsFor, orderDateText, stockIndex, type Lot, type Order, type Session, type State } from './domain.ts';
+import { activeOrder, labelExpiryText, labelsFor, nextShipmentNumber, orderDateText, orderShipments, stockIndex, type Lot, type Order, type Session, type State } from './domain.ts';
 
 export type PickRow = {
   lotId: string;
@@ -36,7 +36,11 @@ export type PickRow = {
   loose: number;
   /** Un lotto più vecchio dello stesso articolo, non scaduto e senza merce libera, è prenotato da un altro ordine aperto. */
   olderNote?: string;
+  /** Uscite parziali: all'uscita precedente di questa riga mancavano dei cartoni in cella (motivo «mancano»). */
+  missingNote?: string;
 };
+/** Uscita del foglio (uscite parziali): n e le partenze già registrate, con data, riferimento e totale per unità. */
+export type PickExit = { n: number; previous: { n: number; at: string; reference: string; totals: LooseTotal[] }[] };
 
 /** Per la copia dell'ufficio: un lotto dello stesso articolo che scade prima di uno assegnato ma non è sul foglio, con i motivi e le quantità. */
 export type OlderLot = { productId: string; code: string; name: string; lot: string; expiry: string; area: string; quantity: number; unit: string; reason: string };
@@ -47,7 +51,7 @@ export type LooseTotal = { unit: string; quantity: number };
  * Totali del foglio: righe, cartoni e sciolti SOLO delle righe da preparare. Le righe di lotti scaduti (da non
  * preparare) sono a parte, con la quantità per unità.
  */
-export type PickList = { rows: PickRow[]; totalRows: number; totalCartons: number; loose: LooseTotal[]; expiredRows: number; expired: LooseTotal[]; olderUnassigned: OlderLot[] };
+export type PickList = { rows: PickRow[]; totalRows: number; totalCartons: number; loose: LooseTotal[]; expiredRows: number; expired: LooseTotal[]; olderUnassigned: OlderLot[]; exit: PickExit };
 
 /** Id corto dell'ordine, come sulla scheda dell'ordine. */
 export const shortOrderId = (id: string) => id.slice(0, 8).toUpperCase();
@@ -66,12 +70,18 @@ export function pickDelivery(order: Order): { mode: string; address: string } {
 /** Data dell'ordine sul foglio e sul cartello, con l'aiuto della PR 51: «Data consigliata gg/mm/aaaa» oppure «Senza data». */
 export const pickDateText = (order: Order) => orderDateText(order);
 /**
- * Ordini di «Stampa fogli di oggi, domani e senza data»: da preparare, con data fino a domani (anche in ritardo)
- * oppure senza data. Prima quelli con la data (dalla più vicina), poi quelli senza; a parità per cliente.
+ * Residuo con «senti il cliente»: all'ultima uscita almeno una riga aveva il motivo «il cliente ne vuole meno adesso».
+ * Prima di preparare il residuo l'ufficio sente il cliente: il foglio non va nella stampa di oggi e domani.
  */
+export function asksCustomer(o: Order): boolean {
+  if (o.status !== 'partial') return false;
+  const last = [...orderShipments(o)].reverse().find(sh => sh.prepared)?.prepared;
+  return Boolean(last?.lines.some(l => l.reason === 'cliente' && l.quantity < l.open));
+}
+/** Ordini da preparare per la stampa: prenotati, e residui delle uscite parziali (non quelli «senti il cliente»). */
 export function pickBatch(orders: Order[], tomorrow: string): Order[] {
   const key = (o: Order) => o.date || '9999-12-31';
-  return orders.filter(o => o.status === 'reserved' && (!o.date || o.date <= tomorrow))
+  return orders.filter(o => (o.status === 'reserved' || (o.status === 'partial' && !asksCustomer(o))) && (!o.date || o.date <= tomorrow))
     .sort((a, b) => key(a).localeCompare(key(b)) || a.customer.localeCompare(b.customer, 'it'));
 }
 
@@ -81,6 +91,17 @@ const count = (v: number) => new Intl.NumberFormat('it-IT').format(v);
 /** Cartoni e sciolti da preparare: «150 cartoni + 18 PZ sciolti». */
 export function pickCartonsText(list: PickList): string {
   return `${count(list.totalCartons)} ${list.totalCartons === 1 ? 'cartone' : 'cartoni'}${list.loose.length ? ` + ${looseText(list.loose)} sciolti` : ''}`;
+}
+/**
+ * Uscite parziali: riga in testa al foglio del residuo (uscita 2 e successive), con il totale già partito e le uscite
+ * precedenti: «RESIDUO – già partiti 78 CRT: uscita 1 del 03/12 (FT PROVA 12)». Vuota per l'uscita 1.
+ */
+export function pickResidualText(list: PickList): string {
+  if (list.exit.n <= 1 || !list.exit.previous.length) return '';
+  const totals = new Map<string, number>();
+  for (const p of list.exit.previous) for (const t of p.totals) totals.set(t.unit, (totals.get(t.unit) ?? 0) + t.quantity);
+  const day = (iso: string) => new Intl.DateTimeFormat('it-IT', { day: '2-digit', month: '2-digit', timeZone: 'Europe/Rome' }).format(new Date(iso));
+  return `RESIDUO – già partiti ${looseText([...totals].map(([unit, quantity]) => ({ unit, quantity })))}: ${list.exit.previous.map(p => `uscita ${p.n} del ${day(p.at)} (${p.reference})`).join(', ')}`;
 }
 /** Righe e cartoni da preparare in testa al foglio; con lotti scaduti «(+ 10 CRT di lotti scaduti: non preparare)». */
 export function pickTotalsText(list: PickList): string {
@@ -116,6 +137,15 @@ export function pickList(state: State, order: Order, today: string): PickList {
   const runsOf = (l: Lot): Session[] => state.sessions
     .filter(s => s.label && (s.loadedLotId === l.id || (s.productId === l.productId && s.lotCode === l.code && s.expiry === l.expiry)))
     .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+  // Uscite parziali: l'uscita di questo foglio, le partenze già registrate e, per riga, quanti mancavano all'ultima uscita.
+  const shipments = orderShipments(order);
+  const previous = [...new Map(shipments.map(sh => [sh.n, sh])).values()].map(sh => {
+    const totals = new Map<string, number>();
+    for (const sh2 of shipments.filter(x => x.n === sh.n)) for (const q of sh2.quantities) { const unit = products.get(lots.get(q.lotId)?.productId ?? '')?.unit ?? ''; totals.set(unit, (totals.get(unit) ?? 0) + q.quantity); }
+    return { n: sh.n, at: sh.at, reference: sh.reference, totals: [...totals].map(([unit, quantity]) => ({ unit, quantity })) };
+  });
+  const lastPrepared = [...shipments].reverse().find(sh => sh.prepared)?.prepared;
+  const missingAt = new Map((lastPrepared?.lines ?? []).filter(l => l.reason === 'mancano' && l.quantity < l.open).map(l => [l.lotId, l.open - l.quantity]));
   const rows: Omit<PickRow, 'firstOfArticle'>[] = [];
   for (const line of order.lines) {
     const quantity = open(line);
@@ -154,6 +184,7 @@ export function pickList(state: State, order: Order, today: string): PickList {
       cartons: crt ? quantity : Math.floor(quantity / perBox),
       loose: crt ? 0 : quantity % perBox,
       ...(olderNote ? { olderNote } : {}),
+      ...(missingAt.has(line.lotId) ? { missingNote: `ALL’USCITA ${lastPrepared!.n} MANCAVANO ${missingAt.get(line.lotId)}: SE NON LI TROVI SCRIVI trovati E AVVISA L’UFFICIO` } : {}),
     });
   }
   const iso = (gma: string) => gma ? gma.split('/').reverse().join('-') : '9999-12-31';
@@ -188,7 +219,7 @@ export function pickList(state: State, order: Order, today: string): PickList {
       return { productId: l.productId, code: product?.code ?? '—', name: product?.name ?? 'Articolo non disponibile', lot: l.code, expiry: labelExpiryText(l.expiry), area: l.area, quantity: l.quantity, unit, reason: reasons.join('; ') };
     })
     .sort((a, b) => cmp(a.code, b.code) || a.expiry.split('/').reverse().join('-').localeCompare(b.expiry.split('/').reverse().join('-')) || cmp(a.lot, b.lot) || cmp(a.area, b.area));
-  return { rows: done, totalRows: toPrepare.length, totalCartons: toPrepare.reduce((t, r) => t + r.cartons, 0), loose: byUnit(loose), expiredRows: done.length - toPrepare.length, expired: byUnit(expired), olderUnassigned };
+  return { rows: done, totalRows: toPrepare.length, totalCartons: toPrepare.reduce((t, r) => t + r.cartons, 0), loose: byUnit(loose), expiredRows: done.length - toPrepare.length, expired: byUnit(expired), olderUnassigned, exit: { n: nextShipmentNumber(order), previous } };
 }
 
 /** Righe per pagina del foglio (A4 verticale, righe ad altezza fissa) e righe sull'ultima pagina, che ha il controllo finale. */
@@ -286,11 +317,12 @@ export type RowLayout = {
   usedMm: number;
 };
 
-type Slot = 'others' | 'older' | 'info' | 'whole';
+type Slot = 'others' | 'older' | 'missing' | 'info' | 'whole';
 
 /**
  * Cosa entra in una riga del foglio. Con poco spazio si toglie prima il titolo, poi «etichette diverse» (prima
- * accorciata in «ETICHETTE DIVERSE»), poi la nota del lotto più vecchio (la copia dell'ufficio lo elenca comunque)
+ * accorciata in «ETICHETTE DIVERSE»), poi la nota del lotto più vecchio (la copia dell'ufficio lo elenca comunque),
+ * poi la nota «all'uscita n mancavano» (prima accorciata a «ALL’USCITA n MANCAVANO x»),
  * e per ultimo il testo intero di codice, lotto o quantità che non entrano nella colonna. Sul lotto scaduto, che
  * non si prepara, anche l'area si toglie prima del testo intero. Mai la nota dell'ufficio sul lotto scaduto e il
  * nome del gestionale.
@@ -311,6 +343,8 @@ export function pickRowLayout(row: PickRow, office: boolean): RowLayout {
   const slots: { key: Slot; versions: string[] }[] = [
     { key: 'others', versions: others ? [others, PICK_OTHER_TITLES_SHORT] : [] },
     { key: 'older', versions: row.olderNote ? [row.olderNote] : [] },
+    // «All'uscita 1 mancavano 3»: intera, oppure solo la prima parte (le istruzioni sono anche a destra e in fondo).
+    { key: 'missing', versions: row.missingNote ? [row.missingNote, row.missingNote.split(':')[0]] : [] },
     ...(row.expired ? [{ key: 'info' as const, versions: info ? [info] : [] }] : []),
     { key: 'whole', versions: wholeNote ? [wholeNote] : [] },
   ];
@@ -325,7 +359,7 @@ export function pickRowLayout(row: PickRow, office: boolean): RowLayout {
   }
   const kept = (key: Slot) => slots.find(x => x.key === key)?.versions[0] ?? '';
   const showInfo = row.expired ? Boolean(kept('info')) : Boolean(info);
-  const notes = [kept('whole'), officeNote, kept('older'), kept('others')].filter(Boolean);
+  const notes = [kept('whole'), officeNote, kept('missing'), kept('older'), kept('others')].filter(Boolean);
   const titleText = row.title ?? (row.uncertainTitles ? `titolo non certo: ${row.uncertainTitles.join(' / ')}` : 'Titolo dell’etichetta non nel catalogo');
   const usedNoTitle = fixed + height(current());
   const titleLines = Math.max(0, Math.min(2, Math.floor((PICK_ROW_CONTENT_MM - usedNoTitle) / PICK_LINE_MM.title)));
