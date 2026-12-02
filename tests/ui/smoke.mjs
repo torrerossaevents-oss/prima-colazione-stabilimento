@@ -64,8 +64,44 @@ await dialog().locator('.order-row select').first().selectOption({ index: 1 }); 
 await dialog().locator('.fefo-plan').getByText(/Lotti assegnati in automatico/).waitFor(); // FEFO preview before confirming
 await dialog().getByRole('button', { name: 'Conferma e prenota' }).click(); await dialog().waitFor({ state: 'detached' });
 s = await api(); const lotId = s.state.lots[0].id;
+// Foglio di preparazione (M1, solo lettura): stampa finta, due copie (cella e ufficio), pagine e righe numerate
+// dal programma, scadenza da cercare, controllo finale; il cartello ordine si stampa a parte; niente va al server.
+const versionPick = s.version;
+await page.evaluate(() => { window.__prints = 0; window.print = () => { window.__prints++; }; });
+await page.getByRole('button', { name: 'Foglio di preparazione' }).click();
+await page.waitForFunction(() => window.__prints === 1);
+assert.ok(await page.evaluate(() => document.body.classList.contains('printing-pick')), 'pagina pronta per la stampa del foglio');
+const pickText = await page.locator('.pick-print').textContent();
+for (const t of ['Senza data', 'COPIA CELLA', 'COPIA UFFICIO', 'Cliente fittizio', 'CONSEGNIAMO NOI', 'Destinazione fittizia', 'pag. 1 di 1', 'riga 1 di 1', 'SCADE PRIMA', 'SCADE IL 31/12/2099', 'CERCA IL LOTTO CHE SCADE PRIMA', 'SE LA SCADENZA SUL CARTONE È DIVERSA, CONTA IL LOTTO', 'IL LOTTO LO DECIDE IL FOGLIO', 'Controllo finale', '30 CRT'])
+  assert.ok(pickText.includes(t), `foglio di preparazione: «${t}»`);
+assert.equal(await page.locator('.pick-print .pick-page').count(), 2, 'una pagina per copia');
+await page.emulateMedia({ media: 'print' });
+assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.pick-print .pick-page, .pick-print .pick-row')].filter(el => el.scrollHeight > el.clientHeight).map(el => el.className)), [], 'in stampa ogni pagina e ogni riga stanno nella loro altezza');
+await page.emulateMedia({ media: 'screen' });
+assert.equal(await page.locator('.pick-print .pick-foot').count(), 2, 'controllo finale sull’ultima pagina di ogni copia');
+await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+await page.locator('.pick-print').waitFor({ state: 'detached' });
+assert.ok(!(await page.evaluate(() => document.body.classList.contains('printing-pick'))));
+await page.getByText(/Foglio di preparazione mandato in stampa il \d\d\/\d\d alle \d\d:\d\d/).waitFor();
+await page.getByRole('button', { name: 'Stampa cartello ordine' }).click();
+await page.waitForFunction(() => window.__prints === 2);
+assert.equal(await page.locator('.pick-print .pick-sign').count(), 1, 'cartello ordine, A4 orizzontale a parte');
+assert.equal(await page.locator('.pick-print .pick-page').count(), 0, 'nel cartello niente fogli verticali');
+assert.match(await page.locator('.pick-print').textContent(), /PEDANA.*DI.*PRONTO alle.*CONTROLLATO da/s);
+await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+await page.locator('.pick-print').waitFor({ state: 'detached' });
+assert.equal((await api()).version, versionPick, 'la stampa del foglio non scrive niente sul server');
+log('foglio di preparazione: due copie numerate con la scadenza da cercare, cartello a parte, promemoria di stampa, niente scritto');
+// «Segna pronto» chiede conferma: annullando non cambia niente.
+let prepareMessage = '';
+page.once('dialog', d => { prepareMessage = d.message(); void d.dismiss(); });
+await page.getByRole('button', { name: 'Segna pronto' }).click();
+assert.match(prepareMessage, /foglio firmato.*differenze.*non si annulla/s);
+await page.waitForTimeout(300); assert.equal((await api()).state.orders[0].status, 'reserved', 'annullata la conferma: ordine ancora da preparare');
+page.once('dialog', d => void d.accept());
 await page.getByRole('button', { name: 'Segna pronto' }).click(); await page.getByRole('button', { name: 'Registra partenza' }).waitFor();
 await page.getByRole('button', { name: 'Registra partenza' }).click();
+await dialog().getByText('Scrivi, riga per riga, le quantità della fattura o del DDT').waitFor();
 await dialog().locator(`input[name="qty-${lotId}"]`).fill('20'); await dialog().getByLabel('Riferimento DDT / documento di partenza').fill('DDT fittizio 1');
 await dialog().getByRole('checkbox').check();
 await dialog().getByRole('button', { name: 'Conferma e salva' }).click();
@@ -1047,6 +1083,21 @@ await page.getByRole('button', { name: 'Giorno precedente' }).click();
 await page.getByRole('group', { name: 'Tipo di operazione' }).getByRole('button', { name: 'Produzione' }).click();
 assert.match(await page.locator('.history-day-head').first().innerText(), /^Ieri/);
 await page.screenshot({ path: `${out}/storico-prova.png` });
+// In prova: «Stampa fogli di oggi, domani e senza data» stampa l'ordine di prova senza data, che ritira il cliente; la seconda volta chiede se ristampare.
+await page.goto(base + '/#orders');
+await page.evaluate(() => { window.__prints = 0; window.print = () => { window.__prints++; }; });
+await page.getByRole('button', { name: 'Stampa fogli di oggi, domani e senza data' }).click();
+await page.waitForFunction(() => window.__prints === 1);
+assert.match(await page.locator('.pick-print').textContent(), /Ditta individuale PROVA Mario Esempio.*COPIA CELLA.*RITIRA IL CLIENTE.*Senza data.*COPIA UFFICIO/s);
+await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+await page.locator('.pick-print').waitFor({ state: 'detached' });
+let againMessage = '';
+page.once('dialog', d => { againMessage = d.message(); void d.dismiss(); });
+await page.getByRole('button', { name: 'Stampa fogli di oggi, domani e senza data' }).click();
+await page.waitForTimeout(300);
+assert.match(againMessage, /già il foglio mandato in stampa/);
+assert.equal(await page.evaluate(() => window.__prints), 1, 'annullando la ristampa non si stampa niente');
+log('modalità prova: fogli di oggi, domani e senza data stampati, ristampa solo su richiesta');
 await page.getByRole('button', { name: 'Esci dalla prova' }).first().click(); await page.getByText('Archivio connesso').first().waitFor();
 page.off('request', countPosts);
 assert.equal(trialPosts, 0, 'nessuna scrittura verso il server durante la prova'); assert.equal((await api()).version, versionBefore);
