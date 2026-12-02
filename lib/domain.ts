@@ -764,7 +764,9 @@ export function planCustomerImport(state:State,input:unknown):CustomerImportPlan
    if(typeof original!=='string'||!original.trim())return false;
    const v=str(original);if(!v||!/[\p{L}\p{N}]/u.test(v))return true;
    const t=v.toLocaleLowerCase('it');
-   if(['n/a','na','nd','n.d.','n.d','-','n/d'].includes(t))return true;
+   if(['n/a','n.d.','n.d','n/d','-'].includes(t))return true;
+   // NA e ND sono anche sigle vere (provincia di Napoli, un codice secondario): lì non sono segnaposto.
+   if(['na','nd'].includes(t)&&field!=='legalProvince'&&field!=='secondaryCode')return true;
    if(t==='0'&&field!=='secondaryCode')return true;
    if(['it','it-'].includes(t)&&['vatNumber','taxCode','legalProvince','legalCap','addresses','legalAddress','legalCity'].includes(field))return true;
    return false;
@@ -772,8 +774,11 @@ export function planCustomerImport(state:State,input:unknown):CustomerImportPlan
   const FIELD_LABELS:Partial<Record<CustomerField,string>>={secondaryCode:'Codice secondario',name:'Ragione sociale',vatNumber:'Partita IVA',taxCode:'Codice fiscale',legalAddress:'Indirizzo sede legale',legalCap:'CAP',legalCity:'Comune',legalProvince:'Provincia',note:'Note',addresses:'Indirizzo di consegna'};
   // Cliente già presente: la cella vuota tiene il valore salvato; cliente nuovo: la cella vuota vuol dire dato mancante.
   const leaveEmpty=previous?'Lascia la cella vuota per tenere il valore salvato, oppure scrivi il valore giusto.':'Lascia la cella vuota oppure scrivi il valore giusto.';
-  const notValue=(field:CustomerField,shown:string)=>errors.push(`${FIELD_LABELS[field]??field} «${shown}»: non è un valore. ${leaveEmpty}`);
+  // Un dato obbligatorio (la ragione sociale di un cliente nuovo) non si può lasciare vuoto: solo «scrivi il valore giusto».
+  const notValue=(field:CustomerField,shown:string)=>errors.push(`${FIELD_LABELS[field]??field} «${shown}»: non è un valore. ${field==='name'&&!previous?'Scrivi il valore giusto.':leaveEmpty}`);
   for(const field of ['secondaryCode','name','vatNumber','taxCode','legalAddress','legalCap','legalCity','legalProvince','note'] as const){const original=raw?.[field];if(placeholder(field,original))notValue(field,String(original).trim());}
+  // «7001/-»: il secondario uscito dalla barra si controlla come la colonna cod_secondario.
+  if(!str(raw?.secondaryCode)&&secondary&&placeholder('secondaryCode',secondary))notValue('secondaryCode',secondary);
   const addressParts=str(raw?.addresses)?String(raw!.addresses).split('|').filter(part=>part.trim()):[];
   for(const part of addressParts){const m=/^\s*\[([^\]]*)\]\s*(.*)$/.exec(part);const text=m?m[2]:part;if(text.trim()&&placeholder('addresses',text))notValue('addresses',text.trim());}
   const cell=(field:'vatNumber'|'taxCode',name:string,normalize:(v:string)=>string)=>{const v=str(raw?.[field]);const n=v?normalize(v):'';if(v&&!n&&!placeholder(field,raw?.[field]))errors.push(`${name} «${v}»: non è un valore. ${leaveEmpty}`);return n;};
@@ -792,9 +797,10 @@ export function planCustomerImport(state:State,input:unknown):CustomerImportPlan
   // Un CSV salvato di nuovo da Excel perde gli zeri iniziali: lo dice la riga, invece del solo «servono 11 cifre».
   const lost='zeri iniziali persi: riapri il file originale o usa il modello .xlsx';
   const capText=str(raw?.legalCap);
-  if(/^\d{1,10}$/.test(vatText))errors.push(`Partita IVA ${vatText}: ${vatText.length} cifre invece di 11, ${lost}.`);
-  if(/^\d{1,10}$/.test(taxText))errors.push(`Codice fiscale ${taxText}: ${taxText.length} cifre invece di 11, ${lost}.`);
-  if(/^\d{1,4}$/.test(capText))errors.push(`CAP ${capText}: ${capText.length} cifre invece di 5, ${lost}.`);
+  // Una cella già segnalata come segnaposto (per esempio «0») non riceve anche il messaggio degli zeri persi.
+  if(/^\d{1,10}$/.test(vatText)&&!placeholder('vatNumber',raw?.vatNumber))errors.push(`Partita IVA ${vatText}: ${vatText.length} cifre invece di 11, ${lost}.`);
+  if(/^\d{1,10}$/.test(taxText)&&!placeholder('taxCode',raw?.taxCode))errors.push(`Codice fiscale ${taxText}: ${taxText.length} cifre invece di 11, ${lost}.`);
+  if(/^\d{1,4}$/.test(capText)&&!placeholder('legalCap',raw?.legalCap))errors.push(`CAP ${capText}: ${capText.length} cifre invece di 5, ${lost}.`);
   const next:CustomerInput={code,secondaryCode:secondary||previous?.secondaryCode||'',name:pick('name'),vatNumber:vatText||previous?.vatNumber||'',taxCode:taxText||previous?.taxCode||'',legalAddress:pick('legalAddress'),legalCap:pick('legalCap'),legalCity:pick('legalCity'),legalProvince:pick('legalProvince'),delivery:delivery??'',addresses,note:pick('note')};
   let normalized:ReturnType<typeof normalizeCustomer>|undefined;
   if(!errors.length){try{normalized=normalizeCustomer(next);}catch(e){if(e instanceof DomainError)errors.push(e.message);else throw e;}}

@@ -4,7 +4,7 @@
  * di lib/domain.ts, uguali per l'anteprima e per il server. Stessi limiti e messaggi dell'inventario e del catalogo.
  */
 import { checkXlsxArchive, csvTable, decodeCsv, downloadBytes, isEmpty, MAX_FILE_BYTES, newWorkbook, XLSX_TYPE } from './catalog-io.ts';
-import { FORMULA_WITHOUT_VALUE, headTable, oddCell, sheetTable, tooWide } from './inventory-io.ts';
+import { FORMULA_WITHOUT_VALUE, headTable, oddCell, sheetTable, wideNote } from './inventory-io.ts';
 import { CUSTOMER_ADDRESSES_MAX, CUSTOMER_IMPORT_MAX_ROWS, CUSTOMERS_MAX, todayRome, type CustomerField, type CustomerRowInput } from './domain.ts';
 
 export type CustomerFile = { rows: CustomerRowInput[]; warnings: string[] };
@@ -104,7 +104,7 @@ export function parseCustomerRows(table: unknown[][]): CustomerFile {
       if (isEmpty(value)) return '';
       if (typeof value === 'string') return value.trim();
       // Uno 0 numerico è di solito un CERCA.VERT o un collegamento a una cella vuota: mai un valore da salvare.
-      if (value === 0 && field !== 'secondaryCode') { issues.push({ field, text: `${titleOf(field)}: la cella contiene 0. Lasciala vuota per tenere il valore salvato, oppure scrivi il valore giusto.` }); return ''; }
+      if (value === 0 && field !== 'secondaryCode') { issues.push({ field, text: `${titleOf(field)}: la cella contiene 0 (di solito una formula o un collegamento a una cella vuota), che non è un valore: correggi la cella.` }); return ''; }
       if (typeof value === 'number' && Number.isFinite(value)) {
         if (pad) { const text = padded(value, pad); if (text !== String(value)) { if (pad === 5) paddedCap++; else paddedVat++; } return text; }
         if (field === 'code' || field === 'secondaryCode') numericCodes++;
@@ -155,9 +155,8 @@ export async function readCustomerFile(file: File): Promise<CustomerFile> {
   try { await workbook.xlsx.load(bytes as unknown as Parameters<typeof workbook.xlsx.load>[0]); }
   catch { throw new Error('Non riesco a leggere il file Excel. Salvalo come .xlsx senza password e riprova.'); }
   const found = workbook.worksheets.filter(sheet => { try { return locateHeader(headTable(sheet, HEADER_SCAN_ROWS, MAX_COLUMNS)) !== null; } catch { return true; } });
-  if (!found.length) tooWide(workbook.worksheets, MAX_COLUMNS);
   const candidates = found.length === 1 ? [{ sheet: found[0], ...sheetTable(found[0], MAX_SHEET_ROWS, MAX_COLUMNS) }] : found.map(sheet => ({ sheet, table: [] as unknown[][], formulas: 0 }));
-  if (candidates.length !== 1) throw new Error(candidates.length ? 'Più fogli contengono dei clienti. Salva un file con un solo foglio da importare.' : `Nessun foglio contiene le colonne ${required.map(titleOf).join(' e ')}. Usa il modello dei clienti.`);
+  if (candidates.length !== 1) throw new Error(candidates.length ? 'Più fogli contengono dei clienti. Salva un file con un solo foglio da importare.' : `Nessun foglio contiene le colonne ${required.map(titleOf).join(' e ')}. Usa il modello dei clienti.${wideNote(workbook.worksheets, MAX_COLUMNS)}`);
   const result = parseCustomerRows(candidates[0].table);
   if (candidates[0].formulas) result.warnings.unshift(`${candidates[0].formulas} ${candidates[0].formulas === 1 ? 'cella con formula' : 'celle con formula'}: importato il valore già calcolato e salvato nel file; le formule non vengono eseguite.`);
   return result;

@@ -169,12 +169,19 @@ export function headTable(sheet: Worksheet, rows = HEADER_SCAN_ROWS, columns = M
   for (let r = 1; r <= Math.min(rows, sheet.rowCount); r++) { const row: unknown[] = []; for (let c = 1; c <= columns; c++) row.push(cellValue(sheet.getCell(r, c).value)); out.push(row); }
   return out;
 }
+/** Colonne usate di un foglio, con lo stesso criterio di sheetTable (celle con un valore o una formula). */
+function sheetWidth(sheet: Worksheet): number {
+  let last = 0;
+  sheet.eachRow(row => row.eachCell((cell, column) => { if (isFormulaCell(cell.value) || !isEmpty(simpleExcelValue(cell.value as CellValue))) last = Math.max(last, column); }));
+  return last;
+}
 /**
- * Nessun foglio con le intestazioni nelle prime colonne lette: se un foglio ha più colonne del limite, le intestazioni
- * possono stare oltre, quindi vale il messaggio esplicito dei limiti, non «nessun foglio contiene…».
+ * Da aggiungere a «Nessun foglio contiene…»: un foglio più largo del limite può avere le intestazioni oltre le colonne
+ * lette, e il messaggio lo dice invece di lasciar pensare che manchino.
  */
-export function tooWide(sheets: Worksheet[], maxColumns = MAX_COLUMNS): void {
-  for (const sheet of sheets) { const columns = sheet.actualColumnCount; if (columns > maxColumns) throw new Error(`Il foglio «${sheet.name}» ha ${columns} colonne: il limite è ${maxColumns}.`); }
+export function wideNote(sheets: Worksheet[], maxColumns = MAX_COLUMNS): string {
+  const wide = sheets.map(sheet => ({ sheet, columns: sheetWidth(sheet) })).filter(x => x.columns > maxColumns);
+  return wide.map(x => ` Il foglio «${x.sheet.name}» ha ${x.columns} colonne, il limite è ${maxColumns}: se le intestazioni sono oltre, spostale nelle prime ${maxColumns} colonne.`).join('');
 }
 export async function readInventoryFile(file: File): Promise<InventoryFile> {
   if (file.size > MAX_FILE_BYTES) throw new Error('Il file supera il limite di 5 MB.');
@@ -193,9 +200,8 @@ export async function readInventoryFile(file: File): Promise<InventoryFile> {
   try { await workbook.xlsx.load(bytes as unknown as Parameters<typeof workbook.xlsx.load>[0]); }
   catch { throw new Error('Non riesco a leggere il file Excel. Salvalo come .xlsx senza password e riprova.'); }
   const found = workbook.worksheets.filter(sheet => { try { return locateHeader(headTable(sheet)) !== null; } catch { return true; } });
-  if (!found.length) tooWide(workbook.worksheets);
   const candidates = found.length === 1 ? [{ sheet: found[0], ...sheetTable(found[0]) }] : found.map(sheet => ({ sheet, table: [] as unknown[][], formulas: 0 }));
-  if (candidates.length !== 1) throw new Error(candidates.length ? 'Più fogli contengono un inventario. Salva un file con un solo foglio da caricare.' : `Nessun foglio contiene ${required.map(titleOf).join(', ')}. Usa il modello dell’inventario.`);
+  if (candidates.length !== 1) throw new Error(candidates.length ? 'Più fogli contengono un inventario. Salva un file con un solo foglio da caricare.' : `Nessun foglio contiene ${required.map(titleOf).join(', ')}. Usa il modello dell’inventario.${wideNote(workbook.worksheets)}`);
   const result = parseInventoryRows(candidates[0].table);
   if (candidates[0].formulas) result.warnings.unshift(`${candidates[0].formulas} ${candidates[0].formulas === 1 ? 'cella con formula' : 'celle con formula'}: caricato il valore già calcolato e salvato nel file; le formule non vengono eseguite.`);
   return result;

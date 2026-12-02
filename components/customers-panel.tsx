@@ -7,7 +7,7 @@
 import { lockScroll } from '../lib/scroll-lock';
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { CircleAlert, Pencil, Plus, Search, Trash2, Upload, Users, X } from 'lucide-react';
-import { addressText, customerMatches, customerMissing, customerMissingText, CUSTOMER_ADDRESSES_MAX, DELIVERY_NAMES, type Action, type Customer, type CustomerInput, type State } from '../lib/domain';
+import { addressText, customerMatches, customerMissing, customerMissingText, normalizeTaxCode, normalizeVatNumber, CUSTOMER_ADDRESSES_MAX, DELIVERY_NAMES, type Action, type Customer, type CustomerInput, type State } from '../lib/domain';
 
 type Draft = { code: string; secondaryCode: string; name: string; vatNumber: string; taxCode: string; legalAddress: string; legalCap: string; legalCity: string; legalProvince: string; delivery: '' | 'noi' | 'ritira'; addresses: { id?: string; label: string; address: string }[]; note: string };
 const empty: Draft = { code: '', secondaryCode: '', name: '', vatNumber: '', taxCode: '', legalAddress: '', legalCap: '', legalCity: '', legalProvince: '', delivery: '', addresses: [], note: '' };
@@ -32,17 +32,21 @@ export default function CustomersPanel({ state, canEdit, busy, disabled, saveErr
   const [filter, setFilter] = useState<'active' | 'incomplete' | 'inactive' | 'all'>('active');
   const [dialog, setDialog] = useState<{ mode: 'new' | 'edit' | 'view'; id?: string } | null>(null);
   const [draft, setDraft] = useState<Draft>(empty);
+  // La scheda com'era all'apertura: «modifiche non salvate» si misura da qui, non dallo stato che può cambiare da un'altra postazione.
+  const [base, setBase] = useState<Draft>(empty);
   const dialogRef = useRef<HTMLElement>(null);
   const selected = dialog?.id ? customers.find(c => c.id === dialog.id) : undefined;
   const matches = useMemo(() => customers.filter(c => (filter === 'all' || (filter === 'incomplete' ? c.active && customerMissing(c).length > 0 : (filter === 'active') === c.active)) && customerMatches(c, query)).sort((a, b) => a.code.localeCompare(b.code, 'it', { numeric: true })), [customers, filter, query]);
   // «Da completare» (decisione di Teo del 02/12/2026): clienti attivi a cui manca qualcosa (customerMissing).
   const counts = { active: customers.filter(c => c.active).length, incomplete: customers.filter(c => c.active && customerMissing(c).length > 0).length, inactive: customers.filter(c => !c.active).length, all: customers.length };
   const lock = busy || disabled || pending;
-  const draftMissing = dialog ? customerMissing({ vatNumber: draft.vatNumber.trim(), taxCode: draft.taxCode.trim(), legalAddress: draft.legalAddress.trim(), legalCap: draft.legalCap.trim(), legalCity: draft.legalCity.trim(), legalProvince: draft.legalProvince.trim(), delivery: draft.delivery, addresses: draft.addresses.filter(a => a.address.trim()) }) : [];
-  const dirty = Boolean(dialog && (dialog.mode === 'new' ? JSON.stringify(draft) !== JSON.stringify(empty) : selected && JSON.stringify(draft) !== JSON.stringify(draftOf(selected))));
+  const draftMissing = dialog ? customerMissing({ vatNumber: normalizeVatNumber(draft.vatNumber.trim()), taxCode: normalizeTaxCode(draft.taxCode.trim()), legalAddress: draft.legalAddress.trim(), legalCap: draft.legalCap.trim(), legalCity: draft.legalCity.trim(), legalProvince: draft.legalProvince.trim(), delivery: draft.delivery, addresses: draft.addresses.filter(a => a.address.trim()) }) : [];
+  const dirty = Boolean(dialog && dialog.mode !== 'view' && JSON.stringify(draft) !== JSON.stringify(base));
+  // Il cliente salvato è cambiato dopo l'apertura della scheda (un'altra postazione, un import).
+  const changedElsewhere = Boolean(dialog && dialog.mode !== 'new' && selected && JSON.stringify(draftOf(selected)) !== JSON.stringify(base));
   useEffect(() => { onDialogChange?.(Boolean(dialog), dirty); }, [dialog, dirty, onDialogChange]);
   useEffect(() => () => onDialogChange?.(false, false), [onDialogChange]);
-  function open(mode: 'new' | 'edit' | 'view', c?: Customer) { onClearError?.(); setDraft(c ? draftOf(c) : empty); setDialog({ mode, id: c?.id }); }
+  function open(mode: 'new' | 'edit' | 'view', c?: Customer) { onClearError?.(); const start = c ? draftOf(c) : empty; setDraft(start); setBase(start); setDialog({ mode, id: c?.id }); }
   function close() { if (busy) return; if (dirty && !confirm('Chiudere senza salvare le modifiche?')) return; onClearError?.(); setDialog(null); }
   const closeRef = useRef(close); closeRef.current = close;
   useEffect(() => {
@@ -106,6 +110,7 @@ export default function CustomersPanel({ state, canEdit, busy, disabled, saveErr
     {dialog && <div className="modal-backdrop catalog-modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) close(); }}><section ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="customer-dialog-title" className="modal catalog-modal customer-modal">
       <header><div><h2 id="customer-dialog-title">{dialog.mode === 'new' ? 'Nuovo cliente' : dialog.mode === 'edit' ? 'Modifica cliente' : 'Scheda cliente'}</h2><p>{selected ? `${selected.code} · ${selected.name}${selected.active ? '' : ' · disattivato'}` : 'Codice di TeamSystem e ragione sociale sono obbligatori; il resto si può completare dopo.'}</p></div><button type="button" className="modal-close" onClick={close} disabled={busy} aria-label="Chiudi la scheda cliente"><X size={20}/></button></header>
       {saveError && <div className="catalog-error" role="alert"><CircleAlert size={19}/><span>{saveError}</span></div>}
+      {changedElsewhere && <div className="catalog-import-warnings customer-pending" role="status"><span>Il cliente è stato cambiato da un’altra postazione dopo l’apertura della scheda. {dialog.mode === 'view' ? 'Chiudi e riapri la scheda per vedere i dati nuovi.' : 'Chiudi e riapri la scheda per vedere i dati nuovi; salvando adesso, i dati di questa scheda sostituiscono quelli nuovi.'}</span></div>}
       {draftMissing.length > 0 && <div className="catalog-import-warnings customer-pending" role="status"><span>{customerMissingText(draftMissing)} Il cliente si salva lo stesso e resta «da completare».</span></div>}
       {pending && dialog.mode !== 'view' && <div className="catalog-import-warnings customer-pending" role="status"><span>Un’operazione aspetta la conferma del server: chiudi la scheda e usa «Verifica sul server» nel riquadro arancione in alto. Le modifiche di questa scheda non sono salvate.</span></div>}
       <form onSubmit={save} className="product-form" autoComplete="off">

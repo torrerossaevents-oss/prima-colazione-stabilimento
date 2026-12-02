@@ -356,7 +356,7 @@ test('CAP: 00000 non è un CAP; uno 0 numerico in un .xlsx è un errore della ce
   sheet.addRow(['codice', 'ragione_sociale', 'sede_legale_cap', 'note']); sheet.addRow(['7001', 'Cliente A PROVA', 0, 0]);
   const read = await readCustomerFile(new File([new Uint8Array(await wb.xlsx.writeBuffer())], 'clienti-prova.xlsx'));
   assert.equal(read.rows[0].legalCap, '');
-  assert.match(read.rows[0].issues!.map(i => i.text).join(' '), /sede_legale_cap: la cella contiene 0\. Lasciala vuota/);
+  assert.match(read.rows[0].issues!.map(i => i.text).join(' '), /sede_legale_cap: la cella contiene 0 \(di solito una formula o un collegamento a una cella vuota\), che non è un valore/);
   assert.match(read.rows[0].issues!.map(i => i.text).join(' '), /note: la cella contiene 0/);
   const state = act(initialState(), { type: 'customer.add', customer: { ...customer(), legalCap: '00100' } });
   assert.equal(planCustomerImport(state, read.rows).rows[0].status, 'errore');
@@ -417,11 +417,38 @@ test('file Excel: intestazioni oltre le colonne lette danno il messaggio dei lim
   const sheet = wb.addWorksheet('Clienti');
   const header: string[] = Array.from({ length: 45 }, (_, i) => `vuota ${i + 1}`); header.push('codice', 'ragione_sociale');
   sheet.addRow(header);
-  await assert.rejects(readCustomerFile(new File([new Uint8Array(await wb.xlsx.writeBuffer())], 'clienti-prova.xlsx')), /Il foglio «Clienti» ha 47 colonne: il limite è 40\./);
+  await assert.rejects(readCustomerFile(new File([new Uint8Array(await wb.xlsx.writeBuffer())], 'clienti-prova.xlsx')), /Nessun foglio contiene le colonne codice e ragione_sociale\..* Il foglio «Clienti» ha 47 colonne, il limite è 40: se le intestazioni sono oltre, spostale nelle prime 40 colonne\./);
   const inv = new Excel.Workbook();
   const big = inv.addWorksheet('Dati grandi'); for (let r = 1; r <= 2000; r++) big.addRow([`riga ${r}`, r]);
   const s2 = inv.addWorksheet('Inventario'); s2.addRow(['Codice articolo', 'Lotto', 'Scadenza (gg/mm/aaaa)', 'Quantità']); s2.addRow(['PROVA1', 'L-1', '30/06/2027', 3]);
   const { readInventoryFile } = await import('../lib/inventory-io.ts');
   const read = await readInventoryFile(new File([new Uint8Array(await inv.xlsx.writeBuffer())], 'inventario-prova.xlsx'));
   assert.deepEqual([read.rows.length, read.rows[0].code, read.rows[0].lot], [1, 'PROVA1', 'L-1']);
+});
+
+test('provincia NA (Napoli) e codice secondario NA/ND sono valori veri; un cliente salvato con NA si reimporta', () => {
+  const rows = [row({ row: 2, code: '7070', name: 'Cliente di Napoli PROVA', vatNumber: '', legalProvince: 'NA', secondaryCode: 'NA' }), row({ row: 3, code: '7071', name: 'Altro PROVA', vatNumber: '', legalProvince: 'na', secondaryCode: 'ND' })];
+  const plan = planCustomerImport(initialState(), rows);
+  assert.deepEqual([plan.errors, plan.added], [0, 2]);
+  const state = act(initialState(), importAction(rows));
+  assert.deepEqual(state.customers!.map(c => [c.legalProvince, c.secondaryCode]), [['NA', 'NA'], ['NA', 'ND']]);
+  const again = planCustomerImport(state, rows);
+  assert.deepEqual(again.rows.map(r => r.status), ['invariato', 'invariato']);
+  // Le altre colonne continuano a rifiutare i segnaposto, e la provincia IT non è una provincia.
+  const bad = planCustomerImport(state, [row({ row: 2, code: '7070', vatNumber: '', legalCity: 'NA' }), row({ row: 3, code: '7071', vatNumber: '', legalProvince: 'IT' }), row({ row: 4, code: '7071', vatNumber: '', legalProvince: 'n/a' })]);
+  assert.match(bad.rows[0].errors.join(' '), /Comune «NA»/);
+  assert.match(bad.rows[1].errors.join(' '), /Provincia «IT»/);
+  assert.match(bad.rows[2].errors.join(' '), /Provincia «n\/a»/);
+});
+
+test('uno «0» in P.IVA o CAP dà un solo errore; «7001/-» è un segnaposto nel secondario; ragione sociale nuova: solo «scrivi il valore giusto»', () => {
+  const state = act(initialState(), { type: 'customer.add', customer: customer({ legalCap: '00100' }) });
+  const zero = planCustomerImport(state, [row({ row: 2, vatNumber: '0', legalCap: '0' })]);
+  assert.equal(zero.rows[0].errors.length, 2, zero.rows[0].errors.join(' | '));
+  assert.doesNotMatch(zero.rows[0].errors.join(' '), /zeri iniziali persi/);
+  const slash = planCustomerImport(state, [row({ row: 2, code: '7001/-' })]);
+  assert.match(slash.rows[0].errors.join(' '), /Codice secondario «-»: non è un valore/);
+  const name = planCustomerImport(initialState(), [{ row: 2, code: '7080', name: '-' }]);
+  assert.match(name.rows[0].errors.join(' '), /Ragione sociale «-»: non è un valore\. Scrivi il valore giusto\./);
+  assert.doesNotMatch(name.rows[0].errors.join(' '), /Lascia la cella vuota/);
 });

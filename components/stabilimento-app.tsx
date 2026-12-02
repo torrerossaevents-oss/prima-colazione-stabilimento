@@ -383,7 +383,7 @@ export default function StabilimentoApp() {
         const key = (e: KeyboardEvent) => {
             const typing = (e.target as HTMLElement | null)?.closest?.('input, textarea, select, [contenteditable="true"]');
             // Con la scheda di un cliente aperta la ricerca non si apre: non deve chiuderla né cambiare pagina sotto di lei.
-            if (customerCardRef.current) return;
+            if (customerCardRef.current) { if (((e.key === 'k' || e.key === 'K') && (e.ctrlKey || e.metaKey)) || (e.key === '/' && !typing && !e.ctrlKey && !e.metaKey && !e.altKey)) e.preventDefault(); return; }
             if ((e.key === 'k' || e.key === 'K') && (e.ctrlKey || e.metaKey)) { e.preventDefault(); setPalette(true); }
             else if (e.key === '/' && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); setPalette(true); }
         };
