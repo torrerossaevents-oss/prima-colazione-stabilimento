@@ -5,7 +5,7 @@ import { activeDeviceCount } from '../../../lib/server/devices.ts';
 import { json, readLimited, sameOrigin, serverError } from '../../../lib/server/http.ts';
 import { identify } from '../../../lib/server/auth.ts';
 import { canRecord } from '../../../lib/permissions.ts';
-import { APP_VERSION } from '../../../lib/app-version.ts';
+import { APP_VERSION, pageOutdated, PAGE_OUTDATED_TEXT } from '../../../lib/app-version.ts';
 export const dynamic = 'force-dynamic';
 function database() { if (!env.DB) throw new Error('Archivio non disponibile.'); return env.DB; }
 export async function GET(request: Request) {
@@ -20,8 +20,12 @@ export async function POST(request: Request) {
  if (!sameOrigin(request)) return json({ error: 'Origine della richiesta non autorizzata.' }, 403);
  try {
   const raw = await readLimited(request, MAX_REQUEST_BYTES); if (raw === null) return json({ error: 'Richiesta troppo grande.' }, 413);
-  let input: { action: Action; expectedVersion: number; requestId: string }; try { input = JSON.parse(raw); } catch { return json({ error: 'Richiesta non valida.' }, 400); }
+  let input: { action: Action; expectedVersion: number; requestId: string; appVersion?: unknown }; try { input = JSON.parse(raw); } catch { return json({ error: 'Richiesta non valida.' }, 400); }
   if (!input || !Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 0 || typeof input.requestId !== 'string' || !REQUEST_ID.test(input.requestId) || !input.action) return json({ error: 'Richiesta incompleta o versione non valida.' }, 400);
+  // Pagina di un'altra versione del programma (aperta prima di una pubblicazione): niente salvataggio, va ricaricata.
+  // Anche una pagina ferma, che non ha riletto i dati dopo la pubblicazione, lo scopre al primo invio. Senza versione
+  // (pagine di prima del controllo, prove dell'API) si salva come prima.
+  if (pageOutdated(APP_VERSION, typeof input.appVersion === 'string' && input.appVersion ? input.appVersion : APP_VERSION)) return json({ error: PAGE_OUTDATED_TEXT, code: 'page-outdated', appVersion: APP_VERSION }, 409);
   // The profile decides which operations can be recorded (lib/permissions.ts).
   if (!canRecord(who.role, String((input.action as { type?: unknown }).type))) return json({ error: 'Operazione riservata all’amministrazione: con l’accesso del laboratorio non si può registrare.', code: 'forbidden' }, 403);
   const db = database();

@@ -288,8 +288,12 @@ log('anagrafica clienti: nuovo cliente con errore corretto senza perdere i dati,
   await combo.fill('Bar Nuovo PROVA'); await opts().filter({ hasText: 'Cliente non in elenco: aggiungilo' }).click();
   const card = d.getByRole('region', { name: 'Nuovo cliente' });
   assert.equal(await card.getByLabel('Ragione sociale').inputValue(), 'Bar Nuovo PROVA');
-  await card.getByLabel('Codice cliente').fill('9105'); await card.getByRole('button', { name: 'Salva il cliente' }).click();
+  // Invio nel campo del codice salva il cliente, non manda l'ordine: la finestra resta aperta.
+  const ordersBeforeNew = (await trialState()).orders.length;
+  await card.getByLabel('Codice cliente').fill('9105'); await card.getByLabel('Codice cliente').press('Enter');
   await d.locator('.customer-picked').getByText('9105 · Bar Nuovo PROVA').waitFor();
+  assert.equal(await d.count(), 1, 'Invio nel cliente nuovo: la finestra resta aperta');
+  assert.equal((await trialState()).orders.length, ordersBeforeNew, 'Invio nel cliente nuovo: nessun ordine');
   assert.ok((await trialState()).customers.some(c => c.code === '9105' && c.active), 'cliente nuovo salvato (in prova)');
   // Tastiera: cambio cliente, ricerca e Invio.
   await d.getByRole('button', { name: 'Cambia cliente' }).click(); await combo.fill('9001'); await combo.press('Enter');
@@ -353,6 +357,27 @@ log('nuovo ordine (prova): elenco a tendina dei clienti (codice/secondario, nome
 // Controllo della versione: il server risponde con un'altra versione (pubblicazione nel frattempo) → avviso fisso e
 // niente salvataggi finché non si ricarica; la modalità prova continua a funzionare.
 {
+  // Pagina ferma che non ha riletto i dati dopo la pubblicazione: il primo invio porta la versione vecchia, il server lo
+  // rifiuta senza registrare niente e la pagina mostra l'avviso.
+  await page.route('**/api/workspace', async r => {
+    if (r.request().method() !== 'POST') return r.continue();
+    await r.continue({ postData: JSON.stringify({ ...JSON.parse(r.request().postData() ?? '{}'), appVersion: 'versione-vecchia-prova' }) });
+  });
+  await page.goto(base + '/#customers'); await page.getByRole('heading', { name: 'Clienti', level: 1 }).waitFor();
+  await page.getByRole('button', { name: 'Nuovo cliente' }).click();
+  const card = page.getByRole('dialog', { name: 'Nuovo cliente' });
+  await card.getByLabel(/^Codice cliente/).fill('9199');
+  await card.getByLabel(/^Ragione sociale/).fill('Cliente pagina vecchia PROVA');
+  await card.getByRole('button', { name: 'Aggiungi cliente' }).click();
+  await page.getByText(/finché non la ricarichi non si salva niente/).first().waitFor();
+  assert.equal(await card.getByLabel(/^Ragione sociale/).inputValue(), 'Cliente pagina vecchia PROVA', 'i dati inseriti restano');
+  assert.equal((await api()).state.customers.some(c => c.code === '9199'), false, 'pagina vecchia: niente salvato');
+  await page.unroute('**/api/workspace');
+  // Uscita con la scheda compilata: si conferma l'uscita dalla pagina (solo per questa ricarica).
+  const leave = d => { if (d.type() === 'beforeunload') void d.accept(); };
+  page.on('dialog', leave);
+  await page.goto(base + '/#orders'); await page.reload();
+  page.off('dialog', leave);
   await page.route('**/api/workspace', async r => {
     if (r.request().method() !== 'GET') return r.continue();
     const res = await r.fetch(); const body = await res.json();
@@ -366,7 +391,16 @@ log('nuovo ordine (prova): elenco a tendina dei clienti (codice/secondario, nome
   await page.getByRole('option', { name: /Attiva la modalità prova/ }).click();
   await page.goto(base + '/#orders');
   assert.equal(await page.getByText('Pagina non aggiornata: ricarica (F5)').count(), 0, 'in prova nessun avviso');
-  await page.locator('.page-actions button:not([disabled])', { hasText: 'Nuovo ordine' }).first().waitFor(); // in prova si lavora
+  await page.locator('.page-actions button:not([disabled])', { hasText: 'Nuovo ordine' }).first().click(); // in prova si lavora
+  {
+    const d = dialog(); const trialOrders = () => page.evaluate(() => JSON.parse(localStorage.getItem('prima-colazione-prova-v1') ?? '{}').orders?.length ?? 0);
+    const before = await trialOrders();
+    await d.locator('.order-row select').first().selectOption({ index: 1 }); await d.getByLabel('Quantità da prenotare').fill('1');
+    await d.getByRole('combobox', { name: 'Cliente' }).fill('9003'); await d.getByRole('combobox', { name: 'Cliente' }).press('Enter');
+    await d.getByRole('radio', { name: 'Ritira il cliente (a suo carico)' }).check({ force: true });
+    await d.getByRole('button', { name: 'Conferma e prenota' }).click(); await d.waitFor({ state: 'detached' });
+    assert.equal(await trialOrders(), before + 1, 'in prova l’ordine si salva anche con la pagina vecchia');
+  }
   await page.keyboard.press('Control+k');
   await page.getByRole('option', { name: /Esci dalla modalità prova/ }).click();
   await page.unroute('**/api/workspace');
@@ -379,7 +413,7 @@ log('nuovo ordine (prova): elenco a tendina dei clienti (codice/secondario, nome
   await page.getByRole('group', { name: 'Vista della giacenza' }).getByRole('button', { name: 'Per lotto' }).click();
   await page.goto(base + '/#settings'); // i passi seguenti partono da Configurazione
 }
-log('versione diversa sul server: avviso «Pagina non aggiornata: ricarica (F5)» e salvataggi bloccati; in prova si lavora; stessa versione nessun avviso');
+log('versione diversa: invio di una pagina vecchia rifiutato dal server senza salvare; avviso «Pagina non aggiornata: ricarica (F5)» e salvataggi bloccati; in prova si lavora (ordine di prova salvato); stessa versione nessun avviso');
 // Catalogo delle etichette (solo riferimenti, modelli PROVA inventati): importato in Configurazione, stampa spenta.
 {
   const catalogFile = { etichette: [{ id: 'prova-cornetto', folder: 'PROVA CORNETTI', name: 'CORNETTO PROVA.nlbl', codes: ['00123'], status: 'ok', zplFile: 'PROVA__CORNETTO.zpl', zplSha256: 'a'.repeat(64) }, { id: 'prova-manca', folder: 'PROVA', name: 'MANCA PROVA.nlbl', codes: ['00124'], status: 'manca', warnings: ['nessuna etichetta'] }] };

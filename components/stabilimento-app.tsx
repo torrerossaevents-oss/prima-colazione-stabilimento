@@ -17,7 +17,7 @@ import { staleResponse } from '../lib/response-order';
 import CatalogPanel from './catalog-panel';
 import InventoryImport from './inventory-import';
 import CustomersPanel from './customers-panel';
-import { pageOutdated, PAGE_OUTDATED_TEXT } from '../lib/app-version';
+import { APP_VERSION, pageOutdated, PAGE_OUTDATED_TEXT } from '../lib/app-version';
 import OrderCustomer, { emptyOrderHead, orderHeadInput, orderHeadName, orderHeadProblem, type OrderHead } from './order-customer';
 import CustomerImport from './customer-import';
 import StockByProduct from './stock-by-product';
@@ -431,7 +431,7 @@ export default function StabilimentoApp() {
         let uncertain = true;
         try {
             const seen = applied.current;
-            const res = await request('/api/workspace', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, expectedVersion: entry.version, requestId: entry.id }) }, 20_000);
+            const res = await request('/api/workspace', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, expectedVersion: entry.version, requestId: entry.id, appVersion: APP_VERSION }) }, 20_000);
             // A non-JSON or incomplete answer (e.g. login page after an expired session) is uncertain, never «saved».
             const data = await readWorkspaceResponse<WorkspaceResponse>(res); if (pageOutdated(data.appVersion)) setOutdated(true);
             if (!res.ok) {
