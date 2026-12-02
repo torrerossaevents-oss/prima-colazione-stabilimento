@@ -552,6 +552,40 @@ Richiesta di Teo dal PC reparto («opzione A»: in cella entra solo carta, stamp
 - **Esempi con dati inventati** in `docs/esempi/`, fatti da `tests/ui/foglio-stampa.mjs` (che controlla anche le altezze e le larghezze in stampa): `foglio-28-righe-PROVA.pdf` (codici di 7-8 caratteri con «/», un lotto spostato d'area, due copie, 17 pagine), `foglio-2-righe-PROVA.pdf`, anteprime PNG e `cartello-ordine-PROVA.pdf` e `.png`.
 - **Consegna o ritiro:** finché non c'è la PR 2 Clienti il foglio mostra la destinazione dell'ordine (`pickDelivery` in `lib/pick-list.ts`, unico punto da cambiare).
 - **Prove:** `tests/pick-list.test.ts` (ordine e scadenze, «SCADE PRIMA», residuo dopo una partenza parziale, unità non CRT, titolo dalla lavorazione dopo `lot.transfer` ed «etichette diverse», scadenza sui cartoni con un modello di 15 mesi contro i 12 della scheda, nota del lotto più vecchio con scadenza e blocchi, lotto liberato dopo l'ordine, righe già partite, lotti per l'ufficio con le quantità, pagine da 1 a 60 righe, carattere della riga grande); `tests/ui/smoke.mjs` (stampa finta: due copie, pagine e righe numerate, cartello a parte, promemoria, nessuna scrittura sul server, conferma di «Segna pronto», modalità prova con «Stampa fogli di oggi e domani»).
+## Clienti: anagrafica e import (02/12/2026)
+
+Richiesta di Teo dal PC reparto (02/12/2026); unione solo con l'ok di Teo. Questa è la PR 1: anagrafica, pagina «Clienti» e import. La consegna o il ritiro nel nuovo ordine arriva con la PR 2; finché non c'è, l'ordine non cambia. Dettagli in `docs/CLIENTI.md`.
+- **Dove stanno i dati.** Nello stato operativo, in `state.customers`: niente migrazione. Il backup completo li contiene e `validateState` li controlla anche nel ripristino.
+  - Limiti: 300 clienti, 5 indirizzi di consegna per cliente, 300 righe per file.
+  - I clienti non si archiviano.
+- **Campi.** Codice di TeamSystem (unico, chiave), codice secondario, ragione sociale, partita IVA, codice fiscale, sede legale (indirizzo, CAP, comune, provincia), consegna abituale (`noi`, `ritira` o non indicata), indirizzi di consegna con un nome facoltativo, note, attivo sì/no.
+- **Controlli in `lib/domain.ts`.** `normalizeCustomer` (scheda, import, stato), `vatNumberValid` e `taxCodeValid`:
+  - partita IVA con la cifra di controllo;
+  - codice fiscale di 16 caratteri con il carattere di controllo, oppure 11 cifre;
+  - CAP di 5 cifre; provincia solo tra le sigle italiane (le 107 in uso, SU compresa, più le sigle sarde storiche CI, OG, OT, VS) più EE per l'estero; le nuove sigle sarde del 2025 non sono ancora nell'elenco.
+  - **Da completare: decisione di Teo del 02/12/2026**. Le sue parole: «elenco completo ; il cliente si puo salvare anche senza tutti i dati e deve uscire da completare ;», «Se manca qualcosa».
+    - Un dato mancante non blocca mai il salvataggio né l'import.
+    - Il cliente è «da completare» se manca la P.IVA, il codice fiscale, un dato della sede legale (indirizzo, CAP, comune o provincia), la consegna, oppure, con consegna «noi», un indirizzo di consegna.
+    - Una sola funzione, `customerMissing`; il risultato si vede nell'elenco (etichetta e filtro), nella scheda e nell'anteprima dell'import.
+    - Una consegna vuota resta «non indicata».
+- **Azioni.** `customer.add`, `customer.update`, `customer.active` e `customer.import`. Sono solo dell'amministrazione e stanno nel gruppo «Ordini» dello storico.
+  - `customer.import`: tutte le righe o nessuna, per codice. Una cella vuota tiene il valore salvato e gli indirizzi si aggiungono. Non cancella e non disattiva mai nessun cliente.
+  - L'anteprima e il server usano la stessa `planCustomerImport`.
+- **Interfaccia.** Pagina «Clienti» nel menu: ricerca, filtri attivi e disattivati, scheda con modifica, indirizzi e disattivazione. Import da CSV (`;`) o `.xlsx` in Configurazione e nella pagina, con modello scaricabile e anteprima (nuovi, aggiornati, già uguali, errori).
+- **Modalità prova.** Quattro clienti inventati con «PROVA» nel nome: completi (9001, 9003), da completare (9002, senza codice fiscale) e uno disattivato. Partita IVA e codice fiscale sono calcolati, non di aziende o persone vere. Anche una prova salvata prima, lo stesso giorno, riceve i clienti di esempio. In prova l'import dei clienti non è disponibile (un file di clienti veri resterebbe nei dati di prova): si scarica solo il modello.
+- **Dopo le revisioni della PR 49:**
+  - una cella P.IVA con «-», «.» o «IT» è un errore e non cancella mai il valore salvato;
+  - la consegna accetta solo noi/ritira/ritiro o le scritte della scheda;
+  - «101/1» con un secondario diverso è un errore;
+  - niente falso doppione di P.IVA quando lo stesso file la cambia;
+  - lo storico di una modifica dice i campi cambiati e il codice di prima, e una modifica senza cambiamenti non scrive niente;
+  - la scheda tiene il fuoco, blocca lo scorrimento della pagina e non disattiva un cliente con modifiche non salvate;
+  - la ricerca trova anche la sede legale, il CAP, la P.IVA con IT e «codice/secondario»;
+  - nei file .xlsx un altro foglio grande non blocca la lettura (anche per l'inventario).
+- **Privacy.** Repository pubblico: nessun dato vero dei clienti in codice, test, documenti o PR.
+- **Prove.**
+  - `tests/customers.test.ts`: controlli, azioni, permessi, import (nuovi, aggiornati, mai cancellazioni, errori per riga, limite), lettura CSV ed Excel, stato e backup esportato e ripristinato.
+  - `tests/ui/smoke.mjs`: nuovo cliente con un errore corretto senza perdere i dati, import con un errore e poi con il file corretto.
 
 ## Prossimo passo
 

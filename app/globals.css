@@ -1334,3 +1334,23 @@ fieldset.field > span { margin-bottom: 2px; }
 .sign-line .pick-line { min-width: 30mm; }
 .sign-line .pick-line.wide { min-width: 90mm; }
 .oc-printed { font-size: 13px; }
+/* Anagrafica clienti: stessa veste del catalogo, testo nero 400. */
+.customers-panel .catalog-heading { margin-bottom: 14px; }
+.customers-table td { vertical-align: top; }
+.customers-table .customer-name { padding: 0; text-align: left; color: #000; font-size: 15px; }
+.customers-table td small { display: block; }
+.inventory-import .catalog-import-counts:has(> div:nth-child(4)) { grid-template-columns: repeat(4, 1fr); }
+.customer-modal { width: min(860px, 100%); }
+.customer-addresses { display: grid; gap: 10px; margin-top: 14px; }
+.customer-address-row { display: grid; grid-template-columns: minmax(140px, 1fr) minmax(220px, 2fr) auto; gap: 10px; align-items: end; }
+.customer-address-row .field.span-2 { grid-column: auto; }
+@media (max-width: 700px) { .customer-address-row { grid-template-columns: 1fr; } .inventory-import .catalog-import-counts:has(> div:nth-child(4)) { grid-template-columns: repeat(2, 1fr); } }
+@media (pointer: coarse) { .customers-table .customer-name, .customer-address-row .button { min-height: 44px; } .segmented label { min-height: 44px; } }
+.customers-panel > .catalog-section-hint { margin-top: 12px; }
+.customers-table td { overflow-wrap: anywhere; }
+@media (max-width: 1280px) {
+  .catalog-table-scroll > .customers-table td:nth-child(3), .catalog-table-scroll > .customers-table td:nth-child(4), .catalog-table-scroll > .customers-table td:nth-child(5) { grid-column: 1 / -1; }
+}
+.customer-readonly:disabled input, .customer-readonly:disabled textarea, .customer-readonly:disabled label { cursor: default; opacity: 1; }
+.customer-modal footer .customer-dirty { margin-right: auto; align-self: center; }
+.customer-modal > .customer-pending { margin: 12px 22px 0; }
