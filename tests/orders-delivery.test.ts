@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { applyAction, initialState, orderDateText, orderDeliveryText, orderSearchText, validateState, DELIVERY_NAMES, type Action, type State } from '../lib/domain.ts';
 import { orderRow } from '../lib/archive.ts';
 import { buildTrialState } from '../lib/trial.ts';
-import { customerOptionLabel, customerPickList, emptyOrderHead, orderHeadInput, orderHeadProblem, MANUAL_ADDRESS } from '../lib/order-head.ts';
+import { compareOrders, customerOptionLabel, customerPickList, emptyOrderHead, orderHeadInput, orderHeadProblem, MANUAL_ADDRESS } from '../lib/order-head.ts';
 import { sqliteDb, setEnv } from './helpers/d1.ts';
 
 let sequence = 0;
@@ -105,7 +105,9 @@ test('modulo del nuovo ordine: i dati che manda corrispondono a quelli che il se
   const s = fixture(); const c = byCode(s, '7001');
   const head = { ...emptyOrderHead(s.customers!), customerId: c.id, delivery: 'noi' as const, addressId: c.addresses[0].id };
   assert.equal(emptyOrderHead(s.customers!).who, 'registry');
-  assert.equal(emptyOrderHead([]).who, 'free', 'senza clienti attivi si parte dal cliente scritto a mano');
+  assert.equal(emptyOrderHead([]).who, 'free', 'senza clienti attivi si parte dal cliente scritto a mano (da lì «Aggiungi il cliente all’anagrafica» per l’amministrazione)');
+  const inactiveOnly = act(s, { type: 'customer.active', customerId: c.id, active: false });
+  assert.equal(emptyOrderHead(inactiveOnly.customers!.filter(x => x.id === c.id)).who, 'free', 'solo clienti disattivati: si parte dal cliente scritto a mano');
   const o = act(s, { type: 'order.create', order: { ...orderHeadInput(head), date: '2026-12-03', lines: lines(s) } }).orders.at(-1)!;
   assert.equal(o.deliveryAddress, 'Via di Prova 1');
   const manual = orderHeadInput({ ...head, addressId: MANUAL_ADDRESS, manualAddress: 'A mano 5' });
@@ -221,6 +223,10 @@ test('con la data consigliata: escluso il lotto che scade il giorno prima, inclu
   pack = act(pack, { type: 'lot.receive', lot: { productId: packId, code: 'L-SENZA', expiry: '', area: 'Cella PROVA', quantity: 3 } });
   assert.deepEqual(codesOf(act(pack, { type: 'order.create', order: { customer: 'Bar PROVA', delivery: 'ritira', date: '2026-12-31', lines: [{ productId: packId, quantity: 3 }] } })), ['L-SENZA']);
   assert.throws(() => act(s, { type: 'order.create', order: { customer: 'Bar PROVA', delivery: 'ritira', date: '2026-02-30', lines: [{ productId, quantity: 1 }] } }), /Data consigliata: data non valida/);
+  // Righe con il lotto scritto (non FEFO): stessa regola, anche sul server.
+  const byCode2 = (code: string) => s.lots.find(l => l.code === code)!.id;
+  assert.throws(() => act(s, { type: 'order.create', order: { customer: 'Bar PROVA', delivery: 'ritira', date: '2026-12-10', lines: [{ lotId: byCode2('L-PRIMA'), quantity: 1 }] } }), /Il lotto L-PRIMA scade prima della data consigliata 10\/12\/2026/);
+  assert.deepEqual(codesOf(act(s, { type: 'order.create', order: { customer: 'Bar PROVA', delivery: 'ritira', date: '2026-12-10', lines: [{ lotId: byCode2('L-GIORNO'), quantity: 1 }] } })), ['L-GIORNO']);
 });
 
 test('ordini di prima (con la data) e archivio di un ordine senza data', () => {
@@ -253,4 +259,11 @@ test('backup di prima (ordine con data, senza consegna) ripristinato e letto', a
     const { state } = await readWorkspace(target.db);
     assert.deepEqual(state.orders.map(o => [o.customer, o.destination, o.date, o.delivery]), [['Bar di prima PROVA', 'Via del Passato 1', '2026-11-20', undefined]]);
   } finally { source.close(); target.close(); }
+});
+
+test('elenco degli ordini: prima quelli con la data (crescente, o decrescente nei completati), quelli senza data sempre in fondo', () => {
+  const o = (id: string, date?: string) => ({ id, customer: 'Bar PROVA ' + id, destination: '', ...(date ? { date } : {}), status: 'dispatched' as const, lines: [], documents: [] });
+  const orders = [o('a'), o('b', '2026-12-05'), o('c'), o('d', '2026-12-03')];
+  assert.deepEqual([...orders].sort(compareOrders(orders)).map(x => x.id), ['d', 'b', 'a', 'c']);
+  assert.deepEqual([...orders].sort(compareOrders(orders, true)).map(x => x.id), ['b', 'd', 'a', 'c'], 'completati: date decrescenti, senza data in fondo');
 });

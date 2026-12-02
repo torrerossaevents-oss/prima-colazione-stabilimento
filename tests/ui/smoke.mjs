@@ -294,6 +294,9 @@ log('anagrafica clienti: nuovo cliente con errore corretto senza perdere i dati,
   // Tastiera: cambio cliente, ricerca e Invio.
   await d.getByRole('button', { name: 'Cambia cliente' }).click(); await combo.fill('9001'); await combo.press('Enter');
   await d.locator('.customer-picked').getByText('9001/1 · Bar Centrale PROVA · Città di Prova').waitFor();
+  // Il fuoco resta nella finestra: sul pulsante «Cambia cliente» del cliente scelto.
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Cambia cliente', 'fuoco su «Cambia cliente» dopo la scelta');
+  await d.getByRole('group', { name: 'Cliente scelto: 9001/1 · Bar Centrale PROVA · Città di Prova' }).waitFor();
   // Consegna o ritiro: niente proposto, il modo abituale è solo un suggerimento; senza la scelta nessun ordine.
   await d.getByText('Di solito: la consegniamo noi.').waitFor();
   assert.equal(await d.getByRole('radio', { name: 'La consegniamo noi' }).isChecked(), false, 'niente proposto');
@@ -318,6 +321,11 @@ log('anagrafica clienti: nuovo cliente con errore corretto senza perdere i dati,
   await orderCard.getByText('La consegniamo noi: Via Roma 1 (prova)').waitFor();
   await orderCard.getByText('Senza data').first().waitFor();
   assert.ok((await trialState()).orders.some(o => o.customerCode === '9001' && o.customer === 'Bar Centrale PROVA' && o.delivery === 'noi' && o.deliveryAddress === 'Via Roma 1 (prova)' && o.status === 'reserved'), 'ordine di prova salvato con cliente, consegna e indirizzo');
+  // Dopo la scelta del cliente con Invio il fuoco è nella finestra ed Esc la chiude ancora.
+  await page.getByRole('button', { name: 'Nuovo ordine' }).first().click();
+  await combo.fill('9003'); await combo.press('Enter');
+  assert.equal(await page.evaluate(() => Boolean(document.activeElement?.closest('[role=dialog]'))), true, 'fuoco dentro la finestra');
+  await page.keyboard.press('Escape'); await d.waitFor({ state: 'detached' });
   await page.keyboard.press('Control+k');
   await page.getByRole('option', { name: /Esci dalla modalità prova/ }).click();
   await page.goto(base + '/#settings'); // i passi seguenti partono da Configurazione

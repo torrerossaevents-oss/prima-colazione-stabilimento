@@ -33,6 +33,17 @@ export default function OrderCustomer({ customers, head, onChange, onAddCustomer
   const [active, setActive] = useState(0);
   const [waitingCode, setWaitingCode] = useState('');
   const input = useRef<HTMLInputElement>(null);
+  const changeButton = useRef<HTMLButtonElement>(null);
+  const freeInput = useRef<HTMLInputElement>(null);
+  const newCodeInput = useRef<HTMLInputElement>(null);
+  // Dove va il fuoco dopo un'azione che toglie il controllo che lo aveva: mai sul <body> dentro la finestra
+  // (Esc per chiuderla smetterebbe di funzionare).
+  const [focusTo, setFocusTo] = useState<'' | 'change' | 'input' | 'free' | 'newcode'>('');
+  useEffect(() => {
+    if (!focusTo) return;
+    const target = { change: changeButton, input, free: freeInput, newcode: newCodeInput }[focusTo].current;
+    if (target) { target.focus(); setFocusTo(''); }
+  });
   const chosen = pickedCustomer(customers, head);
   const set = (patch: Partial<OrderHead>) => onChange({ ...head, ...patch });
   const pick = useMemo(() => customerPickList(customers, query), [customers, query]);
@@ -43,18 +54,18 @@ export default function OrderCustomer({ customers, head, onChange, onAddCustomer
   ];
   const enabled = options.map((o, i) => o.disabled ? -1 : i).filter(i => i >= 0);
   // Cambiando cliente consegna o ritiro riparte da capo: si sceglie ogni volta (Teo, 02/12/2026).
-  const choose = (c: Customer) => { onChange({ ...head, who: 'registry', customerId: c.id, delivery: '', addressId: '', manualAddress: '' }); setQuery(''); setOpen(false); };
+  const choose = (c: Customer) => { onChange({ ...head, who: 'registry', customerId: c.id, delivery: '', addressId: '', manualAddress: '' }); setQuery(''); setOpen(false); setFocusTo('change'); };
   const select = (o: Option) => {
     if (o.disabled) return;
     if (o.customer) choose(o.customer);
-    else if (onAddCustomer) { onChange({ ...head, who: 'new', customerId: '', newCode: '', newName: query.trim(), delivery: '', addressId: '' }); setOpen(false); }
-    else { onChange({ ...head, who: 'free', customerId: '', freeName: query.trim(), delivery: '', addressId: '' }); setOpen(false); }
+    else if (onAddCustomer) { onChange({ ...head, who: 'new', customerId: '', newCode: '', newName: query.trim(), delivery: '', addressId: '' }); setOpen(false); setFocusTo('newcode'); }
+    else { onChange({ ...head, who: 'free', customerId: '', freeName: query.trim(), delivery: '', addressId: '' }); setOpen(false); setFocusTo('free'); }
   };
   // Cliente nuovo salvato: appena arriva nell'anagrafica risulta scelto nell'ordine.
   useEffect(() => {
     if (!waitingCode) return;
     const c = customers.find(x => x.code === waitingCode && x.active);
-    if (c) { setWaitingCode(''); onChange({ ...head, who: 'registry', customerId: c.id, newCode: '', newName: '', delivery: '', addressId: '', manualAddress: '' }); }
+    if (c) { setWaitingCode(''); onChange({ ...head, who: 'registry', customerId: c.id, newCode: '', newName: '', delivery: '', addressId: '', manualAddress: '' }); setFocusTo('change'); }
   }, [customers, waitingCode, head, onChange]);
   const addCustomer = async () => {
     if (!onAddCustomer || busy) return;
@@ -64,13 +75,15 @@ export default function OrderCustomer({ customers, head, onChange, onAddCustomer
   const missing = pickedMissing(chosen);
   const addresses = chosen?.addresses ?? [];
   const activeIndex = enabled.includes(active) ? active : enabled[0] ?? 0;
-  const move = (step: number) => { const pos = enabled.indexOf(activeIndex); setActive(enabled[(pos + step + enabled.length) % enabled.length]); };
+  // Frecce senza giro: dalla prima voce non si salta all'ultima («aggiungilo»), e la voce attiva resta sempre visibile.
+  const move = (step: number) => { const pos = enabled.indexOf(activeIndex); setActive(enabled[Math.min(enabled.length - 1, Math.max(0, pos + step))]); };
+  useEffect(() => { if (open) document.getElementById(`${uid}-opt-${activeIndex}`)?.scrollIntoView({ block: 'nearest' }); }, [open, activeIndex, uid]);
   return <div className="order-customer">
     {head.who === 'registry' && <div className="customer-pick">
       <label className="field-label" htmlFor={uid + '-input'}>Cliente</label>
-      {chosen && !open ? <div className="customer-picked">
+      {chosen && !open ? <div className="customer-picked" role="group" aria-label={`Cliente scelto: ${customerOptionLabel(chosen)}`}>
         <span>{customerOptionLabel(chosen)}</span>
-        <button type="button" className="button secondary small" onClick={() => { setOpen(true); setTimeout(() => input.current?.focus(), 0); }}>Cambia cliente</button>
+        <button ref={changeButton} type="button" className="button secondary small" onClick={() => { setOpen(true); setTimeout(() => input.current?.focus(), 0); }}>Cambia cliente</button>
       </div> : <div className="combo">
         <input id={uid + '-input'} ref={input} role="combobox" aria-expanded={open} aria-controls={listId} aria-autocomplete="list"
           aria-activedescendant={open ? `${uid}-opt-${activeIndex}` : undefined} autoComplete="off" value={query} placeholder="Codice, nome o comune del cliente"
@@ -80,7 +93,7 @@ export default function OrderCustomer({ customers, head, onChange, onAddCustomer
             if (e.key === 'ArrowDown') { e.preventDefault(); if (!open) setOpen(true); else move(1); }
             else if (e.key === 'ArrowUp') { e.preventDefault(); move(-1); }
             else if (e.key === 'Enter') { e.preventDefault(); if (open) select(options[activeIndex]); else setOpen(true); }
-            else if (e.key === 'Escape' && open) { e.preventDefault(); e.stopPropagation(); setOpen(false); }
+            else if (e.key === 'Escape' && open) { e.preventDefault(); e.stopPropagation(); setOpen(false); if (chosen) setFocusTo('change'); }
           }}/>
         {open && <ul id={listId} role="listbox" className="combo-list" aria-label="Clienti" onMouseDown={e => e.preventDefault()}>
           {options.map((o, i) => <li key={o.key} id={`${uid}-opt-${i}`} role="option" aria-selected={i === activeIndex} aria-disabled={o.disabled || undefined}
@@ -90,23 +103,25 @@ export default function OrderCustomer({ customers, head, onChange, onAddCustomer
         </ul>}
       </div>}
       {chosen && missing.length > 0 && <small className="form-help">Cliente da completare ({customerMissingText(missing).replace(/^Da completare: /, '').replace(/\.$/, '')}): l’ordine si può fare lo stesso; i dati si completano nella pagina Clienti.</small>}
-      <button type="button" className="link-button" onClick={() => onChange({ ...head, who: 'free', customerId: '', freeName: query.trim(), delivery: '', addressId: '' })}>Cliente non in anagrafica: scrivilo a mano</button>
+      <button type="button" className="link-button" onClick={() => { onChange({ ...head, who: 'free', customerId: '', freeName: query.trim(), delivery: '', addressId: '' }); setFocusTo('free'); }}>Cliente non in anagrafica: scrivilo a mano</button>
     </div>}
     {head.who === 'new' && <section className="customer-new" aria-label="Nuovo cliente">
       <h3>Nuovo cliente</h3>
       <div className="form-grid">
-        <Field label="Codice cliente" hint="Il codice di TeamSystem (prima della barra)."><input value={head.newCode} onChange={e => set({ newCode: e.target.value })} autoFocus/></Field>
+        <Field label="Codice cliente" hint="Il codice di TeamSystem (prima della barra)."><input ref={newCodeInput} value={head.newCode} onChange={e => set({ newCode: e.target.value })}/></Field>
         <Field label="Ragione sociale"><input value={head.newName} onChange={e => set({ newName: e.target.value })}/></Field>
       </div>
       <p className="form-help">Codice e ragione sociale bastano: il resto risulta «da completare» e si aggiunge nella pagina Clienti.</p>
       <div className="page-actions">
         <button type="button" className="button primary small" disabled={busy || !head.newCode.trim() || !head.newName.trim()} onClick={() => void addCustomer()}>{busy ? 'Salvataggio…' : 'Salva il cliente'}</button>
-        <button type="button" className="button secondary small" disabled={busy} onClick={() => set({ who: 'registry', newCode: '', newName: '' })}>Annulla</button>
+        <button type="button" className="button secondary small" disabled={busy} onClick={() => { set({ who: 'registry', newCode: '', newName: '' }); setFocusTo('input'); }}>Annulla</button>
       </div>
     </section>}
     {head.who === 'free' && <div className="form-grid">
-      <Field label="Cliente (scritto a mano)" hint="Cliente non in anagrafica." wide><input required value={head.freeName} onChange={e => set({ freeName: e.target.value })}/></Field>
-      {customers.some(c => c.active) && <button type="button" className="link-button" onClick={() => set({ who: 'registry', freeName: '', delivery: '', addressId: '' })}>Scegli dall’anagrafica</button>}
+      <Field label="Cliente (scritto a mano)" hint="Cliente non in anagrafica." wide><input ref={freeInput} required value={head.freeName} onChange={e => set({ freeName: e.target.value })}/></Field>
+      {customers.some(c => c.active) && <button type="button" className="link-button" onClick={() => { set({ who: 'registry', freeName: '', delivery: '', addressId: '' }); setFocusTo('input'); }}>Scegli dall’anagrafica</button>}
+      {/* Anche senza clienti attivi (prima dell'import, o tutti disattivati) si può aggiungere il cliente all'anagrafica. */}
+      {onAddCustomer && <button type="button" className="link-button" onClick={() => { set({ who: 'new', newCode: '', newName: head.freeName.trim(), delivery: '', addressId: '' }); setFocusTo('newcode'); }}>Aggiungi il cliente all’anagrafica</button>}
     </div>}
     {head.who !== 'new' && <fieldset className="field segmented-field">
       <legend>Consegna o ritiro</legend>

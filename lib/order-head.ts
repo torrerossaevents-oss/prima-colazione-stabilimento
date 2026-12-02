@@ -1,5 +1,5 @@
 /** Cliente e consegna del «Nuovo ordine» come li tiene il modulo, e i dati che ne escono per order.create. */
-import { customerMatches, customerMissing, type Action, type Customer, type DeliveryMode } from './domain.ts';
+import { customerMatches, customerMissing, type Action, type Customer, type DeliveryMode, type Order } from './domain.ts';
 
 /** Valore di addressId per l'indirizzo scritto a mano. */
 export const MANUAL_ADDRESS = 'manual';
@@ -73,4 +73,18 @@ export function orderHeadInput(head: OrderHead): Omit<OrderInput, 'date' | 'line
   const who = head.who === 'registry' ? { customerId: head.customerId } : head.who === 'free' ? { customer: head.freeName } : {};
   if (head.delivery !== 'noi') return { ...who, ...(head.delivery ? { delivery: head.delivery } : {}) };
   return { ...who, delivery: 'noi', ...(head.who === 'registry' && head.addressId && head.addressId !== MANUAL_ADDRESS ? { deliveryAddressId: head.addressId } : { deliveryAddress: head.manualAddress }) };
+}
+
+/**
+ * Ordine degli ordini in elenco (data consigliata facoltativa, Teo 02/12/2026): prima quelli con la data, per data
+ * (crescente, o decrescente per i completati), poi quelli senza data, sempre in fondo, nell'ordine di creazione.
+ */
+export function compareOrders(orders: Order[], descending = false): (a: Order, b: Order) => number {
+  const created = new Map(orders.map((o, i) => [o.id, i]));
+  return (a, b) => {
+    if (a.date && b.date) return (descending ? b.date.localeCompare(a.date) : a.date.localeCompare(b.date)) || a.customer.localeCompare(b.customer, 'it');
+    if (a.date) return -1;
+    if (b.date) return 1;
+    return (created.get(a.id) ?? 0) - (created.get(b.id) ?? 0);
+  };
 }
