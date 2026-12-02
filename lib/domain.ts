@@ -683,6 +683,7 @@ export function normalizeCustomer(input:CustomerInput):Omit<Customer,'id'|'activ
  const seen=new Set<string>();
  const addresses=raw.map((a,i)=>{
   if(!a||typeof a!=='object')fail('Indirizzi di consegna non validi.');
+  if(typeof a.address!=='string'||!a.address.trim())fail(`Indirizzo di consegna ${i+1}: manca l'indirizzo. Scrivilo oppure togli la riga.`);
   const address=text(a.address,`Indirizzo di consegna ${i+1}`,200);const label=optionalText(a.label,`Nome dell'indirizzo ${i+1}`,60);
   const key=sameAddress(address);if(seen.has(key))fail(`L'indirizzo di consegna «${address}» è scritto due volte.`);seen.add(key);
   if(a.id!==undefined&&(typeof a.id!=='string'||!a.id||a.id.length>80))fail('Indirizzi di consegna non validi.');
@@ -692,10 +693,10 @@ export function normalizeCustomer(input:CustomerInput):Omit<Customer,'id'|'activ
 }
 /** Clienti attivi in ordine di codice (per il nuovo ordine e la ricerca). */
 export function activeCustomers(state:State):Customer[]{return (state.customers??[]).filter(c=>c.active).sort((a,b)=>a.code.localeCompare(b.code,'it',{numeric:true}));}
-/** Ricerca per codice, ragione sociale, P.IVA, codice fiscale, comune o indirizzo: tutte le parole devono comparire. */
+/** Ricerca per codice (anche «codice/secondario»), ragione sociale, P.IVA (anche con IT), codice fiscale, sede legale o indirizzo di consegna: tutte le parole devono comparire. */
 export function customerMatches(c:Customer,query:string):boolean{
  const words=query.trim().toLocaleLowerCase('it').split(/\s+/).filter(Boolean);if(!words.length)return true;
- const hay=[c.code,c.secondaryCode,c.secondaryCode?`${c.code}/${c.secondaryCode}`:'',c.name,c.vatNumber,c.taxCode,c.legalCity,c.legalProvince,...c.addresses.map(a=>`${a.label??''} ${a.address}`)].filter(Boolean).join(' ').toLocaleLowerCase('it');
+ const hay=[c.code,c.secondaryCode,c.secondaryCode?`${c.code}/${c.secondaryCode}`:'',c.name,c.vatNumber,c.vatNumber?`IT${c.vatNumber}`:'',c.taxCode,c.legalAddress,c.legalCap,c.legalCity,c.legalProvince,...c.addresses.map(a=>`${a.label??''} ${a.address}`)].filter(Boolean).join(' ').toLocaleLowerCase('it');
  return words.every(w=>hay.includes(w));
 }
 /** Testo di un indirizzo di consegna per elenchi e documenti. */
@@ -717,42 +718,54 @@ export function planCustomerImport(state:State,input:unknown):CustomerImportPlan
  if(!Array.isArray(input)||!input.length){plan.fileError='Il file non contiene clienti.';return plan;}
  if(input.length>CUSTOMER_IMPORT_MAX_ROWS){plan.fileError=`Il file contiene ${input.length} righe: al massimo ${CUSTOMER_IMPORT_MAX_ROWS} clienti per file.`;return plan;}
  const customers=state.customers??[];const byCode=new Map(customers.map(c=>[c.code,c]));const seen=new Map<string,number>();
- const vatOwners=new Map<string,string>();for(const c of customers)if(c.vatNumber)vatOwners.set(c.vatNumber,c.code);
- for(const raw of input as CustomerRowInput[]){
+ const str=(v:unknown)=>typeof v==='string'?v.trim():'';
+ const rows=input as CustomerRowInput[];
+ // Codice e secondario di una riga: «1234/56» nel codice si divide; con cod_secondario pieno deve dire la stessa cosa.
+ const codesOf=(raw:CustomerRowInput)=>{
+  let code=str(raw?.code).toUpperCase();let secondary=str(raw?.secondaryCode);let error='';
+  const slash=/^([^/]+)\/(.+)$/.exec(code);
+  if(slash){const after=slash[2].trim();if(!secondary||secondary.toUpperCase()===after.toUpperCase()){code=slash[1].trim();secondary=secondary||after;}else error=`Codice «${code}» con il numero dopo la barra diverso da cod_secondario «${secondary}»: scrivi il codice senza la barra, oppure lo stesso numero in tutte e due.`;}
+  return {code,secondary,error};
+ };
+ // P.IVA come sarà dopo il file (per l'avviso dei doppioni): quella del file se c'è, se no quella salvata.
+ const finalVat=new Map<string,string>();for(const c of customers)if(c.vatNumber)finalVat.set(c.code,c.vatNumber);
+ for(const raw of rows){const {code}=codesOf(raw);const vat=normalizeVatNumber(str(raw?.vatNumber));if(code&&vatNumberValid(vat))finalVat.set(code,vat);}
+ for(const raw of rows){
   const row=typeof raw?.row==='number'&&Number.isSafeInteger(raw.row)?raw.row:plan.rows.length+2;
   const errors:string[]=[];const warnings:string[]=[];
-  const str=(v:unknown)=>typeof v==='string'?v.trim():'';
   for(const issue of Array.isArray(raw?.issues)?raw.issues:[])if(issue&&typeof issue.text==='string')errors.push(issue.text);
-  let code=str(raw?.code).toUpperCase();let secondary=str(raw?.secondaryCode);
-  // «1234/56» scritto tutto nel codice: prima della barra il codice, dopo il secondario.
-  const slash=/^([^/]+)\/(.+)$/.exec(code);if(slash&&!secondary){code=slash[1].trim();secondary=slash[2].trim();}
+  const codes=codesOf(raw);const code=codes.code;const secondary=codes.secondary;if(codes.error)errors.push(codes.error);
   const previous=code?byCode.get(code):undefined;
   if(code&&seen.has(code))errors.push(`Codice ${code} già alla riga ${seen.get(code)}: ogni cliente compare una sola volta nel file.`);
   if(code&&!seen.has(code))seen.set(code,row);
-  const pick=(field:'name'|'vatNumber'|'taxCode'|'legalAddress'|'legalCap'|'legalCity'|'legalProvince'|'note')=>{const v=str(raw?.[field]);return v||(previous?.[field]??'');};
+  // Mai una cancellazione: una cella piena che dopo la pulizia resta vuota (per esempio «-», «.» o «IT») è un errore.
+  const cell=(field:'vatNumber'|'taxCode',name:string,normalize:(v:string)=>string)=>{const v=str(raw?.[field]);const n=v?normalize(v):'';if(v&&!n)errors.push(`${name} «${v}»: non è un valore. Lascia la cella vuota per tenere il valore salvato, oppure scrivi il numero giusto.`);return n;};
+  const vatText=cell('vatNumber','Partita IVA',normalizeVatNumber),taxText=cell('taxCode','Codice fiscale',normalizeTaxCode);
+  const pick=(field:'name'|'legalAddress'|'legalCap'|'legalCity'|'legalProvince'|'note')=>{const v=str(raw?.[field]);return v||(previous?.[field]??'');};
   const deliveryText=str(raw?.delivery).toLocaleLowerCase('it');
-  const delivery:DeliveryMode|undefined=!deliveryText?previous?.delivery:/^(noi|consegn)/.test(deliveryText)?'noi':/^ritir/.test(deliveryText)?'ritira':undefined;
+  const delivery:DeliveryMode|undefined=!deliveryText?previous?.delivery:['noi',DELIVERY_NAMES.noi.toLocaleLowerCase('it')].includes(deliveryText)?'noi':['ritira','ritiro',DELIVERY_NAMES.ritira.toLocaleLowerCase('it')].includes(deliveryText)?'ritira':undefined;
   if(deliveryText&&!delivery)errors.push(`Consegna «${str(raw?.delivery)}»: scrivi «noi» oppure «ritira».`);
   const addresses:{id?:string;label?:string;address:string}[]=[...(previous?.addresses??[])];
-  for(const a of parseAddressCell(str(raw?.addresses))){const old=addresses.findIndex(x=>sameAddress(x.address)===sameAddress(a.address));if(old<0)addresses.push(a);else if(a.label&&addresses[old].label!==a.label)addresses[old]={...addresses[old],label:a.label};}
+  for(const a of parseAddressCell(str(raw?.addresses))){
+   if(!a.address){errors.push(`Indirizzo di consegna «[${a.label}]»: manca l'indirizzo dopo il nome.`);continue;}
+   const old=addresses.findIndex(x=>sameAddress(x.address)===sameAddress(a.address));if(old<0)addresses.push(a);else if(a.label&&addresses[old].label!==a.label)addresses[old]={...addresses[old],label:a.label};
+  }
+  const savedAddresses=previous?.addresses.length??0;
+  if(addresses.length>CUSTOMER_ADDRESSES_MAX)errors.push(savedAddresses>=CUSTOMER_ADDRESSES_MAX?`Il cliente ha già ${savedAddresses} indirizzi di consegna salvati, il massimo: per aggiungerne uno, prima togline uno dalla scheda del cliente.`:`Con il file il cliente avrebbe ${addresses.length} indirizzi di consegna: al massimo ${CUSTOMER_ADDRESSES_MAX}${savedAddresses?` (${savedAddresses} già salvati)`:''}.`);
   // Un CSV salvato di nuovo da Excel perde gli zeri iniziali: lo dice la riga, invece del solo «servono 11 cifre».
   const lost='zeri iniziali persi: riapri il file originale o usa il modello .xlsx';
-  const vatText=normalizeVatNumber(str(raw?.vatNumber)),taxText=normalizeTaxCode(str(raw?.taxCode)),capText=str(raw?.legalCap);
+  const capText=str(raw?.legalCap);
   if(/^\d{1,10}$/.test(vatText))errors.push(`Partita IVA ${vatText}: ${vatText.length} cifre invece di 11, ${lost}.`);
   if(/^\d{1,10}$/.test(taxText))errors.push(`Codice fiscale ${taxText}: ${taxText.length} cifre invece di 11, ${lost}.`);
   if(/^\d{1,4}$/.test(capText))errors.push(`CAP ${capText}: ${capText.length} cifre invece di 5, ${lost}.`);
-  const next:CustomerInput={code,secondaryCode:secondary||previous?.secondaryCode||'',name:pick('name'),vatNumber:pick('vatNumber'),taxCode:pick('taxCode'),legalAddress:pick('legalAddress'),legalCap:pick('legalCap'),legalCity:pick('legalCity'),legalProvince:pick('legalProvince'),delivery:delivery??'',addresses,note:pick('note')};
+  const next:CustomerInput={code,secondaryCode:secondary||previous?.secondaryCode||'',name:pick('name'),vatNumber:vatText||previous?.vatNumber||'',taxCode:taxText||previous?.taxCode||'',legalAddress:pick('legalAddress'),legalCap:pick('legalCap'),legalCity:pick('legalCity'),legalProvince:pick('legalProvince'),delivery:delivery??'',addresses,note:pick('note')};
   let normalized:ReturnType<typeof normalizeCustomer>|undefined;
   if(!errors.length){try{normalized=normalizeCustomer(next);}catch(e){if(e instanceof DomainError)errors.push(e.message);else throw e;}}
-  const changes:string[]=[];
-  if(normalized&&previous){
-   const before=normalizeCustomer(previous);const shape=(c:ReturnType<typeof normalizeCustomer>,field:CustomerField)=>JSON.stringify(field==='addresses'?c.addresses.map(a=>[a.label??'',a.address]):c[field]??'');
-   for(const field of Object.keys(CUSTOMER_FIELD_NAMES) as CustomerField[])if(shape(before,field)!==shape(normalized,field))changes.push(CUSTOMER_FIELD_NAMES[field]);
-  }
+  const changes=normalized&&previous?customerChanges(normalizeCustomer(previous),normalized):[];
   if(normalized){
    if(!normalized.vatNumber&&!normalized.taxCode)warnings.push('Partita IVA e codice fiscale mancanti: da completare.');
-   const other=normalized.vatNumber?vatOwners.get(normalized.vatNumber):undefined;if(other&&other!==code)warnings.push(`Partita IVA uguale a quella del cliente ${other}.`);
-   if(normalized.vatNumber&&!other)vatOwners.set(normalized.vatNumber,code);
+   const others=normalized.vatNumber?[...finalVat].filter(([c,v])=>c!==code&&v===normalized!.vatNumber).map(([c])=>c):[];
+   if(others.length)warnings.push(`Partita IVA uguale a quella ${others.length===1?`del cliente ${others[0]}`:`dei clienti ${others.slice(0,5).join(', ')}`}.`);
    if(!normalized.delivery)warnings.push('Consegna non indicata: il nuovo ordine la chiederà.');
   }
   const status:CustomerImportStatus=errors.length?'errore':!previous?'nuovo':changes.length?'aggiornato':'invariato';
@@ -761,6 +774,11 @@ export function planCustomerImport(state:State,input:unknown):CustomerImportPlan
  }
  if(customers.length+plan.added>CUSTOMERS_MAX)plan.fileError=`L'anagrafica prevede al massimo ${CUSTOMERS_MAX} clienti: con questo file sarebbero ${customers.length+plan.added}. Niente è stato importato.`;
  return plan;
+}
+/** Campi cambiati tra due schede normalizzate, con i nomi da mostrare (il codice dice anche quello di prima). */
+export function customerChanges(before:ReturnType<typeof normalizeCustomer>,after:ReturnType<typeof normalizeCustomer>):string[]{
+ const shape=(c:ReturnType<typeof normalizeCustomer>,field:CustomerField)=>JSON.stringify(field==='addresses'?c.addresses.map(a=>[a.label??'',a.address]):c[field]??'');
+ return (Object.keys(CUSTOMER_FIELD_NAMES) as CustomerField[]).filter(field=>shape(before,field)!==shape(after,field)).map(field=>field==='code'?`codice ${before.code} → ${after.code}`:CUSTOMER_FIELD_NAMES[field]);
 }
 const customerSummary=(c:{code:string;name:string})=>`${c.code} · ${c.name}`;
 /** Stessi controlli della scheda, più identificativi e stato attivo: per validateState (anche nel ripristino del backup). */
@@ -900,8 +918,10 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   // Un indirizzo già salvato tiene il suo id (gli ordini potranno riferirsi a quello); uno nuovo ne riceve uno.
   const known=new Set(previous.addresses.map(a=>a.id));
   const addresses=input.addresses.map(a=>({...a,id:a.id&&known.has(a.id)?a.id:id()}));
+  const changes=customerChanges(normalizeCustomer(previous),input);
+  if(!changes.length)fail('Nessuna modifica da salvare: la scheda è uguale a quella salvata.');
   for(const key of Object.keys(previous) as (keyof Customer)[])if(key!=='id'&&key!=='active')delete previous[key];
-  Object.assign(previous,input,{addresses});detail=`Cliente ${customerSummary(previous)} aggiornato.`;break;
+  Object.assign(previous,input,{addresses});detail=`Cliente ${customerSummary(previous)} aggiornato: ${changes.join(', ')}.`;break;
  }
  case 'customer.active':{
   const customer=(state.customers??[]).find(c=>c.id===action.customerId)??fail('Cliente non trovato.');

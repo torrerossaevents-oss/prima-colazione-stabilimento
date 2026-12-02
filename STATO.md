@@ -559,7 +559,16 @@ Richiesta di Teo dal PC reparto (02/12/2026), **da confermare da Teo**. Questa �
   - `customer.import`: tutte le righe o nessuna, per codice. Una cella vuota tiene il valore salvato e gli indirizzi si aggiungono. Non cancella e non disattiva mai nessun cliente.
   - L'anteprima e il server usano la stessa `planCustomerImport`.
 - **Interfaccia.** Pagina «Clienti» nel menu: ricerca, filtri attivi e disattivati, scheda con modifica, indirizzi e disattivazione. Import da CSV (`;`) o `.xlsx` in Configurazione e nella pagina, con modello scaricabile e anteprima (nuovi, aggiornati, già uguali, errori).
-- **Modalità prova.** Quattro clienti inventati con «PROVA» nel nome; uno è disattivato. Partita IVA e codice fiscale sono calcolati, non di aziende o persone vere.
+- **Modalità prova.** Quattro clienti inventati con «PROVA» nel nome; uno è disattivato. Partita IVA e codice fiscale sono calcolati, non di aziende o persone vere. Anche una prova salvata prima, lo stesso giorno, riceve i clienti di esempio. In prova l'import dei clienti non è disponibile (un file di clienti veri resterebbe nei dati di prova): si scarica solo il modello.
+- **Dopo le revisioni della PR 49:**
+  - una cella P.IVA con «-», «.» o «IT» è un errore e non cancella mai il valore salvato;
+  - la consegna accetta solo noi/ritira/ritiro o le scritte della scheda;
+  - «101/1» con un secondario diverso è un errore;
+  - niente falso doppione di P.IVA quando lo stesso file la cambia;
+  - lo storico di una modifica dice i campi cambiati e il codice di prima, e una modifica senza cambiamenti non scrive niente;
+  - la scheda tiene il fuoco, blocca lo scorrimento della pagina e non disattiva un cliente con modifiche non salvate;
+  - la ricerca trova anche la sede legale, il CAP, la P.IVA con IT e «codice/secondario»;
+  - nei file .xlsx un altro foglio grande non blocca la lettura (anche per l'inventario).
 - **Privacy.** Repository pubblico: nessun dato vero dei clienti in codice, test, documenti o PR.
 - **Prove.**
   - `tests/customers.test.ts`: controlli, azioni, permessi, import (nuovi, aggiornati, mai cancellazioni, errori per riga, limite), lettura CSV ed Excel, stato e backup esportato e ripristinato.

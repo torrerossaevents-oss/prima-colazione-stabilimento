@@ -6,7 +6,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, CircleAlert, Download, FileSpreadsheet, Upload, X } from 'lucide-react';
-import { planCustomerImport, type Action, type CustomerImportStatus, type State } from '../lib/domain';
+import { DELIVERY_NAMES, planCustomerImport, type Action, type CustomerImportStatus, type State } from '../lib/domain';
 import { downloadCustomerTemplate, readCustomerFile, type CustomerFile } from '../lib/customer-io';
 
 const n = (value: number) => value.toLocaleString('it-IT');
@@ -62,10 +62,11 @@ export default function CustomerImport({ state, busy, disabled, trial, saveError
   const error = localError || saveError || '';
   return <div className="modal-backdrop catalog-modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget && !busy) onClose(); }}>
     <section ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="customer-import-title" className="modal catalog-modal catalog-modal-import inventory-import">
-      <header><div><h2 id="customer-import-title">Importa clienti da file</h2><p>Carica l’elenco dei clienti, controlla l’anteprima, poi conferma. Nessun cliente viene cancellato.{trial ? ' In prova: niente viene salvato sul server.' : ''}</p></div><button type="button" className="modal-close" onClick={onClose} disabled={busy} aria-label="Chiudi l’import dei clienti"><X size={20}/></button></header>
+      <header><div><h2 id="customer-import-title">Importa clienti da file</h2><p>Carica l’elenco dei clienti, controlla l’anteprima, poi conferma. Nessun cliente viene cancellato.</p></div><button type="button" className="modal-close" onClick={onClose} disabled={busy} aria-label="Chiudi l’import dei clienti"><X size={20}/></button></header>
       <div className="inventory-body">
-        <div className="catalog-upload-box"><FileSpreadsheet size={36}/><div><h3>{file?.name || 'Scegli il file dei clienti'}</h3><p>{reading ? 'Lettura e controllo del file…' : 'Formato .xlsx o .csv con il punto e virgola · massimo 5 MB · fino a 300 clienti'}</p></div><label className={'button primary ' + (lock ? 'catalog-file-disabled' : '')}><Upload size={17}/>{file ? 'Cambia file' : 'Scegli file'}<input type="file" accept=".xlsx,.csv,.txt" disabled={lock || disabled} aria-label="Seleziona il file dei clienti, Excel o CSV" onChange={e => { void read(e.target.files?.[0]); e.target.value = ''; }}/></label></div>
+        <div className="catalog-upload-box"><FileSpreadsheet size={36}/><div><h3>{file?.name || 'Scegli il file dei clienti'}</h3><p>{reading ? 'Lettura e controllo del file…' : 'Formato .xlsx o .csv con il punto e virgola · massimo 5 MB · fino a 300 clienti'}</p></div><label className={'button primary ' + (lock ? 'catalog-file-disabled' : '')}><Upload size={17}/>{file ? 'Cambia file' : 'Scegli file'}<input type="file" accept=".xlsx,.csv,.txt" disabled={lock || disabled || trial} aria-label="Seleziona il file dei clienti, Excel o CSV" onChange={e => { void read(e.target.files?.[0]); e.target.value = ''; }}/></label></div>
         <button type="button" className="text-button catalog-template" onClick={template} disabled={lock}><Download size={16}/>Scarica il modello Excel</button>
+        {trial && <div className="catalog-import-warnings" role="status"><span>In modalità prova l’import dei clienti non è disponibile: un file di clienti veri resterebbe nei dati di prova di questo browser e nelle loro esportazioni. Esci dalla prova per importare. Il modello si può scaricare.</span></div>}
         <p className="catalog-section-hint">Colonne: codice; cod_secondario; ragione_sociale; partita_iva; codice_fiscale; sede_legale_indirizzo; sede_legale_cap; sede_legale_comune; sede_legale_prov; consegna (noi o ritira); indirizzo_consegna (più indirizzi separati da « | », nome facoltativo tra [ ]); note. Una riga con un codice già presente aggiorna quel cliente solo con le celle piene.</p>
         {error && <div className="catalog-error" role="alert"><CircleAlert size={19}/><span>{error}</span></div>}
         {plan && file && <>
@@ -73,13 +74,13 @@ export default function CustomerImport({ state, busy, disabled, trial, saveError
           {plan.fileError && <div className="catalog-error inventory-stop" role="alert"><CircleAlert size={19}/><span>{plan.fileError}</span></div>}
           {plan.errors > 0 && <div className="catalog-error inventory-stop" role="alert"><CircleAlert size={19}/><span>{plan.errors === 1 ? '1 riga ha un errore' : `${plan.errors} righe hanno un errore`}: finché ci sono errori non si importa niente. Correggi il file e caricalo di nuovo.</span></div>}
           {!plan.errors && !plan.fileError && !changed && <div className="catalog-import-warnings" role="status"><span>Tutte le righe sono già uguali all’anagrafica: non c’è niente da importare.</span></div>}
-          {(file.data.warnings.length > 0 || warned > 0) && <div className="catalog-import-warnings"><span>Da sapere prima di importare</span><ul>
+          {(changed > 0 || plan.errors > 0 || Boolean(plan.fileError)) && (file.data.warnings.length > 0 || warned > 0) && <div className="catalog-import-warnings"><span>Da sapere prima di importare</span><ul>
             {file.data.warnings.map((w, i) => <li key={i}>{w}</li>)}
             {warned > 0 && <li>{warned === 1 ? '1 riga ha un avviso' : `${warned} righe hanno un avviso`} (per esempio P.IVA e codice fiscale mancanti, o consegna non indicata): si importa lo stesso, da completare dopo.</li>}
           </ul></div>}
           <div className="catalog-import-preview-head"><h3>Anteprima</h3><span>{shown.length} di {rows.length} righe</span></div>
-          <div className="catalog-import-preview"><table className="catalog-table inventory-table"><thead><tr><th>Riga</th><th>Codice</th><th>Ragione sociale</th><th>P.IVA / Cod. fiscale</th><th>CAP</th><th>Esito</th></tr></thead><tbody>{shown.map(r => <tr key={r.row}>
-            <td>{r.row}</td><td className="mono">{r.code || '—'}</td><td>{r.name || '—'}</td><td className="mono">{r.next ? <>{r.next.vatNumber || '—'}{r.next.taxCode && r.next.taxCode !== r.next.vatNumber && <small>{r.next.taxCode}</small>}</> : '—'}</td><td className="mono">{r.next?.legalCap || '—'}</td>
+          <div className="catalog-import-preview"><table className="catalog-table inventory-table"><thead><tr><th>Riga</th><th>Codice</th><th>Ragione sociale</th><th>P.IVA / Cod. fiscale</th><th>CAP</th><th>Consegna</th><th>Esito</th></tr></thead><tbody>{shown.map(r => <tr key={r.row}>
+            <td>{r.row}</td><td className="mono">{r.code || '—'}</td><td>{r.name || '—'}</td><td className="mono">{r.next ? <>{r.next.vatNumber || '—'}{r.next.taxCode && r.next.taxCode !== r.next.vatNumber && <small>{r.next.taxCode}</small>}</> : '—'}</td><td className="mono">{r.next?.legalCap || '—'}</td><td>{r.next ? (r.next.delivery ? DELIVERY_NAMES[r.next.delivery] : 'Non indicata') : '—'}</td>
             <td><span className={'row-flag ' + statusTone[r.status]}>{statusNames[r.status]}</span>{r.errors.length > 0 && <span className="inventory-row-error"> {r.errors.join(' ')}</span>}{r.status === 'aggiornato' && <small>Cambia: {r.changes.join(', ')}</small>}{r.status !== 'errore' && r.warnings.map((w, i) => <small key={i}>{w}</small>)}</td>
           </tr>)}</tbody></table></div>
           {shown.length < rows.length && <button type="button" className="text-button catalog-show-all" onClick={() => setShowAll(true)}>Mostra tutte le {rows.length} righe</button>}

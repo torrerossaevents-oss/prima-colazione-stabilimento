@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import Excel from 'exceljs';
 import { applyAction, auditGroupOf, customerMatches, initialState, normalizeCustomer, parseAddressCell, planCustomerImport, taxCodeCheckChar, taxCodeValid, vatNumberValid, validateState, CUSTOMERS_MAX, type Action, type CustomerRowInput, type State } from '../lib/domain.ts';
 import { customerWorkbook, parseCustomerCsv, parseCustomerRows, readCustomerFile } from '../lib/customer-io.ts';
-import { buildTrialState, trialTaxCode, trialVat } from '../lib/trial.ts';
+import { buildTrialState, readTrialState, trialTaxCode, trialVat } from '../lib/trial.ts';
 import { canRecord } from '../lib/permissions.ts';
 import { sqliteDb, setEnv } from './helpers/d1.ts';
 
@@ -261,4 +261,77 @@ test('ricerca: anche «codice/secondario» come nel report di TeamSystem, parole
   assert.ok(customerMatches(c, 'prova esempio'));
   assert.ok(customerMatches(c, 'magazzino'));
   assert.equal(customerMatches(c, '1234/57'), false);
+  const d = { ...c, vatNumber: VAT_A, legalAddress: 'Via della Sede 9', legalCap: '00184' };
+  assert.ok(customerMatches(d, `IT${VAT_A}`), 'P.IVA scritta con IT');
+  assert.ok(customerMatches(d, 'sede 00184'), 'via e CAP della sede legale');
+});
+
+test('import: una cella P.IVA con «-», «.» o «IT» non cancella mai il valore salvato (errore della riga)', () => {
+  const state = act(initialState(), { type: 'customer.add', customer: customer() });
+  for (const value of ['-', '.', 'IT', ' it ']) {
+    const plan = planCustomerImport(state, [row({ row: 2, vatNumber: value })]);
+    assert.equal(plan.rows[0].status, 'errore', value);
+    assert.match(plan.rows[0].errors.join(' '), /Lascia la cella vuota per tenere il valore salvato/, value);
+    assert.throws(() => act(state, importAction([row({ row: 2, vatNumber: value })])), /Clienti non importati/);
+  }
+  assert.equal(planCustomerImport(state, [row({ row: 2, vatNumber: '' })]).rows[0].status, 'invariato', 'la cella vuota tiene il valore');
+});
+
+test('import: consegna solo noi/ritira/ritiro o le due scritte della scheda; codice con la barra e secondario; P.IVA cambiata nello stesso file; indirizzi al massimo', () => {
+  let state = act(initialState(), { type: 'customer.add', customer: customer({ addresses: Array.from({ length: 5 }, (_, i) => ({ address: `Via Piena ${i}` })) }) });
+  state = act(state, { type: 'customer.add', customer: { code: '7002', name: 'Cliente B PROVA', vatNumber: VAT_B } });
+  const ok = planCustomerImport(state, [
+    row({ row: 2, code: '7030', vatNumber: '', delivery: 'Ritiro' }),
+    row({ row: 3, code: '7031', vatNumber: '', delivery: 'la consegniamo noi' }),
+    row({ row: 4, code: '7032', vatNumber: '', delivery: 'RITIRA IL CLIENTE (A SUO CARICO)' }),
+    row({ row: 5, code: '101/1', secondaryCode: '1', vatNumber: '' }),
+  ]);
+  assert.deepEqual(ok.rows.map(r => r.next?.delivery ?? r.errors.join(' ')), ['ritira', 'noi', 'ritira', '']);
+  assert.deepEqual([ok.rows[3].code, ok.rows[3].next!.secondaryCode], ['101', '1']);
+  const bad = planCustomerImport(state, [
+    row({ row: 2, code: '7040', vatNumber: '', delivery: 'consegna' }),
+    row({ row: 3, code: '102/1', secondaryCode: '2', vatNumber: '' }),
+    row({ row: 4, addresses: 'Via Nuova 9' }),
+  ]);
+  assert.match(bad.rows[0].errors.join(' '), /Consegna «consegna»: scrivi «noi» oppure «ritira»/);
+  assert.match(bad.rows[1].errors.join(' '), /Codice «102\/1» con il numero dopo la barra diverso da cod_secondario «2»/);
+  assert.match(bad.rows[2].errors.join(' '), /ha già 5 indirizzi di consegna salvati, il massimo/);
+  // 7002 prende la P.IVA che aveva 7001, e 7001 ne prende una nuova nello stesso file: nessun falso doppione.
+  const swap = planCustomerImport(state, [row({ row: 2, code: '7002', name: 'Cliente B PROVA', vatNumber: VAT_A }), row({ row: 3, code: '7001', vatNumber: VAT_C })]);
+  assert.deepEqual(swap.rows.map(r => r.warnings.filter(w => /uguale/.test(w))), [[], []]);
+  const dup = planCustomerImport(state, [row({ row: 2, code: '7002', name: 'Cliente B PROVA', vatNumber: VAT_A })]);
+  assert.match(dup.rows[0].warnings.join(' '), /Partita IVA uguale a quella del cliente 7001/);
+});
+
+test('scheda: un indirizzo senza testo dice il suo numero; aggiornamento senza modifiche niente storico; storico con i campi cambiati e il codice di prima', () => {
+  let state = act(initialState(), { type: 'customer.add', customer: customer() });
+  const c = state.customers![0];
+  assert.throws(() => act(state, { type: 'customer.update', customerId: c.id, customer: { ...customer(), addresses: [{ address: 'Via Uno 1' }, { label: 'Vuoto', address: '' }] } }), /Indirizzo di consegna 2: manca l'indirizzo/);
+  const events = state.audit.length;
+  assert.throws(() => act(state, { type: 'customer.update', customerId: c.id, customer: { ...customer(), addresses: c.addresses } }), /Nessuna modifica da salvare/);
+  assert.equal(state.audit.length, events);
+  state = act(state, { type: 'customer.update', customerId: c.id, customer: { ...customer({ code: '7101', name: 'Cliente A PROVA due' }), addresses: c.addresses } });
+  assert.match(state.audit.at(-1)!.detail, /Cliente 7101 · Cliente A PROVA due aggiornato: codice 7001 → 7101, Ragione sociale\./);
+});
+
+test('file: intestazioni alternative, colonna ripetuta con le scritte del file, foglio grande accanto non blocca', async () => {
+  const csv = 'Codice;Ragione sociale;Indirizzo di consegna;Consegna abituale;Località\r\n7001;Cliente A PROVA;Via Uno 1;noi;Città di Prova\r\n';
+  const file = parseCustomerCsv(csv);
+  assert.deepEqual([file.rows[0].addresses, file.rows[0].delivery, file.rows[0].legalCity], ['Via Uno 1', 'noi', 'Città di Prova']);
+  assert.throws(() => parseCustomerCsv('codice;Codice cliente;ragione_sociale\r\n1;2;A\r\n'), /stessa colonna: «codice» e «Codice cliente»/);
+  const wb = new Excel.Workbook();
+  const big = wb.addWorksheet('Dati grandi');
+  for (let r = 1; r <= 2000; r++) big.addRow([`riga ${r}`, r]);
+  const sheet = wb.addWorksheet('Clienti');
+  sheet.addRow(['codice', 'ragione_sociale']); sheet.addRow(['7001', 'Cliente A PROVA']);
+  const read = await readCustomerFile(new File([new Uint8Array(await wb.xlsx.writeBuffer())], 'clienti-prova.xlsx'));
+  assert.deepEqual([read.rows.length, read.rows[0].code], [1, '7001']);
+});
+
+test('modalità prova: una prova salvata oggi senza clienti li riceve', () => {
+  const now = new Date('2026-12-02T09:00:00Z');
+  const old = buildTrialState(now); delete old.customers;
+  const state = readTrialState(JSON.stringify(old), now);
+  assert.ok(state.customers!.length >= 3);
+  assert.equal(state.products.length, old.products.length, 'il resto della prova non cambia');
 });

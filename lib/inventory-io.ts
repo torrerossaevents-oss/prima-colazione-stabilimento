@@ -160,6 +160,15 @@ export function sheetTable(sheet: Worksheet, maxRows = MAX_SHEET_ROWS, maxColumn
   }
   return { table: rows, formulas };
 }
+/**
+ * Solo le prime righe di un foglio (per riconoscere le intestazioni), senza i limiti di righe e colonne: così un altro
+ * foglio grande nello stesso file non blocca la lettura. sheetTable si chiama poi solo sul foglio scelto.
+ */
+export function headTable(sheet: Worksheet, rows = HEADER_SCAN_ROWS, columns = MAX_COLUMNS): unknown[][] {
+  const out: unknown[][] = [];
+  for (let r = 1; r <= Math.min(rows, sheet.rowCount); r++) { const row: unknown[] = []; for (let c = 1; c <= columns; c++) row.push(cellValue(sheet.getCell(r, c).value)); out.push(row); }
+  return out;
+}
 export async function readInventoryFile(file: File): Promise<InventoryFile> {
   if (file.size > MAX_FILE_BYTES) throw new Error('Il file supera il limite di 5 MB.');
   if (!file.size) throw new Error('Il file è vuoto.');
@@ -176,7 +185,8 @@ export async function readInventoryFile(file: File): Promise<InventoryFile> {
   const workbook = await newWorkbook();
   try { await workbook.xlsx.load(bytes as unknown as Parameters<typeof workbook.xlsx.load>[0]); }
   catch { throw new Error('Non riesco a leggere il file Excel. Salvalo come .xlsx senza password e riprova.'); }
-  const candidates = workbook.worksheets.map(sheet => ({ sheet, ...sheetTable(sheet) })).filter(item => { try { return locateHeader(item.table) !== null; } catch { return true; } });
+  const found = workbook.worksheets.filter(sheet => { try { return locateHeader(headTable(sheet)) !== null; } catch { return true; } });
+  const candidates = found.length === 1 ? [{ sheet: found[0], ...sheetTable(found[0]) }] : found.map(sheet => ({ sheet, table: [] as unknown[][], formulas: 0 }));
   if (candidates.length !== 1) throw new Error(candidates.length ? 'Più fogli contengono un inventario. Salva un file con un solo foglio da caricare.' : `Nessun foglio contiene ${required.map(titleOf).join(', ')}. Usa il modello dell’inventario.`);
   const result = parseInventoryRows(candidates[0].table);
   if (candidates[0].formulas) result.warnings.unshift(`${candidates[0].formulas} ${candidates[0].formulas === 1 ? 'cella con formula' : 'celle con formula'}: caricato il valore già calcolato e salvato nel file; le formule non vengono eseguite.`);

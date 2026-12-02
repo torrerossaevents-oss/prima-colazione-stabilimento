@@ -11,15 +11,20 @@ import { addressText, customerMatches, CUSTOMER_ADDRESSES_MAX, DELIVERY_NAMES, t
 type Draft = { code: string; secondaryCode: string; name: string; vatNumber: string; taxCode: string; legalAddress: string; legalCap: string; legalCity: string; legalProvince: string; delivery: '' | 'noi' | 'ritira'; addresses: { id?: string; label: string; address: string }[]; note: string };
 const empty: Draft = { code: '', secondaryCode: '', name: '', vatNumber: '', taxCode: '', legalAddress: '', legalCap: '', legalCity: '', legalProvince: '', delivery: '', addresses: [], note: '' };
 const draftOf = (c: Customer): Draft => ({ code: c.code, secondaryCode: c.secondaryCode ?? '', name: c.name, vatNumber: c.vatNumber ?? '', taxCode: c.taxCode ?? '', legalAddress: c.legalAddress ?? '', legalCap: c.legalCap ?? '', legalCity: c.legalCity ?? '', legalProvince: c.legalProvince ?? '', delivery: c.delivery ?? '', addresses: c.addresses.map(a => ({ id: a.id, label: a.label ?? '', address: a.address })), note: c.note ?? '' });
-const inputOf = (d: Draft): CustomerInput => ({ ...d, addresses: d.addresses.filter(a => a.address.trim() || a.label.trim()).map(a => ({ ...(a.id ? { id: a.id } : {}), label: a.label, address: a.address })) });
+// Tutte le righe degli indirizzi, anche vuote: così il messaggio dice il numero giusto della riga senza indirizzo.
+const inputOf = (d: Draft): CustomerInput => ({ ...d, addresses: d.addresses.map(a => ({ ...(a.id ? { id: a.id } : {}), label: a.label, address: a.address })) });
 function Field({ label, hint, wide, children }: { label: string; hint?: string; wide?: boolean; children: ReactNode }) { return <label className={'field ' + (wide ? 'span-2' : '')}><span>{label}</span>{children}{hint && <small>{hint}</small>}</label>; }
 const legal = (c: Customer) => [c.legalAddress, [c.legalCap, c.legalCity, c.legalProvince && `(${c.legalProvince})`].filter(Boolean).join(' ')].filter(Boolean).join(', ');
 
-export default function CustomersPanel({ state, canEdit, busy, disabled, saveError, onClearError, onAction, onImport }: {
-  state: State; canEdit: boolean; busy: boolean; disabled: boolean; saveError?: string; onClearError?: () => void;
+export default function CustomersPanel({ state, canEdit, busy, disabled, saveError, pending = false, onClearError, onAction, onImport, onDialogChange }: {
+  state: State; canEdit: boolean; busy: boolean; disabled: boolean; saveError?: string;
+  /** Un'operazione aspetta la conferma del server: il riquadro arancione è dietro la scheda, quindi lo dice la scheda. */
+  pending?: boolean; onClearError?: () => void;
   onAction: (action: Action, message: string) => Promise<boolean>;
   /** Apre l'import da file (lo stesso di Configurazione). */
   onImport?: () => void;
+  /** La scheda aperta conta come una finestra aperta per i messaggi della pagina. */
+  onDialogChange?: (open: boolean) => void;
 }) {
   const customers = state.customers ?? [];
   const [query, setQuery] = useState('');
@@ -30,17 +35,33 @@ export default function CustomersPanel({ state, canEdit, busy, disabled, saveErr
   const selected = dialog?.id ? customers.find(c => c.id === dialog.id) : undefined;
   const matches = useMemo(() => customers.filter(c => (filter === 'all' || (filter === 'active') === c.active) && customerMatches(c, query)).sort((a, b) => a.code.localeCompare(b.code, 'it', { numeric: true })), [customers, filter, query]);
   const counts = { active: customers.filter(c => c.active).length, inactive: customers.filter(c => !c.active).length, all: customers.length };
-  const lock = busy || disabled;
+  const lock = busy || disabled || pending;
+  const dirty = Boolean(dialog && (dialog.mode === 'new' ? JSON.stringify(draft) !== JSON.stringify(empty) : selected && JSON.stringify(draft) !== JSON.stringify(draftOf(selected))));
+  useEffect(() => { onDialogChange?.(Boolean(dialog)); }, [dialog, onDialogChange]);
+  useEffect(() => () => onDialogChange?.(false), [onDialogChange]);
   function open(mode: 'new' | 'edit' | 'view', c?: Customer) { onClearError?.(); setDraft(c ? draftOf(c) : empty); setDialog({ mode, id: c?.id }); }
   function close() { if (busy) return; onClearError?.(); setDialog(null); }
   const closeRef = useRef(close); closeRef.current = close;
   useEffect(() => {
     if (!dialog) return;
     const before = document.activeElement as HTMLElement | null;
-    (dialogRef.current?.querySelector('[data-autofocus]') as HTMLElement | null ?? dialogRef.current)?.focus();
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') closeRef.current(); };
+    const el = dialogRef.current;
+    // In sola lettura il primo campo non si può attivare: prende il fuoco la scheda.
+    const first = dialog.mode === 'view' ? null : el?.querySelector<HTMLElement>('[data-autofocus]:not(:disabled)');
+    (first ?? el)?.focus();
+    const focusable = () => Array.from(el?.querySelectorAll<HTMLElement>('button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),a[href]') ?? []);
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { closeRef.current(); return; }
+      if (e.key !== 'Tab' || !el) return;
+      // Il fuoco resta nella scheda, come nelle altre finestre.
+      const items = focusable(); if (!items.length) { e.preventDefault(); el.focus(); return; }
+      const firstItem = items[0], lastItem = items[items.length - 1];
+      if (e.shiftKey && (document.activeElement === firstItem || document.activeElement === el)) { e.preventDefault(); lastItem.focus(); }
+      else if (!e.shiftKey && document.activeElement === lastItem) { e.preventDefault(); firstItem.focus(); }
+    };
     document.addEventListener('keydown', key);
-    return () => { document.removeEventListener('keydown', key); before?.focus(); };
+    const old = document.body.style.overflow; document.body.style.overflow = 'hidden';
+    return () => { document.removeEventListener('keydown', key); document.body.style.overflow = old; before?.focus(); };
   }, [dialog?.mode, dialog?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const change = <K extends keyof Draft>(key: K, value: Draft[K]) => setDraft(d => ({ ...d, [key]: value }));
   const changeAddress = (i: number, key: 'label' | 'address', value: string) => setDraft(d => ({ ...d, addresses: d.addresses.map((a, k) => k === i ? { ...a, [key]: value } : a) }));
@@ -52,8 +73,8 @@ export default function CustomersPanel({ state, canEdit, busy, disabled, saveErr
     if (ok) setDialog(null);
   }
   async function toggleActive(c: Customer) {
-    if (lock) return;
-    if (c.active && !confirm(`Disattivare il cliente ${c.code} · ${c.name}? Non comparirà più nei nuovi ordini; i dati e lo storico restano e si può riattivare.`)) return;
+    if (lock || dirty) return;
+    if (!confirm(c.active ? `Disattivare il cliente ${c.code} · ${c.name}? Non comparirà più nei nuovi ordini; i dati e lo storico restano e si può riattivare.` : `Riattivare il cliente ${c.code} · ${c.name}? Tornerà a comparire nei nuovi ordini.`)) return;
     const ok = await onAction({ type: 'customer.active', customerId: c.id, active: !c.active }, c.active ? `Cliente ${c.code} disattivato` : `Cliente ${c.code} riattivato`);
     if (ok) setDialog(null);
   }
@@ -81,8 +102,9 @@ export default function CustomersPanel({ state, canEdit, busy, disabled, saveErr
     {dialog && <div className="modal-backdrop catalog-modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) close(); }}><section ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="customer-dialog-title" className="modal catalog-modal customer-modal">
       <header><div><h2 id="customer-dialog-title">{dialog.mode === 'new' ? 'Nuovo cliente' : dialog.mode === 'edit' ? 'Modifica cliente' : 'Scheda cliente'}</h2><p>{selected ? `${selected.code} · ${selected.name}${selected.active ? '' : ' · disattivato'}` : 'Codice di TeamSystem e ragione sociale sono obbligatori; il resto si può completare dopo.'}</p></div><button type="button" className="modal-close" onClick={close} disabled={busy} aria-label="Chiudi la scheda cliente"><X size={20}/></button></header>
       {saveError && <div className="catalog-error" role="alert"><CircleAlert size={19}/><span>{saveError}</span></div>}
+      {pending && dialog.mode !== 'view' && <div className="catalog-import-warnings customer-pending" role="status"><span>Un’operazione aspetta la conferma del server: chiudi la scheda e usa «Verifica sul server» nel riquadro arancione in alto. Le modifiche di questa scheda non sono salvate.</span></div>}
       <form onSubmit={save} className="product-form" autoComplete="off">
-        <fieldset className="catalog-form-fields" disabled={lock || dialog.mode === 'view'}>
+        <fieldset className={'catalog-form-fields' + (dialog.mode === 'view' ? ' customer-readonly' : '')} disabled={lock || dialog.mode === 'view'}>
           <section className="form-section"><div className="form-section-head"><h3>Identificazione</h3><p>Come in TeamSystem, report «Progressivi IVA clienti per elenchi».</p></div><div className="form-section-body form-grid">
             <Field label="Codice cliente *" hint="Il numero prima della barra."><input data-autofocus value={draft.code} maxLength={20} required onChange={e => change('code', e.target.value)} spellCheck={false} placeholder="Es. 1234"/></Field>
             <Field label="Codice secondario" hint="Il numero dopo la barra: solo da conservare."><input value={draft.secondaryCode} maxLength={20} onChange={e => change('secondaryCode', e.target.value)} spellCheck={false}/></Field>
@@ -109,7 +131,7 @@ export default function CustomersPanel({ state, canEdit, busy, disabled, saveErr
           </div></section>
           <section className="form-section"><div className="form-section-head"><h3>Note</h3></div><div className="form-section-body"><Field label="Note" wide><textarea rows={2} value={draft.note} maxLength={300} onChange={e => change('note', e.target.value)}/></Field></div></section>
         </fieldset>
-        <footer>{dialog.mode === 'edit' && selected && <button type="button" className="button secondary" disabled={lock} onClick={() => toggleActive(selected)}>{selected.active ? 'Disattiva cliente' : 'Riattiva cliente'}</button>}<button type="button" className="button secondary" onClick={close} disabled={busy}>Chiudi</button>{dialog.mode !== 'view' && <button type="submit" className="button primary" disabled={lock}>{busy ? 'Salvataggio…' : dialog.mode === 'new' ? 'Aggiungi cliente' : 'Salva modifiche'}</button>}</footer>
+        <footer>{dirty && <span className="chip amber customer-dirty" role="status">Modifiche non salvate</span>}{dialog.mode === 'edit' && selected && <button type="button" className="button secondary" disabled={lock || dirty} title={dirty ? 'Prima salva o chiudi le modifiche' : undefined} onClick={() => toggleActive(selected)}>{selected.active ? 'Disattiva cliente' : 'Riattiva cliente'}</button>}<button type="button" className="button secondary" onClick={close} disabled={busy}>Chiudi</button>{dialog.mode !== 'view' && <button type="submit" className="button primary" disabled={lock}>{busy ? 'Salvataggio…' : dialog.mode === 'new' ? 'Aggiungi cliente' : 'Salva modifiche'}</button>}</footer>
       </form>
     </section></div>}
   </section>;

@@ -1282,3 +1282,6 @@ fieldset.field > span { margin-bottom: 2px; }
 @media (max-width: 1280px) {
   .catalog-table-scroll > .customers-table td:nth-child(3), .catalog-table-scroll > .customers-table td:nth-child(4), .catalog-table-scroll > .customers-table td:nth-child(5) { grid-column: 1 / -1; }
 }
+.customer-readonly:disabled input, .customer-readonly:disabled textarea, .customer-readonly:disabled label { cursor: default; opacity: 1; }
+.customer-modal footer .customer-dirty { margin-right: auto; align-self: center; }
+.customer-modal > .customer-pending { margin: 12px 22px 0; }

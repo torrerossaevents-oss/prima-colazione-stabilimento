@@ -43,6 +43,8 @@ Il profilo laboratorio vede soltanto. Ogni modifica è un'operazione nello stori
 
 ## Import da file (Configurazione → Anagrafica clienti → «Importa clienti»)
 
+In modalità prova l'import non è disponibile: un file di clienti veri resterebbe nei dati di prova del browser e nelle loro esportazioni. Il modello si può scaricare anche in prova.
+
 Si può importare anche dalla pagina «Clienti», con «Importa da file». I passi sono:
 1. Si sceglie un file `.xlsx`, oppure un `.csv` con le colonne separate da punto e virgola, in UTF-8 con o senza BOM.
 2. L'anteprima divide le righe in **nuovi**, **aggiornati** (per codice), **già uguali** e **errori**.
@@ -59,17 +61,21 @@ codice;cod_secondario;ragione_sociale;partita_iva;codice_fiscale;sede_legale_ind
 
 - Le colonne `codice` e `ragione_sociale` devono esserci sempre. La cella `ragione_sociale` è obbligatoria per un cliente nuovo; per un cliente già presente una cella vuota tiene il nome salvato. Le altre colonne possono mancare.
 - Nel `codice` si può scrivere anche «1234/56»: il gestionale lo divide da solo in codice 1234 e codice secondario 56.
-- `consegna`: «noi» oppure «ritira» (maiuscole e minuscole non contano). Vuota vuol dire non indicata, oppure, per un cliente già presente, invariata.
+- `consegna`: solo «noi», «ritira», «ritiro» oppure le due scritte della scheda, «La consegniamo noi» e «Ritira il cliente (a suo carico)». Maiuscole e minuscole non contano. Qualsiasi altro testo è un errore della riga. Vuota vuol dire non indicata, oppure, per un cliente già presente, invariata. L'anteprima mostra la consegna letta.
+- Nel `codice` si può scrivere «101/1» anche con `cod_secondario` pieno, purché dica lo stesso numero; se i due numeri sono diversi è un errore della riga.
 - `indirizzo_consegna`: più indirizzi si separano con « | ». Un nome facoltativo va tra parentesi quadre all'inizio, per esempio `[Magazzino] Via di Prova 1, 00100 Città | [Bar] Piazza Prova 2`.
 - Nel file **.xlsx**, partita IVA, codice fiscale e CAP che Excel ha salvato come numeri riprendono da soli gli zeri iniziali, con un avviso (da controllare nelle colonne «P.IVA / Cod. fiscale» e «CAP» dell'anteprima). Un codice cliente o secondario salvato come numero ha solo un avviso: gli zeri persi non si possono indovinare.
 - In un **CSV** salvato di nuovo da Excel gli zeri iniziali sono già persi: una partita IVA, un codice fiscale di cifre o un CAP con meno cifre è un errore della riga, «zeri iniziali persi: riapri il file originale o usa il modello .xlsx».
 - Una data in `note` diventa testo gg/mm/aaaa. Una data, un collegamento o un errore di Excel nelle altre colonne è un errore di quella riga.
-- Le colonne che non si riconoscono vengono ignorate, con un avviso.
+- Le colonne che non si riconoscono vengono ignorate, con un avviso. Si riconoscono anche alcune intestazioni scritte per esteso, per esempio «Codice cliente», «Ragione sociale», «Indirizzo di consegna», «Consegna abituale», «Modo di consegna», «Località». Due intestazioni per la stessa colonna sono un errore, e il messaggio le cita come sono scritte nel file.
+- In un file Excel si legge il foglio che ha le intestazioni dei clienti; gli altri fogli, anche grandi, non contano.
 - Le formule non vengono eseguite: si usa il valore salvato nel file.
 
 ### Aggiornamento: mai cancellazioni
 
-Per un cliente già presente, la riga del file aggiorna solo le **celle piene**:
+Per un cliente già presente, la riga del file aggiorna solo le **celle piene**. Una cella che sembra piena ma non contiene un valore (per esempio «-», «.» o «IT» nella partita IVA) è un errore della riga: per tenere il valore salvato si lascia la cella vuota.
+
+In pratica:
 - una cella vuota tiene il valore salvato;
 - gli indirizzi di consegna del file si **aggiungono** a quelli salvati. Un indirizzo uguale non si duplica, e il suo nome si aggiorna se nel file c'è;
 - l'import **non cancella e non disattiva** mai nessun cliente. Un cliente che non è nel file resta com'è.

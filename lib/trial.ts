@@ -30,6 +30,14 @@ const customers: CustomerInput[] = [
   { code: '9004', name: 'Rivendita Chiusa PROVA', vatNumber: trialVat('9000000004'), delivery: 'noi', note: 'Cliente di prova disattivato.' },
 ];
 
+/** Aggiunge i clienti di esempio (anche a una prova salvata prima dell'anagrafica, lo stesso giorno). */
+export function addTrialCustomers(input: State, when: string, id: () => string = () => 'prova-cli-' + crypto.randomUUID().slice(0, 8)): State {
+  let state = input;
+  const at = (k: number) => new Date(Date.parse(when) + k * 1000).toISOString();
+  customers.forEach((customer, i) => { state = applyAction(state, { type: 'customer.add', customer }, { now: at(i), id, actor: TRIAL_ACTOR }); });
+  return applyAction(state, { type: 'customer.active', customerId: state.customers!.find(c => c.code === '9004')!.id, active: false }, { now: at(customers.length), id, actor: TRIAL_ACTOR });
+}
+
 export const TRIAL_STORAGE_KEY = 'prima-colazione-prova-v1';
 export const TRIAL_ACTOR = 'modalità prova';
 
@@ -71,8 +79,7 @@ export function buildTrialState(now: Date = new Date()): State {
   const first = addDays(today, -6);
   run({ type: 'product.import', mode: 'skip', products }, at(first, 330));
   run({ type: 'settings.update', settings: { labelProducer: 'Stabilimento PROVA · indirizzo di esempio' } }, at(first, 331));
-  customers.forEach((customer, i) => run({ type: 'customer.add', customer }, at(first, 332 + i * 0.1)));
-  run({ type: 'customer.active', customerId: state.customers!.find(c => c.code === '9004')!.id, active: false }, at(first, 332.5));
+  state = addTrialCustomers(state, at(first, 332), id);
   run({ type: 'lot.receive', lot: { productId: pid('MP-FAR0'), code: 'F-PROVA-1', expiry: addDays(first, 120), area: 'Magazzino secco', quantity: 34 } }, at(first, 335));
   run({ type: 'lot.receive', lot: { productId: pid('MP-BUR'), code: 'B-PROVA-1', expiry: addDays(first, 30), area: 'Cella frigo', quantity: 12 } }, at(first, 336));
   run({ type: 'lot.receive', lot: { productId: pid('IM-CRT40'), code: 'C-PROVA-1', expiry: '', area: 'Area spedizioni', quantity: 1800 } }, at(first, 337));
@@ -126,7 +133,8 @@ export function readTrialState(raw: string | null, now = new Date()): State {
       const last = state.audit.at(-1)?.at;
       // Una prova salvata con un catalogo di etichette (nomi veri dei modelli) si ricomincia da capo: in prova non si importa.
       const realLabels = (state.labels?.length ?? 0) > 0 || state.sessions.some(s => s.label);
-      if (last && todayRome(last) === todayRome(now) && !realLabels) return state;
+      // Una prova salvata prima dell'anagrafica clienti riceve i clienti di esempio.
+      if (last && todayRome(last) === todayRome(now) && !realLabels) return state.customers?.length ? state : addTrialCustomers(state, now.toISOString());
     } catch { /* rebuilt below */ }
   }
   return buildTrialState(now);
