@@ -15,29 +15,41 @@ const cartonsText = (list: PickList) => `${n(list.totalCartons)} ${list.totalCar
 const Box = ({ label }: { label: string }) => <span className="pick-check"><span className="pick-box" aria-hidden="true"/>{label}</span>;
 
 /**
- * Altezze (mm) dentro la riga di altezza fissa (vedi .pick-row in globals.css): servono a scegliere quante righe di
- * titolo entrano. Prima si toglie il titolo, mai il nome del gestionale.
+ * Altezze (mm) dentro la riga di altezza fissa (vedi .pick-row in globals.css: 48,5 mm meno bordo e margini interni).
+ * Con poco spazio si toglie prima il titolo, poi «etichette diverse», il testo intero di codice e lotto e la nota del
+ * lotto più vecchio; mai area, nota dell'ufficio sul lotto scaduto e nome del gestionale.
  */
-const ROW_CONTENT_MM = 45.5;
-const MM = { big: 12, when: 9.5, expired: 15, small: 5.9, title: 7.3 } as const;
-/** Righe stimate di un testo a 14 pt nella colonna centrale. */
-const smallLines = (text: string) => Math.max(1, Math.ceil(text.length / 55));
+const ROW_CONTENT_MM = 44.5;
+const MM = { big: 12, bigExpired: 9.5, when: 9.5, expired: 15, small: 6.1, title: 7.3 } as const;
+/** Larghezza stimata in em: maiuscole e cifre sono più larghe (calibrata sugli esempi, con margine per Arial). */
+const emWidth = (text: string) => [...text].reduce((t, c) => t + (/[A-ZÀ-Ý]/.test(c) ? 0.68 : /\d/.test(c) ? 0.6 : /[a-zà-ÿ]/.test(c) ? 0.5 : c === ' ' ? 0.27 : 0.35), 0);
+/** Righe stimate di un testo a 14 pt nella colonna centrale (circa 25,5 em per riga; nell'esempio la colonna ne tiene 25,8). */
+const smallLines = (text: string) => Math.max(1, Math.ceil(emWidth(text) / 25.5));
 
 function Row({ row, index, total, office }: { row: PickRow; index: number; total: number; office: boolean }) {
   const split = row.unit.trim().toUpperCase() !== 'CRT' && (row.cartons > 0 || row.loose > 0);
   const qty = `${n(row.quantity)} ${row.unit}`.trim();
-  const code = fitText(row.code, COL.code); const lot = fitText(row.lot, COL.lot); const amount = fitText(qty, COL.qty);
+  // Lotto scaduto: la riga non si prepara, codice, lotto e quantità al massimo a 24 pt per lasciare spazio all'avviso.
+  const max = row.expired ? 24 : 30;
+  const code = fitText(row.code, COL.code, max); const lot = fitText(row.lot, COL.lot, max); const amount = fitText(qty, COL.qty, max);
   // Area, cartoni e sciolti: la riga che non si taglia (va a capo se serve).
   const info = [row.area ? `Area ${row.area}` : '', split ? `${n(row.cartons)} cartoni${row.loose ? ` + ${n(row.loose)} ${row.unit} sciolti` : ''}` : ''].filter(Boolean).join(' · ');
-  const notes = [
-    !code.fits ? `codice intero: ${row.code}` : '', !lot.fits ? `lotto intero: ${row.lot}` : '', !amount.fits ? `quantità: ${qty}` : '',
-    row.expired && office ? 'Ufficio: annullare il residuo e reinserire l’ordine.' : '',
-    row.olderNote ?? '',
-    row.otherTitles ? `etichette diverse: ${row.otherTitles.join(' / ')}` : '',
-  ].filter(Boolean);
+  // Testo intero di quello che non entra nella colonna (con «…»), su una riga sola.
+  const whole = [!code.fits ? row.code : '', !lot.fits ? row.lot : '', !amount.fits ? qty : ''].filter(Boolean).join(' · ');
+  const officeNote = row.expired && office ? 'Ufficio: annullare il residuo e reinserire l’ordine.' : '';
+  // Testi che si possono togliere, dal primo che si toglie all'ultimo. Sul lotto scaduto (da non preparare) l'area e la
+  // nota del lotto più vecchio contano meno del testo intero di codice e lotto.
+  const others = row.otherTitles ? `etichette diverse: ${row.otherTitles.join(' / ')}` : '';
+  const wholeNote = whole ? `intero: ${whole}` : '';
+  const optional = row.expired ? [others, row.olderNote ?? '', info, wholeNote] : [others, wholeNote, row.olderNote ?? ''];
+  const height = (texts: string[]) => texts.filter(Boolean).reduce((t, x) => t + smallLines(x) * MM.small, 0);
+  const fixed = (row.expired ? MM.bigExpired + MM.expired : MM.big + MM.when) + height(row.expired ? [officeNote] : [info]) + MM.small;
+  while (optional.some(Boolean) && fixed + height(optional) > ROW_CONTENT_MM) optional[optional.findIndex(Boolean)] = '';
+  const kept = (x: string) => Boolean(x) && optional.includes(x);
+  const infoShown = row.expired ? kept(info) : Boolean(info);
+  const notes = [wholeNote, officeNote, row.olderNote ?? '', others].filter(x => x === officeNote ? Boolean(x) : kept(x));
   const titleText = row.title ?? (row.uncertainTitles ? `titolo non certo: ${row.uncertainTitles.join(' / ')}` : 'Titolo dell’etichetta non nel catalogo');
-  const used = MM.big + (row.expired ? MM.expired : MM.when) + [info, ...notes].filter(Boolean).reduce((t, x) => t + smallLines(x) * MM.small, 0) + MM.small;
-  const titleLines = Math.max(0, Math.min(2, Math.floor((ROW_CONTENT_MM - used) / MM.title)));
+  const titleLines = Math.max(0, Math.min(2, Math.floor((ROW_CONTENT_MM - fixed - height(optional)) / MM.title)));
   return <div className={'pick-row' + (row.expired ? ' expired' : '')}>
     <div className="pick-side">
       <span className="pick-rown">riga {index + 1} di {total}</span>
@@ -57,7 +69,7 @@ function Row({ row, index, total, office }: { row: PickRow; index: number; total
           <span className="pick-exp">{row.expiry ? `SCADE IL ${row.expiry}` : 'SENZA SCADENZA'}</span>
         </div>}
       {titleLines > 0 && <p className={'pick-title' + (row.title ? '' : ' none')} style={{ WebkitLineClamp: titleLines }}>{titleText}</p>}
-      {info && <p className="pick-info">{info}</p>}
+      {infoShown && <p className="pick-info">{info}</p>}
       {notes.map(note => <p key={note} className="pick-info">{note}</p>)}
       <p className="pick-sub">{row.name}</p>
     </div>
