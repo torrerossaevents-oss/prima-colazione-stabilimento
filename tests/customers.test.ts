@@ -462,6 +462,12 @@ test('provincia: solo le sigle italiane ed EE (estero); minuscole accettate e sc
   const plan = planCustomerImport(state, [row({ row: 2, legalProvince: 'nd' })]);
   assert.equal(plan.rows[0].status, 'errore');
   assert.match(plan.rows[0].errors.join(' '), /Provincia ND: non è una sigla di provincia italiana/);
+  // Nessun segnaposto nella provincia: ogni valore fuori elenco è un errore della riga, mai «tieni il salvato».
+  for (const p of ['-', 'n/a', 'n.d.', 'n/d', '0', 'IT', 'it-', 'XX', ' . ']) {
+    const r = planCustomerImport(state, [row({ row: 2, legalProvince: p })]).rows[0];
+    assert.equal(r.status, 'errore', p);
+    assert.match(r.errors.join(' '), /^Provincia /, p);
+  }
   assert.equal(planCustomerImport(state, [row({ row: 2, legalProvince: 'mi' })]).rows[0].next!.legalProvince, 'MI');
   assert.equal(PROVINCE_CODES.size >= 108, true, 'tutte le province e città metropolitane');
 });

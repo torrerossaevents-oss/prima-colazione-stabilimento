@@ -553,7 +553,7 @@ Richiesta di Teo dal PC reparto (02/12/2026); unione solo con l'ok di Teo. Quest
 - **Controlli in `lib/domain.ts`.** `normalizeCustomer` (scheda, import, stato), `vatNumberValid` e `taxCodeValid`:
   - partita IVA con la cifra di controllo;
   - codice fiscale di 16 caratteri con il carattere di controllo, oppure 11 cifre;
-  - CAP di 5 cifre; provincia solo tra le sigle italiane (ISTAT e Agenzia delle Entrate, con SU e le sigle sarde storiche CI, OG, OT, VS) più EE per l'estero.
+  - CAP di 5 cifre; provincia solo tra le sigle italiane (le 107 in uso, SU compresa, più le sigle sarde storiche CI, OG, OT, VS) più EE per l'estero; le nuove sigle sarde del 2025 non sono ancora nell'elenco.
   - **Da completare: decisione di Teo del 02/12/2026**. Le sue parole: «elenco completo ; il cliente si puo salvare anche senza tutti i dati e deve uscire da completare ;», «Se manca qualcosa».
     - Un dato mancante non blocca mai il salvataggio né l'import.
     - Il cliente è «da completare» se manca la P.IVA, il codice fiscale, un dato della sede legale (indirizzo, CAP, comune o provincia), la consegna, oppure, con consegna «noi», un indirizzo di consegna.
