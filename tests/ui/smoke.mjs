@@ -125,6 +125,7 @@ await dialog().getByLabel('Motivo della differenza').fill('Residuo al prossimo g
 await dialog().getByRole('button', { name: 'Conferma e salva' }).click(); await dialog().waitFor({ state: 'detached' });
 s = await api(); assert.equal(s.state.lots[0].quantity, 130);
 assert.deepEqual(s.state.orders[0].documents.map(d => [d.n, d.reference]), [[1, 'DDT fittizio 1']]);
+await page.getByText('Partiti 20 su 30 pronti').waitFor(); await page.getByText('Motivo: Residuo al prossimo giro').waitFor(); // sulla scheda il motivo scritto e il partito contro il pronto
 // Residuo: niente partenza diretta, si stampa il foglio dell'uscita 2 (con «RESIDUO») e si segna pronto.
 await page.getByText('Prossimo passo').first().waitFor();
 assert.equal(await page.getByRole('button', { name: 'Registra partenza' }).count(), 0, 'dal residuo non si parte senza il pronto');

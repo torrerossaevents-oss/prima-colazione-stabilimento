@@ -2,8 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applyAction, initialState, nextShipmentNumber, orderShipments, preparedMissing, preparedOffPallet, reservedForLot, validateState, type Action, type Order, type State } from '../lib/domain.ts';
-import { orderRow, archiveNeeds } from '../lib/archive.ts';
-import { pickBatch, pickList, pickResidualText, pickRowLayout } from '../lib/pick-list.ts';
+import { orderRow, archiveNeeds, partition } from '../lib/archive.ts';
+import { asksCustomer, pickBatch, pickList, pickPrintedCurrent, pickResidualText, pickRowLayout } from '../lib/pick-list.ts';
 import { buildTrialState } from '../lib/trial.ts';
 import { canRecord } from '../lib/permissions.ts';
 
@@ -167,6 +167,65 @@ test('correzione con altre righe aperte: motivo «correzione», niente da toglie
   assert.deepEqual(order(s, f.id).documents.map(d => d.n), [1, 1, 2]);
 });
 
+test('correzione: i motivi «cliente» e «mancano» dell’uscita restano per il residuo', () => {
+  const f = fixture(); let s = f.s;
+  s = act(s, { type: 'order.prepare', orderId: f.id, lines: [{ lotId: f.l11, quantity: 40 }, { lotId: f.l12, quantity: 17, reason: 'mancano' }, { lotId: f.l13, quantity: 18, reason: 'cliente' }] });
+  s = act(s, { type: 'order.dispatch', orderId: f.id, documentRef: 'FT PROVA 12' });
+  assert.ok(asksCustomer(order(s, f.id)));
+  // Correzione dello stesso giorno: era partita anche 1 Treccia in più (ne mancano ancora 2); sul Saccottino nessuna pedana.
+  s = act(s, { type: 'order.prepare', orderId: f.id, lines: [{ lotId: f.l12, quantity: 1, reason: 'mancano' }, { lotId: f.l13, quantity: 0, reason: 'correzione' }] });
+  s = act(s, { type: 'order.dispatch', orderId: f.id, documentRef: 'FT PROVA 12' });
+  const o = order(s, f.id);
+  assert.deepEqual(o.documents.map(d => d.n), [1, 1]);
+  assert.equal(asksCustomer(o), true, '«senti il cliente» resta dopo la correzione');
+  assert.deepEqual(pickBatch([o], '2099-12-31'), [], 'il residuo non va nella stampa di oggi e domani');
+  const list = pickList(s, o, today);
+  assert.equal(list.exit.n, 2);
+  assert.match(list.rows.find(r => r.lotId === f.l12)!.missingNote!, /^ALL’USCITA 1 MANCAVANO 2:/);
+  assert.equal(list.rows.find(r => r.lotId === f.l13)!.missingNote, undefined);
+  // Correzione che riporta solo la riga «correzione»: il motivo vero dell'uscita resta.
+  const g = fixture(); let t = g.s;
+  t = act(t, { type: 'order.prepare', orderId: g.id, lines: [{ lotId: g.l11, quantity: 37, reason: 'mancano' }, { lotId: g.l12, quantity: 17, reason: 'mancano' }, { lotId: g.l13, quantity: 18, reason: 'cliente' }] });
+  t = act(t, { type: 'order.dispatch', orderId: g.id, documentRef: 'FT PROVA 12' });
+  t = act(t, { type: 'order.prepare', orderId: g.id, lines: [{ lotId: g.l11, quantity: 3 }, { lotId: g.l12, quantity: 0, reason: 'correzione' }, { lotId: g.l13, quantity: 0, reason: 'correzione' }] });
+  t = act(t, { type: 'order.dispatch', orderId: g.id, documentRef: 'FT PROVA 12' });
+  assert.equal(asksCustomer(order(t, g.id)), true);
+  const rows = pickList(t, order(t, g.id), today).rows;
+  assert.match(rows.find(r => r.lotId === g.l12)!.missingNote!, /^ALL’USCITA 1 MANCAVANO 3:/);
+  assert.equal(rows.find(r => r.lotId === g.l11), undefined, 'Cornetto tutto partito');
+});
+
+test('nota della partenza: quella scritta dall’ufficio resta, quella del server è segnata', () => {
+  const f = fixture(); let s = f.s;
+  s = act(s, { type: 'order.prepare', orderId: f.id, lines: [{ lotId: f.l11, quantity: 40 }, { lotId: f.l12, quantity: 20 }, { lotId: f.l13, quantity: 18, reason: 'cliente' }] });
+  s = act(s, { type: 'order.dispatch', orderId: f.id, documentRef: 'FT PROVA 12' });
+  let doc = order(s, f.id).documents.at(-1)!;
+  assert.equal(doc.autoNote, true); assert.match(doc.note!, /il cliente ne vuole meno adesso \(12\)/);
+  assert.equal(orderShipments(order(s, f.id))[0].autoNote, true);
+  s = act(s, { type: 'order.prepare', orderId: f.id });
+  s = act(s, { type: 'order.dispatch', orderId: f.id, documentRef: 'FT PROVA 15', quantities: [{ lotId: f.l13, quantity: 9 }], note: 'Furgone pieno (prova)' });
+  doc = order(s, f.id).documents.at(-1)!;
+  assert.equal(doc.autoNote, undefined); assert.equal(doc.note, 'Furgone pieno (prova)');
+  const bad = structuredClone(s); (order(bad, f.id).documents[0] as { autoNote?: unknown }).autoNote = 'sì';
+  assert.throws(() => validateState(bad), /nota della partenza/);
+});
+
+test('promemoria di stampa: stessa uscita e stesse partenze; una correzione lo rende superato', () => {
+  const f = fixture(); let s = f.s;
+  assert.ok(pickPrintedCurrent({ at: now, n: 1 }, order(s, f.id)), 'promemoria di prima (solo ora → uscita 1)');
+  s = act(s, { type: 'order.prepare', orderId: f.id, lines: [{ lotId: f.l11, quantity: 37, reason: 'mancano' }, { lotId: f.l12, quantity: 20 }, { lotId: f.l13, quantity: 30 }] });
+  s = act(s, { type: 'order.dispatch', orderId: f.id, documentRef: 'FT PROVA 12' });
+  assert.equal(pickPrintedCurrent({ at: now, n: 1, docs: 0 }, order(s, f.id)), false, 'dopo la partenza il foglio dell’uscita 1 è superato');
+  const printed = { at: now, n: 2, docs: 1 };
+  assert.ok(pickPrintedCurrent(printed, order(s, f.id)));
+  assert.ok(pickPrintedCurrent({ at: now, n: 2 }, order(s, f.id)), 'senza docs: n − 1 partenze');
+  s = act(s, { type: 'order.prepare', orderId: f.id, lines: [{ lotId: f.l11, quantity: 1, reason: 'mancano' }] });
+  s = act(s, { type: 'order.dispatch', orderId: f.id, documentRef: 'FT PROVA 12' });
+  assert.equal(nextShipmentNumber(order(s, f.id)), 2);
+  assert.equal(pickPrintedCurrent(printed, order(s, f.id)), false, 'correzione dopo la stampa: ristampa');
+  assert.equal(pickPrintedCurrent(undefined, order(s, f.id)), false);
+});
+
 test('annulla pronto: da prenotato e da parziale, motivo obbligatorio, nessun movimento', () => {
   const f = fixture(); let s = f.s;
   assert.throws(() => act(s, { type: 'order.unprepare', orderId: f.id, reason: 'prova' }), /non è pronto/);
@@ -219,6 +278,10 @@ test('trovati meno: la rettifica sotto il residuo prenotato è rifiutata finché
 
 test('archivio: il pronto non va mai in archivio (ordini aperti), la ricerca trova i documenti', () => {
   const f = fixture(); let s = act(f.s, { type: 'order.prepare', orderId: f.id });
+  // Un ordine pronto resta nello stato caldo anche mesi dopo: è aperto.
+  const later = partition(s, '2027-06-01');
+  assert.equal(later.hot.orders.find(o => o.id === f.id)?.status, 'prepared'); assert.equal(later.rows.length, 0);
+  assert.ok(later.hot.orders.find(o => o.id === f.id)?.prepared, 'il pronto resta con l’ordine');
   s = act(s, { type: 'order.dispatch', orderId: f.id, documentRef: 'FT PROVA 12' });
   assert.match(orderRow(order(s, f.id)).search, /ft prova 12/);
 });

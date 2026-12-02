@@ -63,6 +63,9 @@ export function OrderCard({ order: o, lots, today, product, can, disabled, onPre
   const lotLabel = (lotId: string) => { const lot = lots(lotId); const p = product(lot?.productId ?? ''); return `${p?.code ?? '—'} lotto ${lot?.code ?? '—'}`; };
   const unitOf = (lotId: string) => product(lots(lotId)?.productId ?? '')?.unit ?? '';
   const shipments = orderShipments(o);
+  // Partito contro pronto di ogni partenza: «Partiti 15 su 18 pronti» quando è partito meno del pronto.
+  const sentOf = (sh: (typeof shipments)[number]) => sh.quantities.reduce((t, q) => t + q.quantity, 0);
+  const readyOf = (sh: (typeof shipments)[number]) => (sh.prepared?.lines ?? []).reduce((t, l) => t + l.quantity, 0);
   const sheet = printed?.(o.id);
   const prepareButton = can('order.prepare') ? <button className="button primary" disabled={disabled} onClick={() => onPrepare(o.id)}><Check size={16}/>Segna pronto</button> : undefined;
   const next: { text: string; action?: ReactNode } = (() => {
@@ -99,7 +102,8 @@ export function OrderCard({ order: o, lots, today, product, can, disabled, onPre
     </div>}
     {shipments.length > 0 && <ul className="oc-docs">{shipments.map((sh, i) => { const totals = new Map<string, number>(); for (const q of sh.quantities) totals.set(unitOf(q.lotId), (totals.get(unitOf(q.lotId)) ?? 0) + q.quantity); return <li key={'s' + i} className="oc-ship"><FileText size={14} aria-hidden="true"/><span>Uscita {sh.n}{sh.correction ? ' · correzione' : ''} · {dayText(sh.at)} · {sh.reference} · {[...totals].map(([u, q]) => `${n(q)} ${u}`.trim()).join(' + ')}
       {sh.prepared?.lines.filter(l => l.quantity < l.open && l.reason !== 'correzione').map(l => <span key={l.lotId} className="oc-reduced">{lotLabel(l.lotId)}: {l.reason === 'mancano' ? `mancavano ${n(l.open - l.quantity)}` : `${preparedReasonText(l)} (${n(l.open - l.quantity)})`}</span>)}
-      {!sh.prepared && sh.note ? <span className="oc-reduced">{sh.note}</span> : null}</span></li>; })}
+      {sh.prepared && sentOf(sh) < readyOf(sh) ? <span className="oc-reduced">Partiti {n(sentOf(sh))} su {n(readyOf(sh))} pronti</span> : null}
+      {sh.note && !sh.autoNote ? <span className="oc-reduced">Motivo: {sh.note}</span> : null}</span></li>; })}
       {o.documents.filter(doc => !doc.quantities?.length).map((doc, i) => <li key={'d' + i}><FileText size={14} aria-hidden="true"/>Documento collegato: {doc.reference}</li>)}</ul>}
     {!shipments.length && o.documents.length > 0 && <ul className="oc-docs">{o.documents.map((doc, i) => <li key={i}><FileText size={14} aria-hidden="true"/>Documento collegato: {doc.reference}</li>)}</ul>}
     <footer className="oc-foot">

@@ -4,7 +4,7 @@
  * cartone, il lotto deciso dal gestionale (FEFO) e le quantità. Nessun cambio a stato, regole o API.
  * Decisione di Teo: «è importante che gli diamo da cercare il lotto che scade prima».
  */
-import { activeOrder, labelExpiryText, labelsFor, nextShipmentNumber, orderDateText, orderShipments, stockIndex, type Lot, type Order, type Session, type State } from './domain.ts';
+import { activeOrder, labelExpiryText, labelsFor, lastExitPrepared, nextShipmentNumber, orderDateText, orderShipments, stockIndex, type Lot, type Order, type Session, type State } from './domain.ts';
 
 export type PickRow = {
   lotId: string;
@@ -75,8 +75,18 @@ export const pickDateText = (order: Order) => orderDateText(order);
  */
 export function asksCustomer(o: Order): boolean {
   if (o.status !== 'partial') return false;
-  const last = [...orderShipments(o)].reverse().find(sh => sh.prepared)?.prepared;
-  return Boolean(last?.lines.some(l => l.reason === 'cliente' && l.quantity < l.open));
+  return Boolean(lastExitPrepared(o)?.lines.some(l => l.reason === 'cliente' && l.quantity < l.open));
+}
+/** Promemoria di stampa del foglio (solo nel browser): ora, uscita e partenze già registrate allora. */
+export type PickPrinted = { at: string; n: number; docs?: number };
+/** Uscita del foglio: quella del pronto in corso, altrimenti la prossima. */
+export const pickExitNumber = (o: Order) => o.prepared?.n ?? nextShipmentNumber(o);
+/**
+ * Il promemoria vale solo per la stessa uscita e le stesse partenze: una partenza dopo la stampa, anche una correzione
+ * con lo stesso riferimento, lo rende superato. Senza `docs` (promemoria di prima) si contano n − 1 partenze.
+ */
+export function pickPrintedCurrent(p: PickPrinted | undefined, o: Order): p is PickPrinted {
+  return Boolean(p && p.n === pickExitNumber(o) && (p.docs ?? p.n - 1) === orderShipments(o).length);
 }
 /** Ordini da preparare per la stampa: prenotati, e residui delle uscite parziali (non quelli «senti il cliente»). */
 export function pickBatch(orders: Order[], tomorrow: string): Order[] {
@@ -144,7 +154,7 @@ export function pickList(state: State, order: Order, today: string): PickList {
     for (const sh2 of shipments.filter(x => x.n === sh.n)) for (const q of sh2.quantities) { const unit = products.get(lots.get(q.lotId)?.productId ?? '')?.unit ?? ''; totals.set(unit, (totals.get(unit) ?? 0) + q.quantity); }
     return { n: sh.n, at: sh.at, reference: sh.reference, totals: [...totals].map(([unit, quantity]) => ({ unit, quantity })) };
   });
-  const lastPrepared = [...shipments].reverse().find(sh => sh.prepared)?.prepared;
+  const lastPrepared = lastExitPrepared(order);
   const missingAt = new Map((lastPrepared?.lines ?? []).filter(l => l.reason === 'mancano' && l.quantity < l.open).map(l => [l.lotId, l.open - l.quantity]));
   const rows: Omit<PickRow, 'firstOfArticle'>[] = [];
   for (const line of order.lines) {
