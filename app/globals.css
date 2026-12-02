@@ -1276,7 +1276,7 @@ fieldset.field > span { margin-bottom: 2px; }
 .demand-order-head, .demand-order-lots { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
 .demand-order-lots { flex-basis: 100%; }
 @media (pointer: coarse) { .demand-name { min-height: 44px; } }
-@media (max-width: 760px) {
+@media screen and (max-width: 760px) {
   .demand-table thead { display: none; }
   .demand-table, .demand-table tbody, .demand-table tr, .demand-table td { display: block; width: 100%; }
   .demand-table tr.demand-row { padding: 8px 0; border-bottom: 1px solid var(--line); }
@@ -1294,6 +1294,18 @@ fieldset.field > span { margin-bottom: 2px; }
   .printing-demand .order-demand .demand-row.open td, .printing-demand .order-demand .demand-orders td { background: #fff; }
   .printing-demand .order-demand .chip { border: 1px solid #000; background: #fff; }
   .printing-demand .order-demand tr { break-inside: avoid; }
+  /* Tutte le 10 colonne nella larghezza dell'A4: niente scorrimento, testo che va a capo. */
+  .printing-demand .order-demand .table-wrap { overflow: visible; }
+  .printing-demand .demand-table { width: 100%; min-width: 0; table-layout: fixed; font-size: 11px; }
+  .printing-demand .demand-table th, .printing-demand .demand-table td { padding: 4px 3px; white-space: normal; overflow-wrap: break-word; }
+  .printing-demand .demand-table th { font-size: 9.5px; hyphens: none; }
+  .printing-demand .demand-table td { font-size: 11px; }
+  .printing-demand .demand-table th:first-child { width: 20%; }
+  .printing-demand .demand-table th:last-child { width: 14%; }
+  .printing-demand .demand-table .stock-toggle, .printing-demand .demand-name { min-height: 0; padding-left: 0; font-size: 11px; }
+  .printing-demand .demand-box, .printing-demand .demand-warnings { font-size: 10px; }
+  .printing-demand .demand-order-list { padding: 4px 6px 6px 12px; }
+  .printing-demand .demand-order-list li { font-size: 11px; }
 }
 /* Inventario iniziale da Excel: stessa finestra dell'importazione del catalogo, testo nero 400. */
 .inventory-import .inventory-body { padding: 0 22px 16px; }

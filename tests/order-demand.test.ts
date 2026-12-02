@@ -173,6 +173,33 @@ test('ordine senza data (data consigliata facoltativa, decisione di Teo del 02/1
   assert.deepEqual(orderDemand(s2, TODAY).map(r => r.codice), ['T14', 'T15', 'T16']);
 });
 
+test('ordinamenti: ordini per data poi cliente, senza data in fondo; lotti per scadenza; righe per prima consegna e codice', () => {
+  let { s, id } = product(initialState(), 'T20');
+  s = receive(s, id, '261001', '2027-10-01', 500);
+  // (3) un ordine senza data creato prima degli altri: va in fondo.
+  s = order(s, id, 1, addDays(TODAY, 1), 'Senza data PROVA'); (s.orders.at(-1) as { date?: string }).date = undefined;
+  // (1) ordini creati in ordine di data decrescente.
+  s = order(s, id, 2, addDays(TODAY, 9), 'Bar Nove PROVA'); s = order(s, id, 3, addDays(TODAY, 5), 'Bar Cinque PROVA');
+  // (2) stessa data: «Zeta» creato prima di «Alfa».
+  s = order(s, id, 4, addDays(TODAY, 2), 'Zeta PROVA'); s = order(s, id, 5, addDays(TODAY, 2), 'Alfa PROVA');
+  let r = row(s, id)!;
+  assert.deepEqual(r.ordini.map(o => o.cliente), ['Alfa PROVA', 'Zeta PROVA', 'Bar Cinque PROVA', 'Bar Nove PROVA', 'Senza data PROVA']);
+  // (4) lotti prenotati a mano in ordine di scadenza decrescente: elencati per scadenza.
+  let t = product(initialState(), 'T21'); let s2 = t.s;
+  s2 = receive(s2, t.id, 'L-TARDI', '2027-12-01', 10); s2 = receive(s2, t.id, 'L-PRESTO', '2027-02-01', 10); s2 = receive(s2, t.id, 'L-MEZZO', '2027-06-01', 10);
+  const lotId = (code: string) => s2.lots.find(l => l.code === code)!.id;
+  s2 = act(s2, { type: 'order.create', order: { customer: 'Lotti PROVA', destination: 'Via PROVA', date: addDays(TODAY, 3), lines: [{ lotId: lotId('L-TARDI'), quantity: 1 }, { lotId: lotId('L-MEZZO'), quantity: 1 }, { lotId: lotId('L-PRESTO'), quantity: 1 }] } });
+  assert.deepEqual(row(s2, t.id)!.ordini[0].lotti.map(l => l.codice), ['L-PRESTO', 'L-MEZZO', 'L-TARDI']);
+  // (5) righe: create al contrario dell'ordine atteso.
+  let s3 = initialState();
+  const low = product(s3, 'Z99', { minStock: 50 }); s3 = receive(low.s, low.id, '261001', '2027-10-01', 1);   // solo sotto scorta: in fondo
+  const late = product(s3, 'A01'); s3 = receive(late.s, late.id, '261001', '2027-10-01', 10); s3 = order(s3, late.id, 1, addDays(TODAY, 6)); // consegna più lontana
+  const tieB = product(s3, 'M02'); s3 = receive(tieB.s, tieB.id, '261001', '2027-10-01', 10); s3 = order(s3, tieB.id, 1, addDays(TODAY, 1)); // stessa prima consegna: codice M02
+  const tieA = product(s3, 'K01'); s3 = receive(tieA.s, tieA.id, '261001', '2027-10-01', 10); s3 = order(s3, tieA.id, 1, addDays(TODAY, 1)); // …dopo K01
+  assert.deepEqual(orderDemand(s3, TODAY).map(x => x.codice), ['K01', 'M02', 'A01', 'Z99']);
+  invariants(s); invariants(s2); invariants(s3);
+});
+
 test('i. modalità prova: nessun errore e invarianti rispettate', () => {
   const now = new Date('2026-12-02T10:00:00.000Z');
   const trial = buildTrialState(now);
