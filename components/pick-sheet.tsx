@@ -16,8 +16,9 @@ const Box = ({ label }: { label: string }) => <span className="pick-check"><span
 
 /**
  * Altezze (mm) dentro la riga di altezza fissa (vedi .pick-row in globals.css: 48,5 mm meno bordo e margini interni).
- * Con poco spazio si toglie prima il titolo, poi «etichette diverse», il testo intero di codice e lotto e la nota del
- * lotto più vecchio; mai area, nota dell'ufficio sul lotto scaduto e nome del gestionale.
+ * Con poco spazio si toglie prima il titolo, poi «etichette diverse», la nota del lotto più vecchio (la copia dell'ufficio
+ * lo elenca comunque) e per ultimo il testo intero di codice e lotto; sul lotto scaduto, che non si prepara, anche l'area
+ * prima del testo intero. Mai la nota dell'ufficio sul lotto scaduto e il nome del gestionale.
  */
 const ROW_CONTENT_MM = 44.5;
 const MM = { big: 12, bigExpired: 9.5, when: 9.5, expired: 15, small: 6.1, title: 7.3 } as const;
@@ -41,7 +42,8 @@ function Row({ row, index, total, office }: { row: PickRow; index: number; total
   // nota del lotto più vecchio contano meno del testo intero di codice e lotto.
   const others = row.otherTitles ? `etichette diverse: ${row.otherTitles.join(' / ')}` : '';
   const wholeNote = whole ? `intero: ${whole}` : '';
-  const optional = row.expired ? [others, row.olderNote ?? '', info, wholeNote] : [others, wholeNote, row.olderNote ?? ''];
+  // Il testo intero di codice e lotto si toglie per ultimo: senza, la colonna con «…» non dice quale lotto prendere.
+  const optional = row.expired ? [others, row.olderNote ?? '', info, wholeNote] : [others, row.olderNote ?? '', wholeNote];
   const height = (texts: string[]) => texts.filter(Boolean).reduce((t, x) => t + smallLines(x) * MM.small, 0);
   const fixed = (row.expired ? MM.bigExpired + MM.expired : MM.big + MM.when) + height(row.expired ? [officeNote] : [info]) + MM.small;
   while (optional.some(Boolean) && fixed + height(optional) > ROW_CONTENT_MM) optional[optional.findIndex(Boolean)] = '';

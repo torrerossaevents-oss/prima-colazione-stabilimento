@@ -56,8 +56,12 @@ for (const size of sizes) await post({ type: 'order.create', order: { customer: 
 const day = (n) => new Date(Date.now() + n * 864e5).toLocaleDateString('sv-SE', { timeZone: 'Europe/Rome' });
 await post({ type: 'lot.receive', lot: { productId: pid(10), code: 'LOTTO-PROVA-123', expiry: day(1), area: 'Cella 1 PROVA', quantity: 20 } });
 await post({ type: 'lot.receive', lot: { productId: pid(10), code: '261130', expiry: '2027-11-30', area: 'Cella 1 PROVA', quantity: 20 } });
+await post({ type: 'lot.receive', lot: { productId: pid(10), code: '261020', expiry: '2027-10-20', area: 'Cella 1 PROVA', quantity: 10 } });
 s = await api();
-await post({ type: 'order.create', order: { customer: 'Cliente scaduto PROVA', destination: 'Via Scaduta 1 (prova)', date: day(1), lines: s.state.lots.filter(l => l.productId === pid(10)).map(l => ({ lotId: l.id, quantity: 5 })) } });
+// Un altro ordine prenota tutto il lotto 261020: la riga 261130 avrebbe anche la nota del lotto più vecchio.
+await post({ type: 'order.create', order: { customer: 'Altro cliente T11 PROVA', destination: 'Via Altra 3 (prova)', date: day(1), lines: [{ lotId: s.state.lots.find(l => l.code === '261020').id, quantity: 10 }] } });
+s = await api();
+await post({ type: 'order.create', order: { customer: 'Cliente scaduto PROVA', destination: 'Via Scaduta 1 (prova)', date: day(1), lines: s.state.lots.filter(l => l.productId === pid(10) && l.code !== '261020').map(l => ({ lotId: l.id, quantity: 5 })) } });
 s = await api();
 console.log('ordini', s.state.orders.map(o => `${o.customer}: ${o.lines.length}`).join(' | '));
 
