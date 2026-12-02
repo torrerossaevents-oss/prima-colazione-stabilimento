@@ -27,7 +27,7 @@ export default function StockByProduct({ lots, areaLots, filtered = false, produ
         <td className="num nowrap" data-label="Presenti">{n(r.present)} {u}</td>
         <td className="num nowrap" data-label="Prenotati">{n(r.reserved)} {u}</td>
         <td className="num nowrap" data-label="Disponibili">{n(r.available)} {u}</td>
-        <td className="num nowrap" data-label="Lotti">{r.sorted.length === r.total ? r.total : `${r.sorted.length} di ${r.total}`}</td>
+        <td className="num nowrap" data-label="Lotti">{!r.total ? r.sorted.length : r.listedStocked === r.total ? r.total : `${r.listedStocked} di ${r.total}`}</td>
         <td className="nowrap" data-label="Prossima scadenza">{r.next ? itDate(r.next) : '—'}</td>
       </tr>
       {isOpen && <tr className="stock-lots"><td colSpan={6}><ol className="stock-lot-list" aria-label={`Lotti di ${r.p?.code}, prima quelli che scadono prima`}>{r.sorted.map(l => { const info = lotInfo(l.id); const expired = !!l.expiry && l.expiry < today; return <li key={l.id} className={r.firstListed && l.id === r.first?.id ? 'first' : expired ? 'expired' : ''}>

@@ -1262,9 +1262,13 @@ fieldset.field > span { margin-bottom: 2px; }
 .demand-intro { margin: 0 0 14px; color: #000; font-size: 15px; line-height: 1.5; }
 .demand-empty { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; color: #000; }
 .demand-printed { display: none; margin: 4px 0 0; color: #000; font-size: 13px; }
-.demand-table td, .demand-table th { vertical-align: top; color: #000; font-weight: 400; }
+.demand-table td, .demand-table th { vertical-align: top; color: #000; font-weight: 400; padding-left: 8px; padding-right: 8px; }
+.demand-table th, .demand-table th.num { white-space: normal; }
+@media screen { .demand-table th.num { width: 5.5rem; } .demand-table th:first-child { min-width: 11rem; } }
 .demand-name { display: inline-flex; align-items: center; min-height: 40px; padding-left: 26px; font-size: 15px; }
 .demand-box { display: block; font-size: 13px; color: #000; }
+.demand-table td[data-label="Avvisi"] { white-space: normal; overflow-wrap: break-word; }
+@media screen { .demand-table td[data-label="Avvisi"] { min-width: 13rem; } }
 .demand-warnings { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: 14px; line-height: 1.45; color: #000; }
 .demand-warnings .button { margin-top: 4px; }
 .demand-row.open td { background: var(--primary-soft); }
@@ -1284,10 +1288,13 @@ fieldset.field > span { margin-bottom: 2px; }
   .demand-table td[data-label]::before { content: attr(data-label); display: block; font-size: 13px; }
   .demand-order-list { padding-left: 14px; }
 }
-@page demand { size: A4 portrait; margin: 12mm; }
 @media print {
+  /* Nessuna @page con nome: un cambio di pagina con nome forza un salto di pagina, e in prova la fascia
+     «Modalità prova» (che resta stampata, così il foglio dice che i dati sono di prova) finirebbe da sola. */
   .printing-demand .page-content > *:not(.order-demand) { display: none !important; }
-  .printing-demand .order-demand { page: demand; break-inside: auto; margin: 0; border: 0; box-shadow: none; }
+  .printing-demand .order-demand { break-inside: auto; margin: 0; border: 0; box-shadow: none; }
+  .printing-demand .trial-banner { padding: 4px 0; background: #fff; border-bottom: 1px solid #000; }
+  .printing-demand .trial-banner-actions { display: none; }
   .printing-demand .order-demand .demand-printed { display: block; }
   .printing-demand .order-demand .demand-orders.print-only-row { display: table-row; }
   .printing-demand .order-demand .button, .printing-demand .order-demand .stock-toggle svg { display: none !important; }

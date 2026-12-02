@@ -5,7 +5,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addDays, applyAction, initialState, stockIndex, type Action, type State } from '../lib/domain.ts';
+import { addDays, allocateFefo, applyAction, initialState, stockIndex, type Action, type State } from '../lib/domain.ts';
 import { deliveryBand, deliveryLabel, orderDemand, cartons } from '../lib/order-demand.ts';
 import { productStockRows } from '../lib/stock-rows.ts';
 import { buildTrialState } from '../lib/trial.ts';
@@ -19,7 +19,13 @@ function product(s: State, code: string, extra: Partial<{ kind: 'finished' | 'ra
 }
 function receive(s: State, productId: string, code: string, expiry: string, quantity: number, area = 'Cella PROVA') { return act(s, { type: 'lot.receive', lot: { productId, code, expiry, area, quantity } }); }
 function order(s: State, productId: string, quantity: number, date: string, customer = 'Bar PROVA') { return act(s, { type: 'order.create', order: { customer, destination: 'Via PROVA 1', date, lines: [{ productId, quantity }] } }); }
-const row = (s: State, productId: string, today = TODAY) => orderDemand(s, today).find(r => r.productId === productId);
+/** Ogni lettura controlla anche che lo stato non cambi: la copia si fa PRIMA della chiamata. */
+function row(s: State, productId: string, today = TODAY) {
+  const before = structuredClone(s);
+  const found = orderDemand(s, today).find(r => r.productId === productId);
+  assert.deepEqual(s, before, 'orderDemand non cambia lo stato');
+  return found;
+}
 
 /** h. Invarianti: totale = prenotati di stockIndex, presenti e disponibili uguali; lo stato non cambia. */
 function invariants(s: State, today = TODAY) {
@@ -54,10 +60,10 @@ test('b. fasce di consegna e testo della consegna', () => {
   assert.deepEqual(r.fasce, { ritardo: 10, oggi: 10, domani: 10, fra2e7: 20, oltre: 10, senzaData: 0 });
   assert.equal(r.totale, 60); assert.equal(r.primaConsegna, addDays(TODAY, -1));
   assert.deepEqual(offsets.map(d => deliveryBand(addDays(TODAY, d), TODAY)), ['ritardo', 'oggi', 'domani', 'fra2e7', 'fra2e7', 'oltre']);
-  assert.equal(deliveryLabel({ status: 'reserved', date: addDays(TODAY, -1) }, TODAY).label, 'In ritardo');
-  assert.equal(deliveryLabel({ status: 'reserved', date: TODAY }, TODAY).label, 'Consegna oggi');
-  assert.equal(deliveryLabel({ status: 'prepared', date: addDays(TODAY, 1) }, TODAY).label, 'Consegna domani');
-  assert.match(deliveryLabel({ status: 'reserved', date: addDays(TODAY, 5) }, TODAY).label, /^Consegna \S+ 21 nov$/);
+  assert.equal(deliveryLabel({ status: 'reserved', date: addDays(TODAY, -1) }, TODAY).label, 'Oltre la data consigliata');
+  assert.equal(deliveryLabel({ status: 'reserved', date: TODAY }, TODAY).label, 'Consigliato oggi');
+  assert.equal(deliveryLabel({ status: 'prepared', date: addDays(TODAY, 1) }, TODAY).label, 'Consigliato domani');
+  assert.match(deliveryLabel({ status: 'reserved', date: addDays(TODAY, 5) }, TODAY).label, /^Consigliato \S+ 21 nov$/);
   // Ordini in ordine di data, poi cliente.
   assert.deepEqual(r.ordini.map(o => o.data), offsets.map(d => addDays(TODAY, d)));
   invariants(s);
@@ -235,4 +241,21 @@ test('j. Per prodotto: i numeri dell\'articolo cambiano solo con l\'area; filtro
   assert.deepEqual(productStockRows(other, other, info, TODAY)[0].present, 30);
   // Tutte le aree: tutti i lotti.
   assert.equal(productStockRows(s.lots, s.lots, info, TODAY)[0].present, 130);
+});
+
+test('Per prodotto: «N di M» e prossima scadenza senza i lotti a zero; stesso codice lotto in due aree come allocateFefo', () => {
+  let { s, id } = product(initialState(), 'T30');
+  s = receive(s, id, '261001', '2027-01-10', 10); s = receive(s, id, '261101', '2027-03-01', 10);
+  s = act(s, { type: 'lot.consume', lotId: s.lots[0].id, quantity: 10, reason: 'Prova PROVA', responsible: 'Operatore PROVA' }); // il primo lotto va a zero
+  const index = stockIndex(s, TODAY); const info = (lotId: string) => index.lot(lotId);
+  const r = productStockRows(s.lots, s.lots, info, TODAY)[0];
+  assert.equal(s.lots[0].quantity, 0);
+  assert.deepEqual([r.total, r.listedStocked, r.next], [1, 1, '2027-03-01'], 'il lotto a zero non conta né per i lotti né per la prossima scadenza');
+  // Stesso codice e scadenza in due aree: «esce per primo» è il lotto che l'ordine prende per primo.
+  let t = product(initialState(), 'T31'); let s2 = receive(t.s, t.id, '261005', '2027-10-05', 20, 'Zeta PROVA');
+  s2 = act(s2, { type: 'lot.transfer', lotId: s2.lots[0].id, quantity: 8, area: 'Alfa PROVA' });
+  const index2 = stockIndex(s2, TODAY); const lots2 = s2.lots; // Zeta prima (ordine di creazione), ma l'ordine prende Alfa
+  const first = productStockRows(lots2, lots2, (lotId: string) => index2.lot(lotId), TODAY)[0].first!;
+  const fefo = allocateFefo(s2, t.id, 1, TODAY).lines[0].lotId;
+  assert.equal(first.id, fefo); assert.equal(first.area, 'Alfa PROVA');
 });

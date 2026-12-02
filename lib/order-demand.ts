@@ -30,16 +30,20 @@ export function deliveryBand(date: string | undefined, today: string): DemandBan
 
 const shortDate = (d: string) => new Intl.DateTimeFormat('it-IT', { weekday: 'short', day: '2-digit', month: 'short', timeZone: 'Europe/Rome' }).format(new Date(d + 'T12:00:00Z'));
 
-/** Stessa regola della scheda dell'ordine (In ritardo / Consegna oggi / Consegna domani / Consegna + giorno); «Senza data» se manca. */
+/**
+ * Testo della data dell'ordine. La data è una «data consigliata» (decisione di Teo del 02/12/2026: il giorno
+ * vero lo sceglie il magazziniere), quindi vale per consegne e ritiri: Oltre la data consigliata / Consigliato
+ * oggi / Consigliato domani / Consigliato + giorno; «Senza data» se manca.
+ */
 export function deliveryLabel(order: { status: Order['status']; date?: string | null }, today: string): { label: string; tone: 'red' | 'amber' | 'blue' | 'gray' } {
   if (order.status === 'dispatched') return { label: 'Consegnato', tone: 'gray' };
   if (order.status === 'cancelled') return { label: 'Annullato', tone: 'gray' };
   const date = orderDate(order);
   if (!date) return { label: 'Senza data', tone: 'gray' };
-  if (date < today) return { label: 'In ritardo', tone: 'red' };
-  if (date === today) return { label: 'Consegna oggi', tone: 'amber' };
-  if (date === addDays(today, 1)) return { label: 'Consegna domani', tone: 'blue' };
-  return { label: 'Consegna ' + shortDate(date), tone: 'gray' };
+  if (date < today) return { label: 'Oltre la data consigliata', tone: 'red' };
+  if (date === today) return { label: 'Consigliato oggi', tone: 'amber' };
+  if (date === addDays(today, 1)) return { label: 'Consigliato domani', tone: 'blue' };
+  return { label: 'Consigliato ' + shortDate(date), tone: 'gray' };
 }
 
 const STATUS_NAMES: Record<string, string> = { reserved: 'Da preparare', prepared: 'Pronto', partial: 'Parziale' };

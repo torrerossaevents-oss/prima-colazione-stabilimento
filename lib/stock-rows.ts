@@ -12,15 +12,16 @@ export type StockRow = {
   productId: string;
   /** Lotti elencati (filtro e ricerca), in ordine di scadenza. */
   listed: Lot[];
-  /** Tutti i lotti dell'articolo nell'area scelta. */
-  total: number;
+  /** Lotti con merce presente: tutti quelli dell'articolo nell'area scelta (`total`) e quelli elencati (`listedStocked`). */
+  total: number; listedStocked: number;
   present: number; reserved: number; blocked: number; available: number;
   /** Lotto che esce per primo negli ordini, fra tutti i lotti dell'area; `firstListed` se è anche nell'elenco. */
   first?: Lot; firstListed: boolean;
   next?: string;
 };
 
-const byExpiry = (a: Lot, b: Lot) => (a.expiry || '9999').localeCompare(b.expiry || '9999') || a.code.localeCompare(b.code);
+/** Stesso ordine di allocateFefo (scadenza, codice, area): lo stesso codice lotto in due aree resta distinto. */
+const byExpiry = (a: Lot, b: Lot) => (a.expiry || '9999').localeCompare(b.expiry || '9999') || a.code.localeCompare(b.code) || a.area.localeCompare(b.area) || a.id.localeCompare(b.id);
 
 /**
  * `listed`: i lotti dopo area, filtro di stato e ricerca (l'elenco); `areaLots`: i lotti filtrati solo per area.
@@ -36,11 +37,13 @@ export function productStockRows(listed: Lot[], areaLots: Lot[], lotInfo: (lotId
     const sum = (k: keyof LotInfo) => everything.reduce((t, l) => t + lotInfo(l.id)[k], 0);
     const first = everything.find(l => lotInfo(l.id).available > 0 && !(l.expiry && l.expiry < today));
     const sorted = [...list].sort(byExpiry);
+    // «N di M» e prossima scadenza contano solo i lotti con merce presente (un lotto a zero non è una giacenza).
+    const stocked = everything.filter(l => l.quantity > 0);
     return {
-      productId, listed: sorted, total: everything.length,
+      productId, listed: sorted, total: stocked.length, listedStocked: sorted.filter(l => l.quantity > 0).length,
       present: everything.reduce((t, l) => t + l.quantity, 0), reserved: sum('reserved'), blocked: everything.reduce((t, l) => t + l.blocked, 0), available: sum('available'),
       first, firstListed: Boolean(first && sorted.some(l => l.id === first.id)),
-      next: everything.find(l => l.expiry && l.expiry >= today)?.expiry,
+      next: stocked.find(l => l.expiry && l.expiry >= today)?.expiry,
     };
   });
 }

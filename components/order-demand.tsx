@@ -21,16 +21,16 @@ function Qty({ v, row, mode }: { v: number; row: OrderDemandRow; mode: 'up' | 'd
 
 function Warnings({ row, onOpenOrder }: { row: OrderDemandRow; onOpenOrder: (orderId: string) => void }) {
   const items: ReactNode[] = [];
-  if (row.fasce.ritardo > 0) items.push(<li key="late">{n(row.fasce.ritardo)} {row.unita} in ritardo</li>);
+  if (row.fasce.ritardo > 0) items.push(<li key="late">{n(row.fasce.ritardo)} {row.unita} oltre la data consigliata</li>);
   for (const w of row.avvisi.prenotatiSuScaduti) items.push(<li key={'exp' + w.orderId + w.lotId}>{n(w.quantita)} {row.unita} prenotati sul lotto {w.lotto}, scaduto il {dayMonth(w.scadenza)}: non può partire. L’amministrazione può annullare l’ordine (o il residuo) e reinserirlo: il gestionale lo accetta solo se c’è abbastanza merce valida disponibile. <button type="button" className="button secondary small" onClick={() => onOpenOrder(w.orderId)}>Apri negli ordini</button></li>);
-  for (const w of row.avvisi.scadePrimaDellaConsegna) items.push(<li key={'soon' + w.orderId + w.lotId}>{n(w.quantita)} {row.unita} prenotati sul lotto {w.lotto} che scade il {dayMonth(w.scadenza)}, prima della consegna del {dayMonth(w.dataOrdine)} <button type="button" className="button secondary small" onClick={() => onOpenOrder(w.orderId)}>Apri negli ordini</button></li>);
+  for (const w of row.avvisi.scadePrimaDellaConsegna) items.push(<li key={'soon' + w.orderId + w.lotId}>{n(w.quantita)} {row.unita} prenotati sul lotto {w.lotto} che scade il {dayMonth(w.scadenza)}, prima della data consigliata del {dayMonth(w.dataOrdine)} <button type="button" className="button secondary small" onClick={() => onOpenOrder(w.orderId)}>Apri negli ordini</button></li>);
   if (row.bloccati > 0) items.push(<li key="blocked">Bloccati {n(row.bloccati)} {row.unita}</li>);
   if (row.sottoScorta) items.push(<li key="min">Sotto scorta: disponibili {n(row.disponibili)}, minimo {n(row.minStock)} {row.unita}</li>);
   if (row.lavorazioneAperta) items.push(<li key="run">Lavorazione aperta adesso</li>);
   return items.length ? <ul className="demand-warnings">{items}</ul> : <span>—</span>;
 }
 
-export default function OrderDemand({ rows, today, onOpenOrder }: { rows: OrderDemandRow[]; today: string; onOpenOrder: (orderId: string) => void }) {
+export default function OrderDemand({ rows, today, loaded = true, onOpenOrder }: { rows: OrderDemandRow[]; today: string; loaded?: boolean; onOpenOrder: (orderId: string) => void }) {
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [printedAt, setPrintedAt] = useState('');
   const toggle = (id: string) => setOpen(s => { const next = new Set(s); if (next.has(id)) next.delete(id); else next.add(id); return next; });
@@ -44,17 +44,18 @@ export default function OrderDemand({ rows, today, onOpenOrder }: { rows: OrderD
     window.print();
   }
   return <section className="panel order-demand" id="ordini-e-disponibilita" aria-labelledby="demand-title">
-    <div className="panel-head"><div><h2 id="demand-title">Ordini e disponibilità</h2><p className="demand-printed">Stampato il {printedAt} · giorno di riferimento {itDate(today)}</p></div>{rows.length > 0 && <button type="button" className="button secondary small demand-print" onClick={print}><Printer size={16} aria-hidden="true"/>Stampa</button>}</div>
+    <div className="panel-head"><div><h2 id="demand-title">Ordini e disponibilità</h2><p className="demand-printed">Stampato il {printedAt} · giorno di riferimento {itDate(today)}</p></div>{loaded && rows.length > 0 && <button type="button" className="button secondary small demand-print" onClick={print}><Printer size={16} aria-hidden="true"/>Stampa</button>}</div>
     <div className="panel-body">
       <p className="demand-intro">Ogni ordine qui sotto ha già la sua merce prenotata in magazzino, salvo i lotti con un avviso di scadenza. «Disponibili» è la merce che resta libera per nuovi ordini: non va tolta dai prenotati. Un ordine con più merce di quella disponibile il gestionale non lo accetta, quindi qui non compare.</p>
-      {!withOrders.length && <p className="demand-empty"><ClipboardList size={18} aria-hidden="true"/>Nessun ordine aperto.</p>}
-      {rows.length > 0 && <div className="table-wrap"><table className="data-table demand-table">
+      {!loaded ? <p className="demand-empty"><ClipboardList size={18} aria-hidden="true"/>Ordini non ancora letti dall’archivio: i numeri compaiono appena i dati sono caricati.</p>
+        : !withOrders.length && <p className="demand-empty"><ClipboardList size={18} aria-hidden="true"/>Nessun ordine aperto.</p>}
+      {loaded && rows.length > 0 && <div className="table-wrap"><table className="data-table demand-table">
         <caption className="sr-only">Merce prenotata dagli ordini aperti per articolo e giorno di consegna, con presenti e disponibili</caption>
-        <thead><tr><th>Articolo</th><th className="num">Oggi e in ritardo</th><th className="num">Domani</th><th className="num">Fra 2 e 7 giorni</th><th className="num">Oltre 7 giorni</th><th className="num">Senza data</th><th className="num">Totale prenotato</th><th className="num">Presenti</th><th className="num">Disponibili</th><th>Avvisi</th></tr></thead>
+        <thead><tr><th>Articolo</th><th className="num">Oggi e oltre la data</th><th className="num">Domani</th><th className="num">Fra 2 e 7 giorni</th><th className="num">Oltre 7 giorni</th><th className="num">Senza data</th><th className="num">Totale prenotato</th><th className="num">Presenti</th><th className="num">Disponibili</th><th>Avvisi</th></tr></thead>
         <tbody>{rows.map(r => { const isOpen = open.has(r.productId); const hasOrders = r.ordini.length > 0; return <Fragment key={r.productId}>
           <tr className={'demand-row' + (isOpen ? ' open' : '')}>
             <td>{hasOrders ? <button type="button" className="stock-toggle" aria-expanded={isOpen} onClick={() => toggle(r.productId)}>{isOpen ? <ChevronDown size={18} aria-hidden="true"/> : <ChevronRight size={18} aria-hidden="true"/>}<span>{r.codice} · {r.nome}</span></button> : <span className="demand-name">{r.codice} · {r.nome}</span>}</td>
-            <td className="num nowrap" data-label="Oggi e in ritardo"><Qty v={r.fasce.ritardo + r.fasce.oggi} row={r} mode="up"/></td>
+            <td className="num nowrap" data-label="Oggi e oltre la data"><Qty v={r.fasce.ritardo + r.fasce.oggi} row={r} mode="up"/></td>
             <td className="num nowrap" data-label="Domani"><Qty v={r.fasce.domani} row={r} mode="up"/></td>
             <td className="num nowrap" data-label="Fra 2 e 7 giorni"><Qty v={r.fasce.fra2e7} row={r} mode="up"/></td>
             <td className="num nowrap" data-label="Oltre 7 giorni"><Qty v={r.fasce.oltre} row={r} mode="up"/></td>
