@@ -671,7 +671,7 @@ export function normalizeCustomer(input:CustomerInput):Omit<Customer,'id'|'activ
  const taxCode=normalizeTaxCode(optionalText(input.taxCode,'Codice fiscale',20));
  if(taxCode&&!taxCodeValid(taxCode))fail(`Codice fiscale ${taxCode}: servono 16 caratteri con il carattere di controllo giusto, oppure 11 cifre come la partita IVA.`);
  const legalAddress=optionalText(input.legalAddress,'Indirizzo della sede legale',160);
- const legalCap=optionalText(input.legalCap,'CAP',10);if(legalCap&&!/^\d{5}$/.test(legalCap))fail(`CAP ${legalCap}: servono 5 cifre.`);
+ const legalCap=optionalText(input.legalCap,'CAP',10);if(legalCap&&(!/^\d{5}$/.test(legalCap)||legalCap==='00000'))fail(`CAP ${legalCap}: servono 5 cifre${legalCap==='00000'?' (00000 non è un CAP)':''}.`);
  const legalCity=optionalText(input.legalCity,'Comune',80);
  const legalProvince=optionalText(input.legalProvince,'Provincia',5).toUpperCase();if(legalProvince&&!/^[A-Z]{2}$/.test(legalProvince))fail(`Provincia ${legalProvince}: servono 2 lettere (es. RM).`);
  const delivery=input.delivery===undefined||input.delivery===''?undefined:input.delivery;
@@ -718,7 +718,8 @@ export function planCustomerImport(state:State,input:unknown):CustomerImportPlan
  if(!Array.isArray(input)||!input.length){plan.fileError='Il file non contiene clienti.';return plan;}
  if(input.length>CUSTOMER_IMPORT_MAX_ROWS){plan.fileError=`Il file contiene ${input.length} righe: al massimo ${CUSTOMER_IMPORT_MAX_ROWS} clienti per file.`;return plan;}
  const customers=state.customers??[];const byCode=new Map(customers.map(c=>[c.code,c]));const seen=new Map<string,number>();
- const str=(v:unknown)=>typeof v==='string'?v.trim():'';
+ // Caratteri invisibili (spazi a larghezza zero, BOM) non contano mai come contenuto.
+ const str=(v:unknown)=>typeof v==='string'?v.replace(/[\u200B-\u200D\u2060\uFEFF]/g,'').trim():'';
  const rows=input as CustomerRowInput[];
  // Codice e secondario di una riga: «1234/56» nel codice si divide; con cod_secondario pieno deve dire la stessa cosa.
  const codesOf=(raw:CustomerRowInput)=>{
@@ -739,14 +740,30 @@ export function planCustomerImport(state:State,input:unknown):CustomerImportPlan
   if(code&&seen.has(code))errors.push(`Codice ${code} già alla riga ${seen.get(code)}: ogni cliente compare una sola volta nel file.`);
   if(code&&!seen.has(code))seen.set(code,row);
   // Mai una cancellazione: una cella piena che dopo la pulizia resta vuota (per esempio «-», «.» o «IT») è un errore.
-  const cell=(field:'vatNumber'|'taxCode',name:string,normalize:(v:string)=>string)=>{const v=str(raw?.[field]);const n=v?normalize(v):'';if(v&&!n)errors.push(`${name} «${v}»: non è un valore. Lascia la cella vuota per tenere il valore salvato, oppure scrivi il numero giusto.`);return n;};
+  // Mai una cancellazione né un valore di riempimento: una cella piena senza lettere né cifre («-», «.», «—»), con solo
+  // caratteri invisibili, oppure un segnaposto noto (n/a, nd, 0, IT dove non ha senso) è un errore della riga, per ogni campo.
+  const placeholder=(field:CustomerField,original:unknown)=>{
+   if(typeof original!=='string'||!original.trim())return false;
+   const v=str(original);if(!v||!/[\p{L}\p{N}]/u.test(v))return true;
+   const t=v.toLocaleLowerCase('it');
+   if(['n/a','na','nd','n.d.','n.d','-','n/d'].includes(t))return true;
+   if(t==='0'&&field!=='secondaryCode')return true;
+   if(['it','it-'].includes(t)&&['vatNumber','taxCode','legalProvince','legalCap','addresses','legalAddress','legalCity'].includes(field))return true;
+   return false;
+  };
+  const FIELD_LABELS:Partial<Record<CustomerField,string>>={secondaryCode:'Codice secondario',name:'Ragione sociale',vatNumber:'Partita IVA',taxCode:'Codice fiscale',legalAddress:'Indirizzo sede legale',legalCap:'CAP',legalCity:'Comune',legalProvince:'Provincia',note:'Note',addresses:'Indirizzo di consegna'};
+  const notValue=(field:CustomerField,shown:string)=>errors.push(`${FIELD_LABELS[field]??field} «${shown}»: non è un valore. Lascia la cella vuota per tenere il valore salvato, oppure scrivi il valore giusto.`);
+  for(const field of ['secondaryCode','name','vatNumber','taxCode','legalAddress','legalCap','legalCity','legalProvince','note'] as const){const original=raw?.[field];if(placeholder(field,original))notValue(field,String(original).trim());}
+  const addressParts=str(raw?.addresses)?String(raw!.addresses).split('|').filter(part=>part.trim()):[];
+  for(const part of addressParts){const m=/^\s*\[([^\]]*)\]\s*(.*)$/.exec(part);const text=m?m[2]:part;if(text.trim()&&placeholder('addresses',text))notValue('addresses',text.trim());}
+  const cell=(field:'vatNumber'|'taxCode',name:string,normalize:(v:string)=>string)=>{const v=str(raw?.[field]);const n=v?normalize(v):'';if(v&&!n&&!placeholder(field,raw?.[field]))errors.push(`${name} «${v}»: non è un valore. Lascia la cella vuota per tenere il valore salvato, oppure scrivi il numero giusto.`);return n;};
   const vatText=cell('vatNumber','Partita IVA',normalizeVatNumber),taxText=cell('taxCode','Codice fiscale',normalizeTaxCode);
   const pick=(field:'name'|'legalAddress'|'legalCap'|'legalCity'|'legalProvince'|'note')=>{const v=str(raw?.[field]);return v||(previous?.[field]??'');};
   const deliveryText=str(raw?.delivery).toLocaleLowerCase('it');
   const delivery:DeliveryMode|undefined=!deliveryText?previous?.delivery:['noi',DELIVERY_NAMES.noi.toLocaleLowerCase('it')].includes(deliveryText)?'noi':['ritira','ritiro',DELIVERY_NAMES.ritira.toLocaleLowerCase('it')].includes(deliveryText)?'ritira':undefined;
   if(deliveryText&&!delivery)errors.push(`Consegna «${str(raw?.delivery)}»: scrivi «noi» oppure «ritira».`);
   const addresses:{id?:string;label?:string;address:string}[]=[...(previous?.addresses??[])];
-  for(const a of parseAddressCell(str(raw?.addresses))){
+  for(const a of parseAddressCell(str(raw?.addresses)).filter(a=>!a.address||!placeholder('addresses',a.address))){
    if(!a.address){errors.push(`Indirizzo di consegna «[${a.label}]»: manca l'indirizzo dopo il nome.`);continue;}
    const old=addresses.findIndex(x=>sameAddress(x.address)===sameAddress(a.address));if(old<0)addresses.push(a);else if(a.label&&addresses[old].label!==a.label)addresses[old]={...addresses[old],label:a.label};
   }

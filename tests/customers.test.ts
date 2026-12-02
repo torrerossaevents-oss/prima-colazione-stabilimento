@@ -328,6 +328,40 @@ test('file: intestazioni alternative, colonna ripetuta con le scritte del file, 
   assert.deepEqual([read.rows.length, read.rows[0].code], [1, '7001']);
 });
 
+test('import: un segnaposto in qualsiasi campo non sostituisce mai il valore salvato (errore della riga)', () => {
+  const state = act(initialState(), { type: 'customer.add', customer: { ...customer(), secondaryCode: '3', legalAddress: 'Via Salvata 1', legalCap: '00100', legalCity: 'Città di Prova', legalProvince: 'RM', note: 'nota salvata' } });
+  const cases: [Partial<CustomerRowInput>, RegExp][] = [
+    [{ name: '-' }, /Ragione sociale «-»/], [{ legalAddress: '.' }, /Indirizzo sede legale «\.»/], [{ legalCity: '—' }, /Comune «—»/],
+    [{ note: '–' }, /Note «–»/], [{ name: 'n/a' }, /Ragione sociale «n\/a»/], [{ legalAddress: '0' }, /Indirizzo sede legale «0»/],
+    [{ vatNumber: 'IT-' }, /Partita IVA «IT-»/], [{ legalProvince: 'IT' }, /Provincia «IT»/], [{ legalCity: '​' }, /Comune/],
+    [{ secondaryCode: '--' }, /Codice secondario «--»/], [{ addresses: '-' }, /Indirizzo di consegna «-»/], [{ addresses: '[Bar] n.d.' }, /Indirizzo di consegna «n\.d\.»/],
+    [{ note: 'ND' }, /Note «ND»/],
+  ];
+  for (const [cell, message] of cases) {
+    const plan = planCustomerImport(state, [row({ row: 2, ...cell })]);
+    assert.equal(plan.rows[0].status, 'errore', JSON.stringify(cell));
+    assert.match(plan.rows[0].errors.join(' '), message, JSON.stringify(cell));
+    assert.match(plan.rows[0].errors.join(' '), /Lascia la cella vuota per tenere il valore salvato/);
+  }
+  // Un vero valore con caratteri invisibili si pulisce; il codice secondario 0 è un valore.
+  const clean = planCustomerImport(state, [row({ row: 2, legalCity: '​Città Nuova​', secondaryCode: '0' })]);
+  assert.equal(clean.rows[0].status, 'aggiornato');
+  assert.deepEqual([clean.rows[0].next!.legalCity, clean.rows[0].next!.secondaryCode], ['Città Nuova', '0']);
+});
+
+test('CAP: 00000 non è un CAP; uno 0 numerico in un .xlsx è un errore della cella, non 00000', async () => {
+  assert.throws(() => normalizeCustomer({ ...customer(), legalCap: '00000' }), /00000 non è un CAP/);
+  const wb = new Excel.Workbook();
+  const sheet = wb.addWorksheet('Clienti');
+  sheet.addRow(['codice', 'ragione_sociale', 'sede_legale_cap', 'note']); sheet.addRow(['7001', 'Cliente A PROVA', 0, 0]);
+  const read = await readCustomerFile(new File([new Uint8Array(await wb.xlsx.writeBuffer())], 'clienti-prova.xlsx'));
+  assert.equal(read.rows[0].legalCap, '');
+  assert.match(read.rows[0].issues!.map(i => i.text).join(' '), /sede_legale_cap: la cella contiene 0\. Lasciala vuota/);
+  assert.match(read.rows[0].issues!.map(i => i.text).join(' '), /note: la cella contiene 0/);
+  const state = act(initialState(), { type: 'customer.add', customer: { ...customer(), legalCap: '00100' } });
+  assert.equal(planCustomerImport(state, read.rows).rows[0].status, 'errore');
+});
+
 test('modalità prova: una prova salvata oggi senza clienti li riceve', () => {
   const now = new Date('2026-12-02T09:00:00Z');
   const old = buildTrialState(now); delete old.customers;

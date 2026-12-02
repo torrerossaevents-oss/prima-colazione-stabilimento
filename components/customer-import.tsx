@@ -49,9 +49,10 @@ export default function CustomerImport({ state, busy, disabled, trial, saveError
     try { await downloadCustomerTemplate(); } catch (e) { setLocalError(e instanceof Error ? e.message : 'Download del modello non riuscito.'); }
   }
   const changed = plan ? plan.added + plan.updated : 0;
-  const ready = Boolean(plan && !plan.fileError && !plan.errors && changed > 0);
+  // In prova l'import non parte mai: un file di clienti veri non deve finire nei dati di prova.
+  const ready = Boolean(plan && !plan.fileError && !plan.errors && changed > 0 && !trial);
   async function save() {
-    if (!ready || !file || !plan || lock || disabled) return;
+    if (!ready || !file || !plan || lock || disabled || trial) return;
     const ok = await onAction({ type: 'customer.import', file: file.name, rows: file.data.rows }, `Clienti importati: ${plan.added} ${plan.added === 1 ? 'nuovo' : 'nuovi'}, ${plan.updated} ${plan.updated === 1 ? 'aggiornato' : 'aggiornati'}`);
     if (ok) onClose();
   }

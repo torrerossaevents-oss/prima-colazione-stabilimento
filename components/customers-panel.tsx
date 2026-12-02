@@ -24,7 +24,7 @@ export default function CustomersPanel({ state, canEdit, busy, disabled, saveErr
   /** Apre l'import da file (lo stesso di Configurazione). */
   onImport?: () => void;
   /** La scheda aperta conta come una finestra aperta per i messaggi della pagina. */
-  onDialogChange?: (open: boolean) => void;
+  onDialogChange?: (open: boolean, dirty: boolean) => void;
 }) {
   const customers = state.customers ?? [];
   const [query, setQuery] = useState('');
@@ -37,10 +37,10 @@ export default function CustomersPanel({ state, canEdit, busy, disabled, saveErr
   const counts = { active: customers.filter(c => c.active).length, inactive: customers.filter(c => !c.active).length, all: customers.length };
   const lock = busy || disabled || pending;
   const dirty = Boolean(dialog && (dialog.mode === 'new' ? JSON.stringify(draft) !== JSON.stringify(empty) : selected && JSON.stringify(draft) !== JSON.stringify(draftOf(selected))));
-  useEffect(() => { onDialogChange?.(Boolean(dialog)); }, [dialog, onDialogChange]);
-  useEffect(() => () => onDialogChange?.(false), [onDialogChange]);
+  useEffect(() => { onDialogChange?.(Boolean(dialog), dirty); }, [dialog, dirty, onDialogChange]);
+  useEffect(() => () => onDialogChange?.(false, false), [onDialogChange]);
   function open(mode: 'new' | 'edit' | 'view', c?: Customer) { onClearError?.(); setDraft(c ? draftOf(c) : empty); setDialog({ mode, id: c?.id }); }
-  function close() { if (busy) return; onClearError?.(); setDialog(null); }
+  function close() { if (busy) return; if (dirty && !confirm('Chiudere senza salvare le modifiche?')) return; onClearError?.(); setDialog(null); }
   const closeRef = useRef(close); closeRef.current = close;
   useEffect(() => {
     if (!dialog) return;
@@ -51,7 +51,8 @@ export default function CustomersPanel({ state, canEdit, busy, disabled, saveErr
     (first ?? el)?.focus();
     const focusable = () => Array.from(el?.querySelectorAll<HTMLElement>('button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),a[href]') ?? []);
     const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { closeRef.current(); return; }
+      // Esc della ricerca (Ctrl K) chiude solo la ricerca, non la scheda.
+      if (e.key === 'Escape') { if (!document.querySelector('.palette')) closeRef.current(); return; }
       if (e.key !== 'Tab' || !el) return;
       // Il fuoco resta nella scheda, come nelle altre finestre.
       const items = focusable(); if (!items.length) { e.preventDefault(); el.focus(); return; }

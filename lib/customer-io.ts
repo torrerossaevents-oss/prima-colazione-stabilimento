@@ -92,6 +92,8 @@ export function parseCustomerRows(table: unknown[][]): CustomerFile {
       const value = raw(field);
       if (isEmpty(value)) return '';
       if (typeof value === 'string') return value.trim();
+      // Uno 0 numerico è di solito un CERCA.VERT o un collegamento a una cella vuota: mai un valore da salvare.
+      if (value === 0 && field !== 'secondaryCode') { issues.push({ field, text: `${titleOf(field)}: la cella contiene 0. Lasciala vuota per tenere il valore salvato, oppure scrivi il valore giusto.` }); return ''; }
       if (typeof value === 'number' && Number.isFinite(value)) {
         if (pad) { const text = padded(value, pad); if (text !== String(value)) { if (pad === 5) paddedCap++; else paddedVat++; } return text; }
         if (field === 'code' || field === 'secondaryCode') numericCodes++;

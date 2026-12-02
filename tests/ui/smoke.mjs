@@ -234,9 +234,24 @@ log('inventario iniziale da Excel: modello scaricato, anteprima con errore e lot
   assert.deepEqual(a.addresses.map(x => [x.label ?? '', x.address]), [['', 'Via del Banco 4 (prova)'], ['Bar', 'Piazza Prova 2']], 'gli indirizzi nuovi si aggiungono');
   assert.deepEqual([a.legalCap, b.secondaryCode, b.delivery, b.active], ['00184', '7', 'ritira', true]);
   await page.goto(base + '/#customers'); await page.getByRole('button', { name: 'Secondo cliente PROVA' }).waitFor();
+  // Import pronto, poi la modalità prova dalla ricerca (Ctrl K): la finestra si chiude e niente entra nella prova né sul server.
+  await page.goto(base + '/#settings');
+  await page.getByRole('button', { name: 'Importa clienti' }).click();
+  await imp.locator('input[type=file]').setInputFiles(csv([`9103;;Cliente da non importare PROVA;${vat('9100000003')};;;;;;noi;;`]));
+  await imp.getByRole('button', { name: 'Importa 1 cliente' }).waitFor();
+  await page.keyboard.press('Control+k');
+  await page.getByRole('option', { name: /Attiva la modalità prova/ }).click();
+  await imp.waitFor({ state: 'detached' });
+  await page.goto(base + '/#customers'); await page.getByRole('heading', { name: 'Clienti', level: 1 }).waitFor();
+  await page.getByLabel('Cerca clienti').fill('9103');
+  await page.getByText('Nessun cliente con questi filtri').waitFor();
+  assert.equal(await page.evaluate(() => (localStorage.getItem('prima-colazione-prova-v1') ?? '').includes('9103')), false, 'il file non è nei dati di prova');
+  await page.keyboard.press('Control+k');
+  await page.getByRole('option', { name: /Esci dalla modalità prova/ }).click();
+  assert.equal((await api()).state.customers.some(c => c.code === '9103'), false, 'niente sul server');
   await page.goto(base + '/#settings'); // i passi seguenti partono da Configurazione
 }
-log('anagrafica clienti: nuovo cliente con errore corretto senza perdere i dati, import con anteprima, errore e file corretto; indirizzi aggiunti, niente cancellato');
+log('anagrafica clienti: nuovo cliente con errore corretto senza perdere i dati, import con anteprima, errore e file corretto; indirizzi aggiunti, niente cancellato; con la prova attivata a import pronto niente viene importato');
 // Catalogo delle etichette (solo riferimenti, modelli PROVA inventati): importato in Configurazione, stampa spenta.
 {
   const catalogFile = { etichette: [{ id: 'prova-cornetto', folder: 'PROVA CORNETTI', name: 'CORNETTO PROVA.nlbl', codes: ['00123'], status: 'ok', zplFile: 'PROVA__CORNETTO.zpl', zplSha256: 'a'.repeat(64) }, { id: 'prova-manca', folder: 'PROVA', name: 'MANCA PROVA.nlbl', codes: ['00124'], status: 'manca', warnings: ['nessuna etichetta'] }] };

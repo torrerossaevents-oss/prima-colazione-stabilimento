@@ -73,7 +73,13 @@ codice;cod_secondario;ragione_sociale;partita_iva;codice_fiscale;sede_legale_ind
 
 ### Aggiornamento: mai cancellazioni
 
-Per un cliente già presente, la riga del file aggiorna solo le **celle piene**. Una cella che sembra piena ma non contiene un valore (per esempio «-», «.» o «IT» nella partita IVA) è un errore della riga: per tenere il valore salvato si lascia la cella vuota.
+Per un cliente già presente, la riga del file aggiorna solo le **celle piene**. Una cella che sembra piena ma non contiene un valore è un errore della riga, in **ogni** colonna: per tenere il valore salvato si lascia la cella vuota. Sono segnaposto:
+- una cella senza lettere né cifre («-», «.», «—», «–», «--»);
+- una cella con soli caratteri invisibili;
+- n/a, na, nd, n.d., n/d, e 0 (tranne nel codice secondario, dove 0 è un numero vero);
+- IT o IT- dove non hanno senso: partita IVA, codice fiscale, provincia, CAP, comune e indirizzi.
+
+Uno 0 numerico in un .xlsx (il risultato tipico di un CERCA.VERT o di un collegamento a una cella vuota) è un errore della cella, mai un CAP 00000; e 00000 non è mai un CAP valido.
 
 In pratica:
 - una cella vuota tiene il valore salvato;
