@@ -1276,7 +1276,7 @@ fieldset.field > span { margin-bottom: 2px; }
 .customer-address-row { display: grid; grid-template-columns: minmax(140px, 1fr) minmax(220px, 2fr) auto; gap: 10px; align-items: end; }
 .customer-address-row .field.span-2 { grid-column: auto; }
 @media (max-width: 700px) { .customer-address-row { grid-template-columns: 1fr; } .inventory-import .catalog-import-counts:has(> div:nth-child(4)) { grid-template-columns: repeat(2, 1fr); } }
-@media (pointer: coarse) { .customers-table .customer-name, .customer-address-row .button { min-height: 44px; } }
+@media (pointer: coarse) { .customers-table .customer-name, .customer-address-row .button { min-height: 44px; } .segmented label { min-height: 44px; } }
 .customers-panel > .catalog-section-hint { margin-top: 12px; }
 .customers-table td { overflow-wrap: anywhere; }
 @media (max-width: 1280px) {

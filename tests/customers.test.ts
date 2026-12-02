@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import Excel from 'exceljs';
-import { applyAction, auditGroupOf, initialState, normalizeCustomer, parseAddressCell, planCustomerImport, taxCodeValid, vatNumberValid, validateState, CUSTOMERS_MAX, type Action, type CustomerRowInput, type State } from '../lib/domain.ts';
+import { applyAction, auditGroupOf, customerMatches, initialState, normalizeCustomer, parseAddressCell, planCustomerImport, taxCodeCheckChar, taxCodeValid, vatNumberValid, validateState, CUSTOMERS_MAX, type Action, type CustomerRowInput, type State } from '../lib/domain.ts';
 import { customerWorkbook, parseCustomerCsv, parseCustomerRows, readCustomerFile } from '../lib/customer-io.ts';
 import { buildTrialState, trialTaxCode, trialVat } from '../lib/trial.ts';
 import { canRecord } from '../lib/permissions.ts';
@@ -17,6 +17,19 @@ const CF_P = trialTaxCode('PRVPRV80A41H501');
 const customer = (extra = {}) => ({ code: '7001', name: 'Cliente A PROVA', vatNumber: VAT_A, delivery: 'noi' as const, addresses: [{ label: 'Magazzino', address: 'Via di Prova 1, 00100 Città di Prova' }], ...extra });
 const row = (r: Partial<CustomerRowInput> & { row: number }): CustomerRowInput => ({ code: '7001', name: 'Cliente A PROVA', vatNumber: VAT_A, ...r });
 const importAction = (rows: CustomerRowInput[], file = 'clienti-prova.csv'): Action => ({ type: 'customer.import', file, rows });
+
+test('cifre di controllo: vettori scritti a mano, calcolati a parte (non dal codice provato)', () => {
+  // Esempi di scuola inventati, non persone o aziende vere. Controlli calcolati fuori dal gestionale.
+  assert.equal(taxCodeCheckChar('RSSMRA85T10A562'), 'S');
+  assert.equal(taxCodeCheckChar('RSSMRA85T10A56N'), 'H');
+  assert.equal(taxCodeCheckChar('RSSMRAURTMLARSN'), 'L');
+  assert.equal(taxCodeValid('RSSMRA85T10A562S'), true);
+  assert.equal(taxCodeValid('RSSMRA85T10A562T'), false);
+  // Corpo inventato 9876543210: dispari 9+7+5+3+1 = 25; pari 8→7, 6→3, 4→8, 2→4, 0→0 = 22; 47 → cifra 3.
+  assert.equal(vatNumberValid('98765432103'), true);
+  assert.equal(vatNumberValid('98765432104'), false);
+  assert.equal(trialVat('9876543210'), '98765432103', 'il calcolo della prova coincide con quello a mano');
+});
 
 test('partita IVA: 11 cifre con la cifra di controllo, mai tutte zero', () => {
   for (const v of [VAT_A, VAT_B, VAT_C, trialVat('0123456789')]) assert.ok(vatNumberValid(v), v);
@@ -171,7 +184,7 @@ test('file Excel: modello con colonne Testo; P.IVA e CAP scritti come numero tor
   for (let c = 1; c <= 12; c++) assert.equal(sheet.getColumn(c).numFmt, '@', `colonna ${c} Testo`);
   assert.equal(sheet.getRow(1).getCell(1).value, 'codice');
   const vat0 = trialVat('0000000055');
-  const added = sheet.addRow(['7001', '1', { text: 'Cliente A PROVA', hyperlink: 'https://example.invalid' }, Number(vat0), '', 'Via di Prova 1', 184, 'Città di Prova', 'RM', 'noi', '', new Date(Date.UTC(2026, 11, 2))]);
+  const added = sheet.addRow(['7001', 7, { text: 'Cliente A PROVA', hyperlink: 'https://example.invalid' }, Number(vat0), '', 'Via di Prova 1', 184, 'Città di Prova', 'RM', 'noi', '', new Date(Date.UTC(2026, 11, 2))]);
   added.getCell(12).numFmt = 'dd/mm/yyyy';
   const bytes = new Uint8Array(await template.xlsx.writeBuffer());
   const file = await readCustomerFile(new File([bytes], 'clienti-prova.xlsx'));
@@ -179,6 +192,8 @@ test('file Excel: modello con colonne Testo; P.IVA e CAP scritti come numero tor
   assert.equal(file.rows[0].legalCap, '00184');
   assert.match(file.warnings.join(' '), /partita IVA o codice fiscale scritto come numero/);
   assert.match(file.warnings.join(' '), /CAP scritto come numero/);
+  assert.match(file.warnings.join(' '), /1 codice cliente o secondario scritto come numero/);
+  assert.equal(file.rows[0].secondaryCode, '7');
   assert.equal(file.rows[0].note, '02/12/2026', 'una data nelle note diventa testo');
   assert.match(file.rows[0].issues![0].text, /ragione_sociale: la cella è un collegamento/);
   assert.equal(planCustomerImport(initialState(), file.rows).rows[0].status, 'errore');
@@ -225,10 +240,25 @@ test('backup: i clienti sono nello stato, si esportano e si ripristinano uguali'
     const broken = JSON.parse(JSON.stringify(backup));
     const payload = JSON.parse(broken.data.workspace.payload) as State; payload.customers![0].vatNumber = '12345678901';
     broken.data.workspace.payload = JSON.stringify(payload);
-    const { digestOf, RestoreError } = await import('../lib/server/backup.ts');
+    const { digestOf } = await import('../lib/server/backup.ts');
     broken.digest = await digestOf(broken.data);
     const empty = await sqliteDb();
-    try { setEnv(empty.db); await assert.rejects(restoreBackup(empty.db, broken), (e: unknown) => !(e instanceof RestoreError) || /Partita IVA|cliente/i.test(String((e as Error).message))); }
+    try { setEnv(empty.db); await assert.rejects(restoreBackup(empty.db, broken), /cliente 7001\. Partita IVA 12345678901/); }
     finally { await empty.close(); }
   } finally { await source.close(); await target.close(); }
+});
+
+test('CSV salvato di nuovo da Excel: zeri iniziali persi in P.IVA, codice fiscale di cifre e CAP sono errori della riga', () => {
+  const plan = planCustomerImport(initialState(), [row({ row: 2, code: '7020', vatNumber: '987654321', legalCap: '184' }), row({ row: 3, code: '7021', vatNumber: '', taxCode: '1234567890' })]);
+  assert.match(plan.rows[0].errors.join(' '), /Partita IVA 987654321: 9 cifre invece di 11, zeri iniziali persi: riapri il file originale o usa il modello \.xlsx\./);
+  assert.match(plan.rows[0].errors.join(' '), /CAP 184: 3 cifre invece di 5, zeri iniziali persi/);
+  assert.match(plan.rows[1].errors.join(' '), /Codice fiscale 1234567890: 10 cifre invece di 11/);
+});
+
+test('ricerca: anche «codice/secondario» come nel report di TeamSystem, parole in qualsiasi ordine', () => {
+  const c = { id: 'c1', code: '1234', secondaryCode: '56', name: 'Bar Esempio PROVA', addresses: [{ id: 'a1', label: 'Magazzino', address: 'Via Uno 1' }], active: true };
+  assert.ok(customerMatches(c, '1234/56'));
+  assert.ok(customerMatches(c, 'prova esempio'));
+  assert.ok(customerMatches(c, 'magazzino'));
+  assert.equal(customerMatches(c, '1234/57'), false);
 });

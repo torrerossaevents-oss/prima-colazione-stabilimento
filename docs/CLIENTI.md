@@ -57,11 +57,12 @@ Con «Scarica il modello Excel» si scarica il modello: tutte le colonne sono Te
 codice;cod_secondario;ragione_sociale;partita_iva;codice_fiscale;sede_legale_indirizzo;sede_legale_cap;sede_legale_comune;sede_legale_prov;consegna;indirizzo_consegna;note
 ```
 
-- Obbligatorie: `codice` e, per un cliente nuovo, `ragione_sociale`. Le altre colonne possono mancare.
+- Le colonne `codice` e `ragione_sociale` devono esserci sempre. La cella `ragione_sociale` è obbligatoria per un cliente nuovo; per un cliente già presente una cella vuota tiene il nome salvato. Le altre colonne possono mancare.
 - Nel `codice` si può scrivere anche «1234/56»: il gestionale lo divide da solo in codice 1234 e codice secondario 56.
 - `consegna`: «noi» oppure «ritira» (maiuscole e minuscole non contano). Vuota vuol dire non indicata, oppure, per un cliente già presente, invariata.
 - `indirizzo_consegna`: più indirizzi si separano con « | ». Un nome facoltativo va tra parentesi quadre all'inizio, per esempio `[Magazzino] Via di Prova 1, 00100 Città | [Bar] Piazza Prova 2`.
-- Partita IVA, codice fiscale e CAP scritti da Excel come numeri riprendono da soli gli zeri iniziali, con un avviso.
+- Nel file **.xlsx**, partita IVA, codice fiscale e CAP che Excel ha salvato come numeri riprendono da soli gli zeri iniziali, con un avviso (da controllare nelle colonne «P.IVA / Cod. fiscale» e «CAP» dell'anteprima). Un codice cliente o secondario salvato come numero ha solo un avviso: gli zeri persi non si possono indovinare.
+- In un **CSV** salvato di nuovo da Excel gli zeri iniziali sono già persi: una partita IVA, un codice fiscale di cifre o un CAP con meno cifre è un errore della riga, «zeri iniziali persi: riapri il file originale o usa il modello .xlsx».
 - Una data in `note` diventa testo gg/mm/aaaa. Una data, un collegamento o un errore di Excel nelle altre colonne è un errore di quella riga.
 - Le colonne che non si riconoscono vengono ignorate, con un avviso.
 - Le formule non vengono eseguite: si usa il valore salvato nel file.

@@ -93,7 +93,7 @@ export function parseCustomerRows(table: unknown[][]): CustomerFile {
       if (typeof value === 'string') return value.trim();
       if (typeof value === 'number' && Number.isFinite(value)) {
         if (pad) { const text = padded(value, pad); if (text !== String(value)) { if (pad === 5) paddedCap++; else paddedVat++; } return text; }
-        if (field === 'code') numericCodes++;
+        if (field === 'code' || field === 'secondaryCode') numericCodes++;
         return String(value);
       }
       if (field === 'note' && value instanceof Date && Number.isFinite(value.getTime())) return `${String(value.getUTCDate()).padStart(2, '0')}/${String(value.getUTCMonth() + 1).padStart(2, '0')}/${value.getUTCFullYear()}`;
@@ -110,9 +110,9 @@ export function parseCustomerRows(table: unknown[][]): CustomerFile {
   }
   if (!rows.length) throw new Error('Il file non contiene clienti. Compila almeno una riga del modello, dalla riga 2.');
   if (rows.length > CUSTOMER_IMPORT_MAX_ROWS) throw new Error(`Il file contiene ${rows.length} righe: al massimo ${CUSTOMER_IMPORT_MAX_ROWS} clienti per file.`);
-  if (paddedVat) warnings.push(`${paddedVat} ${paddedVat === 1 ? 'partita IVA o codice fiscale scritto' : 'partite IVA o codici fiscali scritti'} come numero: rimessi gli zeri iniziali (11 cifre). Controlla nell’anteprima.`);
-  if (paddedCap) warnings.push(`${paddedCap} ${paddedCap === 1 ? 'CAP scritto' : 'CAP scritti'} come numero: rimessi gli zeri iniziali (5 cifre).`);
-  if (numericCodes) warnings.push(`${numericCodes} ${numericCodes === 1 ? 'codice cliente scritto' : 'codici cliente scritti'} come numero: se in TeamSystem hanno zeri iniziali, scrivili come testo (nel modello la colonna è già Testo).`);
+  if (paddedVat) warnings.push(`${paddedVat} ${paddedVat === 1 ? 'partita IVA o codice fiscale scritto' : 'partite IVA o codici fiscali scritti'} come numero: rimessi gli zeri iniziali (11 cifre). Controlla la colonna «P.IVA / Cod. fiscale» dell’anteprima.`);
+  if (paddedCap) warnings.push(`${paddedCap} ${paddedCap === 1 ? 'CAP scritto' : 'CAP scritti'} come numero: rimessi gli zeri iniziali (5 cifre). Controlla la colonna «CAP» dell’anteprima.`);
+  if (numericCodes) warnings.push(`${numericCodes} ${numericCodes === 1 ? 'codice cliente o secondario scritto' : 'codici cliente o secondari scritti'} come numero: se in TeamSystem hanno zeri iniziali, Excel li ha tolti; scrivili come testo (nel modello le colonne sono già Testo).`);
   return { rows, warnings };
 }
 
@@ -162,7 +162,7 @@ export async function customerWorkbook(): Promise<Uint8Array> {
     ['Anagrafica clienti', 'Una riga per cliente, dalla riga 2 del foglio Clienti. Si può salvare anche come CSV con il punto e virgola.'],
     ['codice', 'Obbligatorio. Il codice di TeamSystem, il numero PRIMA della barra nel report «Progressivi IVA clienti per elenchi». È la chiave: una riga con un codice già presente aggiorna quel cliente.'],
     ['cod_secondario', 'Il numero DOPO la barra. Si conserva soltanto. Se nel codice scrivi «1234/56», il gestionale lo divide da solo.'],
-    ['ragione_sociale', 'Obbligatoria per un cliente nuovo.'],
+    ['ragione_sociale', 'La colonna deve esserci sempre. Per un cliente nuovo la cella è obbligatoria; per uno già presente una cella vuota tiene il nome salvato.'],
     ['partita_iva', '11 cifre, controllate con la cifra di controllo. Il prefisso IT si toglie da solo.'],
     ['codice_fiscale', '16 caratteri (anche per una ditta individuale) oppure 11 cifre. Controllato con il carattere di controllo.'],
     ['sede_legale_…', 'Indirizzo, CAP (5 cifre), comune e provincia (2 lettere) della sede legale.'],

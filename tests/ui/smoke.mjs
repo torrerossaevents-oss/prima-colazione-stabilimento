@@ -220,7 +220,7 @@ log('inventario iniziale da Excel: modello scaricato, anteprima con errore e lot
   const input = imp.locator('input[type=file]');
   await input.setInputFiles(csv([`9101;1;Cliente UI PROVA;;;Via di Prova 9;184;Città di Prova;RM;noi;[Bar] Piazza Prova 2;`, `9102/7;;Secondo cliente PROVA;${vat('9100000002')};;;;;;ritira;;`]));
   await imp.getByText('1 riga ha un errore').waitFor();
-  await imp.getByText('CAP 184: servono 5 cifre.', { exact: false }).waitFor();
+  await imp.getByText('CAP 184: 3 cifre invece di 5, zeri iniziali persi', { exact: false }).waitFor();
   assert.equal(await imp.getByRole('button', { name: /^Importa/ }).isDisabled(), true, 'con un errore non si importa niente');
   await input.setInputFiles(csv([`9101;1;Cliente UI PROVA;;;Via di Prova 9;00184;Città di Prova;RM;noi;[Bar] Piazza Prova 2;`, `9102/7;;Secondo cliente PROVA;${vat('9100000002')};;;;;;ritira;;`]));
   await imp.getByRole('button', { name: 'Importa 2 clienti' }).waitFor();

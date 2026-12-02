@@ -695,7 +695,7 @@ export function activeCustomers(state:State):Customer[]{return (state.customers?
 /** Ricerca per codice, ragione sociale, P.IVA, codice fiscale, comune o indirizzo: tutte le parole devono comparire. */
 export function customerMatches(c:Customer,query:string):boolean{
  const words=query.trim().toLocaleLowerCase('it').split(/\s+/).filter(Boolean);if(!words.length)return true;
- const hay=[c.code,c.secondaryCode,c.name,c.vatNumber,c.taxCode,c.legalCity,c.legalProvince,...c.addresses.map(a=>`${a.label??''} ${a.address}`)].filter(Boolean).join(' ').toLocaleLowerCase('it');
+ const hay=[c.code,c.secondaryCode,c.secondaryCode?`${c.code}/${c.secondaryCode}`:'',c.name,c.vatNumber,c.taxCode,c.legalCity,c.legalProvince,...c.addresses.map(a=>`${a.label??''} ${a.address}`)].filter(Boolean).join(' ').toLocaleLowerCase('it');
  return words.every(w=>hay.includes(w));
 }
 /** Testo di un indirizzo di consegna per elenchi e documenti. */
@@ -735,6 +735,12 @@ export function planCustomerImport(state:State,input:unknown):CustomerImportPlan
   if(deliveryText&&!delivery)errors.push(`Consegna «${str(raw?.delivery)}»: scrivi «noi» oppure «ritira».`);
   const addresses:{id?:string;label?:string;address:string}[]=[...(previous?.addresses??[])];
   for(const a of parseAddressCell(str(raw?.addresses))){const old=addresses.findIndex(x=>sameAddress(x.address)===sameAddress(a.address));if(old<0)addresses.push(a);else if(a.label&&addresses[old].label!==a.label)addresses[old]={...addresses[old],label:a.label};}
+  // Un CSV salvato di nuovo da Excel perde gli zeri iniziali: lo dice la riga, invece del solo «servono 11 cifre».
+  const lost='zeri iniziali persi: riapri il file originale o usa il modello .xlsx';
+  const vatText=normalizeVatNumber(str(raw?.vatNumber)),taxText=normalizeTaxCode(str(raw?.taxCode)),capText=str(raw?.legalCap);
+  if(/^\d{1,10}$/.test(vatText))errors.push(`Partita IVA ${vatText}: ${vatText.length} cifre invece di 11, ${lost}.`);
+  if(/^\d{1,10}$/.test(taxText))errors.push(`Codice fiscale ${taxText}: ${taxText.length} cifre invece di 11, ${lost}.`);
+  if(/^\d{1,4}$/.test(capText))errors.push(`CAP ${capText}: ${capText.length} cifre invece di 5, ${lost}.`);
   const next:CustomerInput={code,secondaryCode:secondary||previous?.secondaryCode||'',name:pick('name'),vatNumber:pick('vatNumber'),taxCode:pick('taxCode'),legalAddress:pick('legalAddress'),legalCap:pick('legalCap'),legalCity:pick('legalCity'),legalProvince:pick('legalProvince'),delivery:delivery??'',addresses,note:pick('note')};
   let normalized:ReturnType<typeof normalizeCustomer>|undefined;
   if(!errors.length){try{normalized=normalizeCustomer(next);}catch(e){if(e instanceof DomainError)errors.push(e.message);else throw e;}}

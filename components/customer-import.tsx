@@ -78,8 +78,8 @@ export default function CustomerImport({ state, busy, disabled, trial, saveError
             {warned > 0 && <li>{warned === 1 ? '1 riga ha un avviso' : `${warned} righe hanno un avviso`} (per esempio P.IVA e codice fiscale mancanti, o consegna non indicata): si importa lo stesso, da completare dopo.</li>}
           </ul></div>}
           <div className="catalog-import-preview-head"><h3>Anteprima</h3><span>{shown.length} di {rows.length} righe</span></div>
-          <div className="catalog-import-preview"><table className="catalog-table inventory-table"><thead><tr><th>Riga</th><th>Codice</th><th>Ragione sociale</th><th>Esito</th></tr></thead><tbody>{shown.map(r => <tr key={r.row}>
-            <td>{r.row}</td><td className="mono">{r.code || '—'}</td><td>{r.name || '—'}</td>
+          <div className="catalog-import-preview"><table className="catalog-table inventory-table"><thead><tr><th>Riga</th><th>Codice</th><th>Ragione sociale</th><th>P.IVA / Cod. fiscale</th><th>CAP</th><th>Esito</th></tr></thead><tbody>{shown.map(r => <tr key={r.row}>
+            <td>{r.row}</td><td className="mono">{r.code || '—'}</td><td>{r.name || '—'}</td><td className="mono">{r.next ? <>{r.next.vatNumber || '—'}{r.next.taxCode && r.next.taxCode !== r.next.vatNumber && <small>{r.next.taxCode}</small>}</> : '—'}</td><td className="mono">{r.next?.legalCap || '—'}</td>
             <td><span className={'row-flag ' + statusTone[r.status]}>{statusNames[r.status]}</span>{r.errors.length > 0 && <span className="inventory-row-error"> {r.errors.join(' ')}</span>}{r.status === 'aggiornato' && <small>Cambia: {r.changes.join(', ')}</small>}{r.status !== 'errore' && r.warnings.map((w, i) => <small key={i}>{w}</small>)}</td>
           </tr>)}</tbody></table></div>
           {shown.length < rows.length && <button type="button" className="text-button catalog-show-all" onClick={() => setShowAll(true)}>Mostra tutte le {rows.length} righe</button>}
