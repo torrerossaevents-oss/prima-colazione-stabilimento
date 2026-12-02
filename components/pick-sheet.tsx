@@ -5,10 +5,9 @@
  */
 import { Fragment } from 'react';
 import type { Order, State } from '../lib/domain';
-import { fitPt, PICK_OLDER_PER_PAGE, pickDelivery, pickList, pickPages, shortOrderId, type OlderLot, type PickList, type PickRow } from '../lib/pick-list';
+import { fitPt, PICK_OLDER_PER_PAGE, pickDateText, pickDelivery, pickList, pickPages, shortOrderId, type OlderLot, type PickList, type PickRow } from '../lib/pick-list';
 
 const n = (v: number) => new Intl.NumberFormat('it-IT').format(v);
-const longDay = (d: string) => new Intl.DateTimeFormat('it-IT', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Rome' }).format(new Date(d + 'T12:00:00Z'));
 const stamp = (iso: string) => new Intl.DateTimeFormat('it-IT', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Rome' }).format(new Date(iso)).replace(', ', ' alle ');
 /** Colonne della riga grande (mm): codice, lotto e quantità stanno sempre su una riga, con il carattere che scende se serve. */
 const COL = { code: 42, lot: 42, qty: 37 } as const;
@@ -57,7 +56,7 @@ function Head({ order, list, copy, printedAt, page, pages }: { order: Order; lis
     <div className="pick-head-top"><span className="pick-customer">{order.customer}</span><span className="pick-copy">{copy}</span></div>
     <div className="pick-delivery">{pickDelivery(order)}</div>
     <div className="pick-head-info">
-      <span>{longDay(order.date)}</span>
+      <span>{pickDateText(order)}</span>
       <span>Ordine {shortOrderId(order.id)}</span>
       <span>{n(list.totalRows)} {list.totalRows === 1 ? 'riga' : 'righe'} · {cartonsText(list)}</span>
       <span>Stampato il {stamp(printedAt)}</span>
@@ -120,7 +119,7 @@ export function OrderSign({ order }: { order: Order }) {
     <p className="sign-id">ORDINE {shortOrderId(order.id)}</p>
     <p className="sign-customer">{order.customer}</p>
     <p className="sign-delivery">{pickDelivery(order)}</p>
-    <p className="sign-day">{longDay(order.date)}</p>
+    <p className="sign-day">{pickDateText(order)}</p>
     <p className="sign-line">PEDANA<span className="pick-line"/>DI<span className="pick-line"/></p>
     <p className="sign-line">CARTONI SU QUESTA PEDANA<span className="pick-line"/></p>
     <p className="sign-line">PRONTO alle<span className="pick-line"/>firma<span className="pick-line wide"/></p>

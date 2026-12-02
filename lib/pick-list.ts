@@ -53,6 +53,29 @@ export const shortOrderId = (id: string) => id.slice(0, 8).toUpperCase();
  */
 export function pickDelivery(order: Order): string { return order.destination; }
 
+/**
+ * Data dell'ordine (decisione di Teo: «Data consigliata», facoltativa; il giorno vero lo sceglie il magazziniere).
+ * Letta così compila sia con `date` obbligatoria sia con `date` facoltativa.
+ */
+export function orderDate(order: Order): string | undefined {
+  const value = (order as { date?: unknown }).date;
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : undefined;
+}
+/** Testo della data sul foglio e sul cartello: «Data consigliata: gg/mm» oppure «Senza data». */
+export function pickDateText(order: Order): string {
+  const day = orderDate(order);
+  return day ? `Data consigliata: ${day.slice(8, 10)}/${day.slice(5, 7)}` : 'Senza data';
+}
+/**
+ * Ordini di «Stampa fogli di oggi, domani e senza data»: da preparare, con data fino a domani (anche in ritardo)
+ * oppure senza data. Prima quelli con la data (dalla più vicina), poi quelli senza; a parità per cliente.
+ */
+export function pickBatch(orders: Order[], tomorrow: string): Order[] {
+  const key = (o: Order) => orderDate(o) ?? '9999-12-31';
+  return orders.filter(o => o.status === 'reserved' && (!orderDate(o) || orderDate(o)! <= tomorrow))
+    .sort((a, b) => key(a).localeCompare(key(b)) || a.customer.localeCompare(b.customer, 'it'));
+}
+
 const isCrt = (unit: string) => unit.trim().toUpperCase() === 'CRT';
 const cmp = (a: string, b: string) => a.localeCompare(b, 'it', { numeric: true, sensitivity: 'base' });
 const open = (line: Order['lines'][number]) => line.quantity - line.shipped;

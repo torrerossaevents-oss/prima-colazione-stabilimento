@@ -12,7 +12,15 @@ import { mkdirSync } from 'node:fs';
 const { chromium } = createRequire(import.meta.url)('playwright');
 const base = process.argv[2] || 'http://localhost:5173'; const out = process.argv[3] || 'foglio-stampa-output'; mkdirSync(out, { recursive: true });
 const api = async () => (await (await fetch(base + '/api/workspace')).json());
-const post = async action => { const { version } = await api(); const res = await fetch(base + '/api/workspace', { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ action, expectedVersion: version, requestId: 'campione-' + crypto.randomUUID() }) }); assert.equal(res.status, 200, await res.text()); };
+// Con il server di sviluppo appena avviato una richiesta può arrivare due volte: un 409 si riprova con la versione nuova.
+const post = async action => {
+  for (let attempt = 0; ; attempt++) {
+    const { version } = await api();
+    const res = await fetch(base + '/api/workspace', { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ action, expectedVersion: version, requestId: 'campione-' + crypto.randomUUID() }) });
+    if (res.status === 409 && attempt < 3) continue;
+    assert.equal(res.status, 200, await res.text()); return;
+  }
+};
 assert.equal((await api()).version, 0, 'database di prova vuoto');
 
 const names = ['Cornetto vuoto PROVA', 'Cornetto albicocca PROVA', 'Treccia crema PROVA', 'Girella cacao PROVA', 'Fagottino mela PROVA', 'Saccottino PROVA', 'Ciambella fritta PROVA', 'Lunetta crema PROVA', 'Biscotto burro PROVA', 'Crostatina PROVA'];

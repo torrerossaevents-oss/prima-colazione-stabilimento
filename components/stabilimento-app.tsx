@@ -8,6 +8,7 @@ import OrdersPanel, { OrderCard, type OrderFilter } from './orders-panel';
 import ProductionSettings from './production-settings';
 import LabelCatalog from './label-catalog';
 import PickPrint from './pick-sheet';
+import { pickBatch } from '../lib/pick-list';
 import { canRecord, canUse, roleNames, type Role } from '../lib/permissions';
 import { initialState, applyAction, allocateFefo, productByScan, productionLot, productionLotDay, PRODUCTION_LOT_FORMAT, productionExpiry, todayLotFor, previousLotFor, labelsFor, LABEL_PRINTABLE, productionArea, DEFAULT_SHELF_LIFE_MONTHS, activeSession, stockIndex, expiringLots, todayRome, addDays, isAuditContinuation, safeSlice, type State, type Action, type Audit } from '../lib/domain';
 import { useLiveCount } from './live-count';
@@ -661,11 +662,10 @@ export default function StabilimentoApp() {
     // First to expire first (FEFO); lots without expiry last.
     const filteredLots = state.lots.filter(l => { if (lotFilter !== 'all' && !lotState(l)[lotFilter]) return false; if (areaFilter && l.area !== areaFilter) return false; const hay = (product(l.productId)?.name + ' ' + product(l.productId)?.code + ' ' + l.code + ' ' + l.area).toLocaleLowerCase('it'); return words.every(w => hay.includes(w)); }).sort((a, b) => (a.expiry || '9999-99-99').localeCompare(b.expiry || '9999-99-99') || a.code.localeCompare(b.code));
     const printPick = (kind: 'sheet' | 'sign', ids: string[]) => { if (ids.length) setPickJob({ kind, ids, at: new Date(now).toISOString() }); };
-    /** «Stampa fogli di oggi e domani»: ordini da preparare con consegna fino a domani (anche in ritardo); chiede prima di ristampare. */
+    /** «Stampa fogli di oggi, domani e senza data»: ordini da preparare con data fino a domani (anche in ritardo) o senza data; chiede prima di ristampare. */
     function printDueSheets() {
-        const until = addDays(today, 1);
-        const due = state.orders.filter(o => o.status === 'reserved' && o.date <= until).sort((a, b) => a.date.localeCompare(b.date) || a.customer.localeCompare(b.customer, 'it'));
-        if (!due.length) { setToast('Nessun ordine da preparare per oggi e domani.'); return; }
+        const due = pickBatch(state.orders, addDays(today, 1));
+        if (!due.length) { setToast('Nessun ordine da preparare per oggi, domani o senza data.'); return; }
         const fresh = due.filter(o => !pickPrinted[o.id]);
         let ids = fresh.map(o => o.id);
         const old = due.length - fresh.length;

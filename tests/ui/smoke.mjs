@@ -70,7 +70,7 @@ await page.getByRole('button', { name: 'Foglio di preparazione' }).click();
 await page.waitForFunction(() => window.__prints === 1);
 assert.ok(await page.evaluate(() => document.body.classList.contains('printing-pick')), 'pagina pronta per la stampa del foglio');
 const pickText = await page.locator('.pick-print').textContent();
-for (const t of ['COPIA CELLA', 'COPIA UFFICIO', 'Cliente fittizio', 'Destinazione fittizia', 'pag. 1 di 1', 'riga 1 di 1', 'SCADE PRIMA', 'SCADE IL 31/12/2099', 'CERCA IL LOTTO CHE SCADE PRIMA', 'IL LOTTO LO DECIDE IL FOGLIO', 'Controllo finale', '30 CRT'])
+for (const t of ['Data consigliata: ', 'COPIA CELLA', 'COPIA UFFICIO', 'Cliente fittizio', 'Destinazione fittizia', 'pag. 1 di 1', 'riga 1 di 1', 'SCADE PRIMA', 'SCADE IL 31/12/2099', 'CERCA IL LOTTO CHE SCADE PRIMA', 'IL LOTTO LO DECIDE IL FOGLIO', 'Controllo finale', '30 CRT'])
   assert.ok(pickText.includes(t), `foglio di preparazione: «${t}»`);
 assert.equal(await page.locator('.pick-print .pick-page').count(), 2, 'una pagina per copia');
 await page.emulateMedia({ media: 'print' });
@@ -934,21 +934,21 @@ await page.getByRole('button', { name: 'Giorno precedente' }).click();
 await page.getByRole('group', { name: 'Tipo di operazione' }).getByRole('button', { name: 'Produzione' }).click();
 assert.match(await page.locator('.history-day-head').first().innerText(), /^Ieri/);
 await page.screenshot({ path: `${out}/storico-prova.png` });
-// In prova: «Stampa fogli di oggi e domani» stampa l'ordine di prova di domani; la seconda volta chiede se ristampare.
+// In prova: «Stampa fogli di oggi, domani e senza data» stampa l'ordine di prova di domani; la seconda volta chiede se ristampare.
 await page.goto(base + '/#orders');
 await page.evaluate(() => { window.__prints = 0; window.print = () => { window.__prints++; }; });
-await page.getByRole('button', { name: 'Stampa fogli di oggi e domani' }).click();
+await page.getByRole('button', { name: 'Stampa fogli di oggi, domani e senza data' }).click();
 await page.waitForFunction(() => window.__prints === 1);
 assert.match(await page.locator('.pick-print').textContent(), /Pasticceria Sole PROVA.*COPIA CELLA.*COPIA UFFICIO/s);
 await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
 await page.locator('.pick-print').waitFor({ state: 'detached' });
 let againMessage = '';
 page.once('dialog', d => { againMessage = d.message(); void d.dismiss(); });
-await page.getByRole('button', { name: 'Stampa fogli di oggi e domani' }).click();
+await page.getByRole('button', { name: 'Stampa fogli di oggi, domani e senza data' }).click();
 await page.waitForTimeout(300);
 assert.match(againMessage, /già il foglio stampato/);
 assert.equal(await page.evaluate(() => window.__prints), 1, 'annullando la ristampa non si stampa niente');
-log('modalità prova: fogli di oggi e domani stampati, ristampa solo su richiesta');
+log('modalità prova: fogli di oggi, domani e senza data stampati, ristampa solo su richiesta');
 await page.getByRole('button', { name: 'Esci dalla prova' }).first().click(); await page.getByText('Archivio connesso').first().waitFor();
 page.off('request', countPosts);
 assert.equal(trialPosts, 0, 'nessuna scrittura verso il server durante la prova'); assert.equal((await api()).version, versionBefore);

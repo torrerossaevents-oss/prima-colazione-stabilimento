@@ -6,7 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applyAction, initialState, labelExpiryText, productionExpiry, type Action, type Context, type LabelTemplate, type Lot, type Order, type Product, type State } from '../lib/domain.ts';
-import { fitPt, pickList, pickPages, PICK_ROWS_LAST_PAGE, PICK_ROWS_PER_PAGE } from '../lib/pick-list.ts';
+import { fitPt, orderDate, pickBatch, pickDateText, pickList, pickPages, PICK_ROWS_LAST_PAGE, PICK_ROWS_PER_PAGE } from '../lib/pick-list.ts';
 
 const TODAY = '2026-12-02';
 let seq = 0;
@@ -206,4 +206,24 @@ test('carattere della riga grande: mai a capo, scende fino a circa 24 pt per 8 c
   assert.ok(fitPt('T04/PAXY', 42) >= 24);
   assert.ok(fitPt('120 CRT', 37) >= 24);
   assert.equal(fitPt('UN-LOTTO-MOLTO-LUNGO-PROVA', 42), 14, 'mai sotto il minimo');
+});
+
+/** Ordine senza data (decisione di Teo: la data diventa facoltativa, «Data consigliata»). */
+const undated = (o: Order): Order => { const copy: Partial<Order> = { ...o }; delete copy.date; return copy as Order; };
+
+test('data dell’ordine: «Data consigliata: gg/mm» oppure «Senza data»', () => {
+  const s = base();
+  assert.equal(pickDateText(s.orders[0]), 'Data consigliata: 02/12');
+  const none = undated(s.orders[0]);
+  assert.equal(orderDate(none), undefined);
+  assert.equal(pickDateText(none), 'Senza data');
+  assert.equal(pickDateText({ ...s.orders[0], date: '' }), 'Senza data', 'data vuota');
+  assert.equal(pickList(s, none, TODAY).rows.length, 4, 'il foglio funziona anche senza data');
+});
+
+test('«Stampa fogli di oggi, domani e senza data»: da preparare fino a domani o senza data', () => {
+  const s = base();
+  const at = (id: string, date: string | undefined, status: Order['status'] = 'reserved') => { const o = { ...order(id, [['a1', 1]], status), customer: 'Cliente ' + id }; return date ? { ...o, date } : undated(o); };
+  const orders = [at('late', '2026-11-30'), at('today', TODAY), at('tomorrow', '2026-12-03'), at('later', '2026-12-04'), at('nodate', undefined), at('ready', TODAY, 'prepared'), at('ready-nodate', undefined, 'prepared')];
+  assert.deepEqual(pickBatch(orders, '2026-12-03').map(o => o.id), ['late', 'today', 'tomorrow', 'nodate'], 'prima con la data (dalla più vicina), poi senza data');
 });
