@@ -543,6 +543,28 @@ Note del registro, stessi giorni:
 - mai `wrangler deploy` a mano fuori dallo script: il codice nuovo senza la `0003` risponde 500;
 - nel log di Actions si controlla che «0003_audit_continuazioni» risulti applicata.
 
+## Clienti: anagrafica e import (02/12/2026)
+
+Richiesta di Teo dal PC reparto (02/12/2026), **da confermare da Teo**. Questa è la PR 1: anagrafica, pagina «Clienti» e import. La consegna o il ritiro nel nuovo ordine arriva con la PR 2; finché non c'è, l'ordine non cambia. Dettagli in `docs/CLIENTI.md`.
+- **Dove stanno i dati.** Nello stato operativo, in `state.customers`: niente migrazione. Il backup completo li contiene e `validateState` li controlla anche nel ripristino.
+  - Limiti: 300 clienti, 5 indirizzi di consegna per cliente, 300 righe per file.
+  - I clienti non si archiviano.
+- **Campi.** Codice di TeamSystem (unico, chiave), codice secondario, ragione sociale, partita IVA, codice fiscale, sede legale (indirizzo, CAP, comune, provincia), consegna abituale (`noi`, `ritira` o non indicata), indirizzi di consegna con un nome facoltativo, note, attivo sì/no.
+- **Controlli in `lib/domain.ts`.** `normalizeCustomer` (scheda, import, stato), `vatNumberValid` e `taxCodeValid`:
+  - partita IVA con la cifra di controllo;
+  - codice fiscale di 16 caratteri con il carattere di controllo, oppure 11 cifre;
+  - CAP di 5 cifre e provincia di 2 lettere.
+  - **Partita IVA e codice fiscale possono mancare tutti e due**: «da completare», per un cliente aggiunto al volo. Scelta da confermare con Teo.
+- **Azioni.** `customer.add`, `customer.update`, `customer.active` e `customer.import`. Sono solo dell'amministrazione e stanno nel gruppo «Ordini» dello storico.
+  - `customer.import`: tutte le righe o nessuna, per codice. Una cella vuota tiene il valore salvato e gli indirizzi si aggiungono. Non cancella e non disattiva mai nessun cliente.
+  - L'anteprima e il server usano la stessa `planCustomerImport`.
+- **Interfaccia.** Pagina «Clienti» nel menu: ricerca, filtri attivi e disattivati, scheda con modifica, indirizzi e disattivazione. Import da CSV (`;`) o `.xlsx` in Configurazione e nella pagina, con modello scaricabile e anteprima (nuovi, aggiornati, già uguali, errori).
+- **Modalità prova.** Quattro clienti inventati con «PROVA» nel nome; uno è disattivato. Partita IVA e codice fiscale sono calcolati, non di aziende o persone vere.
+- **Privacy.** Repository pubblico: nessun dato vero dei clienti in codice, test, documenti o PR.
+- **Prove.**
+  - `tests/customers.test.ts`: controlli, azioni, permessi, import (nuovi, aggiornati, mai cancellazioni, errori per riga, limite), lettura CSV ed Excel, stato e backup esportato e ripristinato.
+  - `tests/ui/smoke.mjs`: nuovo cliente con un errore corretto senza perdere i dati, import con un errore e poi con il file corretto.
+
 ## Prossimo passo
 
 1. **Prova finale E5, il resto.** Sul PC del reparto è installato il ponte 1.4.6, ZIP SHA-256 `FBB071E3E1D5D33EE1D8F236779B72907CEF77435BA3968E17A2075B943F2B55` (verificato dal PC il 29/11/2026 sul main 91c1f12 e 067eb2f e online). La parte 1 di E5 è fatta il 30/11/2026 (vedi «Prova finale E5, parte 1»): il passo 9 a Zebra accesa è FALLITO, e la stampa automatica è accesa in produzione per scelta di Teo. Il resto di E5 si fa con il ponte 1.4.8 (C1 se Teo lo approva, regola degli stati F13 rifatta), con la data da decidere con Teo: prove della coda del passo 2, passo 6 (con PROVA8, PROVA9 e IDENT. lungo su 245 e 243), passi 7 e 7a, passo 9 a Zebra accesa (con cambio di IDENT. e conteggio a mano). Fino ad allora vale lo ZIP 1.4.6 qui sopra, o una versione successiva verificata dal PC; si segue `docs/ETICHETTE-ZEBRA.md`, «Prova finale (E5)», con Teo presente e le sue decisioni scritte prima dei passi indicati. Non più la 1.4.5 (`E10CB225…`, sostituita dalla 1.4.6); mai la 1.4.4 (`056E612F…`), gli altri ZIP 1.4.5 della PR 36 (`3DC19FE6…`), lo ZIP 1.4.6 della testa d13bbcf (`CB6D7358…`) o quello della testa b4a9cbc (`0173B278…`).

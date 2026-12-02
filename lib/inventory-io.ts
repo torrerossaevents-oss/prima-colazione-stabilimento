@@ -71,7 +71,7 @@ export function inventoryDay(value: unknown): string {
   return `${y}-${pad(m)}-${pad(d)}`;
 }
 /** Che cosa c'è in una cella che non è un valore semplice (per il messaggio della riga). */
-function oddCell(value: unknown): string {
+export function oddCell(value: unknown): string {
   if (value === FORMULA_WITHOUT_VALUE) return 'la formula non ha un valore salvato utilizzabile: apri il file in Excel, ricalcola e salva, oppure incolla i valori';
   if (value instanceof Date) return 'la cella è una data: scrivi il valore come testo';
   if (value && typeof value === 'object' && 'error' in value) return `la cella contiene un errore di Excel (${String((value as { error: unknown }).error)}): correggila`;
@@ -146,11 +146,11 @@ function cellValue(value: CellValue): unknown {
   }
   return simpleExcelValue(value);
 }
-function sheetTable(sheet: Worksheet): { table: unknown[][]; formulas: number } {
+export function sheetTable(sheet: Worksheet, maxRows = MAX_SHEET_ROWS, maxColumns = MAX_COLUMNS): { table: unknown[][]; formulas: number } {
   let lastRow = 0, lastColumn = 0;
   sheet.eachRow((row, rowNumber) => row.eachCell((cell, column) => { if (isFormulaCell(cell.value) || !isEmpty(simpleExcelValue(cell.value as CellValue))) { lastRow = rowNumber; lastColumn = Math.max(lastColumn, column); } }));
-  if (lastRow > MAX_SHEET_ROWS) throw new Error(`Il foglio «${sheet.name}» ha ${lastRow} righe: il limite è ${MAX_SHEET_ROWS}.`);
-  if (lastColumn > MAX_COLUMNS) throw new Error(`Il foglio «${sheet.name}» ha ${lastColumn} colonne: il limite è ${MAX_COLUMNS}.`);
+  if (lastRow > maxRows) throw new Error(`Il foglio «${sheet.name}» ha ${lastRow} righe: il limite è ${maxRows}.`);
+  if (lastColumn > maxColumns) throw new Error(`Il foglio «${sheet.name}» ha ${lastColumn} colonne: il limite è ${maxColumns}.`);
   const rows: unknown[][] = [];
   let formulas = 0;
   for (let r = 1; r <= lastRow; r++) {

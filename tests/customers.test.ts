@@ -1,0 +1,234 @@
+/** Anagrafica clienti: controlli, azioni, import, lettura del file e backup. Solo clienti inventati, con «PROVA» nel nome. */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import Excel from 'exceljs';
+import { applyAction, auditGroupOf, initialState, normalizeCustomer, parseAddressCell, planCustomerImport, taxCodeValid, vatNumberValid, validateState, CUSTOMERS_MAX, type Action, type CustomerRowInput, type State } from '../lib/domain.ts';
+import { customerWorkbook, parseCustomerCsv, parseCustomerRows, readCustomerFile } from '../lib/customer-io.ts';
+import { buildTrialState, trialTaxCode, trialVat } from '../lib/trial.ts';
+import { canRecord } from '../lib/permissions.ts';
+import { sqliteDb, setEnv } from './helpers/d1.ts';
+
+let sequence = 0;
+const now = '2026-12-02T10:00:00.000Z';
+const act = (state: State, action: Action) => applyAction(state, action, { now, id: () => `id-${++sequence}` });
+// P.IVA e codici fiscali inventati, con il controllo calcolato: non sono di aziende o persone vere.
+const VAT_A = trialVat('9000000011'), VAT_B = trialVat('9000000022'), VAT_C = trialVat('9000000033');
+const CF_P = trialTaxCode('PRVPRV80A41H501');
+const customer = (extra = {}) => ({ code: '7001', name: 'Cliente A PROVA', vatNumber: VAT_A, delivery: 'noi' as const, addresses: [{ label: 'Magazzino', address: 'Via di Prova 1, 00100 Città di Prova' }], ...extra });
+const row = (r: Partial<CustomerRowInput> & { row: number }): CustomerRowInput => ({ code: '7001', name: 'Cliente A PROVA', vatNumber: VAT_A, ...r });
+const importAction = (rows: CustomerRowInput[], file = 'clienti-prova.csv'): Action => ({ type: 'customer.import', file, rows });
+
+test('partita IVA: 11 cifre con la cifra di controllo, mai tutte zero', () => {
+  for (const v of [VAT_A, VAT_B, VAT_C, trialVat('0123456789')]) assert.ok(vatNumberValid(v), v);
+  const wrong = VAT_A.slice(0, 10) + String((Number(VAT_A[10]) + 1) % 10);
+  assert.equal(vatNumberValid(wrong), false);
+  assert.equal(vatNumberValid('00000000000'), false);
+  assert.equal(vatNumberValid('1234567890'), false);
+  assert.equal(vatNumberValid('1234567890A'), false);
+});
+
+test('codice fiscale: 16 caratteri con il controllo (anche omocodia), oppure 11 cifre come la P.IVA', () => {
+  assert.ok(taxCodeValid(CF_P));
+  assert.ok(taxCodeValid(trialTaxCode('PRVPRVLUALMHRQM')), 'omocodia: cifre sostituite da lettere');
+  assert.equal(taxCodeValid(CF_P.slice(0, 15) + (CF_P[15] === 'A' ? 'B' : 'A')), false, 'controllo sbagliato');
+  assert.equal(taxCodeValid('PRVPRV80A41H50'), false, 'troppo corto');
+  assert.equal(taxCodeValid('PRVPRV80Z41H501X'), false, 'mese non valido');
+  assert.ok(taxCodeValid(VAT_B));
+  assert.equal(taxCodeValid('12345678901'), vatNumberValid('12345678901'));
+});
+
+test('scheda: IT e spazi tolti, CAP e provincia controllati, P.IVA e CF possono mancare', () => {
+  const c = normalizeCustomer({ ...customer(), vatNumber: ` IT ${VAT_A.slice(0, 5)} ${VAT_A.slice(5)} `, taxCode: CF_P.toLowerCase(), legalCap: '00184', legalProvince: 'rm' });
+  assert.equal(c.vatNumber, VAT_A);
+  assert.equal(c.taxCode, CF_P);
+  assert.equal(c.legalProvince, 'RM');
+  assert.throws(() => normalizeCustomer({ ...customer(), legalCap: '184' }), /CAP 184: servono 5 cifre/);
+  assert.throws(() => normalizeCustomer({ ...customer(), legalProvince: 'Roma' }), /Provincia ROMA/);
+  assert.throws(() => normalizeCustomer({ ...customer(), vatNumber: '12345678901' }), /Partita IVA 12345678901/);
+  assert.throws(() => normalizeCustomer({ ...customer(), code: '7001/2' }), /dopo la barra va nel codice secondario/);
+  assert.throws(() => normalizeCustomer({ ...customer(), delivery: 'corriere' as never }), /Consegna/);
+  assert.throws(() => normalizeCustomer({ ...customer(), addresses: [{ address: 'Via Uno 1' }, { address: 'via uno 1.' }] }), /scritto due volte/);
+  assert.throws(() => normalizeCustomer({ ...customer(), addresses: Array.from({ length: 6 }, (_, i) => ({ address: `Via ${i}` })) }), /Al massimo 5 indirizzi/);
+  const bare = normalizeCustomer({ code: '7009', name: 'Senza dati fiscali PROVA' });
+  assert.equal(bare.vatNumber, undefined);
+  assert.equal(bare.delivery, undefined);
+});
+
+test('azioni: crea, codice unico, aggiorna tenendo gli id degli indirizzi, disattiva e riattiva; nello storico tra gli Ordini', () => {
+  let state = act(initialState(), { type: 'customer.add', customer: customer() });
+  const c = state.customers![0];
+  assert.equal(c.active, true);
+  assert.ok(c.addresses[0].id);
+  assert.throws(() => act(state, { type: 'customer.add', customer: customer({ name: 'Altro PROVA' }) }), /Il codice cliente 7001 esiste già/);
+  const addressId = c.addresses[0].id;
+  state = act(state, { type: 'customer.update', customerId: c.id, customer: { ...customer({ name: 'Cliente A PROVA srl', delivery: 'ritira', note: '' }), addresses: [{ id: addressId, label: 'Magazzino', address: 'Via di Prova 1, 00100 Città di Prova' }, { address: 'Via Nuova 2' }] } });
+  const u = state.customers![0];
+  assert.equal(u.name, 'Cliente A PROVA srl');
+  assert.equal(u.delivery, 'ritira');
+  assert.equal(u.addresses[0].id, addressId, 'l’indirizzo già salvato tiene il suo id');
+  assert.ok(u.addresses[1].id && u.addresses[1].id !== addressId);
+  state = act(state, { type: 'customer.update', customerId: c.id, customer: { code: '7001', name: 'Cliente A PROVA srl' } });
+  assert.deepEqual(state.customers![0].addresses, [], 'la scheda può togliere indirizzi e campi');
+  assert.equal(state.customers![0].vatNumber, undefined);
+  state = act(state, { type: 'customer.active', customerId: c.id, active: false });
+  assert.equal(state.customers![0].active, false);
+  assert.throws(() => act(state, { type: 'customer.active', customerId: c.id, active: false }), /già disattivato/);
+  state = act(state, { type: 'customer.active', customerId: c.id, active: true });
+  assert.equal(state.customers![0].active, true);
+  assert.equal(auditGroupOf('customer.add'), 'orders');
+  assert.match(state.audit.at(-1)!.detail, /7001 · Cliente A PROVA srl riattivato/);
+});
+
+test('permessi: l’anagrafica è solo dell’amministrazione', () => {
+  for (const type of ['customer.add', 'customer.update', 'customer.active', 'customer.import']) {
+    assert.equal(canRecord('laboratorio', type), false, type);
+    assert.equal(canRecord('amministrazione', type), true, type);
+  }
+});
+
+test('import: nuovi, aggiornati, già uguali; una cella vuota tiene il valore; gli indirizzi si aggiungono; mai cancellazioni', () => {
+  let state = act(initialState(), { type: 'customer.add', customer: customer() });
+  state = act(state, { type: 'customer.add', customer: { code: '7002', name: 'Cliente B PROVA', vatNumber: VAT_B, legalCity: 'Città di Prova' } });
+  state = act(state, { type: 'customer.add', customer: { code: '7005', name: 'Non nel file PROVA' } });
+  const rows: CustomerRowInput[] = [
+    row({ row: 2, vatNumber: '', addresses: '[Laboratorio] Via del Forno 3 | Via di Prova 1, 00100 Città di Prova', delivery: '' }),
+    row({ row: 3, code: '7002', name: 'Cliente B PROVA', vatNumber: VAT_B, legalCity: '' }),
+    row({ row: 4, code: '7003/4', name: 'Cliente C PROVA', vatNumber: VAT_C, taxCode: CF_P, delivery: 'Ritira', legalCap: '00100', legalProvince: 'rm' }),
+  ];
+  const plan = planCustomerImport(state, rows);
+  assert.deepEqual([plan.added, plan.updated, plan.unchanged, plan.errors], [1, 1, 1, 0]);
+  assert.deepEqual(plan.rows[0].changes, ['Indirizzi di consegna']);
+  assert.equal(plan.rows[1].status, 'invariato');
+  assert.equal(plan.rows[2].code, '7003');
+  state = act(state, importAction(rows));
+  const a = state.customers!.find(c => c.code === '7001')!;
+  assert.equal(a.vatNumber, VAT_A, 'cella vuota: resta la P.IVA salvata');
+  assert.equal(a.delivery, 'noi', 'consegna vuota: resta quella salvata');
+  assert.deepEqual(a.addresses.map(x => [x.label, x.address]), [['Magazzino', 'Via di Prova 1, 00100 Città di Prova'], ['Laboratorio', 'Via del Forno 3']]);
+  const c = state.customers!.find(x => x.code === '7003')!;
+  assert.deepEqual([c.secondaryCode, c.delivery, c.legalProvince, c.active], ['4', 'ritira', 'RM', true]);
+  assert.equal(state.customers!.find(x => x.code === '7002')!.legalCity, 'Città di Prova');
+  assert.ok(state.customers!.some(x => x.code === '7005' && x.active), 'un cliente non presente nel file resta, attivo');
+  assert.match(state.audit.at(-1)!.detail, /Import clienti dal file «clienti-prova\.csv»: 1 nuovo, 1 aggiornato, 1 già uguale\. Nessun cliente cancellato\./);
+  assert.throws(() => act(state, importAction(rows)), /Nessun cliente da aggiungere o aggiornare/);
+});
+
+test('import: un errore in una riga ferma tutto il file; doppioni, consegna e celle sbagliate segnalati per riga', () => {
+  const state = act(initialState(), { type: 'customer.add', customer: customer() });
+  const rows: CustomerRowInput[] = [
+    row({ row: 2, code: '7010', name: 'Buono PROVA', vatNumber: VAT_B }),
+    row({ row: 3, code: '7011', name: 'P.IVA sbagliata PROVA', vatNumber: '12345678901' }),
+    row({ row: 4, code: '7010', name: 'Doppione PROVA', vatNumber: '' }),
+    row({ row: 5, code: '7012', name: 'Consegna strana PROVA', vatNumber: '', delivery: 'corriere' }),
+    row({ row: 6, code: '7013', name: '', vatNumber: '' }),
+    row({ row: 7, code: '7014', name: 'Cella data PROVA', vatNumber: '', issues: [{ field: 'note', text: 'note: la cella è una data: scrivi il valore come testo.' }] }),
+    row({ row: 8, code: '7015', name: 'Stessa P.IVA PROVA', vatNumber: VAT_A }),
+  ];
+  const plan = planCustomerImport(state, rows);
+  assert.equal(plan.errors, 5);
+  assert.match(plan.rows[1].errors.join(' '), /Partita IVA 12345678901/);
+  assert.match(plan.rows[2].errors.join(' '), /Codice 7010 già alla riga 2/);
+  assert.match(plan.rows[3].errors.join(' '), /Consegna «corriere»/);
+  assert.match(plan.rows[4].errors.join(' '), /Ragione sociale/);
+  assert.match(plan.rows[5].errors.join(' '), /data/);
+  assert.match(plan.rows[6].warnings.join(' '), /uguale a quella del cliente 7001/);
+  assert.match(plan.rows[2].warnings.join(' ') + plan.rows[0].warnings.join(' '), /Consegna non indicata/);
+  assert.throws(() => act(state, importAction(rows)), /Clienti non importati: 5 righe da correggere\. Riga 3: Partita IVA/);
+  assert.equal(act(state, importAction([rows[0]])).customers!.length, 2);
+});
+
+test('import: oltre il limite dell’anagrafica non si importa niente', () => {
+  const state: State = { ...initialState(), customers: Array.from({ length: CUSTOMERS_MAX }, (_, i) => ({ id: `c-${i}`, code: `P${i}`, name: `Cliente ${i} PROVA`, addresses: [], active: true })) };
+  validateState(state);
+  const plan = planCustomerImport(state, [row({ row: 2, code: 'NUOVO1', vatNumber: '' })]);
+  assert.match(plan.fileError!, /al massimo 300 clienti/);
+  assert.throws(() => act(state, importAction([row({ row: 2, code: 'NUOVO1', vatNumber: '' })])), /al massimo 300 clienti/);
+});
+
+test('indirizzi di consegna: separati da « | », nome facoltativo tra parentesi quadre', () => {
+  assert.deepEqual(parseAddressCell(' [Magazzino] Via Uno 1 |Via Due 2 | | [Bar]Piazza Tre 3 '), [{ label: 'Magazzino', address: 'Via Uno 1' }, { address: 'Via Due 2' }, { label: 'Bar', address: 'Piazza Tre 3' }]);
+});
+
+test('file CSV: colonne del modello con il punto e virgola, BOM, colonne sconosciute segnalate', () => {
+  const csv = '﻿codice;cod_secondario;ragione_sociale;partita_iva;codice_fiscale;sede_legale_indirizzo;sede_legale_cap;sede_legale_comune;sede_legale_prov;consegna;indirizzo_consegna;note;extra\r\n'
+    + `7001;1;Cliente A PROVA;${VAT_A};;Via di Prova 1;00100;Città di Prova;RM;noi;[Magazzino] Via Uno 1 | Via Due 2;nota di prova;x\r\n`
+    + `;;;;;;;;;;;;\r\n`
+    + `7002/3;;Cliente B PROVA;;${CF_P};;;;;ritira;;;\r\n`;
+  const file = parseCustomerCsv(csv);
+  assert.equal(file.rows.length, 2);
+  assert.deepEqual([file.rows[0].row, file.rows[0].code, file.rows[0].legalCap, file.rows[0].addresses], [2, '7001', '00100', '[Magazzino] Via Uno 1 | Via Due 2']);
+  assert.match(file.warnings.join(' '), /Colonne non riconosciute e ignorate: «extra»/);
+  const plan = planCustomerImport(initialState(), file.rows);
+  assert.deepEqual([plan.added, plan.errors], [2, 0]);
+  assert.deepEqual([plan.rows[1].code, plan.rows[1].next!.secondaryCode, plan.rows[1].next!.taxCode], ['7002', '3', CF_P]);
+  assert.throws(() => parseCustomerCsv('nome;indirizzo\r\nA;B\r\n'), /Intestazioni mancanti: servono almeno codice e ragione_sociale/);
+});
+
+test('file Excel: modello con colonne Testo; P.IVA e CAP scritti come numero tornano con gli zeri; celle strane per riga', async () => {
+  const template = new Excel.Workbook();
+  await template.xlsx.load((await customerWorkbook()) as unknown as ArrayBuffer);
+  const sheet = template.getWorksheet('Clienti')!;
+  for (let c = 1; c <= 12; c++) assert.equal(sheet.getColumn(c).numFmt, '@', `colonna ${c} Testo`);
+  assert.equal(sheet.getRow(1).getCell(1).value, 'codice');
+  const vat0 = trialVat('0000000055');
+  const added = sheet.addRow(['7001', '1', { text: 'Cliente A PROVA', hyperlink: 'https://example.invalid' }, Number(vat0), '', 'Via di Prova 1', 184, 'Città di Prova', 'RM', 'noi', '', new Date(Date.UTC(2026, 11, 2))]);
+  added.getCell(12).numFmt = 'dd/mm/yyyy';
+  const bytes = new Uint8Array(await template.xlsx.writeBuffer());
+  const file = await readCustomerFile(new File([bytes], 'clienti-prova.xlsx'));
+  assert.equal(file.rows[0].vatNumber, vat0, 'zeri iniziali rimessi');
+  assert.equal(file.rows[0].legalCap, '00184');
+  assert.match(file.warnings.join(' '), /partita IVA o codice fiscale scritto come numero/);
+  assert.match(file.warnings.join(' '), /CAP scritto come numero/);
+  assert.equal(file.rows[0].note, '02/12/2026', 'una data nelle note diventa testo');
+  assert.match(file.rows[0].issues![0].text, /ragione_sociale: la cella è un collegamento/);
+  assert.equal(planCustomerImport(initialState(), file.rows).rows[0].status, 'errore');
+  assert.throws(() => parseCustomerRows([['codice'], ['7001']]), /Intestazioni mancanti/);
+});
+
+test('stato: un cliente non valido o un codice doppio non passano validateState (anche nel ripristino del backup)', () => {
+  const ok: State = { ...initialState(), customers: [{ id: 'c1', code: '7001', name: 'Cliente A PROVA', vatNumber: VAT_A, addresses: [{ id: 'a1', address: 'Via Uno 1' }], active: true }] };
+  validateState(ok);
+  assert.throws(() => validateState({ ...ok, customers: [{ ...ok.customers![0], vatNumber: '12345678901' }] }), /cliente 7001.*Partita IVA/);
+  assert.throws(() => validateState({ ...ok, customers: [ok.customers![0], { ...ok.customers![0], id: 'c2', addresses: [] }] }), /Codice cliente 7001 duplicato/);
+  assert.throws(() => validateState({ ...ok, customers: [{ ...ok.customers![0], active: 'si' as never }] }), /anagrafica clienti/);
+  assert.throws(() => validateState({ ...ok, customers: [{ ...ok.customers![0], addresses: [{ id: '', address: 'Via Uno 1' }] }] }), /ndirizzi di consegna/i);
+});
+
+test('modalità prova: clienti inventati con «PROVA», P.IVA e CF validi, uno disattivato', () => {
+  const state = buildTrialState(new Date('2026-12-02T09:00:00Z'));
+  assert.ok(state.customers!.length >= 3);
+  assert.ok(state.customers!.every(c => /PROVA/.test(c.name)));
+  assert.ok(state.customers!.every(c => !c.vatNumber || vatNumberValid(c.vatNumber)));
+  assert.ok(state.customers!.some(c => c.taxCode && taxCodeValid(c.taxCode)));
+  assert.ok(state.customers!.some(c => !c.active));
+  assert.ok(state.customers!.some(c => c.delivery === 'ritira') && state.customers!.some(c => c.delivery === 'noi'));
+});
+
+test('backup: i clienti sono nello stato, si esportano e si ripristinano uguali', async () => {
+  const { commit, readWorkspace } = await import('../lib/server/workspace.ts');
+  const { exportBackup, restoreBackup } = await import('../lib/server/backup.ts');
+  const source = await sqliteDb(); const target = await sqliteDb();
+  try {
+    setEnv(source.db);
+    let version = 0;
+    const run = async (action: Action) => { const r = await commit(source.db, { action, expectedVersion: version, requestId: `cli-${version}-${action.type}`, actor: 'admin-prova' }); assert.ok(r.ok, r.ok ? '' : r.error); version = r.version; return r; };
+    await run({ type: 'customer.add', customer: customer() });
+    await run(importAction([row({ row: 2, code: '7002', name: 'Cliente B PROVA', vatNumber: VAT_B, addresses: '[Bar] Via Tre 3' }), row({ row: 3, code: '7003', name: 'Cliente C PROVA', vatNumber: '', taxCode: CF_P, delivery: 'ritira' })]));
+    const backup = await exportBackup(source.db);
+    const saved = (JSON.parse(backup.data.workspace!.payload) as State).customers!;
+    assert.equal(saved.length, 3);
+    setEnv(target.db);
+    await restoreBackup(target.db, JSON.parse(JSON.stringify(backup)));
+    const { state } = await readWorkspace(target.db);
+    assert.deepEqual(state.customers, saved);
+    // Un backup con un cliente non valido non si ripristina (stessi controlli di validateState).
+    const broken = JSON.parse(JSON.stringify(backup));
+    const payload = JSON.parse(broken.data.workspace.payload) as State; payload.customers![0].vatNumber = '12345678901';
+    broken.data.workspace.payload = JSON.stringify(payload);
+    const { digestOf, RestoreError } = await import('../lib/server/backup.ts');
+    broken.digest = await digestOf(broken.data);
+    const empty = await sqliteDb();
+    try { setEnv(empty.db); await assert.rejects(restoreBackup(empty.db, broken), (e: unknown) => !(e instanceof RestoreError) || /Partita IVA|cliente/i.test(String((e as Error).message))); }
+    finally { await empty.close(); }
+  } finally { await source.close(); await target.close(); }
+});

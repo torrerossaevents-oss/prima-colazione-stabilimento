@@ -5,10 +5,10 @@
  */
 import { useEffect, useRef } from 'react';
 import { Command } from 'cmdk';
-import { ArrowDownToLine, Box, ClipboardList, Download, Factory, FlaskConical, History, LayoutDashboard, Package, PanelLeft, Plus, ScanLine, Settings2, Truck, Undo2 } from 'lucide-react';
+import { ArrowDownToLine, Box, ClipboardList, Download, Factory, FlaskConical, History, LayoutDashboard, Package, PanelLeft, Plus, ScanLine, Settings2, Truck, Undo2, Users } from 'lucide-react';
 import type { State } from '../lib/domain';
 
-export type PaletteView = 'overview' | 'inventory' | 'production' | 'orders' | 'history' | 'settings';
+export type PaletteView = 'overview' | 'inventory' | 'production' | 'orders' | 'customers' | 'history' | 'settings';
 export type PaletteAction = 'receive' | 'return' | 'order' | 'start' | 'product';
 type Props = {
   open: boolean;
@@ -31,7 +31,7 @@ type Props = {
 
 const views: [PaletteView, string, typeof Box][] = [
   ['overview', 'Panoramica', LayoutDashboard], ['inventory', 'Magazzino', Package], ['production', 'Produzione', Factory],
-  ['orders', 'Ordini', ClipboardList], ['history', 'Storico attività', History], ['settings', 'Configurazione', Settings2],
+  ['orders', 'Ordini', ClipboardList], ['customers', 'Clienti', Users], ['history', 'Storico attività', History], ['settings', 'Configurazione', Settings2],
 ];
 const actions: [PaletteAction, string, typeof Box][] = [
   ['receive', 'Registra un’entrata', ArrowDownToLine], ['start', 'Nuova lavorazione', ScanLine], ['order', 'Nuovo ordine', Plus],

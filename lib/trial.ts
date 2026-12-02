@@ -5,7 +5,7 @@
  * carichi espliciti a magazzino, consumi, un ordine consegnato e uno da preparare, una
  * lavorazione aperta oggi da far avanzare con il contatore simulato.
  */
-import { addDays, applyAction, initialState, romeDayStart, todayRome, upgradeState, validateState, type Action, type ProductInput, type State } from './domain.ts';
+import { addDays, applyAction, initialState, romeDayStart, taxCodeCheckChar, todayRome, upgradeState, validateState, type Action, type CustomerInput, type ProductInput, type State } from './domain.ts';
 
 /** EAN-13 di prova (prefisso 200, uso interno) con cifra di controllo calcolata. */
 function trialEan(n: number): string {
@@ -13,6 +13,22 @@ function trialEan(n: number): string {
   const sum = [...body].reverse().reduce((t, d, i) => t + Number(d) * (i % 2 === 0 ? 3 : 1), 0);
   return body + ((10 - sum % 10) % 10);
 }
+
+/** Partita IVA di prova (inventata) con la cifra di controllo calcolata. */
+export function trialVat(body10: string): string {
+  const sum = [...body10].reduce((t, c, i) => { let d = Number(c); if (i % 2 === 1) { d *= 2; if (d > 9) d -= 9; } return t + d; }, 0);
+  return body10 + ((10 - sum % 10) % 10);
+}
+/** Codice fiscale di prova (persona inventata) con il carattere di controllo calcolato. */
+export function trialTaxCode(first15: string): string { return first15 + taxCodeCheckChar(first15); }
+
+/** Clienti di esempio: inventati, con «PROVA» nel nome; P.IVA e codice fiscale calcolati, non di aziende vere. */
+const customers: CustomerInput[] = [
+  { code: '9001', secondaryCode: '1', name: 'Bar Centrale PROVA', vatNumber: trialVat('9000000001'), legalAddress: 'Via di Prova 1', legalCap: '00100', legalCity: 'Città di Prova', legalProvince: 'RM', delivery: 'noi', addresses: [{ label: 'Bancone', address: 'Via Roma 1 (prova)' }] },
+  { code: '9002', secondaryCode: '1', name: 'Pasticceria Sole PROVA', vatNumber: trialVat('9000000002'), legalAddress: 'Viale Esempio 22', legalCap: '00100', legalCity: 'Città di Prova', legalProvince: 'RM', delivery: 'noi', addresses: [{ address: 'Piazza Garibaldi 3 (prova)' }, { label: 'Laboratorio', address: 'Via del Forno 8 (prova)' }] },
+  { code: '9003', name: 'Ditta individuale PROVA Mario Esempio', vatNumber: trialVat('9000000003'), taxCode: trialTaxCode('PRVMRA80A01H501'), legalAddress: 'Vicolo Inventato 5', legalCap: '00100', legalCity: 'Città di Prova', legalProvince: 'RM', delivery: 'ritira', note: 'Ritira il martedì (prova).' },
+  { code: '9004', name: 'Rivendita Chiusa PROVA', vatNumber: trialVat('9000000004'), delivery: 'noi', note: 'Cliente di prova disattivato.' },
+];
 
 export const TRIAL_STORAGE_KEY = 'prima-colazione-prova-v1';
 export const TRIAL_ACTOR = 'modalità prova';
@@ -55,6 +71,8 @@ export function buildTrialState(now: Date = new Date()): State {
   const first = addDays(today, -6);
   run({ type: 'product.import', mode: 'skip', products }, at(first, 330));
   run({ type: 'settings.update', settings: { labelProducer: 'Stabilimento PROVA · indirizzo di esempio' } }, at(first, 331));
+  customers.forEach((customer, i) => run({ type: 'customer.add', customer }, at(first, 332 + i * 0.1)));
+  run({ type: 'customer.active', customerId: state.customers!.find(c => c.code === '9004')!.id, active: false }, at(first, 332.5));
   run({ type: 'lot.receive', lot: { productId: pid('MP-FAR0'), code: 'F-PROVA-1', expiry: addDays(first, 120), area: 'Magazzino secco', quantity: 34 } }, at(first, 335));
   run({ type: 'lot.receive', lot: { productId: pid('MP-BUR'), code: 'B-PROVA-1', expiry: addDays(first, 30), area: 'Cella frigo', quantity: 12 } }, at(first, 336));
   run({ type: 'lot.receive', lot: { productId: pid('IM-CRT40'), code: 'C-PROVA-1', expiry: '', area: 'Area spedizioni', quantity: 1800 } }, at(first, 337));

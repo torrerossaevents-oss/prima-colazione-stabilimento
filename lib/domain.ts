@@ -48,7 +48,27 @@ export type InventoryRowInput={row:number;code:string;lot:string;expiry:string;q
 /** Un caricamento di inventario già fatto: l'impronta del contenuto impedisce di caricare due volte lo stesso file. */
 export type InventoryImport={id:string;at:string;file:string;fingerprint:string;rows:number;skipped?:number;skippedPresent?:number;skippedCovered?:number;skippedExpired?:number;responsible:string;actor?:string;
 };
-export type State = {products:Product[];lots:Lot[];orders:Order[];sessions:Session[];audit:Audit[];areas?:string[];settings?:Settings;labels?:LabelTemplate[];inventoryImports?:InventoryImport[];
+/**
+ * Anagrafica clienti (richiesta di Teo dal PC reparto, 02/12/2026). Il codice è quello di TeamSystem, il numero prima
+ * della barra nel report «Progressivi IVA clienti per elenchi»: unico, è la chiave. Il numero dopo la barra si conserva
+ * soltanto. Gli indirizzi di consegna non coincidono con la sede legale. Nessun dato vero dei clienti nel codice o nei test.
+ */
+export type DeliveryMode='noi'|'ritira';
+export const DELIVERY_NAMES:Record<DeliveryMode,string>={noi:'La consegniamo noi',ritira:'Ritira il cliente (a suo carico)'};
+export type DeliveryAddress={id:string;label?:string;address:string};
+export type Customer={id:string;code:string;secondaryCode?:string;name:string;vatNumber?:string;taxCode?:string;legalAddress?:string;legalCap?:string;legalCity?:string;legalProvince?:string;
+ /** Modo di consegna abituale: lo propone il nuovo ordine. Assente = non indicato. */
+ delivery?:DeliveryMode;addresses:DeliveryAddress[];note?:string;active:boolean};
+/** Dati di un cliente come li manda la scheda: tutti i campi (vuoto = cancellato), indirizzi con il loro id se già salvati. */
+export type CustomerInput={code:string;secondaryCode?:string;name:string;vatNumber?:string;taxCode?:string;legalAddress?:string;legalCap?:string;legalCity?:string;legalProvince?:string;delivery?:DeliveryMode|'';addresses?:{id?:string;label?:string;address:string}[];note?:string};
+export type CustomerField='code'|'secondaryCode'|'name'|'vatNumber'|'taxCode'|'legalAddress'|'legalCap'|'legalCity'|'legalProvince'|'delivery'|'addresses'|'note';
+/** Una riga del file dei clienti come la legge lib/customer-io.ts: testi così come scritti, i controlli sono in planCustomerImport. */
+export type CustomerRowInput={row:number;code:string;secondaryCode?:string;name?:string;vatNumber?:string;taxCode?:string;legalAddress?:string;legalCap?:string;legalCity?:string;legalProvince?:string;delivery?:string;addresses?:string;note?:string;issues?:{field:CustomerField;text:string}[]};
+/** Limiti pensati per lo stato operativo di 2 MB (i clienti non si archiviano mai). */
+export const CUSTOMERS_MAX=300;
+export const CUSTOMER_ADDRESSES_MAX=5;
+export const CUSTOMER_IMPORT_MAX_ROWS=300;
+export type State = {products:Product[];lots:Lot[];orders:Order[];sessions:Session[];audit:Audit[];areas?:string[];settings?:Settings;labels?:LabelTemplate[];inventoryImports?:InventoryImport[];customers?:Customer[];
  /** Vero se l'elenco inventoryCovered ha perso le voci più vecchie (limite INVENTORY_COVERED_MAX). */
  inventoryCoveredTrimmed?:true;
  /** Articolo e lotto (productId|lotto) di ogni riga valida di un inventario già caricato, anche non caricata: avviso nei caricamenti dopo. */
@@ -65,6 +85,10 @@ export type Action =
  | {type:'lot.consume';lotId:string;quantity:number;reason:string;responsible:string}
  | {type:'lot.return';lot:Omit<Lot,'id'|'blocked'>;reason:string;reference:string}
  | {type:'inventory.import';file:string;rows:InventoryRowInput[];responsible:string;counted:boolean}
+ | {type:'customer.add';customer:CustomerInput}
+ | {type:'customer.update';customerId:string;customer:CustomerInput}
+ | {type:'customer.active';customerId:string;active:boolean}
+ | {type:'customer.import';file:string;rows:CustomerRowInput[]}
  | {type:'order.create';order:{customer:string;destination:string;date:string;lines:({lotId:string;quantity:number}|{productId:string;quantity:number})[]}}
  | {type:'order.prepare'|'order.cancel';orderId:string}
  | {type:'order.dispatch';orderId:string;documentRef:string;quantities?:{lotId:string;quantity:number}[];note?:string}
@@ -393,7 +417,7 @@ export function planInventoryImport(state:State,input:unknown,today=todayRome())
 /** History filters: days are Rome calendar days, both ends included. */
 export type AuditGroup='corrections'|'production'|'inventory'|'orders'|'catalog';
 /** Operation prefixes per history tab. «Correzioni» = carton corrections and stock adjustments (also listed in their own tab). */
-export const AUDIT_GROUP_PREFIX:Record<AuditGroup,string[]>={corrections:['production.adjust','lot.adjust'],production:['production.'],inventory:['lot.','inventory.'],orders:['order.'],catalog:['product.','settings.']};
+export const AUDIT_GROUP_PREFIX:Record<AuditGroup,string[]>={corrections:['production.adjust','lot.adjust'],production:['production.'],inventory:['lot.','inventory.'],orders:['order.','customer.'],catalog:['product.','settings.']};
 export type AuditFilter={from?:string;to?:string;q?:string;group?:AuditGroup};
 export function auditGroupOf(action:string):AuditGroup|undefined{
  return (Object.keys(AUDIT_GROUP_PREFIX) as AuditGroup[]).find(g=>AUDIT_GROUP_PREFIX[g].some(prefix=>action.startsWith(prefix)));
@@ -543,6 +567,7 @@ export function upgradeState(input:State):State{
 /** Whole-workspace invariants. Linear in the number of rows (indexes, no nested scans). */
 export function validateState(state:State):void{
  if(state.labels!==undefined)cleanLabels(state.labels);
+ if(state.customers!==undefined)checkCustomers(state.customers);
  if(state.inventoryImports!==undefined&&(!Array.isArray(state.inventoryImports)||state.inventoryImports.length>INVENTORY_IMPORTS_KEPT))fail('Archivio non valido: elenco degli inventari caricati.');
  if(state.inventoryCovered!==undefined&&(!Array.isArray(state.inventoryCovered)||state.inventoryCovered.length>INVENTORY_COVERED_MAX))fail('Archivio non valido: lotti degli inventari caricati.');
  for(const s of state.sessions)if(s.label&&(typeof s.label!=='object'||!Array.isArray(s.label.jobs)||(s.label.zplFile!==undefined&&!ZPL_FILE.test(s.label.zplFile))||(s.label.fileMismatch!==undefined&&s.label.fileMismatch!==true)))fail('Etichetta di una lavorazione non valida.');
@@ -605,6 +630,144 @@ function optionalText(value:unknown,name:string,max=300):string{
  if(value===undefined||value===null||value==='')return '';
  if(typeof value!=='string'||value.trim().length>max)fail(`${name}: massimo ${max} caratteri.`);
  return (value as string).trim();
+}
+/** Partita IVA italiana: 11 cifre con la cifra di controllo (mai tutte zero). */
+export function vatNumberValid(value:string):boolean{
+ if(!/^\d{11}$/.test(value)||/^0{11}$/.test(value))return false;
+ let sum=0;for(let i=0;i<10;i++){let d=Number(value[i]);if(i%2===1){d*=2;if(d>9)d-=9;}sum+=d;}
+ return (10-sum%10)%10===Number(value[10]);
+}
+const CF_ODD:Record<string,number>={'0':1,'1':0,'2':5,'3':7,'4':9,'5':13,'6':15,'7':17,'8':19,'9':21,A:1,B:0,C:5,D:7,E:9,F:13,G:15,H:17,I:19,J:21,K:2,L:4,M:18,N:20,O:11,P:3,Q:6,R:8,S:12,T:14,U:16,V:10,W:22,X:25,Y:24,Z:23};
+const CF_SHAPE=/^[A-Z]{6}[0-9LMNPQRSTUV]{2}[ABCDEHLMPRST][0-9LMNPQRSTUV]{2}[A-Z][0-9LMNPQRSTUV]{3}[A-Z]$/;
+/** Carattere di controllo di un codice fiscale di persona (i primi 15 caratteri). */
+export function taxCodeCheckChar(first15:string):string{
+ let sum=0;for(let i=0;i<15;i++){const c=first15[i];sum+=i%2===0?CF_ODD[c]:(/\d/.test(c)?Number(c):c.charCodeAt(0)-65);}
+ return String.fromCharCode(65+sum%26);
+}
+/** Codice fiscale: 16 caratteri di persona (anche ditta individuale) con il carattere di controllo, oppure 11 cifre come la partita IVA. */
+export function taxCodeValid(value:string):boolean{
+ if(/^\d{11}$/.test(value))return vatNumberValid(value);
+ return CF_SHAPE.test(value)&&taxCodeCheckChar(value.slice(0,15))===value[15];
+}
+/** P.IVA scritta con spazi, punti o il prefisso IT: solo le 11 cifre. */
+export function normalizeVatNumber(value:string):string{return value.replace(/[\s.\-]/g,'').replace(/^IT/i,'');}
+export function normalizeTaxCode(value:string):string{return value.replace(/\s/g,'').toUpperCase();}
+const CUSTOMER_CODE=/^[A-Z0-9][A-Z0-9.\-]{0,19}$/;
+/** Indirizzo uguale per la deduplica: maiuscole, spazi e punteggiatura finale non contano. */
+const sameAddress=(a:string)=>a.toLocaleLowerCase('it').replace(/\s+/g,' ').replace(/[.,;\s]+$/,'').trim();
+/**
+ * Un solo controllo per la scheda, l'import e la validazione dello stato. Campi facoltativi vuoti = assenti.
+ * P.IVA e codice fiscale possono mancare tutti e due (un cliente aggiunto al volo): l'anteprima lo segnala.
+ */
+export function normalizeCustomer(input:CustomerInput):Omit<Customer,'id'|'active'|'addresses'>&{addresses:{id?:string;label?:string;address:string}[]}{
+ if(!input||typeof input!=='object'||Array.isArray(input))fail('Dati del cliente mancanti o non validi.');
+ const code=text(input.code,'Codice cliente',20).toUpperCase();
+ if(!CUSTOMER_CODE.test(code))fail('Codice cliente: il codice di TeamSystem, lettere e cifre (anche . e -), al massimo 20 caratteri. Il numero dopo la barra va nel codice secondario.');
+ const secondaryCode=optionalText(input.secondaryCode,'Codice secondario',20);
+ if(secondaryCode&&!/^[A-Za-z0-9.\-]+$/.test(secondaryCode))fail('Codice secondario: lettere e cifre, al massimo 20 caratteri.');
+ const name=text(input.name,'Ragione sociale',120);
+ const vatNumber=normalizeVatNumber(optionalText(input.vatNumber,'Partita IVA',20));
+ if(vatNumber&&!vatNumberValid(vatNumber))fail(`Partita IVA ${vatNumber}: servono 11 cifre con la cifra di controllo giusta. Controlla il numero.`);
+ const taxCode=normalizeTaxCode(optionalText(input.taxCode,'Codice fiscale',20));
+ if(taxCode&&!taxCodeValid(taxCode))fail(`Codice fiscale ${taxCode}: servono 16 caratteri con il carattere di controllo giusto, oppure 11 cifre come la partita IVA.`);
+ const legalAddress=optionalText(input.legalAddress,'Indirizzo della sede legale',160);
+ const legalCap=optionalText(input.legalCap,'CAP',10);if(legalCap&&!/^\d{5}$/.test(legalCap))fail(`CAP ${legalCap}: servono 5 cifre.`);
+ const legalCity=optionalText(input.legalCity,'Comune',80);
+ const legalProvince=optionalText(input.legalProvince,'Provincia',5).toUpperCase();if(legalProvince&&!/^[A-Z]{2}$/.test(legalProvince))fail(`Provincia ${legalProvince}: servono 2 lettere (es. RM).`);
+ const delivery=input.delivery===undefined||input.delivery===''?undefined:input.delivery;
+ if(delivery!==undefined&&delivery!=='noi'&&delivery!=='ritira')fail('Consegna: «noi» (la consegniamo noi) oppure «ritira» (ritira il cliente).');
+ const note=optionalText(input.note,'Note',300);
+ const raw=input.addresses??[];
+ if(!Array.isArray(raw))fail('Indirizzi di consegna non validi.');
+ if(raw.length>CUSTOMER_ADDRESSES_MAX)fail(`Al massimo ${CUSTOMER_ADDRESSES_MAX} indirizzi di consegna per cliente.`);
+ const seen=new Set<string>();
+ const addresses=raw.map((a,i)=>{
+  if(!a||typeof a!=='object')fail('Indirizzi di consegna non validi.');
+  const address=text(a.address,`Indirizzo di consegna ${i+1}`,200);const label=optionalText(a.label,`Nome dell'indirizzo ${i+1}`,60);
+  const key=sameAddress(address);if(seen.has(key))fail(`L'indirizzo di consegna «${address}» è scritto due volte.`);seen.add(key);
+  if(a.id!==undefined&&(typeof a.id!=='string'||!a.id||a.id.length>80))fail('Indirizzi di consegna non validi.');
+  return {...(a.id?{id:a.id}:{}),...(label?{label}:{}),address};
+ });
+ return {code,...(secondaryCode?{secondaryCode}:{}),name,...(vatNumber?{vatNumber}:{}),...(taxCode?{taxCode}:{}),...(legalAddress?{legalAddress}:{}),...(legalCap?{legalCap}:{}),...(legalCity?{legalCity}:{}),...(legalProvince?{legalProvince}:{}),...(delivery?{delivery}:{}),addresses,...(note?{note}:{})};
+}
+/** Clienti attivi in ordine di codice (per il nuovo ordine e la ricerca). */
+export function activeCustomers(state:State):Customer[]{return (state.customers??[]).filter(c=>c.active).sort((a,b)=>a.code.localeCompare(b.code,'it',{numeric:true}));}
+/** Ricerca per codice, ragione sociale, P.IVA, codice fiscale, comune o indirizzo: tutte le parole devono comparire. */
+export function customerMatches(c:Customer,query:string):boolean{
+ const words=query.trim().toLocaleLowerCase('it').split(/\s+/).filter(Boolean);if(!words.length)return true;
+ const hay=[c.code,c.secondaryCode,c.name,c.vatNumber,c.taxCode,c.legalCity,c.legalProvince,...c.addresses.map(a=>`${a.label??''} ${a.address}`)].filter(Boolean).join(' ').toLocaleLowerCase('it');
+ return words.every(w=>hay.includes(w));
+}
+/** Testo di un indirizzo di consegna per elenchi e documenti. */
+export function addressText(a:{label?:string;address:string}):string{return a.label?`${a.label}: ${a.address}`:a.address;}
+const CUSTOMER_FIELD_NAMES:Record<CustomerField,string>={code:'Codice',secondaryCode:'Codice secondario',name:'Ragione sociale',vatNumber:'Partita IVA',taxCode:'Codice fiscale',legalAddress:'Indirizzo sede legale',legalCap:'CAP',legalCity:'Comune',legalProvince:'Provincia',delivery:'Consegna',addresses:'Indirizzi di consegna',note:'Note'};
+export type CustomerImportStatus='nuovo'|'aggiornato'|'invariato'|'errore';
+export type CustomerRowPlan={row:number;code:string;name:string;status:CustomerImportStatus;errors:string[];warnings:string[];changes:string[];next?:CustomerInput;customerId?:string};
+export type CustomerImportPlan={rows:CustomerRowPlan[];added:number;updated:number;unchanged:number;errors:number;fileError?:string};
+/** Indirizzi della colonna indirizzo_consegna: separati da « | »; un nome facoltativo tra parentesi quadre all'inizio. */
+export function parseAddressCell(value:string):{label?:string;address:string}[]{
+ return value.split('|').map(part=>part.trim()).filter(Boolean).map(part=>{const m=/^\[([^\]]{1,60})\]\s*(.*)$/.exec(part);return m?{label:m[1].trim(),address:m[2].trim()}:{address:part};});
+}
+/**
+ * Anteprima e conferma dell'import dei clienti, uguali nel browser e sul server: per codice, righe nuove, aggiornate,
+ * uguali o con errori. Mai una cancellazione: una cella vuota tiene il valore salvato, gli indirizzi nuovi si aggiungono.
+ */
+export function planCustomerImport(state:State,input:unknown):CustomerImportPlan{
+ const plan:CustomerImportPlan={rows:[],added:0,updated:0,unchanged:0,errors:0};
+ if(!Array.isArray(input)||!input.length){plan.fileError='Il file non contiene clienti.';return plan;}
+ if(input.length>CUSTOMER_IMPORT_MAX_ROWS){plan.fileError=`Il file contiene ${input.length} righe: al massimo ${CUSTOMER_IMPORT_MAX_ROWS} clienti per file.`;return plan;}
+ const customers=state.customers??[];const byCode=new Map(customers.map(c=>[c.code,c]));const seen=new Map<string,number>();
+ const vatOwners=new Map<string,string>();for(const c of customers)if(c.vatNumber)vatOwners.set(c.vatNumber,c.code);
+ for(const raw of input as CustomerRowInput[]){
+  const row=typeof raw?.row==='number'&&Number.isSafeInteger(raw.row)?raw.row:plan.rows.length+2;
+  const errors:string[]=[];const warnings:string[]=[];
+  const str=(v:unknown)=>typeof v==='string'?v.trim():'';
+  for(const issue of Array.isArray(raw?.issues)?raw.issues:[])if(issue&&typeof issue.text==='string')errors.push(issue.text);
+  let code=str(raw?.code).toUpperCase();let secondary=str(raw?.secondaryCode);
+  // «1234/56» scritto tutto nel codice: prima della barra il codice, dopo il secondario.
+  const slash=/^([^/]+)\/(.+)$/.exec(code);if(slash&&!secondary){code=slash[1].trim();secondary=slash[2].trim();}
+  const previous=code?byCode.get(code):undefined;
+  if(code&&seen.has(code))errors.push(`Codice ${code} già alla riga ${seen.get(code)}: ogni cliente compare una sola volta nel file.`);
+  if(code&&!seen.has(code))seen.set(code,row);
+  const pick=(field:'name'|'vatNumber'|'taxCode'|'legalAddress'|'legalCap'|'legalCity'|'legalProvince'|'note')=>{const v=str(raw?.[field]);return v||(previous?.[field]??'');};
+  const deliveryText=str(raw?.delivery).toLocaleLowerCase('it');
+  const delivery:DeliveryMode|undefined=!deliveryText?previous?.delivery:/^(noi|consegn)/.test(deliveryText)?'noi':/^ritir/.test(deliveryText)?'ritira':undefined;
+  if(deliveryText&&!delivery)errors.push(`Consegna «${str(raw?.delivery)}»: scrivi «noi» oppure «ritira».`);
+  const addresses:{id?:string;label?:string;address:string}[]=[...(previous?.addresses??[])];
+  for(const a of parseAddressCell(str(raw?.addresses))){const old=addresses.findIndex(x=>sameAddress(x.address)===sameAddress(a.address));if(old<0)addresses.push(a);else if(a.label&&addresses[old].label!==a.label)addresses[old]={...addresses[old],label:a.label};}
+  const next:CustomerInput={code,secondaryCode:secondary||previous?.secondaryCode||'',name:pick('name'),vatNumber:pick('vatNumber'),taxCode:pick('taxCode'),legalAddress:pick('legalAddress'),legalCap:pick('legalCap'),legalCity:pick('legalCity'),legalProvince:pick('legalProvince'),delivery:delivery??'',addresses,note:pick('note')};
+  let normalized:ReturnType<typeof normalizeCustomer>|undefined;
+  if(!errors.length){try{normalized=normalizeCustomer(next);}catch(e){if(e instanceof DomainError)errors.push(e.message);else throw e;}}
+  const changes:string[]=[];
+  if(normalized&&previous){
+   const before=normalizeCustomer(previous);const shape=(c:ReturnType<typeof normalizeCustomer>,field:CustomerField)=>JSON.stringify(field==='addresses'?c.addresses.map(a=>[a.label??'',a.address]):c[field]??'');
+   for(const field of Object.keys(CUSTOMER_FIELD_NAMES) as CustomerField[])if(shape(before,field)!==shape(normalized,field))changes.push(CUSTOMER_FIELD_NAMES[field]);
+  }
+  if(normalized){
+   if(!normalized.vatNumber&&!normalized.taxCode)warnings.push('Partita IVA e codice fiscale mancanti: da completare.');
+   const other=normalized.vatNumber?vatOwners.get(normalized.vatNumber):undefined;if(other&&other!==code)warnings.push(`Partita IVA uguale a quella del cliente ${other}.`);
+   if(normalized.vatNumber&&!other)vatOwners.set(normalized.vatNumber,code);
+   if(!normalized.delivery)warnings.push('Consegna non indicata: il nuovo ordine la chiederà.');
+  }
+  const status:CustomerImportStatus=errors.length?'errore':!previous?'nuovo':changes.length?'aggiornato':'invariato';
+  plan.rows.push({row,code,name:normalized?.name??str(raw?.name),status,errors,warnings,changes,...(normalized?{next:{...normalized,delivery:normalized.delivery??''}}:{}),...(previous?{customerId:previous.id}:{})});
+  if(status==='errore')plan.errors++;else if(status==='nuovo')plan.added++;else if(status==='aggiornato')plan.updated++;else plan.unchanged++;
+ }
+ if(customers.length+plan.added>CUSTOMERS_MAX)plan.fileError=`L'anagrafica prevede al massimo ${CUSTOMERS_MAX} clienti: con questo file sarebbero ${customers.length+plan.added}. Niente è stato importato.`;
+ return plan;
+}
+const customerSummary=(c:{code:string;name:string})=>`${c.code} · ${c.name}`;
+/** Stessi controlli della scheda, più identificativi e stato attivo: per validateState (anche nel ripristino del backup). */
+function checkCustomers(customers:unknown):void{
+ if(!Array.isArray(customers)||customers.length>CUSTOMERS_MAX)fail('Archivio non valido: anagrafica clienti.');
+ const ids=new Set<string>();const codes=new Set<string>();const addressIds=new Set<string>();
+ for(const c of customers as Customer[]){
+  if(!c||typeof c!=='object'||typeof c.id!=='string'||!c.id||ids.has(c.id)||typeof c.active!=='boolean'||!Array.isArray(c.addresses))fail('Archivio non valido: anagrafica clienti.');
+  ids.add(c.id);
+  try{normalizeCustomer(c);}catch(e){if(e instanceof DomainError)fail(`Archivio non valido: cliente ${String(c.code)}. ${e.message}`);throw e;}
+  if(codes.has(c.code))fail(`Codice cliente ${c.code} duplicato nell’anagrafica.`);codes.add(c.code);
+  for(const a of c.addresses){if(typeof a.id!=='string'||!a.id||addressIds.has(a.id))fail('Archivio non valido: indirizzi di consegna.');addressIds.add(a.id);}
+ }
 }
 /** Returns a new state; never mutates input. Every operation appends an audit event; physical changes carry explicit moves. */
 export function applyAction(previous:State,action:Action,context:Context={}):State{
@@ -714,6 +877,51 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const skipped=plan.rows.filter(r=>!r.load);
   const why=(r:InventoryRowPlan)=>r.skip==='presente'?'lotto presente con giacenza':r.skip==='inventariato'?'lotto già in un inventario':'scaduto: non caricato';
   detail=`Inventario iniziale dal file «${file}»: ${rows.length===1?'1 riga caricata':`${rows.length} righe caricate`} (${plan.byProduct.map(t=>`${t.code} ${t.quantity} ${t.unit}`).join(', ')}). Responsabile: ${responsible}. Cartoni contati dal vero: sì.${skipped.length?` ${skipped.length===1?'Non caricata 1 riga':`Non caricate ${skipped.length} righe`} (${inventorySkipReasons(plan)}).`:''}\nRighe caricate: ${rows.map(line).join('; ')}.${skipped.length?`\nRighe non caricate: ${skipped.map(r=>`${line(r)} — ${why(r)}`).join('; ')}.`:''}`;break;
+ }
+ case 'customer.add':{
+  const customers=state.customers??=[];
+  if(customers.length>=CUSTOMERS_MAX)fail(`L'anagrafica prevede al massimo ${CUSTOMERS_MAX} clienti.`);
+  const input=normalizeCustomer(action.customer);
+  if(customers.some(c=>c.code===input.code))fail(`Il codice cliente ${input.code} esiste già.`);
+  const customer:Customer={id:id(),...input,addresses:input.addresses.map(a=>({...a,id:id()})),active:true};
+  customers.push(customer);detail=`Cliente ${customerSummary(customer)} creato.`;break;
+ }
+ case 'customer.update':{
+  const customers=state.customers??[];
+  const previous=customers.find(c=>c.id===action.customerId)??fail('Cliente non trovato.');
+  const input=normalizeCustomer(action.customer);
+  if(customers.some(c=>c.id!==previous.id&&c.code===input.code))fail(`Il codice cliente ${input.code} esiste già.`);
+  // Un indirizzo già salvato tiene il suo id (gli ordini potranno riferirsi a quello); uno nuovo ne riceve uno.
+  const known=new Set(previous.addresses.map(a=>a.id));
+  const addresses=input.addresses.map(a=>({...a,id:a.id&&known.has(a.id)?a.id:id()}));
+  for(const key of Object.keys(previous) as (keyof Customer)[])if(key!=='id'&&key!=='active')delete previous[key];
+  Object.assign(previous,input,{addresses});detail=`Cliente ${customerSummary(previous)} aggiornato.`;break;
+ }
+ case 'customer.active':{
+  const customer=(state.customers??[]).find(c=>c.id===action.customerId)??fail('Cliente non trovato.');
+  if(typeof action.active!=='boolean')fail('Stato del cliente non valido.');
+  if(customer.active===action.active)fail(action.active?'Il cliente è già attivo.':'Il cliente è già disattivato.');
+  customer.active=action.active;detail=`Cliente ${customerSummary(customer)} ${action.active?'riattivato':'disattivato: non compare più nei nuovi ordini, i dati restano'}.`;break;
+ }
+ case 'customer.import':{
+  // Import dell'anagrafica: tutte le righe o nessuna, per codice; mai una cancellazione, mai una disattivazione.
+  const file=text(action.file,'Nome del file',160);
+  const plan=planCustomerImport(state,action.rows);
+  if(plan.fileError)fail(plan.fileError);
+  if(plan.errors){const bad=plan.rows.filter(r=>r.errors.length);fail(`Clienti non importati: ${bad.length===1?'1 riga da correggere':`${bad.length} righe da correggere`}. ${bad.slice(0,5).map(r=>`Riga ${r.row}: ${r.errors.join(' ')}`).join(' ')}${bad.length>5?` ${bad.length-5===1?'Altra 1 riga.':`Altre ${bad.length-5} righe.`}`:''}`);}
+  if(!plan.added&&!plan.updated)fail('Nessun cliente da aggiungere o aggiornare: tutte le righe del file sono già uguali all’anagrafica.');
+  const customers=state.customers??=[];
+  for(const r of plan.rows){
+   if(r.status==='nuovo'){const input=normalizeCustomer(r.next!);customers.push({id:id(),...input,addresses:input.addresses.map(a=>({...a,id:id()})),active:true});}
+   else if(r.status==='aggiornato'){
+    const previous=customers.find(c=>c.id===r.customerId)!;const input=normalizeCustomer(r.next!);
+    const known=new Set(previous.addresses.map(a=>a.id));const addresses=input.addresses.map(a=>({...a,id:a.id&&known.has(a.id)?a.id:id()}));
+    for(const key of Object.keys(previous) as (keyof Customer)[])if(key!=='id'&&key!=='active')delete previous[key];
+    Object.assign(previous,input,{addresses});
+   }
+  }
+  const added=plan.rows.filter(r=>r.status==='nuovo');const updated=plan.rows.filter(r=>r.status==='aggiornato');
+  detail=`Import clienti dal file «${file}»: ${added.length===1?'1 nuovo':`${added.length} nuovi`}, ${updated.length===1?'1 aggiornato':`${updated.length} aggiornati`}, ${plan.unchanged===1?'1 già uguale':`${plan.unchanged} già uguali`}. Nessun cliente cancellato.${added.length?`\nNuovi: ${added.map(r=>customerSummary(r)).join('; ')}.`:''}${updated.length?`\nAggiornati: ${updated.map(r=>`${customerSummary(r)} (${r.changes.join(', ')})`).join('; ')}.`:''}`;break;
  }
  case 'lot.block':{
   const lot=lotById(action.lotId);const blocked=number(action.blocked,'Quantità bloccata');if(blocked>lot.quantity-(reservations().get(lot.id)??0))fail('La quantità bloccata comprende merce già prenotata. Libera prima la prenotazione.');lot.blocked=blocked;detail=`Lotto ${lot.code}: quantità bloccata impostata a ${blocked}.`;break;
