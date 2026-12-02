@@ -6,7 +6,18 @@ export type ProductInput = Omit<Product,'id'>;
 export type Lot = { id:string; productId:string; code:string; expiry:string; area:string; quantity:number; blocked:number };
 export type OrderLine = { lotId:string; quantity:number; shipped:number };
 export type OrderDocument = {reference:string;at:string;quantities:{lotId:string;quantity:number}[];note?:string};
-export type Order = { id:string; customer:string; destination:string; date:string; status:'reserved'|'prepared'|'partial'|'dispatched'|'cancelled'; lines:OrderLine[]; documentRef?:string; documents:OrderDocument[]; closedAt?:string };
+/**
+ * Ordine. customer è il nome mostrato (per un cliente dell'anagrafica, la ragione sociale al momento dell'ordine).
+ * Dal 02/12/2026 (consegna o ritiro, richiesta di Teo): delivery dice chi porta la merce; deliveryAddress è l'indirizzo di
+ * consegna con «noi» (scelto fra quelli del cliente, deliveryAddressId, oppure scritto a mano), vuoto con «ritira».
+ * customerId collega l'ordine all'anagrafica; senza, il cliente è scritto a mano («cliente non in anagrafica»).
+ * date è la data consigliata, facoltativa: con la data, i lotti assegnati scadono quel giorno o dopo.
+ * destination resta per gli ordini di prima (testo libero) e, negli ordini nuovi, ripete in breve consegna o ritiro,
+ * così chi legge solo destination (versioni precedenti, ripristino di un backup) vede comunque un testo giusto.
+ */
+export type Order = { id:string; customer:string; destination:string; customerId?:string; customerCode?:string; delivery?:DeliveryMode; deliveryAddress?:string; deliveryAddressId?:string;
+ /** Data consigliata (decisione di Teo del 02/12/2026): facoltativa; il giorno vero lo decide il magazziniere. Gli ordini di prima l'hanno tutti. */
+ date?:string; status:'reserved'|'prepared'|'partial'|'dispatched'|'cancelled'; lines:OrderLine[]; documentRef?:string; documents:OrderDocument[]; closedAt?:string };
 export const PRODUCTION_LINE='linea-1';
 export type DeviceClose = {eventId:string;deviceId:string;counterStart:number;counterEnd:number;counterModulo?:number;deviceClosedAt:string;anomalies:string[]};
 /** cartons = cartoni letti; scrapCartons = scarti dichiarati alla chiusura. La quantità buona non viene caricata a magazzino. */
@@ -56,8 +67,23 @@ export type InventoryImport={id:string;at:string;file:string;fingerprint:string;
 export type DeliveryMode='noi'|'ritira';
 export const DELIVERY_NAMES:Record<DeliveryMode,string>={noi:'La consegniamo noi',ritira:'Ritira il cliente (a suo carico)'};
 export type DeliveryAddress={id:string;label?:string;address:string};
+/** Lunghezza massima dell'indirizzo di consegna di un ordine. */
+export const ORDER_ADDRESS_MAX=300;
+/** Consegna o ritiro di un ordine in una riga: ordini nuovi con delivery, quelli di prima con il testo scritto allora. */
+export function orderDeliveryText(o:{delivery?:DeliveryMode;deliveryAddress?:string;destination?:string}):string{
+ if(o.delivery==='ritira')return DELIVERY_NAMES.ritira;
+ if(o.delivery==='noi')return `${DELIVERY_NAMES.noi}${o.deliveryAddress?`: ${o.deliveryAddress}`:''}`;
+ return o.destination?`Destinazione (scritta a mano): ${o.destination}`:'Consegna o ritiro non indicato';
+}
+/** Data consigliata di un ordine (facoltativa, Teo 02/12/2026): «Data consigliata gg/mm/aaaa» oppure «Senza data». */
+export function orderDateText(o:{date?:string}):string{return o.date?`Data consigliata ${o.date.split('-').reverse().join('/')}`:'Senza data';}
+/** Testo di ricerca di un ordine: cliente, codice cliente, consegna o ritiro, indirizzo, destinazione di prima. */
+export function orderSearchText(o:{customer:string;customerCode?:string;delivery?:DeliveryMode;deliveryAddress?:string;destination?:string;date?:string}):string{
+ // Solo le parti che ci sono; la data come «gg/mm/aaaa» o «senza data», così cercando «data» non escono tutti gli ordini.
+ return [o.customer,o.deliveryAddress,o.customerCode,o.delivery?DELIVERY_NAMES[o.delivery]:'',o.destination!==o.deliveryAddress?o.destination:'',o.date?o.date.split('-').reverse().join('/'):'senza data'].filter(Boolean).join(' ');
+}
 export type Customer={id:string;code:string;secondaryCode?:string;name:string;vatNumber?:string;taxCode?:string;legalAddress?:string;legalCap?:string;legalCity?:string;legalProvince?:string;
- /** Modo di consegna abituale: lo propone il nuovo ordine. Assente = non indicato. */
+ /** Modo di consegna abituale, facoltativo: nel nuovo ordine è solo un suggerimento («Di solito: …»), la scelta si fa ogni volta. Assente = non indicato. */
  delivery?:DeliveryMode;addresses:DeliveryAddress[];note?:string;active:boolean};
 /** Dati di un cliente come li manda la scheda: tutti i campi (vuoto = cancellato), indirizzi con il loro id se già salvati. */
 export type CustomerInput={code:string;secondaryCode?:string;name:string;vatNumber?:string;taxCode?:string;legalAddress?:string;legalCap?:string;legalCity?:string;legalProvince?:string;delivery?:DeliveryMode|'';addresses?:{id?:string;label?:string;address:string}[];note?:string};
@@ -89,7 +115,7 @@ export type Action =
  | {type:'customer.update';customerId:string;customer:CustomerInput}
  | {type:'customer.active';customerId:string;active:boolean}
  | {type:'customer.import';file:string;rows:CustomerRowInput[]}
- | {type:'order.create';order:{customer:string;destination:string;date:string;lines:({lotId:string;quantity:number}|{productId:string;quantity:number})[]}}
+ | {type:'order.create';order:{customer?:string;customerId?:string;delivery?:DeliveryMode;deliveryAddress?:string;deliveryAddressId?:string;destination?:string;date?:string;lines:({lotId:string;quantity:number}|{productId:string;quantity:number})[]}}
  | {type:'order.prepare'|'order.cancel';orderId:string}
  | {type:'order.dispatch';orderId:string;documentRef:string;quantities?:{lotId:string;quantity:number}[];note?:string}
  | {type:'order.document';orderId:string;documentRef:string}
@@ -511,12 +537,20 @@ function lotAvailable(lot:Lot,reserved:number,today:string){return lot.expiry&&l
  * the lots that expire first, across several lots if needed; expired, blocked and reserved goods are never used.
  * Lots without an expiry (packaging) come last. `missing` > 0 when the free stock is not enough.
  */
-export function allocateFefo(state:State,productId:string,quantity:number,today=todayRome(),index=reservationIndex(state)){
- const lots=state.lots.filter(l=>l.productId===productId).map(l=>({lot:l,free:Math.max(0,lotAvailable(l,index.get(l.id)??0,today))})).filter(x=>x.free>0)
+/**
+ * Lotti assegnati in ordine di scadenza (FEFO). minExpiry (data consigliata dell'ordine, decisione di Teo del
+ * 02/12/2026): solo lotti che scadono quel giorno o dopo (o senza scadenza); excludedByDate dice quante unità
+ * disponibili restano fuori perché scadono prima. Senza data, come sempre: i lotti validi oggi.
+ */
+export function allocateFefo(state:State,productId:string,quantity:number,today=todayRome(),index=reservationIndex(state),minExpiry?:string){
+ const all=state.lots.filter(l=>l.productId===productId).map(l=>({lot:l,free:Math.max(0,lotAvailable(l,index.get(l.id)??0,today))})).filter(x=>x.free>0);
+ const early=(l:Lot)=>Boolean(minExpiry&&l.expiry&&l.expiry<minExpiry);
+ const excludedByDate=all.filter(x=>early(x.lot)).reduce((t,x)=>t+x.free,0);
+ const lots=all.filter(x=>!early(x.lot))
   .sort((a,b)=>(a.lot.expiry||'9999-12-31').localeCompare(b.lot.expiry||'9999-12-31')||a.lot.code.localeCompare(b.lot.code)||a.lot.area.localeCompare(b.lot.area));
  const lines:{lotId:string;quantity:number}[]=[];let left=quantity;
  for(const {lot,free} of lots){if(left<=0)break;const take=Math.min(free,left);lines.push({lotId:lot.id,quantity:take});left-=take;}
- return {lines,available:lots.reduce((t,x)=>t+x.free,0),missing:Math.max(0,left)};
+ return {lines,available:lots.reduce((t,x)=>t+x.free,0),missing:Math.max(0,left),excludedByDate};
 }
 export function availableForLot(state:State,lotId:string,today=todayRome(),index?:Map<string,number>):number{
  const lot=state.lots.find(row=>row.id===lotId);if(!lot)return 0;
@@ -582,6 +616,14 @@ export function validateState(state:State):void{
  if(knownAreas(state).length>3)fail('Sono previste al massimo 3 aree.');
  const productIds=new Set(state.products.map(p=>p.id));const lotIds=new Set(state.lots.map(l=>l.id));const reservations=reservationIndex(state);
  for(const lot of state.lots){if(!productIds.has(lot.productId))fail('Articolo del lotto inesistente.');number(lot.quantity,'Giacenza');number(lot.blocked,'Quantità bloccata');if(lot.blocked+(reservations.get(lot.id)??0)>lot.quantity)fail('Giacenza insufficiente per blocchi e prenotazioni.');}
+ for(const order of state.orders){
+  // Campi di consegna o ritiro (ordini dal 02/12/2026): facoltativi, così gli ordini di prima restano validi.
+  if(typeof order.customer!=='string'||typeof order.destination!=='string')fail('Archivio non valido: cliente o destinazione di un ordine.');
+  if(order.delivery!==undefined&&order.delivery!=='noi'&&order.delivery!=='ritira')fail('Archivio non valido: consegna o ritiro di un ordine.');
+  // Data consigliata facoltativa (Teo, 02/12/2026): assente oppure una data vera; mai una stringa vuota.
+  if(order.date!==undefined&&(typeof order.date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(order.date)))fail('Archivio non valido: data di un ordine.');
+  for(const key of ['customerId','customerCode','deliveryAddress','deliveryAddressId'] as const){const v=order[key];if(v!==undefined&&(typeof v!=='string'||v.length>ORDER_ADDRESS_MAX))fail('Archivio non valido: dati del cliente di un ordine.');}
+ }
  for(const order of state.orders)for(const line of order.lines){if(!lotIds.has(line.lotId))fail('Lotto ordine inesistente.');number(line.quantity,'Quantità richiesta',1);number(line.shipped,'Quantità spedita');if(line.shipped>line.quantity)fail('La quantità spedita supera quella richiesta.');}
  for(const session of state.sessions){number(session.cartons,'Cartoni');if(session.scrapCartons!==undefined&&(number(session.scrapCartons,'Scarti')>session.cartons))fail('Gli scarti superano i cartoni letti.');}
 }
@@ -719,8 +761,9 @@ export function customerMissing(c:{vatNumber?:string;taxCode?:string;legalAddres
  if(!c.legalCap)missing.push('CAP');
  if(!c.legalCity)missing.push('comune');
  if(!c.legalProvince)missing.push('provincia');
- if(!c.delivery)missing.push('consegna (noi o ritira)');
- else if(c.delivery==='noi'&&!c.addresses.length)missing.push('indirizzo di consegna');
+ // Il modo di consegna abituale è facoltativo (decisione di Teo del 02/12/2026: «No, toglila»): consegna o ritiro si
+ // sceglie in ogni ordine. Se l'abituale è «noi», serve almeno un indirizzo di consegna.
+ if(c.delivery==='noi'&&!c.addresses.length)missing.push('indirizzo di consegna');
  return missing;
 }
 /** Testo unico per elenco, scheda e anteprima: «Da completare: partita IVA, CAP.» */
@@ -854,6 +897,17 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
  const moves:Move[]=[];const move=(lot:Lot,delta:number,kind:Move['kind'])=>{lot.quantity+=delta;moves.push({lotId:lot.id,delta,kind});};
  const free=(lot:Lot)=>lot.quantity-lot.blocked-(reservations().get(lot.id)??0);
  let detail='';
+ /** Nuovo cliente con i controlli dell'anagrafica (customer.add, anche dalla finestra «Nuovo ordine»). */
+ const addCustomer=(st:State,raw:CustomerInput):Customer=>{
+  const customers=st.customers??=[];
+  if(customers.length>=CUSTOMERS_MAX)fail(`L'anagrafica prevede al massimo ${CUSTOMERS_MAX} clienti.`);
+  const input=normalizeCustomer(raw);
+  const same=customers.find(c=>c.code===input.code);
+  if(same&&!same.active)fail(`Il codice ${input.code} è del cliente disattivato «${same.name}»: riattivalo nella pagina Clienti, poi sceglilo dall'elenco.`);
+  if(same)fail(`Il codice cliente ${input.code} esiste già (${same.name}): sceglilo dall'elenco.`);
+  const customer:Customer={id:id(),...input,addresses:input.addresses.map(a=>({...a,id:id()})),active:true};
+  customers.push(customer);return customer;
+ };
  /** Carico della produzione (decisione di Teo, 14/11/2026): solo con carico attivo e area scelta; movimento esplicito. */
  const loadInto=(session:Session,quantity:number,kind:Move['kind']):string=>{
   const product=state.products.find(p=>p.id===session.productId)!;const unit=session.unit??product.unit;
@@ -953,12 +1007,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   detail=`Inventario iniziale dal file «${file}»: ${rows.length===1?'1 riga caricata':`${rows.length} righe caricate`} (${plan.byProduct.map(t=>`${t.code} ${t.quantity} ${t.unit}`).join(', ')}). Responsabile: ${responsible}. Cartoni contati dal vero: sì.${skipped.length?` ${skipped.length===1?'Non caricata 1 riga':`Non caricate ${skipped.length} righe`} (${inventorySkipReasons(plan)}).`:''}\nRighe caricate: ${rows.map(line).join('; ')}.${skipped.length?`\nRighe non caricate: ${skipped.map(r=>`${line(r)} — ${why(r)}`).join('; ')}.`:''}`;break;
  }
  case 'customer.add':{
-  const customers=state.customers??=[];
-  if(customers.length>=CUSTOMERS_MAX)fail(`L'anagrafica prevede al massimo ${CUSTOMERS_MAX} clienti.`);
-  const input=normalizeCustomer(action.customer);
-  if(customers.some(c=>c.code===input.code))fail(`Il codice cliente ${input.code} esiste già.`);
-  const customer:Customer={id:id(),...input,addresses:input.addresses.map(a=>({...a,id:id()})),active:true};
-  customers.push(customer);detail=`Cliente ${customerSummary(customer)} creato.`;break;
+  const customer=addCustomer(state,action.customer);detail=`Cliente ${customerSummary(customer)} creato.`;break;
  }
  case 'customer.update':{
   const customers=state.customers??[];
@@ -1031,18 +1080,47 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   // Product lines are turned into lot lines by FEFO; explicit lot lines are kept as they are.
   const byProduct=input.lines.filter((l):l is {productId:string;quantity:number}=>'productId' in l&&typeof l.productId==='string');
   if(new Set(byProduct.map(l=>l.productId)).size!==byProduct.length)fail('Ogni prodotto può comparire una sola volta nell’ordine: indica la quantità totale.');
+  // Data consigliata, facoltativa (Teo, 02/12/2026): con la data, i lotti assegnati scadono quel giorno o dopo.
+  const suggested=input.date===undefined||input.date===''?undefined:date(input.date,'Data consigliata');
   const fefo:string[]=[];const expanded:{lotId:string;quantity:number}[]=[];
   for(const line of input.lines){
    if('productId' in line&&typeof line.productId==='string'){
     const p=state.products.find(x=>x.id===line.productId)??fail('Articolo dell’ordine non trovato.');const quantity=number(line.quantity,'Quantità richiesta',1);
-    const plan=allocateFefo(state,p.id,quantity,today);if(plan.missing)fail(`${p.code} · ${p.name}: disponibili solo ${plan.available} ${p.unit} (esclusi scaduti, bloccati e prenotati).`);
+    const plan=allocateFefo(state,p.id,quantity,today,undefined,suggested);if(plan.missing)fail(`${p.code} · ${p.name}: disponibili solo ${plan.available} ${p.unit} (esclusi scaduti, bloccati e prenotati${plan.excludedByDate?`; altri ${plan.excludedByDate} ${p.unit} scadono prima della data consigliata ${suggested!.split('-').reverse().join('/')}`:''}).`);
     expanded.push(...plan.lines);fefo.push(`${p.code} ${plan.lines.map(l=>`lotto ${lotById(l.lotId).code} × ${l.quantity}`).join(', ')}`);
    }else expanded.push(line as {lotId:string;quantity:number});
   }
   if(new Set(expanded.map(l=>l.lotId)).size!==expanded.length)fail('Ogni lotto può comparire una sola volta nell’ordine.');
   const index=reservations();
-  const lines=expanded.map(line=>{const lot=lotById(line.lotId);const quantity=number(line.quantity,'Quantità richiesta',1);if(lot.expiry&&lot.expiry<today)fail(`Il lotto ${lot.code} è scaduto.`);if(quantity>lotAvailable(lot,index.get(lot.id)??0,today))fail(`Disponibilità insufficiente per il lotto ${lot.code}.`);return {lotId:lot.id,quantity,shipped:0};});
-  const order:Order={id:id(),customer:text(input.customer,'Cliente'),destination:text(input.destination,'Destinazione'),date:date(input.date,'Data ordine'),status:'reserved',lines,documents:[]};state.orders.push(order);detail=`Ordine ${order.customer} · ${order.destination}: merce prenotata, giacenza fisica invariata.${fefo.length?` Lotti assegnati per scadenza più vicina: ${fefo.join('; ')}.`:''}`;break;
+  const lines=expanded.map(line=>{const lot=lotById(line.lotId);const quantity=number(line.quantity,'Quantità richiesta',1);if(lot.expiry&&lot.expiry<today)fail(`Il lotto ${lot.code} è scaduto.`);if(suggested&&lot.expiry&&lot.expiry<suggested)fail(`Il lotto ${lot.code} scade prima della data consigliata ${suggested.split('-').reverse().join('/')}.`);if(quantity>lotAvailable(lot,index.get(lot.id)??0,today))fail(`Disponibilità insufficiente per il lotto ${lot.code}.`);return {lotId:lot.id,quantity,shipped:0};});
+  // Consegna o ritiro (obbligatorio per gli ordini nuovi). Con «noi» serve l'indirizzo: uno del cliente o scritto a mano.
+  // Una pagina di prima della consegna o ritiro manda {customer, destination, date, lines} senza delivery: si rifiuta
+  // dicendo di ricaricare (quella finestra non ha i pulsanti). Con delivery «noi», destination vale ancora come
+  // indirizzo scritto a mano.
+  if(input.delivery===undefined&&typeof input.destination==='string')fail('Pagina non aggiornata: ricarica la pagina (F5) e scegli consegna o ritiro.');
+  const delivery:DeliveryMode=input.delivery==='noi'||input.delivery==='ritira'?input.delivery:fail('Indica se la merce la consegniamo noi o la ritira il cliente.');
+  // Cliente: dall'anagrafica (customerId, solo attivo) oppure scritto a mano (customer, «cliente non in anagrafica»).
+  // L'ordine tiene id, codice e nome del cliente com'erano all'ordine: si legge anche se poi il cliente cambia.
+  let linked:Customer|undefined;
+  if(input.customerId!==undefined){
+   linked=(state.customers??[]).find(c=>c.id===input.customerId)??fail('Cliente dell’ordine non trovato nell’anagrafica.');
+   if(!linked.active)fail(`Il cliente ${linked.code} · ${linked.name} è disattivato: riattivalo nella pagina Clienti prima di fare un ordine.`);
+  }
+  const customerName=linked?linked.name:text(input.customer,'Cliente');
+  let deliveryAddress:string|undefined;let deliveryAddressId:string|undefined;
+  if(delivery==='noi'){
+   if(input.deliveryAddressId!==undefined){
+    const a=linked?.addresses.find(x=>x.id===input.deliveryAddressId)??fail('Indirizzo di consegna non trovato fra quelli del cliente.');
+    deliveryAddress=a.address;deliveryAddressId=a.id;
+   }else{
+    const written=typeof input.deliveryAddress==='string'&&input.deliveryAddress.trim()?input.deliveryAddress:input.destination;
+    deliveryAddress=text(written,'Indirizzo di consegna',ORDER_ADDRESS_MAX);
+   }
+  }else if(input.deliveryAddressId!==undefined||(typeof input.deliveryAddress==='string'&&input.deliveryAddress.trim()))fail('Ritira il cliente: l’ordine non ha un indirizzo di consegna.');
+  const head={customer:customerName,...(linked?{customerId:linked.id,customerCode:linked.code}:{}),delivery,...(deliveryAddress?{deliveryAddress}:{}),...(deliveryAddressId?{deliveryAddressId}:{})};
+  const order:Order={id:id(),...head,destination:delivery==='noi'?deliveryAddress!:DELIVERY_NAMES.ritira,...(suggested?{date:suggested}:{}),status:'reserved',lines,documents:[]};state.orders.push(order);
+  const who=linked?`${linked.code} · ${linked.name}`:`${customerName} (cliente non in anagrafica)`;
+  detail=`Ordine ${who} · ${orderDeliveryText(order)} · ${orderDateText(order)}: merce prenotata, giacenza fisica invariata.${fefo.length?` Lotti assegnati per scadenza più vicina: ${fefo.join('; ')}.`:''}`;break;
  }
  case 'order.prepare':{const order=orderById(action.orderId);if(order.status!=='reserved')fail('Puoi preparare soltanto un ordine prenotato.');order.status='prepared';detail=`Ordine ${order.customer}: preparazione completata. Giacenza fisica invariata.`;break;}
  case 'order.dispatch':{

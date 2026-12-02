@@ -18,7 +18,7 @@ function product(s: State, code: string, extra: Partial<{ kind: 'finished' | 'ra
   return { s, id: s.products.at(-1)!.id };
 }
 function receive(s: State, productId: string, code: string, expiry: string, quantity: number, area = 'Cella PROVA') { return act(s, { type: 'lot.receive', lot: { productId, code, expiry, area, quantity } }); }
-function order(s: State, productId: string, quantity: number, date: string, customer = 'Bar PROVA') { return act(s, { type: 'order.create', order: { customer, destination: 'Via PROVA 1', date, lines: [{ productId, quantity }] } }); }
+function order(s: State, productId: string, quantity: number, date: string, customer = 'Bar PROVA') { return act(s, { type: 'order.create', order: { customer, delivery: 'noi', deliveryAddress: 'Via PROVA 1', date, lines: [{ productId, quantity }] } }); }
 /** Ogni lettura controlla anche che lo stato non cambi: la copia si fa PRIMA della chiamata. */
 function row(s: State, productId: string, today = TODAY) {
   const before = structuredClone(s);
@@ -113,7 +113,9 @@ test('d. lotto scaduto prenotato: avviso; scaduto in parte bloccato senza doppia
 test('e. lotto che scade prima della consegna: avviso con le due date', () => {
   let { s, id } = product(initialState(), 'T06');
   s = receive(s, id, '261125', '2026-11-25', 20);
-  s = order(s, id, 20, '2026-12-03');
+  // Dalla #51 order.create non prenota un lotto che scade prima della data consigliata: l'ordine si crea
+  // con una data vicina e poi la data si sposta a mano nello stato (come un ordine già salvato).
+  s = order(s, id, 20, addDays(TODAY, 1)); s.orders.at(-1)!.date = '2026-12-03';
   const r = row(s, id)!;
   assert.deepEqual(r.avvisi.scadePrimaDellaConsegna.map(w => [w.lotto, w.scadenza, w.dataOrdine, w.quantita]), [['261125', '2026-11-25', '2026-12-03', 20]]);
   assert.equal(r.avvisi.prenotatiSuScaduti.length, 0);
@@ -155,7 +157,7 @@ test('g. due lotti nello stesso ordine: una riga, un ordine con due lotti; stess
 test('ordine senza data (data consigliata facoltativa, decisione di Teo del 02/12/2026): colonna «Senza data»', () => {
   let { s, id } = product(initialState(), 'T14');
   s = receive(s, id, '261125', '2026-11-25', 100);
-  s = order(s, id, 20, '2026-12-03', 'Con data PROVA');
+  s = order(s, id, 20, addDays(TODAY, 1), 'Con data PROVA'); s.orders.at(-1)!.date = '2026-12-03'; // data spostata a mano (vedi caso e.)
   s = order(s, id, 30, addDays(TODAY, 1), 'Senza data PROVA');
   // Il tipo della #51 renderà la data facoltativa; qui si toglie a mano sull'ordine salvato.
   const undated = structuredClone(s); (undated.orders[1] as { date?: string }).date = undefined;
@@ -194,7 +196,7 @@ test('ordinamenti: ordini per data poi cliente, senza data in fondo; lotti per s
   let t = product(initialState(), 'T21'); let s2 = t.s;
   s2 = receive(s2, t.id, 'L-TARDI', '2027-12-01', 10); s2 = receive(s2, t.id, 'L-PRESTO', '2027-02-01', 10); s2 = receive(s2, t.id, 'L-MEZZO', '2027-06-01', 10);
   const lotId = (code: string) => s2.lots.find(l => l.code === code)!.id;
-  s2 = act(s2, { type: 'order.create', order: { customer: 'Lotti PROVA', destination: 'Via PROVA', date: addDays(TODAY, 3), lines: [{ lotId: lotId('L-TARDI'), quantity: 1 }, { lotId: lotId('L-MEZZO'), quantity: 1 }, { lotId: lotId('L-PRESTO'), quantity: 1 }] } });
+  s2 = act(s2, { type: 'order.create', order: { customer: 'Lotti PROVA', delivery: 'noi', deliveryAddress: 'Via PROVA', date: addDays(TODAY, 3), lines: [{ lotId: lotId('L-TARDI'), quantity: 1 }, { lotId: lotId('L-MEZZO'), quantity: 1 }, { lotId: lotId('L-PRESTO'), quantity: 1 }] } });
   assert.deepEqual(row(s2, t.id)!.ordini[0].lotti.map(l => l.codice), ['L-PRESTO', 'L-MEZZO', 'L-TARDI']);
   // (5) righe: create al contrario dell'ordine atteso.
   let s3 = initialState();
