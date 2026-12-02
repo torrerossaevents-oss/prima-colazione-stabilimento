@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { applyAction, initialState, orderDeliveryText, orderSearchText, validateState, DELIVERY_NAMES, type Action, type State } from '../lib/domain.ts';
 import { orderRow } from '../lib/archive.ts';
 import { buildTrialState } from '../lib/trial.ts';
-import { emptyOrderHead, orderHeadInput, MANUAL_ADDRESS } from '../lib/order-head.ts';
+import { customerOptionLabel, customerPickList, emptyOrderHead, orderHeadInput, orderHeadProblem, MANUAL_ADDRESS } from '../lib/order-head.ts';
 import { sqliteDb, setEnv } from './helpers/d1.ts';
 
 let sequence = 0;
@@ -56,19 +56,24 @@ test('cliente sconosciuto o disattivato: ordine rifiutato', () => {
   assert.throws(() => act(off, { type: 'order.create', order: { customerId: byCode(off, '7002').id, delivery: 'ritira', date: '2026-12-03', lines: lines(off) } }), /disattivato/);
 });
 
-test('cliente nuovo al volo: entra nell’anagrafica «da completare» con l’ordine, in un solo evento', () => {
+test('cliente aggiunto dalla finestra dell’ordine: customer.add, poi l’ordine con quel cliente; «da completare»', () => {
   const s = fixture();
-  const next = act(s, { type: 'order.create', order: { newCustomer: { code: '7003', name: 'Bar Nuovo PROVA' }, delivery: 'noi', deliveryAddress: 'Via Nuova 3', date: '2026-12-03', lines: lines(s) } });
-  const c = byCode(next, '7003');
+  const added = act(s, { type: 'customer.add', customer: { code: '7003', name: 'Bar Nuovo PROVA' } });
+  const c = byCode(added, '7003');
   assert.deepEqual([c.name, c.active, c.addresses.length], ['Bar Nuovo PROVA', true, 0]);
-  assert.equal(next.orders.at(-1)!.customerId, c.id);
-  assert.equal(next.audit.length, s.audit.length + 1, 'cliente e ordine nello stesso evento');
-  assert.match(next.audit.at(-1)!.detail, /cliente nuovo, da completare/);
-  // Codice già presente: niente cliente doppio, niente ordine.
-  assert.throws(() => act(s, { type: 'order.create', order: { newCustomer: { code: '7001', name: 'Doppio PROVA' }, delivery: 'ritira', date: '2026-12-03', lines: lines(s) } }), /esiste già/);
-  assert.throws(() => act(s, { type: 'order.create', order: { customerId: byCode(s, '7001').id, newCustomer: { code: '7009', name: 'X' }, delivery: 'ritira', date: '2026-12-03', lines: lines(s) } }), /non tutti e due/);
-  // Merce non disponibile: nemmeno il cliente nuovo entra (tutto o niente).
-  assert.throws(() => act(s, { type: 'order.create', order: { newCustomer: { code: '7004', name: 'Bar Troppo PROVA' }, delivery: 'ritira', date: '2026-12-03', lines: lines(s, 999) } }), /disponibili solo/);
+  const o = act(added, { type: 'order.create', order: { customerId: c.id, delivery: 'noi', deliveryAddress: 'Via Nuova 3', date: '2026-12-03', lines: lines(added) } }).orders.at(-1)!;
+  assert.deepEqual([o.customerId, o.customerCode, o.customer], [c.id, '7003', 'Bar Nuovo PROVA']);
+  assert.throws(() => act(added, { type: 'customer.add', customer: { code: '7003', name: 'Doppio PROVA' } }), /esiste già/);
+});
+
+test('l’ordine tiene codice e nome del cliente com’erano: si legge anche dopo una modifica o la disattivazione', () => {
+  const s = fixture(); const c = byCode(s, '7002');
+  let next = act(s, { type: 'order.create', order: { customerId: c.id, delivery: 'ritira', date: '2026-12-03', lines: lines(s) } });
+  next = act(next, { type: 'customer.update', customerId: c.id, customer: { code: '7002', name: 'Bar Ritira RINOMINATO PROVA', delivery: 'ritira' } });
+  next = act(next, { type: 'customer.active', customerId: c.id, active: false });
+  const o = next.orders.at(-1)!;
+  assert.deepEqual([o.customer, o.customerCode, o.customerId], ['Bar Ritira PROVA', '7002', c.id]);
+  validateState(next);
 });
 
 test('cliente scritto a mano (non in anagrafica): ordine possibile, senza collegamento', () => {
@@ -107,7 +112,7 @@ test('modulo del nuovo ordine: i dati che manda corrispondono a quelli che il se
   assert.equal(emptyOrderHead(s.customers!).delivery, '', 'consegna o ritiro mai proposto: si sceglie ogni volta');
   assert.deepEqual(manual, { customerId: c.id, delivery: 'noi', deliveryAddress: 'A mano 5' });
   assert.deepEqual(orderHeadInput({ ...head, delivery: 'ritira' }), { customerId: c.id, delivery: 'ritira' });
-  assert.deepEqual(orderHeadInput({ ...head, who: 'new', newCode: '7010', newName: 'N PROVA', delivery: 'ritira' }), { newCustomer: { code: '7010', name: 'N PROVA' }, delivery: 'ritira' });
+  assert.deepEqual(orderHeadInput({ ...head, who: 'new', newCode: '7010', newName: 'N PROVA', delivery: 'ritira' }), { delivery: 'ritira' }, 'cliente nuovo non ancora salvato: niente cliente');
   assert.deepEqual(orderHeadInput({ ...head, who: 'free', freeName: 'F PROVA', addressId: '', manualAddress: 'Via F' }), { customer: 'F PROVA', delivery: 'noi', deliveryAddress: 'Via F' });
 });
 
@@ -133,12 +138,47 @@ test('backup: i campi di consegna si esportano e si ripristinano uguali', async 
     ({ state } = await readWorkspace(source.db));
     const c = state.customers![0];
     await run({ type: 'order.create', order: { customerId: c.id, delivery: 'noi', deliveryAddressId: c.addresses[0].id, date: '2099-01-01', lines: [{ productId: state.products[0].id, quantity: 5 }] } });
-    await run({ type: 'order.create', order: { newCustomer: { code: '7002', name: 'Bar Nuovo PROVA' }, delivery: 'ritira', date: '2099-01-01', lines: [{ productId: state.products[0].id, quantity: 5 }] } });
+    await run({ type: 'order.create', order: { customer: 'Cliente a mano PROVA', delivery: 'ritira', date: '2099-01-01', lines: [{ productId: state.products[0].id, quantity: 5 }] } });
     const backup = await exportBackup(source.db);
     setEnv(target.db);
     await restoreBackup(target.db, JSON.parse(JSON.stringify(backup)));
     const restored = (await readWorkspace(target.db)).state;
-    assert.deepEqual(restored.orders.map(o => [o.customerCode, o.delivery, o.deliveryAddress ?? '']), [['7001', 'noi', 'Via di Prova 1'], ['7002', 'ritira', '']]);
-    assert.equal(restored.customers!.length, 2);
+    assert.deepEqual(restored.orders.map(o => [o.customerCode ?? '', o.customer, o.delivery, o.deliveryAddress ?? '']), [['7001', 'Bar Consegna PROVA', 'noi', 'Via di Prova 1'], ['', 'Cliente a mano PROVA', 'ritira', '']]);
+    assert.equal(restored.customers!.length, 1);
   } finally { source.close(); target.close(); }
+});
+
+test('elenco a tendina dei clienti: codice, codice/secondario, nome a pezzi, comune; solo attivi sceglibili', () => {
+  let s = fixture();
+  s = act(s, { type: 'customer.add', customer: { code: '7010', secondaryCode: '3', name: 'Pasticceria Aurora PROVA', legalCity: 'Borgo di Prova', delivery: 'noi', addresses: [{ address: 'Via Aurora 1' }] } });
+  s = act(s, { type: 'customer.add', customer: { code: '7011', name: 'Forno Aurora Chiuso PROVA', legalCity: 'Borgo di Prova' } });
+  s = act(s, { type: 'customer.active', customerId: byCode(s, '7011').id, active: false });
+  const codes = (q: string) => customerPickList(s.customers!, q).active.map(c => c.code);
+  assert.deepEqual(codes('7010'), ['7010'], 'codice');
+  assert.deepEqual(codes('7010/3'), ['7010'], 'codice/secondario');
+  assert.deepEqual(codes('aurora pasticc'), ['7010'], 'nome a pezzi, in qualsiasi ordine');
+  assert.deepEqual(codes('borgo'), ['7010'], 'comune; il disattivato non è fra gli sceglibili');
+  assert.deepEqual(customerPickList(s.customers!, 'borgo').inactive.map(c => c.code), ['7011'], 'il disattivato compare a parte, non sceglibile');
+  assert.equal(codes('').length, 3, 'senza ricerca tutti gli attivi');
+  assert.equal(customerPickList(s.customers!, '', 2).more, 1, 'oltre il massimo: «altri N»');
+  assert.equal(customerOptionLabel(byCode(s, '7010')), '7010/3 · Pasticceria Aurora PROVA · Borgo di Prova');
+  // Un cliente disattivato non si sceglie nemmeno «a mano» con il suo id: il modulo e il server lo rifiutano.
+  const head = { ...emptyOrderHead(s.customers!), customerId: byCode(s, '7011').id, delivery: 'ritira' as const };
+  assert.match(orderHeadProblem(s.customers!, head), /Scegli il cliente/);
+  assert.throws(() => act(s, { type: 'order.create', order: { ...orderHeadInput(head), date: '2026-12-03', lines: lines(s) } }), /disattivato/);
+});
+
+test('senza cliente o senza «ritira / consegniamo noi» l’ordine non si crea (modulo e server)', () => {
+  const s = fixture(); const c = byCode(s, '7001');
+  const empty = emptyOrderHead(s.customers!);
+  assert.match(orderHeadProblem(s.customers!, empty), /Scegli il cliente/);
+  assert.match(orderHeadProblem(s.customers!, { ...empty, customerId: c.id }), /ritira il cliente o la consegniamo noi/);
+  assert.match(orderHeadProblem(s.customers!, { ...empty, customerId: c.id, delivery: 'noi' }), /Scegli l’indirizzo/);
+  assert.match(orderHeadProblem(s.customers!, { ...empty, customerId: c.id, delivery: 'noi', addressId: MANUAL_ADDRESS }), /Scrivi l’indirizzo/);
+  assert.equal(orderHeadProblem(s.customers!, { ...empty, customerId: c.id, delivery: 'noi', addressId: c.addresses[0].id }), '');
+  assert.match(orderHeadProblem(s.customers!, { ...empty, who: 'free' }), /Scrivi il nome del cliente/);
+  assert.match(orderHeadProblem(s.customers!, { ...empty, who: 'new', newCode: '7020', newName: 'X PROVA' }), /Salva prima il cliente nuovo/);
+  // Server: senza cliente (né anagrafica né scritto a mano) e senza scelta, niente ordine.
+  assert.throws(() => act(s, { type: 'order.create', order: { delivery: 'ritira', date: '2026-12-03', lines: lines(s) } }), /Cliente/);
+  assert.throws(() => act(s, { type: 'order.create', order: { customerId: c.id, date: '2026-12-03', lines: lines(s) } }), /ritira il cliente/);
 });

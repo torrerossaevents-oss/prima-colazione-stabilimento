@@ -109,7 +109,7 @@ export type Action =
  | {type:'customer.update';customerId:string;customer:CustomerInput}
  | {type:'customer.active';customerId:string;active:boolean}
  | {type:'customer.import';file:string;rows:CustomerRowInput[]}
- | {type:'order.create';order:{customer?:string;customerId?:string;newCustomer?:{code:string;name:string};delivery?:DeliveryMode;deliveryAddress?:string;deliveryAddressId?:string;destination?:string;date:string;lines:({lotId:string;quantity:number}|{productId:string;quantity:number})[]}}
+ | {type:'order.create';order:{customer?:string;customerId?:string;delivery?:DeliveryMode;deliveryAddress?:string;deliveryAddressId?:string;destination?:string;date:string;lines:({lotId:string;quantity:number}|{productId:string;quantity:number})[]}}
  | {type:'order.prepare'|'order.cancel';orderId:string}
  | {type:'order.dispatch';orderId:string;documentRef:string;quantities?:{lotId:string;quantity:number}[];note?:string}
  | {type:'order.document';orderId:string;documentRef:string}
@@ -881,7 +881,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
  const moves:Move[]=[];const move=(lot:Lot,delta:number,kind:Move['kind'])=>{lot.quantity+=delta;moves.push({lotId:lot.id,delta,kind});};
  const free=(lot:Lot)=>lot.quantity-lot.blocked-(reservations().get(lot.id)??0);
  let detail='';
- /** Nuovo cliente con i controlli dell'anagrafica: da customer.add e dal cliente aggiunto al volo nel nuovo ordine. */
+ /** Nuovo cliente con i controlli dell'anagrafica (customer.add, anche dalla finestra «Nuovo ordine»). */
  const addCustomer=(st:State,raw:CustomerInput):Customer=>{
   const customers=st.customers??=[];
   if(customers.length>=CUSTOMERS_MAX)fail(`L'anagrafica prevede al massimo ${CUSTOMERS_MAX} clienti.`);
@@ -1076,15 +1076,12 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   // Consegna o ritiro (obbligatorio per gli ordini nuovi). Con «noi» serve l'indirizzo: uno del cliente o scritto a mano.
   // destination è accettato ancora come indirizzo scritto a mano (chiamate di prima).
   const delivery:DeliveryMode=input.delivery==='noi'||input.delivery==='ritira'?input.delivery:fail('Indica se la merce la consegniamo noi o la ritira il cliente.');
-  // Cliente: dall'anagrafica (customerId), nuovo al volo (newCustomer: codice e nome, poi «da completare») o scritto a mano.
+  // Cliente: dall'anagrafica (customerId, solo attivo) oppure scritto a mano (customer, «cliente non in anagrafica»).
+  // L'ordine tiene id, codice e nome del cliente com'erano all'ordine: si legge anche se poi il cliente cambia.
   let linked:Customer|undefined;
-  if(input.customerId!==undefined&&input.newCustomer!==undefined)fail('Scegli un cliente dell’anagrafica oppure aggiungine uno nuovo, non tutti e due.');
   if(input.customerId!==undefined){
    linked=(state.customers??[]).find(c=>c.id===input.customerId)??fail('Cliente dell’ordine non trovato nell’anagrafica.');
    if(!linked.active)fail(`Il cliente ${linked.code} · ${linked.name} è disattivato: riattivalo nella pagina Clienti prima di fare un ordine.`);
-  }else if(input.newCustomer!==undefined){
-   const nc=input.newCustomer;if(!nc||typeof nc!=='object')fail('Dati del cliente nuovo non validi.');
-   linked=addCustomer(state,{code:nc.code,name:nc.name});
   }
   const customerName=linked?linked.name:text(input.customer,'Cliente');
   let deliveryAddress:string|undefined;let deliveryAddressId:string|undefined;
@@ -1099,7 +1096,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   }else if(input.deliveryAddressId!==undefined||(typeof input.deliveryAddress==='string'&&input.deliveryAddress.trim()))fail('Ritira il cliente: l’ordine non ha un indirizzo di consegna.');
   const head={customer:customerName,...(linked?{customerId:linked.id,customerCode:linked.code}:{}),delivery,...(deliveryAddress?{deliveryAddress}:{}),...(deliveryAddressId?{deliveryAddressId}:{})};
   const order:Order={id:id(),...head,destination:delivery==='noi'?deliveryAddress!:DELIVERY_NAMES.ritira,date:date(input.date,'Data ordine'),status:'reserved',lines,documents:[]};state.orders.push(order);
-  const who=linked?`${linked.code} · ${linked.name}${input.newCustomer!==undefined?' (cliente nuovo, da completare nella pagina Clienti)':''}`:`${customerName} (cliente non in anagrafica)`;
+  const who=linked?`${linked.code} · ${linked.name}`:`${customerName} (cliente non in anagrafica)`;
   detail=`Ordine ${who} · ${orderDeliveryText(order)}: merce prenotata, giacenza fisica invariata.${fefo.length?` Lotti assegnati per scadenza più vicina: ${fefo.join('; ')}.`:''}`;break;
  }
  case 'order.prepare':{const order=orderById(action.orderId);if(order.status!=='reserved')fail('Puoi preparare soltanto un ordine prenotato.');order.status='prepared';detail=`Ordine ${order.customer}: preparazione completata. Giacenza fisica invariata.`;break;}

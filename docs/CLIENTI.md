@@ -116,10 +116,12 @@ Decisioni di Teo del 02/12/2026: «per il ritira lui o consegnamo noi mettimi la
 - Il modo abituale del cliente compare solo come suggerimento accanto ai pulsanti («Di solito: …»).
 - Con «La consegniamo noi» si sceglie l'indirizzo nella stessa finestra: uno degli indirizzi del cliente oppure «Scritto a mano». Nessun indirizzo parte scelto. Massimo 300 caratteri.
 - Con «Ritira il cliente (a suo carico)» l'ordine non ha indirizzo.
-- Il cliente:
-  - **dall'anagrafica**, cercandolo per codice o nome. Un cliente «da completare» si può usare lo stesso; uno disattivato no (va riattivato nella pagina Clienti);
-  - **cliente nuovo**: codice e ragione sociale. Entra nell'anagrafica con l'ordine, nello stesso salvataggio, e risulta «da completare». Se l'ordine non si può fare (per esempio merce non disponibile), non entra nemmeno il cliente;
-  - **scritto a mano**: l'ordine resta possibile anche senza anagrafica, ed è segnato «Cliente non in anagrafica».
+- Il cliente (Teo: «creami un menu a tendina in modo da agganciare velocemente il cliente»):
+  - **elenco a tendina con ricerca**: scrivendo una parte del codice di TeamSystem, di «codice/secondario», del nome (parole in qualsiasi ordine), della P.IVA o del comune, l'elenco si restringe subito. Ogni voce è «codice/secondario · ragione sociale · comune» (più «da completare» se manca qualcosa). Si usa con le frecce e Invio o toccando la voce. Si scelgono solo i clienti attivi: un disattivato che corrisponde compare in fondo, «disattivato», e non si sceglie. Un cliente «da completare» si può usare;
+  - ultima voce **«Cliente non in elenco: aggiungilo»** (solo amministrazione): apre la scheda «Nuovo cliente» nella stessa finestra. Codice e ragione sociale bastano, il resto risulta «da completare». Con «Salva il cliente» il cliente entra nell'anagrafica ed è già scelto nell'ordine;
+  - **«Cliente non in anagrafica: scrivilo a mano»**: l'ordine a mano resta sempre possibile ed è segnato «Cliente non in anagrafica».
+  - Senza cliente (né dall'elenco né scritto a mano) l'ordine non si registra.
+- L'ordine tiene id, codice e nome del cliente com'erano al momento dell'ordine: si legge anche se poi il cliente cambia o viene disattivato.
 - Sulla scheda dell'ordine, nella ricerca degli ordini, nella ricerca rapida (Ctrl K) e nell'archivio compaiono codice cliente, consegna o ritiro e indirizzo.
 - Gli ordini di prima hanno solo il testo «Destinazione»: si leggono come «Destinazione (scritta a mano): …».
 
