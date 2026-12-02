@@ -79,10 +79,11 @@ export function orderDeliveryText(o:{delivery?:DeliveryMode;deliveryAddress?:str
 export function orderDateText(o:{date?:string}):string{return o.date?`Data consigliata ${o.date.split('-').reverse().join('/')}`:'Senza data';}
 /** Testo di ricerca di un ordine: cliente, codice cliente, consegna o ritiro, indirizzo, destinazione di prima. */
 export function orderSearchText(o:{customer:string;customerCode?:string;delivery?:DeliveryMode;deliveryAddress?:string;destination?:string;date?:string}):string{
- return [o.customer,o.customerCode??'',o.delivery?DELIVERY_NAMES[o.delivery]:'',o.deliveryAddress??'',o.destination??'',orderDateText(o)].join(' ');
+ // Solo le parti che ci sono; la data come «gg/mm/aaaa» o «senza data», così cercando «data» non escono tutti gli ordini.
+ return [o.customer,o.deliveryAddress,o.customerCode,o.delivery?DELIVERY_NAMES[o.delivery]:'',o.destination!==o.deliveryAddress?o.destination:'',o.date?o.date.split('-').reverse().join('/'):'senza data'].filter(Boolean).join(' ');
 }
 export type Customer={id:string;code:string;secondaryCode?:string;name:string;vatNumber?:string;taxCode?:string;legalAddress?:string;legalCap?:string;legalCity?:string;legalProvince?:string;
- /** Modo di consegna abituale: lo propone il nuovo ordine. Assente = non indicato. */
+ /** Modo di consegna abituale, facoltativo: nel nuovo ordine è solo un suggerimento («Di solito: …»), la scelta si fa ogni volta. Assente = non indicato. */
  delivery?:DeliveryMode;addresses:DeliveryAddress[];note?:string;active:boolean};
 /** Dati di un cliente come li manda la scheda: tutti i campi (vuoto = cancellato), indirizzi con il loro id se già salvati. */
 export type CustomerInput={code:string;secondaryCode?:string;name:string;vatNumber?:string;taxCode?:string;legalAddress?:string;legalCap?:string;legalCity?:string;legalProvince?:string;delivery?:DeliveryMode|'';addresses?:{id?:string;label?:string;address:string}[];note?:string};
@@ -901,7 +902,9 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const customers=st.customers??=[];
   if(customers.length>=CUSTOMERS_MAX)fail(`L'anagrafica prevede al massimo ${CUSTOMERS_MAX} clienti.`);
   const input=normalizeCustomer(raw);
-  if(customers.some(c=>c.code===input.code))fail(`Il codice cliente ${input.code} esiste già: sceglilo dall'anagrafica.`);
+  const same=customers.find(c=>c.code===input.code);
+  if(same&&!same.active)fail(`Il codice ${input.code} è del cliente disattivato «${same.name}»: riattivalo nella pagina Clienti, poi sceglilo dall'elenco.`);
+  if(same)fail(`Il codice cliente ${input.code} esiste già (${same.name}): sceglilo dall'elenco.`);
   const customer:Customer={id:id(),...input,addresses:input.addresses.map(a=>({...a,id:id()})),active:true};
   customers.push(customer);return customer;
  };
@@ -1091,7 +1094,10 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const index=reservations();
   const lines=expanded.map(line=>{const lot=lotById(line.lotId);const quantity=number(line.quantity,'Quantità richiesta',1);if(lot.expiry&&lot.expiry<today)fail(`Il lotto ${lot.code} è scaduto.`);if(suggested&&lot.expiry&&lot.expiry<suggested)fail(`Il lotto ${lot.code} scade prima della data consigliata ${suggested.split('-').reverse().join('/')}.`);if(quantity>lotAvailable(lot,index.get(lot.id)??0,today))fail(`Disponibilità insufficiente per il lotto ${lot.code}.`);return {lotId:lot.id,quantity,shipped:0};});
   // Consegna o ritiro (obbligatorio per gli ordini nuovi). Con «noi» serve l'indirizzo: uno del cliente o scritto a mano.
-  // destination è accettato ancora come indirizzo scritto a mano (chiamate di prima).
+  // Una pagina di prima della consegna o ritiro manda {customer, destination, date, lines} senza delivery: si rifiuta
+  // dicendo di ricaricare (quella finestra non ha i pulsanti). Con delivery «noi», destination vale ancora come
+  // indirizzo scritto a mano.
+  if(input.delivery===undefined&&typeof input.destination==='string')fail('Pagina non aggiornata: ricarica la pagina (F5) e scegli consegna o ritiro.');
   const delivery:DeliveryMode=input.delivery==='noi'||input.delivery==='ritira'?input.delivery:fail('Indica se la merce la consegniamo noi o la ritira il cliente.');
   // Cliente: dall'anagrafica (customerId, solo attivo) oppure scritto a mano (customer, «cliente non in anagrafica»).
   // L'ordine tiene id, codice e nome del cliente com'erano all'ordine: si legge anche se poi il cliente cambia.

@@ -316,21 +316,70 @@ log('anagrafica clienti: nuovo cliente con errore corretto senza perdere i dati,
   await d.getByRole('radio', { name: 'Bancone: Via Roma 1 (prova)' }).check({ force: true });
   assert.equal(await d.getByLabel('Indirizzo scritto a mano').count(), 0, 'indirizzo del cliente scelto: niente campo a mano');
   await d.getByRole('button', { name: 'Conferma e prenota' }).click(); await d.waitFor({ state: 'detached' });
-  await page.getByText('Ordine prenotato · la consegniamo noi').first().waitFor();
+  await page.getByText('Ordine prenotato · la consegniamo noi · 9001/1 · Bar Centrale PROVA').first().waitFor();
   const orderCard = page.locator('article.oc').filter({ hasText: '9001 · Bar Centrale PROVA' }).filter({ hasText: 'Segna pronto' });
   await orderCard.getByText('La consegniamo noi: Via Roma 1 (prova)').waitFor();
   await orderCard.getByText('Senza data').first().waitFor();
   assert.ok((await trialState()).orders.some(o => o.customerCode === '9001' && o.customer === 'Bar Centrale PROVA' && o.delivery === 'noi' && o.deliveryAddress === 'Via Roma 1 (prova)' && o.status === 'reserved'), 'ordine di prova salvato con cliente, consegna e indirizzo');
-  // Dopo la scelta del cliente con Invio il fuoco è nella finestra ed Esc la chiude ancora.
+  // «Cambia cliente» (revisione del PC reparto): scelto 9001 con consegna e indirizzo, poi «Cambia cliente» e 9003
+  // scritto ma non scelto: «Conferma e prenota» non registra niente, tanto meno per 9001.
   await page.getByRole('button', { name: 'Nuovo ordine' }).first().click();
-  await combo.fill('9003'); await combo.press('Enter');
+  assert.equal(await d.getByRole('radio', { name: 'La consegniamo noi' }).count(), 0, 'consegna o ritiro solo dopo il cliente');
+  await d.locator('.order-row select').first().selectOption({ index: 1 }); await d.getByLabel('Quantità da prenotare').fill('1');
+  await combo.fill('9001'); await combo.press('Enter');
+  await d.getByRole('radio', { name: 'La consegniamo noi' }).check({ force: true });
+  await d.getByRole('radio', { name: 'Bancone: Via Roma 1 (prova)' }).check({ force: true });
+  const ordersBefore = (await trialState()).orders.length;
+  await d.getByRole('button', { name: 'Cambia cliente' }).click();
+  assert.equal(await d.locator('.customer-picked').count(), 0, '«Cambia cliente» toglie il cliente scelto');
+  assert.equal(await d.getByRole('radio', { name: 'La consegniamo noi' }).count(), 0, '«Cambia cliente» toglie consegna e indirizzo');
+  await combo.fill('9003');
+  await d.getByRole('button', { name: 'Conferma e prenota' }).click(); await page.waitForTimeout(300);
+  await d.getByRole('alert').filter({ hasText: /Scegli il cliente/ }).waitFor();
+  assert.equal(await d.count(), 1, 'la finestra resta aperta');
+  assert.equal((await trialState()).orders.length, ordersBefore, 'nessun ordine, né per 9001 né per 9003');
+  // Scelto 9003 con Invio: consegna e indirizzo ripartono da capo; il fuoco è nella finestra ed Esc la chiude ancora.
+  await combo.press('Enter');
+  await d.locator('.customer-picked').getByText('9003 · ').waitFor();
+  assert.equal(await d.getByRole('radio', { name: 'La consegniamo noi' }).isChecked(), false, 'consegna non ereditata dal cliente di prima');
   assert.equal(await page.evaluate(() => Boolean(document.activeElement?.closest('[role=dialog]'))), true, 'fuoco dentro la finestra');
   await page.keyboard.press('Escape'); await d.waitFor({ state: 'detached' });
   await page.keyboard.press('Control+k');
   await page.getByRole('option', { name: /Esci dalla modalità prova/ }).click();
   await page.goto(base + '/#settings'); // i passi seguenti partono da Configurazione
 }
-log('nuovo ordine (prova): elenco a tendina dei clienti (codice/secondario, nome a pezzi, comune; disattivato non sceglibile), cliente aggiunto dalla finestra e già scelto, tastiera; ritira/consegniamo senza niente proposto e obbligatorio; indirizzo del cliente scelto; scheda con la consegna');
+log('nuovo ordine (prova): elenco a tendina dei clienti (codice/secondario, nome a pezzi, comune; disattivato non sceglibile), cliente aggiunto dalla finestra e già scelto, tastiera; ritira/consegniamo senza niente proposto e obbligatorio; indirizzo del cliente scelto; scheda con la consegna; «Cambia cliente» con un altro codice scritto: nessun ordine');
+
+// Controllo della versione: il server risponde con un'altra versione (pubblicazione nel frattempo) → avviso fisso e
+// niente salvataggi finché non si ricarica; la modalità prova continua a funzionare.
+{
+  await page.route('**/api/workspace', async r => {
+    if (r.request().method() !== 'GET') return r.continue();
+    const res = await r.fetch(); const body = await res.json();
+    await r.fulfill({ response: res, json: { ...body, appVersion: 'versione-nuova-prova' } });
+  });
+  await page.goto(base + '/#orders'); await page.reload();
+  await page.getByRole('alert').filter({ hasText: 'Pagina non aggiornata: ricarica (F5)' }).waitFor();
+  await page.getByRole('button', { name: 'Ricarica la pagina' }).waitFor();
+  assert.equal(await page.locator('.page-actions button', { hasText: 'Nuovo ordine' }).first().isDisabled(), true, 'pagina vecchia: niente nuovi ordini');
+  await page.keyboard.press('Control+k');
+  await page.getByRole('option', { name: /Attiva la modalità prova/ }).click();
+  await page.goto(base + '/#orders');
+  assert.equal(await page.getByText('Pagina non aggiornata: ricarica (F5)').count(), 0, 'in prova nessun avviso');
+  await page.locator('.page-actions button:not([disabled])', { hasText: 'Nuovo ordine' }).first().waitFor(); // in prova si lavora
+  await page.keyboard.press('Control+k');
+  await page.getByRole('option', { name: /Esci dalla modalità prova/ }).click();
+  await page.unroute('**/api/workspace');
+  await page.goto(base + '/#orders'); await page.reload();
+  // Pulsante attivo appena caricati i dati: con la stessa versione nessun avviso.
+  await page.locator('.page-actions button:not([disabled])', { hasText: 'Nuovo ordine' }).first().waitFor();
+  assert.equal(await page.getByText('Pagina non aggiornata: ricarica (F5)').count(), 0, 'stessa versione: nessun avviso');
+  // La ricarica riporta il magazzino alla vista «Per prodotto»: i passi seguenti (ricerca globale) si aspettano «Per lotto».
+  await page.goto(base + '/#inventory'); await page.getByRole('tab', { name: /Giacenze e lotti/ }).click();
+  await page.getByRole('group', { name: 'Vista della giacenza' }).getByRole('button', { name: 'Per lotto' }).click();
+  await page.goto(base + '/#settings'); // i passi seguenti partono da Configurazione
+}
+log('versione diversa sul server: avviso «Pagina non aggiornata: ricarica (F5)» e salvataggi bloccati; in prova si lavora; stessa versione nessun avviso');
 // Catalogo delle etichette (solo riferimenti, modelli PROVA inventati): importato in Configurazione, stampa spenta.
 {
   const catalogFile = { etichette: [{ id: 'prova-cornetto', folder: 'PROVA CORNETTI', name: 'CORNETTO PROVA.nlbl', codes: ['00123'], status: 'ok', zplFile: 'PROVA__CORNETTO.zpl', zplSha256: 'a'.repeat(64) }, { id: 'prova-manca', folder: 'PROVA', name: 'MANCA PROVA.nlbl', codes: ['00124'], status: 'manca', warnings: ['nessuna etichetta'] }] };

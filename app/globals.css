@@ -913,6 +913,8 @@ fieldset.field > span { margin-bottom: 2px; }
   .segmented { grid-template-columns: minmax(0, 1fr); }
   .segmented label { border-left: 0; border-top: 1px solid var(--line-strong); }
   .segmented label:first-child { border-top: 0; }
+  /* Consegna o ritiro: sotto 700 px i due pulsanti uno sopra l'altro, separati dalla riga (la regola .two vale anche qui). */
+  .segmented.two { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* Pannello laterale: scorre solo il contenuto, intestazione e pulsanti restano separati */

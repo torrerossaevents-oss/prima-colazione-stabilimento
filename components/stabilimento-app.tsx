@@ -17,7 +17,8 @@ import { staleResponse } from '../lib/response-order';
 import CatalogPanel from './catalog-panel';
 import InventoryImport from './inventory-import';
 import CustomersPanel from './customers-panel';
-import OrderCustomer, { emptyOrderHead, orderHeadInput, orderHeadProblem, type OrderHead } from './order-customer';
+import { pageOutdated, PAGE_OUTDATED_TEXT } from '../lib/app-version';
+import OrderCustomer, { emptyOrderHead, orderHeadInput, orderHeadName, orderHeadProblem, type OrderHead } from './order-customer';
 import CustomerImport from './customer-import';
 import StockByProduct from './stock-by-product';
 import LogoPreparationPanel from './logo-preparation-panel';
@@ -39,6 +40,8 @@ type WorkspaceResponse = {
     archive?: Record<string, number>;
     devicesEnabled?: boolean;
     role?: Role;
+    /** Versione del programma sul server (lib/app-version.ts). */
+    appVersion?: string;
 };
 /** Visible save state: never shows «salvato» unless the server confirmed it. */
 type SaveStatus = { kind: 'idle' | 'saving' | 'saved' | 'uncertain' | 'failed'; at?: number };
@@ -195,6 +198,8 @@ export default function StabilimentoApp() {
     const dialog = useRef<HTMLElement>(null);
     const [orderRows, setOrderRows] = useState([{ productId: '', quantity: 1 }]);
     const [orderHead, setOrderHead] = useState<OrderHead>(() => emptyOrderHead([]));
+    // Pagina aperta prima di una pubblicazione: avviso fisso e niente salvataggi finché non si ricarica.
+    const [outdated, setOutdated] = useState(false);
     // Data consigliata dell'ordine, facoltativa (Teo, 02/12/2026): con la data i lotti proposti scadono quel giorno o dopo.
     const [orderDate, setOrderDate] = useState('');
     // The uncertain request survives tab and browser restarts (localStorage); the server receipt decides.
@@ -238,6 +243,8 @@ export default function StabilimentoApp() {
     const applied = useRef<{ version: number; state: State } | null>(null);
     /** Applies a server answer unless a newer one was applied while it travelled; returns whether it was applied. */
     function applyResponse(data: WorkspaceResponse, seen: typeof applied.current): boolean {
+        // Server con un'altra versione del programma: questa pagina è vecchia, si ricarica (non si salva più).
+        if (pageOutdated(data.appVersion)) setOutdated(true);
         if (staleResponse(applied.current, seen, data.version)) return false;
         applied.current = { version: data.version, state: data.state };
         // The line's button closed the run (bridge): say so, with what entered stock.
@@ -261,7 +268,7 @@ export default function StabilimentoApp() {
         const seen = applied.current;
         const confirmedId = committedPending.current;
         const res = await request('/api/workspace');
-        const data = await readWorkspaceResponse<WorkspaceResponse>(res);
+        const data = await readWorkspaceResponse<WorkspaceResponse>(res); if (pageOutdated(data.appVersion)) setOutdated(true);
         if (!res.ok)
             throw new Error(data.error || 'Impossibile leggere i dati.');
         applyResponse(data, seen);
@@ -409,6 +416,7 @@ export default function StabilimentoApp() {
             try { const next = applyAction(trialRef.current ?? trial, action, { actor: TRIAL_ACTOR }); trialRef.current = next; setTrial(next); if (!keepOpen) setModal(null); setError(''); setToast(message + ' · solo in prova, nulla salvato'); return true; }
             catch (e) { setError(e instanceof Error ? e.message : 'Operazione non valida.'); return false; }
         }
+        if (outdated) { setError(PAGE_OUTDATED_TEXT); return false; }
         const key = JSON.stringify(action);
         // Con una finestra aperta il riquadro arancione è nascosto: si chiude la finestra; senza finestra il riquadro è in alto.
         if (retry.current && retry.current.key !== key) { setError(modal || inventoryOpen || customerImportOpen || customerCardOpen ? 'Prima verifica l’operazione in attesa di conferma. Chiudi questa finestra e usa il pulsante di recupero.' : 'Prima verifica l’operazione in sospeso con i pulsanti del riquadro arancione in alto.'); return false; }
@@ -425,7 +433,7 @@ export default function StabilimentoApp() {
             const seen = applied.current;
             const res = await request('/api/workspace', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, expectedVersion: entry.version, requestId: entry.id }) }, 20_000);
             // A non-JSON or incomplete answer (e.g. login page after an expired session) is uncertain, never «saved».
-            const data = await readWorkspaceResponse<WorkspaceResponse>(res);
+            const data = await readWorkspaceResponse<WorkspaceResponse>(res); if (pageOutdated(data.appVersion)) setOutdated(true);
             if (!res.ok) {
                 // A JSON 4xx: the server certainly did not apply this request. 5xx: outcome unknown, keep it pending.
                 if (res.status >= 400 && res.status < 500) { uncertain = false; clearPending(); }
@@ -480,7 +488,7 @@ export default function StabilimentoApp() {
             let seen = applied.current;
             try {
                 const res = await request('/api/workspace', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, expectedVersion: expected, requestId: crypto.randomUUID() }) }, 20_000);
-                const data = await readWorkspaceResponse<WorkspaceResponse>(res);
+                const data = await readWorkspaceResponse<WorkspaceResponse>(res); if (pageOutdated(data.appVersion)) setOutdated(true);
                 if (res.ok) { const now = latest(data, seen); if (now.state.settings?.labelPrint !== 'automatica') { closeSupersededOn(now.version); setToast('Stampa automatica delle etichette spenta'); return true; } expected = now.version; continue; }
                 if (res.status === 409 && data.state) { const now = latest(data, seen); expected = now.version; if (now.state.settings?.labelPrint !== 'automatica') { closeSupersededOn(now.version); setToast('Stampa automatica delle etichette già spenta'); return true; } continue; }
                 if (res.status >= 400 && res.status < 500) { setError(data.error || 'Spegnimento della stampa automatica non riuscito.'); return false; }
@@ -490,7 +498,7 @@ export default function StabilimentoApp() {
                 try {
                     seen = applied.current;
                     const res = await request('/api/workspace');
-                    const data = await readWorkspaceResponse<WorkspaceResponse>(res);
+                    const data = await readWorkspaceResponse<WorkspaceResponse>(res); if (pageOutdated(data.appVersion)) setOutdated(true);
                     if (res.ok) { const now = latest(data, seen); expected = now.version; if (now.state.settings?.labelPrint !== 'automatica') { closeSupersededOn(now.version); setToast('Stampa automatica delle etichette spenta'); return true; } continue; }
                 } catch { /* sotto */ }
                 setError('Spegnimento della stampa automatica non confermato: stato da verificare. Riprova o controlla la Configurazione dopo aver ricaricato la pagina.');
@@ -521,7 +529,7 @@ export default function StabilimentoApp() {
             await reload();
         } catch (e) { setError(describeError(e, 'Impossibile scartare l’operazione: riprova quando la connessione è disponibile.')); }
     }
-    const disabled = busy || (!trial && (!loaded || !online));
+    const disabled = busy || (!trial && (!loaded || !online || outdated));
     /** Stops the simulated counter and records the cartons not yet recorded. */
     function stopSim() { setSimulating(false); }
     function startTrial() {
@@ -552,7 +560,7 @@ export default function StabilimentoApp() {
             case 'order':
                 { const problem = orderHeadProblem(state.customers ?? [], orderHead); if (problem) { setError(problem); return; } }
                 action = { type: 'order.create', order: { ...orderHeadInput(orderHead), ...(orderDate ? { date: orderDate } : {}), lines: orderRows } };
-                await act(action, orderHead.delivery === 'ritira' ? 'Ordine prenotato · ritira il cliente' : 'Ordine prenotato · la consegniamo noi');
+                await act(action, `${orderHead.delivery === 'ritira' ? 'Ordine prenotato · ritira il cliente' : 'Ordine prenotato · la consegniamo noi'} · ${orderHeadName(state.customers ?? [], orderHead)}`);
                 return;
             case 'start': {
                 // Lotto scritto a mano: data di produzione AAMMGG vera; se non è oggi, chiedere conferma prima di avviare.
@@ -648,7 +656,7 @@ export default function StabilimentoApp() {
     const tomorrow = addDays(today, 1);
     const queue: QueueItem[] = [];
     for (const l of state.lots) { const p = product(l.productId); if (l.quantity > 0 && l.expiry && l.expiry < today) queue.push({ key: 'exp' + l.id, tone: 'stop', icon: Ban, title: `Lotto ${l.code} scaduto`, detail: `${p?.name}: ${n(l.quantity)} ${p?.unit} in ${l.area}`, action: 'Registra scarto', run: () => open('scrap', l.id), needs: 'lot.scrap' }); }
-    for (const o of state.orders) { if (o.status === 'prepared') queue.push({ key: 'o' + o.id, tone: 'info', icon: Truck, title: `Pronto alla partenza: ${o.customer}`, detail: `${orderDeliveryText(o)}, ${orderDateText(o).toLocaleLowerCase('it')}`, action: 'Registra partenza', run: () => open('dispatch', o.id) }); else if (o.status === 'partial') queue.push({ key: 'o' + o.id, tone: 'warn', icon: Truck, title: `Residuo da consegnare: ${o.customer}`, detail: `${orderDeliveryText(o)}, ${orderDateText(o).toLocaleLowerCase('it')}`, action: 'Registra partenza', run: () => open('dispatch', o.id) }); else if (o.status === 'reserved' && (!o.date || o.date <= tomorrow)) queue.push({ key: 'o' + o.id, tone: 'info', icon: ClipboardList, title: `Da preparare: ${o.customer}`, detail: `${!o.date ? 'Senza data (decide il magazziniere)' : o.date <= today ? 'Data consigliata: oggi' : 'Data consigliata: domani'}, ${o.lines.length} ${o.lines.length === 1 ? 'riga' : 'righe'}`, action: 'Segna pronto', prepareOrderId: o.id }); }
+    for (const o of state.orders) { if (o.status === 'prepared') queue.push({ key: 'o' + o.id, tone: 'info', icon: Truck, title: `${o.delivery === 'ritira' ? 'Pronto per il ritiro' : 'Pronto alla partenza'}: ${o.customer}`, detail: `${orderDeliveryText(o)}, ${orderDateText(o).toLocaleLowerCase('it')}`, action: 'Registra partenza', run: () => open('dispatch', o.id) }); else if (o.status === 'partial') queue.push({ key: 'o' + o.id, tone: 'warn', icon: Truck, title: `${o.delivery === 'ritira' ? 'Residuo da ritirare' : 'Residuo da consegnare'}: ${o.customer}`, detail: `${orderDeliveryText(o)}, ${orderDateText(o).toLocaleLowerCase('it')}`, action: 'Registra partenza', run: () => open('dispatch', o.id) }); else if (o.status === 'reserved' && (!o.date || o.date <= tomorrow)) queue.push({ key: 'o' + o.id, tone: 'info', icon: ClipboardList, title: `Da preparare: ${o.customer}`, detail: `${o.delivery ? (o.delivery === 'ritira' ? 'Ritira il cliente' : 'La consegniamo noi') + ', ' : ''}${!o.date ? 'senza data (decide il magazziniere)' : o.date < today ? `data consigliata ${date(o.date)} (passata)` : o.date === today ? 'data consigliata: oggi' : 'data consigliata: domani'}, ${o.lines.length} ${o.lines.length === 1 ? 'riga' : 'righe'}`, action: 'Segna pronto', prepareOrderId: o.id }); }
     for (const l of state.lots) { const p = product(l.productId); if (l.blocked > 0 && !(l.expiry && l.expiry < today)) queue.push({ key: 'b' + l.id, tone: 'warn', icon: TriangleAlert, title: `${n(l.blocked)} ${p?.unit} bloccati nel lotto ${l.code}`, detail: `${p?.name}, ${l.area}: da controllare, sbloccare o scartare`, action: 'Gestisci blocco', run: () => open('block', l.id), needs: 'lot.block' }); }
     for (const l of near) { if (l.expiry < today) continue; const p = product(l.productId); queue.push({ key: 'n' + l.id, tone: 'warn', icon: Clock, title: `Lotto ${l.code} in scadenza il ${date(l.expiry)}`, detail: `${p?.name}: ${n(l.quantity)} ${p?.unit} in ${l.area}`, action: 'Vedi lotto', run: () => { go('inventory'); setTab('lots'); setSearch(l.code); } }); }
     for (const p of lows) queue.push({ key: 'm' + p.id, tone: 'warn', icon: PackageMinus, title: `${p.name} sotto scorta`, detail: `Disponibili ${n(index.totals(p.id).available)} ${p.unit}, minimo ${n(p.minStock)}`, action: 'Registra entrata', run: () => open('receive', p.id) });
@@ -681,6 +689,7 @@ export default function StabilimentoApp() {
  <main id="contenuto" key={view + (trial ? ':prova' : '')} className="page-content view-content" tabIndex={-1}><div className="page-heading"><div><h1>{view === 'overview' ? 'Oggi in stabilimento' : viewNames[view]}</h1><p>{headingNote[view]}</p></div><div className="page-actions">{view === 'overview' && <><button className="button secondary" disabled={disabled} onClick={() => open('receive')}><ArrowDownToLine size={16}/>Registra entrata</button>{can('order.create') && <button className="button secondary" disabled={disabled} onClick={() => open('order')}><Plus size={16}/>Nuovo ordine</button>}<button className="button primary" disabled={disabled} onClick={() => current ? go('production') : open('start')}><ScanLine size={16}/>{current ? 'Vai alla lavorazione' : 'Nuova lavorazione'}</button></>}{view === 'inventory' && tab === 'lots' && <>{can('inventory.import') && <button className="button secondary" disabled={disabled} onClick={() => { setError(''); setInventoryOpen(true); }}><FileSpreadsheet size={16}/>Inventario da Excel</button>}<button className="button secondary" onClick={() => words.length ? exportCSV(filteredLots, 'filtrate') : exportCSV()} disabled={!loaded}><Download size={16}/>{words.length ? `Esporta ${filteredLots.length} filtrate` : 'Esporta tutte le giacenze'}</button>{primary('Registra reso', 'return', Undo2)}{primary('Registra entrata', 'receive')}</>}{view === 'production' && !current && primary('Nuova lavorazione', 'start', ScanLine)}{view === 'orders' && can('order.create') && primary('Nuovo ordine', 'order')}</div></div>
  {!modal && pending && pendingInfo && trial && <div className="notice amber"><CircleAlert size={20}/><div><b>Un’operazione dell’archivio vero è da verificare</b><p>«{pendingInfo.label}», avviata {date(pendingInfo.at, true)}. Esci dalla prova per verificarla, ripeterla o scartarla: in prova non viene toccata.</p><div className="page-actions"><button className="button secondary small" onClick={exitTrial}><LogOut size={15}/>Esci dalla prova</button></div></div></div>}{!modal && pending && pendingInfo && !trial && <div className="notice amber"><CircleAlert size={20}/><div><b>Un’operazione è da verificare</b><p>«{pendingInfo.label}», avviata {date(pendingInfo.at, true)}. La risposta del server non è arrivata: potrebbe essere già salvata. Verifica prima di registrare altro; la ripetizione usa lo stesso identificativo e non crea doppioni.</p><div className="page-actions"><button className="button secondary small" disabled={busy || !online} onClick={() => checkPending(pendingInfo)}>Verifica sul server</button><button className="button primary small" disabled={busy || !loaded || !online} onClick={() => { if (retry.current) act(JSON.parse(retry.current.key) as Action, retry.current.label || 'Operazione verificata e salvata'); }}>Ripeti la stessa operazione</button><button className="button ghost small" disabled={busy || !online} onClick={() => abandonPending(pendingInfo)}>Scarta</button></div></div></div>}
  {!modal && error && <div role="alert" className="alert-error">{error} <button className="button small secondary" onClick={reload}>Ricarica dati</button></div>}
+ {outdated && !trial && <div className="notice amber" role="alert"><CircleAlert size={19}/><div><b>Pagina non aggiornata: ricarica (F5)</b><p>{PAGE_OUTDATED_TEXT}</p><div className="page-actions"><button className="button primary small" onClick={() => location.reload()}>Ricarica la pagina</button></div></div></div>}
  {!online && <div className="notice amber"><CircleAlert size={19}/><div><b>Connessione assente</b><p>I dati visualizzati possono non essere aggiornati. Le operazioni ripartiranno quando torna la connessione.</p></div></div>}
  {view === 'overview' && <>
  <div className="kpi-strip">

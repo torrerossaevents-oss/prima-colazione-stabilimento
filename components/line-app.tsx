@@ -13,12 +13,13 @@ import { activeSession, DEFAULT_SHELF_LIFE_MONTHS, LABEL_PRINTABLE, labelJobDue,
 import { lastJobView, lateWarningText, sessionLabelLine } from '../lib/label-line';
 import { canRecord, roleNames, type Role } from '../lib/permissions';
 import { describeError, listPending, readWorkspaceResponse, removePending, request, writePending } from '../lib/client-api';
+import { pageOutdated, PAGE_OUTDATED_TEXT } from '../lib/app-version';
 import LabelPreview from './label-preview';
 import { useLiveCount } from './live-count';
 import { lastLineClose, type LineClose } from '../lib/line-close';
 import { bridgeStatus, liveMessage, liveView, startBridgeWarning, LINE_IDLE_POLL_MS, LINE_LIVE_POLL_MS, type BridgeStatus, type Live, type LivePrinter } from '../lib/live';
 
-type Resp = { state: State; version: number; role?: Role; error?: string; duplicate?: boolean; devicesEnabled?: boolean };
+type Resp = { state: State; version: number; role?: Role; error?: string; duplicate?: boolean; devicesEnabled?: boolean; appVersion?: string };
 type LiveData = { live: Live | null; serverTime: string | null; receivedAt?: number | null };
 const OPERATOR_KEY = 'prima-colazione-linea-operatore';
 const n = (v: number) => new Intl.NumberFormat('it-IT').format(v);
@@ -40,7 +41,10 @@ export default function LineApp() {
 
   const [devicesEnabled, setDevicesEnabled] = useState(false);
   // La chiusura dal pulsante della linea non usa più un avviso che sparisce: resta il riquadro «Ultima chiusura».
+  // Pagina aperta prima di una pubblicazione: avviso fisso e niente salvataggi finché non si ricarica (lib/app-version.ts).
+  const [outdated, setOutdated] = useState(false);
   const apply = (data: Resp) => {
+    if (pageOutdated(data.appVersion)) setOutdated(true);
     setState(data.state); setVersion(data.version); if (data.role) setRole(data.role); if (typeof data.devicesEnabled === 'boolean') setDevicesEnabled(data.devicesEnabled);
   };
   const load = useCallback(async () => {
@@ -67,6 +71,7 @@ export default function LineApp() {
   /** Same protocol as the main app: expected version + stable id; an uncertain answer keeps the id for the retry. */
   async function send(action: Action, message: string): Promise<boolean> {
     if (busy) return false;
+    if (outdated) { setError(PAGE_OUTDATED_TEXT); return false; }
     const key = JSON.stringify(action);
     const previous = listPending().find(p => p.key === key);
     const id = previous?.id ?? crypto.randomUUID();
@@ -75,7 +80,7 @@ export default function LineApp() {
     let sure = false;
     try {
       const res = await request('/api/workspace', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action, expectedVersion: previous?.version ?? version, requestId: id }) }, 20_000);
-      const data = await readWorkspaceResponse<Resp>(res);
+      const data = await readWorkspaceResponse<Resp>(res); if (pageOutdated(data.appVersion)) setOutdated(true);
       if (!res.ok) {
         if (res.status >= 400 && res.status < 500) { sure = true; removePending(id); }
         if (res.status === 409 && data.state) apply(data);
@@ -134,6 +139,7 @@ export default function LineApp() {
       </div>
     </header>
     <main className="ipad-main">
+      {outdated && <div className="ipad-alert" role="alert"><CircleAlert size={22}/><span>Pagina non aggiornata: ricarica (F5). {PAGE_OUTDATED_TEXT}</span><button className="ipad-btn" onClick={() => location.reload()}><RefreshCw size={20}/>Ricarica</button></div>}
       {error && <div className="ipad-alert" role="alert"><CircleAlert size={22}/><span>{error}</span><button className="ipad-icon" aria-label="Chiudi avviso" onClick={() => setError('')}><X size={20}/></button></div>}
       {uncertain && !error && <div className="ipad-alert amber" role="status"><CircleAlert size={22}/><span>Un’operazione è in attesa di conferma: se la ripeti non viene registrata due volte.</span></div>}
       {state && devicesEnabled && <BridgeStatusPanel status={bridgeStatus(liveData.live, liveData.serverTime, deviceRun ? current!.id : null)} loading={!liveData.serverTime} noRun={current ? 'Lavorazione manuale' : 'Nessuna lavorazione'} printer={liveData.live?.printer ?? null} due={current?.label ? labelJobDue(state, current.label, current) : null} serverTime={liveData.serverTime}/>}

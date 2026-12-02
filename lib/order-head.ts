@@ -28,6 +28,19 @@ export function emptyOrderHead(customers: Customer[]): OrderHead {
   return { who: customers.some(c => c.active) ? 'registry' : 'free', customerId: '', newCode: '', newName: '', freeName: '', delivery: '', addressId: '', manualAddress: '' };
 }
 
+/**
+ * «Cambia cliente»: il cliente scelto, consegna o ritiro e indirizzo si tolgono. Finché non se ne sceglie un altro
+ * dall'elenco l'ordine non si registra (mai per il cliente di prima, che la finestra non mostra più).
+ */
+export function changeCustomer(head: OrderHead): OrderHead {
+  return { ...head, who: 'registry', customerId: '', delivery: '', addressId: '', manualAddress: '' };
+}
+/** Scheda «Nuovo cliente» dal testo cercato: un codice (cifre, eventualmente /secondario) va nel codice, il resto nel nome. */
+export function newCustomerDraft(text: string): { newCode: string; newName: string } {
+  const t = text.trim();
+  const code = /^(\d+)(?:\/\d+)?$/.exec(t);
+  return code ? { newCode: code[1], newName: '' } : { newCode: '', newName: t };
+}
 /** Voce dell'elenco a tendina: «codice/secondario · ragione sociale · comune». */
 export function customerOptionLabel(c: Customer): string {
   return [c.secondaryCode ? `${c.code}/${c.secondaryCode}` : c.code, c.name, c.legalCity].filter(Boolean).join(' · ');
@@ -48,6 +61,13 @@ export function customerPickList(customers: Customer[], query: string, max = CUS
 /** Cliente scelto ancora valido (attivo, nell'anagrafica): un cliente disattivato nel frattempo non resta scelto. */
 export function pickedCustomer(customers: Customer[], head: OrderHead): Customer | undefined {
   return head.who === 'registry' ? customers.find(c => c.id === head.customerId && c.active) : undefined;
+}
+
+/** Il cliente dell'ordine per il messaggio di conferma: «codice · ragione sociale» o il nome scritto a mano. */
+export function orderHeadName(customers: Customer[], head: OrderHead): string {
+  const c = pickedCustomer(customers, head);
+  if (c) return `${c.code}${c.secondaryCode ? `/${c.secondaryCode}` : ''} · ${c.name}`;
+  return head.who === 'free' ? head.freeName.trim() : '';
 }
 
 /** Perché il modulo non si può ancora mandare (cliente e consegna), o '' se è a posto. Il server controlla le stesse cose. */
@@ -76,15 +96,21 @@ export function orderHeadInput(head: OrderHead): Omit<OrderInput, 'date' | 'line
 }
 
 /**
- * Ordine degli ordini in elenco (data consigliata facoltativa, Teo 02/12/2026): prima quelli con la data, per data
- * (crescente, o decrescente per i completati), poi quelli senza data, sempre in fondo, nell'ordine di creazione.
+ * Ordine degli ordini aperti in elenco (data consigliata facoltativa, Teo 02/12/2026): prima quelli con la data, per
+ * data, poi quelli senza data, in fondo, nell'ordine di creazione.
  */
-export function compareOrders(orders: Order[], descending = false): (a: Order, b: Order) => number {
+export function compareOrders(orders: Order[]): (a: Order, b: Order) => number {
   const created = new Map(orders.map((o, i) => [o.id, i]));
   return (a, b) => {
-    if (a.date && b.date) return (descending ? b.date.localeCompare(a.date) : a.date.localeCompare(b.date)) || a.customer.localeCompare(b.customer, 'it');
+    if (a.date && b.date) return a.date.localeCompare(b.date) || a.customer.localeCompare(b.customer, 'it');
     if (a.date) return -1;
     if (b.date) return 1;
     return (created.get(a.id) ?? 0) - (created.get(b.id) ?? 0);
   };
+}
+/** Ordini completati: per ora di chiusura, il più recente prima (anche senza data consigliata). */
+export function compareClosed(orders: Order[]): (a: Order, b: Order) => number {
+  const created = new Map(orders.map((o, i) => [o.id, i]));
+  const closed = (o: Order) => o.closedAt ?? o.documents.at(-1)?.at ?? '';
+  return (a, b) => closed(b).localeCompare(closed(a)) || (created.get(b.id) ?? 0) - (created.get(a.id) ?? 0);
 }

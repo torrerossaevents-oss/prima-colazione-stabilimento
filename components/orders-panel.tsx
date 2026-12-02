@@ -8,7 +8,7 @@
 import type { ReactNode } from 'react';
 import { Ban, CalendarDays, Check, CircleCheck, ClipboardList, FileText, MapPin, PackageCheck, Plus, Search, Truck } from 'lucide-react';
 import { addDays, orderDeliveryText, orderSearchText, type Action, type Lot, type Order, type Product } from '../lib/domain';
-import { compareOrders } from '../lib/order-head';
+import { compareClosed, compareOrders } from '../lib/order-head';
 
 export type OrderFilter = 'open' | 'reserved' | 'prepared' | 'partial' | 'closed' | 'all';
 type Common = { today: string; product: (id: string) => Product | undefined; can: (type: Action['type']) => boolean; disabled: boolean; onPrepare: (orderId: string) => void; onOpen: (type: 'dispatch' | 'document' | 'cancel', orderId: string) => void };
@@ -87,9 +87,9 @@ export default function OrdersPanel(props: Common & { orders: Order[]; lots: (id
   const count = (f: OrderFilter) => visible.filter(o => match(o, f)).length;
   const late = visible.filter(o => active(o) && o.date !== undefined && o.date < today).length;
   function match(o: Order, f: OrderFilter) { return f === 'all' || (f === 'open' ? active(o) : f === 'closed' ? !active(o) : o.status === f); }
-  // Prima gli ordini con la data consigliata, per data; quelli senza data sempre in fondo, nell'ordine di creazione.
+  // Aperti: prima con la data consigliata, per data; senza data in fondo. Completati: il chiuso più di recente prima.
   const byDate = compareOrders(orders);
-  const byDateDesc = compareOrders(orders, true);
+  const byClosing = compareClosed(orders);
   const card = (o: Order) => <OrderCard key={o.id} order={o} {...props}/>;
   const stages: [OrderFilter, string, string, typeof Truck][] = [
     ['reserved', 'Da preparare', 'merce prenotata, da preparare', ClipboardList],
@@ -99,7 +99,7 @@ export default function OrdersPanel(props: Common & { orders: Order[]; lots: (id
   ];
   const sections: [string, Order[]][] = filter === 'open'
     ? stages.slice(0, 3).map(([f, label]) => [label, visible.filter(o => o.status === f).sort(byDate)] as [string, Order[]]).filter(([, list]) => list.length)
-    : [['', visible.filter(o => match(o, filter)).sort(filter === 'closed' ? byDateDesc : byDate)]];
+    : [['', visible.filter(o => match(o, filter)).sort(filter === 'closed' ? byClosing : byDate)]];
   return <div className="orders">
     <div className="orders-stages" role="group" aria-label="Fasi degli ordini">
       <button className={'stage ' + (filter === 'open' ? 'active' : '')} aria-pressed={filter === 'open'} onClick={() => onFilter('open')}><span className="stage-count">{n(count('open'))}</span><span className="stage-name">Da completare</span><small>{late ? `${late} oltre la data consigliata` : 'tutti gli ordini aperti'}</small></button>

@@ -11,10 +11,10 @@
  *   con «noi» gli indirizzi del cliente oppure «Scrivi un indirizzo».
  * Le stesse regole le controlla il server (order.create in lib/domain.ts).
  */
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { customerMissingText, DELIVERY_NAMES, ORDER_ADDRESS_MAX, type Customer } from '../lib/domain';
-import { customerOptionLabel, customerPickList, MANUAL_ADDRESS, pickedCustomer, pickedMissing, type OrderHead } from '../lib/order-head';
-export { emptyOrderHead, orderHeadInput, orderHeadProblem, type OrderHead } from '../lib/order-head';
+import { changeCustomer, customerOptionLabel, customerPickList, MANUAL_ADDRESS, newCustomerDraft, pickedCustomer, pickedMissing, type OrderHead } from '../lib/order-head';
+export { emptyOrderHead, orderHeadInput, orderHeadName, orderHeadProblem, type OrderHead } from '../lib/order-head';
 
 function Field({ label, hint, wide, children }: { label: string; hint?: string; wide?: boolean; children: ReactNode }) { return <label className={'field ' + (wide ? 'span-2' : '')}><span>{label}</span>{children}{hint && <small>{hint}</small>}</label>; }
 
@@ -58,8 +58,8 @@ export default function OrderCustomer({ customers, head, onChange, onAddCustomer
   const select = (o: Option) => {
     if (o.disabled) return;
     if (o.customer) choose(o.customer);
-    else if (onAddCustomer) { onChange({ ...head, who: 'new', customerId: '', newCode: '', newName: query.trim(), delivery: '', addressId: '' }); setOpen(false); setFocusTo('newcode'); }
-    else { onChange({ ...head, who: 'free', customerId: '', freeName: query.trim(), delivery: '', addressId: '' }); setOpen(false); setFocusTo('free'); }
+    else if (onAddCustomer) { onChange({ ...head, ...newCustomerDraft(query), who: 'new', customerId: '', delivery: '', addressId: '', manualAddress: '' }); setOpen(false); setFocusTo('newcode'); }
+    else { onChange({ ...head, who: 'free', customerId: '', freeName: query.trim(), delivery: '', addressId: '', manualAddress: '' }); setOpen(false); setFocusTo('free'); }
   };
   // Cliente nuovo salvato: appena arriva nell'anagrafica risulta scelto nell'ordine.
   useEffect(() => {
@@ -73,6 +73,10 @@ export default function OrderCustomer({ customers, head, onChange, onAddCustomer
     if (await onAddCustomer(head.newCode, head.newName)) setWaitingCode(code);
   };
   const missing = pickedMissing(chosen);
+  // Consegna o ritiro solo dopo il cliente: scegliendo il cliente la scelta riparte da capo, quindi prima non serve.
+  const deliveryShown = head.who === 'free' || Boolean(chosen);
+  // Invio nei campi del cliente nuovo salva il cliente, non manda l'ordine.
+  const saveOnEnter = (e: KeyboardEvent<HTMLInputElement>) => { if (e.key === 'Enter') { e.preventDefault(); if (head.newCode.trim() && head.newName.trim()) void addCustomer(); } };
   const addresses = chosen?.addresses ?? [];
   const activeIndex = enabled.includes(active) ? active : enabled[0] ?? 0;
   // Frecce senza giro: dalla prima voce non si salta all'ultima («aggiungilo»), e la voce attiva resta sempre visibile.
@@ -83,7 +87,7 @@ export default function OrderCustomer({ customers, head, onChange, onAddCustomer
       <label className="field-label" htmlFor={uid + '-input'}>Cliente</label>
       {chosen && !open ? <div className="customer-picked" role="group" aria-label={`Cliente scelto: ${customerOptionLabel(chosen)}`}>
         <span>{customerOptionLabel(chosen)}</span>
-        <button ref={changeButton} type="button" className="button secondary small" onClick={() => { setOpen(true); setTimeout(() => input.current?.focus(), 0); }}>Cambia cliente</button>
+        <button ref={changeButton} type="button" className="button secondary small" onClick={() => { onChange(changeCustomer(head)); setQuery(''); setActive(0); setOpen(true); setFocusTo('input'); }}>Cambia cliente</button>
       </div> : <div className="combo">
         <input id={uid + '-input'} ref={input} role="combobox" aria-expanded={open} aria-controls={listId} aria-autocomplete="list"
           aria-activedescendant={open ? `${uid}-opt-${activeIndex}` : undefined} autoComplete="off" value={query} placeholder="Codice, nome o comune del cliente"
@@ -103,13 +107,13 @@ export default function OrderCustomer({ customers, head, onChange, onAddCustomer
         </ul>}
       </div>}
       {chosen && missing.length > 0 && <small className="form-help">Cliente da completare ({customerMissingText(missing).replace(/^Da completare: /, '').replace(/\.$/, '')}): l’ordine si può fare lo stesso; i dati si completano nella pagina Clienti.</small>}
-      <button type="button" className="link-button" onClick={() => { onChange({ ...head, who: 'free', customerId: '', freeName: query.trim(), delivery: '', addressId: '' }); setFocusTo('free'); }}>Cliente non in anagrafica: scrivilo a mano</button>
+      <button type="button" className="link-button" onClick={() => { onChange({ ...head, who: 'free', customerId: '', freeName: query.trim(), delivery: '', addressId: '', manualAddress: '' }); setFocusTo('free'); }}>Cliente non in anagrafica: scrivilo a mano</button>
     </div>}
     {head.who === 'new' && <section className="customer-new" aria-label="Nuovo cliente">
       <h3>Nuovo cliente</h3>
       <div className="form-grid">
-        <Field label="Codice cliente" hint="Il codice di TeamSystem (prima della barra)."><input ref={newCodeInput} value={head.newCode} onChange={e => set({ newCode: e.target.value })}/></Field>
-        <Field label="Ragione sociale"><input value={head.newName} onChange={e => set({ newName: e.target.value })}/></Field>
+        <Field label="Codice cliente" hint="Il codice di TeamSystem (prima della barra)."><input ref={newCodeInput} value={head.newCode} onChange={e => set({ newCode: e.target.value })} onKeyDown={saveOnEnter}/></Field>
+        <Field label="Ragione sociale"><input value={head.newName} onChange={e => set({ newName: e.target.value })} onKeyDown={saveOnEnter}/></Field>
       </div>
       <p className="form-help">Codice e ragione sociale bastano: il resto risulta «da completare» e si aggiunge nella pagina Clienti.</p>
       <div className="page-actions">
@@ -119,18 +123,19 @@ export default function OrderCustomer({ customers, head, onChange, onAddCustomer
     </section>}
     {head.who === 'free' && <div className="form-grid">
       <Field label="Cliente (scritto a mano)" hint="Cliente non in anagrafica." wide><input ref={freeInput} required value={head.freeName} onChange={e => set({ freeName: e.target.value })}/></Field>
-      {customers.some(c => c.active) && <button type="button" className="link-button" onClick={() => { set({ who: 'registry', freeName: '', delivery: '', addressId: '' }); setFocusTo('input'); }}>Scegli dall’anagrafica</button>}
+      {customers.some(c => c.active) && <button type="button" className="link-button" onClick={() => { set({ who: 'registry', freeName: '', delivery: '', addressId: '', manualAddress: '' }); setFocusTo('input'); }}>Scegli dall’anagrafica</button>}
       {/* Anche senza clienti attivi (prima dell'import, o tutti disattivati) si può aggiungere il cliente all'anagrafica. */}
-      {onAddCustomer && <button type="button" className="link-button" onClick={() => { set({ who: 'new', newCode: '', newName: head.freeName.trim(), delivery: '', addressId: '' }); setFocusTo('newcode'); }}>Aggiungi il cliente all’anagrafica</button>}
+      {onAddCustomer && <button type="button" className="link-button" onClick={() => { set({ ...newCustomerDraft(head.freeName), who: 'new', delivery: '', addressId: '', manualAddress: '' }); setFocusTo('newcode'); }}>Aggiungi il cliente all’anagrafica</button>}
     </div>}
-    {head.who !== 'new' && <fieldset className="field segmented-field">
+    {head.who === 'registry' && !chosen && <p className="form-help">Scegli prima il cliente: poi «Ritira il cliente» o «La consegniamo noi».</p>}
+    {deliveryShown && <fieldset className="field segmented-field">
       <legend>Consegna o ritiro</legend>
       <div className="segmented two" role="radiogroup" aria-label="Consegna o ritiro">
         {(['ritira', 'noi'] as const).map(mode => <label key={mode} className={head.delivery === mode ? 'active' : ''}><input type="radio" name={uid + '-delivery'} required checked={head.delivery === mode} onChange={() => set({ delivery: mode, addressId: '' })}/>{DELIVERY_NAMES[mode]}</label>)}
       </div>
       <small>{chosen?.delivery ? `Di solito: ${chosen.delivery === 'ritira' ? 'ritira il cliente' : 'la consegniamo noi'}. ` : ''}Scegli ogni volta: senza la scelta l’ordine non si registra.</small>
     </fieldset>}
-    {head.who !== 'new' && head.delivery === 'noi' && <div className="form-grid">
+    {deliveryShown && head.delivery === 'noi' && <div className="form-grid">
       {addresses.length > 0 && <fieldset className="field span-2">
         <legend>Indirizzo di consegna</legend>
         {addresses.map(a => <label className="check-label" key={a.id}><input type="radio" name={uid + '-address'} required checked={head.addressId === a.id} onChange={() => set({ addressId: a.id })}/>{a.label ? `${a.label}: ` : ''}{a.address}</label>)}
@@ -138,6 +143,6 @@ export default function OrderCustomer({ customers, head, onChange, onAddCustomer
       </fieldset>}
       {(head.addressId === MANUAL_ADDRESS || !addresses.length) && <Field label={addresses.length ? 'Indirizzo scritto a mano' : 'Indirizzo di consegna'} hint={chosen && !addresses.length ? 'Il cliente non ha indirizzi di consegna in anagrafica: scrivilo qui.' : undefined} wide><input required maxLength={ORDER_ADDRESS_MAX} value={head.manualAddress} onChange={e => set({ manualAddress: e.target.value })}/></Field>}
     </div>}
-    {head.who !== 'new' && head.delivery === 'ritira' && <p className="form-help">Ritira il cliente, a suo carico: l’ordine non ha un indirizzo di consegna.</p>}
+    {deliveryShown && head.delivery === 'ritira' && <p className="form-help">Ritira il cliente, a suo carico: l’ordine non ha un indirizzo di consegna.</p>}
   </div>;
 }

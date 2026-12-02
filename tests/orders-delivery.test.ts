@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { applyAction, initialState, orderDateText, orderDeliveryText, orderSearchText, validateState, DELIVERY_NAMES, type Action, type State } from '../lib/domain.ts';
 import { orderRow } from '../lib/archive.ts';
 import { buildTrialState } from '../lib/trial.ts';
-import { compareOrders, customerOptionLabel, customerPickList, emptyOrderHead, orderHeadInput, orderHeadProblem, MANUAL_ADDRESS } from '../lib/order-head.ts';
+import { changeCustomer, compareClosed, compareOrders, customerOptionLabel, customerPickList, emptyOrderHead, newCustomerDraft, orderHeadInput, orderHeadName, orderHeadProblem, MANUAL_ADDRESS } from '../lib/order-head.ts';
 import { sqliteDb, setEnv } from './helpers/d1.ts';
 
 let sequence = 0;
@@ -63,7 +63,37 @@ test('cliente aggiunto dalla finestra dell’ordine: customer.add, poi l’ordin
   assert.deepEqual([c.name, c.active, c.addresses.length], ['Bar Nuovo PROVA', true, 0]);
   const o = act(added, { type: 'order.create', order: { customerId: c.id, delivery: 'noi', deliveryAddress: 'Via Nuova 3', date: '2026-12-03', lines: lines(added) } }).orders.at(-1)!;
   assert.deepEqual([o.customerId, o.customerCode, o.customer], [c.id, '7003', 'Bar Nuovo PROVA']);
-  assert.throws(() => act(added, { type: 'customer.add', customer: { code: '7003', name: 'Doppio PROVA' } }), /esiste già/);
+  assert.throws(() => act(added, { type: 'customer.add', customer: { code: '7003', name: 'Doppio PROVA' } }), /Il codice cliente 7003 esiste già \(Bar Nuovo PROVA\)/);
+  // Codice di un cliente disattivato: il messaggio dice di riattivarlo, non «esiste già».
+  const off = act(added, { type: 'customer.active', customerId: c.id, active: false });
+  assert.throws(() => act(off, { type: 'customer.add', customer: { code: '7003', name: 'Doppio PROVA' } }), /Il codice 7003 è del cliente disattivato «Bar Nuovo PROVA»: riattivalo nella pagina Clienti, poi sceglilo dall'elenco/);
+});
+
+test('«Cambia cliente» toglie cliente, consegna e indirizzo: con l’elenco aperto il modulo non parte', () => {
+  const s = fixture(); const c = byCode(s, '7001');
+  const chosen = { ...emptyOrderHead(s.customers!), who: 'registry' as const, customerId: c.id, delivery: 'noi' as const, addressId: c.addresses[0].id };
+  assert.equal(orderHeadProblem(s.customers!, chosen), '');
+  assert.equal(orderHeadName(s.customers!, chosen), '7001 · Bar Consegna PROVA');
+  const changed = changeCustomer({ ...chosen, manualAddress: 'Via Vecchia 9' });
+  assert.deepEqual([changed.who, changed.customerId, changed.delivery, changed.addressId, changed.manualAddress], ['registry', '', '', '', '']);
+  assert.match(orderHeadProblem(s.customers!, changed), /Scegli il cliente/);
+  assert.equal(orderHeadInput(changed).customerId, '', 'nessun cliente di prima nell’azione');
+  assert.throws(() => act(s, { type: 'order.create', order: { ...orderHeadInput(changed), lines: lines(s) } }), /consegniamo noi o la ritira/);
+  assert.equal(orderHeadName(s.customers!, { ...emptyOrderHead([]), who: 'free', freeName: ' Bar a mano PROVA ' }), 'Bar a mano PROVA');
+});
+
+test('«aggiungilo»: un codice cercato va nel campo codice, il resto nel nome', () => {
+  assert.deepEqual(newCustomerDraft(' 9105 '), { newCode: '9105', newName: '' });
+  assert.deepEqual(newCustomerDraft('9105/1'), { newCode: '9105', newName: '' });
+  assert.deepEqual(newCustomerDraft('Bar Stazione PROVA'), { newCode: '', newName: 'Bar Stazione PROVA' });
+  assert.deepEqual(newCustomerDraft('91 Bar'), { newCode: '', newName: '91 Bar' });
+  assert.deepEqual(newCustomerDraft(''), { newCode: '', newName: '' });
+});
+
+test('pagina di prima (destinazione senza consegna o ritiro): rifiutata con l’invito a ricaricare', () => {
+  const s = fixture();
+  assert.throws(() => act(s, { type: 'order.create', order: { customer: 'Bar PROVA', destination: 'Via di Prova 9', date: '2026-12-03', lines: lines(s) } }), /: Pagina non aggiornata: ricarica la pagina \(F5\) e scegli consegna o ritiro\.$/);
+  assert.equal(s.orders.length, 0);
 });
 
 test('l’ordine tiene codice e nome del cliente com’erano: si legge anche dopo una modifica o la disattivazione', () => {
@@ -202,7 +232,8 @@ test('data consigliata facoltativa: un ordine senza data si crea, si rilegge e v
   assert.equal('date' in o, false, 'campo assente, non vuoto');
   assert.deepEqual(codesOf(next), ['L-PRIMA', 'L-GIORNO'], 'senza data: lotti validi oggi, prima quello che scade prima');
   assert.equal(orderDateText(o), 'Senza data');
-  assert.match(orderSearchText(o), /Senza data/);
+  assert.match(orderSearchText(o), /senza data/);
+  assert.doesNotMatch(orderSearchText(o), /data consigliata/i, 'cercando «data» non escono tutti gli ordini');
   validateState(next);
   validateState(JSON.parse(JSON.stringify(next)) as State);
   assert.equal(act(s, { type: 'order.create', order: { customer: 'Bar PROVA', delivery: 'ritira', date: '', lines: [{ productId: s.products[0].id, quantity: 1 }] } }).orders.at(-1)!.date, undefined, 'data vuota = senza data');
@@ -261,9 +292,10 @@ test('backup di prima (ordine con data, senza consegna) ripristinato e letto', a
   } finally { source.close(); target.close(); }
 });
 
-test('elenco degli ordini: prima quelli con la data (crescente, o decrescente nei completati), quelli senza data sempre in fondo', () => {
-  const o = (id: string, date?: string) => ({ id, customer: 'Bar PROVA ' + id, destination: '', ...(date ? { date } : {}), status: 'dispatched' as const, lines: [], documents: [] });
+test('elenco degli ordini: aperti prima con la data (crescente) e senza data in fondo; completati per chiusura, il più recente prima', () => {
+  const o = (id: string, date?: string, closedAt?: string) => ({ id, customer: 'Bar PROVA ' + id, destination: '', ...(date ? { date } : {}), status: 'dispatched' as const, lines: [], documents: [], ...(closedAt ? { closedAt } : {}) });
   const orders = [o('a'), o('b', '2026-12-05'), o('c'), o('d', '2026-12-03')];
   assert.deepEqual([...orders].sort(compareOrders(orders)).map(x => x.id), ['d', 'b', 'a', 'c']);
-  assert.deepEqual([...orders].sort(compareOrders(orders, true)).map(x => x.id), ['b', 'd', 'a', 'c'], 'completati: date decrescenti, senza data in fondo');
+  const closed = [o('a', undefined, '2026-12-04T10:00:00.000Z'), o('b', '2026-12-05', '2026-12-01T10:00:00.000Z'), o('c', undefined, '2026-12-06T10:00:00.000Z'), o('d', '2026-12-03', '2026-12-05T10:00:00.000Z')];
+  assert.deepEqual([...closed].sort(compareClosed(closed)).map(x => x.id), ['c', 'd', 'a', 'b'], 'completati: chiusura più recente prima, con o senza data');
 });

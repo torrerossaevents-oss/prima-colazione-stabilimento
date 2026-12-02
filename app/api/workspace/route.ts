@@ -5,13 +5,14 @@ import { activeDeviceCount } from '../../../lib/server/devices.ts';
 import { json, readLimited, sameOrigin, serverError } from '../../../lib/server/http.ts';
 import { identify } from '../../../lib/server/auth.ts';
 import { canRecord } from '../../../lib/permissions.ts';
+import { APP_VERSION } from '../../../lib/app-version.ts';
 export const dynamic = 'force-dynamic';
 function database() { if (!env.DB) throw new Error('Archivio non disponibile.'); return env.DB; }
 export async function GET(request: Request) {
  const who = await identify(request, env, import.meta.env.DEV);
  if (!who) return json({ error: 'Accedi per consultare lo stabilimento.' }, 401);
- try { const db = database(); return json({ ...(await readWorkspace(db)), devicesEnabled: (await activeDeviceCount(db)) > 0, role: who.role }); }
- catch (error) { const known = domainStatus(error); return known ? json(known, known.status) : serverError(error, 'Impossibile leggere l’archivio.'); }
+ try { const db = database(); return json({ ...(await readWorkspace(db)), devicesEnabled: (await activeDeviceCount(db)) > 0, role: who.role, appVersion: APP_VERSION }); }
+ catch (error) { const known = domainStatus(error); return known ? json({ ...known, appVersion: APP_VERSION }, known.status) : serverError(error, 'Impossibile leggere l’archivio.'); }
 }
 export async function POST(request: Request) {
  const who = await identify(request, env, import.meta.env.DEV);
@@ -25,7 +26,8 @@ export async function POST(request: Request) {
   if (!canRecord(who.role, String((input.action as { type?: unknown }).type))) return json({ error: 'Operazione riservata all’amministrazione: con l’accesso del laboratorio non si può registrare.', code: 'forbidden' }, 403);
   const db = database();
   const result = await commit(db, { action: input.action, expectedVersion: input.expectedVersion, requestId: input.requestId, actor: who.id, devicesEnabled: (await activeDeviceCount(db)) > 0 });
-  if (!result.ok) { const { status, ...body } = result; return json({ ...body, ok: undefined }, status); }
-  return json({ ...result, ok: undefined });
- } catch (error) { const known = domainStatus(error); return known ? json(known, known.status) : serverError(error); }
+  // Ogni risposta dice la versione del programma: una pagina vecchia lo vede e chiede di ricaricare (lib/app-version.ts).
+  if (!result.ok) { const { status, ...body } = result; return json({ ...body, ok: undefined, appVersion: APP_VERSION }, status); }
+  return json({ ...result, ok: undefined, appVersion: APP_VERSION });
+ } catch (error) { const known = domainStatus(error); return known ? json({ ...known, appVersion: APP_VERSION }, known.status) : serverError(error); }
 }
