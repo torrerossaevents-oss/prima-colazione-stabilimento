@@ -180,7 +180,7 @@ export async function customerWorkbook(): Promise<Uint8Array> {
     ['ragione_sociale', 'La colonna deve esserci sempre. Per un cliente nuovo la cella è obbligatoria; per uno già presente una cella vuota tiene il nome salvato.'],
     ['partita_iva', '11 cifre, controllate con la cifra di controllo. Il prefisso IT si toglie da solo.'],
     ['codice_fiscale', '16 caratteri (anche per una ditta individuale) oppure 11 cifre. Controllato con il carattere di controllo.'],
-    ['sede_legale_…', 'Indirizzo, CAP (5 cifre), comune e provincia (2 lettere) della sede legale.'],
+    ['sede_legale_…', 'Indirizzo, CAP (5 cifre), comune e provincia della sede legale. Provincia: la sigla italiana (es. RM, NA) oppure EE per l’estero.'],
     ['consegna', '«noi» se la consegniamo noi, «ritira» se ritira il cliente a suo carico. Vuoto = non indicato: il nuovo ordine lo chiederà.'],
     ['indirizzo_consegna', `Facoltativo, diverso dalla sede legale. Più indirizzi separati da « | »; un nome facoltativo tra parentesi quadre all’inizio, per esempio «[Magazzino] Via di Prova 1, 00100 Città». Al massimo ${CUSTOMER_ADDRESSES_MAX} per cliente.`],
     ['note', 'Facoltative, al massimo 300 caratteri.'],

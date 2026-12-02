@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import Excel from 'exceljs';
-import { applyAction, auditGroupOf, customerMatches, customerMissing, customerMissingText, initialState, normalizeCustomer, parseAddressCell, planCustomerImport, taxCodeCheckChar, taxCodeValid, vatNumberValid, validateState, CUSTOMERS_MAX, type Action, type CustomerRowInput, type State } from '../lib/domain.ts';
+import { applyAction, auditGroupOf, customerMatches, customerMissing, customerMissingText, initialState, normalizeCustomer, parseAddressCell, planCustomerImport, taxCodeCheckChar, taxCodeValid, vatNumberValid, validateState, CUSTOMERS_MAX, PROVINCE_CODES, type Action, type CustomerRowInput, type State } from '../lib/domain.ts';
 import { customerWorkbook, parseCustomerCsv, parseCustomerRows, readCustomerFile } from '../lib/customer-io.ts';
 import { buildTrialState, readTrialState, trialTaxCode, trialVat } from '../lib/trial.ts';
 import { canRecord } from '../lib/permissions.ts';
@@ -333,7 +333,7 @@ test('import: un segnaposto in qualsiasi campo non sostituisce mai il valore sal
   const cases: [Partial<CustomerRowInput>, RegExp][] = [
     [{ name: '-' }, /Ragione sociale «-»/], [{ legalAddress: '.' }, /Indirizzo sede legale «\.»/], [{ legalCity: '—' }, /Comune «—»/],
     [{ note: '–' }, /Note «–»/], [{ name: 'n/a' }, /Ragione sociale «n\/a»/], [{ legalAddress: '0' }, /Indirizzo sede legale «0»/],
-    [{ vatNumber: 'IT-' }, /Partita IVA «IT-»/], [{ legalProvince: 'IT' }, /Provincia «IT»/], [{ legalCity: '​' }, /Comune/],
+    [{ vatNumber: 'IT-' }, /Partita IVA «IT-»/], [{ legalCity: '​' }, /Comune/],
     [{ secondaryCode: '--' }, /Codice secondario «--»/], [{ addresses: '-' }, /Indirizzo di consegna «-»/], [{ addresses: '[Bar] n.d.' }, /Indirizzo di consegna «n\.d\.»/],
     [{ note: 'ND' }, /Note «ND»/],
   ];
@@ -417,7 +417,7 @@ test('file Excel: intestazioni oltre le colonne lette danno il messaggio dei lim
   const sheet = wb.addWorksheet('Clienti');
   const header: string[] = Array.from({ length: 45 }, (_, i) => `vuota ${i + 1}`); header.push('codice', 'ragione_sociale');
   sheet.addRow(header);
-  await assert.rejects(readCustomerFile(new File([new Uint8Array(await wb.xlsx.writeBuffer())], 'clienti-prova.xlsx')), /Nessun foglio contiene le colonne codice e ragione_sociale\..* Il foglio «Clienti» ha 47 colonne, il limite è 40: se le intestazioni sono oltre, spostale nelle prime 40 colonne\./);
+  await assert.rejects(readCustomerFile(new File([new Uint8Array(await wb.xlsx.writeBuffer())], 'clienti-prova.xlsx')), /Nessun foglio contiene le colonne codice e ragione_sociale\..* Il foglio «Clienti» ha 47 colonne, il limite è 40: se le intestazioni sono oltre, spostale nelle prime 40 colonne e cancella le colonne che non servono/);
   const inv = new Excel.Workbook();
   const big = inv.addWorksheet('Dati grandi'); for (let r = 1; r <= 2000; r++) big.addRow([`riga ${r}`, r]);
   const s2 = inv.addWorksheet('Inventario'); s2.addRow(['Codice articolo', 'Lotto', 'Scadenza (gg/mm/aaaa)', 'Quantità']); s2.addRow(['PROVA1', 'L-1', '30/06/2027', 3]);
@@ -435,10 +435,10 @@ test('provincia NA (Napoli) e codice secondario NA/ND sono valori veri; un clien
   const again = planCustomerImport(state, rows);
   assert.deepEqual(again.rows.map(r => r.status), ['invariato', 'invariato']);
   // Le altre colonne continuano a rifiutare i segnaposto, e la provincia IT non è una provincia.
-  const bad = planCustomerImport(state, [row({ row: 2, code: '7070', vatNumber: '', legalCity: 'NA' }), row({ row: 3, code: '7071', vatNumber: '', legalProvince: 'IT' }), row({ row: 4, code: '7071', vatNumber: '', legalProvince: 'n/a' })]);
+  const bad = planCustomerImport(state, [row({ row: 2, code: '7070', vatNumber: '', legalCity: 'NA' }), row({ row: 3, code: '7071', vatNumber: '', legalProvince: 'IT' }), row({ row: 4, code: '7072', vatNumber: '', legalProvince: 'n/a' })]);
   assert.match(bad.rows[0].errors.join(' '), /Comune «NA»/);
-  assert.match(bad.rows[1].errors.join(' '), /Provincia «IT»/);
-  assert.match(bad.rows[2].errors.join(' '), /Provincia «n\/a»/);
+  assert.match(bad.rows[1].errors.join(' '), /Provincia IT: non è una sigla di provincia italiana/);
+  assert.match(bad.rows[2].errors.join(' '), /Provincia N\/A: non è una sigla/);
 });
 
 test('uno «0» in P.IVA o CAP dà un solo errore; «7001/-» è un segnaposto nel secondario; ragione sociale nuova: solo «scrivi il valore giusto»', () => {
@@ -447,8 +447,21 @@ test('uno «0» in P.IVA o CAP dà un solo errore; «7001/-» è un segnaposto n
   assert.equal(zero.rows[0].errors.length, 2, zero.rows[0].errors.join(' | '));
   assert.doesNotMatch(zero.rows[0].errors.join(' '), /zeri iniziali persi/);
   const slash = planCustomerImport(state, [row({ row: 2, code: '7001/-' })]);
-  assert.match(slash.rows[0].errors.join(' '), /Codice secondario «-»: non è un valore/);
+  assert.match(slash.rows[0].errors.join(' '), /Codice «7001\/-»: dopo la barra «-» non è un codice secondario. Togli «\/-» dal codice oppure scrivi il numero giusto./);
   const name = planCustomerImport(initialState(), [{ row: 2, code: '7080', name: '-' }]);
   assert.match(name.rows[0].errors.join(' '), /Ragione sociale «-»: non è un valore\. Scrivi il valore giusto\./);
   assert.doesNotMatch(name.rows[0].errors.join(' '), /Lascia la cella vuota/);
+});
+
+test('provincia: solo le sigle italiane ed EE (estero); minuscole accettate e scritte maiuscole; «nd» e «XX» sono errori', () => {
+  for (const p of ['NA', 'RM', 'MI', 'EE', 'SU']) assert.equal(normalizeCustomer({ ...customer(), legalProvince: p }).legalProvince, p, p);
+  assert.equal(normalizeCustomer({ ...customer(), legalProvince: 'rm' }).legalProvince, 'RM');
+  for (const p of ['XX', 'ND', 'IT']) assert.throws(() => normalizeCustomer({ ...customer(), legalProvince: p }), new RegExp(`Provincia ${p}: non è una sigla di provincia italiana`), p);
+  // Un cliente salvato con RM non diventa «ND» da un file.
+  const state = act(initialState(), { type: 'customer.add', customer: customer({ legalProvince: 'RM' }) });
+  const plan = planCustomerImport(state, [row({ row: 2, legalProvince: 'nd' })]);
+  assert.equal(plan.rows[0].status, 'errore');
+  assert.match(plan.rows[0].errors.join(' '), /Provincia ND: non è una sigla di provincia italiana/);
+  assert.equal(planCustomerImport(state, [row({ row: 2, legalProvince: 'mi' })]).rows[0].next!.legalProvince, 'MI');
+  assert.equal(PROVINCE_CODES.size >= 108, true, 'tutte le province e città metropolitane');
 });

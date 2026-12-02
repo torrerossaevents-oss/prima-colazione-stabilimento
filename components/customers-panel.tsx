@@ -7,7 +7,7 @@
 import { lockScroll } from '../lib/scroll-lock';
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { CircleAlert, Pencil, Plus, Search, Trash2, Upload, Users, X } from 'lucide-react';
-import { addressText, customerMatches, customerMissing, customerMissingText, normalizeTaxCode, normalizeVatNumber, CUSTOMER_ADDRESSES_MAX, DELIVERY_NAMES, type Action, type Customer, type CustomerInput, type State } from '../lib/domain';
+import { addressText, customerChanges, customerMatches, customerMissing, customerMissingText, normalizeCustomer, normalizeTaxCode, normalizeVatNumber, CUSTOMER_ADDRESSES_MAX, DELIVERY_NAMES, type Action, type Customer, type CustomerInput, type State } from '../lib/domain';
 
 type Draft = { code: string; secondaryCode: string; name: string; vatNumber: string; taxCode: string; legalAddress: string; legalCap: string; legalCity: string; legalProvince: string; delivery: '' | 'noi' | 'ritira'; addresses: { id?: string; label: string; address: string }[]; note: string };
 const empty: Draft = { code: '', secondaryCode: '', name: '', vatNumber: '', taxCode: '', legalAddress: '', legalCap: '', legalCity: '', legalProvince: '', delivery: '', addresses: [], note: '' };
@@ -44,6 +44,17 @@ export default function CustomersPanel({ state, canEdit, busy, disabled, saveErr
   const dirty = Boolean(dialog && dialog.mode !== 'view' && JSON.stringify(draft) !== JSON.stringify(base));
   // Il cliente salvato è cambiato dopo l'apertura della scheda (un'altra postazione, un import).
   const changedElsewhere = Boolean(dialog && dialog.mode !== 'new' && selected && JSON.stringify(draftOf(selected)) !== JSON.stringify(base));
+  // Il cliente salvato è uguale alla scheda (per esempio un nostro salvataggio incerto che il server aveva registrato):
+  // la scheda riparte da lì, quindi né «modifiche non salvate» né «cambiato da un'altra postazione».
+  const savedEqualsDraft = useMemo(() => {
+    if (!dialog || dialog.mode === 'new' || !selected) return false;
+    try { return customerChanges(normalizeCustomer(selected), normalizeCustomer(inputOf(draft))).length === 0; } catch { return false; }
+  }, [dialog, selected, draft]);
+  useEffect(() => {
+    if (!savedEqualsDraft || !selected) return;
+    const saved = draftOf(selected);
+    if (JSON.stringify(saved) !== JSON.stringify(base)) { setBase(saved); setDraft(saved); }
+  }, [savedEqualsDraft, selected, base]);
   useEffect(() => { onDialogChange?.(Boolean(dialog), dirty); }, [dialog, dirty, onDialogChange]);
   useEffect(() => () => onDialogChange?.(false, false), [onDialogChange]);
   function open(mode: 'new' | 'edit' | 'view', c?: Customer) { onClearError?.(); const start = c ? draftOf(c) : empty; setDraft(start); setBase(start); setDialog({ mode, id: c?.id }); }

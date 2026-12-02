@@ -653,6 +653,12 @@ export function taxCodeValid(value:string):boolean{
 export function normalizeVatNumber(value:string):string{return value.replace(/[\s.\-]/g,'').replace(/^IT/i,'');}
 export function normalizeTaxCode(value:string):string{return value.replace(/\s/g,'').toUpperCase();}
 const CUSTOMER_CODE=/^[A-Z0-9][A-Z0-9.\-]{0,19}$/;
+/**
+ * Sigle delle province e delle città metropolitane italiane (ISTAT e Agenzia delle Entrate), più EE per l'estero.
+ * Comprende le sigle sarde: SU (Sud Sardegna) e quelle storiche ancora usate negli indirizzi e nei gestionali
+ * (CI, OG, OT, VS). Ogni altro valore nella provincia è un errore, nella scheda e nell'import.
+ */
+export const PROVINCE_CODES:ReadonlySet<string>=new Set(('AG AL AN AO AP AQ AR AT AV BA BG BI BL BN BO BR BS BT BZ CA CB CE CH CL CN CO CR CS CT CZ EN FC FE FG FI FM FR GE GO GR IM IS KR LC LE LI LO LT LU MB MC ME MI MN MO MS MT NA NO NU OR PA PC PD PE PG PI PN PO PR PT PU PV PZ RA RC RE RG RI RM RN RO SA SI SO SP SR SS SU SV TA TE TN TO TP TR TS TV UD VA VB VC VE VI VR VT VV CI OG OT VS EE').split(' '));
 /** Indirizzo uguale per la deduplica: maiuscole, spazi e punteggiatura finale non contano. */
 const sameAddress=(a:string)=>a.toLocaleLowerCase('it').replace(/\s+/g,' ').replace(/[.,;\s]+$/,'').trim();
 /**
@@ -673,7 +679,7 @@ export function normalizeCustomer(input:CustomerInput):Omit<Customer,'id'|'activ
  const legalAddress=optionalText(input.legalAddress,'Indirizzo della sede legale',160);
  const legalCap=optionalText(input.legalCap,'CAP',10);if(legalCap&&(!/^\d{5}$/.test(legalCap)||legalCap==='00000'))fail(`CAP ${legalCap}: servono 5 cifre${legalCap==='00000'?' (00000 non è un CAP)':''}.`);
  const legalCity=optionalText(input.legalCity,'Comune',80);
- const legalProvince=optionalText(input.legalProvince,'Provincia',5).toUpperCase();if(legalProvince&&!/^[A-Z]{2}$/.test(legalProvince))fail(`Provincia ${legalProvince}: servono 2 lettere (es. RM).`);
+ const legalProvince=optionalText(input.legalProvince,'Provincia',5).toUpperCase();if(legalProvince&&!PROVINCE_CODES.has(legalProvince))fail(`Provincia ${legalProvince}: non è una sigla di provincia italiana. Scrivi la sigla di 2 lettere (es. RM), oppure EE per l'estero.`);
  const delivery=input.delivery===undefined||input.delivery===''?undefined:input.delivery;
  if(delivery!==undefined&&delivery!=='noi'&&delivery!=='ritira')fail('Consegna: «noi» (la consegniamo noi) oppure «ritira» (ritira il cliente).');
  const note=optionalText(input.note,'Note',300);
@@ -763,12 +769,14 @@ export function planCustomerImport(state:State,input:unknown):CustomerImportPlan
   const placeholder=(field:CustomerField,original:unknown)=>{
    if(typeof original!=='string'||!original.trim())return false;
    const v=str(original);if(!v||!/[\p{L}\p{N}]/u.test(v))return true;
+   // La provincia si controlla con l'elenco delle sigle (normalizeCustomer): niente casi speciali di segnaposto.
+   if(field==='legalProvince')return false;
    const t=v.toLocaleLowerCase('it');
    if(['n/a','n.d.','n.d','n/d','-'].includes(t))return true;
    // NA e ND sono anche sigle vere (provincia di Napoli, un codice secondario): lì non sono segnaposto.
-   if(['na','nd'].includes(t)&&field!=='legalProvince'&&field!=='secondaryCode')return true;
+   if(['na','nd'].includes(t)&&field!=='secondaryCode')return true;
    if(t==='0'&&field!=='secondaryCode')return true;
-   if(['it','it-'].includes(t)&&['vatNumber','taxCode','legalProvince','legalCap','addresses','legalAddress','legalCity'].includes(field))return true;
+   if(['it','it-'].includes(t)&&['vatNumber','taxCode','legalCap','addresses','legalAddress','legalCity'].includes(field))return true;
    return false;
   };
   const FIELD_LABELS:Partial<Record<CustomerField,string>>={secondaryCode:'Codice secondario',name:'Ragione sociale',vatNumber:'Partita IVA',taxCode:'Codice fiscale',legalAddress:'Indirizzo sede legale',legalCap:'CAP',legalCity:'Comune',legalProvince:'Provincia',note:'Note',addresses:'Indirizzo di consegna'};
@@ -778,7 +786,7 @@ export function planCustomerImport(state:State,input:unknown):CustomerImportPlan
   const notValue=(field:CustomerField,shown:string)=>errors.push(`${FIELD_LABELS[field]??field} «${shown}»: non è un valore. ${field==='name'&&!previous?'Scrivi il valore giusto.':leaveEmpty}`);
   for(const field of ['secondaryCode','name','vatNumber','taxCode','legalAddress','legalCap','legalCity','legalProvince','note'] as const){const original=raw?.[field];if(placeholder(field,original))notValue(field,String(original).trim());}
   // «7001/-»: il secondario uscito dalla barra si controlla come la colonna cod_secondario.
-  if(!str(raw?.secondaryCode)&&secondary&&placeholder('secondaryCode',secondary))notValue('secondaryCode',secondary);
+  if(!str(raw?.secondaryCode)&&secondary&&placeholder('secondaryCode',secondary))errors.push(`Codice «${str(raw?.code)}»: dopo la barra «${secondary}» non è un codice secondario. Togli «/${secondary}» dal codice oppure scrivi il numero giusto.`);
   const addressParts=str(raw?.addresses)?String(raw!.addresses).split('|').filter(part=>part.trim()):[];
   for(const part of addressParts){const m=/^\s*\[([^\]]*)\]\s*(.*)$/.exec(part);const text=m?m[2]:part;if(text.trim()&&placeholder('addresses',text))notValue('addresses',text.trim());}
   const cell=(field:'vatNumber'|'taxCode',name:string,normalize:(v:string)=>string)=>{const v=str(raw?.[field]);const n=v?normalize(v):'';if(v&&!n&&!placeholder(field,raw?.[field]))errors.push(`${name} «${v}»: non è un valore. ${leaveEmpty}`);return n;};

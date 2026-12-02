@@ -181,7 +181,7 @@ function sheetWidth(sheet: Worksheet): number {
  */
 export function wideNote(sheets: Worksheet[], maxColumns = MAX_COLUMNS): string {
   const wide = sheets.map(sheet => ({ sheet, columns: sheetWidth(sheet) })).filter(x => x.columns > maxColumns);
-  return wide.map(x => ` Il foglio «${x.sheet.name}» ha ${x.columns} colonne, il limite è ${maxColumns}: se le intestazioni sono oltre, spostale nelle prime ${maxColumns} colonne.`).join('');
+  return wide.map(x => ` Il foglio «${x.sheet.name}» ha ${x.columns} colonne, il limite è ${maxColumns}: se le intestazioni sono oltre, spostale nelle prime ${maxColumns} colonne e cancella le colonne che non servono (il foglio deve restare entro ${maxColumns} colonne).`).join('');
 }
 export async function readInventoryFile(file: File): Promise<InventoryFile> {
   if (file.size > MAX_FILE_BYTES) throw new Error('Il file supera il limite di 5 MB.');
