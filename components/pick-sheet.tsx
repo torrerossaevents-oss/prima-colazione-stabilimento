@@ -5,8 +5,8 @@
  * semplice (una riga per lotto, Teo 03/12/2026) e la COPIA UFFICIO completa.
  */
 import { Fragment } from 'react';
-import type { Order, State } from '../lib/domain';
-import { CELL_EXPIRED_TEXT, CELL_FIXED_LINE, CELL_ROW_MM, cellDateText, cellDeliveryText, cellPages, cellRowLayout, cellShowArea, cellTotalText, olderPages, pickCartonsText, pickDateText, pickDelivery, pickList, pickPages, pickRowLayout, pickTotalsText, PICK_EXPIRED_TEXT, PICK_ROW_MM, shortOrderId, type OlderLot, type PickList, type PickRow } from '../lib/pick-list';
+import { nextShipmentNumber, type Order, type State } from '../lib/domain';
+import { CELL_EXPIRED_TEXT, CELL_FIXED_LINE, CELL_ROW_MM, cellDateText, cellDeliveryText, cellPages, cellRowLayout, cellShowArea, cellTotalText, olderPages, pickCartonsText, pickDateText, pickDelivery, pickList, pickPages, pickResidualText, cellResidualText, pickRowLayout, pickTotalsText, PICK_EXPIRED_TEXT, PICK_ROW_MM, shortOrderId, type OlderLot, type PickList, type PickRow } from '../lib/pick-list';
 
 const n = (v: number) => new Intl.NumberFormat('it-IT').format(v);
 const stamp = (iso: string) => new Intl.DateTimeFormat('it-IT', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Rome' }).format(new Date(iso)).replace(', ', ' alle ');
@@ -52,14 +52,17 @@ function Delivery({ order }: { order: Order }) {
 }
 
 function Head({ order, list, copy, printedAt, page, pages }: { order: Order; list: PickList; copy: string; printedAt: string; page: number; pages: number }) {
+  const residual = pickResidualText(list);
   return <header className="pick-head">
-    <div className="pick-head-top"><span className="pick-customer">{order.customer}</span><span className="pick-copy">{copy}</span></div>
+    <div className="pick-head-top"><span className="pick-customer">{order.customer}</span><span className="pick-exit">USCITA {list.exit.n}</span><span className="pick-copy">{copy}</span></div>
     <Delivery order={order}/>
     {/* Tre righe fisse: lo spazio della testa non dipende dalla lunghezza dei totali. */}
     <div className="pick-head-info">
       <p><span>{pickDateText(order)}</span><span>Ordine {shortOrderId(order.id)}</span><span>pag. {page} di {pages}</span></p>
       <p>{pickTotalsText(list)}</p>
       <p>Stampato il {stamp(printedAt)}</p>
+      {/* Uscita 2 e successive: una riga in più, su una sola riga (con i puntini se è lunga). */}
+      {residual && <p className="pick-residual">{residual}</p>}
     </div>
   </header>;
 }
@@ -135,13 +138,17 @@ export function CellSheet({ state, order, today, printedAt }: { state: State; or
   const list = pickList(state, order, today);
   const pages = cellPages(list.rows.length);
   const showArea = cellShowArea(list);
+  const residual = cellResidualText(list);
   return <>{pages.map((rows, p) => <section key={p} className="pick-page cell-page" aria-label={`COPIA CELLA, pagina ${p + 1} di ${pages.length}`}>
     <header className="cell-head">
       <div className="cell-head-top">
         <p className="cell-customer">{order.customer}</p>
+        <span className="cell-exit">USCITA {list.exit.n}</span>
         <span className="cell-copy">COPIA CELLA</span>
       </div>
       <p className="cell-delivery">{cellDeliveryText(order)}</p>
+      {/* Uscite parziali: dall'uscita 2 una riga corta con quanto è già partito. */}
+      {residual && <p className="cell-residual">{residual}</p>}
       <div className="cell-info-line">
         <p className="cell-info"><span>{cellDateText(order)}</span><span>Ordine {shortOrderId(order.id)}</span><span>Stampato il {stamp(printedAt)}</span>{pages.length > 1 && <span>pag. {p + 1} di {pages.length}</span>}</p>
         <span className="cell-day">Giorno previsto:<span className="pick-line"/></span>
@@ -165,7 +172,7 @@ export function OrderSign({ order }: { order: Order }) {
     <p className="sign-customer">{order.customer}</p>
     {pickDelivery(order).mode && <p className="sign-mode">{pickDelivery(order).mode}</p>}
     {pickDelivery(order).address && <p className="sign-delivery">{pickDelivery(order).address}</p>}
-    <p className="sign-id">ORDINE {shortOrderId(order.id)}</p>
+    <p className="sign-id">ORDINE {shortOrderId(order.id)} · USCITA {nextShipmentNumber(order)}</p>
     <p className="sign-day">{pickDateText(order)}</p>
     <p className="sign-line">PEDANA<span className="pick-line"/>DI<span className="pick-line"/></p>
     <p className="sign-line">CARTONI SU QUESTA PEDANA<span className="pick-line"/></p>

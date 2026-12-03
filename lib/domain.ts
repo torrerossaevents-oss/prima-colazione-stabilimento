@@ -5,7 +5,21 @@ export type Product = { id:string; code:string; name:string; kind:'finished'|'ra
 export type ProductInput = Omit<Product,'id'>;
 export type Lot = { id:string; productId:string; code:string; expiry:string; area:string; quantity:number; blocked:number };
 export type OrderLine = { lotId:string; quantity:number; shipped:number };
-export type OrderDocument = {reference:string;at:string;quantities:{lotId:string;quantity:number}[];note?:string};
+/**
+ * Uscite parziali (metodo approvato da Teo il 02/12/2026): ogni uscita ha il suo foglio, il suo «pronto» con le
+ * quantità, il suo documento e la sua partenza. Il pronto tiene una riga per ogni riga aperta dell'ordine, anche a 0;
+ * una riga minore del residuo ha il motivo. Nessun campo è obbligatorio: gli ordini e i documenti di prima restano validi.
+ */
+export type PreparedReason='mancano'|'mezzo'|'cliente'|'altro'|'correzione';
+export const PREPARED_REASONS:readonly PreparedReason[]=['mancano','mezzo','cliente','altro','correzione'];
+export const PREPARED_REASON_NAMES:Record<PreparedReason,string>={mancano:'Mancano in cella',mezzo:'Non sta sul mezzo',cliente:'Il cliente ne vuole meno adesso',altro:'Altro',correzione:'Correzione di una partenza già registrata'};
+export type PreparedLine={lotId:string;quantity:number;open:number;reason?:PreparedReason;note?:string};
+/** Pronto di un'uscita: n è provvisorio (si decide alla partenza, con il riferimento del documento). */
+export type OrderPrepared={n:number;at:string;lines:PreparedLine[]};
+/** Documento dell'ordine. Con quantità è una partenza (uscita n, con la copia del pronto); senza è «Collega documento». */
+export type OrderDocument = {reference:string;at:string;quantities:{lotId:string;quantity:number}[];note?:string;n?:number;prepared?:OrderPrepared;
+ /** La nota l'ha scritta il server dalle righe ridotte del pronto (regola I5), non l'ufficio. */
+ autoNote?:boolean};
 /**
  * Ordine. customer è il nome mostrato (per un cliente dell'anagrafica, la ragione sociale al momento dell'ordine).
  * Dal 02/12/2026 (consegna o ritiro, richiesta di Teo): delivery dice chi porta la merce; deliveryAddress è l'indirizzo di
@@ -17,7 +31,11 @@ export type OrderDocument = {reference:string;at:string;quantities:{lotId:string
  */
 export type Order = { id:string; customer:string; destination:string; customerId?:string; customerCode?:string; delivery?:DeliveryMode; deliveryAddress?:string; deliveryAddressId?:string;
  /** Data consigliata (decisione di Teo del 02/12/2026): facoltativa; il giorno vero lo decide il magazziniere. Gli ordini di prima l'hanno tutti. */
- date?:string; status:'reserved'|'prepared'|'partial'|'dispatched'|'cancelled'; lines:OrderLine[]; documentRef?:string; documents:OrderDocument[]; closedAt?:string };
+ date?:string; status:'reserved'|'prepared'|'partial'|'dispatched'|'cancelled'; lines:OrderLine[]; documentRef?:string; documents:OrderDocument[]; closedAt?:string;
+ /** Pronto dell'uscita in corso, solo con status 'prepared' (gli ordini pronti di prima ne sono senza). */
+ prepared?:OrderPrepared;
+ /** Motivo dell'annullamento (dell'ordine o del residuo). */
+ cancelNote?:string };
 export const PRODUCTION_LINE='linea-1';
 export type DeviceClose = {eventId:string;deviceId:string;counterStart:number;counterEnd:number;counterModulo?:number;deviceClosedAt:string;anomalies:string[]};
 /** cartons = cartoni letti; scrapCartons = scarti dichiarati alla chiusura. La quantità buona non viene caricata a magazzino. */
@@ -77,6 +95,43 @@ export function orderDeliveryText(o:{delivery?:DeliveryMode;deliveryAddress?:str
 }
 /** Data consigliata di un ordine (facoltativa, Teo 02/12/2026): «Data consigliata gg/mm/aaaa» oppure «Senza data». */
 export function orderDateText(o:{date?:string}):string{return o.date?`Data consigliata ${o.date.split('-').reverse().join('/')}`:'Senza data';}
+/** Righe ancora da partire di un ordine (richiesto − partito > 0). */
+export const openOrderLines=(o:Order)=>o.lines.filter(l=>l.quantity>l.shipped);
+/** Partenza dell'ordine (un documento con quantità) con il suo numero di uscita. */
+export type OrderShipment={n:number;reference:string;at:string;quantities:{lotId:string;quantity:number}[];note?:string;autoNote?:boolean;prepared?:OrderPrepared;correction:boolean};
+/**
+ * Partenze dell'ordine, numerate: l'uscita n è 1 + i riferimenti diversi già registrati con quantità. Lo stesso
+ * riferimento è la stessa uscita (correzione). I documenti senza quantità («Collega documento») non contano; i
+ * documenti di prima senza n si numerano nel loro ordine con la stessa regola.
+ */
+export function orderShipments(o:Pick<Order,'documents'>):OrderShipment[]{
+ const byRef=new Map<string,number>();const out:OrderShipment[]=[];
+ for(const d of o.documents){
+  if(!d.quantities?.length)continue;
+  const seen=byRef.get(d.reference);const n=seen??d.n??byRef.size+1;if(seen===undefined)byRef.set(d.reference,n);
+  out.push({n,reference:d.reference,at:d.at,quantities:d.quantities,...(d.note?{note:d.note}:{}),...(d.autoNote?{autoNote:true}:{}),...(d.prepared?{prepared:d.prepared}:{}),correction:seen!==undefined});
+ }
+ return out;
+}
+/**
+ * Righe del pronto dell'ultima uscita partita (la n più alta), per i motivi che valgono per il residuo («senti il
+ * cliente», «all'uscita n mancavano»). Una correzione con lo stesso riferimento è la stessa uscita: per ogni lotto
+ * conta la riga più recente di quell'uscita che non sia «correzione», così il motivo vero non si perde.
+ */
+export function lastExitPrepared(o:Pick<Order,'documents'>):{n:number;lines:PreparedLine[]}|undefined{
+ const shipments=orderShipments(o).filter(sh=>sh.prepared);if(!shipments.length)return undefined;
+ const n=Math.max(...shipments.map(sh=>sh.n));const byLot=new Map<string,PreparedLine>();
+ for(const sh of shipments.filter(x=>x.n===n))for(const l of sh.prepared!.lines)if(l.reason!=='correzione')byLot.set(l.lotId,l);
+ return {n,lines:[...byLot.values()]};
+}
+/** Numero della prossima uscita: 1 + i riferimenti diversi delle partenze già registrate. */
+export function nextShipmentNumber(o:Pick<Order,'documents'>):number{return new Set(orderShipments(o).map(s=>s.reference)).size+1;}
+/** Righe del pronto con meno del residuo e il motivo «mancano»: quanti mancavano in cella. */
+export const preparedMissing=(p:OrderPrepared)=>p.lines.filter(l=>l.quantity<l.open&&l.reason==='mancano').map(l=>({lotId:l.lotId,quantity:l.open-l.quantity}));
+/** Righe del pronto con meno del foglio e motivo «mezzo», «cliente» o «altro»: cartoni da togliere dalla pedana. */
+export const preparedOffPallet=(p:{lines:Pick<PreparedLine,'quantity'|'open'|'reason'|'lotId'>[]})=>p.lines.filter(l=>l.quantity<l.open&&(l.reason==='mezzo'||l.reason==='cliente'||l.reason==='altro')).map(l=>({lotId:l.lotId,quantity:l.open-l.quantity}));
+/** Motivo di una riga ridotta, come si scrive: «il cliente ne vuole meno adesso», oppure il testo di «Altro». */
+export function preparedReasonText(l:Pick<PreparedLine,'reason'|'note'>):string{if(!l.reason)return '';if(l.reason==='altro')return l.note||'altro';const t=PREPARED_REASON_NAMES[l.reason];return t.charAt(0).toLowerCase()+t.slice(1);}
 /** Testo di ricerca di un ordine: cliente, codice cliente, consegna o ritiro, indirizzo, destinazione di prima. */
 export function orderSearchText(o:{customer:string;customerCode?:string;delivery?:DeliveryMode;deliveryAddress?:string;destination?:string;date?:string}):string{
  // Solo le parti che ci sono; la data come «gg/mm/aaaa» o «senza data», così cercando «data» non escono tutti gli ordini.
@@ -116,7 +171,9 @@ export type Action =
  | {type:'customer.active';customerId:string;active:boolean}
  | {type:'customer.import';file:string;rows:CustomerRowInput[]}
  | {type:'order.create';order:{customer?:string;customerId?:string;delivery?:DeliveryMode;deliveryAddress?:string;deliveryAddressId?:string;destination?:string;date?:string;lines:({lotId:string;quantity:number}|{productId:string;quantity:number})[]}}
- | {type:'order.prepare'|'order.cancel';orderId:string}
+ | {type:'order.prepare';orderId:string;lines?:{lotId:string;quantity:number;reason?:PreparedReason;note?:string}[]}
+ | {type:'order.unprepare';orderId:string;reason:string}
+ | {type:'order.cancel';orderId:string;reason?:string}
  | {type:'order.dispatch';orderId:string;documentRef:string;quantities?:{lotId:string;quantity:number}[];note?:string}
  | {type:'order.document';orderId:string;documentRef:string}
  | {type:'production.start';code:string;operator:string;ident?:string;lotCode?:string;expiry?:string;continueLot?:boolean;labelId?:string;labelFileSha256?:string;counting?:'manual'|'device'}
@@ -599,6 +656,26 @@ export function upgradeState(input:State):State{
  return state;
 }
 /** Whole-workspace invariants. Linear in the number of rows (indexes, no nested scans). */
+/** Controlli del pronto salvato. live: il pronto in corso deve coprire esattamente le righe aperte dell'ordine. */
+function checkPrepared(order:Order,p:OrderPrepared,live:boolean){
+ const bad=(what:string):never=>fail(`Archivio non valido: pronto di un ordine (${what}).`);
+ if(!p||typeof p!=='object'||!Number.isSafeInteger(p.n)||p.n<1||typeof p.at!=='string'||!Array.isArray(p.lines))bad('forma');
+ if(live&&order.status!=='prepared')bad('stato');
+ const ids=new Set<string>();
+ for(const l of p.lines){
+  if(!l||typeof l.lotId!=='string'||ids.has(l.lotId))bad('righe');ids.add(l.lotId);
+  if(!Number.isSafeInteger(l.quantity)||!Number.isSafeInteger(l.open)||l.quantity<0||l.open<1||l.quantity>l.open)bad('quantità');
+  if(l.quantity<l.open&&!PREPARED_REASONS.includes(l.reason as PreparedReason))bad('motivo');
+  if(l.reason!==undefined&&!PREPARED_REASONS.includes(l.reason))bad('motivo');
+  if(l.note!==undefined&&(typeof l.note!=='string'||l.note.length>300))bad('nota');
+ }
+ if(!p.lines.some(l=>l.quantity>0))bad('vuoto');
+ if(live){
+  const open=openOrderLines(order);
+  if(open.length!==p.lines.length)bad('righe aperte');
+  for(const row of open){const l=p.lines.find(x=>x.lotId===row.lotId);if(!l||l.open!==row.quantity-row.shipped)bad('righe aperte');}
+ }
+}
 export function validateState(state:State):void{
  if(state.labels!==undefined)cleanLabels(state.labels);
  if(state.customers!==undefined)checkCustomers(state.customers);
@@ -623,6 +700,12 @@ export function validateState(state:State):void{
   // Data consigliata facoltativa (Teo, 02/12/2026): assente oppure una data vera; mai una stringa vuota.
   if(order.date!==undefined&&(typeof order.date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(order.date)))fail('Archivio non valido: data di un ordine.');
   for(const key of ['customerId','customerCode','deliveryAddress','deliveryAddressId'] as const){const v=order[key];if(v!==undefined&&(typeof v!=='string'||v.length>ORDER_ADDRESS_MAX))fail('Archivio non valido: dati del cliente di un ordine.');}
+ }
+ // Uscite parziali (dal 03/12/2026): il pronto c'è solo con status 'prepared' e copre tutte le righe aperte.
+ for(const order of state.orders){
+  if(order.cancelNote!==undefined&&(typeof order.cancelNote!=='string'||order.cancelNote.length>300))fail('Archivio non valido: motivo dell’annullamento di un ordine.');
+  if(order.prepared!==undefined)checkPrepared(order,order.prepared,true);
+  for(const d of order.documents??[]){if(d.n!==undefined&&(!Number.isSafeInteger(d.n)||d.n<1))fail('Archivio non valido: numero di uscita.');if(d.autoNote!==undefined&&d.autoNote!==true)fail('Archivio non valido: nota della partenza.');if(d.prepared!==undefined)checkPrepared(order,d.prepared,false);}
  }
  for(const order of state.orders)for(const line of order.lines){if(!lotIds.has(line.lotId))fail('Lotto ordine inesistente.');number(line.quantity,'Quantità richiesta',1);number(line.shipped,'Quantità spedita');if(line.shipped>line.quantity)fail('La quantità spedita supera quella richiesta.');}
  for(const session of state.sessions){number(session.cartons,'Cartoni');if(session.scrapCartons!==undefined&&(number(session.scrapCartons,'Scarti')>session.cartons))fail('Gli scarti superano i cartoni letti.');}
@@ -1122,17 +1205,74 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const who=linked?`${linked.code} · ${linked.name}`:`${customerName} (cliente non in anagrafica)`;
   detail=`Ordine ${who} · ${orderDeliveryText(order)} · ${orderDateText(order)}: merce prenotata, giacenza fisica invariata.${fefo.length?` Lotti assegnati per scadenza più vicina: ${fefo.join('; ')}.`:''}`;break;
  }
- case 'order.prepare':{const order=orderById(action.orderId);if(order.status!=='reserved')fail('Puoi preparare soltanto un ordine prenotato.');order.status='prepared';detail=`Ordine ${order.customer}: preparazione completata. Giacenza fisica invariata.`;break;}
- case 'order.dispatch':{
-  const order=orderById(action.orderId);if(!['prepared','partial'].includes(order.status))fail('Prepara l’ordine prima della spedizione. Un ordine chiuso non può essere spedito di nuovo.');const reference=text(action.documentRef,'Riferimento documento di uscita',120);
-  const quantities=action.quantities??order.lines.filter(line=>line.quantity>line.shipped).map(line=>({lotId:line.lotId,quantity:line.quantity-line.shipped}));array(quantities,'Spedizione',350);if(quantities.some(line=>!line||typeof line!=='object'))fail('Riga spedizione non valida.');if(new Set(quantities.map(line=>line.lotId)).size!==quantities.length)fail('La spedizione contiene lotti duplicati.');
-  const note=optionalText(action.note,'Motivo della consegna parziale');
-  for(const input of quantities){const line=order.lines.find(row=>row.lotId===input.lotId)??fail('Il lotto non appartiene all’ordine.');const quantity=number(input.quantity,'Quantità spedita',1);const lot=lotById(line.lotId);if(quantity>line.quantity-line.shipped)fail('La quantità supera il residuo dell’ordine.');if(lot.expiry&&lot.expiry<today)fail(`Il lotto ${lot.code} è scaduto: non puoi spedirlo.`);if(lot.quantity-lot.blocked<quantity)fail('Giacenza insufficiente per la spedizione.');line.shipped+=quantity;move(lot,-quantity,'dispatch');}
-  const partial=!order.lines.every(line=>line.shipped===line.quantity);
-  if(partial&&!note)fail('Consegna parziale: indica il motivo della differenza fra richiesto e partito.');
-  order.status=partial?'partial':'dispatched';if(!partial)order.closedAt=now;order.documentRef=reference;order.documents.push({reference,at:now,quantities,...(note?{note}:{})});detail=`Ordine ${order.customer}: uscita ${partial?'parziale':'completa'}, documento ${reference}. Giacenza aggiornata una sola volta.${note?` Motivo: ${note}.`:''}`;break;
+ case 'order.prepare':{
+  const order=orderById(action.orderId);
+  if(order.status==='prepared')fail('È già pronto: usa «Annulla pronto» per cambiarlo.');
+  if(order.status!=='reserved'&&order.status!=='partial')fail('Puoi segnare pronto soltanto un ordine prenotato o con un residuo da preparare.');
+  const openLines=openOrderLines(order);const n=nextShipmentNumber(order);
+  const name=(lotId:string)=>{const lot=lotById(lotId);return `${productOf(lot).code} lotto ${lot.code}`;};
+  let lines:PreparedLine[];
+  if(action.lines===undefined)lines=openLines.map(l=>({lotId:l.lotId,quantity:l.quantity-l.shipped,open:l.quantity-l.shipped}));
+  else{
+   if(!Array.isArray(action.lines)||action.lines.some(l=>!l||typeof l!=='object'||typeof l.lotId!=='string'))fail('Righe del pronto non valide.');
+   if(new Set(action.lines.map(l=>l.lotId)).size!==action.lines.length)fail('Il pronto contiene lotti duplicati.');
+   const openIds=new Set(openLines.map(l=>l.lotId));
+   for(const l of action.lines)if(!order.lines.some(row=>row.lotId===l.lotId))fail('Il lotto non appartiene all’ordine.');
+   if(action.lines.length!==openLines.length||action.lines.some(l=>!openIds.has(l.lotId)))fail('L’ordine è cambiato: ricarica e rifai il pronto.');
+   lines=openLines.map(row=>{
+    const input=action.lines!.find(l=>l.lotId===row.lotId)!;const residual=row.quantity-row.shipped;
+    const quantity=number(input.quantity,'Quantità pronta');if(quantity>residual)fail(`${name(row.lotId)}: la quantità pronta supera il residuo dell’ordine (${residual}).`);
+    const line:PreparedLine={lotId:row.lotId,quantity,open:residual};
+    if(quantity<residual){
+     if(!PREPARED_REASONS.includes(input.reason as PreparedReason))fail(`${name(row.lotId)}: scegli il motivo.`);
+     line.reason=input.reason as PreparedReason;
+     const note=optionalText(input.note,'Motivo',300);
+     if(line.reason==='altro'&&!note)fail(`${name(row.lotId)}: con «Altro» scrivi il motivo.`);
+     if(note)line.note=note;
+    }
+    return line;
+   });
+   if(!lines.some(l=>l.quantity>0))fail('Nel pronto serve almeno una riga con quantità.');
+  }
+  for(const l of lines){if(!l.quantity)continue;const lot=lotById(l.lotId);if(lot.expiry&&lot.expiry<today)fail(`Il lotto ${lot.code} è scaduto: non puoi prepararlo.`);if(lot.quantity-lot.blocked<l.quantity)fail(`${name(l.lotId)}: giacenza insufficiente per il pronto.`);}
+  order.prepared={n,at:now,lines};order.status='prepared';
+  const total=lines.reduce((t,l)=>t+l.quantity,0);const all=lines.reduce((t,l)=>t+l.open,0);
+  const reduced=lines.filter(l=>l.quantity<l.open).map(l=>`${name(l.lotId)}: ${l.quantity} su ${l.open}, ${preparedReasonText(l)}.`);
+  detail=`Ordine ${order.customer}: pronto per l’uscita ${n}, ${total} su ${all}.${reduced.length?` ${reduced.join(' ')}`:''} Giacenza fisica invariata.`;break;
  }
- case 'order.cancel':{const order=orderById(action.orderId);if(!activeOrder(order))fail('Questo ordine è già chiuso.');order.status='cancelled';order.closedAt=now;detail=`Ordine ${order.customer}: residuo annullato, prenotazioni liberate. Le uscite già registrate rimangono nello storico.`;break;}
+ case 'order.unprepare':{
+  const order=orderById(action.orderId);if(order.status!=='prepared')fail('L’ordine non è pronto: non c’è un pronto da annullare.');
+  const reason=text(action.reason,'Motivo dell’annullamento del pronto',300);const n=order.prepared?.n??nextShipmentNumber(order);
+  order.status=order.lines.some(l=>l.shipped>0)?'partial':'reserved';delete order.prepared;
+  detail=`Ordine ${order.customer}: pronto dell’uscita ${n} annullato. Motivo: ${reason}. La merce della pedana torna al suo posto in cella. Giacenza fisica invariata.`;break;
+ }
+ case 'order.dispatch':{
+  const order=orderById(action.orderId);if(order.status!=='prepared')fail('Prepara l’ordine e segna pronto prima della partenza, anche per il residuo. Un ordine chiuso non può partire di nuovo.');const reference=text(action.documentRef,'Riferimento documento di uscita',120);
+  const prepared=order.prepared;
+  const quantities=action.quantities??(prepared?prepared.lines.filter(l=>l.quantity>0).map(l=>({lotId:l.lotId,quantity:l.quantity})):order.lines.filter(line=>line.quantity>line.shipped).map(line=>({lotId:line.lotId,quantity:line.quantity-line.shipped})));array(quantities,'Spedizione',350);if(quantities.some(line=>!line||typeof line!=='object'))fail('Riga spedizione non valida.');if(new Set(quantities.map(line=>line.lotId)).size!==quantities.length)fail('La spedizione contiene lotti duplicati.');
+  let note=optionalText(action.note,'Motivo della consegna parziale');
+  for(const input of quantities){const line=order.lines.find(row=>row.lotId===input.lotId)??fail('Il lotto non appartiene all’ordine.');const quantity=number(input.quantity,'Quantità spedita',1);const lot=lotById(line.lotId);if(quantity>line.quantity-line.shipped)fail('La quantità supera il residuo dell’ordine.');
+   if(prepared){const ready=prepared.lines.find(l=>l.lotId===input.lotId)??fail('Questo lotto non è nel pronto: annulla il pronto e rifallo.');if(!ready.quantity)fail('Questo lotto non è nel pronto: annulla il pronto e rifallo.');if(quantity>ready.quantity)fail('La quantità supera il pronto: annulla il pronto e rifallo.');}
+   if(lot.expiry&&lot.expiry<today)fail(`Il lotto ${lot.code} è scaduto: non puoi spedirlo.`);if(lot.quantity-lot.blocked<quantity)fail('Giacenza insufficiente per la spedizione.');line.shipped+=quantity;move(lot,-quantity,'dispatch');}
+  const partial=!order.lines.every(line=>line.shipped===line.quantity);
+  const sent=new Map(quantities.map(q=>[q.lotId,q.quantity]));
+  const lessThanPrepared=Boolean(prepared?.lines.some(l=>l.quantity>0&&(sent.get(l.lotId)??0)<l.quantity));
+  if(lessThanPrepared&&!note)fail('Parte meno del pronto: indica il motivo della differenza fra pronto e partito.');
+  // Regola I5: ogni partenza che lascia aperto l'ordine ha un motivo; uguale al pronto, lo scrive il server dalle righe ridotte.
+  const autoNote=partial&&!note&&Boolean(prepared);
+  if(autoNote&&prepared)note=prepared.lines.filter(l=>l.quantity<l.open).map(l=>{const lot=lotById(l.lotId);return `${productOf(lot).code} lotto ${lot.code}: ${preparedReasonText(l)} (${l.open-l.quantity})`;}).join('; ');
+  if(partial&&!note)fail('Consegna parziale: indica il motivo della differenza fra richiesto e partito.');
+  const same=orderShipments(order).find(sh=>sh.reference===reference);const n=same?.n??nextShipmentNumber(order);
+  order.status=partial?'partial':'dispatched';if(!partial)order.closedAt=now;order.documentRef=reference;
+  order.documents.push({reference,at:now,quantities,...(note?{note}:{}),...(autoNote&&note?{autoNote:true}:{}),n,...(prepared?{prepared:{...prepared,n}}:{})});delete order.prepared;
+  detail=`Ordine ${order.customer}: uscita ${n}${same?` (correzione dell’uscita ${n})`:''} ${partial?'parziale':'completa'}, documento ${reference}. Giacenza aggiornata una sola volta.${note?` Motivo: ${note}.`:''}`;break;
+ }
+ case 'order.cancel':{
+  const order=orderById(action.orderId);if(!activeOrder(order))fail('Questo ordine è già chiuso.');const reason=optionalText(action.reason,'Motivo dell’annullamento',300);
+  const pallet=order.status==='prepared'?` Annullata anche la pedana pronta (uscita ${order.prepared?.n??nextShipmentNumber(order)}): va rimessa a posto in cella.`:'';
+  order.status='cancelled';order.closedAt=now;delete order.prepared;if(reason)order.cancelNote=reason;
+  detail=`Ordine ${order.customer}: ${order.lines.some(l=>l.shipped>0)?'residuo annullato':'ordine annullato'}, prenotazioni liberate.${reason?` Motivo: ${reason}.`:''}${pallet} Le uscite già registrate rimangono nello storico.`;break;
+ }
  case 'order.document':{const order=orderById(action.orderId);const documentRef=text(action.documentRef,'Riferimento documento',120);if(!order.lines.some(line=>line.shipped>0))fail('Registra prima l’uscita della merce.');order.documentRef=documentRef;order.documents.push({reference:documentRef,at:now,quantities:[]});detail=`Ordine ${order.customer}: collegato documento ${documentRef}. Nessun nuovo scarico di magazzino.`;break;}
  case 'production.start':{
   if(activeSession(state))fail('Chiudi e salva la lavorazione attiva prima di iniziarne un’altra.');const p=productByScan(state,text(action.code,'Codice articolo',80))??fail('Codice sconosciuto o articolo non finito: avvio non consentito.');

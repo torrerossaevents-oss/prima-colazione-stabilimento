@@ -12,6 +12,8 @@
  *   misure di Arial) e DejaVu Sans (più largo). Ogni .pick-page e ogni .pick-row stanno nella loro altezza, con un margine
  *   libero in fondo alla pagina di almeno 5 mm (carattere del sito), 3 mm (Arial) e 0 mm (DejaVu Sans); codice, lotto e
  *   quantità non escono dalla colonna, o mostrano «…» con il testo intero ripetuto nella riga.
+ * - uscite parziali: un ordine di 16 righe dopo l'uscita 1 (tutte le righe con un residuo), foglio dell'uscita 2 con
+ *   «USCITA 2» e la riga «RESIDUO» in tutte e due le copie, con la stessa prova di altezza.
  * Uso: npm run dev (altro terminale, database locale nuovo), poi: node tests/ui/foglio-stampa.mjs http://localhost:5173 [cartella]
  * Non fa parte di `npm test`. Gli esempi in docs/esempi/ vengono da qui (carattere del sito). Esce con errore se
  * qualcosa non sta nella pagina.
@@ -64,6 +66,14 @@ const BIG = 30;
 assert.equal(all.length, BIG, `${BIG} lotti per l'ordine grande`);
 const sizes = [BIG, 1, 2, 3, 5, 6, 8, 14, 16];
 for (const size of sizes) await post({ type: 'order.create', order: { customer: `Cliente ${size} righe PROVA`, ...(size === 2 ? { delivery: 'ritira' } : { delivery: 'noi', deliveryAddress: size === BIG ? 'Via dell’Esempio 10, Città di prova, presso il magazzino del cliente, piano terra, scala B, citofono «Prova»' : `Via Prova ${size} (prova)` }), ...(size === 1 ? {} : { date: day(1) }), lines: all.slice(0, size).map(l => ({ ...l, quantity: Math.min(l.quantity, 3) * (size === BIG ? 2 : 1) })) } });
+// Uscite parziali: 16 righe, uscita 1 con 2 cartoni su 3 per riga («mancano in cella»), poi il foglio dell'uscita 2.
+await post({ type: 'order.create', order: { customer: 'Cliente residuo PROVA', delivery: 'noi', deliveryAddress: 'Via del Residuo 16, Città di prova, presso il magazzino del cliente (prova)', date: day(1), lines: all.slice(0, 16).map(l => ({ ...l, quantity: 3 })) } });
+s = await api();
+{
+  const o = s.state.orders.find(x => x.customer === 'Cliente residuo PROVA');
+  await post({ type: 'order.prepare', orderId: o.id, lines: o.lines.map(l => ({ lotId: l.lotId, quantity: 2, reason: 'mancano' })) });
+  await post({ type: 'order.dispatch', orderId: o.id, documentRef: 'FT PROVA 2026/000123 del giorno prima, riferimento lungo' });
+}
 // Allegato dell'ufficio: lotto più vecchio di T07, arrivato dopo gli ordini, con un codice lungo senza spazi né trattini.
 await post({ type: 'lot.receive', lot: { productId: pid(6), code: 'LOTTOLUNGHISSIMO2026X', expiry: '2027-09-01', area: 'Cella 2 PROVA', quantity: 7 } });
 // Ordine con lotti che scadono domani: il foglio si stampa con l'orologio del browser fra 3 giorni (lotti scaduti).
@@ -141,7 +151,7 @@ async function closePrint(pg) {
   await pg.locator('.pick-print').waitFor({ state: 'detached' });
 }
 const A4 = { width: 794, height: 1123 };
-async function sheet(font, name, size, shots) {
+async function sheet(font, name, size, shots, extra = []) {
   await openPrint(page, name, 'Foglio di preparazione', '.pick-print .pick-page', A4);
   await measure(page, `${font.label}, ordine di ${size} righe`, font.slackMm, font.family);
   const text = await page.locator('.pick-print').innerText();
@@ -154,6 +164,7 @@ async function sheet(font, name, size, shots) {
   if (cellPages !== Math.ceil(size / 14)) failures.push(`ordine di ${size} righe: ${cellPages} pagine nella copia della cella`);
   for (const t of ['COPIA CELLA', 'Giorno previsto:', 'Prendi i lotti scritti qui. Se manca qualcosa, avvisa l’ufficio.', 'Totale: ', 'Note:', ...(cellPages > 1 ? [`pag. 1 di ${cellPages}`] : [])]) if (!cell.includes(t)) failures.push(`ordine di ${size} righe, cella: manca «${t}»`);
   for (const t of ['Controllo finale', 'SCADE PRIMA', 'PRESO', 'CONTROLLO', 'SE DIVERSO', 'lotto più vecchio', 'CERCA IL LOTTO', ...(cellPages > 1 ? [] : ['pag. '])]) if (cell.includes(t)) failures.push(`ordine di ${size} righe, cella: c'è ancora «${t}»`);
+  for (const t of extra) if (!cell.includes(t)) failures.push(`${name}, cella: manca «${t}»`);
   if (size === BIG) for (const t of ['CONSEGNIAMO NOI – Via dell’Esempio 10', 'Cella 1 PROVA', 'Cella 3 PROVA', '6 KG', '6 PZ']) if (!cell.includes(t)) failures.push(`ordine di ${size} righe, cella: manca «${t}»`);
   if (shots) {
     const labels = await page.locator('.pick-print .pick-page').evaluateAll(els => els.map(e => e.getAttribute('aria-label')));
@@ -179,6 +190,7 @@ for (const [f, font] of FONTS.entries()) {
   await sheet(font, `Cliente ${BIG} righe PROVA`, BIG, samples && (labels => [[0, 'foglio-cella-30-righe-pag1-PROVA.png'], [cellLast(labels), 'foglio-cella-30-righe-ultima-PROVA.png'], [cellLast(labels) + 1, 'foglio-ufficio-pag1-PROVA.png'], [labels.length - 1, 'foglio-ufficio-ultima-PROVA.png']]));
   await sheet(font, 'Cliente 8 righe PROVA', 8, samples && (() => [[0, 'foglio-cella-8-righe-PROVA.png']]));
   for (const size of [1, 2, 3, 5, 6, 14, 16]) await sheet(font, `Cliente ${size} righe PROVA`, size);
+  await sheet(font, 'Cliente residuo PROVA', 16, samples && (() => [[0, 'foglio-cella-uscita-2-PROVA.png']]), ['USCITA 2', 'RESIDUO – già partiti 32 CRT (uscita 1 del ']);
   // Lotti scaduti: righe che non si preparano e totali solo delle righe da preparare.
   await openPrint(later, 'Cliente scaduto PROVA', 'Foglio di preparazione', '.pick-print .pick-page', A4);
   const text = await later.locator('.pick-print').innerText();

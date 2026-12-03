@@ -13,7 +13,7 @@ export const roleNames: Record<Role, string> = { amministrazione: 'Amministrazio
 export const LAB_ACTIONS: ReadonlySet<Action['type']> = new Set<Action['type']>([
   'lot.receive', 'lot.return', 'lot.transfer',
   'production.start', 'production.ident', 'production.count', 'production.close',
-  'order.prepare', 'order.dispatch',
+  'order.prepare', 'order.unprepare', 'order.dispatch',
 ]);
 /** Back-office areas outside the operational log. */
 export type Capability = 'devices' | 'backup';

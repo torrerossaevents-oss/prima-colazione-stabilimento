@@ -1107,6 +1107,27 @@ fieldset.field > span { margin-bottom: 2px; }
 .oc-next { flex: 1 1 320px; min-width: 0; margin: 0; font-size: 14px; line-height: 1.5; }
 .oc-next-label { display: block; font-size: 13px; color: #000; }
 .oc-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+/* Uscite parziali: uscita in corso, conti, riquadro del pronto, righe ridotte. Testo #000 peso 400. */
+.oc-exit { margin: 0; font-size: 14px; color: #000; }
+.oc-counts { margin: 0; font-size: 14px; color: #000; }
+.oc-ready { padding: 10px 14px; border: 1px solid #bfe0d6; border-left: 4px solid var(--primary); border-radius: var(--radius-s); background: var(--primary-soft); font-size: 14px; color: #000; }
+.oc-ready p { margin: 0; }
+.oc-ready-title { font-size: 15px; }
+.oc-ready ul { margin: 4px 0 0; padding-left: 18px; }
+.oc-reduced { display: block; font-size: 13px; color: #000; }
+.oc-docs li.oc-ship { display: flex; align-items: flex-start; gap: 4px; }
+.oc-docs li.oc-ship svg { flex: none; margin: 2px 0 0; }
+/* Finestra «Segna pronto»: due scelte grandi, poi una riga per lotto aperto. */
+.prepare-choice { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.prepare-big { flex-direction: column; min-height: 84px; padding: 12px; font-size: 16px; white-space: normal; text-align: center; }
+.prepare-big svg { width: 20px; height: 20px; }
+.prepare-big small { font-size: 13px; }
+.prepare-rows { display: flex; flex-direction: column; gap: 10px; }
+.prepare-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px 12px; margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-s); }
+.prepare-row legend { padding: 0 4px; font-size: 14px; color: #000; overflow-wrap: anywhere; }
+.modal .notice ul { margin: 4px 0 6px; padding-left: 18px; }
+@media (max-width: 560px) { .prepare-choice { grid-template-columns: minmax(0, 1fr); } }
+@media (pointer: coarse) { .check-label { min-height: 44px; align-items: center; } }
 @media (max-width: 1100px) { .orders-stages { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 700px) {
   .orders-stages { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -1365,6 +1386,9 @@ fieldset.field > span { margin-bottom: 2px; }
 .cell-head { border-bottom: 0.8mm solid #000; padding-bottom: 1mm; }
 .cell-head-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 4mm; }
 .cell-customer { margin: 0; font-size: 28pt; line-height: 1.1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Uscite parziali: «USCITA n» accanto al nome, riga corta del residuo dall'uscita 2. */
+.cell-exit { flex: none; font-size: 18pt; line-height: 1.15; border: 0.8mm solid #000; padding: 0 2mm; margin-left: auto; }
+.cell-residual { margin: 0.5mm 0 0; font-size: 14pt; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cell-copy { flex: none; font-size: 11pt; border: 0.5mm solid #000; padding: 0 1.5mm; margin-top: 1mm; }
 .cell-info-line { display: flex; justify-content: space-between; align-items: flex-end; gap: 4mm; margin-top: 0.5mm; }
 .cell-day { flex: none; display: flex; align-items: flex-end; gap: 1.5mm; font-size: 14pt; }
@@ -1390,13 +1414,17 @@ fieldset.field > span { margin-bottom: 2px; }
 .cell-note .pick-line { flex: 1; }
 .pick-head { border-bottom: 0.8mm solid #000; padding-bottom: 1mm; }
 .pick-head-top { display: flex; justify-content: space-between; align-items: baseline; gap: 4mm; }
-.pick-customer { font-size: 18pt; line-height: 1.15; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pick-customer { flex: 1 1 auto; min-width: 0; font-size: 18pt; line-height: 1.15; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pick-copy { font-size: 16pt; border: 0.6mm solid #000; padding: 0.5mm 2mm; white-space: nowrap; }
 /* Con il riquadro di consegna o ritiro la riga resta alta come prima (24 pt × 1,15). */
 .pick-delivery { font-size: 22pt; line-height: 1.05; display: flex; align-items: baseline; gap: 3mm; min-width: 0; white-space: nowrap; }
 .pick-mode { flex: none; border: 0.8mm solid #000; padding: 0 2mm; }
 .pick-address { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .pick-head-info { font-size: 14pt; line-height: 1.15; }
+/* Uscite parziali: «USCITA n» grande accanto alla copia; la riga del residuo non va a capo. */
+.pick-exit { font-size: 18pt; border: 0.8mm solid #000; padding: 0.5mm 2mm; white-space: nowrap; flex: none; }
+.pick-copy { flex: none; }
+.pick-head-info p.pick-residual { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pick-head-info p { margin: 0; display: flex; flex-wrap: wrap; gap: 0 5mm; }
 .pick-cols { display: grid; grid-template-columns: 22mm minmax(0, 1fr) 33mm; font-size: 14pt; line-height: 1.15; padding: 0.5mm 0; }
 .pick-cols .pick-big { padding: 0 3mm; }

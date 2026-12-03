@@ -81,33 +81,46 @@ await page.emulateMedia({ media: 'screen' });
 assert.equal(await page.locator('.pick-print .pick-foot').count(), 1, 'controllo finale solo nella copia dell’ufficio');
 // COPIA CELLA semplice (Teo, 03/12/2026): una riga per lotto, totale e note, niente moduli né frasi lunghe.
 const cellText = await page.locator('.pick-print .cell-page').innerText();
-for (const t of ['COPIA CELLA', 'Cliente fittizio', 'CONSEGNIAMO NOI – Destinazione fittizia', 'Senza data', 'Giorno previsto:', 'Prendi i lotti scritti qui', 'Totale: 30 cartoni', 'Note:'])
+for (const t of ['COPIA CELLA', 'USCITA 1', 'Cliente fittizio', 'CONSEGNIAMO NOI – Destinazione fittizia', 'Senza data', 'Giorno previsto:', 'Prendi i lotti scritti qui', 'Totale: 30 cartoni', 'Note:'])
   assert.ok(cellText.includes(t), `copia della cella: «${t}»`);
 for (const t of ['Controllo finale', 'SCADE PRIMA', 'PRESO', 'pag. '])
   assert.ok(!cellText.includes(t), `copia della cella senza «${t}»`);
 await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
 await page.locator('.pick-print').waitFor({ state: 'detached' });
 assert.ok(!(await page.evaluate(() => document.body.classList.contains('printing-pick'))));
-await page.getByText(/Foglio di preparazione mandato in stampa il \d\d\/\d\d alle \d\d:\d\d/).waitFor();
+await page.getByText(/Foglio USCITA 1 mandato in stampa il \d\d\/\d\d alle \d\d:\d\d/).waitFor();
 await page.getByRole('button', { name: 'Stampa cartello ordine' }).click();
 await page.waitForFunction(() => window.__prints === 2);
 assert.equal(await page.locator('.pick-print .pick-sign').count(), 1, 'cartello ordine, A4 orizzontale a parte');
 assert.equal(await page.locator('.pick-print .pick-page').count(), 0, 'nel cartello niente fogli verticali');
-assert.match(await page.locator('.pick-print').textContent(), /PEDANA.*DI.*PRONTO alle.*CONTROLLATO da/s);
+assert.match(await page.locator('.pick-print').textContent(), /USCITA 1.*PEDANA.*DI.*PRONTO alle.*CONTROLLATO da/s);
 await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
 await page.locator('.pick-print').waitFor({ state: 'detached' });
 assert.equal((await api()).version, versionPick, 'la stampa del foglio non scrive niente sul server');
 log('foglio di preparazione: copia della cella semplice e copia dell’ufficio completa, cartello a parte, promemoria di stampa, niente scritto');
-// «Segna pronto» chiede conferma: annullando non cambia niente.
-let prepareMessage = '';
-page.once('dialog', d => { prepareMessage = d.message(); void d.dismiss(); });
+// Uscite parziali: «Segna pronto» apre la finestra dell'uscita 1. «Ci sono differenze» mostra la riga con il residuo
+// e, se si riduce, il motivo obbligatorio; «Indietro» non cambia niente.
 await page.getByRole('button', { name: 'Segna pronto' }).click();
-assert.match(prepareMessage, /foglio firmato.*differenze.*non si annulla/s);
-await page.waitForTimeout(300); assert.equal((await api()).state.orders[0].status, 'reserved', 'annullata la conferma: ordine ancora da preparare');
-page.once('dialog', d => void d.accept());
-await page.getByRole('button', { name: 'Segna pronto' }).click(); await page.getByRole('button', { name: 'Registra partenza' }).waitFor();
+await dialog().getByText('Controlla che il foglio dica USCITA 1.').waitFor();
+await dialog().getByRole('button', { name: /Ci sono differenze/ }).click();
+assert.equal(await dialog().locator(`input[name="pq-${lotId}"]`).inputValue(), '30', 'la riga parte dal residuo');
+await dialog().locator(`input[name="pq-${lotId}"]`).fill('25');
+await dialog().locator(`select[name="pr-${lotId}"]`).waitFor();
+await dialog().getByRole('button', { name: 'Indietro' }).click(); await dialog().waitFor({ state: 'detached' });
+assert.equal((await api()).state.orders[0].status, 'reserved', 'chiusa la finestra: ordine ancora da preparare');
+await page.getByRole('button', { name: 'Segna pronto' }).click();
+await dialog().getByRole('button', { name: /Tutto come da foglio/ }).click(); await dialog().waitFor({ state: 'detached' });
+await page.getByText('Pronto per l’uscita 1').first().waitFor();
+s = await api(); assert.equal(s.state.orders[0].status, 'prepared'); assert.deepEqual(s.state.orders[0].prepared.lines.map(l => [l.quantity, l.open]), [[30, 30]]);
+assert.equal(s.state.lots[0].quantity, 150, 'il pronto non scarica');
+// «Annulla pronto» con il motivo: l'ordine torna da preparare, nessun movimento; poi di nuovo pronto.
+await page.getByRole('button', { name: 'Annulla pronto' }).click(); await dialog().getByLabel('Motivo').fill('Prova: pedana rifatta');
+await dialog().getByRole('button', { name: 'Conferma e salva' }).click(); await dialog().waitFor({ state: 'detached' });
+s = await api(); assert.equal(s.state.orders[0].status, 'reserved'); assert.equal(s.state.orders[0].prepared, undefined); assert.equal(s.state.lots[0].quantity, 150);
+await page.getByRole('button', { name: 'Segna pronto' }).click();
+await dialog().getByRole('button', { name: /Tutto come da foglio/ }).click(); await dialog().waitFor({ state: 'detached' });
 await page.getByRole('button', { name: 'Registra partenza' }).click();
-await dialog().getByText('Scrivi, riga per riga, le quantità della fattura o del DDT').waitFor();
+await dialog().getByText('Registra quando la merce è uscita davvero').waitFor();
 await dialog().locator(`input[name="qty-${lotId}"]`).fill('20'); await dialog().getByLabel('Riferimento DDT / documento di partenza').fill('DDT fittizio 1');
 await dialog().getByRole('checkbox').check();
 await dialog().getByRole('button', { name: 'Conferma e salva' }).click();
@@ -117,7 +130,33 @@ log('consegna parziale senza motivo rifiutata dal server, dati del modulo conser
 await dialog().getByLabel('Motivo della differenza').fill('Residuo al prossimo giro');
 await dialog().getByRole('button', { name: 'Conferma e salva' }).click(); await dialog().waitFor({ state: 'detached' });
 s = await api(); assert.equal(s.state.lots[0].quantity, 130);
-await page.getByText('Prossimo passo').first().waitFor(); await page.getByRole('button', { name: 'Annulla il residuo' }).click(); await dialog().getByRole('button', { name: 'Conferma e salva' }).click(); await dialog().waitFor({ state: 'detached' });
+assert.deepEqual(s.state.orders[0].documents.map(d => [d.n, d.reference]), [[1, 'DDT fittizio 1']]);
+await page.getByText('Partiti 20 su 30 pronti').waitFor(); await page.getByText('Motivo: Residuo al prossimo giro').waitFor(); // sulla scheda il motivo scritto e il partito contro il pronto
+// Residuo: niente partenza diretta, si stampa il foglio dell'uscita 2 (con «RESIDUO») e si segna pronto.
+await page.getByText('Prossimo passo').first().waitFor();
+assert.equal(await page.getByRole('button', { name: 'Registra partenza' }).count(), 0, 'dal residuo non si parte senza il pronto');
+await page.getByRole('button', { name: 'Segna pronto' }).waitFor();
+await page.getByRole('button', { name: 'Foglio di preparazione' }).click();
+await page.waitForFunction(() => window.__prints === 3);
+const residualText = await page.locator('.pick-print').textContent();
+for (const t of ['USCITA 2', 'RESIDUO – già partiti 20 CRT: uscita 1 del', '(DDT fittizio 1)', '10 CRT'])
+  assert.ok(residualText.includes(t), `foglio del residuo: «${t}»`);
+const residualCell = await page.locator('.pick-print .cell-page').innerText();
+for (const t of ['USCITA 2', 'RESIDUO – già partiti 20 CRT (uscita 1 del ']) assert.ok(residualCell.includes(t), `copia della cella del residuo: «${t}»`);
+assert.ok(!residualCell.includes('MANCAVANO') && !residualCell.includes('DDT fittizio 1'), 'nella copia della cella niente documento né note lunghe');
+await page.emulateMedia({ media: 'print' });
+assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.pick-print .pick-page, .pick-print .pick-row')].filter(el => el.scrollHeight > el.clientHeight).map(el => el.className)), [], 'foglio del residuo: ogni pagina e ogni riga stanno nella loro altezza');
+await page.emulateMedia({ media: 'screen' });
+await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+await page.locator('.pick-print').waitFor({ state: 'detached' });
+await page.getByText(/Foglio USCITA 2 mandato in stampa il/).waitFor();
+log('uscite parziali: pronto dalla finestra, annulla pronto, foglio USCITA 2 con il residuo, nessuna partenza senza pronto');
+await page.getByRole('button', { name: 'Annulla il residuo' }).click();
+await dialog().getByRole('button', { name: 'Conferma e salva' }).click();
+assert.equal(await dialog().locator('select[name="cancelReason"]').evaluate(el => el.validity.valueMissing), true, 'motivo dell’annullamento obbligatorio');
+await dialog().locator('select[name="cancelReason"]').selectOption('Il cliente non lo vuole più');
+await dialog().getByRole('button', { name: 'Conferma e salva' }).click(); await dialog().waitFor({ state: 'detached' });
+s = await api(); assert.equal(s.state.orders[0].cancelNote, 'Il cliente non lo vuole più');
 await page.getByRole('group', { name: 'Fasi degli ordini' }).getByRole('button', { name: /Completati/ }).click();
 await page.getByRole('button', { name: 'Collega documento' }).click(); await dialog().getByLabel('Riferimento del documento').fill('Fattura fittizia 9');
 await dialog().getByRole('button', { name: 'Conferma e salva' }).click(); await dialog().waitFor({ state: 'detached' });

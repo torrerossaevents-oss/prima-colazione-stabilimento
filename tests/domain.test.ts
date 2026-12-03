@@ -28,7 +28,7 @@ test('partial dispatch keeps residual reserved, cancellation releases only resid
  state=act(state,{type:'order.cancel',orderId});assert.equal(state.lots[0].quantity,130);assert.equal(state.orders[0].lines[0].shipped,20);assert.equal(availableForLot(state,lotId,'2026-11-07'),130);
 });
 test('partial dispatch can complete remaining quantity exactly',()=>{
- let state=reserve(fixture(),50);const orderId=state.orders[0].id;const lotId=state.lots[0].id;state=act(state,{type:'order.prepare',orderId});state=act(state,{type:'order.dispatch',orderId,documentRef:'DDT-P1',quantities:[{lotId,quantity:20}],note:'Consegna in due viaggi'});state=act(state,{type:'order.dispatch',orderId,documentRef:'DDT-P2'});assert.equal(state.lots[0].quantity,100);assert.equal(state.orders[0].status,'dispatched');assert.equal(state.orders[0].documents.length,2);
+ let state=reserve(fixture(),50);const orderId=state.orders[0].id;const lotId=state.lots[0].id;state=act(state,{type:'order.prepare',orderId});state=act(state,{type:'order.dispatch',orderId,documentRef:'DDT-P1',quantities:[{lotId,quantity:20}],note:'Consegna in due viaggi'});assert.throws(()=>act(state,{type:'order.dispatch',orderId,documentRef:'DDT-P2'}),/Prepara/);state=act(state,{type:'order.prepare',orderId});state=act(state,{type:'order.dispatch',orderId,documentRef:'DDT-P2'});assert.equal(state.lots[0].quantity,100);assert.equal(state.orders[0].status,'dispatched');assert.equal(state.orders[0].documents.length,2);
 });
 test('expired lots cannot be promised or dispatched even if previously reserved',()=>{
  let state=fixture();state.lots[0].expiry='2026-11-06';assert.equal(availableForLot(state,state.lots[0].id,'2026-11-07'),0);assert.throws(()=>reserve(state),/scaduto/);
