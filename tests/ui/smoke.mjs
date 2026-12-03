@@ -78,7 +78,13 @@ assert.equal(await page.locator('.pick-print .pick-page').count(), 2, 'una pagin
 await page.emulateMedia({ media: 'print' });
 assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.pick-print .pick-page, .pick-print .pick-row')].filter(el => el.scrollHeight > el.clientHeight).map(el => el.className)), [], 'in stampa ogni pagina e ogni riga stanno nella loro altezza');
 await page.emulateMedia({ media: 'screen' });
-assert.equal(await page.locator('.pick-print .pick-foot').count(), 2, 'controllo finale sull’ultima pagina di ogni copia');
+assert.equal(await page.locator('.pick-print .pick-foot').count(), 1, 'controllo finale solo nella copia dell’ufficio');
+// COPIA CELLA semplice (Teo, 03/12/2026): una riga per lotto, totale e note, niente moduli né frasi lunghe.
+const cellText = await page.locator('.pick-print .cell-page').innerText();
+for (const t of ['COPIA CELLA', 'Cliente fittizio', 'CONSEGNIAMO NOI – Destinazione fittizia', 'Senza data', 'Giorno previsto:', 'Prendi i lotti scritti qui', 'Totale: 30 cartoni', 'Note:'])
+  assert.ok(cellText.includes(t), `copia della cella: «${t}»`);
+for (const t of ['Controllo finale', 'SCADE PRIMA', 'PRESO', 'pag. '])
+  assert.ok(!cellText.includes(t), `copia della cella senza «${t}»`);
 await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
 await page.locator('.pick-print').waitFor({ state: 'detached' });
 assert.ok(!(await page.evaluate(() => document.body.classList.contains('printing-pick'))));
@@ -91,7 +97,7 @@ assert.match(await page.locator('.pick-print').textContent(), /PEDANA.*DI.*PRONT
 await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
 await page.locator('.pick-print').waitFor({ state: 'detached' });
 assert.equal((await api()).version, versionPick, 'la stampa del foglio non scrive niente sul server');
-log('foglio di preparazione: due copie numerate con la scadenza da cercare, cartello a parte, promemoria di stampa, niente scritto');
+log('foglio di preparazione: copia della cella semplice e copia dell’ufficio completa, cartello a parte, promemoria di stampa, niente scritto');
 // «Segna pronto» chiede conferma: annullando non cambia niente.
 let prepareMessage = '';
 page.once('dialog', d => { prepareMessage = d.message(); void d.dismiss(); });

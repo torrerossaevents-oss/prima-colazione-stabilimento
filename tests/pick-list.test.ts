@@ -7,7 +7,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applyAction, initialState, type Action, type Context, type LabelTemplate, type Lot, type Order, type Product, type State } from '../lib/domain.ts';
-import { bigWidthMm, fitPt, fitText, looseText, olderPages, olderRowMm, pickBatch, pickCartonsText, pickDateText, pickDelivery, pickList, pickPages, pickRowLayout, pickTotalsText, PICK_COL, PICK_EXPIRED_OFFICE, PICK_OLDER_PAGE_MM, PICK_OTHER_TITLES_SHORT, PICK_ROW_CONTENT_MM, PICK_ROWS_LAST_PAGE, PICK_ROWS_PER_PAGE, type OlderLot, type PickRow } from '../lib/pick-list.ts';
+import { bigWidthMm, cellCartonsText, cellDateText, cellDeliveryText, cellPages, cellRowLayout, cellShowArea, cellTotalText, fitPt, fitText, looseText, olderPages, olderRowMm, pickBatch, pickCartonsText, pickDateText, pickDelivery, pickList, pickPages, pickRowLayout, pickTotalsText, PICK_COL, PICK_EXPIRED_OFFICE, PICK_OLDER_PAGE_MM, PICK_OTHER_TITLES_SHORT, PICK_ROW_CONTENT_MM, PICK_ROWS_LAST_PAGE, PICK_ROWS_PER_PAGE, type OlderLot, type PickRow } from '../lib/pick-list.ts';
 
 const TODAY = '2026-12-02';
 let seq = 0;
@@ -344,4 +344,42 @@ test('«Stampa fogli di oggi, domani e senza data»: da preparare fino a domani 
   const at = (id: string, date: string | undefined, status: Order['status'] = 'reserved') => { const o = { ...order(id, [['a1', 1]], status), customer: 'Cliente ' + id }; return date ? { ...o, date } : undated(o); };
   const orders = [at('late', '2026-11-30'), at('today', TODAY), at('tomorrow', '2026-12-03'), at('later', '2026-12-04'), at('nodate', undefined), at('ready', TODAY, 'prepared'), at('ready-nodate', undefined, 'prepared')];
   assert.deepEqual(pickBatch(orders, '2026-12-03').map(o => o.id), ['late', 'today', 'tomorrow', 'nodate'], 'prima con la data (dalla più vicina), poi senza data');
+});
+
+// COPIA CELLA semplice (richiesta di Teo del 03/12/2026).
+test('copia della cella: pagine da 14 righe, di solito una sola', () => {
+  assert.deepEqual([1, 14, 16, 30].map(n => cellPages(n).map(p => p.length)), [[1], [14], [14, 2], [14, 14, 2]]);
+});
+
+test('copia della cella: cartoni e sciolti, aree, data, consegna, totale', () => {
+  const s = base();
+  const list = pickList(s, s.orders[0], TODAY);
+  const pz = list.rows.find(r => r.unit === 'PZ')!;
+  assert.equal(cellCartonsText(pz), '2 + 6 PZ', '30 PZ con 12 per cartone');
+  assert.equal(cellCartonsText({ ...pz, quantity: 6, cartons: 0, loose: 6 }), '6 PZ');
+  assert.equal(cellCartonsText(list.rows[0]), '30', 'CRT: solo il numero');
+  assert.equal(cellShowArea(list), true, 'righe in Cella 1 e Cella 2: l’area si scrive');
+  assert.equal(cellShowArea({ ...list, rows: list.rows.filter(r => r.area === 'Cella 2 PROVA') }), false);
+  assert.equal(cellDateText(s.orders[0]), 'Data consigliata 02/12');
+  assert.equal(cellDateText(undated(s.orders[0])), 'Senza data');
+  const long = 'Via dell’Esempio 10, presso il magazzino del cliente, piano terra, scala B (prova)';
+  assert.equal(cellDeliveryText({ ...s.orders[0], delivery: 'noi', deliveryAddress: long }), `CONSEGNIAMO NOI – ${long}`);
+  assert.equal(cellDeliveryText({ ...s.orders[0], delivery: 'ritira' }), 'RITIRA IL CLIENTE');
+  assert.equal(cellDeliveryText(s.orders[0]), 'Via Prova 1', 'ordine di prima: la destinazione');
+  assert.equal(cellTotalText(list), 'Totale: 57 cartoni + 6 PZ sciolti');
+});
+
+test('copia della cella: lotto scaduto fuori dal totale; testo intero sotto quando c’è «…»', () => {
+  let s = act(initialState(), { type: 'product.add', product: { code: 'H60', name: 'Ciambella PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } }, ctx('2026-11-25T08:00:00.000Z'));
+  const p = s.products[0].id;
+  s = act(s, { type: 'lot.receive', lot: { productId: p, code: '261203', expiry: '2026-12-03', area: 'Cella PROVA', quantity: 10 } }, ctx('2026-11-25T08:01:00.000Z'));
+  s = act(s, { type: 'lot.receive', lot: { productId: p, code: '270101', expiry: '2027-01-01', area: 'Cella PROVA', quantity: 10 } }, ctx('2026-11-25T08:02:00.000Z'));
+  s = act(s, { type: 'order.create', order: { customer: 'Cliente PROVA', delivery: 'ritira', lines: [{ productId: p, quantity: 15 }] } }, ctx('2026-11-25T08:03:00.000Z'));
+  const list = pickList(s, s.orders[0], '2026-12-05');
+  assert.equal(cellTotalText(list), 'Totale: 5 cartoni (lotti scaduti, da non preparare: 10 CRT)');
+  const r = list.rows[1];
+  assert.equal(cellRowLayout(r).codeSub, 'Ciambella PROVA', 'codice che entra: sotto il nome (o il titolo)');
+  const wide = cellRowLayout({ ...r, code: 'CODICE-PROVA-MOLTO-LUNGO-X', lot: 'LOTTO-PROVA-MOLTO-LUNGO' });
+  assert.deepEqual([wide.code.fits, wide.codeSub, wide.lot.fits, wide.lotSub], [false, 'CODICE-PROVA-MOLTO-LUNGO-X', false, 'LOTTO-PROVA-MOLTO-LUNGO']);
+  assert.equal(cellRowLayout(r).lotSub, '');
 });
