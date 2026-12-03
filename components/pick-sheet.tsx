@@ -1,11 +1,12 @@
 /**
  * Foglio di preparazione da stampare (A4 verticale) e cartello ordine da appendere alla pedana (A4 orizzontale).
  * Solo lettura: niente cambia nel gestionale. Le pagine le divide il programma (righe ad altezza fissa), così
- * «pag. x di y» e «riga n di N» non dipendono dal browser. Ogni stampa del foglio fa due copie: CELLA e UFFICIO.
+ * «pag. x di y» e «riga n di N» non dipendono dal browser. Ogni stampa del foglio fa due copie: la COPIA CELLA
+ * semplice (una riga per lotto, Teo 03/12/2026) e la COPIA UFFICIO completa.
  */
 import { Fragment } from 'react';
 import { nextShipmentNumber, type Order, type State } from '../lib/domain';
-import { olderPages, pickCartonsText, pickDateText, pickDelivery, pickList, pickPages, pickResidualText, pickRowLayout, pickTotalsText, PICK_EXPIRED_TEXT, PICK_ROW_MM, shortOrderId, type OlderLot, type PickList, type PickRow } from '../lib/pick-list';
+import { CELL_EXPIRED_TEXT, CELL_FIXED_LINE, CELL_ROW_MM, cellDateText, cellDeliveryText, cellPages, cellRowLayout, cellShowArea, cellTotalText, olderPages, pickCartonsText, pickDateText, pickDelivery, pickList, pickPages, pickResidualText, cellResidualText, pickRowLayout, pickTotalsText, PICK_EXPIRED_TEXT, PICK_ROW_MM, shortOrderId, type OlderLot, type PickList, type PickRow } from '../lib/pick-list';
 
 const n = (v: number) => new Intl.NumberFormat('it-IT').format(v);
 const stamp = (iso: string) => new Intl.DateTimeFormat('it-IT', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Rome' }).format(new Date(iso)).replace(', ', ' alle ');
@@ -96,7 +97,7 @@ function OlderTable({ lots }: { lots: OlderLot[] }) {
 }
 
 /** Le pagine del foglio di un ordine, per una copia. La copia dell'ufficio ha in più l'elenco dei lotti più vecchi non assegnati. */
-export function PickSheet({ state, order, today, printedAt, copy }: { state: State; order: Order; today: string; printedAt: string; copy: 'COPIA CELLA' | 'COPIA UFFICIO' }) {
+export function PickSheet({ state, order, today, printedAt, copy }: { state: State; order: Order; today: string; printedAt: string; copy: 'COPIA UFFICIO' }) {
   const list = pickList(state, order, today);
   const pages = pickPages(list.rows.length);
   const older = copy === 'COPIA UFFICIO' ? list.olderUnassigned : [];
@@ -111,6 +112,57 @@ export function PickSheet({ state, order, today, printedAt, copy }: { state: Sta
   </section>)}{annex.map((lots, k) => <section key={'older' + k} className="pick-page" aria-label={`${copy}, pagina ${pages.length + k + 1} di ${total}`}>
     <Head order={order} list={list} copy={copy} printedAt={printedAt} page={pages.length + k + 1} pages={total}/>
     <OlderTable lots={lots}/>
+  </section>)}</>;
+}
+
+/**
+ * COPIA CELLA semplice (Teo, 03/12/2026): l'ordine con i lotti da mettere in pedana e consegna o ritiro, una riga
+ * per lotto, niente moduli da compilare. Di solito una pagina; «pag. x di y» solo se le pagine sono più di una.
+ */
+function CellRow({ row, showArea }: { row: PickRow; showArea: boolean }) {
+  const l = cellRowLayout(row);
+  return <div className={'cell-row' + (row.expired ? ' expired' : '')} style={{ height: `${CELL_ROW_MM}mm` }}>
+    <span className="cell-box">{!row.expired && <span className="pick-box" aria-hidden="true"/>}</span>
+    <span className="cell-cell"><span className="cell-big cell-code" style={{ fontSize: `${l.code.pt}pt` }}>{row.code}</span><span className="cell-small">{l.codeSub}</span></span>
+    <span className="cell-cell"><span className="cell-big cell-lot" style={{ fontSize: `${l.lot.pt}pt` }}>{row.lot}</span>{l.lotSub && <span className="cell-small">{l.lotSub}</span>}</span>
+    {row.expired
+      ? <span className="cell-expired">{CELL_EXPIRED_TEXT}</span>
+      : <>
+        <span className="cell-cell"><span className="cell-big cell-qty" style={{ fontSize: `${l.cartonsFit.pt}pt` }}>{l.cartons}</span>{l.cartonsSub && <span className="cell-small">{l.cartonsSub}</span>}</span>
+        <span className="cell-cell cell-when"><span>{row.expiry ? `scade ${row.expiry}` : 'senza scadenza'}</span>{showArea && row.area && <span>{row.area}</span>}</span>
+      </>}
+  </div>;
+}
+
+export function CellSheet({ state, order, today, printedAt }: { state: State; order: Order; today: string; printedAt: string }) {
+  const list = pickList(state, order, today);
+  const pages = cellPages(list.rows.length);
+  const showArea = cellShowArea(list);
+  const residual = cellResidualText(list);
+  return <>{pages.map((rows, p) => <section key={p} className="pick-page cell-page" aria-label={`COPIA CELLA, pagina ${p + 1} di ${pages.length}`}>
+    <header className="cell-head">
+      <div className="cell-head-top">
+        <p className="cell-customer">{order.customer}</p>
+        <span className="cell-exit">USCITA {list.exit.n}</span>
+        <span className="cell-copy">COPIA CELLA</span>
+      </div>
+      <p className="cell-delivery">{cellDeliveryText(order)}</p>
+      {/* Uscite parziali: dall'uscita 2 una riga corta con quanto è già partito. */}
+      {residual && <p className="cell-residual">{residual}</p>}
+      <div className="cell-info-line">
+        <p className="cell-info"><span>{cellDateText(order)}</span><span>Ordine {shortOrderId(order.id)}</span><span>Stampato il {stamp(printedAt)}</span>{pages.length > 1 && <span>pag. {p + 1} di {pages.length}</span>}</p>
+        <span className="cell-day">Giorno previsto:<span className="pick-line"/></span>
+      </div>
+    </header>
+    <p className="cell-fixed">{CELL_FIXED_LINE}</p>
+    <div className="cell-table">
+      <div className="cell-row cell-th" aria-hidden="true"><span/><span>CODICE</span><span>LOTTO</span><span>CARTONI</span><span>SCADENZA</span></div>
+      {rows.map(i => <CellRow key={list.rows[i].lotId} row={list.rows[i]} showArea={showArea}/>)}
+    </div>
+    {p === pages.length - 1 && <footer className="cell-foot">
+      <p className="cell-total">{cellTotalText(list)}</p>
+      <p className="cell-note">Note:<span className="pick-line wide"/></p>
+    </footer>}
   </section>)}</>;
 }
 
@@ -133,7 +185,7 @@ export function OrderSign({ order }: { order: Order }) {
 export default function PickPrint({ state, orders, kind, today, printedAt }: { state: State; orders: Order[]; kind: 'sheet' | 'sign'; today: string; printedAt: string }) {
   return <div className="pick-print" data-kind={kind}>
     {orders.map(o => <Fragment key={o.id}>{kind === 'sheet'
-      ? <><PickSheet state={state} order={o} today={today} printedAt={printedAt} copy="COPIA CELLA"/><PickSheet state={state} order={o} today={today} printedAt={printedAt} copy="COPIA UFFICIO"/></>
+      ? <><CellSheet state={state} order={o} today={today} printedAt={printedAt}/><PickSheet state={state} order={o} today={today} printedAt={printedAt} copy="COPIA UFFICIO"/></>
       : <OrderSign order={o}/>}</Fragment>)}
   </div>;
 }

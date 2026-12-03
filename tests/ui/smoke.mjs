@@ -78,7 +78,13 @@ assert.equal(await page.locator('.pick-print .pick-page').count(), 2, 'una pagin
 await page.emulateMedia({ media: 'print' });
 assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.pick-print .pick-page, .pick-print .pick-row')].filter(el => el.scrollHeight > el.clientHeight).map(el => el.className)), [], 'in stampa ogni pagina e ogni riga stanno nella loro altezza');
 await page.emulateMedia({ media: 'screen' });
-assert.equal(await page.locator('.pick-print .pick-foot').count(), 2, 'controllo finale sull’ultima pagina di ogni copia');
+assert.equal(await page.locator('.pick-print .pick-foot').count(), 1, 'controllo finale solo nella copia dell’ufficio');
+// COPIA CELLA semplice (Teo, 03/12/2026): una riga per lotto, totale e note, niente moduli né frasi lunghe.
+const cellText = await page.locator('.pick-print .cell-page').innerText();
+for (const t of ['COPIA CELLA', 'USCITA 1', 'Cliente fittizio', 'CONSEGNIAMO NOI – Destinazione fittizia', 'Senza data', 'Giorno previsto:', 'Prendi i lotti scritti qui', 'Totale: 30 cartoni', 'Note:'])
+  assert.ok(cellText.includes(t), `copia della cella: «${t}»`);
+for (const t of ['Controllo finale', 'SCADE PRIMA', 'PRESO', 'pag. '])
+  assert.ok(!cellText.includes(t), `copia della cella senza «${t}»`);
 await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
 await page.locator('.pick-print').waitFor({ state: 'detached' });
 assert.ok(!(await page.evaluate(() => document.body.classList.contains('printing-pick'))));
@@ -91,7 +97,7 @@ assert.match(await page.locator('.pick-print').textContent(), /USCITA 1.*PEDANA.
 await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
 await page.locator('.pick-print').waitFor({ state: 'detached' });
 assert.equal((await api()).version, versionPick, 'la stampa del foglio non scrive niente sul server');
-log('foglio di preparazione: due copie numerate con la scadenza da cercare, cartello a parte, promemoria di stampa, niente scritto');
+log('foglio di preparazione: copia della cella semplice e copia dell’ufficio completa, cartello a parte, promemoria di stampa, niente scritto');
 // Uscite parziali: «Segna pronto» apre la finestra dell'uscita 1. «Ci sono differenze» mostra la riga con il residuo
 // e, se si riduce, il motivo obbligatorio; «Indietro» non cambia niente.
 await page.getByRole('button', { name: 'Segna pronto' }).click();
@@ -135,6 +141,9 @@ await page.waitForFunction(() => window.__prints === 3);
 const residualText = await page.locator('.pick-print').textContent();
 for (const t of ['USCITA 2', 'RESIDUO – già partiti 20 CRT: uscita 1 del', '(DDT fittizio 1)', '10 CRT'])
   assert.ok(residualText.includes(t), `foglio del residuo: «${t}»`);
+const residualCell = await page.locator('.pick-print .cell-page').innerText();
+for (const t of ['USCITA 2', 'RESIDUO – già partiti 20 CRT (uscita 1 del ']) assert.ok(residualCell.includes(t), `copia della cella del residuo: «${t}»`);
+assert.ok(!residualCell.includes('MANCAVANO') && !residualCell.includes('DDT fittizio 1'), 'nella copia della cella niente documento né note lunghe');
 await page.emulateMedia({ media: 'print' });
 assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.pick-print .pick-page, .pick-print .pick-row')].filter(el => el.scrollHeight > el.clientHeight).map(el => el.className)), [], 'foglio del residuo: ogni pagina e ogni riga stanno nella loro altezza');
 await page.emulateMedia({ media: 'screen' });

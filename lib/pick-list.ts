@@ -113,6 +113,18 @@ export function pickResidualText(list: PickList): string {
   const day = (iso: string) => new Intl.DateTimeFormat('it-IT', { day: '2-digit', month: '2-digit', timeZone: 'Europe/Rome' }).format(new Date(iso));
   return `RESIDUO – già partiti ${looseText([...totals].map(([unit, quantity]) => ({ unit, quantity })))}: ${list.exit.previous.map(p => `uscita ${p.n} del ${day(p.at)} (${p.reference})`).join(', ')}`;
 }
+/**
+ * Riga corta del residuo per la COPIA CELLA (uscita 2 e successive): «RESIDUO – già partiti 78 CRT (uscita 1 del
+ * 03/12)», con più uscite «(uscite 1, 2)». Vuota per l'uscita 1. Il documento è solo nella copia dell'ufficio.
+ */
+export function cellResidualText(list: PickList): string {
+  if (list.exit.n <= 1 || !list.exit.previous.length) return '';
+  const totals = new Map<string, number>();
+  for (const p of list.exit.previous) for (const t of p.totals) totals.set(t.unit, (totals.get(t.unit) ?? 0) + t.quantity);
+  const day = (iso: string) => new Intl.DateTimeFormat('it-IT', { day: '2-digit', month: '2-digit', timeZone: 'Europe/Rome' }).format(new Date(iso));
+  const exits = list.exit.previous.length === 1 ? `uscita ${list.exit.previous[0].n} del ${day(list.exit.previous[0].at)}` : `uscite ${list.exit.previous.map(p => p.n).join(', ')}`;
+  return `RESIDUO – già partiti ${looseText([...totals].map(([unit, quantity]) => ({ unit, quantity })))} (${exits})`;
+}
 /** Righe e cartoni da preparare in testa al foglio; con lotti scaduti «(+ 10 CRT di lotti scaduti: non preparare)». */
 export function pickTotalsText(list: PickList): string {
   const rows = `${count(list.totalRows)} ${list.totalRows === 1 ? 'riga' : 'righe'}${list.expiredRows ? ' da preparare' : ''}`;
@@ -374,4 +386,61 @@ export function pickRowLayout(row: PickRow, office: boolean): RowLayout {
   const usedNoTitle = fixed + height(current());
   const titleLines = Math.max(0, Math.min(2, Math.floor((PICK_ROW_CONTENT_MM - usedNoTitle) / PICK_LINE_MM.title)));
   return { qty, code, lot, amount, info, showInfo, notes, titleText, titleLines, usedMm: usedNoTitle + titleLines * PICK_LINE_MM.title };
+}
+
+/*
+ * COPIA CELLA semplice (richiesta di Teo del 03/12/2026: «il magazziniere ha solo bisogno di avere l'ordine con i
+ * lotti da mettere in pedana ed eventualmente deve organizzare il ritiro dei clienti o la consegna»). Una riga per
+ * lotto, pochi elementi e grandi, nessun modulo da compilare. La COPIA UFFICIO e il cartello restano come prima.
+ */
+/** Altezza di una riga della copia della cella (mm) e righe per pagina: di solito tutto l'ordine in una pagina. */
+export const CELL_ROW_MM = 14.5;
+export const CELL_ROWS_PER_PAGE = 14;
+/** Larghezza del testo (mm) delle colonne grandi: codice, lotto, cartoni (22 pt, il carattere scende se serve). */
+export const CELL_COL = { code: 54, lot: 40, qty: 30 } as const;
+export const CELL_BIG_PT = 22;
+export const CELL_FIXED_LINE = 'Prendi i lotti scritti qui. Se manca qualcosa, avvisa l’ufficio.';
+export const CELL_EXPIRED_TEXT = 'LOTTO SCADUTO – NON PREPARARE';
+
+/** Pagine della copia della cella: tutte con lo stesso numero di righe; il totale e le note sull'ultima. */
+export const cellPages = (count: number) => pickPages(count, CELL_ROWS_PER_PAGE, CELL_ROWS_PER_PAGE);
+
+/** «RITIRA IL CLIENTE», «CONSEGNIAMO NOI – indirizzo», o la destinazione di un ordine di prima della scelta. */
+export function cellDeliveryText(order: Order): string {
+  const { mode, address } = pickDelivery(order);
+  return mode && address ? `${mode} – ${address}` : mode || address;
+}
+/** «Data consigliata gg/mm» oppure «Senza data». */
+export function cellDateText(order: Order): string {
+  return order.date ? `Data consigliata ${order.date.slice(8, 10)}/${order.date.slice(5, 7)}` : 'Senza data';
+}
+/** Cartoni della riga: «6» per i CRT; per le altre unità cartoni interi e sciolti, «4 + 6 PZ» (o solo «6 PZ»). */
+export function cellCartonsText(row: PickRow): string {
+  if (row.unit.trim().toUpperCase() === 'CRT') return count(row.quantity);
+  if (!row.loose) return count(row.cartons);
+  return row.cartons ? `${count(row.cartons)} + ${count(row.loose)} ${row.unit}` : `${count(row.loose)} ${row.unit}`;
+}
+/** L'area si scrive sulla riga solo se le righe dell'ordine sono in più di un'area. */
+export const cellShowArea = (list: PickList) => new Set(list.rows.map(r => r.area)).size > 1;
+/** Totale in fondo alla copia della cella: solo le righe da preparare; i lotti scaduti a parte. */
+export function cellTotalText(list: PickList): string {
+  return `Totale: ${pickCartonsText(list)}${list.expired.length ? ` (lotti scaduti, da non preparare: ${looseText(list.expired)})` : ''}`;
+}
+
+export type CellRowLayout = {
+  code: { pt: number; fits: boolean }; lot: { pt: number; fits: boolean }; cartons: string; cartonsFit: { pt: number; fits: boolean };
+  /** Riga piccola sotto il codice: il codice intero se non entra, altrimenti il titolo dell'etichetta o il nome. */
+  codeSub: string;
+  /** Riga piccola sotto il lotto: il lotto intero se non entra. */
+  lotSub: string;
+  /** Riga piccola sotto i cartoni: i cartoni interi se non entrano. */
+  cartonsSub: string;
+};
+/** Cosa va in una riga della copia della cella. Con «…» nella colonna grande il testo intero è sulla riga piccola sotto. */
+export function cellRowLayout(row: PickRow): CellRowLayout {
+  const code = fitText(row.code, CELL_COL.code, CELL_BIG_PT);
+  const lot = fitText(row.lot, CELL_COL.lot, CELL_BIG_PT);
+  const cartons = cellCartonsText(row);
+  const cartonsFit = fitText(cartons, CELL_COL.qty, CELL_BIG_PT);
+  return { code, lot, cartons, cartonsFit, codeSub: code.fits ? (row.title ?? row.name) : row.code, lotSub: lot.fits ? '' : row.lot, cartonsSub: cartonsFit.fits ? '' : cartons };
 }

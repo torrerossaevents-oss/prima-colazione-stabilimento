@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applyAction, initialState, nextShipmentNumber, orderShipments, preparedMissing, preparedOffPallet, reservedForLot, validateState, type Action, type Order, type State } from '../lib/domain.ts';
 import { orderRow, archiveNeeds, partition } from '../lib/archive.ts';
-import { asksCustomer, pickBatch, pickList, pickPrintedCurrent, pickResidualText, pickRowLayout } from '../lib/pick-list.ts';
+import { asksCustomer, cellResidualText, pickBatch, pickList, pickPrintedCurrent, pickResidualText, pickRowLayout } from '../lib/pick-list.ts';
 import { buildTrialState } from '../lib/trial.ts';
 import { canRecord } from '../lib/permissions.ts';
 
@@ -84,6 +84,7 @@ test('motivi per riga: «mancano» e «cliente» nello stesso pronto, e la nota 
   assert.equal(saccottino.missingNote, undefined, 'con gli altri motivi nessuna nota');
   for (const office of [false, true]) assert.ok(pickRowLayout(treccia, office).notes.some(t => t.startsWith('ALL’USCITA 1 MANCAVANO 3')), 'la nota entra nella riga stampata');
   assert.match(pickResidualText(list), /^RESIDUO – già partiti 75 CRT: uscita 1 del \d\d\/\d\d \(FT PROVA 12\)$/);
+  assert.match(cellResidualText(list), /^RESIDUO – già partiti 75 CRT \(uscita 1 del \d\d\/\d\d\)$/, 'copia della cella: riga corta, senza documento');
   // Con «il cliente ne vuole meno» il residuo non va nella stampa di oggi e domani: prima si sente il cliente.
   assert.deepEqual(pickBatch([order(s, f.id)], '2099-12-31'), []);
 });
@@ -91,7 +92,7 @@ test('motivi per riga: «mancano» e «cliente» nello stesso pronto, e la nota 
 test('uscita 1 del foglio uguale a oggi: nessuna uscita precedente, nessuna nota', () => {
   const f = fixture(); const list = pickList(f.s, order(f.s, f.id), today);
   assert.equal(list.exit.n, 1); assert.deepEqual(list.exit.previous, []); assert.ok(list.rows.every(r => !r.missingNote));
-  assert.equal(pickResidualText(list), '');
+  assert.equal(pickResidualText(list), ''); assert.equal(cellResidualText(list), '');
 });
 
 test('pronto: motivo obbligatorio sulle righe ridotte, anche a 0; «Altro» vuole il testo', () => {
