@@ -1108,9 +1108,11 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   * Ogni assegnazione e ogni rilascio restano nel registro dell'ordine (B0) e nello storico (assigned).
   */
  const assigned:string[]=[];
+ /** Rilasci su ordini senza la scelta E1: il segno «scelta da fare» resta solo se alla fine dell'evento c'è ancora da produrre. */
+ const pendingNotes:{order:Order;entry:OrderLogEntry;index:number}[]=[];
  const lotName=(lot:Lot)=>{const p=productOf(lot);return `${p.code} lotto ${lot.code}`;};
  const unitOf=(productId:string)=>state.products.find(p=>p.id===productId)?.unit??'';
- const logOrder=(order:Order,lot:Lot,delta:number,pending=false)=>{order.log=[...(order.log??[]),{at:now,lotId:lot.id,delta,cause:action.type,productId:lot.productId,lotCode:lot.code,...(pending?{choicePending:true as const}:{})}].slice(-ORDER_LOG_MAX);};
+ const logOrder=(order:Order,lot:Lot,delta:number,pending=false):OrderLogEntry=>{const entry:OrderLogEntry={at:now,lotId:lot.id,delta,cause:action.type,productId:lot.productId,lotCode:lot.code,...(pending?{choicePending:true as const}:{})};order.log=[...(order.log??[]),entry].slice(-ORDER_LOG_MAX);return entry;};
  const addToProduce=(order:Order,productId:string,quantity:number)=>{const list=order.toProduce??=[];const row=list.find(x=>x.productId===productId);if(row)row.quantity+=quantity;else list.push({productId,quantity});};
  const assignWaiting=()=>{
   const waiting=state.orders.map((o,i)=>({o,i})).filter(x=>(x.o.status==='reserved'||x.o.status==='partial')&&orderToProduceTotal(x.o)>0)
@@ -1138,7 +1140,8 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   for(const {o,line} of open){
    if(left<=0)break;const take=Math.min(left,line!.quantity-line!.shipped);
    line!.quantity-=take;if(!line!.quantity)o.lines=o.lines.filter(l=>l!==line);
-   addToProduce(o,lot.productId,take);const pending=o.waitAll===undefined;logOrder(o,lot,-take,pending);left-=take;
+   addToProduce(o,lot.productId,take);const pending=o.waitAll===undefined;const entry=logOrder(o,lot,-take,pending);left-=take;
+   if(pending)pendingNotes.push({order:o,entry,index:assigned.length});
    assigned.push(`tornati «da produrre» ${take} ${unitOf(lot.productId)} di ${lotName(lot)} nell’ordine ${o.customer}${pending?' (scelta del cliente da fare)':''}`);
   }
   if(left>0){const ready=holders.find(x=>x.o.status==='prepared')!.o;fail(`Il lotto ${lot.code} è prenotato dall’ordine ${ready.customer}, che è pronto: registra prima la partenza oppure «Annulla pronto».`);}
@@ -1601,6 +1604,8 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
  }
  // D2: dopo ogni operazione che può liberare o portare merce valida, gli ordini in attesa la prendono da soli.
  if(ASSIGN_AFTER.has(action.type))assignWaiting();
+ // Riassegnato tutto nello stesso evento: nessuna scelta da fare, né nel registro né nello storico.
+ for(const n of pendingNotes)if(!orderChoicePending(n.order)){delete n.entry.choicePending;assigned[n.index]=assigned[n.index].replace(' (scelta del cliente da fare)','');}
  if(assigned.length)detail+=`\nOrdini: ${assigned.join('; ')}.`;
  // Un dettaglio oltre AUDIT_DETAIL_MAX va su più righe dello stesso evento: stessa operazione, ora e autore, id con lo stesso
  // inizio; i movimenti solo sulla prima. Si inseriscono dall'ultima alla prima, così la prima resta l'ultima voce dello stato.

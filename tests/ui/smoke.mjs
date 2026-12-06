@@ -1163,7 +1163,7 @@ log('pulsante della linea: lavorazione chiusa dal contapezzi, carico automatico,
   await page.goto(base + '/#orders'); await page.reload(); await page.getByText('Archivio connesso').first().waitFor();
   const card2 = page.locator('article.oc', { hasText: 'Bar da produrre PROVA' });
   await card2.getByText(/Registro dell’ordine/).click();
-  await card2.getByText(/assegnati 4 CRT DP001 lotto 261206 \(entrata\)/).waitFor();
+  await card2.getByText(/assegnati 4 CRT DP001 lotto 261206 \(Area A\) · entrata/).waitFor();
   await card2.getByRole('button', { name: 'Segna pronto' }).waitFor();
   await card2.screenshot({ path: `${out}/ordine-da-produrre-assegnato.png` });
   log('da produrre: ordine oltre il disponibile con la scelta obbligatoria, in attesa di produzione, colonna nel riquadro, assegnazione da sola all’entrata con il registro');

@@ -455,6 +455,9 @@ test('scarto e consumo: nello stesso evento l’ordine riprende da un altro lott
     assert.deepEqual(o.log!.map(e => [e.lotId, e.delta, e.cause]), [[x, -3, kind], [y, 3, kind]]);
     assert.match(next.audit.at(-1)!.detail, /tornati «da produrre» 3 CRT[\s\S]*assegnati 3 CRT di PROVA-13 lotto 261130/);
     assert.equal(next.audit.length, s.audit.length + 1, 'un solo evento');
+    // Ordine senza la scelta E1 riassegnato del tutto nello stesso evento: nessuna «scelta da fare».
+    assert.equal(o.waitAll, undefined); assert.doesNotMatch(next.audit.at(-1)!.detail, /scelta del cliente da fare/);
+    assert.equal(o.log![0].choicePending, undefined);
     invariants(next);
   }
 });
