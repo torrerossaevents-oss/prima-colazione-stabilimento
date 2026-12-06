@@ -4,7 +4,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyAction, checkSheetCode, initialState, orderSheetCode, orderToProduceTotal, orderWaitsProduction, reservationIndex, reservedForLot, validateState, type Action, type Context, type Order, type State } from '../lib/domain.ts';
+import { applyAction, checkSheetCode, initialState, preparedOffPallet, orderSheetCode, orderToProduceTotal, orderWaitsProduction, reservationIndex, reservedForLot, validateState, type Action, type Context, type Order, type State } from '../lib/domain.ts';
 import { archiveNeeds, partition } from '../lib/archive.ts';
 import { canRecord } from '../lib/permissions.ts';
 import { pagesWithBox, pickBatch, pickList, pickPrintedCurrent, pickSheetSuperseded, toProduceSlots } from '../lib/pick-list.ts';
@@ -309,6 +309,50 @@ test('trovati meno dopo la partenza (B13) e conservazione delle quantità in una
   for (const step of steps) { s = act(s, step); invariants(s); assert.deepEqual(ids.map(x => requested(order(s, x))), [15, 20, 10]); }
   const free = s.lots.reduce((t, l) => t + l.quantity - l.blocked, 0) - [...reservationIndex(s).values()].reduce((t, q) => t + q, 0);
   assert.ok(free === 0 || ids.every(x => orderToProduceTotal(order(s, x)) === 0), 'merce libera e ordini in attesa non convivono');
+});
+
+test('assegnazione anche dopo inventario, rettifica in più, correzione in più e «Annulla pronto» (B4)', () => {
+  // Inventario da Excel.
+  let s = base(0); let id: string;
+  [s, id] = create(s, 'Inventario PROVA', 6, { waitAll: false });
+  s = act(s, { type: 'inventory.import', file: 'inventario-prova.xlsx', responsible: 'Resp PROVA', counted: true, rows: [{ row: 2, code: 'PROVA-13', lot: '261201', expiry: '2027-12-01', quantity: 10, area: 'Cella PROVA' }] });
+  assert.equal(orderToProduceTotal(order(s, id)), 0); assert.equal(order(s, id).log![0].cause, 'inventory.import');
+  // Rettifica in più.
+  [s, id] = create(s, 'Rettifica PROVA', 6, { waitAll: false });
+  assert.equal(orderToProduceTotal(order(s, id)), 2);
+  s = act(s, { type: 'lot.adjust', lotId: lotByCode(s, '261201').id, delta: 2, reason: 'Trovati in più PROVA', responsible: 'Resp PROVA' });
+  assert.equal(orderToProduceTotal(order(s, id)), 0); assert.equal(order(s, id).log!.at(-1)!.cause, 'lot.adjust');
+  // Correzione della produzione in più (fotocellula che ha contato meno del vero).
+  let p = base(0); let wait: string;
+  p = produce(p, 5);
+  [p, wait] = create(p, 'Correzione PROVA', 8, { waitAll: false });
+  assert.equal(orderToProduceTotal(order(p, wait)), 3);
+  p = act(p, { type: 'production.adjust', sessionId: p.sessions[0].id, delta: 3, reason: 'Tre cartoni non letti PROVA', responsible: 'Ufficio PROVA' });
+  assert.equal(orderToProduceTotal(order(p, wait)), 0); assert.equal(order(p, wait).log![0].cause, 'production.adjust');
+  // «Annulla pronto»: l'ordine torna in attesa e prende subito la merce libera arrivata mentre era pronto.
+  let r = base(18); let ready: string;
+  [r, ready] = create(r, 'Pronto PROVA', 30, { waitAll: false });
+  r = act(r, { type: 'order.prepare', orderId: ready });
+  r = act(r, { type: 'lot.receive', lot: { productId: pid(r), code: '261205', expiry: '2027-12-05', area: 'Cella PROVA', quantity: 12 } });
+  assert.equal(orderToProduceTotal(order(r, ready)), 12, 'pronto: non riceve');
+  r = act(r, { type: 'order.unprepare', orderId: ready, reason: 'Arrivata la merce PROVA' });
+  assert.equal(orderToProduceTotal(order(r, ready)), 0); assert.equal(order(r, ready).log![0].cause, 'order.unprepare');
+  invariants(s); invariants(p); invariants(r);
+});
+
+test('I1: assegnazione e rilascio non muovono merce; solo l’operazione di magazzino ha i suoi movimenti', () => {
+  let s = base(10); let first: string, waiting: string;
+  [s, first] = create(s, 'Primo PROVA', 10);
+  [s, waiting] = create(s, 'Secondo PROVA', 4, { waitAll: false });
+  const cancel = act(s, { type: 'order.cancel', orderId: first });
+  assert.equal(orderToProduceTotal(order(cancel, waiting)), 0, 'assegnato'); assert.equal(cancel.audit.at(-1)!.moves, undefined, 'annullamento + assegnazione: nessun movimento');
+  const block = act(s, { type: 'lot.block', lotId: lotByCode(s, '261125').id, blocked: 3 });
+  assert.equal(orderToProduceTotal(order(block, first)), 3, 'rilasciato'); assert.equal(block.audit.at(-1)!.moves, undefined, 'blocco + rilascio: nessun movimento');
+  const receive = act(s, { type: 'lot.receive', lot: { productId: pid(s), code: '261205', expiry: '2027-12-05', area: 'Cella PROVA', quantity: 5 } });
+  assert.deepEqual(receive.audit.at(-1)!.moves, [{ lotId: lotByCode(receive, '261205').id, delta: 5, kind: 'receive' }], 'solo il carico');
+  assert.equal(lotByCode(receive, '261125').quantity, 10, 'la giacenza fisica cambia solo con i movimenti');
+  // B7: le righe «Arrivata dopo la stampa» non vanno in «da togliere dalla pedana».
+  assert.deepEqual(preparedOffPallet({ lines: [{ lotId: 'x', quantity: 0, open: 5, reason: 'dopo' }] }), []);
 });
 
 test('stati vecchi, archivio e backup: i campi nuovi sono facoltativi e si conservano', async () => {

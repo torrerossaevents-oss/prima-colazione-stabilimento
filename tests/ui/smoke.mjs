@@ -1128,6 +1128,7 @@ log('pulsante della linea: lavorazione chiusa dal contapezzi, carico automatico,
   const d = dialog();
   // Con l'anagrafica piena il cliente scritto a mano si sceglie con «scrivilo a mano».
   const manual = d.getByRole('button', { name: 'Cliente non in anagrafica: scrivilo a mano' });
+  await manual.or(d.getByLabel('Cliente (scritto a mano)')).first().waitFor();
   if (await manual.count()) await manual.dispatchEvent('click'); // l'elenco aperto copre il pulsante
   await d.getByLabel('Cliente (scritto a mano)').fill('Bar da produrre PROVA');
   await d.getByRole('radio', { name: 'Ritira il cliente (a suo carico)' }).check({ force: true });
