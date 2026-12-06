@@ -1111,6 +1111,63 @@ assert.equal(lineRun.status, 'closed'); assert.equal(s.state.lots.find(l => l.id
 await fetch(base + '/api/devices', { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ op: 'revoke', id: device.device.id }) });
 log('pulsante della linea: lavorazione chiusa dal contapezzi, carico automatico, avviso nella pagina senza clic');
 
+// Passo 2 «da produrre» (Teo, 02/12/2026 e 03/12/2026): ordine oltre il disponibile salvato con la scelta obbligatoria,
+// fase «In attesa di produzione», colonna «Da produrre»; l'entrata della merce lo assegna da sola e il registro lo dice.
+{
+  const post = async action => {
+    for (let attempt = 0; ; attempt++) {
+      const { version } = await api();
+      const r = await fetch(base + '/api/workspace', { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ action, expectedVersion: version, requestId: 'smoke-dp-' + crypto.randomUUID() }) });
+      if (r.status === 409 && attempt < 3) continue;
+      assert.equal(r.status, 200, await r.text()); return;
+    }
+  };
+  await post({ type: 'product.add', product: { code: 'DP001', name: 'Treccia da produrre PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
+  await page.goto(base + '/#orders'); await page.reload(); await page.getByText('Archivio connesso').first().waitFor();
+  await page.getByRole('button', { name: 'Nuovo ordine' }).first().click();
+  const d = dialog();
+  // Con l'anagrafica piena il cliente scritto a mano si sceglie con «scrivilo a mano».
+  const manual = d.getByRole('button', { name: 'Cliente non in anagrafica: scrivilo a mano' });
+  if (await manual.count()) await manual.dispatchEvent('click'); // l'elenco aperto copre il pulsante
+  await d.getByLabel('Cliente (scritto a mano)').fill('Bar da produrre PROVA');
+  await d.getByRole('radio', { name: 'Ritira il cliente (a suo carico)' }).check({ force: true });
+  await d.locator('.order-row select').first().selectOption({ label: 'DP001 · Treccia da produrre PROVA · niente disponibile: da produrre' });
+  await d.getByLabel('Quantità da prenotare').fill('4');
+  await d.locator('.fefo-plan').getByText(/Disponibili 0 CRT: 4 CRT da produrre/).waitFor();
+  const choice = d.getByRole('group', { name: /Una parte è da produrre/ });
+  assert.equal(await choice.getByRole('radio', { name: 'Parte subito quello che c’è' }).isChecked(), false, 'niente proposto');
+  assert.equal(await choice.getByRole('radio', { name: /Aspetta tutto/ }).isChecked(), false, 'niente proposto');
+  const v0 = (await api()).version;
+  await d.getByRole('button', { name: 'Conferma e prenota' }).click(); await page.waitForTimeout(400);
+  assert.equal(await d.count(), 1, 'senza la scelta la finestra resta aperta'); assert.equal((await api()).version, v0, 'senza la scelta niente salvato');
+  await choice.getByRole('radio', { name: /Aspetta tutto/ }).check({ force: true });
+  await d.getByRole('button', { name: 'Conferma e prenota' }).click(); await d.waitFor({ state: 'detached' });
+  let o = (await api()).state.orders.find(x => x.customer === 'Bar da produrre PROVA');
+  assert.deepEqual([o.lines.length, o.toProduce[0].quantity, o.waitAll], [0, 4, true]);
+  await page.locator('.orders-stages').getByRole('button', { name: /In attesa di produzione/ }).click();
+  const card = page.locator('article.oc', { hasText: 'Bar da produrre PROVA' });
+  await card.locator('.chip', { hasText: 'In attesa di produzione' }).waitFor();
+  await card.getByText('Il cliente aspetta tutto.').waitFor();
+  await card.locator('.oc-counts', { hasText: 'da produrre 4' }).waitFor();
+  assert.equal(await card.getByRole('button', { name: 'Segna pronto' }).count(), 0, 'niente da preparare');
+  await card.screenshot({ path: `${out}/ordine-in-attesa-di-produzione.png` });
+  // Colonna «Da produrre» nel riquadro «Ordini e disponibilità».
+  await page.goto(base + '/#production');
+  const demandRow = page.locator('.demand-row', { hasText: 'DP001' });
+  assert.match(await demandRow.locator('td[data-label="Da produrre"]').innerText(), /^4 CRT/);
+  // Entra la merce: l'ordine la prende da solo nello stesso evento, il registro lo scrive.
+  await post({ type: 'lot.receive', lot: { productId: o.toProduce[0].productId, code: '261206', expiry: '2099-12-06', area: 'Area A', quantity: 10 } });
+  o = (await api()).state.orders.find(x => x.id === o.id);
+  assert.equal(o.toProduce, undefined); assert.equal(o.lines[0].quantity, 4); assert.equal(o.log[0].cause, 'lot.receive');
+  await page.goto(base + '/#orders'); await page.reload(); await page.getByText('Archivio connesso').first().waitFor();
+  const card2 = page.locator('article.oc', { hasText: 'Bar da produrre PROVA' });
+  await card2.getByText(/Registro dell’ordine/).click();
+  await card2.getByText(/assegnati 4 CRT DP001 lotto 261206 \(entrata\)/).waitFor();
+  await card2.getByRole('button', { name: 'Segna pronto' }).waitFor();
+  await card2.screenshot({ path: `${out}/ordine-da-produrre-assegnato.png` });
+  log('da produrre: ordine oltre il disponibile con la scelta obbligatoria, in attesa di produzione, colonna nel riquadro, assegnazione da sola all’entrata con il registro');
+}
+
 // Trial mode: sample week, simulated counter, close without stock change, nothing sent to the server.
 const versionBefore = (await api()).version; let trialPosts = 0;
 const countPosts = r => { if (r.method() === 'POST' && r.url().includes('/api/')) trialPosts++; }; page.on('request', countPosts);

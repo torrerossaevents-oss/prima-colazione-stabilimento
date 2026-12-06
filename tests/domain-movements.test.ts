@@ -52,7 +52,7 @@ test('scrap, internal consumption and returns are explicit moves; no hidden bala
  assert.equal(state.lots[0].quantity,146);assert.equal(state.lots[0].blocked,6);
  assert.throws(()=>act(state,{type:'lot.scrap',lotId,quantity:1,fromBlocked:false,reason:'',responsible:'Resp'}),/Motivo/);
  state=act(state,{type:'order.create',order:{delivery: 'noi', customer:'C',destination:'D',date:today,lines:[{lotId,quantity:100}]}});
- assert.throws(()=>act(state,{type:'lot.consume',lotId,quantity:41,reason:'Assaggi',responsible:'Resp'}),/non prenotata/);
+ assert.throws(()=>act(state,{type:'lot.consume',lotId,quantity:141,reason:'Assaggi',responsible:'Resp'}),/non bloccata/);
  state=act(state,{type:'lot.consume',lotId,quantity:40,reason:'Prove di laboratorio',responsible:'Resp'});
  assert.equal(state.lots[0].quantity,106);assert.equal(availableForLot(state,lotId,today),0);
  state=act(state,{type:'lot.return',lot:{productId:state.products[0].id,code:'LOT-A',expiry:'2026-12-31',area:'Area A',quantity:5},reason:'Reso cliente',reference:'Reso 1'});

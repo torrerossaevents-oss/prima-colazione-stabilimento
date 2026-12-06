@@ -51,7 +51,7 @@ Il conteggio è distinto dalla quantità buona. Regola concordata il 14/11/2026:
 
 ## Ordini e controlli
 
-Un ordine collega destinazione, data e righe riferite a lotti disponibili. Le quantità prenotate non possono superare il disponibile. La preparazione e la consegna sono passaggi diversi. Il residuo resta visibile in caso di partenza parziale.
+Un ordine collega destinazione, data e righe riferite a lotti disponibili. Le quantità prenotate non possono superare il disponibile. Dal 06/12/2026 (passo 2, decisioni di Teo del 02/12/2026) un ordine oltre il disponibile si salva: la parte che manca resta «da produrre», senza lotto e non prenotata, con la scelta obbligatoria «Parte subito quello che c'è» o «Aspetta tutto» (03/12/2026). La merce valida che entra va da sola agli ordini in attesa, prima quelli con la data consigliata più vicina; la merce prenotata che si blocca, si sposta, si rettifica, si scarta, si consuma o si corregge in meno torna «da produrre», mai negli ordini pronti. La preparazione e la consegna sono passaggi diversi. Il residuo resta visibile in caso di partenza parziale.
 
 Le modifiche contemporanee devono produrre un conflitto comprensibile, non una sovrascrittura silenziosa. Un reinvio con lo stesso identificativo non deve ripetere un movimento già registrato.
 

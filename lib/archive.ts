@@ -96,7 +96,7 @@ export function archiveNeeds(action: Action, state: State): ArchiveNeeds {
       if (Array.isArray(lines)) for (const line of lines.slice(0, 350)) addLot((line as { lotId?: unknown } | null)?.lotId);
       break;
     }
-    case 'order.prepare': case 'order.unprepare': case 'order.cancel': case 'order.dispatch': case 'order.document':
+    case 'order.prepare': case 'order.unprepare': case 'order.cancel': case 'order.dispatch': case 'order.document': case 'order.waitAll':
       if (typeof a.orderId === 'string' && !state.orders.some(o => o.id === a.orderId)) needs.order.push(a.orderId);
       break;
     case 'production.count': case 'production.close': case 'production.deviceClose': {

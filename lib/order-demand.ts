@@ -2,9 +2,10 @@
  * «Ordini e disponibilità» (richiesta di Teo del 02/12/2026, passo 1): per ogni articolo, quanto è prenotato
  * dagli ordini aperti, per giorno di consegna, accanto a presenti e disponibili. Solo lettura: non cambia lo
  * stato e non chiama il server; tutti i numeri del magazzino vengono da una sola stockIndex(state, today),
- * così sono gli stessi di Magazzino. Nessun «da produrre» qui: arriva con il passo 2.
+ * così sono gli stessi di Magazzino. Passo 2 (B12): colonna «Da produrre», la parte degli ordini aperti senza lotto
+ * (non prenotata), residui compresi, con cliente e uscita.
  */
-import { activeOrder, activeSession, addDays, stockIndex, type Order, type State } from './domain.ts';
+import { activeOrder, activeSession, addDays, nextShipmentNumber, stockIndex, type Order, type State } from './domain.ts';
 
 export type DemandBand = 'ritardo' | 'oggi' | 'domani' | 'fra2e7' | 'oltre' | 'senzaData';
 export const DEMAND_BANDS: DemandBand[] = ['ritardo', 'oggi', 'domani', 'fra2e7', 'oltre', 'senzaData'];
@@ -50,12 +51,15 @@ const STATUS_NAMES: Record<string, string> = { reserved: 'Da preparare', prepare
 
 export type OrderDemandLot = { lotId: string; codice: string; scadenza: string; area: string; residuo: number };
 /** `data` vuota = ordine senza data (colonna «Senza data»). */
-export type OrderDemandOrder = { orderId: string; cliente: string; destinazione: string; data: string; consegna: string; stato: string; residuo: number; lotti: OrderDemandLot[] };
+/** residuo: prenotato da consegnare (con lotto); daProdurre: la parte senza lotto; uscita: la prossima uscita dell'ordine. */
+export type OrderDemandOrder = { orderId: string; cliente: string; destinazione: string; data: string; consegna: string; stato: string; residuo: number; daProdurre: number; uscita: number; lotti: OrderDemandLot[] };
 export type ReservedOnExpired = { lotId: string; lotto: string; scadenza: string; orderId: string; quantita: number };
 export type ExpiresBeforeDelivery = { lotId: string; lotto: string; scadenza: string; orderId: string; dataOrdine: string; quantita: number };
 export type OrderDemandRow = {
   productId: string; codice: string; nome: string; unita: string; unitsPerBox: number;
   fasce: Record<DemandBand, number>; totale: number;
+  /** Passo 2: somma del «da produrre» degli ordini aperti (non prenotato, fuori da fasce e totale). */
+  daProdurre: number;
   presenti: number; prenotati: number; disponibili: number; bloccati: number; scaduti: number;
   minStock: number; sottoScorta: boolean; primaConsegna: string | null; lavorazioneAperta: boolean;
   ordini: OrderDemandOrder[];
@@ -76,7 +80,7 @@ export function orderDemand(state: State, today: string): OrderDemandRow[] {
     const t = index.totals(productId);
     const row: OrderDemandRow = {
       productId, codice: p.code, nome: p.name, unita: p.unit, unitsPerBox: p.unitsPerBox,
-      fasce: { ritardo: 0, oggi: 0, domani: 0, fra2e7: 0, oltre: 0, senzaData: 0 }, totale: 0,
+      fasce: { ritardo: 0, oggi: 0, domani: 0, fra2e7: 0, oltre: 0, senzaData: 0 }, totale: 0, daProdurre: 0,
       presenti: t.present, prenotati: t.reserved, disponibili: t.available, bloccati: t.blocked, scaduti: t.expired,
       minStock: p.minStock, sottoScorta: p.minStock > 0 && t.available < p.minStock, primaConsegna: null,
       lavorazioneAperta: session?.productId === productId, ordini: [], avvisi: { prenotatiSuScaduti: [], scadePrimaDellaConsegna: [] },
@@ -87,6 +91,11 @@ export function orderDemand(state: State, today: string): OrderDemandRow[] {
     if (!activeOrder(order)) continue;
     const date = orderDate(order);
     const perProduct = new Map<string, OrderDemandOrder>();
+    const entryFor = (row: OrderDemandRow): OrderDemandOrder => {
+      let entry = perProduct.get(row.productId);
+      if (!entry) { entry = { orderId: order.id, cliente: order.customer, destinazione: order.destination, data: date ?? '', consegna: deliveryLabel(order, today).label, stato: STATUS_NAMES[order.status] ?? order.status, residuo: 0, daProdurre: 0, uscita: order.prepared?.n ?? nextShipmentNumber(order), lotti: [] }; perProduct.set(row.productId, entry); row.ordini.push(entry); }
+      return entry;
+    };
     for (const line of order.lines) {
       const open = line.quantity - line.shipped; if (open <= 0) continue;
       const lot = lots.get(line.lotId); if (!lot) continue; // lotto non trovato: riga saltata senza errore
@@ -94,12 +103,17 @@ export function orderDemand(state: State, today: string): OrderDemandRow[] {
       row.fasce[deliveryBand(date, today)] += open; row.totale += open;
       if (date && (!row.primaConsegna || date < row.primaConsegna)) row.primaConsegna = date;
       if (!date) undated.add(row.productId);
-      let entry = perProduct.get(lot.productId);
-      if (!entry) { entry = { orderId: order.id, cliente: order.customer, destinazione: order.destination, data: date ?? '', consegna: deliveryLabel(order, today).label, stato: STATUS_NAMES[order.status] ?? order.status, residuo: 0, lotti: [] }; perProduct.set(lot.productId, entry); row.ordini.push(entry); }
+      const entry = entryFor(row);
       entry.residuo += open;
       entry.lotti.push({ lotId: lot.id, codice: lot.code, scadenza: lot.expiry, area: lot.area, residuo: open });
       if (index.lot(lot.id).expired) row.avvisi.prenotatiSuScaduti.push({ lotId: lot.id, lotto: lot.code, scadenza: lot.expiry, orderId: order.id, quantita: open });
       else if (date && lot.expiry && today <= lot.expiry && lot.expiry < date) row.avvisi.scadePrimaDellaConsegna.push({ lotId: lot.id, lotto: lot.code, scadenza: lot.expiry, orderId: order.id, dataOrdine: date, quantita: open });
+    }
+    for (const x of order.toProduce ?? []) {
+      const row = rowFor(x.productId); if (!row) continue;
+      row.daProdurre += x.quantity; entryFor(row).daProdurre += x.quantity;
+      if (date && (!row.primaConsegna || date < row.primaConsegna)) row.primaConsegna = date;
+      if (!date) undated.add(row.productId);
     }
   }
   // Articoli finiti sotto la scorta minima, anche senza ordini (più stretto dell'elenco «sotto scorta» di Panoramica).

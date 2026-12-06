@@ -15,7 +15,9 @@ test('reservations reduce promiseable stock and leave physical stock unchanged',
  const start=fixture();const state=reserve(start);assert.equal(state.lots[0].quantity,150);assert.equal(availableForLot(state,state.lots[0].id,'2026-11-07'),120);assert.equal(start.orders.length,0);assert.equal(start.audit.length,2);
 });
 test('blocked stock cannot be reserved or double counted',()=>{
- let state=fixture();state=act(state,{type:'lot.block',lotId:state.lots[0].id,blocked:130});assert.throws(()=>reserve(state,30),/Disponibilità insufficiente/);state=reserve(state,20);assert.throws(()=>act(state,{type:'lot.block',lotId:state.lots[0].id,blocked:131}),/già prenotata/);
+ let state=fixture();state=act(state,{type:'lot.block',lotId:state.lots[0].id,blocked:130});assert.throws(()=>reserve(state,30),/Disponibilità insufficiente/);state=reserve(state,20);assert.throws(()=>act(state,{type:'lot.block',lotId:state.lots[0].id,blocked:151}),/supera la giacenza/);
+ // Passo 2 (D2b, Teo 02/12/2026): bloccare merce prenotata la rimette «da produrre» nell'ordine, mai oltre la giacenza.
+ const released=act(state,{type:'lot.block',lotId:state.lots[0].id,blocked:131});assert.equal(released.orders[0].lines[0].quantity,19);assert.deepEqual(released.orders[0].toProduce,[{productId:state.products[0].id,quantity:1}]);assert.equal(released.lots[0].blocked+reservedForLot(released,released.lots[0].id),150);
 });
 test('dispatch and later invoice never deduct twice',()=>{
  let state=reserve(fixture());const orderId=state.orders[0].id;assert.throws(()=>act(state,{type:'order.dispatch',orderId,documentRef:'DDT-1'}),/Prepara/);
@@ -46,10 +48,14 @@ test('Roman calendar day is used across UTC midnight and DST',()=>{
  assert.equal(todayRome('2026-11-07T23:30:00Z'),'2026-11-08');assert.equal(todayRome('2026-07-07T22:30:00Z'),'2026-07-08');
 });
 test('transfers conserve physical stock and cannot transfer reservations',()=>{
- let state=reserve(fixture(),30);const lotId=state.lots[0].id;assert.throws(()=>act(state,{type:'lot.transfer',lotId,quantity:121,area:'Area B'}),/non prenotata/);state=act(state,{type:'lot.transfer',lotId,quantity:20,area:'Area B'});assert.equal(state.lots.length,2);assert.equal(productTotals(state,state.products[0].id,'2026-11-07').present,150);assert.equal(state.lots[0].quantity,130);assert.equal(state.lots[1].quantity,20);
+ let state=reserve(fixture(),30);const lotId=state.lots[0].id;assert.throws(()=>act(state,{type:'lot.transfer',lotId,quantity:151,area:'Area B'}),/non bloccata/);
+ // Passo 2: spostare merce prenotata la rilascia e l'ordine la riprende da solo nell'area nuova (D2b + D2).
+ const moved=act(state,{type:'lot.transfer',lotId,quantity:121,area:'Area B'});assert.deepEqual(moved.orders[0].lines.map(l=>l.quantity),[29,1]);assert.equal(moved.orders[0].toProduce,undefined);assert.deepEqual(moved.orders[0].log!.map(e=>e.delta),[-1,1]);state=act(state,{type:'lot.transfer',lotId,quantity:20,area:'Area B'});assert.equal(state.lots.length,2);assert.equal(productTotals(state,state.products[0].id,'2026-11-07').present,150);assert.equal(state.lots[0].quantity,130);assert.equal(state.lots[1].quantity,20);
 });
 test('adjustments require reason and cannot remove reserved or blocked stock',()=>{
- let state=reserve(fixture(),30);const lotId=state.lots[0].id;assert.throws(()=>act(state,{type:'lot.adjust',lotId,delta:-121,reason:'Conteggio',responsible:'Responsabile prova'}),/sotto/);assert.throws(()=>act(state,{type:'lot.adjust',lotId,delta:1,reason:' ',responsible:'Responsabile prova'}),/Motivo/);state=act(state,{type:'lot.adjust',lotId,delta:-1,reason:'Riconto verificato',responsible:'Responsabile prova'});assert.equal(state.lots[0].quantity,149);assert.match(state.audit.at(-1)!.detail,/Riconto verificato/);
+ let state=reserve(fixture(),30);const lotId=state.lots[0].id;assert.throws(()=>act(state,{type:'lot.adjust',lotId,delta:-151,reason:'Conteggio',responsible:'Responsabile prova'}),/sotto la quantità bloccata/);
+ // Passo 2 (B13): la rettifica sotto il prenotato passa, i mancanti tornano «da produrre».
+ const less=act(state,{type:'lot.adjust',lotId,delta:-121,reason:'Conteggio',responsible:'Responsabile prova'});assert.equal(less.orders[0].lines[0].quantity,29);assert.deepEqual(less.orders[0].toProduce,[{productId:state.products[0].id,quantity:1}]);assert.throws(()=>act(state,{type:'lot.adjust',lotId,delta:1,reason:' ',responsible:'Responsabile prova'}),/Motivo/);state=act(state,{type:'lot.adjust',lotId,delta:-1,reason:'Riconto verificato',responsible:'Responsabile prova'});assert.equal(state.lots[0].quantity,149);assert.match(state.audit.at(-1)!.detail,/Riconto verificato/);
 });
 test('codes normalize and reject duplicates, quantities reject fractions/negatives',()=>{
  const state=fixture();assert.throws(()=>act(state,{type:'product.add',product:{...state.products[0],code:' pc001 '}}),/esiste già/);assert.throws(()=>reserve(state,1.5),/intero/);assert.throws(()=>reserve(state,-1),/intero/);
