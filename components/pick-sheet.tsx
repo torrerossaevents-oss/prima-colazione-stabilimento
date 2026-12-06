@@ -6,7 +6,7 @@
  */
 import { Fragment } from 'react';
 import { nextShipmentNumber, orderSheetCode, type Order, type State } from '../lib/domain';
-import { CELL_EXPIRED_TEXT, CELL_FIXED_LINE, CELL_ROW_MM, CELL_ROWS_PER_PAGE, cellDateText, cellDeliveryText, cellRowLayout, orderSheetCodeText, pagesWithBox, toProduceBoxMm, PICK_PART_ONLY_TEXT, PICK_ROWS_LAST_PAGE, PICK_ROWS_PER_PAGE, PICK_TO_PRODUCE_MAX, PICK_TO_PRODUCE_TITLE, toProduceSlots, cellShowArea, cellTotalText, olderPages, pickCartonsText, pickDateText, pickDelivery, pickList, pickResidualText, cellResidualText, pickRowLayout, pickTotalsText, PICK_EXPIRED_TEXT, PICK_ROW_MM, shortOrderId, type OlderLot, type PickList, type PickRow } from '../lib/pick-list';
+import { CELL_EXPIRED_TEXT, CELL_FIXED_LINE, CELL_ROW_MM, CELL_ROWS_PER_PAGE, cellDateText, cellDeliveryText, cellRowLayout, orderSheetCodeText, pagesWithBox, toProduceBoxMm, PICK_PART_ONLY_TEXT, PICK_ROWS_LAST_PAGE, PICK_ROWS_PER_PAGE, PICK_TO_PRODUCE_MAX, PICK_TO_PRODUCE_TITLE, toProduceSlots, headExtraLines, PICK_OLDER_PAGE_MM, cellShowArea, cellTotalText, olderPages, pickCartonsText, pickDateText, pickDelivery, pickList, pickResidualText, cellResidualText, pickRowLayout, pickTotalsText, PICK_EXPIRED_TEXT, PICK_ROW_MM, shortOrderId, type OlderLot, type PickList, type PickRow } from '../lib/pick-list';
 
 const n = (v: number) => new Intl.NumberFormat('it-IT').format(v);
 const stamp = (iso: string) => new Intl.DateTimeFormat('it-IT', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Rome' }).format(new Date(iso)).replace(', ', ' alle ');
@@ -53,7 +53,8 @@ function Delivery({ order }: { order: Order }) {
 
 function Head({ order, list, copy, printedAt, page, pages }: { order: Order; list: PickList; copy: string; printedAt: string; page: number; pages: number }) {
   // Riga in più della testa: «PARTE SOLO QUESTO» (passo 2, solo con «Parte subito») e il residuo delle uscite precedenti.
-  const residual = [list.partOnly ? PICK_PART_ONLY_TEXT : '', pickResidualText(list)].filter(Boolean).join(' · ');
+  // Righe in più della testa, ognuna su una riga sua: «PARTE SOLO QUESTO» (passo 2, solo con «Parte subito») e il residuo.
+  const residual = pickResidualText(list);
   return <header className="pick-head">
     <div className="pick-head-top"><span className="pick-customer">{order.customer}</span><span className="pick-exit">USCITA {list.exit.n}</span><span className="pick-copy">{copy}</span></div>
     <Delivery order={order}/>
@@ -64,6 +65,7 @@ function Head({ order, list, copy, printedAt, page, pages }: { order: Order; lis
       {/* Codice del foglio (B7) sulla riga corta della stampa: la testa non cresce. */}
       <p><span>Stampato il {stamp(printedAt)}</span><span>{orderSheetCodeText(list)}</span></p>
       {/* Uscita 2 e successive: una riga in più, su una sola riga (con i puntini se è lunga). */}
+      {list.partOnly && <p className="pick-residual">{PICK_PART_ONLY_TEXT}</p>}
       {residual && <p className="pick-residual">{residual}</p>}
     </div>
   </header>;
@@ -114,9 +116,11 @@ export function PickSheet({ state, order, today, printedAt, copy }: { state: Sta
   const list = pickList(state, order, today);
   // Il riquadro «da produrre» occupa uno o due posti riga in fondo e non si divide fra due pagine.
   const slots = toProduceSlots(Math.min(list.toProduce.length, PICK_TO_PRODUCE_MAX) + (list.toProduce.length > PICK_TO_PRODUCE_MAX ? 1 : 0), PICK_ROW_MM, PICK_ROWS_LAST_PAGE);
-  const pages = pagesWithBox(list.rows.length, slots, PICK_ROWS_PER_PAGE, PICK_ROWS_LAST_PAGE);
+  // Con due righe in più nella testa (PARTE SOLO QUESTO e RESIDUO) una riga in meno per pagina: la pagina resta dentro.
+  const tall = headExtraLines(list) > 1;
+  const pages = pagesWithBox(list.rows.length, slots, PICK_ROWS_PER_PAGE - (tall ? 1 : 0), PICK_ROWS_LAST_PAGE - (tall ? 1 : 0));
   const older = copy === 'COPIA UFFICIO' ? list.olderUnassigned : [];
-  const annex = olderPages(older);
+  const annex = olderPages(older, PICK_OLDER_PAGE_MM - (tall ? 7 : 0));
   const total = pages.length + annex.length;
   return <>{pages.map((rows, p) => <section key={p} className="pick-page" aria-label={`${copy}, pagina ${p + 1} di ${total}`}>
     <Head order={order} list={list} copy={copy} printedAt={printedAt} page={p + 1} pages={total}/>
@@ -152,9 +156,10 @@ function CellRow({ row, showArea }: { row: PickRow; showArea: boolean }) {
 export function CellSheet({ state, order, today, printedAt }: { state: State; order: Order; today: string; printedAt: string }) {
   const list = pickList(state, order, today);
   const slots = toProduceSlots(list.toProduce.length, CELL_ROW_MM, CELL_ROWS_PER_PAGE);
-  const pages = pagesWithBox(list.rows.length, slots, CELL_ROWS_PER_PAGE, CELL_ROWS_PER_PAGE);
+  const cellRows = CELL_ROWS_PER_PAGE - (headExtraLines(list) > 1 ? 1 : 0);
+  const pages = pagesWithBox(list.rows.length, slots, cellRows, cellRows);
   const showArea = cellShowArea(list);
-  const residual = [list.partOnly ? PICK_PART_ONLY_TEXT : '', cellResidualText(list)].filter(Boolean).join(' · ');
+  const residual = cellResidualText(list);
   return <>{pages.map((rows, p) => <section key={p} className="pick-page cell-page" aria-label={`COPIA CELLA, pagina ${p + 1} di ${pages.length}`}>
     <header className="cell-head">
       <div className="cell-head-top">
@@ -164,6 +169,7 @@ export function CellSheet({ state, order, today, printedAt }: { state: State; or
       </div>
       <p className="cell-delivery">{cellDeliveryText(order)}</p>
       {/* Uscite parziali: dall'uscita 2 una riga corta con quanto è già partito. */}
+      {list.partOnly && <p className="cell-residual">{PICK_PART_ONLY_TEXT}</p>}
       {residual && <p className="cell-residual">{residual}</p>}
       <div className="cell-info-line">
         <p className="cell-info"><span>{cellDateText(order)}</span><span>Ordine {shortOrderId(order.id)}</span><span>{orderSheetCodeText(list)}</span><span>Stampato il {stamp(printedAt)}</span>{pages.length > 1 && <span>pag. {p + 1} di {pages.length}</span>}</p>

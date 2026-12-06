@@ -55,9 +55,11 @@ export type LooseTotal = { unit: string; quantity: number };
 export type PickToProduce = { code: string; name: string; quantity: number; unit: string };
 /**
  * toProduce: riquadro «DA PRODURRE – NON PREPARARE» (B9); partOnly: intestazione «PARTE SOLO QUESTO» solo con «Parte
- * subito» (E1); sheetCode: codice del foglio (B7), stampato sul foglio e sul cartello e salvato nel promemoria di stampa.
+ * subito» scelto davvero (E1; con la scelta ancora da fare no); sheetCode: codice del foglio (B7), stampato sul foglio e sul cartello e salvato nel promemoria di stampa.
  */
 export type PickList = { rows: PickRow[]; totalRows: number; totalCartons: number; loose: LooseTotal[]; expiredRows: number; expired: LooseTotal[]; olderUnassigned: OlderLot[]; exit: PickExit; toProduce: PickToProduce[]; partOnly: boolean; sheetCode: string };
+/** Righe in più nella testa del foglio: «PARTE SOLO QUESTO» e «RESIDUO – già partiti …» (dall'uscita 2). */
+export const headExtraLines = (list: Pick<PickList, 'partOnly' | 'exit'>) => (list.partOnly ? 1 : 0) + (list.exit.n > 1 && list.exit.previous.length ? 1 : 0);
 /** Codice del foglio come si stampa (B7): «Codice foglio 7KQ3». */
 export const orderSheetCodeText = (list: Pick<PickList, 'sheetCode'>) => `Codice foglio ${list.sheetCode}`;
 /** Intestazione del foglio di un ordine che parte in parte (B9, solo con «Parte subito quello che c'è»). */
@@ -270,7 +272,7 @@ export function pickList(state: State, order: Order, today: string): PickList {
   const toProduce: PickToProduce[] = (order.toProduce ?? []).map(x => { const p = products.get(x.productId); return { code: p?.code ?? '—', name: p?.name ?? 'Articolo non disponibile', quantity: x.quantity, unit: p?.unit ?? '' }; })
     .sort((a, b) => cmp(a.code, b.code));
   return { rows: done, totalRows: toPrepare.length, totalCartons: toPrepare.reduce((t, r) => t + r.cartons, 0), loose: byUnit(loose), expiredRows: done.length - toPrepare.length, expired: byUnit(expired), olderUnassigned, exit: { n: nextShipmentNumber(order), previous },
-    toProduce, partOnly: toProduce.length > 0 && order.waitAll !== true, sheetCode: orderSheetCode(order) };
+    toProduce, partOnly: toProduce.length > 0 && order.waitAll === false, sheetCode: orderSheetCode(order) };
 }
 
 /** Righe per pagina del foglio (A4 verticale, righe ad altezza fissa) e righe sull'ultima pagina, che ha il controllo finale. */

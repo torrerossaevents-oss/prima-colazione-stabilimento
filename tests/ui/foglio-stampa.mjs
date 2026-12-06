@@ -16,6 +16,8 @@
  *   «USCITA 2» e la riga «RESIDUO» in tutte e due le copie, con la stessa prova di altezza.
  * - passo 2 «da produrre»: ordine di 11 righe con due articoli da produrre e «Parte subito»: riquadro «DA PRODURRE – NON
  *   PREPARARE» in fondo (posti riga interi, mai diviso fra due pagine), «PARTE SOLO QUESTO» in testa e «Codice foglio».
+ * - uscita 2 di un ordine «Parte subito» con da produrre: «PARTE SOLO QUESTO» e «RESIDUO» su due righe della testa
+ *   (una riga in meno per pagina nelle due copie).
  * Uso: npm run dev (altro terminale, database locale nuovo), poi: node tests/ui/foglio-stampa.mjs http://localhost:5173 [cartella]
  * Non fa parte di `npm test`. Gli esempi in docs/esempi/ vengono da qui (carattere del sito). Esce con errore se
  * qualcosa non sta nella pagina.
@@ -100,6 +102,12 @@ await post({ type: 'product.add', product: { code: 'T14/PROVA', name: 'Girella d
 s = await api();
 { const byCodeP = c => s.state.products.find(p => p.code === c).id;
   await post({ type: 'order.create', order: { customer: 'Cliente da produrre PROVA', delivery: 'noi', deliveryAddress: 'Via da Produrre 13 (prova)', date: day(1), waitAll: false, lines: [...all.slice(0, 11).map(l => ({ lotId: l.lotId, quantity: 1 })), { productId: byCodeP('T13'), quantity: 12 }, { productId: byCodeP('T14/PROVA'), quantity: 3 }] } }); }
+// Uscita 2 di un ordine «Parte subito» con da produrre: «PARTE SOLO QUESTO» e «RESIDUO» su due righe della testa.
+{ const byCodeP = c => s.state.products.find(p => p.code === c).id;
+  await post({ type: 'order.create', order: { customer: 'Cliente uscita 2 da produrre PROVA', delivery: 'noi', deliveryAddress: 'Via del Secondo Giro 2 (prova)', date: day(1), waitAll: false, lines: [...all.slice(13, 26).map(l => ({ lotId: l.lotId, quantity: 1 })), { productId: byCodeP('T13'), quantity: 2 }] } });
+  const o = (await api()).state.orders.find(x => x.customer === 'Cliente uscita 2 da produrre PROVA');
+  await post({ type: 'order.prepare', orderId: o.id, lines: o.lines.map((l, i) => ({ lotId: l.lotId, quantity: i < 7 ? 1 : 0, ...(i < 7 ? {} : { reason: 'mancano' }) })) });
+  await post({ type: 'order.dispatch', orderId: o.id, documentRef: 'DDT PROVA 2026/000777 uscita 1' }); }
 s = await api();
 console.log('ordini', s.state.orders.map(o => `${o.customer}: ${o.lines.length}`).join(' | '));
 
@@ -200,6 +208,7 @@ for (const [f, font] of FONTS.entries()) {
   await sheet(font, 'Cliente 8 righe PROVA', 8, samples && (() => [[0, 'foglio-cella-8-righe-PROVA.png']]));
   for (const size of [1, 2, 3, 5, 6, 14, 16]) await sheet(font, `Cliente ${size} righe PROVA`, size);
   await sheet(font, 'Cliente da produrre PROVA', 13, samples && (labels => [[0, 'foglio-cella-da-produrre-PROVA.png'], [labels.length - 1, 'foglio-ufficio-da-produrre-ultima-PROVA.png']]), ['DA PRODURRE – NON PREPARARE', 'PARTE SOLO QUESTO: il resto è da produrre', 'Codice foglio ']);
+  await sheet(font, 'Cliente uscita 2 da produrre PROVA', 6, samples && (labels => [[0, 'foglio-cella-uscita-2-da-produrre-PROVA.png'], [labels.findIndex(x => x.startsWith('COPIA UFFICIO')), 'foglio-ufficio-uscita-2-da-produrre-PROVA.png']]), ['USCITA 2', 'PARTE SOLO QUESTO: il resto è da produrre', 'RESIDUO – già partiti 7 CRT (uscita 1 del ', 'DA PRODURRE – NON PREPARARE']);
   await sheet(font, 'Cliente residuo PROVA', 16, samples && (() => [[0, 'foglio-cella-uscita-2-PROVA.png']]), ['USCITA 2', 'RESIDUO – già partiti 32 CRT (uscita 1 del ']);
   // Lotti scaduti: righe che non si preparano e totali solo delle righe da preparare.
   await openPrint(later, 'Cliente scaduto PROVA', 'Foglio di preparazione', '.pick-print .pick-page', A4);

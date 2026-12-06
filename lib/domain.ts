@@ -49,9 +49,19 @@ export type Order = { id:string; customer:string; destination:string; customerId
 /** Parte di un ordine da produrre: articolo e quantità, senza lotto. */
 export type OrderToProduce={productId:string;quantity:number};
 /** Voce del registro dell'ordine: lotto, quantità assegnata (> 0) o rilasciata (< 0), operazione che l'ha causata. */
-export type OrderLogEntry={at:string;lotId:string;delta:number;cause:string};
+export type OrderLogEntry={at:string;lotId:string;delta:number;cause:string;
+ /** Articolo e codice del lotto al momento della voce: la scheda li mostra anche dopo che il lotto vuoto va in archivio. */
+ productId?:string;lotCode?:string;
+ /** Rilascio su un ordine che non ha mai fatto la scelta E1: «scelta del cliente da fare». */
+ choicePending?:true};
 /** Voci del registro tenute nell'ordine (le più recenti); lo storico le tiene tutte. */
 export const ORDER_LOG_MAX=200;
+/**
+ * Scelta del cliente da fare (revisione del 06/12/2026): un ordine con «da produrre» che non ha mai avuto la scelta E1
+ * (pieno alla creazione, ordine di prima, righe con il lotto scritto) e lo riceve con un rilascio. Non stampa «PARTE
+ * SOLO QUESTO», non aspetta tutto, e il pronto chiede la stessa conferma di «Aspetta tutto».
+ */
+export const orderChoicePending=(o:Pick<Order,'waitAll'|'toProduce'|'status'>)=>o.status!=='cancelled'&&o.status!=='dispatched'&&o.waitAll===undefined&&orderToProduceTotal(o)>0;
 /** Totale da produrre di un ordine (0 per gli ordini di prima). */
 export const orderToProduceTotal=(o:Pick<Order,'toProduce'>)=>(o.toProduce??[]).reduce((t,x)=>t+x.quantity,0);
 /** «Da produrre» di un ordine in una riga: «PROVA-13 12 CRT, PROVA-14 3 CRT» (senza unità per il motivo automatico, B2). */
@@ -64,7 +74,7 @@ export function orderToProduceText(products:Pick<Product,'id'|'code'|'unit'>[],o
  */
 export function orderWaitsProduction(o:Order):boolean{return (o.status==='reserved'||o.status==='partial')&&orderToProduceTotal(o)>0&&(o.waitAll===true||!openOrderLines(o).length);}
 /** Operazioni dopo le quali gli ordini in attesa prendono la merce valida libera (D2 e B4). */
-const ASSIGN_AFTER:ReadonlySet<string>=new Set(['lot.receive','lot.return','inventory.import','lot.block','lot.transfer','lot.adjust','lot.scrap','lot.consume','production.close','production.deviceClose','production.adjust','order.cancel','order.unprepare','order.dispatch']);
+const ASSIGN_AFTER:ReadonlySet<string>=new Set(['lot.receive','lot.return','inventory.import','lot.block','lot.adjust','lot.scrap','lot.consume','production.close','production.deviceClose','production.adjust','order.cancel','order.unprepare','order.dispatch']);
 /** Nomi delle operazioni nel registro dell'ordine. */
 export const ORDER_LOG_CAUSES:Record<string,string>={'production.close':'chiusura lavorazione','production.deviceClose':'chiusura lavorazione dal ponte','production.adjust':'correzione della produzione','lot.receive':'entrata','lot.return':'reso','inventory.import':'inventario','lot.block':'blocco o sblocco','lot.transfer':'trasferimento','lot.adjust':'rettifica','lot.scrap':'scarto','lot.consume':'consumo','order.cancel':'annullamento di un ordine','order.unprepare':'pronto annullato','order.dispatch':'partenza','order.waitAll':'scelta aspetta tutto'};
 /**
@@ -785,7 +795,7 @@ export function validateState(state:State):void{
   if(order.waitAll!==undefined&&typeof order.waitAll!=='boolean')fail('Archivio non valido: scelta «aspetta tutto» di un ordine.');
   if(order.log!==undefined){
    if(!Array.isArray(order.log)||order.log.length>ORDER_LOG_MAX)fail('Archivio non valido: registro di un ordine.');
-   for(const e of order.log)if(!e||typeof e.at!=='string'||typeof e.lotId!=='string'||!Number.isSafeInteger(e.delta)||e.delta===0||typeof e.cause!=='string'||e.cause.length>60)fail('Archivio non valido: voce del registro di un ordine.');
+   for(const e of order.log)if(!e||typeof e.at!=='string'||typeof e.lotId!=='string'||!Number.isSafeInteger(e.delta)||e.delta===0||typeof e.cause!=='string'||e.cause.length>60||(e.productId!==undefined&&typeof e.productId!=='string')||(e.lotCode!==undefined&&(typeof e.lotCode!=='string'||e.lotCode.length>80))||(e.choicePending!==undefined&&e.choicePending!==true))fail('Archivio non valido: voce del registro di un ordine.');
   }
  }
  for(const order of state.orders)for(const line of order.lines){if(!lotIds.has(line.lotId))fail('Lotto ordine inesistente.');number(line.quantity,'Quantità richiesta',1);number(line.shipped,'Quantità spedita');if(line.shipped>line.quantity)fail('La quantità spedita supera quella richiesta.');}
@@ -1092,14 +1102,15 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   * Passo 2 («da produrre», decisioni di Teo del 02/12/2026). Assegnazione da sola (D2): la merce valida libera va agli
   * ordini in attesa ('reserved' e 'partial' con «da produrre», mai 'prepared': B3), prima la data consigliata più vicina,
   * poi gli ordini senza data in ordine di creazione; lotti FEFO validi alla data più tarda fra la data consigliata e oggi.
-  * Rilascio (D2b): la merce prenotata che si blocca, si sposta, si rettifica, si scarta, si consuma o si corregge in meno
+  * Rilascio (D2b): la merce prenotata che si blocca, si rettifica, si scarta, si consuma o si corregge in meno (lo spostamento
+  * invece porta la prenotazione con la merce, moveReservation)
   * torna «da produrre», dall'ordine con la data più lontana (senza data per ultimi); mai dagli ordini pronti (B5).
   * Ogni assegnazione e ogni rilascio restano nel registro dell'ordine (B0) e nello storico (assigned).
   */
  const assigned:string[]=[];
  const lotName=(lot:Lot)=>{const p=productOf(lot);return `${p.code} lotto ${lot.code}`;};
  const unitOf=(productId:string)=>state.products.find(p=>p.id===productId)?.unit??'';
- const logOrder=(order:Order,lotId:string,delta:number)=>{order.log=[...(order.log??[]),{at:now,lotId,delta,cause:action.type}].slice(-ORDER_LOG_MAX);};
+ const logOrder=(order:Order,lot:Lot,delta:number,pending=false)=>{order.log=[...(order.log??[]),{at:now,lotId:lot.id,delta,cause:action.type,productId:lot.productId,lotCode:lot.code,...(pending?{choicePending:true as const}:{})}].slice(-ORDER_LOG_MAX);};
  const addToProduce=(order:Order,productId:string,quantity:number)=>{const list=order.toProduce??=[];const row=list.find(x=>x.productId===productId);if(row)row.quantity+=quantity;else list.push({productId,quantity});};
  const assignWaiting=()=>{
   const waiting=state.orders.map((o,i)=>({o,i})).filter(x=>(x.o.status==='reserved'||x.o.status==='partial')&&orderToProduceTotal(x.o)>0)
@@ -1110,7 +1121,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
     const plan=allocateFefo(state,need.productId,need.quantity,today,reservations(),minExpiry);
     for(const l of plan.lines){
      const line=o.lines.find(x=>x.lotId===l.lotId);if(line)line.quantity+=l.quantity;else o.lines.push({lotId:l.lotId,quantity:l.quantity,shipped:0});
-     need.quantity-=l.quantity;logOrder(o,l.lotId,l.quantity);
+     need.quantity-=l.quantity;logOrder(o,lotById(l.lotId),l.quantity);
      assigned.push(`assegnati ${l.quantity} ${unitOf(need.productId)} di ${lotName(lotById(l.lotId))} all’ordine ${o.customer}`);
     }
    }
@@ -1127,10 +1138,30 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   for(const {o,line} of open){
    if(left<=0)break;const take=Math.min(left,line!.quantity-line!.shipped);
    line!.quantity-=take;if(!line!.quantity)o.lines=o.lines.filter(l=>l!==line);
-   addToProduce(o,lot.productId,take);logOrder(o,lot.id,-take);left-=take;
-   assigned.push(`tornati «da produrre» ${take} ${unitOf(lot.productId)} di ${lotName(lot)} nell’ordine ${o.customer}`);
+   addToProduce(o,lot.productId,take);const pending=o.waitAll===undefined;logOrder(o,lot,-take,pending);left-=take;
+   assigned.push(`tornati «da produrre» ${take} ${unitOf(lot.productId)} di ${lotName(lot)} nell’ordine ${o.customer}${pending?' (scelta del cliente da fare)':''}`);
   }
   if(left>0){const ready=holders.find(x=>x.o.status==='prepared')!.o;fail(`Il lotto ${lot.code} è prenotato dall’ordine ${ready.customer}, che è pronto: registra prima la partenza oppure «Annulla pronto».`);}
+ };
+ /**
+  * Spostamento di merce prenotata (revisione del 06/12/2026): la prenotazione va con la merce. Le righe degli ordini
+  * passano dal lotto di partenza a quello di arrivo (stesso articolo, codice e scadenza), dalla data più lontana; nessun
+  * rilascio e nessuna riassegnazione ad altri ordini. Mai dagli ordini pronti: il pronto è fatto sul lotto di partenza.
+  */
+ const moveReservation=(from:Lot,to:Lot,need:number)=>{
+  if(need<=0)return;
+  const holders=state.orders.map((o,i)=>({o,i,line:activeOrder(o)?o.lines.find(l=>l.lotId===from.id&&l.quantity>l.shipped):undefined})).filter(x=>x.line);
+  const open=holders.filter(x=>x.o.status!=='prepared')
+   .sort((a,b)=>a.o.date&&b.o.date?b.o.date.localeCompare(a.o.date)||b.i-a.i:a.o.date?-1:b.o.date?1:b.i-a.i);
+  let left=need;
+  for(const {o,line} of open){
+   if(left<=0)break;const take=Math.min(left,line!.quantity-line!.shipped);
+   line!.quantity-=take;if(!line!.quantity)o.lines=o.lines.filter(l=>l!==line);
+   const dest=o.lines.find(l=>l.lotId===to.id);if(dest)dest.quantity+=take;else o.lines.push({lotId:to.id,quantity:take,shipped:0});
+   logOrder(o,from,-take);logOrder(o,to,take);left-=take;
+   assigned.push(`prenotazione spostata con la merce: ${take} ${unitOf(from.productId)} di ${lotName(from)} dell’ordine ${o.customer} da ${from.area} a ${to.area}`);
+  }
+  if(left>0){const ready=holders.find(x=>x.o.status==='prepared')!.o;fail(`Il lotto ${from.code} è prenotato dall’ordine ${ready.customer}, che è pronto: registra prima la partenza oppure «Annulla pronto».`);}
  };
  /** Merce prenotata del lotto (righe aperte degli ordini attivi). */
  const reservedOf=(lot:Lot)=>reservations().get(lot.id)??0;
@@ -1267,10 +1298,10 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
  case 'lot.transfer':{
   const lot=lotById(action.lotId);const quantity=number(action.quantity,'Quantità trasferita',1);const area=ensureArea(state,text(action.area,'Area di destinazione',60));if(area===lot.area)fail('Scegli un’area diversa da quella di partenza.');
   if(quantity>lot.quantity-lot.blocked)fail('Puoi trasferire soltanto merce non bloccata.');
-  release(lot,quantity-free(lot));
+  const reservedMoved=quantity-free(lot);
   let target=state.lots.find(row=>row.productId===lot.productId&&row.code===lot.code&&row.expiry===lot.expiry&&row.area===area);
   if(!target){target={...lot,id:id(),area,quantity:0,blocked:0};state.lots.push(target);}
-  move(lot,-quantity,'transfer');move(target,quantity,'transfer');detail=`Trasferimento lotto ${lot.code}: ${quantity} unità da ${lot.area} a ${area}.`;break;
+  move(lot,-quantity,'transfer');move(target,quantity,'transfer');moveReservation(lot,target,reservedMoved);detail=`Trasferimento lotto ${lot.code}: ${quantity} unità da ${lot.area} a ${area}.`;break;
  }
  case 'lot.adjust':{
   const lot=lotById(action.lotId);if(!Number.isSafeInteger(action.delta)||action.delta===0||Math.abs(action.delta)>1_000_000_000)fail('La rettifica deve essere un numero intero diverso da zero.');const reason=text(action.reason,'Motivo della rettifica',300);const responsible=text(action.responsible,'Responsabile',100);
@@ -1376,7 +1407,11 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   for(const l of lines){if(!l.quantity)continue;const lot=lotById(l.lotId);if(lot.expiry&&lot.expiry<today)fail(`Il lotto ${lot.code} è scaduto: non puoi prepararlo.`);if(lot.quantity-lot.blocked<l.quantity)fail(`${name(l.lotId)}: giacenza insufficiente per il pronto.`);}
   // E1: l'ordine «Aspetta tutto» che parte solo in parte chiede conferma; con il sì diventa «Parte subito».
   const partialReady=orderToProduceTotal(order)>0||lines.some(l=>l.quantity<l.open);let waitAllNote='';
-  if(order.waitAll===true&&partialReady){
+  if(orderChoicePending(order)){
+   // Scelta mai fatta (rilascio su un ordine senza E1): stessa conferma, poi «Parte subito».
+   if(action.confirmPartial!==true)fail('Il cliente non ha ancora scelto se aspettare tutto: parte subito quello che c’è? Conferma nella finestra del pronto.');
+   order.waitAll=false;waitAllNote=' Scelta del cliente fatta al pronto: parte subito quello che c’è.';
+  }else if(order.waitAll===true&&partialReady){
    if(action.confirmPartial!==true)fail('Il cliente aveva chiesto tutto insieme: parte lo stesso? Conferma nella finestra del pronto.');
    order.waitAll=false;waitAllNote=' Il cliente aveva chiesto tutto insieme: confermato che parte lo stesso, ora «Parte subito quello che c’è».';
   }

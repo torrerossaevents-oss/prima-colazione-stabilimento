@@ -4,7 +4,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyAction, checkSheetCode, initialState, preparedOffPallet, orderSheetCode, orderToProduceTotal, orderWaitsProduction, reservationIndex, reservedForLot, validateState, type Action, type Context, type Order, type State } from '../lib/domain.ts';
+import { applyAction, checkSheetCode, initialState, orderChoicePending, preparedOffPallet, orderSheetCode, orderToProduceTotal, orderWaitsProduction, reservationIndex, reservedForLot, validateState, type Action, type Context, type Order, type State } from '../lib/domain.ts';
 import { archiveNeeds, partition } from '../lib/archive.ts';
 import { canRecord } from '../lib/permissions.ts';
 import { pagesWithBox, pickBatch, pickList, pickPrintedCurrent, pickSheetSuperseded, toProduceSlots } from '../lib/pick-list.ts';
@@ -81,7 +81,7 @@ test('chiusura della lavorazione: assegna da sola, prima la data più vicina, po
   const closeEvent = s.audit.at(-1)!;
   assert.equal(closeEvent.action, 'production.close');
   assert.match(closeEvent.detail, /assegnati 10 CRT di PROVA-13 lotto 261205 all’ordine Data 08\/12 PROVA/);
-  assert.deepEqual(order(s, dated1).log, [{ at: at(), lotId: lotByCode(s, '261205').id, delta: 10, cause: 'production.close' }]);
+  assert.deepEqual(order(s, dated1).log, [{ at: at(), lotId: lotByCode(s, '261205').id, delta: 10, cause: 'production.close', productId: pid(s), lotCode: '261205' }]);
   for (const o of s.orders) assert.equal(requested(o), 10);
   invariants(s);
 });
@@ -386,4 +386,86 @@ test('stati vecchi, archivio e backup: i campi nuovi sono facoltativi e si conse
     const restored = (await readWorkspace(target.db)).state.orders[0];
     assert.deepEqual([restored.toProduce, restored.waitAll, restored.log], [before.toProduce, before.waitAll, before.log]);
   } finally { source.close(); target.close(); }
+});
+
+test('rilascio su un ordine senza la scelta E1: «scelta del cliente da fare», niente «PARTE SOLO QUESTO», il pronto chiede conferma', () => {
+  // Ordine pieno alla creazione (nessuna scelta), poi un blocco gli toglie 4 cartoni.
+  let s = base(18); let id: string;
+  [s, id] = create(s, 'Pieno PROVA', 10);
+  assert.equal(order(s, id).waitAll, undefined); assert.equal(orderChoicePending(order(s, id)), false);
+  s = act(s, { type: 'lot.block', lotId: lotByCode(s, '261125').id, blocked: 12 });
+  const o = order(s, id);
+  assert.equal(orderToProduceTotal(o), 4); assert.equal(o.waitAll, undefined); assert.equal(orderChoicePending(o), true);
+  assert.equal(o.log!.at(-1)!.choicePending, true);
+  assert.match(s.audit.at(-1)!.detail, /tornati «da produrre» 4 CRT di PROVA-13 lotto 261125 nell’ordine Pieno PROVA \(scelta del cliente da fare\)/);
+  assert.equal(orderWaitsProduction(o), false, 'in coda e in stampa come «Parte subito»');
+  assert.equal(pickBatch(s.orders, '2026-12-06').length, 1);
+  assert.equal(pickList(s, o, TODAY).partOnly, false, 'niente «PARTE SOLO QUESTO» finché il cliente non sceglie');
+  assert.throws(() => act(s, { type: 'order.prepare', orderId: id }), /non ha ancora scelto/);
+  const ready = act(s, { type: 'order.prepare', orderId: id, confirmPartial: true });
+  assert.equal(order(ready, id).waitAll, false); assert.equal(orderChoicePending(order(ready, id)), false);
+  // Oppure la scelta dalla scheda (amministrazione).
+  const waits = act(s, { type: 'order.waitAll', orderId: id, waitAll: true });
+  assert.equal(orderWaitsProduction(order(waits, id)), true);
+  const now = act(s, { type: 'order.waitAll', orderId: id, waitAll: false });
+  assert.equal(pickList(now, order(now, id), TODAY).partOnly, true);
+  invariants(ready);
+});
+
+test('spostamento: la prenotazione va con la merce, nessun altro ordine la prende (revisione del 06/12/2026)', () => {
+  let s = base(20); let a: string, b: string, waiting: string;
+  [s, a] = create(s, 'Ordine A PROVA', 8, { date: '2026-12-08' });
+  [s, b] = create(s, 'Ordine B PROVA', 6, { date: '2026-12-20' });
+  [s, waiting] = create(s, 'In attesa PROVA', 7, { waitAll: false });
+  assert.equal(orderToProduceTotal(order(s, waiting)), 1, 'tutto il lotto è prenotato');
+  const source = lotByCode(s, '261125').id;
+  // Spostare 4 cartoni prenotati: la prenotazione dell'ordine con la data più lontana (B) va con la merce.
+  const moved = act(s, { type: 'lot.transfer', lotId: source, quantity: 4, area: 'Cella PROVA 2' });
+  const target = moved.lots.find(l => l.code === '261125' && l.area === 'Cella PROVA 2')!.id;
+  const linesOf = (id: string) => order(moved, id).lines.map(l => [moved.lots.find(x => x.id === l.lotId)!.area, l.quantity]);
+  assert.deepEqual(linesOf(a), [['Cella PROVA', 8]]);
+  assert.deepEqual(linesOf(b), [['Cella PROVA', 2], ['Cella PROVA 2', 4]]);
+  assert.deepEqual(order(moved, b).log!.map(e => [e.lotId, e.delta, e.cause]), [[source, -4, 'lot.transfer'], [target, 4, 'lot.transfer']]);
+  assert.equal(orderToProduceTotal(order(moved, b)), 0, 'nessun rilascio');
+  assert.equal(orderToProduceTotal(order(moved, waiting)), 1, 'nessuna riassegnazione ad altri ordini');
+  assert.deepEqual(linesOf(waiting), [['Cella PROVA', 6]]);
+  assert.match(moved.audit.at(-1)!.detail, /prenotazione spostata con la merce: 4 CRT di PROVA-13 lotto 261125 dell’ordine Ordine B PROVA da Cella PROVA a Cella PROVA 2/);
+  assert.deepEqual(moved.audit.at(-1)!.moves!.map(m => m.delta), [-4, 4]);
+  // Ordini pronti: la loro prenotazione non si sposta; se servirebbe, rifiuto.
+  const ready = act(act(s, { type: 'order.prepare', orderId: a }), { type: 'order.prepare', orderId: b });
+  assert.throws(() => act(ready, { type: 'lot.transfer', lotId: source, quantity: 20, area: 'Cella PROVA 2' }), /che è pronto/);
+  const fromOpen = act(ready, { type: 'lot.transfer', lotId: source, quantity: 4, area: 'Cella PROVA 2' });
+  assert.equal(order(fromOpen, a).lines[0].quantity, 8); assert.equal(order(fromOpen, waiting).lines.length, 2, 'solo l’ordine non pronto');
+  invariants(moved); invariants(fromOpen);
+});
+
+test('scarto e consumo: nello stesso evento l’ordine riprende da un altro lotto libero (+delta con la causa dell’operazione)', () => {
+  for (const kind of ['lot.scrap', 'lot.consume'] as const) {
+    let s = base(10); let id: string;
+    [s, id] = create(s, 'Ordine PROVA', 10);
+    s = act(s, { type: 'lot.receive', lot: { productId: pid(s), code: '261130', expiry: '2027-11-30', area: 'Cella PROVA', quantity: 5 } });
+    const x = lotByCode(s, '261125').id; const y = lotByCode(s, '261130').id;
+    const action: Action = kind === 'lot.scrap'
+      ? { type: 'lot.scrap', lotId: x, quantity: 3, fromBlocked: false, reason: 'Rotti PROVA', responsible: 'Resp' }
+      : { type: 'lot.consume', lotId: x, quantity: 3, reason: 'Assaggi PROVA', responsible: 'Resp' };
+    const next = act(s, action);
+    const o = order(next, id);
+    assert.deepEqual(o.lines.map(l => [l.lotId, l.quantity]), [[x, 7], [y, 3]], kind);
+    assert.equal(orderToProduceTotal(o), 0);
+    assert.deepEqual(o.log!.map(e => [e.lotId, e.delta, e.cause]), [[x, -3, kind], [y, 3, kind]]);
+    assert.match(next.audit.at(-1)!.detail, /tornati «da produrre» 3 CRT[\s\S]*assegnati 3 CRT di PROVA-13 lotto 261130/);
+    assert.equal(next.audit.length, s.audit.length + 1, 'un solo evento');
+    invariants(next);
+  }
+});
+
+test('registro: articolo e lotto restano leggibili anche quando il lotto vuoto va in archivio', () => {
+  let s = base(5); let id: string;
+  [s, id] = create(s, 'Archivio PROVA', 5);
+  s = act(s, { type: 'lot.adjust', lotId: lotByCode(s, '261125').id, delta: -5, reason: 'Trovati zero PROVA', responsible: 'Resp' });
+  const o = order(s, id); assert.deepEqual(o.lines, []);
+  const hot = partition(s, '2026-12-05').hot;
+  assert.equal(hot.lots.length, 0, 'lotto vuoto e non più in righe: va in archivio');
+  assert.deepEqual([o.log![0].productId, o.log![0].lotCode, o.log![0].delta], [pid(s), '261125', -5]);
+  validateState(hot);
 });

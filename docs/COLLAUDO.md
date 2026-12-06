@@ -26,6 +26,7 @@ L'inizializzazione locale con `npm run setup` è stata verificata con compilazio
 | Ordine oltre il disponibile (passo 2, Teo 02/12/2026) | Salvato: il disponibile prenotato, il resto «da produrre» senza lotto e non prenotato; scelta «Parte subito» / «Aspetta tutto» obbligatoria |
 | Lavorazione chiusa con un ordine in attesa | Cartoni assegnati da soli all'ordine (data consigliata più vicina prima), nello stesso evento; mai a un ordine pronto |
 | Blocco o scarto di merce prenotata | Torna «da produrre» nell'ordine (data più lontana prima); con un ordine pronto: rifiuto con «registra prima la partenza oppure Annulla pronto» |
+| Spostamento di merce prenotata fra aree | La prenotazione va con la merce, allo stesso ordine; nessun altro ordine la prende; con un ordine pronto: rifiuto |
 | Prenotazione di lotto scaduto o bloccato | Rifiuto |
 | Trasferimento fra aree | Totale stabilimento invariato |
 | Rettifica sotto il bloccato | Rifiuto |
