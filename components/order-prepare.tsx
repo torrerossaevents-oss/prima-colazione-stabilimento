@@ -27,6 +27,8 @@ export function PrepareForm({ order, exitN, lot, product, diff, onDiff, onAll, o
   const changed = signature !== startSignature;
   const rowOf = (lotId: string) => rows[lotId] ?? { q: '', reason: '' };
   const setRow = (lotId: string, patch: Partial<{ q: string; reason: string }>) => setRows(prev => ({ ...prev, [lotId]: { ...(prev[lotId] ?? { q: '', reason: '' }), ...patch } }));
+  // Prima di ogni uso (anche nel riquadro «arrivati dopo la stampa» del codice del foglio).
+  const label = (lotId: string) => { const l = lot(lotId); const p = product(l?.productId ?? ''); return { code: p?.code ?? '—', name: p?.name ?? 'Articolo non disponibile', lot: l?.code ?? '—', expiry: l?.expiry ? l.expiry.split('-').reverse().join('/') : 'senza scadenza', unit: p?.unit ?? '' }; };
   // Codice del foglio (B7): serve solo se dopo l'ultima partenza l'ordine ha ricevuto o rilasciato merce.
   const [code, setCode] = useState('');
   const lastOut = orderShipments(order).map(sh => sh.at).sort().at(-1) ?? '';
@@ -45,7 +47,6 @@ export function PrepareForm({ order, exitN, lot, product, diff, onDiff, onAll, o
     {!check && <p className="form-help">L’ordine ha ricevuto o rilasciato merce dopo l’ultima partenza: scrivi il codice per sapere se il foglio è ancora giusto.</p>}
   </div> : null;
   const changedNotice = changed ? <div className="notice amber" role="alert"><div><p>L’ordine è cambiato mentre la finestra era aperta. Controlla le righe e il foglio: le quantità già scritte restano, le righe nuove sono vuote.</p></div></div> : null;
-  const label = (lotId: string) => { const l = lot(lotId); const p = product(l?.productId ?? ''); return { code: p?.code ?? '—', name: p?.name ?? 'Articolo non disponibile', lot: l?.code ?? '—', expiry: l?.expiry ? l.expiry.split('-').reverse().join('/') : 'senza scadenza', unit: p?.unit ?? '' }; };
   // Cartoni da togliere dalla pedana: righe ridotte con «non sta sul mezzo», «il cliente ne vuole meno» o «altro».
   const offPallet = open.map(l => { const r = rowOf(l.lotId); const q = Number(r?.q); const residual = l.quantity - l.shipped; return { lotId: l.lotId, less: Number.isFinite(q) && q >= 0 && q < residual ? residual - q : 0, reason: r?.reason }; })
     .filter(x => x.less > 0 && (x.reason === 'mezzo' || x.reason === 'cliente' || x.reason === 'altro'));

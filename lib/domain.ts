@@ -646,9 +646,16 @@ function labelFields(input:ProductInput,previous?:Product):Partial<ProductInput>
  longText('labelDescription','Descrizione in etichetta',160);longText('ingredients','Ingredienti e allergeni',700);longText('storage','Conservazione e uso',250);
  return out;
 }
+/**
+ * Articolo già usato: lotti, lavorazioni o una parte «da produrre» di un ordine attivo (F1, revisione del 07/12/2026).
+ * Un ordine aperto lo richiede per unità e confezionamento: cambiarli cambierebbe in silenzio il senso dell'ordine.
+ */
+export function productReferenced(state:Pick<State,'lots'|'sessions'|'orders'>,product:Pick<Product,'id'|'inUse'>):boolean{
+ return Boolean(product.inUse)||state.lots.some(lot=>lot.productId===product.id)||state.sessions.some(session=>session.productId===product.id)||state.orders.some(order=>activeOrder(order)&&(order.toProduce??[]).some(x=>x.productId===product.id));
+}
 function assertProductUpdateAllowed(state:State,previous:Product,next:ProductInput):void{
- const referenced=previous.inUse||state.lots.some(lot=>lot.productId===previous.id)||state.sessions.some(session=>session.productId===previous.id);
- if(referenced&&(['code','unit','unitsPerBox','kind'] as const).some(key=>previous[key]!==next[key]))fail(`L’articolo ${previous.code} ha lotti o lavorazioni registrati: codice, tipo, unità e confezionamento non possono essere modificati. Puoi aggiornare descrizione, categoria, listini e scorta minima.`);
+ const referenced=productReferenced(state,previous);
+ if(referenced&&(['code','unit','unitsPerBox','kind'] as const).some(key=>previous[key]!==next[key]))fail(`L’articolo ${previous.code} ha lotti o lavorazioni registrati, o una parte da produrre in un ordine aperto: codice, tipo, unità e confezionamento non possono essere modificati. Puoi aggiornare descrizione, categoria, listini e scorta minima.`);
 }
 function date(value:unknown,name:string,allowEmpty=false):string{
  if(allowEmpty&&value==='')return '';
@@ -726,7 +733,16 @@ function ensureArea(state:State,area:string):string{
  */
 export function upgradeState(input:State):State{
  const state=structuredClone(input);
- const used=new Set([...state.lots.map(l=>l.productId),...state.sessions.map(s=>s.productId)]);
+ // Ordini chiusi come partiti con una parte «da produrre» (dal programma di prima, f11112b, dopo la pubblicazione del
+ // «da produrre»): la parte mancante non partirà più con quell'ordine. Diventa un residuo annullato, scritto nel motivo,
+ // invece di rendere non valido l'intero archivio. I saldi non cambiano: il «da produrre» non è mai prenotato.
+ for(const order of state.orders){
+  if(order.status!=='dispatched'||!orderToProduceTotal(order))continue;
+  const note=`Da produrre annullato al caricamento (ordine chiuso dal programma di prima): ${orderToProduceText(state.products,order)}`;
+  order.cancelNote=(order.cancelNote?`${order.cancelNote} · ${note}`:note).slice(0,300);
+  delete order.toProduce;
+ }
+ const used=new Set([...state.lots.map(l=>l.productId),...state.sessions.map(s=>s.productId),...state.orders.filter(activeOrder).flatMap(o=>(o.toProduce??[]).map(x=>x.productId))]);
  for(const product of state.products)if(used.has(product.id))product.inUse=true;
  if(state.lots.length||state.areas)state.areas=knownAreas(state);
  for(const session of state.sessions){session.line??=PRODUCTION_LINE;session.source??='manual';}
@@ -1113,7 +1129,9 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
  const lotName=(lot:Lot)=>{const p=productOf(lot);return `${p.code} lotto ${lot.code}`;};
  const unitOf=(productId:string)=>state.products.find(p=>p.id===productId)?.unit??'';
  const logOrder=(order:Order,lot:Lot,delta:number,pending=false):OrderLogEntry=>{const entry:OrderLogEntry={at:now,lotId:lot.id,delta,cause:action.type,productId:lot.productId,lotCode:lot.code,...(pending?{choicePending:true as const}:{})};order.log=[...(order.log??[]),entry].slice(-ORDER_LOG_MAX);return entry;};
- const addToProduce=(order:Order,productId:string,quantity:number)=>{const list=order.toProduce??=[];const row=list.find(x=>x.productId===productId);if(row)row.quantity+=quantity;else list.push({productId,quantity});};
+ // F1: un articolo con una parte «da produrre» è in uso (unità e confezionamento bloccati) anche se non è mai stato prodotto.
+ const markInUse=(productId:string)=>{const p=state.products.find(x=>x.id===productId);if(p)p.inUse=true;};
+ const addToProduce=(order:Order,productId:string,quantity:number)=>{markInUse(productId);const list=order.toProduce??=[];const row=list.find(x=>x.productId===productId);if(row)row.quantity+=quantity;else list.push({productId,quantity});};
  const assignWaiting=()=>{
   const waiting=state.orders.map((o,i)=>({o,i})).filter(x=>(x.o.status==='reserved'||x.o.status==='partial')&&orderToProduceTotal(x.o)>0)
    .sort((a,b)=>a.o.date&&b.o.date?a.o.date.localeCompare(b.o.date)||a.i-b.i:a.o.date?-1:b.o.date?1:a.i-b.i);
@@ -1339,7 +1357,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
     const p=state.products.find(x=>x.id===line.productId)??fail('Articolo dell’ordine non trovato.');const quantity=number(line.quantity,'Quantità richiesta',1);
     // Passo 2 (D1, Teo 02/12/2026): la parte che manca non blocca l'ordine, diventa «da produrre» senza lotto.
     const plan=allocateFefo(state,p.id,quantity,today,undefined,suggested);
-    if(plan.missing){toProduce.push({productId:p.id,quantity:plan.missing});missingText.push(`${p.code} ${plan.missing} ${p.unit}${plan.excludedByDate?` (altri ${plan.excludedByDate} ${p.unit} scadono prima della data consigliata ${suggested!.split('-').reverse().join('/')})`:''}`);}
+    if(plan.missing){toProduce.push({productId:p.id,quantity:plan.missing});p.inUse=true;missingText.push(`${p.code} ${plan.missing} ${p.unit}${plan.excludedByDate?` (altri ${plan.excludedByDate} ${p.unit} scadono prima della data consigliata ${suggested!.split('-').reverse().join('/')})`:''}`);}
     expanded.push(...plan.lines);if(plan.lines.length)fefo.push(`${p.code} ${plan.lines.map(l=>`lotto ${lotById(l.lotId).code} × ${l.quantity}`).join(', ')}`);
    }else expanded.push(line as {lotId:string;quantity:number});
   }
