@@ -1128,7 +1128,7 @@ fieldset.field > span { margin-bottom: 2px; }
 .modal .notice ul { margin: 4px 0 6px; padding-left: 18px; }
 @media (max-width: 560px) { .prepare-choice { grid-template-columns: minmax(0, 1fr); } }
 @media (pointer: coarse) { .check-label { min-height: 44px; align-items: center; } }
-@media (max-width: 1100px) { .orders-stages { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 1200px) { .orders-stages { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 700px) {
   .orders-stages { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .oc-head { flex-direction: column; } .oc-when { align-items: flex-start; flex-direction: row; }
