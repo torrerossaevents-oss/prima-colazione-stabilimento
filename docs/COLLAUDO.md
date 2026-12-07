@@ -23,10 +23,14 @@ L'inizializzazione locale con `npm run setup` è stata verificata con compilazio
 | Partenza di 20 su 30 | Presenti 130, residuo 10, disponibili 118 |
 | Annullamento del residuo 10 | Presenti 130, prenotati 0, disponibili 128 |
 | Associazione fattura della partenza | Nessuna variazione di giacenza |
-| Prenotazione oltre il disponibile | Rifiuto, anche dopo modifiche concorrenti |
+| Ordine oltre il disponibile (passo 2, Teo 02/12/2026) | Salvato: il disponibile prenotato, il resto «da produrre» senza lotto e non prenotato; scelta «Parte subito» / «Aspetta tutto» obbligatoria |
+| Lavorazione chiusa con un ordine in attesa | Cartoni assegnati da soli all'ordine (data consigliata più vicina prima), nello stesso evento; mai a un ordine pronto |
+| Blocco o scarto di merce prenotata | Torna «da produrre» nell'ordine (data più lontana prima); con un ordine pronto: rifiuto con «registra prima la partenza oppure Annulla pronto» |
+| Spostamento di merce prenotata fra aree | La prenotazione va con la merce, allo stesso ordine; nessun altro ordine la prende; con un ordine pronto: rifiuto |
 | Prenotazione di lotto scaduto o bloccato | Rifiuto |
 | Trasferimento fra aree | Totale stabilimento invariato |
-| Rettifica sotto prenotato + bloccato | Rifiuto |
+| Rettifica sotto il bloccato | Rifiuto |
+| Rettifica sotto il prenotato (trovati meno) | I mancanti tornano «da produrre»; con un ordine pronto: rifiuto |
 | Rettifica senza motivo/responsabile | Rifiuto |
 | Codice produzione sconosciuto | Avvio impedito |
 | Avvio con una lavorazione già attiva | Nessuna seconda sessione |

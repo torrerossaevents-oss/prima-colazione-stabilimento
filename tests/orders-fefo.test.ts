@@ -35,7 +35,9 @@ test('ordine per prodotto: lotti assegnati in automatico e scritti nello storico
   // A second order continues from what is still free: 261105 (5 left), then 261110.
   const o2 = act(o, { type: 'order.create', order: { delivery: 'noi', customer: 'Bar due', destination: 'Via due', date: '2026-11-17', lines: [{ productId: p, quantity: 10 }] } });
   assert.deepEqual(o2.orders[1].lines.map(l => [o2.lots.find(x => x.id === l.lotId)!.code, l.quantity]), [['261105', 5], ['261110', 5]]);
-  assert.throws(() => act(o2, { type: 'order.create', order: { delivery: 'noi', customer: 'X', destination: 'Y', date: '2026-11-17', lines: [{ productId: p, quantity: 36 }] } }), /disponibili solo 35/);
+  // Passo 2 (Teo, 02/12/2026): oltre il disponibile la parte che manca è «da produrre», senza lotto e non prenotata.
+  const o3 = act(o2, { type: 'order.create', order: { delivery: 'noi', customer: 'X', destination: 'Y', date: '2026-11-17', waitAll: true, lines: [{ productId: p, quantity: 36 }] } });
+  assert.equal(o3.orders[2].lines.reduce((t, l) => t + l.quantity, 0), 35); assert.deepEqual(o3.orders[2].toProduce, [{ productId: p, quantity: 1 }]); assert.equal(o3.orders[2].waitAll, true);
 });
 
 test('merce bloccata non viene assegnata; ordine a lotti espliciti ancora possibile', () => {

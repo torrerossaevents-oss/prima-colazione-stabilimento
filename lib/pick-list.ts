@@ -4,7 +4,7 @@
  * cartone, il lotto deciso dal gestionale (FEFO) e le quantità. Nessun cambio a stato, regole o API.
  * Decisione di Teo: «è importante che gli diamo da cercare il lotto che scade prima».
  */
-import { activeOrder, labelExpiryText, labelsFor, lastExitPrepared, nextShipmentNumber, orderDateText, orderShipments, stockIndex, type Lot, type Order, type Session, type State } from './domain.ts';
+import { activeOrder, labelExpiryText, labelsFor, lastExitPrepared, nextShipmentNumber, openOrderLines, orderDateText, orderSheetCode, orderShipments, orderWaitsProduction, stockIndex, type Lot, type Order, type Session, type State } from './domain.ts';
 
 export type PickRow = {
   lotId: string;
@@ -51,7 +51,22 @@ export type LooseTotal = { unit: string; quantity: number };
  * Totali del foglio: righe, cartoni e sciolti SOLO delle righe da preparare. Le righe di lotti scaduti (da non
  * preparare) sono a parte, con la quantità per unità.
  */
-export type PickList = { rows: PickRow[]; totalRows: number; totalCartons: number; loose: LooseTotal[]; expiredRows: number; expired: LooseTotal[]; olderUnassigned: OlderLot[]; exit: PickExit };
+/** Parte «da produrre» dell'ordine (passo 2): articolo e quantità, senza lotto. Sul foglio: «DA PRODURRE – NON PREPARARE». */
+export type PickToProduce = { code: string; name: string; quantity: number; unit: string };
+/**
+ * toProduce: riquadro «DA PRODURRE – NON PREPARARE» (B9); partOnly: intestazione «PARTE SOLO QUESTO» solo con «Parte
+ * subito» scelto davvero (E1; con la scelta ancora da fare no); sheetCode: codice del foglio (B7), stampato sul foglio e sul cartello e salvato nel promemoria di stampa.
+ */
+export type PickList = { rows: PickRow[]; totalRows: number; totalCartons: number; loose: LooseTotal[]; expiredRows: number; expired: LooseTotal[]; olderUnassigned: OlderLot[]; exit: PickExit; toProduce: PickToProduce[]; partOnly: boolean; sheetCode: string };
+/** Righe in più nella testa del foglio: «PARTE SOLO QUESTO» e «RESIDUO – già partiti …» (dall'uscita 2). */
+export const headExtraLines = (list: Pick<PickList, 'partOnly' | 'exit'>) => (list.partOnly ? 1 : 0) + (list.exit.n > 1 && list.exit.previous.length ? 1 : 0);
+/** Codice del foglio come si stampa (B7): «Codice foglio 7KQ3». */
+export const orderSheetCodeText = (list: Pick<PickList, 'sheetCode'>) => `Codice foglio ${list.sheetCode}`;
+/** Intestazione del foglio di un ordine che parte in parte (B9, solo con «Parte subito quello che c'è»). */
+export const PICK_PART_ONLY_TEXT = 'PARTE SOLO QUESTO: il resto è da produrre';
+export const PICK_TO_PRODUCE_TITLE = 'DA PRODURRE – NON PREPARARE';
+/** Righe del riquadro «da produrre» sulla copia dell'ufficio (oltre: «e altri N articoli»). */
+export const PICK_TO_PRODUCE_MAX = 14;
 
 /** Id corto dell'ordine, come sulla scheda dell'ordine. */
 export const shortOrderId = (id: string) => id.slice(0, 8).toUpperCase();
@@ -77,8 +92,8 @@ export function asksCustomer(o: Order): boolean {
   if (o.status !== 'partial') return false;
   return Boolean(lastExitPrepared(o)?.lines.some(l => l.reason === 'cliente' && l.quantity < l.open));
 }
-/** Promemoria di stampa del foglio (solo nel browser): ora, uscita e partenze già registrate allora. */
-export type PickPrinted = { at: string; n: number; docs?: number };
+/** Promemoria di stampa del foglio (solo nel browser): ora, uscita, partenze già registrate allora e codice del foglio (B7). */
+export type PickPrinted = { at: string; n: number; docs?: number; code?: string };
 /** Uscita del foglio: quella del pronto in corso, altrimenti la prossima. */
 export const pickExitNumber = (o: Order) => o.prepared?.n ?? nextShipmentNumber(o);
 /**
@@ -86,12 +101,25 @@ export const pickExitNumber = (o: Order) => o.prepared?.n ?? nextShipmentNumber(
  * con lo stesso riferimento, lo rende superato. Senza `docs` (promemoria di prima) si contano n − 1 partenze.
  */
 export function pickPrintedCurrent(p: PickPrinted | undefined, o: Order): p is PickPrinted {
-  return Boolean(p && p.n === pickExitNumber(o) && (p.docs ?? p.n - 1) === orderShipments(o).length);
+  return Boolean(p && p.n === pickExitNumber(o) && (p.docs ?? p.n - 1) === orderShipments(o).length && pickCodeCurrent(p, o));
+}
+/**
+ * Codice del foglio stampato ancora valido (B7): uguale a quello attuale. Un ordine pronto ha le righe ferme, quindi il
+ * foglio vale. Un promemoria di prima, senza codice, vale finché l'ordine non ha assegnazioni o rilasci nel registro.
+ */
+export function pickCodeCurrent(p: PickPrinted, o: Order): boolean {
+  if (o.status === 'prepared') return true;
+  return p.code === undefined ? !o.log?.length : p.code === orderSheetCode(o);
+}
+/** Foglio della stessa uscita già stampato, ma le righe sono cambiate dopo (assegnazione o rilascio): «Foglio superato: ristampa». */
+export function pickSheetSuperseded(p: PickPrinted | undefined, o: Order): boolean {
+  return Boolean(p && p.n === pickExitNumber(o) && (p.docs ?? p.n - 1) === orderShipments(o).length && !pickCodeCurrent(p, o));
 }
 /** Ordini da preparare per la stampa: prenotati, e residui delle uscite parziali (non quelli «senti il cliente»). */
 export function pickBatch(orders: Order[], tomorrow: string): Order[] {
   const key = (o: Order) => o.date || '9999-12-31';
-  return orders.filter(o => (o.status === 'reserved' || (o.status === 'partial' && !asksCustomer(o))) && (!o.date || o.date <= tomorrow))
+  // Passo 2: niente fogli per gli ordini «in attesa di produzione» (nessuna riga da preparare, oppure «Aspetta tutto»).
+  return orders.filter(o => (o.status === 'reserved' || (o.status === 'partial' && !asksCustomer(o))) && !orderWaitsProduction(o) && openOrderLines(o).length > 0 && (!o.date || o.date <= tomorrow))
     .sort((a, b) => key(a).localeCompare(key(b)) || a.customer.localeCompare(b.customer, 'it'));
 }
 
@@ -241,7 +269,10 @@ export function pickList(state: State, order: Order, today: string): PickList {
       return { productId: l.productId, code: product?.code ?? '—', name: product?.name ?? 'Articolo non disponibile', lot: l.code, expiry: labelExpiryText(l.expiry), area: l.area, quantity: l.quantity, unit, reason: reasons.join('; ') };
     })
     .sort((a, b) => cmp(a.code, b.code) || a.expiry.split('/').reverse().join('-').localeCompare(b.expiry.split('/').reverse().join('-')) || cmp(a.lot, b.lot) || cmp(a.area, b.area));
-  return { rows: done, totalRows: toPrepare.length, totalCartons: toPrepare.reduce((t, r) => t + r.cartons, 0), loose: byUnit(loose), expiredRows: done.length - toPrepare.length, expired: byUnit(expired), olderUnassigned, exit: { n: nextShipmentNumber(order), previous } };
+  const toProduce: PickToProduce[] = (order.toProduce ?? []).map(x => { const p = products.get(x.productId); return { code: p?.code ?? '—', name: p?.name ?? 'Articolo non disponibile', quantity: x.quantity, unit: p?.unit ?? '' }; })
+    .sort((a, b) => cmp(a.code, b.code));
+  return { rows: done, totalRows: toPrepare.length, totalCartons: toPrepare.reduce((t, r) => t + r.cartons, 0), loose: byUnit(loose), expiredRows: done.length - toPrepare.length, expired: byUnit(expired), olderUnassigned, exit: { n: nextShipmentNumber(order), previous },
+    toProduce, partOnly: toProduce.length > 0 && order.waitAll === false, sheetCode: orderSheetCode(order) };
 }
 
 /** Righe per pagina del foglio (A4 verticale, righe ad altezza fissa) e righe sull'ultima pagina, che ha il controllo finale. */
@@ -261,6 +292,26 @@ export function pickPages(count: number, perPage = PICK_ROWS_PER_PAGE, lastPage 
   }
   pages.push(Array.from({ length: remaining }, (_, i) => next + i));
   return pages;
+}
+
+/**
+ * Pagine con il riquadro «da produrre» in fondo (indici ≥ count): occupa `slots` posti riga e non si divide fra due
+ * pagine. Se l'ultima pagina non ha posto, il riquadro va su una pagina sua (con il controllo finale).
+ */
+export function pagesWithBox(count: number, slots: number, perPage: number, lastPage: number): number[][] {
+  const pages = pickPages(count, perPage, lastPage);
+  if (!slots) return pages;
+  const box = Array.from({ length: slots }, (_, i) => count + i);
+  const last = pages[pages.length - 1];
+  if (last.length + slots <= lastPage) last.push(...box); else pages.push(box);
+  return pages;
+}
+/** Altezza (mm) del riquadro «da produrre»: bordi e margini, titolo (16 pt) e una riga per articolo (12 pt). */
+export const toProduceBoxMm = (items: number) => 11 + 5.4 * items;
+/** Posti riga del riquadro «da produrre» (lo spazio riservato nella pagina); il riquadro è alto solo quanto serve. */
+export function toProduceSlots(items: number, rowMm: number, max = Infinity): number {
+  if (!items) return 0;
+  return Math.min(max, Math.ceil(toProduceBoxMm(items) / rowMm));
 }
 
 /** Allegato dell'ufficio diviso per altezza: righe di tabella stimate dalle parole che vanno a capo. */

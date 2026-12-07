@@ -103,10 +103,16 @@ test('rettifica dei cartoni: solo amministrazione, con causale e responsabile, a
   const c = s.sessions[0].corrections![0]; assert.deepEqual([c.before, c.after, c.delta, c.reason, c.responsible, c.actor, c.stockDelta], [54, 56, 2, 'Due cartoni non letti dalla fotocellula', 'Ufficio', 'ufficio@esempio.it', 2]);
   s = act(s, { type: 'production.adjust', sessionId: id, delta: -6, reason: 'Riconteggio in cella', responsible: 'Ufficio' });
   assert.equal(s.sessions[0].cartons, 50); assert.equal(s.lots[0].quantity, 50); assert.equal(s.sessions[0].corrections!.length, 2);
-  // Merce già prenotata non si può togliere con una rettifica di produzione.
+  // Passo 2 (D2b, Teo 02/12/2026): la merce prenotata tolta da una correzione torna «da produrre» nell'ordine.
   s = act(s, { type: 'order.create', order: { delivery: 'noi', customer: 'Cliente prova', destination: 'Destinazione prova', date: '2026-10-03', lines: [{ lotId: s.lots[0].id, quantity: 48 }] } });
-  assert.throws(() => act(s, { type: 'production.adjust', sessionId: id, delta: -5, reason: 'Errore', responsible: 'Ufficio' }), /disponibili/);
-  assert.throws(() => act(s, { type: 'production.adjust', sessionId: id, delta: -51, reason: 'Errore', responsible: 'Ufficio' }), /sotto zero|disponibili/);
+  const less = act(s, { type: 'production.adjust', sessionId: id, delta: -5, reason: 'Errore', responsible: 'Ufficio' });
+  assert.equal(less.lots[0].quantity, 45); assert.equal(less.orders[0].lines[0].quantity, 45); assert.deepEqual(less.orders[0].toProduce, [{ productId: less.lots[0].productId, quantity: 3 }]);
+  // Mai sotto la merce bloccata, e mai da un ordine pronto (B5).
+  const blocked = act(s, { type: 'lot.block', lotId: s.lots[0].id, blocked: 2 });
+  assert.throws(() => act(blocked, { type: 'production.adjust', sessionId: id, delta: -49, reason: 'Errore', responsible: 'Ufficio' }), /non bloccati/);
+  const ready = act(s, { type: 'order.prepare', orderId: s.orders[0].id });
+  assert.throws(() => act(ready, { type: 'production.adjust', sessionId: id, delta: -5, reason: 'Errore', responsible: 'Ufficio' }), /che è pronto: registra prima la partenza oppure «Annulla pronto»/);
+  assert.throws(() => act(s, { type: 'production.adjust', sessionId: id, delta: -51, reason: 'Errore', responsible: 'Ufficio' }), /sotto zero|non bloccati/);
 });
 
 test('campi dell’etichetta: conservati se assenti (import), cancellati se vuoti', () => {

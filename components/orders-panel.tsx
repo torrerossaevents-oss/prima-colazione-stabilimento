@@ -3,19 +3,24 @@
  * Ordini: le fasi in alto (Da preparare → Pronti alla partenza → Consegne parziali → Completati),
  * ogni ordine con i passaggi, le righe (richiesto / partito / da consegnare) e il prossimo passo
  * con il pulsante giusto. Le regole restano quelle del dominio: prenotare non scarica, la partenza
- * con DDT scarica, collegare la fattura non scarica di nuovo.
+ * con DDT scarica, collegare la fattura non scarica di nuovo. Passo 2: la parte «da produrre» (senza lotto), la fase
+ * «In attesa di produzione», la scelta «Aspetta tutto» e il registro delle assegnazioni e dei rilasci.
  */
 import type { ReactNode } from 'react';
-import { Ban, CalendarDays, Check, CircleCheck, ClipboardList, FileText, MapPin, PackageCheck, Plus, Printer, Search, StickyNote, Truck } from 'lucide-react';
-import { addDays, nextShipmentNumber, orderDeliveryText, orderSearchText, orderShipments, preparedOffPallet, preparedReasonText, type Action, type Lot, type Order, type Product } from '../lib/domain';
+import { Ban, CalendarDays, Check, CircleCheck, ClipboardList, Factory, FileText, MapPin, PackageCheck, Plus, Printer, Search, StickyNote, Truck } from 'lucide-react';
+import { addDays, nextShipmentNumber, openOrderLines, ORDER_LOG_CAUSES, orderChoicePending, orderDeliveryText, orderSearchText, orderShipments, orderToProduceTotal, orderWaitsProduction, preparedOffPallet, preparedReasonText, type Action, type Lot, type Order, type Product } from '../lib/domain';
 import { compareClosed, compareOrders } from '../lib/order-head';
 
-export type OrderFilter = 'open' | 'reserved' | 'prepared' | 'partial' | 'closed' | 'all';
+export type OrderFilter = 'open' | 'reserved' | 'prepared' | 'partial' | 'waiting' | 'closed' | 'all';
 /**
  * onPrepare apre la finestra «Segna pronto – Uscita n»; onPickSheet / onSign: stampa del foglio di preparazione e del
  * cartello (solo lettura, anche per il laboratorio); printed: ultima stampa del foglio in questo browser, con l'uscita.
  */
-type Common = { today: string; product: (id: string) => Product | undefined; can: (type: Action['type']) => boolean; disabled: boolean; onPrepare: (orderId: string) => void; onOpen: (type: 'dispatch' | 'document' | 'cancel' | 'unprepare', orderId: string) => void; onPickSheet?: (orderId: string) => void; onSign?: (orderId: string) => void; printed?: (orderId: string) => { at: string; n: number } | undefined };
+type Common = { today: string; product: (id: string) => Product | undefined; can: (type: Action['type']) => boolean; disabled: boolean; onPrepare: (orderId: string) => void; onOpen: (type: 'dispatch' | 'document' | 'cancel' | 'unprepare', orderId: string) => void; onPickSheet?: (orderId: string) => void; onSign?: (orderId: string) => void; printed?: (orderId: string) => { at: string; n: number } | undefined;
+  /** Foglio della stessa uscita già stampato ma superato (codice cambiato, B7). */
+  superseded?: (orderId: string) => boolean;
+  /** Scelta E1 dalla scheda (solo amministrazione). */
+  onWaitAll?: (orderId: string, waitAll: boolean) => void };
 const printedText = (iso: string) => new Intl.DateTimeFormat('it-IT', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Rome' }).format(new Date(iso)).replace(', ', ' alle ');
 
 const n = (v: number) => new Intl.NumberFormat('it-IT').format(v);
@@ -28,6 +33,7 @@ const timeText = (iso: string) => new Intl.DateTimeFormat('it-IT', { hour: '2-di
 function due(o: Order, today: string): { label: string; tone: string } {
   if (o.status === 'dispatched') return { label: 'Consegnato', tone: 'gray' };
   if (o.status === 'cancelled') return { label: 'Annullato', tone: 'gray' };
+  if (orderWaitsProduction(o)) return { label: 'In attesa di produzione', tone: 'blue' };
   // Data consigliata facoltativa (Teo, 02/12/2026): senza data niente «in ritardo», decide il magazziniere.
   // Uscite parziali: con almeno un'uscita registrata conta da quando c'è il residuo.
   const first = orderShipments(o)[0];
@@ -52,9 +58,11 @@ function steps(o: Order): ('done' | 'current' | 'todo' | 'stopped')[] {
   }
 }
 
-export function OrderCard({ order: o, lots, today, product, can, disabled, onPrepare, onOpen, onPickSheet, onSign, printed }: Common & { order: Order; lots: (id: string) => Lot | undefined }) {
+export function OrderCard({ order: o, lots, today, product, can, disabled, onPrepare, onOpen, onPickSheet, onSign, printed, superseded, onWaitAll }: Common & { order: Order; lots: (id: string) => Lot | undefined }) {
   const d = due(o, today); const state = steps(o);
-  const requested = o.lines.reduce((t, l) => t + l.quantity, 0); const shipped = o.lines.reduce((t, l) => t + l.shipped, 0);
+  // Passo 2: richiesti = righe con lotto + «da produrre» (senza lotto, non prenotato).
+  const toProduce = orderToProduceTotal(o); const waiting = orderWaitsProduction(o);
+  const requested = o.lines.reduce((t, l) => t + l.quantity, 0) + toProduce; const shipped = o.lines.reduce((t, l) => t + l.shipped, 0);
   const anyShipped = shipped > 0; const isOpen = active(o);
   // Conti della scheda: richiesti = partiti + pronti + da preparare (+ annullati).
   const residual = o.lines.reduce((t, l) => t + l.quantity - l.shipped, 0);
@@ -67,10 +75,12 @@ export function OrderCard({ order: o, lots, today, product, can, disabled, onPre
   const sentOf = (sh: (typeof shipments)[number]) => sh.quantities.reduce((t, q) => t + q.quantity, 0);
   const readyOf = (sh: (typeof shipments)[number]) => (sh.prepared?.lines ?? []).reduce((t, l) => t + l.quantity, 0);
   const sheet = printed?.(o.id);
-  const prepareButton = can('order.prepare') ? <button className="button primary" disabled={disabled} onClick={() => onPrepare(o.id)}><Check size={16}/>Segna pronto</button> : undefined;
+  const nothingToPrepare = !openOrderLines(o).length;
+  const prepareButton = can('order.prepare') && !nothingToPrepare ? <button className="button primary" disabled={disabled} onClick={() => onPrepare(o.id)}><Check size={16}/>Segna pronto</button> : undefined;
   const next: { text: string; action?: ReactNode } = (() => {
+    if (waiting) return { text: `In attesa di produzione: la merce valida che entra (lavorazione chiusa, entrata, inventario, sblocco) va a questo ordine da sola, prima agli ordini con la data consigliata più vicina.${o.waitAll ? ' Il cliente aspetta tutto: il foglio si stampa quando c’è tutto.' : ''}`, action: o.waitAll && !nothingToPrepare ? prepareButton : undefined };
     if (o.status === 'reserved') return { text: 'Prepara la merce del foglio e segna pronto con le quantità vere. La giacenza fisica non cambia.', action: prepareButton };
-    if (o.status === 'prepared') return { text: 'Quando la merce è uscita davvero, registra la partenza con il numero del documento (FT o DDT): scarica il magazzino.', action: can('order.dispatch') ? <button className="button primary" disabled={disabled} onClick={() => onOpen('dispatch', o.id)}><Truck size={16}/>Registra partenza</button> : undefined };
+    if (o.status === 'prepared') return { text: `Quando la merce è uscita davvero, registra la partenza con il numero del documento (FT o DDT): scarica il magazzino.${toProduce ? ' Ordine pronto: finché non parte, la merce che arriva non va a questo ordine. Dopo la partenza il residuo prende la merce libera.' : ''}`, action: can('order.dispatch') ? <button className="button primary" disabled={disabled} onClick={() => onOpen('dispatch', o.id)}><Truck size={16}/>Registra partenza</button> : undefined };
     if (o.status === 'partial') return { text: `Partiti ${n(shipped)} su ${n(requested)}. Stampa il foglio del residuo (USCITA ${exitN}), poi segna pronto.`, action: prepareButton };
     if (o.status === 'dispatched') return { text: state[3] === 'done' ? 'Ordine completato e documentato.' : 'Ordine consegnato. Se vuoi, collega la fattura: non scarica di nuovo la merce.' };
     return { text: anyShipped ? 'Residuo annullato: le quantità partite restano nello storico.' : 'Ordine annullato: la merce prenotata è tornata disponibile.' };
@@ -90,9 +100,21 @@ export function OrderCard({ order: o, lots, today, product, can, disabled, onPre
         <td className="num nowrap">{n(l.quantity)} {p?.unit}</td>
         <td className="num nowrap">{l.shipped ? `${n(l.shipped)} ${p?.unit ?? ''}` : '—'}</td>
         <td className="num nowrap">{rest > 0 ? <span className="oc-rest">{n(rest)} {p?.unit}</span> : isOpen ? <CircleCheck size={16} aria-label="completo"/> : '—'}</td>
+      </tr>; })}
+      {(o.toProduce ?? []).map(x => { const p = product(x.productId); return <tr key={'tp' + x.productId} className="oc-produce">
+        <td>{p ? <>{p.name}<span className="cell-sub">{p.code}</span></> : 'Articolo non disponibile'}</td>
+        <td className="nowrap">da produrre<span className="cell-sub">senza lotto, non prenotato</span></td>
+        <td className="num nowrap">{n(x.quantity)} {p?.unit}</td>
+        <td className="num nowrap">—</td>
+        <td className="num nowrap">{isOpen ? <span className="oc-rest">{n(x.quantity)} {p?.unit}</span> : '—'}</td>
       </tr>; })}</tbody>
     </table></div>
-    <p className="oc-counts">Richiesti {n(requested)} · partiti {n(shipped)} · pronti {n(ready)} · da preparare {n(isOpen ? residual - ready : 0)}{o.status === 'cancelled' && residual ? ` · annullati ${n(residual)}` : ''}{o.cancelNote ? ` (${o.cancelNote})` : ''}</p>
+    <p className="oc-counts">Richiesti {n(requested)} · partiti {n(shipped)} · pronti {n(ready)} · da preparare {n(isOpen ? residual - ready : 0)}{isOpen && toProduce ? ` · da produrre ${n(toProduce)}` : ''}{o.status === 'cancelled' && residual + toProduce ? ` · annullati ${n(residual + toProduce)}${toProduce ? ` (di cui ${n(toProduce)} da produrre)` : ''}` : ''}{o.cancelNote ? ` (${o.cancelNote})` : ''}</p>
+    {isOpen && toProduce > 0 && (orderChoicePending(o)
+      // Scelta mai fatta (la parte da produrre è arrivata con un rilascio): si chiede, con i due pulsanti.
+      ? <p className="oc-wait-choice">Il cliente non ha ancora scelto: parte subito quello che c’è o aspetta tutto?{onWaitAll && can('order.waitAll') && <><button type="button" className="button secondary small" disabled={disabled} onClick={() => onWaitAll(o.id, false)}>Parte subito quello che c’è</button><button type="button" className="button secondary small" disabled={disabled} onClick={() => onWaitAll(o.id, true)}>Aspetta tutto</button></>}</p>
+      : <p className="oc-wait-choice">{o.waitAll === true ? 'Il cliente aspetta tutto.' : 'Parte subito quello che c’è; il resto quando è prodotto.'}{onWaitAll && can('order.waitAll') && <button type="button" className="button ghost small" disabled={disabled} onClick={() => onWaitAll(o.id, o.waitAll !== true)}>{o.waitAll === true ? 'Cambia: parte subito quello che c’è' : 'Cambia: aspetta tutto'}</button>}</p>)}
+    {(o.log ?? []).length > 0 && <details className="oc-log"><summary>Registro dell’ordine: assegnazioni e rilasci ({n(o.log!.length)})</summary><ul>{[...o.log!].reverse().map((e, i) => { const lot = lots(e.lotId); const p = product(e.productId ?? lot?.productId ?? ''); const moved = e.cause === 'lot.transfer'; return <li key={i}>{dayText(e.at)} {timeText(e.at)} · {moved ? (e.delta > 0 ? 'prenotazione spostata qui:' : 'prenotazione spostata via:') : e.delta > 0 ? 'assegnati' : 'tornati da produrre'} {n(Math.abs(e.delta))} {p?.unit ?? ''} {p?.code ?? ''} lotto {e.lotCode ?? lot?.code ?? '(archiviato)'}{lot ? ` (${lot.area})` : ''} · {ORDER_LOG_CAUSES[e.cause] ?? e.cause}{e.choicePending ? ' (scelta del cliente da fare)' : ''}</li>; })}</ul></details>}
     {o.status === 'prepared' && <div className="oc-ready" role="note">
       <p className="oc-ready-title">Pronto per l’uscita {exitN}{o.prepared ? ` alle ${timeText(o.prepared.at)}` : ''}</p>
       {o.prepared ? <ul>{o.prepared.lines.filter(l => l.quantity > 0).map(l => { const lot = lots(l.lotId); const p = product(lot?.productId ?? ''); return <li key={l.lotId}>{p?.code} · {p?.name} · lotto {lot?.code}{lot?.expiry ? ` · scad. ${lot.expiry.split('-').reverse().join('/')}` : ''} · <span className="nowrap">{n(l.quantity)} {p?.unit}</span></li>; })}
@@ -108,12 +130,13 @@ export function OrderCard({ order: o, lots, today, product, can, disabled, onPre
     {!shipments.length && o.documents.length > 0 && <ul className="oc-docs">{o.documents.map((doc, i) => <li key={i}><FileText size={14} aria-hidden="true"/>Documento collegato: {doc.reference}</li>)}</ul>}
     <footer className="oc-foot">
       {isOpen && sheet && sheet.n === exitN && <p className="oc-printed">Foglio USCITA {sheet.n} mandato in stampa il {printedText(sheet.at)}</p>}
-      <p className="oc-next"><span className="oc-next-label">Prossimo passo</span>{next.text}{!next.action && isOpen && <span className="oc-wait"> In attesa dell’amministrazione.</span>}</p>
+      {isOpen && o.status !== 'prepared' && superseded?.(o.id) && <p className="oc-printed oc-superseded">Foglio superato: ristampa. Le righe sono cambiate dopo la stampa (merce assegnata o tornata da produrre).</p>}
+      <p className="oc-next"><span className="oc-next-label">Prossimo passo</span>{next.text}{!next.action && isOpen && !waiting && <span className="oc-wait"> In attesa dell’amministrazione.</span>}</p>
       <div className="oc-actions">
         {next.action}
         {o.status === 'prepared' && can('order.unprepare') && <button className="button secondary" disabled={disabled} onClick={() => onOpen('unprepare', o.id)}>Annulla pronto</button>}
-        {isOpen && onPickSheet && <button className="button secondary" onClick={() => onPickSheet(o.id)}><Printer size={16}/>Foglio di preparazione</button>}
-        {isOpen && onSign && <button className="button secondary" onClick={() => onSign(o.id)}><StickyNote size={16}/>Stampa cartello ordine</button>}
+        {isOpen && !nothingToPrepare && onPickSheet && <button className="button secondary" onClick={() => onPickSheet(o.id)}><Printer size={16}/>Foglio di preparazione</button>}
+        {isOpen && !nothingToPrepare && onSign && <button className="button secondary" onClick={() => onSign(o.id)}><StickyNote size={16}/>Stampa cartello ordine</button>}
         {anyShipped && can('order.document') && <button className="button secondary" disabled={disabled} onClick={() => onOpen('document', o.id)}><FileText size={16}/>Collega documento</button>}
         {isOpen && can('order.cancel') && <button className="button ghost" disabled={disabled} onClick={() => onOpen('cancel', o.id)}>{o.status === 'prepared' ? 'Annulla tutto' : anyShipped ? 'Annulla il residuo' : 'Annulla l’ordine'}</button>}
       </div>
@@ -127,7 +150,8 @@ export default function OrdersPanel(props: Common & { orders: Order[]; lots: (id
   const visible = orders.filter(o => !words || `${orderSearchText(o)} ${o.id.slice(0, 8)} ${o.documents.map(d => d.reference).join(' ')}`.toLowerCase().includes(words));
   const count = (f: OrderFilter) => visible.filter(o => match(o, f)).length;
   const late = visible.filter(o => active(o) && o.date !== undefined && o.date < today).length;
-  function match(o: Order, f: OrderFilter) { return f === 'all' || (f === 'open' ? active(o) : f === 'closed' ? !active(o) : o.status === f); }
+  // Passo 2 (B11): «In attesa di produzione» è una fase a sé, tolta da «Da preparare» e «Consegne parziali».
+  function match(o: Order, f: OrderFilter) { return f === 'all' || (f === 'open' ? active(o) : f === 'closed' ? !active(o) : f === 'waiting' ? orderWaitsProduction(o) : o.status === f && !orderWaitsProduction(o)); }
   // Aperti: prima con la data consigliata, per data; senza data in fondo. Completati: il chiuso più di recente prima.
   const byDate = compareOrders(orders);
   const byClosing = compareClosed(orders);
@@ -136,10 +160,11 @@ export default function OrdersPanel(props: Common & { orders: Order[]; lots: (id
     ['reserved', 'Da preparare', 'merce prenotata, da preparare', ClipboardList],
     ['prepared', 'Pronti alla partenza', 'aspettano il DDT', PackageCheck],
     ['partial', 'Consegne parziali', 'residuo: foglio e pronto per l’uscita successiva', Truck],
+    ['waiting', 'In attesa di produzione', 'la merce da produrre arriva da sola', Factory],
     ['closed', 'Completati', 'consegnati o annullati', CircleCheck],
   ];
   const sections: [string, Order[]][] = filter === 'open'
-    ? stages.slice(0, 3).map(([f, label]) => [label, visible.filter(o => o.status === f).sort(byDate)] as [string, Order[]]).filter(([, list]) => list.length)
+    ? stages.slice(0, 4).map(([f, label]) => [label, visible.filter(o => match(o, f)).sort(byDate)] as [string, Order[]]).filter(([, list]) => list.length)
     : [['', visible.filter(o => match(o, filter)).sort(filter === 'closed' ? byClosing : byDate)]];
   return <div className="orders">
     <div className="orders-stages" role="group" aria-label="Fasi degli ordini">
@@ -152,7 +177,7 @@ export default function OrdersPanel(props: Common & { orders: Order[]; lots: (id
       <div className="order-list">{list.map(card)}</div>
     </section>) : <section className="panel"><div className="empty-state"><div className="empty-icon"><Truck size={27}/></div><h3>{orders.length ? 'Nessun ordine in questa fase' : onNew ? 'Registra il primo ordine' : 'Nessun ordine da preparare'}</h3><p>{orders.length ? (words ? 'Nessun ordine corrisponde alla ricerca.' : 'Scegli un’altra fase qui sopra.') : onNew ? 'Prenota la merce per un cliente, preparala e registra la partenza con il DDT. Puoi gestire anche consegne parziali.' : 'Gli ordini inseriti dall’amministrazione compariranno qui, pronti da preparare e far partire.'}</p>{!orders.length && onNew && <button className="button primary" disabled={props.disabled} onClick={onNew}><Plus size={17}/>Nuovo ordine</button>}</div></section>}
     {archived}
-    <div className="notice blue" style={{ marginTop: 16 }}><FileText size={20}/><div><b>Come funziona</b><p>1. La prenotazione tiene da parte la merce: il magazzino non cambia. 2. «Segna pronto» quando è preparata. 3. La partenza con il documento (FT o DDT) scarica il magazzino. 4. Collegare la fattura non scarica di nuovo. Ogni uscita ha il suo foglio e il suo pronto; se il cliente non vuole il resto, prima la partenza e poi «Annulla il residuo».</p></div></div>
+    <div className="notice blue" style={{ marginTop: 16 }}><FileText size={20}/><div><b>Come funziona</b><p>1. La prenotazione tiene da parte la merce: il magazzino non cambia. 2. «Segna pronto» quando è preparata. 3. La partenza con il documento (FT o DDT) scarica il magazzino. 4. Collegare la fattura non scarica di nuovo. Ogni uscita ha il suo foglio e il suo pronto; se il cliente non vuole il resto, prima la partenza e poi «Annulla il residuo». La parte che manca resta «da produrre»: la merce valida che entra va agli ordini da sola, mai a quelli pronti.</p></div></div>
   </div>;
 }
 

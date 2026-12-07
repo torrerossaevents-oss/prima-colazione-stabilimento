@@ -27,8 +27,8 @@ Dal 9 novembre 2026 il catalogo prevede anche categoria commerciale e tre listin
 | Partenza parziale | Conserva il residuo da consegnare |
 | Annullamento del residuo | Libera soltanto la quantità non partita |
 | Associazione della fattura successiva | Collega il documento, senza nuovo scarico |
-| Trasferimento fra aree | Mantiene il totale dello stabilimento |
-| Blocco | Rende indisponibile una quantità che non è già prenotata |
+| Trasferimento fra aree | Mantiene il totale dello stabilimento; la merce prenotata porta con sé la prenotazione (dal 06/12/2026, mai quella di un ordine pronto) |
+| Blocco | Rende indisponibile una quantità; se era prenotata torna «da produrre» negli ordini non pronti (D2b, Teo 02/12/2026), con un ordine pronto è rifiutato |
 | Rettifica | Varia il fisico con motivo, responsabile e traccia storica |
 
 La merce preparata ma non partita è ancora fisicamente presente. Una fattura arrivata prima della merce non genera una ricezione. Il riferimento documento non equivale all'emissione o alla conservazione fiscale del documento.
@@ -51,7 +51,7 @@ Il conteggio è distinto dalla quantità buona. Regola concordata il 14/11/2026:
 
 ## Ordini e controlli
 
-Un ordine collega destinazione, data e righe riferite a lotti disponibili. Le quantità prenotate non possono superare il disponibile. La preparazione e la consegna sono passaggi diversi. Il residuo resta visibile in caso di partenza parziale.
+Un ordine collega destinazione, data e righe riferite a lotti disponibili. Le quantità prenotate non possono superare il disponibile. Dal 06/12/2026 (passo 2, decisioni di Teo del 02/12/2026) un ordine oltre il disponibile si salva: la parte che manca resta «da produrre», senza lotto e non prenotata, con la scelta obbligatoria «Parte subito quello che c'è» o «Aspetta tutto» (03/12/2026). La merce valida che entra va da sola agli ordini in attesa, prima quelli con la data consigliata più vicina; la merce prenotata che si blocca, si rettifica, si scarta, si consuma o si corregge in meno torna «da produrre», mai negli ordini pronti; quella che si sposta fra aree porta con sé la prenotazione. La preparazione e la consegna sono passaggi diversi. Il residuo resta visibile in caso di partenza parziale.
 
 Le modifiche contemporanee devono produrre un conflitto comprensibile, non una sovrascrittura silenziosa. Un reinvio con lo stesso identificativo non deve ripetere un movimento già registrato.
 

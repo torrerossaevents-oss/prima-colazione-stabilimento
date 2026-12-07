@@ -246,8 +246,11 @@ test('con la data consigliata: escluso il lotto che scade il giorno prima, inclu
   assert.deepEqual(codesOf(next), ['L-GIORNO']);
   assert.equal(next.orders.at(-1)!.date, '2026-12-10');
   assert.match(next.audit.at(-1)!.detail, /Data consigliata 10\/12\/2026/);
-  assert.throws(() => act(s, { type: 'order.create', order: { customer: 'Bar PROVA', delivery: 'ritira', date: '2026-12-10', lines: [{ productId, quantity: 6 }] } }),
-    /disponibili solo 5 CRT \(esclusi scaduti, bloccati e prenotati; altri 5 CRT scadono prima della data consigliata 10\/12\/2026\)/);
+  // Passo 2: oltre il disponibile l'ordine si salva con la parte che manca «da produrre» (anche quella che scade prima).
+  assert.throws(() => act(s, { type: 'order.create', order: { customer: 'Bar PROVA', delivery: 'ritira', date: '2026-12-10', lines: [{ productId, quantity: 6 }] } }), /Parte subito quello che c’è/);
+  const over = act(s, { type: 'order.create', order: { customer: 'Bar PROVA', delivery: 'ritira', date: '2026-12-10', waitAll: false, lines: [{ productId, quantity: 6 }] } });
+  assert.deepEqual(codesOf(over), ['L-GIORNO']); assert.deepEqual(over.orders.at(-1)!.toProduce, [{ productId, quantity: 1 }]);
+  assert.match(over.audit.at(-1)!.detail, /Da produrre \(senza lotto, non prenotato\): T02 1 CRT \(altri 5 CRT scadono prima della data consigliata 10\/12\/2026\)/);
   // Un lotto senza scadenza vale sempre.
   let pack = act(s, { type: 'product.add', product: { code: 'IMB-PROVA', name: 'Vassoio PROVA', kind: 'packaging', unit: 'PZ', unitsPerBox: 1, minStock: 0 } });
   const packId = pack.products.find(p => p.code === 'IMB-PROVA')!.id;

@@ -1,7 +1,7 @@
 /** Uscite parziali (metodo approvato da Teo il 02/12/2026): pronto con le quantità, partenza dal pronto, annulla pronto. Solo dati PROVA. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyAction, initialState, nextShipmentNumber, orderShipments, preparedMissing, preparedOffPallet, reservedForLot, validateState, type Action, type Order, type State } from '../lib/domain.ts';
+import { applyAction, initialState, nextShipmentNumber, orderShipments, orderToProduceTotal, preparedMissing, preparedOffPallet, reservedForLot, validateState, type Action, type Order, type State } from '../lib/domain.ts';
 import { orderRow, archiveNeeds, partition } from '../lib/archive.ts';
 import { asksCustomer, cellResidualText, pickBatch, pickList, pickPrintedCurrent, pickResidualText, pickRowLayout } from '../lib/pick-list.ts';
 import { buildTrialState } from '../lib/trial.ts';
@@ -260,15 +260,16 @@ test('annulla su un ordine pronto: libera anche il pronto, i partiti restano', (
   assert.equal(order(plain, f.id).cancelNote, undefined);
 });
 
-test('trovati meno: la rettifica sotto il residuo prenotato è rifiutata finché il residuo è aperto', () => {
+test('trovati meno (B13): la rettifica sotto il residuo prenotato passa e i mancanti tornano «da produrre»', () => {
   const f = fixture(); let s = f.s;
   s = act(s, { type: 'order.prepare', orderId: f.id, lines: [{ lotId: f.l11, quantity: 40 }, { lotId: f.l12, quantity: 17, reason: 'mancano' }, { lotId: f.l13, quantity: 30 }] });
   s = act(s, { type: 'order.dispatch', orderId: f.id, documentRef: 'FT PROVA 12' });
   assert.equal(stock(s, f.l12), 3); assert.equal(reservedForLot(s, f.l12), 3);
-  assert.throws(() => act(s, { type: 'lot.adjust', lotId: f.l12, delta: -3, reason: 'non trovati (prova)', responsible: 'Prova' }));
-  s = act(s, { type: 'order.cancel', orderId: f.id, reason: 'Prodotto non più disponibile' });
   s = act(s, { type: 'lot.adjust', lotId: f.l12, delta: -3, reason: 'non trovati (prova)', responsible: 'Prova' });
-  assert.equal(stock(s, f.l12), 0);
+  assert.equal(stock(s, f.l12), 0); assert.equal(reservedForLot(s, f.l12), 0);
+  const o = order(s, f.id); assert.equal(o.status, 'partial'); assert.equal(orderToProduceTotal(o), 3);
+  assert.deepEqual(o.log!.map(e => [e.lotId, e.delta, e.cause]), [[f.l12, -3, 'lot.adjust']]);
+  assert.match(s.audit.at(-1)!.detail, /tornati «da produrre» 3/);
   // Con un lotto più grande la stessa rettifica passa già oggi.
   const big = fixture(30); let b = big.s;
   b = act(b, { type: 'order.prepare', orderId: big.id, lines: [{ lotId: big.l11, quantity: 40 }, { lotId: big.l12, quantity: 17, reason: 'mancano' }, { lotId: big.l13, quantity: 30 }] });

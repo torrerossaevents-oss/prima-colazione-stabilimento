@@ -14,6 +14,10 @@
  *   quantità non escono dalla colonna, o mostrano «…» con il testo intero ripetuto nella riga.
  * - uscite parziali: un ordine di 16 righe dopo l'uscita 1 (tutte le righe con un residuo), foglio dell'uscita 2 con
  *   «USCITA 2» e la riga «RESIDUO» in tutte e due le copie, con la stessa prova di altezza.
+ * - passo 2 «da produrre»: ordine di 11 righe con due articoli da produrre e «Parte subito»: riquadro «DA PRODURRE – NON
+ *   PREPARARE» in fondo (posti riga interi, mai diviso fra due pagine), «PARTE SOLO QUESTO» in testa e «Codice foglio».
+ * - uscita 2 di un ordine «Parte subito» con da produrre: «PARTE SOLO QUESTO» e «RESIDUO» su due righe della testa
+ *   (una riga in meno per pagina nelle due copie).
  * Uso: npm run dev (altro terminale, database locale nuovo), poi: node tests/ui/foglio-stampa.mjs http://localhost:5173 [cartella]
  * Non fa parte di `npm test`. Gli esempi in docs/esempi/ vengono da qui (carattere del sito). Esce con errore se
  * qualcosa non sta nella pagina.
@@ -91,6 +95,19 @@ const lotId = code => s.state.lots.find(l => l.code === code).id;
 // Da preparare: T11 261130 ×5 e T12 261201, 261210, 261220 ×5 (20 cartoni; 6 righe, l'ultima pagina ne ha 2).
 // Scaduti: T11 ×5 e T12 ×10 (15 CRT, non si preparano).
 await post({ type: 'order.create', order: { customer: 'Cliente scaduto PROVA', delivery: 'noi', deliveryAddress: 'Via Scaduta 1 (prova)', date: day(1), lines: [{ lotId: lotId('LOTTO-PROVA-123'), quantity: 5 }, { lotId: lotId('261130'), quantity: 5 }, { lotId: lotId('261105'), quantity: 10 }, { lotId: lotId('261201'), quantity: 5 }, { lotId: lotId('261210'), quantity: 5 }, { lotId: lotId('261220'), quantity: 5 }] } });
+// Passo 2: ordine di 11 righe con due articoli da produrre e «Parte subito»: riquadro «DA PRODURRE – NON PREPARARE» nei
+// posti riga in fondo (non si divide fra due pagine), «PARTE SOLO QUESTO» in testa e il codice del foglio nelle due copie.
+await post({ type: 'product.add', product: { code: 'T13', name: 'Treccia da produrre PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
+await post({ type: 'product.add', product: { code: 'T14/PROVA', name: 'Girella da produrre PROVA con un nome lungo per provare la riga del riquadro', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
+s = await api();
+{ const byCodeP = c => s.state.products.find(p => p.code === c).id;
+  await post({ type: 'order.create', order: { customer: 'Cliente da produrre PROVA', delivery: 'noi', deliveryAddress: 'Via da Produrre 13 (prova)', date: day(1), waitAll: false, lines: [...all.slice(0, 11).map(l => ({ lotId: l.lotId, quantity: 1 })), { productId: byCodeP('T13'), quantity: 12 }, { productId: byCodeP('T14/PROVA'), quantity: 3 }] } }); }
+// Uscita 2 di un ordine «Parte subito» con da produrre: «PARTE SOLO QUESTO» e «RESIDUO» su due righe della testa.
+{ const byCodeP = c => s.state.products.find(p => p.code === c).id;
+  await post({ type: 'order.create', order: { customer: 'Cliente uscita 2 da produrre PROVA', delivery: 'noi', deliveryAddress: 'Via del Secondo Giro 2 (prova)', date: day(1), waitAll: false, lines: [...all.slice(13, 26).map(l => ({ lotId: l.lotId, quantity: 1 })), { productId: byCodeP('T13'), quantity: 2 }] } });
+  const o = (await api()).state.orders.find(x => x.customer === 'Cliente uscita 2 da produrre PROVA');
+  await post({ type: 'order.prepare', orderId: o.id, lines: o.lines.map((l, i) => ({ lotId: l.lotId, quantity: i < 7 ? 1 : 0, ...(i < 7 ? {} : { reason: 'mancano' }) })) });
+  await post({ type: 'order.dispatch', orderId: o.id, documentRef: 'DDT PROVA 2026/000777 uscita 1' }); }
 s = await api();
 console.log('ordini', s.state.orders.map(o => `${o.customer}: ${o.lines.length}`).join(' | '));
 
@@ -158,7 +175,7 @@ async function sheet(font, name, size, shots, extra = []) {
   const cell = (await page.locator('.pick-print .cell-page').allInnerTexts()).join('\n');
   const cellPages = await page.locator('.pick-print .cell-page').count();
   // Consegna o ritiro (PR 51); l'ordine di 1 riga è senza data; T10 con due titoli nella copia dell'ufficio.
-  const expect = { [BIG]: ['CONSEGNIAMO NOI', 'Via dell’Esempio 10', 'titolo non certo: '], 2: ['RITIRA IL CLIENTE'], 1: ['Senza data'] }[size] ?? [];
+  const expect = { [BIG]: ['CONSEGNIAMO NOI', 'Via dell’Esempio 10', 'titolo non certo: '], 2: ['RITIRA IL CLIENTE'], 1: ['Senza data'], 13: ['DA PRODURRE – NON PREPARARE', 'PARTE SOLO QUESTO: il resto è da produrre', 'T13 · Treccia da produrre PROVA: 12 CRT', 'T14/PROVA', 'Codice foglio '] }[size] ?? [];
   for (const t of expect) if (!text.includes(t)) failures.push(`ordine di ${size} righe: manca «${t}»`);
   // COPIA CELLA semplice: 14 righe per pagina, «pag.» solo con più pagine, niente controllo finale né frasi lunghe.
   if (cellPages !== Math.ceil(size / 14)) failures.push(`ordine di ${size} righe: ${cellPages} pagine nella copia della cella`);
@@ -190,6 +207,8 @@ for (const [f, font] of FONTS.entries()) {
   await sheet(font, `Cliente ${BIG} righe PROVA`, BIG, samples && (labels => [[0, 'foglio-cella-30-righe-pag1-PROVA.png'], [cellLast(labels), 'foglio-cella-30-righe-ultima-PROVA.png'], [cellLast(labels) + 1, 'foglio-ufficio-pag1-PROVA.png'], [labels.length - 1, 'foglio-ufficio-ultima-PROVA.png']]));
   await sheet(font, 'Cliente 8 righe PROVA', 8, samples && (() => [[0, 'foglio-cella-8-righe-PROVA.png']]));
   for (const size of [1, 2, 3, 5, 6, 14, 16]) await sheet(font, `Cliente ${size} righe PROVA`, size);
+  await sheet(font, 'Cliente da produrre PROVA', 13, samples && (labels => [[0, 'foglio-cella-da-produrre-PROVA.png'], [labels.length - 1, 'foglio-ufficio-da-produrre-ultima-PROVA.png']]), ['DA PRODURRE – NON PREPARARE', 'PARTE SOLO QUESTO: il resto è da produrre', 'Codice foglio ']);
+  await sheet(font, 'Cliente uscita 2 da produrre PROVA', 6, samples && (labels => [[0, 'foglio-cella-uscita-2-da-produrre-PROVA.png'], [labels.findIndex(x => x.startsWith('COPIA UFFICIO')), 'foglio-ufficio-uscita-2-da-produrre-PROVA.png']]), ['USCITA 2', 'PARTE SOLO QUESTO: il resto è da produrre', 'RESIDUO – già partiti 7 CRT (uscita 1 del ', 'DA PRODURRE – NON PREPARARE']);
   await sheet(font, 'Cliente residuo PROVA', 16, samples && (() => [[0, 'foglio-cella-uscita-2-PROVA.png']]), ['USCITA 2', 'RESIDUO – già partiti 32 CRT (uscita 1 del ']);
   // Lotti scaduti: righe che non si preparano e totali solo delle righe da preparare.
   await openPrint(later, 'Cliente scaduto PROVA', 'Foglio di preparazione', '.pick-print .pick-page', A4);
