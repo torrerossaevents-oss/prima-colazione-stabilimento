@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Package, Search, Plus, Upload, Download, X, ChevronRight, Pencil, FileSpreadsheet, Check, CircleAlert, ArrowDownToLine, Layers3, Tag, Lock, Ruler, Hash, Barcode } from 'lucide-react';
-import { DEFAULT_SHELF_LIFE_MONTHS, productionExpiry, productionLot, stockIndex, todayRome, type Action, type Product, type State } from '../lib/domain';
+import { DEFAULT_SHELF_LIFE_MONTHS, productionExpiry, productionLot, productReferenced, stockIndex, todayRome, type Action, type Product, type State } from '../lib/domain';
 import LabelPreview from './label-preview';
 import { readCatalogFile, exportCatalog, downloadCatalogTemplate } from '../lib/catalog-io';
 
@@ -74,7 +74,7 @@ export default function CatalogPanel({state,busy,disabled,onAction,onReceive,cre
   const selectedLots=selected?state.lots.filter(l=>l.productId===selected.id):[];
   const stock=stockAll;
   const selectedTotals=selected?stock.totals(selected.id):null;
-  const referenced=selected?Boolean(selected.inUse)||state.lots.some(l=>l.productId===selected.id)||state.sessions.some(s=>s.productId===selected.id):false;
+  const referenced=selected?productReferenced(state,selected):false;
   const dirty=dialog?.mode==='new'?JSON.stringify(draft)!==JSON.stringify(draftOf()):dialog?.mode==='edit'&&selected?JSON.stringify(draft)!==JSON.stringify(draftOf(selected)):false;
   const unitLabel=draft.unit.trim()||'unità';
   const existingCodes=new Set(state.products.map(p=>p.code.toLocaleUpperCase('it')));
@@ -155,7 +155,7 @@ export default function CatalogPanel({state,busy,disabled,onAction,onReceive,cre
       {(dialog.mode==='new'||dialog.mode==='edit')&&<form onSubmit={saveProduct} className="product-form" autoComplete="off">
         <fieldset className="catalog-form-fields" disabled={lock||disabled}>
         {dialog.mode==='edit'&&selected&&<div className="product-summary"><span className="product-summary-code">{selected.code}</span><div><b>{selected.name}</b><span>{kindNames[selected.kind]}, {selected.unit}{selected.category?`, ${selected.category}`:''}</span></div><dl><div><dt>Disponibili</dt><dd>{count(stock.totals(selected.id).available)} {selected.unit}</dd></div><div><dt>Lotti</dt><dd>{selectedLots.length}</dd></div></dl></div>}
-        {referenced&&<div className="catalog-info lock-info"><Lock size={16} aria-hidden="true"/><span>L’articolo ha già lotti o lavorazioni: <b>codice, tipologia, unità e confezionamento</b> restano bloccati per non cambiare lo storico. Descrizione, categoria, scorta minima e listini si possono modificare.</span></div>}
+        {referenced&&<div className="catalog-info lock-info"><Lock size={16} aria-hidden="true"/><span>L’articolo ha già lotti, lavorazioni o ordini da produrre: <b>codice, tipologia, unità e confezionamento</b> restano bloccati per non cambiare lo storico. Descrizione, categoria, scorta minima e listini si possono modificare.</span></div>}
         <section className="form-section"><div className="form-section-head"><h3><Hash size={16} aria-hidden="true"/>Identificazione</h3><p>Come compare su etichette, documenti e ricerca.</p></div><div className="form-section-body form-grid">
           <Field label={referenced?'Codice articolo (bloccato)':'Codice articolo *'} hint="Testo: gli zeri iniziali restano."><input data-autofocus value={draft.code} maxLength={80} required readOnly={referenced} onChange={e=>change('code',e.target.value)} autoComplete="off" spellCheck={false} placeholder="Es. 00123"/></Field>
           <Field label="Categoria commerciale"><input value={draft.category} maxLength={120} onChange={e=>change('category',e.target.value)} list="catalog-categories" placeholder="Scegli o scrivi…"/><datalist id="catalog-categories">{categories.map(c=><option key={c} value={c}/>)}</datalist></Field>

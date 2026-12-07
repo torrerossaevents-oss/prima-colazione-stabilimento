@@ -1169,6 +1169,52 @@ log('pulsante della linea: lavorazione chiusa dal contapezzi, carico automatico,
   log('da produrre: ordine oltre il disponibile con la scelta obbligatoria, in attesa di produzione, colonna nel riquadro, assegnazione da sola all’entrata con il registro');
 }
 
+// Codice del foglio, strada «arrivata dopo la stampa» (UI-1, revisione del 07/12/2026): 18 CRT, ordine di 30 «Parte
+// subito» (18 prenotati, 12 da produrre), foglio stampato, entrano 5 CRT che l'ordine prende da solo; nel pronto il
+// codice del foglio mostra le righe arrivate dopo e il pronto le lascia fuori con il motivo «dopo». La finestra non
+// deve rompersi (prima andava in errore e cadeva tutta la pagina).
+{
+  const post = async action => {
+    for (let attempt = 0; ; attempt++) {
+      const { version } = await api();
+      const r = await fetch(base + '/api/workspace', { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ action, expectedVersion: version, requestId: 'smoke-after-' + crypto.randomUUID() }) });
+      if (r.status === 409 && attempt < 3) continue;
+      assert.equal(r.status, 200, await r.text()); return;
+    }
+  };
+  await post({ type: 'product.add', product: { code: 'DP002', name: 'Girella foglio PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
+  const productId = (await api()).state.products.find(p => p.code === 'DP002').id;
+  await post({ type: 'lot.receive', lot: { productId, code: '261201', expiry: '2099-12-01', area: 'Area A', quantity: 18 } });
+  await post({ type: 'order.create', order: { customer: 'Bar foglio PROVA', delivery: 'ritira', waitAll: false, lines: [{ productId, quantity: 30 }] } });
+  let o = (await api()).state.orders.find(x => x.customer === 'Bar foglio PROVA');
+  assert.deepEqual([o.lines.map(l => l.quantity), o.toProduce[0].quantity, o.waitAll], [[18], 12, false]);
+  await page.goto(base + '/#orders'); await page.reload(); await page.getByText('Archivio connesso').first().waitFor();
+  await page.locator('.orders-stages').getByRole('button', { name: /Da completare/ }).click();
+  const card = page.locator('article.oc', { hasText: 'Bar foglio PROVA' });
+  await page.evaluate(() => { window.__afterPrints = 0; window.print = () => { window.__afterPrints++; }; });
+  await card.getByRole('button', { name: 'Foglio di preparazione' }).click();
+  await page.waitForFunction(() => window.__afterPrints === 1);
+  const code = (await page.locator('.pick-print').textContent()).match(/Codice foglio ([0-9A-Z]{4})/)[1];
+  await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+  await page.locator('.pick-print').waitFor({ state: 'detached' });
+  await post({ type: 'lot.receive', lot: { productId, code: '261207', expiry: '2099-12-07', area: 'Area A', quantity: 5 } });
+  o = (await api()).state.orders.find(x => x.id === o.id);
+  assert.deepEqual([o.lines.map(l => l.quantity), o.toProduce[0].quantity], [[18, 5], 7], 'i 5 CRT entrati vanno da soli all’ordine');
+  await page.reload(); await page.getByText('Archivio connesso').first().waitFor();
+  await card.getByRole('button', { name: 'Segna pronto' }).click();
+  await dialog().locator('input[name="sheetCode"]').fill(code);
+  const after = dialog().getByRole('status').filter({ hasText: 'Dopo la stampa sono arrivati:' });
+  await after.waitFor();
+  assert.match(await after.innerText(), /DP002 lotto 261207 · \+5 CRT/);
+  await dialog().screenshot({ path: `${out}/pronto-arrivati-dopo-la-stampa.png` });
+  await dialog().getByRole('button', { name: /Pronto come da foglio stampato/ }).click(); await dialog().waitFor({ state: 'detached' });
+  o = (await api()).state.orders.find(x => x.id === o.id);
+  const lots = (await api()).state.lots;
+  assert.equal(o.status, 'prepared');
+  assert.deepEqual(o.prepared.lines.map(l => [lots.find(x => x.id === l.lotId).code, l.quantity, l.open, l.reason ?? '']), [['261201', 18, 18, ''], ['261207', 0, 5, 'dopo']]);
+  log('codice del foglio: righe arrivate dopo la stampa mostrate, pronto come da foglio con il motivo «dopo»');
+}
+
 // Trial mode: sample week, simulated counter, close without stock change, nothing sent to the server.
 const versionBefore = (await api()).version; let trialPosts = 0;
 const countPosts = r => { if (r.method() === 'POST' && r.url().includes('/api/')) trialPosts++; }; page.on('request', countPosts);
