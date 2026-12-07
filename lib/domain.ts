@@ -647,15 +647,26 @@ function labelFields(input:ProductInput,previous?:Product):Partial<ProductInput>
  return out;
 }
 /**
- * Articolo già usato: lotti, lavorazioni o una parte «da produrre» di un ordine attivo (F1, revisione del 07/12/2026).
- * Un ordine aperto lo richiede per unità e confezionamento: cambiarli cambierebbe in silenzio il senso dell'ordine.
+ * Perché codice, tipo, unità e confezionamento di un articolo sono bloccati (F1 e A56-1, decisione di Teo del 07/12/2026,
+ * «Sbloccalo da solo»).
+ * - 'storico', per sempre: lotti (anche esauriti, anche in archivio: li ricorda inUse), lavorazioni, movimenti. inUse si
+ *   accende alla prima entrata, carico o lavorazione e non si spegne mai; resta acceso anche quello di prima, quando lo
+ *   accendeva il «da produrre».
+ * - 'ordine', solo dal vivo: una parte «da produrre» o righe su quell'articolo in un ordine aperto. Partito o annullato
+ *   l'ordine, il blocco finisce da solo; il «da produrre» non accende più inUse.
  */
-export function productReferenced(state:Pick<State,'lots'|'sessions'|'orders'>,product:Pick<Product,'id'|'inUse'>):boolean{
- return Boolean(product.inUse)||state.lots.some(lot=>lot.productId===product.id)||state.sessions.some(session=>session.productId===product.id)||state.orders.some(order=>activeOrder(order)&&(order.toProduce??[]).some(x=>x.productId===product.id));
+export function productLockReason(state:Pick<State,'lots'|'sessions'|'orders'>,product:Pick<Product,'id'|'inUse'>):'storico'|'ordine'|null{
+ if(product.inUse||state.lots.some(lot=>lot.productId===product.id)||state.sessions.some(session=>session.productId===product.id))return 'storico';
+ // Le righe degli ordini aperti puntano a lotti dello stato operativo: le copre già il controllo dei lotti qui sopra.
+ return state.orders.some(order=>activeOrder(order)&&Array.isArray(order.toProduce)&&order.toProduce.some(x=>x?.productId===product.id))?'ordine':null;
 }
+export function productReferenced(state:Pick<State,'lots'|'sessions'|'orders'>,product:Pick<Product,'id'|'inUse'>):boolean{return productLockReason(state,product)!==null;}
 function assertProductUpdateAllowed(state:State,previous:Product,next:ProductInput):void{
- const referenced=productReferenced(state,previous);
- if(referenced&&(['code','unit','unitsPerBox','kind'] as const).some(key=>previous[key]!==next[key]))fail(`L’articolo ${previous.code} ha lotti o lavorazioni registrati, o una parte da produrre in un ordine aperto: codice, tipo, unità e confezionamento non possono essere modificati. Puoi aggiornare descrizione, categoria, listini e scorta minima.`);
+ const reason=productLockReason(state,previous);
+ if(!reason||!(['code','unit','unitsPerBox','kind'] as const).some(key=>previous[key]!==next[key]))return;
+ if(reason==='storico')fail(`L’articolo ${previous.code} ha lotti o lavorazioni registrati: codice, tipo, unità e confezionamento non possono essere modificati. Puoi aggiornare descrizione, categoria, listini e scorta minima.`);
+ const order=state.orders.find(o=>activeOrder(o)&&(o.toProduce??[]).some(x=>x.productId===previous.id))!;
+ fail(`L’articolo ${previous.code} è da produrre nell’ordine aperto di ${order.customer}: codice, tipo, unità e confezionamento si possono cambiare solo quando l’ordine è partito o annullato. Puoi aggiornare descrizione, categoria, listini e scorta minima.`);
 }
 function date(value:unknown,name:string,allowEmpty=false):string{
  if(allowEmpty&&value==='')return '';
@@ -731,18 +742,34 @@ function ensureArea(state:State,area:string):string{
  * remembers areas and products already used, so archiving old rows never relaxes
  * the 3-area limit or the structural lock on referenced products. Idempotent.
  */
+/** Lotti a cui un ordine si riferisce: righe, pronto in corso e copie del pronto delle uscite (F3, revisione del 07/12/2026). */
+export function orderLotIds(order:Order):string[]{
+ const ids=new Set(order.lines.map(l=>l.lotId));
+ for(const p of [order.prepared,...(order.documents??[]).map(d=>d.prepared)])if(p&&Array.isArray(p.lines))for(const l of p.lines)if(typeof l?.lotId==='string')ids.add(l.lotId);
+ return [...ids];
+}
+const NOTE_MAX=300;
+/**
+ * Ordine chiuso come partito con una parte «da produrre» (dal programma di prima, f11112b, dopo la pubblicazione del
+ * «da produrre»): la parte mancante non partirà più con quell'ordine. Diventa un residuo annullato, scritto nel motivo,
+ * invece di rendere non valido l'intero archivio. I saldi non cambiano: il «da produrre» non è mai prenotato.
+ * Vale per lo stato operativo (upgradeState) e per gli ordini che tornano dall'archivio (rehydrate, A56-2). Un «da produrre»
+ * malformato resta com'è: lo rifiuta validateState con il suo messaggio (A56-3), non un errore del programma. Idempotente.
+ */
+export function closeLegacyToProduce(products:Pick<Product,'id'|'code'|'unit'>[],order:Order):void{
+ const list=order.toProduce as unknown;
+ if(order.status!=='dispatched'||!Array.isArray(list)||!list.every(x=>x&&typeof x==='object'&&typeof x.productId==='string'&&Number.isSafeInteger(x.quantity)))return;
+ if(!orderToProduceTotal(order))return;
+ const note=`Da produrre annullato al caricamento (ordine chiuso dal programma di prima): ${orderToProduceText(products,order)}`;
+ const full=order.cancelNote?`${order.cancelNote} · ${note}`:note;
+ order.cancelNote=full.length>NOTE_MAX?`${safeSlice(full,NOTE_MAX-1)}…`:full;
+ delete order.toProduce;
+}
 export function upgradeState(input:State):State{
  const state=structuredClone(input);
- // Ordini chiusi come partiti con una parte «da produrre» (dal programma di prima, f11112b, dopo la pubblicazione del
- // «da produrre»): la parte mancante non partirà più con quell'ordine. Diventa un residuo annullato, scritto nel motivo,
- // invece di rendere non valido l'intero archivio. I saldi non cambiano: il «da produrre» non è mai prenotato.
- for(const order of state.orders){
-  if(order.status!=='dispatched'||!orderToProduceTotal(order))continue;
-  const note=`Da produrre annullato al caricamento (ordine chiuso dal programma di prima): ${orderToProduceText(state.products,order)}`;
-  order.cancelNote=(order.cancelNote?`${order.cancelNote} · ${note}`:note).slice(0,300);
-  delete order.toProduce;
- }
- const used=new Set([...state.lots.map(l=>l.productId),...state.sessions.map(s=>s.productId),...state.orders.filter(activeOrder).flatMap(o=>(o.toProduce??[]).map(x=>x.productId))]);
+ if(Array.isArray(state.orders)&&Array.isArray(state.products))for(const order of state.orders)if(order&&typeof order==='object')closeLegacyToProduce(state.products,order);
+ // A56-1: il «da produrre» non accende inUse; quelli già accesi restano (nessuna pulizia all'indietro).
+ const used=new Set([...state.lots.map(l=>l.productId),...state.sessions.map(s=>s.productId)]);
  for(const product of state.products)if(used.has(product.id))product.inUse=true;
  if(state.lots.length||state.areas)state.areas=knownAreas(state);
  for(const session of state.sessions){session.line??=PRODUCTION_LINE;session.source??='manual';}
@@ -1129,20 +1156,30 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
  const lotName=(lot:Lot)=>{const p=productOf(lot);return `${p.code} lotto ${lot.code}`;};
  const unitOf=(productId:string)=>state.products.find(p=>p.id===productId)?.unit??'';
  const logOrder=(order:Order,lot:Lot,delta:number,pending=false):OrderLogEntry=>{const entry:OrderLogEntry={at:now,lotId:lot.id,delta,cause:action.type,productId:lot.productId,lotCode:lot.code,...(pending?{choicePending:true as const}:{})};order.log=[...(order.log??[]),entry].slice(-ORDER_LOG_MAX);return entry;};
- // F1: un articolo con una parte «da produrre» è in uso (unità e confezionamento bloccati) anche se non è mai stato prodotto.
- const markInUse=(productId:string)=>{const p=state.products.find(x=>x.id===productId);if(p)p.inUse=true;};
- const addToProduce=(order:Order,productId:string,quantity:number)=>{markInUse(productId);const list=order.toProduce??=[];const row=list.find(x=>x.productId===productId);if(row)row.quantity+=quantity;else list.push({productId,quantity});};
+ // A56-1: il «da produrre» blocca l'articolo solo finché l'ordine è aperto (productLockReason), senza accendere inUse.
+ const addToProduce=(order:Order,productId:string,quantity:number)=>{const list=order.toProduce??=[];const row=list.find(x=>x.productId===productId);if(row)row.quantity+=quantity;else list.push({productId,quantity});};
  const assignWaiting=()=>{
   const waiting=state.orders.map((o,i)=>({o,i})).filter(x=>(x.o.status==='reserved'||x.o.status==='partial')&&orderToProduceTotal(x.o)>0)
    .sort((a,b)=>a.o.date&&b.o.date?a.o.date.localeCompare(b.o.date)||a.i-b.i:a.o.date?-1:b.o.date?1:a.i-b.i);
+  if(!waiting.length)return;
+  // P1 (revisione del 07/12/2026): prenotazioni e merce libera calcolate una volta sola, dopo i rilasci dell'operazione,
+  // e aggiornate a ogni riga assegnata; gli articoli senza merce libera valida oggi si saltano senza cercare lotti.
+  const index=reservationIndex(state);const lotsOf=new Map<string,Lot[]>();const freeOf=new Map<string,number>();
+  for(const lot of state.lots){
+   const list=lotsOf.get(lot.productId);if(list)list.push(lot);else lotsOf.set(lot.productId,[lot]);
+   const f=lotAvailable(lot,index.get(lot.id)??0,today);if(f>0)freeOf.set(lot.productId,(freeOf.get(lot.productId)??0)+f);
+  }
   for(const {o} of waiting){
    const minExpiry=o.date&&o.date>today?o.date:undefined;
    for(const need of o.toProduce!){
-    const plan=allocateFefo(state,need.productId,need.quantity,today,reservations(),minExpiry);
+    if(!freeOf.get(need.productId))continue;
+    const plan=allocateFefo({...state,lots:lotsOf.get(need.productId)!},need.productId,need.quantity,today,index,minExpiry);
     for(const l of plan.lines){
+     const lot=lotsOf.get(need.productId)!.find(x=>x.id===l.lotId)!;
      const line=o.lines.find(x=>x.lotId===l.lotId);if(line)line.quantity+=l.quantity;else o.lines.push({lotId:l.lotId,quantity:l.quantity,shipped:0});
-     need.quantity-=l.quantity;logOrder(o,lotById(l.lotId),l.quantity);
-     assigned.push(`assegnati ${l.quantity} ${unitOf(need.productId)} di ${lotName(lotById(l.lotId))} all’ordine ${o.customer}`);
+     index.set(l.lotId,(index.get(l.lotId)??0)+l.quantity);freeOf.set(need.productId,freeOf.get(need.productId)!-l.quantity);
+     need.quantity-=l.quantity;logOrder(o,lot,l.quantity);
+     assigned.push(`assegnati ${l.quantity} ${unitOf(need.productId)} di ${lotName(lot)} all’ordine ${o.customer}`);
     }
    }
    o.toProduce=o.toProduce!.filter(x=>x.quantity>0);if(!o.toProduce.length)delete o.toProduce;
@@ -1357,7 +1394,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
     const p=state.products.find(x=>x.id===line.productId)??fail('Articolo dell’ordine non trovato.');const quantity=number(line.quantity,'Quantità richiesta',1);
     // Passo 2 (D1, Teo 02/12/2026): la parte che manca non blocca l'ordine, diventa «da produrre» senza lotto.
     const plan=allocateFefo(state,p.id,quantity,today,undefined,suggested);
-    if(plan.missing){toProduce.push({productId:p.id,quantity:plan.missing});p.inUse=true;missingText.push(`${p.code} ${plan.missing} ${p.unit}${plan.excludedByDate?` (altri ${plan.excludedByDate} ${p.unit} scadono prima della data consigliata ${suggested!.split('-').reverse().join('/')})`:''}`);}
+    if(plan.missing){toProduce.push({productId:p.id,quantity:plan.missing});missingText.push(`${p.code} ${plan.missing} ${p.unit}${plan.excludedByDate?` (altri ${plan.excludedByDate} ${p.unit} scadono prima della data consigliata ${suggested!.split('-').reverse().join('/')})`:''}`);}
     expanded.push(...plan.lines);if(plan.lines.length)fefo.push(`${p.code} ${plan.lines.map(l=>`lotto ${lotById(l.lotId).code} × ${l.quantity}`).join(', ')}`);
    }else expanded.push(line as {lotId:string;quantity:number});
   }

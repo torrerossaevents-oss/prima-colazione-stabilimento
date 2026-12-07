@@ -3,7 +3,7 @@
  * hot state + durable receipt + audit rows + archive moves, all conditioned on the
  * same compare-and-swap result, so either everything is stored or nothing is.
  */
-import { applyAction, auditBounds, auditFilter, AUDIT_CONTINUATION_PREFIX, AUDIT_GROUP_PREFIX, DomainError, initialState, isAuditContinuation, todayRome, upgradeState, validateState, type Action, type Audit, type AuditGroup, type State } from '../domain.ts';
+import { applyAction, auditBounds, orderLotIds, auditFilter, AUDIT_CONTINUATION_PREFIX, AUDIT_GROUP_PREFIX, DomainError, initialState, isAuditContinuation, todayRome, upgradeState, validateState, type Action, type Audit, type AuditGroup, type State } from '../domain.ts';
 import { archiveNeeds, partition, rehydrate, type ArchiveKind, type ArchiveRow } from '../archive.ts';
 
 export const WORKSPACE_ID = 'prima-colazione';
@@ -89,7 +89,7 @@ export async function archivePage(db: D1Database, query: ArchiveQuery) {
   // Archived orders refer to lots that may be archived too: return them so quantities keep article and unit.
   let lots: unknown[] = [];
   if (query.kind === 'order') {
-    const ids = [...new Set(items.flatMap((o: { lines: { lotId: string }[] }) => o.lines.map(l => l.lotId)))];
+    const ids = [...new Set(items.flatMap((o: State['orders'][number]) => orderLotIds(o)))];
     if (ids.length) lots = (await db.prepare("SELECT payload FROM workspace_archive WHERE workspace_id = ? AND kind = 'lot' AND id IN (SELECT value FROM json_each(?))").bind(WORKSPACE_ID, JSON.stringify(ids)).all<{ payload: string }>()).results.map(r => JSON.parse(r.payload));
   }
   return { items, lots, next: results.length > limit ? { day: page.at(-1)!.day, id: page.at(-1)!.id } : null };
@@ -176,7 +176,7 @@ export async function commit(db: D1Database, input: CommitInput): Promise<Commit
       ...(await loadArchived(db, 'lot', 'ref', needs.lotRef)),
     ];
     let working = rehydrate(stored, loaded);
-    const orderLots = loaded.filter(r => r.kind === 'order').flatMap(r => (JSON.parse(r.payload) as State['orders'][number]).lines.map(l => l.lotId)).filter(id => !working.lots.some(l => l.id === id));
+    const orderLots = loaded.filter(r => r.kind === 'order').flatMap(r => orderLotIds(JSON.parse(r.payload) as State['orders'][number])).filter(id => !working.lots.some(l => l.id === id));
     if (orderLots.length) { const more = await loadArchived(db, 'lot', 'id', orderLots); loaded.push(...more); working = rehydrate(working, more); }
     // An archived run being corrected brings back the lot its close loaded.
     const sessionLots = loaded.filter(r => r.kind === 'session').map(r => (JSON.parse(r.payload) as State['sessions'][number]).loadedLotId).filter((id): id is string => !!id && !working.lots.some(l => l.id === id));

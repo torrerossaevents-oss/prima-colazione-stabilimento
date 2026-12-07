@@ -310,6 +310,31 @@ for (const engine of ['sqlite', 'd1'] as const) {
     } finally { await t.close(); }
   });
 
+  test(`[${engine}] A56-2: a late invoice on an archived order closed with a «da produrre» part (old program) is saved, cleaned like the hot state`, async () => {
+    const t = await (engine === 'sqlite' ? sqliteDb : miniflareDb)(); setEnv(t.db); const { post, get } = client(await routes());
+    try {
+      const state = initialState();
+      state.products.push({ id: 'p1', code: 'PROVA-81', name: 'Articolo PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0, inUse: true });
+      state.areas = ['Cella PROVA'];
+      await seed(t, state, 1);
+      const lot = { id: 'lot-old', productId: 'p1', code: '261001', expiry: '2027-10-01', area: 'Cella PROVA', quantity: 0, blocked: 0 };
+      const order = { id: 'order-old', customer: 'Bar PROVA', destination: 'Ritira', delivery: 'ritira', status: 'dispatched', lines: [{ lotId: 'lot-old', quantity: 6, shipped: 6 }],
+        documents: [{ reference: 'DDT PROVA 3', at: '2026-10-01T09:00:00.000Z', quantities: [{ lotId: 'lot-old', quantity: 6 }] }], documentRef: 'DDT PROVA 3', closedAt: '2026-10-01T09:00:00.000Z',
+        toProduce: [{ productId: 'p1', quantity: 2 }], waitAll: false };
+      const insert = 'INSERT INTO workspace_archive (workspace_id, kind, id, day, ref, search, payload, archived_version) VALUES (?, ?, ?, ?, ?, ?, ?, 1)';
+      await t.db.prepare(insert).bind('prima-colazione', 'order', 'order-old', '2026-10-01', '', 'bar prova', JSON.stringify(order)).run();
+      await t.db.prepare(insert).bind('prima-colazione', 'lot', 'lot-old', '2026-10-01', 'p1|261001', '261001', JSON.stringify(lot)).run();
+      const linked = await post({ type: 'order.document', orderId: 'order-old', documentRef: 'FATTURA PROVA 3' }, 1, 'request-late-invoice');
+      assert.equal(linked.status, 200, linked.body.error);
+      // The new document keeps the order in the hot state for 30 days: the stored copy is the cleaned one.
+      assert.equal(Number((await t.raw("SELECT count(*) AS n FROM workspace_archive WHERE kind = 'order'"))[0].n), 0);
+      const stored = (await get()).state.orders.find(o => o.id === 'order-old')!;
+      assert.equal(stored.toProduce, undefined);
+      assert.equal(stored.cancelNote, 'Da produrre annullato al caricamento (ordine chiuso dal programma di prima): PROVA-81 2 CRT');
+      assert.equal(stored.documents.at(-1)!.reference, 'FATTURA PROVA 3');
+    } finally { await t.close(); }
+  });
+
   test(`[${engine}] transfer into an archived empty lot of the same code reuses that row`, async () => {
     const t = await (engine === 'sqlite' ? sqliteDb : miniflareDb)(); setEnv(t.db); const { post } = client(await routes());
     try {

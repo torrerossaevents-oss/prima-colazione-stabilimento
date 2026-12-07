@@ -3,7 +3,7 @@
  * keeps what daily work needs; closed history moves to indexed archive tables in
  * the same D1 transaction. Pure functions: no I/O, deterministic for a given day.
  */
-import { activeOrder, addDays, AUDIT_DETAIL_MAX, orderSearchText, safeSlice, todayRome, type Action, type Audit, type Lot, type Order, type Session, type State } from './domain.ts';
+import { activeOrder, addDays, AUDIT_DETAIL_MAX, closeLegacyToProduce, orderLotIds, orderSearchText, safeSlice, todayRome, type Action, type Audit, type Lot, type Order, type Session, type State } from './domain.ts';
 
 /** Closed orders and sessions stay in the hot state for this many calendar days. */
 export const HOT_DAYS = 30;
@@ -50,7 +50,8 @@ export function partition(state: State, today: string): { hot: State; rows: Arch
     rows.push(sessionRow(session));
     return false;
   });
-  const referenced = new Set(orders.flatMap(order => order.lines.map(line => line.lotId)));
+  // F3: anche i lotti delle copie del pronto (uscite registrate) restano, altrimenti il foglio mostra «— lotto —».
+  const referenced = new Set(orders.flatMap(orderLotIds));
   const lots = state.lots.filter(lot => {
     if (lot.quantity > 0 || lot.blocked > 0 || referenced.has(lot.id)) return true;
     rows.push(lotRow(lot, today));
@@ -118,11 +119,15 @@ export function archiveNeeds(action: Action, state: State): ArchiveNeeds {
   return needs;
 }
 
-/** Puts archived rows back into a copy of the hot state (never duplicating an id). */
+/**
+ * Puts archived rows back into a copy of the hot state (never duplicating an id). Un ordine che torna dall'archivio
+ * riceve la stessa pulizia del caricamento (A56-2): partito con una parte «da produrre» dal programma di prima.
+ */
 export function rehydrate(state: State, rows: { kind: ArchiveKind; payload: string }[]): State {
   const next = { ...state, orders: [...state.orders], sessions: [...state.sessions], lots: [...state.lots] };
   for (const row of rows) {
     const value = JSON.parse(row.payload);
+    if (row.kind === 'order' && value && typeof value === 'object') closeLegacyToProduce(state.products, value);
     const list = row.kind === 'order' ? next.orders : row.kind === 'session' ? next.sessions : next.lots;
     if (!(list as { id: string }[]).some(item => item.id === value.id)) (list as unknown[]).push(value);
   }
