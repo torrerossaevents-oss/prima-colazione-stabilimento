@@ -47,7 +47,8 @@ export type Order = { id:string; customer:string; destination:string; customerId
  /** Registro dell'ordine (B0): ogni assegnazione (delta > 0) e ogni rilascio (delta < 0) dopo la creazione. */
  log?:OrderLogEntry[] };
 /** Parte di un ordine da produrre: articolo e quantità, senza lotto. */
-export type OrderToProduce={productId:string;quantity:number};
+/** code e unit: copia di codice e unità dell'articolo, salvata quando l'ordine si chiude con la parte ancora da produrre (annullamento). */
+export type OrderToProduce={productId:string;quantity:number;code?:string;unit?:string};
 /** Voce del registro dell'ordine: lotto, quantità assegnata (> 0) o rilasciata (< 0), operazione che l'ha causata. */
 export type OrderLogEntry={at:string;lotId:string;delta:number;cause:string;
  /** Articolo e codice del lotto al momento della voce: la scheda li mostra anche dopo che il lotto vuoto va in archivio. */
@@ -65,8 +66,16 @@ export const orderChoicePending=(o:Pick<Order,'waitAll'|'toProduce'|'status'>)=>
 /** Totale da produrre di un ordine (0 per gli ordini di prima). */
 export const orderToProduceTotal=(o:Pick<Order,'toProduce'>)=>(o.toProduce??[]).reduce((t,x)=>t+x.quantity,0);
 /** «Da produrre» di un ordine in una riga: «PROVA-13 12 CRT, PROVA-14 3 CRT» (senza unità per il motivo automatico, B2). */
-export function orderToProduceText(products:Pick<Product,'id'|'code'|'unit'>[],o:Pick<Order,'toProduce'>,withUnit=true):string{
- return (o.toProduce??[]).map(x=>{const p=products.find(y=>y.id===x.productId);return `${p?.code??'articolo'} ${x.quantity}${withUnit&&p?.unit?` ${p.unit}`:''}`;}).join(', ');
+/**
+ * Codice e unità da mostrare per una riga «da produrre»: in un ordine chiuso quelli salvati alla chiusura, così un articolo
+ * sbloccato e cambiato dopo (A56-1) non cambia l'ordine di allora; senza copia (ordini di prima) o con l'ordine aperto, il catalogo.
+ */
+export function toProduceShown(order:{status?:Order['status']},x:OrderToProduce,live?:Pick<Product,'code'|'unit'>):{code?:string;unit?:string}{
+ if((order.status==='cancelled'||order.status==='dispatched')&&typeof x.code==='string')return {code:x.code,unit:x.unit};
+ return {code:live?.code,unit:live?.unit};
+}
+export function orderToProduceText(products:Pick<Product,'id'|'code'|'unit'>[],o:Pick<Order,'toProduce'>&{status?:Order['status']},withUnit=true):string{
+ return (o.toProduce??[]).map(x=>{const s=toProduceShown(o,x,products.find(y=>y.id===x.productId));return `${s.code??'articolo'} ${x.quantity}${withUnit&&s.unit?` ${s.unit}`:''}`;}).join(', ');
 }
 /**
  * Fase «In attesa di produzione» (B11 ed E1): ordine aperto non pronto con «da produrre» e senza righe da preparare,
@@ -664,7 +673,7 @@ export function productReferenced(state:Pick<State,'lots'|'sessions'|'orders'>,p
 function assertProductUpdateAllowed(state:State,previous:Product,next:ProductInput):void{
  const reason=productLockReason(state,previous);
  if(!reason||!(['code','unit','unitsPerBox','kind'] as const).some(key=>previous[key]!==next[key]))return;
- if(reason==='storico')fail(`L’articolo ${previous.code} ha lotti o lavorazioni registrati: codice, tipo, unità e confezionamento non possono essere modificati. Puoi aggiornare descrizione, categoria, listini e scorta minima.`);
+ if(reason==='storico')fail(`L’articolo ${previous.code} è già stato usato (lotti, lavorazioni o un «da produrre» registrato prima di questa versione): codice, tipo, unità e confezionamento non possono essere modificati. Puoi aggiornare descrizione, categoria, listini e scorta minima.`);
  const order=state.orders.find(o=>activeOrder(o)&&(o.toProduce??[]).some(x=>x.productId===previous.id))!;
  fail(`L’articolo ${previous.code} è da produrre nell’ordine aperto di ${order.customer}: codice, tipo, unità e confezionamento si possono cambiare solo quando l’ordine è partito o annullato. Puoi aggiornare descrizione, categoria, listini e scorta minima.`);
 }
@@ -832,7 +841,7 @@ export function validateState(state:State):void{
   if(order.toProduce!==undefined){
    if(!Array.isArray(order.toProduce)||order.toProduce.length>350)fail('Archivio non valido: «da produrre» di un ordine.');
    const seen=new Set<string>();
-   for(const x of order.toProduce){if(!x||typeof x.productId!=='string'||!productIds.has(x.productId)||seen.has(x.productId))fail('Archivio non valido: articolo «da produrre» di un ordine.');seen.add(x.productId);number(x.quantity,'Quantità da produrre',1);}
+   for(const x of order.toProduce){if(!x||typeof x.productId!=='string'||!productIds.has(x.productId)||seen.has(x.productId)||(x.code!==undefined&&(typeof x.code!=='string'||x.code.length>80))||(x.unit!==undefined&&(typeof x.unit!=='string'||x.unit.length>40)))fail('Archivio non valido: articolo «da produrre» di un ordine.');seen.add(x.productId);number(x.quantity,'Quantità da produrre',1);}
   }
   if(order.status==='dispatched'&&orderToProduceTotal(order))fail('Archivio non valido: ordine chiuso con una parte da produrre.');
   if(order.waitAll!==undefined&&typeof order.waitAll!=='boolean')fail('Archivio non valido: scelta «aspetta tutto» di un ordine.');
@@ -1513,6 +1522,8 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const pallet=order.status==='prepared'?` Annullata anche la pedana pronta (uscita ${order.prepared?.n??nextShipmentNumber(order)}): va rimessa a posto in cella.`:'';
   // B6: l'annullamento toglie anche il «da produrre» (resta scritto nell'ordine annullato, i conti lo mostrano annullato).
   const produce=orderToProduceTotal(order)?` Annullato anche il da produrre: ${toProduceText(order)}.`:'';
+  // Il «da produrre» resta scritto nell'ordine annullato con codice e unità di adesso: l'articolo può sbloccarsi e cambiare (A56-1).
+  for(const x of order.toProduce??[]){const p=state.products.find(y=>y.id===x.productId);if(p){x.code=p.code;x.unit=p.unit;}}
   order.status='cancelled';order.closedAt=now;delete order.prepared;if(reason)order.cancelNote=reason;
   detail=`Ordine ${order.customer}: ${order.lines.some(l=>l.shipped>0)?'residuo annullato':'ordine annullato'}, prenotazioni liberate.${produce}${reason?` Motivo: ${reason}.`:''}${pallet} Le uscite già registrate rimangono nello storico.`;break;
  }

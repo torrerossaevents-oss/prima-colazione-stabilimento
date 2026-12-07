@@ -5,9 +5,10 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyAction, DomainError, initialState, orderLotIds, productLockReason, upgradeState, validateState, type Action, type Context, type Order, type Product, type State } from '../lib/domain.ts';
+import { applyAction, DomainError, initialState, orderLotIds, orderToProduceText, productLockReason, upgradeState, validateState, type Action, type Context, type Order, type Product, type State } from '../lib/domain.ts';
 import { orderRow, partition, rehydrate } from '../lib/archive.ts';
 import { orderDemand } from '../lib/order-demand.ts';
+import { pickList } from '../lib/pick-list.ts';
 import { parseState } from '../lib/server/workspace.ts';
 
 const TODAY = '2026-12-07';
@@ -19,7 +20,7 @@ const product = (code: string) => ({ code, name: `Articolo ${code}`, kind: 'fini
 const fieldsOf = (p: Product) => { const { id: _id, ...fields } = p; return fields; };
 const changeUnit = (s: State, p: Product) => act(s, { type: 'product.update', productId: p.id, product: { ...fieldsOf(p), unit: 'PZ', unitsPerBox: 6 } });
 const UNLOCKED_ONLY_BY_ORDER = /è da produrre nell’ordine aperto di .*partito o annullato/;
-const LOCKED_FOREVER = /ha lotti o lavorazioni registrati/;
+const LOCKED_FOREVER = /è già stato usato \(lotti, lavorazioni o un «da produrre»/;
 
 test('A56-1: da produrre su un articolo senza merce: unità bloccata con l’ordine aperto, libera dopo l’annullamento, bloccata per sempre dopo un lotto', () => {
   let s = roundTrip(act(initialState(), { type: 'product.add', product: product('PROVA-31') }));
@@ -59,7 +60,7 @@ test('A56-1: stesso giro con ordine partito in parte e residuo annullato', () =>
   assert.throws(() => changeUnit(s, s.products[0]), LOCKED_FOREVER, 'l’articolo partito ha un lotto: bloccato per sempre');
   s = roundTrip(act(s, { type: 'order.cancel', orderId: id, reason: 'Residuo PROVA' }));
   assert.equal(s.orders[0].status, 'cancelled');
-  assert.deepEqual(s.orders[0].toProduce, [{ productId: b, quantity: 4 }], 'il «da produrre» annullato resta scritto nell’ordine');
+  assert.deepEqual(s.orders[0].toProduce, [{ productId: b, quantity: 4, code: 'PROVA-33', unit: 'CRT' }], 'il «da produrre» annullato resta scritto nell’ordine, con codice e unità di allora');
   s = roundTrip(changeUnit(s, s.products[1]));
   assert.equal(s.products[1].unit, 'PZ');
   s = roundTrip(act(s, { type: 'lot.receive', lot: { productId: b, code: '261207', expiry: '2027-12-07', area: 'Cella PROVA', quantity: 3 } }));
@@ -164,4 +165,64 @@ test('UI-2: in «Ordini e disponibilità» un ordine in attesa di produzione non
   s = act(s, { type: 'order.create', order: { customer: 'Bar PROVA', delivery: 'ritira', waitAll: true, lines: [{ productId: pid, quantity: 4 }] } });
   const row = orderDemand(s, TODAY).find(r => r.productId === pid)!;
   assert.deepEqual(row.ordini.map(o => [o.cliente, o.stato, o.daProdurre]), [['Bar PROVA', 'In attesa di produzione', 4]]);
+});
+
+test('P1: assegnazione fissata su un caso misto (stesso risultato del codice d2c993d, valori scritti a mano)', () => {
+  const s = initialState();
+  for (const [id, code] of [['pa', 'PROVA-A'], ['pb', 'PROVA-B'], ['pc', 'PROVA-C']]) s.products.push({ id, code, name: `Articolo ${code}`, kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0, inUse: true });
+  s.areas = ['Cella PROVA'];
+  const lot = (id: string, productId: string, code: string, expiry: string, quantity: number, blocked = 0) => s.lots.push({ id, productId, code, expiry, area: 'Cella PROVA', quantity, blocked });
+  lot('a1', 'pa', '261210', '2027-01-10', 10, 2); // bloccato in parte: lo sblocco di 1 fa partire l'assegnazione
+  lot('a2', 'pa', '261105', '2026-12-05', 5); // scaduto: mai assegnato
+  lot('a3', 'pa', '261131', '2026-12-31', 6); // 4 già prenotati da r1
+  lot('a4', 'pa', '270301', '2027-03-01', 4);
+  lot('b1', 'pb', '261212', '2026-12-12', 8); // scade prima della data consigliata di w2
+  lot('b2', 'pb', '270201', '2027-02-01', 3);
+  const order = (id: string, extra: Partial<Order>) => s.orders.push({ id, customer: `Cliente PROVA ${id}`, destination: 'Ritira', delivery: 'ritira', status: 'reserved', lines: [], documents: [], ...extra });
+  order('r1', { lines: [{ lotId: 'a3', quantity: 4, shipped: 0 }] });
+  order('w1', { waitAll: true, toProduce: [{ productId: 'pa', quantity: 6 }, { productId: 'pc', quantity: 2 }] });
+  order('w2', { waitAll: false, date: '2026-12-20', toProduce: [{ productId: 'pa', quantity: 5 }, { productId: 'pb', quantity: 6 }] });
+  order('w3', { waitAll: true, date: '2026-12-09', toProduce: [{ productId: 'pa', quantity: 4 }, { productId: 'pb', quantity: 4 }] });
+  order('w4', { waitAll: false, lines: [{ lotId: 'b1', quantity: 1, shipped: 0 }], toProduce: [{ productId: 'pb', quantity: 5 }] });
+  validateState(s);
+  const out = act(s, { type: 'lot.block', lotId: 'a1', blocked: 1 });
+  assert.deepEqual(out.orders.map(o => [o.id, o.lines.map(l => [l.lotId, l.quantity]), o.toProduce ?? null]), [
+    ['r1', [['a3', 4]], null],
+    ['w1', [['a1', 2], ['a4', 4]], [{ productId: 'pc', quantity: 2 }]],
+    ['w2', [['a1', 5], ['b2', 3]], [{ productId: 'pb', quantity: 3 }]],
+    ['w3', [['a3', 2], ['a1', 2], ['b1', 4]], null],
+    ['w4', [['b1', 4]], [{ productId: 'pb', quantity: 2 }]],
+  ]);
+});
+
+test('Ordine annullato con «da produrre»: codice e unità di allora restano, anche se l’articolo sbloccato cambia', () => {
+  let s = act(initialState(), { type: 'product.add', product: product('PROVA-91') });
+  const pid = s.products[0].id;
+  s = act(s, { type: 'order.create', order: { customer: 'Bar PROVA', delivery: 'ritira', waitAll: true, lines: [{ productId: pid, quantity: 4 }] } });
+  const open = s.orders[0];
+  assert.equal(orderToProduceText(s.products, open), 'PROVA-91 4 CRT');
+  s = act(s, { type: 'order.cancel', orderId: open.id, reason: 'Motivo PROVA' });
+  assert.deepEqual(s.orders[0].toProduce, [{ productId: pid, quantity: 4, code: 'PROVA-91', unit: 'CRT' }]);
+  s = act(s, { type: 'product.update', productId: pid, product: { ...fieldsOf(s.products[0]), code: 'PROVA-92', unit: 'PZ', unitsPerBox: 6 } });
+  assert.deepEqual([s.products[0].code, s.products[0].unit], ['PROVA-92', 'PZ']);
+  const check = (st: State) => {
+    const o = st.orders[0];
+    assert.equal(orderToProduceText(st.products, o), 'PROVA-91 4 CRT');
+    assert.deepEqual(pickList(st, o, TODAY).toProduce.map(x => [x.code, x.quantity, x.unit]), [['PROVA-91', 4, 'CRT']]);
+  };
+  check(s);
+  // Caricamento del server (upgradeState + validateState) e passaggio per l'archivio freddo: i campi restano.
+  const loaded = parseState(JSON.stringify(s)); check(loaded);
+  assert.deepEqual(upgradeState(loaded), loaded);
+  const { hot, rows } = partition(s, '2027-02-01');
+  assert.equal(hot.orders.length, 0, 'ordine chiuso da oltre 30 giorni: archiviato');
+  const back = rehydrate(hot, rows.filter(r => r.kind === 'order'));
+  validateState(back); check(back);
+  // Un ordine aperto mostra sempre il catalogo; uno annullato di prima, senza copia, pure.
+  const old = structuredClone(s); delete old.orders[0].toProduce![0].code; delete old.orders[0].toProduce![0].unit;
+  validateState(old);
+  assert.equal(orderToProduceText(old.products, old.orders[0]), 'PROVA-92 4 PZ');
+  // Campi malformati: archivio non valido.
+  const bad = structuredClone(s); (bad.orders[0].toProduce![0] as unknown as { unit: unknown }).unit = 3;
+  assert.throws(() => validateState(bad), /Archivio non valido: articolo «da produrre»/);
 });

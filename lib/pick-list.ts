@@ -4,7 +4,7 @@
  * cartone, il lotto deciso dal gestionale (FEFO) e le quantità. Nessun cambio a stato, regole o API.
  * Decisione di Teo: «è importante che gli diamo da cercare il lotto che scade prima».
  */
-import { activeOrder, labelExpiryText, labelsFor, lastExitPrepared, nextShipmentNumber, openOrderLines, orderDateText, orderSheetCode, orderShipments, orderWaitsProduction, stockIndex, type Lot, type Order, type Session, type State } from './domain.ts';
+import { activeOrder, labelExpiryText, labelsFor, lastExitPrepared, nextShipmentNumber, openOrderLines, orderDateText, orderSheetCode, orderShipments, orderWaitsProduction, stockIndex, toProduceShown, type Lot, type Order, type Session, type State } from './domain.ts';
 
 export type PickRow = {
   lotId: string;
@@ -269,7 +269,7 @@ export function pickList(state: State, order: Order, today: string): PickList {
       return { productId: l.productId, code: product?.code ?? '—', name: product?.name ?? 'Articolo non disponibile', lot: l.code, expiry: labelExpiryText(l.expiry), area: l.area, quantity: l.quantity, unit, reason: reasons.join('; ') };
     })
     .sort((a, b) => cmp(a.code, b.code) || a.expiry.split('/').reverse().join('-').localeCompare(b.expiry.split('/').reverse().join('-')) || cmp(a.lot, b.lot) || cmp(a.area, b.area));
-  const toProduce: PickToProduce[] = (order.toProduce ?? []).map(x => { const p = products.get(x.productId); return { code: p?.code ?? '—', name: p?.name ?? 'Articolo non disponibile', quantity: x.quantity, unit: p?.unit ?? '' }; })
+  const toProduce: PickToProduce[] = (order.toProduce ?? []).map(x => { const p = products.get(x.productId); const s = toProduceShown(order, x, p); return { code: s.code ?? '—', name: p?.name ?? 'Articolo non disponibile', quantity: x.quantity, unit: s.unit ?? '' }; })
     .sort((a, b) => cmp(a.code, b.code));
   return { rows: done, totalRows: toPrepare.length, totalCartons: toPrepare.reduce((t, r) => t + r.cartons, 0), loose: byUnit(loose), expiredRows: done.length - toPrepare.length, expired: byUnit(expired), olderUnassigned, exit: { n: nextShipmentNumber(order), previous },
     toProduce, partOnly: toProduce.length > 0 && order.waitAll === false, sheetCode: orderSheetCode(order) };

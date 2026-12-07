@@ -49,7 +49,7 @@ test('F1: archivio di prima (senza inUse) con un ordine da produrre aperto: bloc
   // A56-1 punto 3: un inUse già acceso (anche dal «da produrre» di prima) resta acceso.
   const legacy = structuredClone(closed); legacy.products[0].inUse = true;
   assert.equal(upgradeState(legacy).products[0].inUse, true);
-  assert.throws(() => act(legacy, { type: 'product.update', productId: p.id, product: { ...fields, unit: 'PZ' } }), /ha lotti o lavorazioni registrati/);
+  assert.throws(() => act(legacy, { type: 'product.update', productId: p.id, product: { ...fields, unit: 'PZ' } }), /è già stato usato \(lotti, lavorazioni o un «da produrre»/);
 });
 
 test('archivio del programma di prima: ordine partito con «da produrre» → residuo annullato con nota, archivio valido, saldi invariati', () => {
