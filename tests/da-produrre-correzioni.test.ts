@@ -24,7 +24,7 @@ test('F1 e A56-1: un ordine aperto con parte da produrre blocca codice, unità, 
   assert.equal(p.inUse, undefined, 'il «da produrre» non mette l’articolo in uso per sempre (A56-1)');
   const { id: _id, ...fields } = p;
   for (const change of [{ unit: 'PZ' }, { unit: 'PZ', unitsPerBox: 6 }, { kind: 'raw' as const }, { code: 'PROVA-22' }]) {
-    assert.throws(() => act(s, { type: 'product.update', productId: p.id, product: { ...fields, ...change } }), /è da produrre nell’ordine aperto di Bar PROVA: .*partito o annullato/);
+    assert.throws(() => act(s, { type: 'product.update', productId: p.id, product: { ...fields, ...change } }), /è da produrre nell’ordine aperto di Bar PROVA: .*finché l’ordine non è annullato/);
   }
   for (const change of [{ unit: 'PZ' }, { unit: 'PZ', unitsPerBox: 6 }, { kind: 'raw' as const }]) {
     assert.throws(() => act(s, { type: 'product.import', products: [{ ...fields, ...change }], mode: 'update' }), /è da produrre nell’ordine aperto/);

@@ -661,8 +661,9 @@ function labelFields(input:ProductInput,previous?:Product):Partial<ProductInput>
  * - 'storico', per sempre: lotti (anche esauriti, anche in archivio: li ricorda inUse), lavorazioni, movimenti. inUse si
  *   accende alla prima entrata, carico o lavorazione e non si spegne mai; resta acceso anche quello di prima, quando lo
  *   accendeva il «da produrre».
- * - 'ordine', solo dal vivo: una parte «da produrre» o righe su quell'articolo in un ordine aperto. Partito o annullato
- *   l'ordine, il blocco finisce da solo; il «da produrre» non accende più inUse.
+ * - 'ordine', solo dal vivo: una parte «da produrre» in un ordine aperto. Il blocco finisce da solo con l'annullamento;
+ *   un ordine non parte del tutto finché ha un «da produrre», e la merce che lo copre è un lotto ('storico').
+ *   Il «da produrre» non accende più inUse.
  */
 export function productLockReason(state:Pick<State,'lots'|'sessions'|'orders'>,product:Pick<Product,'id'|'inUse'>):'storico'|'ordine'|null{
  if(product.inUse||state.lots.some(lot=>lot.productId===product.id)||state.sessions.some(session=>session.productId===product.id))return 'storico';
@@ -675,7 +676,7 @@ function assertProductUpdateAllowed(state:State,previous:Product,next:ProductInp
  if(!reason||!(['code','unit','unitsPerBox','kind'] as const).some(key=>previous[key]!==next[key]))return;
  if(reason==='storico')fail(`L’articolo ${previous.code} è già stato usato (lotti, lavorazioni o un «da produrre» registrato prima di questa versione): codice, tipo, unità e confezionamento non possono essere modificati. Puoi aggiornare descrizione, categoria, listini e scorta minima.`);
  const order=state.orders.find(o=>activeOrder(o)&&(o.toProduce??[]).some(x=>x.productId===previous.id))!;
- fail(`L’articolo ${previous.code} è da produrre nell’ordine aperto di ${order.customer}: codice, tipo, unità e confezionamento si possono cambiare solo quando l’ordine è partito o annullato. Puoi aggiornare descrizione, categoria, listini e scorta minima.`);
+ fail(`L’articolo ${previous.code} è da produrre nell’ordine aperto di ${order.customer}: codice, tipo, unità e confezionamento restano bloccati finché l’ordine non è annullato; quando la merce viene prodotta restano bloccati per sempre. Puoi aggiornare descrizione, categoria, listini e scorta minima.`);
 }
 function date(value:unknown,name:string,allowEmpty=false):string{
  if(allowEmpty&&value==='')return '';
@@ -841,7 +842,7 @@ export function validateState(state:State):void{
   if(order.toProduce!==undefined){
    if(!Array.isArray(order.toProduce)||order.toProduce.length>350)fail('Archivio non valido: «da produrre» di un ordine.');
    const seen=new Set<string>();
-   for(const x of order.toProduce){if(!x||typeof x.productId!=='string'||!productIds.has(x.productId)||seen.has(x.productId)||(x.code!==undefined&&(typeof x.code!=='string'||x.code.length>80))||(x.unit!==undefined&&(typeof x.unit!=='string'||x.unit.length>40)))fail('Archivio non valido: articolo «da produrre» di un ordine.');seen.add(x.productId);number(x.quantity,'Quantità da produrre',1);}
+   for(const x of order.toProduce){if(!x||typeof x.productId!=='string'||!productIds.has(x.productId)||seen.has(x.productId)||(x.code!==undefined&&typeof x.code!=='string')||(x.unit!==undefined&&typeof x.unit!=='string'))fail('Archivio non valido: articolo «da produrre» di un ordine.');seen.add(x.productId);number(x.quantity,'Quantità da produrre',1);}
   }
   if(order.status==='dispatched'&&orderToProduceTotal(order))fail('Archivio non valido: ordine chiuso con una parte da produrre.');
   if(order.waitAll!==undefined&&typeof order.waitAll!=='boolean')fail('Archivio non valido: scelta «aspetta tutto» di un ordine.');

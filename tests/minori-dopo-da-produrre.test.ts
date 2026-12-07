@@ -19,7 +19,7 @@ const roundTrip = (s: State) => parseState(JSON.stringify(partition(s, TODAY).ho
 const product = (code: string) => ({ code, name: `Articolo ${code}`, kind: 'finished' as const, unit: 'CRT', unitsPerBox: 1, minStock: 0 });
 const fieldsOf = (p: Product) => { const { id: _id, ...fields } = p; return fields; };
 const changeUnit = (s: State, p: Product) => act(s, { type: 'product.update', productId: p.id, product: { ...fieldsOf(p), unit: 'PZ', unitsPerBox: 6 } });
-const UNLOCKED_ONLY_BY_ORDER = /è da produrre nell’ordine aperto di .*partito o annullato/;
+const UNLOCKED_ONLY_BY_ORDER = /è da produrre nell’ordine aperto di .*finché l’ordine non è annullato; quando la merce viene prodotta restano bloccati per sempre/;
 const LOCKED_FOREVER = /è già stato usato \(lotti, lavorazioni o un «da produrre»/;
 
 test('A56-1: da produrre su un articolo senza merce: unità bloccata con l’ordine aperto, libera dopo l’annullamento, bloccata per sempre dopo un lotto', () => {
@@ -225,4 +225,16 @@ test('Ordine annullato con «da produrre»: codice e unità di allora restano, a
   // Campi malformati: archivio non valido.
   const bad = structuredClone(s); (bad.orders[0].toProduce![0] as unknown as { unit: unknown }).unit = 3;
   assert.throws(() => validateState(bad), /Archivio non valido: articolo «da produrre»/);
+});
+
+test('Annullamento con un codice articolo lungo (ß diventa SS): la copia nel «da produrre» non ha limite di lunghezza', () => {
+  const code = 'PROVA-' + 'ß'.repeat(74);
+  let s = act(initialState(), { type: 'product.add', product: product(code) });
+  const stored = s.products[0].code;
+  assert.ok(stored.length > 80, `codice salvato di ${stored.length} caratteri`);
+  s = act(s, { type: 'order.create', order: { customer: 'Bar PROVA', delivery: 'ritira', waitAll: true, lines: [{ productId: s.products[0].id, quantity: 2 }] } });
+  s = act(s, { type: 'order.cancel', orderId: s.orders[0].id, reason: 'Motivo PROVA' });
+  assert.equal(s.orders[0].status, 'cancelled');
+  assert.deepEqual(s.orders[0].toProduce, [{ productId: s.products[0].id, quantity: 2, code: stored, unit: 'CRT' }]);
+  validateState(parseState(JSON.stringify(s)));
 });

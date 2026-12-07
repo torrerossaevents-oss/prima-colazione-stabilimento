@@ -59,7 +59,7 @@ Un file di catalogo non costituisce un inventario: non crea giacenze, lotti, sca
 
 `CRT` significa cartoni: l'unità del prodotto coincide con il cartone e **unità per cartone = 1**. I pezzi riportati nella descrizione restano parte della descrizione e non vengono usati per convertire automaticamente il magazzino. Per altre unità, il confezionamento va dichiarato esplicitamente.
 
-Quando esistono lotti o lavorazioni, codice, tipo, unità e confezionamento non sono modificabili, per sempre (anche quando i lotti sono esauriti o in archivio); nome, categoria, scorta minima e listini restano aggiornabili. Le lavorazioni già salvate mantengono i propri dati storici. Un articolo mai entrato in magazzino che è «da produrre» in un ordine aperto ha gli stessi campi bloccati solo finché l'ordine è aperto: partito o annullato l'ordine, si sbloccano da soli (decisione di Teo del 07/12/2026, «Sbloccalo da solo»). Gli articoli bloccati prima di questa regola dal solo «da produrre» restano bloccati.
+Quando esistono lotti o lavorazioni, codice, tipo, unità e confezionamento non sono modificabili, per sempre (anche quando i lotti sono esauriti o in archivio); nome, categoria, scorta minima e listini restano aggiornabili. Le lavorazioni già salvate mantengono i propri dati storici. Un articolo mai entrato in magazzino che è «da produrre» in un ordine aperto ha gli stessi campi bloccati solo finché l'ordine è aperto: annullato l'ordine, si sbloccano da soli (decisione di Teo del 07/12/2026, «Sbloccalo da solo»); quando la merce viene prodotta o ricevuta restano bloccati per sempre. Gli articoli bloccati prima di questa regola dal solo «da produrre» restano bloccati.
 
 ## Portabilità e riservatezza
 
