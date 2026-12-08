@@ -148,7 +148,7 @@ test('upgradeState keeps structural locks and area limits when old rows leave th
  assert.deepEqual(upgradeState(upgraded),upgraded,'idempotent');
  upgraded.lots=[];validateState(upgraded);
  assert.throws(()=>act(upgraded,{type:'lot.receive',lot:{...lot,area:'D'}}),/massimo 3/);
- assert.throws(()=>act(upgraded,{type:'product.update',productId:upgraded.products[0].id,product:{...upgraded.products[0],unit:'pezzi'}}),/ha lotti o lavorazioni/);
+ assert.throws(()=>act(upgraded,{type:'product.update',productId:upgraded.products[0].id,product:{...upgraded.products[0],unit:'pezzi'}}),/è già stato usato/);
 });
 
 test('import update without kind/minStock columns keeps stored values; new rows default to finished/0',()=>{

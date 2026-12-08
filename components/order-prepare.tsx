@@ -11,7 +11,7 @@
  */
 import { useState } from 'react';
 import { ClipboardCheck, PenLine } from 'lucide-react';
-import { checkSheetCode, openOrderLines, orderShipments, PREPARED_REASON_NAMES, type Lot, type Order, type PreparedReason, type Product } from '../lib/domain';
+import { checkSheetCode, openOrderLines, orderShipments, PREPARED_REASON_NAMES, toProduceShown, type Lot, type Order, type PreparedReason, type Product } from '../lib/domain';
 
 const n = (v: number) => new Intl.NumberFormat('it-IT').format(v);
 /** Motivi che si scelgono nella finestra (la correzione di una partenza è a parte, in fondo). */
@@ -37,7 +37,7 @@ export function PrepareForm({ order, exitN, lot, product, diff, onDiff, onAll, o
   const ready = !needCode || check?.status === 'current';
   // «Arrivata dopo la stampa»: quantità del foglio, il resto fuori dal pronto con il motivo 'dopo'.
   const sheetLines = check?.status === 'after' ? open.map(l => { const residual = l.quantity - l.shipped; const q = Math.min(residual, check.sheet.find(x => x.lotId === l.lotId)?.quantity ?? 0); return { lotId: l.lotId, quantity: q, ...(q < residual ? { reason: 'dopo' as const } : {}) }; }) : [];
-  const toProduce = (order.toProduce ?? []).map(x => { const p = product(x.productId); return `${p?.code ?? 'articolo'} ${n(x.quantity)} ${p?.unit ?? ''}`.trim(); });
+  const toProduce = (order.toProduce ?? []).map(x => { const s = toProduceShown(order, x, product(x.productId)); return `${s.code ?? 'articolo'} ${n(x.quantity)} ${s.unit ?? ''}`.trim(); });
   const produceNotice = toProduce.length ? <div className="notice"><div><p>Da produrre, non si prepara: {toProduce.join(', ')}. Non serve un motivo: resta nell’ordine e parte con un’uscita successiva.</p></div></div> : null;
   const codeField = needCode ? <div className="sheet-code">
     <label className="field"><span>Codice del foglio (in alto sul foglio stampato)</span><input name="sheetCode" autoComplete="off" maxLength={4} value={code} onChange={e => setCode(e.target.value.toUpperCase())} placeholder="es. 7KQ3"/></label>

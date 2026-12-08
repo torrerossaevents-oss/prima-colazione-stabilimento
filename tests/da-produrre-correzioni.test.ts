@@ -19,32 +19,37 @@ function neverProduced(): State {
   return s;
 }
 
-test('F1: un ordine con parte da produrre mette l’articolo in uso; codice, unità, confezionamento e tipo restano bloccati', () => {
+test('F1 e A56-1: un ordine aperto con parte da produrre blocca codice, unità, confezionamento e tipo, senza accendere inUse', () => {
   const s = neverProduced(); const p = s.products[0];
-  assert.equal(p.inUse, true, 'order.create segna l’articolo in uso');
+  assert.equal(p.inUse, undefined, 'il «da produrre» non mette l’articolo in uso per sempre (A56-1)');
   const { id: _id, ...fields } = p;
   for (const change of [{ unit: 'PZ' }, { unit: 'PZ', unitsPerBox: 6 }, { kind: 'raw' as const }, { code: 'PROVA-22' }]) {
-    assert.throws(() => act(s, { type: 'product.update', productId: p.id, product: { ...fields, ...change } }), /ha lotti o lavorazioni registrati, o una parte da produrre/);
+    assert.throws(() => act(s, { type: 'product.update', productId: p.id, product: { ...fields, ...change } }), /è da produrre nell’ordine aperto di Bar PROVA: .*finché l’ordine non è annullato/);
   }
   for (const change of [{ unit: 'PZ' }, { unit: 'PZ', unitsPerBox: 6 }, { kind: 'raw' as const }]) {
-    assert.throws(() => act(s, { type: 'product.import', products: [{ ...fields, ...change }], mode: 'update' }), /ha lotti o lavorazioni/);
+    assert.throws(() => act(s, { type: 'product.import', products: [{ ...fields, ...change }], mode: 'update' }), /è da produrre nell’ordine aperto/);
   }
   const renamed = act(s, { type: 'product.update', productId: p.id, product: { ...fields, name: 'Cornetto PROVA nuovo', minStock: 3 } });
   assert.equal(renamed.products[0].name, 'Cornetto PROVA nuovo', 'descrizione e scorta minima restano modificabili');
 });
 
-test('F1: archivio di prima (senza inUse) con un ordine da produrre aperto: bloccato subito e inUse ricavato al caricamento', () => {
+test('F1: archivio di prima (senza inUse) con un ordine da produrre aperto: bloccato dal vivo, il caricamento non accende inUse', () => {
   const s = neverProduced(); delete s.products[0].inUse; const p = s.products[0];
   const { id: _id, ...fields } = p;
   assert.equal(productReferenced(s, p), true, 'anche il catalogo lo vede in uso');
-  assert.throws(() => act(s, { type: 'product.update', productId: p.id, product: { ...fields, unit: 'PZ' } }), /una parte da produrre/);
+  assert.throws(() => act(s, { type: 'product.update', productId: p.id, product: { ...fields, unit: 'PZ' } }), /è da produrre nell’ordine aperto/);
   const up = upgradeState(s);
-  assert.equal(up.products[0].inUse, true);
+  assert.equal(up.products[0].inUse, undefined, 'A56-1: nessun inUse dal «da produrre»');
+  assert.equal(productReferenced(up, up.products[0]), true);
   assert.deepEqual(upgradeState(up), up, 'idempotente');
   // Un ordine annullato non tiene bloccato un articolo che non ha altro.
   const closed = structuredClone(s); closed.orders[0].status = 'cancelled'; delete closed.orders[0].toProduce;
   assert.equal(productReferenced(closed, closed.products[0]), false);
   assert.equal(upgradeState(closed).products[0].inUse, undefined);
+  // A56-1 punto 3: un inUse già acceso (anche dal «da produrre» di prima) resta acceso.
+  const legacy = structuredClone(closed); legacy.products[0].inUse = true;
+  assert.equal(upgradeState(legacy).products[0].inUse, true);
+  assert.throws(() => act(legacy, { type: 'product.update', productId: p.id, product: { ...fields, unit: 'PZ' } }), /è già stato usato \(lotti, lavorazioni o un «da produrre»/);
 });
 
 test('archivio del programma di prima: ordine partito con «da produrre» → residuo annullato con nota, archivio valido, saldi invariati', () => {

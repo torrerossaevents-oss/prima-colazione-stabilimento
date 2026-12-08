@@ -8,7 +8,7 @@
  */
 import type { ReactNode } from 'react';
 import { Ban, CalendarDays, Check, CircleCheck, ClipboardList, Factory, FileText, MapPin, PackageCheck, Plus, Printer, Search, StickyNote, Truck } from 'lucide-react';
-import { addDays, nextShipmentNumber, openOrderLines, ORDER_LOG_CAUSES, orderChoicePending, orderDeliveryText, orderSearchText, orderShipments, orderToProduceTotal, orderWaitsProduction, preparedOffPallet, preparedReasonText, type Action, type Lot, type Order, type Product } from '../lib/domain';
+import { addDays, nextShipmentNumber, openOrderLines, ORDER_LOG_CAUSES, orderChoicePending, orderDeliveryText, orderSearchText, orderShipments, orderToProduceTotal, orderWaitsProduction, preparedOffPallet, toProduceShown, preparedReasonText, type Action, type Lot, type Order, type Product } from '../lib/domain';
 import { compareClosed, compareOrders } from '../lib/order-head';
 
 export type OrderFilter = 'open' | 'reserved' | 'prepared' | 'partial' | 'waiting' | 'closed' | 'all';
@@ -101,12 +101,12 @@ export function OrderCard({ order: o, lots, today, product, can, disabled, onPre
         <td className="num nowrap">{l.shipped ? `${n(l.shipped)} ${p?.unit ?? ''}` : '—'}</td>
         <td className="num nowrap">{rest > 0 ? <span className="oc-rest">{n(rest)} {p?.unit}</span> : isOpen ? <CircleCheck size={16} aria-label="completo"/> : '—'}</td>
       </tr>; })}
-      {(o.toProduce ?? []).map(x => { const p = product(x.productId); return <tr key={'tp' + x.productId} className="oc-produce">
-        <td>{p ? <>{p.name}<span className="cell-sub">{p.code}</span></> : 'Articolo non disponibile'}</td>
+      {(o.toProduce ?? []).map(x => { const p = product(x.productId); const s = toProduceShown(o, x, p); return <tr key={'tp' + x.productId} className="oc-produce">
+        <td>{p ? <>{p.name}<span className="cell-sub">{s.code}</span></> : 'Articolo non disponibile'}</td>
         <td className="nowrap">da produrre<span className="cell-sub">senza lotto, non prenotato</span></td>
-        <td className="num nowrap">{n(x.quantity)} {p?.unit}</td>
+        <td className="num nowrap">{n(x.quantity)} {s.unit}</td>
         <td className="num nowrap">—</td>
-        <td className="num nowrap">{isOpen ? <span className="oc-rest">{n(x.quantity)} {p?.unit}</span> : '—'}</td>
+        <td className="num nowrap">{isOpen ? <span className="oc-rest">{n(x.quantity)} {s.unit}</span> : '—'}</td>
       </tr>; })}</tbody>
     </table></div>
     <p className="oc-counts">Richiesti {n(requested)} · partiti {n(shipped)} · pronti {n(ready)} · da preparare {n(isOpen ? residual - ready : 0)}{isOpen && toProduce ? ` · da produrre ${n(toProduce)}` : ''}{o.status === 'cancelled' && residual + toProduce ? ` · annullati ${n(residual + toProduce)}${toProduce ? ` (di cui ${n(toProduce)} da produrre)` : ''}` : ''}{o.cancelNote ? ` (${o.cancelNote})` : ''}</p>

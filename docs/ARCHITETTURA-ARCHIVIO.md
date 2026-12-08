@@ -25,7 +25,7 @@ Ogni salvataggio è un unico `batch` D1 (transazione): stato + ricevuta + righe 
 
 Se un'operazione riguarda una riga archiviata (es. fattura di un ordine vecchio, nuovo carico di un lotto esaurito con lo stesso codice) la riga viene ripresa nello stato operativo nella stessa transazione e tolta dall'archivio; i controlli di dominio vedono quindi lo stesso contesto di prima.
 
-Per non allentare i vincoli quando i lotti escono dallo stato operativo: gli articoli usati sono marcati `inUse` (blocco di codice/tipo/unità/confezionamento), le aree sono memorizzate in `areas` (limite di 3).
+Per non allentare i vincoli quando i lotti escono dallo stato operativo: gli articoli usati (lotti, lavorazioni) sono marcati `inUse` (blocco di codice/tipo/unità/confezionamento), le aree sono memorizzate in `areas` (limite di 3). Il «da produrre» di un ordine aperto blocca gli stessi campi solo dal vivo, senza `inUse` (`productLockReason`, 07/12/2026). Un lotto esce dallo stato operativo solo se nessun ordine caldo lo cita, né nelle righe né nelle copie del pronto delle uscite (`orderLotIds`); un ordine che torna dall'archivio riceve la stessa pulizia del caricamento (`closeLegacyToProduce`).
 
 ## Migrazione
 

@@ -139,18 +139,18 @@ test('import updates preserve IDs, stock, order references and production snapsh
 test('referenced product edits block identity and stock-unit changes, including zero-stock lots',()=>{
  const state=fixture();state.lots[0].quantity=0;const product=state.products[0];
  const changes:Partial<ProductInput>[]=[{code:'NEWCODE'},{unit:'pacchi'},{unitsPerBox:6},{kind:'raw'}];
- for(const change of changes)assert.throws(()=>act(state,{type:'product.update',productId:product.id,product:{...product,...change}}),/ha lotti o lavorazioni/);
+ for(const change of changes)assert.throws(()=>act(state,{type:'product.update',productId:product.id,product:{...product,...change}}),/è già stato usato/);
  const updated=act(state,{type:'product.update',productId:product.id,product:{...product,name:'Nuovo nome',category:'Nuova',minStock:22,priceGelCor:2.345}});assert.equal(updated.products[0].id,product.id);assert.equal(updated.products[0].name,'Nuovo nome');assert.deepEqual(updated.lots,state.lots);
 });
 
 test('a closed production session also protects product structure',()=>{
  let state=act(initialState(),{type:'product.add',product:catalogProduct()});state=act(state,{type:'production.start',ident:'P1',code:'0000123',operator:'Prova',lotCode:'261101',expiry:'2026-12-31'});state=act(state,{type:'production.close',sessionId:state.sessions[0].id});
- assert.equal(state.lots.length,0);assert.throws(()=>act(state,{type:'product.update',productId:state.products[0].id,product:{...state.products[0],code:'NEW'}}),/ha lotti o lavorazioni/);
+ assert.equal(state.lots.length,0);assert.throws(()=>act(state,{type:'product.update',productId:state.products[0].id,product:{...state.products[0],code:'NEW'}}),/è già stato usato/);
 });
 
 test('an import with a forbidden referenced update does not partially add or update products',()=>{
  const state=fixture();const snapshot=structuredClone(state);
- assert.throws(()=>act(state,{type:'product.import',products:[catalogProduct('NEW'),{...state.products[0],unitsPerBox:6}],mode:'update'}),/ha lotti o lavorazioni/);
+ assert.throws(()=>act(state,{type:'product.import',products:[catalogProduct('NEW'),{...state.products[0],unitsPerBox:6}],mode:'update'}),/è già stato usato/);
  assert.deepEqual(state,snapshot);
 });
 

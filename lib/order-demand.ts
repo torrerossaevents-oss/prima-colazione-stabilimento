@@ -5,7 +5,7 @@
  * così sono gli stessi di Magazzino. Passo 2 (B12): colonna «Da produrre», la parte degli ordini aperti senza lotto
  * (non prenotata), residui compresi, con cliente e uscita.
  */
-import { activeOrder, activeSession, addDays, nextShipmentNumber, stockIndex, type Order, type State } from './domain.ts';
+import { activeOrder, activeSession, addDays, nextShipmentNumber, orderWaitsProduction, stockIndex, type Order, type State } from './domain.ts';
 
 export type DemandBand = 'ritardo' | 'oggi' | 'domani' | 'fra2e7' | 'oltre' | 'senzaData';
 export const DEMAND_BANDS: DemandBand[] = ['ritardo', 'oggi', 'domani', 'fra2e7', 'oltre', 'senzaData'];
@@ -93,7 +93,7 @@ export function orderDemand(state: State, today: string): OrderDemandRow[] {
     const perProduct = new Map<string, OrderDemandOrder>();
     const entryFor = (row: OrderDemandRow): OrderDemandOrder => {
       let entry = perProduct.get(row.productId);
-      if (!entry) { entry = { orderId: order.id, cliente: order.customer, destinazione: order.destination, data: date ?? '', consegna: deliveryLabel(order, today).label, stato: STATUS_NAMES[order.status] ?? order.status, residuo: 0, daProdurre: 0, uscita: order.prepared?.n ?? nextShipmentNumber(order), lotti: [] }; perProduct.set(row.productId, entry); row.ordini.push(entry); }
+      if (!entry) { entry = { orderId: order.id, cliente: order.customer, destinazione: order.destination, data: date ?? '', consegna: deliveryLabel(order, today).label, stato: orderWaitsProduction(order) ? 'In attesa di produzione' : STATUS_NAMES[order.status] ?? order.status, residuo: 0, daProdurre: 0, uscita: order.prepared?.n ?? nextShipmentNumber(order), lotti: [] }; perProduct.set(row.productId, entry); row.ordini.push(entry); }
       return entry;
     };
     for (const line of order.lines) {
