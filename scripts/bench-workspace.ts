@@ -32,3 +32,37 @@ for(const days of [5,30,90,180,365]){
  rows.push({days,lots:state.lots.length,orders:state.orders.length,sessions:state.sessions.length,audit:state.audit.length,kB:Math.round(payload.length/1024),overLimit:payload.length>2_000_000,parseValidateMs:+parseValidate.toFixed(1),applyActionMs:+act.toFixed(1),hotKB:Math.round(hot.length/1024),archivedRows:split.rows.length+split.audit.length,hotApplyMs:+hotApply.toFixed(1)});
 }
 console.table(rows);
+
+/*
+ * Carichi (dal 11/12/2026): peso dello stato operativo con ordini partiti con documento e carico (doc, load, pronto
+ * con le pedane), 350 articoli, 300 clienti, 20 mezzi, saldi EPAL e indice dei numeri di 2 anni (20 documenti al giorno).
+ * hotKB per giorni di ordini chiusi tenuti (valvola manuale 30/21/14/10/7); parseValidateMs sullo stato con 30 giorni.
+ */
+function carichi(lines:number,perDay:number,days=30):State{
+ const today='2026-12-10';const uid=(p:string,n:number)=>`${p}-${String(n).padStart(8,'0')}-4000-8000-000000000000`;
+ const state=initialState();
+ for(let p=0;p<350;p++)state.products.push({id:uid('prod',p),code:`PRV${String(p).padStart(5,'0')}`,name:`Articolo fittizio ${p} 12 x 50 g`,kind:'finished',unit:'CRT',unitsPerBox:1,minStock:10,category:'Prova',...(p%5===0?{cartonsPerLayer:8,layersPerPallet:5}:{})});
+ for(let l=0;l<700;l++)state.lots.push({id:uid('lott',l),productId:uid('prod',l%350),code:`26${1100+(l%30)}`,expiry:'2099-12-31',area:['Area A','Area B','Area C'][l%3],quantity:1000,blocked:0});
+ state.customers=Array.from({length:300},(_,c)=>({id:uid('clie',c),code:String(8000+c),name:`Cliente fittizio ${c} S.r.l.`,legalAddress:`Via fittizia ${c}`,legalCap:'00100',legalCity:'Città fittizia',legalProvince:'RM',delivery:'noi' as const,addresses:[{id:uid('indi',c),label:'Magazzino',address:`Via delle Consegne ${c}, 00100 Città fittizia`}],phone:`+39 06 000 ${String(c).padStart(4,'0')}`,email:`ordini${c}@prova.invalid`,deliveryWindow:'06:00-08:00',active:true}));
+ state.vehicles=Array.from({length:20},(_,v)=>({id:uid('mezz',v),name:`Furgone fittizio ${v+1}`,plate:`PRV${String(v).padStart(4,'0')}`,slots:8,atpClass:'FRC',atpNumber:`ATP-${v}`,atpExpiry:'2027-12',active:true}));
+ state.epal=Object.fromEntries(state.customers.map((c,i)=>[c.id,{balance:i%7,firstAt:'2025-01-02',lastAt:today,started:true as const}]));
+ state.docIndex={'D|2025':Array.from({length:7300},(_,i)=>String(i+1)),'D|2026':Array.from({length:6880},(_,i)=>String(i+1))};
+ let n=0;
+ for(let d=days-1;d>=1;d--){const day=addDays(today,-d);for(let o=0;o<perDay;o++){
+  const k=n++;const c=state.customers[(k*7)%300];const v=state.vehicles[o%20];const at=`${day}T05:30:00.000Z`;const reference=`DDT ${1000+k} del ${day.split('-').reverse().join('/')}`;
+  const rows=Array.from({length:lines},(_,i)=>({lotId:uid('lott',(k*7+i*13)%700),quantity:12+(i%5)*6}));
+  state.orders.push({id:uid('ordi',k),customer:c.name,customerId:c.id,customerCode:c.code,delivery:'noi',deliveryAddress:c.addresses[0].address,deliveryAddressId:c.addresses[0].id,destination:c.addresses[0].address,date:day,status:'dispatched',closedAt:at,documentRef:reference,lines:rows.map(r=>({...r,shipped:r.quantity})),
+   documents:[{reference,at,n:1,quantities:rows,prepared:{n:1,at,lines:rows.map(r=>({lotId:r.lotId,quantity:r.quantity,open:r.quantity})),pallets:2},doc:{kind:'DDT',number:String(1000+k),date:day},load:{pallets:2,epalOut:2,epalIn:1,vehicleId:v.id,vehicleName:v.name,plate:v.plate,atpClass:'FRC',atpExpiry:'2027-12',driver:'Autista fittizio',tempC:-21.5,tempBoxC:-20,clean:true,receipt:true,day,stop:(o%9)+1}}]});
+ }}
+ return state;
+}
+const carichiRows=[];
+for(const lines of [8,15,30])for(const perDay of [5,10,20]){
+ const state=carichi(lines,perDay);const hot=partition(state,'2026-12-10',{orderDays:30}).hot;const payload=JSON.stringify(hot);
+ const row:Record<string,number|boolean>={lines,perDay,orders:state.orders.length};
+ for(const orderDays of [30,21,14,10,7])row[`hotKB${orderDays}`]=Math.round(new TextEncoder().encode(JSON.stringify(partition(state,'2026-12-10',{orderDays}).hot)).length/1024);
+ row.overLimit30=payload.length>2_000_000;row.parseValidateMs=+time(()=>validateState(JSON.parse(payload))).toFixed(1);
+ carichiRows.push(row);
+}
+console.log('carichi');
+console.table(carichiRows);

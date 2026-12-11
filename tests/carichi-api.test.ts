@@ -1,0 +1,177 @@
+/**
+ * Carichi 1/9 via API (motori sqlite e d1): misura dello stato nella lettura, valvola di emergenza a 1,8 MB nel
+ * salvataggio, chiusura dal ponte con i dati nuovi presenti, backup → ripristino con i dati nuovi, permessi del
+ * laboratorio. Solo dati inventati, con «PROVA».
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { addDays, applyAction, initialState, romeDayStart, todayRome, validateState, type Action, type Order, type State } from '../lib/domain.ts';
+import { EMERGENCY_STATE_BYTES } from '../lib/server/workspace.ts';
+import { resetAccessKeyCache } from '../lib/server/auth.ts';
+import { loadRoute, miniflareDb, setEnv, sqliteDb, type TestDb } from './helpers/d1.ts';
+
+type Route = { GET: (r: Request) => Promise<Response>; POST: (r: Request) => Promise<Response> };
+type Body = { state: State; version: number; duplicate?: boolean; error?: string; code?: string; stateBytes?: number; stateMaxBytes?: number; token?: string };
+const origin = 'https://stabilimento.example';
+const owner = { origin, 'oai-authenticated-user-id': 'test-owner', 'content-type': 'application/json' };
+const product = (code: string): Action => ({ type: 'product.add', product: { code, name: 'Cornetto PROVA ' + code, kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
+
+async function routes() {
+  return {
+    workspace: await loadRoute<Route>('app/api/workspace/route.ts'),
+    devices: await loadRoute<Route>('app/api/devices/route.ts'),
+    production: await loadRoute<Route>('app/api/devices/production/route.ts'),
+    backup: await loadRoute<Route>('app/api/workspace/backup/route.ts'),
+  };
+}
+function client(r: Awaited<ReturnType<typeof routes>>) {
+  const post = async (action: Action, expectedVersion: number, requestId: string) => {
+    const res = await r.workspace.POST(new Request(origin + '/api/workspace', { method: 'POST', headers: owner, body: JSON.stringify({ action, expectedVersion, requestId }) }));
+    return { status: res.status, body: await res.json() as Body };
+  };
+  const get = async () => (await r.workspace.GET(new Request(origin + '/api/workspace', { headers: owner }))).json() as Promise<Body>;
+  return { post, get };
+}
+async function seed(t: TestDb, state: State, version: number) {
+  await t.db.prepare('INSERT INTO workspaces (id, payload, version, request_ids, updated_at) VALUES (?, ?, ?, ?, ?)').bind('prima-colazione', JSON.stringify(state), version, '[]', '2026-01-01T00:00:00.000Z').run();
+}
+const payloadBytes = async (t: TestDb) => Buffer.byteLength(String((await t.raw('SELECT payload FROM workspaces'))[0].payload));
+
+/** Stato con tutti i dati nuovi dei carichi: mezzi, impostazioni, cliente con contatti, ordine con OdA e piano, EPAL, numeri. */
+function carichiState(): State {
+  let seq = 0; const now = new Date(Date.now() - 3_600_000).toISOString(); const today = todayRome();
+  const act = (s: State, a: Action) => applyAction(s, a, { now, id: () => `prova-carichi-${++seq}` });
+  let s = act(initialState(), { type: 'product.add', product: { code: 'A1', name: 'Cornetto PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0, cartonsPerLayer: 8, layersPerPallet: 5 } });
+  s = act(s, { type: 'settings.update', settings: { productionArea: 'Cella PROVA' } });
+  s = act(s, { type: 'lot.receive', lot: { productId: s.products[0].id, code: '261201', expiry: '2099-12-31', area: 'Cella PROVA', quantity: 100 } });
+  s = act(s, { type: 'customer.add', customer: { code: '8101', name: 'Market PROVA Bianchi', delivery: 'noi', addresses: [{ address: 'Via di Prova 9 (prova)' }], phone: '06 000 0001', email: 'ordini@prova.invalid', gdo: true, minResidualPercent: 70, deliveryWindow: '06:00-08:00' } });
+  s = act(s, { type: 'vehicle.add', vehicle: { name: 'Furgone PROVA 1', plate: 'PROVA01', slots: 8, atpClass: 'FRC', atpExpiry: '2099-12' } });
+  s = act(s, { type: 'carichi.update', settings: { hotOrderDays: 21, epalValueCents: 850, pickupKind: 'DDT' } });
+  const c = s.customers![0];
+  s = act(s, { type: 'order.create', order: { customerId: c.id, delivery: 'noi', deliveryAddressId: c.addresses[0].id, customerRef: { number: '4500012345' }, lines: [{ productId: s.products[0].id, quantity: 10 }] } });
+  s.orders[0].plan = { day: today, vehicleId: s.vehicles![0].id, stop: 1, doc: { kind: 'DDT', number: '128', date: today }, at: now };
+  s.epal = { [c.id]: { balance: 4, firstAt: today, lastAt: today, started: true } };
+  s.docIndex = { [`D|${today.slice(0, 4)}`]: ['127'] };
+  s.docsPending = [{ orderId: s.orders[0].id, n: 1, at: now, customer: c.name, kind: 'DDT' }];
+  validateState(s);
+  return { ...s, audit: [] };
+}
+
+/** Ordini chiusi da 8 a 29 giorni fa, abbastanza da passare 1,8 MB senza arrivare a 2 MB. */
+function heavyState(): { state: State; orders: number } {
+  const today = todayRome();
+  const s: State = { ...initialState(), products: [{ id: 'prod-prova-1', code: 'PROVA-1', name: 'Cornetto PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0, inUse: true }] };
+  for (let l = 0; l < 60; l++) s.lots.push({ id: `lotto-prova-${String(l).padStart(30, '0')}`, productId: 'prod-prova-1', code: '261201', expiry: '2099-12-31', area: 'Cella PROVA', quantity: 1000, blocked: 0 });
+  let k = 0;
+  while (Buffer.byteLength(JSON.stringify(s)) < 1_880_000) {
+    const day = addDays(today, -(8 + (k % 22))); const at = new Date(Date.parse(romeDayStart(day)) + 10 * 3_600_000).toISOString();
+    const lines = Array.from({ length: 30 }, (_, i) => ({ lotId: s.lots[(k + i) % 60].id, quantity: 6 }));
+    const reference = `DDT ${1000 + k} del ${day.split('-').reverse().join('/')}`;
+    const order: Order = { id: `ordine-prova-${String(k).padStart(23, '0')}`, customer: 'Market PROVA Bianchi', destination: 'Via di Prova 9 (prova)', delivery: 'noi', deliveryAddress: 'Via di Prova 9 (prova)', date: day, status: 'dispatched', closedAt: at, documentRef: reference,
+      lines: lines.map(l => ({ ...l, shipped: 6 })), documents: [{ reference, at, n: 1, quantities: lines, prepared: { n: 1, at, lines: lines.map(l => ({ lotId: l.lotId, quantity: 6, open: 6 })), pallets: 1 }, doc: { kind: 'DDT', number: String(1000 + k), date: day }, load: { pallets: 1, epalOut: 1, epalIn: 0, tempC: -21.5 } }] };
+    s.orders.push(order); k++;
+  }
+  validateState(s);
+  return { state: s, orders: k };
+}
+
+for (const engine of ['sqlite', 'd1'] as const) {
+  const open = engine === 'sqlite' ? sqliteDb : miniflareDb;
+
+  test(`[${engine}] lettura con stateBytes e stateMaxBytes; valvola di emergenza oltre 1,8 MB`, async () => {
+    const t = await open(); setEnv(t.db); const { post, get } = client(await routes());
+    try {
+      const empty = await get();
+      assert.equal(empty.stateBytes, 0); assert.equal(empty.stateMaxBytes, 2_000_000);
+      const { state, orders } = heavyState();
+      await seed(t, state, 5);
+      const before = await get();
+      assert.ok(before.stateBytes! > EMERGENCY_STATE_BYTES && before.stateBytes! < 2_000_000, `stato seminato: ${before.stateBytes} byte`);
+      assert.equal(before.stateBytes, await payloadBytes(t), 'stateBytes = byte salvati');
+      const saved = await post(product('PROVA-2'), 5, 'richiesta-valvola-1');
+      assert.equal(saved.status, 200, saved.body.error);
+      const after = await payloadBytes(t);
+      assert.ok(after < EMERGENCY_STATE_BYTES, `stato caldo dopo la valvola: ${after} byte`);
+      assert.equal(Number((await t.raw("SELECT count(*) AS n FROM workspace_archive WHERE kind = 'order'"))[0].n), orders, 'ordini chiusi da più di 7 giorni in archivio');
+      assert.equal(saved.body.state.orders.length, 0); assert.equal(saved.body.state.products.length, 2);
+      assert.equal((await get()).stateBytes, after);
+    } finally { await t.close(); }
+  });
+
+  test(`[${engine}] chiusura dal ponte con i dati dei carichi presenti: 200 e stato valido`, async () => {
+    const t = await open(); setEnv(t.db); const r = await routes(); const { post, get } = client(r);
+    try {
+      await seed(t, carichiState(), 1);
+      const created = await (await r.devices.POST(new Request(origin + '/api/devices', { method: 'POST', headers: owner, body: '{"op":"create","name":"PC linea PROVA"}' }))).json() as Body;
+      const started = await post({ type: 'production.start', ident: 'P1', code: 'A1', operator: 'Operatore PROVA', lotCode: '261101', expiry: '2099-12-31', counting: 'device' }, 1, 'richiesta-avvio-ponte');
+      assert.equal(started.status, 200, started.body.error);
+      const sessionId = started.body.state.sessions[0].id;
+      const close = { eventId: 'evt_carichi_1', type: 'session.close', sessionId, closeRequestId: 'req_carichi_1', counterStart: 1000, counterEnd: 1040, cartons: 40, closedAt: new Date().toISOString() };
+      const res = await r.production.POST(new Request(origin + '/api/devices/production', { method: 'POST', headers: { authorization: 'Bearer ' + created.token, 'content-type': 'application/json' }, body: JSON.stringify(close) }));
+      assert.equal(res.status, 200, await res.clone().text());
+      const after = await get();
+      validateState(after.state);
+      assert.equal(after.state.sessions[0].closedBy, 'device');
+      assert.equal(after.state.vehicles!.length, 1); assert.equal(after.state.carichi!.hotOrderDays, 21);
+      assert.equal(after.state.epal![after.state.customers![0].id].balance, 4); assert.deepEqual(Object.values(after.state.docIndex!), [['127']]);
+      assert.equal(after.state.orders[0].customerRef!.number, '4500012345'); assert.equal(after.state.orders[0].plan!.stop, 1);
+    } finally { await t.close(); }
+  });
+
+  test(`[${engine}] backup → ripristino in un archivio vuoto con mezzi, EPAL, numeri e impostazioni: stessa impronta`, async () => {
+    const source = await open(); const target = await open();
+    setEnv(source.db); const r = await routes(); const { post, get } = client(r);
+    try {
+      await seed(source, carichiState(), 1);
+      const updated = await post({ type: 'vehicle.add', vehicle: { name: 'Furgone PROVA 2', plate: 'PROVA02', slots: 6 } }, 1, 'richiesta-backup-1');
+      assert.equal(updated.status, 200, updated.body.error);
+      const original = (await get()).state;
+      const text = await (await r.backup.GET(new Request(origin + '/api/workspace/backup', { headers: owner }))).text();
+      const backup = JSON.parse(text) as { digest: string };
+      setEnv(target.db);
+      const restored = await r.backup.POST(new Request(origin + '/api/workspace/backup', { method: 'POST', headers: owner, body: text }));
+      const out = await restored.json() as { digest: string; error?: string };
+      assert.equal(restored.status, 200, out.error); assert.equal(out.digest, backup.digest, 'stessa impronta');
+      const copy = (await get()).state;
+      for (const key of ['vehicles', 'epal', 'docIndex', 'docsPending', 'carichi', 'customers', 'orders', 'products'] as const) assert.deepEqual(copy[key], original[key], key);
+    } finally { await source.close(); await target.close(); }
+  });
+}
+
+test('[sqlite] laboratorio: 403 su mezzi, impostazioni dei carichi, rettifica EPAL e correzione del documento', async () => {
+  resetAccessKeyCache();
+  const team = 'prova-team.cloudflareaccess.com'; const aud = 'aud-tag-di-prova-0123456789abcdef';
+  const b64url = (data: Uint8Array | string) => Buffer.from(data).toString('base64').replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+  const pair = await crypto.subtle.generateKey({ name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['sign', 'verify']);
+  const jwk = { ...(await crypto.subtle.exportKey('jwk', pair.publicKey)), kid: 'k1' };
+  const sign = async (email: string) => {
+    const now = Math.floor(Date.now() / 1000);
+    const head = b64url(JSON.stringify({ alg: 'RS256', kid: 'k1', typ: 'JWT' }));
+    const body = b64url(JSON.stringify({ iss: `https://${team}`, aud: [aud], sub: 'utente-prova', email, exp: now + 600, iat: now }));
+    const sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', pair.privateKey, new TextEncoder().encode(`${head}.${body}`));
+    return `${head}.${body}.${b64url(new Uint8Array(sig))}`;
+  };
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => String(input) === `https://${team}/cdn-cgi/access/certs` ? Response.json({ keys: [jwk] }) : original(input)) as typeof fetch;
+  const t = await sqliteDb(); setEnv(t.db);
+  Object.assign((globalThis as { __testEnv?: Record<string, unknown> }).__testEnv!, { AUTH_MODE: 'cloudflare-access', ACCESS_TEAM_DOMAIN: team, ACCESS_AUD: aud, ADMIN_EMAILS: 'ufficio@esempio.it', LAB_EMAILS: 'laboratorio@esempio.it' });
+  const site = 'https://gestionale.esempio.it';
+  const workspace = await loadRoute<Route>('app/api/workspace/route.ts');
+  let version = 0;
+  const post = async (email: string, action: unknown) => {
+    const res = await workspace.POST(new Request(site + '/api/workspace', { method: 'POST', headers: { 'cf-access-jwt-assertion': await sign(email), origin: site, 'content-type': 'application/json' }, body: JSON.stringify({ action, expectedVersion: version, requestId: 'req-' + crypto.randomUUID() }) }));
+    const body = await res.json() as { version?: number; code?: string }; if (res.ok && body.version !== undefined) version = body.version;
+    return { status: res.status, code: body.code };
+  };
+  try {
+    const lab = 'laboratorio@esempio.it';
+    for (const action of [
+      { type: 'vehicle.add', vehicle: { name: 'Furgone PROVA', plate: 'PROVA01', slots: 8 } },
+      { type: 'carichi.update', settings: { hotOrderDays: 7 } },
+      { type: 'epal.adjust', customerId: 'c1', delta: 2, kind: 'rettifica', reason: 'Prova', responsible: 'Ufficio PROVA' },
+      { type: 'order.docFix', orderId: 'o1', n: 1, doc: { kind: 'DDT', number: '128', date: '2026-12-11' }, reason: 'Prova', responsible: 'Ufficio PROVA' },
+    ]) assert.deepEqual(await post(lab, action), { status: 403, code: 'forbidden' }, action.type);
+    assert.equal((await post(lab, { type: 'epal.return', customerId: 'c1', quantity: 1 })).status, 422, 'EPAL rese: permesso al laboratorio (regola del pezzo 2 non ancora attiva)');
+    assert.equal((await post('ufficio@esempio.it', { type: 'vehicle.add', vehicle: { name: 'Furgone PROVA', plate: 'PROVA01', slots: 8 } })).status, 200, 'l’amministrazione aggiunge il mezzo');
+  } finally { globalThis.fetch = original; await t.close(); }
+});

@@ -14,6 +14,8 @@ export const LAB_ACTIONS: ReadonlySet<Action['type']> = new Set<Action['type']>(
   'lot.receive', 'lot.return', 'lot.transfer',
   'production.start', 'production.ident', 'production.count', 'production.close',
   'order.prepare', 'order.unprepare', 'order.dispatch',
+  // Carichi (dal 11/12/2026): piano di carico, EPAL rese e lotto preso diverso sul pronto.
+  'load.plan', 'epal.return', 'order.swapLot',
 ]);
 /** Back-office areas outside the operational log. */
 export type Capability = 'devices' | 'backup';

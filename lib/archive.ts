@@ -3,7 +3,7 @@
  * keeps what daily work needs; closed history moves to indexed archive tables in
  * the same D1 transaction. Pure functions: no I/O, deterministic for a given day.
  */
-import { activeOrder, addDays, AUDIT_DETAIL_MAX, closeLegacyToProduce, orderLotIds, orderSearchText, safeSlice, todayRome, type Action, type Audit, type Lot, type Order, type Session, type State } from './domain.ts';
+import { activeOrder, addDays, AUDIT_DETAIL_MAX, closeLegacyToProduce, hotOrderDaysOf, orderLotIds, orderSearchText, safeSlice, todayRome, type Action, type Audit, type Lot, type Order, type Session, type State } from './domain.ts';
 
 /** Closed orders and sessions stay in the hot state for this many calendar days. */
 export const HOT_DAYS = 30;
@@ -36,12 +36,15 @@ export function lotRow(lot: Lot, day: string): ArchiveRow {
  * Moves out: every audit entry; closed orders and sessions older than HOT_DAYS;
  * lots with no stock, no block and no reference from a hot order.
  * Balances are unaffected: archived lots hold zero quantity by construction.
+ * Ordini chiusi (carichi, dal 11/12/2026): restano i giorni scelti in Configurazione (hotOrderDaysOf, 7–30, di base 30)
+ * oppure options.orderDays (valvola di emergenza); lavorazioni e lotti come prima (HOT_DAYS).
  */
-export function partition(state: State, today: string): { hot: State; rows: ArchiveRow[]; audit: Audit[] } {
+export function partition(state: State, today: string, options: { orderDays?: number } = {}): { hot: State; rows: ArchiveRow[]; audit: Audit[] } {
   const cutoff = addDays(today, -HOT_DAYS);
+  const orderCutoff = addDays(today, -(options.orderDays ?? hotOrderDaysOf(state)));
   const rows: ArchiveRow[] = [];
   const orders = state.orders.filter(order => {
-    if (activeOrder(order) || orderLastDay(order) >= cutoff) return true;
+    if (activeOrder(order) || orderLastDay(order) >= orderCutoff) return true;
     rows.push(orderRow(order));
     return false;
   });
@@ -97,7 +100,7 @@ export function archiveNeeds(action: Action, state: State): ArchiveNeeds {
       if (Array.isArray(lines)) for (const line of lines.slice(0, 350)) addLot((line as { lotId?: unknown } | null)?.lotId);
       break;
     }
-    case 'order.prepare': case 'order.unprepare': case 'order.cancel': case 'order.dispatch': case 'order.document': case 'order.waitAll':
+    case 'order.prepare': case 'order.unprepare': case 'order.cancel': case 'order.dispatch': case 'order.document': case 'order.waitAll': case 'order.customerRef':
       if (typeof a.orderId === 'string' && !state.orders.some(o => o.id === a.orderId)) needs.order.push(a.orderId);
       break;
     case 'production.count': case 'production.close': case 'production.deviceClose': {

@@ -1,7 +1,9 @@
 /** Domain rules for the Prima Colazione pilot. Quantities are always base units. */
 export type Product = { id:string; code:string; name:string; kind:'finished'|'raw'|'packaging'; unit:string; unitsPerBox:number; minStock:number; category?:string; priceGelCor?:number|null; priceGelitria?:number|null; priceDistribution?:number|null; inUse?:boolean;
  /** Etichetta: EAN-13/EAN-8, pezzi e peso per cartone, durata in mesi (scadenza = produzione + mesi), testi. */
- ean?:string; piecesPerCarton?:number; pieceWeightG?:number; shelfLifeMonths?:number; labelDescription?:string; ingredients?:string; storage?:string };
+ ean?:string; piecesPerCarton?:number; pieceWeightG?:number; shelfLifeMonths?:number; labelDescription?:string; ingredients?:string; storage?:string;
+ /** Pedana (carichi, D1 di Teo del 10/12/2026): cartoni per strato (1–99) e strati (1–30). Assente = regola di base 9 × 6 = 54; null o '' in ingresso = torna alla base. */
+ cartonsPerLayer?:number|null; layersPerPallet?:number|null };
 export type ProductInput = Omit<Product,'id'>;
 export type Lot = { id:string; productId:string; code:string; expiry:string; area:string; quantity:number; blocked:number };
 export type OrderLine = { lotId:string; quantity:number; shipped:number };
@@ -15,11 +17,15 @@ export const PREPARED_REASONS:readonly PreparedReason[]=['mancano','mezzo','clie
 export const PREPARED_REASON_NAMES:Record<PreparedReason,string>={mancano:'Mancano in cella',mezzo:'Non sta sul mezzo',cliente:'Il cliente ne vuole meno adesso',altro:'Altro',correzione:'Correzione di una partenza già registrata',dopo:'Arrivata dopo la stampa: parte la prossima volta'};
 export type PreparedLine={lotId:string;quantity:number;open:number;reason?:PreparedReason;note?:string};
 /** Pronto di un'uscita: n è provvisorio (si decide alla partenza, con il riferimento del documento). */
-export type OrderPrepared={n:number;at:string;lines:PreparedLine[]};
+export type OrderPrepared={n:number;at:string;lines:PreparedLine[];
+ /** Pedane contate al pronto (carichi, dal 11/12/2026): resta anche nella copia del pronto del documento. */
+ pallets?:number};
 /** Documento dell'ordine. Con quantità è una partenza (uscita n, con la copia del pronto); senza è «Collega documento». */
 export type OrderDocument = {reference:string;at:string;quantities:{lotId:string;quantity:number}[];note?:string;n?:number;prepared?:OrderPrepared;
  /** La nota l'ha scritta il server dalle righe ridotte del pronto (regola I5), non l'ufficio. */
- autoNote?:boolean};
+ autoNote?:boolean;
+ /** Carichi (dal 11/12/2026): documento di TeamSystem, carico della prima registrazione, lotti partiti corretti dopo. */
+ doc?:DocInfo;load?:DispatchLoad;swaps?:DocSwap[]};
 /**
  * Ordine. customer è il nome mostrato (per un cliente dell'anagrafica, la ragione sociale al momento dell'ordine).
  * Dal 02/12/2026 (consegna o ritiro, richiesta di Teo): delivery dice chi porta la merce; deliveryAddress è l'indirizzo di
@@ -45,7 +51,9 @@ export type Order = { id:string; customer:string; destination:string; customerId
  /** Con una parte da produrre (E1, Teo, 03/12/2026): true = il cliente aspetta tutto; false = parte subito quello che c'è. */
  waitAll?:boolean;
  /** Registro dell'ordine (B0): ogni assegnazione (delta > 0) e ogni rilascio (delta < 0) dopo la creazione. */
- log?:OrderLogEntry[] };
+ log?:OrderLogEntry[];
+ /** Carichi (dal 11/12/2026): rif. ordine del cliente (OdA) e piano di carico (giorno, mezzo, fermata). */
+ customerRef?:CustomerRef;plan?:OrderPlan };
 /** Parte di un ordine da produrre: articolo e quantità, senza lotto. */
 /** code e unit: copia di codice e unità dell'articolo, salvata quando l'ordine si chiude con la parte ancora da produrre (annullamento). */
 export type OrderToProduce={productId:string;quantity:number;code?:string;unit?:string};
@@ -224,21 +232,64 @@ export function orderSearchText(o:{customer:string;customerCode?:string;delivery
 }
 export type Customer={id:string;code:string;secondaryCode?:string;name:string;vatNumber?:string;taxCode?:string;legalAddress?:string;legalCap?:string;legalCity?:string;legalProvince?:string;
  /** Modo di consegna abituale, facoltativo: nel nuovo ordine è solo un suggerimento («Di solito: …»), la scelta si fa ogni volta. Assente = non indicato. */
- delivery?:DeliveryMode;addresses:DeliveryAddress[];note?:string;active:boolean};
+ delivery?:DeliveryMode;addresses:DeliveryAddress[];note?:string;active:boolean;
+ /** Carichi (dal 11/12/2026): telefono ed email per il richiamo, GDO, vita residua minima in % (solo avviso), orario di consegna. */
+ phone?:string;email?:string;gdo?:true;minResidualPercent?:number;deliveryWindow?:string};
 /** Dati di un cliente come li manda la scheda: tutti i campi (vuoto = cancellato), indirizzi con il loro id se già salvati. */
-export type CustomerInput={code:string;secondaryCode?:string;name:string;vatNumber?:string;taxCode?:string;legalAddress?:string;legalCap?:string;legalCity?:string;legalProvince?:string;delivery?:DeliveryMode|'';addresses?:{id?:string;label?:string;address:string}[];note?:string};
-export type CustomerField='code'|'secondaryCode'|'name'|'vatNumber'|'taxCode'|'legalAddress'|'legalCap'|'legalCity'|'legalProvince'|'delivery'|'addresses'|'note';
+export type CustomerInput={code:string;secondaryCode?:string;name:string;vatNumber?:string;taxCode?:string;legalAddress?:string;legalCap?:string;legalCity?:string;legalProvince?:string;delivery?:DeliveryMode|'';addresses?:{id?:string;label?:string;address:string}[];note?:string;
+ phone?:string;email?:string;gdo?:boolean;minResidualPercent?:number|null;deliveryWindow?:string};
+export type CustomerField='code'|'secondaryCode'|'name'|'vatNumber'|'taxCode'|'legalAddress'|'legalCap'|'legalCity'|'legalProvince'|'delivery'|'addresses'|'note'|'phone'|'email'|'gdo'|'minResidualPercent'|'deliveryWindow';
 /** Una riga del file dei clienti come la legge lib/customer-io.ts: testi così come scritti, i controlli sono in planCustomerImport. */
-export type CustomerRowInput={row:number;code:string;secondaryCode?:string;name?:string;vatNumber?:string;taxCode?:string;legalAddress?:string;legalCap?:string;legalCity?:string;legalProvince?:string;delivery?:string;addresses?:string;note?:string;issues?:{field:CustomerField;text:string}[]};
+export type CustomerRowInput={row:number;code:string;secondaryCode?:string;name?:string;vatNumber?:string;taxCode?:string;legalAddress?:string;legalCap?:string;legalCity?:string;legalProvince?:string;delivery?:string;addresses?:string;note?:string;phone?:string;email?:string;gdo?:string;minResidualPercent?:string;deliveryWindow?:string;issues?:{field:CustomerField;text:string}[]};
 /** Limiti pensati per lo stato operativo di 2 MB (i clienti non si archiviano mai). */
 export const CUSTOMERS_MAX=300;
 export const CUSTOMER_ADDRESSES_MAX=5;
 export const CUSTOMER_IMPORT_MAX_ROWS=300;
+/**
+ * Carichi: dall'ordine alla bolla (decisioni di Teo del 10/12/2026, docs/CARICHI.md). Tutto facoltativo: campo assente =
+ * valore di base, così stati, archivi e backup di prima restano validi.
+ */
+export const DEFAULT_CARTONS_PER_LAYER=9;
+export const DEFAULT_LAYERS_PER_PALLET=6;
+export type DocKind='DDT'|'FA';
+export const DOC_KIND_NAMES:Record<DocKind,string>={DDT:'DDT',FA:'Fattura accompagnatoria'};
+/** Rif. ordine del cliente (OdA). */
+export type CustomerRef={number:string;date?:string};
+/** Piano di carico dell'ordine: giorno, mezzo, fermata nel giro di consegna, documento già numerato da TeamSystem. */
+export type OrderPlan={day:string;vehicleId?:string;stop?:number;doc?:{kind:DocKind;number:string;date:string};at:string};
+/** Documento della partenza: number assente = «da numerare»; shared = stesso documento di un altro ordine. */
+export type DocInfo={kind:DocKind;number?:string;date:string;shared?:true};
+/** Carico della partenza, solo sulla prima registrazione del documento: una copia, non cambia con l'anagrafica. */
+export type DispatchLoad={pallets:number;epalOut:number;epalIn:number;vehicleId?:string;vehicleName?:string;plate?:string;atpClass?:string;atpExpiry?:string;driver?:string;tempC?:number;tempC2?:number;tempBoxC?:number;clean?:true;receipt?:true;fridgeSeen?:true;qaName?:string;nc?:true;day?:string;stop?:number};
+export type DispatchLoadInput={pallets:number;epalOut:number;epalIn?:number;vehicleId?:string;plate?:string;driver?:string;tempC?:number;tempC2?:number;tempBoxC?:number;clean?:boolean;receipt?:boolean;fridgeSeen?:boolean;qaName?:string;nc?:boolean};
+/** Lotto partito diverso, corretto dopo la partenza (solo amministrazione). */
+export type DocSwap={at:string;fromLotId:string;toLotId:string;quantity:number;reason:string;responsible:string};
+/** Mezzo proprio (D10): si disattiva, non si cancella. Targa maiuscola senza spazi; atpExpiry AAAA-MM. */
+export type Vehicle={id:string;name:string;plate:string;slots:number;atpClass?:string;atpNumber?:string;atpExpiry?:string;note?:string;active:boolean};
+export type VehicleInput={name:string;plate:string;slots:number;atpClass?:string|null;atpNumber?:string|null;atpExpiry?:string|null;note?:string|null};
+/** Saldo EPAL a rendere (D9): > 0 = il cliente ha EPAL nostre. started assente = «saldo da avviare». */
+export type EpalBalance={balance:number;firstAt:string;lastAt:string;started?:true};
+/** Uscita registrata senza numero del documento: la numera l'amministrazione. */
+export type DocPending={orderId:string;n:number;at:string;customer:string;kind:DocKind};
+/** Impostazioni dei carichi (fuori da Settings, che è della produzione). Interruttori spenti di base. */
+export type CarichiSettings={hotOrderDays?:number;requireColdChecks?:true;requireDocNumber?:true;epalValueCents?:number;fullTraceSince?:string;xmlEnabled?:true;xmlCustomerCode?:true;transportReason?:string;footNotes?:string;pickupKind?:DocKind};
+/** Solo le chiavi presenti cambiano; null o '' toglie, false spegne. */
+export type CarichiSettingsInput={hotOrderDays?:number|null;requireColdChecks?:boolean|null;requireDocNumber?:boolean|null;epalValueCents?:number|null;fullTraceSince?:string|null;xmlEnabled?:boolean|null;xmlCustomerCode?:boolean|null;transportReason?:string|null;footNotes?:string|null;pickupKind?:DocKind|''|null};
+export const VEHICLES_MAX=20;
+export const DOCS_PENDING_MAX=200;
+/** Soglie del freddo in °C: soglie da confermare con il responsabile qualità. */
+export const COLD_OK_MAX=-18;
+export const COLD_STOP_ABOVE=-15;
+/** Giorni in cui gli ordini chiusi restano nello stato operativo (valvola manuale). */
+export const HOT_ORDER_DAYS_MIN=7;
+export const HOT_ORDER_DAYS_MAX=30;
 export type State = {products:Product[];lots:Lot[];orders:Order[];sessions:Session[];audit:Audit[];areas?:string[];settings?:Settings;labels?:LabelTemplate[];inventoryImports?:InventoryImport[];customers?:Customer[];
  /** Vero se l'elenco inventoryCovered ha perso le voci più vecchie (limite INVENTORY_COVERED_MAX). */
  inventoryCoveredTrimmed?:true;
  /** Articolo e lotto (productId|lotto) di ogni riga valida di un inventario già caricato, anche non caricata: avviso nei caricamenti dopo. */
- inventoryCovered?:string[]};
+ inventoryCovered?:string[];
+ /** Carichi (dal 11/12/2026): mezzi, saldi EPAL per cliente, numeri dei documenti per serie e anno, uscite da numerare, impostazioni. */
+ vehicles?:Vehicle[];epal?:Record<string,EpalBalance>;docIndex?:Record<string,string[]>;docsPending?:DocPending[];carichi?:CarichiSettings};
 export type Action =
  | {type:'product.add';product:Omit<Product,'id'>}
  | {type:'product.update';productId:string;product:Omit<Product,'id'>}
@@ -255,13 +306,24 @@ export type Action =
  | {type:'customer.update';customerId:string;customer:CustomerInput}
  | {type:'customer.active';customerId:string;active:boolean}
  | {type:'customer.import';file:string;rows:CustomerRowInput[]}
- | {type:'order.create';order:{customer?:string;customerId?:string;delivery?:DeliveryMode;deliveryAddress?:string;deliveryAddressId?:string;destination?:string;date?:string;waitAll?:boolean;lines:({lotId:string;quantity:number}|{productId:string;quantity:number})[]}}
- | {type:'order.prepare';orderId:string;lines?:{lotId:string;quantity:number;reason?:PreparedReason;note?:string}[];confirmPartial?:boolean}
+ | {type:'order.create';order:{customer?:string;customerId?:string;delivery?:DeliveryMode;deliveryAddress?:string;deliveryAddressId?:string;destination?:string;date?:string;waitAll?:boolean;customerRef?:{number:string;date?:string};lines:({lotId:string;quantity:number}|{productId:string;quantity:number})[]}}
+ | {type:'order.prepare';orderId:string;lines?:{lotId:string;quantity:number;reason?:PreparedReason;note?:string}[];confirmPartial?:boolean;pallets?:number}
  | {type:'order.waitAll';orderId:string;waitAll:boolean}
  | {type:'order.unprepare';orderId:string;reason:string}
  | {type:'order.cancel';orderId:string;reason?:string}
- | {type:'order.dispatch';orderId:string;documentRef:string;quantities?:{lotId:string;quantity:number}[];note?:string}
+ | {type:'order.dispatch';orderId:string;documentRef?:string;quantities?:{lotId:string;quantity:number}[];note?:string;doc?:{kind:DocKind;number?:string;date:string;shared?:boolean};correctionOf?:number;load?:DispatchLoadInput}
  | {type:'order.document';orderId:string;documentRef:string}
+ | {type:'vehicle.add';vehicle:VehicleInput}
+ | {type:'vehicle.update';vehicleId:string;vehicle:VehicleInput}
+ | {type:'vehicle.active';vehicleId:string;active:boolean}
+ | {type:'carichi.update';settings:CarichiSettingsInput}
+ | {type:'order.customerRef';orderId:string;number:string;date?:string}
+ | {type:'load.plan';day:string;entries:{orderId:string;vehicleId?:string;stop?:number;doc?:{kind:DocKind;number:string;date:string}}[];clear?:string[]}
+ | {type:'order.docFix';orderId:string;n:number;doc:{kind:DocKind;number:string;date:string};reason:string;responsible:string}
+ | {type:'order.swapLot';orderId:string;fromLotId:string;toLotId:string;quantity:number;reason:string}
+ | {type:'order.fixShippedLot';orderId:string;n:number;fromLotId:string;toLotId:string;quantity:number;reason:string;responsible:string}
+ | {type:'epal.return';customerId:string;quantity:number;note?:string}
+ | {type:'epal.adjust';customerId:string;delta:number;kind:'iniziale'|'rettifica';reason:string;responsible:string}
  | {type:'production.start';code:string;operator:string;ident?:string;lotCode?:string;expiry?:string;continueLot?:boolean;labelId?:string;labelFileSha256?:string;counting?:'manual'|'device'}
  | {type:'labels.import';labels:LabelTemplate[]}
  | {type:'production.ident';sessionId:string;ident:string}
@@ -586,7 +648,7 @@ export function planInventoryImport(state:State,input:unknown,today=todayRome())
 /** History filters: days are Rome calendar days, both ends included. */
 export type AuditGroup='corrections'|'production'|'inventory'|'orders'|'catalog';
 /** Operation prefixes per history tab. «Correzioni» = carton corrections and stock adjustments (also listed in their own tab). */
-export const AUDIT_GROUP_PREFIX:Record<AuditGroup,string[]>={corrections:['production.adjust','lot.adjust'],production:['production.'],inventory:['lot.','inventory.'],orders:['order.','customer.'],catalog:['product.','settings.']};
+export const AUDIT_GROUP_PREFIX:Record<AuditGroup,string[]>={corrections:['production.adjust','lot.adjust','epal.adjust','order.docFix','order.fixShippedLot'],production:['production.'],inventory:['lot.','inventory.'],orders:['order.','customer.','load.','epal.'],catalog:['product.','settings.','vehicle.','carichi.']};
 export type AuditFilter={from?:string;to?:string;q?:string;group?:AuditGroup};
 export function auditGroupOf(action:string):AuditGroup|undefined{
  return (Object.keys(AUDIT_GROUP_PREFIX) as AuditGroup[]).find(g=>AUDIT_GROUP_PREFIX[g].some(prefix=>action.startsWith(prefix)));
@@ -640,6 +702,7 @@ export function normalizeProduct(input:ProductInput,previous?:Product):ProductIn
   priceGelitria:price(input.priceGelitria===undefined?previous?.priceGelitria:input.priceGelitria,'GELITRIA SRL'),
   priceDistribution:price(input.priceDistribution===undefined?previous?.priceDistribution:input.priceDistribution,'Distribuzione'),
   ...labelFields(input,previous),
+  ...palletFields(input,previous),
  };
 }
 /** Campi dell'etichetta: facoltativi; se mancano (es. import senza colonne) restano quelli salvati; vuoto o null li cancella. */
@@ -674,9 +737,9 @@ export function productReferenced(state:Pick<State,'lots'|'sessions'|'orders'>,p
 function assertProductUpdateAllowed(state:State,previous:Product,next:ProductInput):void{
  const reason=productLockReason(state,previous);
  if(!reason||!(['code','unit','unitsPerBox','kind'] as const).some(key=>previous[key]!==next[key]))return;
- if(reason==='storico')fail(`L’articolo ${previous.code} è già stato usato (lotti, lavorazioni o un «da produrre» registrato prima di questa versione): codice, tipo, unità e confezionamento non possono essere modificati. Puoi aggiornare descrizione, categoria, listini e scorta minima.`);
+ if(reason==='storico')fail(`L’articolo ${previous.code} è già stato usato (lotti, lavorazioni o un «da produrre» registrato prima di questa versione): codice, tipo, unità e confezionamento non possono essere modificati. Puoi aggiornare descrizione, categoria, listini, scorta minima e pedana.`);
  const order=state.orders.find(o=>activeOrder(o)&&(o.toProduce??[]).some(x=>x.productId===previous.id))!;
- fail(`L’articolo ${previous.code} è da produrre nell’ordine aperto di ${order.customer}: codice, tipo, unità e confezionamento restano bloccati finché l’ordine non è annullato; quando la merce viene prodotta restano bloccati per sempre. Puoi aggiornare descrizione, categoria, listini e scorta minima.`);
+ fail(`L’articolo ${previous.code} è da produrre nell’ordine aperto di ${order.customer}: codice, tipo, unità e confezionamento restano bloccati finché l’ordine non è annullato; quando la merce viene prodotta restano bloccati per sempre. Puoi aggiornare descrizione, categoria, listini, scorta minima e pedana.`);
 }
 function date(value:unknown,name:string,allowEmpty=false):string{
  if(allowEmpty&&value==='')return '';
@@ -851,6 +914,7 @@ export function validateState(state:State):void{
    for(const e of order.log)if(!e||typeof e.at!=='string'||typeof e.lotId!=='string'||!Number.isSafeInteger(e.delta)||e.delta===0||typeof e.cause!=='string'||e.cause.length>60||(e.productId!==undefined&&typeof e.productId!=='string')||(e.lotCode!==undefined&&(typeof e.lotCode!=='string'||e.lotCode.length>80))||(e.choicePending!==undefined&&e.choicePending!==true))fail('Archivio non valido: voce del registro di un ordine.');
   }
  }
+ checkCarichiData(state);
  for(const order of state.orders)for(const line of order.lines){if(!lotIds.has(line.lotId))fail('Lotto ordine inesistente.');number(line.quantity,'Quantità richiesta',1);number(line.shipped,'Quantità spedita');if(line.shipped>line.quantity)fail('La quantità spedita supera quella richiesta.');}
  for(const session of state.sessions){number(session.cartons,'Cartoni');if(session.scrapCartons!==undefined&&(number(session.scrapCartons,'Scarti')>session.cartons))fail('Gli scarti superano i cartoni letti.');}
 }
@@ -952,6 +1016,8 @@ export function normalizeCustomer(input:CustomerInput):Omit<Customer,'id'|'activ
  const delivery=input.delivery===undefined||input.delivery===''?undefined:input.delivery;
  if(delivery!==undefined&&delivery!=='noi'&&delivery!=='ritira')fail('Consegna: «noi» (la consegniamo noi) oppure «ritira» (ritira il cliente).');
  const note=optionalText(input.note,'Note',300);
+ // Carichi (dal 11/12/2026): telefono, email, GDO, vita residua minima e orario di consegna, solo se presenti.
+ const contacts=customerCarichiFields(input);
  const raw=input.addresses??[];
  if(!Array.isArray(raw))fail('Indirizzi di consegna non validi.');
  if(raw.length>CUSTOMER_ADDRESSES_MAX)fail(`Al massimo ${CUSTOMER_ADDRESSES_MAX} indirizzi di consegna per cliente.`);
@@ -964,7 +1030,7 @@ export function normalizeCustomer(input:CustomerInput):Omit<Customer,'id'|'activ
   if(a.id!==undefined&&(typeof a.id!=='string'||!a.id||a.id.length>80))fail('Indirizzi di consegna non validi.');
   return {...(a.id?{id:a.id}:{}),...(label?{label}:{}),address};
  });
- return {code,...(secondaryCode?{secondaryCode}:{}),name,...(vatNumber?{vatNumber}:{}),...(taxCode?{taxCode}:{}),...(legalAddress?{legalAddress}:{}),...(legalCap?{legalCap}:{}),...(legalCity?{legalCity}:{}),...(legalProvince?{legalProvince}:{}),...(delivery?{delivery}:{}),addresses,...(note?{note}:{})};
+ return {code,...(secondaryCode?{secondaryCode}:{}),name,...(vatNumber?{vatNumber}:{}),...(taxCode?{taxCode}:{}),...(legalAddress?{legalAddress}:{}),...(legalCap?{legalCap}:{}),...(legalCity?{legalCity}:{}),...(legalProvince?{legalProvince}:{}),...(delivery?{delivery}:{}),addresses,...(note?{note}:{}),...contacts};
 }
 /** Clienti attivi in ordine di codice (per il nuovo ordine e la ricerca). */
 export function activeCustomers(state:State):Customer[]{return (state.customers??[]).filter(c=>c.active).sort((a,b)=>a.code.localeCompare(b.code,'it',{numeric:true}));}
@@ -995,7 +1061,7 @@ export function customerMissing(c:{vatNumber?:string;taxCode?:string;legalAddres
 }
 /** Testo unico per elenco, scheda e anteprima: «Da completare: partita IVA, CAP.» */
 export function customerMissingText(missing:string[]):string{return missing.length?`Da completare: ${missing.join(', ')}.`:'';}
-const CUSTOMER_FIELD_NAMES:Record<CustomerField,string>={code:'Codice',secondaryCode:'Codice secondario',name:'Ragione sociale',vatNumber:'Partita IVA',taxCode:'Codice fiscale',legalAddress:'Indirizzo sede legale',legalCap:'CAP',legalCity:'Comune',legalProvince:'Provincia',delivery:'Consegna',addresses:'Indirizzi di consegna',note:'Note'};
+const CUSTOMER_FIELD_NAMES:Record<CustomerField,string>={code:'Codice',secondaryCode:'Codice secondario',name:'Ragione sociale',vatNumber:'Partita IVA',taxCode:'Codice fiscale',legalAddress:'Indirizzo sede legale',legalCap:'CAP',legalCity:'Comune',legalProvince:'Provincia',delivery:'Consegna',addresses:'Indirizzi di consegna',note:'Note',phone:'Telefono',email:'Email',gdo:'Cliente GDO',minResidualPercent:'Vita residua minima',deliveryWindow:'Orario di consegna'};
 export type CustomerImportStatus='nuovo'|'aggiornato'|'invariato'|'errore';
 export type CustomerRowPlan={row:number;code:string;name:string;status:CustomerImportStatus;errors:string[];warnings:string[];changes:string[];next?:CustomerInput;customerId?:string};
 export type CustomerImportPlan={rows:CustomerRowPlan[];added:number;updated:number;unchanged:number;errors:number;fileError?:string};
@@ -1049,12 +1115,12 @@ export function planCustomerImport(state:State,input:unknown):CustomerImportPlan
    if(['it','it-'].includes(t)&&['vatNumber','taxCode','legalCap','addresses','legalAddress','legalCity'].includes(field))return true;
    return false;
   };
-  const FIELD_LABELS:Partial<Record<CustomerField,string>>={secondaryCode:'Codice secondario',name:'Ragione sociale',vatNumber:'Partita IVA',taxCode:'Codice fiscale',legalAddress:'Indirizzo sede legale',legalCap:'CAP',legalCity:'Comune',legalProvince:'Provincia',note:'Note',addresses:'Indirizzo di consegna'};
+  const FIELD_LABELS:Partial<Record<CustomerField,string>>={secondaryCode:'Codice secondario',name:'Ragione sociale',vatNumber:'Partita IVA',taxCode:'Codice fiscale',legalAddress:'Indirizzo sede legale',legalCap:'CAP',legalCity:'Comune',legalProvince:'Provincia',note:'Note',addresses:'Indirizzo di consegna',phone:'Telefono',email:'Email',deliveryWindow:'Orario di consegna'};
   // Cliente già presente: la cella vuota tiene il valore salvato; cliente nuovo: la cella vuota vuol dire dato mancante.
   const leaveEmpty=previous?'Lascia la cella vuota per tenere il valore salvato, oppure scrivi il valore giusto.':'Lascia la cella vuota oppure scrivi il valore giusto.';
   // Un dato obbligatorio (la ragione sociale di un cliente nuovo) non si può lasciare vuoto: solo «scrivi il valore giusto».
   const notValue=(field:CustomerField,shown:string)=>errors.push(`${FIELD_LABELS[field]??field} «${shown}»: non è un valore. ${field==='name'&&!previous?'Scrivi il valore giusto.':leaveEmpty}`);
-  for(const field of ['secondaryCode','name','vatNumber','taxCode','legalAddress','legalCap','legalCity','legalProvince','note'] as const){const original=raw?.[field];if(placeholder(field,original))notValue(field,String(original).trim());}
+  for(const field of ['secondaryCode','name','vatNumber','taxCode','legalAddress','legalCap','legalCity','legalProvince','note','phone','email','deliveryWindow'] as const){const original=raw?.[field];if(placeholder(field,original))notValue(field,String(original).trim());}
   // «7001/-»: il secondario uscito dalla barra si controlla come la colonna cod_secondario.
   if(!str(raw?.secondaryCode)&&secondary&&placeholder('secondaryCode',secondary))errors.push(`Codice «${str(raw?.code)}»: dopo la barra «${secondary}» non è un codice secondario. Togli «/${secondary}» dal codice oppure scrivi il numero giusto.`);
   const addressParts=str(raw?.addresses)?String(raw!.addresses).split('|').filter(part=>part.trim()):[];
@@ -1079,7 +1145,15 @@ export function planCustomerImport(state:State,input:unknown):CustomerImportPlan
   if(/^\d{1,10}$/.test(vatText)&&!placeholder('vatNumber',raw?.vatNumber))errors.push(`Partita IVA ${vatText}: ${vatText.length} cifre invece di 11, ${lost}.`);
   if(/^\d{1,10}$/.test(taxText)&&!placeholder('taxCode',raw?.taxCode))errors.push(`Codice fiscale ${taxText}: ${taxText.length} cifre invece di 11, ${lost}.`);
   if(/^\d{1,4}$/.test(capText)&&!placeholder('legalCap',raw?.legalCap))errors.push(`CAP ${capText}: ${capText.length} cifre invece di 5, ${lost}.`);
-  const next:CustomerInput={code,secondaryCode:secondary||previous?.secondaryCode||'',name:pick('name'),vatNumber:vatText||previous?.vatNumber||'',taxCode:taxText||previous?.taxCode||'',legalAddress:pick('legalAddress'),legalCap:pick('legalCap'),legalCity:pick('legalCity'),legalProvince:pick('legalProvince'),delivery:delivery??'',addresses,note:pick('note')};
+  // Carichi (dal 11/12/2026): cella vuota = resta il salvato; GDO «sì»/«no»; vita residua «70», «70%» (mai 0,7).
+  const gdoText=str(raw?.gdo).toLocaleLowerCase('it');
+  const gdo=!gdoText?previous?.gdo===true:['sì','si','x','gdo'].includes(gdoText)?true:gdoText==='no'?false:undefined;
+  if(gdoText&&gdo===undefined)errors.push(`GDO «${str(raw?.gdo)}»: scrivi sì o no.`);
+  const residualText=str(raw?.minResidualPercent);const residualMatch=/^(\d{1,3})\s*%?$/.exec(residualText);
+  const residual=!residualText?previous?.minResidualPercent:residualMatch?Number(residualMatch[1]):Number(residualText.replace('%','').trim().replace(',','.'));
+  if(residualText&&!residualMatch&&typeof residual==='number'&&residual>0&&residual<1)errors.push(`Vita residua «${residualText}»: scrivi 70 per il 70 per cento.`);
+  const next:CustomerInput={code,secondaryCode:secondary||previous?.secondaryCode||'',name:pick('name'),vatNumber:vatText||previous?.vatNumber||'',taxCode:taxText||previous?.taxCode||'',legalAddress:pick('legalAddress'),legalCap:pick('legalCap'),legalCity:pick('legalCity'),legalProvince:pick('legalProvince'),delivery:delivery??'',addresses,note:pick('note'),
+   phone:str(raw?.phone)||previous?.phone||'',email:str(raw?.email)||previous?.email||'',gdo:gdo===true,minResidualPercent:residual??null,deliveryWindow:str(raw?.deliveryWindow)||previous?.deliveryWindow||''};
   let normalized:ReturnType<typeof normalizeCustomer>|undefined;
   if(!errors.length){try{normalized=normalizeCustomer(next);}catch(e){if(e instanceof DomainError)errors.push(e.message);else throw e;}}
   const changes=normalized&&previous?customerChanges(normalizeCustomer(previous),normalized):[];
@@ -1437,10 +1511,12 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
     deliveryAddress=text(written,'Indirizzo di consegna',ORDER_ADDRESS_MAX);
    }
   }else if(input.deliveryAddressId!==undefined||(typeof input.deliveryAddress==='string'&&input.deliveryAddress.trim()))fail('Ritira il cliente: l’ordine non ha un indirizzo di consegna.');
+  // Rif. ordine del cliente (OdA, carichi dal 11/12/2026): facoltativo, stessi controlli di order.customerRef.
+  const customerRef=input.customerRef===undefined||input.customerRef===null?undefined:customerRefInput(input.customerRef,today);
   const head={customer:customerName,...(linked?{customerId:linked.id,customerCode:linked.code}:{}),delivery,...(deliveryAddress?{deliveryAddress}:{}),...(deliveryAddressId?{deliveryAddressId}:{})};
-  const order:Order={id:id(),...head,destination:delivery==='noi'?deliveryAddress!:DELIVERY_NAMES.ritira,...(suggested?{date:suggested}:{}),status:'reserved',lines,documents:[],...(toProduce.length?{toProduce,waitAll:input.waitAll}:{})};state.orders.push(order);
+  const order:Order={id:id(),...head,destination:delivery==='noi'?deliveryAddress!:DELIVERY_NAMES.ritira,...(suggested?{date:suggested}:{}),status:'reserved',lines,documents:[],...(toProduce.length?{toProduce,waitAll:input.waitAll}:{}),...(customerRef?{customerRef}:{})};state.orders.push(order);
   const who=linked?`${linked.code} · ${linked.name}`:`${customerName} (cliente non in anagrafica)`;
-  detail=`Ordine ${who} · ${orderDeliveryText(order)} · ${orderDateText(order)}: merce prenotata, giacenza fisica invariata.${fefo.length?` Lotti assegnati per scadenza più vicina: ${fefo.join('; ')}.`:''}${missingText.length?` Da produrre (senza lotto, non prenotato): ${missingText.join('; ')}. ${input.waitAll?'Il cliente aspetta tutto.':'Parte subito quello che c’è.'}`:''}`;break;
+  detail=`Ordine ${who} · ${orderDeliveryText(order)} · ${orderDateText(order)}: merce prenotata, giacenza fisica invariata.${fefo.length?` Lotti assegnati per scadenza più vicina: ${fefo.join('; ')}.`:''}${missingText.length?` Da produrre (senza lotto, non prenotato): ${missingText.join('; ')}. ${input.waitAll?'Il cliente aspetta tutto.':'Parte subito quello che c’è.'}`:''}${customerRef?` Rif. ordine del cliente ${customerRefText(customerRef)}.`:''}`;break;
  }
  case 'order.prepare':{
   const order=orderById(action.orderId);
@@ -1538,6 +1614,42 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   detail=`Ordine ${order.customer}: ${action.waitAll?'il cliente aspetta tutto (in attesa di produzione)':'parte subito quello che c’è'}. Da produrre: ${toProduceText(order)}.`;break;
  }
  case 'order.document':{const order=orderById(action.orderId);const documentRef=text(action.documentRef,'Riferimento documento',120);if(!order.lines.some(line=>line.shipped>0))fail('Registra prima l’uscita della merce.');order.documentRef=documentRef;order.documents.push({reference:documentRef,at:now,quantities:[]});detail=`Ordine ${order.customer}: collegato documento ${documentRef}. Nessun nuovo scarico di magazzino.`;break;}
+ case 'vehicle.add':{
+  const vehicles=state.vehicles??[];
+  if(vehicles.length>=VEHICLES_MAX)fail(`Al massimo ${VEHICLES_MAX} mezzi: disattiva quelli che non usi più.`);
+  const vehicle:Vehicle={id:id(),...normalizeVehicle(action.vehicle,vehicles),active:true};state.vehicles=[...vehicles,vehicle];
+  detail=`Mezzo ${vehicleSummary(vehicle)} aggiunto: ${vehicle.slots} posti pedana, ${vehicleAtpText(vehicle)}.`;break;
+ }
+ case 'vehicle.update':{
+  const vehicle=(state.vehicles??[]).find(v=>v.id===action.vehicleId)??fail('Mezzo non trovato.');
+  const input=normalizeVehicle(action.vehicle,state.vehicles!,vehicle.id);
+  const changes=vehicleChanges(vehicle,input);
+  if(!changes.length)fail('Nessuna modifica da salvare: il mezzo è uguale a quello salvato.');
+  const before=vehicleSummary(vehicle);
+  for(const key of Object.keys(vehicle) as (keyof Vehicle)[])if(key!=='id'&&key!=='active')delete vehicle[key];
+  Object.assign(vehicle,input);detail=`Mezzo ${before} aggiornato: ${changes.join('; ')}.`;break;
+ }
+ case 'vehicle.active':{
+  const vehicle=(state.vehicles??[]).find(v=>v.id===action.vehicleId)??fail('Mezzo non trovato.');
+  if(typeof action.active!=='boolean')fail('Stato del mezzo non valido.');
+  if(vehicle.active===action.active)fail(action.active?'Il mezzo è già attivo.':'Il mezzo è già disattivato.');
+  vehicle.active=action.active;detail=`Mezzo ${vehicleSummary(vehicle)} ${action.active?'riattivato: torna nei carichi':'disattivato: non compare più nei carichi, i dati restano'}.`;break;
+ }
+ case 'carichi.update':{
+  const {next,changes}=carichiSettingsUpdate(state.carichi,action.settings,today);
+  if(Object.keys(next).length)state.carichi=next;else delete state.carichi;
+  detail=`Impostazioni dei carichi aggiornate: ${changes.join('; ')}.`;break;
+ }
+ case 'order.customerRef':{
+  const order=orderById(action.orderId);
+  if(order.status==='cancelled')fail('L’ordine è annullato: il riferimento non serve.');
+  const ref=customerRefInput({number:action.number,date:action.date},today);
+  if(!ref){
+   const old=customerRefText(order.customerRef??fail('L’ordine non ha un riferimento del cliente da togliere.'));delete order.customerRef;detail=`Ordine ${order.customer}: rif. ordine del cliente tolto (era ${old}).`;break;
+  }
+  if(order.customerRef&&customerRefText(order.customerRef)===customerRefText(ref))fail('Il riferimento è già questo: niente da cambiare.');
+  order.customerRef=ref;detail=`Ordine ${order.customer}: rif. ordine del cliente ${customerRefText(ref)}.`;break;
+ }
  case 'production.start':{
   if(activeSession(state))fail('Chiudi e salva la lavorazione attiva prima di iniziarne un’altra.');const p=productByScan(state,text(action.code,'Codice articolo',80))??fail('Codice sconosciuto o articolo non finito: avvio non consentito.');
   const ident=identText(action.ident);
@@ -1679,4 +1791,255 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
  const parts=splitAuditDetail(detail);const eventId=id();const actor=context.actor?{actor:context.actor}:{};
  if(parts.length===1)state.audit.push({id:eventId,at:now,action:action.type,detail,...actor,...(moves.length?{moves}:{})});
  else for(let k=parts.length;k>=1;k--)state.audit.push({id:`${eventId}-${String(parts.length-k).padStart(2,'0')}`,at:now,action:action.type,detail:parts[k-1],...actor,...(k===1&&moves.length?{moves}:{})});validateState(state);return state;
+}
+/*
+ * ===== Carichi: dall'ordine alla bolla (decisioni di Teo del 10/12/2026, docs/CARICHI.md) =====
+ * Campi facoltativi, controlli di sola forma nello stato (checkCarichiData), regole nei comandi.
+ */
+/** Pedana dell'articolo (come labelFields): chiave assente = resta il salvato; null o '' = torna alla base 9 × 6. */
+function palletFields(input:ProductInput,previous?:Product):Partial<ProductInput>{
+ const out:Partial<ProductInput>={};
+ const one=(key:'cartonsPerLayer'|'layersPerPallet',max:number,message:string)=>{
+  const value=input[key]===undefined?previous?.[key]:input[key];
+  if(value===undefined)return;
+  if(value===null||(value as unknown)===''){out[key]=undefined;return;}
+  if(typeof value!=='number'||!Number.isSafeInteger(value)||value<1||value>max)fail(message);
+  out[key]=value;
+ };
+ one('cartonsPerLayer',99,'Cartoni per strato: un numero intero da 1 a 99, oppure vuoto per la regola di base 9 × 6.');
+ one('layersPerPallet',30,'Strati per pedana: un numero intero da 1 a 30, oppure vuoto per la regola di base (6 strati).');
+ return out;
+}
+/** Campi dei carichi del cliente: solo quelli presenti (gdo solo se true). */
+function customerCarichiFields(input:CustomerInput):Pick<Customer,'phone'|'email'|'gdo'|'minResidualPercent'|'deliveryWindow'>{
+ const out:Pick<Customer,'phone'|'email'|'gdo'|'minResidualPercent'|'deliveryWindow'>={};
+ const textOf=(value:unknown,max:number,message:string):string=>{
+  if(value===undefined||value===null||value==='')return '';
+  if(typeof value!=='string'||value.trim().length>max)fail(message);
+  return (value as string).trim();
+ };
+ const phoneMessage='Telefono: scrivi solo cifre, spazi e + ( ) . / -, almeno 6 cifre.';
+ const phone=textOf(input.phone,40,phoneMessage);
+ if(phone&&(!/^[0-9 +().\/-]+$/.test(phone)||(phone.match(/\d/g)??[]).length<6))fail(phoneMessage);
+ if(phone)out.phone=phone;
+ const emailMessage='Email: scrivi un indirizzo come nome@dominio.it.';
+ const email=textOf(input.email,120,emailMessage);
+ if(email&&!/^[^\s@]+@[^\s@]+\.[^\s@.]{2,}$/.test(email))fail(emailMessage);
+ if(email)out.email=email;
+ if(input.gdo!==undefined&&input.gdo!==null&&typeof input.gdo!=='boolean')fail('Cliente GDO: sì oppure no.');
+ if(input.gdo===true)out.gdo=true;
+ const residual=input.minResidualPercent;
+ if(residual!==undefined&&residual!==null&&(residual as unknown)!==''){
+  if(typeof residual!=='number'||!Number.isSafeInteger(residual)||residual<1||residual>100)fail('Vita residua minima: un numero intero da 1 a 100 (per cento), per esempio 70. Vuoto = nessun limite.');
+  out.minResidualPercent=residual;
+ }
+ const deliveryWindow=textOf(input.deliveryWindow,60,'Orario di consegna: massimo 60 caratteri, per esempio 06:00-08:00.');
+ if(deliveryWindow)out.deliveryWindow=deliveryWindow;
+ return out;
+}
+/** Targa: maiuscole, senza spazi, punti e trattini, da 5 a 10 lettere e cifre; altrimenti null. */
+export function normalizePlate(raw:unknown):string|null{
+ if(typeof raw!=='string')return null;
+ const plate=raw.toUpperCase().replace(/[\s.\-]/g,'');
+ return /^[A-Z0-9]{5,10}$/.test(plate)?plate:null;
+}
+const ATP_MONTH=/^\d{4}-(0[1-9]|1[0-2])$/;
+/** Controlli di un mezzo (vehicle.add e vehicle.update). self: il mezzo che si modifica (la sua targa non è un doppione). */
+function normalizeVehicle(input:VehicleInput,vehicles:Vehicle[],self?:string):Omit<Vehicle,'id'|'active'>{
+ if(!input||typeof input!=='object'||Array.isArray(input))fail('Dati del mezzo mancanti o non validi.');
+ const name=text(input.name,'Nome del mezzo',40);
+ const plate=normalizePlate(input.plate)??fail('Targa: scrivi lettere e cifre senza spazi, per esempio AB123CD.');
+ const same=vehicles.find(v=>v.id!==self&&v.plate===plate);
+ if(same)fail(`La targa ${plate} è già del mezzo «${same.name}».`);
+ if(typeof input.slots!=='number'||!Number.isSafeInteger(input.slots)||input.slots<1||input.slots>40)fail('Posti pedana: un numero intero da 1 a 40.');
+ const atpClass=optionalText(input.atpClass,'Classe ATP',10).toUpperCase();
+ if(atpClass&&!/^[A-Z]{2,4}$/.test(atpClass))fail('Classe ATP: scrivi la sigla dell’attestato, per esempio FRC.');
+ const atpExpiry=input.atpExpiry===undefined||input.atpExpiry===null||input.atpExpiry===''?'':input.atpExpiry;
+ if(atpExpiry&&(typeof atpExpiry!=='string'||!ATP_MONTH.test(atpExpiry)))fail('Scadenza ATP: scegli mese e anno, come sulla targhetta del mezzo.');
+ const atpNumber=optionalText(input.atpNumber,'Numero dell’attestato ATP',40);
+ const note=optionalText(input.note,'Note del mezzo',300);
+ return {name,plate,slots:input.slots,...(atpClass?{atpClass}:{}),...(atpNumber?{atpNumber}:{}),...(atpExpiry?{atpExpiry}:{}),...(note?{note}:{})};
+}
+const vehicleSummary=(v:Pick<Vehicle,'name'|'plate'>)=>`${v.name} · ${v.plate}`;
+const monthText=(month:string)=>month.split('-').reverse().join('/');
+/** «ATP FRC fino a 03/2027», «ATP fino a 03/2027», «ATP FRC», «ATP non indicato». */
+function vehicleAtpText(v:Pick<Vehicle,'atpClass'|'atpExpiry'>):string{
+ if(!v.atpClass&&!v.atpExpiry)return 'ATP non indicato';
+ return `ATP${v.atpClass?` ${v.atpClass}`:''}${v.atpExpiry?` fino a ${monthText(v.atpExpiry)}`:''}`;
+}
+const VEHICLE_FIELD_NAMES:Record<keyof Omit<Vehicle,'id'|'active'>,string>={name:'nome',plate:'targa',slots:'posti pedana',atpClass:'classe ATP',atpNumber:'numero dell’attestato ATP',atpExpiry:'scadenza ATP',note:'note'};
+function vehicleChanges(before:Vehicle,after:Omit<Vehicle,'id'|'active'>):string[]{
+ const shown=(key:keyof typeof VEHICLE_FIELD_NAMES,value:unknown)=>value===undefined||value===''?'—':key==='atpExpiry'?monthText(String(value)):String(value);
+ return (Object.keys(VEHICLE_FIELD_NAMES) as (keyof typeof VEHICLE_FIELD_NAMES)[]).filter(key=>(before[key]??'')!==(after[key]??'')).map(key=>key==='note'?'note cambiate':`${VEHICLE_FIELD_NAMES[key]} ${shown(key,before[key])} → ${shown(key,after[key])}`);
+}
+/** Impostazioni dei carichi: solo le chiavi presenti; null o '' toglie; false spegne gli interruttori. */
+function carichiSettingsUpdate(current:CarichiSettings|undefined,input:CarichiSettingsInput,today:string):{next:CarichiSettings;changes:string[]}{
+ if(!input||typeof input!=='object'||Array.isArray(input))fail('Impostazione non valida.');
+ const known=['hotOrderDays','requireColdChecks','requireDocNumber','epalValueCents','fullTraceSince','xmlEnabled','xmlCustomerCode','transportReason','footNotes','pickupKind'] as const;
+ const keys=Object.keys(input).filter(k=>(input as Record<string,unknown>)[k]!==undefined);
+ if(keys.some(k=>!(known as readonly string[]).includes(k)))fail('Impostazione non valida.');
+ if(!keys.length)fail('Nessuna impostazione da salvare.');
+ const next:CarichiSettings={...(current??{})};const changes:string[]=[];
+ const empty=(v:unknown)=>v===null||v==='';
+ const yes=(v:boolean)=>v?'sì':'no';
+ if(input.hotOrderDays!==undefined){
+  if(empty(input.hotOrderDays))delete next.hotOrderDays;
+  else{const d=input.hotOrderDays;if(typeof d!=='number'||!Number.isSafeInteger(d)||d<HOT_ORDER_DAYS_MIN||d>HOT_ORDER_DAYS_MAX)fail('Ordini chiusi a portata di mano: da 7 a 30 giorni.');next.hotOrderDays=d as number;}
+  changes.push(`ordini chiusi a portata di mano ${next.hotOrderDays??HOT_ORDER_DAYS_MAX} giorni`);
+ }
+ const toggle=(key:'requireColdChecks'|'requireDocNumber'|'xmlEnabled'|'xmlCustomerCode',name:string)=>{
+  const v=input[key];if(v===undefined)return;
+  if(!empty(v)&&typeof v!=='boolean')fail('Impostazione non valida.');
+  if(v===true)next[key]=true;else delete next[key];
+  changes.push(`${name} ${yes(v===true)}`);
+ };
+ toggle('requireColdChecks','controlli del freddo obbligatori');toggle('requireDocNumber','numero del documento obbligatorio');
+ toggle('xmlEnabled','file per Easyfatt');toggle('xmlCustomerCode','codici dei clienti verificati');
+ if(input.epalValueCents!==undefined){
+  if(empty(input.epalValueCents))delete next.epalValueCents;
+  else{const c=input.epalValueCents;if(typeof c!=='number'||!Number.isSafeInteger(c)||c<0||c>100_000)fail('Valore di un’EPAL: da 0 a 1.000 euro.');next.epalValueCents=c as number;}
+  changes.push(`valore di un’EPAL ${next.epalValueCents===undefined?'non indicato':`${(next.epalValueCents/100).toFixed(2).replace('.',',')} €`}`);
+ }
+ if(input.fullTraceSince!==undefined){
+  if(empty(input.fullTraceSince))delete next.fullTraceSince;
+  else{const d=date(input.fullTraceSince,'Da quando tutte le uscite passano dal gestionale');if(d>today)fail('La data non può essere dopo oggi.');next.fullTraceSince=d;}
+  changes.push(next.fullTraceSince?`tutte le uscite dal gestionale dal ${next.fullTraceSince.split('-').reverse().join('/')}`:'data delle uscite tutte dal gestionale tolta');
+ }
+ if(input.transportReason!==undefined){
+  const t=optionalText(input.transportReason,'Causale del trasporto',60);if(t)next.transportReason=t;else delete next.transportReason;
+  changes.push(`causale del trasporto «${next.transportReason??'Vendita'}»${next.transportReason?'':' (di base)'}`);
+ }
+ if(input.footNotes!==undefined){
+  const t=optionalText(input.footNotes,'Note in fondo al documento',300);if(t)next.footNotes=t;else delete next.footNotes;
+  changes.push(next.footNotes?`note in fondo al documento «${next.footNotes}»`:'note in fondo al documento di base');
+ }
+ if(input.pickupKind!==undefined){
+  if(empty(input.pickupKind))delete next.pickupKind;
+  else if(input.pickupKind==='DDT'||input.pickupKind==='FA')next.pickupKind=input.pickupKind;
+  else fail('Documento per chi ritira: DDT oppure fattura accompagnatoria.');
+  changes.push(`documento per chi ritira: ${DOC_KIND_NAMES[next.pickupKind??'FA']}${next.pickupKind?'':' (di base)'}`);
+ }
+ return {next,changes};
+}
+/** Rif. ordine del cliente da un comando: numero vuoto = nessun riferimento; data facoltativa, vera, non dopo oggi. */
+function customerRefInput(raw:unknown,today:string):CustomerRef|undefined{
+ if(!raw||typeof raw!=='object'||Array.isArray(raw))fail('Riferimento dell’ordine del cliente non valido.');
+ const r=raw as {number?:unknown;date?:unknown};
+ if(r.number===undefined||r.number===null||r.number==='')return undefined;
+ const number=text(r.number,'Riferimento dell’ordine del cliente',40);
+ if(r.date===undefined||r.date===null||r.date==='')return {number};
+ const day=date(r.date,'Data dell’ordine del cliente');
+ if(day>today)fail('La data dell’ordine del cliente non può essere dopo oggi.');
+ return {number,date:day};
+}
+/** «4500012345 del 05/12/2026» oppure solo il numero. */
+export function customerRefText(ref:CustomerRef):string{return `${ref.number}${ref.date?` del ${ref.date.split('-').reverse().join('/')}`:''}`;}
+/**
+ * Numero di DDT o fattura come lo dà TeamSystem, normalizzato per i doppioni: senza spazi né «n.»/«N°» davanti,
+ * maiuscole, senza zeri iniziali; «128/2026» = «128» (l'anno non fa parte del numero), «128/A» resta. Altrimenti null.
+ */
+export function normalizeDocNumber(raw:unknown):string|null{
+ if(typeof raw==='number'&&Number.isSafeInteger(raw))raw=String(raw);
+ if(typeof raw!=='string')return null;
+ let s=raw.trim().replace(/^(?:n\s*[.°º]|nr\.?)\s*/i,'').replace(/\s+/g,'').toUpperCase();
+ const year=/^(\d+)\/\d{4}$/.exec(s);if(year)s=year[1];
+ const m=/^(\d+)(\/[A-Z0-9]+)?$/.exec(s);if(!m)return null;
+ const number=m[1].replace(/^0+/,'');if(!number)return null;
+ const out=number+(m[2]??'');
+ return /^[0-9]{1,9}(\/[A-Z0-9]{1,6})?$/.test(out)?out:null;
+}
+/** Serie e anno dei doppioni: 'D|2026' per i DDT, 'F|2026' per le fatture accompagnatorie. */
+export function docSeriesKey(kind:DocKind,day:string):string{return `${kind==='DDT'?'D':'F'}|${day.slice(0,4)}`;}
+/** «DDT 128 del 11/12/2026», «Fattura accompagnatoria 45 del 11/12/2026». */
+export function docReference(doc:{kind:DocKind;number:string;date:string}):string{return `${DOC_KIND_NAMES[doc.kind]} ${doc.number} del ${doc.date.split('-').reverse().join('/')}`;}
+/** Riferimento unico di un'uscita senza numero: «DDT da numerare · ordine 90B910BE · uscita 2». */
+export function docPendingReference(kind:DocKind,orderId:string,n:number):string{return `${DOC_KIND_NAMES[kind]} da numerare · ordine ${orderId.slice(0,8).toUpperCase()} · uscita ${n}`;}
+/** Ultimo giorno del mese di scadenza dell'ATP: '2027-03' → '2027-03-31'. */
+export function atpExpiryDay(month:string):string{const [y,m]=month.split('-').map(Number);return new Date(Date.UTC(y,m,0)).toISOString().slice(0,10);}
+export type AtpStatus='ok'|'soon60'|'soon30'|'expired'|'missing';
+/** Stato dell'ATP al giorno day: oltre 60 giorni ok; 31–60 soon60; 0–30 soon30; fine mese passata expired; senza scadenza missing. */
+export function atpStatus(vehicle:{atpExpiry?:string},day:string):AtpStatus{
+ if(!vehicle.atpExpiry||!ATP_MONTH.test(vehicle.atpExpiry))return 'missing';
+ const left=Math.round((Date.parse(atpExpiryDay(vehicle.atpExpiry)+'T00:00:00Z')-Date.parse(day+'T00:00:00Z'))/86_400_000);
+ return left<0?'expired':left<=30?'soon30':left<=60?'soon60':'ok';
+}
+/** Giorni in cui gli ordini chiusi restano nello stato operativo: 7–30, altrimenti 30. */
+export function hotOrderDaysOf(state:Pick<State,'carichi'>):number{
+ const d=state.carichi?.hotOrderDays;
+ return typeof d==='number'&&Number.isSafeInteger(d)&&d>=HOT_ORDER_DAYS_MIN&&d<=HOT_ORDER_DAYS_MAX?d:HOT_ORDER_DAYS_MAX;
+}
+/** Gradi con al più un decimale, da −60 a +60, arrotondati ai decimi; altrimenti undefined. */
+export function tenths(value:unknown):number|undefined{
+ if(typeof value!=='number'||!Number.isFinite(value)||value<-60||value>60)return undefined;
+ const scaled=value*10;if(Math.abs(scaled-Math.round(scaled))>1e-6)return undefined;
+ return Math.round(scaled)/10||0;
+}
+/** «−21,5 °C» (meno tipografico U+2212, virgola), «+3,0 °C», «0,0 °C». */
+export function tempText(value:number):string{return `${value<0?'−':value>0?'+':''}${Math.abs(value).toFixed(1).replace('.',',')} °C`;}
+/**
+ * Controlli di sola forma dei dati dei carichi (solo se il campo c'è, limiti larghi, mai riferimenti incrociati):
+ * uno stato scritto bene da qualunque versione passa, così un controllo non ferma mai la chiusura dal ponte.
+ */
+function checkCarichiData(state:State):void{
+ const bad=(what:string):never=>fail(`Archivio non valido: ${what}.`);
+ const obj=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
+ const int=(v:unknown,min:number,max:number)=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=min&&v<=max;
+ const str=(v:unknown,max=400)=>typeof v==='string'&&v.length<=max;
+ const optStr=(v:unknown,max=400)=>v===undefined||str(v,max);
+ const optInt=(v:unknown,min:number,max:number)=>v===undefined||int(v,min,max);
+ const optTrue=(v:unknown)=>v===undefined||v===true;
+ const optBool=(v:unknown)=>v===undefined||typeof v==='boolean';
+ const optTemp=(v:unknown)=>v===undefined||(typeof v==='number'&&Number.isFinite(v)&&v>=-60&&v<=60);
+ const kind=(v:unknown)=>v==='DDT'||v==='FA';
+ for(const p of state.products){
+  for(const v of [p.cartonsPerLayer,p.layersPerPallet])if(v!==undefined&&v!==null&&!int(v,1,999))bad('pedana di un articolo');
+ }
+ if(state.vehicles!==undefined){
+  if(!Array.isArray(state.vehicles)||state.vehicles.length>VEHICLES_MAX)bad('mezzi');
+  for(const v of state.vehicles as unknown[]){
+   if(!obj(v)||!str(v.id)||!v.id||!str(v.name)||!str(v.plate)||!int(v.slots,1,99)||typeof v.active!=='boolean')bad('mezzi');
+   const x=v as Record<string,unknown>;
+   if(!optStr(x.atpClass)||!optStr(x.atpNumber)||!optStr(x.atpExpiry)||!optStr(x.note))bad('mezzi');
+  }
+ }
+ if(state.epal!==undefined){
+  if(!obj(state.epal)||Object.keys(state.epal).length>400)bad('saldi EPAL');
+  for(const e of Object.values(state.epal as Record<string,unknown>))if(!obj(e)||!int(e.balance,-1_000_000,1_000_000)||!str(e.firstAt)||!str(e.lastAt)||!optTrue(e.started))bad('saldi EPAL');
+ }
+ if(state.docIndex!==undefined){
+  if(!obj(state.docIndex)||Object.keys(state.docIndex).length>10)bad('numeri dei documenti');
+  for(const list of Object.values(state.docIndex as Record<string,unknown>))if(!Array.isArray(list)||list.length>50_000||!list.every(n=>str(n,40)))bad('numeri dei documenti');
+ }
+ if(state.docsPending!==undefined){
+  if(!Array.isArray(state.docsPending)||state.docsPending.length>DOCS_PENDING_MAX)bad('documenti da numerare');
+  for(const d of state.docsPending as unknown[])if(!obj(d)||!str(d.orderId)||!int(d.n,1,999)||!str(d.at)||!str(d.customer)||!kind(d.kind))bad('documenti da numerare');
+ }
+ if(state.carichi!==undefined){
+  const c=state.carichi as unknown;
+  if(!obj(c)||!optInt(c.hotOrderDays,1,365)||!optBool(c.requireColdChecks)||!optBool(c.requireDocNumber)||!optBool(c.xmlEnabled)||!optBool(c.xmlCustomerCode)||!optInt(c.epalValueCents,0,10_000_000)||!optStr(c.fullTraceSince)||!optStr(c.transportReason)||!optStr(c.footNotes)||(c.pickupKind!==undefined&&!kind(c.pickupKind)))bad('impostazioni dei carichi');
+ }
+ const checkLoad=(l:unknown)=>{
+  if(!obj(l))return false;
+  return optInt(l.pallets,0,999)&&optInt(l.epalOut,0,999)&&optInt(l.epalIn,0,999)&&optInt(l.stop,1,99)&&optTemp(l.tempC)&&optTemp(l.tempC2)&&optTemp(l.tempBoxC)
+   &&[l.vehicleId,l.vehicleName,l.plate,l.atpClass,l.atpExpiry,l.driver,l.qaName,l.day].every(v=>optStr(v))&&[l.clean,l.receipt,l.fridgeSeen,l.nc].every(optTrue);
+ };
+ for(const order of state.orders){
+  const o=order as unknown as Record<string,unknown>;
+  if(o.customerRef!==undefined){const r=o.customerRef;if(!obj(r)||!str(r.number)||!optStr(r.date))bad('riferimento del cliente di un ordine');}
+  if(o.plan!==undefined){
+   const p=o.plan;
+   if(!obj(p)||!str(p.day)||!str(p.at)||!optStr(p.vehicleId)||!optInt(p.stop,1,99))bad('piano di carico di un ordine');
+   const d=(p as Record<string,unknown>).doc;if(d!==undefined&&(!obj(d)||!kind(d.kind)||!str(d.number)||!str(d.date)))bad('piano di carico di un ordine');
+  }
+  for(const p of [order.prepared,...(Array.isArray(order.documents)?order.documents.map(d=>d?.prepared):[])])if(p&&(p as {pallets?:unknown}).pallets!==undefined&&!int((p as {pallets?:unknown}).pallets,0,999))bad('dati della partenza');
+  for(const doc of Array.isArray(order.documents)?order.documents:[]){
+   const d=doc as unknown as Record<string,unknown>;
+   if(d.doc!==undefined){const x=d.doc;if(!obj(x)||!kind(x.kind)||!optStr(x.number,40)||!str(x.date)||!optTrue(x.shared))bad('dati della partenza');}
+   if(d.load!==undefined&&!checkLoad(d.load))bad('dati della partenza');
+   if(d.swaps!==undefined){
+    if(!Array.isArray(d.swaps)||d.swaps.length>20)bad('dati della partenza');
+    for(const w of d.swaps as unknown[])if(!obj(w)||!str(w.at)||!str(w.fromLotId)||!str(w.toLotId)||!int(w.quantity,1,1_000_000_000)||!str(w.reason)||!str(w.responsible))bad('dati della partenza');
+   }
+  }
+ }
 }

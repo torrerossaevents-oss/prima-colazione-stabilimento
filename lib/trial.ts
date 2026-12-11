@@ -5,7 +5,7 @@
  * carichi espliciti a magazzino, consumi, un ordine consegnato e uno da preparare, una
  * lavorazione aperta oggi da far avanzare con il contatore simulato.
  */
-import { addDays, applyAction, initialState, romeDayStart, taxCodeCheckChar, todayRome, upgradeState, validateState, type Action, type CustomerInput, type ProductInput, type State } from './domain.ts';
+import { addDays, applyAction, initialState, romeDayStart, taxCodeCheckChar, todayRome, upgradeState, validateState, type Action, type CustomerInput, type ProductInput, type State, type VehicleInput } from './domain.ts';
 
 /** EAN-13 di prova (prefisso 200, uso interno) con cifra di controllo calcolata. */
 function trialEan(n: number): string {
@@ -24,8 +24,8 @@ export function trialTaxCode(first15: string): string { return first15 + taxCode
 
 /** Clienti di esempio: inventati, con «PROVA» nel nome; P.IVA e codice fiscale calcolati, non di aziende vere. 9001 e 9003 completi, 9002 «da completare» (senza codice fiscale), 9004 disattivato. */
 const customers: CustomerInput[] = [
-  { code: '9001', secondaryCode: '1', name: 'Bar Centrale PROVA', vatNumber: trialVat('9000000001'), taxCode: trialVat('9000000001'), legalAddress: 'Via di Prova 1', legalCap: '00100', legalCity: 'Città di Prova', legalProvince: 'RM', delivery: 'noi', addresses: [{ label: 'Bancone', address: 'Via Roma 1 (prova)' }] },
-  { code: '9002', secondaryCode: '1', name: 'Pasticceria Sole PROVA', vatNumber: trialVat('9000000002'), legalAddress: 'Viale Esempio 22', legalCap: '00100', legalCity: 'Città di Prova', legalProvince: 'RM', delivery: 'noi', addresses: [{ address: 'Piazza Garibaldi 3 (prova)' }, { label: 'Laboratorio', address: 'Via del Forno 8 (prova)' }] },
+  { code: '9001', secondaryCode: '1', name: 'Bar Centrale PROVA', vatNumber: trialVat('9000000001'), taxCode: trialVat('9000000001'), legalAddress: 'Via di Prova 1', legalCap: '00100', legalCity: 'Città di Prova', legalProvince: 'RM', delivery: 'noi', addresses: [{ label: 'Bancone', address: 'Via Roma 1 (prova)' }], phone: '+39 000 0000001', email: 'bar.centrale@prova.invalid', deliveryWindow: '07:00-09:00' },
+  { code: '9002', secondaryCode: '1', name: 'Pasticceria Sole PROVA', vatNumber: trialVat('9000000002'), legalAddress: 'Viale Esempio 22', legalCap: '00100', legalCity: 'Città di Prova', legalProvince: 'RM', delivery: 'noi', addresses: [{ address: 'Piazza Garibaldi 3 (prova)' }, { label: 'Laboratorio', address: 'Via del Forno 8 (prova)' }], gdo: true, minResidualPercent: 70, deliveryWindow: '06:00-08:00' },
   { code: '9003', name: 'Ditta individuale PROVA Mario Esempio', vatNumber: trialVat('9000000003'), taxCode: trialTaxCode('PRVMRA80A01H501'), legalAddress: 'Vicolo Inventato 5', legalCap: '00100', legalCity: 'Città di Prova', legalProvince: 'RM', delivery: 'ritira', note: 'Ritira il martedì (prova).' },
   { code: '9004', name: 'Rivendita Chiusa PROVA', vatNumber: trialVat('9000000004'), delivery: 'noi', note: 'Cliente di prova disattivato.' },
 ];
@@ -36,6 +36,19 @@ export function addTrialCustomers(input: State, when: string, id: () => string =
   const at = (k: number) => new Date(Date.parse(when) + k * 1000).toISOString();
   customers.forEach((customer, i) => { state = applyAction(state, { type: 'customer.add', customer }, { now: at(i), id, actor: TRIAL_ACTOR }); });
   return applyAction(state, { type: 'customer.active', customerId: state.customers!.find(c => c.code === '9004')!.id, active: false }, { now: at(customers.length), id, actor: TRIAL_ACTOR });
+}
+
+/** Mezzi di esempio (carichi, dal 11/12/2026): targhe inventate; il secondo ha l'ATP in scadenza, per vedere l'avviso. */
+export function addTrialVehicles(input: State, when: string, id: () => string = () => 'prova-mez-' + crypto.randomUUID().slice(0, 8)): State {
+  let state = input;
+  const at = (k: number) => new Date(Date.parse(when) + k * 1000).toISOString();
+  const month = (days: number) => addDays(todayRome(when), days).slice(0, 7);
+  const vehicles: VehicleInput[] = [
+    { name: 'Furgone PROVA 1', plate: 'PROVA01', slots: 8, atpClass: 'FRC', atpNumber: 'ATP-PROVA-1', atpExpiry: month(540) },
+    { name: 'Furgone PROVA 2', plate: 'PROVA02', slots: 6, atpClass: 'FRC', atpNumber: 'ATP-PROVA-2', atpExpiry: month(20) },
+  ];
+  vehicles.forEach((vehicle, i) => { state = applyAction(state, { type: 'vehicle.add', vehicle }, { now: at(i), id, actor: TRIAL_ACTOR }); });
+  return state;
 }
 
 export const TRIAL_STORAGE_KEY = 'prima-colazione-prova-v1';
@@ -52,6 +65,8 @@ const products: ProductInput[] = ([
   ['IM-CRT40', 'Cartone ondulato PROVA 40x30', 'Imballaggi', 'packaging', 'pezzi', 500],
 ] as const).map(([code, name, category, kind, unit, minStock], i) => ({
   code, name, category, kind, unit, unitsPerBox: 1, minStock,
+  // Pedana diversa dalla regola di base (9 × 6), per vedere il calcolo delle pedane (carichi, dal 11/12/2026).
+  ...(code === '00131' ? { cartonsPerLayer: 8, layersPerPallet: 5 } : {}),
   // Finished goods carry the label data, as on the real carton label (pieces, weight, 12 months).
   ...(kind === 'finished' ? { ean: trialEan(i + 1), piecesPerCarton: [50, 50, 40, 30, 60][i], pieceWeightG: [45, 80, 90, 33, 50][i], shelfLifeMonths: 12, labelDescription: 'Prodotto da forno crudo congelato (PROVA)', ingredients: 'Ingredienti di esempio per la prova: farina di FRUMENTO, burro, zucchero, UOVA, lievito.', storage: 'Conservare a −18 °C. Prodotto di prova: non è un’etichetta reale.' } : {}),
 }));
@@ -80,6 +95,7 @@ export function buildTrialState(now: Date = new Date()): State {
   run({ type: 'product.import', mode: 'skip', products }, at(first, 330));
   run({ type: 'settings.update', settings: { labelProducer: 'Stabilimento PROVA · indirizzo di esempio' } }, at(first, 331));
   state = addTrialCustomers(state, at(first, 332), id);
+  state = addTrialVehicles(state, at(first, 333), id);
   run({ type: 'lot.receive', lot: { productId: pid('MP-FAR0'), code: 'F-PROVA-1', expiry: addDays(first, 120), area: 'Magazzino secco', quantity: 34 } }, at(first, 335));
   run({ type: 'lot.receive', lot: { productId: pid('MP-BUR'), code: 'B-PROVA-1', expiry: addDays(first, 30), area: 'Cella frigo', quantity: 12 } }, at(first, 336));
   run({ type: 'lot.receive', lot: { productId: pid('IM-CRT40'), code: 'C-PROVA-1', expiry: '', area: 'Area spedizioni', quantity: 1800 } }, at(first, 337));
@@ -136,7 +152,11 @@ export function readTrialState(raw: string | null, now = new Date()): State {
       // Una prova salvata con un catalogo di etichette (nomi veri dei modelli) si ricomincia da capo: in prova non si importa.
       const realLabels = (state.labels?.length ?? 0) > 0 || state.sessions.some(s => s.label);
       // Una prova salvata prima dell'anagrafica clienti riceve i clienti di esempio.
-      if (last && todayRome(last) === todayRome(now) && !realLabels) return state.customers?.length ? state : addTrialCustomers(state, now.toISOString());
+      if (last && todayRome(last) === todayRome(now) && !realLabels) {
+        const withCustomers = state.customers?.length ? state : addTrialCustomers(state, now.toISOString());
+        // Una prova salvata prima dei carichi riceve i mezzi di esempio.
+        return withCustomers.vehicles?.length ? withCustomers : addTrialVehicles(withCustomers, new Date(now.getTime() + 10_000).toISOString());
+      }
     } catch { /* rebuilt below */ }
   }
   return buildTrialState(now);

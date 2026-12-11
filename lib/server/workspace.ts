@@ -3,11 +3,13 @@
  * hot state + durable receipt + audit rows + archive moves, all conditioned on the
  * same compare-and-swap result, so either everything is stored or nothing is.
  */
-import { applyAction, auditBounds, orderLotIds, auditFilter, AUDIT_CONTINUATION_PREFIX, AUDIT_GROUP_PREFIX, DomainError, initialState, isAuditContinuation, todayRome, upgradeState, validateState, type Action, type Audit, type AuditGroup, type State } from '../domain.ts';
+import { applyAction, auditBounds, orderLotIds, auditFilter, AUDIT_CONTINUATION_PREFIX, AUDIT_GROUP_PREFIX, DomainError, HOT_ORDER_DAYS_MIN, initialState, isAuditContinuation, todayRome, upgradeState, validateState, type Action, type Audit, type AuditGroup, type State } from '../domain.ts';
 import { archiveNeeds, partition, rehydrate, type ArchiveKind, type ArchiveRow } from '../archive.ts';
 
 export const WORKSPACE_ID = 'prima-colazione';
 export const MAX_STATE_BYTES = 2_000_000;
+/** Valvola di emergenza (carichi, 11/12/2026): sopra questo peso il salvataggio tiene solo 7 giorni di ordini chiusi. */
+export const EMERGENCY_STATE_BYTES = 1_800_000;
 export const MAX_REQUEST_BYTES = 500_000;
 /** Max bytes of JSON bound to a single statement (D1 limit per value is 2 MB). */
 const CHUNK_BYTES = 800_000;
@@ -125,7 +127,7 @@ export async function readWorkspace(db: D1Database) {
   const row = await readRow(db);
   const state = parseState(row?.payload ?? null);
   const recent = await auditPage(db, { limit: RECENT_AUDIT, legacy: state.audit, heads: true });
-  return { state: { ...state, audit: [] }, version: row?.version ?? 0, recentAudit: recent.items, archive: await archiveCounts(db) };
+  return { state: { ...state, audit: [] }, version: row?.version ?? 0, recentAudit: recent.items, archive: await archiveCounts(db), stateBytes: bytes(row?.payload ?? ''), stateMaxBytes: MAX_STATE_BYTES };
 }
 
 function chunks<T>(items: T[]): T[][] {
@@ -183,7 +185,9 @@ export async function commit(db: D1Database, input: CommitInput): Promise<Commit
     if (sessionLots.length) { const more = await loadArchived(db, 'lot', 'id', sessionLots); loaded.push(...more); working = rehydrate(working, more); }
 
     const next = applyAction(working, input.action, { now, actor: input.actor, device: input.device, devicesEnabled: input.devicesEnabled });
-    const { hot, rows, audit } = partition(next, todayRome(now));
+    let { hot, rows, audit } = partition(next, todayRome(now));
+    // Valvola di emergenza (carichi, 11/12/2026): vicino al limite gli ordini chiusi da più di 7 giorni vanno in archivio, così le chiusure del ponte non ricevono 413
+    if (bytes(JSON.stringify(hot)) > EMERGENCY_STATE_BYTES) ({ hot, rows, audit } = partition(next, todayRome(now), { orderDays: HOT_ORDER_DAYS_MIN }));
     const payload = JSON.stringify(hot);
     if (bytes(payload) > MAX_STATE_BYTES) return { ok: false, status: 413, error: 'Archivio operativo al limite anche dopo l’archiviazione dello storico. Esporta un backup e contatta l’assistenza prima di continuare.' };
     const version = row.version + 1;

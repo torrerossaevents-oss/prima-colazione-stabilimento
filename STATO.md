@@ -677,6 +677,45 @@ Pubblicazione solo dopo il primo giorno di produzione con d2c993d (mercoledì 09
 - **Interfaccia:** in «Ordini e disponibilità» un ordine in attesa di produzione ha lo stato «In attesa di produzione» (UI-2); le 6 fasi degli ordini stanno su 6 colonne, 3 sotto i 1200 px di larghezza (UI-3); «Nuovo ordine»: «l'ordine li riceve da solo quando entra merce valida» (UI-4).
 - **Prove:** `tests/minori-dopo-da-produrre.test.ts` (i due giri di A56-1 con caricamento del server fra un passo e l'altro, copia di codice e unità all'annullamento anche dopo caricamento e archivio, A56-2, A56-3, F3, P1 con un caso misto fissato a valori scritti a mano, uguale al codice di prima, UI-2), `tests/da-produrre-correzioni.test.ts` aggiornato, `tests/api.test.ts` (fattura su un ordine di prima archiviato: 200).
 
+## Carichi: dall'ordine alla bolla (11/12/2026)
+
+Richiesta di Teo del 10/12/2026 (fascicolo «ordini, magazzino, pedane, DDT»), decisioni D1–D11; «fai tutto tu» per il resto. Teo, 10/12/2026: «appena finisci e finisce l'altra sessione pubblicate direttamente la nuova versione e dillo pure all'altra. senza il mio ok. pubblicate direttamente». Pubblicazione in 3 onde, a linea ferma, dopo backup e accordo con il PC reparto.
+
+### 1. Base dei dati (pezzo base-dati)
+Decisioni di Teo del 10/12/2026 (D1 pedane per articolo, D8 surgelati, D9 EPAL a rendere, D10 mezzi propri, D11 GDO) e «fai tutto tu» della squadra.
+- **Dominio:** campi facoltativi nuovi (pedana dell'articolo; telefono, email, GDO, vita residua e orario del cliente; OdA e piano dell'ordine; pedane del pronto; documento e carico della partenza; mezzi; saldi EPAL; indice dei numeri; documenti da numerare; impostazioni dei carichi); comandi vehicle.add/update/active, carichi.update, order.customerRef; controlli di sola forma in validateState.
+- **Calcoli:** lib/pallet-plan.ts, lib/shipments.ts.
+- **Peso:** stateBytes nella lettura; valvola manuale (giorni degli ordini chiusi) e valvola di emergenza a 1,8 MB nel salvataggio; tabella del bench nella PR.
+- **Stato di prima:** stati, archivi e backup di prima validi; nessuna migrazione.
+- **Regola per tornare indietro:** il codice di prima ignora le chiavi nuove; mentre gira non modificare né importare clienti (cancellerebbe telefono, email, GDO, vita residua e orario); prima di tornare indietro rimettere a 30 i giorni degli ordini chiusi.
+- **Prove:** carichi-base, pallet-plan, shipments, carichi-peso, carichi-api.
+
+### 2. Regole dei carichi
+In costruzione.
+
+### 3. Articoli, clienti e nuovo ordine
+In costruzione.
+
+### 4. Mezzi, impostazioni dei carichi e spazio dei dati
+In costruzione.
+
+### 5. Richiamo di un lotto
+In costruzione.
+
+### 6. Stampe del carico
+In costruzione.
+
+### 7. Registra la partenza
+In costruzione.
+
+### 8. File per TeamSystem
+In costruzione.
+
+### 9. Schermata Carichi
+In costruzione.
+
+**Regola per tornare indietro (tutti i pezzi):** nessun valore nuovo in campi vecchi, quindi il codice di prima legge lo stato; ma non aggiorna saldo EPAL, indice dei numeri e documenti da numerare, usa 30 giorni caldi e cancella telefono, email, GDO, vita residua e orario se si modifica o importa un cliente. Prima di tornare indietro: giorni degli ordini chiusi a 30 e spazio sotto 1,4 MB; mentre gira il codice di prima niente modifiche ai clienti; dopo la ripubblicazione «Rettifica EPAL» e «Correggi documento» per le uscite registrate nel frattempo. Il ripristino del backup serve solo come ultima strada e perde tutto ciò che è stato registrato dopo.
+
 ## Prossimo passo
 
 1. **Prova finale E5, il resto.** Sul PC del reparto è installato il ponte 1.4.6, ZIP SHA-256 `FBB071E3E1D5D33EE1D8F236779B72907CEF77435BA3968E17A2075B943F2B55` (verificato dal PC il 29/11/2026 sul main 91c1f12 e 067eb2f e online). La parte 1 di E5 è fatta il 30/11/2026 (vedi «Prova finale E5, parte 1»): il passo 9 a Zebra accesa è FALLITO, e la stampa automatica è accesa in produzione per scelta di Teo. Il resto di E5 si fa con il ponte 1.4.8 (C1 se Teo lo approva, regola degli stati F13 rifatta), con la data da decidere con Teo: prove della coda del passo 2, passo 6 (con PROVA8, PROVA9 e IDENT. lungo su 245 e 243), passi 7 e 7a, passo 9 a Zebra accesa (con cambio di IDENT. e conteggio a mano). Fino ad allora vale lo ZIP 1.4.6 qui sopra, o una versione successiva verificata dal PC; si segue `docs/ETICHETTE-ZEBRA.md`, «Prova finale (E5)», con Teo presente e le sue decisioni scritte prima dei passi indicati. **Dal passo 2 «da produrre»:** i cartoni di una lavorazione di prova chiusa con il carico automatico vanno da soli agli ordini in attesa: prima di chiudere una prova con cartoni spegnere il carico automatico (Configurazione) o controllare «Ordini e disponibilità»; «Correggi cartoni» rimette i cartoni prenotati «da produrre» ed è rifiutato se un ordine è pronto (la guida del pacchetto si aggiorna con la 1.4.8). Non più la 1.4.5 (`E10CB225…`, sostituita dalla 1.4.6); mai la 1.4.4 (`056E612F…`), gli altri ZIP 1.4.5 della PR 36 (`3DC19FE6…`), lo ZIP 1.4.6 della testa d13bbcf (`CB6D7358…`) o quello della testa b4a9cbc (`0173B278…`).
@@ -685,3 +724,4 @@ Pubblicazione solo dopo il primo giorno di produzione con d2c993d (mercoledì 09
    - L'impronta dello ZIP si scrive solo qui: un file dello ZIP non può contenere quella dello ZIP. Una versione nuova, verificata dal PC, cambia l'impronta qui.
 2. Poi, se Teo lo conferma, solo ciò che è ancora aperto (F12): indirizzi del LOGO! e dell'etichettatrice prenotati nel router; catalogo dall'Excel del gestionale contabile.
 3. Nuove pubblicazioni: Actions → «Pubblica su Cloudflare» → Run workflow dal `main`, dopo «Controlli» verde sullo stesso commit e dopo un backup. **Subito dopo la pubblicazione, ricaricare tutte le pagine aperte (PC ufficio, iPad linea, telefoni).** Dalla versione con il controllo della versione (PR 51) una pagina non ricaricata mostra «Pagina non aggiornata: ricarica (F5)» e non salva; le pagine aperte prima di quella pubblicazione non hanno ancora il controllo, quindi la prima volta vanno ricaricate a mano. Finché l'ambiente «cloudflare» in GitHub non ammette solo `main` (F19), il limite al ramo sta solo nel file del flusso del ramo scelto.
+4. Carichi: onda 1 (base, anagrafiche, mezzi, richiamo), onda 2 (regole, stampe, partenza, file), onda 3 (schermata). Prima della prova vera: prova del righello sulla stampante dell'ufficio, saldi EPAL iniziali firmati, mezzi con l'ATP, domande all'amministrazione (docs/CARICHI.md).
