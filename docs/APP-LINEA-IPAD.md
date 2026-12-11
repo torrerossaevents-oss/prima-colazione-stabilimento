@@ -62,7 +62,7 @@ La stessa pagina `/linea` serve anche come schermo della linea sul PC del repart
   - Accendendo la stampa automatica con una lavorazione aperta e un invio ancora valido (con l'ora del server dell'ultima lettura, se c'è), la conferma lo dice: il ponte può stamparlo; se l'etichetta è già stata stampata da ZebraDesigner, non accendere prima di quell'ora.
 - **Aggiornamento**:
   - con una lavorazione da fotocellule aperta si legge ogni **3 s**; il ponte manda un segnale ogni 6 s, quindi il numero arriva con al massimo ~9 s di ritardo;
-  - senza lavorazione si legge ogni 10 s, solo per lo stato del ponte;
+  - senza lavorazione si legge ogni 10 s, solo per lo stato del ponte; ogni 3 s solo mentre c'è un avviso che può cambiare presto, non per l'ambra «da correggere» dei cartoni senza lavorazione (vedi «Avvisi»);
   - quando il ponte chiude o prende una lavorazione la pagina si ricarica subito, invece di aspettare il giro di 15 s;
   - costo: circa 1.200 letture all'ora per schermo aperto, entro i limiti gratuiti di Cloudflare insieme ai segnali del ponte.
 - **Ultima chiusura** (riquadro fisso): dopo una chiusura dal pulsante della linea compare «Ultima chiusura: ore hh:mm – N cartoni – lotto X» con l'esito del carico a magazzino. Resta finché non parte la lavorazione successiva, anche se si ricarica la pagina.
@@ -73,6 +73,46 @@ La stessa pagina `/linea` serve anche come schermo della linea sul PC del repart
 - **Apertura automatica all'accensione** (Edge come app): conviene aprire direttamente `/linea`, cioè `msedge.exe --app=https://<indirizzo del gestionale>/linea --start-fullscreen`.
   - Usare il profilo normale di Edge, **non** `--kiosk`: il kiosk usa una navigazione privata e chiederebbe il codice di Cloudflare Access a ogni avvio.
   - Dal pulsante in alto a destra si passa al gestionale completo.
+
+## Avvisi (11/12/2026, G1-3 e G6-3)
+
+Sull'iPad e sul PC del reparto, sotto la barra in alto, compare una fascia fissa con gli avvisi del ponte. Resta visibile anche scorrendo la pagina.
+
+- **Con il ponte 1.4.6 sono accesi due avvisi:**
+  - **aggancio**: all'avvio di una lavorazione con le fotocellule, «Ponte non ancora agganciato a questa lavorazione: non avviare la linea.», ambra e dopo 30 s rosso.
+    - Se il ponte lascia la lavorazione dopo l'avvio, i 30 s contano da quando l'ha lasciata: succede per esempio dopo una chiusura dal pulsante non ancora arrivata al gestionale.
+    - Se il ponte segue un'altra lavorazione, i 30 s contano dall'avvio.
+    - Appena il ponte si aggancia, con il LOGO! raggiungibile, diventa per 2 minuti una riga verde «Ponte agganciato: i cartoni vengono contati.»;
+  - **numero fermo**: se il numero non sale da 10 minuti, ambra: «Il numero non sale da N min. Se la linea gira, o hai premuto CHIUDI e non si chiude, guarda le fotocellule.». In una pausa è normale. Con il ponte 1.4.6 è l'unico avviso anche durante un CHIUDI che non si chiude: il «Perché?» ricorda che dopo il CHIUDI la lavorazione si chiude solo quando le due fotocellule sono libere.
+- **Promemoria dopo una chiusura a mano (G6-3, decisione di Teo dell'11/12/2026):**
+  - quando? Se una lavorazione con le fotocellule si chiude a mano e il ponte la segue ancora;
+  - cosa compare: sulla schermata di avvio, in ambra, «La lavorazione appena chiusa a mano è ancora seguita dal ponte. Aspetta qualche secondo prima di avviare la prossima.»;
+  - compare solo con un segnale del ponte di meno di 30 s e sparisce quando il ponte lascia quella lavorazione;
+  - non blocca «Avvia produzione»;
+  - dopo una chiusura dal pulsante della linea non compare mai;
+  - non è nella riga «Avvisi accesi».
+- **Con il ponte nuovo** (quando sarà installato, con l'OK di Teo) si accendono anche: CHIUDI in attesa, cartoni passati senza lavorazione, fotocellula coperta da 2 minuti, il riquadro delle fotocellule nello stato del ponte e i passaggi non contati (ANOM) nell'«Ultima chiusura». Si accendono solo se il ponte dice di saperli dare.
+- La riga **«Avvisi accesi: …»** nello stato del ponte dice quali avvisi sono accesi.
+- **«Perché?»** spiega l'avviso e resta aperto finché l'episodio è lo stesso, anche se passa da ambra a rosso o il numero sale, e anche dopo un ritorno sulla pagina o mentre il ponte non risponde. Un episodio nuovo parte chiuso, per esempio la riga verde dopo l'aggancio o un'altra attesa dell'aggancio. Come «Ho visto», si chiude quando l'avviso sparisce con un dato fresco.
+- **«Ho visto»** riduce l'avviso a una riga, senza toglierlo; «Apri» lo riapre.
+  - Se cambia qualcosa (un'altra attesa dell'aggancio, il passaggio al rosso, un cartone in più senza lavorazione) l'avviso si riapre da solo.
+  - «Ho visto» resta anche mentre il ponte non risponde o dopo un ritorno sulla pagina: senza un dato fresco la pagina non sa quali avvisi ci sono e non toglie niente.
+  - Un avviso che sparisce con un dato fresco e poi torna si riapre, per esempio il numero fermo dopo «LOGO! non raggiungibile» per un momento: la pagina, che resta aperta per giorni, tiene solo gli avvisi presenti.
+- **Dopo un cambio del ponte** (si aggancia, lascia o cambia lavorazione) la pagina rilegge le lavorazioni subito e dopo 4 s.
+  - Se il ponte lascia la lavorazione aperta qui, l'avviso d'aggancio aspetta dalla lettura che lo mostra fino alla fine della seconda rilettura: così dopo una chiusura dal pulsante il banner non lo mostra per un attimo.
+  - L'attesa dura al massimo 10 s (`ALERT_LIMITS.rereadMaxMs`), con un timer suo: una rilettura che non risponde non la allunga.
+  - La pagina parte dalla prima lettura del ponte. Se già lì il ponte non segue la lavorazione aperta, l'avviso compare subito. Se la lascia in una lettura dopo, anche pochi secondi dopo l'apertura della pagina o dopo un aggancio, l'avviso aspetta. Un cambio nuovo del ponte fa ripartire l'attesa.
+  - Per una lavorazione diversa da quella lasciata dal ponte non si aspetta.
+  - La riga del conteggio, come prima, può dire per un attimo «Ponte non ancora agganciato…» finché la pagina non vede la chiusura.
+- **Orologio:** le ore degli avvisi sono ore del server, anche quelle che manderà il ponte nuovo (contratto 1.2, «Orologio»): si usano così come arrivano.
+  - L'ora del server «adesso» è una sola per tutta la pagina: l'ora del server dell'ultima lettura riuscita più il tempo passato da allora. Il tempo passato si misura con un orologio che non torna indietro (`performance.now()`), mai come differenza di ore dell'iPad o del PC. Così l'orologio del PC del reparto o dell'iPad, anche se salta avanti o indietro, non sposta gli avvisi.
+  - Mentre la pagina è nascosta (coperta del tutto da un'altra finestra, browser ridotto a icona, standby) la pagina non legge e il dato non invecchia: al ritorno non compare un avviso nato mentre nessuno guardava. Una finestra che la copre solo in parte non la nasconde: la pagina continua a leggere.
+  - Al ritorno sulla pagina (standby dell'iPad, finestra coperta del tutto o ridotta a icona) l'ultima lettura non vale più finché non ne arriva una nuova, come all'apertura: niente avvisi calcolati sul dato vecchio e nessun numero vecchio mostrato come attuale (il conteggio dice «Lettura del conteggio dal vivo…»).
+  - Sulla schermata di avvio, in quell'attesa, «Il ponte non risponde» resta com'era al ritorno, acceso o spento: niente lampi sopra «Avvia produzione». Se la lettura nuova non arriva, l'avviso compare dopo 10–15 s (`START_WARNING_GRACE_MS`, 10 s, come nella finestra di avvio dell'ufficio; la pagina controlla ogni 5 s). Un altro ritorno senza una lettura nuova non fa ripartire l'attesa.
+  - Un'ora di un altro giorno porta anche la data, per esempio «18:05 del 10/12».
+- **Nessun avviso nuovo** con il ponte che non risponde (resta «Ponte non risponde»), con il LOGO! non raggiungibile (niente numero fermo, fotocellule o CHIUDI) o senza contapezzi.
+- Nessun suono. Le frasi dicono solo dove guardare o la procedura di sempre.
+- Soglie e frasi stanno in un solo file, `lib/line-alerts.ts`.
 
 ## Dati e sicurezza
 
@@ -88,6 +128,17 @@ La stessa pagina `/linea` serve anche come schermo della linea sul PC del repart
 ## Verifiche
 
 - `tests/label-line.test.ts`: righe dell'etichetta sulla Linea e riquadro «Ultima etichetta» (`lib/label-line.ts`), con i messaggi veri del ponte; regola fissa: mentre il ponte può ancora stampare lo stesso invio nessuna riga dice di stamparla subito.
+- `tests/line-alerts.test.ts`: avvisi della Linea (`lib/line-alerts.ts`), soglie, quando non compaiono, ordine e frasi; orologio della pagina spostato di un'ora avanti o indietro fra due letture e ritorno sulla pagina (`serverNowOf`).
+- `tests/ui/linea-avvisi.mjs`, con un archivio vuoto e un dispositivo di prova:
+  - avvisi con il ponte 1.4.6 e con il ponte nuovo, «Perché?» e «Ho visto»;
+  - attesa della rilettura senza lampi (anche pochi secondi dopo un aggancio) e solo per la lavorazione lasciata dal ponte; tetto di 10 s con una rilettura che non risponde;
+  - lampi dell'avviso d'aggancio contati in quattro chiusure dal pulsante; con l'argomento `lampi` fa solo queste;
+  - ritorno sulla pagina con le letture dal vivo bloccate; sulla schermata di avvio con il ponte che risponde, con il ponte che non risponde, con la lettura nuova che chiude l'attesa e dopo 36 s con la pagina nascosta;
+  - «Perché?» resta aperto dopo il ritorno e mentre il ponte non risponde, e si chiude dopo «LOGO! non raggiungibile»; «Ho visto» resta mentre il ponte non risponde e si riapre dopo «LOGO! non raggiungibile»;
+  - frase del numero fermo a 1180, 820 e 390 px e riga ridotta di «Ho visto»;
+  - tipografia, pulsanti di almeno 44 px e nessuna sovrapposizione su iPad (orizzontale e verticale), PC del reparto e telefono;
+  - misure dello spostamento della pagina quando sparisce il promemoria dopo una chiusura a mano; letture a riposo.
+- `tests/ui/overlap.mjs`, sui dati di prova inventati: anche gli avvisi del ponte 1.4.6 e il promemoria dopo una chiusura a mano, in orizzontale e in verticale.
 - `tests/ui/linea.mjs`, con un archivio vuoto e dati di prova inventati, su una vista da iPad (1180×820, tocco) e da PC del reparto (1600×900):
   1-3. scelta dell'etichetta dalle cartelle, etichetta di più articoli, file .nlbl (impronta giusta e diversa), codice con due etichette;
   4. avvio con lotto automatico, IDENT. cambiato durante la lavorazione, +5 e +10;
