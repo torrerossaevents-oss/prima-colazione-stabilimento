@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applyAction, initialState, orderPalletNeed, type Action, type State } from '../lib/domain.ts';
 import { palletPlan, palletSummaryText } from '../lib/pallet-plan.ts';
-import { addItem, addPallet, collectPalletErrors, configuredPlan, groupPalletPlan, itemsOfOrder, orderPalletsInfo, placeRemaining, proposeOrderPallets, remaining, shipmentPalletPlan } from '../lib/pallet-config.ts';
+import { addItem, addPallet, newOrderNeed, palletHeadText, collectPalletErrors, configuredPlan, groupPalletPlan, itemsOfOrder, orderPalletsInfo, placeRemaining, proposeOrderPallets, remaining, shipmentPalletPlan } from '../lib/pallet-config.ts';
 
 let seq = 0;
 const NOW = '2026-12-11T09:00:00.000Z';
@@ -131,4 +131,15 @@ test('collectPalletErrors restituisce tutti gli errori con i testi del server; b
   const placed = placeRemaining(s, need, fixed, pid(s, '102'));
   assert.deepEqual(placed.at(-1), p(s, ['102', 30]));
   assert.deepEqual(collectPalletErrors(s, need, full.draft), []);
+});
+
+test('nuovo ordine: bisogno dalle righe scritte uguale a quello del server (lotti FEFO e da produrre); testa della sezione', () => {
+  const s = base();
+  const need = newOrderNeed(s, [{ productId: pid(s, '101'), quantity: 250 }, { productId: pid(s, '102'), quantity: 18 }, { productId: '', quantity: 3 }], '2026-12-11');
+  assert.deepEqual([...need].map(([, n]) => [n.code, n.cartons]), [['101', 250], ['102', 18]], '230 in cella + 20 da produrre');
+  const created = act(s, { type: 'order.create', order: { customer: 'Bar PROVA', delivery: 'ritira', waitAll: false, lines: [{ productId: pid(s, '101'), quantity: 250 }, { productId: pid(s, '102'), quantity: 18 }] } });
+  assert.deepEqual([...orderPalletNeed(created, created.orders.at(-1)!)], [...need]);
+  assert.equal(palletHeadText(s, [p(s, ['101', 54]), p(s, ['101', 54]), p(s, ['101', 18], ['102', 18])]), '3 pedane: 2 intere + 1 mista da 36');
+  assert.equal(palletHeadText(s, [p(s, ['101', 20])]), '1 pedana: 1 da 20');
+  assert.equal(palletHeadText(s, []), 'nessuna pedana');
 });

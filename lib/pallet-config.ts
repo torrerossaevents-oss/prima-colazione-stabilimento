@@ -7,7 +7,7 @@
  * - Le pedane scelte valgono finché i cartoni per articolo sono quelli da spedire: dopo un'uscita parziale o un pronto
  *   ridotto i calcoli tornano automatici e lo dicono (stale). Nessun pezzo le cancella da solo.
  */
-import { orderPalletNeed, orderPalletProblems, type Order, type OrderPallet, type OrderPalletNeed, type OrderPalletProblem, type State } from './domain.ts';
+import { allocateFefo, orderPalletNeed, orderPalletsText, orderPalletProblems, type Order, type OrderPallet, type OrderPalletNeed, type OrderPalletProblem, type State } from './domain.ts';
 import { palletPlan, palletRule, type Pallet, type PalletItem, type PalletLayer, type PalletPlan, type PalletRow } from './pallet-plan.ts';
 
 type Source = Pick<State, 'products' | 'lots'>;
@@ -203,4 +203,26 @@ export function autoFill(state: Source, need: OrderPalletNeed): PalletDraft { re
 /** Tutti gli errori della bozza, con gli stessi testi del server (non si ferma al primo). */
 export function collectPalletErrors(state: Pick<State, 'products'>, need: OrderPalletNeed, draft: PalletDraft): OrderPalletProblem[] {
   return orderPalletProblems(state, need, draft, true).problems;
+}
+
+/**
+ * Bisogno del nuovo ordine dalle righe scritte (articolo e quantità), con gli stessi lotti FEFO e lo stesso da produrre
+ * che calcolerà il server: così la finestra controlla le pedane come order.create.
+ */
+export function newOrderNeed(state: State, rows: { productId: string; quantity: number }[], today: string, date?: string): OrderPalletNeed {
+  const lines: Order['lines'] = []; const toProduce: NonNullable<Order['toProduce']> = [];
+  for (const r of rows) {
+    if (!r.productId || !(r.quantity > 0) || !Number.isSafeInteger(r.quantity)) continue;
+    const plan = allocateFefo(state, r.productId, r.quantity, today, undefined, date || undefined);
+    lines.push(...plan.lines.map(l => ({ lotId: l.lotId, quantity: l.quantity, shipped: 0 })));
+    if (plan.missing) toProduce.push({ productId: r.productId, quantity: plan.missing });
+  }
+  return orderPalletNeed(state, { lines, toProduce });
+}
+/** Testa della sezione: «3 pedane: 2 intere + 1 mista da 36», «1 pedana: 1 da 20», «nessuna pedana». */
+export function palletHeadText(state: Pick<State, 'products'>, pallets: OrderPallet[]): string {
+  if (!pallets.length) return 'nessuna pedana';
+  const m = /^(\d+)(?: \((.*)\))?$/.exec(orderPalletsText(state, pallets));
+  const n = pallets.length;
+  return `${n} ${n === 1 ? 'pedana' : 'pedane'}${m?.[2] ? `: ${m[2]}` : ''}`;
 }

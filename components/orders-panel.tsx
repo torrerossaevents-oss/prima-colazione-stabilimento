@@ -7,7 +7,7 @@
  * «In attesa di produzione», la scelta «Aspetta tutto» e il registro delle assegnazioni e dei rilasci.
  */
 import type { ReactNode } from 'react';
-import { Ban, CalendarDays, Check, CircleCheck, ClipboardList, Factory, FileText, MapPin, PackageCheck, Plus, Printer, Search, StickyNote, Truck } from 'lucide-react';
+import { Ban, CalendarDays, Layers3, Check, CircleCheck, ClipboardList, Factory, FileText, MapPin, PackageCheck, Plus, Printer, Search, StickyNote, Truck } from 'lucide-react';
 import { addDays, nextShipmentNumber, openOrderLines, ORDER_LOG_CAUSES, orderChoicePending, orderDeliveryText, orderSearchText, orderShipments, orderToProduceTotal, orderWaitsProduction, preparedOffPallet, toProduceShown, preparedReasonText, type Action, type Lot, type Order, type Product } from '../lib/domain';
 import { compareClosed, compareOrders } from '../lib/order-head';
 
@@ -20,7 +20,10 @@ type Common = { today: string; product: (id: string) => Product | undefined; can
   /** Foglio della stessa uscita già stampato ma superato (codice cambiato, B7). */
   superseded?: (orderId: string) => boolean;
   /** Scelta E1 dalla scheda (solo amministrazione). */
-  onWaitAll?: (orderId: string, waitAll: boolean) => void };
+  onWaitAll?: (orderId: string, waitAll: boolean) => void;
+  /** Configuratore delle pedane (11/12/2026): apre la finestra «Pedane»; palletsInfo dice scelte o automatiche e se vanno rifatte. */
+  onPallets?: (orderId: string) => void;
+  palletsInfo?: (order: Order) => { text: string; count: number; source: 'scelte' | 'automatiche'; stale: boolean } };
 const printedText = (iso: string) => new Intl.DateTimeFormat('it-IT', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Rome' }).format(new Date(iso)).replace(', ', ' alle ');
 
 const n = (v: number) => new Intl.NumberFormat('it-IT').format(v);
@@ -58,7 +61,7 @@ function steps(o: Order): ('done' | 'current' | 'todo' | 'stopped')[] {
   }
 }
 
-export function OrderCard({ order: o, lots, today, product, can, disabled, onPrepare, onOpen, onPickSheet, onSign, printed, superseded, onWaitAll }: Common & { order: Order; lots: (id: string) => Lot | undefined }) {
+export function OrderCard({ order: o, lots, today, product, can, disabled, onPrepare, onOpen, onPickSheet, onSign, printed, superseded, onWaitAll, onPallets, palletsInfo }: Common & { order: Order; lots: (id: string) => Lot | undefined }) {
   const d = due(o, today); const state = steps(o);
   // Passo 2: richiesti = righe con lotto + «da produrre» (senza lotto, non prenotato).
   const toProduce = orderToProduceTotal(o); const waiting = orderWaitsProduction(o);
@@ -75,6 +78,7 @@ export function OrderCard({ order: o, lots, today, product, can, disabled, onPre
   const sentOf = (sh: (typeof shipments)[number]) => sh.quantities.reduce((t, q) => t + q.quantity, 0);
   const readyOf = (sh: (typeof shipments)[number]) => (sh.prepared?.lines ?? []).reduce((t, l) => t + l.quantity, 0);
   const sheet = printed?.(o.id);
+  const pallets = isOpen ? palletsInfo?.(o) : undefined;
   const nothingToPrepare = !openOrderLines(o).length;
   const prepareButton = can('order.prepare') && !nothingToPrepare ? <button className="button primary" disabled={disabled} onClick={() => onPrepare(o.id)}><Check size={16}/>Segna pronto</button> : undefined;
   const next: { text: string; action?: ReactNode } = (() => {
@@ -110,6 +114,7 @@ export function OrderCard({ order: o, lots, today, product, can, disabled, onPre
       </tr>; })}</tbody>
     </table></div>
     <p className="oc-counts">Richiesti {n(requested)} · partiti {n(shipped)} · pronti {n(ready)} · da preparare {n(isOpen ? residual - ready : 0)}{isOpen && toProduce ? ` · da produrre ${n(toProduce)}` : ''}{o.status === 'cancelled' && residual + toProduce ? ` · annullati ${n(residual + toProduce)}${toProduce ? ` (di cui ${n(toProduce)} da produrre)` : ''}` : ''}{o.cancelNote ? ` (${o.cancelNote})` : ''}</p>
+    {isOpen && pallets && pallets.count > 0 && <p className="oc-pallets">Pedane: {pallets.text} · {pallets.source === 'scelte' ? 'scelte a mano' : 'proposta automatica'}{pallets.stale && <span className="chip amber">Pedane da rifare</span>}</p>}
     {isOpen && toProduce > 0 && (orderChoicePending(o)
       // Scelta mai fatta (la parte da produrre è arrivata con un rilascio): si chiede, con i due pulsanti.
       ? <p className="oc-wait-choice">Il cliente non ha ancora scelto: parte subito quello che c’è o aspetta tutto?{onWaitAll && can('order.waitAll') && <><button type="button" className="button secondary small" disabled={disabled} onClick={() => onWaitAll(o.id, false)}>Parte subito quello che c’è</button><button type="button" className="button secondary small" disabled={disabled} onClick={() => onWaitAll(o.id, true)}>Aspetta tutto</button></>}</p>
@@ -136,6 +141,7 @@ export function OrderCard({ order: o, lots, today, product, can, disabled, onPre
         {next.action}
         {o.status === 'prepared' && can('order.unprepare') && <button className="button secondary" disabled={disabled} onClick={() => onOpen('unprepare', o.id)}>Annulla pronto</button>}
         {isOpen && !nothingToPrepare && onPickSheet && <button className="button secondary" onClick={() => onPickSheet(o.id)}><Printer size={16}/>Foglio di preparazione</button>}
+        {isOpen && onPallets && can('order.pallets') && <button className="button secondary" disabled={disabled} onClick={() => onPallets(o.id)}><Layers3 size={16}/>Pedane</button>}
         {isOpen && !nothingToPrepare && onSign && <button className="button secondary" onClick={() => onSign(o.id)}><StickyNote size={16}/>Stampa cartello ordine</button>}
         {anyShipped && can('order.document') && <button className="button secondary" disabled={disabled} onClick={() => onOpen('document', o.id)}><FileText size={16}/>Collega documento</button>}
         {isOpen && can('order.cancel') && <button className="button ghost" disabled={disabled} onClick={() => onOpen('cancel', o.id)}>{o.status === 'prepared' ? 'Annulla tutto' : anyShipped ? 'Annulla il residuo' : 'Annulla l’ordine'}</button>}

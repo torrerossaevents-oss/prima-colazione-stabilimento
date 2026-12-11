@@ -89,6 +89,22 @@ In costruzione.
 - **Nuovo ordine:** «Rif. ordine del cliente (facoltativo)» e «Data dell'ordine del cliente» (`customerRef` di `order.create`), «Copia le righe dell'ultimo ordine» (`lastOrderRows` in `lib/order-head.ts`: ultimo ordine non annullato del cliente, righe per lotto sommate per articolo, da produrre compreso).
 - **Prove:** `tests/catalog-io.test.ts`, `tests/customers.test.ts`, `tests/order-head-carichi.test.ts`, `tests/ui/carichi-anagrafiche.mjs` (solo anteprima locale con archivio vuoto).
 
+### 3b. Configuratore delle pedane
+
+Decisione di Teo dell'11/12/2026: «metti il configuratore di pedane quando fai l'ordine. per esempio se è un misto metti quali prodotti metti o solo il codice che lo trova».
+
+- **Dove:** nel «Nuovo ordine», sezione «Pedane» dopo le righe e la scelta «Parte subito / Aspetta tutto»; nella scheda dell'ordine, pulsante «Pedane» (finestra «Pedane – cliente», anche per il laboratorio).
+- **Automatiche:** la proposta è quella di `palletPlan` (prima le intere di ogni articolo, poi i resti insieme quando hanno la stessa base) e non si salva niente: `Order.pallets` resta assente.
+- **Scelte a mano:** basta toccare una pedana. Si aggiungono pedane miste, si scrive il codice dell'articolo e si preme Invio (propone i cartoni ancora da mettere, al massimo quanti ne stanno), si cambiano i cartoni, si tolgono articoli e pedane; «Ancora da mettere» mette il resto su pedane nuove; «Rifai la proposta» torna alle automatiche (con conferma).
+- **Un solo salvataggio:** `order.create` con `pallets`, oppure `order.pallets` (`null` = di nuovo automatiche). Nessun movimento, prenotazioni e codice del foglio invariati.
+- **Controlli del server** (gli stessi testi compaiono dal vivo e spengono «Conferma e prenota»): forma, al massimo 99 pedane e 30 articoli per pedana, articolo trovato per id o codice esatto (spazi tolti, maiuscole e minuscole uguali) e presente nell'ordine, cartoni interi da 1 in su, pedana vuota, base diversa, capienza (cartoni per strato × il minimo degli strati), cartoni mancanti o in più rispetto all'ordine.
+- **Cartoni dell'ordine** (`orderPalletNeed`): righe aperte e da produrre, riga per riga; gli sciolti fuori cartone non vanno sulle pedane e la finestra li avvisa.
+- **Quando non valgono più:** le pedane scelte valgono finché i cartoni per articolo sono quelli da spedire. Dopo un'uscita parziale, un pronto ridotto o righe cambiate i calcoli usano la proposta automatica e la scheda dice «Pedane da rifare»; nessuno le cancella da solo e la partenza non si blocca mai per questo.
+- **Calcoli** (`lib/pallet-config.ts`): proposta, piano delle pedane scelte con i lotti FEFO nell'ordine delle pedane (`configuredPlan`), piano di un'uscita (`shipmentPalletPlan`) e di un gruppo di ordini dello stesso cliente (`groupPalletPlan`, prima le scelte poi le automatiche, numerate 1..N). Li useranno scheda di carico, cartelli, partenza e calendario.
+- **Disegno:** `components/pallet-figure.tsx`, pedana di lato con gli strati dal basso, colori per articolo (dal quinto righe diagonali), vuoti tratteggiati, base EPAL; `mono` per la stampa.
+- **Arrivo dell'ordine:** `Order.createdAt` si scrive sempre negli ordini nuovi (per il calendario); gli ordini di prima non ce l'hanno.
+- **Prove:** `tests/carichi-pedane-ordine.test.ts`, `tests/pallet-config.test.ts`, `tests/ui/carichi-configuratore.mjs` (solo anteprima locale con archivio vuoto).
+
 ### 4. Mezzi, impostazioni e spazio dei dati
 
 In costruzione.
