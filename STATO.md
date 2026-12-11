@@ -697,7 +697,8 @@ Decisioni di Teo del 10/12/2026 (D1 pedane per articolo, D8 surgelati, D9 EPAL a
   - validateState controlla solo la forma dei campi dei carichi, mai il numero di voci, le lunghezze o i massimi; i limiti stanno nelle azioni.
   - La valvola di emergenza non gira mai nelle chiusure del ponte (parte al primo salvataggio dall'ufficio) e non fa mai fallire un salvataggio.
   - Temperatura a riposo (Teo: «la temperatura da inserire la puoi togliere»): i campi restano facoltativi e nessuna regola li chiede.
-  - Tempi misurati in Node e su D1 locale (tabelle nella PR).
+  - Tempi misurati in Node e su D1 locale (tabelle nella PR; `node --experimental-strip-types scripts/bench-workspace.ts`).
+  - **Rischio per il capo-squadra (da decidere con Teo):** con stati da 1,3–1,8 MB, sul PC, la partition normale supera già 5 ms (6–8,9 ms) e l'applyAction della chiusura dal ponte costa circa 110 ms, cioè 10 volte i 10 ms di CPU del piano gratuito di Cloudflare (in un altro giro 47–60 ms, cioè 5 volte). Il Worker vero è più lento del PC. Strade: piano Cloudflare a pagamento oppure stato più leggero (meno giorni caldi); la validazione non va resa più severa.
   - Prove: carichi-base (11 serie, 401 saldi), carichi-api (ponte 200 oltre i limiti e oltre la soglia; valvola al salvataggio dell'ufficio).
 
 ### 2. Regole dei carichi

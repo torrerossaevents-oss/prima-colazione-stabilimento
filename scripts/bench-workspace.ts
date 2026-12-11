@@ -96,7 +96,7 @@ function sized(target:number):State{
 }
 const median=(fn:()=>unknown,runs:number)=>{const out:number[]=[];for(let i=0;i<runs;i++){const t=performance.now();fn();out.push(performance.now()-t);}out.sort((a,b)=>a-b);return +out[Math.floor(runs/2)].toFixed(1);};
 const closeAction=(state:State,n:number)=>({type:'production.deviceClose' as const,sessionId:state.sessions.find(s=>s.status==='active')!.id,eventId:`evt_bench_${n}`,cartons:40,counterStart:1000,counterEnd:1040,closedAt:NOW_BENCH});
-const tempiRows=[];let heaviest:State|undefined;
+const tempiRows:{MB:string;orders:number;parseValidateMs:number;closeApplyMs:number;partitionMs:number;valveMs:number;stringifyMs:number}[]=[];let heaviest:State|undefined;
 // 1,82 MB: appena sopra la soglia della valvola (EMERGENCY_STATE_BYTES), così il salvataggio dall'ufficio la fa girare.
 for(const target of [1_300_000,1_600_000,1_820_000]){
  const state=sized(target);const payload=JSON.stringify(state);heaviest=state;
@@ -110,6 +110,11 @@ for(const target of [1_300_000,1_600_000,1_820_000]){
 }
 console.log('tempi (Node, ms, mediana di 20)');
 console.table(tempiRows);
+// In evidenza per il testo della PR (piano, istruzione 5): partition normale oltre 5 ms e chiusura dal ponte contro i 10 ms.
+const span=(key:'partitionMs'|'closeApplyMs')=>{const v=tempiRows.map(r=>r[key]);return {min:Math.min(...v),max:Math.max(...v),mid:[...v].sort((a,b)=>a-b)[Math.floor(v.length/2)]};};
+const part=span('partitionMs');const close=span('closeApplyMs');
+if(part.max>5)console.log(`IN EVIDENZA (rischio per il capo-squadra): partition normale oltre 5 ms (${part.min}–${part.max} ms) sul PC.`);
+if(close.mid>10)console.log(`IN EVIDENZA (rischio per il capo-squadra): applyAction della chiusura circa ${Math.round(close.mid)} ms (${close.min}–${close.max} ms), cioè ${Math.round(close.mid/10)} volte il limite gratuito di 10 ms.`);
 
 const { miniflareDb } = await import('../tests/helpers/d1.ts');
 const { commit } = await import('../lib/server/workspace.ts');
