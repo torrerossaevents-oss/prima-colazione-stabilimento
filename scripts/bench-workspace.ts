@@ -66,3 +66,63 @@ for(const lines of [8,15,30])for(const perDay of [5,10,20]){
 }
 console.log('carichi');
 console.table(carichiRows);
+
+/*
+ * Tempi (rifinitura 2, 11/12/2026): il caso peggiore è il piano gratuito di Cloudflare, 10 ms di CPU per richiesta.
+ * Stati sintetici di circa 1,3, 1,6 e 1,8 MB (dati dei carichi più ordini chiusi da 1 a 29 giorni, lavorazione attiva
+ * contata dal ponte). Millisecondi, mediana di 20 giri, in Node: JSON.parse + validateState, applyAction della chiusura
+ * dal ponte, partition normale, partition della valvola (orderDays 7), JSON.stringify. Poi, con lo stato da 1,8 MB,
+ * commit() su D1 locale (Miniflare, lo stesso motore di tests/carichi-api.test.ts): una chiusura dal ponte e un
+ * salvataggio dall'ufficio (con la valvola), mediana di 10. Stima: il Worker vero è più lento del PC.
+ */
+const TODAY='2026-12-10';const NOW_BENCH=`${TODAY}T10:00:00.000Z`;
+const DEVICE={id:'dispositivo-prova',line:'linea-1'};
+function sized(target:number):State{
+ const base=carichi(15,10,1);
+ base.carichi={hotOrderDays:30};base.settings={...(base.settings??{}),productionArea:'Area A'};
+ const started=applyAction(base,{type:'production.start',ident:'P1',code:'PRV00001',operator:'Operatore fittizio',lotCode:'261210',expiry:'2027-12-10',counting:'device'},{now:NOW_BENCH,devicesEnabled:true});
+ const state={...started,audit:[]};
+ const uid=(p:string,n:number)=>`${p}-${String(n).padStart(8,'0')}-4000-8000-000000000000`;
+ let k=0;let size=JSON.stringify(state).length;
+ while(size<target){
+  const day=addDays(TODAY,-(1+(k%29)));const c=state.customers![(k*7)%300];const v=state.vehicles![k%20];const at=`${day}T05:30:00.000Z`;const reference=`DDT ${1000+k} del ${day.split('-').reverse().join('/')}`;
+  const rows=Array.from({length:15},(_,i)=>({lotId:uid('lott',(k*7+i*13)%700),quantity:12+(i%5)*6}));
+  const order:State['orders'][number]={id:uid('ordx',k),customer:c.name,customerId:c.id,customerCode:c.code,delivery:'noi',deliveryAddress:c.addresses[0].address,deliveryAddressId:c.addresses[0].id,destination:c.addresses[0].address,date:day,status:'dispatched',closedAt:at,documentRef:reference,lines:rows.map(r=>({...r,shipped:r.quantity})),
+   documents:[{reference,at,n:1,quantities:rows,prepared:{n:1,at,lines:rows.map(r=>({lotId:r.lotId,quantity:r.quantity,open:r.quantity})),pallets:2},doc:{kind:'DDT',number:String(1000+k),date:day},load:{pallets:2,epalOut:2,epalIn:1,vehicleId:v.id,vehicleName:v.name,plate:v.plate,day,stop:(k%9)+1}}]};
+  state.orders.push(order);size+=JSON.stringify(order).length+1;k++;
+ }
+ validateState(state);
+ return state;
+}
+const median=(fn:()=>unknown,runs:number)=>{const out:number[]=[];for(let i=0;i<runs;i++){const t=performance.now();fn();out.push(performance.now()-t);}out.sort((a,b)=>a-b);return +out[Math.floor(runs/2)].toFixed(1);};
+const closeAction=(state:State,n:number)=>({type:'production.deviceClose' as const,sessionId:state.sessions.find(s=>s.status==='active')!.id,eventId:`evt_bench_${n}`,cartons:40,counterStart:1000,counterEnd:1040,closedAt:NOW_BENCH});
+const tempiRows=[];let heaviest:State|undefined;
+// 1,82 MB: appena sopra la soglia della valvola (EMERGENCY_STATE_BYTES), così il salvataggio dall'ufficio la fa girare.
+for(const target of [1_300_000,1_600_000,1_820_000]){
+ const state=sized(target);const payload=JSON.stringify(state);heaviest=state;
+ let n=0;
+ tempiRows.push({MB:(new TextEncoder().encode(payload).length/1_000_000).toFixed(2),orders:state.orders.length,
+  parseValidateMs:median(()=>validateState(JSON.parse(payload)),20),
+  closeApplyMs:median(()=>applyAction(state,closeAction(state,n++),{now:NOW_BENCH,actor:'dispositivo:prova',device:DEVICE,devicesEnabled:true}),20),
+  partitionMs:median(()=>partition(state,TODAY),20),
+  valveMs:median(()=>partition(state,TODAY,{orderDays:7}),20),
+  stringifyMs:median(()=>JSON.stringify(state),20)});
+}
+console.log('tempi (Node, ms, mediana di 20)');
+console.table(tempiRows);
+
+const { miniflareDb } = await import('../tests/helpers/d1.ts');
+const { commit } = await import('../lib/server/workspace.ts');
+const t=await miniflareDb();
+try{
+ const seed=JSON.stringify(heaviest!);
+ const reset=async()=>{await t.db.prepare('INSERT INTO workspaces (id, payload, version, request_ids, updated_at) VALUES (?, ?, 1, ?, ?) ON CONFLICT (id) DO UPDATE SET payload = excluded.payload').bind('prima-colazione',seed,'[]','2026-01-01T00:00:00.000Z').run();};
+ const timed=async(runs:number,fn:(i:number)=>Promise<{ok:boolean;error?:string}>)=>{const out:number[]=[];for(let i=0;i<runs;i++){await reset();const t0=performance.now();const r=await fn(i);out.push(performance.now()-t0);if(!r.ok)throw new Error(r.error);}out.sort((a,b)=>a-b);return +out[Math.floor(runs/2)].toFixed(1);};
+ const version=async()=>Number((await t.raw("SELECT version FROM workspaces WHERE id = 'prima-colazione'"))[0].version);
+ const deviceMs=await timed(10,async i=>commit(t.db,{action:closeAction(heaviest!,i),expectedVersion:null,requestId:`dbenchclose${i}`,actor:'dispositivo:prova',device:DEVICE,devicesEnabled:true}));
+ const officeMs=await timed(10,async i=>commit(t.db,{action:{type:'carichi.update',settings:{epalValueCents:900}},expectedVersion:await version(),requestId:`benchufficio${i}`,actor:'utente-prova'}));
+ console.log('tempi su D1 locale (Miniflare, commit, ms, mediana di 10)');
+ const archived=Number((await t.raw("SELECT count(*) AS n FROM workspace_archive WHERE kind = 'order'"))[0].n);
+ console.table([{MB:tempiRows.at(-1)!.MB,deviceCloseCommitMs:deviceMs,officeSaveCommitMs:officeMs,valveArchivedOrders:archived}]);
+}finally{await t.close();}
+console.log('Stima: il Worker vero è più lento del PC. Sul piano gratuito il limite è 10 ms di CPU per richiesta.');

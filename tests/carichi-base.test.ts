@@ -237,10 +237,39 @@ test('validateState: pedana, piano, pronto e dati della partenza di un ordine', 
   const broken = (mutate: (s: State) => void) => { const x = structuredClone(good); mutate(x); return () => validateState(x); };
   assert.throws(broken(x => { x.products[0].cartonsPerLayer = 0; }), /Archivio non valido: pedana di un articolo\./);
   assert.throws(broken(x => { x.orders[0].plan!.stop = 0; }), /Archivio non valido: piano di carico di un ordine\./);
-  assert.throws(broken(x => { x.orders[0].documents[0].load!.tempC = -80; }), /Archivio non valido: dati della partenza\./);
+  // Rifinitura 2 (11/12/2026): −80 °C non è più un errore (nessun massimo); un testo al posto del numero sì.
+  assert.doesNotThrow(broken(x => { x.orders[0].documents[0].load!.tempC = -80; }));
+  assert.throws(broken(x => { x.orders[0].documents[0].load!.tempC = '−80' as never; }), /Archivio non valido: dati della partenza\./);
   assert.throws(broken(x => { x.orders[0].documents[0].doc = { kind: 'XX' as never, date: '2026-12-10' }; }), /Archivio non valido: dati della partenza\./);
   assert.throws(broken(x => { x.orders[0].documents[0].prepared!.pallets = 1.5; }), /Archivio non valido: dati della partenza\./);
   assert.throws(broken(x => { x.orders[0].customerRef = { number: 5 } as never; }), /Archivio non valido: riferimento del cliente di un ordine\./);
+});
+
+test('validateState: solo la forma, nessun limite di quantità', () => {
+  let s = act(initialState(), { type: 'product.add', product: productInput() });
+  s = act(s, { type: 'lot.receive', lot: { productId: s.products[0].id, code: '261210', expiry: '2027-12-10', area: 'Cella PROVA', quantity: 40 } });
+  s = act(s, { type: 'order.create', order: { customer: 'Bar PROVA', delivery: 'ritira', lines: [{ productId: s.products[0].id, quantity: 10 }] } });
+  s = act(s, { type: 'order.prepare', orderId: s.orders[0].id });
+  s = act(s, { type: 'order.dispatch', orderId: s.orders[0].id, documentRef: 'DDT 128 del 10/12/2026' });
+  const big = structuredClone(s);
+  // 11 serie (D|2016 … D|2026), una con 50.001 numeri.
+  big.docIndex = Object.fromEntries(Array.from({ length: 11 }, (_, i) => [`D|${2016 + i}`, i === 10 ? Array.from({ length: 50_001 }, (_, n) => String(n + 1)) : ['1']]));
+  big.epal = Object.fromEntries(Array.from({ length: 401 }, (_, i) => [`cliente-prova-${i}`, { balance: i % 2 ? -i : i, firstAt: '2026-12-01', lastAt: '2026-12-10' }]));
+  big.vehicles = Array.from({ length: 21 }, (_, i) => ({ id: `mezzo-prova-${i}`, name: `Furgone PROVA ${i + 1}`, plate: `PROVA${String(i).padStart(2, '0')}`, slots: i === 0 ? 150 : 8, active: true, note: i === 0 ? 'x'.repeat(500) : undefined }));
+  big.docsPending = Array.from({ length: 201 }, (_, i) => ({ orderId: `ordine-prova-${i}`, n: 1, at: NOW, customer: 'Bar PROVA', kind: 'DDT' as const }));
+  big.orders[0].documents[0].swaps = Array.from({ length: 21 }, (_, i) => ({ at: NOW, fromLotId: 'a', toLotId: 'b', quantity: i + 1, reason: 'Prova', responsible: 'Ufficio PROVA' }));
+  big.orders[0].documents[0].load = { pallets: 1, epalOut: 1, epalIn: 0, stop: 150 };
+  big.orders[0].plan = { day: '2026-12-11', stop: 150, at: NOW };
+  assert.equal(Object.keys(big.docIndex).length, 11); assert.equal(big.docIndex['D|2026'].length, 50_001);
+  assert.equal(big.vehicles[0].note!.length, 500);
+  assert.doesNotThrow(() => validateState(big));
+  // I minimi e i tipi restano.
+  const broken = (mutate: (x: State) => void) => { const x = structuredClone(big); mutate(x); return () => validateState(x); };
+  assert.throws(broken(x => { x.vehicles![3].slots = 0; }), /Archivio non valido: mezzi\./);
+  assert.throws(broken(x => { x.epal!['cliente-prova-7'].balance = 2.5; }), /Archivio non valido: saldi EPAL\./);
+  assert.throws(broken(x => { x.docIndex!['D|2020'] = [12 as never]; }), /Archivio non valido: numeri dei documenti\./);
+  assert.throws(broken(x => { x.orders[0].documents[0].swaps![0].quantity = 0; }), /Archivio non valido: dati della partenza\./);
+  assert.throws(broken(x => { x.orders[0].documents[0].load!.epalOut = -1; }), /Archivio non valido: dati della partenza\./);
 });
 
 test('numeri dei documenti: normalizzazione, serie, riferimenti', () => {

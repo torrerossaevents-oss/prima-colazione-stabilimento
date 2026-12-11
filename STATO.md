@@ -693,6 +693,12 @@ Decisioni di Teo del 10/12/2026 (D1 pedane per articolo, D8 surgelati, D9 EPAL a
 - **Valvola nello storico:** quando la valvola di emergenza manda in archivio degli ordini chiusi, lo storico lo scrive nella scheda «Ordini» (operazione `order.archiveEmergency`). La voce dice il peso, quanti ordini, perché e dove ritrovarli, con l'elenco dei clienti e dei documenti. Non serve nessuna colonna nuova.
 - **Pedane per articolo:** palletPlan somma le voci dello stesso articolo (productId) prima di calcolare. Così A 30 + A 30 dà 1 pedana intera + 1 da 6, e lo stesso lotto compare in una riga sola.
 - **Laboratorio (403):** la prova gira sui due motori, sqlite e d1.
+- **Rifinitura 2 (PC reparto e capo-squadra, 11/12/2026):**
+  - validateState controlla solo la forma dei campi dei carichi, mai il numero di voci, le lunghezze o i massimi; i limiti stanno nelle azioni.
+  - La valvola di emergenza non gira mai nelle chiusure del ponte (parte al primo salvataggio dall'ufficio) e non fa mai fallire un salvataggio.
+  - Temperatura a riposo (Teo: «la temperatura da inserire la puoi togliere»): i campi restano facoltativi e nessuna regola li chiede.
+  - Tempi misurati in Node e su D1 locale (tabelle nella PR).
+  - Prove: carichi-base (11 serie, 401 saldi), carichi-api (ponte 200 oltre i limiti e oltre la soglia; valvola al salvataggio dell'ufficio).
 
 ### 2. Regole dei carichi
 In costruzione.

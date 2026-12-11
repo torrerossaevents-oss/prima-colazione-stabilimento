@@ -260,6 +260,7 @@ export type OrderPlan={day:string;vehicleId?:string;stop?:number;doc?:{kind:DocK
 /** Documento della partenza: number assente = «da numerare»; shared = stesso documento di un altro ordine. */
 export type DocInfo={kind:DocKind;number?:string;date:string;shared?:true};
 /** Carico della partenza, solo sulla prima registrazione del documento: una copia, non cambia con l'anagrafica. */
+/** tempC, tempC2, tempBoxC, clean, receipt, fridgeSeen, qaName e nc: non più scritti né chiesti dal 11/12/2026 (Teo: niente temperatura da inserire). Restano facoltativi per compatibilità e si leggono soltanto. */
 export type DispatchLoad={pallets:number;epalOut:number;epalIn:number;vehicleId?:string;vehicleName?:string;plate?:string;atpClass?:string;atpExpiry?:string;driver?:string;tempC?:number;tempC2?:number;tempBoxC?:number;clean?:true;receipt?:true;fridgeSeen?:true;qaName?:string;nc?:true;day?:string;stop?:number};
 export type DispatchLoadInput={pallets:number;epalOut:number;epalIn?:number;vehicleId?:string;plate?:string;driver?:string;tempC?:number;tempC2?:number;tempBoxC?:number;clean?:boolean;receipt?:boolean;fridgeSeen?:boolean;qaName?:string;nc?:boolean};
 /** Lotto partito diverso, corretto dopo la partenza (solo amministrazione). */
@@ -270,14 +271,19 @@ export type VehicleInput={name:string;plate:string;slots:number;atpClass?:string
 /** Saldo EPAL a rendere (D9): > 0 = il cliente ha EPAL nostre. started assente = «saldo da avviare». */
 export type EpalBalance={balance:number;firstAt:string;lastAt:string;started?:true};
 /** Uscita registrata senza numero del documento: la numera l'amministrazione. */
+/** Non si scrive più dal 11/12/2026: la partenza vuole sempre il documento emesso in TeamSystem. */
 export type DocPending={orderId:string;n:number;at:string;customer:string;kind:DocKind};
 /** Impostazioni dei carichi (fuori da Settings, che è della produzione). Interruttori spenti di base. */
+/** requireColdChecks e requireDocNumber non sono usati dal 11/12/2026: nessuna schermata li mostra. */
 export type CarichiSettings={hotOrderDays?:number;requireColdChecks?:true;requireDocNumber?:true;epalValueCents?:number;fullTraceSince?:string;xmlEnabled?:true;xmlCustomerCode?:true;transportReason?:string;footNotes?:string;pickupKind?:DocKind};
 /** Solo le chiavi presenti cambiano; null o '' toglie, false spegne. */
 export type CarichiSettingsInput={hotOrderDays?:number|null;requireColdChecks?:boolean|null;requireDocNumber?:boolean|null;epalValueCents?:number|null;fullTraceSince?:string|null;xmlEnabled?:boolean|null;xmlCustomerCode?:boolean|null;transportReason?:string|null;footNotes?:string|null;pickupKind?:DocKind|''|null};
 export const VEHICLES_MAX=20;
 export const DOCS_PENDING_MAX=200;
+/** Saldi EPAL al massimo (rifiuto nelle azioni EPAL, mai nella partenza né in validateState). */
+export const EPAL_BALANCES_MAX=400;
 /** Soglie del freddo in °C: soglie da confermare con il responsabile qualità. */
+/** Non usate dal 11/12/2026: nessuna regola blocca per la temperatura. */
 export const COLD_OK_MAX=-18;
 export const COLD_STOP_ABOVE=-15;
 /** Giorni in cui gli ordini chiusi restano nello stato operativo (valvola manuale). */
@@ -1977,50 +1983,53 @@ export function tenths(value:unknown):number|undefined{
 /** «−21,5 °C» (meno tipografico U+2212, virgola), «+3,0 °C», «0,0 °C». */
 export function tempText(value:number):string{return `${value<0?'−':value>0?'+':''}${Math.abs(value).toFixed(1).replace('.',',')} °C`;}
 /**
- * Controlli di sola forma dei dati dei carichi (solo se il campo c'è, limiti larghi, mai riferimenti incrociati):
- * uno stato scritto bene da qualunque versione passa, così un controllo non ferma mai la chiusura dal ponte.
+ * Controlli dei dati dei carichi (solo se il campo c'è, mai riferimenti incrociati): tipi e minimi, nient'altro.
+ * Solo la forma (PC reparto, 11/12/2026): un limite di quantità qui renderebbe non valido lo stato intero e fermerebbe
+ * tutti i salvataggi, anche le chiusure del ponte (come il 30/11). I limiti stanno nelle azioni, che rifiutano con un
+ * messaggio; il peso lo guardano avviso e valvole.
  */
 function checkCarichiData(state:State):void{
  const bad=(what:string):never=>fail(`Archivio non valido: ${what}.`);
  const obj=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
- const int=(v:unknown,min:number,max:number)=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=min&&v<=max;
- const str=(v:unknown,max=400)=>typeof v==='string'&&v.length<=max;
- const optStr=(v:unknown,max=400)=>v===undefined||str(v,max);
- const optInt=(v:unknown,min:number,max:number)=>v===undefined||int(v,min,max);
+ // Intero sicuro ≥ min, senza massimo; il saldo EPAL è un intero sicuro qualsiasi (min = MIN_SAFE_INTEGER).
+ const int=(v:unknown,min:number)=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=min;
+ const str=(v:unknown)=>typeof v==='string';
+ const optStr=(v:unknown)=>v===undefined||str(v);
+ const optInt=(v:unknown,min:number)=>v===undefined||int(v,min);
  const optTrue=(v:unknown)=>v===undefined||v===true;
  const optBool=(v:unknown)=>v===undefined||typeof v==='boolean';
- const optTemp=(v:unknown)=>v===undefined||(typeof v==='number'&&Number.isFinite(v)&&v>=-60&&v<=60);
+ const optTemp=(v:unknown)=>v===undefined||(typeof v==='number'&&Number.isFinite(v));
  const kind=(v:unknown)=>v==='DDT'||v==='FA';
  for(const p of state.products){
-  for(const v of [p.cartonsPerLayer,p.layersPerPallet])if(v!==undefined&&v!==null&&!int(v,1,999))bad('pedana di un articolo');
+  for(const v of [p.cartonsPerLayer,p.layersPerPallet])if(v!==undefined&&v!==null&&!int(v,1))bad('pedana di un articolo');
  }
  if(state.vehicles!==undefined){
-  if(!Array.isArray(state.vehicles)||state.vehicles.length>VEHICLES_MAX)bad('mezzi');
+  if(!Array.isArray(state.vehicles))bad('mezzi');
   for(const v of state.vehicles as unknown[]){
-   if(!obj(v)||!str(v.id)||!v.id||!str(v.name)||!str(v.plate)||!int(v.slots,1,99)||typeof v.active!=='boolean')bad('mezzi');
+   if(!obj(v)||!str(v.id)||!v.id||!str(v.name)||!str(v.plate)||!int(v.slots,1)||typeof v.active!=='boolean')bad('mezzi');
    const x=v as Record<string,unknown>;
    if(!optStr(x.atpClass)||!optStr(x.atpNumber)||!optStr(x.atpExpiry)||!optStr(x.note))bad('mezzi');
   }
  }
  if(state.epal!==undefined){
-  if(!obj(state.epal)||Object.keys(state.epal).length>400)bad('saldi EPAL');
-  for(const e of Object.values(state.epal as Record<string,unknown>))if(!obj(e)||!int(e.balance,-1_000_000,1_000_000)||!str(e.firstAt)||!str(e.lastAt)||!optTrue(e.started))bad('saldi EPAL');
+  if(!obj(state.epal))bad('saldi EPAL');
+  for(const e of Object.values(state.epal as Record<string,unknown>))if(!obj(e)||!int(e.balance,Number.MIN_SAFE_INTEGER)||!str(e.firstAt)||!str(e.lastAt)||!optTrue(e.started))bad('saldi EPAL');
  }
  if(state.docIndex!==undefined){
-  if(!obj(state.docIndex)||Object.keys(state.docIndex).length>10)bad('numeri dei documenti');
-  for(const list of Object.values(state.docIndex as Record<string,unknown>))if(!Array.isArray(list)||list.length>50_000||!list.every(n=>str(n,40)))bad('numeri dei documenti');
+  if(!obj(state.docIndex))bad('numeri dei documenti');
+  for(const list of Object.values(state.docIndex as Record<string,unknown>))if(!Array.isArray(list)||!list.every(str))bad('numeri dei documenti');
  }
  if(state.docsPending!==undefined){
-  if(!Array.isArray(state.docsPending)||state.docsPending.length>DOCS_PENDING_MAX)bad('documenti da numerare');
-  for(const d of state.docsPending as unknown[])if(!obj(d)||!str(d.orderId)||!int(d.n,1,999)||!str(d.at)||!str(d.customer)||!kind(d.kind))bad('documenti da numerare');
+  if(!Array.isArray(state.docsPending))bad('documenti da numerare');
+  for(const d of state.docsPending as unknown[])if(!obj(d)||!str(d.orderId)||!int(d.n,1)||!str(d.at)||!str(d.customer)||!kind(d.kind))bad('documenti da numerare');
  }
  if(state.carichi!==undefined){
   const c=state.carichi as unknown;
-  if(!obj(c)||!optInt(c.hotOrderDays,1,365)||!optBool(c.requireColdChecks)||!optBool(c.requireDocNumber)||!optBool(c.xmlEnabled)||!optBool(c.xmlCustomerCode)||!optInt(c.epalValueCents,0,10_000_000)||!optStr(c.fullTraceSince)||!optStr(c.transportReason)||!optStr(c.footNotes)||(c.pickupKind!==undefined&&!kind(c.pickupKind)))bad('impostazioni dei carichi');
+  if(!obj(c)||!optInt(c.hotOrderDays,1)||!optBool(c.requireColdChecks)||!optBool(c.requireDocNumber)||!optBool(c.xmlEnabled)||!optBool(c.xmlCustomerCode)||!optInt(c.epalValueCents,0)||!optStr(c.fullTraceSince)||!optStr(c.transportReason)||!optStr(c.footNotes)||(c.pickupKind!==undefined&&!kind(c.pickupKind)))bad('impostazioni dei carichi');
  }
  const checkLoad=(l:unknown)=>{
   if(!obj(l))return false;
-  return optInt(l.pallets,0,999)&&optInt(l.epalOut,0,999)&&optInt(l.epalIn,0,999)&&optInt(l.stop,1,99)&&optTemp(l.tempC)&&optTemp(l.tempC2)&&optTemp(l.tempBoxC)
+  return optInt(l.pallets,0)&&optInt(l.epalOut,0)&&optInt(l.epalIn,0)&&optInt(l.stop,1)&&optTemp(l.tempC)&&optTemp(l.tempC2)&&optTemp(l.tempBoxC)
    &&[l.vehicleId,l.vehicleName,l.plate,l.atpClass,l.atpExpiry,l.driver,l.qaName,l.day].every(v=>optStr(v))&&[l.clean,l.receipt,l.fridgeSeen,l.nc].every(optTrue);
  };
  for(const order of state.orders){
@@ -2028,17 +2037,17 @@ function checkCarichiData(state:State):void{
   if(o.customerRef!==undefined){const r=o.customerRef;if(!obj(r)||!str(r.number)||!optStr(r.date))bad('riferimento del cliente di un ordine');}
   if(o.plan!==undefined){
    const p=o.plan;
-   if(!obj(p)||!str(p.day)||!str(p.at)||!optStr(p.vehicleId)||!optInt(p.stop,1,99))bad('piano di carico di un ordine');
+   if(!obj(p)||!str(p.day)||!str(p.at)||!optStr(p.vehicleId)||!optInt(p.stop,1))bad('piano di carico di un ordine');
    const d=(p as Record<string,unknown>).doc;if(d!==undefined&&(!obj(d)||!kind(d.kind)||!str(d.number)||!str(d.date)))bad('piano di carico di un ordine');
   }
-  for(const p of [order.prepared,...(Array.isArray(order.documents)?order.documents.map(d=>d?.prepared):[])])if(p&&(p as {pallets?:unknown}).pallets!==undefined&&!int((p as {pallets?:unknown}).pallets,0,999))bad('dati della partenza');
+  for(const p of [order.prepared,...(Array.isArray(order.documents)?order.documents.map(d=>d?.prepared):[])])if(p&&(p as {pallets?:unknown}).pallets!==undefined&&!int((p as {pallets?:unknown}).pallets,0))bad('dati della partenza');
   for(const doc of Array.isArray(order.documents)?order.documents:[]){
    const d=doc as unknown as Record<string,unknown>;
-   if(d.doc!==undefined){const x=d.doc;if(!obj(x)||!kind(x.kind)||!optStr(x.number,40)||!str(x.date)||!optTrue(x.shared))bad('dati della partenza');}
+   if(d.doc!==undefined){const x=d.doc;if(!obj(x)||!kind(x.kind)||!optStr(x.number)||!str(x.date)||!optTrue(x.shared))bad('dati della partenza');}
    if(d.load!==undefined&&!checkLoad(d.load))bad('dati della partenza');
    if(d.swaps!==undefined){
-    if(!Array.isArray(d.swaps)||d.swaps.length>20)bad('dati della partenza');
-    for(const w of d.swaps as unknown[])if(!obj(w)||!str(w.at)||!str(w.fromLotId)||!str(w.toLotId)||!int(w.quantity,1,1_000_000_000)||!str(w.reason)||!str(w.responsible))bad('dati della partenza');
+    if(!Array.isArray(d.swaps))bad('dati della partenza');
+    for(const w of d.swaps as unknown[])if(!obj(w)||!str(w.at)||!str(w.fromLotId)||!str(w.toLotId)||!int(w.quantity,1)||!str(w.reason)||!str(w.responsible))bad('dati della partenza');
    }
   }
  }

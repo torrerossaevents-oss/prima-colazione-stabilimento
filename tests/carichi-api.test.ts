@@ -1,12 +1,13 @@
 /**
  * Carichi 1/9 via API (motori sqlite e d1): misura dello stato nella lettura, valvola di emergenza a 1,8 MB nel
  * salvataggio (con la voce nello storico), chiusura dal ponte con i dati nuovi presenti e con uno stato grande (1,3–1,5 MB e vicino a 1,8 MB), backup → ripristino con i dati nuovi, permessi del
- * laboratorio. Solo dati inventati, con «PROVA».
+ * laboratorio. Rifinitura 2 (11/12/2026): chiusura dal ponte oltre i vecchi limiti di quantità; valvola mai nel ponte,
+ * solo al salvataggio dall'ufficio; una valvola che fallisce non fa fallire il salvataggio. Solo dati inventati, con «PROVA».
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { addDays, applyAction, initialState, romeDayStart, todayRome, validateState, type Action, type Order, type State } from '../lib/domain.ts';
-import { EMERGENCY_STATE_BYTES } from '../lib/server/workspace.ts';
+import { EMERGENCY_STATE_BYTES, emergencyValve } from '../lib/server/workspace.ts';
 import { resetAccessKeyCache } from '../lib/server/auth.ts';
 import { loadRoute, miniflareDb, setEnv, sqliteDb, type TestDb } from './helpers/d1.ts';
 
@@ -86,8 +87,9 @@ function heavyState(): { state: State; orders: number } {
 }
 
 /** Fa crescere lo stato salvato con ordini chiusi, senza passare dal salvataggio (come dopo settimane di lavoro). */
-async function grow(t: TestDb, until: number, from: number, span: number): Promise<number> {
+async function grow(t: TestDb, until: number, from: number, span: number, mutate?: (s: State) => void): Promise<number> {
   const s = JSON.parse(String((await t.raw('SELECT payload FROM workspaces'))[0].payload)) as State;
+  mutate?.(s);
   const orders = addClosedOrders(s, until, from, span);
   validateState(s);
   await t.db.prepare('UPDATE workspaces SET payload = ? WHERE id = ?').bind(JSON.stringify(s), 'prima-colazione').run();
@@ -167,24 +169,74 @@ for (const engine of ['sqlite', 'd1'] as const) {
     } finally { await t.close(); }
   });
 
-  test(`[${engine}] ponte sicuro vicino a 1,8 MB: la valvola archivia, lo scrive nello storico e la chiusura riesce`, async () => {
-    const t = await open(); setEnv(t.db); const r = await routes(); const { get } = client(r);
+  test(`[${engine}] oltre 1,8 MB: la chiusura dal ponte riesce senza valvola; la valvola parte al salvataggio dall'ufficio`, async () => {
+    const t = await open(); setEnv(t.db); const r = await routes(); const { get, post } = client(r);
     try {
       const { sessionId, close } = await deviceRun(t, r);
-      const orders = await grow(t, 1_850_000, 8, 13);
+      // Ordini chiusi da 8 a 29 giorni, con i 30 giorni di base: la partition di sempre non ne sposta nessuno.
+      const orders = await grow(t, 1_880_000, 8, 22, s => { delete s.carichi!.hotOrderDays; });
       const before = await get();
-      assert.ok(before.stateBytes! > EMERGENCY_STATE_BYTES && before.stateBytes! < 2_000_000, `stato vicino al limite: ${before.stateBytes} byte`);
+      assert.ok(before.stateBytes! > EMERGENCY_STATE_BYTES && before.stateBytes! < 2_000_000, `stato oltre la soglia: ${before.stateBytes} byte`);
       const closed = await close('evt_valvola_1');
       assert.deepEqual([closed.status, closed.body.ok], [200, true], closed.body.error);
       const after = await get();
-      assert.deepEqual([after.state.sessions.find(s => s.id === sessionId)!.status, after.state.sessions.find(s => s.id === sessionId)!.closedBy], ['closed', 'device']);
-      assert.ok(after.stateBytes! < EMERGENCY_STATE_BYTES, `dopo la valvola: ${after.stateBytes} byte`);
-      assert.equal(after.state.orders.length, 1, 'resta solo l’ordine aperto dei carichi');
-      assert.equal(Number((await t.raw("SELECT count(*) AS n FROM workspace_archive WHERE kind = 'order'"))[0].n), orders, 'ordini chiusi da 8 a 20 giorni in archivio');
-      const [entry] = await emergencyAudit(t);
-      assert.match(entry.detail, new RegExp(`quindi ${orders} ordini chiusi da più di 7 giorni sono andati in archivio subito, invece di restare 21 giorni a portata di mano`));
+      const session = after.state.sessions.find(s => s.id === sessionId)!;
+      assert.deepEqual([session.status, session.closedBy], ['closed', 'device']);
+      assert.equal(after.state.orders.length, orders + 1, 'chiusura dal ponte: nessun ordine spostato');
+      assert.equal(Number((await t.raw("SELECT count(*) AS n FROM workspace_archive WHERE kind = 'order'"))[0].n), 0, 'archivio degli ordini vuoto');
+      assert.equal((await emergencyAudit(t)).length, 0, 'nessuna voce order.archiveEmergency dal ponte');
+      assert.ok(after.stateBytes! > EMERGENCY_STATE_BYTES, `dopo la chiusura: ${after.stateBytes} byte`);
       validateState(after.state);
+      // Primo salvataggio dall'ufficio: la valvola parte e lo scrive nello storico.
+      const saved = await post({ type: 'carichi.update', settings: { epalValueCents: 900 } }, after.version, 'richiesta-valvola-ufficio');
+      assert.equal(saved.status, 200, saved.body.error);
+      assert.equal(saved.body.state.orders.length, 1, 'resta solo l’ordine aperto dei carichi');
+      assert.equal(Number((await t.raw("SELECT count(*) AS n FROM workspace_archive WHERE kind = 'order'"))[0].n), orders, 'ordini chiusi da più di 7 giorni in archivio');
+      assert.ok(await payloadBytes(t) < EMERGENCY_STATE_BYTES, 'stato caldo sotto la soglia');
+      const [entry, ...more] = await emergencyAudit(t);
+      assert.equal(more.length, 0);
+      assert.match(entry.detail, new RegExp(`quindi ${orders} ordini chiusi da più di 7 giorni sono andati in archivio subito, invece di restare 30 giorni a portata di mano`));
+      validateState((await get()).state);
     } finally { await t.close(); }
+  });
+
+  test(`[${engine}] stato oltre i vecchi limiti (11 serie di numeri, 401 saldi EPAL): lettura 200, chiusura dal ponte 200, stato valido`, async () => {
+    const t = await open(); setEnv(t.db); const r = await routes(); const { get } = client(r);
+    try {
+      const { sessionId, close } = await deviceRun(t, r);
+      const row = JSON.parse(String((await t.raw('SELECT payload FROM workspaces'))[0].payload)) as State;
+      row.docIndex = Object.fromEntries(Array.from({ length: 11 }, (_, i) => [`D|${2016 + i}`, [String(i + 1)]]));
+      row.epal = Object.fromEntries(Array.from({ length: 401 }, (_, i) => [`cliente-prova-${i}`, { balance: i % 5, firstAt: '2026-12-01', lastAt: '2026-12-10' }]));
+      await t.db.prepare('UPDATE workspaces SET payload = ? WHERE id = ?').bind(JSON.stringify(row), 'prima-colazione').run();
+      const read = await r.workspace.GET(new Request(origin + '/api/workspace', { headers: owner }));
+      assert.equal(read.status, 200, await read.clone().text());
+      const closed = await close('evt_limiti_1');
+      assert.deepEqual([closed.status, closed.body.ok], [200, true], closed.body.error);
+      const after = await get();
+      validateState(after.state);
+      assert.equal(after.state.sessions.find(s => s.id === sessionId)!.closedBy, 'device');
+      assert.equal(Object.keys(after.state.docIndex!).length, 11); assert.equal(Object.keys(after.state.epal!).length, 401);
+    } finally { await t.close(); }
+  });
+
+  test(`[${engine}] valvola che lancia un errore: il salvataggio dall'ufficio riesce con la partition di sempre`, async () => {
+    const t = await open(); setEnv(t.db); const { post, get } = client(await routes());
+    const original = emergencyValve.partition; const warn = console.warn; const warnings: unknown[][] = [];
+    try {
+      const { state } = heavyState();
+      await seed(t, state, 5);
+      emergencyValve.partition = () => { throw new Error('partition finta PROVA'); };
+      console.warn = (...args: unknown[]) => { warnings.push(args); };
+      const saved = await post(product('PROVA-2'), 5, 'richiesta-valvola-guasta');
+      assert.equal(saved.status, 200, saved.body.error);
+      assert.equal(saved.body.state.products.length, 2, 'il salvataggio è andato');
+      assert.deepEqual(warnings, [['valvola di emergenza non riuscita', 'Error: partition finta PROVA']]);
+      assert.equal((await emergencyAudit(t)).length, 0, 'nessuna voce della valvola');
+      assert.equal(Number((await t.raw("SELECT count(*) AS n FROM workspace_archive WHERE kind = 'order'"))[0].n), 0, 'partition di sempre: ordini dentro i 30 giorni restano');
+      const after = await get();
+      assert.equal(after.version, 6); assert.ok(after.stateBytes! > EMERGENCY_STATE_BYTES);
+      validateState(after.state);
+    } finally { emergencyValve.partition = original; console.warn = warn; await t.close(); }
   });
 
   test(`[${engine}] chiusura dal ponte con i dati dei carichi presenti: 200 e stato valido`, async () => {

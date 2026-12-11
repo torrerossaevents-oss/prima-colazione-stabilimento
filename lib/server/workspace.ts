@@ -25,6 +25,12 @@ export type CommitResult =
   | { ok: true; state: State; version: number; duplicate?: boolean; recentAudit: Audit[] }
   | { ok: false; status: number; error: string; code?: string; state?: State; version?: number; recentAudit?: Audit[] };
 
+/**
+ * Pezzi della valvola di emergenza, in un oggetto: commit li chiama sempre da qui, così una prova può sostituirli per
+ * simulare una valvola che fallisce (tests/carichi-api.test.ts). Il codice non li cambia mai.
+ */
+export const emergencyValve = { partition, audit: emergencyArchiveAudit };
+
 const encoder = new TextEncoder();
 const bytes = (value: string) => encoder.encode(value).length;
 export const REQUEST_ID = /^[a-zA-Z0-9_-]{8,128}$/;
@@ -186,17 +192,26 @@ export async function commit(db: D1Database, input: CommitInput): Promise<Commit
 
     const next = applyAction(working, input.action, { now, actor: input.actor, device: input.device, devicesEnabled: input.devicesEnabled });
     let { hot, rows, audit } = partition(next, todayRome(now));
-    // Valvola di emergenza (carichi, 11/12/2026): vicino al limite gli ordini chiusi da più di 7 giorni vanno in archivio, così le chiusure del ponte non ricevono 413.
+    let payload = JSON.stringify(hot);
+    // Valvola di emergenza (carichi, 11/12/2026): vicino al limite gli ordini chiusi da più di 7 giorni vanno in archivio.
     // Archivia e basta: non rifiuta mai un salvataggio. Se sposta ordini in più lo scrive nello storico, così l'ufficio sa perché.
-    const weight = bytes(JSON.stringify(hot));
-    if (weight > EMERGENCY_STATE_BYTES) {
-      const usual = new Set(rows.filter(r => r.kind === 'order').map(r => r.id));
-      ({ hot, rows, audit } = partition(next, todayRome(now), { orderDays: HOT_ORDER_DAYS_MIN }));
-      const kept = new Set(hot.orders.map(o => o.id));
-      const moved = next.orders.filter(o => !kept.has(o.id) && !usual.has(o.id));
-      if (moved.length) audit = [...audit, emergencyArchiveAudit(moved, weight, hotOrderDaysOf(next), HOT_ORDER_DAYS_MIN, now, crypto.randomUUID())];
+    // Il ponte (1.4.6) aspetta al massimo 10 s (httpTimeoutMs, bridge/core/config.mjs:19) e sul piano gratuito il Worker ha 10 ms di CPU:
+    // la valvola non gira mai in una chiusura del ponte; parte al primo salvataggio dall'ufficio.
+    const weight = bytes(payload);
+    if (!input.device && weight > EMERGENCY_STATE_BYTES) {
+      try {
+        const usual = new Set(rows.filter(r => r.kind === 'order').map(r => r.id));
+        const valve = emergencyValve.partition(next, todayRome(now), { orderDays: HOT_ORDER_DAYS_MIN });
+        const kept = new Set(valve.hot.orders.map(o => o.id));
+        const moved = next.orders.filter(o => !kept.has(o.id) && !usual.has(o.id));
+        const valveAudit = moved.length ? [...valve.audit, emergencyValve.audit(moved, weight, hotOrderDaysOf(next), HOT_ORDER_DAYS_MIN, now, crypto.randomUUID())] : valve.audit;
+        const valvePayload = JSON.stringify(valve.hot);
+        ({ hot, rows } = valve); audit = valveAudit; payload = valvePayload;
+      } catch (error) {
+        // Si tiene il risultato della prima partition: il salvataggio va avanti.
+        console.warn('valvola di emergenza non riuscita', String(error));
+      }
     }
-    const payload = JSON.stringify(hot);
     if (bytes(payload) > MAX_STATE_BYTES) return { ok: false, status: 413, error: 'Archivio operativo al limite anche dopo l’archiviazione dello storico. Esporta un backup e contatta l’assistenza prima di continuare.' };
     const version = row.version + 1;
     const hotIds = new Set([...hot.orders.map(o => 'order:' + o.id), ...hot.sessions.map(s => 'session:' + s.id), ...hot.lots.map(l => 'lot:' + l.id)]);
