@@ -125,21 +125,47 @@ for (const engine of ['sqlite', 'd1'] as const) {
       await insert(auditRows, "INSERT INTO workspace_audit (id, workspace_id, at, action, detail, actor, moves, version, continuation) SELECT json_extract(value, '$.id'), 'prima-colazione', json_extract(value, '$.at'), json_extract(value, '$.action'), json_extract(value, '$.detail'), json_extract(value, '$.actor'), json_extract(value, '$.moves'), 1, 0 FROM json_each(?)");
       assert.equal(Number((await t.raw("SELECT count(*) AS n FROM workspace_archive WHERE kind = 'order'"))[0].n), 7300);
       const code = 'P' + addDays(today, -400 + 200).replaceAll('-', '');
-      const times: number[] = [];
-      let body: RecallBody | undefined;
+      // Righe lette (NOTA V2, punto 3): una spia somma meta.rows_read dei 5 risultati del batch. Solo d1 le dà; il motore
+      // sqlite di prova non le conta.
+      let rowsRead: number[] = []; let lastBatch: D1Result[] = [];
+      const live = { prepare: (q: string) => t.db.prepare(q), batch: async (list: D1PreparedStatement[]) => {
+        lastBatch = await t.db.batch(list); rowsRead = lastBatch.map(r => Number(r.meta?.rows_read ?? NaN)); return lastBatch;
+      } } as unknown as D1Database;
+      // CPU (NOTA V2, punto 4): la stessa GET con il batch già letto (risposta del database tenuta da parte), così si
+      // misura solo il lavoro del Worker (accesso, analisi dello stato e dell'archivio, recallLot, risposta JSON) e non
+      // il motore di prova; su Cloudflare l'attesa del database non conta nella CPU. Media di 20 giri dopo un giro di
+      // riscaldamento: su Windows il contatore della CPU va a scatti di circa 16 ms.
+      // Istruzioni finte e copia semplice dei risultati: con d1 anche prepare, bind e i risultati del motore di prova
+      // passano da un proxy verso l'altro processo, e quel lavoro non è del Worker.
+      let copy: D1Result[] = [];
+      const statement = { bind: () => statement };
+      const cached = { prepare: () => statement, batch: async () => copy } as unknown as D1Database;
+      const ask = (query: string) => recall.GET(new Request(`${origin}/api/workspace/recall?${query}`, { headers: owner }));
+      const times: number[] = []; const cpu: number[] = []; const rows: number[][] = [];
       for (const query of [`lot=${code}`, `lot=${code}&productId=p-prova`]) {
+        setEnv(live);
         const start = performance.now();
-        const res = await recall.GET(new Request(`${origin}/api/workspace/recall?${query}`, { headers: owner }));
-        times.push(Math.round(performance.now() - start));
-        assert.equal(res.status, 200); body = await res.json() as RecallBody;
+        const res = await ask(query);
+        times.push(Math.round(performance.now() - start)); rows.push(rowsRead);
+        assert.equal(res.status, 200); const body = await res.json() as RecallBody;
         // Il lotto del giorno 200 è partito nei 20 ordini dei giorni 200, 201 e 202.
         assert.equal(body.items[0].received.length, 60);
         assert.equal(body.items[0].balance.shipped, 600);
         assert.equal(body.truncated, false);
+        copy = JSON.parse(JSON.stringify(lastBatch)) as D1Result[]; setEnv(cached);
+        assert.equal((await ask(query)).status, 200);
+        const cpuStart = process.cpuUsage();
+        for (let round = 0; round < 20; round++) assert.equal((await ask(query)).status, 200);
+        const used = process.cpuUsage(cpuStart);
+        cpu.push(Math.round((used.user + used.system) / 1000 / 20 * 10) / 10);
       }
-      console.log(`[${engine}] richiamo su 7.300 ordini archiviati: ${times.join(' ms e ')} ms (senza e con l'articolo)`);
+      setEnv(t.db);
+      const sum = (r: number[]) => r.reduce((a, b) => a + b, 0);
+      const rowsText = engine === 'd1' ? `; righe lette ${rows.map(r => `${sum(r)} (${r.join(' + ')})`).join(' e ')}` : '';
+      console.log(`[${engine}] richiamo su 7.300 ordini archiviati (senza e con l'articolo): ${times.join(' ms e ')} ms; CPU del Worker ${cpu.join(' ms e ')} ms${rowsText}`);
       assert.ok(Math.max(...times) < 5000, `troppo lento: ${times.join(', ')} ms`);
-    } finally { await t.close(); }
+      if (engine === 'd1') for (const r of rows) assert.ok(r.length === 5 && r.every(Number.isFinite), `meta.rows_read di tutte e 5 le letture: ${r.join(', ')}`);
+    } finally { setEnv(t.db); await t.close(); }
   });
 }
 
