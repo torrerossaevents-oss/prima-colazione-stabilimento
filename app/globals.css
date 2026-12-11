@@ -1135,7 +1135,8 @@ fieldset.field > span { margin-bottom: 2px; }
   .oc-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 4px; } .oc-steps li + li::before { display: none; }
   .oc-actions, .oc-actions .button { width: 100%; } .oc-actions .button { justify-content: center; }
 }
-.orders .toolbar .search-field { flex: 1 1 360px; max-width: 520px; }
+/* Casella alta 40 px: il campo dentro resta di almeno 38 px (AGENTS.md, campi leggibili). */
+.orders .toolbar .search-field { flex: 1 1 360px; max-width: 520px; height: 40px; }
 .catalog-detail-label { margin-top: 18px; }
 .catalog-detail-label .catalog-section-label { margin-bottom: 10px; }
 /* Inside scrolling dialogs these blocks must keep their height (overflow: hidden would let flex shrink them). */

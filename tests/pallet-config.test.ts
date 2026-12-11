@@ -200,3 +200,46 @@ test('da produrre: le pedane scelte comprendono il da produrre; scheda e uscita 
   assert.deepEqual([pcard.source, pcard.stale], ['automatiche', true]);
   assert.deepEqual([pexit.source, pexit.stale], ['automatiche', true]);
 });
+
+test('orderPalletsInfo e shipmentPalletPlan: stesso source e stesso stale su aperto, da produrre, pronto, pronto ridotto e parziale', () => {
+  // Uscita: con il pronto i cartoni del pronto, prima del pronto e dopo un'uscita parziale quelli ancora da spedire.
+  const same = (st: State, id: string, items: 'aperte' | 'pronto', expected: [string, boolean], where: string) => {
+    const o = st.orders.find(x => x.id === id)!;
+    const card = orderPalletsInfo(st, o);
+    const exit = shipmentPalletPlan(st, o, itemsOfOrder(st, o, items));
+    assert.deepEqual([card.source, card.stale], [exit.source, exit.stale], `${where}: scheda e uscita uguali`);
+    assert.deepEqual([card.source, card.stale], expected, `${where}: ${expected.join(' ')}`);
+  };
+  for (const chosen of [true, false]) {
+    const tag = chosen ? 'scelte' : 'automatiche';
+    // Aperto: 101 × 72, 102 × 18.
+    let s = base();
+    s = order(s, [['101', 72], ['102', 18]]);
+    const id = s.orders.at(-1)!.id;
+    if (chosen) s = act(s, { type: 'order.pallets', orderId: id, pallets: [p(s, ['101', 54]), p(s, ['101', 18], ['102', 18])] });
+    const get = (st: State) => st.orders.find(o => o.id === id)!;
+    assert.equal(get(s).status, 'reserved');
+    same(s, id, 'aperte', [tag, false], `aperto (${tag})`);
+    // Pronto con tutto.
+    const all = get(s).lines.map(l => ({ lotId: l.lotId, quantity: l.quantity }));
+    const ready = act(s, { type: 'order.prepare', orderId: id, lines: all });
+    assert.equal(get(ready).status, 'prepared');
+    same(ready, id, 'pronto', [tag, false], `pronto (${tag})`);
+    // Pronto ridotto: 102 solo 10 su 18.
+    const reduced = act(s, { type: 'order.prepare', orderId: id, lines: all.map(l => l.lotId === lotId(s, '261203') ? { ...l, quantity: 10, reason: 'mancano' as const } : l) });
+    assert.equal(get(reduced).status, 'prepared');
+    same(reduced, id, 'pronto', ['automatiche', chosen], `pronto ridotto (${tag})`);
+    // Parziale: dopo la partenza del pronto ridotto restano 8 di 102.
+    const sent = act(reduced, { type: 'order.dispatch', orderId: id, documentRef: 'DDT PROVA 1' });
+    assert.equal(get(sent).status, 'partial');
+    same(sent, id, 'aperte', ['automatiche', chosen], `parziale (${tag})`);
+
+    // Con una parte da produrre: 102 × 210 con 200 in cella, aspetta tutto.
+    let t = base();
+    t = act(t, { type: 'order.create', order: { customer: 'Market PROVA Bianchi', delivery: 'ritira', waitAll: true, lines: [{ productId: pid(t, '102'), quantity: 210 }] } });
+    const tid = t.orders.at(-1)!.id;
+    assert.equal(t.orders.find(o => o.id === tid)!.toProduce?.[0].quantity, 10);
+    if (chosen) t = act(t, { type: 'order.pallets', orderId: tid, pallets: [p(t, ['102', 54]), p(t, ['102', 54]), p(t, ['102', 54]), p(t, ['102', 48])] });
+    same(t, tid, 'aperte', [tag, false], `da produrre (${tag})`);
+  }
+});

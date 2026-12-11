@@ -160,7 +160,14 @@ const readyCard = page.locator('article.oc', { hasText: 'Market Bianchi PROVA' }
 await readyCard.locator('.chip', { hasText: 'Pedane da rifare' }).waitFor();
 await readyCard.locator('.oc-pallets', { hasText: 'Pedane: 2 (1 intera + 1 mista da 26) · proposta automatica' }).waitFor();
 await readyCard.screenshot({ path: `${out}/scheda-ordine-pronto-ridotto-1440.png` });
-log('pronto ridotto, prima della partenza: la scheda dice «Pedane da rifare» con le automatiche del pronto');
+await readyCard.getByRole('button', { name: 'Pedane' }).click();
+const readyDialog = page.getByRole('dialog', { name: 'Pedane – Market Bianchi PROVA' });
+await readyDialog.locator('.notice.amber', { hasText: 'Le pedane scelte a mano non valgono più' }).waitFor();
+await page.keyboard.press('Escape'); await readyDialog.waitFor({ state: 'detached' });
+s = await stateOf();
+assert.equal(s.orders.at(-1).status, 'prepared', 'ancora pronto: la partenza non è ancora registrata');
+assert.equal(s.orders.at(-1).pallets.length, 2, 'nessuno cancella le pedane scelte da solo');
+log('pronto ridotto, prima della partenza: la scheda dice «Pedane da rifare» con le automatiche del pronto; la finestra «Pedane» lo avvisa; l’ordine è ancora pronto e le pedane scelte restano salvate');
 await post({ type: 'order.dispatch', orderId: order.id, documentRef: 'DDT PROVA 1' });
 await page.goto(base + '/#orders');
 await page.locator('article.oc', { hasText: 'Market Bianchi PROVA' }).first().locator('.chip', { hasText: 'Pedane da rifare' }).waitFor();
@@ -181,9 +188,11 @@ for (const [name, viewport] of Object.entries(sizes)) {
   await typography('.pal-modal', `finestra pedane ${name}`);
   if (name === 'telefono') await page.screenshot({ path: `${out}/finestra-pedane-390.png` });
   await page.keyboard.press('Escape');
-  await page.goto(base + '/#orders'); await typography('article.oc', `scheda dell’ordine ${name}`); // la ricerca degli ordini (34 px) è di prima
+  await page.goto(base + '/#orders'); await typography('article.oc', `scheda dell’ordine ${name}`);
+  const searchHeight = await page.getByLabel('Cerca ordine').evaluate(x => x.getBoundingClientRect().height);
+  assert.ok(searchHeight >= 37.5, `ricerca degli ordini ${name}: campo alto almeno 38 px (ora ${searchHeight})`);
 }
-log('tipografia (nero o bianco, peso 400), campi di almeno 38 px e niente scorrimento orizzontale a 390, 820 e 1440 px');
+log('tipografia (nero o bianco, peso 400), campi di almeno 38 px (anche la ricerca degli ordini) e niente scorrimento orizzontale a 390, 820 e 1440 px');
 assert.deepEqual(errors.filter(e => !/Failed to load resource|ERR_CONNECTION_RESET|ERR_TIMED_OUT|net::/.test(e)), [], 'no runtime errors');
 await browser.close();
 console.log('CARICHI CONFIGURATORE SUPERATO');
