@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { Check, CircleAlert, FileUp, FolderOpen, LayoutDashboard, Maximize, Minimize, Play, RefreshCw, Save, ScanLine, Wheat, X } from 'lucide-react';
 import { activeSession, DEFAULT_SHELF_LIFE_MONTHS, LABEL_PRINTABLE, labelJobDue, labelProducts, labelsFor, previousLotFor, productByScan, productionArea, productionDay, productionExpiry, productionLot, todayLotFor, todayRome, type Action, type LabelJob, type LabelTemplate, type Product, type State } from '../lib/domain';
-import { lastJobView, lateWarningText, sessionLabelLine } from '../lib/label-line';
+import { bridgeText, bridgeTimeToServer, LAST_SEND_BOX, lastJobView, lateWarningText, sentClock, sessionLabelLine, type LiveClock } from '../lib/label-line';
 import { canRecord, roleNames, type Role } from '../lib/permissions';
 import { describeError, listPending, readWorkspaceResponse, removePending, request, writePending } from '../lib/client-api';
 import { APP_VERSION, pageOutdated, PAGE_OUTDATED_TEXT } from '../lib/app-version';
@@ -233,7 +233,7 @@ export default function LineApp() {
       {outdated && <div className="ipad-alert" role="alert"><CircleAlert size={22}/><span>Pagina non aggiornata: ricarica (F5). È uscita una versione nuova del gestionale: finché non ricarichi la pagina non si salva niente.</span><button className="ipad-btn" onClick={() => location.reload()}><RefreshCw size={20}/>Ricarica</button></div>}
       {error && <div className="ipad-alert" role="alert"><CircleAlert size={22}/><span>{error}</span><button className="ipad-icon" aria-label="Chiudi avviso" onClick={() => setError('')}><X size={20}/></button></div>}
       {uncertain && !error && <div className="ipad-alert amber" role="status"><CircleAlert size={22}/><span>Un’operazione è in attesa di conferma: se la ripeti non viene registrata due volte.</span></div>}
-      {state && devicesEnabled && <BridgeStatusPanel status={bridgeStatus(liveData.live, liveData.serverTime, deviceRun ? current!.id : null)} loading={!liveData.serverTime} noRun={current ? 'Lavorazione manuale' : 'Nessuna lavorazione'} printer={liveData.live?.printer ?? null} due={current?.label ? labelJobDue(state, current.label, current) : null} serverTime={liveData.serverTime} sensors={sensorCells(liveData.live, serverNow)} alertStatus={alertView.status}/>}
+      {state && devicesEnabled && <BridgeStatusPanel status={bridgeStatus(liveData.live, liveData.serverTime, deviceRun ? current!.id : null)} loading={!liveData.serverTime} noRun={current ? 'Lavorazione manuale' : 'Nessuna lavorazione'} printer={liveData.live?.printer ?? null} due={current?.label ? labelJobDue(state, current.label, current) : null} serverTime={liveData.serverTime} live={liveData.live} startedAt={current?.startedAt ?? null} sensors={sensorCells(liveData.live, serverNow)} alertStatus={alertView.status}/>}
       {!state ? <p className="ipad-loading"><RefreshCw size={20} className="spin"/> Collegamento al gestionale…</p>
         : current ? <RunView key={current.id} state={state} sessionId={current.id} busy={busy} can={can} send={send} now={now} liveData={liveData}/>
         : <>{lastClose && <LastCloseCard close={lastClose} details={lastCloseDetails(liveData.live, lastClose.sessionId)}/>}<StartView state={state} busy={busy} can={can} send={send} today={today} devicesEnabled={devicesEnabled} bridgeWarning={bridgeWarning}/></>}
@@ -250,20 +250,26 @@ export default function LineApp() {
 type ViewProps = { state: State; busy: boolean; can: (t: Action['type']) => boolean; send: (a: Action, m: string) => Promise<boolean> };
 
 /** Stato del ponte, leggibile da lontano sul PC del reparto: agganciato, LOGO!, ultimo segnale, coda. */
-/** «alle hh:mm» se è di oggi, altrimenti «il gg/mm alle hh:mm»: un'ora di ieri non deve sembrare di oggi. */
-function sentWhen(at: string): string {
-  const day = todayRome(at); const today = todayRome(new Date().toISOString());
-  return day === today ? `alle ${clock(at).slice(0, 5)}` : `il ${day.slice(8, 10)}/${day.slice(5, 7)} alle ${clock(at).slice(0, 5)}`;
-}
-/** Stato dell'etichettatrice in parole semplici: pronta, stampa spenta o problema. */
-function printerView(printer: LivePrinter): { tone: string; text: string } {
+/**
+ * Stato dell'etichettatrice in parole semplici: ultimo invio alla Zebra, stampa spenta o problema. Dopo un invio riuscito
+ * il ponte sa solo che l'etichetta è uscita dalla coda di Windows, non che la Zebra l'ha stampata (G3-1): niente verde,
+ * l'ora dell'invio sull'ora del server (bridgeTimeToServer, sentClock) e «guarda l’applicatore» solo con una lavorazione
+ * aperta e un invio fatto dopo il suo avvio (startedAt). Un invio di ieri sera non si manda a guardare.
+ */
+function printerView(printer: LivePrinter, serverTime: string | null, live: LiveClock, startedAt: string | null): { tone: '' | 'bad'; text: string } {
   if (printer.mode === 'spenta') return { tone: '', text: 'Stampa spenta' };
-  // In anteprima «pronta» vuol dire solo cartella dei modelli leggibile: non si invia niente.
-  if (printer.state === 'pronta') return { tone: 'ok', text: printer.mode === 'anteprima' ? 'Pronta (solo anteprima, nessun invio)' : `Pronta: ultima etichetta uscita dalla coda${printer.lastSentAt ? ` ${sentWhen(printer.lastSentAt)}` : ''}` };
+  if (printer.state === 'pronta') {
+    // In anteprima «pronta» vuol dire solo cartella dei modelli leggibile: non si invia niente alla Zebra.
+    if (printer.mode === 'anteprima') return { tone: '', text: 'Solo anteprima: nessun invio alla Zebra' };
+    const sent = bridgeTimeToServer(printer.lastSentAt, live, serverTime);
+    if (!sent) return { tone: '', text: `${LAST_SEND_BOX}: ora non nota` };
+    const look = startedAt && Date.parse(sent) >= Date.parse(startedAt) ? ': guarda l’applicatore' : '';
+    return { tone: '', text: `${LAST_SEND_BOX} alle ${sentClock(sent, serverTime)}${look}` };
+  }
   // Windows dice «pronta» anche con la Zebra spenta: la conferma arriva solo da un'etichetta uscita dalla coda.
   if (printer.state === 'da-verificare') return { tone: '', text: 'Da verificare: la coda di Windows è libera, la stampante si conferma con la prima etichetta' };
   if (printer.state === 'in-verifica') return { tone: '', text: 'In verifica' };
-  return { tone: 'bad', text: printer.message || 'Non risponde' };
+  return { tone: 'bad', text: bridgeText(printer.message) || 'Non risponde' };
 }
 
 /**
@@ -291,12 +297,13 @@ function LineAlerts({ alerts, seen, onSeen, why, onWhy }: { alerts: LineAlert[];
   </section>;
 }
 
-function BridgeStatusPanel({ status, loading, noRun, printer, due, serverTime, sensors, alertStatus }: { status: BridgeStatus; loading: boolean; noRun: string; printer: LivePrinter | null; due: LabelJob | null; serverTime: string | null; sensors: SensorCell[] | null; alertStatus: string }) {
-  const pv = printer && !status.silent ? printerView(printer) : null;
+function BridgeStatusPanel({ status, loading, noRun, printer, due, serverTime, live, startedAt, sensors, alertStatus }: { status: BridgeStatus; loading: boolean; noRun: string; printer: LivePrinter | null; due: LabelJob | null; serverTime: string | null; live: LiveClock; startedAt: string | null; sensors: SensorCell[] | null; alertStatus: string }) {
+  const pv = printer && !status.silent ? printerView(printer, serverTime, live, startedAt) : null;
   const job = printer?.lastJob;
   // Rifiutata prima di creare il lavoro: «il ponte riprova» (ambra) solo con il ponte in automatica, per l'invio ancora aperto
   // e prima della sua scadenza; altrimenti non partirà più ed è «non partita, non stampata» (rosso), come la riga dell'etichetta.
-  const jv = job ? lastJobView(job, due, serverTime, printer?.mode) : null;
+  // L'ora dell'invio è sull'ora del server (live), come nella riga dell'etichetta.
+  const jv = job ? lastJobView(job, due, serverTime, printer?.mode, live) : null;
   const tone = (v: boolean | null) => v === null ? '' : v ? 'ok' : 'bad';
   const yesNo = (v: boolean | null, none: string) => v === null ? none : v ? 'Sì' : 'No';
   return <section className="line-status" aria-label="Stato del ponte">
@@ -309,7 +316,7 @@ function BridgeStatusPanel({ status, loading, noRun, printer, due, serverTime, s
       <div className={status.silent ? 'bad' : ''}><dt>Ultimo segnale del ponte</dt><dd>{loading ? '…' : status.lastSeenAt ? <>{clock(status.lastSeenAt)} <small>{status.ageS} s fa</small></> : 'Nessuno'}</dd></div>
       {(status.queueLength ?? 0) > 0 && <div className="warn"><dt>Eventi in coda</dt><dd>{n(status.queueLength!)} <small>da inviare</small></dd></div>}
       {pv && <div className={pv.tone}><dt>Etichettatrice</dt><dd>{pv.text}</dd></div>}
-      {pv && job?.at && jv && <div className={jv.tone}><dt>Ultima etichetta</dt><dd>{clock(job.at).slice(0, 5)} <small>{jv.text}{job.lotText ? ` · lotto ${job.lotText}` : ''}{job.ident ? ` · IDENT. ${job.ident}` : ''}{job.result !== 'inviata' && job.message ? ` · ${job.message}` : ''}</small></dd></div>}
+      {pv && job?.at && jv && <div className={jv.tone}><dt>{LAST_SEND_BOX}</dt><dd>{jv.time || 'ora non nota'} <small>{jv.text}{job.lotText ? ` · lotto ${job.lotText}` : ''}{job.ident ? ` · IDENT. ${job.ident}` : ''}{job.result !== 'inviata' && job.message ? ` · ${bridgeText(job.message)}` : ''}</small></dd></div>}
     </dl>
     {/* Etichetta uscita dalla coda senza conferma (dal ponte 1.4.4): avviso a parte, anche quando lo stato è un altro, con
         l'ora dell'avviso (dal ponte 1.4.6 resta 30 minuti anche dopo un'etichetta uscita). */}
@@ -345,7 +352,7 @@ function RunView({ state, sessionId, busy, can, send, now, liveData }: ViewProps
   }
   const live = liveView(liveData.live, liveData.serverTime, s.id);
   const silentBridge = bridgeStatus(liveData.live, liveData.serverTime, s.id).silent;
-  const labelLine = sessionLabelLine(s, state, liveData.live?.printer ?? null, liveData.serverTime, Boolean(liveData.serverTime && liveData.live), silentBridge);
+  const labelLine = sessionLabelLine(s, state, liveData.live?.printer ?? null, liveData.serverTime, Boolean(liveData.serverTime && liveData.live), silentBridge, liveData.live);
   async function close() {
     const scrapN = Number(scrap) || 0;
     const done = await send({ type: 'production.close', sessionId, ...(scrapN > 0 ? { scrapCartons: scrapN, note } : {}), ...(device ? { override: reason, cartons: Number(counted) } : {}) }, autoLoad && area ? 'Lavorazione chiusa e caricata in magazzino' : 'Lavorazione chiusa');
