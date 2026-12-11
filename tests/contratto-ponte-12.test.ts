@@ -25,7 +25,12 @@ for (const engine of ['sqlite', 'd1'] as const) {
       const created = await (await devices.POST(new Request(origin + '/api/devices', { method: 'POST', headers: { ...admin, origin }, body: '{"op":"create","name":"PC PROVA"}' }))).json() as { token: string; device: { id: string; name: string } };
       const bearer = { authorization: 'Bearer ' + created.token, 'content-type': 'application/json' };
       const row = async () => { const r = (await t.raw('SELECT last_seen_at, payload FROM device_status'))[0]; return { seen: String(r.last_seen_at), payload: JSON.parse(String(r.payload)) as Record<string, unknown> }; };
-      const age = () => t.db.prepare('UPDATE device_status SET last_seen_at = ?').bind(OLD).run(); // oltre i 5 s tra due heartbeat
+      // Oltre i 5 s tra due heartbeat. Prima aspetta che l'orologio superi l'ora salvata: il heartbeat dopo ha sempre un'ora diversa.
+      const age = async () => {
+        const last = (await row()).seen;
+        while (new Date().toISOString() <= last) await new Promise(r => setTimeout(r, 1));
+        await t.db.prepare('UPDATE device_status SET last_seen_at = ?').bind(OLD).run();
+      };
       const beat = async (body: Record<string, unknown>) => {
         const res = await production.POST(new Request(origin + '/api/devices/production', { method: 'POST', headers: bearer, body: JSON.stringify({ eventId: 'hb_' + crypto.randomUUID(), type: 'heartbeat', ...body }) }));
         assert.equal(res.status, 200); return (await res.json()) as { ok: boolean; status: Record<string, unknown> & { stored: boolean } };
@@ -78,12 +83,25 @@ for (const engine of ['sqlite', 'd1'] as const) {
       saved = await row(); assert.equal(saved.payload.hookedAt, saved.seen); assert.equal(saved.payload.cartonsChangedAt, saved.seen);
       const liveNow = await readLive();
       assert.equal(liveNow.hookedAt, saved.seen); assert.equal(liveNow.cartonsChangedAt, saved.seen);
+      // La lavorazione si chiude (session null): niente aggancio, cartonsChangedAt = ora di quel heartbeat.
+      await age(); await beat(v146(null));
+      saved = await row(); const closed = saved.seen;
+      assert.equal(saved.payload.hookedAt, null); assert.equal(saved.payload.cartonsChangedAt, closed);
+      // Ancora senza lavorazione: cartonsChangedAt resta.
+      await age(); await beat(v146(null));
+      saved = await row();
+      assert.equal(saved.payload.hookedAt, null); assert.equal(saved.payload.cartonsChangedAt, closed, 'ancora senza lavorazione: resta');
+      assert.notEqual(saved.seen, closed);
+      // Riga salvata illeggibile: nessun errore, il heartbeat si salva e i due campi partono dall'ora di questo heartbeat.
+      await t.db.prepare('UPDATE device_status SET last_seen_at = ?, payload = ?').bind(OLD, '{not json').run();
+      assert.equal((await beat(v146({ id: 'sess-3', cartons: 7 }))).status.stored, true);
+      saved = await row(); assert.equal(saved.payload.hookedAt, saved.seen); assert.equal(saved.payload.cartonsChangedAt, saved.seen);
     } finally { setEnv(t.db); await t.close(); }
   });
 }
 
-test('[sqlite] contratto 1.2: campi del ponte nuovo puliti (fuori formato → null, testi tagliati, capability sconosciute scartate), assenti = non noti, 413 oltre 16.000 byte', async () => {
-  const t = await sqliteDb(); setEnv(t.db);
+for (const engine of ['sqlite', 'd1'] as const) test(`[${engine}] contratto 1.2: campi del ponte nuovo puliti (fuori formato → null, testi tagliati, capability sconosciute scartate), assenti = non noti, 413 oltre 16.000 byte`, async () => {
+  const t = await (engine === 'sqlite' ? sqliteDb : miniflareDb)(); setEnv(t.db);
   const devices = await loadRoute<Route>('app/api/devices/route.ts');
   const production = await loadRoute<Route>('app/api/devices/production/route.ts');
   const live = await loadRoute<Route>('app/api/workspace/live/route.ts');
@@ -123,25 +141,34 @@ test('[sqlite] contratto 1.2: campi del ponte nuovo puliti (fuori formato → nu
     assert.equal(l.total, 5414); assert.deepEqual(l.closePending, p.closePending); assert.deepEqual(l.unattributed, p.unattributed);
     assert.deepEqual(l.capabilities, p.capabilities); assert.deepEqual(l.lastClose, p.lastClose); assert.equal(l.clockSkewMs, -1500);
 
-    // Fuori formato → null; testi tagliati; un oggetto al posto di null resta «non noto» solo se il campo manca.
+    // Fuori formato → null; testi tagliati. Ore: solo ISO completa con data, ora e fuso, e un giorno che esiste.
     await t.db.prepare('UPDATE device_status SET last_seen_at = ?').bind(OLD).run();
     assert.equal((await post({
       eventId: 'hb_' + crypto.randomUUID(), type: 'heartbeat', at, bridgeVersion: '1.4.8',
-      plc: { reachable: true, lastReadAt: at, sensors: 'coperta', total: -3 },
+      plc: { reachable: true, lastReadAt: at, sensors: { a: { covered: true, since: '2026-12-11' }, b: { covered: 'no', since: '2026-12-11T11:19:00+01:00' } }, total: -3 },
       session: { id: 'sess-1', cartons: 120 },
       capabilities: 'sensors',
       closePending: { requestValue: 1.5, since: 'ieri', sessionId: 'x'.repeat(200), sensors: { a: 'sì', b: null } },
-      unattributed: { count: 'tanti', firstAt: 5, lastAt: 'x'.repeat(41) },
+      unattributed: { count: 'tanti', firstAt: '2026-02-31T10:00:00.000Z', lastAt: '2026-12-11T10:19' },
       anom: [], lastClose: { sessionId: 12, anomDelta: -1, waitedMs: 2 ** 60 },
-      clockSkewMs: 86_400_001, bridgeStartedAt: 'non è un’ora',
+      clockSkewMs: 86_400_001, bridgeStartedAt: '11/12/2026 07:00',
     })).status, 200);
     p = await payload();
-    assert.equal((p.plc as Record<string, unknown>).sensors, null); assert.equal((p.plc as Record<string, unknown>).total, null);
+    assert.deepEqual((p.plc as Record<string, unknown>).sensors, { a: { covered: true, since: null }, b: { covered: null, since: '2026-12-11T11:19:00+01:00' } }, 'solo data → null; ora con fuso → resta');
+    assert.equal((p.plc as Record<string, unknown>).total, null);
     assert.equal(p.capabilities, null);
     assert.deepEqual(p.closePending, { requestValue: null, since: null, sessionId: 'x'.repeat(80), sensors: { a: null, b: null } });
-    assert.deepEqual(p.unattributed, { count: null, firstAt: null, lastAt: null });
+    assert.deepEqual(p.unattributed, { count: null, firstAt: null, lastAt: null }, '31 febbraio e ora senza fuso → null');
     assert.equal(p.anom, null); assert.deepEqual(p.lastClose, { sessionId: null, anomDelta: null, waitedMs: null });
-    assert.equal(p.clockSkewMs, null); assert.equal(p.bridgeStartedAt, null);
+    assert.equal(p.clockSkewMs, null); assert.equal(p.bridgeStartedAt, null, 'data all’italiana, anche se leggibile → null');
+    // closePending che non è né null né un oggetto: non noto, non scritto (null vorrebbe dire «nessun CHIUDI in attesa»).
+    for (const odd of ['sì', 3, true, []]) {
+      await t.db.prepare('UPDATE device_status SET last_seen_at = ?').bind(OLD).run();
+      assert.equal((await post({ eventId: 'hb_' + crypto.randomUUID(), type: 'heartbeat', at, bridgeVersion: '1.4.8', plc: { reachable: true, lastReadAt: at }, session: null, capabilities: ['closePending'], closePending: odd })).status, 200);
+      p = await payload(); assert.equal('closePending' in p, false, `closePending ${JSON.stringify(odd)}: non scritto`);
+      const l2 = ((await (await live.GET(new Request(origin + '/api/workspace/live', { headers: admin }))).json()) as { live: Record<string, unknown> }).live;
+      assert.equal('closePending' in l2, false, `closePending ${JSON.stringify(odd)}: assente anche nel dato dal vivo`);
+    }
     // closePending: null = nessun CHIUDI in attesa (noto); campo assente = non noto (non scritto).
     await t.db.prepare('UPDATE device_status SET last_seen_at = ?').bind(OLD).run();
     assert.equal((await post({ eventId: 'hb_' + crypto.randomUUID(), type: 'heartbeat', at, bridgeVersion: '1.4.8', plc: { reachable: true, lastReadAt: at }, session: null, capabilities: ['closePending'], closePending: null })).status, 200);
