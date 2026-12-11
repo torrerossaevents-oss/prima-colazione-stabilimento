@@ -697,7 +697,7 @@ Pubblicazione solo dopo il primo giorno di produzione con d2c993d (mercoledì 09
 
 - **Cosa cambia:** la pagina Linea (iPad e PC del reparto) ha una fascia fissa in alto con gli avvisi del ponte. Con il ponte 1.4.6 se ne accendono due: aggancio (ambra all'avvio, rosso dopo 30 s, poi una riga verde per 2 minuti) e numero fermo (dopo 10 minuti). Ogni avviso ha «Perché?» e «Ho visto»; un valore nuovo lo riapre.
 - **Ponte nuovo (G1-4):** CHIUDI in attesa, cartoni senza lavorazione, fotocellula coperta, riquadro delle fotocellule e ANOM nell'ultima chiusura sono pronti, ma restano spenti finché il ponte non li dichiara (`capabilities`).
-- **Quando non compaiono:** ponte muto, LOGO! non raggiungibile (niente numero fermo, fotocellule o CHIUDI), modalità prova, senza contapezzi.
+- **Quando non compaiono:** ponte muto, LOGO! non raggiungibile (niente numero fermo, fotocellule o CHIUDI), senza contapezzi. La pagina Linea non ha la modalità prova; il modulo comunque non dà avvisi in prova.
 - **Soglie e frasi:** solo in `lib/line-alerts.ts` (`ALERT_LIMITS`). Guida: `docs/APP-LINEA-IPAD.md`, «Avvisi».
 - **Lettura dal vivo a riposo:** ogni 3 s solo mentre c'è un avviso, altrimenti ogni 10 s come prima.
 - **Il ponte non cambia:** resta la 1.4.6. Nessuna migrazione, nessuna modifica a `lib/domain.ts`.

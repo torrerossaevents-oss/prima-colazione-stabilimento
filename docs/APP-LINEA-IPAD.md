@@ -84,7 +84,7 @@ Sull'iPad e sul PC del reparto, sotto la barra in alto, compare una fascia fissa
 - **Con il ponte nuovo** (quando sarà installato, con l'OK di Teo) si accendono anche: CHIUDI in attesa, cartoni passati senza lavorazione, fotocellula coperta da 2 minuti, il riquadro delle fotocellule nello stato del ponte e l'ANOM nell'«Ultima chiusura». Si accendono solo se il ponte dice di saperli dare.
 - La riga **«Avvisi accesi: …»** nello stato del ponte dice quali avvisi sono accesi.
 - **«Perché?»** spiega l'avviso. **«Ho visto»** lo riduce a una riga, senza toglierlo; «Apri» lo riapre. Se cambia qualcosa (un altro episodio, il passaggio al rosso, un cartone in più senza lavorazione) l'avviso si riapre da solo.
-- **Nessun avviso nuovo** con il ponte che non risponde (resta «Ponte non risponde»), con il LOGO! non raggiungibile (niente numero fermo, fotocellule o CHIUDI), in modalità prova o senza contapezzi.
+- **Nessun avviso nuovo** con il ponte che non risponde (resta «Ponte non risponde»), con il LOGO! non raggiungibile (niente numero fermo, fotocellule o CHIUDI) o senza contapezzi.
 - Nessun suono. Le frasi dicono solo dove guardare o la procedura di sempre.
 - Soglie e frasi stanno in un solo file, `lib/line-alerts.ts`.
 
