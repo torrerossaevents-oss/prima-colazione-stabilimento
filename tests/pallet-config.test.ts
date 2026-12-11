@@ -143,3 +143,60 @@ test('nuovo ordine: bisogno dalle righe scritte uguale a quello del server (lott
   assert.equal(palletHeadText(s, [p(s, ['101', 20])]), '1 pedana: 1 da 20');
   assert.equal(palletHeadText(s, []), 'nessuna pedana');
 });
+
+test('scheda e uscita dicono la stessa cosa: pronto ridotto prima della partenza → «Pedane da rifare» e automatiche', () => {
+  let s = base();
+  s = order(s, [['101', 18], ['102', 18]]);
+  const id = s.orders.at(-1)!.id;
+  s = act(s, { type: 'order.pallets', orderId: id, pallets: [p(s, ['101', 18], ['102', 18])] });
+  const before = s.orders.find(o => o.id === id)!;
+  assert.deepEqual([orderPalletsInfo(s, before).source, orderPalletsInfo(s, before).stale], ['scelte', false]);
+  const lines = before.lines.map(l => l.lotId === lotId(s, '261201') ? { lotId: l.lotId, quantity: 10, reason: 'mancano' as const } : { lotId: l.lotId, quantity: l.quantity });
+  const reduced = act(s, { type: 'order.prepare', orderId: id, lines });
+  const r = reduced.orders.find(o => o.id === id)!;
+  assert.equal(r.status, 'prepared');
+  const card = orderPalletsInfo(reduced, r);
+  const exit = shipmentPalletPlan(reduced, r, itemsOfOrder(reduced, r, 'pronto'));
+  assert.equal(card.stale, true, 'la scheda dice «Pedane da rifare» già prima della partenza');
+  assert.equal(card.source, 'automatiche');
+  assert.deepEqual([card.source, card.stale], [exit.source, exit.stale], 'scheda e uscita uguali');
+  assert.equal(card.pallets.reduce((t, x) => t + x.items.reduce((u, i) => u + i.cartons, 0), 0), 28, 'la scheda mostra le pedane del pronto (10 + 18)');
+  assert.deepEqual(r.pallets, before.pallets, 'nessuno cancella le pedane scelte da solo');
+  // Pronto con tutto: le scelte valgono ancora, uguali nei due punti.
+  const ready = act(s, { type: 'order.prepare', orderId: id, lines: before.lines.map(l => ({ lotId: l.lotId, quantity: l.quantity })) });
+  const ro = ready.orders.find(o => o.id === id)!;
+  assert.deepEqual([orderPalletsInfo(ready, ro).source, orderPalletsInfo(ready, ro).stale], ['scelte', false]);
+  assert.equal(shipmentPalletPlan(ready, ro, itemsOfOrder(ready, ro, 'pronto')).source, 'scelte');
+});
+
+test('da produrre: le pedane scelte comprendono il da produrre; scheda e uscita uguali prima del pronto, dopo la produzione e dopo un pronto senza il da produrre', () => {
+  let s = base();
+  // 102: 200 in cella, ne servono 210 → 10 da produrre.
+  s = act(s, { type: 'order.create', order: { customer: 'Market PROVA Bianchi', delivery: 'ritira', waitAll: true, lines: [{ productId: pid(s, '102'), quantity: 210 }] } });
+  const id = s.orders.at(-1)!.id;
+  const get = (st: State) => st.orders.find(o => o.id === id)!;
+  assert.equal(get(s).toProduce?.[0].quantity, 10);
+  const chosen = [p(s, ['102', 54]), p(s, ['102', 54]), p(s, ['102', 54]), p(s, ['102', 30]), p(s, ['102', 18])];
+  s = act(s, { type: 'order.pallets', orderId: id, pallets: chosen });
+  const items = itemsOfOrder(s, get(s), 'aperte');
+  assert.deepEqual(items[0].lots.map(l => [l.lot, l.cartons]), [['261203', 200], ['', 10]], 'il da produrre è un lotto senza codice, in fondo');
+  const card = orderPalletsInfo(s, get(s));
+  const exit = shipmentPalletPlan(s, get(s), items);
+  assert.deepEqual([card.source, card.stale], ['scelte', false]);
+  assert.deepEqual([exit.source, exit.stale], ['scelte', false], 'l’uscita usa le pedane scelte, non le dà da rifare');
+  assert.deepEqual(exit.plan.pallets[4].rows.map(r => [r.lot, r.cartons]), [['261203', 8], ['', 10]], 'l’ultima pedana: 8 dal lotto e 10 da produrre');
+  const group = groupPalletPlan(s, [get(s)], o => itemsOfOrder(s, o, 'aperte'));
+  assert.deepEqual(group.stale, []); assert.equal(group.plan.cartons, 210);
+  // Arriva la produzione: il da produrre diventa una riga con lotto, i cartoni non cambiano → sempre scelte.
+  const made = act(s, { type: 'lot.receive', lot: { productId: pid(s, '102'), code: '261210', expiry: '2027-12-10', area: 'Cella PROVA', quantity: 10 } });
+  assert.equal(get(made).toProduce, undefined);
+  assert.deepEqual([orderPalletsInfo(made, get(made)).source, orderPalletsInfo(made, get(made)).stale], ['scelte', false]);
+  assert.equal(shipmentPalletPlan(made, get(made), itemsOfOrder(made, get(made), 'aperte')).source, 'scelte');
+  // Pronto senza il da produrre (parte subito quello che c'è): automatiche e da rifare, nei due punti.
+  const partial = act(s, { type: 'order.prepare', orderId: id, lines: get(s).lines.map(l => ({ lotId: l.lotId, quantity: l.quantity })), confirmPartial: true });
+  const po = get(partial);
+  const pcard = orderPalletsInfo(partial, po);
+  const pexit = shipmentPalletPlan(partial, po, itemsOfOrder(partial, po, 'pronto'));
+  assert.deepEqual([pcard.source, pcard.stale], ['automatiche', true]);
+  assert.deepEqual([pexit.source, pexit.stale], ['automatiche', true]);
+});

@@ -2,7 +2,7 @@
  * Carichi 3b (11/12/2026), configuratore delle pedane, on a LOCAL preview with an EMPTY test database. Only PROVA data.
  * New order with 2 articles: automatic proposal at once; «Aggiungi pedana mista», code + Enter, cartons: live error and
  * the save button off; fix; one single POST. Order card «Pedane: … · scelte a mano»; «Pedane» from the card and «Rifai la
- * proposta»; «Pedane da rifare» after a reduced «pronto». Typography (black 400) and no horizontal scroll at 390, 820, 1440.
+ * proposta»; «Pedane da rifare» right after a reduced «pronto» (before the dispatch) and after it. Typography (black 400) and no horizontal scroll at 390, 820, 1440.
  * Usage: npm run dev (other terminal), then: node tests/ui/carichi-configuratore.mjs http://localhost:5173 [outDir]
  * outDir must be outside the repository.
  */
@@ -150,7 +150,17 @@ log('scheda: «Pedane: … · scelte a mano»; finestra «Pedane – cliente», 
 // 4. Pedane scelte e poi pronto ridotto: «Pedane da rifare».
 await post({ type: 'order.pallets', orderId: order.id, pallets: [{ items: [{ productId: p1.id, cartons: 54 }] }, { items: [{ productId: p1.id, cartons: 6 }, { productId: p2.id, cartons: 30 }] }] });
 s = await stateOf(); order = s.orders.at(-1);
+await page.goto(base + '/#orders');
+await page.locator('article.oc', { hasText: 'Market Bianchi PROVA' }).first().locator('.oc-pallets', { hasText: '· scelte a mano' }).waitFor();
+assert.equal(await page.locator('article.oc', { hasText: 'Market Bianchi PROVA' }).first().locator('.chip', { hasText: 'Pedane da rifare' }).count(), 0, 'pedane scelte e valide: niente chip');
 await post({ type: 'order.prepare', orderId: order.id, lines: order.lines.map(l => ({ lotId: l.lotId, quantity: l.lotId === order.lines[1].lotId ? 20 : l.quantity, ...(l.lotId === order.lines[1].lotId ? { reason: 'mancano' } : {}) })) });
+// Subito dopo il pronto ridotto, PRIMA della partenza: la scheda dice già «Pedane da rifare» e mostra le automatiche del pronto (60 + 20).
+await page.goto(base + '/#orders');
+const readyCard = page.locator('article.oc', { hasText: 'Market Bianchi PROVA' }).first();
+await readyCard.locator('.chip', { hasText: 'Pedane da rifare' }).waitFor();
+await readyCard.locator('.oc-pallets', { hasText: 'Pedane: 2 (1 intera + 1 mista da 26) · proposta automatica' }).waitFor();
+await readyCard.screenshot({ path: `${out}/scheda-ordine-pronto-ridotto-1440.png` });
+log('pronto ridotto, prima della partenza: la scheda dice «Pedane da rifare» con le automatiche del pronto');
 await post({ type: 'order.dispatch', orderId: order.id, documentRef: 'DDT PROVA 1' });
 await page.goto(base + '/#orders');
 await page.locator('article.oc', { hasText: 'Market Bianchi PROVA' }).first().locator('.chip', { hasText: 'Pedane da rifare' }).waitFor();

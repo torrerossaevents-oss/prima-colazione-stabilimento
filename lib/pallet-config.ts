@@ -6,6 +6,8 @@
  * - Quando si stampa, i lotti in ordine FEFO riempiono le pedane scelte nell'ordine del loro numero.
  * - Le pedane scelte valgono finché i cartoni per articolo sono quelli da spedire: dopo un'uscita parziale o un pronto
  *   ridotto i calcoli tornano automatici e lo dicono (stale). Nessun pezzo le cancella da solo.
+ * - Cartoni da spedire: prima del pronto le righe aperte più il da produrre (come orderPalletNeed); con il pronto le righe
+ *   del pronto. Scheda dell'ordine (orderPalletsInfo) e uscita (shipmentPalletPlan) li confrontano allo stesso modo.
  */
 import { allocateFefo, orderPalletNeed, orderPalletsText, orderPalletProblems, type Order, type OrderPallet, type OrderPalletNeed, type OrderPalletProblem, type State } from './domain.ts';
 import { palletPlan, palletRule, type Pallet, type PalletItem, type PalletLayer, type PalletPlan, type PalletRow } from './pallet-plan.ts';
@@ -13,24 +15,28 @@ import { palletPlan, palletRule, type Pallet, type PalletItem, type PalletLayer,
 type Source = Pick<State, 'products' | 'lots'>;
 
 /**
- * Articoli e lotti da mettere sulle pedane: 'aperte' = righe ancora da spedire; 'pronto' = righe del pronto (gli ordini
- * pronti di prima, senza righe, usano le aperte). Per articolo in ordine di codice, lotti per scadenza (FEFO) come il foglio.
+ * Articoli e lotti da mettere sulle pedane: 'aperte' = cartoni ancora da spedire, cioè righe aperte più il da produrre
+ * (gli stessi cartoni di orderPalletNeed); 'pronto' = righe del pronto (gli ordini pronti di prima, senza righe, usano le
+ * aperte). Il da produrre è un lotto senza codice (lotId e lot vuoti, senza scadenza), quindi in fondo all'articolo.
+ * Per articolo in ordine di codice, lotti per scadenza (FEFO) come il foglio.
  */
 export function itemsOfOrder(state: Source, order: Order, source: 'aperte' | 'pronto'): PalletItem[] {
   const lots = new Map(state.lots.map(l => [l.id, l]));
   const products = new Map(state.products.map(p => [p.id, p]));
-  const lines = source === 'pronto' && order.prepared
-    ? order.prepared.lines.map(l => ({ lotId: l.lotId, quantity: l.quantity }))
-    : order.lines.map(l => ({ lotId: l.lotId, quantity: l.quantity - l.shipped }));
+  const open = !(source === 'pronto' && order.prepared);
+  const lines = open
+    ? order.lines.map(l => ({ productId: lots.get(l.lotId)?.productId, lotId: l.lotId, quantity: l.quantity - l.shipped }))
+    : order.prepared!.lines.map(l => ({ productId: lots.get(l.lotId)?.productId, lotId: l.lotId, quantity: l.quantity }));
+  if (open) for (const x of order.toProduce ?? []) lines.push({ productId: x.productId, lotId: '', quantity: x.quantity });
   const byProduct = new Map<string, PalletItem>();
   for (const line of lines) {
-    const lot = lots.get(line.lotId); const p = lot ? products.get(lot.productId) : undefined;
-    if (!lot || !p || line.quantity <= 0) continue;
+    const lot = line.lotId ? lots.get(line.lotId) : undefined; const p = line.productId ? products.get(line.productId) : undefined;
+    if ((line.lotId && !lot) || !p || line.quantity <= 0) continue;
     const cartons = p.unit === 'CRT' || p.unitsPerBox <= 1 ? line.quantity : Math.floor(line.quantity / p.unitsPerBox);
     if (cartons <= 0) continue;
     const item = byProduct.get(p.id) ?? { productId: p.id, code: p.code, rule: palletRule(p), lots: [] };
-    const same = item.lots.find(x => x.lotId === lot.id);
-    if (same) same.cartons += cartons; else item.lots.push({ lotId: lot.id, lot: lot.code, expiry: lot.expiry, cartons });
+    const same = item.lots.find(x => x.lotId === line.lotId);
+    if (same) same.cartons += cartons; else item.lots.push({ lotId: line.lotId, lot: lot?.code ?? '', expiry: lot?.expiry ?? '', cartons });
     byProduct.set(p.id, item);
   }
   const fefo = (a: { expiry: string; lot: string }, b: { expiry: string; lot: string }) => (a.expiry || '9999').localeCompare(b.expiry || '9999') || a.lot.localeCompare(b.lot);
@@ -140,11 +146,14 @@ export function groupPalletPlan(state: Source, orders: Order[], itemsOf: (o: Ord
   };
 }
 
-/** Stato delle pedane di un ordine per la scheda: testo, scelte o automatiche, da rifare. */
+/**
+ * Stato delle pedane di un ordine per la scheda: testo, scelte o automatiche, da rifare. Stessa regola dell'uscita
+ * (shipmentPalletPlan): con il pronto i cartoni del pronto, prima del pronto quelli ancora da spedire (da produrre compreso).
+ */
 export function orderPalletsInfo(state: Source, order: Order): { pallets: OrderPallet[]; source: 'scelte' | 'automatiche'; stale: boolean } {
-  const need = orderPalletNeed(state, order);
-  if (order.pallets && sameCartons(cartonsByProduct(order.pallets), new Map([...need].map(([id, n]) => [id, n.cartons])))) return { pallets: order.pallets, source: 'scelte', stale: false };
-  return { pallets: proposeOrderPallets(state, need), source: 'automatiche', stale: Boolean(order.pallets) };
+  const ready = order.status === 'prepared' && Boolean(order.prepared);
+  const r = shipmentPalletPlan(state, order, itemsOfOrder(state, order, ready ? 'pronto' : 'aperte'));
+  return { pallets: r.source === 'scelte' ? order.pallets! : toOrderPallets(r.plan), source: r.source, stale: r.stale };
 }
 
 /* ----- Bozza della finestra: un solo salvataggio alla fine (order.create oppure order.pallets) ----- */
