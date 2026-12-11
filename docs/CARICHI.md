@@ -61,7 +61,7 @@ Tutto è facoltativo e sta nello stato operativo JSON: nessuna migrazione, nessu
 - Saldo EPAL.
 - Nessuna temperatura da scrivere: resta la scritta «Prodotto surgelato – conservare a −18 °C o più freddo.».
 
-Le scrive il pezzo 2.
+I dettagli sono nella sezione «2. Regole dei carichi».
 
 ## Interruttori (Configurazione › Carichi e documenti, spenti di base)
 
@@ -80,7 +80,19 @@ Tipi e campi facoltativi nuovi; comandi `vehicle.add`, `vehicle.update`, `vehicl
 
 ### 2. Regole dei carichi
 
-In costruzione.
+Decisioni di Teo dell'11/12/2026: «la temperatura da inserire la puoi togliere»; «il DDT deve passare tutti i dati a teamsystem… l'amministratore fa come revisore e la manda. da li si scarica il magazzino e segna la partenza». Tutte le regole stanno in `applyAction` (`lib/domain.ts`); le schermate avvisano soltanto.
+
+- **Flusso del documento:** pronto → «Passa a TeamSystem» (`ts.send`, solo amministrazione) → l'amministrazione emette in TeamSystem → numero e data nel gestionale (`ts.issue`, dal file esportato da Easyfatt o a mano) → «Registra la partenza» (`order.dispatch`): solo allora il magazzino scende. Senza documento emesso la partenza è rifiutata (codice `ts-missing`); se il pronto cambia dopo l'emissione è rifiutata (`ts-changed`) finché l'amministrazione non conferma lo stesso numero o ne registra un altro. Con il documento emesso anche una partenza che manda il solo riferimento libero (`documentRef`, come la finestra di oggi) segue queste regole: il riferimento scritto si ignora e vale il documento emesso. `ts.cancel` toglie il passaggio (con il documento emesso serve il motivo) e toglie il numero dall'indice se nessun documento caldo lo usa: si può registrare di nuovo. Nessuna partenza «da numerare».
+- **Riferimento PC:** «PC » + prime 8 lettere del primo ordine + uscita (+ quanti altri ordini nello stesso documento), per esempio «PC 90B910BE-1». Se due documenti aperti avrebbero lo stesso riferimento, il secondo prende « (2)».
+- **Un documento:** stesso cliente, stesso indirizzo (o ritiro), stesso rif. ordine del cliente, stesso tipo. Gli ordini con lo stesso riferimento sono lo stesso documento: pedane, EPAL e mezzo si scrivono sul primo che parte, gli altri risultano «condivisi».
+- **Doppioni:** serie (DDT o fattura accompagnatoria) + anno + numero, controllati in `ts.issue` e in `order.docFix` contro gli ordini caldi e l'indice `docIndex` dello stato (anno in corso e anno prima). Mai letture dell'archivio. «0128» = «128». Data del documento: non dopo oggi, non più di 31 giorni fa.
+- **Partenza:** pedane, EPAL consegnate e rese, mezzo con ATP valido (codice `atp-expired` se scaduto, solo con «consegniamo noi»), autista, targa del cliente per chi ritira; giorno e fermata dal piano. Le chiavi della temperatura si ignorano. Saldo EPAL: + consegnate − rese; con 400 saldi la partenza parte lo stesso e il dettaglio lo dice. Piano e passaggio a TeamSystem si consumano. La correzione di un'uscita (`correctionOf`) tiene documento e carico della prima registrazione.
+- **Piano di carico:** `load.plan` (giorno da ieri a oggi + 60, mezzo attivo, fermata 1–99, una fermata = un cliente e un indirizzo; anche il laboratorio). Non cambia righe, prenotazioni, FEFO né codice del foglio. Il numero del documento non sta nel piano.
+- **Pronto con le pedane:** `order.prepare` accetta `pallets` (0–99).
+- **Correzioni:** `order.docFix` (solo amministrazione: documento vero di un'uscita, anche archiviata; l'indice toglie il numero sbagliato); `order.swapLot` (lotto preso diverso prima della partenza, anche il laboratorio: cambia pronto e prenotazioni, non il fisico); `order.fixShippedLot` (dopo la partenza, solo amministrazione: due movimenti di partenza, ±quantità, al massimo 20 per documento).
+- **EPAL:** `epal.return` (rese al rientro, anche il laboratorio; il saldo può andare sotto zero) ed `epal.adjust` (saldo iniziale firmato una volta, poi rettifiche motivate; solo amministrazione).
+- **Calcoli puri:** `lib/ts-flow.ts` (stato del documento, gruppi, controllo di fine giornata), `lib/day-loads.ts` (carichi del giorno: mezzi, fermate in ordine di consegna e di carico, avvisi NON CARICARE, vita residua, ATP, pedane, totali, codice del piano), `lib/bolla.ts` (bozze per la bolla, il CSV e il file per Easyfatt).
+- **Prova:** il giro di prova fa passare l'uscita del giorno 3 dal flusso (DDT 101 scritto a mano) e prepara due consegne di oggi sul Furgone PROVA 1, una già passata a TeamSystem.
 
 ### 3. Articoli, clienti e nuovo ordine
 

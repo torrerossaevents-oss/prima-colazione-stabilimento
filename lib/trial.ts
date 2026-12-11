@@ -96,6 +96,9 @@ export function buildTrialState(now: Date = new Date()): State {
   run({ type: 'settings.update', settings: { labelProducer: 'Stabilimento PROVA · indirizzo di esempio' } }, at(first, 331));
   state = addTrialCustomers(state, at(first, 332), id);
   state = addTrialVehicles(state, at(first, 333), id);
+  // Saldo EPAL iniziale firmato del bar (carichi, dal 11/12/2026).
+  const bar = state.customers!.find(c => c.code === '9001')!;
+  run({ type: 'epal.adjust', customerId: bar.id, delta: 4, kind: 'iniziale', reason: 'Saldo iniziale di prova', responsible: 'Ufficio PROVA' }, at(first, 334));
   run({ type: 'lot.receive', lot: { productId: pid('MP-FAR0'), code: 'F-PROVA-1', expiry: addDays(first, 120), area: 'Magazzino secco', quantity: 34 } }, at(first, 335));
   run({ type: 'lot.receive', lot: { productId: pid('MP-BUR'), code: 'B-PROVA-1', expiry: addDays(first, 30), area: 'Cella frigo', quantity: 12 } }, at(first, 336));
   run({ type: 'lot.receive', lot: { productId: pid('IM-CRT40'), code: 'C-PROVA-1', expiry: '', area: 'Area spedizioni', quantity: 1800 } }, at(first, 337));
@@ -117,12 +120,15 @@ export function buildTrialState(now: Date = new Date()): State {
     run({ type: 'lot.consume', lotId: lotOf('MP-FAR0', 4).id, quantity: 4, reason: 'Impasti del giorno (prova)', responsible: operators[d % 2] }, at(day, 350));
     plans[d % plans.length].forEach((r, i) => produce(day, r, i, true, (d + i) % 4 === 1 ? 1 + (d % 2) : 0));
     if (d === 3) {
-      const bar = state.customers!.find(c => c.code === '9001')!;
       run({ type: 'order.create', order: { customerId: bar.id, delivery: 'noi', deliveryAddressId: bar.addresses[0].id, date: day, lines: [{ lotId: lotOf('00123', 30).id, quantity: 30 }, { lotId: lotOf('00210', 12).id, quantity: 12 }] } }, at(day, 930));
       const order = state.orders.at(-1)!;
       run({ type: 'order.prepare', orderId: order.id }, at(day, 960));
-      run({ type: 'order.dispatch', orderId: order.id, documentRef: 'DDT PROVA 101' }, at(day, 1000));
+      // Flusso TeamSystem (Teo, 11/12/2026): passa, l'amministrazione emette, numero e data nel gestionale, poi la partenza.
+      run({ type: 'ts.send', groups: [{ orderIds: [order.id], kind: 'DDT' }] }, at(day, 970));
+      run({ type: 'ts.issue', entries: [{ ref: state.orders.find(o => o.id === order.id)!.ts!.ref, number: '101', date: day }], source: 'mano' }, at(day, 985));
+      run({ type: 'order.dispatch', orderId: order.id, load: { pallets: 1, epalOut: 1, epalIn: 0, vehicleId: state.vehicles!.find(v => v.name === 'Furgone PROVA 1')!.id, driver: 'Autista PROVA A' } }, at(day, 1000));
     }
+    if (d === 4) run({ type: 'epal.return', customerId: bar.id, quantity: 1 }, at(day, 990));
     if (d === 2) {
       const run0 = state.sessions.filter(x => x.day === day && x.status === 'closed')[0];
       if (run0) run({ type: 'production.adjust', sessionId: run0.id, delta: 2, reason: 'Due cartoni non letti dalla fotocellula (prova)', responsible: 'Ufficio PROVA' }, at(day, 1020));
@@ -135,6 +141,20 @@ export function buildTrialState(now: Date = new Date()): State {
   if (nowMinutes >= 480) produce(today, ['00123', 360, [20, 18], 420], 0, true);
   const start = nowMinutes >= 480 ? Math.max(450, nowMinutes - 45) : Math.max(0, nowMinutes - 30);
   produce(today, ['00210', start, [12], nowMinutes + 60], nowMinutes >= 480 ? 1 : 0, false);
+
+  // Carichi di oggi (dal 11/12/2026): due consegne sul Furgone PROVA 1, una pronta e passata a TeamSystem, non ancora emessa.
+  // Orari fra l'inizio del giorno e adesso, mai nel futuro.
+  const dayStart = Date.parse(romeDayStart(today));
+  const recent = (k: number) => new Date(Math.max(dayStart, now.getTime() - (8 - k) * 1000)).toISOString();
+  const sole = state.customers!.find(c => c.code === '9002')!;
+  run({ type: 'order.create', order: { customerId: sole.id, delivery: 'noi', deliveryAddressId: sole.addresses[0].id, date: today, waitAll: false, customerRef: { number: '4500000123' }, lines: [{ productId: pid('00123'), quantity: 30 }, { productId: pid('00124'), quantity: 12 }] } }, recent(0));
+  const soleOrder = state.orders.at(-1)!;
+  run({ type: 'order.create', order: { customerId: bar.id, delivery: 'noi', deliveryAddressId: bar.addresses[0].id, date: today, waitAll: false, lines: [{ productId: pid('00210'), quantity: 10 }] } }, recent(1));
+  const barOrder = state.orders.at(-1)!;
+  const van = state.vehicles!.find(v => v.name === 'Furgone PROVA 1')!;
+  run({ type: 'load.plan', day: today, entries: [{ orderId: soleOrder.id, vehicleId: van.id, stop: 1 }, { orderId: barOrder.id, vehicleId: van.id, stop: 2 }] }, recent(2));
+  run({ type: 'order.prepare', orderId: soleOrder.id, pallets: 1 }, recent(3));
+  run({ type: 'ts.send', groups: [{ orderIds: [soleOrder.id], kind: 'DDT' }] }, recent(4));
   return state;
 }
 

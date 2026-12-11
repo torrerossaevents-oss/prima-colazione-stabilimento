@@ -124,7 +124,10 @@ export function archiveNeeds(action: Action, state: State): ArchiveNeeds {
       break;
     }
     case 'order.prepare': case 'order.unprepare': case 'order.cancel': case 'order.dispatch': case 'order.document': case 'order.waitAll': case 'order.customerRef': case 'order.pallets':
+    case 'order.docFix': case 'order.fixShippedLot':
       if (typeof a.orderId === 'string' && !state.orders.some(o => o.id === a.orderId)) needs.order.push(a.orderId);
+      // Lotto preso diverso su un ordine partito: tutti e due i lotti possono essere righe vuote archiviate.
+      if (action.type === 'order.fixShippedLot') { addLot(a.fromLotId); addLot(a.toLotId); }
       break;
     case 'production.count': case 'production.close': case 'production.deviceClose': {
       if (typeof a.sessionId !== 'string') break;
