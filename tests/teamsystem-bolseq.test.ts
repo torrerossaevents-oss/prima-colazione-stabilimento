@@ -97,7 +97,21 @@ test('accenti, «°C» e trattini resi in ASCII; un testo lungo si taglia con l�
   assert.equal(t.campi['BS-NOTE'], 'Prodotto surgelato - conservare a -18', 'tagliata fra due parole, mai dentro un numero');
   const w = Object.values(out.avvisi)[0];
   assert.ok(w.includes(`Ragione sociale tagliata a 32 caratteri: «${t.campi['BS-RAGSOC']}».`), w.join(' | '));
-  assert.ok(w.includes('Nota del surgelato tagliata a 37 caratteri: «Prodotto surgelato - conservare a -18».'), w.join(' | '));
+  assert.ok(w.includes('Nota del file (BS-NOTE) tagliata a 37 caratteri: «Prodotto surgelato - conservare a -18».'), w.join(' | '));
+});
+
+test('nota del file (BS-NOTE): ogni bozza nel file avvisa quando la nota scritta in Configurazione si taglia; corta, nessun avviso', () => {
+  let s = withVat(withVat(base()), '8102', 'Bar PROVA Rossi', trialVat('9000000078'));
+  const nota = 'Surgelato: conservare a -18 C. Non ricongelare dopo lo scongelamento.';
+  s = act(s, { type: 'carichi.update', settings: { footNotes: nota } });
+  s = newOrder(s, '8101', [['261204', 5]]); const a = lastOrder(s); s = prepare(s, a);
+  s = newOrder(s, '8102', [['261205', 5]]); const b = lastOrder(s); s = prepare(s, b);
+  const drafts = bollaDrafts(s, [a, b], TODAY);
+  const out = bolseqFile(drafts, { nota: s.carichi!.footNotes });
+  assert.deepEqual(out.inclusi, drafts.map(d => d.id));
+  for (const d of drafts) assert.ok(out.avvisi[d.id]?.some(w => w.startsWith('Nota del file (BS-NOTE) tagliata a 37 caratteri: «Surgelato: conservare a -18 C. Non»')), `${d.customer.name}: ${out.avvisi[d.id]?.join(' | ')}`);
+  const short = bolseqFile(drafts);
+  for (const d of drafts) assert.ok(!(short.avvisi[d.id] ?? []).some(w => w.includes('BS-NOTE')), 'la nota di base sta nei 37 caratteri');
 });
 
 test('rifiuti: senza partita IVA, fattura accompagnatoria con tipo 0, riga senza lotto; le altre bozze entrano', () => {

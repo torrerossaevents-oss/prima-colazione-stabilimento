@@ -7,7 +7,7 @@
  * - fixAction: correzioni della scheda (documento, lotto preso o partito diverso, rif. del cliente, EPAL).
  * Le regole restano nel dominio: qui si raccolgono i campi e si danno gli stessi testi del server.
  */
-import { atpStatus, customerRefText, docReference, docSeriesKey, nextShipmentNumber, openOrderLines, orderShipments, type Action, type DocKind, type Order, type State } from './domain.ts';
+import { atpStatus, customerRefText, DOC_KIND_NAMES, docReference, docSeriesKey, nextShipmentNumber, openOrderLines, orderShipments, type Action, type DocKind, type Order, type State } from './domain.ts';
 import { defaultKind, tsState, type TsState } from './ts-flow.ts';
 import { itemsOfOrder, shipmentPalletPlan } from './pallet-config.ts';
 import { palletSummaryText } from './pallet-plan.ts';
@@ -46,6 +46,8 @@ export type DispatchPrefill = {
   pallets: number;
   /** «3 pedane (2 intere + 1 mista da 42) · scelte nell'ordine». */
   palletText: string;
+  /** «al pronto ne avete contate 4» quando le pedane contate al pronto sono diverse da quelle del piano; assente se uguali o non contate. */
+  palletCountText?: string;
   epalOut: number;
   vehicleId?: string;
   driver?: string;
@@ -95,6 +97,8 @@ export function dispatchPrefill(state: State, order: Order, today: string): Disp
   const sharedWith = doc ? (ts!.orders ?? []).find(id => state.orders.some(o => o.id === id && o.documents.some(d => d.doc?.number === doc!.number && docSeriesKey(d.doc.kind, d.doc.date) === key))) : undefined;
   const pallets = exitPallets(state, order);
   const count = order.prepared?.pallets ?? pallets.count;
+  const counted = order.prepared?.pallets;
+  const palletCountText = counted !== undefined && counted !== pallets.count ? `al pronto ne avete ${counted === 1 ? 'contata' : 'contate'} ${n(counted)}` : undefined;
   const vehicle = order.delivery !== 'ritira' && order.plan?.vehicleId ? (state.vehicles ?? []).find(v => v.id === order.plan!.vehicleId && v.active) : undefined;
   // Fermata: posizione nel giro di quel mezzo quel giorno (fermate diverse degli ordini aperti).
   let stopText = '';
@@ -107,7 +111,7 @@ export function dispatchPrefill(state: State, order: Order, today: string): Disp
   const exits = [...new Map(orderShipments(order).map(sh => [sh.n, { n: sh.n, reference: sh.reference }])).values()];
   return {
     ...(doc ? { doc, reference: docReference(doc) } : {}), tsState: st, ...(blocked ? { blocked } : {}), ...(sharedWith ? { sharedWith } : {}),
-    pallets: count, palletText: pallets.text, epalOut: count,
+    pallets: count, palletText: pallets.text, ...(palletCountText ? { palletCountText } : {}), epalOut: count,
     ...(vehicle ? { vehicleId: vehicle.id } : {}), ...(vehicle && lastDriver(state, vehicle.id) ? { driver: lastDriver(state, vehicle.id) } : {}),
     stopText, headText: [order.customer, how, ...where].join(' · '), exits, nextN,
     correctionFirst: exits.length > 0 && Boolean(order.prepared?.lines.some(l => l.reason === 'correzione')),
@@ -145,6 +149,18 @@ export function dispatchAction(fd: Fields, order: Order, state: State, today: st
     ...(driver ? { driver } : {}),
   };
   return { action: { ...base, doc: pre.doc, load } };
+}
+
+/**
+ * Riepilogo in una riga sopra «Registra la partenza»: «Partono 30 CRT · 3 pedane · Furgone 1 · DDT 128». goods = totale
+ * della merce scritto nella finestra; pallets assente = pedane e mezzo già registrati con un altro ordine dello stesso documento.
+ */
+export function dispatchSummary(p: { goods: string; pallets?: number; vehicle?: string; pickup?: boolean; doc?: IssuedDoc; correctionOf?: number }): string {
+  if (p.correctionOf !== undefined) return `Correzione dell’uscita ${p.correctionOf}: partono ${p.goods}`;
+  const parts = [`Partono ${p.goods}`];
+  if (p.pallets !== undefined) parts.push(`${n(p.pallets)} ${p.pallets === 1 ? 'pedana' : 'pedane'}`, p.pickup ? 'ritira il cliente' : p.vehicle || 'mezzo da scegliere');
+  if (p.doc) parts.push(`${DOC_KIND_NAMES[p.doc.kind]} ${p.doc.number}`);
+  return parts.join(' · ');
 }
 
 /** «Partenza registrata: DDT 128 del 11/12/2026 · 3 EPAL.» */

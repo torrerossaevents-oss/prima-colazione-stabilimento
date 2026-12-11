@@ -4,7 +4,8 @@
  * Ordini › «TeamSystem»: «Da passare» with «Copia» and «Copia tutto»; the BOLSEQ file off by default, then on (locally):
  * BOLSEQ.TXT with 975-character records and ONE POST, downloaded only after ts.send is saved (a refused ts.send, 409,
  * downloads nothing; a quick double click gives one POST and one file); «Segna come passati» with one POST;
- * «In TeamSystem»: number written by hand with one POST, the order card says «DDT … emesso»; «Fine giornata» with five lists; no periodic request while the
+ * «In TeamSystem»: number written by hand with one POST, the order card says «DDT … emesso»; a pronto changed after the
+ * emission asks «Conferma il numero» (one POST, same number); «Fine giornata» with five lists; no periodic request while the
  * window is open; in trial the file is off and no POST leaves the page; typography black 400, no horizontal scroll.
  * Usage: npm run dev (other terminal), then: node tests/ui/carichi-teamsystem.mjs http://127.0.0.1:5173 [outDir]
  * outDir must be outside the repository.
@@ -113,6 +114,7 @@ const fileButton = dialog().getByRole('button', { name: 'Scarica il file per Tea
 assert.equal(await fileButton.isDisabled(), true, 'spento di base');
 await dialog().getByText('Prima l’amministrazione prova il file in TeamSystem con «Test» = Sì, poi lo accende in Configurazione.').waitFor();
 await dialog().getByText(/^In TeamSystem: IMPASCII › Importazione BOLSEQ › Tracciato BOLSEQ-TUTTO\./).waitFor();
+await dialog().getByText('Se l’importazione non va a buon fine, non riscaricare il file: guarda prima la scheda «In TeamSystem».').waitFor();
 await typography('.ts-modal', 'Da passare 1440');
 await shot('ts-da-passare-1440');
 log('«Da passare»: voci con «Copia», «Copia tutto», rifiuto senza partita IVA, file spento di base');
@@ -212,6 +214,30 @@ await orderCard.getByText(`DDT 128 del ${dmy(romeToday)} emesso in TeamSystem`).
 await typography('article.oc', 'scheda ordine 1440');
 await orderCard.screenshot({ path: `${out}/ts-scheda-ordine-1440.png` });
 log('la scheda dell’ordine dice «DDT 128 … emesso in TeamSystem»');
+
+// 6b. «Conferma il numero»: il pronto cambia dopo l'emissione (un cartone in meno). La scheda è «Da confermare» con l'avviso;
+// il numero è già scritto, una sola POST ts.issue con lo stesso numero, poi il documento torna emesso.
+s = await stateOf();
+const lotOf = code => s.lots.find(l => l.code === code).id;
+await post({ type: 'order.unprepare', orderId: mOrder.id, reason: 'Cartone rotto (prova)' });
+await post({ type: 'order.prepare', orderId: mOrder.id, pallets: 2, lines: [{ lotId: lotOf('261201'), quantity: 53, reason: 'mancano' }, { lotId: lotOf('261202'), quantity: 10 }] });
+await page.reload();
+await openTs();
+await dialog().getByRole('tab', { name: 'In TeamSystem (2)' }).click();
+const changed = dialog().locator('.ts-wait').filter({ hasText: 'Market Bianchi PROVA' });
+await changed.getByText('Da confermare', { exact: true }).waitFor();
+await changed.getByText(`Il pronto è cambiato dopo l’emissione del DDT 128 del ${dmy(romeToday)}: correggi il documento in TeamSystem, poi conferma il numero.`).waitFor();
+await changed.getByRole('button', { name: 'Conferma il numero' }).click();
+assert.equal(await changed.getByLabel('Numero di TeamSystem').inputValue(), '128', 'il numero emesso è già scritto');
+await typography('.ts-modal', 'conferma il numero 1440');
+await shot('ts-conferma-numero-1440');
+before = posts.length;
+await changed.getByRole('button', { name: 'Registra il numero' }).click();
+await dialog().getByRole('tab', { name: 'In TeamSystem (1)' }).waitFor();
+assert.deepEqual(posts.slice(before).map(a => [a.type, a.source, a.entries[0].number, a.entries[0].date]), [['ts.issue', 'mano', '128', romeToday]]);
+assert.equal((await stateOf()).orders.find(o => o.id === mOrder.id).ts.number, '128');
+await page.getByRole('button', { name: 'Chiudi la finestra TeamSystem' }).click();
+log('«Conferma il numero»: pronto cambiato dopo l’emissione, «Da confermare», una sola POST ts.issue con lo stesso numero');
 
 // 7. Telefono 390 × 844: niente scorrimento orizzontale, tipografia.
 await page.setViewportSize({ width: 390, height: 844 });

@@ -79,12 +79,16 @@ export const TS_CSV_COLONNE = [
   'porto', 'vettore', 'data_trasporto', 'rif_ordine_cliente', 'data_ordine_cliente', 'rif_gestionale',
 ] as const;
 type Col = (typeof TS_CSV_COLONNE)[number];
-/** Testi liberi: un «=», «+», «-» o «@» in testa diventa testo per Excel (apostrofo davanti). Mai nei codici. */
-const FREE: ReadonlySet<Col> = new Set<Col>(['ragione_sociale', 'sede_indirizzo', 'sede_comune', 'destinazione_indirizzo', 'note_documento', 'descrizione', 'vettore']);
 const FORMULA = /^[=+\-@\t\r]/;
+/** Un testo che comincia con «=», «+», «-» o «@» diventa testo per Excel: apostrofo davanti (anche il CSV delle EPAL). */
+export function excelText(value: string): string {
+  return FORMULA.test(value) ? `'${value}` : value;
+}
+/** Testi liberi, lotto e codice articolo: protetti con excelText. Le altre colonne sono codici e date del gestionale. */
+const FREE: ReadonlySet<Col> = new Set<Col>(['ragione_sociale', 'sede_indirizzo', 'sede_comune', 'destinazione_indirizzo', 'note_documento', 'descrizione', 'vettore', 'lotto', 'codice_articolo']);
 function cell(col: Col, value: string | number): string {
   if (typeof value === 'number') return String(value).replace('.', ',');
-  const text = FREE.has(col) && FORMULA.test(value) ? `'${value}` : value;
+  const text = FREE.has(col) ? excelText(value) : value;
   return /[;,"\r\n]|^\s|\s$/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
@@ -122,4 +126,4 @@ export function exportFileName(what: { draft: BollaDraft } | { day: string }, tr
 }
 
 /** Promemoria sotto «Scarica il file per TeamSystem». */
-export const TS_IMPASCII_PROMEMORIA = 'In TeamSystem: IMPASCII › Importazione BOLSEQ › Tracciato BOLSEQ-TUTTO. La prima volta Test = Sì. Numerazione automatica, Ricalcolo se prezzo a zero, Gestione documento. Anagrafiche e articoli: non aggiornare.';
+export const TS_IMPASCII_PROMEMORIA = 'In TeamSystem: IMPASCII › Importazione BOLSEQ › Tracciato BOLSEQ-TUTTO. La prima volta Test = Sì. Numerazione automatica, Ricalcolo se prezzo a zero, Gestione documento. Anagrafiche e articoli: non aggiornare. Se l’importazione non va a buon fine, non riscaricare il file: guarda prima la scheda «In TeamSystem».';

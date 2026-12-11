@@ -12,7 +12,7 @@ import { palletRule } from '../lib/pallet-plan';
 import PalletFigure from './pallet-figure';
 import {
   ADMIN_MM, BOLLA_MM, CUT_MM, CUT_TEXT, FINAL_MM, FIXED_MM, FROZEN_LINE, HEAD_FIRST_MM, HEAD_NEXT_MM, LOAD_COL, LOAD_FIXED_LINE, LOAD_ROW_MM, ORDER_HEAD_MM,
-  PLACARD_MM, TABLE_HEAD_MM, TRIAL_MM, TRIAL_TEXT, VSHEET_MM, bollaTsText, carichiDocs, dayText, loadRowLayout, ncMm, palletCaption, placardMoreText, placardNumberFit,
+  PLACARD_MM, TABLE_HEAD_MM, TRIAL_MM, TRIAL_TEXT, VSHEET_MM, adminCustomerText, bollaTsText, carichiDocs, dayText, loadRowLayout, ncMm, palletCaption, placardMoreText, placardNumberFit,
   type AdminRow, type CarichiDoc, type CarichiJob, type LoadSheet, type Placard, type StopPallet, type VehicleBlock, type VehicleSheet,
 } from '../lib/load-sheet';
 import type { BollaDraft } from '../lib/bolla';
@@ -274,12 +274,12 @@ function AdminPages({ rows, pages, day, printedAt, trial }: { rows: AdminRow[]; 
       <p className="load-stamp">Stampato il {stamp(printedAt)} · {rows.length} {rows.length === 1 ? 'documento' : 'documenti'} · pag. {pi + 1} di {total}</p>
     </header>
     {(list.length > 0 || !rows.length) && <div className="adminlist-row head" style={mm(ADMIN_MM.tableHead)}>
-      <span>Cliente (codice TS)</span><span>Tipo</span><span>Rif. ordine cliente</span><span className="num">Ped.</span><span className="num">CRT</span><span className="num">EPAL</span>
+      <span>Codice TS · Cliente</span><span>Tipo</span><span>Rif. ordine cliente</span><span className="num">Ped.</span><span className="num">CRT</span><span className="num">EPAL</span>
       <span className="adminlist-second">Fermata · Stato in TeamSystem</span><span className="adminlist-write n">N. TeamSystem</span><span className="adminlist-write d">Data</span>
     </div>}
     {!rows.length && <p className="adminlist-empty">Nessun documento da fare per questo giorno.</p>}
     {list.map(i => { const r = rows[i]; return <div key={i} className="adminlist-row" style={mm(ADMIN_MM.row)}>
-      <span>{r.customer}{r.code ? ` (${r.code})` : ''}</span><span>{r.kind === 'FA' ? 'Fatt. acc.' : 'DDT'}</span><span>{r.customerRef ?? '—'}</span><span className="num">{r.pallets}</span><span className="num">{nf(r.cartons)}</span><span className="num">{r.epal ?? '—'}</span>
+      <span>{adminCustomerText(r)}</span><span>{r.kind === 'FA' ? 'Fatt. acc.' : 'DDT'}</span><span>{r.customerRef ?? '—'}</span><span className="num">{r.pallets}</span><span className="num">{nf(r.cartons)}</span><span className="num">{r.epal ?? '—'}</span>
       <span className="adminlist-second">{r.stopText} · {r.tsText}</span>
       <span className="adminlist-write n">{r.issued ? r.number : <Line label="numero"/>}</span><span className="adminlist-write d">{r.issued ? r.date : <Line label="data"/>}</span>
     </div>; })}

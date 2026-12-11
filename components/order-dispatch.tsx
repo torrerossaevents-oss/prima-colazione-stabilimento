@@ -3,13 +3,14 @@
  * Finestra «Registra la partenza – Uscita n» (Carichi 7/9, Teo 11/12/2026: «da li si scarica il magazzino e segna la
  * partenza»). Il documento è quello emesso in TeamSystem, in sola lettura: senza documento, o con il pronto cambiato
  * dopo l'emissione, la finestra lo dice con il testo del server e non offre «Registra la partenza». Pedane, EPAL, mezzo e
- * autista sono già scritti (dispatchPrefill): si controllano e si confermano. Niente temperatura.
+ * autista sono già scritti (dispatchPrefill): si controllano e si confermano. Niente temperatura. Sopra «Registra la
+ * partenza» un riepilogo in una riga (dispatchSummary), senza una finestra di conferma in più.
  * Campi non controllati (FormData): se il server rifiuta, quello che è scritto resta. Le regole stanno nel dominio.
  */
 import { useEffect, useMemo, useState } from 'react';
 import { CircleAlert, FileText } from 'lucide-react';
 import type { Lot, Order, Product, State } from '../lib/domain';
-import { dispatchLines, dispatchPrefill, knownDrivers, vehicleAtpLine } from '../lib/dispatch-input';
+import { dispatchLines, dispatchPrefill, dispatchSummary, knownDrivers, vehicleAtpLine } from '../lib/dispatch-input';
 
 const n = (v: number) => new Intl.NumberFormat('it-IT').format(v);
 const signed = (v: number) => v < 0 ? `−${n(-v)}` : v > 0 ? `+${n(v)}` : '0';
@@ -32,6 +33,7 @@ export function DispatchForm({ order, state, today, product, lots, isAdmin, star
   // Quantità e EPAL dal vivo, per gli avvisi (i campi restano non controllati).
   const [qty, setQty] = useState<Record<string, number>>(() => Object.fromEntries(lines.map(l => [l.lotId, l.quantity])));
   const [epal, setEpal] = useState({ out: pre.epalOut, in: 0 });
+  const [pallets, setPallets] = useState(pre.pallets);
   const [vehicleId, setVehicleId] = useState(pre.vehicleId ?? '');
   const vehicles = (state.vehicles ?? []).filter(v => v.active);
   const vehicle = vehicles.find(v => v.id === vehicleId);
@@ -48,6 +50,7 @@ export function DispatchForm({ order, state, today, product, lots, isAdmin, star
   return <div className="dispatch-form" onInput={e => {
     const t = e.target as HTMLInputElement;
     if (t.name?.startsWith('qty-')) setQty(prev => ({ ...prev, [t.name.slice(4)]: Number(t.value) || 0 }));
+    if (t.name === 'pallets') setPallets(Number(t.value) || 0);
     if (t.name === 'epalOut' || t.name === 'epalIn') setEpal(prev => ({ ...prev, [t.name === 'epalOut' ? 'out' : 'in']: Number(t.value) || 0 }));
   }}>
     <p className="dispatch-head">{pre.headText}</p>
@@ -76,7 +79,7 @@ export function DispatchForm({ order, state, today, product, lots, isAdmin, star
       {pre.sharedWith && !correction && <p className="notice dispatch-note">Lo stesso documento è già registrato con l’ordine {pre.sharedWith.slice(0, 8).toUpperCase()}: pedane, EPAL e mezzo sono già lì.</p>}
       {withLoad && <fieldset className="dispatch-box">
         <legend>Pedane ed EPAL</legend>
-        <p className="form-help">Dal piano: {pre.palletText}</p>
+        <p className="form-help">Dal piano: {pre.palletText}{pre.palletCountText ? ` · ${pre.palletCountText}` : ''}</p>
         <div className="dispatch-grid">
           <label className="field"><span>Pedane</span><span className="unit-input"><input name="pallets" type="number" min="0" max="99" step="1" defaultValue={pre.pallets} required inputMode="numeric" data-autofocus/><span>pedane</span></span></label>
           <label className="field"><span>EPAL consegnate</span><span className="unit-input"><input name="epalOut" type="number" min="0" max="999" step="1" defaultValue={pre.epalOut} required inputMode="numeric"/><span>EPAL</span></span></label>
@@ -102,6 +105,12 @@ export function DispatchForm({ order, state, today, product, lots, isAdmin, star
         {order.delivery === 'ritira' && <label className="field"><span>Autista (facoltativo)</span><input name="driver" maxLength={60} placeholder="Nome di chi ritira"/></label>}
       </fieldset>}
       <label className="check-label"><input type="checkbox" required/>Confermo la partenza effettiva della merce indicata.</label>
+      <p className="dispatch-summary" aria-live="polite">{dispatchSummary({
+        goods: totals(id => qty[id] ?? 0),
+        ...(correction ? { correctionOf: Number(exit) } : {}),
+        ...(withLoad ? { pallets, pickup: order.delivery === 'ritira', ...(vehicle ? { vehicle: vehicle.name } : {}) } : {}),
+        ...(pre.doc ? { doc: pre.doc } : {}),
+      })}</p>
     </>}
   </div>;
 }

@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { bollaDrafts, FOOT_NOTES_DEFAULT } from '../lib/bolla.ts';
-import { copiaTutto, ddtCsv, exportFileName, schedaVoci, TS_CSV_COLONNE, TS_VOCI_ORDINE, uscitaText } from '../lib/teamsystem-export.ts';
+import { copiaTutto, ddtCsv, excelText, exportFileName, schedaVoci, TS_CSV_COLONNE, TS_VOCI_ORDINE, uscitaText } from '../lib/teamsystem-export.ts';
 import { trialVat } from '../lib/trial.ts';
 import { act, base, customer, lastOrder, newOrder, order, prepare, send, TODAY, vehicleId } from './helpers/carichi-prova.ts';
 
@@ -71,6 +71,18 @@ test('CSV: intestazione esatta, «;» e CRLF, BOM, numero e data vuoti, magazzin
   assert.equal(pick[col('movimenta_magazzino')], 'N'); assert.equal(pick[col('trasporto_a_cura')], 'Destinatario');
   assert.equal(pick[col('scadenza')], '2027-12-07'); assert.equal(pick[col('rif_gestionale')], drafts[1].ref);
   assert.equal(first[0], drafts[0].id);
+});
+
+test('CSV: lotto e codice articolo con «=», «+», «-» o «@» in testa diventano testo; i numeri e i codici del gestionale no', () => {
+  const { drafts: [d, f] } = scenario();
+  const bad = { ...f, rows: f.rows.map(r => ({ ...r, code: '+CRT PROVA', lot: '=1+1' })) };
+  const rows = ddtCsv([bad]).slice(1).split('\r\n'); rows.pop();
+  const cells = rows[1].split(';');
+  const col = (name: string) => TS_CSV_COLONNE.indexOf(name as (typeof TS_CSV_COLONNE)[number]);
+  assert.equal(cells[col('codice_articolo')], "'+CRT PROVA"); assert.equal(cells[col('lotto')], "'=1+1");
+  assert.equal(cells[col('colli')], String(bad.pieces)); assert.equal(cells[col('codice_cliente')], '8103');
+  assert.ok(!ddtCsv([d]).split('\r\n')[1].includes(";'2612"), 'un lotto normale resta com’è');
+  for (const [inp, out] of [['=SOMMA(A1)', "'=SOMMA(A1)"], ['+39', "'+39"], ['-3', "'-3"], ['@x', "'@x"], ['Bar PROVA', 'Bar PROVA'], ['', '']]) assert.equal(excelText(inp), out);
 });
 
 test('nomi dei file: CSV per uscita e per giorno, con PROVA in prova', () => {

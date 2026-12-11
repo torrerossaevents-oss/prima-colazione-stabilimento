@@ -7,7 +7,7 @@
  * - Partiti: nel giorno della partenza (load.day, altrimenti la data del documento, altrimenti il giorno della registrazione).
  * - Gli annullati non si mostrano.
  */
-import { addDays, atpExpiryDay, atpStatus, orderSearchText, orderWaitsProduction, todayRome, type Order, type State, type Vehicle } from './domain.ts';
+import { addDays, atpExpiryDay, atpStatus, nextShipmentNumber, orderSearchText, orderWaitsProduction, todayRome, type Order, type State, type Vehicle } from './domain.ts';
 import { itemsOfOrder, shipmentPalletPlan } from './pallet-config.ts';
 import { palletPlan, palletRule, type PalletItem } from './pallet-plan.ts';
 import { tsState } from './ts-flow.ts';
@@ -229,6 +229,12 @@ export function rescheduleWarnings(state: Source, orderId: string, day: string, 
   if (holiday) out.push(`${dayShortText(day)} è ${holiday}.`);
   else if (isSunday(day)) out.push(`${dayShortText(day)}: è domenica.`);
   out.push(...expiringLots(state, order, day));
+  // Documento già emesso in TeamSystem per l'uscita in corso: la stessa frase che order.reschedule scrive nello storico.
+  const ts = order.ts;
+  if (ts?.number && ts.date && ts.n === (order.prepared?.n ?? nextShipmentNumber(order))) {
+    const doc = `${ts.number} del ${ts.date.split('-').reverse().join('/')}`;
+    out.push(ts.kind === 'DDT' ? `Il DDT ${doc} è già emesso: avvisa l'amministrazione per la data del trasporto.` : `La fattura accompagnatoria ${doc} è già emessa: avvisa l'amministrazione per la data del trasporto.`);
+  }
   return out;
 }
 

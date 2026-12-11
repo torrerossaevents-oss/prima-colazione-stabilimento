@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { dayLoads } from '../lib/day-loads.ts';
 import { configuredPlan, itemsOfOrder } from '../lib/pallet-config.ts';
 import {
-  FINAL_MM, LOAD_COL, LOAD_TOTAL_CHARS, LOAD_FREE_MM, PAGE_MM, adminList, carichiDocs, doNotLoadLines, jobOrderIds, jobPlans, loadRowLayout, loadSheet, loadSheetPages,
+  FINAL_MM, LOAD_COL, LOAD_TOTAL_CHARS, LOAD_FREE_MM, PAGE_MM, adminCustomerText, adminList, carichiDocs, doNotLoadLines, jobOrderIds, jobPlans, loadRowLayout, loadSheet, loadSheetPages,
   loadTotalText, placardKindText, placardNumberFit, placardsOf, sheetsCount, stopPallets, vehicleSheet, type LoadPage,
 } from '../lib/load-sheet.ts';
 import { act, base, emitted, lastOrder, lotId, newOrder, order, prepare, send, TODAY, vehicleId } from './helpers/carichi-prova.ts';
@@ -139,6 +139,8 @@ test('riquadro DOCUMENTO: emesso con il numero, altrimenti da emettere; da rifar
   // Elenco per l'amministrazione con lo stato in TeamSystem.
   const rows = adminList(s, day, TODAY);
   assert.deepEqual(rows.map(r => [r.customer, r.code, r.kind, r.tsText, r.number ?? '', r.date ?? '']), [['Bar PROVA Rossi', '8102', 'DDT', 'passato', '', ''], ['Market PROVA Bianchi', '8101', 'DDT', 'emesso', '128', '11/12/2026']], 'in ordine di consegna (orario del cliente)');
+  assert.deepEqual(rows.map(adminCustomerText), ['8102 · Bar PROVA Rossi', '8101 · Market PROVA Bianchi'], 'prima il codice, poi il nome (che si può tagliare)');
+  assert.equal(adminCustomerText({ customer: 'Occasionale PROVA' }), 'Occasionale PROVA', 'senza codice: solo il nome');
 });
 
 test('foglio del mezzo: cassone dalla cabina, ordine di carico, pedana da ricontare uguale a ogni chiamata, codice del piano', () => {

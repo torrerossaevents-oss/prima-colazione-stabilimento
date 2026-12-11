@@ -6,7 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { type Action } from '../lib/domain.ts';
-import { dispatchAction, dispatchMessage, dispatchPrefill, fixAction, tsChangedText, tsIssueAction, TS_MISSING_TEXT, vehicleAtpLine, type Fields } from '../lib/dispatch-input.ts';
+import { dispatchAction, dispatchMessage, dispatchPrefill, dispatchSummary, fixAction, tsChangedText, tsIssueAction, TS_MISSING_TEXT, vehicleAtpLine, type Fields } from '../lib/dispatch-input.ts';
 import { canRecord } from '../lib/permissions.ts';
 import { act, base, check, customer, dispatch, emitted, issue, lastOrder, lotId, newOrder, order, prepare, rejects, send, TODAY, vehicleId } from './helpers/carichi-prova.ts';
 
@@ -56,7 +56,15 @@ test('dispatchPrefill: documento da order.ts, pedane dal pronto o dal configurat
   let s2 = act(s, { type: 'ts.cancel', orderIds: [a], reason: 'Prova (prova)' });
   s2 = act(s2, { type: 'order.unprepare', orderId: a, reason: 'Rifaccio (prova)' });
   s2 = prepare(s2, a, 4);
-  assert.equal(dispatchPrefill(s2, order(s2, a), TODAY).pallets, 4, 'pedane del pronto');
+  const p2 = dispatchPrefill(s2, order(s2, a), TODAY);
+  assert.equal(p2.pallets, 4, 'pedane del pronto');
+  assert.equal(p2.palletText, '3 pedane (2 intere + 1 da 42) · proposta automatica');
+  assert.equal(p2.palletCountText, 'al pronto ne avete contate 4', 'il piano dice 3, il pronto 4: si dice accanto');
+  assert.equal(pre.palletCountText, undefined, 'senza pedane contate al pronto: niente');
+  let s5 = act(s2, { type: 'order.unprepare', orderId: a, reason: 'Rifaccio (prova)' }); s5 = prepare(s5, a, 3);
+  assert.equal(dispatchPrefill(s5, order(s5, a), TODAY).palletCountText, undefined, 'stesso numero: niente');
+  s5 = act(s5, { type: 'order.unprepare', orderId: a, reason: 'Rifaccio (prova)' }); s5 = prepare(s5, a, 1);
+  assert.equal(dispatchPrefill(s5, order(s5, a), TODAY).palletCountText, 'al pronto ne avete contata 1');
   // Pedane scelte nell'ordine (configuratore): il testo lo dice.
   let s3 = newOrder(s, '8101', [['261205', 60]]); const c = lastOrder(s3);
   s3 = act(s3, { type: 'order.pallets', orderId: c, pallets: [{ items: [{ code: '00123', cartons: 30 }] }, { items: [{ code: '00123', cartons: 30 }] }] });
@@ -68,6 +76,15 @@ test('dispatchPrefill: documento da order.ts, pedane dal pronto o dal configurat
   let s4 = newOrder(s, '8103', [['261207', 5]]); const d = lastOrder(s4); s4 = prepare(s4, d);
   const p4 = dispatchPrefill(s4, order(s4, d), TODAY);
   assert.equal(p4.headText, 'Forno PROVA Verdi · ritira il cliente'); assert.equal(p4.vehicleId, undefined);
+});
+
+test('dispatchSummary: una riga sopra «Registra la partenza» con merce, pedane, mezzo e documento', () => {
+  const ddt = { kind: 'DDT' as const, number: '128', date: TODAY };
+  assert.equal(dispatchSummary({ goods: '30 CRT', pallets: 3, vehicle: 'Furgone 1', doc: ddt }), 'Partono 30 CRT · 3 pedane · Furgone 1 · DDT 128');
+  assert.equal(dispatchSummary({ goods: '54 CRT + 2 KG', pallets: 1, doc: ddt }), 'Partono 54 CRT + 2 KG · 1 pedana · mezzo da scegliere · DDT 128');
+  assert.equal(dispatchSummary({ goods: '5 CRT', pallets: 0, pickup: true, doc: { kind: 'FA', number: '12', date: TODAY } }), 'Partono 5 CRT · 0 pedane · ritira il cliente · Fattura accompagnatoria 12');
+  assert.equal(dispatchSummary({ goods: '10 CRT', doc: ddt }), 'Partono 10 CRT · DDT 128', 'documento già registrato con un altro ordine: pedane e mezzo sono lì');
+  assert.equal(dispatchSummary({ goods: '20 CRT', correctionOf: 2 }), 'Correzione dell’uscita 2: partono 20 CRT');
 });
 
 test('dispatchAction: azione completa con il documento emesso, senza nessuna chiave di temperatura; il dominio la accetta', () => {

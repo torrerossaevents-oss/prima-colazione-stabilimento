@@ -127,11 +127,14 @@ test('con il documento già emesso in TeamSystem: lo spostamento si fa e lo stor
   s = act(s, { type: 'ts.send', groups: [{ orderIds: [id], kind: 'DDT' }] });
   s = move(s, '2026-12-14');
   assert.doesNotMatch(s.audit.at(-1)!.detail, /già emess/, 'solo passato, senza numero: nessuna frase');
+  assert.ok(!rescheduleWarnings(s, orderOf(s).id, '2026-12-15', TODAY).some(w => w.includes('già emess')), 'solo passato: nessun avviso nella finestra');
   s = act(s, { type: 'ts.issue', entries: [{ ref: orderOf(s).ts!.ref, number: '128', date: TODAY }], source: 'mano' });
   const ts = structuredClone(orderOf(s).ts);
   s = move(s, '2026-12-15', 'Il cliente chiede martedì');
   assert.match(s.audit.at(-1)!.detail, /^Ordine Market Bianchi PROVA: consegna spostata da lunedì 14\/12\/2026 a martedì 15\/12\/2026\. Motivo: Il cliente chiede martedì\./);
   assert.match(s.audit.at(-1)!.detail, / Il DDT 128 del 11\/12\/2026 è già emesso: avvisa l'amministrazione per la data del trasporto\.$/);
+  // La finestra «Sposta consegna» lo dice prima di salvare, con la stessa frase dello storico.
+  assert.deepEqual(rescheduleWarnings(s, orderOf(s).id, '2026-12-16', TODAY).filter(w => w.includes('già emess')), ["Il DDT 128 del 11/12/2026 è già emesso: avvisa l'amministrazione per la data del trasporto."]);
   assert.deepEqual(orderOf(s).ts, ts, 'il documento di TeamSystem resta com’è');
   // Fattura accompagnatoria: «La fattura accompagnatoria … è già emessa».
   let f = base();
@@ -141,6 +144,7 @@ test('con il documento già emesso in TeamSystem: lo spostamento si fa e lo stor
   f = act(f, { type: 'ts.issue', entries: [{ ref: orderOf(f).ts!.ref, number: '12', date: TODAY }], source: 'mano' });
   f = move(f, '2026-12-14');
   assert.match(f.audit.at(-1)!.detail, / La fattura accompagnatoria 12 del 11\/12\/2026 è già emessa: avvisa l'amministrazione per la data del trasporto\.$/);
+  assert.deepEqual(rescheduleWarnings(f, orderOf(f).id, '2026-12-16', TODAY).filter(w => w.includes('già emess')), ["La fattura accompagnatoria 12 del 11/12/2026 è già emessa: avvisa l'amministrazione per la data del trasporto."]);
   validateState(s); validateState(f);
 });
 

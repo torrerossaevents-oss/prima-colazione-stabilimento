@@ -1816,6 +1816,7 @@ fieldset.field > span { margin-bottom: 2px; }
 .dispatch-qty .unit-input input, .dispatch-grid .unit-input input { width: 100%; min-width: 0; text-align: right; font-variant-numeric: tabular-nums; }
 .dispatch-total, .dispatch-balance { margin: 0; font-size: 14px; line-height: 1.5; font-variant-numeric: tabular-nums; }
 .dispatch-balance { padding: 8px 12px; border-left: 4px solid var(--line-strong); background: var(--paper-2); }
+.dispatch-summary { margin: 0; padding-top: 10px; border-top: 1px solid var(--line); font-size: 15px; line-height: 1.45; font-variant-numeric: tabular-nums; }
 .dispatch-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .dispatch-grid.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .dispatch-atp { padding-left: 8px; border-left: 4px solid var(--ok); }

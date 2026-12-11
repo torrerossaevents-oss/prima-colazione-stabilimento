@@ -1,6 +1,7 @@
 /**
  * Layout check on a local preview: finds visible text boxes that overlap each other
- * or are clipped by their container, on every view and several widths.
+ * or are clipped by their container, on every view and several widths; at 390 and 1440 px every visible
+ * search field (.search-field) is at least 38 px tall.
  * Usage: node tests/ui/overlap.mjs http://localhost:5173
  */
 import { createRequire } from 'node:module';
@@ -18,12 +19,12 @@ for (const width of widths) {
     if (view === 'edit-product') { await page.getByRole('tab', { name: /Prodotti/ }).click(); await page.getByRole('button', { name: /^Modifica prodotto/ }).first().click(); }
     if (view === 'inventory') await page.getByRole('tab', { name: /Prodotti/ }).click();
     await page.waitForTimeout(350);
-    const found = await page.evaluate(() => {
+    const found = await page.evaluate((checkSearch) => {
       const root = document.querySelector('[role=dialog]') ?? document.body;
       const nodes = []; const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
       while (walker.nextNode()) {
         const t = walker.currentNode; if (!t.textContent.trim()) continue;
-        const el = t.parentElement; if (!el || el.closest('.sr-only, svg, option, datalist, [aria-hidden=true], details:not([open]) > div')) continue;
+        const el = t.parentElement; if (!el || el.closest('.sr-only, svg, option, datalist, [aria-hidden=true], details:not([open]) > :not(summary)')) continue;
         const st = getComputedStyle(el); if (st.visibility === 'hidden' || st.display === 'none') continue;
         const range = document.createRange(); range.selectNodeContents(t);
         // Clip each text box to its scrolling/overflow ancestors: what is scrolled away is not painted.
@@ -37,8 +38,10 @@ for (const width of widths) {
         if (x > 2 && y > 3) out.push(`sovrapposti: «${a.text}» / «${b.text}»`);
       }
       for (const { el, text } of nodes) { const box = el.getBoundingClientRect(); if (el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflow === 'hidden' && getComputedStyle(el).textOverflow !== 'ellipsis' && box.width > 0) out.push(`tagliato: «${text}»`); }
+      // Campi di ricerca: almeno 38 px di altezza, sul telefono e sul computer.
+      if (checkSearch) for (const f of document.querySelectorAll('.search-field')) { const r = f.getBoundingClientRect(); if (r.width > 0 && r.height > 0 && r.height < 38) out.push(`ricerca bassa (${Math.round(r.height)} px): «${(f.querySelector('input')?.getAttribute('aria-label') ?? f.textContent ?? '').trim().slice(0, 32)}»`); }
       return [...new Set(out)].slice(0, 12);
-    });
+    }, width === 390 || width === 1440);
     if (found.length) { problems += found.length; console.log(`! ${width}px ${view}:\n  ` + found.join('\n  ')); }
   }
   await page.close();

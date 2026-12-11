@@ -9,6 +9,7 @@ import { useState } from 'react';
 import { Download } from 'lucide-react';
 import type { Action, State } from '../lib/domain';
 import { trialFileName } from '../lib/trial';
+import { excelText } from '../lib/teamsystem-export';
 
 const n = (v: number) => new Intl.NumberFormat('it-IT').format(v);
 const signed = (v: number) => v < 0 ? `−${n(-v)}` : n(v);
@@ -26,10 +27,10 @@ export function epalRows(state: State): EpalRow[] {
   }).sort((a, b) => a.code.localeCompare(b.code, 'it', { numeric: true }));
 }
 
-/** CSV con il punto e virgola (Excel italiano). */
+/** CSV con il punto e virgola (Excel italiano). Codice e nome con «=», «+», «-» o «@» in testa: apostrofo davanti (excelText). */
 export function epalCsv(rows: EpalRow[]): string {
   const cell = (v: string) => /[;"\n]/.test(v) ? `"${v.replaceAll('"', '""')}"` : v;
-  return ['Codice;Cliente;EPAL nostre dal cliente;Saldo iniziale firmato;Ultimo movimento;Valore (euro)', ...rows.map(r => [r.code, r.name, String(r.balance), r.started ? 'sì' : 'da avviare', r.lastAt ? dmy(r.lastAt) : '', r.cents !== undefined ? (r.cents / 100).toFixed(2).replace('.', ',') : ''].map(cell).join(';'))].join('\r\n') + '\r\n';
+  return ['Codice;Cliente;EPAL nostre dal cliente;Saldo iniziale firmato;Ultimo movimento;Valore (euro)', ...rows.map(r => [excelText(r.code), excelText(r.name), String(r.balance), r.started ? 'sì' : 'da avviare', r.lastAt ? dmy(r.lastAt) : '', r.cents !== undefined ? (r.cents / 100).toFixed(2).replace('.', ',') : ''].map(cell).join(';'))].join('\r\n') + '\r\n';
 }
 
 export default function EpalPanel({ state, today, can, disabled, onOpen }: { state: State; today: string; can: (type: Action['type']) => boolean; disabled: boolean; onOpen: (kind: 'epalrese' | 'epaladjust', customerId: string) => void }) {

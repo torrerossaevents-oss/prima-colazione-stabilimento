@@ -6,6 +6,7 @@
  * lavorazione aperta oggi da far avanzare con il contatore simulato.
  */
 import { addDays, applyAction, initialState, romeDayStart, taxCodeCheckChar, todayRome, upgradeState, validateState, type Action, type CustomerInput, type ProductInput, type State, type VehicleInput } from './domain.ts';
+import { isSunday, italianHoliday } from './calendar.ts';
 
 /** EAN-13 di prova (prefisso 200, uso interno) con cifra di controllo calcolata. */
 function trialEan(n: number): string {
@@ -82,8 +83,8 @@ const operators = ['Operatore PROVA A', 'Operatore PROVA B'];
 
 /**
  * Ordini sparsi nel mese per il calendario (carichi, dal 11/12/2026): arrivano nei giorni della settimana di prova e si
- * consegnano da 2 giorni prima di oggi (in ritardo) a 23 giorni dopo; la domenica passa al lunedì. Mezzo 1 o 2 = piano
- * di carico su quel furgone; senza mezzo = data soltanto. Quantità piccole, per non togliere merce agli ordini di oggi.
+ * consegnano da 2 giorni prima di oggi (in ritardo) a 23 giorni dopo; domeniche e feste passano al primo giorno
+ * lavorativo (trialWorkday). Mezzo 1 o 2 = piano di carico su quel furgone; senza mezzo = data soltanto. Quantità piccole, per non togliere merce agli ordini di oggi.
  */
 type CalendarOrder = [arrives: number, delivery: number, customer: string, lines: [code: string, quantity: number][], van?: 1 | 2];
 const calendarOrders: CalendarOrder[] = [
@@ -98,7 +99,17 @@ const calendarOrders: CalendarOrder[] = [
   [5, 19, '9001', [['00124', 6]]],
   [5, 23, '9002', [['00131', 6], ['00215', 4]], 1],
 ];
-const notSunday = (day: string) => new Date(day + 'T12:00:00Z').getUTCDay() === 0 ? addDays(day, 1) : day;
+/**
+ * Giorno lavorativo per le consegne di prova: domeniche e feste italiane (italianHoliday) passano al primo giorno
+ * lavorativo dopo. Una consegna in ritardo resta in ritardo: se andando avanti arriverebbe a oggi o dopo, va indietro.
+ */
+export function trialWorkday(day: string, today: string): string {
+  const closed = (d: string) => isSunday(d) || Boolean(italianHoliday(d));
+  let next = day; while (closed(next)) next = addDays(next, 1);
+  if (day >= today || next < today) return next;
+  let back = day; while (closed(back)) back = addDays(back, -1);
+  return back;
+}
 
 export function buildTrialState(now: Date = new Date()): State {
   const today = todayRome(now);
@@ -158,7 +169,7 @@ export function buildTrialState(now: Date = new Date()): State {
     // Ordini del calendario arrivati oggi (giorno d), dopo le altre operazioni del giorno.
     calendarOrders.filter(([arrives]) => arrives === d).forEach(([, offset, code, lines, van], k) => {
       const customer = state.customers!.find(c => c.code === code)!;
-      const date = notSunday(addDays(today, offset));
+      const date = trialWorkday(addDays(today, offset), today);
       run({ type: 'order.create', order: { customerId: customer.id, delivery: customer.delivery ?? 'noi', ...(customer.delivery === 'ritira' ? {} : { deliveryAddressId: customer.addresses[0].id }), date, waitAll: false, lines: lines.map(([c, quantity]) => ({ productId: pid(c), quantity })) } }, at(day, 1040 + k * 10));
       if (!van) return;
       const vehicle = state.vehicles!.find(v => v.name === `Furgone PROVA ${van}`)!;
@@ -172,7 +183,8 @@ export function buildTrialState(now: Date = new Date()): State {
   const start = nowMinutes >= 480 ? Math.max(450, nowMinutes - 45) : Math.max(0, nowMinutes - 30);
   produce(today, ['00210', start, [12], nowMinutes + 60], nowMinutes >= 480 ? 1 : 0, false);
 
-  // Carichi di oggi (dal 11/12/2026): due consegne sul Furgone PROVA 1, una pronta e passata a TeamSystem, non ancora emessa.
+  // Carichi di oggi (dal 11/12/2026): due consegne sul Furgone PROVA 1, una pronta e passata a TeamSystem, non ancora emessa;
+  // più un ritiro del cliente pronto e non ancora passato, così in prova la scheda «Da passare» non è vuota.
   // Orari fra l'inizio del giorno e adesso, mai nel futuro.
   const dayStart = Date.parse(romeDayStart(today));
   const recent = (k: number) => new Date(Math.max(dayStart, now.getTime() - (8 - k) * 1000)).toISOString();
@@ -185,6 +197,8 @@ export function buildTrialState(now: Date = new Date()): State {
   run({ type: 'load.plan', day: today, entries: [{ orderId: soleOrder.id, vehicleId: van.id, stop: 1 }, { orderId: barOrder.id, vehicleId: van.id, stop: 2 }] }, recent(2));
   run({ type: 'order.prepare', orderId: soleOrder.id, pallets: 1 }, recent(3));
   run({ type: 'ts.send', groups: [{ orderIds: [soleOrder.id], kind: 'DDT' }] }, recent(4));
+  run({ type: 'order.create', order: { customerId: state.customers!.find(c => c.code === '9003')!.id, delivery: 'ritira', date: today, waitAll: false, lines: [{ productId: pid('00215'), quantity: 6 }] } }, recent(5));
+  run({ type: 'order.prepare', orderId: state.orders.at(-1)!.id, pallets: 1 }, recent(6));
   return state;
 }
 

@@ -426,6 +426,10 @@ export function bollaPages(d: Pick<BollaDraft, 'rows'>, opts: { trial?: boolean 
 
 export type AdminRow = { orderIds: string[]; stopText: string; customer: string; code?: string; kind: DocKind; customerRef?: string; pallets: number; cartons: number; epal?: number; tsText: string; issued: boolean; number?: string; date?: string };
 export const ADMIN_MM = { head: 22, tableHead: 13, row: 14, foot: 12 } as const;
+/** Cliente nell'elenco: prima il codice di TeamSystem, poi il nome, così il codice resta leggibile quando il nome lungo si taglia. */
+export function adminCustomerText(r: Pick<AdminRow, 'customer' | 'code'>): string {
+  return r.code ? `${r.code} · ${r.customer}` : r.customer;
+}
 
 /**
  * «DOCUMENTI DA FARE IN TEAMSYSTEM»: una riga per documento (bollaDrafts: cliente + indirizzo + rif. + tipo) degli ordini

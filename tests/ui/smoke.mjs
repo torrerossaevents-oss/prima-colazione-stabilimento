@@ -1281,6 +1281,9 @@ for (const [label, viewport] of Object.entries(sizes)) {
   await page.setViewportSize(viewport);
   for (const view of ['overview', 'inventory', 'production', 'orders', 'calendar', 'history', 'settings']) {
     await page.goto(base + '/#' + view); await page.waitForTimeout(250);
+    // Le transizioni CSS finite prima di misurare: a metà del passaggio di colore di una voce del menu (140 ms) il fondo è
+    // semitrasparente e il controllo lo leggeva come chiaro («Produzione» e «Magazzino» bianchi su chiaro, falso allarme).
+    await page.waitForFunction(() => document.getAnimations().every(a => !(a instanceof CSSTransition) || a.playState !== 'running'));
     const report = await page.evaluate(() => {
       const bad = []; const overflow = document.documentElement.scrollWidth > window.innerWidth + 1;
       const isDark = c => { const m = c.match(/\d+(\.\d+)?/g); if (!m) return false; const [r, g, b, a = 1] = m.map(Number); return a > 0.5 && (0.299 * r + 0.587 * g + 0.114 * b) < 128; };

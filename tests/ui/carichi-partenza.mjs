@@ -137,6 +137,16 @@ assert.equal(await dialog().locator('input[name="driver"]').inputValue(), 'Autis
 assert.equal((await stateOf()).orders.find(o => o.id === o1).status, 'prepared', 'niente scaricato');
 await dialog().locator('select[name="vehicleId"]').selectOption({ label: 'Furgone PROVA 1 · AB123CD' });
 await dialog().locator('.dispatch-atp.ok').waitFor();
+// Riepilogo in una riga sopra «Registra la partenza», dal vivo; «Dal piano» dice anche le pedane contate al pronto se sono diverse.
+const summary = dialog().locator('.dispatch-summary');
+assert.equal(await summary.innerText(), 'Partono 30 CRT · 2 pedane · Furgone PROVA 1 · DDT 128');
+await dialog().locator('input[name="pallets"]').fill('3');
+assert.equal(await summary.innerText(), 'Partono 30 CRT · 3 pedane · Furgone PROVA 1 · DDT 128', 'il riepilogo segue le pedane scritte');
+await dialog().locator('input[name="pallets"]').fill('2');
+const fromPlan = await dialog().locator('.form-help', { hasText: 'Dal piano:' }).innerText();
+if (!/^Dal piano: 2 pedane/.test(fromPlan)) assert.match(fromPlan, / · al pronto ne avete contate 2$/, 'piano diverso dal pronto: si dice accanto');
+console.log('  ', fromPlan);
+await typography('.modal', 'riepilogo della partenza 1440');
 await page.locator('.modal').first().screenshot({ path: `${out}/partenza-pronta-1440.png` });
 posts.length = 0;
 await dialog().getByRole('button', { name: 'Registra la partenza' }).click(); await dialog().waitFor({ state: 'detached' });

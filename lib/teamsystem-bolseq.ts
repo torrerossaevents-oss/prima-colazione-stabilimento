@@ -205,7 +205,7 @@ export type BolseqEsito = {
 /** Campi di testo con il nome da mostrare quando si tagliano. */
 const TAGLIO: Record<string, string> = {
   'BS-RAGSOC': 'Ragione sociale tagliata', 'BS-INDIRIZZO': 'Indirizzo della sede tagliato', 'BS-LOCALITA': 'Comune della sede tagliato',
-  'BS-RIFVSORD': 'Rif. ordine del cliente tagliato', 'BS-NOTE': 'Nota del surgelato tagliata', 'BS-DESCRIZ': 'Descrizione tagliata', 'BS-TARGA': 'Targa tagliata',
+  'BS-RIFVSORD': 'Rif. ordine del cliente tagliato', 'BS-NOTE': 'Nota del file (BS-NOTE) tagliata', 'BS-DESCRIZ': 'Descrizione tagliata', 'BS-TARGA': 'Targa tagliata',
 };
 const campo = (rec: BolseqRecord, nome: string) => BOLSEQ_CAMPI.find(c => c.rec === rec && c.nome === nome)!;
 const dmy = (day: string) => day.split('-').reverse().join('/');
