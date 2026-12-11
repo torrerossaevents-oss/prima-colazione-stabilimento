@@ -725,3 +725,10 @@ In costruzione.
 2. Poi, se Teo lo conferma, solo ciò che è ancora aperto (F12): indirizzi del LOGO! e dell'etichettatrice prenotati nel router; catalogo dall'Excel del gestionale contabile.
 3. Nuove pubblicazioni: Actions → «Pubblica su Cloudflare» → Run workflow dal `main`, dopo «Controlli» verde sullo stesso commit e dopo un backup. **Subito dopo la pubblicazione, ricaricare tutte le pagine aperte (PC ufficio, iPad linea, telefoni).** Dalla versione con il controllo della versione (PR 51) una pagina non ricaricata mostra «Pagina non aggiornata: ricarica (F5)» e non salva; le pagine aperte prima di quella pubblicazione non hanno ancora il controllo, quindi la prima volta vanno ricaricate a mano. Finché l'ambiente «cloudflare» in GitHub non ammette solo `main` (F19), il limite al ramo sta solo nel file del flusso del ramo scelto.
 4. Carichi: onda 1 (base, anagrafiche, mezzi, richiamo), onda 2 (regole, stampe, partenza, file), onda 3 (schermata). Prima della prova vera: prova del righello sulla stampante dell'ufficio, saldi EPAL iniziali firmati, mezzi con l'ATP, domande all'amministrazione (docs/CARICHI.md).
+
+## Carichi 5/9: richiamo di un lotto (11/12/2026)
+
+### 5. Richiamo di un lotto (pezzo richiamo)
+- **Lettura nuova:** GET /api/workspace/recall (sola lettura, una transazione su stato, archivio e storico), per amministrazione e laboratorio; in prova calcolata nel browser.
+- **Schermata e stampa:** Ctrl K › «Richiamo di un lotto»; chi l'ha ricevuto (con telefono), giacenza, ordini aperti, lavorazioni, altri movimenti, conto del lotto, conta in cella, simulazione con ora di inizio e fine; CSV.
+- **Prove:** lot-recall, recall-api, ui/carichi-richiamo (tempi nel testo della PR).
