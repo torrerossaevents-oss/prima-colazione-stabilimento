@@ -10,7 +10,7 @@
 import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)('playwright');
 import assert from 'node:assert/strict';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 
 const base = process.argv[2] || 'http://127.0.0.1:5173';
 const out = process.argv[3] || 'ui-richiamo-output';
@@ -131,10 +131,14 @@ log('una sola GET al richiamo, nessuna POST, versione invariata');
 await dialog().getByText('Simulazione', { exact: true }).click();
 await dialog().getByText(/Simulazione iniziata alle \d{2}:\d{2}/).waitFor();
 const [csv] = await Promise.all([page.waitForEvent('download'), dialog().getByRole('button', { name: 'Scarica CSV' }).click()]);
-assert.match(csv.suggestedFilename(), /^prima-colazione-richiamo-261204-\d{4}-\d{2}-\d{2}\.csv$/);
+assert.match(csv.suggestedFilename(), /^prima-colazione-richiamo-SIMULAZIONE-261204-\d{4}-\d{2}-\d{2}\.csv$/);
+{
+  const text = readFileSync(await csv.path(), 'utf8');
+  assert.match(text.split('\r\n')[0], /^\uFEFF?"SIMULAZIONE – NON È UN RICHIAMO · inizio \d{2}:\d{2} · fine \d{2}:\d{2}"$/);
+}
 const sim = await printAndCheck('richiamo-simulazione', ['SIMULAZIONE – NON È UN RICHIAMO · inizio']);
 assert.match(sim.text, /inizio \d{2}:\d{2} · fine \d{2}:\d{2}/);
-log('simulazione stampata con inizio e fine; CSV scaricato');
+log('simulazione stampata con inizio e fine; CSV scaricato con «SIMULAZIONE» nel nome e in testa');
 await page.keyboard.press('Escape');
 await dialog().waitFor({ state: 'detached' });
 log('Esc chiude la finestra');

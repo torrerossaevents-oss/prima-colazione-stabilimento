@@ -151,6 +151,20 @@ test('CSV: BOM, punto e virgola, CRLF, celle protette, nome con lotto e giorno',
   assert.ok(lines.some(l => l.startsWith('"Rettifica"') && l.includes(`"'-3"`)), 'un numero negativo non diventa una formula');
   assert.ok(lines.at(-1)!.startsWith('"Limiti"'));
   assert.equal(recallCsvName(r), 'prima-colazione-richiamo-261204-2026-12-11.csv');
+  assert.ok(!csv.includes('SIMULAZIONE'), 'il richiamo vero non parla di simulazione');
+});
+
+test('CSV della simulazione: «SIMULAZIONE» nella riga in testa e nel nome del file', () => {
+  const f = fixture();
+  const r = recallLot({ state: f.s, lot: '261204', productId: f.p1.id, moves: movesFromAudit(f.s.audit), archiveIncluded: true, today, now: '2026-12-11T15:42:00.000Z' });
+  const simulation = { startedAt: '2026-12-11T15:30:00.000Z', endedAt: '2026-12-11T15:42:00.000Z' };
+  const csv = recallCsv(r, { simulation });
+  assert.ok(csv.startsWith('﻿"SIMULAZIONE – NON È UN RICHIAMO · inizio 16:30 · fine 16:42"\r\n"Sezione";"Codice articolo"'));
+  const lines = csv.slice(1).trimEnd().split('\r\n');
+  assert.equal(lines.filter(l => l.startsWith('"Ricevuto"')).length, 2, 'stesse righe del richiamo vero');
+  assert.equal(csv, '﻿' + lines[0] + '\r\n' + recallCsv(r).slice(1), 'solo la riga in testa in più');
+  assert.equal(recallCsvName(r, { simulation: true }), 'prima-colazione-richiamo-SIMULAZIONE-261204-2026-12-11.csv');
+  assert.equal(recallCsvName(r, { simulation: false }), 'prima-colazione-richiamo-261204-2026-12-11.csv');
 });
 
 test('pagine della stampa: ogni pagina sta nei 277 mm, i titoli non restano soli, la firma sull’ultima', () => {

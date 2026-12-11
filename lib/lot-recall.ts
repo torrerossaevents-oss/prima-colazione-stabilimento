@@ -215,12 +215,14 @@ export function simulationText(startedAt: string, endedAt: string): string {
 /* ---------- CSV ---------- */
 
 const csvCell = (v: unknown) => '"' + String(v ?? '').replaceAll('"', '""').replace(/^[=+\-@\t\r]/, "'$&") + '"';
-export function recallCsvName(r: Pick<RecallResult, 'lot' | 'generatedAt'>): string {
+/** Nome del file: in simulazione porta «SIMULAZIONE», così non si confonde con un richiamo vero. */
+export function recallCsvName(r: Pick<RecallResult, 'lot' | 'generatedAt'>, opts: { simulation?: boolean } = {}): string {
   const day = /^\d{4}-\d{2}-\d{2}$/.test(r.generatedAt) ? r.generatedAt : todayRome(r.generatedAt);
-  return `prima-colazione-richiamo-${r.lot.replace(/[^A-Za-z0-9_-]/g, '_')}-${day}.csv`;
+  return `prima-colazione-richiamo-${opts.simulation ? 'SIMULAZIONE-' : ''}${r.lot.replace(/[^A-Za-z0-9_-]/g, '_')}-${day}.csv`;
 }
-/** CSV del richiamo: ; come separatore, righe CRLF, BOM all'inizio (Excel in italiano). Una riga per voce, con la sezione. */
-export function recallCsv(r: RecallResult): string {
+/** CSV del richiamo: ; come separatore, righe CRLF, BOM all'inizio (Excel in italiano). Una riga per voce, con la sezione.
+ *  In simulazione la prima riga è «SIMULAZIONE – NON È UN RICHIAMO · inizio … · fine …», come la fascia della stampa. */
+export function recallCsv(r: RecallResult, opts: { simulation?: { startedAt: string; endedAt: string } } = {}): string {
   const head = ['Sezione', 'Codice articolo', 'Articolo', 'Lotto', 'TMC', 'Cliente', 'Codice cliente', 'Telefono', 'Email', 'Destinazione', 'Documento', 'Data', 'Quantità', 'Unità', 'Cartoni', 'Mezzo', 'Temperatura', 'Non conforme', 'Note'];
   const rows: unknown[][] = [];
   for (const it of r.items) {
@@ -233,7 +235,8 @@ export function recallCsv(r: RecallResult): string {
     rows.push([...base('Conto del lotto'), '', '', '', '', '', '', '', it.balance.diff, it.unit, '', '', '', '', balanceLine(it.balance, it.unit)]);
   }
   rows.push(['Limiti', '', '', r.lot, '', '', '', '', '', '', '', stampText(r.generatedAt), '', '', '', '', '', '', `${recallLimitsText(r)} ${fullTraceText(r.fullTraceSince)} Ordini archiviati compresi: ${r.archiveIncluded ? 'sì' : 'no'}.`]);
-  return '﻿' + [head, ...rows].map(row => row.map(csvCell).join(';')).join('\r\n') + '\r\n';
+  const top: unknown[][] = opts.simulation ? [[simulationText(opts.simulation.startedAt, opts.simulation.endedAt)]] : [];
+  return '﻿' + [...top, head, ...rows].map(row => row.map(csvCell).join(';')).join('\r\n') + '\r\n';
 }
 
 /* ---------- Pagine della stampa (A4 verticale, 190 × 277 mm): blocchi ad altezza fissa, divisi dal programma ---------- */

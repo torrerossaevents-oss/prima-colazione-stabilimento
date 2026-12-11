@@ -173,7 +173,7 @@ export function LotRecallPanel({ state, today, trial, onPrint }: { state: State;
       {result.items.map(item => <ItemCard key={result.generatedAt + item.productId} item={item} counted={counted[item.productId]} onCount={v => setCounted(c => ({ ...c, [item.productId]: v }))}/>)}
       <div className="recall-actions">
         {onPrint && <button type="button" className="button primary" onClick={() => onPrint({ result, trial, counted, printedAt: new Date().toISOString(), ...(simulation ? { simulation: { startedAt: openedAt } } : {}) })}><Printer size={17} aria-hidden="true"/>Stampa il richiamo</button>}
-        <button type="button" className="button secondary" onClick={() => download(recallCsvName(result), recallCsv(result))}><Download size={17} aria-hidden="true"/>Scarica CSV</button>
+        <button type="button" className="button secondary" onClick={() => download(recallCsvName(result, { simulation }), recallCsv(result, simulation ? { simulation: { startedAt: openedAt, endedAt: new Date().toISOString() } } : {}))}><Download size={17} aria-hidden="true"/>Scarica CSV</button>
       </div>
     </div>}
   </div>;
