@@ -1744,7 +1744,10 @@ fieldset.field > span { margin-bottom: 2px; }
 .vsheet-row-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .vsheet-row.departure { align-items: flex-end; height: 13mm; padding-bottom: 1mm; border-top: 0.8mm solid #000; font-size: 14pt; }
 .vsheet-recount { display: flex; flex-direction: column; justify-content: center; padding: 1mm 2mm; overflow: hidden; border: 0.8mm solid #000; }
-.vsheet-recount-who { overflow: hidden; font-size: 16pt; line-height: 1.2; white-space: nowrap; text-overflow: ellipsis; }
+.vsheet-recount-title { font-size: 14pt; line-height: 1.2; white-space: nowrap; }
+.vsheet-recount-who { display: flex; gap: 2mm; min-width: 0; font-size: 16pt; line-height: 1.2; white-space: nowrap; }
+.vsheet-recount-pallet { flex: none; }
+.vsheet-recount-customer { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .vsheet-epal { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6mm; }
 .vsheet-row.half { min-width: 0; font-size: 14pt; }
 /* Cartelli: due uguali su un A4, metà 190 × 131 mm (127 in prova), linea «TAGLIA QUI» da 12 mm */

@@ -172,7 +172,7 @@ test('lavoro «carico»: mezzo, schede in ordine di carico, da assegnare, ritiri
   s = act(s, { type: 'load.plan', day: TODAY, entries: [{ orderId: a, vehicleId: van, stop: 1 }, { orderId: b, vehicleId: van, stop: 2 }] });
   const job = { kind: 'carico', day: TODAY, withVehicleSheets: true, withPlacards: true } as const;
   const docs = carichiDocs(s, job, TODAY);
-  assert.deepEqual(docs.map(d => d.kind === 'load' ? `scheda ${d.sheet.customer} ${d.sheet.loadIndex} DI ${d.sheet.loadCount}` : d.kind), ['vehicle', 'scheda Bar PROVA Rossi 1 DI 2', 'scheda Market PROVA Bianchi 2 DI 2', 'scheda Cliente PROVA occasionale 1 DI 1', 'scheda Forno PROVA Verdi 1 DI 1', 'placards']);
+  assert.deepEqual(docs.map(d => d.kind === 'load' ? `scheda ${d.sheet.customer} ${d.sheet.cornerText}` : d.kind), ['vehicle', 'scheda Bar PROVA Rossi CARICO 1 DI 2', 'scheda Market PROVA Bianchi CARICO 2 DI 2', 'scheda Cliente PROVA occasionale SENZA MEZZO', 'scheda Forno PROVA Verdi RITIRO 1 DI 1', 'placards']);
   assert.deepEqual(jobOrderIds(s, job, TODAY), [b, a, f, r]);
   assert.deepEqual(jobPlans(s, job, TODAY), [{ key: `${TODAY}|${van}`, code: dayLoads(s, TODAY, TODAY).vehicles.find(x => x.vehicle.id === van)!.code }]);
   assert.deepEqual(sheetsCount(s, job, TODAY), { schede: 4, mezzi: 1, cartelli: 6, riepiloghi: 0, pagine: 11 });
@@ -188,6 +188,30 @@ test('lavoro «carico»: mezzo, schede in ordine di carico, da assegnare, ritiri
   assert.doesNotMatch(JSON.stringify(docs), /°C|temperatura|Temp\./i);
   // Una fermata già partita non si ristampa.
   assert.equal(stopPallets({ groups: [] }).length, 0);
+});
+
+test('senza mezzo e ritiri: niente «CARICO n DI m» fra clienti che non sono sullo stesso mezzo', () => {
+  // Due ordini di oggi senza mezzo (Bar 06:00, Market 07:00) e due ritiri: nessun piano di carico.
+  let s = base();
+  s = newOrder(s, '8101', [['261204', 20]], { date: TODAY });
+  s = newOrder(s, '8102', [['261206', 10]], { date: TODAY });
+  s = newOrder(s, '8103', [['261207', 5]], { date: TODAY });
+  s = act(s, { type: 'order.create', order: { customer: 'Ritiro PROVA occasionale', delivery: 'ritira', date: TODAY, lines: [{ lotId: lotId(s, '261205'), quantity: 3 }] } });
+  const docs = carichiDocs(s, { kind: 'carico', day: TODAY, withVehicleSheets: true, withPlacards: false }, TODAY);
+  const sheets = docs.flatMap(d => d.kind === 'load' ? [`${d.sheet.customer}: ${d.sheet.cornerText}`] : [d.kind]);
+  // Da assegnare nell'ordine di consegna (come nella schermata dei carichi e nell'elenco), poi i ritiri nell'ordine in
+  // cui passano i clienti, con il numero del ritiro.
+  assert.deepEqual(sheets, ['Bar PROVA Rossi: SENZA MEZZO', 'Market PROVA Bianchi: SENZA MEZZO', 'Forno PROVA Verdi: RITIRO 1 DI 2', 'Ritiro PROVA occasionale: RITIRO 2 DI 2']);
+  for (const d of docs) if (d.kind === 'load') {
+    assert.doesNotMatch(d.sheet.cornerText, /CARICO/);
+    assert.match(d.sheet.dayLine, d.sheet.stop.delivery === 'ritira' ? /RITIRA IL CLIENTE · \d DI 2$/ : /MEZZO DA ASSEGNARE$/);
+  }
+  // Con il mezzo resta «CARICO n DI m».
+  const van = vehicleId(s, 'Furgone PROVA 1');
+  const ids = s.orders.filter(o => o.delivery === 'noi').map(o => o.id);
+  s = act(s, { type: 'load.plan', day: TODAY, entries: ids.map((orderId, i) => ({ orderId, vehicleId: van, stop: i + 1 })) });
+  const onVan = carichiDocs(s, { kind: 'carico', day: TODAY, vehicleIds: [van], withVehicleSheets: false, withPlacards: false }, TODAY);
+  assert.deepEqual(onVan.map(d => d.kind === 'load' ? `${d.sheet.customer}: ${d.sheet.cornerText}` : d.kind), ['Bar PROVA Rossi: CARICO 1 DI 2', 'Market PROVA Bianchi: CARICO 2 DI 2']);
 });
 
 test('testo grande: mai sotto i minimi del design (codice 16, lotto 18, cartoni 20, «3 DI 3» 72) né sotto 14 pt', () => {

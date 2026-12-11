@@ -6,7 +6,10 @@
  * in stampa (A4 794 × 1123 px) ogni .pick-page sta nella sua altezza con almeno 3 mm liberi in fondo; niente testo sotto
  * 14 pt (12 pt solo «Stampato il»), #000 peso 400 (bianco solo nelle fasce nere); caselle di almeno 10 mm; colonne
  * entro 190 mm; nessun «°C» tranne «−18 °C»; nessuna POST e versione invariata; PDF con printBackground false; promemoria
- * per ogni ordine: dopo un'assegnazione nuova la scheda dell'ordine dice «Foglio superato: ristampa».
+ * per ogni ordine: dopo un'assegnazione nuova la scheda dell'ordine dice «Foglio superato: ristampa». Sul foglio del mezzo
+ * «PEDANA n DI m» della pedana da ricontare si vede tutto anche con un cliente dal nome lungo. Ordini › «Stampa i cartelli
+ * di oggi»: un cartello per pedana numerato da 1 a M per cliente (Market: 3), due uguali per A4 con «TAGLIA QUI», misure
+ * e PDF in bianco e nero.
  * Richiede Playwright con Chromium. Non fa parte di npm test.
  */
 import { createRequire } from 'node:module';
@@ -90,7 +93,7 @@ await page.waitForFunction(() => window.__prints === 1);
 assert.ok(await page.evaluate(() => document.body.classList.contains('printing-pick')));
 const text = await block.innerText();
 for (const c of ['FURGONE PROVA 1 · AB123CD', 'ATP FRC · SCADE 03/2027', 'PIANO ', 'CASSONE: CABINA → PORTE', 'ORDINE DI CARICO', 'PRIMA DI CARICARE', 'Cassone pulito, senza odori', 'PEDANA DA RICONTARE OGGI', 'ALLA PARTENZA',
-  'SCHEDA DI CARICO', 'CARICO 1 DI 3', 'CARICO 3 DI 3', 'SURGELATO · CONSERVARE A −18 °C', 'TOTALE 150 CARTONI · 3 PEDANE: 2 INTERE + 1 DA 42', 'DDT 128 DEL', 'EMESSO IN TEAMSYSTEM',
+  'SCHEDA DI CARICO', 'CARICO 1 DI 3', 'CARICO 3 DI 3', 'RITIRO 1 DI 1', 'SURGELATO · CONSERVARE A −18 °C', 'TOTALE 150 CARTONI · 3 PEDANE: 2 INTERE + 1 DA 42', 'DDT 128 DEL', 'EMESSO IN TEAMSYSTEM',
   'DA EMETTERE IN TEAMSYSTEM: LA MERCE NON PARTE SENZA', 'NON CARICARE', 'LOTTO 261101 · BLOCCATO', 'TMC minimo per questo cliente: dopo il', 'Vs. ordine 4500012345', 'SEGUE · ORDINE',
   'DA PRODURRE', 'RITIRA IL CLIENTE', 'SE DIVERSO, SCRIVI', 'PREPARATO DA', 'CONTROLLATO DA (2ª PERSONA)', 'Stampato il']) assert.ok(text.includes(c), `manca «${c}»`);
 assert.equal(text.replace(/−18 °C/g, '').match(/°C/g), null, 'nessuna temperatura da scrivere sulla carta');
@@ -112,11 +115,16 @@ const problems = await page.evaluate(() => {
     const bottom = Math.max(...[...p.children].map(c => c.getBoundingClientRect().bottom));
     if (pr.bottom - bottom < 3 * MM - 0.5) bad.push(`${name}: in fondo solo ${((pr.bottom - bottom) / MM).toFixed(1)} mm liberi`);
     if (Math.abs(pr.width - 190 * MM) > 1 || Math.abs(pr.height - 277 * MM) > 1) bad.push(`${name}: pagina ${(pr.width / MM).toFixed(1)} × ${(pr.height / MM).toFixed(1)} mm`);
-    p.querySelectorAll('.load-head, .load-row, .load-order, .load-final, .load-panel, .load-nc, .load-table-head, .vsheet-head, .vsheet-cassone, .vsheet-row, .vsheet-recount').forEach(b => {
+    p.querySelectorAll('.load-head, .load-row, .load-order, .load-final, .load-panel, .load-nc, .load-table-head, .vsheet-head, .vsheet-cassone, .vsheet-row, .vsheet-recount, .vsheet-recount-who').forEach(b => {
       if (b.scrollHeight > b.clientHeight + 1) bad.push(`${name}: ${b.className} trabocca in altezza (${b.scrollHeight} > ${b.clientHeight})`);
     });
     p.querySelectorAll('.load-big, .placard-number, .load-th').forEach(b => { if (b.scrollWidth > b.clientWidth + 1) bad.push(`${name}: «${b.textContent}» esce dalla colonna`); });
     p.querySelectorAll('.load-row, .load-table-head').forEach(r => { const rr = r.getBoundingClientRect(); if (rr.right - pr.left > 190 * MM + 1) bad.push(`${name}: riga larga ${((rr.right - pr.left) / MM).toFixed(1)} mm`); });
+    // Pedana da ricontare: «PEDANA n DI m» si vede tutto, dentro il riquadro; si accorcia solo il nome del cliente.
+    p.querySelectorAll('.vsheet-recount-pallet').forEach(b => {
+      const r = b.getBoundingClientRect(); const box = b.closest('.vsheet-recount').getBoundingClientRect();
+      if (!/^PEDANA \d+ DI \d+$/.test(b.textContent) || b.scrollWidth > b.clientWidth + 1 || r.right > box.right + 0.5 || r.width < 1) bad.push(`${name}: «${b.textContent}» della pedana da ricontare non si vede tutto`);
+    });
     p.querySelectorAll('.load-box').forEach(b => { const r = b.getBoundingClientRect(); if (r.width < 10 * MM - 0.5 || r.height < 10 * MM - 0.5) bad.push(`${name}: casella ${(r.width / MM).toFixed(1)} × ${(r.height / MM).toFixed(1)} mm`); });
   });
   // Testo: niente sotto 14 pt (12 pt solo «Stampato il»), nero 400; bianco solo nelle fasce nere.
@@ -137,6 +145,17 @@ const problems = await page.evaluate(() => {
 });
 assert.deepEqual(problems.bad, [], 'misure della stampa');
 log(`misure in stampa: pagine nella loro altezza con 3 mm liberi, niente sotto 14 pt, caselle ≥ 10 mm, colonne ${problems.cols} mm`);
+// Pedana da ricontare con il cliente dal nome più lungo possibile: il numero resta tutto visibile.
+const longRecount = await page.evaluate(() => {
+  const who = document.querySelector('.vsheet-recount-who'); if (!who) return 'manca la pedana da ricontare';
+  const customer = who.querySelector('.vsheet-recount-customer'); const pallet = who.querySelector('.vsheet-recount-pallet');
+  const old = customer.textContent; customer.textContent = '· SUPER PROVA GDO CON UN NOME MOLTO LUNGO E ANCORA PIÙ LUNGO DI COSÌ';
+  const pr = pallet.getBoundingClientRect(); const wr = who.getBoundingClientRect();
+  const res = { pallet: pallet.textContent, visible: pallet.scrollWidth <= pallet.clientWidth + 1 && pr.right <= wr.right + 0.5, cut: customer.scrollWidth > customer.clientWidth };
+  customer.textContent = old; return res;
+});
+assert.deepEqual(longRecount.visible && longRecount.cut, true, `pedana da ricontare con il nome lungo: ${JSON.stringify(longRecount)}`);
+log(`pedana da ricontare: «${longRecount.pallet}» tutta visibile anche con un cliente lunghissimo (si accorcia solo il nome)`);
 const shots = page.locator('.pick-print .pick-page');
 for (let i = 0; i < await shots.count(); i++) await shots.nth(i).screenshot({ path: `${out}/carico-pagina-${i + 1}.png` });
 await page.pdf({ path: `${out}/carico-senza-sfondo.pdf`, preferCSSPageSize: true, printBackground: false });
@@ -147,6 +166,67 @@ assert.ok(!(await page.evaluate(() => document.body.classList.contains('printing
 assert.equal(requests.slice(before).filter(r => r.method === 'POST').length, 0, 'la stampa non manda POST');
 assert.equal((await api()).version, seeded, 'versione del server invariata');
 log('PDF in bianco e nero salvato; nessuna POST; blocco di stampa tolto dopo la stampa');
+
+// Cartelli: Ordini › «Stampa i cartelli delle pedane di oggi», solo cartelli, due uguali per A4 con «TAGLIA QUI».
+const placardButton = page.getByRole('button', { name: 'Stampa i cartelli delle pedane di oggi' });
+await placardButton.waitFor();
+await page.evaluate(() => { window.__prints = 0; });
+const beforePlacards = requests.length;
+await placardButton.click();
+const placardBlock = page.locator('.pick-print[data-kind=carichi-cartelli]');
+await placardBlock.waitFor({ state: 'attached' });
+await page.waitForFunction(() => window.__prints === 1);
+const placardLabels = await page.$$eval('.pick-print .pick-page', ps => ps.map(p => [p.className, p.getAttribute('aria-label')]));
+assert.ok(placardLabels.length > 0 && placardLabels.every(([c]) => /\bplacard-page\b/.test(c)), 'solo pagine di cartelli');
+const byCustomer = new Map();
+for (const [, label] of placardLabels) {
+  const m = /^Cartello (.+), pedana (\d+) DI (\d+)$/.exec(label); assert.ok(m, `etichetta del cartello: ${label}`);
+  const list = byCustomer.get(m[1]) ?? []; list.push([Number(m[2]), Number(m[3])]); byCustomer.set(m[1], list);
+}
+for (const [who, list] of byCustomer) assert.deepEqual(list, list.map((_, i) => [i + 1, list.length]), `${who}: cartelli da 1 a M`);
+assert.equal(byCustomer.get('Market PROVA Bianchi')?.length, 3, 'Market: 150 cartoni 9 × 6, i cartelli sono 3');
+assert.deepEqual([...byCustomer.keys()], ['Super PROVA GDO con un nome molto lungo', 'Bar PROVA Rossi', 'Market PROVA Bianchi', 'Forno PROVA Verdi'], 'cartelli nell’ordine di carico');
+const placardText = await placardBlock.innerText();
+for (const c of ['PEDANA', '1 DI 3', '3 DI 3', 'INTERA · 54 CARTONI', 'RITIRA IL CLIENTE', 'FERMATA 1 DI 3', 'TAGLIA QUI']) assert.ok(placardText.includes(c), `manca «${c}» sui cartelli`);
+assert.equal(placardText.replace(/−18 °C/g, '').match(/°C/g), null, 'nessuna temperatura sui cartelli');
+await page.setViewportSize({ width: 794, height: 1123 }); await page.emulateMedia({ media: 'print' });
+const placardProblems = await page.evaluate(() => {
+  const MM = 96 / 25.4; const bad = []; let used = 0;
+  document.querySelectorAll('.pick-print .placard-page').forEach((p, i) => {
+    const pr = p.getBoundingClientRect(); const name = `${p.getAttribute('aria-label')} (${i + 1})`;
+    if (Math.abs(pr.width - 190 * MM) > 1 || Math.abs(pr.height - 277 * MM) > 1) bad.push(`${name}: pagina ${(pr.width / MM).toFixed(1)} × ${(pr.height / MM).toFixed(1)} mm`);
+    if (p.scrollHeight > p.clientHeight + 1) bad.push(`${name}: ${p.scrollHeight} > ${p.clientHeight}`);
+    const bottom = Math.max(...[...p.children].map(c => c.getBoundingClientRect().bottom));
+    if (pr.bottom - bottom < 3 * MM - 0.5) bad.push(`${name}: in fondo solo ${((pr.bottom - bottom) / MM).toFixed(1)} mm liberi`);
+    used = Math.max(used, (bottom - pr.top) / MM);
+    const halves = [...p.querySelectorAll(':scope > .placard')];
+    if (halves.length !== 2 || halves[0].innerText !== halves[1].innerText) bad.push(`${name}: non due cartelli uguali`);
+    const cut = p.querySelector(':scope > .placard-cut');
+    if (!cut || !/^TAGLIA QUI/.test(cut.textContent) || cut.previousElementSibling !== halves[0] || cut.nextElementSibling !== halves[1]) bad.push(`${name}: manca «TAGLIA QUI» fra i due cartelli`);
+    // «3 DI 3» ha l'interlinea 0,85: lo spazio vuoto sopra e sotto le cifre esce dalla riga, le cifre no (si controlla la posizione).
+    p.querySelectorAll('.placard, .placard-top, .placard-body').forEach(b => { if (b.scrollHeight > b.clientHeight + 1) bad.push(`${name}: ${b.className} trabocca in altezza`); });
+    p.querySelectorAll('.placard-number').forEach(b => { const r = b.getBoundingClientRect(); const box = b.closest('.placard').getBoundingClientRect(); if (r.top < box.top || r.bottom > box.bottom) bad.push(`${name}: «${b.textContent}» esce dal cartello in altezza`); });
+    p.querySelectorAll('.placard-number').forEach(b => { if (b.scrollWidth > b.clientWidth + 1 || !/^\d+ DI \d+$/.test(b.textContent)) bad.push(`${name}: «${b.textContent}» esce dal cartello`); });
+  });
+  const walker = document.createTreeWalker(document.querySelector('.pick-print'), NodeFilter.SHOW_TEXT); const seen = new Set();
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const el = n.parentElement; if (!n.textContent.trim() || seen.has(el) || el.closest('svg')) continue; seen.add(el);
+    const st = getComputedStyle(el); const pt = parseFloat(st.fontSize) * 0.75;
+    if (pt < 14 - 0.01) bad.push(`testo a ${pt} pt: «${n.textContent.trim().slice(0, 40)}»`);
+    if (st.color !== 'rgb(0, 0, 0)' || st.fontWeight !== '400') bad.push(`colore o peso: «${n.textContent.trim().slice(0, 40)}» ${st.color} ${st.fontWeight}`);
+  }
+  return { bad, used: used.toFixed(1) };
+});
+assert.deepEqual(placardProblems.bad, [], 'misure dei cartelli');
+const placardShots = page.locator('.pick-print .placard-page');
+for (let i = 0; i < Math.min(2, await placardShots.count()); i++) await placardShots.nth(i).screenshot({ path: `${out}/cartelli-pagina-${i + 1}.png` });
+await page.pdf({ path: `${out}/cartelli-senza-sfondo.pdf`, preferCSSPageSize: true, printBackground: false });
+await page.emulateMedia({ media: 'screen' }); await page.setViewportSize({ width: 1440, height: 900 });
+await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+await placardBlock.waitFor({ state: 'detached' });
+assert.equal(requests.slice(beforePlacards).filter(r => r.method === 'POST').length, 0, 'i cartelli non mandano POST');
+assert.equal((await api()).version, seeded, 'versione del server invariata dopo i cartelli');
+log(`cartelli: ${placardLabels.length} pagine A4 (${[...byCustomer].map(([w, l]) => `${w.split(' ')[0]} ${l.length}`).join(', ')}), due uguali per foglio con «TAGLIA QUI», ${placardProblems.used} mm su 277, niente sotto 14 pt, PDF in bianco e nero`);
 
 // Promemoria: ogni ordine stampato ha il foglio «mandato in stampa»; un piano per il mezzo.
 const plans = await page.evaluate(() => JSON.parse(localStorage.getItem('prima-colazione-piani-stampati') || '{}'));

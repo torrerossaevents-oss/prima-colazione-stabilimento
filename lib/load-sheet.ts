@@ -233,6 +233,8 @@ export const estimateMm = (em: number, pt: number) => em * pt * MM_PER_PT;
 export type LoadDoc = { emitted: boolean; lines: string[]; ddt?: string; kind: DocKind };
 export type LoadSheet = {
   stop: Stop; day: string; customer: string; customerCode?: string; loadIndex: number; loadCount: number;
+  /** Riquadro in alto a destra: «CARICO n DI m» solo sul mezzo; «SENZA MEZZO» o «RITIRO n DI m» (ordine dei ritiri). */
+  cornerText: string;
   deliveryText: string; dayLine: string; residualLine?: string; blocks: LoadBlock[]; nc: string[];
   pallets: StopPallet[]; totalText: string; doc: LoadDoc; vehicleLines: string[]; epalExpected: number; epalNote?: string; pages: LoadPage[];
 };
@@ -284,8 +286,10 @@ export function loadSheet(state: State, stop: Stop, day: string, opts: { vehicle
     vehicleLines.push(after ? `Carica dopo: ${upper(after.customer)}` : 'È l’ultimo: vicino alle porte.');
   }
   const epal = stop.epal ?? 0;
+  // «CARICO n DI m» vale solo fra le fermate dello stesso mezzo: senza mezzo o per chi ritira non c'è un ordine di carico.
+  const cornerText = stop.delivery === 'ritira' ? `RITIRO ${stop.index} DI ${stop.loadCount}` : v ? `CARICO ${stop.loadIndex} DI ${stop.loadCount}` : 'SENZA MEZZO';
   return {
-    stop, day, customer: stop.customer, ...(stop.customerCode ? { customerCode: stop.customerCode } : {}), loadIndex: stop.loadIndex, loadCount: stop.loadCount,
+    stop, day, customer: stop.customer, ...(stop.customerCode ? { customerCode: stop.customerCode } : {}), loadIndex: stop.loadIndex, loadCount: stop.loadCount, cornerText,
     deliveryText: stop.delivery === 'ritira' ? 'RITIRA IL CLIENTE' : `CONSEGNIAMO NOI${stop.address ? ` – ${stop.address}` : ''}`,
     dayLine: `${dayText(day)} · ${where}`,
     ...(residualLine(state, stop, day) ? { residualLine: residualLine(state, stop, day) } : {}),
@@ -381,7 +385,7 @@ export function packBlocks<T>(blocks: { h: number; item: T }[], first: number, n
   return pages;
 }
 
-export const VSHEET_MM = { head: 30, cassone: 42, title: 8, row: 11, checks: 19, recount: 22, departure: 13 } as const;
+export const VSHEET_MM = { head: 30, cassone: 42, title: 8, row: 11, checks: 19, recount: 28, departure: 13 } as const;
 export type VehicleBlock = { kind: 'cassone' } | { kind: 'title'; text: string } | { kind: 'load'; row: number } | { kind: 'checks' } | { kind: 'recount' } | { kind: 'departure' } | { kind: 'epal'; customers: string[] };
 /** Pagine del foglio del mezzo (di solito una; con tanti clienti le righe continuano). */
 export function vehicleSheetPages(sheet: VehicleSheet, opts: { trial?: boolean } = {}): VehicleBlock[][] {
@@ -478,12 +482,16 @@ export type CarichiDoc =
   | { kind: 'bolla'; draft: BollaDraft; pages: number[][] }
   | { kind: 'elenco'; rows: AdminRow[]; pages: number[][] };
 
-/** Fermate da stampare del lavoro, ognuna con il suo mezzo (solo quelle con qualcosa ancora da caricare). */
+/**
+ * Fermate da stampare del lavoro, ognuna con il suo mezzo (solo quelle con qualcosa ancora da caricare): i mezzi in
+ * ordine di carico; poi le fermate senza mezzo nell'ordine di consegna (come nella schermata dei carichi e nell'elenco);
+ * poi i ritiri nell'ordine in cui passano i clienti («RITIRO 1 DI 2» prima di «RITIRO 2 DI 2»).
+ */
 function jobStops(loads: DayLoads, job: { vehicleIds?: string[]; stopKeys?: string[] }): { stop: Stop; vehicle?: VehicleLoad }[] {
   const keep = (s: Stop) => (!job.stopKeys || job.stopKeys.includes(s.key)) && s.groups.some(g => !g.departed);
   const out: { stop: Stop; vehicle?: VehicleLoad }[] = [];
   for (const v of loads.vehicles) if (!job.vehicleIds || job.vehicleIds.includes(v.vehicle.id)) for (const s of v.loadOrder) if (keep(s)) out.push({ stop: s, vehicle: v });
-  if (!job.vehicleIds) { for (const s of loads.unassigned) if (keep(s)) out.push({ stop: s }); for (const s of [...loads.pickups].reverse()) if (keep(s)) out.push({ stop: s }); }
+  if (!job.vehicleIds) { for (const s of loads.unassigned) if (keep(s)) out.push({ stop: s }); for (const s of loads.pickups) if (keep(s)) out.push({ stop: s }); }
   return out;
 }
 

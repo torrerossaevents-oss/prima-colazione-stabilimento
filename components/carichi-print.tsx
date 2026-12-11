@@ -70,7 +70,7 @@ function LoadPages({ state, sheet, printedAt, trial }: { state: State; sheet: Lo
       ? <header className="load-head" style={mm(HEAD_FIRST_MM)}>
         <div className="load-head-top">
           <div className="load-who"><p className="load-customer">{sheet.customer}</p><p className="load-kind">SCHEDA DI CARICO{sheet.customerCode ? ` · CLIENTE ${sheet.customerCode}` : ''}</p></div>
-          <p className="load-carico">CARICO {sheet.loadIndex} DI {sheet.loadCount}</p>
+          <p className="load-carico">{sheet.cornerText}</p>
         </div>
         <p className="load-delivery">{sheet.deliveryText}</p>
         <p className="load-day">{sheet.dayLine}</p>
@@ -79,7 +79,7 @@ function LoadPages({ state, sheet, printedAt, trial }: { state: State; sheet: Lo
         <p className="load-stamp">{stampText(pi)}</p>
       </header>
       : <header className="load-head next" style={mm(HEAD_NEXT_MM)}>
-        <div className="load-head-top"><p className="load-customer next">{sheet.customer}</p><p className="load-carico next">CARICO {sheet.loadIndex} DI {sheet.loadCount}</p></div>
+        <div className="load-head-top"><p className="load-customer next">{sheet.customer}</p><p className="load-carico next">{sheet.cornerText}</p></div>
         <p className="load-stamp">SCHEDA DI CARICO · {stampText(pi)}</p>
       </header>}
     {page.first && <p className="load-fixed" style={mm(FIXED_MM)}>{LOAD_FIXED_LINE}</p>}
@@ -168,7 +168,9 @@ function VehiclePages({ sheet, pages, printedAt, trial }: { sheet: VehicleSheet;
       <p className="vsheet-row"><Box label="Cassone pulito"/><span>Cassone pulito, senza odori</span><Box label="ATP valido"/><span>{sheet.atp.expired ? 'ATP SCADUTO: non caricare surgelati' : `${sheet.atp.text}: valido`}</span></p>
     </div>;
     if (b.kind === 'recount') return <div key={key} className="vsheet-recount" style={mm(VSHEET_MM.recount)}>
-      <p className="vsheet-recount-who">PEDANA DA RICONTARE OGGI: {sheet.recount!.customer.toLocaleUpperCase('it')} · PEDANA {sheet.recount!.number} DI {sheet.recount!.count}</p>
+      <p className="vsheet-recount-title">PEDANA DA RICONTARE OGGI</p>
+      {/* Prima il numero della pedana, che non si taglia mai; il nome del cliente, se è lungo, finisce con «…». */}
+      <p className="vsheet-recount-who"><span className="vsheet-recount-pallet">PEDANA {sheet.recount!.number} DI {sheet.recount!.count}</span><span className="vsheet-recount-customer">· {sheet.recount!.customer.toLocaleUpperCase('it')}</span></p>
       <p className="vsheet-row">→ cartoni contati <Box label="cartoni contati"/> (devono essere {sheet.recount!.cartons})</p>
     </div>;
     if (b.kind === 'departure') return <p key={key} className="vsheet-row departure" style={mm(VSHEET_MM.departure)}>ALLA PARTENZA: ora<Line w={18} label="ora"/>firma magazziniere<Line label="firma magazziniere"/>firma autista<Line label="firma autista"/></p>;
