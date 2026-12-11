@@ -65,7 +65,7 @@ Le scrive il pezzo 2.
 
 ## Interruttori (Configurazione › Carichi e documenti, spenti di base)
 
-File per Easyfatt · Codici dei clienti verificati.
+File per Easyfatt · Codici dei clienti verificati. Dal 11/12/2026 (Teo: niente temperatura da inserire, il documento emesso serve sempre prima della partenza) i controlli del freddo e il numero obbligatorio non si mostrano più: restano nei tipi, facoltativi, e non si scrivono.
 
 ## Domande ancora aperte
 
@@ -91,7 +91,12 @@ In costruzione.
 
 ### 4. Mezzi, impostazioni e spazio dei dati
 
-In costruzione.
+Fatto l'11/12/2026. In Configurazione › Carichi e documenti (`components/carichi-settings.tsx`, conti in `lib/vehicles-view.ts`):
+- **Mezzi:** tabella con nome, targa, posti pedana, chip dell'ATP (valido, scade fra N giorni, scaduto, scadenza da scrivere) e stato; finestra con nome, targa, posti, classe ATP (FRC già scritto), numero dell'attestato, scadenza (mese e anno) e note. Un mezzo si disattiva e si riattiva, non si cancella. Una targa doppia è rifiutata con il messaggio del dominio.
+- **Impostazioni dei carichi:** documento per chi ritira (di base fattura accompagnatoria), causale, note in fondo alla bolla, valore di un'EPAL, data da cui tutte le uscite passano dal gestionale, i 2 interruttori spenti di base. Un solo salvataggio `carichi.update` con le sole chiavi cambiate; `requireColdChecks` e `requireDocNumber` non si mostrano e non si mandano mai.
+- **Spazio dei dati operativi:** barra e testo («0,8 MB su 2 MB»), ambra da 1,2 MB, rossa da 1,6 MB; scelta dei giorni degli ordini chiusi (30, 21, 14, 10, 7). In prova lo spazio non si misura. Nessuna lettura nuova: il peso arriva con la lettura che c'è già.
+- **Da fare adesso:** ATP di un mezzo attivo scaduto (rosso), entro 30 giorni (ambra), entro 60 giorni (blu), con «Apri i mezzi»; dati operativi da 1,2 MB in su, con «Apri».
+- Il laboratorio vede mezzi e impostazioni in sola lettura.
 
 ### 5. Richiamo di un lotto
 

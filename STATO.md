@@ -739,3 +739,10 @@ In costruzione.
 2. Poi, se Teo lo conferma, solo ciò che è ancora aperto (F12): indirizzi del LOGO! e dell'etichettatrice prenotati nel router; catalogo dall'Excel del gestionale contabile.
 3. Nuove pubblicazioni: Actions → «Pubblica su Cloudflare» → Run workflow dal `main`, dopo «Controlli» verde sullo stesso commit e dopo un backup. **Subito dopo la pubblicazione, ricaricare tutte le pagine aperte (PC ufficio, iPad linea, telefoni).** Dalla versione con il controllo della versione (PR 51) una pagina non ricaricata mostra «Pagina non aggiornata: ricarica (F5)» e non salva; le pagine aperte prima di quella pubblicazione non hanno ancora il controllo, quindi la prima volta vanno ricaricate a mano. Finché l'ambiente «cloudflare» in GitHub non ammette solo `main` (F19), il limite al ramo sta solo nel file del flusso del ramo scelto.
 4. Carichi: onda 1 (base, anagrafiche, mezzi, richiamo), onda 2 (regole, stampe, partenza, file), onda 3 (schermata). Prima della prova vera: prova del righello sulla stampante dell'ufficio, saldi EPAL iniziali firmati, mezzi con l'ATP, domande all'amministrazione (docs/CARICHI.md).
+
+## Carichi 4/9 · Mezzi, impostazioni e spazio dei dati (11/12/2026)
+
+### 4. Mezzi, impostazioni e spazio dei dati (pezzo mezzi-impostazioni)
+- **Configurazione › Carichi e documenti:** mezzi (targa, posti, ATP con scadenza mese/anno), impostazioni (documento per chi ritira, causale, note in bolla, valore EPAL, da quando tutte le uscite passano dal gestionale), interruttori spenti di base (file Easyfatt, codici cliente verificati), spazio dei dati con la valvola dei giorni.
+- **Da fare adesso:** ATP a 60 e 30 giorni o scaduto; dati oltre 1,2 MB.
+- **Prove:** vehicles-view, ui/carichi-mezzi.
