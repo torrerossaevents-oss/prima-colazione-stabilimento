@@ -16,12 +16,13 @@ Vale per `GET` e `POST /api/devices/production`.
 | 503 | Archivio (D1) non disponibile mentre il server controlla il token | Come gli altri 5xx: nessun «token rifiutato», riprende da solo quando l'archivio torna (dettagli sotto) |
 
 **Con un 503 il ponte 1.4.6, senza modifiche:**
-- ripete la `GET` a ogni ciclo (`intervals.syncMs`, 10 s nei modelli di configurazione);
+- ripete la `GET` ogni `intervals.syncMs` (10 s nei modelli);
 - manda il heartbeat ogni `intervals.heartbeatMs` (30 s nei modelli), sempre l'ultimo, senza attesa crescente;
-- ritenta gli eventi in coda (per esempio una chiusura) con lo stesso `eventId` e l'attesa crescente `retry.baseMs`…`retry.maxMs` (nei modelli da 5 s a 5 minuti);
+- ritenta gli eventi in coda (per esempio una chiusura) con lo stesso `eventId` e l'attesa crescente `retry.baseMs`…`retry.maxMs` (nei modelli da 5 s a 5 minuti; `backoffMs` in `bridge/core/transmitter.mjs`). A ogni tentativo non riuscito scrive un AVVISO «Invio … non confermato (HTTP 503): nuovo tentativo con lo stesso identificativo dopo … s» (`flush`);
+- quando l'archivio torna, una chiusura già in coda può aspettare ancora fino a `retry.maxMs` (5 minuti nei modelli): parte solo all'ora del suo prossimo tentativo (`dueEvents`). La riga «Gestionale di nuovo raggiungibile: invio della coda ripreso.» (`bridge/core/service.mjs`, `#sync`) compare alla prima `GET` riuscita, quindi prima dell'invio vero;
 - sul PC scrive l'ALLARME «Internet o gestionale non raggiungibile (risposta 503)», e STATO-PONTE dice «Gestionale raggiungibile: no … errore: risposta». La rete funziona: è l'archivio del gestionale che non risponde.
 
-**Prima dell'11/12/2026.** Un errore dell'archivio durante il controllo del token dava 401. Il ponte 1.4.6 si fermava fino al riavvio del servizio (`bridge/core/transmitter.mjs`, `#pauseForAuth`).
+**Prima della pubblicazione di G1-1 (PR 58).** Un errore dell'archivio durante il controllo del token dava 401. Il ponte 1.4.6 si fermava fino al riavvio del servizio (`bridge/core/transmitter.mjs`, `#pauseForAuth`).
 
 **Cosa resta uguale:**
 - un token mancante o fuori formato riceve 401 senza leggere l'archivio, anche durante un errore di D1;
@@ -58,12 +59,14 @@ Il server li calcola leggendo la riga salvata prima: una lettura D1 in più per 
 
 | Campo | Tipo | Significato |
 | --- | --- | --- |
-| `hookedAt` | ora del server, oppure `null` | Ora del primo heartbeat salvato con l'attuale `session.id`: da quando il ponte è agganciato a quella lavorazione. `null` se `session` è `null`. Riparte quando cambia la lavorazione. Al primo heartbeat dopo la pubblicazione vale l'ora di quel heartbeat, anche se la lavorazione era già agganciata. |
+| `hookedAt` | ora del server, oppure `null` | Ora del primo heartbeat salvato con l'attuale `session.id`: da quando il ponte è agganciato a quella lavorazione. Arriva con quel heartbeat, quindi fino a un intervallo di heartbeat dopo l'aggancio vero (6 s con la configurazione della linea; il server ne salva al massimo uno ogni 5 s). `null` se `session` è `null`. Riparte quando cambia la lavorazione. Al primo heartbeat dopo la pubblicazione vale l'ora di quel heartbeat, anche se la lavorazione era già agganciata. |
 | `cartonsChangedAt` | ora del server | Ora del primo heartbeat salvato con `session.id` o `session.cartons` diversi da quelli salvati prima (anche quando la lavorazione si chiude e `session` diventa `null`). Con la stessa lavorazione e lo stesso numero, o ancora senza lavorazione, resta uguale. Al primo heartbeat dopo la pubblicazione vale l'ora di quel heartbeat. |
 
 Se la riga salvata prima non si legge (testo rovinato), il heartbeat si salva lo stesso e i due campi partono dall'ora di quel heartbeat.
 
 L'avviso «numero fermo» (G1-3) conta dal più tardi fra `hookedAt` e `cartonsChangedAt`.
+
+**Più dispositivi.** Il dato dal vivo mostra la riga del dispositivo con il segnale più recente. Gli avvisi della Linea (G1-3) leggono `hookedAt` e `cartonsChangedAt` come ore della lavorazione aperta solo se `sessionId` è quella lavorazione (riga verde dell'aggancio, numero fermo). Con `sessionId` `null`, `cartonsChangedAt` è l'ora in cui il ponte ha lasciato la lavorazione che seguiva: l'avviso d'aggancio la usa solo se è più recente dell'avvio. Con un `sessionId` diverso non li usa. Gli avvisi valgono per un solo ponte per linea.
 
 ### Mandati dal ponte nuovo (dal ponte 1.4.8, G1-4)
 
@@ -76,10 +79,17 @@ L'avviso «numero fermo» (G1-3) conta dal più tardi fra `hookedAt` e `cartonsC
 | `unattributed` | `{ count: intero, firstAt: ora o null, lastAt: ora o null }` | Cartoni passati senza una lavorazione agganciata: il numero, il primo e l'ultimo |
 | `anom` | `{ total: intero, atFollow: intero o null }` | Contatore ANOM del LOGO! (registro 5): ora e all'aggancio. Spento finché manca la chiave in `ponte.local.json` (G1-5, OK di Teo) |
 | `lastClose` | `{ sessionId: stringa ≤ 80, anomDelta: intero o null, waitedMs: intero o null }` | Ultima chiusura: ANOM in più durante la lavorazione, attesa del CHIUDI in millisecondi |
-| `clockSkewMs` | intero, anche negativo, tra −86 400 000 e 86 400 000 | Scarto misurato dal ponte: ora del ponte − ora del server (dal `serverTime` della GET) |
+| `clockSkewMs` | intero, anche negativo, tra −86 400 000 e 86 400 000. La capability che lo dichiara si chiama `clockSkew` | Scarto misurato dal ponte: ora del PC del ponte − ora del server (dal `serverTime` della GET). Solo per diagnosi: vedi «Orologio» |
 | `bridgeStartedAt` | ora | Ora di partenza del processo del ponte (gruppo etichetta) |
 
 Il dato dal vivo restituisce `plc.sensors` e `plc.total` come `sensors` e `total`.
+
+### Orologio: ore del ponte nuovo e durate
+L'orologio del PC del reparto è tornato indietro più volte. Un'ora presa così com'è dal PC farebbe cambiare colore agli avvisi a caso. Per questo:
+- **Ore in ora del server.** Dal ponte 1.4.8 le ore del contratto 1.2 che il ponte manda sono già in ora del server: ora del PC più lo scarto misurato sul `serverTime` dell'ultima `GET`. Sono `closePending.since`, `plc.sensors.a.since`, `plc.sensors.b.since`, `unattributed.firstAt`, `unattributed.lastAt` e `bridgeStartedAt`. Le etichette fanno già così: `bridge/core/printer.mjs`, `offer`, calcola `skewMs` = `serverTime` − ora del PC.
+- **Durate con un orologio che non torna indietro.** Le durate, per esempio l'attesa del CHIUDI `lastClose.waitedMs` o i sensori liberi e stabili, il ponte le misura con un orologio monotono. Mai con la differenza fra due ore del PC.
+- **`clockSkewMs` solo per diagnosi.** Né la pagina né il server lo usano per correggere le ore.
+- **Età calcolata dalla pagina.** La pagina calcola «da quanto tempo» sempre come ora del server − ora del campo. L'ora del server è il `serverTime` dell'ultima lettura più il tempo passato da allora. La pagina non usa mai l'orologio dell'iPad o del PC per un'età.
 
 ### Annunciati, arrivano dopo (non in G1-2)
 - **`stateKey` e «sveglia» (gruppo tempo reale, G2):**
