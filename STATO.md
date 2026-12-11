@@ -679,7 +679,7 @@ Pubblicazione solo dopo il primo giorno di produzione con d2c993d (mercoledì 09
 
 ## Carichi: dall'ordine alla bolla (11/12/2026)
 
-Richiesta di Teo del 10/12/2026 (fascicolo «ordini, magazzino, pedane, DDT»), decisioni D1–D11; «fai tutto tu» per il resto. Teo, 10/12/2026: «appena finisci e finisce l'altra sessione pubblicate direttamente la nuova versione e dillo pure all'altra. senza il mio ok. pubblicate direttamente». Pubblicazione in 3 onde, a linea ferma, dopo backup e accordo con il PC reparto.
+Richiesta di Teo del 10/12/2026 (fascicolo «ordini, magazzino, pedane, DDT»), decisioni D1–D11; «fai tutto tu» per il resto. Unione e pubblicazione solo con l'OK di Teo, chiesto prima di ogni onda. Pubblicazione in 3 onde, a linea ferma, dopo backup e accordo con il PC reparto.
 
 ### 1. Base dei dati (pezzo base-dati)
 Decisioni di Teo del 10/12/2026 (D1 pedane per articolo, D8 surgelati, D9 EPAL a rendere, D10 mezzi propri, D11 GDO) e «fai tutto tu» della squadra.
