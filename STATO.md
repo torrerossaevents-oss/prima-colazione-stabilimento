@@ -765,3 +765,20 @@ Decisione di Teo dell'11/12/2026: «metti il configuratore di pedane quando fai 
 - **Schermata e stampa:** Ctrl K › «Richiamo di un lotto»; chi l'ha ricevuto (con telefono), giacenza, ordini aperti, lavorazioni, altri movimenti, conto del lotto, conta in cella, simulazione con ora di inizio e fine; CSV.
 - **Prove:** lot-recall, recall-api, ui/carichi-richiamo (tempi nel testo della PR).
 - **Misure (anno finto di 7.300 ordini archiviati, motore d1 di prova):** circa 66.000 righe lette per ricerca (ordini archiviati circa 36.700, storico circa 29.600: si scorre tutto l'archivio con json_each, senza indice), oltre la soglia di circa 50.000 della NOTA V2 e in crescita con gli anni; CPU del Worker da circa 2 a 9 ms su questo PC (9 ms con tutti i test in corsa), vicina al limite di 10 ms del piano gratuito, con uno stato caldo di prova quasi vuoto. Proposta, come lavoro a parte: filtro per data o tabella indice lotto → ordine (migrazione additiva).
+
+## Carichi 2/9 · Regole dei carichi (11/12/2026)
+
+### 2. Regole dei carichi (pezzo regole-carichi)
+Decisioni di Teo dell'11/12/2026: «la temperatura da inserire la puoi togliere»; «il DDT deve passare tutti i dati a teamsystem… l'amministratore fa come revisore e la manda. da li si scarica il magazzino e segna la partenza».
+- **Flusso TeamSystem:**
+  - pronto → «Passa a TeamSystem» (ts.send) → emissione in TeamSystem → numero e data nel gestionale (ts.issue, dal file esportato da Easyfatt o a mano) → partenza: solo allora lo scarico.
+  - Se il pronto cambia dopo l'emissione, la partenza è bloccata finché l'amministrazione non conferma.
+  - Nessuna partenza «da numerare».
+- **Dominio:**
+  - load.plan (giorno, mezzo, fermata); pronto con le pedane; partenza con il documento emesso.
+  - Doppioni bloccati per serie + anno + numero, con l'indice nello stato e mai con letture dell'archivio.
+  - Pedane, EPAL e mezzo una volta per documento; saldo EPAL; ATP.
+  - Azioni: order.docFix, order.swapLot, order.fixShippedLot, epal.return, epal.adjust, ts.send, ts.issue, ts.cancel.
+- **Calcoli:** lib/day-loads.ts, lib/bolla.ts, lib/ts-flow.ts (stato del documento e controllo di fine giornata).
+- **Regola per tornare indietro:** il codice di prima accetta gli stati nuovi ma ignora order.ts: nel frattempo le uscite si registrano con il riferimento libero; dopo la ripubblicazione si usa «Correggi documento» per quelle uscite.
+- **Prove:** carichi-teamsystem, carichi-partenza, carichi-piano, carichi-epal-lotti, ts-flow, day-loads, bolla, carichi-archivio-api.

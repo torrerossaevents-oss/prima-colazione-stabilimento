@@ -200,7 +200,7 @@ test('permessi: il laboratorio fa piano, EPAL rese e lotto preso diverso; il res
   }
   assert.equal(auditGroupOf('epal.adjust'), 'corrections'); assert.equal(auditGroupOf('epal.return'), 'orders'); assert.equal(auditGroupOf('load.plan'), 'orders');
   assert.equal(auditGroupOf('order.docFix'), 'corrections');
-  assert.throws(() => act(initialState(), { type: 'load.plan', day: '2026-12-10', entries: [] }), /Operazione non riconosciuta/, 'regole del pezzo 2 non ancora attive');
+  assert.throws(() => act(initialState(), { type: 'load.plan', day: '2026-12-10', entries: [] }), /Piano di carico non valido\./, 'regole del pezzo 2 attive (11/12/2026): un piano vuoto è rifiutato');
 });
 
 test('validateState: lo stato di prima va bene; forme sbagliate dei campi nuovi rifiutate', () => {
