@@ -11,8 +11,8 @@ Regole verificate da `tests/catalog-io.test.ts` (parser in `lib/catalog-io.ts`, 
 ### Formati e colonne
 
 - Importazione da Excel `.xlsx` e CSV, con anteprima e controllo prima del salvataggio. I vecchi `.xls` vanno prima salvati come `.xlsx`.
-- Colonne del modello e dell'esportazione, in quest'ordine: **Categoria**, **Cod.**, **Descrizione**, **U.m.**, **Listino 3 - Gel.Cor.**, **GELITRIA SRL**, **Distribuzione**, **Tipologia**, **Unità per cartone**, **Scorta minima**. Obbligatorie: Cod., Descrizione e U.m., nella stessa riga di intestazione entro le prime 20 righe; se ne manca una l'errore elenca quali.
-- Le intestazioni si riconoscono ignorando maiuscole, spazi, punteggiatura e accenti; sono accettate anche varianti come «Codice articolo», «Unità di misura», «Categoria commerciale», «Tipo operativo», «Listino Gel.Cor.», «Gelitria s.r.l.», «Listino Distribuzione», «Pezzi per cartone». Una colonna ripetuta (eccetto Categoria su celle unite con lo stesso valore) blocca l'importazione.
+- Colonne del modello e dell'esportazione, in quest'ordine: **Categoria**, **Cod.**, **Descrizione**, **U.m.**, **Listino 3 - Gel.Cor.**, **GELITRIA SRL**, **Distribuzione**, **Tipologia**, **Unità per cartone**, **Scorta minima**, **Cartoni per strato**, **Strati per pedana** (le ultime due dal 11/12/2026, vedi «Pedana»). Obbligatorie: Cod., Descrizione e U.m., nella stessa riga di intestazione entro le prime 20 righe; se ne manca una l'errore elenca quali.
+- Le intestazioni si riconoscono ignorando maiuscole, spazi, punteggiatura e accenti; sono accettate anche varianti come «Codice articolo», «Unità di misura», «Categoria commerciale», «Tipo operativo», «Listino Gel.Cor.», «Gelitria s.r.l.», «Listino Distribuzione», «Cartoni strato», «Strati per pallet». «Pezzi per cartone» **non** è un sinonimo di «Unità per cartone» (con CRT l'unità per cartone è 1, i pezzi sono per esempio 50): una colonna con quel nome è ignorata con l'avviso delle colonne non riconosciute. Una colonna ripetuta (eccetto Categoria su celle unite con lo stesso valore) blocca l'importazione.
 - Le colonne non riconosciute vengono ignorate e compaiono tra gli avvisi dell'anteprima («Colonne non riconosciute e ignorate: …»).
 - CSV: separatore `;`, `,` o tabulazione (rilevato dalla riga di intestazione, oppure indicato con `sep=;`), virgolette RFC 4180 anche su più righe. Codifiche: UTF-8 (con o senza BOM), UTF-16 con BOM («Testo Unicode» di Excel) e, se il file non è UTF-8 valido, Windows-1252/ANSI con un avviso da controllare nell'anteprima.
 
@@ -22,7 +22,7 @@ Regole verificate da `tests/catalog-io.test.ts` (parser in `lib/catalog-io.ts`, 
 - **Prezzi**: cella vuota = prezzo non indicato (diverso da 0). Massimo 3 decimali, da 0 a 999.999,999. Nel testo sono accettati `1,5`, `1.234,567`, `1234,567`, `1.5`, `0.125`, `1234.567`, `€ 2,50`, `1 234,5`. Sono rifiutati con messaggio per riga `1.234` e `12.345` (ambigui: migliaia o decimali? il messaggio propone `1234` oppure `1,234`), `1,234.56`, `1.234.567` senza virgola, valori negativi o con più di 3 decimali. Nessuna IVA viene dedotta.
 - **Tipologia** vuota = Prodotto finito; **Scorta minima** vuota = 0; numeri interi senza decimali né separatori (`1000`, non `1.000`).
 - **CRT**: unità per cartone vuota = 1, valori diversi da 1 rifiutati; i pezzi indicati nella descrizione non vengono convertiti. Per le altre unità il confezionamento è obbligatorio.
-- Una colonna Categoria o listino **assente** conserva il dato esistente in aggiornamento; una cella **vuota** in una colonna presente lo cancella. Tipologia e Scorta minima assenti valgono Prodotto finito e 0 anche per gli articoli aggiornati (avviso in anteprima).
+- Una colonna Categoria, listino o pedana **assente** conserva il dato esistente in aggiornamento; una cella **vuota** in una colonna presente lo cancella (per la pedana: torna alla regola di base 9 × 6). Tipologia e Scorta minima assenti valgono Prodotto finito e 0 solo per gli articoli nuovi; gli articoli già presenti mantengono quelle salvate (avviso in anteprima).
 - **Formule** (XLSX): non vengono mai eseguite. Si usa il valore già calcolato e salvato da Excel, con un avviso sul numero di celle; una formula senza valore salvato, una data o un errore bloccano la riga.
 
 ### Errori e duplicati
@@ -48,10 +48,16 @@ Per XLSX contano solo righe e colonne con valori (la sola formattazione non cont
 ### Esportazione
 
 - `exportCatalog(prodotti, { scope, format })` esporta esattamente i prodotti ricevuti. `scope: 'all'` (predefinito) dichiara il catalogo completo, `scope: 'filtered'` i soli risultati filtrati; il nome del file lo indica: `Catalogo_Prima_Colazione_tutti_AAAA-MM-GG.xlsx` oppure `…_filtrati_…`. Nell'XLSX anche il titolo del documento riporta «tutti i prodotti (N)» o «solo risultati filtrati (N)».
-- Nell'interfaccia attuale il pulsante **Esporta Excel** esporta sempre l'intero catalogo in XLSX; l'esportazione dei soli risultati filtrati e il CSV sono disponibili nella libreria ma non ancora collegati a un comando.
+- Nell'interfaccia il pulsante **Esporta Excel** esporta in XLSX l'intero catalogo oppure, con una ricerca o un filtro attivi, i soli risultati («Esporta N filtrati»); il CSV è disponibile nella libreria ma non ancora collegato a un comando.
 - Formati: XLSX (codici in celle di testo) e CSV (UTF-8 con BOM, `;`, virgola decimale, nessun separatore delle migliaia, CRLF).
 - Protezione dalle formule: nell'XLSX ogni testo è una cella di tipo testo, mai una formula, e resta identico (`=2+2` resta `=2+2`). Nel CSV un testo che inizia con `=`, `+`, `-`, `@`, tabulazione o ritorno a capo riceve un apostrofo iniziale (`'=2+2`); la reimportazione lo rimuove e ripristina il testo. Differenza nota: tabulazioni e spazi iniziali o finali sono comunque eliminati dal catalogo, e un apostrofo scritto intenzionalmente davanti a uno di quei caratteri viene tolto.
 - Esportazione e reimportazione (XLSX e CSV) restituiscono gli stessi valori: codici con zeri iniziali, tutti i campi, prezzo vuoto distinto da 0, tre decimali.
+
+## Pedana (dal 11/12/2026)
+
+Due colonne facoltative in fondo al file: «Cartoni per strato» (1–99) e «Strati per pedana» (1–30). Vuote = regola di base 9 × 6 = 54 cartoni, da verificare in cella articolo per articolo. Una colonna assente lascia i valori salvati; una cella vuota in una colonna presente torna alla regola di base. Si possono cambiare anche per gli articoli già usati.
+
+Nella scheda del prodotto finito (sezione «Unità e confezionamento») i due campi hanno come segnaposto 9 e 6 e sotto il conto «1 pedana = 8 × 5 = 40 cartoni»; con tutti e due vuoti si legge «(regola di base: da verificare in cella)». La scheda di sola lettura mostra «Pedana: 9 × 6 = 54 cartoni (regola di base)» oppure i valori salvati. Un valore non intero o fuori limite (0, 100, 9,5, «9,0») ferma l'importazione con il numero della riga. Il conto delle pedane del carico è in `lib/pallet-plan.ts` (docs/CARICHI.md).
 
 ## Quantità e riferimenti
 
@@ -59,7 +65,7 @@ Un file di catalogo non costituisce un inventario: non crea giacenze, lotti, sca
 
 `CRT` significa cartoni: l'unità del prodotto coincide con il cartone e **unità per cartone = 1**. I pezzi riportati nella descrizione restano parte della descrizione e non vengono usati per convertire automaticamente il magazzino. Per altre unità, il confezionamento va dichiarato esplicitamente.
 
-Quando esistono lotti o lavorazioni, codice, tipo, unità e confezionamento non sono modificabili, per sempre (anche quando i lotti sono esauriti o in archivio); nome, categoria, scorta minima e listini restano aggiornabili. Le lavorazioni già salvate mantengono i propri dati storici. Un articolo mai entrato in magazzino che è «da produrre» in un ordine aperto ha gli stessi campi bloccati solo finché l'ordine è aperto: annullato l'ordine, si sbloccano da soli (decisione di Teo del 07/12/2026, «Sbloccalo da solo»); quando la merce viene prodotta o ricevuta restano bloccati per sempre. Gli articoli bloccati prima di questa regola dal solo «da produrre» restano bloccati.
+Quando esistono lotti o lavorazioni, codice, tipo, unità e confezionamento non sono modificabili, per sempre (anche quando i lotti sono esauriti o in archivio); nome, categoria, scorta minima, listini e pedana restano aggiornabili. Le lavorazioni già salvate mantengono i propri dati storici. Un articolo mai entrato in magazzino che è «da produrre» in un ordine aperto ha gli stessi campi bloccati solo finché l'ordine è aperto: annullato l'ordine, si sbloccano da soli (decisione di Teo del 07/12/2026, «Sbloccalo da solo»); quando la merce viene prodotta o ricevuta restano bloccati per sempre. Gli articoli bloccati prima di questa regola dal solo «da produrre» restano bloccati.
 
 ## Portabilità e riservatezza
 

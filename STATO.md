@@ -704,8 +704,11 @@ Decisioni di Teo del 10/12/2026 (D1 pedane per articolo, D8 surgelati, D9 EPAL a
 ### 2. Regole dei carichi
 In costruzione.
 
-### 3. Articoli, clienti e nuovo ordine
-In costruzione.
+### 3. Articoli, clienti e nuovo ordine (pezzo anagrafiche)
+- **Articolo:** «Cartoni per strato» e «Strati per pedana» nella scheda e nel file del catalogo (colonne in fondo; vuoto = 9 × 6), modificabili anche per gli articoli usati.
+- **Cliente:** telefono ed email (per il richiamo), GDO, vita residua minima (solo avviso), orario di consegna; colonne in fondo al file dei clienti; cella vuota = resta il valore salvato.
+- **Nuovo ordine:** rif. ordine del cliente (OdA) e «Copia le righe dell'ultimo ordine».
+- **Prove:** catalog-io, customers, order-head-carichi, ui/carichi-anagrafiche.
 
 ### 4. Mezzi, impostazioni dei carichi e spazio dei dati
 In costruzione.

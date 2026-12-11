@@ -1525,7 +1525,14 @@ fieldset.field > span { margin-bottom: 2px; }
 
 /* ===== Carichi (dal 11/12/2026): ogni pezzo scrive solo fra i suoi segni ===== */
 /* --- pezzo 3 inizio --- */
-
+/* Articoli, clienti e nuovo ordine: pedana, contatti, GDO, rif. ordine del cliente, «come l'ultimo». */
+.form-grid > .pallet-help { margin: 0; font-size: 14px; }
+.customer-gdo { margin-left: 8px; vertical-align: 1px; }
+.form-grid > .customer-gdo-check { align-items: center; min-height: 38px; padding: 0; }
+.order-copy-last { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.order-copy-last small { font-size: 13px; line-height: 1.5; }
+.customer-import-contacts small { display: block; }
+@media (pointer: coarse) { .form-grid > .customer-gdo-check { min-height: 44px; } }
 /* --- pezzo 3 fine --- */
 
 /* --- pezzo 4 inizio --- */
