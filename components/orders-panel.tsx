@@ -8,7 +8,7 @@
  */
 import type { ReactNode } from 'react';
 import { Ban, CalendarDays, Layers3, Check, CircleCheck, ClipboardList, Factory, FileText, MapPin, MoreHorizontal, PackageCheck, Plus, Printer, Search, StickyNote, Truck } from 'lucide-react';
-import { addDays, nextShipmentNumber, openOrderLines, ORDER_LOG_CAUSES, orderChoicePending, orderDeliveryText, orderSearchText, orderShipments, orderToProduceTotal, orderWaitsProduction, preparedOffPallet, toProduceShown, preparedReasonText, customerRefText, type Action, type Lot, type Order, type Product } from '../lib/domain';
+import { addDays, docReference, nextShipmentNumber, openOrderLines, ORDER_LOG_CAUSES, orderChoicePending, orderDeliveryText, orderSearchText, orderShipments, orderToProduceTotal, orderWaitsProduction, preparedOffPallet, toProduceShown, preparedReasonText, customerRefText, type Action, type Lot, type Order, type Product } from '../lib/domain';
 import { compareClosed, compareOrders } from '../lib/order-head';
 import type { FixKind } from '../lib/dispatch-input';
 import { shipmentViews } from '../lib/shipments';
@@ -26,7 +26,9 @@ type Common = { today: string; product: (id: string) => Product | undefined; can
   onWaitAll?: (orderId: string, waitAll: boolean) => void;
   /** Configuratore delle pedane (11/12/2026): apre la finestra «Pedane»; palletsInfo dice scelte o automatiche e se vanno rifatte. */
   onPallets?: (orderId: string) => void;
-  palletsInfo?: (order: Order) => { text: string; count: number; source: 'scelte' | 'automatiche'; stale: boolean } };
+  palletsInfo?: (order: Order) => { text: string; count: number; source: 'scelte' | 'automatiche'; stale: boolean };
+  /** Finestra «TeamSystem» (solo amministrazione): senza ordini apre tutto, con un ordine lo sceglie in «Da passare». */
+  onTs?: (orderIds?: string[]) => void };
 const printedText = (iso: string) => new Intl.DateTimeFormat('it-IT', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Rome' }).format(new Date(iso)).replace(', ', ' alle ');
 
 const n = (v: number) => new Intl.NumberFormat('it-IT').format(v);
@@ -48,6 +50,15 @@ const active = (o: Order) => o.status === 'reserved' || o.status === 'prepared' 
 const stepNames = ['Prenotato', 'Pronto', 'Partito', 'Documento'];
 const dayText = (iso: string) => new Intl.DateTimeFormat('it-IT', { day: '2-digit', month: '2-digit', timeZone: 'Europe/Rome' }).format(new Date(iso));
 const timeText = (iso: string) => new Intl.DateTimeFormat('it-IT', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Rome' }).format(new Date(iso));
+
+/** Documento di TeamSystem dell'uscita in corso, in parole (scheda dell'ordine). */
+function tsCardText(o: Order): string {
+  const ts = o.ts!; const st = tsState(o);
+  const doc = ts.number && ts.date ? docReference({ kind: ts.kind, number: ts.number, date: ts.date }) : '';
+  if (st === 'emesso') return `${doc} emesso in TeamSystem.`;
+  if (st === 'da-rifare') return doc ? `${doc}: il pronto è cambiato dopo l’emissione, l’amministrazione deve correggerlo e confermarlo.` : 'Passato a TeamSystem, poi il pronto è cambiato: va passato di nuovo.';
+  return `In TeamSystem (rif. ${ts.ref}): numero da registrare quando il documento è emesso.`;
+}
 
 function due(o: Order, today: string): { label: string; tone: string } {
   if (o.status === 'dispatched') return { label: 'Consegnato', tone: 'gray' };
@@ -77,7 +88,7 @@ function steps(o: Order): ('done' | 'current' | 'todo' | 'stopped')[] {
   }
 }
 
-export function OrderCard({ order: o, lots, today, product, can, disabled, onPrepare, onOpen, onPickSheet, onSign, printed, superseded, onWaitAll, onPallets, palletsInfo }: Common & { order: Order; lots: (id: string) => Lot | undefined }) {
+export function OrderCard({ order: o, lots, today, product, can, disabled, onPrepare, onOpen, onPickSheet, onSign, printed, superseded, onWaitAll, onPallets, palletsInfo, onTs }: Common & { order: Order; lots: (id: string) => Lot | undefined }) {
   const d = due(o, today); const state = steps(o); const ts = tsState(o); const chip = tsChip(o);
   // Passo 2: richiesti = righe con lotto + «da produrre» (senza lotto, non prenotato).
   const toProduce = orderToProduceTotal(o); const waiting = orderWaitsProduction(o);
@@ -146,6 +157,7 @@ export function OrderCard({ order: o, lots, today, product, can, disabled, onPre
     </table></div>
     <p className="oc-counts">Richiesti {n(requested)} · partiti {n(shipped)} · pronti {n(ready)} · da preparare {n(isOpen ? residual - ready : 0)}{isOpen && toProduce ? ` · da produrre ${n(toProduce)}` : ''}{o.status === 'cancelled' && residual + toProduce ? ` · annullati ${n(residual + toProduce)}${toProduce ? ` (di cui ${n(toProduce)} da produrre)` : ''}` : ''}{o.cancelNote ? ` (${o.cancelNote})` : ''}</p>
     {isOpen && pallets && pallets.count > 0 && <p className="oc-pallets">Pedane: {pallets.text} · {pallets.source === 'scelte' ? 'scelte a mano' : 'proposta automatica'}{pallets.stale && <span className="chip amber">Pedane da rifare</span>}</p>}
+    {isOpen && o.ts && <p className={'oc-tsdoc ' + tsState(o)}><FileText size={14} aria-hidden="true"/>{tsCardText(o)}</p>}
     {isOpen && toProduce > 0 && (orderChoicePending(o)
       // Scelta mai fatta (la parte da produrre è arrivata con un rilascio): si chiede, con i due pulsanti.
       ? <p className="oc-wait-choice">Il cliente non ha ancora scelto: parte subito quello che c’è o aspetta tutto?{onWaitAll && can('order.waitAll') && <><button type="button" className="button secondary small" disabled={disabled} onClick={() => onWaitAll(o.id, false)}>Parte subito quello che c’è</button><button type="button" className="button secondary small" disabled={disabled} onClick={() => onWaitAll(o.id, true)}>Aspetta tutto</button></>}</p>
@@ -171,6 +183,7 @@ export function OrderCard({ order: o, lots, today, product, can, disabled, onPre
       <p className="oc-next"><span className="oc-next-label">Prossimo passo</span>{next.text}{!next.action && isOpen && !waiting && <span className="oc-wait"> In attesa dell’amministrazione.</span>}</p>
       <div className="oc-actions">
         {next.action}
+        {o.status === 'prepared' && onTs && (tsState(o) === 'nessuno' || (tsState(o) === 'da-rifare' && !o.ts?.number)) && <button className="button secondary" disabled={disabled} onClick={() => onTs([o.id])}><FileText size={16}/>Passa a TeamSystem</button>}
         {o.status === 'prepared' && can('order.unprepare') && <button className="button secondary" disabled={disabled} onClick={() => onOpen('unprepare', o.id)}>Annulla pronto</button>}
         {isOpen && !nothingToPrepare && onPickSheet && <button className="button secondary" onClick={() => onPickSheet(o.id)}><Printer size={16}/>Foglio di preparazione</button>}
         {isOpen && onPallets && can('order.pallets') && <button className="button secondary" disabled={disabled} onClick={() => onPallets(o.id)}><Layers3 size={16}/>Pedane</button>}
@@ -185,7 +198,7 @@ export function OrderCard({ order: o, lots, today, product, can, disabled, onPre
 }
 
 export default function OrdersPanel(props: Common & { orders: Order[]; lots: (id: string) => Lot | undefined; filter: OrderFilter; onFilter: (f: OrderFilter) => void; search: string; onSearch: (q: string) => void; onNew?: () => void; archived?: ReactNode; onPrintDue?: () => void; printDueDisabled?: boolean; onPrintLoads?: () => void; onPrintPlacards?: () => void }) {
-  const { orders, filter, onFilter, search, onSearch, onNew, archived, today, onPrintDue, printDueDisabled, onPrintLoads, onPrintPlacards } = props;
+  const { orders, filter, onFilter, search, onSearch, onNew, archived, today, onPrintDue, printDueDisabled, onPrintLoads, onPrintPlacards, onTs } = props;
   const words = search.trim().toLowerCase();
   const visible = orders.filter(o => !words || `${orderSearchText(o)} ${o.id.slice(0, 8)} ${o.documents.map(d => d.reference).join(' ')}`.toLowerCase().includes(words));
   const count = (f: OrderFilter) => visible.filter(o => match(o, f)).length;
@@ -211,7 +224,7 @@ export default function OrdersPanel(props: Common & { orders: Order[]; lots: (id
       <button className={'stage ' + (filter === 'open' ? 'active' : '')} aria-pressed={filter === 'open'} onClick={() => onFilter('open')}><span className="stage-count">{n(count('open'))}</span><span className="stage-name">Da completare</span><small>{late ? `${late} oltre la data consigliata` : 'tutti gli ordini aperti'}</small></button>
       {stages.map(([f, label, hint, Icon], i) => <button key={f} className={'stage ' + (filter === f ? 'active' : '')} aria-pressed={filter === f} onClick={() => onFilter(f)}><span className="stage-count"><Icon size={16} aria-hidden="true"/>{n(count(f))}</span><span className="stage-name">{i < 3 ? `${i + 1}. ` : ''}{label}</span><small>{hint}</small></button>)}
     </div>
-    <div className="toolbar"><label className="search-field"><Search size={17}/><input aria-label="Cerca ordine" placeholder="Cerca cliente, destinazione, DDT o fattura…" value={search} onChange={e => onSearch(e.target.value)}/></label>{filter !== 'all' && <button className="button ghost small" onClick={() => onFilter('all')}>Mostra tutti</button>}{onPrintDue && <button className="button secondary small" disabled={printDueDisabled} onClick={onPrintDue}><Printer size={15}/>Stampa fogli di oggi, domani e senza data</button>}{onPrintLoads && <button className="button secondary small" disabled={printDueDisabled} onClick={onPrintLoads}><Truck size={15}/>Stampa il carico di oggi</button>}{onPrintPlacards && <button className="button secondary small" disabled={printDueDisabled} onClick={onPrintPlacards}><Layers3 size={15}/>Stampa i cartelli delle pedane di oggi</button>}</div>
+    <div className="toolbar"><label className="search-field"><Search size={17}/><input aria-label="Cerca ordine" placeholder="Cerca cliente, destinazione, DDT o fattura…" value={search} onChange={e => onSearch(e.target.value)}/></label>{filter !== 'all' && <button className="button ghost small" onClick={() => onFilter('all')}>Mostra tutti</button>}{onTs && <button className="button secondary small" onClick={() => onTs()}><FileText size={15}/>TeamSystem</button>}{onPrintDue && <button className="button secondary small" disabled={printDueDisabled} onClick={onPrintDue}><Printer size={15}/>Stampa fogli di oggi, domani e senza data</button>}{onPrintLoads && <button className="button secondary small" disabled={printDueDisabled} onClick={onPrintLoads}><Truck size={15}/>Stampa il carico di oggi</button>}{onPrintPlacards && <button className="button secondary small" disabled={printDueDisabled} onClick={onPrintPlacards}><Layers3 size={15}/>Stampa i cartelli delle pedane di oggi</button>}</div>
     {sections.some(([, list]) => list.length) ? sections.map(([label, list]) => <section key={label || 'list'} className="orders-section" aria-label={label || 'Ordini'}>
       {label && <h2 className="orders-section-head">{label} <span>{n(list.length)}</span></h2>}
       <div className="order-list">{list.map(card)}</div>

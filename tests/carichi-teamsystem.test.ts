@@ -27,7 +27,7 @@ test('ts.send: serve il pronto; un documento per cliente, indirizzo e OdA; rifer
   assert.equal(order(s, b).ts!.ref, ref);
   assert.deepEqual(order(s, a).ts!.orders, [b]); assert.deepEqual(order(s, b).ts!.orders, [a]);
   assert.equal(order(s, a).ts!.sig, orderTsSig(order(s, a)));
-  assert.equal(s.audit.at(-1)!.detail, `Passato a TeamSystem: DDT per Market PROVA Bianchi (ordini ${a.slice(0, 8).toUpperCase()}, ${b.slice(0, 8).toUpperCase()}), rif. ${ref} · file per Easyfatt.`);
+  assert.equal(s.audit.at(-1)!.detail, `Passato a TeamSystem: DDT per Market PROVA Bianchi (ordini ${a.slice(0, 8).toUpperCase()}, ${b.slice(0, 8).toUpperCase()}), rif. ${ref} · file per TeamSystem.`);
   // Indirizzo diverso: documento diverso.
   s = newOrder(s, '8101', [['261205', 5]], { deliveryAddressId: customer(s, '8101').addresses[1].id }); const d = lastOrder(s); s = prepare(s, d);
   rejects(() => send(s, [a, d]), 'Un documento è per un solo cliente, un solo indirizzo e un solo rif. ordine del cliente.');
@@ -68,7 +68,7 @@ test('ts.issue: per riferimento e per ordini; «0128» = «128»; date fuori mis
   s = act(s, { type: 'ts.issue', entries: [{ ref, number: '0128', date: TODAY }], source: 'xml' });
   assert.equal(order(s, a).ts!.number, '128', '«0128» = «128»');
   assert.equal(order(s, a).ts!.source, 'xml');
-  assert.equal(s.audit.at(-1)!.detail, `Documento emesso in TeamSystem: DDT 128 del 11/12/2026 per Market PROVA Bianchi (ordini ${a.slice(0, 8).toUpperCase()}) · dal file di Easyfatt.`);
+  assert.equal(s.audit.at(-1)!.detail, `Documento emesso in TeamSystem: DDT 128 del 11/12/2026 per Market PROVA Bianchi (ordini ${a.slice(0, 8).toUpperCase()}) · dal file di TeamSystem.`);
   assert.deepEqual(s.docIndex, { 'D|2026': ['128'] });
   // Per ordini, senza passaggio: il passaggio si crea adesso, senza sentAt.
   s = act(s, { type: 'ts.issue', entries: [{ orderIds: [b], kind: 'FA', number: '45', date: addDays(TODAY, -31) }], source: 'mano' });
@@ -242,5 +242,21 @@ test('ts.send: ordini con le stesse prime 8 lettere dell’id hanno riferimenti 
   assert.equal(order(s, a).ts!.ref, 'PC PROVA-AB-1'); assert.equal(order(s, b).ts!.ref, 'PC PROVA-AB-1 (2)');
   s = issue(s, b, '5');
   assert.equal(order(s, a).ts!.number, undefined, 'il numero va solo al suo documento');
+  check(s);
+});
+
+test('ts.issue per riferimento: tutti gli ordini del documento devono essere ancora pronti (revisione di regole-carichi)', () => {
+  let s = base();
+  s = newOrder(s, '8101', [['261204', 20]]); const a = lastOrder(s);
+  s = newOrder(s, '8101', [['261206', 10]]); const b = lastOrder(s);
+  s = prepare(s, a); s = prepare(s, b); s = send(s, [a, b]);
+  const ref = order(s, a).ts!.ref;
+  // Il laboratorio annulla il pronto di uno dei due ordini dopo il passaggio: il documento non si registra.
+  s = act(s, { type: 'order.unprepare', orderId: b, reason: 'Pedana da rifare (prova)' });
+  rejects(() => act(s, { type: 'ts.issue', entries: [{ ref, number: '128', date: TODAY }], source: 'mano' }), 'L’ordine di Market PROVA Bianchi non è pronto: prima «Segna pronto».');
+  // Di nuovo pronto: si registra.
+  s = prepare(s, b);
+  s = act(s, { type: 'ts.issue', entries: [{ ref, number: '128', date: TODAY }], source: 'mano' });
+  assert.equal(order(s, a).ts!.number, '128'); assert.equal(order(s, b).ts!.number, '128');
   check(s);
 });

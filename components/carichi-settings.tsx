@@ -126,8 +126,9 @@ export default function CarichiSettings({ state, today, canEdit, disabled, busy,
               <Field label="Note in fondo alla bolla" wide><textarea rows={2} value={form.footNotes} maxLength={300} placeholder={FOOT_NOTES_BASE} onChange={e => set('footNotes', e.target.value)}/></Field>
               <Field label="Da quando tutte le uscite passano dal gestionale" hint="Lo dice la stampa del richiamo. Vuoto = non ancora."><input type="date" value={form.fullTraceSince} max={today} onChange={e => set('fullTraceSince', e.target.value)}/></Field>
               <div className="span-2 carichi-settings-switches">
-                <label className="check-label"><input type="checkbox" role="switch" checked={form.xmlEnabled} onChange={e => set('xmlEnabled', e.target.checked)}/>File per Easyfatt acceso (solo dopo la prova su una copia dell’archivio)</label>
-                <label className="check-label"><input type="checkbox" role="switch" checked={form.xmlCustomerCode} onChange={e => set('xmlCustomerCode', e.target.checked)}/>Codici dei clienti verificati con TeamSystem (il file scrive il codice cliente)</label>
+                <label className="check-label"><input type="checkbox" role="switch" checked={form.bolseqEnabled} onChange={e => set('bolseqEnabled', e.target.checked)} aria-describedby="carichi-bolseq-help"/>File per TeamSystem (BOLSEQ), in prova</label>
+                <label className="check-label"><input type="checkbox" role="switch" checked={form.tsCustomerCode} onChange={e => set('tsCustomerCode', e.target.checked)}/>Codici dei clienti uguali a TeamSystem (il file scrive il codice cliente)</label>
+                <p id="carichi-bolseq-help" className="form-help">Accendilo solo dopo che l’importazione in TeamSystem con «Test» = Sì è andata bene.</p>
               </div>
             </div>
           </section>

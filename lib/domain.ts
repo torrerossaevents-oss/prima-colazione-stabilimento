@@ -280,9 +280,9 @@ export type EpalBalance={balance:number;firstAt:string;lastAt:string;started?:tr
 export type DocPending={orderId:string;n:number;at:string;customer:string;kind:DocKind};
 /** Impostazioni dei carichi (fuori da Settings, che è della produzione). Interruttori spenti di base. */
 /** requireColdChecks e requireDocNumber non sono usati dal 11/12/2026: nessuna schermata li mostra. */
-export type CarichiSettings={hotOrderDays?:number;requireColdChecks?:true;requireDocNumber?:true;epalValueCents?:number;fullTraceSince?:string;xmlEnabled?:true;xmlCustomerCode?:true;transportReason?:string;footNotes?:string;pickupKind?:DocKind};
+export type CarichiSettings={hotOrderDays?:number;requireColdChecks?:true;requireDocNumber?:true;epalValueCents?:number;fullTraceSince?:string;bolseqEnabled?:true;tsCustomerCode?:true;transportReason?:string;footNotes?:string;pickupKind?:DocKind};
 /** Solo le chiavi presenti cambiano; null o '' toglie, false spegne. */
-export type CarichiSettingsInput={hotOrderDays?:number|null;requireColdChecks?:boolean|null;requireDocNumber?:boolean|null;epalValueCents?:number|null;fullTraceSince?:string|null;xmlEnabled?:boolean|null;xmlCustomerCode?:boolean|null;transportReason?:string|null;footNotes?:string|null;pickupKind?:DocKind|''|null};
+export type CarichiSettingsInput={hotOrderDays?:number|null;requireColdChecks?:boolean|null;requireDocNumber?:boolean|null;epalValueCents?:number|null;fullTraceSince?:string|null;bolseqEnabled?:boolean|null;tsCustomerCode?:boolean|null;transportReason?:string|null;footNotes?:string|null;pickupKind?:DocKind|''|null};
 export const VEHICLES_MAX=20;
 export const ORDER_PALLETS_MAX=99;
 export const PALLET_ITEMS_MAX=30;
@@ -1762,12 +1762,12 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
    const kind=docKindInput(g.kind);
    for(const o of orders)if(o.ts?.number)fail(`Per l’ordine di ${o.customer} ${docWords(o.ts.kind).il} ${tsDocName(o.ts)} è già ${docWords(o.ts.kind).emesso}: per rifarlo usa prima «Annulla il passaggio».`);
    const {ref,ids,dropped}=tsAssign(state,orders,kind,now);
-   lines.push(`Passato a TeamSystem: ${DOC_KIND_NAMES[kind]} per ${orders[0].customer} (ordini ${ids.map(shortOrderId).join(', ')}), rif. ${ref} · ${action.manual===true?'copiato a mano':'file per Easyfatt'}.${dropped.length?` Passaggio di prima annullato per ${dropped.map(o=>o.customer).join(', ')}.`:''}`);
+   lines.push(`Passato a TeamSystem: ${DOC_KIND_NAMES[kind]} per ${orders[0].customer} (ordini ${ids.map(shortOrderId).join(', ')}), rif. ${ref} · ${action.manual===true?'copiato a mano':'file per TeamSystem'}.${dropped.length?` Passaggio di prima annullato per ${dropped.map(o=>o.customer).join(', ')}.`:''}`);
   }
   detail=lines.join(' ');break;
  }
  case 'ts.issue':{
-  // Documento emesso in TeamSystem: numero e data dal file esportato da Easyfatt o scritti a mano. Doppioni solo con
+  // Documento emesso in TeamSystem: numero e data scritti a mano (source 'xml': ritorno da file, non ancora costruito). Doppioni solo con
   // docIndex e con gli ordini caldi, mai con letture dell'archivio (piano gratuito).
   const invalid='Documenti emessi non validi.';const entries=action.entries as unknown;
   if(!Array.isArray(entries)||!entries.length||entries.length>200||entries.some(e=>!e||typeof e!=='object'))fail(invalid);
@@ -1778,6 +1778,8 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
    if(typeof e.ref==='string'&&e.ref){
     const ref=e.ref;orders=state.orders.filter(o=>activeOrder(o)&&o.ts?.ref===ref);
     if(!orders.length)fail(`Riferimento ${ref} non trovato: forse l’ordine è già partito o annullato.`);
+    // Tutti gli ordini del documento devono essere ancora pronti (un «Annulla pronto» dopo il passaggio): come ts.send.
+    for(const o of orders)if(o.status!=='prepared')fail(tsNotReadyText(o));
    }else if(Array.isArray(e.orderIds)&&e.orderIds.length&&e.orderIds.length<=20&&e.orderIds.every(x=>typeof x==='string')&&new Set(e.orderIds).size===e.orderIds.length){
     orders=(e.orderIds as string[]).map(orderById);
     for(const o of orders)if(o.status!=='prepared')fail(tsNotReadyText(o));
@@ -1805,7 +1807,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
    for(const o of orders)o.ts={...o.ts!,kind,number,date:day,issuedAt:now,source:action.source,sig:orderTsSig(o)};
    addDocIndex(state,kind,day,number,today);
    const replaced=previous&&!confirm?` · sostituisce ${docReference(previous)}, che resta fra i numeri usati`:'';
-   lines.push(`Documento emesso in TeamSystem: ${docReference({kind,number,date:day})} per ${orders[0].customer} (ordini ${orders.map(o=>shortOrderId(o.id)).join(', ')}) · ${action.source==='xml'?'dal file di Easyfatt':'scritto a mano'}${confirm?' · confermato dopo la correzione':''}${replaced}.`);
+   lines.push(`Documento emesso in TeamSystem: ${docReference({kind,number,date:day})} per ${orders[0].customer} (ordini ${orders.map(o=>shortOrderId(o.id)).join(', ')}) · ${action.source==='xml'?'dal file di TeamSystem':'scritto a mano'}${confirm?' · confermato dopo la correzione':''}${replaced}.`);
   }
   detail=lines.join(' ');break;
  }
@@ -2145,7 +2147,7 @@ function vehicleChanges(before:Vehicle,after:Omit<Vehicle,'id'|'active'>):string
 /** Impostazioni dei carichi: solo le chiavi presenti; null o '' toglie; false spegne gli interruttori. */
 function carichiSettingsUpdate(current:CarichiSettings|undefined,input:CarichiSettingsInput,today:string):{next:CarichiSettings;changes:string[]}{
  if(!input||typeof input!=='object'||Array.isArray(input))fail('Impostazione non valida.');
- const known=['hotOrderDays','requireColdChecks','requireDocNumber','epalValueCents','fullTraceSince','xmlEnabled','xmlCustomerCode','transportReason','footNotes','pickupKind'] as const;
+ const known=['hotOrderDays','requireColdChecks','requireDocNumber','epalValueCents','fullTraceSince','bolseqEnabled','tsCustomerCode','transportReason','footNotes','pickupKind'] as const;
  const keys=Object.keys(input).filter(k=>(input as Record<string,unknown>)[k]!==undefined);
  if(keys.some(k=>!(known as readonly string[]).includes(k)))fail('Impostazione non valida.');
  if(!keys.length)fail('Nessuna impostazione da salvare.');
@@ -2157,14 +2159,14 @@ function carichiSettingsUpdate(current:CarichiSettings|undefined,input:CarichiSe
   else{const d=input.hotOrderDays;if(typeof d!=='number'||!Number.isSafeInteger(d)||d<HOT_ORDER_DAYS_MIN||d>HOT_ORDER_DAYS_MAX)fail('Ordini chiusi a portata di mano: da 7 a 30 giorni.');next.hotOrderDays=d as number;}
   changes.push(`ordini chiusi a portata di mano ${next.hotOrderDays??HOT_ORDER_DAYS_MAX} giorni`);
  }
- const toggle=(key:'requireColdChecks'|'requireDocNumber'|'xmlEnabled'|'xmlCustomerCode',name:string)=>{
+ const toggle=(key:'requireColdChecks'|'requireDocNumber'|'bolseqEnabled'|'tsCustomerCode',name:string)=>{
   const v=input[key];if(v===undefined)return;
   if(!empty(v)&&typeof v!=='boolean')fail('Impostazione non valida.');
   if(v===true)next[key]=true;else delete next[key];
   changes.push(`${name} ${yes(v===true)}`);
  };
  toggle('requireColdChecks','controlli del freddo obbligatori');toggle('requireDocNumber','numero del documento obbligatorio');
- toggle('xmlEnabled','file per Easyfatt');toggle('xmlCustomerCode','codici dei clienti verificati');
+ toggle('bolseqEnabled','file per TeamSystem (BOLSEQ)');toggle('tsCustomerCode','codici dei clienti uguali a TeamSystem');
  if(input.epalValueCents!==undefined){
   if(empty(input.epalValueCents))delete next.epalValueCents;
   else{const c=input.epalValueCents;if(typeof c!=='number'||!Number.isSafeInteger(c)||c<0||c>100_000)fail('Valore di un’EPAL: da 0 a 1.000 euro.');next.epalValueCents=c as number;}
@@ -2397,7 +2399,7 @@ function checkCarichiData(state:State):void{
  }
  if(state.carichi!==undefined){
   const c=state.carichi as unknown;
-  if(!obj(c)||!optInt(c.hotOrderDays,1)||!optBool(c.requireColdChecks)||!optBool(c.requireDocNumber)||!optBool(c.xmlEnabled)||!optBool(c.xmlCustomerCode)||!optInt(c.epalValueCents,0)||!optStr(c.fullTraceSince)||!optStr(c.transportReason)||!optStr(c.footNotes)||(c.pickupKind!==undefined&&!kind(c.pickupKind)))bad('impostazioni dei carichi');
+  if(!obj(c)||!optInt(c.hotOrderDays,1)||!optBool(c.requireColdChecks)||!optBool(c.requireDocNumber)||!optBool(c.bolseqEnabled)||!optBool(c.tsCustomerCode)||!optInt(c.epalValueCents,0)||!optStr(c.fullTraceSince)||!optStr(c.transportReason)||!optStr(c.footNotes)||(c.pickupKind!==undefined&&!kind(c.pickupKind)))bad('impostazioni dei carichi');
  }
  const checkLoad=(l:unknown)=>{
   if(!obj(l))return false;

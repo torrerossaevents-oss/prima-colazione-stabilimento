@@ -4,7 +4,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { defaultKind, eveningCheck, tsGroups, tsRef, tsState, TS_STATE_NAMES } from '../lib/ts-flow.ts';
+import { defaultKind, eveningCheck, EVENING_LISTS, tsGroups, tsRef, tsState, TS_STATE_NAMES } from '../lib/ts-flow.ts';
 import { act, base, customer, dispatch, emitted, lotId, lastOrder, newOrder, order, prepare, send, TODAY } from './helpers/carichi-prova.ts';
 
 test('tsState nei cinque casi: nessuno, passato, emesso, da rifare, partito', () => {
@@ -70,4 +70,23 @@ test('eveningCheck: emesso non partito, partenza con il solo riferimento, passat
   assert.equal(later.partitiDiversi.length, 0);
   assert.equal(later.partitiSenzaDocumento.length, 0, 'oltre i 7 giorni');
   assert.equal(eveningCheck(s, '2026-12-17', '2026-12-17').partitiSenzaDocumento.length, 1);
+});
+
+test('eveningCheck, quinta lista: partenza col riferimento libero mentre c’era un documento emesso (dati di prima)', () => {
+  let s = base();
+  s = newOrder(s, '8101', [['261204', 20]]); const a = lastOrder(s);
+  s = newOrder(s, '8102', [['261207', 5]]); const b = lastOrder(s);
+  s = emitted(s, [a], '128');
+  // Oggi il server lo impedisce: la partenza col solo riferimento si costruisce come l'avrebbe scritta il codice di prima.
+  const old = structuredClone(s); const o = order(old, a);
+  const lines = o.prepared!.lines.map(l => ({ lotId: l.lotId, quantity: l.quantity }));
+  for (const l of o.lines) l.shipped = l.quantity;
+  o.documents.push({ reference: 'Bolla a mano PROVA 7', at: '2026-12-11T10:00:00.000Z', quantities: lines, n: 1, prepared: { ...o.prepared!, n: 1 } });
+  o.status = 'dispatched'; o.closedAt = '2026-12-11T10:00:00.000Z'; delete o.prepared;
+  // Una partenza col solo riferimento senza documento emesso resta nella seconda lista.
+  s = prepare(old, b); s = dispatch(s, b, { documentRef: 'Bolla a mano PROVA 8' });
+  const out = eveningCheck(s, TODAY, TODAY);
+  assert.deepEqual(out.riferimentoConEmesso.map(x => x.text), ['Market PROVA Bianchi · uscita 1 del 11/12/2026: partita con il riferimento «Bolla a mano PROVA 7» mentre c’era il DDT 128 del 11/12/2026 emesso in TeamSystem. Controlla quale documento ha accompagnato la merce.']);
+  assert.deepEqual(out.partitiSenzaDocumento.map(x => x.orderId), [b], 'non contata due volte');
+  assert.deepEqual(EVENING_LISTS.map(l => l.key), ['emessiNonPartiti', 'partitiSenzaDocumento', 'passatiSenzaNumero', 'partitiDiversi', 'riferimentoConEmesso']);
 });

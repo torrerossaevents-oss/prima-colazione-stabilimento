@@ -8,7 +8,7 @@ Decisioni di Teo del 10/12/2026: D1 pedane per articolo (di base 9 × 6 = 54); D
 
 ## Come funziona (in breve)
 
-Nuovo ordine con le pedane → Calendario e Carichi (giorno, mezzo, fermata) → stampa del carico → cella → Segna pronto con le pedane → Passa a TeamSystem (file per Easyfatt o «Copia») → l'amministrazione controlla ed emette → Carica i documenti emessi (o numero a mano) → Registra la partenza: solo adesso il magazzino scende → EPAL rese al rientro → controllo di fine giornata.
+Nuovo ordine con le pedane → Calendario e Carichi (giorno, mezzo, fermata) → stampa del carico → cella → Segna pronto con le pedane → Passa a TeamSystem («Copia» o file BOLSEQ) → l'amministrazione controlla ed emette → scrive il numero a mano → Registra la partenza: solo adesso il magazzino scende → EPAL rese al rientro → controllo di fine giornata.
 
 ## Dati
 
@@ -65,11 +65,11 @@ I dettagli sono nella sezione «2. Regole dei carichi».
 
 ## Interruttori (Configurazione › Carichi e documenti, spenti di base)
 
-File per Easyfatt · Codici dei clienti verificati. Dal 11/12/2026 (Teo: niente temperatura da inserire, il documento emesso serve sempre prima della partenza) i controlli del freddo e il numero obbligatorio non si mostrano più: restano nei tipi, facoltativi, e non si scrivono.
+File per TeamSystem (BOLSEQ), in prova · Codici dei clienti uguali a TeamSystem. Dal 11/12/2026 (Teo: niente temperatura da inserire, il documento emesso serve sempre prima della partenza) i controlli del freddo e il numero obbligatorio non si mostrano più: restano nei tipi, facoltativi, e non si scrivono.
 
 ## Domande ancora aperte
 
-- Amministrazione: programma (Easyfatt o Polyedro) ed edizione; codici cliente uguali a quelli di Easyfatt (controllarne 3); prova del file su una copia, anche per TransportDateTime e prezzi della fattura accompagnatoria; formato dell'esportazione dei documenti emessi; seconda persona che può emettere; saldi EPAL iniziali firmati.
+- Amministrazione (TeamSystem Azienda Cloud): codici cliente uguali a quelli di TeamSystem (controllarne 3); importazione del file BOLSEQ con «Test» = Sì e tutte le voci di `BOLSEQ_FORMATO`; come si scrive oggi il porto (`TS_PORTO`); ordine delle voci nella maschera del DDT (`TS_VOCI_ORDINE`); seconda persona che può emettere; saldi EPAL iniziali firmati.
 - Teo: per chi ritira, fattura accompagnatoria (decisa) oppure DDT + fattura differita TD24.
 
 ## Pezzi
@@ -82,7 +82,7 @@ Tipi e campi facoltativi nuovi; comandi `vehicle.add`, `vehicle.update`, `vehicl
 
 Decisioni di Teo dell'11/12/2026: «la temperatura da inserire la puoi togliere»; «il DDT deve passare tutti i dati a teamsystem… l'amministratore fa come revisore e la manda. da li si scarica il magazzino e segna la partenza». Tutte le regole stanno in `applyAction` (`lib/domain.ts`); le schermate avvisano soltanto.
 
-- **Flusso del documento:** pronto → «Passa a TeamSystem» (`ts.send`, solo amministrazione) → l'amministrazione emette in TeamSystem → numero e data nel gestionale (`ts.issue`, dal file esportato da Easyfatt o a mano) → «Registra la partenza» (`order.dispatch`): solo allora il magazzino scende. Senza documento emesso la partenza è rifiutata (codice `ts-missing`); se il pronto cambia dopo l'emissione è rifiutata (`ts-changed`) finché l'amministrazione non conferma lo stesso numero o ne registra un altro. Con il documento emesso anche una partenza che manda il solo riferimento libero (`documentRef`, come la finestra di oggi) segue queste regole: il riferimento scritto si ignora e vale il documento emesso. `ts.cancel` toglie il passaggio (con il documento emesso serve il motivo) e toglie il numero dall'indice se nessun documento caldo lo usa: si può registrare di nuovo. Nessuna partenza «da numerare».
+- **Flusso del documento:** pronto → «Passa a TeamSystem» (`ts.send`, solo amministrazione) → l'amministrazione emette in TeamSystem → numero e data nel gestionale (`ts.issue`, scritti a mano) → «Registra la partenza» (`order.dispatch`): solo allora il magazzino scende. Senza documento emesso la partenza è rifiutata (codice `ts-missing`); se il pronto cambia dopo l'emissione è rifiutata (`ts-changed`) finché l'amministrazione non conferma lo stesso numero o ne registra un altro. Con il documento emesso anche una partenza che manda il solo riferimento libero (`documentRef`, come la finestra di oggi) segue queste regole: il riferimento scritto si ignora e vale il documento emesso. `ts.cancel` toglie il passaggio (con il documento emesso serve il motivo) e toglie il numero dall'indice se nessun documento caldo lo usa: si può registrare di nuovo. Nessuna partenza «da numerare».
 - **Riferimento PC:** «PC » + prime 8 lettere del primo ordine + uscita (+ quanti altri ordini nello stesso documento), per esempio «PC 90B910BE-1». Se due documenti aperti avrebbero lo stesso riferimento, il secondo prende « (2)».
 - **Un documento:** stesso cliente, stesso indirizzo (o ritiro), stesso rif. ordine del cliente, stesso tipo. Gli ordini con lo stesso riferimento sono lo stesso documento: pedane, EPAL e mezzo si scrivono sul primo che parte, gli altri risultano «condivisi».
 - **Doppioni:** serie (DDT o fattura accompagnatoria) + anno + numero, controllati in `ts.issue` e in `order.docFix` contro gli ordini caldi e l'indice `docIndex` dello stato (anno in corso e anno prima). Mai letture dell'archivio. «0128» = «128». Data del documento: non dopo oggi, non più di 31 giorni fa.
@@ -91,7 +91,7 @@ Decisioni di Teo dell'11/12/2026: «la temperatura da inserire la puoi togliere�
 - **Pronto con le pedane:** `order.prepare` accetta `pallets` (0–99).
 - **Correzioni:** `order.docFix` (solo amministrazione: documento vero di un'uscita, anche archiviata; l'indice toglie il numero sbagliato); `order.swapLot` (lotto preso diverso prima della partenza, anche il laboratorio: cambia pronto e prenotazioni, non il fisico); `order.fixShippedLot` (dopo la partenza, solo amministrazione: due movimenti di partenza, ±quantità, al massimo 20 per documento).
 - **EPAL:** `epal.return` (rese al rientro, anche il laboratorio; il saldo può andare sotto zero) ed `epal.adjust` (saldo iniziale firmato una volta, poi rettifiche motivate; solo amministrazione).
-- **Calcoli puri:** `lib/ts-flow.ts` (stato del documento, gruppi, controllo di fine giornata), `lib/day-loads.ts` (carichi del giorno: mezzi, fermate in ordine di consegna e di carico, avvisi NON CARICARE, vita residua, ATP, pedane, totali, codice del piano), `lib/bolla.ts` (bozze per la bolla, il CSV e il file per Easyfatt).
+- **Calcoli puri:** `lib/ts-flow.ts` (stato del documento, gruppi, controllo di fine giornata), `lib/day-loads.ts` (carichi del giorno: mezzi, fermate in ordine di consegna e di carico, avvisi NON CARICARE, vita residua, ATP, pedane, totali, codice del piano), `lib/bolla.ts` (bozze per la bolla, il CSV e il file per TeamSystem).
 - **Prova:** il giro di prova fa passare l'uscita del giorno 3 dal flusso (DDT 101 scritto a mano) e prepara due consegne di oggi sul Furgone PROVA 1, una già passata a TeamSystem.
 
 ### 3. Articoli, clienti e nuovo ordine
@@ -170,8 +170,17 @@ Fatto l'11/12/2026. La partenza scarica il magazzino solo con il documento già 
 - **Prove:** dispatch-input, carichi-partenza-api (la finestra di prima con il solo riferimento libero non scavalca TeamSystem), ui/carichi-partenza, smoke (passo della partenza).
 
 ### 8. File per TeamSystem
-
-In costruzione.
+Decisione di Teo dell'11/12/2026: «il DDT deve passare tutti i dati a teamsystem… l'amministratore fa come revisore e la manda». Il programma è TeamSystem Azienda Cloud: niente Easyfatt, nessun ritorno automatico dei documenti emessi.
+- **Dove:** Ordini › «TeamSystem» (solo amministrazione), oppure «Passa a TeamSystem» nella scheda di un ordine pronto. In «Da fare adesso»: pronti da passare, documenti senza numero e, dalle 17, gli elenchi di fine giornata non vuoti.
+- **Da passare:** una scheda per documento (DDT o fattura accompagnatoria) con ogni voce e il suo «Copia», «Copia tutto», le righe con lotto e TMC, il CSV dell'uscita. In fondo: «Scarica CSV» (tutto il giorno), «Segna come passati (copiati a mano)» e «Scarica il file per TeamSystem».
+- **File BOLSEQ-TUTTO per IMPASCII** (`lib/teamsystem-bolseq.ts`): record TESTA e CORPO di 975 caratteri, latin1, CRLF; prezzi a zero, nessun peso (D4), magazzino non aggiornato dal file. Spento finché l'interruttore «File per TeamSystem (BOLSEQ), in prova» non si accende, cioè dopo un'importazione con «Test» = Sì andata bene; in modalità prova non si scarica mai. Non va nel file (e resta «Copia»): un cliente senza partita IVA, la fattura accompagnatoria, righe senza lotto o scadenza, unità diverse dai cartoni. La destinazione non entra nel file: si controlla nel documento aperto in TeamSystem.
+- **Da confermare con il Test:** tutte le voci di `BOLSEQ_FORMATO` (decimali, date, tipo documento, causale, deposito, serie, ditta, nome del file).
+- **Codice cliente nel file:** solo con «Codici dei clienti uguali a TeamSystem» acceso e un codice di 1–5 cifre; altrimenti 0 e TeamSystem cerca per partita IVA.
+- **In TeamSystem:** il numero e la data si scrivono a mano (`ts.issue`, `source: 'mano'`); se il pronto è cambiato dopo l'emissione si conferma o si cambia il numero. «Annulla il passaggio» chiede il motivo se c'è già un numero.
+- **Fine giornata:** cinque elenchi (`EVENING_LISTS` in `lib/ts-flow.ts`): documenti emessi non partiti, partenze senza documento, passati senza numero, partenze diverse dal documento, partenze col riferimento libero mentre c'era un documento emesso.
+- **Correzione:** `ts.issue` per riferimento controlla che tutti gli ordini del documento siano ancora pronti, come `ts.send`.
+- **CSV** (`lib/teamsystem-export.ts`): «;», CRLF, UTF-8 con BOM; colonne della mappa 05 (la seconda si chiama `rif_uscita`), poi porto, vettore, data del trasporto, ordine del cliente e `rif_gestionale` per ultima. Numero e data vuoti: li dà TeamSystem.
+- **Prove:** `tests/teamsystem-bolseq.test.ts`, `tests/teamsystem-export.test.ts`, `tests/ts-flow.test.ts`, `tests/carichi-teamsystem.test.ts`, `tests/ui/carichi-teamsystem.mjs`.
 
 ### 9. Schermata Carichi
 

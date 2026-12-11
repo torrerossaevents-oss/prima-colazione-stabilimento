@@ -65,7 +65,16 @@ export function tsGroups(state: Pick<State, 'orders' | 'carichi'>, orderIds: str
 }
 
 export type EveningItem = { orderId: string; customer: string; text: string };
-export type EveningCheck = { emessiNonPartiti: EveningItem[]; partitiSenzaDocumento: EveningItem[]; passatiSenzaNumero: EveningItem[]; partitiDiversi: EveningItem[] };
+export type EveningCheck = { emessiNonPartiti: EveningItem[]; partitiSenzaDocumento: EveningItem[]; passatiSenzaNumero: EveningItem[]; partitiDiversi: EveningItem[]; riferimentoConEmesso: EveningItem[] };
+
+/** Titoli dei cinque elenchi del controllo di fine giornata, nell'ordine in cui si mostrano. */
+export const EVENING_LISTS: { key: keyof EveningCheck; title: string; empty: string }[] = [
+  { key: 'emessiNonPartiti', title: 'Documenti emessi, merce non ancora partita', empty: 'Nessun documento emesso in attesa della partenza.' },
+  { key: 'partitiSenzaDocumento', title: 'Partenze senza documento di TeamSystem', empty: 'Nessuna partenza senza documento negli ultimi 7 giorni.' },
+  { key: 'passatiSenzaNumero', title: 'Passati a TeamSystem, numero non ancora registrato', empty: 'Nessun documento in attesa del numero.' },
+  { key: 'partitiDiversi', title: 'Partenze diverse dal documento', empty: 'Nessuna partenza diversa dal pronto.' },
+  { key: 'riferimentoConEmesso', title: 'Partenze col riferimento libero mentre c’era un documento emesso', empty: 'Nessuna partenza col riferimento libero e un documento emesso.' },
+];
 
 const dmy = (day: string) => day.split('-').reverse().join('/');
 const romeDay = (iso: string) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso));
@@ -75,10 +84,16 @@ const romeDay = (iso: string) => new Intl.DateTimeFormat('en-CA', { timeZone: 'E
  * - emessiNonPartiti: documenti emessi in TeamSystem con la merce non ancora partita;
  * - partitiSenzaDocumento: partenze degli ultimi 7 giorni registrate con il solo riferimento libero (pagine di prima);
  * - passatiSenzaNumero: passati a TeamSystem, numero non ancora registrato;
- * - partitiDiversi: partenze del giorno con quantità diverse dal pronto copiato nel documento (il documento va corretto).
+ * - partitiDiversi: partenze del giorno con quantità diverse dal pronto copiato nel documento (il documento va corretto);
+ * - riferimentoConEmesso: partenze degli ultimi 7 giorni con il solo riferimento libero mentre per lo stesso documento
+ *   (stesso riferimento PC) c'era già un numero emesso in TeamSystem (dati di pagine o codice di prima: oggi il server lo
+ *   impedisce). Queste non stanno anche in partitiSenzaDocumento.
  */
 export function eveningCheck(state: Pick<State, 'orders' | 'lots' | 'products'>, day: string, today: string): EveningCheck {
-  const out: EveningCheck = { emessiNonPartiti: [], partitiSenzaDocumento: [], passatiSenzaNumero: [], partitiDiversi: [] };
+  const out: EveningCheck = { emessiNonPartiti: [], partitiSenzaDocumento: [], passatiSenzaNumero: [], partitiDiversi: [], riferimentoConEmesso: [] };
+  // Documenti emessi per riferimento PC (anche su ordini già partiti che conservano order.ts), con l'ora dell'emissione.
+  const issued = new Map<string, { issuedAt: string; text: string }>();
+  for (const o of state.orders) if (o.ts?.number && o.ts.date && o.ts.issuedAt) issued.set(o.ts.ref, { issuedAt: o.ts.issuedAt, text: docReference({ kind: o.ts.kind, number: o.ts.number, date: o.ts.date }) });
   const last = day > today ? today : day; const from = addDays(last, -6);
   const lots = new Map(state.lots.map(l => [l.id, l])); const products = new Map(state.products.map(p => [p.id, p]));
   const lotName = (lotId: string) => { const lot = lots.get(lotId); return lot ? `${products.get(lot.productId)?.code ?? 'articolo'} lotto ${lot.code}` : 'lotto'; };
@@ -91,7 +106,9 @@ export function eveningCheck(state: Pick<State, 'orders' | 'lots' | 'products'>,
     const shipments = orderShipments(o); const docs = o.documents.filter(d => d.quantities?.length);
     shipments.forEach((sh, i) => {
       const d = docs[i]; const when = romeDay(sh.at);
-      if (!d.doc && !sh.correction && when >= from && when <= last) out.partitiSenzaDocumento.push({ orderId: o.id, customer: o.customer, text: `${o.customer} · uscita ${sh.n} del ${dmy(when)}: partita con il riferimento «${sh.reference}», senza documento di TeamSystem.` });
+      const emitted = !d.doc && !sh.correction && o.ts ? issued.get(o.ts.ref) : undefined;
+      if (emitted && emitted.issuedAt <= sh.at && when >= from && when <= last) out.riferimentoConEmesso.push({ orderId: o.id, customer: o.customer, text: `${o.customer} · uscita ${sh.n} del ${dmy(when)}: partita con il riferimento «${sh.reference}» mentre c’era il ${emitted.text} emesso in TeamSystem. Controlla quale documento ha accompagnato la merce.` });
+      else if (!d.doc && !sh.correction && when >= from && when <= last) out.partitiSenzaDocumento.push({ orderId: o.id, customer: o.customer, text: `${o.customer} · uscita ${sh.n} del ${dmy(when)}: partita con il riferimento «${sh.reference}», senza documento di TeamSystem.` });
       if (!d.doc || when !== day || !d.prepared) return;
       const sent = new Map<string, number>(); for (const q of d.quantities) sent.set(q.lotId, (sent.get(q.lotId) ?? 0) + q.quantity);
       const ready = new Map<string, number>(); for (const l of d.prepared.lines) if (l.quantity > 0) ready.set(l.lotId, l.quantity);

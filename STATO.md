@@ -811,3 +811,14 @@ Decisione di Teo dell'11/12/2026: «creami un bel calendario dove si possono ved
   - niente temperatura, niente «da numerare».
 - **Scheda dell'ordine › Altro:** documento emesso in TeamSystem (a mano, riserva dell'amministrazione), lotto preso diverso, correggi documento, lotto partito diverso, rif. ordine cliente, EPAL rese, rettifica EPAL.
 - **Prove:** dispatch-input, carichi-partenza-api, ui/carichi-partenza, smoke (passo della partenza).
+
+## Carichi 8 · TeamSystem (11/12/2026)
+
+### 8. TeamSystem (pezzo file-teamsystem)
+Decisione di Teo dell'11/12/2026: «il DDT deve passare tutti i dati a teamsystem… l'amministratore fa come revisore e la manda».
+- **Ordini › «TeamSystem»:**
+  - «Da passare»: i dati con «Copia» e «Copia tutto»; il CSV; il file BOLSEQ-TUTTO per IMPASCII, spento finché il Test in TeamSystem non va bene.
+  - «In TeamSystem»: il numero si scrive a mano.
+  - «Fine giornata», cinque elenchi: documenti emessi non partiti, partenze senza documento, documenti passati senza numero, partenze diverse, riferimento libero con un documento emesso.
+- **Da confermare con il Test:** tutto quello che sta in BOLSEQ_FORMATO (lib/teamsystem-bolseq.ts).
+- **Prove:** teamsystem-bolseq, teamsystem-export, ts-flow, ui/carichi-teamsystem.

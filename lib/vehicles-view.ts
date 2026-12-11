@@ -80,10 +80,10 @@ export function vehicleInputFromDraft(d: VehicleDraft): VehicleInput {
 }
 
 /** Bozza del modulo «Impostazioni dei carichi» (requireColdChecks e requireDocNumber non si mostrano: Teo, 11/12/2026). */
-export type CarichiDraft = { pickupKind: DocKind; transportReason: string; footNotes: string; epalValue: string; fullTraceSince: string; xmlEnabled: boolean; xmlCustomerCode: boolean; hotOrderDays: number };
+export type CarichiDraft = { pickupKind: DocKind; transportReason: string; footNotes: string; epalValue: string; fullTraceSince: string; bolseqEnabled: boolean; tsCustomerCode: boolean; hotOrderDays: number };
 export function carichiSettingsDraft(saved: CarichiSettings | undefined, hotDays: number): CarichiDraft {
   const c = saved ?? {};
-  return { pickupKind: c.pickupKind ?? 'FA', transportReason: c.transportReason ?? '', footNotes: c.footNotes ?? '', epalValue: euroField(c.epalValueCents), fullTraceSince: c.fullTraceSince ?? '', xmlEnabled: c.xmlEnabled === true, xmlCustomerCode: c.xmlCustomerCode === true, hotOrderDays: hotDays };
+  return { pickupKind: c.pickupKind ?? 'FA', transportReason: c.transportReason ?? '', footNotes: c.footNotes ?? '', epalValue: euroField(c.epalValueCents), fullTraceSince: c.fullTraceSince ?? '', bolseqEnabled: c.bolseqEnabled === true, tsCustomerCode: c.tsCustomerCode === true, hotOrderDays: hotDays };
 }
 /** Le sole chiavi cambiate rispetto al salvato, per una sola carichi.update; {} = niente da salvare. Mai freddo né numero. */
 export function carichiSettingsChanges(d: CarichiDraft, saved: CarichiSettings | undefined, hotDays: number): CarichiSettingsInput {
@@ -94,8 +94,8 @@ export function carichiSettingsChanges(d: CarichiDraft, saved: CarichiSettings |
   const notes = d.footNotes.trim(); if (notes !== (c.footNotes ?? '')) out.footNotes = notes || null;
   const cents = centsFromEuro(d.epalValue); if ((cents ?? undefined) !== c.epalValueCents) out.epalValueCents = cents;
   if (d.fullTraceSince !== (c.fullTraceSince ?? '')) out.fullTraceSince = d.fullTraceSince || null;
-  if (d.xmlEnabled !== (c.xmlEnabled === true)) out.xmlEnabled = d.xmlEnabled;
-  if (d.xmlCustomerCode !== (c.xmlCustomerCode === true)) out.xmlCustomerCode = d.xmlCustomerCode;
+  if (d.bolseqEnabled !== (c.bolseqEnabled === true)) out.bolseqEnabled = d.bolseqEnabled;
+  if (d.tsCustomerCode !== (c.tsCustomerCode === true)) out.tsCustomerCode = d.tsCustomerCode;
   if (d.hotOrderDays !== hotDays) out.hotOrderDays = d.hotOrderDays;
   return out;
 }

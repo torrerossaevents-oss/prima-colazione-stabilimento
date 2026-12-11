@@ -142,8 +142,8 @@ test('mezzi: modifica con i campi cambiati; uguale rifiutata; mezzo inesistente'
 });
 
 test('impostazioni dei carichi: ogni chiave, null toglie, false spegne, messaggi', () => {
-  let s = act(initialState(), { type: 'carichi.update', settings: { hotOrderDays: 14, requireColdChecks: true, requireDocNumber: true, epalValueCents: 850, fullTraceSince: '2026-12-01', xmlEnabled: true, xmlCustomerCode: true, transportReason: 'Vendita PROVA', footNotes: 'Nota PROVA', pickupKind: 'DDT' } });
-  assert.deepEqual(s.carichi, { hotOrderDays: 14, requireColdChecks: true, requireDocNumber: true, epalValueCents: 850, fullTraceSince: '2026-12-01', xmlEnabled: true, xmlCustomerCode: true, transportReason: 'Vendita PROVA', footNotes: 'Nota PROVA', pickupKind: 'DDT' });
+  let s = act(initialState(), { type: 'carichi.update', settings: { hotOrderDays: 14, requireColdChecks: true, requireDocNumber: true, epalValueCents: 850, fullTraceSince: '2026-12-01', bolseqEnabled: true, tsCustomerCode: true, transportReason: 'Vendita PROVA', footNotes: 'Nota PROVA', pickupKind: 'DDT' } });
+  assert.deepEqual(s.carichi, { hotOrderDays: 14, requireColdChecks: true, requireDocNumber: true, epalValueCents: 850, fullTraceSince: '2026-12-01', bolseqEnabled: true, tsCustomerCode: true, transportReason: 'Vendita PROVA', footNotes: 'Nota PROVA', pickupKind: 'DDT' });
   assert.match(s.audit.at(-1)!.detail, /^Impostazioni dei carichi aggiornate: ordini chiusi a portata di mano 14 giorni; controlli del freddo obbligatori sì;/);
   assert.match(s.audit.at(-1)!.detail, /valore di un’EPAL 8,50 €/);
   assert.equal(hotOrderDaysOf(s), 14);
@@ -163,7 +163,7 @@ test('impostazioni dei carichi: ogni chiave, null toglie, false spegne, messaggi
   ];
   for (const [settings, message] of messages) assert.throws(() => act(s, { type: 'carichi.update', settings } as Action), (e: Error) => e.message === message, JSON.stringify(settings));
   assert.throws(() => act(s, { type: 'carichi.update', settings: { fullTraceSince: '2026-02-30' } }), /data non valida/);
-  s = act(s, { type: 'carichi.update', settings: { requireDocNumber: false, epalValueCents: null, fullTraceSince: null, xmlEnabled: false, xmlCustomerCode: false, footNotes: null, pickupKind: '' } });
+  s = act(s, { type: 'carichi.update', settings: { requireDocNumber: false, epalValueCents: null, fullTraceSince: null, bolseqEnabled: false, tsCustomerCode: false, footNotes: null, pickupKind: '' } });
   assert.equal(s.carichi, undefined, 'tutto tolto: niente impostazioni');
   assert.equal(auditGroupOf('carichi.update'), 'catalog');
   validateState(s);
