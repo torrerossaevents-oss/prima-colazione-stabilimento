@@ -5,6 +5,7 @@ import { Package, Search, Plus, Upload, Download, X, ChevronRight, Pencil, FileS
 import { DEFAULT_CARTONS_PER_LAYER, DEFAULT_LAYERS_PER_PALLET, DEFAULT_SHELF_LIFE_MONTHS, productionExpiry, productionLot, productLockReason, stockIndex, todayRome, type Action, type Product, type State } from '../lib/domain';
 import LabelPreview from './label-preview';
 import { readCatalogFile, exportCatalog, downloadCatalogTemplate } from '../lib/catalog-io';
+import { palletInput } from '../lib/pallet-plan';
 
 type ProductInput = Omit<Product, 'id'>;
 type Props = {
@@ -110,7 +111,7 @@ export default function CatalogPanel({state,busy,disabled,onAction,onReceive,cre
   async function saveProduct(e:FormEvent) {
     e.preventDefault();if(lock||disabled)return;onClearError?.();setActionFailed(false);setLocalError('');
     try {
-      const p:ProductInput={code:draft.code.trim(),name:draft.name.trim(),category:draft.category.trim(),kind:draft.kind,unit:draft.unit.trim(),unitsPerBox:Number(draft.unitsPerBox),minStock:Number(draft.minStock),priceGelCor:parsePrice(draft.priceGelCor,priceFields[0][1]),priceGelitria:parsePrice(draft.priceGelitria,priceFields[1][1]),priceDistribution:parsePrice(draft.priceDistribution,priceFields[2][1]),ean:draft.ean.replace(/\s+/g,''),piecesPerCarton:optionalNumber(draft.piecesPerCarton),pieceWeightG:optionalNumber(draft.pieceWeightG),shelfLifeMonths:optionalNumber(draft.shelfLifeMonths),labelDescription:draft.labelDescription.trim(),ingredients:draft.ingredients.trim(),storage:draft.storage.trim(),cartonsPerLayer:optionalNumber(draft.cartonsPerLayer),layersPerPallet:optionalNumber(draft.layersPerPallet)} as ProductInput;
+      const p:ProductInput={code:draft.code.trim(),name:draft.name.trim(),category:draft.category.trim(),kind:draft.kind,unit:draft.unit.trim(),unitsPerBox:Number(draft.unitsPerBox),minStock:Number(draft.minStock),priceGelCor:parsePrice(draft.priceGelCor,priceFields[0][1]),priceGelitria:parsePrice(draft.priceGelitria,priceFields[1][1]),priceDistribution:parsePrice(draft.priceDistribution,priceFields[2][1]),ean:draft.ean.replace(/\s+/g,''),piecesPerCarton:optionalNumber(draft.piecesPerCarton),pieceWeightG:optionalNumber(draft.pieceWeightG),shelfLifeMonths:optionalNumber(draft.shelfLifeMonths),labelDescription:draft.labelDescription.trim(),ingredients:draft.ingredients.trim(),storage:draft.storage.trim(),...palletInput(draft.kind,draft.cartonsPerLayer,draft.layersPerPallet)} as ProductInput;
       if(!p.code||!p.name||!p.unit)throw new Error('Compila codice, descrizione e unità di misura.');
       if(!Number.isSafeInteger(p.unitsPerBox)||p.unitsPerBox<1||!Number.isSafeInteger(p.minStock)||p.minStock<0)throw new Error('Unità per cartone e scorta minima devono essere numeri interi validi.');
       const ok=await onAction(dialog?.mode==='edit'&&selected?{type:'product.update',productId:selected.id,product:p}:{type:'product.add',product:p},dialog?.mode==='edit'?'Prodotto aggiornato':'Prodotto aggiunto al catalogo');

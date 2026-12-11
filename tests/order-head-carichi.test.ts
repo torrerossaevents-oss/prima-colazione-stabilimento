@@ -58,3 +58,15 @@ test('lastOrderRows: ultimo ordine non annullato del cliente, righe sommate per 
   s = act(s, { type: 'order.create', order: { customerId: a, delivery: 'ritira', lines: [{ productId: s.products[1].id, quantity: 2 }] } });
   assert.deepEqual(lastOrderRows(s, a), { rows: [{ productId: s.products[1].id, quantity: 2 }] });
 });
+
+test('lastOrderRows: se l’ultimo ordine ha solo articoli tolti dal catalogo si passa all’ordine valido di prima (revisore anagrafiche, 11/12/2026)', () => {
+  let s = fixture();
+  const a = customerId(s, '7001');
+  s = act(s, { type: 'order.create', order: { customerId: a, delivery: 'ritira', date: '2026-12-12', lines: [{ productId: s.products[1].id, quantity: 4 }] } });
+  s = act(s, { type: 'order.create', order: { customerId: a, delivery: 'ritira', lines: [{ productId: s.products[0].id, quantity: 5 }] } });
+  // T01 tolto dal catalogo (stato scritto a mano: nessun comando cancella un articolo).
+  const without = { ...s, products: s.products.filter(p => p.code !== 'T01') };
+  assert.deepEqual(lastOrderRows(without, a), { at: '2026-12-12', rows: [{ productId: s.products[1].id, quantity: 4 }] }, 'il pulsante «come l’ultimo» resta, con l’ordine valido di prima');
+  const none = { ...s, products: [] };
+  assert.equal(lastOrderRows(none, a), undefined, 'nessun ordine con articoli in catalogo');
+});

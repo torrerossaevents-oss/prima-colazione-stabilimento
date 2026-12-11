@@ -1,0 +1,134 @@
+/** Configuratore delle pedane (Teo, 11/12/2026): proposta, piano delle pedane scelte, uscite e gruppi. Solo dati PROVA. */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { applyAction, initialState, orderPalletNeed, type Action, type State } from '../lib/domain.ts';
+import { palletPlan, palletSummaryText } from '../lib/pallet-plan.ts';
+import { addItem, addPallet, collectPalletErrors, configuredPlan, groupPalletPlan, itemsOfOrder, orderPalletsInfo, placeRemaining, proposeOrderPallets, remaining, shipmentPalletPlan } from '../lib/pallet-config.ts';
+
+let seq = 0;
+const NOW = '2026-12-11T09:00:00.000Z';
+const act = (s: State, a: Action) => applyAction(s, a, { now: NOW, id: () => `id-${++seq}` });
+const pid = (s: State, code: string) => s.products.find(p => p.code === code)!.id;
+const lotId = (s: State, code: string) => s.lots.find(l => l.code === code)!.id;
+
+/** 101: due lotti (261201 scade prima, 30 CRT; 261202, 200 CRT). 102: un lotto. */
+function base(): State {
+  let s = initialState();
+  for (const code of ['101', '102']) s = act(s, { type: 'product.add', product: { code, name: `Articolo ${code} PROVA`, kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
+  s = act(s, { type: 'lot.receive', lot: { productId: pid(s, '101'), code: '261202', expiry: '2027-12-02', area: 'Cella PROVA', quantity: 200 } });
+  s = act(s, { type: 'lot.receive', lot: { productId: pid(s, '101'), code: '261201', expiry: '2027-12-01', area: 'Cella PROVA', quantity: 30 } });
+  s = act(s, { type: 'lot.receive', lot: { productId: pid(s, '102'), code: '261203', expiry: '2027-12-03', area: 'Cella PROVA', quantity: 200 } });
+  return s;
+}
+const order = (s: State, lines: [string, number][], customer = 'Market PROVA Bianchi') => act(s, { type: 'order.create', order: { customer, delivery: 'ritira', lines: lines.map(([code, quantity]) => ({ productId: pid(s, code), quantity })) } });
+const p = (s: State, ...items: [string, number][]) => ({ items: items.map(([code, cartons]) => ({ productId: pid(s, code), cartons })) });
+
+test('la proposta è uguale a palletPlan: 150 cartoni → 2 intere + 1 da 42', () => {
+  let s = base();
+  s = act(s, { type: 'lot.receive', lot: { productId: pid(s, '102'), code: '261204', expiry: '2027-12-04', area: 'Cella PROVA', quantity: 100 } });
+  s = order(s, [['102', 150]]);
+  const o = s.orders.at(-1)!;
+  const proposal = proposeOrderPallets(s, orderPalletNeed(s, o));
+  assert.deepEqual(proposal, [p(s, ['102', 54]), p(s, ['102', 54]), p(s, ['102', 42])]);
+  const plan = palletPlan(itemsOfOrder(s, o, 'aperte'));
+  assert.equal(palletSummaryText(plan), '3 pedane: 2 intere + 1 da 42');
+  assert.deepEqual(plan.pallets.map(x => x.cartons), proposal.map(x => x.items[0].cartons), 'stessa proposta di schermo e carta');
+  const info = orderPalletsInfo(s, o);
+  assert.equal(info.source, 'automatiche'); assert.equal(info.stale, false);
+});
+
+test('configuredPlan: i lotti FEFO riempiono le pedane scelte nell’ordine del numero, uguale a ogni chiamata', () => {
+  let s = base();
+  s = order(s, [['101', 72], ['102', 18]]);
+  const o = s.orders.at(-1)!;
+  const items = itemsOfOrder(s, o, 'aperte');
+  assert.deepEqual(items[0].lots.map(l => l.lot), ['261201', '261202'], 'lotti per scadenza');
+  const chosen = [p(s, ['101', 54]), p(s, ['101', 18], ['102', 18])];
+  const plan = configuredPlan(s, chosen, items);
+  assert.deepEqual(plan.pallets.map(x => [x.index, x.kind, x.cartons]), [[1, 'intera', 54], [2, 'mista', 36]]);
+  assert.deepEqual(plan.pallets[0].rows.map(r => [r.lot, r.cartons]), [['261201', 30], ['261202', 24]], 'pedana 1: prima il lotto che scade prima');
+  assert.deepEqual(plan.pallets[1].rows.map(r => [r.code, r.lot, r.cartons]), [['101', '261202', 18], ['102', '261203', 18]]);
+  assert.deepEqual(plan.pallets[1].layers, [{ code: '101', cartons: 9, full: true }, { code: '101', cartons: 9, full: true }, { code: '102', cartons: 9, full: true }, { code: '102', cartons: 9, full: true }]);
+  assert.equal(plan.count, 2); assert.equal(plan.full, 1); assert.equal(plan.cartons, 90); assert.deepEqual(plan.defaultRule, ['101', '102']);
+  assert.deepEqual(configuredPlan(s, chosen, items), plan, 'stesso risultato a ogni chiamata');
+});
+
+test('configuredPlan: gli sciolti vanno in cima, insieme, in strati misti', () => {
+  let s = base();
+  s = order(s, [['101', 20], ['102', 13]]);
+  const plan = configuredPlan(s, [p(s, ['101', 20], ['102', 13])], itemsOfOrder(s, s.orders.at(-1)!, 'aperte'));
+  assert.deepEqual(plan.pallets[0].layers, [{ code: '101', cartons: 9, full: true }, { code: '101', cartons: 9, full: true }, { code: '102', cartons: 9, full: true }, { code: '101', cartons: 2, full: false }, { code: '102', cartons: 4, full: false }]);
+  assert.equal(plan.loose, 6); assert.equal(plan.pallets[0].kind, 'mista');
+  const one = configuredPlan(s, [p(s, ['101', 20]), p(s, ['102', 13])], itemsOfOrder(s, s.orders.at(-1)!, 'aperte'));
+  assert.deepEqual(one.pallets.map(x => x.kind), ['strati', 'strati']);
+});
+
+test('shipmentPalletPlan: scelte, automatiche, da rifare dopo un’uscita parziale e dopo un pronto ridotto', () => {
+  let s = base();
+  s = order(s, [['101', 72], ['102', 18]]);
+  const id = s.orders.at(-1)!.id;
+  const get = () => s.orders.find(o => o.id === id)!;
+  const auto = shipmentPalletPlan(s, get(), itemsOfOrder(s, get(), 'aperte'));
+  assert.equal(auto.source, 'automatiche'); assert.equal(auto.stale, false);
+  s = act(s, { type: 'order.pallets', orderId: id, pallets: [p(s, ['101', 54]), p(s, ['101', 18], ['102', 18])] });
+  const chosen = shipmentPalletPlan(s, get(), itemsOfOrder(s, get(), 'aperte'));
+  assert.equal(chosen.source, 'scelte'); assert.equal(chosen.stale, false); assert.equal(chosen.plan.pallets[1].kind, 'mista');
+  // Pronto con tutto: le scelte valgono anche per l'uscita.
+  const all = get().lines.map(l => ({ lotId: l.lotId, quantity: l.quantity }));
+  const ready = act(s, { type: 'order.prepare', orderId: id, lines: all });
+  const readyOrder = ready.orders.find(o => o.id === id)!;
+  assert.equal(shipmentPalletPlan(ready, readyOrder, itemsOfOrder(ready, readyOrder, 'pronto')).source, 'scelte');
+  // Pronto ridotto: 102 solo 10 su 18 → automatiche, da rifare.
+  const reduced = act(s, { type: 'order.prepare', orderId: id, lines: all.map(l => l.lotId === lotId(s, '261203') ? { ...l, quantity: 10, reason: 'mancano' as const } : l) });
+  const r = reduced.orders.find(o => o.id === id)!;
+  const afterReduced = shipmentPalletPlan(reduced, r, itemsOfOrder(reduced, r, 'pronto'));
+  assert.equal(afterReduced.source, 'automatiche'); assert.equal(afterReduced.stale, true);
+  assert.equal(afterReduced.plan.cartons, 82);
+  // Uscita parziale: dopo la partenza restano 8 di 102 → le scelte non valgono più per il residuo.
+  const sent = act(reduced, { type: 'order.dispatch', orderId: id, documentRef: 'DDT PROVA 1' });
+  const left = sent.orders.find(o => o.id === id)!;
+  assert.equal(left.status, 'partial');
+  const afterPartial = shipmentPalletPlan(sent, left, itemsOfOrder(sent, left, 'aperte'));
+  assert.equal(afterPartial.stale, true); assert.equal(afterPartial.plan.cartons, 8);
+  assert.deepEqual(orderPalletsInfo(sent, left).stale, true, 'la scheda dell’ordine dice «Pedane da rifare»');
+  assert.deepEqual(left.pallets, get().pallets, 'nessuno cancella le pedane scelte da solo');
+});
+
+test('groupPalletPlan: un ordine con pedane scelte e uno automatico dello stesso cliente, numerazione 1..N', () => {
+  let s = base();
+  s = order(s, [['101', 72], ['102', 18]]);
+  const a = s.orders.at(-1)!.id;
+  s = order(s, [['102', 60]]);
+  const b = s.orders.at(-1)!.id;
+  s = act(s, { type: 'order.pallets', orderId: a, pallets: [p(s, ['101', 54]), p(s, ['101', 18], ['102', 18])] });
+  const orders = [a, b].map(id => s.orders.find(o => o.id === id)!);
+  const { plan, stale } = groupPalletPlan(s, orders, o => itemsOfOrder(s, o, 'aperte'));
+  assert.deepEqual(stale, []);
+  assert.deepEqual(plan.pallets.map(x => [x.index, x.kind, x.cartons]), [[1, 'intera', 54], [2, 'mista', 36], [3, 'intera', 54], [4, 'strati', 6]]);
+  assert.equal(plan.count, 4); assert.equal(plan.full, 2); assert.equal(plan.cartons, 150);
+});
+
+test('collectPalletErrors restituisce tutti gli errori con i testi del server; bozza: codice, cartoni proposti, ancora da mettere', () => {
+  let s = base();
+  s = order(s, [['101', 72], ['102', 30]]);
+  const need = orderPalletNeed(s, s.orders.at(-1)!);
+  const draft = [p(s, ['101', 60]), { items: [] }, p(s, ['102', 18])];
+  assert.deepEqual(collectPalletErrors(s, need, draft).map(e => e.text), [
+    'Pedana 2 è vuota: toglila o mettici dei cartoni.',
+    'Pedana 1: 60 cartoni, il massimo è 54 (9 × 6).',
+    'Mancano 12 CRT di 101: non sono su nessuna pedana.',
+    'Mancano 12 CRT di 102: non sono su nessuna pedana.',
+  ]);
+  assert.deepEqual(collectPalletErrors(s, need, draft).map(e => e.pallet), [2, 1, undefined, undefined]);
+  // Invio con il codice: propone i cartoni ancora da mettere, al massimo quanti ne stanno.
+  const fixed = [p(s, ['101', 54])];
+  const more = addItem(s, need, addPallet(fixed), 1, ' 102 ');
+  assert.deepEqual(more.draft[1], p(s, ['102', 30]));
+  const full = addItem(s, need, more.draft, 1, '101');
+  assert.deepEqual(full.draft[1], p(s, ['102', 30], ['101', 18]), '101: 18 ancora da mettere, ci stanno 24');
+  assert.equal(addItem(s, need, fixed, 0, '105X').error, 'Nessun articolo dell\'ordine con il codice «105X».');
+  assert.deepEqual(remaining(need, fixed), [{ productId: pid(s, '101'), code: '101', cartons: 18 }, { productId: pid(s, '102'), code: '102', cartons: 30 }]);
+  const placed = placeRemaining(s, need, fixed, pid(s, '102'));
+  assert.deepEqual(placed.at(-1), p(s, ['102', 30]));
+  assert.deepEqual(collectPalletErrors(s, need, full.draft), []);
+});

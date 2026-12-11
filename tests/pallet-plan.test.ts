@@ -1,7 +1,7 @@
 /** Pedane di un cliente (D1 e D2, Teo 10/12/2026): gli esempi fissi del progetto dei carichi. Solo dati inventati. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cartonsOf, palletPlan, palletRule, palletSummaryText, type PalletItem } from '../lib/pallet-plan.ts';
+import { cartonsOf, palletInput, palletPlan, palletRule, palletSummaryText, type PalletItem } from '../lib/pallet-plan.ts';
 
 const base = palletRule({});
 const small = palletRule({ cartonsPerLayer: 8, layersPerPallet: 5 });
@@ -95,4 +95,11 @@ test('unità diverse da CRT: cartoni pieni e sciolti', () => {
   assert.deepEqual(cartonsOf({ unit: 'CRT', unitsPerBox: 1 }, 54), { cartons: 54, loose: 0 });
   assert.deepEqual(cartonsOf({ unit: 'pezzi', unitsPerBox: 12 }, 100), { cartons: 8, loose: 4 });
   assert.deepEqual(cartonsOf({ unit: 'pezzi', unitsPerBox: 1 }, 7), { cartons: 7, loose: 0 });
+});
+
+test('scheda articolo: la pedana si manda solo per i prodotti finiti, per gli altri tipi vuota (revisore anagrafiche, 11/12/2026)', () => {
+  assert.deepEqual(palletInput('finished', '8', '5'), { cartonsPerLayer: 8, layersPerPallet: 5 });
+  assert.deepEqual(palletInput('finished', ' ', ''), { cartonsPerLayer: null, layersPerPallet: null }, 'vuoto = regola di base');
+  assert.deepEqual(palletInput('raw', '8', '5'), { cartonsPerLayer: null, layersPerPallet: null }, 'materia prima: i valori scritti prima non si mandano');
+  assert.deepEqual(palletInput('packaging', '8', '5'), { cartonsPerLayer: null, layersPerPallet: null });
 });
