@@ -119,18 +119,27 @@ await dialog().getByRole('button', { name: 'Conferma e salva' }).click(); await 
 s = await api(); assert.equal(s.state.orders[0].status, 'reserved'); assert.equal(s.state.orders[0].prepared, undefined); assert.equal(s.state.lots[0].quantity, 150);
 await page.getByRole('button', { name: 'Segna pronto' }).click();
 await dialog().getByRole('button', { name: /Tutto come da foglio/ }).click(); await dialog().waitFor({ state: 'detached' });
-await page.getByRole('button', { name: 'Registra partenza' }).click();
-await dialog().getByText('Registra quando la merce è uscita davvero').waitFor();
-await dialog().locator(`input[name="qty-${lotId}"]`).fill('20'); await dialog().getByLabel('Riferimento DDT / documento di partenza').fill('DDT fittizio 1');
-await dialog().getByRole('checkbox').check();
-await dialog().getByRole('button', { name: 'Conferma e salva' }).click();
+// Carichi 7/9: la partenza solo con il documento emesso in TeamSystem. Senza, la scheda non offre «Registra la partenza»;
+// l'amministrazione registra numero e data da «Altro › Documento emesso in TeamSystem» (riserva a mano), poi si parte.
+const todayIt = new Intl.DateTimeFormat('it-IT', { timeZone: 'Europe/Rome', day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date());
+const docRef = `DDT 1 del ${todayIt}`;
+assert.equal(await page.getByRole('button', { name: 'Registra la partenza' }).count(), 0, 'senza documento di TeamSystem niente partenza');
+await page.locator('article.oc').first().locator('summary', { hasText: 'Altro' }).click();
+await page.getByRole('button', { name: 'Documento emesso in TeamSystem' }).click();
+await dialog().getByLabel('Numero', { exact: true }).fill('1');
+await dialog().getByRole('button', { name: 'Registra il documento' }).click(); await dialog().waitFor({ state: 'detached' });
+await page.getByRole('button', { name: 'Registra la partenza' }).click();
+await dialog().locator('.dispatch-doc', { hasText: docRef }).waitFor();
+await dialog().locator(`input[name="qty-${lotId}"]`).fill('20');
+await dialog().getByLabel('Confermo la partenza effettiva della merce indicata.').check();
+await dialog().getByRole('button', { name: 'Registra la partenza' }).click();
 await dialog().getByRole('alert').filter({ hasText: /motivo/i }).waitFor();
-assert.equal(await dialog().getByLabel('Riferimento DDT / documento di partenza').inputValue(), 'DDT fittizio 1', 'form data kept after a validation error');
+assert.equal(await dialog().locator(`input[name="qty-${lotId}"]`).inputValue(), '20', 'form data kept after a validation error');
 log('consegna parziale senza motivo rifiutata dal server, dati del modulo conservati');
 await dialog().getByLabel('Motivo della differenza').fill('Residuo al prossimo giro');
-await dialog().getByRole('button', { name: 'Conferma e salva' }).click(); await dialog().waitFor({ state: 'detached' });
+await dialog().getByRole('button', { name: 'Registra la partenza' }).click(); await dialog().waitFor({ state: 'detached' });
 s = await api(); assert.equal(s.state.lots[0].quantity, 130);
-assert.deepEqual(s.state.orders[0].documents.map(d => [d.n, d.reference]), [[1, 'DDT fittizio 1']]);
+assert.deepEqual(s.state.orders[0].documents.map(d => [d.n, d.reference]), [[1, docRef]]);
 await page.getByText('Partiti 20 su 30 pronti').waitFor(); await page.getByText('Motivo: Residuo al prossimo giro').waitFor(); // sulla scheda il motivo scritto e il partito contro il pronto
 // Residuo: niente partenza diretta, si stampa il foglio dell'uscita 2 (con «RESIDUO») e si segna pronto.
 await page.getByText('Prossimo passo').first().waitFor();
@@ -139,11 +148,11 @@ await page.getByRole('button', { name: 'Segna pronto' }).waitFor();
 await page.getByRole('button', { name: 'Foglio di preparazione' }).click();
 await page.waitForFunction(() => window.__prints === 3);
 const residualText = await page.locator('.pick-print').textContent();
-for (const t of ['USCITA 2', 'RESIDUO – già partiti 20 CRT: uscita 1 del', '(DDT fittizio 1)', '10 CRT'])
+for (const t of ['USCITA 2', 'RESIDUO – già partiti 20 CRT: uscita 1 del', `(${docRef})`, '10 CRT'])
   assert.ok(residualText.includes(t), `foglio del residuo: «${t}»`);
 const residualCell = await page.locator('.pick-print .cell-page').innerText();
 for (const t of ['USCITA 2', 'RESIDUO – già partiti 20 CRT (uscita 1 del ']) assert.ok(residualCell.includes(t), `copia della cella del residuo: «${t}»`);
-assert.ok(!residualCell.includes('MANCAVANO') && !residualCell.includes('DDT fittizio 1'), 'nella copia della cella niente documento né note lunghe');
+assert.ok(!residualCell.includes('MANCAVANO') && !residualCell.includes(docRef), 'nella copia della cella niente documento né note lunghe');
 await page.emulateMedia({ media: 'print' });
 assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.pick-print .pick-page, .pick-print .pick-row')].filter(el => el.scrollHeight > el.clientHeight).map(el => el.className)), [], 'foglio del residuo: ogni pagina e ogni riga stanno nella loro altezza');
 await page.emulateMedia({ media: 'screen' });

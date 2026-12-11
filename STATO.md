@@ -793,3 +793,14 @@ Decisione di Teo dell'11/12/2026: «creami un bel calendario dove si possono ved
 - **Piano gratuito:** nessuna lettura nuova, nessun aggiornamento periodico.
 - **Prove:** carichi-reschedule, calendar, ui/carichi-calendario.
 - **Dopo l'unione con le regole dei carichi:** nel calendario il pronto si divide in «Pronto», «In TeamSystem» e «Documento emesso»; «Sposta consegna» con il documento già emesso lo dice nello storico e chiede di avvisare l'amministrazione per la data del trasporto.
+
+## Carichi 7/9 · Partenza, correzioni ed EPAL (11/12/2026)
+
+### 7. Partenza, correzioni ed EPAL (pezzo partenza)
+- **Registra la partenza:**
+  - solo con il documento emesso in TeamSystem, che nella finestra è in sola lettura;
+  - pedane, EPAL, mezzo con ATP, autista o targa del cliente;
+  - correzione di un'uscita;
+  - niente temperatura, niente «da numerare».
+- **Scheda dell'ordine › Altro:** documento emesso in TeamSystem (a mano, riserva dell'amministrazione), lotto preso diverso, correggi documento, lotto partito diverso, rif. ordine cliente, EPAL rese, rettifica EPAL.
+- **Prove:** dispatch-input, carichi-partenza-api, ui/carichi-partenza, smoke (passo della partenza).
