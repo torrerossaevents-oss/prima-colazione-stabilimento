@@ -1,5 +1,5 @@
 /**
- * Avvisi della pagina Linea (G1-3) su un'anteprima LOCALE con archivio di prova VUOTO. La lettura dal vivo è simulata
+ * Avvisi della pagina Linea (G1-3) e promemoria dopo una chiusura a mano (G6-3) su un'anteprima LOCALE con archivio di prova VUOTO. La lettura dal vivo è simulata
  * nella pagina (ora del server e campi del contratto 1.2 scelti dal test); un dispositivo di prova abilita il ponte ed è
  * revocato alla fine. In orizzontale (iPad e PC del reparto) e in verticale. Solo dati PROVA.
  * Usage: npm run dev (other terminal), then: node tests/ui/linea-avvisi.mjs http://localhost:5173 [outDir]
@@ -18,6 +18,10 @@ const api = async () => (await (await fetch(base + '/api/workspace')).json());
 const post = async action => { const { version } = await api(); const res = await fetch(base + '/api/workspace', { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ action, expectedVersion: version, requestId: 'avvisi-' + crypto.randomUUID() }) }); assert.equal(res.status, 200, await res.text()); };
 const iso = ms => new Date(ms).toISOString();
 const hhmm = ms => new Intl.DateTimeFormat('it-IT', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Rome' }).format(new Date(ms));
+// Come la pagina: un'ora di un altro giorno (ora di Roma) porta la data, per esempio poco dopo la mezzanotte.
+const romeDay = ms => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(ms));
+const ddmm = ms => new Intl.DateTimeFormat('it-IT', { day: '2-digit', month: '2-digit', timeZone: 'Europe/Rome' }).format(new Date(ms));
+const when = ms => romeDay(ms) === romeDay(Date.now()) ? hhmm(ms) : `${hhmm(ms)} del ${ddmm(ms)}`;
 assert.equal((await api()).version, 0, 'test database must start empty');
 
 const code = '00310';
@@ -27,6 +31,7 @@ const created = await (await fetch(base + '/api/devices', { method: 'POST', head
 assert.ok(created.token, 'dispositivo di prova creato');
 const ALL = ['closePending', 'sensors', 'unattributed', 'total', 'anom', 'lastClose', 'clockSkew', 'bridgeStartedAt'];
 const STATUS_146 = 'Avvisi accesi: aggancio e numero fermo. Gli altri avvisi arrivano con il ponte nuovo.';
+const MANUAL = 'La lavorazione appena chiusa a mano è ancora seguita dal ponte. Aspetta qualche secondo prima di avviare la prossima.';
 const browser = await chromium.launch();
 let ok = false;
 try {
@@ -54,10 +59,17 @@ try {
 
   // (A) Non agganciato: ambra con la frase di oggi, rosso dopo 30 s dall'avvio.
   shape = () => ({ sessionId: null, hookedAt: null, cartonsChangedAt: iso(Date.parse(run.startedAt) - 3_600_000) });
-  await alert('amber').filter({ hasText: 'Ponte non ancora agganciato a questa lavorazione: non avviare la linea.' }).waitFor({ timeout: 8_000 });
+  const hookAmber = alert('amber').filter({ hasText: 'Ponte non ancora agganciato a questa lavorazione: non avviare la linea.' });
+  await hookAmber.waitFor({ timeout: 8_000 });
+  await hookAmber.getByRole('button', { name: 'Perché?' }).click();
+  await hookAmber.locator('.line-alert-why').waitFor();
   shift = 40_000;
-  await alert('red').filter({ hasText: 'Ponte non ancora agganciato a questa lavorazione: non avviare la linea.' }).waitFor({ timeout: 10_000 });
-  log('aggancio: ambra con «non avviare la linea», rosso dopo 30 s');
+  const hookRed = alert('red').filter({ hasText: 'Ponte non ancora agganciato a questa lavorazione: non avviare la linea.' });
+  await hookRed.waitFor({ timeout: 10_000 });
+  assert.equal(await hookRed.locator('.line-alert-why').filter({ hasText: 'I cartoni si contano solo dopo l’aggancio.' }).count(), 1, 'stessa attesa: «Perché?» resta aperto da ambra a rosso');
+  await hookRed.getByRole('button', { name: 'Perché?' }).click();
+  await hookRed.locator('.line-alert-why').waitFor({ state: 'detached' });
+  log('aggancio: ambra con «non avviare la linea», rosso dopo 30 s; «Perché?» resta aperto nel passaggio');
   // Agganciato: riga verde per 2 minuti dall'aggancio.
   shift = 0; shape = now => ({ hookedAt: iso(now - 20_000), cartonsChangedAt: iso(now - 20_000) });
   await alert('green').filter({ hasText: 'Ponte agganciato: i cartoni vengono contati.' }).waitFor({ timeout: 8_000 });
@@ -107,8 +119,8 @@ try {
   const since = Date.now() - 70_000;
   shape = now => ({ capabilities: ALL, hookedAt: iso(changed - 30 * 60_000), cartonsChangedAt: iso(changed), closePending: { requestValue: 3, since: iso(since), sessionId: run.id, sensors: { a: true, b: false } },
     sensors: { a: { covered: true, since: iso(since) }, b: { covered: false, since: iso(now - 5_000) } }, total: 5414, unattributed: { count: 32, firstAt: iso(now - 20 * 60_000), lastAt: iso(now - 60_000) } });
-  await alert('red').filter({ hasText: `CHIUDI premuto alle ${hhmm(since)}, la lavorazione non si è ancora chiusa: guarda la fotocellula A: deve essere libera.` }).waitFor({ timeout: 8_000 });
-  await alert('red').filter({ has: page.locator('.line-alert-text', { hasText: /^32 cartoni passati senza lavorazione dalle \d\d:\d\d: non sono contati in nessuna lavorazione\. Avvisa l’amministrazione\.$/ }) }).waitFor({ timeout: 8_000 });
+  await alert('red').filter({ hasText: `CHIUDI premuto alle ${when(since)}, la lavorazione non si è ancora chiusa. Guarda la fotocellula A: deve essere libera.` }).waitFor({ timeout: 8_000 });
+  await alert('red').filter({ has: page.locator('.line-alert-text', { hasText: /^32 cartoni passati senza lavorazione dalle \d\d:\d\d( del \d\d\/\d\d)?: non sono contati in nessuna lavorazione\. Avvisa l’amministrazione\.$/ }) }).waitFor({ timeout: 8_000 });
   assert.equal(await banner.getByText('Il numero non sale').count(), 0, 'CHIUDI in attesa e fotocellula coperta nascondono il numero fermo');
   assert.equal(await banner.locator('.line-alert').filter({ hasText: 'Fotocellula A coperta' }).count(), 0, 'fotocellula A coperta da meno di 2 minuti: ancora nessun avviso');
   await status.filter({ hasText: 'Avvisi accesi: aggancio, numero fermo, CHIUDI in attesa, cartoni senza lavorazione e fotocellula coperta.' }).waitFor();
@@ -140,6 +152,8 @@ try {
   const phone = await open({ width: 390, height: 844 }); await layout(phone.page, 'telefono');
   // Il banner resta in cima anche scorrendo la pagina.
   await portrait.page.mouse.wheel(0, 900); await portrait.page.waitForTimeout(400);
+  const scrolled = await portrait.page.evaluate(() => scrollY);
+  assert.ok(scrolled > 100, `la pagina è scesa più dell'altezza del banner (${scrolled} px): la prova del banner fisso vale`);
   const top = await portrait.page.locator('.line-alerts').boundingBox();
   assert.ok(top && top.y >= 0 && top.y < 140, `banner fisso in alto anche scorrendo (y=${top?.y})`);
   log('tipografia, 44 px e nessuna sovrapposizione: iPad orizzontale e verticale, PC del reparto, telefono; banner fisso scorrendo');
@@ -147,10 +161,15 @@ try {
   // Chiusura dal pulsante: «Ultima chiusura» con ANOM e attesa del CHIUDI dello stesso sessionId; a riposo lettura ogni 3 s solo con un avviso.
   const res = await fetch(base + '/api/devices/production', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + created.token }, body: JSON.stringify({ eventId: 'evt_avvisi_1', type: 'session.close', sessionId: run.id, closeRequestId: 'req_avvisi_1', counterStart: 100, counterEnd: 112, cartons: 12, closedAt: new Date().toISOString(), anomalies: [] }) });
   assert.equal(res.status, 200, await res.text());
-  shape = () => ({ sessionId: null, hookedAt: null, capabilities: ALL, lastClose: { sessionId: run.id, anomDelta: 2, waitedMs: 7_400 }, unattributed: { count: 0, firstAt: null, lastAt: null } });
+  // G6-3: dopo una chiusura del ponte nessun promemoria, anche con un segnale di 5 s fa che indica ancora quella lavorazione.
+  shape = now => ({ lastSeenAt: iso(now - 5_000), at: iso(now - 5_000), capabilities: ALL, lastClose: { sessionId: run.id, anomDelta: 2, waitedMs: 7_400 }, unattributed: { count: 0, firstAt: null, lastAt: null } });
   await page.getByRole('button', { name: 'Aggiorna' }).click();
-  await page.getByRole('region', { name: 'Ultima chiusura' }).getByText('ANOM durante la lavorazione: +2 · attesa del CHIUDI: 7 s.').waitFor({ timeout: 10_000 });
+  await page.getByRole('region', { name: 'Ultima chiusura' }).getByText('Passaggi non contati durante la lavorazione (ANOM sul display del LOGO!): +2 · attesa del CHIUDI: 7 s.').waitFor({ timeout: 10_000 });
   await banner.waitFor({ state: 'detached' });
+  await page.waitForTimeout(4_000);
+  assert.equal(await page.getByText(MANUAL).count(), 0, 'chiusura del ponte: nessun promemoria');
+  log('chiusura del ponte con il segnale di 5 s fa sulla lavorazione chiusa: nessun promemoria');
+  shape = () => ({ sessionId: null, hookedAt: null, capabilities: ALL, lastClose: { sessionId: run.id, anomDelta: 2, waitedMs: 7_400 }, unattributed: { count: 0, firstAt: null, lastAt: null } });
   for (const p of [portrait.page, pc.page, phone.page]) await p.close();
   const count = async ms => { const from = Date.now(); await page.waitForTimeout(ms); return reads.filter(t => t >= from).length; };
   const idle = await count(12_000);
@@ -160,6 +179,28 @@ try {
   const fast = await count(12_000);
   assert.ok(fast >= 3, `a riposo con un avviso: lettura ogni 3 s (${fast} letture in 12 s)`);
   log(`ultima chiusura con ANOM e attesa del CHIUDI; a riposo ${idle} letture in 12 s senza avvisi, ${fast} con un avviso`);
+
+  // G6-3: lavorazione da fotocellule chiusa a mano mentre il ponte la segue ancora. Promemoria ambra sulla schermata di
+  // avvio; non blocca «Avvia»; la riga di stato non cambia; sparisce quando il segnale non indica più quella lavorazione.
+  await post({ type: 'production.start', code, operator: 'Operatore prova', ident: '7/2', counting: 'device' });
+  const run2 = (await api()).state.sessions.find(s => s.status === 'active');
+  shape = now => ({ sessionId: run2.id, cartons: 3, hookedAt: iso(now - 60_000), cartonsChangedAt: iso(now - 10_000) });
+  await page.getByRole('button', { name: 'Aggiorna' }).click();
+  await page.locator('.ipad-run-head').waitFor();
+  await post({ type: 'production.close', sessionId: run2.id, override: 'Prova chiusura a mano', cartons: 3 });
+  await page.getByRole('button', { name: 'Aggiorna' }).click();
+  const reminder = alert('amber').filter({ hasText: MANUAL });
+  await reminder.waitFor({ timeout: 10_000 });
+  await status.filter({ hasText: STATUS_146 }).waitFor();
+  await page.getByLabel('Oppure scrivi il codice o l’EAN').fill(code);
+  await page.getByRole('button', { name: 'Cerca' }).click();
+  await page.getByLabel('Operatore').fill('Operatore prova'); await page.getByLabel(/^IDENT\./).fill('7/3');
+  assert.equal(await page.getByRole('button', { name: 'Avvia produzione' }).isEnabled(), true, 'il promemoria non blocca «Avvia»');
+  assert.equal(await reminder.isVisible(), true);
+  await page.screenshot({ path: `${out}/avvisi-chiusura-a-mano.png` });
+  shape = () => ({ sessionId: null, hookedAt: null, cartonsChangedAt: iso(Date.now()) });
+  await reminder.waitFor({ state: 'detached', timeout: 8_000 });
+  log('chiusura a mano: promemoria ambra, «Avvia» resta attivo, riga di stato uguale; sparisce quando il ponte lascia la lavorazione');
   assert.deepEqual(errors.filter(e => !/Failed to load resource|net::/.test(e)), [], 'nessun errore nella pagina');
   ok = true;
 } finally {

@@ -1222,9 +1222,10 @@ fieldset.field > span { margin-bottom: 2px; }
 .line-status-grid dt { font-size: 15px; color: #000; }
 .line-status-grid dd { margin: 2px 0 0; font-size: 26px; color: #000; font-variant-numeric: tabular-nums; }
 .line-status-grid dd small { font-size: 16px; }
-/* Avvisi della Linea (G1-3): l'unico sistema di avvisi della Linea. Rosso su fondo scuro (testo bianco), ambra e verde su
-   fondo chiaro (testo nero), sempre peso 400. «Ho visto» riduce l'avviso a una riga. */
-.line-alerts { display: flex; flex-direction: column; gap: 6px; padding: 8px 20px; background: var(--paper-2, #f8faf9); border-bottom: 1px solid var(--line); }
+/* Avvisi della Linea (G1-3): banner degli avvisi del ponte, fisso in alto con la barra. Rosso su fondo scuro (testo bianco),
+   ambra e verde su fondo chiaro (testo nero), sempre peso 400. «Ho visto» riduce l'avviso a una riga. Con molti avvisi il
+   banner scorre al suo interno e lascia sempre visibile una parte della pagina. */
+.line-alerts { display: flex; flex-direction: column; gap: 6px; padding: 8px 20px; background: var(--paper-2, #f8faf9); border-bottom: 1px solid var(--line); max-height: calc(100vh - 220px); max-height: calc(100dvh - 220px); overflow-y: auto; overscroll-behavior: contain; }
 .line-alert { padding: 8px 12px; border: 1px solid var(--line); border-left: 6px solid var(--line-strong); border-radius: 10px; background: #fff; color: #000; }
 .line-alert.red { border-color: #8a1f12; background: #8a1f12; color: #fff; }
 .line-alert.amber { border-color: #f0d79f; border-left-color: var(--warn); background: var(--warn-soft); }

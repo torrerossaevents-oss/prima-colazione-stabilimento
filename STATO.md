@@ -693,13 +693,21 @@ Pubblicazione solo dopo il primo giorno di produzione con d2c993d (mercoledì 09
 - **Contratto:** `docs/CONTRATTO-PONTE-SERVER.md`, «Contratto 1.2». Con il pacchetto 1.4.8 va riportato in `CONTRATTO-PONTE.md`.
 - **Prove:** `tests/contratto-ponte-12.test.ts`, con SQLite e D1 locale.
 
-## Linea G1-3: avvisi della pagina Linea (11/12/2026, PR 60, non ancora pubblicata)
+## Linea G1-3 e G6-3: avvisi della pagina Linea e promemoria dopo una chiusura a mano (11/12/2026, PR 60, non ancora pubblicata)
 
-- **Cosa cambia:** la pagina Linea (iPad e PC del reparto) ha una fascia fissa in alto con gli avvisi del ponte. Con il ponte 1.4.6 se ne accendono due: aggancio (ambra all'avvio, rosso dopo 30 s, poi una riga verde per 2 minuti) e numero fermo (dopo 10 minuti). Ogni avviso ha «Perché?» e «Ho visto»; un valore nuovo lo riapre.
-- **Ponte nuovo (G1-4):** CHIUDI in attesa, cartoni senza lavorazione, fotocellula coperta, riquadro delle fotocellule e ANOM nell'ultima chiusura sono pronti, ma restano spenti finché il ponte non li dichiara (`capabilities`).
+- **Cosa cambia:** la pagina Linea (iPad e PC del reparto) ha una fascia fissa in alto con gli avvisi del ponte. Con il ponte 1.4.6 se ne accendono due:
+  - aggancio: ambra all'avvio, rosso dopo 30 s, poi una riga verde per 2 minuti;
+  - numero fermo: dopo 10 minuti.
+  Ogni avviso ha «Perché?» e «Ho visto»; un valore nuovo lo riapre.
+- **G6-3 (decisione di Teo dell'11/12/2026):** dopo una chiusura a mano di una lavorazione con le fotocellule, finché il ponte la segue ancora, la schermata di avvio mostra in ambra «La lavorazione appena chiusa a mano è ancora seguita dal ponte. Aspetta qualche secondo prima di avviare la prossima.».
+  - Compare solo con un segnale fresco (meno di 30 s).
+  - Non compare mai dopo una chiusura dal pulsante.
+  - Non blocca «Avvia produzione».
+- **Ponte nuovo (G1-4):** CHIUDI in attesa, cartoni senza lavorazione, fotocellula coperta, riquadro delle fotocellule e passaggi non contati (ANOM) nell'ultima chiusura sono pronti. Restano spenti finché il ponte non li dichiara (`capabilities`).
+- **Orologio:** la pagina usa solo ore del server. Le ore del ponte nuovo arrivano già corrette (contratto 1.2, «Orologio»); `clockSkewMs` non si usa. Un'ora di un altro giorno porta la data.
 - **Quando non compaiono:** ponte muto, LOGO! non raggiungibile (niente numero fermo, fotocellule o CHIUDI), senza contapezzi. La pagina Linea non ha la modalità prova; il modulo comunque non dà avvisi in prova.
 - **Soglie e frasi:** solo in `lib/line-alerts.ts` (`ALERT_LIMITS`). Guida: `docs/APP-LINEA-IPAD.md`, «Avvisi».
-- **Lettura dal vivo a riposo:** ogni 3 s solo mentre c'è un avviso, altrimenti ogni 10 s come prima.
+- **Lettura dal vivo a riposo:** ogni 3 s solo mentre c'è un avviso che può cambiare presto, altrimenti ogni 10 s come prima. L'ambra «da correggere» dei cartoni senza lavorazione resta a 10 s.
 - **Il ponte non cambia:** resta la 1.4.6. Nessuna migrazione, nessuna modifica a `lib/domain.ts`.
 - **Prove:** `tests/line-alerts.test.ts`, `tests/ui/linea-avvisi.mjs`, pagina Linea in `tests/ui/overlap.mjs`.
 

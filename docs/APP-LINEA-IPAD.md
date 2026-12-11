@@ -62,7 +62,7 @@ La stessa pagina `/linea` serve anche come schermo della linea sul PC del repart
   - Accendendo la stampa automatica con una lavorazione aperta e un invio ancora valido (con l'ora del server dell'ultima lettura, se c'è), la conferma lo dice: il ponte può stamparlo; se l'etichetta è già stata stampata da ZebraDesigner, non accendere prima di quell'ora.
 - **Aggiornamento**:
   - con una lavorazione da fotocellule aperta si legge ogni **3 s**; il ponte manda un segnale ogni 6 s, quindi il numero arriva con al massimo ~9 s di ritardo;
-  - senza lavorazione si legge ogni 10 s, solo per lo stato del ponte; ogni 3 s solo mentre c'è un avviso (vedi «Avvisi»);
+  - senza lavorazione si legge ogni 10 s, solo per lo stato del ponte; ogni 3 s solo mentre c'è un avviso che può cambiare presto, non per l'ambra «da correggere» dei cartoni senza lavorazione (vedi «Avvisi»);
   - quando il ponte chiude o prende una lavorazione la pagina si ricarica subito, invece di aspettare il giro di 15 s;
   - costo: circa 1.200 letture all'ora per schermo aperto, entro i limiti gratuiti di Cloudflare insieme ai segnali del ponte.
 - **Ultima chiusura** (riquadro fisso): dopo una chiusura dal pulsante della linea compare «Ultima chiusura: ore hh:mm – N cartoni – lotto X» con l'esito del carico a magazzino. Resta finché non parte la lavorazione successiva, anche se si ricarica la pagina.
@@ -74,16 +74,28 @@ La stessa pagina `/linea` serve anche come schermo della linea sul PC del repart
   - Usare il profilo normale di Edge, **non** `--kiosk`: il kiosk usa una navigazione privata e chiederebbe il codice di Cloudflare Access a ogni avvio.
   - Dal pulsante in alto a destra si passa al gestionale completo.
 
-## Avvisi (11/12/2026, G1-3)
+## Avvisi (11/12/2026, G1-3 e G6-3)
 
 Sull'iPad e sul PC del reparto, sotto la barra in alto, compare una fascia fissa con gli avvisi del ponte. Resta visibile anche scorrendo la pagina.
 
 - **Con il ponte 1.4.6 sono accesi due avvisi:**
-  - **aggancio**: all'avvio di una lavorazione con le fotocellule, «Ponte non ancora agganciato a questa lavorazione: non avviare la linea.», ambra e dopo 30 s rosso. Appena il ponte si aggancia diventa per 2 minuti una riga verde «Ponte agganciato: i cartoni vengono contati.»;
+  - **aggancio**: all'avvio di una lavorazione con le fotocellule, «Ponte non ancora agganciato a questa lavorazione: non avviare la linea.», ambra e dopo 30 s rosso.
+    - Se il ponte lascia la lavorazione dopo l'avvio, i 30 s contano da quando l'ha lasciata: succede per esempio dopo una chiusura dal pulsante non ancora arrivata al gestionale.
+    - Se il ponte segue un'altra lavorazione, i 30 s contano dall'avvio.
+    - Appena il ponte si aggancia, con il LOGO! raggiungibile, diventa per 2 minuti una riga verde «Ponte agganciato: i cartoni vengono contati.»;
   - **numero fermo**: se il numero non sale da 10 minuti, ambra: «Il numero non sale da N min. Se la linea gira, una fotocellula può essere coperta: guarda le fotocellule.». In una pausa è normale.
-- **Con il ponte nuovo** (quando sarà installato, con l'OK di Teo) si accendono anche: CHIUDI in attesa, cartoni passati senza lavorazione, fotocellula coperta da 2 minuti, il riquadro delle fotocellule nello stato del ponte e l'ANOM nell'«Ultima chiusura». Si accendono solo se il ponte dice di saperli dare.
+- **Promemoria dopo una chiusura a mano (G6-3, decisione di Teo dell'11/12/2026):**
+  - quando? Se una lavorazione con le fotocellule si chiude a mano e il ponte la segue ancora;
+  - cosa compare: sulla schermata di avvio, in ambra, «La lavorazione appena chiusa a mano è ancora seguita dal ponte. Aspetta qualche secondo prima di avviare la prossima.»;
+  - compare solo con un segnale del ponte di meno di 30 s e sparisce quando il ponte lascia quella lavorazione;
+  - non blocca «Avvia produzione»;
+  - dopo una chiusura dal pulsante della linea non compare mai;
+  - non è nella riga «Avvisi accesi».
+- **Con il ponte nuovo** (quando sarà installato, con l'OK di Teo) si accendono anche: CHIUDI in attesa, cartoni passati senza lavorazione, fotocellula coperta da 2 minuti, il riquadro delle fotocellule nello stato del ponte e i passaggi non contati (ANOM) nell'«Ultima chiusura». Si accendono solo se il ponte dice di saperli dare.
 - La riga **«Avvisi accesi: …»** nello stato del ponte dice quali avvisi sono accesi.
-- **«Perché?»** spiega l'avviso. **«Ho visto»** lo riduce a una riga, senza toglierlo; «Apri» lo riapre. Se cambia qualcosa (un altro episodio, il passaggio al rosso, un cartone in più senza lavorazione) l'avviso si riapre da solo.
+- **«Perché?»** spiega l'avviso e resta aperto anche se l'avviso cambia colore o numero. **«Ho visto»** lo riduce a una riga, senza toglierlo; «Apri» lo riapre. Se cambia qualcosa (un'altra attesa dell'aggancio, il passaggio al rosso, un cartone in più senza lavorazione) l'avviso si riapre da solo.
+- **Dopo un cambio del ponte** (si aggancia, lascia o cambia lavorazione) la pagina rilegge le lavorazioni subito e dopo 4 s. Fino ad allora l'avviso d'aggancio aspetta, così dopo una chiusura dal pulsante non compare per un attimo.
+- **Orologio:** le ore degli avvisi sono ore del server, anche quelle che manderà il ponte nuovo (contratto 1.2, «Orologio»). L'orologio del PC del reparto o dell'iPad non sposta gli avvisi. Un'ora di un altro giorno porta anche la data, per esempio «18:05 del 10/12».
 - **Nessun avviso nuovo** con il ponte che non risponde (resta «Ponte non risponde»), con il LOGO! non raggiungibile (niente numero fermo, fotocellule o CHIUDI) o senza contapezzi.
 - Nessun suono. Le frasi dicono solo dove guardare o la procedura di sempre.
 - Soglie e frasi stanno in un solo file, `lib/line-alerts.ts`.

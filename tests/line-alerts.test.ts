@@ -1,10 +1,11 @@
 /**
- * Avvisi della pagina Linea (G1-3, lib/line-alerts.ts): ogni avviso nei casi in cui compare e in quelli in cui no,
- * con un orologio finto (l'ora del server è un numero passato dal test). Solo dati PROVA.
+ * Avvisi della pagina Linea (G1-3, lib/line-alerts.ts) e promemoria dopo una chiusura a mano (G6-3): ogni avviso nei
+ * casi in cui compare e in quelli in cui no, con un orologio finto (l'ora del server è un numero passato dal test).
+ * Solo dati PROVA.
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ALERT_LIMITS, alertStatus, lastCloseDetails, lineAlerts, sensorCells, type AlertInput } from '../lib/line-alerts.ts';
+import { ALERT_LIMITS, MANUAL_CLOSE_TEXT, alertStatus, lastCloseDetails, lineAlerts, manualCloseOf, sensorCells, type AlertInput } from '../lib/line-alerts.ts';
 import { HOOK_WAIT_TEXT, liveMessage, type Live } from '../lib/live.ts';
 
 const T = (rome: string) => Date.parse(`2026-12-05T${rome}+01:00`); // ora di Roma del 05/12 (inverno: UTC+1)
@@ -61,20 +62,42 @@ test('(A) aggancio: stessa frase della riga del conteggio, ambra, rosso dopo 30 
   const red = run(start + 30_000, fresh);
   assert.deepEqual(kinds(red), ['hook:red']);
   assert.notEqual(red.alerts[0].seenKey, waiting.alerts[0].seenKey, 'diventare rosso riapre l’avviso');
+  assert.equal(red.alerts[0].whyKey, waiting.alerts[0].whyKey, 'stessa attesa: «Perché?» resta aperto da ambra a rosso');
   // Agganciato a un'altra lavorazione: non è agganciato a questa.
   assert.deepEqual(kinds(run(start + 40_000, { ...fresh, sessionId: 'sess-altra' })), ['hook:red']);
+  // Il ponte conta in un'altra lavorazione (per esempio la sua lettura non riesce e tiene quella di prima): il numero di
+  // quella sale e il server sposta cartonsChangedAt, ma l'attesa conta dall'avvio. Rosso 30 s dopo l'avvio.
+  const elsewhere = (now: number) => ({ sessionId: 'sess-altra', hookedAt: iso(start - 600_000), cartonsChangedAt: iso(now - 4_000) });
+  assert.deepEqual(kinds(run(start + 29_999, elsewhere(start + 29_999))), ['hook:amber']);
+  assert.deepEqual(kinds(run(start + 30_000, elsewhere(start + 30_000))), ['hook:red']);
+  assert.deepEqual(kinds(run(start + 600_000, elsewhere(start + 600_000))), ['hook:red'], 'resta rosso anche con il numero dell’altra che sale');
   // Riga verde per 2 minuti dall'aggancio (ora del server del primo heartbeat salvato con questa lavorazione).
   const hookedAt = start + 12_000;
   const ok = run(hookedAt + 60_000, { hookedAt: iso(hookedAt), cartonsChangedAt: iso(hookedAt) });
   assert.deepEqual(kinds(ok), ['hook:green']);
   assert.equal(ok.alerts[0].text, 'Ponte agganciato: i cartoni vengono contati.');
+  assert.notEqual(ok.alerts[0].whyKey, waiting.alerts[0].whyKey, 'la riga verde è un altro episodio: «Perché?» parte chiuso');
+  assert.deepEqual(kinds(run(hookedAt + 60_000, { hookedAt: iso(hookedAt), cartonsChangedAt: iso(hookedAt), plcReachable: false })), [], 'LOGO! non raggiungibile: niente riga verde');
+  const rehook = start + 900_000;
+  assert.notEqual(run(rehook + 1_000, { hookedAt: iso(rehook), cartonsChangedAt: iso(rehook) }).alerts[0].seenKey, ok.alerts[0].seenKey, 'un aggancio nuovo riapre la riga verde');
   assert.deepEqual(kinds(run(hookedAt + 120_000, { hookedAt: iso(hookedAt), cartonsChangedAt: iso(hookedAt) })), []);
   assert.deepEqual(kinds(run(hookedAt + 60_000, { hookedAt: undefined, cartonsChangedAt: undefined })), [], 'aggancio non noto: niente riga verde');
   // Il ponte lascia la lavorazione dopo averla seguita (chiusura dal pulsante non ancora registrata): il server sposta
   // cartonsChangedAt all'ora del cambio, l'avviso riparte ambra e non è subito rosso.
   const lost = T('11:00:00');
-  assert.deepEqual(kinds(run(lost + 3_000, { sessionId: null, hookedAt: null, cartonsChangedAt: iso(lost) })), ['hook:amber']);
-  assert.deepEqual(kinds(run(lost + 30_000, { sessionId: null, hookedAt: null, cartonsChangedAt: iso(lost) })), ['hook:red']);
+  const left = { sessionId: null, hookedAt: null, cartonsChangedAt: iso(lost) };
+  const leftAmber = run(lost + 3_000, left);
+  assert.deepEqual(kinds(leftAmber), ['hook:amber']);
+  assert.deepEqual(kinds(run(lost + 30_000, left)), ['hook:red']);
+  // Un'altra attesa nella stessa lavorazione è un avviso nuovo: «Ho visto» dell'attesa all'avvio non vale più.
+  assert.notEqual(leftAmber.alerts[0].seenKey, waiting.alerts[0].seenKey);
+  assert.notEqual(leftAmber.alerts[0].whyKey, waiting.alerts[0].whyKey);
+  assert.equal(run(start + 20_000, fresh).alerts[0].seenKey, waiting.alerts[0].seenKey, 'stessa attesa, stesso colore: stessa chiave');
+  // Mentre la pagina rilegge le lavorazioni dopo un cambio del ponte, l'avviso aspetta: niente lampo dopo una chiusura
+  // dal pulsante. La riga verde invece resta.
+  assert.deepEqual(kinds(run(lost + 3_000, left, { rereading: true })), []);
+  assert.deepEqual(kinds(run(start + 40_000, { ...fresh, sessionId: 'sess-altra' }, { rereading: true })), []);
+  assert.deepEqual(kinds(run(hookedAt + 60_000, { hookedAt: iso(hookedAt), cartonsChangedAt: iso(hookedAt) }, { rereading: true })), ['hook:green']);
   // Un cambio più vecchio dell'avvio (la chiusura di prima) non conta: si aspetta dall'avvio.
   assert.deepEqual(kinds(run(start + 31_000, { sessionId: null, hookedAt: null, cartonsChangedAt: iso(T('08:00:00')) })), ['hook:red']);
   // Nessuna lavorazione da fotocellule aperta: nessun avviso d'aggancio.
@@ -92,13 +115,15 @@ test('numero fermo (N2): 10 minuti dal più tardi fra aggancio e ultimo cambio, 
   const later = run(hooked + 750_000, never);
   assert.match(later.alerts[0].text, /da 12 min/);
   assert.equal(later.alerts[0].seenKey, stalled.alerts[0].seenKey, 'i minuti che passano non riaprono «Ho visto»');
+  assert.equal(later.alerts[0].whyKey, stalled.alerts[0].whyKey, 'né chiudono «Perché?»');
   // Un cartone in più: il server sposta cartonsChangedAt, l'avviso sparisce; se si ferma di nuovo è un avviso nuovo.
   const carton = hooked + 760_000;
   assert.deepEqual(kinds(run(hooked + 765_000, { cartons: 121, cartonsChangedAt: iso(carton) })), []);
   const again = run(carton + 600_000, { cartons: 121, cartonsChangedAt: iso(carton) });
   assert.deepEqual(kinds(again), ['stalled:amber']);
   assert.notEqual(again.alerts[0].seenKey, stalled.alerts[0].seenKey);
-  // Conta dal più tardi dei due: cartonsChangedAt più vecchio dell'aggancio (ponte riagganciato alla stessa lavorazione).
+  // Conta dal più tardi dei due (regola del contratto). Il server di oggi non dà mai hookedAt più tardi di cartonsChangedAt,
+  // perché i due ripartono insieme quando cambia la lavorazione: la prova tiene comunque la regola.
   assert.deepEqual(kinds(run(T('10:05:00'), { hookedAt: iso(T('09:58:00')), cartonsChangedAt: iso(T('09:40:00')) })), []);
   assert.deepEqual(kinds(run(T('10:08:00'), { hookedAt: iso(T('09:58:00')), cartonsChangedAt: iso(T('09:40:00')) })), ['stalled:amber']);
   // Senza i due campi (server di prima): non si sa, nessun avviso.
@@ -124,21 +149,21 @@ test('(B) CHIUDI in attesa: spento senza capability; ambra subito, rosso dopo 60
   assert.deepEqual(kinds(run(since + 90_000, { closePending: pending })), [], 'capability assente: avviso spento');
   const amber = run(since + 10_000, { capabilities: ['closePending'], closePending: pending });
   assert.deepEqual(kinds(amber), ['closePending:amber']);
-  assert.equal(amber.alerts[0].text, 'CHIUDI premuto alle 10:19, la lavorazione non si è ancora chiusa: guarda la fotocellula A: deve essere libera.');
-  assert.deepEqual(kinds(run(since + 60_000, { capabilities: ['closePending'], closePending: pending })), ['closePending:red']);
+  assert.equal(amber.alerts[0].text, 'CHIUDI premuto alle 10:19, la lavorazione non si è ancora chiusa. Guarda la fotocellula A: deve essere libera.');
+  const redClose = run(since + 60_000, { capabilities: ['closePending'], closePending: pending });
+  assert.deepEqual(kinds(redClose), ['closePending:red']);
+  assert.equal(redClose.alerts[0].whyKey, amber.alerts[0].whyKey, 'stesso CHIUDI: «Perché?» resta aperto da ambra a rosso');
   const other = run(since + 10_000, { capabilities: ['closePending'], closePending: { ...pending, sessionId: 'sess-prima', sensors: null } });
-  assert.equal(other.alerts[0].text, 'CHIUDI premuto alle 10:19 per un’altra lavorazione, non per quella aperta qui: guarda le fotocellule: devono essere libere.');
-  assert.match(run(since + 10_000, { capabilities: ['closePending'], closePending: pending }, { session: null }).alerts[0].text, /per un’altra lavorazione/);
+  assert.equal(other.alerts[0].text, 'CHIUDI premuto alle 10:19 per un’altra lavorazione, non per quella aperta qui. Guarda le fotocellule: devono essere libere.');
+  // Qui nessuna lavorazione da fotocellule aperta (nessuna, o una manuale): né «un’altra» né «quella aperta qui».
+  for (const sessionId of [session.id, null]) assert.equal(run(since + 10_000, { capabilities: ['closePending'], closePending: { ...pending, sessionId } }, { session: null }).alerts[0].text, 'CHIUDI premuto alle 10:19, ma qui non c’è una lavorazione aperta con le fotocellule.');
+  assert.equal(run(since + 10_000, { capabilities: ['closePending'], closePending: { ...pending, sessionId: null, sensors: { a: true, b: true } } }).alerts[0].text, 'CHIUDI premuto alle 10:19, la lavorazione non si è ancora chiusa. Guarda le fotocellule A e B: devono essere libere.');
   // closePending: null = nessun CHIUDI in attesa.
   assert.deepEqual(kinds(run(since + 10_000, { capabilities: ['closePending'], closePending: null })), []);
   // LOGO! non raggiungibile: niente.
   assert.deepEqual(kinds(run(since + 90_000, { capabilities: ['closePending'], closePending: pending, plcReachable: false })), []);
   // Nasconde il numero fermo (un solo avviso per causa).
   assert.deepEqual(kinds(run(since + 90_000, { capabilities: ['closePending'], closePending: pending, cartonsChangedAt: iso(T('09:50:00')) })), ['closePending:red']);
-  // Ora del ponte riportata all'ora del server con lo scarto misurato (ponte 40 s avanti).
-  const skewed = { capabilities: ['closePending', 'clockSkew'], clockSkewMs: 40_000, closePending: { ...pending, since: iso(since + 40_000) } };
-  assert.deepEqual(kinds(run(since + 59_000, skewed)), ['closePending:amber']);
-  assert.deepEqual(kinds(run(since + 60_000, skewed)), ['closePending:red']);
   // Il «primo CHIUDI» resta lo stesso valore: «Ho visto» vale finché non diventa rosso o arriva un altro CHIUDI.
   const k1 = run(since + 10_000, { capabilities: ['closePending'], closePending: pending }).alerts[0].seenKey;
   assert.equal(run(since + 20_000, { capabilities: ['closePending'], closePending: pending }).alerts[0].seenKey, k1);
@@ -155,13 +180,23 @@ test('(C) cartoni senza lavorazione: rosso solo se l’ultimo ha meno di 10 minu
   assert.deepEqual(kinds(amber), ['unattributed:amber']);
   assert.equal(amber.alerts[0].text, '32 cartoni passati senza lavorazione dalle 11:23: da correggere. Avvisa l’amministrazione.');
   assert.equal(amber.alerts[0].seenKey, red.alerts[0].seenKey, 'stesso valore: «Ho visto» resta');
+  assert.equal(amber.fastPoll, false, 'l’ambra «da correggere» cambia solo con un cartone nuovo: lettura ogni 10 s');
   const more = run(T('11:51:00'), { sessionId: null, capabilities: ['unattributed'], unattributed: { ...loose, count: 33, lastAt: iso(T('11:51:00')) } }, { session: null });
   assert.deepEqual(kinds(more), ['unattributed:red']);
   assert.notEqual(more.alerts[0].seenKey, red.alerts[0].seenKey, 'un cartone in più riapre l’avviso');
+  assert.equal(more.alerts[0].whyKey, amber.alerts[0].whyKey, 'ma non chiude «Perché?»: stesso episodio, da ambra a rosso');
+  const from21 = (count: number, at: string) => run(T(at), { sessionId: null, capabilities: ['unattributed'], unattributed: { ...loose, count, lastAt: iso(T(at)) } }, { session: null }).alerts[0].whyKey;
+  assert.equal(from21(21, '11:41:00'), from21(23, '11:42:00'), 'da 21 a 23 cartoni: stesso episodio');
   assert.deepEqual(kinds(run(Date.parse('2026-12-06T07:00:00+01:00'), { sessionId: null, capabilities: ['unattributed'], unattributed: loose }, { session: null })), [], 'il giorno dopo non compare');
   assert.match(run(T('11:45:00'), { capabilities: ['unattributed'], unattributed: { ...loose, count: 1 } }).alerts[0].text, /^1 cartone passato senza lavorazione/);
-  assert.equal(run(T('11:45:00'), { capabilities: ['unattributed'], unattributed: { ...loose, count: 1001 } }).alerts[0].text, 'Cartoni passati senza lavorazione dalle 11:23: numero da verificare: non sono contati in nessuna lavorazione. Avvisa l’amministrazione.');
+  assert.equal(run(T('11:45:00'), { capabilities: ['unattributed'], unattributed: { ...loose, count: 1001 } }).alerts[0].text, 'Cartoni passati senza lavorazione dalle 11:23 (numero da verificare): non sono contati in nessuna lavorazione. Avvisa l’amministrazione.');
   for (const count of [0, null]) assert.deepEqual(kinds(run(T('11:45:00'), { capabilities: ['unattributed'], unattributed: { ...loose, count } })), []);
+  // Numero senza nessuna ora valida (il contratto ammette null): resta visibile, ambra, in qualsiasi giorno.
+  for (const now of [T('23:59:00'), Date.parse('2026-12-12T07:00:00+01:00')]) {
+    const noTime = run(now, { sessionId: null, capabilities: ['unattributed'], unattributed: { count: 5, firstAt: null, lastAt: null } }, { session: null });
+    assert.deepEqual(kinds(noTime), ['unattributed:amber']);
+    assert.equal(noTime.alerts[0].text, '5 cartoni passati senza lavorazione: da correggere. Avvisa l’amministrazione.');
+  }
   // Anche con il LOGO! non raggiungibile resta (è un numero già contato dal ponte).
   assert.deepEqual(kinds(run(T('11:45:00'), { sessionId: null, plcReachable: false, capabilities: ['unattributed'], unattributed: loose }, { session: null })), ['unattributed:red']);
 });
@@ -189,7 +224,31 @@ test('ordine: rosso, poi ambra, poi verde; nessuna frase «ferma la linea» e ne
   const texts: string[] = [];
   for (const over of [{}, { sessionId: null }, { cartonsChangedAt: iso(T('09:00:00')) }]) for (const a of run(now, { ...over, capabilities: ALL }).alerts) texts.push(a.text, a.why);
   for (const a of v.alerts) texts.push(a.text, a.why);
+  for (const a of run(now, { sessionId: 'sess-chiusa' }, { session: null, manualClose: { sessionId: 'sess-chiusa' } }).alerts) texts.push(a.text, a.why);
+  assert.equal(texts.includes(MANUAL_CLOSE_TEXT), true);
   for (const t of texts) { assert.doesNotMatch(t, /ferma(re)? la linea|suon|scriv|misur/i, t); }
+});
+
+test('ore di un altro giorno: con la data («alle 18:20 del 04/12»), anche dal venerdì al lunedì; oggi solo l’ora', () => {
+  const now = T('10:30:00'); // 05/12, ora di Roma
+  const yesterday = Date.parse('2026-12-04T18:20:00+01:00');
+  const pending = { requestValue: 7, since: iso(yesterday), sessionId: session.id, sensors: { a: true, b: false } };
+  const close = run(now, { capabilities: ['closePending'], closePending: pending });
+  assert.deepEqual(kinds(close), ['closePending:red']);
+  assert.equal(close.alerts[0].text, 'CHIUDI premuto alle 18:20 del 04/12, la lavorazione non si è ancora chiusa. Guarda la fotocellula A: deve essere libera.');
+  // Venerdì 11/12 alle 18:20, lunedì 14/12 alle 06:30.
+  const friday = Date.parse('2026-12-11T18:20:00+01:00'), monday = Date.parse('2026-12-14T06:30:00+01:00');
+  assert.equal(run(monday, { capabilities: ['closePending'], closePending: { ...pending, since: iso(friday) } }, { session: null }).alerts[0].text, 'CHIUDI premuto alle 18:20 del 11/12, ma qui non c’è una lavorazione aperta con le fotocellule.');
+  // Il giorno è quello di Roma: le 23:30 UTC del 04/12 sono le 00:30 del 05/12, oggi.
+  assert.match(run(now, { capabilities: ['closePending'], closePending: { ...pending, since: '2026-12-04T23:30:00.000Z' } }).alerts[0].text, /^CHIUDI premuto alle 00:30, /);
+  // Cartoni senza lavorazione a cavallo della mezzanotte: il primo ieri, l'ultimo oggi.
+  const loose = { count: 2, firstAt: iso(Date.parse('2026-12-04T23:50:00+01:00')), lastAt: iso(T('00:05:00')) };
+  const night = run(T('00:10:00'), { sessionId: null, capabilities: ['unattributed'], unattributed: loose }, { session: null });
+  assert.equal(night.alerts[0].text, '2 cartoni passati senza lavorazione dalle 23:50 del 04/12: non sono contati in nessuna lavorazione. Avvisa l’amministrazione.');
+  // Riquadro «Fotocellule»: B libera da ieri sera, A coperta da stamattina.
+  const sensors = { a: { covered: true, since: iso(T('07:59:00')) }, b: { covered: false, since: iso(Date.parse('2026-12-04T18:05:00+01:00')) } };
+  assert.deepEqual(sensorCells(liveAt(now, { sensors, capabilities: ['sensors'] }), now), [
+    { name: 'Fotocellula A', state: 'coperta', since: '07:59' }, { name: 'Fotocellula B', state: 'libera', since: '18:05 del 04/12' }]);
 });
 
 test('riquadro «Fotocellule» e scheda «Ultima chiusura»: solo con la capability', () => {
@@ -202,7 +261,61 @@ test('riquadro «Fotocellule» e scheda «Ultima chiusura»: solo con la capabil
   assert.equal(sensorCells(liveAt(now, { sensors, capabilities: ['sensors'], lastSeenAt: iso(now - 40_000) }), now), null);
   const lastClose = { sessionId: 'sess-chiusa', anomDelta: 2, waitedMs: 7_400 };
   assert.equal(lastCloseDetails(liveAt(now, { lastClose }), 'sess-chiusa'), null);
-  assert.equal(lastCloseDetails(liveAt(now, { lastClose, capabilities: ['lastClose', 'anom'] }), 'sess-chiusa'), 'ANOM durante la lavorazione: +2 · attesa del CHIUDI: 7 s.');
-  assert.equal(lastCloseDetails(liveAt(now, { lastClose: { ...lastClose, anomDelta: null, waitedMs: 420_000 }, capabilities: ['lastClose'] }), 'sess-chiusa'), 'attesa del CHIUDI: 7 min.');
+  assert.equal(lastCloseDetails(liveAt(now, { lastClose, capabilities: ['lastClose', 'anom'] }), 'sess-chiusa'), 'Passaggi non contati durante la lavorazione (ANOM sul display del LOGO!): +2 · attesa del CHIUDI: 7 s.');
+  assert.equal(lastCloseDetails(liveAt(now, { lastClose: { ...lastClose, anomDelta: null, waitedMs: 420_000 }, capabilities: ['lastClose'] }), 'sess-chiusa'), 'Attesa del CHIUDI: 7 min.');
   assert.equal(lastCloseDetails(liveAt(now, { lastClose, capabilities: ['lastClose'] }), 'sess-altra'), null, 'solo con lo stesso sessionId');
+});
+
+test('orologio del ponte spostato indietro: le ore del ponte nuovo sono già in ora del server, clockSkewMs non cambia niente', () => {
+  // Il PC del reparto è un'ora indietro. Il ponte nuovo manda le ore già corrette sul serverTime (contratto 1.2,
+  // «Orologio») e clockSkewMs = −1 h solo per la diagnosi: avvisi, colori, testi e riquadro uguali a quelli senza scarto.
+  const since = T('10:19:00');
+  const fields = { closePending: { requestValue: 7, since: iso(since), sessionId: session.id, sensors: { a: true, b: false } },
+    sensors: { a: { covered: true, since: iso(since) }, b: { covered: false, since: iso(T('10:18:00')) } },
+    unattributed: { count: 4, firstAt: iso(T('10:10:00')), lastAt: iso(T('10:15:00')) } };
+  const caps = ['closePending', 'sensors', 'unattributed'];
+  for (const skew of [-3_600_000, -40_000, 40_000]) {
+    for (const now of [since + 59_000, since + 60_000, since + 120_000, T('10:26:00')]) {
+      const plain = run(now, { ...fields, capabilities: caps });
+      const skewed = run(now, { ...fields, capabilities: [...caps, 'clockSkew'], clockSkewMs: skew });
+      assert.deepEqual(skewed.alerts, plain.alerts, `scarto ${skew} ms alle ${iso(now)}`);
+    }
+    assert.deepEqual(sensorCells(liveAt(since + 60_000, { ...fields, capabilities: [...caps, 'clockSkew'], clockSkewMs: skew }), since + 60_000), sensorCells(liveAt(since + 60_000, { ...fields, capabilities: caps }), since + 60_000));
+  }
+  // Con lo scarto di −1 h: ambra a 59 s, rosso a 60 s, come senza scarto; nessun avviso spostato di un'ora.
+  assert.deepEqual(kinds(run(since + 59_000, { ...fields, capabilities: [...caps, 'clockSkew'], clockSkewMs: -3_600_000 })), ['unattributed:red', 'closePending:amber']);
+  const red = run(since + 60_000, { ...fields, capabilities: [...caps, 'clockSkew'], clockSkewMs: -3_600_000 });
+  assert.deepEqual(kinds(red), ['closePending:red', 'unattributed:red']);
+  assert.equal(red.alerts[0].text, 'CHIUDI premuto alle 10:19, la lavorazione non si è ancora chiusa. Guarda la fotocellula A: deve essere libera.');
+});
+
+test('(G6-3) promemoria dopo una chiusura a mano: ambra finché il segnale fresco indica la lavorazione chiusa; mai dopo una chiusura del ponte', () => {
+  const now = T('11:00:00');
+  const closedHere = { id: 'sess-a-mano', status: 'closed', closedBy: 'manual-override' };
+  const closedByBridge = { id: 'sess-dal-ponte', status: 'closed', closedBy: 'device' };
+  const sessions = [closedHere, closedByBridge, { id: 'sess-manuale', status: 'closed', closedBy: 'manual' }, { id: 'sess-aperta', status: 'active' }];
+  const following = (id: string, over: Partial<Live> = {}) => liveAt(now, { sessionId: id, hookedAt: iso(now - 600_000), cartonsChangedAt: iso(now - 20_000), ...over });
+  const remind = (live: Live) => lineAlerts({ live, serverNow: now, session: null, devicesEnabled: true, manualClose: manualCloseOf(sessions, live, false) });
+  const v = remind(following(closedHere.id));
+  assert.deepEqual(kinds(v), ['manualClose:amber']);
+  assert.equal(v.alerts[0].text, 'La lavorazione appena chiusa a mano è ancora seguita dal ponte. Aspetta qualche secondo prima di avviare la prossima.');
+  assert.equal(v.alerts[0].text, MANUAL_CLOSE_TEXT);
+  assert.equal(v.status, 'Avvisi accesi: aggancio e numero fermo. Gli altri avvisi arrivano con il ponte nuovo.', 'la riga di stato non cambia');
+  assert.deepEqual(v.armed, ['hook', 'stalled']);
+  assert.equal(v.fastPoll, true, 'lettura ogni 3 s: sparisce appena il ponte lascia la lavorazione');
+  assert.equal(remind(following(closedHere.id, { cartons: 3 })).alerts[0].seenKey, v.alerts[0].seenKey);
+  // Chiusura del ponte (closedBy 'device'): niente ambra, anche con un segnale di 5 s fa che indica ancora quella lavorazione.
+  assert.equal(manualCloseOf(sessions, following(closedByBridge.id, { lastSeenAt: iso(now - 5_000) }), false), null);
+  assert.deepEqual(kinds(remind(following(closedByBridge.id, { lastSeenAt: iso(now - 5_000) }))), []);
+  // Lavorazione manuale chiusa, lavorazione ancora aperta, lavorazione sconosciuta: niente.
+  for (const id of ['sess-manuale', 'sess-aperta', 'sess-sconosciuta']) assert.deepEqual(kinds(remind(following(id))), [], id);
+  // Il ponte lascia la lavorazione chiusa (o ne segue un'altra): sparisce.
+  assert.deepEqual(kinds(remind(following(closedHere.id, { sessionId: null }))), []);
+  // Segnale non fresco (oltre 30 s): nessun avviso, resta «Ponte non risponde».
+  assert.deepEqual(kinds(remind(following(closedHere.id, { lastSeenAt: iso(now - 31_000) }))), []);
+  // Una lavorazione aperta qui (anche manuale): niente promemoria.
+  assert.equal(manualCloseOf(sessions, following(closedHere.id), true), null);
+  assert.deepEqual(kinds(lineAlerts({ live: following(closedHere.id), serverNow: now, session, devicesEnabled: true, manualClose: { sessionId: closedHere.id } })).filter(k => k.startsWith('manualClose')), []);
+  // Dispositivi spenti: niente.
+  assert.deepEqual(lineAlerts({ live: following(closedHere.id), serverNow: now, session: null, devicesEnabled: false, manualClose: { sessionId: closedHere.id } }).alerts, []);
 });

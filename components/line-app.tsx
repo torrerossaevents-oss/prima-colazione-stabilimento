@@ -18,7 +18,7 @@ import LabelPreview from './label-preview';
 import { useLiveCount } from './live-count';
 import { lastLineClose, type LineClose } from '../lib/line-close';
 import { bridgeStatus, liveMessage, liveView, startBridgeWarning, LINE_IDLE_POLL_MS, LINE_LIVE_POLL_MS, type BridgeStatus, type Live, type LivePrinter } from '../lib/live';
-import { lastCloseDetails, lineAlerts, sensorCells, type LineAlert, type SensorCell } from '../lib/line-alerts';
+import { lastCloseDetails, lineAlerts, manualCloseOf, sensorCells, type LineAlert, type SensorCell } from '../lib/line-alerts';
 
 type Resp = { state: State; version: number; role?: Role; error?: string; duplicate?: boolean; devicesEnabled?: boolean; appVersion?: string };
 type LiveData = { live: Live | null; serverTime: string | null; receivedAt?: number | null };
@@ -113,22 +113,30 @@ export default function LineApp() {
   const liveData: LiveData = polled.serverTime && sinceRead > LINE_LIVE_POLL_MS ? { ...polled, serverTime: new Date(Date.parse(polled.serverTime) + sinceRead).toISOString() } : polled;
   // Avvisi della Linea (G1-3, lib/line-alerts.ts): ora del server adesso = ora dell'ultima lettura + tempo passato qui.
   const serverNow = polled.serverTime ? Date.parse(polled.serverTime) + sinceRead : null;
-  const alertView = lineAlerts({ live: polled.live, serverNow, session: deviceRun && current ? { id: current.id, startedAt: current.startedAt } : null, devicesEnabled: Boolean(state) && (devicesEnabled || deviceRun) });
+  // Il ponte ha cambiato lavorazione e la pagina sta rileggendo le lavorazioni (subito e 4 s dopo): l'avviso d'aggancio
+  // aspetta. Si calcola qui, non in un effetto, così non compare nemmeno per un attimo.
+  const liveSession = liveData.live?.sessionId ?? null;
+  const [settledLive, setSettledLive] = useState<string | null | undefined>(undefined);
+  const rereading = settledLive !== undefined && settledLive !== liveSession;
+  const alertView = lineAlerts({ live: polled.live, serverNow, session: deviceRun && current ? { id: current.id, startedAt: current.startedAt } : null, devicesEnabled: Boolean(state) && (devicesEnabled || deviceRun),
+    // G6-3: promemoria dopo una chiusura a mano, solo sulla schermata di avvio (nessuna lavorazione aperta qui).
+    manualClose: state ? manualCloseOf(state.sessions, polled.live, Boolean(current)) : null, rereading });
   useEffect(() => { if (alertView.fastPoll !== alertsFast) queueMicrotask(() => setAlertsFast(alertView.fastPoll)); }, [alertView.fastPoll, alertsFast]);
   // «Ho visto»: l'avviso resta, ridotto a una riga, finché il suo valore non cambia (seenKey).
   const [seenAlerts, setSeenAlerts] = useState<ReadonlySet<string>>(() => new Set());
   const markSeen = (key: string, seen: boolean) => setSeenAlerts(prev => { const next = new Set(prev); if (seen) next.add(key); else next.delete(key); return next; });
   // Il ponte ha lasciato o preso una lavorazione (chiusura dal pulsante, avvio da un altro dispositivo): ricarica subito.
-  const liveSession = liveData.live?.sessionId ?? null;
   const seenLiveSession = useRef<string | null | undefined>(undefined);
   useEffect(() => {
     const changed = seenLiveSession.current !== undefined && seenLiveSession.current !== liveSession;
     seenLiveSession.current = liveSession;
-    if (!changed) return;
+    if (!changed) { queueMicrotask(() => setSettledLive(v => v === undefined ? liveSession : v)); return; }
     void load();
     // Il ponte manda il segnale di stato prima della chiusura: una seconda lettura poco dopo la trova di sicuro.
-    const again = setTimeout(() => { void load(); }, 4_000);
-    return () => clearTimeout(again);
+    // Fino alla fine di questa lettura l'avviso d'aggancio aspetta (niente lampo dopo una chiusura dal pulsante).
+    let active = true;
+    const again = setTimeout(() => { void load().finally(() => { if (active) setSettledLive(liveSession); }); }, 4_000);
+    return () => { active = false; clearTimeout(again); };
   }, [liveSession, load]);
   const [fullscreen, setFullscreen] = useState({ can: false, on: false });
   useEffect(() => {
@@ -189,20 +197,23 @@ function printerView(printer: LivePrinter): { tone: string; text: string } {
 }
 
 /**
- * Avvisi della Linea (G1-3): banner fisso in alto, l'unico sistema di avvisi della Linea. Frasi corte con «Perché?»;
+ * Avvisi della Linea (G1-3): banner degli avvisi del ponte, fisso in alto. Frasi corte con «Perché?»;
  * «Ho visto» riduce l'avviso a una riga ma non lo nasconde, un valore nuovo lo riapre. Nessun suono.
+ * «Perché?» resta aperto per lo stesso episodio (whyKey): non si chiude da solo quando il colore o il numero cambiano.
  */
 function LineAlerts({ alerts, seen, onSeen }: { alerts: LineAlert[]; seen: ReadonlySet<string>; onSeen: (key: string, seen: boolean) => void }) {
+  // «Perché?» segue l'episodio dell'avviso (whyKey): resta aperto da ambra a rosso e quando il numero sale; un episodio
+  // nuovo parte chiuso. «Ho visto» lo chiude, così «Apri» riporta l'avviso senza la spiegazione.
   const [why, setWhy] = useState<string | null>(null);
   return <section className="line-alerts" role="alert" aria-label="Avvisi della linea">
     {alerts.map(a => {
-      const small = seen.has(a.seenKey); const open = !small && why === a.seenKey;
+      const small = seen.has(a.seenKey); const open = !small && why === a.whyKey;
       return <div key={a.kind} className={`line-alert ${a.tone}${small ? ' seen' : ''}`}>
         <div className="line-alert-row">
           {a.tone === 'green' ? <Check size={small ? 20 : 26} aria-hidden="true"/> : <CircleAlert size={small ? 20 : 26} aria-hidden="true"/>}
           <span className="line-alert-text">{a.text}</span>
           {small ? <button className="ipad-btn" onClick={() => onSeen(a.seenKey, false)}>Apri</button>
-            : <><button className="ipad-btn" aria-expanded={open} onClick={() => setWhy(open ? null : a.seenKey)}>Perché?</button><button className="ipad-btn" onClick={() => onSeen(a.seenKey, true)}>Ho visto</button></>}
+            : <><button className="ipad-btn" aria-expanded={open} onClick={() => setWhy(open ? null : a.whyKey)}>Perché?</button><button className="ipad-btn" onClick={() => { if (open) setWhy(null); onSeen(a.seenKey, true); }}>Ho visto</button></>}
         </div>
         {open && <p className="line-alert-why">{a.why}</p>}
       </div>;
@@ -388,7 +399,13 @@ function StartView({ state, busy, can, send, today, devicesEnabled, bridgeWarnin
 
   // Once an article is chosen, bring the start card into view (the operator only types the name and the IDENT.).
   const foundId = found?.id;
-  useEffect(() => { if (foundId) startCard.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, [foundId]);
+  // La testa fissa (barra e avvisi) cambia altezza: il margine si misura qui, così la scheda non finisce sotto la testa.
+  useEffect(() => {
+    const card = startCard.current; if (!foundId || !card) return;
+    const head = document.querySelector('.ipad-head')?.getBoundingClientRect().height ?? 0;
+    if (head > 0) card.style.scrollMarginTop = `${Math.round(head) + 12}px`;
+    card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [foundId]);
 
   async function start() {
     if (!found) return;
