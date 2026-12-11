@@ -65,6 +65,50 @@ function cleanPrinter(value: unknown): PrinterStatus | null {
     lastJob: job ? { id: str(job.id, 100), at: when(job.at), result: oneOf(job.result, ['inviata', 'anteprima', 'errore', 'scaduta', 'incerta']), message: str(job.message, 200), lotText: str(job.lotText, 10), ident: str(job.ident, 30) } : null,
   };
 }
+/**
+ * Contratto 1.2 (docs/CONTRATTO-PONTE-SERVER.md, G1-2). Every new field is optional: an absent field is «not known»
+ * and is not written. A value out of format becomes null, strings are cut, capabilities outside the list are dropped.
+ */
+export const BRIDGE_CAPABILITIES = ['closePending', 'sensors', 'unattributed', 'total', 'anom', 'lastClose', 'clockSkew', 'bridgeStartedAt'] as const;
+const has = (o: Record<string, unknown> | null | undefined, key: string) => Boolean(o) && Object.prototype.hasOwnProperty.call(o, key);
+const record = (x: unknown) => x && typeof x === 'object' && !Array.isArray(x) ? x as Record<string, unknown> : null;
+const when = (x: unknown) => typeof x === 'string' && x.length <= 40 && Number.isFinite(Date.parse(x)) ? x : null;
+const count = (x: unknown) => typeof x === 'number' && Number.isSafeInteger(x) && x >= 0 ? x : null;
+const flag = (x: unknown) => typeof x === 'boolean' ? x : null;
+const text = (x: unknown, max: number) => typeof x === 'string' ? x.slice(0, max) : null;
+function cleanCapabilities(x: unknown): string[] | null {
+  if (!Array.isArray(x)) return null;
+  const known: readonly string[] = BRIDGE_CAPABILITIES;
+  return [...new Set(x.slice(0, 64).filter((c): c is string => typeof c === 'string' && known.includes(c)))].slice(0, 16);
+}
+function cleanClosePending(x: unknown): LiveClosePending | null {
+  const v = record(x); if (!v) return null;
+  const sensors = record(v.sensors);
+  return { requestValue: count(v.requestValue), since: when(v.since), sessionId: text(v.sessionId, 80), sensors: sensors ? { a: flag(sensors.a), b: flag(sensors.b) } : null };
+}
+function cleanSensors(x: unknown): LiveSensors | null {
+  const v = record(x); if (!v) return null;
+  const one = (y: unknown) => { const s = record(y); return s ? { covered: flag(s.covered), since: when(s.since) } : null; };
+  return { a: one(v.a), b: one(v.b) };
+}
+function cleanUnattributed(x: unknown): LiveUnattributed | null { const v = record(x); return v ? { count: count(v.count), firstAt: when(v.firstAt), lastAt: when(v.lastAt) } : null; }
+function cleanAnom(x: unknown): LiveAnom | null { const v = record(x); return v ? { total: count(v.total), atFollow: count(v.atFollow) } : null; }
+function cleanLastClose(x: unknown): LiveLastClose | null { const v = record(x); return v ? { sessionId: text(v.sessionId, 80), anomDelta: count(v.anomDelta), waitedMs: count(v.waitedMs) } : null; }
+const skew = (x: unknown) => typeof x === 'number' && Number.isSafeInteger(x) && Math.abs(x) <= 86_400_000 ? x : null;
+
+/** Only the fields of contratto 1.2 that the bridge actually sent (absent = not known): none with the bridge 1.4.6. */
+function bridgeFields(body: Record<string, unknown>) {
+  return {
+    ...(has(body, 'capabilities') ? { capabilities: cleanCapabilities(body.capabilities) } : {}),
+    ...(has(body, 'closePending') ? { closePending: cleanClosePending(body.closePending) } : {}),
+    ...(has(body, 'unattributed') ? { unattributed: cleanUnattributed(body.unattributed) } : {}),
+    ...(has(body, 'anom') ? { anom: cleanAnom(body.anom) } : {}),
+    ...(has(body, 'lastClose') ? { lastClose: cleanLastClose(body.lastClose) } : {}),
+    ...(has(body, 'clockSkewMs') ? { clockSkewMs: skew(body.clockSkewMs) } : {}),
+    ...(has(body, 'bridgeStartedAt') ? { bridgeStartedAt: when(body.bridgeStartedAt) } : {}),
+  };
+}
+
 export async function recordHeartbeat(db: D1Database, deviceId: string, body: Record<string, unknown>) {
   const plc = (body.plc && typeof body.plc === 'object' ? body.plc : {}) as Record<string, unknown>;
   const session = (body.session && typeof body.session === 'object' ? body.session : null) as Record<string, unknown> | null;
@@ -72,29 +116,43 @@ export async function recordHeartbeat(db: D1Database, deviceId: string, body: Re
   const int = (v: unknown) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : null;
   const status = {
     at: str(body.at, 40), bridgeVersion: str(body.bridgeVersion, 20), queueLength: int(body.queueLength),
-    plc: { reachable: plc.reachable === true, lastReadAt: str(plc.lastReadAt, 40) },
+    plc: { reachable: plc.reachable === true, lastReadAt: str(plc.lastReadAt, 40), ...(has(plc, 'sensors') ? { sensors: cleanSensors(plc.sensors) } : {}), ...(has(plc, 'total') ? { total: count(plc.total) } : {}) },
     session: session ? { id: str(session.id, 80), cartons: int(session.cartons) } : null,
     printer: cleanPrinter(body.printer),
+    ...bridgeFields(body),
   };
   const now = new Date();
+  const nowIso = now.toISOString();
+  // Contratto 1.2: hookedAt and cartonsChangedAt come from the row saved before (one D1 read more, no migration).
+  const previousRow = await db.prepare('SELECT payload FROM device_status WHERE device_id = ?').bind(deviceId).first<{ payload: string | null }>();
+  let previous: Record<string, unknown> | null = null;
+  try { previous = record(previousRow?.payload ? JSON.parse(previousRow.payload) : null); } catch { previous = null; }
+  const before = previous ? record(previous.session) : null;
+  const beforeId = before && typeof before.id === 'string' ? before.id : null;
+  const beforeCartons = before ? count(before.cartons) : null;
+  const id = status.session?.id ?? null, cartons = status.session?.cartons ?? null;
+  const hookedAt = id === null ? null : (beforeId === id ? when(previous?.hookedAt) : null) ?? nowIso;
+  const cartonsChangedAt = (previous && beforeId === id && beforeCartons === cartons ? when(previous.cartonsChangedAt) : null) ?? nowIso;
+  const saved = { ...status, hookedAt, cartonsChangedAt };
   // At most one stored heartbeat every 5 s per device: a flood costs one cheap conditional write.
   const minPrevious = new Date(now.getTime() - 5_000).toISOString();
-  const result = await db.prepare('INSERT INTO device_status (device_id, last_seen_at, payload) VALUES (?, ?, ?) ON CONFLICT (device_id) DO UPDATE SET last_seen_at = excluded.last_seen_at, payload = excluded.payload WHERE device_status.last_seen_at <= ?').bind(deviceId, now.toISOString(), JSON.stringify(status), minPrevious).run();
-  return { ...status, stored: result.meta.changes === 1 };
+  const result = await db.prepare('INSERT INTO device_status (device_id, last_seen_at, payload) VALUES (?, ?, ?) ON CONFLICT (device_id) DO UPDATE SET last_seen_at = excluded.last_seen_at, payload = excluded.payload WHERE device_status.last_seen_at <= ?').bind(deviceId, nowIso, JSON.stringify(saved), minPrevious).run();
+  return { ...saved, stored: result.meta.changes === 1 };
 }
 
 /** Lettura dal vivo per chi è dentro il gestionale (anche laboratorio): solo campi limitati dell'ultimo heartbeat,
  * nessun identificativo o nome del dispositivo. Il numero è un conteggio in corso, non un carico di magazzino. */
-import type { LivePrinter } from '../live.ts';
+import type { LiveAnom, LiveBridgeFields, LiveClosePending, LiveLastClose, LivePrinter, LiveSensors, LiveUnattributed } from '../live.ts';
 /** Stato dell'etichettatrice riferito dal ponte (dal ponte 1.4.0; assente con i ponti precedenti). */
 export type PrinterStatus = LivePrinter;
-export type LiveStatus = { lastSeenAt: string; at: string | null; plcReachable: boolean; sessionId: string | null; cartons: number | null; queueLength: number | null; bridgeVersion: string | null; printer: PrinterStatus | null };
+export type LiveStatus = { lastSeenAt: string; at: string | null; plcReachable: boolean; sessionId: string | null; cartons: number | null; queueLength: number | null; bridgeVersion: string | null; printer: PrinterStatus | null } & LiveBridgeFields;
 export async function liveStatus(db: D1Database): Promise<LiveStatus | null> {
   const row = await db.prepare('SELECT s.last_seen_at, s.payload FROM device_status s JOIN devices d ON d.id = s.device_id WHERE d.workspace_id = ? AND d.revoked_at IS NULL ORDER BY s.last_seen_at DESC LIMIT 1').bind(WORKSPACE_ID).first<{ last_seen_at: string; payload: string | null }>();
   if (!row) return null;
-  let status: { at?: unknown; queueLength?: unknown; bridgeVersion?: unknown; printer?: PrinterStatus | null; plc?: { reachable?: unknown }; session?: { id?: unknown; cartons?: unknown } | null } = {};
-  try { status = row.payload ? JSON.parse(row.payload) : {}; } catch { status = {}; }
+  let status: { at?: unknown; queueLength?: unknown; bridgeVersion?: unknown; printer?: PrinterStatus | null; plc?: { reachable?: unknown; sensors?: unknown; total?: unknown }; session?: { id?: unknown; cartons?: unknown } | null; hookedAt?: unknown; cartonsChangedAt?: unknown } & Record<string, unknown> = {};
+  try { status = record(row.payload ? JSON.parse(row.payload) : null) ?? {}; } catch { status = {}; }
   const cartons = status.session?.cartons;
+  const plc = record(status.plc);
   return {
     lastSeenAt: row.last_seen_at,
     at: typeof status.at === 'string' ? status.at : null,
@@ -104,5 +162,11 @@ export async function liveStatus(db: D1Database): Promise<LiveStatus | null> {
     queueLength: typeof status.queueLength === 'number' && Number.isSafeInteger(status.queueLength) && status.queueLength >= 0 ? status.queueLength : null,
     bridgeVersion: typeof status.bridgeVersion === 'string' ? status.bridgeVersion : null,
     printer: status.printer && typeof status.printer === 'object' ? status.printer : null,
+    // Contratto 1.2: only what was saved (absent = not known); never the id or the name of the device.
+    ...(has(status, 'hookedAt') ? { hookedAt: when(status.hookedAt) } : {}),
+    ...(has(status, 'cartonsChangedAt') ? { cartonsChangedAt: when(status.cartonsChangedAt) } : {}),
+    ...(has(plc, 'sensors') ? { sensors: cleanSensors(plc!.sensors) } : {}),
+    ...(has(plc, 'total') ? { total: count(plc!.total) } : {}),
+    ...bridgeFields(status),
   };
 }

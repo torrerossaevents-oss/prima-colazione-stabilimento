@@ -82,3 +82,9 @@ Il dato dal vivo restituisce `plc.sensors` e `plc.total` come `sensors` e `total
 
 ### Con il ponte 1.4.6
 Il heartbeat del ponte 1.4.6 dà la stessa riga di stato di prima, più `hookedAt` e `cartonsChangedAt`. Nessun avviso nuovo e nessuna richiesta a Cloudflare in più.
+
+**Prove:** `tests/contratto-ponte-12.test.ts` (SQLite e D1 locale):
+- heartbeat uguale a quello del ponte 1.4.6: stessa riga di prima più i due campi, dato dal vivo senza campi nuovi e senza identificativo né nome del dispositivo;
+- una sola lettura D1 in più per heartbeat;
+- `hookedAt` e `cartonsChangedAt`: aggancio, numero fermo, numero cambiato, lavorazione cambiata, heartbeat non salvato entro 5 s, riga salvata prima della pubblicazione;
+- campi del ponte nuovo: pulizia, valori fuori formato, capability sconosciute, `closePending: null`, campi assenti, 413.
