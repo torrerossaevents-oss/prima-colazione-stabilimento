@@ -1655,7 +1655,9 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   }
   // Un lotto già assegnato che scade prima del nuovo giorno: solo un avviso, il FEFO non cambia.
   const lots=openOrderLines(order).map(l=>lotById(l.lotId)).filter(l=>l.expiry&&l.expiry<day).map(l=>` Attenzione: il lotto ${l.code} di ${productOf(l).code} scade il ${l.expiry.split('-').reverse().join('/')}, prima della consegna.`).join('');
-  detail=`Ordine ${order.customer}: ${from?`consegna spostata da ${dayText(from)} a ${dayText(day)}`:`consegna fissata a ${dayText(day)} (prima senza data)`}.${reason?` Motivo: ${reason}.`:''}${lots}${stopNote}`;break;
+  // Documento già emesso in TeamSystem per l'uscita in corso: lo spostamento si fa, ma la data del trasporto la corregge l'amministrazione.
+  const ts=order.ts;const issued=ts?.number&&ts.date&&ts.n===(order.prepared?.n??nextShipmentNumber(order))?` ${docWords(ts.kind).Il} ${tsDocName(ts)} è già ${docWords(ts.kind).emesso}: avvisa l'amministrazione per la data del trasporto.`:'';
+  detail=`Ordine ${order.customer}: ${from?`consegna spostata da ${dayText(from)} a ${dayText(day)}`:`consegna fissata a ${dayText(day)} (prima senza data)`}.${reason?` Motivo: ${reason}.`:''}${lots}${stopNote}${issued}`;break;
  }
  case 'order.cancel':{
   const order=orderById(action.orderId);if(!activeOrder(order))fail('Questo ordine è già chiuso.');const reason=optionalText(action.reason,'Motivo dell’annullamento',300);

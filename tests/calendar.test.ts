@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applyAction, initialState, type Action, type State } from '../lib/domain.ts';
-import { calendarDays, calendarNote, deliveryDayOf, easterDay, italianHoliday, isSunday, monthGrid, receivedDayOf, rescheduleWarnings, statusOf, undated, weekOf } from '../lib/calendar.ts';
+import { CALENDAR_STATUSES, STATUS_NAMES, calendarDays, calendarNote, deliveryDayOf, easterDay, italianHoliday, isSunday, monthGrid, receivedDayOf, rescheduleWarnings, statusOf, undated, weekOf } from '../lib/calendar.ts';
 
 let seq = 0;
 const NOW = '2026-12-11T09:00:00.000Z'; // venerdì 11/12/2026, 10:00 a Roma
@@ -142,6 +142,31 @@ test('senza data, nota del mese e al massimo 42 giorni', () => {
   assert.deepEqual(undated(s).map(o => o.customer), ['Bar PROVA Senza data']);
   assert.equal(calendarNote(s, '2026-12', TODAY), 'Dicembre 2026 · 1 consegna · 1 senza data');
   assert.equal(calendarDays(s, '2026-01-01', '2026-12-31', TODAY).length, 42);
+});
+
+test('il pronto si divide secondo TeamSystem: Pronto, In TeamSystem, Documento emesso (anche da rifare resta in TeamSystem)', () => {
+  let s = base();
+  s = create(s, 'Market PROVA TS', [['00123', 20], ['00124', 10]], { date: '2026-12-14' });
+  const id = last(s).id;
+  s = act(s, { type: 'order.prepare', orderId: id });
+  assert.equal(statusOf(last(s), TODAY), 'pronto');
+  s = act(s, { type: 'ts.send', groups: [{ orderIds: [id], kind: 'DDT' }] });
+  assert.equal(statusOf(last(s), TODAY), 'in-teamsystem');
+  s = act(s, { type: 'ts.issue', entries: [{ ref: last(s).ts!.ref, number: '128', date: TODAY }], source: 'mano' });
+  assert.equal(statusOf(last(s), TODAY), 'documento-emesso');
+  const [d14] = calendarDays(s, '2026-12-14', '2026-12-14', TODAY);
+  assert.equal(d14.counts['documento-emesso'], 1); assert.equal(d14.counts.pronto, 0);
+  assert.deepEqual(calendarDays(s, '2026-12-14', '2026-12-14', TODAY, { status: 'documento-emesso' })[0].deliveries.map(e => e.order.customer), ['Market PROVA TS']);
+  assert.deepEqual(calendarDays(s, '2026-12-14', '2026-12-14', TODAY, { status: 'pronto' })[0].deliveries, [], 'il filtro «Pronto» non prende i documenti emessi');
+  assert.equal(STATUS_NAMES['in-teamsystem'], 'In TeamSystem'); assert.equal(STATUS_NAMES['documento-emesso'], 'Documento emesso');
+  assert.deepEqual(CALENDAR_STATUSES, ['da-preparare', 'in-attesa', 'pronto', 'in-teamsystem', 'documento-emesso', 'partito', 'in-ritardo']);
+  // Pronto cambiato dopo l'emissione: il documento va rifatto in TeamSystem.
+  s = act(s, { type: 'order.unprepare', orderId: id, reason: 'Cartone rotto (prova)' });
+  assert.equal(statusOf(last(s), TODAY), 'da-preparare', 'senza pronto conta il magazzino, non il documento');
+  s = act(s, { type: 'order.prepare', orderId: id, lines: [{ lotId: last(s).lines[0].lotId, quantity: 20 }, { lotId: last(s).lines[1].lotId, quantity: 9, reason: 'mancano' }] });
+  assert.equal(statusOf(last(s), TODAY), 'in-teamsystem');
+  // In ritardo vince su tutto, come prima.
+  assert.equal(statusOf(last(s), '2026-12-15'), 'in-ritardo');
 });
 
 test('filtri: cliente, consegna o ritiro, stato, solo GDO', () => {

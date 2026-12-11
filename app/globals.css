@@ -1752,6 +1752,10 @@ fieldset.field > span { margin-bottom: 2px; }
 .cal-chip.s-in-attesa::before { background: var(--wheat); }
 .cal-chip.s-pronto { border-color: var(--primary); background: var(--primary-soft); }
 .cal-chip.s-pronto::before { background: var(--primary); }
+.cal-chip.s-in-teamsystem { border-color: var(--ink-oven-3); background: var(--info-soft); }
+.cal-chip.s-in-teamsystem::before { background: var(--ink-oven-3); }
+.cal-chip.s-documento-emesso { border-color: #0e7490; background: #e0f2f6; }
+.cal-chip.s-documento-emesso::before { background: #0e7490; }
 .cal-chip.s-partito { border-color: var(--line-strong); background: #eef1f0; }
 .cal-chip.s-partito::before { background: #8a9893; }
 .cal-chip.s-in-ritardo { border-color: var(--stop); background: var(--stop-soft); }
@@ -1813,6 +1817,8 @@ fieldset.field > span { margin-bottom: 2px; }
 .cal-card.s-da-preparare, .cal-row.s-da-preparare { border-left-color: var(--info); }
 .cal-card.s-in-attesa, .cal-row.s-in-attesa { border-left-color: var(--wheat); }
 .cal-card.s-pronto, .cal-row.s-pronto { border-left-color: var(--primary); }
+.cal-card.s-in-teamsystem, .cal-row.s-in-teamsystem { border-left-color: var(--ink-oven-3); }
+.cal-card.s-documento-emesso, .cal-row.s-documento-emesso { border-left-color: #0e7490; }
 .cal-card.s-partito, .cal-row.s-partito { border-left-color: #8a9893; }
 .cal-card.s-in-ritardo, .cal-row.s-in-ritardo { border-left-color: var(--stop); }
 /* Elenco, pannello del giorno e senza data: righe d'ordine. */

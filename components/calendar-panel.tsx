@@ -28,7 +28,7 @@ type Props = {
 const n = (v: number) => new Intl.NumberFormat('it-IT').format(v);
 const plural = (count: number, one: string, many: string) => `${n(count)} ${count === 1 ? one : many}`;
 /** Stati in ordine di urgenza per i chip delle celle. */
-const URGENCY: CalendarStatus[] = ['in-ritardo', 'da-preparare', 'in-attesa', 'pronto', 'partito'];
+const URGENCY: CalendarStatus[] = ['in-ritardo', 'da-preparare', 'in-attesa', 'pronto', 'in-teamsystem', 'documento-emesso', 'partito'];
 const WEEK_HEAD = ['Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab', 'Dom'];
 const WEEK_HEAD_LONG = ['lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato', 'domenica'];
 const totalsText = (crt: number, pallets: number, vehicles?: number) => `${n(crt)} CRT · ${plural(pallets, 'pedana', 'pedane')}${vehicles ? ` · ${plural(vehicles, 'mezzo', 'mezzi')}` : ''}`;

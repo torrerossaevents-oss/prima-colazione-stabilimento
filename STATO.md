@@ -792,3 +792,4 @@ Decisione di Teo dell'11/12/2026: «creami un bel calendario dove si possono ved
 - **Sposta consegna** (order.reschedule, anche il laboratorio): niente giorni passati né ordini partiti; avvisi su posti, ATP, feste e lotti; scritto nello storico.
 - **Piano gratuito:** nessuna lettura nuova, nessun aggiornamento periodico.
 - **Prove:** carichi-reschedule, calendar, ui/carichi-calendario.
+- **Dopo l'unione con le regole dei carichi:** nel calendario il pronto si divide in «Pronto», «In TeamSystem» e «Documento emesso»; «Sposta consegna» con il documento già emesso lo dice nello storico e chiede di avvisare l'amministrazione per la data del trasporto.

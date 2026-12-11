@@ -120,6 +120,30 @@ test('lotto che scade prima del nuovo giorno: avviso nello storico e nel calenda
   assert.deepEqual(orderOf(s).lines, lines, 'righe e lotti invariati');
 });
 
+test('con il documento già emesso in TeamSystem: lo spostamento si fa e lo storico dice di avvisare l\'amministrazione', () => {
+  let s = base();
+  const id = orderOf(s).id;
+  s = act(s, { type: 'order.prepare', orderId: id });
+  s = act(s, { type: 'ts.send', groups: [{ orderIds: [id], kind: 'DDT' }] });
+  s = move(s, '2026-12-14');
+  assert.doesNotMatch(s.audit.at(-1)!.detail, /già emess/, 'solo passato, senza numero: nessuna frase');
+  s = act(s, { type: 'ts.issue', entries: [{ ref: orderOf(s).ts!.ref, number: '128', date: TODAY }], source: 'mano' });
+  const ts = structuredClone(orderOf(s).ts);
+  s = move(s, '2026-12-15', 'Il cliente chiede martedì');
+  assert.match(s.audit.at(-1)!.detail, /^Ordine Market Bianchi PROVA: consegna spostata da lunedì 14\/12\/2026 a martedì 15\/12\/2026\. Motivo: Il cliente chiede martedì\./);
+  assert.match(s.audit.at(-1)!.detail, / Il DDT 128 del 11\/12\/2026 è già emesso: avvisa l'amministrazione per la data del trasporto\.$/);
+  assert.deepEqual(orderOf(s).ts, ts, 'il documento di TeamSystem resta com’è');
+  // Fattura accompagnatoria: «La fattura accompagnatoria … è già emessa».
+  let f = base();
+  const fid = orderOf(f).id;
+  f = act(f, { type: 'order.prepare', orderId: fid });
+  f = act(f, { type: 'ts.send', groups: [{ orderIds: [fid], kind: 'FA' }] });
+  f = act(f, { type: 'ts.issue', entries: [{ ref: orderOf(f).ts!.ref, number: '12', date: TODAY }], source: 'mano' });
+  f = move(f, '2026-12-14');
+  assert.match(f.audit.at(-1)!.detail, / La fattura accompagnatoria 12 del 11\/12\/2026 è già emessa: avvisa l'amministrazione per la data del trasporto\.$/);
+  validateState(s); validateState(f);
+});
+
 test('motivo facoltativo fino a 300 caratteri', () => {
   const s = base();
   assert.throws(() => move(s, '2026-12-15', 'x'.repeat(301)), /Motivo: massimo 300 caratteri\./);

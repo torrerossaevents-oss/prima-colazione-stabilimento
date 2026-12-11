@@ -10,11 +10,12 @@
 import { addDays, atpExpiryDay, atpStatus, orderSearchText, orderWaitsProduction, todayRome, type Order, type State, type Vehicle } from './domain.ts';
 import { itemsOfOrder, shipmentPalletPlan } from './pallet-config.ts';
 import { palletPlan, palletRule, type PalletItem } from './pallet-plan.ts';
+import { tsState } from './ts-flow.ts';
 
-export type CalendarStatus = 'da-preparare' | 'in-attesa' | 'pronto' | 'partito' | 'in-ritardo';
-/** Stati scritti a parole (design V2 7), nell'ordine della legenda. */
-export const CALENDAR_STATUSES: readonly CalendarStatus[] = ['da-preparare', 'in-attesa', 'pronto', 'partito', 'in-ritardo'];
-export const STATUS_NAMES: Record<CalendarStatus, string> = { 'da-preparare': 'Da preparare', 'in-attesa': 'In attesa di produzione', pronto: 'Pronto', partito: 'Partito', 'in-ritardo': 'In ritardo' };
+export type CalendarStatus = 'da-preparare' | 'in-attesa' | 'pronto' | 'in-teamsystem' | 'documento-emesso' | 'partito' | 'in-ritardo';
+/** Stati scritti a parole (design V2 7), nell'ordine della legenda. Il pronto si divide secondo TeamSystem. */
+export const CALENDAR_STATUSES: readonly CalendarStatus[] = ['da-preparare', 'in-attesa', 'pronto', 'in-teamsystem', 'documento-emesso', 'partito', 'in-ritardo'];
+export const STATUS_NAMES: Record<CalendarStatus, string> = { 'da-preparare': 'Da preparare', 'in-attesa': 'In attesa di produzione', pronto: 'Pronto', 'in-teamsystem': 'In TeamSystem', 'documento-emesso': 'Documento emesso', partito: 'Partito', 'in-ritardo': 'In ritardo' };
 
 export type CalendarFilters = { customer?: string; delivery?: 'noi' | 'ritira'; status?: CalendarStatus; gdo?: boolean };
 /** Una riga del giorno: un ordine da consegnare (attivo) o una partenza registrata quel giorno. */
@@ -91,7 +92,11 @@ export function statusOf(order: Order, today: string): CalendarStatus | null {
   if (order.status === 'dispatched') return 'partito';
   const day = deliveryDayOf(order);
   if (day && day < today) return 'in-ritardo';
-  if (order.status === 'prepared') return 'pronto';
+  if (order.status === 'prepared') {
+    // Pronto diviso secondo TeamSystem: passato (anche da rifare: il lavoro è in TeamSystem) o con il documento emesso.
+    const ts = tsState(order);
+    return ts === 'emesso' ? 'documento-emesso' : ts === 'passato' || ts === 'da-rifare' ? 'in-teamsystem' : 'pronto';
+  }
   return orderWaitsProduction(order) ? 'in-attesa' : 'da-preparare';
 }
 
@@ -134,7 +139,7 @@ function matches(state: Source, order: Order, filters: CalendarFilters): boolean
   if (filters.gdo && !(state.customers ?? []).some(c => c.id === order.customerId && c.gdo)) return false;
   return true;
 }
-const emptyCounts = (): Record<CalendarStatus, number> => ({ 'da-preparare': 0, 'in-attesa': 0, pronto: 0, partito: 0, 'in-ritardo': 0 });
+const emptyCounts = (): Record<CalendarStatus, number> => ({ 'da-preparare': 0, 'in-attesa': 0, pronto: 0, 'in-teamsystem': 0, 'documento-emesso': 0, partito: 0, 'in-ritardo': 0 });
 
 /**
  * Giorni da from a to compresi (al massimo 42): arrivati, consegne, conteggi per stato, totali, festa, ritardi.
