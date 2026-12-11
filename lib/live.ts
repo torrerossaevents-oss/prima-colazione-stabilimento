@@ -4,7 +4,21 @@
  */
 /** Stato dell'etichettatrice dal ponte (dal ponte 1.4.0). */
 export type LivePrinter = { mode: string | null; state: string | null; message: string | null; templates: number | null; lastSentAt?: string | null; queueSuspect?: { at: string | null } | null; lateWarning?: { at: string | null } | null; lastJob: { id: string | null; at: string | null; result: string | null; message: string | null; lotText: string | null; ident: string | null } | null };
-export type Live = { lastSeenAt: string; at: string | null; plcReachable: boolean; sessionId: string | null; cartons: number | null; queueLength?: number | null; bridgeVersion?: string | null; printer?: LivePrinter | null };
+/** Contratto 1.2 (docs/CONTRATTO-PONTE-SERVER.md, G1-2): campi facoltativi del ponte nuovo; assente = non noto. */
+export type LiveClosePending = { requestValue: number | null; since: string | null; sessionId: string | null; sensors: { a: boolean | null; b: boolean | null } | null };
+export type LiveSensors = { a: { covered: boolean | null; since: string | null } | null; b: { covered: boolean | null; since: string | null } | null };
+export type LiveUnattributed = { count: number | null; firstAt: string | null; lastAt: string | null };
+export type LiveAnom = { total: number | null; atFollow: number | null };
+export type LiveLastClose = { sessionId: string | null; anomDelta: number | null; waitedMs: number | null };
+export type LiveBridgeFields = {
+  /** Ora del server del primo heartbeat salvato con la lavorazione attuale (anche con il ponte 1.4.6). */
+  hookedAt?: string | null;
+  /** Ora del server dell'ultimo cambio del numero o della lavorazione (anche con il ponte 1.4.6). */
+  cartonsChangedAt?: string | null;
+  capabilities?: string[] | null; closePending?: LiveClosePending | null; sensors?: LiveSensors | null; total?: number | null;
+  unattributed?: LiveUnattributed | null; anom?: LiveAnom | null; lastClose?: LiveLastClose | null; clockSkewMs?: number | null; bridgeStartedAt?: string | null;
+};
+export type Live = { lastSeenAt: string; at: string | null; plcReachable: boolean; sessionId: string | null; cartons: number | null; queueLength?: number | null; bridgeVersion?: string | null; printer?: LivePrinter | null } & LiveBridgeFields;
 /** Intervallo di lettura dal gestionale; il ponte invia un heartbeat ogni ~6 s se configurato così. */
 export const LIVE_POLL_MS = 6_000;
 /**
