@@ -6,11 +6,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadRoute, miniflareDb, setEnv, sqliteDb } from './helpers/d1.ts';
+import { classifyResponse } from '../bridge/core/transmitter.mjs';
 
 type Route = { GET: (r: Request) => Promise<Response>; POST: (r: Request) => Promise<Response> };
 const origin = 'http://127.0.0.1';
 const admin = { 'oai-authenticated-user-id': 'admin-prova', 'content-type': 'application/json' };
 const OLD = '2000-01-01T00:00:00.000Z';
+/**
+ * Riga che salvava il codice di prima di G1-2 (recordHeartbeat su main fino all'11/12/2026), per un heartbeat senza blocco
+ * printer: copia letterale della sua conversione, per confrontare i VALORI e non solo le chiavi.
+ */
+function before146(b: Record<string, unknown>) {
+  const plc = (b.plc && typeof b.plc === 'object' ? b.plc : {}) as Record<string, unknown>;
+  const session = (b.session && typeof b.session === 'object' ? b.session : null) as Record<string, unknown> | null;
+  const str = (v: unknown, max = 60) => typeof v === 'string' ? v.slice(0, max) : null;
+  const int = (v: unknown) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : null;
+  return { at: str(b.at, 40), bridgeVersion: str(b.bridgeVersion, 20), queueLength: int(b.queueLength), plc: { reachable: plc.reachable === true, lastReadAt: str(plc.lastReadAt, 40) }, session: session ? { id: str(session.id, 80), cartons: int(session.cartons) } : null, printer: null };
+}
 
 for (const engine of ['sqlite', 'd1'] as const) {
   test(`[${engine}] contratto 1.2: ponte 1.4.6 = riga di prima + hookedAt e cartonsChangedAt; calcolo dalla riga salvata prima; una sola lettura D1 in più`, async () => {
@@ -96,6 +108,17 @@ for (const engine of ['sqlite', 'd1'] as const) {
       await t.db.prepare('UPDATE device_status SET last_seen_at = ?, payload = ?').bind(OLD, '{not json').run();
       assert.equal((await beat(v146({ id: 'sess-3', cartons: 7 }))).status.stored, true);
       saved = await row(); assert.equal(saved.payload.hookedAt, saved.seen); assert.equal(saved.payload.cartonsChangedAt, saved.seen);
+      // Ponte 1.4.6 con la stampa «spenta»: il heartbeat non ha il blocco printer (bridge/core/service.mjs, #transmit).
+      // La risposta ha ok:true, l'unico campo che il ponte 1.4.6 legge (classifyResponse); la riga ha gli stessi VALORI
+      // del codice di prima, nello stesso ordine, più le due ore.
+      const spenta = { at, bridgeVersion: '1.4.6', plc: { reachable: false, lastReadAt: null }, queueLength: 2, session: { id: 'sess-4', cartons: 41 } };
+      await age(); const answer = await beat(spenta);
+      assert.equal(answer.ok, true); assert.equal(classifyResponse(200, answer).outcome, 'confermato', 'il ponte 1.4.6 conferma il heartbeat');
+      saved = await row();
+      const { hookedAt: hooked4, cartonsChangedAt: changed4, ...rest } = saved.payload;
+      assert.deepEqual(rest, before146(spenta), 'stessi valori del codice di prima');
+      assert.deepEqual(Object.keys(rest), Object.keys(before146(spenta)), 'stesso ordine del codice di prima');
+      assert.equal(hooked4, saved.seen); assert.equal(changed4, saved.seen);
     } finally { setEnv(t.db); await t.close(); }
   });
 }
@@ -178,4 +201,32 @@ for (const engine of ['sqlite', 'd1'] as const) test(`[${engine}] contratto 1.2:
     assert.equal((await post({ eventId: 'hb_' + crypto.randomUUID(), type: 'heartbeat', at, capabilities: ['x'.repeat(16_100)] })).status, 413);
     assert.deepEqual(await payload(), before);
   } finally { await t.close(); }
+});
+
+for (const engine of ['sqlite', 'd1'] as const) test(`[${engine}] contratto 1.2: errore D1 sulla lettura della riga di prima → 500, heartbeat non salvato, nessun «token rifiutato»`, async () => {
+  const t = await (engine === 'sqlite' ? sqliteDb : miniflareDb)();
+  let broken = false;
+  // Solo la lettura nuova di G1-2 fallisce: il controllo del token e la scrittura restano quelli veri.
+  const db = { prepare: (q: string) => broken && q.trim().startsWith('SELECT payload FROM device_status') ? { bind: () => ({ first: async () => { throw new Error('D1 non disponibile (prova)'); } }) } : t.db.prepare(q), batch: (s: D1PreparedStatement[]) => t.db.batch(s) } as unknown as D1Database;
+  setEnv(db);
+  const devices = await loadRoute<Route>('app/api/devices/route.ts');
+  const production = await loadRoute<Route>('app/api/devices/production/route.ts');
+  try {
+    const created = await (await devices.POST(new Request(origin + '/api/devices', { method: 'POST', headers: { ...admin, origin }, body: '{"op":"create","name":"PC PROVA"}' }))).json() as { token: string };
+    const bearer = { authorization: 'Bearer ' + created.token, 'content-type': 'application/json' };
+    const at = '2026-12-11T09:00:00.000Z';
+    const heartbeat = (cartons: number) => production.POST(new Request(origin + '/api/devices/production', { method: 'POST', headers: bearer, body: JSON.stringify({ eventId: 'hb_' + crypto.randomUUID(), type: 'heartbeat', at, bridgeVersion: '1.4.6', plc: { reachable: true, lastReadAt: at }, queueLength: 0, session: { id: 'sess-1', cartons } }) }));
+    assert.equal((await heartbeat(5)).status, 200);
+    await t.db.prepare('UPDATE device_status SET last_seen_at = ?').bind(OLD).run(); // il prossimo si salverebbe
+    const before = await t.raw('SELECT last_seen_at, payload FROM device_status');
+    broken = true;
+    const failed = await heartbeat(9);
+    assert.equal(failed.status, 500);
+    assert.notEqual(failed.status, 401);
+    assert.equal(classifyResponse(failed.status, await failed.json()).outcome, 'ritenta', 'il ponte 1.4.6 ritenta da solo: nessun «token rifiutato»');
+    assert.deepEqual(await t.raw('SELECT last_seen_at, payload FROM device_status'), before, 'heartbeat non salvato');
+    broken = false;
+    assert.equal((await heartbeat(9)).status, 200, 'tornato l’archivio, il heartbeat si salva di nuovo');
+    assert.deepEqual((JSON.parse(String((await t.raw('SELECT payload FROM device_status'))[0].payload)) as { session: unknown }).session, { id: 'sess-1', cartons: 9 });
+  } finally { setEnv(t.db); await t.close(); }
 });
