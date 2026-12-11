@@ -1279,7 +1279,7 @@ if (mode === 'prova') {
 }
 for (const [label, viewport] of Object.entries(sizes)) {
   await page.setViewportSize(viewport);
-  for (const view of ['overview', 'inventory', 'production', 'orders', 'calendar', 'history', 'settings']) {
+  for (const view of ['overview', 'inventory', 'production', 'orders', 'calendar', 'loads', 'customers', 'history', 'settings']) {
     await page.goto(base + '/#' + view); await page.waitForTimeout(250);
     // Le transizioni CSS finite prima di misurare: a metà del passaggio di colore di una voce del menu (140 ms) il fondo è
     // semitrasparente e il controllo lo leggeva come chiaro («Produzione» e «Magazzino» bianchi su chiaro, falso allarme).

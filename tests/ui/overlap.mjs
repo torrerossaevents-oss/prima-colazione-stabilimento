@@ -12,7 +12,7 @@ const browser = await chromium.launch();
 let problems = 0;
 for (const width of widths) {
   const page = await browser.newPage({ viewport: { width, height: 900 } });
-  for (const view of ['overview', 'inventory', 'inventory-lots', 'production', 'orders', 'calendar', 'history', 'settings', 'edit-product']) {
+  for (const view of ['overview', 'inventory', 'inventory-lots', 'production', 'orders', 'calendar', 'loads', 'customers', 'history', 'settings', 'edit-product']) {
     await page.goto(base + '/#' + (view.startsWith('inventory') || view === 'edit-product' ? 'inventory' : view));
     await page.locator('.site-status').filter({ hasText: 'Archivio connesso' }).first().waitFor({ state: 'attached' });
     if (view === 'inventory-lots') await page.getByRole('tab', { name: /Giacenze/ }).click();

@@ -41,7 +41,7 @@ function ItemTables({ item }: { item: RecallItem }) {
   return <>
     <h4 className="recall-table-title">Chi l’ha ricevuto</h4>
     {item.received.length ? <div className="table-wrap"><table className="data-table recall-table">
-      <thead><tr><th>Cliente (codice)</th><th>Telefono</th><th>Destinazione</th><th>Documento</th><th>Partito il</th><th className="num">CRT</th><th>Mezzo</th><th className="num">°C</th></tr></thead>
+      <thead><tr><th>Cliente (codice)</th><th>Telefono</th><th>Destinazione</th><th>Documento</th><th>Partito il</th><th className="num">CRT</th><th>Mezzo</th>{item.received.some(x => typeof x.tempC === 'number' || x.nc) && <th className="num">°C</th>}</tr></thead>
       <tbody>{item.received.map(x => <tr key={`${x.orderId}-${x.n}`}>
         <td>{x.customer}{x.customerCode ? ` (${x.customerCode})` : ''}{x.email && <small className="recall-sub">{x.email}</small>}</td>
         <td>{x.phone ? <a className="recall-phone" href={`tel:${x.phone.replace(/[^\d+]/g, '')}`}>{x.phone}</a> : <span className="recall-missing">non in anagrafica</span>}</td>
@@ -50,7 +50,7 @@ function ItemTables({ item }: { item: RecallItem }) {
         <td>{dayText(x.date)}</td>
         <td className="num">{nf(x.cartons)}</td>
         <td>{vehicleText(x) || '—'}</td>
-        <td className="num">{typeof x.tempC === 'number' ? recallTempText(x.tempC) : '—'}{x.nc && <span className="chip red recall-nc">NON CONFORME</span>}</td>
+        {item.received.some(y => typeof y.tempC === 'number' || y.nc) && <td className="num">{typeof x.tempC === 'number' ? recallTempText(x.tempC) : '—'}{x.nc && <span className="chip red recall-nc">NON CONFORME</span>}</td>}
       </tr>)}</tbody>
     </table></div> : <p className="recall-empty">{RECALL_SECTIONS.received.empty}</p>}
     <div className="recall-grid">
@@ -190,6 +190,8 @@ function PrintBlock({ block, job }: { block: RecallBlock; job: RecallPrintJob })
   const item = block.item >= 0 ? job.result.items[block.item] : undefined;
   if (block.kind === 'empty') return <p className="recall-p-empty" style={style}>{block.text}</p>;
   if (!item) return null;
+  // Senza temperature registrate la colonna «°C» resta vuota anche sulla carta (come a video).
+  const hasTemp = item.received.some(x => typeof x.tempC === 'number');
   if (block.kind === 'intro') {
     const t = balanceText(item.balance, item.unit); const counted = job.counted[item.productId]; const diff = countDiff(counted, item.balance.stock);
     return <div className="recall-p-intro" style={style}>
@@ -203,7 +205,7 @@ function PrintBlock({ block, job }: { block: RecallBlock; job: RecallPrintJob })
   }
   if (block.kind === 'section') return <div className={'recall-p-section recall-p-' + sectionKind(block.title)} style={style}>
     <p className="recall-p-title">{block.title}</p>
-    <div className="recall-p-row recall-p-headrow">{block.head.map(h => { const [a, b] = h.split(' / '); return <Cell key={h} top={a} bottom={b ?? ''}/>; })}</div>
+    <div className="recall-p-row recall-p-headrow">{block.head.map(h => { const [a, b] = h.split(' / '); return <Cell key={h} top={a} bottom={b === '°C' && !hasTemp ? '' : b ?? ''}/>; })}</div>
   </div>;
   const u = item.unit;
   if (block.kind === 'received') {
@@ -212,7 +214,7 @@ function PrintBlock({ block, job }: { block: RecallBlock; job: RecallPrintJob })
       <Cell top={`${x.customer}${x.customerCode ? ` (${x.customerCode})` : ''}`} bottom={x.phone ?? 'telefono non in anagrafica'}/>
       <Cell top={x.destination || '—'} bottom={x.document}/>
       <Cell top={dayText(x.date)} bottom={vehicleText(x) || '—'}/>
-      <Cell top={nf(x.cartons)} bottom={typeof x.tempC === 'number' ? recallTempText(x.tempC) : '—'} className="num"/>
+      <Cell top={nf(x.cartons)} bottom={typeof x.tempC === 'number' ? recallTempText(x.tempC) : hasTemp ? '—' : ''} className="num"/>
       {receivedThirdLine(x) && <p className="recall-p-third">{[x.nc ? 'NON CONFORME' : '', x.corrected ? 'lotto corretto dopo la partenza' : '', x.email ?? ''].filter(Boolean).join(' · ')}</p>}
     </div>;
   }

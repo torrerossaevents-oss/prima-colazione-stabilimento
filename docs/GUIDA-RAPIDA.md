@@ -31,6 +31,22 @@
 5. **Storico attività**: le operazioni sono raggruppate per giorno, dalla più recente. Scegli un giorno con il calendario o con le frecce (◀ ▶), oppure «Oggi» o «Tutti i giorni»; filtra per tipo (Produzione, Magazzino, Ordini, Catalogo) e cerca un codice, un lotto o un cliente. Clic sul titolo di un giorno per vedere solo quel giorno.
 6. **Configurazione**: backup completo, dispositivi del conta-cartoni, pacchetto per il PC di linea, modalità prova.
 
+### Carichi del giorno
+
+1. Ufficio, il giorno prima: nel Calendario o in «Carichi» scegli il giorno; metti ogni cliente sul suo mezzo e nell'ordine del giro; salva.
+2. Stampa il carico: foglio di ogni mezzo, schede dei clienti in ordine di carico e cartelli delle pedane (due per foglio: taglia e attacca su due lati).
+3. In cella: segui la scheda dall'alto, prendi solo i lotti scritti, spunta PRESO; se prendi un altro lotto o un'altra quantità scrivilo a destra; pedane fatte ed EPAL; la seconda persona controlla e firma.
+4. «Segna pronto» con le pedane.
+5. Amministrazione: «TeamSystem» › «Da passare»: scarica il file per Easyfatt (o copia i dati), importalo, controlla ed emetti; poi «Carica i documenti emessi» (o scrivi il numero a mano). Meglio la sera prima: senza documento la merce non parte.
+6. Alla partenza: «Registra la partenza» (documento già scritto): controlla pedane, EPAL e mezzo, conferma.
+7. Al rientro: «EPAL rese». La sera: «TeamSystem» › «Fine giornata». Le schede firmate tornano in ufficio e si conservano.
+
+In «Carichi» ogni mezzo ha il cassone disegnato dalla cabina alle porte; ogni fermata dice a che punto è il documento di TeamSystem e ha un solo pulsante verde, quello del passo dopo. Le frecce e «Metti su un altro mezzo» (menu «Altro») cambiano solo lo schermo finché non premi «Salva il piano».
+
+**Pedane dell'ordine:** nel nuovo ordine il gestionale le propone; per una pedana mista scrivi il codice e premi Invio.
+
+**Richiamo di un lotto:** «Carichi» › «Richiamo di un lotto» (o Ctrl K), scrivi il lotto (es. 261204), stampa. Una volta all'anno fai la simulazione con il cronometro.
+
 ### App Linea sull'iPad
 
 Sull'iPad della linea: Safari → indirizzo del gestionale + `/linea` → Condividi → **Aggiungi alla schermata Home**. Dall'icona **Linea** si sceglie l'etichetta dalle cartelle, dal file .nlbl o scrivendo il codice o l'EAN (niente fotocamera dal 28/11/2026), l'app riconosce l'articolo e calcola lotto e scadenza, poi «Avvia produzione», si contano i cartoni con i pulsanti grandi e si chiude caricando il magazzino. Dettagli in `APP-LINEA-IPAD.md`.
