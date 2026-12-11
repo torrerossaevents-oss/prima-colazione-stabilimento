@@ -141,7 +141,16 @@ Per sapere in pochi minuti chi ha ricevuto il lotto X. Sola lettura: non cambia 
 
 ### 6. Stampe del carico
 
-In costruzione.
+Fogli A4 in verticale, nero su bianco, si leggono anche stampati senza sfondo. Pagine divise dal programma con altezze fisse (3 mm liberi in fondo): nessun foglio va a capo da solo.
+
+- **Dove:** Ordini › «Stampa il carico di oggi». Escono, per ogni mezzo, il foglio del mezzo e poi le schede di carico in ordine di carico (prima chi va in fondo al cassone); poi gli ordini senza mezzo e i ritiri del cliente.
+- **Scheda di carico** (una per cliente e giorno): cliente, «CARICO n DI m», indirizzo o «RITIRA IL CLIENTE», giorno, mezzo e fermata, «SURGELATO · CONSERVARE A −18 °C». Righe per ordine (ORDINE, USCITA, FOGLIO, vostro ordine) con PRESO, PEDANA, codice, lotto con TMC, cartoni e le colonne «SE DIVERSO, SCRIVI». Le righe ancora da produrre dicono «MANCA · DA PRODURRE». In testa le righe NON CARICARE (lotti bloccati o scaduti degli stessi articoli che sono in cella; al massimo 3, poi «chiedi all’ufficio»). In fondo: totale cartoni e pedane, i disegni delle pedane, «Pedane fatte», DOCUMENTO (emesso con il numero, oppure «DA EMETTERE IN TEAMSYSTEM: LA MERCE NON PARTE SENZA»), MEZZO, EPAL previste/caricate/rese, firme di chi prepara, di chi controlla e dell’autista. Nessuna temperatura da scrivere.
+- **Foglio del mezzo:** codice del piano, ATP (o «ATP SCADUTO – NON CARICARE SURGELATI»), cassone dalla cabina alle porte con il numero di carico in ogni posto, ordine di carico da spuntare, cassone pulito, una pedana da ricontare (scelta sempre uguale per giorno e mezzo), partenza ed EPAL ritirate al rientro.
+- **Cartelli delle pedane:** «PEDANA N DI M», due uguali per A4 (uno per lato), con cliente, tipo di pedana e righe. Sono le pedane scelte nel configuratore; senza scelta, la proposta automatica.
+- **Riepilogo per la bolla** («NON È UN DDT») ed **elenco «Documenti da fare in TeamSystem»** per l’amministrazione: stesso calcolo della bolla (lib/bolla.ts), con lo stato del documento e le righe per scrivere numero e data.
+- **Promemoria:** ogni stampa segna gli ordini stampati e il piano del mezzo (codice); se il piano o il pronto cambiano, la scheda dell’ordine dice «Foglio superato: ristampa».
+- **Codice:** lib/load-sheet.ts (calcoli e misure, puro), components/carichi-print.tsx (pagine), CSS fra i segni del pezzo 6. Prove: tests/load-sheet.test.ts, tests/ui/carichi-stampe.mjs.
+- **Da fare in ufficio prima dell’uso vero:** prova del righello sulla stampante dell’ufficio (scala 100 %, margini predefiniti).
 
 ### 7. Registra la partenza
 

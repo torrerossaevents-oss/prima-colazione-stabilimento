@@ -5,7 +5,8 @@
  * - cartoni pieni colorati per articolo (fino a 4: --primary-soft, --info-soft, --warn-soft, --wheat-soft; dal quinto
  *   righe diagonali; mai il rosso), cartoni vuoti tratteggiati, strati liberi solo con il contorno tratteggiato;
  * - gli sciolti di più articoli stanno insieme negli strati in cima;
- * - in stampa (mono) nero pieno.
+ * - in stampa (mono) solo nero su bianco: cartoni con il contorno, il primo articolo bianco, il secondo a righe, il terzo
+ *   nero pieno (poi di nuovo da capo), così gli strati si contano anche con la stampante in bianco e nero.
  */
 import { useId } from 'react';
 import type { Pallet } from '../lib/pallet-plan';
@@ -33,7 +34,11 @@ export function palletContentText(pallet: Pick<Pallet, 'layers'>): string {
 export default function PalletFigure({ pallet, perLayer, layers, size = 'big', mono = false, label, codes }: { pallet: Pick<Pallet, 'kind' | 'cartons' | 'layers'>; perLayer: number; layers: number; size?: 'small' | 'big' | 'print'; mono?: boolean; label: string; codes?: string[] }) {
   const pattern = useId().replace(/:/g, '');
   const order = codes ?? [...new Set(pallet.layers.map(l => l.code))];
-  const colorOf = (code: string) => { const i = Math.max(0, order.indexOf(code)); return i < FILLS.length ? FILLS[i] : { fill: `url(#${pattern})`, stroke: '#33505f' }; };
+  const colorOf = (code: string) => {
+    const i = Math.max(0, order.indexOf(code));
+    if (mono) return { fill: [ '#fff', `url(#${pattern})`, '#000' ][i % 3], stroke: '#000' };
+    return i < FILLS.length ? FILLS[i] : { fill: `url(#${pattern})`, stroke: '#33505f' };
+  };
   // Righe di cartoni dal basso: gli strati pieni, poi gli sciolti in fila negli strati in cima.
   const per = Math.max(1, perLayer);
   const rows: (string | null)[][] = [];
@@ -47,12 +52,12 @@ export default function PalletFigure({ pallet, perLayer, layers, size = 'big', m
   const name = `${label} · ${KIND_NAMES[pallet.kind]} · ${pallet.cartons} CRT${pallet.layers.length ? `: ${palletContentText(pallet)}` : ''}`;
   const dims = SIZES[size];
   return <svg className={`palfig palfig-${size}${mono ? ' palfig-mono' : ''}`} role="img" aria-label={name} viewBox={`0 0 ${W} ${H}`} width={dims.width} height={dims.height} preserveAspectRatio="none">
-    <defs><pattern id={pattern} width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#fff"/><line x1="0" y1="0" x2="0" y2="6" stroke="#33505f" strokeWidth="2"/></pattern></defs>
+    <defs><pattern id={pattern} width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#fff"/><line x1="0" y1="0" x2="0" y2="6" stroke={mono ? '#000' : '#33505f'} strokeWidth="2"/></pattern></defs>
     {Array.from({ length: total }, (_, r) => {
       const row = rows[r];
       if (!row) return <rect key={'free' + r} className="palfig-free" x={0.5} y={y(r) + 0.5} width={W - 1} height={cellH - 1} fill="none" stroke={mono ? '#000' : '#8aa5bd'} strokeDasharray="3 2" vectorEffect="non-scaling-stroke"/>;
       return <g key={'row' + r}>{row.map((code, k) => code
-        ? <rect key={k} x={k * cellW + 0.5} y={y(r) + 0.5} width={cellW - 1} height={cellH - 1} fill={mono ? '#000' : colorOf(code).fill} stroke={mono ? '#000' : colorOf(code).stroke} vectorEffect="non-scaling-stroke"/>
+        ? <rect key={k} x={k * cellW + 0.5} y={y(r) + 0.5} width={cellW - 1} height={cellH - 1} fill={colorOf(code).fill} stroke={colorOf(code).stroke} vectorEffect="non-scaling-stroke"/>
         : <rect key={k} x={k * cellW + 0.5} y={y(r) + 0.5} width={cellW - 1} height={cellH - 1} fill="#fff" stroke={mono ? '#000' : '#8aa5bd'} strokeDasharray="2 2" vectorEffect="non-scaling-stroke"/>)}</g>;
     })}
     <g className="palfig-base" fill={mono ? '#000' : '#9a7b4f'}>

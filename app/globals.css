@@ -1654,7 +1654,139 @@ fieldset.field > span { margin-bottom: 2px; }
 /* --- pezzo 5 fine --- */
 
 /* --- pezzo 6 inizio --- */
-
+/* Stampe del carico (carichi 6/9): pagine .pick-page 190 × 277 mm divise da lib/load-sheet.ts con altezze fisse in mm
+   (scritte in linea dal componente). Nero #000 peso 400, niente sotto 14 pt tranne «Stampato il» a 12 pt. Le fasce nere
+   (.rev) escono anche con «Grafica di sfondo» spenta grazie a print-color-adjust, e il bordo da 1,2 mm resta comunque. */
+.pick-print .rev { color: #fff; background: #000; border: 1.2mm solid #000; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.load-page, .vsheet-page, .bolla-page, .adminlist-page, .placard-page { font-variant-numeric: tabular-nums; }
+.load-page > *, .vsheet-page > *, .bolla-page > *, .adminlist-page > *, .placard-page > * { flex: none; margin: 0; }
+.load-page p, .vsheet-page p, .bolla-page p, .adminlist-page p, .placard-page p { margin: 0; }
+.load-trial { display: flex; align-items: center; justify-content: center; border: 0.6mm dashed #000; font-size: 14pt; line-height: 1.2; }
+.load-stamp { overflow: hidden; font-size: 12pt; line-height: 1.25; white-space: nowrap; text-overflow: ellipsis; }
+/* Testa della scheda */
+.load-head { display: flex; flex-direction: column; overflow: hidden; border-bottom: 0.8mm solid #000; }
+.load-head > p { flex: none; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.load-head-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 4mm; }
+.load-who { min-width: 0; }
+.load-customer { overflow: hidden; font-size: 28pt; line-height: 1.15; white-space: nowrap; text-overflow: ellipsis; }
+.load-customer.next { font-size: 20pt; line-height: 1.2; }
+.load-kind { font-size: 14pt; line-height: 1.2; }
+.load-carico { flex: none; padding: 0.5mm 2.5mm; border: 0.8mm solid #000; font-size: 24pt; line-height: 1.15; white-space: nowrap; }
+.load-carico.next { padding: 0 2mm; font-size: 16pt; }
+.load-delivery { font-size: 18pt; line-height: 1.2; }
+.load-day, .load-frozen { font-size: 16pt; line-height: 1.25; }
+.load-frozen { align-self: flex-start; padding: 0 1.5mm; border: 0.5mm solid #000; }
+.load-residual { font-size: 14pt; line-height: 1.25; }
+.load-head .load-stamp { margin-top: auto; padding-bottom: 0.5mm; }
+.load-fixed { display: flex; align-items: center; overflow: hidden; font-size: 14pt; line-height: 1.2; white-space: nowrap; text-overflow: ellipsis; }
+/* NON CARICARE: fascia nera da 10 mm, righe da 8 mm */
+.load-nc { display: flex; flex-direction: column; overflow: hidden; box-shadow: inset 0 0 0 1.2mm #000; }
+.load-nc-band { display: flex; flex: none; align-items: center; height: 10mm; padding: 0 2mm; border-width: 0; font-size: 20pt; line-height: 1; }
+.load-nc-row { display: flex; flex: none; align-items: center; height: 8mm; padding: 0 2mm; overflow: hidden; font-size: 16pt; line-height: 1.2; white-space: nowrap; text-overflow: ellipsis; }
+/* Tabella: colonne in mm (13 · 13 · 42 · 40 · 20 · 1 · 22 · 36) */
+.load-table-head, .load-row { display: grid; overflow: hidden; }
+.load-table-head { align-items: end; border-bottom: 0.8mm solid #000; }
+.load-th { padding: 0 1mm 1mm; overflow: hidden; font-size: 14pt; line-height: 1.15; white-space: nowrap; }
+.load-th.vertical { align-self: stretch; display: flex; align-items: center; justify-content: flex-end; padding: 0.5mm 0; writing-mode: vertical-rl; transform: rotate(180deg); }
+.load-th.group { display: flex; flex-direction: column; grid-column: 7 / span 2; padding: 0; text-align: center; }
+.load-th-sub { display: grid; grid-template-columns: 22mm 36mm; margin-top: 1mm; }
+.load-rule { align-self: stretch; background: #000; border-left: 1mm solid #000; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.load-order { display: block; overflow: hidden; padding: 0 1mm; line-height: 7.6mm; border-top: 0.8mm solid #000; border-bottom: 0.4mm solid #000; font-size: 14pt; white-space: nowrap; text-overflow: ellipsis; }
+.load-row { border-bottom: 0.4mm solid #000; }
+.load-row.article { border-top: 1mm solid #000; }
+.load-cell { display: flex; flex-direction: column; justify-content: center; min-width: 0; padding: 0 1mm; overflow: hidden; }
+.load-check { align-items: center; }
+.load-box { display: inline-block; flex: none; width: 11mm; height: 11mm; border: 0.8mm solid #000; vertical-align: middle; }
+.load-none { font-size: 16pt; }
+.load-pallet { align-items: center; font-size: 16pt; line-height: 1.2; white-space: nowrap; }
+.load-big { overflow: hidden; line-height: 1.1; white-space: nowrap; text-overflow: ellipsis; }
+.load-name { overflow: hidden; font-size: 14pt; line-height: 1.2; white-space: nowrap; text-overflow: ellipsis; }
+.load-cartons { align-items: flex-end; }
+.load-write { border-left: 0.4mm solid #000; }
+.load-write + .load-write { border-left-width: 0.4mm; }
+/* Blocco finale (98 mm): totale, pedane disegnate, tre riquadri da 36 mm, firme */
+.load-final { display: flex; flex-direction: column; gap: 0; overflow: hidden; }
+.load-final > * { flex: none; }
+.load-total { display: flex; align-items: center; height: 8mm; overflow: hidden; font-size: 18pt; line-height: 1.2; white-space: nowrap; text-overflow: ellipsis; }
+.load-pallets { display: flex; align-items: flex-start; justify-content: space-between; gap: 3mm; height: 26mm; }
+.load-figures { display: flex; align-items: flex-start; gap: 2mm; min-width: 0; }
+.load-figure { display: flex; flex-direction: column; align-items: center; width: 30mm; margin: 0; }
+.load-figure .palfig-print { width: 30mm; height: 20mm; }
+.load-figure figcaption { height: 6mm; overflow: hidden; font-size: 14pt; line-height: 1.2; white-space: nowrap; }
+.load-more { align-self: center; width: 34mm; font-size: 14pt; line-height: 1.2; }
+.load-done { display: flex; flex: none; align-items: center; gap: 2mm; height: 20mm; font-size: 14pt; }
+.load-boxes { display: grid; grid-template-columns: repeat(3, 60mm); gap: 5mm; height: 40mm; }
+.load-panel { display: flex; flex-direction: column; height: 40mm; padding: 1mm 1.5mm; overflow: hidden; border: 0.6mm solid #000; }
+.load-panel > p { flex: none; }
+.load-panel-title, .load-panel-line { overflow: hidden; font-size: 14pt; line-height: 1.2; white-space: nowrap; text-overflow: ellipsis; }
+.load-panel-text { display: -webkit-box; overflow: hidden; font-size: 14pt; line-height: 1.2; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+.load-panel-text.two { -webkit-line-clamp: 2; }
+.load-panel-write, .load-sign { display: flex; align-items: flex-end; gap: 1.5mm; height: 11mm; padding-bottom: 0.5mm; font-size: 14pt; line-height: 1.2; white-space: nowrap; }
+.load-line { display: inline-block; min-width: 8mm; height: 9mm; border-bottom: 0.4mm solid #000; }
+.load-sign { height: 12mm; }
+/* Foglio del mezzo */
+.vsheet-head { display: flex; flex-direction: column; justify-content: space-between; overflow: hidden; border-bottom: 0.8mm solid #000; }
+.vsheet-name { overflow: hidden; font-size: 28pt; line-height: 1.15; white-space: nowrap; text-overflow: ellipsis; }
+.vsheet-line { display: flex; align-items: center; justify-content: space-between; gap: 4mm; }
+.vsheet-atp { padding: 0 2mm; font-size: 18pt; line-height: 1.25; white-space: nowrap; }
+.vsheet-day { font-size: 18pt; line-height: 1.25; white-space: nowrap; }
+.vsheet-title { display: flex; align-items: center; overflow: hidden; font-size: 14pt; line-height: 1.2; white-space: nowrap; text-overflow: ellipsis; }
+.vsheet-title.section { height: 8mm; border-top: 0.8mm solid #000; }
+.vsheet-cassone { display: flex; flex-direction: column; gap: 1mm; padding-top: 1mm; overflow: hidden; }
+.vsheet-cassone .vsheet-title { height: 7mm; }
+.vsheet-truck { display: grid; grid-template-columns: 9mm minmax(0, 1fr) 9mm; gap: 2mm; height: 32mm; }
+.vsheet-end { display: flex; align-items: center; justify-content: center; border: 0.8mm solid #000; font-size: 14pt; writing-mode: vertical-rl; transform: rotate(180deg); }
+.vsheet-slots { display: grid; grid-template-rows: repeat(2, minmax(0, 1fr)); gap: 1.5mm; }
+.vsheet-slot { display: flex; align-items: center; justify-content: center; min-width: 0; border: 0.8mm solid #000; font-size: 20pt; }
+.vsheet-slot.free { border-style: dashed; border-width: 0.4mm; }
+.vsheet-row { display: flex; align-items: center; gap: 2mm; height: 11mm; overflow: hidden; font-size: 16pt; line-height: 1.2; white-space: nowrap; }
+.vsheet-row .load-box { width: 10mm; height: 10mm; }
+.vsheet-row-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.vsheet-row.departure { align-items: flex-end; height: 13mm; padding-bottom: 1mm; border-top: 0.8mm solid #000; font-size: 14pt; }
+.vsheet-recount { display: flex; flex-direction: column; justify-content: center; padding: 1mm 2mm; overflow: hidden; border: 0.8mm solid #000; }
+.vsheet-recount-who { overflow: hidden; font-size: 16pt; line-height: 1.2; white-space: nowrap; text-overflow: ellipsis; }
+.vsheet-epal { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6mm; }
+.vsheet-row.half { min-width: 0; font-size: 14pt; }
+/* Cartelli: due uguali su un A4, metà 190 × 131 mm (127 in prova), linea «TAGLIA QUI» da 12 mm */
+.placard { display: flex; flex-direction: column; padding: 6mm; overflow: hidden; border: 1.2mm solid #000; }
+.placard > * { flex: none; }
+.placard-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 4mm; height: 27mm; }
+.placard-customer { display: -webkit-box; min-width: 0; overflow: hidden; font-size: 36pt; line-height: 1.05; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.placard-stop { flex: none; padding: 1mm 2.5mm; border: 0.8mm solid #000; font-size: 20pt; line-height: 1.2; text-align: right; white-space: nowrap; }
+.placard-word { height: 10mm; font-size: 28pt; line-height: 1; }
+.placard-number { height: 33mm; overflow: hidden; line-height: 0.85; white-space: nowrap; }
+.placard-body { display: flex; align-items: flex-end; justify-content: space-between; gap: 4mm; height: 36mm; }
+.placard-lines { display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
+.placard-kind { overflow: hidden; font-size: 24pt; line-height: 1.15; white-space: nowrap; text-overflow: ellipsis; }
+.placard-row { overflow: hidden; font-size: 16pt; line-height: 1.2; white-space: nowrap; text-overflow: ellipsis; }
+.placard-foot { margin-top: auto; overflow: hidden; font-size: 14pt; line-height: 1.2; white-space: nowrap; text-overflow: ellipsis; }
+.placard-cut { display: flex; align-items: center; justify-content: center; border-top: 0.5mm dashed #000; font-size: 14pt; }
+/* Riepilogo per la bolla ed elenco per l'amministrazione */
+.bolla-head, .adminlist-head { display: flex; flex-direction: column; gap: 0.3mm; overflow: hidden; border-bottom: 0.8mm solid #000; }
+.bolla-head > p, .adminlist-head > p { flex: none; font-size: 14pt; line-height: 1.2; }
+.bolla-head > .load-stamp, .adminlist-head > .load-stamp { font-size: 12pt; }
+.bolla-head > .bolla-title, .adminlist-head > .bolla-title { overflow: hidden; font-size: 20pt; line-height: 1.2; white-space: nowrap; text-overflow: ellipsis; }
+.bolla-field { display: grid; grid-template-columns: 38mm minmax(0, 1fr); gap: 2mm; }
+.bolla-field > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.bolla-field.notes > span:last-child { display: -webkit-box; white-space: normal; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.bolla-warn { display: -webkit-box; overflow: hidden; padding-left: 2mm; border-left: 1.2mm solid #000; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.bolla-row { display: grid; grid-template-columns: 26mm minmax(0, 1fr) 24mm 28mm 20mm 16mm; gap: 1.5mm; align-items: center; overflow: hidden; border-bottom: 0.3mm solid #000; font-size: 14pt; line-height: 1.2; }
+.bolla-row > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.bolla-row.head { border-bottom-width: 0.6mm; }
+.bolla-row .num, .adminlist-row .num { text-align: right; }
+.bolla-foot { display: flex; flex-direction: column; justify-content: flex-end; gap: 1mm; border-top: 0.8mm solid #000; }
+.bolla-foot > p { flex: none; font-size: 14pt; line-height: 1.2; }
+.bolla-issued { padding: 0 2mm; }
+.adminlist-row { display: grid; grid-template-columns: minmax(0, 1fr) 20mm 42mm 12mm 16mm 14mm; grid-template-rows: repeat(2, minmax(0, 1fr)); column-gap: 1.5mm; align-items: center; overflow: hidden; border-bottom: 0.3mm solid #000; font-size: 14pt; line-height: 1.2; }
+.adminlist-row > span { display: block; align-self: end; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.adminlist-row.head { border-bottom-width: 0.6mm; }
+.adminlist-second { grid-column: 1; }
+.adminlist-row > .adminlist-write { display: flex; align-items: flex-end; gap: 1.5mm; }
+.adminlist-write.n { grid-column: 2 / span 2; }
+.adminlist-write.d { grid-column: 4 / span 3; }
+.adminlist-write .load-line { flex: 1; height: 5mm; }
+.adminlist-empty { padding: 3mm 0; font-size: 14pt; }
+.adminlist-foot { display: flex; align-items: flex-end; font-size: 14pt; line-height: 1.2; }
 /* --- pezzo 6 fine --- */
 
 /* --- pezzo 7 inizio --- */
