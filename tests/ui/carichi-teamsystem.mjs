@@ -2,8 +2,9 @@
  * Carichi · TeamSystem Azienda Cloud (11/12/2026), on a LOCAL preview with an EMPTY test database. Only PROVA data.
  * Decisione di Teo: «il DDT deve passare tutti i dati a teamsystem… l'amministratore fa come revisore e la manda».
  * Ordini › «TeamSystem»: «Da passare» with «Copia» and «Copia tutto»; the BOLSEQ file off by default, then on (locally):
- * BOLSEQ.TXT with 975-character records and ONE POST; «Segna come passati» with one POST; «In TeamSystem»: number written by
- * hand with one POST, the order card says «DDT … emesso»; «Fine giornata» with five lists; no periodic request while the
+ * BOLSEQ.TXT with 975-character records and ONE POST, downloaded only after ts.send is saved (a refused ts.send, 409,
+ * downloads nothing; a quick double click gives one POST and one file); «Segna come passati» with one POST;
+ * «In TeamSystem»: number written by hand with one POST, the order card says «DDT … emesso»; «Fine giornata» with five lists; no periodic request while the
  * window is open; in trial the file is off and no POST leaves the page; typography black 400, no horizontal scroll.
  * Usage: npm run dev (other terminal), then: node tests/ui/carichi-teamsystem.mjs http://127.0.0.1:5173 [outDir]
  * outDir must be outside the repository.
@@ -129,8 +130,28 @@ await post({ type: 'carichi.update', settings: { bolseqEnabled: true } });
 await page.reload();
 await openTs();
 await dialog().getByText('1 documento nel file BOLSEQ.TXT.').waitFor();
+const downloads = []; page.on('download', d => downloads.push(d.suggestedFilename()));
+
+// 2a. ts.send rifiutata: un'altra persona salva mentre la finestra è aperta (409). Il file NON si scarica, avviso arancione.
+await post({ type: 'product.add', product: { code: '00125', name: 'Brioche PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
 let before = posts.length;
-const [bolseq] = await Promise.all([page.waitForEvent('download'), dialog().getByRole('button', { name: 'Scarica il file per TeamSystem' }).click()]);
+await dialog().getByRole('button', { name: 'Scarica il file per TeamSystem' }).click();
+await dialog().getByRole('alert').filter({ hasText: 'Un altro dispositivo ha aggiornato i dati' }).waitFor();
+await dialog().locator('.ts-file-failed').filter({ hasText: 'Il file non è stato scaricato: il passaggio a TeamSystem non risulta registrato. Leggi il messaggio in alto e riprova.' }).waitFor();
+await page.waitForTimeout(1500);
+assert.deepEqual(downloads, [], 'passaggio rifiutato: nessun file');
+assert.deepEqual(posts.slice(before).map(a => a.type), ['ts.send'], 'una sola POST, rifiutata');
+await dialog().getByRole('tab', { name: 'Da passare (2)' }).waitFor();
+await typography('.ts-modal', 'file rifiutato 1440');
+await dialog().locator('.ts-file').screenshot({ path: `${out}/ts-file-rifiutato-1440.png` });
+log('ts.send rifiutata (409): nessun file scaricato, avviso arancione, ordini ancora da passare');
+
+// 2b. Riprova con un doppio clic rapido: UNA sola POST e UN solo file, scaricato dopo la registrazione.
+before = posts.length;
+const [bolseq] = await Promise.all([page.waitForEvent('download'), dialog().getByRole('button', { name: 'Scarica il file per TeamSystem' }).dblclick()]);
+await page.waitForTimeout(1500);
+assert.deepEqual(downloads, ['BOLSEQ.TXT'], 'doppio clic: un solo file');
+assert.equal(await dialog().locator('.ts-file-failed').count(), 0, 'avviso tolto alla nuova prova');
 assert.equal(bolseq.suggestedFilename(), 'BOLSEQ.TXT');
 const bytes = readFileSync(await bolseq.path());
 const text = bytes.toString('latin1');
@@ -239,5 +260,8 @@ await page.getByRole('button', { name: 'Esci dalla prova' }).first().click(); aw
 log(`modalità prova: file spento, nessuna POST (${trialRequests.length} riletture di sempre)`);
 
 await browser.close();
+// Il browser scrive in console la risposta 409 voluta al passo 2a: si toglie quella sola.
+const conflict = errors.indexOf('Failed to load resource: the server responded with a status of 409 (Conflict)');
+assert.notEqual(conflict, -1, 'il 409 del passo 2a è arrivato'); errors.splice(conflict, 1);
 assert.deepEqual(errors, [], 'nessun errore nella pagina');
 console.log('TEAMSYSTEM SUPERATO');

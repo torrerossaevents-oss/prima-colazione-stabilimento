@@ -3,7 +3,8 @@
  * Finestra «TeamSystem» (TeamSystem Azienda Cloud, decisione di Teo dell'11/12/2026: «il DDT deve passare tutti i dati a
  * teamsystem… l'amministratore fa come revisore e la manda»). Tre schede:
  * - «Da passare»: per ogni pronto senza documento la scheda con «Copia» e «Copia tutto», il CSV e il file BOLSEQ per
- *   IMPASCII (spento finché il Test in TeamSystem non va bene, e sempre in prova); un solo ts.send per gruppo di documenti;
+ *   IMPASCII (spento finché il Test in TeamSystem non va bene, e sempre in prova); un solo ts.send per gruppo di documenti,
+ *   e il file si scarica solo dopo che il passaggio è registrato;
  * - «In TeamSystem»: i documenti passati senza numero, con il numero scritto a mano (ts.issue) o «Annulla il passaggio»;
  * - «Fine giornata»: i cinque elenchi del controllo di fine giornata.
  * Nessuna lettura del server e nessun aggiornamento periodico: usa lo stato della pagina. Questa finestra non stampa.
@@ -26,6 +27,8 @@ type Props = {
 
 export const TS_FILE_OFF_TEXT = 'Prima l’amministrazione prova il file in TeamSystem con «Test» = Sì, poi lo accende in Configurazione.';
 export const TS_FILE_TRIAL_TEXT = 'In prova il file non si scarica: importato per errore senza Test, in TeamSystem consumerebbe un numero vero e creerebbe un cliente finto.';
+export const TS_FILE_NOT_SENT_TEXT = 'Il file non è stato scaricato: il passaggio a TeamSystem non risulta registrato. Leggi il messaggio in alto e riprova.';
+export const TS_FILE_NOT_SAVED_TEXT = 'Il passaggio è registrato ma il browser non ha scaricato il file: annulla il passaggio nella scheda «In TeamSystem» e riprova, oppure usa «Copia».';
 export const TS_SECOND_PERSON_TEXT = 'In TeamSystem una seconda persona dell’ufficio deve poter emettere i documenti: controllate che ci sia (consiglio del commercialista).';
 
 const dmy = (day: string) => day.split('-').reverse().join('/');
@@ -145,6 +148,8 @@ export function TsDialog({ state, today, trial, isAdmin, request, busy, disabled
   const [kinds, setKinds] = useState<Record<string, DocKind>>({});
   const [chosen, setChosen] = useState<Record<string, boolean>>(() => Object.fromEntries(drafts.map(d => [d.id, !request.orderIds?.length || d.orderIds.some(id => request.orderIds!.includes(id))])));
   const lock = busy || disabled;
+  const sending = useRef(false);
+  const [fileFailed, setFileFailed] = useState('');
   const withKind = (d: BollaDraft): BollaDraft => { const k = kinds[d.id] ?? d.kind; return k === d.kind ? d : { ...d, kind: k, kindName: DOC_KIND_NAMES[k] }; };
   const shown = drafts.map(withKind);
   const picked = shown.filter(d => chosen[d.id] ?? true);
@@ -159,15 +164,28 @@ export function TsDialog({ state, today, trial, isAdmin, request, busy, disabled
     ref.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
     return () => before?.focus();
   }, []);
+  /**
+   * Prima si registra il passaggio (ts.send), poi si scarica il file con i byte calcolati prima dell'invio: se la registrazione
+   * non riesce (versione cambiata, rete, ordine cambiato da un'altra persona) il file non esce, così non si importa due volte
+   * in TeamSystem. Ripetere la stessa operazione dopo un esito incerto non la duplica (stesso identificativo in act).
+   * sending blocca subito il doppio clic, prima che busy arrivi al pulsante.
+   */
   async function sendFile() {
-    if (fileBlock || lock) return;
-    const out = bolseqFile(inFile, settings);
-    downloadBytes(BOLSEQ_FORMATO.nomeFile, bolseqBytes(out.testo), 'text/plain');
-    await onAction({ type: 'ts.send', groups: inFile.map(d => ({ orderIds: d.orderIds, kind: d.kind })) }, `File per TeamSystem scaricato: ${inFile.length} ${inFile.length === 1 ? 'documento passato' : 'documenti passati'}`, { keepOpen: true });
+    if (fileBlock || lock || sending.current) return;
+    sending.current = true; setFileFailed('');
+    try {
+      const bytes = bolseqBytes(bolseqFile(inFile, settings).testo);
+      const ok = await onAction({ type: 'ts.send', groups: inFile.map(d => ({ orderIds: d.orderIds, kind: d.kind })) }, `File per TeamSystem scaricato: ${inFile.length} ${inFile.length === 1 ? 'documento passato' : 'documenti passati'}`, { keepOpen: true });
+      if (!ok) { setFileFailed(TS_FILE_NOT_SENT_TEXT); return; }
+      try { downloadBytes(BOLSEQ_FORMATO.nomeFile, bytes, 'text/plain'); }
+      catch { setFileFailed(TS_FILE_NOT_SAVED_TEXT); }
+    } finally { sending.current = false; }
   }
   async function sendManual() {
-    if (!picked.length || lock) return;
-    await onAction({ type: 'ts.send', groups: picked.map(d => ({ orderIds: d.orderIds, kind: d.kind })), manual: true }, `Segnati come passati: ${picked.length} ${picked.length === 1 ? 'documento' : 'documenti'}`, { keepOpen: true });
+    if (!picked.length || lock || sending.current) return;
+    sending.current = true; setFileFailed('');
+    try { await onAction({ type: 'ts.send', groups: picked.map(d => ({ orderIds: d.orderIds, kind: d.kind })), manual: true }, `Segnati come passati: ${picked.length} ${picked.length === 1 ? 'documento' : 'documenti'}`, { keepOpen: true }); }
+    finally { sending.current = false; }
   }
   const tabs: [Tab, string, number][] = [['passare', 'Da passare', drafts.length], ['sistema', 'In TeamSystem', waiting.length], ['sera', 'Fine giornata', eveningCount]];
   return <div className="modal-backdrop" onClick={e => { if (e.target === e.currentTarget && !busy) onClose(); }}>
@@ -205,6 +223,7 @@ export function TsDialog({ state, today, trial, isAdmin, request, busy, disabled
           <button type="button" className="button primary" disabled={lock || Boolean(fileBlock)} aria-describedby="ts-file-note" onClick={() => { void sendFile(); }}><Download size={16} aria-hidden="true"/>Scarica il file per TeamSystem</button>
           <p id="ts-file-note" className="ts-file-note">{fileBlock || `${inFile.length} ${inFile.length === 1 ? 'documento' : 'documenti'} nel file ${BOLSEQ_FORMATO.nomeFile}.`}</p>
           <p className="ts-file-note">{TS_IMPASCII_PROMEMORIA}</p>
+          {fileFailed && <div className="notice amber ts-file-failed" role="status"><CircleAlert size={19} aria-hidden="true"/><div><p>{fileFailed}</p></div></div>}
         </div>
         <div className="ts-foot-actions">
           <button type="button" className="button secondary" disabled={!picked.length} onClick={() => download(exportFileName({ day: today }, trial), ddtCsv(picked))}><Download size={16} aria-hidden="true"/>Scarica CSV</button>
