@@ -793,3 +793,10 @@ Decisione di Teo dell'11/12/2026: «creami un bel calendario dove si possono ved
 - **Piano gratuito:** nessuna lettura nuova, nessun aggiornamento periodico.
 - **Prove:** carichi-reschedule, calendar, ui/carichi-calendario.
 - **Dopo l'unione con le regole dei carichi:** nel calendario il pronto si divide in «Pronto», «In TeamSystem» e «Documento emesso»; «Sposta consegna» con il documento già emesso lo dice nello storico e chiede di avvisare l'amministrazione per la data del trasporto.
+
+## Carichi 6 · Stampe del carico (11/12/2026)
+
+### 6. Stampe del carico (pezzo stampe-carico)
+- **Documenti A4:** scheda di carico per cliente e giorno in ordine di carico (CARICO n DI m, FOGLIO di ogni ordine, colonne «SE DIVERSO, SCRIVI», NON CARICARE, «SURGELATO · CONSERVARE A −18 °C», documento di TeamSystem, EPAL, firme; nessuna temperatura da scrivere); foglio del mezzo (codice del piano, cassone pulito, ATP, pedana da ricontare); cartelli «PEDANA N DI M» due per A4, dalle pedane scelte nel configuratore; riepilogo per la bolla («NON È UN DDT»); elenco «Documenti da fare in TeamSystem».
+- **Meccanismo:** pickJob con il tipo 'carichi'; promemoria di stampa per ogni ordine e per ogni piano. Accessi: Ordini › «Stampa il carico di oggi» e «Stampa i cartelli delle pedane di oggi». Riepilogo per la bolla, elenco per l’amministrazione e stampe per mezzo o per fermata: si aprono dalla schermata «Carichi del giorno» (pezzo schermata-carichi); fino ad allora solo nel programma e nelle prove.
+- **Prove:** load-sheet, ui/carichi-stampe (misure, PDF in bianco e nero fuori dal repository).

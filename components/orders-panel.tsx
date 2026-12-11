@@ -150,8 +150,8 @@ export function OrderCard({ order: o, lots, today, product, can, disabled, onPre
   </article>;
 }
 
-export default function OrdersPanel(props: Common & { orders: Order[]; lots: (id: string) => Lot | undefined; filter: OrderFilter; onFilter: (f: OrderFilter) => void; search: string; onSearch: (q: string) => void; onNew?: () => void; archived?: ReactNode; onPrintDue?: () => void; printDueDisabled?: boolean }) {
-  const { orders, filter, onFilter, search, onSearch, onNew, archived, today, onPrintDue, printDueDisabled } = props;
+export default function OrdersPanel(props: Common & { orders: Order[]; lots: (id: string) => Lot | undefined; filter: OrderFilter; onFilter: (f: OrderFilter) => void; search: string; onSearch: (q: string) => void; onNew?: () => void; archived?: ReactNode; onPrintDue?: () => void; printDueDisabled?: boolean; onPrintLoads?: () => void; onPrintPlacards?: () => void }) {
+  const { orders, filter, onFilter, search, onSearch, onNew, archived, today, onPrintDue, printDueDisabled, onPrintLoads, onPrintPlacards } = props;
   const words = search.trim().toLowerCase();
   const visible = orders.filter(o => !words || `${orderSearchText(o)} ${o.id.slice(0, 8)} ${o.documents.map(d => d.reference).join(' ')}`.toLowerCase().includes(words));
   const count = (f: OrderFilter) => visible.filter(o => match(o, f)).length;
@@ -177,7 +177,7 @@ export default function OrdersPanel(props: Common & { orders: Order[]; lots: (id
       <button className={'stage ' + (filter === 'open' ? 'active' : '')} aria-pressed={filter === 'open'} onClick={() => onFilter('open')}><span className="stage-count">{n(count('open'))}</span><span className="stage-name">Da completare</span><small>{late ? `${late} oltre la data consigliata` : 'tutti gli ordini aperti'}</small></button>
       {stages.map(([f, label, hint, Icon], i) => <button key={f} className={'stage ' + (filter === f ? 'active' : '')} aria-pressed={filter === f} onClick={() => onFilter(f)}><span className="stage-count"><Icon size={16} aria-hidden="true"/>{n(count(f))}</span><span className="stage-name">{i < 3 ? `${i + 1}. ` : ''}{label}</span><small>{hint}</small></button>)}
     </div>
-    <div className="toolbar"><label className="search-field"><Search size={17}/><input aria-label="Cerca ordine" placeholder="Cerca cliente, destinazione, DDT o fattura…" value={search} onChange={e => onSearch(e.target.value)}/></label>{filter !== 'all' && <button className="button ghost small" onClick={() => onFilter('all')}>Mostra tutti</button>}{onPrintDue && <button className="button secondary small" disabled={printDueDisabled} onClick={onPrintDue}><Printer size={15}/>Stampa fogli di oggi, domani e senza data</button>}</div>
+    <div className="toolbar"><label className="search-field"><Search size={17}/><input aria-label="Cerca ordine" placeholder="Cerca cliente, destinazione, DDT o fattura…" value={search} onChange={e => onSearch(e.target.value)}/></label>{filter !== 'all' && <button className="button ghost small" onClick={() => onFilter('all')}>Mostra tutti</button>}{onPrintDue && <button className="button secondary small" disabled={printDueDisabled} onClick={onPrintDue}><Printer size={15}/>Stampa fogli di oggi, domani e senza data</button>}{onPrintLoads && <button className="button secondary small" disabled={printDueDisabled} onClick={onPrintLoads}><Truck size={15}/>Stampa il carico di oggi</button>}{onPrintPlacards && <button className="button secondary small" disabled={printDueDisabled} onClick={onPrintPlacards}><Layers3 size={15}/>Stampa i cartelli delle pedane di oggi</button>}</div>
     {sections.some(([, list]) => list.length) ? sections.map(([label, list]) => <section key={label || 'list'} className="orders-section" aria-label={label || 'Ordini'}>
       {label && <h2 className="orders-section-head">{label} <span>{n(list.length)}</span></h2>}
       <div className="order-list">{list.map(card)}</div>
