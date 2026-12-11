@@ -25,6 +25,7 @@ import CustomersPanel from './customers-panel';
 import { APP_VERSION, pageOutdated, PAGE_OUTDATED_TEXT } from '../lib/app-version';
 import OrderCustomer, { emptyOrderHead, orderHeadInput, orderHeadName, orderHeadProblem, type OrderHead } from './order-customer';
 import CustomerImport from './customer-import';
+import { LotRecallDialog } from './lot-recall';
 import StockByProduct from './stock-by-product';
 import OrderDemand from './order-demand';
 import { orderDemand } from '../lib/order-demand';
@@ -195,6 +196,7 @@ export default function StabilimentoApp() {
     const [tab, setTab] = useState('catalog');
     const [inventoryOpen, setInventoryOpen] = useState(false);
     const [customerImportOpen, setCustomerImportOpen] = useState(false);
+    const [recallOpen, setRecallOpen] = useState(false);
     const [customerCardOpen, setCustomerCardOpen] = useState(false);
     const [customerCardDirty, setCustomerCardDirty] = useState(false);
     const customerCardRef = useRef(false);
@@ -853,7 +855,8 @@ export default function StabilimentoApp() {
  </main></div>
  {customerImportOpen && can('customer.import') && <CustomerImport state={state} busy={busy} disabled={disabled} trial={Boolean(trial)} saveError={error} onClearError={() => setError('')} onAction={act} onClose={() => setCustomerImportOpen(false)}/>}
  {inventoryOpen && can('inventory.import') && <InventoryImport state={state} busy={busy} disabled={disabled} trial={Boolean(trial)} saveError={error} pending={!trial && Boolean(pendingInfo?.key.startsWith('{"type":"inventory.import"'))} onClearError={() => setError('')} onAction={act} onClose={() => setInventoryOpen(false)}/>}
- <CommandPalette open={palette} onClose={() => setPalette(false)} state={state} canAct={!disabled} allowed={a => can(({ receive: 'lot.receive', return: 'lot.return', order: 'order.create', start: 'production.start', product: 'product.add' } as const)[a])} onNavigate={paletteNavigate} onAction={paletteAction} onProduct={code => { go('inventory'); setTab('catalog'); setCatalogFocus({ code, nonce: Date.now() }); }} onLot={code => { go('inventory'); setTab('lots'); setSearch(code); }} onOrder={customer => { go('orders'); setOrderFilter('all'); setSearch(customer); }} trial={Boolean(trial)} onTrial={trial ? exitTrial : startTrial} navHidden={navHidden} onToggleNav={toggleNav}/>
+ {recallOpen && <LotRecallDialog state={state} today={today} trial={Boolean(trial)} onClose={() => setRecallOpen(false)}/>}
+ <CommandPalette onRecall={() => setRecallOpen(true)} open={palette} onClose={() => setPalette(false)} state={state} canAct={!disabled} allowed={a => can(({ receive: 'lot.receive', return: 'lot.return', order: 'order.create', start: 'production.start', product: 'product.add' } as const)[a])} onNavigate={paletteNavigate} onAction={paletteAction} onProduct={code => { go('inventory'); setTab('catalog'); setCatalogFocus({ code, nonce: Date.now() }); }} onLot={code => { go('inventory'); setTab('lots'); setSearch(code); }} onOrder={customer => { go('orders'); setOrderFilter('all'); setSearch(customer); }} trial={Boolean(trial)} onTrial={trial ? exitTrial : startTrial} navHidden={navHidden} onToggleNav={toggleNav}/>
  {toast && <div role="status" aria-live="polite" className="toast"><CheckCircle2 size={19}/>{toast}</div>}
  {modal && <div className="modal-backdrop" onClick={e => { if (e.target === e.currentTarget && !busy)
             setModal(null); }}><section ref={dialog} className="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title" onKeyDown={e => { if (e.key === 'Escape' && !busy)

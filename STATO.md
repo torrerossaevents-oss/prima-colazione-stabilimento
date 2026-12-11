@@ -746,3 +746,11 @@ In costruzione.
 - **Configurazione › Carichi e documenti:** mezzi (targa, posti, ATP con scadenza mese/anno), impostazioni (documento per chi ritira, causale, note in bolla, valore EPAL, da quando tutte le uscite passano dal gestionale), interruttori spenti di base (file Easyfatt, codici cliente verificati), spazio dei dati con la valvola dei giorni.
 - **Da fare adesso:** ATP a 60 e 30 giorni o scaduto; dati oltre 1,2 MB.
 - **Prove:** vehicles-view, ui/carichi-mezzi.
+
+## Carichi 5/9: richiamo di un lotto (11/12/2026)
+
+### 5. Richiamo di un lotto (pezzo richiamo)
+- **Lettura nuova:** GET /api/workspace/recall (sola lettura, una transazione su stato, archivio e storico), per amministrazione e laboratorio; in prova calcolata nel browser.
+- **Schermata e stampa:** Ctrl K › «Richiamo di un lotto»; chi l'ha ricevuto (con telefono), giacenza, ordini aperti, lavorazioni, altri movimenti, conto del lotto, conta in cella, simulazione con ora di inizio e fine; CSV.
+- **Prove:** lot-recall, recall-api, ui/carichi-richiamo (tempi nel testo della PR).
+- **Misure (anno finto di 7.300 ordini archiviati, motore d1 di prova):** circa 66.000 righe lette per ricerca (ordini archiviati circa 36.700, storico circa 29.600: si scorre tutto l'archivio con json_each, senza indice), oltre la soglia di circa 50.000 della NOTA V2 e in crescita con gli anni; CPU del Worker da circa 2 a 9 ms su questo PC (9 ms con tutti i test in corsa), vicina al limite di 10 ms del piano gratuito, con uno stato caldo di prova quasi vuoto. Proposta, come lavoro a parte: filtro per data o tabella indice lotto → ordine (migrazione additiva).

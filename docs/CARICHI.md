@@ -100,7 +100,16 @@ Fatto l'11/12/2026. In Configurazione › Carichi e documenti (`components/caric
 
 ### 5. Richiamo di un lotto
 
-In costruzione.
+Per sapere in pochi minuti chi ha ricevuto il lotto X. Sola lettura: non cambia niente nel gestionale.
+
+- **Dove:** Ctrl K › «Richiamo di un lotto». Si scrive il lotto (261204 oppure L 261204); l'articolo è facoltativo: senza, escono tutti gli articoli con quel lotto (il lotto di produzione AAMMGG è uguale per tutto quello che si è fatto quel giorno).
+- **Cosa dice:** chi l'ha ricevuto (cliente con codice e telefono dell'anagrafica, destinazione, documento, data, cartoni, mezzo, temperatura, «NON CONFORME»), cosa resta in magazzino (area, bloccati, prenotati), gli ordini aperti che lo prenotano, le lavorazioni (giorno, IDENT., cartoni, scarti), gli altri movimenti (entrate, scarti, consumi, rettifiche, resi con il motivo) e il conto del lotto: prodotti o entrati (più resi e rettifiche in più) = partiti + in magazzino + scartati + consumati (+ rettifiche in meno). Se non torna: «Mancano 6 CRT: da verificare» oppure «Ci sono 6 CRT in più: da verificare».
+- **Archivio:** fuori prova la ricerca legge anche gli ordini e le lavorazioni archiviati e lo storico dei movimenti, in una sola lettura (`GET /api/workspace/recall`, una transazione). Oltre 2.000 ordini archiviati, 5.000 movimenti o 500 lavorazioni con quel lotto il risultato è segnalato come incompleto. In prova non si chiama il server: il calcolo è nel browser, sui soli dati di prova.
+- **Limiti:** il gestionale vede solo le uscite registrate con «Registra la partenza». La stampa dice da quando tutte le uscite passano dal gestionale («Da quando tutte le uscite passano dal gestionale» nelle impostazioni dei carichi); prima di quella data, e per i lotti che non conosce, si controllano anche i DDT in TeamSystem. Il telefono è quello di oggi in anagrafica. Il richiamo non sa da quale lotto di materia prima viene un lotto finito.
+- **Stampa:** «Stampa il richiamo» (A4, pagine divise dal programma): titolo «RICHIAMO DEL LOTTO L 261204», ora della ricerca e se l'archivio è compreso, conto del lotto, «Giacenza contata in cella ______ CRT · differenza ______» (se la conta è scritta a schermo esce già stampata), le cinque tabelle, «Verificato da ______ il ______». In prova in testa «MODALITÀ PROVA – NON È UN DOCUMENTO VERO».
+- **Simulazione:** scegliendo «Simulazione» la stampa porta la fascia «SIMULAZIONE – NON È UN RICHIAMO · inizio 16:30 · fine 16:42» (inizio = apertura del richiamo, fine = stampa). Una volta all'anno: simulazione con il cronometro, dalla domanda alla stampa al massimo 5 minuti.
+- **CSV:** «Scarica CSV» (punto e virgola, per Excel): una riga per voce con la sezione, nome `prima-colazione-richiamo-<lotto>-<AAAA-MM-GG>.csv`. Contiene dati dei clienti: resta sul PC dell'ufficio.
+- **Chi:** amministrazione e laboratorio.
 
 ### 6. Stampe del carico
 
