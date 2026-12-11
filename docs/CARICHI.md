@@ -154,7 +154,20 @@ Fogli A4 in verticale, nero su bianco, si leggono anche stampati senza sfondo. P
 
 ### 7. Registra la partenza
 
-In costruzione.
+Fatto l'11/12/2026. La partenza scarica il magazzino solo con il documento già emesso in TeamSystem (`components/order-dispatch.tsx`, campi e azioni in `lib/dispatch-input.ts`; le regole restano nel dominio).
+- **Senza documento:** la scheda dell'ordine dice «Da passare a TeamSystem» (o «In TeamSystem», o «Da rifare in TeamSystem» se il pronto è cambiato dopo l'emissione) e non offre «Registra la partenza». Se la finestra si apre lo stesso (dalla panoramica), mostra il testo del server («Manca il documento di TeamSystem…» o «Il pronto è cambiato dopo l'emissione…») e niente pulsante; l'amministrazione ha lì «Documento emesso in TeamSystem».
+- **Con il documento (chip «DDT 128 emesso»):** «Registra la partenza – Uscita n». Il documento è in sola lettura («DDT 128 del 11/12/2026 · emesso in TeamSystem»). Merce caricata già uguale al pronto: se parte meno, il motivo è obbligatorio e un avviso dice di far correggere il documento in TeamSystem. Pedane ed EPAL già scritte (pedane del pronto o del piano, EPAL consegnate = pedane), con il saldo EPAL del cliente dal vivo. Mezzo e autista dal piano di carico (o l'ultimo autista del mezzo) con la riga dell'ATP; ATP scaduto rifiutato dal server. Chi ritira: targa del cliente facoltativa. Niente temperatura, niente «da numerare».
+- **Correzione di un'uscita:** nella stessa finestra, «Quale uscita › Correzione dell'uscita n»: cambiano solo le quantità; pedane, EPAL e mezzo restano quelli della prima registrazione.
+- **Stesso documento per più ordini:** il secondo ordine parte senza pedane, EPAL e mezzo (sono già sul primo).
+- **Scheda dell'ordine › Altro** (solo le voci permesse):
+  - Documento emesso in TeamSystem (amministrazione): tipo, numero e data scritti a mano, la riserva quando il file non si usa. Un numero già usato è rifiutato con il nome del cliente e dell'ordine; il numero scritto resta.
+  - Lotto preso diverso (anche il laboratorio, prima della partenza): il pronto cambia lotto, la giacenza no.
+  - Correggi documento e Lotto partito diverso (amministrazione, dopo la partenza): con motivo e responsabile.
+  - Rif. ordine cliente: numero e data dell'ordine del cliente (vuoto = tolto).
+  - EPAL rese (anche il laboratorio) e Rettifica EPAL (amministrazione: saldo iniziale firmato oppure rettifica con motivo).
+- **Sulla scheda dopo la partenza:** «2 pedane · EPAL 2 consegnate / 0 rese · Furgone PROVA 1 · Autista» e «Lotto corretto: L x al posto di L y».
+- **EPAL dei clienti** (`components/epal-panel.tsx`): tabella dei saldi con «da avviare», filtro «Solo con EPAL da ritirare», «EPAL rese», «Rettifica» e «Scarica i saldi (CSV)». La monta la schermata Carichi (pezzo 9).
+- **Prove:** dispatch-input, carichi-partenza-api (la finestra di prima con il solo riferimento libero non scavalca TeamSystem), ui/carichi-partenza, smoke (passo della partenza).
 
 ### 8. File per TeamSystem
 
