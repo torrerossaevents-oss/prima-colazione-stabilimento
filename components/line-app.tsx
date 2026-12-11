@@ -18,6 +18,7 @@ import LabelPreview from './label-preview';
 import { useLiveCount } from './live-count';
 import { lastLineClose, type LineClose } from '../lib/line-close';
 import { bridgeStatus, liveMessage, liveView, startBridgeWarning, LINE_IDLE_POLL_MS, LINE_LIVE_POLL_MS, type BridgeStatus, type Live, type LivePrinter } from '../lib/live';
+import { lastCloseDetails, lineAlerts, sensorCells, type LineAlert, type SensorCell } from '../lib/line-alerts';
 
 type Resp = { state: State; version: number; role?: Role; error?: string; duplicate?: boolean; devicesEnabled?: boolean; appVersion?: string };
 type LiveData = { live: Live | null; serverTime: string | null; receivedAt?: number | null };
@@ -99,15 +100,24 @@ export default function LineApp() {
   const current = state ? activeSession(state) : undefined;
   const day = state ? productionDay(state.sessions, today) : null;
   const lastClose = state && !current ? lastLineClose(state) : null;
-  // Stato del ponte e conteggio dal vivo: ogni 3 s con una lavorazione da fotocellule aperta, altrimenti ogni 10 s.
+  // Stato del ponte e conteggio dal vivo: ogni 3 s con una lavorazione da fotocellule aperta, altrimenti ogni 10 s
+  // (a riposo ogni 3 s solo mentre c'è un avviso della Linea, G1-3).
   const deviceRun = current?.source === 'device';
-  const polled = useLiveCount(devicesEnabled || deviceRun, deviceRun ? LINE_LIVE_POLL_MS : LINE_IDLE_POLL_MS);
+  const [alertsFast, setAlertsFast] = useState(false);
+  const polled = useLiveCount(devicesEnabled || deviceRun, deviceRun || alertsFast ? LINE_LIVE_POLL_MS : LINE_IDLE_POLL_MS);
   // Se questa pagina non riesce più a leggere (rete del PC, accesso scaduto) il dato invecchia lo stesso:
   // all'ora del server si aggiunge il tempo passato qui dall'ultima lettura riuscita, così compare «Ponte non risponde».
   const [clockNow, setClockNow] = useState(() => Date.now());
   useEffect(() => { const t = setInterval(() => setClockNow(Date.now()), 5_000); return () => clearInterval(t); }, []);
   const sinceRead = polled.receivedAt ? Math.max(0, clockNow - polled.receivedAt) : 0;
   const liveData: LiveData = polled.serverTime && sinceRead > LINE_LIVE_POLL_MS ? { ...polled, serverTime: new Date(Date.parse(polled.serverTime) + sinceRead).toISOString() } : polled;
+  // Avvisi della Linea (G1-3, lib/line-alerts.ts): ora del server adesso = ora dell'ultima lettura + tempo passato qui.
+  const serverNow = polled.serverTime ? Date.parse(polled.serverTime) + sinceRead : null;
+  const alertView = lineAlerts({ live: polled.live, serverNow, session: deviceRun && current ? { id: current.id, startedAt: current.startedAt } : null, devicesEnabled: Boolean(state) && (devicesEnabled || deviceRun) });
+  useEffect(() => { if (alertView.fastPoll !== alertsFast) queueMicrotask(() => setAlertsFast(alertView.fastPoll)); }, [alertView.fastPoll, alertsFast]);
+  // «Ho visto»: l'avviso resta, ridotto a una riga, finché il suo valore non cambia (seenKey).
+  const [seenAlerts, setSeenAlerts] = useState<ReadonlySet<string>>(() => new Set());
+  const markSeen = (key: string, seen: boolean) => setSeenAlerts(prev => { const next = new Set(prev); if (seen) next.add(key); else next.delete(key); return next; });
   // Il ponte ha lasciato o preso una lavorazione (chiusura dal pulsante, avvio da un altro dispositivo): ricarica subito.
   const liveSession = liveData.live?.sessionId ?? null;
   const seenLiveSession = useRef<string | null | undefined>(undefined);
@@ -129,6 +139,7 @@ export default function LineApp() {
   }, []);
   const toggleFullscreen = () => { void (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => { /* non consentito: resta la finestra */ }); };
   return <div className="ipad-app">
+    <div className="ipad-head">
     <header className="ipad-top">
       <div className="ipad-brand"><span className="ipad-mark"><Wheat size={22} aria-hidden="true"/></span><div><span className="ipad-title">Linea 1</span><span className="ipad-sub">{current ? 'In lavorazione' : 'Ferma'} · {roleNames[role]}</span></div></div>
       <div className="ipad-top-actions">
@@ -138,14 +149,16 @@ export default function LineApp() {
         <button className="ipad-icon" aria-label="Apri il gestionale completo" onClick={() => window.location.assign('/')}><LayoutDashboard size={22}/></button>
       </div>
     </header>
+    {alertView.alerts.length > 0 && <LineAlerts alerts={alertView.alerts} seen={seenAlerts} onSeen={markSeen}/>}
+    </div>
     <main className="ipad-main">
       {outdated && <div className="ipad-alert" role="alert"><CircleAlert size={22}/><span>Pagina non aggiornata: ricarica (F5). È uscita una versione nuova del gestionale: finché non ricarichi la pagina non si salva niente.</span><button className="ipad-btn" onClick={() => location.reload()}><RefreshCw size={20}/>Ricarica</button></div>}
       {error && <div className="ipad-alert" role="alert"><CircleAlert size={22}/><span>{error}</span><button className="ipad-icon" aria-label="Chiudi avviso" onClick={() => setError('')}><X size={20}/></button></div>}
       {uncertain && !error && <div className="ipad-alert amber" role="status"><CircleAlert size={22}/><span>Un’operazione è in attesa di conferma: se la ripeti non viene registrata due volte.</span></div>}
-      {state && devicesEnabled && <BridgeStatusPanel status={bridgeStatus(liveData.live, liveData.serverTime, deviceRun ? current!.id : null)} loading={!liveData.serverTime} noRun={current ? 'Lavorazione manuale' : 'Nessuna lavorazione'} printer={liveData.live?.printer ?? null} due={current?.label ? labelJobDue(state, current.label, current) : null} serverTime={liveData.serverTime}/>}
+      {state && devicesEnabled && <BridgeStatusPanel status={bridgeStatus(liveData.live, liveData.serverTime, deviceRun ? current!.id : null)} loading={!liveData.serverTime} noRun={current ? 'Lavorazione manuale' : 'Nessuna lavorazione'} printer={liveData.live?.printer ?? null} due={current?.label ? labelJobDue(state, current.label, current) : null} serverTime={liveData.serverTime} sensors={sensorCells(polled.live, serverNow)} alertStatus={alertView.status}/>}
       {!state ? <p className="ipad-loading"><RefreshCw size={20} className="spin"/> Collegamento al gestionale…</p>
         : current ? <RunView key={current.id} state={state} sessionId={current.id} busy={busy} can={can} send={send} now={now} liveData={liveData}/>
-        : <>{lastClose && <LastCloseCard close={lastClose}/>}<StartView state={state} busy={busy} can={can} send={send} today={today} devicesEnabled={devicesEnabled} bridgeWarning={devicesEnabled ? startBridgeWarning({ lastSeenAt: polled.live?.lastSeenAt, serverTime: polled.serverTime, receivedAt: polled.receivedAt, now: clockNow }) : ''}/></>}
+        : <>{lastClose && <LastCloseCard close={lastClose} details={lastCloseDetails(polled.live, lastClose.sessionId)}/>}<StartView state={state} busy={busy} can={can} send={send} today={today} devicesEnabled={devicesEnabled} bridgeWarning={devicesEnabled ? startBridgeWarning({ lastSeenAt: polled.live?.lastSeenAt, serverTime: polled.serverTime, receivedAt: polled.receivedAt, now: clockNow }) : ''}/></>}
       {day && day.totals.runs > 0 && <section className="ipad-card ipad-today" aria-label="Produzione di oggi">
         <h2>Oggi</h2>
         <div className="ipad-today-totals"><span><b>{n(day.totals.confirmedCartons)}</b> cartoni confermati</span><span><b>{n(day.totals.runs)}</b> lavorazioni</span>{day.totals.activeCartons > 0 && <span><b>{n(day.totals.activeCartons)}</b> in corso</span>}</div>
@@ -175,7 +188,29 @@ function printerView(printer: LivePrinter): { tone: string; text: string } {
   return { tone: 'bad', text: printer.message || 'Non risponde' };
 }
 
-function BridgeStatusPanel({ status, loading, noRun, printer, due, serverTime }: { status: BridgeStatus; loading: boolean; noRun: string; printer: LivePrinter | null; due: LabelJob | null; serverTime: string | null }) {
+/**
+ * Avvisi della Linea (G1-3): banner fisso in alto, l'unico sistema di avvisi della Linea. Frasi corte con «Perché?»;
+ * «Ho visto» riduce l'avviso a una riga ma non lo nasconde, un valore nuovo lo riapre. Nessun suono.
+ */
+function LineAlerts({ alerts, seen, onSeen }: { alerts: LineAlert[]; seen: ReadonlySet<string>; onSeen: (key: string, seen: boolean) => void }) {
+  const [why, setWhy] = useState<string | null>(null);
+  return <section className="line-alerts" role="alert" aria-label="Avvisi della linea">
+    {alerts.map(a => {
+      const small = seen.has(a.seenKey); const open = !small && why === a.seenKey;
+      return <div key={a.kind} className={`line-alert ${a.tone}${small ? ' seen' : ''}`}>
+        <div className="line-alert-row">
+          {a.tone === 'green' ? <Check size={small ? 20 : 26} aria-hidden="true"/> : <CircleAlert size={small ? 20 : 26} aria-hidden="true"/>}
+          <span className="line-alert-text">{a.text}</span>
+          {small ? <button className="ipad-btn" onClick={() => onSeen(a.seenKey, false)}>Apri</button>
+            : <><button className="ipad-btn" aria-expanded={open} onClick={() => setWhy(open ? null : a.seenKey)}>Perché?</button><button className="ipad-btn" onClick={() => onSeen(a.seenKey, true)}>Ho visto</button></>}
+        </div>
+        {open && <p className="line-alert-why">{a.why}</p>}
+      </div>;
+    })}
+  </section>;
+}
+
+function BridgeStatusPanel({ status, loading, noRun, printer, due, serverTime, sensors, alertStatus }: { status: BridgeStatus; loading: boolean; noRun: string; printer: LivePrinter | null; due: LabelJob | null; serverTime: string | null; sensors: SensorCell[] | null; alertStatus: string }) {
   const pv = printer && !status.silent ? printerView(printer) : null;
   const job = printer?.lastJob;
   // Rifiutata prima di creare il lavoro: «il ponte riprova» (ambra) solo con il ponte in automatica, per l'invio ancora aperto
@@ -188,6 +223,8 @@ function BridgeStatusPanel({ status, loading, noRun, printer, due, serverTime }:
     <dl className="line-status-grid">
       <div className={tone(status.hooked)}><dt>Ponte agganciato</dt><dd>{loading ? '…' : yesNo(status.hooked, noRun)}</dd></div>
       <div className={tone(status.plcReachable)}><dt>LOGO! raggiungibile</dt><dd>{loading ? '…' : yesNo(status.plcReachable, 'Non noto')}</dd></div>
+      {/* Riquadro «Fotocellule»: solo con il ponte nuovo che lo dichiara (capability sensors). */}
+      {sensors?.map(c => <div key={c.name}><dt>{c.name}</dt><dd>{c.state === 'coperta' ? 'Coperta' : c.state === 'libera' ? 'Libera' : 'Non nota'}{c.since && <small> dalle {c.since}</small>}</dd></div>)}
       <div className={status.silent ? 'bad' : ''}><dt>Ultimo segnale del ponte</dt><dd>{loading ? '…' : status.lastSeenAt ? <>{clock(status.lastSeenAt)} <small>{status.ageS} s fa</small></> : 'Nessuno'}</dd></div>
       {(status.queueLength ?? 0) > 0 && <div className="warn"><dt>Eventi in coda</dt><dd>{n(status.queueLength!)} <small>da inviare</small></dd></div>}
       {pv && <div className={pv.tone}><dt>Etichettatrice</dt><dd>{pv.text}</dd></div>}
@@ -196,17 +233,20 @@ function BridgeStatusPanel({ status, loading, noRun, printer, due, serverTime }:
     {/* Etichetta uscita dalla coda senza conferma (dal ponte 1.4.4): avviso a parte, anche quando lo stato è un altro, con
         l'ora dell'avviso (dal ponte 1.4.6 resta 30 minuti anche dopo un'etichetta uscita). */}
     {printer?.lateWarning && <p className="ipad-alert amber" role="status"><CircleAlert size={22}/><span>{lateWarningText(printer.lateWarning)}</span></p>}
+    {alertStatus && <p className="line-alert-status">{alertStatus}</p>}
   </section>;
 }
 
 /** Riquadro fisso dopo una chiusura dal pulsante della linea: resta finché non parte la lavorazione successiva. */
-function LastCloseCard({ close }: { close: LineClose }) {
+function LastCloseCard({ close, details }: { close: LineClose; details: string | null }) {
   return <section className={'ipad-card line-last-close ' + (close.problem ? 'bad' : 'ok')} aria-label="Ultima chiusura">
     <h2>Ultima chiusura: ore {time(close.at)} – {n(close.cartons)} cartoni – lotto {close.lotCode}</h2>
     <p className="line-last-product">{close.productCode} · {close.productName}</p>
     <p className={close.problem ? 'line-load bad' : 'line-load'}>{close.problem ? <CircleAlert size={24}/> : <Check size={24}/>}<span>{close.load}</span></p>
     {close.todo && <p className="line-last-todo">{close.todo}</p>}
     {close.anomalies.length > 0 && <p className="line-last-todo">Anomalie da verificare: {close.anomalies.join(', ')}.</p>}
+    {/* ANOM e attesa del CHIUDI dal ponte nuovo, solo per questa lavorazione (G1-3): mai come avviso. */}
+    {details && <p className="line-last-todo">{details}</p>}
   </section>;
 }
 
