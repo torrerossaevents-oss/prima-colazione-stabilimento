@@ -793,3 +793,14 @@ Decisione di Teo dell'11/12/2026: «creami un bel calendario dove si possono ved
 - **Piano gratuito:** nessuna lettura nuova, nessun aggiornamento periodico.
 - **Prove:** carichi-reschedule, calendar, ui/carichi-calendario.
 - **Dopo l'unione con le regole dei carichi:** nel calendario il pronto si divide in «Pronto», «In TeamSystem» e «Documento emesso»; «Sposta consegna» con il documento già emesso lo dice nello storico e chiede di avvisare l'amministrazione per la data del trasporto.
+
+## Carichi 8 · TeamSystem (11/12/2026)
+
+### 8. TeamSystem (pezzo file-teamsystem)
+Decisione di Teo dell'11/12/2026: «il DDT deve passare tutti i dati a teamsystem… l'amministratore fa come revisore e la manda».
+- **Ordini › «TeamSystem»:**
+  - «Da passare»: i dati con «Copia» e «Copia tutto»; il CSV; il file BOLSEQ-TUTTO per IMPASCII, spento finché il Test in TeamSystem non va bene.
+  - «In TeamSystem»: il numero si scrive a mano.
+  - «Fine giornata», cinque elenchi: documenti emessi non partiti, partenze senza documento, documenti passati senza numero, partenze diverse, riferimento libero con un documento emesso.
+- **Da confermare con il Test:** tutto quello che sta in BOLSEQ_FORMATO (lib/teamsystem-bolseq.ts).
+- **Prove:** teamsystem-bolseq, teamsystem-export, ts-flow, ui/carichi-teamsystem.
