@@ -104,20 +104,23 @@ export function orderHeadInput(head: OrderHead): Omit<OrderInput, 'date' | 'line
 /**
  * «Copia le righe dell'ultimo ordine» (carichi, 11/12/2026): righe dell'ultimo ordine non annullato del cliente, nell'ordine
  * di creazione degli ordini; le righe per lotto si sommano per articolo, con la parte da produrre. Restano solo gli articoli
- * ancora in catalogo. at = data consigliata di quell'ordine, se c'è (l'ordine non salva il giorno di creazione).
+ * ancora in catalogo: un ordine che ne resta senza si salta. at = data consigliata di quell'ordine, se c'è (l'ordine non salva il giorno di creazione).
  */
 export function lastOrderRows(state: Pick<State, 'orders' | 'lots' | 'products'>, customerId: string): { at?: string; rows: { productId: string; quantity: number }[] } | undefined {
   if (!customerId) return undefined;
-  const order = state.orders.findLast(o => o.customerId === customerId && o.status !== 'cancelled');
-  if (!order) return undefined;
   const lotProduct = new Map(state.lots.map(l => [l.id, l.productId]));
   const known = new Set(state.products.map(p => p.id));
-  const sums = new Map<string, number>();
-  const add = (productId: string | undefined, quantity: number) => { if (productId && known.has(productId) && quantity > 0) sums.set(productId, (sums.get(productId) ?? 0) + quantity); };
-  for (const line of order.lines) add(lotProduct.get(line.lotId), line.quantity);
-  for (const part of order.toProduce ?? []) add(part.productId, part.quantity);
-  if (!sums.size) return undefined;
-  return { ...(order.date ? { at: order.date } : {}), rows: [...sums].map(([productId, quantity]) => ({ productId, quantity })) };
+  // Dal più recente: un ordine con soli articoli tolti dal catalogo si salta e si passa a quello valido di prima.
+  for (let i = state.orders.length - 1; i >= 0; i--) {
+    const order = state.orders[i];
+    if (order.customerId !== customerId || order.status === 'cancelled') continue;
+    const sums = new Map<string, number>();
+    const add = (productId: string | undefined, quantity: number) => { if (productId && known.has(productId) && quantity > 0) sums.set(productId, (sums.get(productId) ?? 0) + quantity); };
+    for (const line of order.lines) add(lotProduct.get(line.lotId), line.quantity);
+    for (const part of order.toProduce ?? []) add(part.productId, part.quantity);
+    if (sums.size) return { ...(order.date ? { at: order.date } : {}), rows: [...sums].map(([productId, quantity]) => ({ productId, quantity })) };
+  }
+  return undefined;
 }
 
 /**

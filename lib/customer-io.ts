@@ -104,7 +104,7 @@ export function parseCustomerRows(table: unknown[][]): CustomerFile {
   if (header.unknown.length) warnings.push(`Colonne non riconosciute e ignorate: ${header.unknown.join(', ')}.`);
   if (header.ignored.length) warnings.push(`Colonne ignorate perché c’è già quella principale: ${header.ignored.join(', ')}.`);
   const rows: CustomerRowInput[] = [];
-  let paddedVat = 0, paddedCap = 0, numericCodes = 0;
+  let paddedVat = 0, paddedCap = 0, numericCodes = 0, numericPhones = 0;
   for (let index = header.index + 1; index < table.length; index++) {
     const cells = table[index] ?? [];
     if (!cells.some(value => value === FORMULA_WITHOUT_VALUE || !isEmpty(value))) continue;
@@ -119,6 +119,8 @@ export function parseCustomerRows(table: unknown[][]): CustomerFile {
       if (typeof value === 'number' && Number.isFinite(value)) {
         if (pad) { const text = padded(value, pad); if (text !== String(value)) { if (pad === 5) paddedCap++; else paddedVat++; } return text; }
         if (field === 'code' || field === 'secondaryCode') numericCodes++;
+        // Un telefono come numero ha perso lo 0 iniziale (045 → 45): non si indovina, si avvisa.
+        if (field === 'phone') numericPhones++;
         return String(value);
       }
       if (field === 'note' && value instanceof Date && Number.isFinite(value.getTime())) return `${String(value.getUTCDate()).padStart(2, '0')}/${String(value.getUTCMonth() + 1).padStart(2, '0')}/${value.getUTCFullYear()}`;
@@ -138,6 +140,7 @@ export function parseCustomerRows(table: unknown[][]): CustomerFile {
   if (rows.length > CUSTOMER_IMPORT_MAX_ROWS) throw new Error(`Il file contiene ${rows.length} righe: al massimo ${CUSTOMER_IMPORT_MAX_ROWS} clienti per file.`);
   if (paddedVat) warnings.push(`${paddedVat} ${paddedVat === 1 ? 'partita IVA o codice fiscale scritto' : 'partite IVA o codici fiscali scritti'} come numero: rimessi gli zeri iniziali (11 cifre). Controlla la colonna «P.IVA / Cod. fiscale» dell’anteprima.`);
   if (paddedCap) warnings.push(`${paddedCap} ${paddedCap === 1 ? 'CAP scritto' : 'CAP scritti'} come numero: rimessi gli zeri iniziali (5 cifre). Controlla la colonna «CAP» dell’anteprima.`);
+  if (numericPhones) warnings.push(`${numericPhones} ${numericPhones === 1 ? 'telefono scritto' : 'telefoni scritti'} come numero: Excel toglie lo 0 iniziale (045 diventa 45). Controlla la colonna «Contatti e GDO» dell’anteprima e nel file scrivi i telefoni come testo.`);
   if (numericCodes) warnings.push(`${numericCodes} ${numericCodes === 1 ? 'codice cliente o secondario scritto' : 'codici cliente o secondari scritti'} come numero: se in TeamSystem hanno zeri iniziali, Excel li ha tolti; scrivili come testo (nel modello le colonne sono già Testo).`);
   return { rows, warnings };
 }

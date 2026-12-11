@@ -53,7 +53,8 @@ export type Order = { id:string; customer:string; destination:string; customerId
  /** Registro dell'ordine (B0): ogni assegnazione (delta > 0) e ogni rilascio (delta < 0) dopo la creazione. */
  log?:OrderLogEntry[];
  /** Carichi (dal 11/12/2026): rif. ordine del cliente (OdA) e piano di carico (giorno, mezzo, fermata). */
- customerRef?:CustomerRef;plan?:OrderPlan };
+ /** Pedane scelte nel configuratore (Teo, 11/12/2026): per articolo e senza lotto, i lotti li mette il FEFO quando si stampa. Assente = proposta automatica. createdAt: quando è arrivato l'ordine (calendario). */
+ customerRef?:CustomerRef;plan?:OrderPlan;pallets?:OrderPallet[];createdAt?:string };
 /** Parte di un ordine da produrre: articolo e quantità, senza lotto. */
 /** code e unit: copia di codice e unità dell'articolo, salvata quando l'ordine si chiude con la parte ancora da produrre (annullamento). */
 export type OrderToProduce={productId:string;quantity:number;code?:string;unit?:string};
@@ -257,6 +258,7 @@ export const DOC_KIND_NAMES:Record<DocKind,string>={DDT:'DDT',FA:'Fattura accomp
 export type CustomerRef={number:string;date?:string};
 /** Piano di carico dell'ordine: giorno, mezzo, fermata nel giro di consegna, documento già numerato da TeamSystem. */
 export type OrderPlan={day:string;vehicleId?:string;stop?:number;doc?:{kind:DocKind;number:string;date:string};at:string};
+export type OrderPallet={items:{productId:string;cartons:number}[]};
 /** Documento della partenza: number assente = «da numerare»; shared = stesso documento di un altro ordine. */
 export type DocInfo={kind:DocKind;number?:string;date:string;shared?:true};
 /** Carico della partenza, solo sulla prima registrazione del documento: una copia, non cambia con l'anagrafica. */
@@ -279,6 +281,8 @@ export type CarichiSettings={hotOrderDays?:number;requireColdChecks?:true;requir
 /** Solo le chiavi presenti cambiano; null o '' toglie, false spegne. */
 export type CarichiSettingsInput={hotOrderDays?:number|null;requireColdChecks?:boolean|null;requireDocNumber?:boolean|null;epalValueCents?:number|null;fullTraceSince?:string|null;xmlEnabled?:boolean|null;xmlCustomerCode?:boolean|null;transportReason?:string|null;footNotes?:string|null;pickupKind?:DocKind|''|null};
 export const VEHICLES_MAX=20;
+export const ORDER_PALLETS_MAX=99;
+export const PALLET_ITEMS_MAX=30;
 export const DOCS_PENDING_MAX=200;
 /** Saldi EPAL al massimo (rifiuto nelle azioni EPAL, mai nella partenza né in validateState). */
 export const EPAL_BALANCES_MAX=400;
@@ -312,7 +316,7 @@ export type Action =
  | {type:'customer.update';customerId:string;customer:CustomerInput}
  | {type:'customer.active';customerId:string;active:boolean}
  | {type:'customer.import';file:string;rows:CustomerRowInput[]}
- | {type:'order.create';order:{customer?:string;customerId?:string;delivery?:DeliveryMode;deliveryAddress?:string;deliveryAddressId?:string;destination?:string;date?:string;waitAll?:boolean;customerRef?:{number:string;date?:string};lines:({lotId:string;quantity:number}|{productId:string;quantity:number})[]}}
+ | {type:'order.create';order:{customer?:string;customerId?:string;delivery?:DeliveryMode;deliveryAddress?:string;deliveryAddressId?:string;destination?:string;date?:string;waitAll?:boolean;customerRef?:{number:string;date?:string};lines:({lotId:string;quantity:number}|{productId:string;quantity:number})[];pallets?:{items:{productId?:string;code?:string;cartons:number}[]}[]}}
  | {type:'order.prepare';orderId:string;lines?:{lotId:string;quantity:number;reason?:PreparedReason;note?:string}[];confirmPartial?:boolean;pallets?:number}
  | {type:'order.waitAll';orderId:string;waitAll:boolean}
  | {type:'order.unprepare';orderId:string;reason:string}
@@ -324,6 +328,7 @@ export type Action =
  | {type:'vehicle.active';vehicleId:string;active:boolean}
  | {type:'carichi.update';settings:CarichiSettingsInput}
  | {type:'order.customerRef';orderId:string;number:string;date?:string}
+ | {type:'order.pallets';orderId:string;pallets:{items:{productId?:string;code?:string;cartons:number}[]}[]|null}
  | {type:'load.plan';day:string;entries:{orderId:string;vehicleId?:string;stop?:number;doc?:{kind:DocKind;number:string;date:string}}[];clear?:string[]}
  | {type:'order.docFix';orderId:string;n:number;doc:{kind:DocKind;number:string;date:string};reason:string;responsible:string}
  | {type:'order.swapLot';orderId:string;fromLotId:string;toLotId:string;quantity:number;reason:string}
@@ -1493,6 +1498,8 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   if(toProduce.length&&typeof input.waitAll!=='boolean')fail('Una parte dell’ordine è da produrre: scegli «Parte subito quello che c’è» oppure «Aspetta tutto».');
   const index=reservations();
   const lines=expanded.map(line=>{const lot=lotById(line.lotId);const quantity=number(line.quantity,'Quantità richiesta',1);if(lot.expiry&&lot.expiry<today)fail(`Il lotto ${lot.code} è scaduto.`);if(suggested&&lot.expiry&&lot.expiry<suggested)fail(`Il lotto ${lot.code} scade prima della data consigliata ${suggested.split('-').reverse().join('/')}.`);if(quantity>lotAvailable(lot,index.get(lot.id)??0,today))fail(`Disponibilità insufficiente per il lotto ${lot.code}.`);return {lotId:lot.id,quantity,shipped:0};});
+  // Pedane scelte nel configuratore (Teo, 11/12/2026): facoltative, controllate sulle righe nuove e sul da produrre.
+  const pallets=input.pallets===undefined||input.pallets===null?undefined:checkOrderPallets(state,orderPalletNeed(state,{lines,toProduce}),input.pallets);
   // Consegna o ritiro (obbligatorio per gli ordini nuovi). Con «noi» serve l'indirizzo: uno del cliente o scritto a mano.
   // Una pagina di prima della consegna o ritiro manda {customer, destination, date, lines} senza delivery: si rifiuta
   // dicendo di ricaricare (quella finestra non ha i pulsanti). Con delivery «noi», destination vale ancora come
@@ -1520,9 +1527,21 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   // Rif. ordine del cliente (OdA, carichi dal 11/12/2026): facoltativo, stessi controlli di order.customerRef.
   const customerRef=input.customerRef===undefined||input.customerRef===null?undefined:customerRefInput(input.customerRef,today);
   const head={customer:customerName,...(linked?{customerId:linked.id,customerCode:linked.code}:{}),delivery,...(deliveryAddress?{deliveryAddress}:{}),...(deliveryAddressId?{deliveryAddressId}:{})};
-  const order:Order={id:id(),...head,destination:delivery==='noi'?deliveryAddress!:DELIVERY_NAMES.ritira,...(suggested?{date:suggested}:{}),status:'reserved',lines,documents:[],...(toProduce.length?{toProduce,waitAll:input.waitAll}:{}),...(customerRef?{customerRef}:{})};state.orders.push(order);
+  const order:Order={id:id(),...head,destination:delivery==='noi'?deliveryAddress!:DELIVERY_NAMES.ritira,...(suggested?{date:suggested}:{}),status:'reserved',lines,documents:[],...(toProduce.length?{toProduce,waitAll:input.waitAll}:{}),...(customerRef?{customerRef}:{}),...(pallets?{pallets}:{}),createdAt:now};state.orders.push(order);
   const who=linked?`${linked.code} · ${linked.name}`:`${customerName} (cliente non in anagrafica)`;
-  detail=`Ordine ${who} · ${orderDeliveryText(order)} · ${orderDateText(order)}: merce prenotata, giacenza fisica invariata.${fefo.length?` Lotti assegnati per scadenza più vicina: ${fefo.join('; ')}.`:''}${missingText.length?` Da produrre (senza lotto, non prenotato): ${missingText.join('; ')}. ${input.waitAll?'Il cliente aspetta tutto.':'Parte subito quello che c’è.'}`:''}${customerRef?` Rif. ordine del cliente ${customerRefText(customerRef)}.`:''}`;break;
+  detail=`Ordine ${who} · ${orderDeliveryText(order)} · ${orderDateText(order)}: merce prenotata, giacenza fisica invariata.${fefo.length?` Lotti assegnati per scadenza più vicina: ${fefo.join('; ')}.`:''}${missingText.length?` Da produrre (senza lotto, non prenotato): ${missingText.join('; ')}. ${input.waitAll?'Il cliente aspetta tutto.':'Parte subito quello che c’è.'}`:''}${customerRef?` Rif. ordine del cliente ${customerRefText(customerRef)}.`:''}${pallets?` Pedane scelte: ${orderPalletsText(state,pallets)}.`:''}`;break;
+ }
+ case 'order.pallets':{
+  // Configuratore delle pedane (Teo, 11/12/2026): null = di nuovo automatiche. Nessun movimento, prenotazioni e foglio invariati.
+  const order=orderById(action.orderId);
+  if(!activeOrder(order))fail('L\'ordine è chiuso: le pedane non si cambiano.');
+  if(action.pallets===null){
+   if(!order.pallets)fail('Nessuna modifica: le pedane sono uguali a quelle salvate.');
+   delete order.pallets;detail=`Ordine ${order.customer}: pedane di nuovo in automatico.`;break;
+  }
+  const pallets=checkOrderPallets(state,orderPalletNeed(state,order),action.pallets);
+  if(order.pallets&&JSON.stringify(order.pallets)===JSON.stringify(pallets))fail('Nessuna modifica: le pedane sono uguali a quelle salvate.');
+  order.pallets=pallets;detail=`Ordine ${order.customer}: pedane scelte a mano: ${orderPalletsText(state,pallets,true)}.`;break;
  }
  case 'order.prepare':{
   const order=orderById(action.orderId);
@@ -1940,6 +1959,109 @@ function customerRefInput(raw:unknown,today:string):CustomerRef|undefined{
 }
 /** «4500012345 del 05/12/2026» oppure solo il numero. */
 export function customerRefText(ref:CustomerRef):string{return `${ref.number}${ref.date?` del ${ref.date.split('-').reverse().join('/')}`:''}`;}
+/* ===== Pedane dell'ordine (configuratore, 11/12/2026) ===== */
+/**
+ * Decisione di Teo dell'11/12/2026: «metti il configuratore di pedane quando fai l'ordine. per esempio se è un misto
+ * metti quali prodotti metti o solo il codice che lo trova». Le pedane si scelgono per articolo e senza lotto; i lotti
+ * li mette il FEFO quando si stampa (lib/pallet-config.ts). Nessun movimento, nessuna prenotazione cambiata.
+ */
+/** Cartoni da mettere sulle pedane, per articolo e in ordine di codice. */
+export type OrderPalletNeed=Map<string,{code:string;cartons:number;loose:number}>;
+/** Un problema delle pedane: pallet = numero della pedana (da 1), assente per i problemi dell'ordine intero. */
+export type OrderPalletProblem={pallet?:number;text:string};
+/** Regola della pedana dell'articolo: uguale a palletRule di lib/pallet-plan.ts (qui per non fare un giro di import). */
+function palletRuleOf(p:Pick<Product,'cartonsPerLayer'|'layersPerPallet'>):{perLayer:number;layers:number}{
+ const ok=(v:unknown,max:number):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=1&&v<=max;
+ return {perLayer:ok(p.cartonsPerLayer,99)?p.cartonsPerLayer:DEFAULT_CARTONS_PER_LAYER,layers:ok(p.layersPerPallet,30)?p.layersPerPallet:DEFAULT_LAYERS_PER_PALLET};
+}
+/** Cartoni pieni e sciolti di una quantità: uguale a cartonsOf di lib/pallet-plan.ts. */
+function palletCartonsOf(p:Pick<Product,'unit'|'unitsPerBox'>,quantity:number):{cartons:number;loose:number}{
+ return p.unit==='CRT'||p.unitsPerBox<=1?{cartons:quantity,loose:0}:{cartons:Math.floor(quantity/p.unitsPerBox),loose:quantity%p.unitsPerBox};
+}
+/** Codice scritto a mano: spazi tolti, maiuscole e minuscole uguali. */
+const palletCodeKey=(v:string)=>v.replace(/\s+/g,'').toUpperCase();
+/**
+ * Cartoni ancora da spedire per articolo: righe aperte (richiesto − partito) e da produrre, riga per riga con la regola di
+ * cartonsOf (in un cartone c'è un lotto solo). Gli sciolti fuori cartone non vanno sulle pedane: la finestra li avvisa.
+ */
+export function orderPalletNeed(state:Pick<State,'products'|'lots'>,order:Pick<Order,'lines'|'toProduce'>):OrderPalletNeed{
+ const products=new Map(state.products.map(p=>[p.id,p]));const lots=new Map(state.lots.map(l=>[l.id,l]));
+ const sums=new Map<string,{code:string;cartons:number;loose:number}>();
+ const add=(productId:string|undefined,quantity:number)=>{
+  const p=productId?products.get(productId):undefined;if(!p||!(quantity>0))return;
+  const c=palletCartonsOf(p,quantity);const row=sums.get(p.id)??{code:p.code,cartons:0,loose:0};row.cartons+=c.cartons;row.loose+=c.loose;sums.set(p.id,row);
+ };
+ for(const l of order.lines??[])add(lots.get(l.lotId)?.productId,l.quantity-l.shipped);
+ for(const x of order.toProduce??[])add(x.productId,x.quantity);
+ return new Map([...sums].sort((a,b)=>a[1].code.localeCompare(b[1].code)));
+}
+/**
+ * Controllo delle pedane scritte: pedane normalizzate (articolo trovato per productId o per codice esatto, cartoni dello
+ * stesso articolo sulla stessa pedana sommati) e problemi, con i testi del server. all = false si ferma al primo.
+ */
+export function orderPalletProblems(state:Pick<State,'products'>,need:OrderPalletNeed,input:unknown,all=true):{pallets:OrderPallet[];problems:OrderPalletProblem[]}{
+ const problems:OrderPalletProblem[]=[];const pallets:OrderPallet[]=[];const out={pallets,problems};
+ const done=()=>!all&&problems.length>0;
+ const isObj=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
+ if(!Array.isArray(input)||!input.every(p=>isObj(p)&&Array.isArray(p.items)&&(p.items as unknown[]).every(isObj))){problems.push({text:'Pedane non valide.'});return out;}
+ if(input.length>ORDER_PALLETS_MAX){problems.push({text:`Al massimo ${ORDER_PALLETS_MAX} pedane per ordine.`});return out;}
+ const list=input as {items:{productId?:unknown;code?:unknown;cartons?:unknown}[]}[];
+ list.forEach((p,i)=>{if(p.items.length>PALLET_ITEMS_MAX)problems.push({pallet:i+1,text:`Pedana ${i+1}: al massimo ${PALLET_ITEMS_MAX} articoli.`});});
+ if(problems.length)return out;
+ const byId=new Map(state.products.map(p=>[p.id,p]));const byCode=new Map(state.products.map(p=>[palletCodeKey(p.code),p]));
+ items:for(let i=0;i<list.length;i++){
+  const into:OrderPallet={items:[]};pallets.push(into);
+  for(const it of list[i].items){
+   if(done())break items;
+   const p=(typeof it.productId==='string'?byId.get(it.productId):undefined)??(typeof it.code==='string'?byCode.get(palletCodeKey(it.code)):undefined);
+   if(!p){problems.push({pallet:i+1,text:`Pedana ${i+1}: articolo «${typeof it.code==='string'?it.code.trim():typeof it.productId==='string'?it.productId:''}» non trovato. Scrivi il codice esatto.`});continue;}
+   if(!need.has(p.id)){problems.push({pallet:i+1,text:`Pedana ${i+1}: ${p.code} non è in questo ordine.`});continue;}
+   if(typeof it.cartons!=='number'||!Number.isSafeInteger(it.cartons)||it.cartons<1){problems.push({pallet:i+1,text:`Pedana ${i+1}: cartoni di ${p.code} da 1 in su.`});continue;}
+   const same=into.items.find(x=>x.productId===p.id);if(same)same.cartons+=it.cartons;else into.items.push({productId:p.id,cartons:it.cartons});
+  }
+ }
+ if(done())return out;
+ list.forEach((p,i)=>{if(!p.items.length)problems.push({pallet:i+1,text:`Pedana ${i+1} è vuota: toglila o mettici dei cartoni.`});});
+ if(done())return out;
+ const base=new Set<number>();
+ pallets.forEach((p,i)=>{
+  const rules=p.items.map(x=>({code:byId.get(x.productId)!.code,...palletRuleOf(byId.get(x.productId)!)}));
+  const other=rules.find(r=>r.perLayer!==rules[0].perLayer);
+  if(other){base.add(i);problems.push({pallet:i+1,text:`Base diversa: ${rules[0].code} ha ${rules[0].perLayer} cartoni per strato, ${other.code} ne ha ${other.perLayer}. Mettili su pedane separate.`});}
+ });
+ if(done())return out;
+ pallets.forEach((p,i)=>{
+  if(!p.items.length||base.has(i))return;
+  const rules=p.items.map(x=>palletRuleOf(byId.get(x.productId)!));const perLayer=rules[0].perLayer;const layers=Math.min(...rules.map(r=>r.layers));
+  const total=p.items.reduce((t,x)=>t+x.cartons,0);
+  if(total>perLayer*layers)problems.push({pallet:i+1,text:`Pedana ${i+1}: ${total} cartoni, il massimo è ${perLayer*layers} (${perLayer} × ${layers}).`});
+ });
+ if(done())return out;
+ const placed=new Map<string,number>();for(const p of pallets)for(const x of p.items)placed.set(x.productId,(placed.get(x.productId)??0)+x.cartons);
+ for(const [productId,n] of need){const left=n.cartons-(placed.get(productId)??0);if(left>0){problems.push({text:`Mancano ${left} CRT di ${n.code}: non sono su nessuna pedana.`});if(done())return out;}}
+ for(const [productId,n] of need){const over=(placed.get(productId)??0)-n.cartons;if(over>0){problems.push({text:`Pedane: ${over} CRT di ${n.code} in più dell'ordine. Togli ${over} CRT.`});if(done())return out;}}
+ return out;
+}
+/** Pedane scritte → pedane normalizzate, oppure il PRIMO errore (testi di regole_dominio V2 2). */
+export function checkOrderPallets(state:Pick<State,'products'>,need:OrderPalletNeed,input:unknown):OrderPallet[]{
+ const {pallets,problems}=orderPalletProblems(state,need,input,false);
+ if(problems.length)fail(problems[0].text);
+ return pallets;
+}
+/**
+ * «3 (2 intere + 1 mista da 36)»; con withItems le miste dicono cosa c'è: «… 1 mista da 36: 101 × 18, 102 × 18».
+ * Intera = un articolo con tutti i cartoni della sua pedana; «1 da 42» = un articolo con meno cartoni.
+ */
+export function orderPalletsText(state:Pick<State,'products'>,pallets:OrderPallet[],withItems=false):string{
+ const products=new Map(state.products.map(p=>[p.id,p]));let full=0;const others:string[]=[];
+ for(const p of pallets){
+  const total=p.items.reduce((t,x)=>t+x.cartons,0);
+  if(p.items.length===1){const pr=products.get(p.items[0].productId);const r=palletRuleOf(pr??{});if(total===r.perLayer*r.layers)full++;else others.push(`1 da ${total}`);continue;}
+  others.push(`1 mista da ${total}${withItems?`: ${p.items.map(x=>`${products.get(x.productId)?.code??'articolo'} × ${x.cartons}`).join(', ')}`:''}`);
+ }
+ const parts=[...(full?[`${full} ${full===1?'intera':'intere'}`]:[]),...others];
+ return `${pallets.length}${parts.length?` (${parts.join(' + ')})`:''}`;
+}
 /**
  * Numero di DDT o fattura come lo dà TeamSystem, normalizzato per i doppioni: senza spazi né «n.»/«N°» davanti,
  * maiuscole, senza zeri iniziali; «128/2026» = «128» (l'anno non fa parte del numero), «128/A» resta. Altrimenti null.
@@ -2035,6 +2157,15 @@ function checkCarichiData(state:State):void{
  for(const order of state.orders){
   const o=order as unknown as Record<string,unknown>;
   if(o.customerRef!==undefined){const r=o.customerRef;if(!obj(r)||!str(r.number)||!optStr(r.date))bad('riferimento del cliente di un ordine');}
+  // Pedane scelte e arrivo dell'ordine (configuratore, 11/12/2026): solo la forma, nessun massimo.
+  if(o.pallets!==undefined){
+   if(!Array.isArray(o.pallets))bad('pedane di un ordine');
+   for(const p of o.pallets as unknown[]){
+    if(!obj(p)||!Array.isArray(p.items))bad('pedane di un ordine');
+    for(const x of (p as {items:unknown[]}).items)if(!obj(x)||!str(x.productId)||!int(x.cartons,1))bad('pedane di un ordine');
+   }
+  }
+  if(o.createdAt!==undefined&&!str(o.createdAt))bad('data di arrivo di un ordine');
   if(o.plan!==undefined){
    const p=o.plan;
    if(!obj(p)||!str(p.day)||!str(p.at)||!optStr(p.vehicleId)||!optInt(p.stop,1))bad('piano di carico di un ordine');

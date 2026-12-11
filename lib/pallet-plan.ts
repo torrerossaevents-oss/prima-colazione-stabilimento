@@ -30,6 +30,15 @@ export function palletRule(p: Pick<Product, 'cartonsPerLayer' | 'layersPerPallet
   return { perLayer, layers, perPallet: perLayer * layers, isDefault: !valid(p.cartonsPerLayer, 99) || !valid(p.layersPerPallet, 30) };
 }
 
+/**
+ * Pedana dalla scheda articolo (campi scritti come testo): solo i prodotti finiti hanno la pedana; per gli altri tipi si
+ * manda vuota (null), anche se prima erano stati scritti dei valori. Vuoto = regola di base 9 × 6.
+ */
+export function palletInput(kind: Product['kind'], perLayer: string, layers: string): { cartonsPerLayer: number | null; layersPerPallet: number | null } {
+  const one = (v: string) => kind !== 'finished' || v.trim() === '' ? null : Number(v);
+  return { cartonsPerLayer: one(perLayer), layersPerPallet: one(layers) };
+}
+
 /** Cartoni di una quantità: con CRT la quantità è già in cartoni; con altre unità i cartoni pieni e gli sciolti. */
 export function cartonsOf(p: Pick<Product, 'unit' | 'unitsPerBox'>, quantity: number): { cartons: number; loose: number } {
   if (p.unit === 'CRT' || p.unitsPerBox <= 1) return { cartons: quantity, loose: 0 };

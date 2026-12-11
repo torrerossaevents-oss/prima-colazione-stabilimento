@@ -533,3 +533,12 @@ test('carichi: modello Excel con le 5 colonne in fondo e le istruzioni', async (
   const alt = parseCustomerCsv('codice;ragione_sociale;cellulare;mail;cliente gdo;vita residua minima;fascia oraria\r\n7001;Cliente A PROVA;333 1234567;c@prova.invalid;sì;80;07:00\r\n').rows[0];
   assert.deepEqual([alt.phone, alt.email, alt.gdo, alt.minResidualPercent, alt.deliveryWindow], ['333 1234567', 'c@prova.invalid', 'sì', '80', '07:00']);
 });
+
+test('file Excel: un telefono letto come numero ha perso lo 0 iniziale (045 → 45): avviso nella lettura (revisore anagrafiche, 11/12/2026)', () => {
+  const file = parseCustomerRows([['codice', 'ragione_sociale', 'telefono'], ['7001', 'Bar PROVA Uno', 451234567], ['7002', 'Bar PROVA Due', '045 1234567']]);
+  assert.equal(file.rows[0].phone, '451234567', 'il valore resta quello letto: lo zero non si può indovinare');
+  assert.equal(file.rows[1].phone, '045 1234567');
+  assert.match(file.warnings.join(' '), /1 telefono scritto come numero: Excel toglie lo 0 iniziale \(045 diventa 45\)/);
+  const text = parseCustomerRows([['codice', 'ragione_sociale', 'telefono'], ['7001', 'Bar PROVA Uno', '0451234567']]);
+  assert.doesNotMatch(text.warnings.join(' '), /telefon/, 'scritto come testo: nessun avviso');
+});

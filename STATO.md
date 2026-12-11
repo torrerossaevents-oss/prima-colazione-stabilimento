@@ -740,6 +740,17 @@ In costruzione.
 3. Nuove pubblicazioni: Actions → «Pubblica su Cloudflare» → Run workflow dal `main`, dopo «Controlli» verde sullo stesso commit e dopo un backup. **Subito dopo la pubblicazione, ricaricare tutte le pagine aperte (PC ufficio, iPad linea, telefoni).** Dalla versione con il controllo della versione (PR 51) una pagina non ricaricata mostra «Pagina non aggiornata: ricarica (F5)» e non salva; le pagine aperte prima di quella pubblicazione non hanno ancora il controllo, quindi la prima volta vanno ricaricate a mano. Finché l'ambiente «cloudflare» in GitHub non ammette solo `main` (F19), il limite al ramo sta solo nel file del flusso del ramo scelto.
 4. Carichi: onda 1 (base, anagrafiche, mezzi, richiamo), onda 2 (regole, stampe, partenza, file), onda 3 (schermata). Prima della prova vera: prova del righello sulla stampante dell'ufficio, saldi EPAL iniziali firmati, mezzi con l'ATP, domande all'amministrazione (docs/CARICHI.md).
 
+## Carichi 3b: configuratore delle pedane (11/12/2026)
+
+### 3b. Configuratore delle pedane (pezzo configuratore-pedane)
+Decisione di Teo dell'11/12/2026: «metti il configuratore di pedane quando fai l'ordine. per esempio se è un misto metti quali prodotti metti o solo il codice che lo trova».
+- **Nuovo ordine › Pedane:** proposta automatica; pedane miste scegliendo i prodotti o scrivendo il codice; disegno di lato; controlli dal vivo; un solo salvataggio.
+- **Scheda dell'ordine › Pedane:** si cambiano o si torna all'automatico (order.pallets, anche il laboratorio).
+- **Dominio:** Order.pallets (per articolo, senza lotto) e Order.createdAt. Controlli di capienza, base e cartoni mancanti. Le pedane scelte valgono finché i cartoni non cambiano.
+- **Calcoli:** lib/pallet-config.ts (lo usano scheda, cartelli, partenza e calendario); components/pallet-figure.tsx.
+- **Prove:** carichi-pedane-ordine, pallet-config, ui/carichi-configuratore.
+- **Piccole correzioni (revisore delle anagrafiche):** «Copia le righe dell'ultimo ordine» salta gli ordini con soli articoli tolti dal catalogo; la scheda articolo manda la pedana vuota per i tipi diversi dal prodotto finito; avviso per i telefoni letti come numero da un file .xlsx (lo 0 iniziale è perso).
+
 ## Carichi 4/9 · Mezzi, impostazioni e spazio dei dati (11/12/2026)
 
 ### 4. Mezzi, impostazioni e spazio dei dati (pezzo mezzi-impostazioni)
