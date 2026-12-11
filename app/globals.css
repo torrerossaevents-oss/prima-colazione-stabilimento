@@ -663,6 +663,8 @@ fieldset.field > span { margin-bottom: 2px; }
   .span-2 { grid-column: auto; }
   .toolbar { align-items: stretch; }
   .search-field { max-width: none; flex: 1; }
+  /* nelle colonne flex (Storico, campi dei moduli) flex:1 schiaccerebbe l'altezza a una riga */
+  .history-filters .search-field, .field .search-field { flex: 0 0 auto; }
   .integration-grid { grid-template-columns: minmax(0, 1fr); }
   .modal { width: 100%; border-radius: 0; border-left: 0; }
   .modal > header, .modal form > .panel-body, .modal > .panel-body, .modal > footer, .modal form > footer { padding-left: 16px; padding-right: 16px; }
