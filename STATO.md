@@ -1,6 +1,6 @@
 # Stato di avanzamento
 
-Ultimo aggiornamento: 30 novembre 2026 (ponte 1.4.6, gestionale dal main 3b221e3 o successivo; prova finale E5: parte 1 fatta il 30/11/2026, passo 9 a Zebra accesa fallito; il resto con la 1.4.8, data da decidere con Teo). Prima stesura: 13 novembre 2026 · branch `claude/ottimizzazione-stabilimento-20261113` · base `main` 31ecaf5.
+Ultimo aggiornamento: 11 dicembre 2026 (carichi: schermata «Carichi» nel ramo `ufficio/carichi-schermata`, non pubblicata; ponte 1.4.6, gestionale dal main 3b221e3 o successivo; prova finale E5: parte 1 fatta il 30/11/2026, passo 9 a Zebra accesa fallito; il resto con la 1.4.8, data da decidere con Teo). Prima stesura: 13 novembre 2026 · branch `claude/ottimizzazione-stabilimento-20261113` · base `main` 31ecaf5.
 Riprendere da «Prossimo passo». Documento operativo: decisioni, comandi, risultati, problemi aperti.
 
 ## Baseline registrata prima delle modifiche (31ecaf5, Linux, Node 22.23.4, npm 10.9.9)
@@ -738,7 +738,7 @@ In costruzione.
    - L'impronta dello ZIP si scrive solo qui: un file dello ZIP non può contenere quella dello ZIP. Una versione nuova, verificata dal PC, cambia l'impronta qui.
 2. Poi, se Teo lo conferma, solo ciò che è ancora aperto (F12): indirizzi del LOGO! e dell'etichettatrice prenotati nel router; catalogo dall'Excel del gestionale contabile.
 3. Nuove pubblicazioni: Actions → «Pubblica su Cloudflare» → Run workflow dal `main`, dopo «Controlli» verde sullo stesso commit e dopo un backup. **Subito dopo la pubblicazione, ricaricare tutte le pagine aperte (PC ufficio, iPad linea, telefoni).** Dalla versione con il controllo della versione (PR 51) una pagina non ricaricata mostra «Pagina non aggiornata: ricarica (F5)» e non salva; le pagine aperte prima di quella pubblicazione non hanno ancora il controllo, quindi la prima volta vanno ricaricate a mano. Finché l'ambiente «cloudflare» in GitHub non ammette solo `main` (F19), il limite al ramo sta solo nel file del flusso del ramo scelto.
-4. Carichi: onda 1 (base, anagrafiche, mezzi, richiamo), onda 2 (regole, stampe, partenza, file), onda 3 (schermata). Prima della prova vera: prova del righello sulla stampante dell'ufficio, saldi EPAL iniziali firmati, mezzi con l'ATP, domande all'amministrazione (docs/CARICHI.md).
+4. Carichi: onda 1 (base, anagrafiche, mezzi, richiamo), onda 2 (regole, stampe, partenza, file), onda 3 (schermata «Carichi», costruita l'11/12/2026 nel ramo `ufficio/carichi-schermata`: PR con la revisione del PC reparto, unione e pubblicazione solo con l'OK di Teo). Prima della prova vera: prova del righello sulla stampante dell'ufficio, saldi EPAL iniziali firmati, mezzi con l'ATP, domande all'amministrazione (docs/CARICHI.md).
 
 ## Carichi 3b: configuratore delle pedane (11/12/2026)
 
@@ -822,3 +822,11 @@ Decisione di Teo dell'11/12/2026: «il DDT deve passare tutti i dati a teamsyste
   - «Fine giornata», cinque elenchi: documenti emessi non partiti, partenze senza documento, documenti passati senza numero, partenze diverse, riferimento libero con un documento emesso.
 - **Da confermare con il Test:** tutto quello che sta in BOLSEQ_FORMATO (lib/teamsystem-bolseq.ts).
 - **Prove:** teamsystem-bolseq, teamsystem-export, ts-flow, ui/carichi-teamsystem.
+
+## Carichi 9/9 · Schermata «Carichi» (11/12/2026)
+
+### 9. Schermata «Carichi» (pezzo schermata-carichi)
+- **Vista nuova «Carichi»** dopo «Ordini» (anche Ctrl K): giorno, 5 numeri, da controllare, senza giorno e in ritardo, banchina con i mezzi disegnati, fermate con pedane disegnate, un solo pulsante principale, menu Altro, stato del documento di TeamSystem e pulsante «TeamSystem», stampa del carico, schede «EPAL dei clienti» e «Richiamo di un lotto»; piano in bozza salvato con una sola operazione.
+- **Prove:** loads-view, ui/carichi-schermata, smoke e overlap con le viste nuove.
+- Aggiornati la riga 3 e «Prossimo passo».
+- Nel menu «Carichi» sta subito dopo «Calendario», che a sua volta sta subito dopo «Ordini». Dettagli in docs/CARICHI.md (sezione 9) e docs/INTERFACCIA.md («Carichi (11/12/2026)»).

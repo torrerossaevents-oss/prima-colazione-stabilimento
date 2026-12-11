@@ -1,0 +1,304 @@
+/**
+ * Schermata «Carichi del giorno» (carichi 9/9, decisioni di Teo del 10 e dell'11/12/2026, docs/CARICHI.md): il piano in
+ * bozza (fermate in ordine, mezzo, ordini messi nel giorno), le operazioni sul piano, le voci per load.plan, il cassone
+ * disegnato dalla cabina alle porte, lo stato del documento di TeamSystem per fermata e il pulsante principale.
+ * Calcolo puro: today da fuori, nessuna lettura del server, nessun orologio, nessuno stato modificato.
+ * Mai il numero del documento nel piano (lo registra «TeamSystem»); niente temperature.
+ */
+import { activeOrder, docReference, type Order, type State } from './domain.ts';
+import { dayLoads, stopKeyOf, type DayLoads, type Stop, type StopStatus, type VehicleLoad } from './day-loads.ts';
+import { palletRule, palletSummaryText, type Pallet } from './pallet-plan.ts';
+import { tsState } from './ts-flow.ts';
+
+/** Una fermata della bozza: mezzo (assente = da assegnare), ritiro, posizione nella sua colonna (da 1), ordini ancora da caricare. */
+export type DraftStop = { key: string; stopKey: string; vehicleId?: string; pickup?: true; position: number; orderIds: string[] };
+export type PlanDraft = { day: string; stops: DraftStop[] };
+export type PlanEntry = { orderId: string; vehicleId?: string; stop?: number };
+
+const column = (s: Pick<DraftStop, 'vehicleId' | 'pickup'>) => s.pickup ? 'ritira' : s.vehicleId ?? '';
+/** Ordini della fermata ancora da caricare (i gruppi già partiti restano fuori dal piano). */
+export const activeIdsOf = (s: Pick<Stop, 'groups'>) => s.groups.filter(g => !g.departed).flatMap(g => g.orderIds);
+
+/** Rinumera ogni colonna da 1, nell'ordine delle posizioni. */
+function renumber(stops: DraftStop[]): DraftStop[] {
+  const out = stops.map(s => ({ ...s, orderIds: [...s.orderIds] }));
+  const cols = new Map<string, DraftStop[]>();
+  for (const s of out) { const c = cols.get(column(s)) ?? []; c.push(s); cols.set(column(s), c); }
+  for (const list of cols.values()) list.sort((a, b) => a.position - b.position).forEach((s, i) => { s.position = i + 1; });
+  return out;
+}
+
+/** Bozza di partenza dai carichi del giorno: mezzi, da assegnare e ritiri, con le fermate nell'ordine di consegna. */
+export function draftFromLoads(loads: Pick<DayLoads, 'day' | 'vehicles' | 'unassigned' | 'pickups'>): PlanDraft {
+  const stops: DraftStop[] = [];
+  const add = (list: Stop[], extra: { vehicleId?: string; pickup?: true }) => {
+    let position = 0;
+    for (const s of list) {
+      const orderIds = activeIdsOf(s); if (!orderIds.length) continue;
+      stops.push({ key: s.key, stopKey: s.stopKey, ...extra, position: ++position, orderIds });
+    }
+  };
+  for (const v of loads.vehicles) add(v.stops, { vehicleId: v.vehicle.id });
+  add(loads.unassigned, {});
+  add(loads.pickups, { pickup: true });
+  return { day: loads.day, stops };
+}
+
+/** «Consegna prima» / «Consegna dopo» nella stessa colonna; ai bordi niente cambia. */
+export function moveStop(draft: PlanDraft, key: string, dir: 'prima' | 'dopo'): PlanDraft {
+  const stop = draft.stops.find(s => s.key === key); if (!stop) return draft;
+  const peers = draft.stops.filter(s => column(s) === column(stop)).sort((a, b) => a.position - b.position);
+  const i = peers.indexOf(stop); const j = dir === 'prima' ? i - 1 : i + 1;
+  if (j < 0 || j >= peers.length) return draft;
+  const other = peers[j];
+  return { ...draft, stops: draft.stops.map(s => s === stop ? { ...s, position: other.position } : s === other ? { ...s, position: stop.position } : s) };
+}
+
+/**
+ * «Metti su un altro mezzo» (undefined = da assegnare): la fermata va in fondo alla colonna nuova, oppure si unisce alla
+ * fermata dello stesso cliente e indirizzo che c'è già. I ritiri non vanno sui nostri mezzi.
+ */
+export function setVehicle(draft: PlanDraft, key: string, vehicleId: string | undefined): PlanDraft {
+  const stop = draft.stops.find(s => s.key === key);
+  if (!stop || stop.pickup || (stop.vehicleId ?? '') === (vehicleId ?? '')) return draft;
+  const target = { vehicleId } as Pick<DraftStop, 'vehicleId' | 'pickup'>;
+  const rest = draft.stops.filter(s => s !== stop);
+  const same = rest.find(s => column(s) === column(target) && s.stopKey === stop.stopKey);
+  if (same) return { ...draft, stops: renumber(rest.map(s => s === same ? { ...s, orderIds: [...s.orderIds, ...stop.orderIds] } : s)) };
+  const last = Math.max(0, ...rest.filter(s => column(s) === column(target)).map(s => s.position));
+  const { vehicleId: _old, ...base } = stop; void _old;
+  return { ...draft, stops: renumber([...rest, { ...base, ...(vehicleId ? { vehicleId } : {}), position: last + 1 }]) };
+}
+
+/**
+ * «Metti in questo giorno»: ordini senza giorno o in ritardo nel giorno della bozza, da assegnare (o fra i ritiri), in
+ * fondo; lo stesso cliente e indirizzo nella stessa fermata. Gli ordini già nella bozza non cambiano.
+ */
+export function addOrders(draft: PlanDraft, orders: Pick<Order, 'id' | 'customerId' | 'customer' | 'delivery' | 'deliveryAddressId' | 'deliveryAddress' | 'destination'>[]): PlanDraft {
+  const present = new Set(draft.stops.flatMap(s => s.orderIds));
+  let stops = draft.stops.map(s => ({ ...s, orderIds: [...s.orderIds] }));
+  for (const o of orders) {
+    if (present.has(o.id)) continue; present.add(o.id);
+    const pickup = o.delivery === 'ritira'; const stopKey = stopKeyOf(o); const col = pickup ? 'ritira' : '';
+    const same = stops.find(s => column(s) === col && s.stopKey === stopKey);
+    if (same) { same.orderIds.push(o.id); continue; }
+    let key = `${pickup ? 'ritira' : 'da-assegnare'}|${stopKey}`; let k = 2;
+    while (stops.some(s => s.key === key)) key = `${pickup ? 'ritira' : 'da-assegnare'}|${stopKey}#${k++}`;
+    const last = Math.max(0, ...stops.filter(s => column(s) === col).map(s => s.position));
+    stops = [...stops, { key, stopKey, ...(pickup ? { pickup: true as const } : {}), position: last + 1, orderIds: [o.id] }];
+  }
+  return { ...draft, stops };
+}
+
+/** Toglie ordini dalla bozza (le fermate vuote spariscono, le colonne si rinumerano). */
+export function removeOrders(draft: PlanDraft, orderIds: string[]): PlanDraft {
+  const out = new Set(orderIds);
+  return { ...draft, stops: renumber(draft.stops.map(s => ({ ...s, orderIds: s.orderIds.filter(id => !out.has(id)) })).filter(s => s.orderIds.length)) };
+}
+
+/** Mezzo e fermata voluti per ogni ordine della bozza: la fermata solo sui nostri mezzi (posizione di consegna). */
+function wanted(draft: PlanDraft): Map<string, { vehicleId?: string; stop?: number }> {
+  const out = new Map<string, { vehicleId?: string; stop?: number }>();
+  for (const s of draft.stops) for (const id of s.orderIds) out.set(id, s.vehicleId ? { vehicleId: s.vehicleId, stop: s.position } : {});
+  return out;
+}
+
+/**
+ * Voci per load.plan: solo gli ordini attivi il cui piano salvato è diverso da quello voluto (giorno, mezzo, fermata
+ * numerata nell'ordine di consegna); clear per gli ordini tolti dalla bozza che hanno un piano. Mai il documento.
+ * Un ordine senza piano con la data consigliata uguale al giorno e senza mezzo è già nel giorno: niente voce.
+ */
+export function draftEntries(draft: PlanDraft, base: PlanDraft, orders: Order[]): { entries: PlanEntry[]; clear: string[] } {
+  const byId = new Map(orders.map(o => [o.id, o]));
+  const want = wanted(draft); const entries: PlanEntry[] = [];
+  for (const [orderId, w] of want) {
+    const o = byId.get(orderId); if (!o || !activeOrder(o)) continue;
+    const p = o.plan;
+    const same = p ? p.day === draft.day && p.vehicleId === w.vehicleId && p.stop === w.stop : o.date === draft.day && !w.vehicleId && w.stop === undefined;
+    if (!same) entries.push({ orderId, ...(w.vehicleId ? { vehicleId: w.vehicleId } : {}), ...(w.stop !== undefined ? { stop: w.stop } : {}) });
+  }
+  const clear = base.stops.flatMap(s => s.orderIds).filter(id => !want.has(id) && byId.get(id)?.plan && activeOrder(byId.get(id)!));
+  return { entries, clear };
+}
+
+/** Firma della bozza: per ogni ordine colonna e (sui mezzi) posizione. */
+function signature(draft: PlanDraft): string {
+  return [...wanted(draft)].map(([id, w]) => `${id}=${w.vehicleId ?? ''}:${w.stop ?? ''}`).concat(draft.stops.filter(s => s.pickup).flatMap(s => s.orderIds.map(id => `${id}=ritira`))).sort().join(',');
+}
+/** La bozza è diversa dal piano di partenza? */
+export const draftDirty = (draft: PlanDraft, base: PlanDraft) => draft.day !== base.day || signature(draft) !== signature(base);
+
+/** Lo stato con la bozza applicata (solo per disegnare la schermata: niente si salva). */
+export function applyDraft(state: State, draft: PlanDraft, base: PlanDraft): State {
+  const want = wanted(draft); const removed = new Set(base.stops.flatMap(s => s.orderIds).filter(id => !want.has(id)));
+  return {
+    ...state,
+    orders: state.orders.map(o => {
+      const w = want.get(o.id);
+      if (w) return { ...o, plan: { day: draft.day, ...(w.vehicleId ? { vehicleId: w.vehicleId } : {}), ...(w.stop !== undefined ? { stop: w.stop } : {}), at: o.plan?.at ?? '' } };
+      if (removed.has(o.id) && o.plan) { const { plan: _p, ...rest } = o; void _p; return rest; }
+      return o;
+    }),
+  };
+}
+
+/* ----- Cassone ----- */
+
+export type Slot = { index: number; row: 0 | 1; col: number; stop?: number; customer?: string };
+export type Cassone = { slots: Slot[]; over: { stop: number; customer: string }[]; used: number; total: number; cols: number };
+
+/**
+ * Cassone visto dall'alto: posti su 2 file dalla cabina alle porte, riempiti dalla cabina con le pedane in ordine di
+ * carico (prima l'ultima consegna); in ogni posto il numero della fermata; le pedane oltre i posti restano fuori.
+ */
+export function cassone(v: Pick<VehicleLoad, 'vehicle' | 'loadOrder'>): Cassone {
+  const total = Math.max(0, v.vehicle.slots);
+  const queue = v.loadOrder.flatMap(s => Array.from({ length: s.counted ?? s.pallets }, () => ({ stop: s.index, customer: s.customer })));
+  const slots: Slot[] = Array.from({ length: total }, (_, i) => ({ index: i, row: (i % 2) as 0 | 1, col: Math.floor(i / 2), ...(queue[i] ?? {}) }));
+  return { slots, over: queue.slice(total), used: queue.length, total, cols: Math.ceil(total / 2) };
+}
+
+/** Colore del bordo della fermata (sempre con lo stato scritto a parole). */
+export function stopTone(status: StopStatus): 'blue' | 'teal' | 'amber' | 'red' | 'gray' {
+  return ({ 'da-preparare': 'blue', pronto: 'teal', 'da-controllare': 'amber', bloccato: 'red', partito: 'gray' } as const)[status];
+}
+export const STOP_STATUS_NAMES: Record<StopStatus, string> = { 'da-preparare': 'Da preparare', pronto: 'Pronto', 'da-controllare': 'Da controllare', bloccato: 'Bloccato', partito: 'Partito' };
+
+/* ----- Documento di TeamSystem e pulsante principale ----- */
+
+export type StopDoc = { kind: 'non-pronto' | 'da-passare' | 'in-teamsystem' | 'emesso' | 'da-rifare' | 'partito'; text: string };
+const docShort = (o: Order) => o.ts?.number ? `${o.ts.kind === 'FA' ? 'Fattura accompagnatoria' : 'DDT'} ${o.ts.number}` : '';
+
+/** A che punto è il documento della fermata (solo gli ordini ancora da caricare). */
+export function stopDoc(state: Pick<State, 'orders'>, stop: Pick<Stop, 'groups'>): StopDoc {
+  const byId = new Map(state.orders.map(o => [o.id, o]));
+  const orders = activeIdsOf(stop).map(id => byId.get(id)).filter((o): o is Order => Boolean(o) && activeOrder(o!));
+  if (!orders.length) return { kind: 'partito', text: 'Partito' };
+  if (orders.some(o => o.status !== 'prepared')) return { kind: 'non-pronto', text: '' };
+  const states = orders.map(tsState);
+  if (states.includes('da-rifare')) return { kind: 'da-rifare', text: 'Da rifare in TeamSystem' };
+  if (states.every(s => s === 'emesso')) return { kind: 'emesso', text: `Documento emesso · ${[...new Set(orders.map(docShort))].join(', ')}` };
+  if (states.includes('passato')) return { kind: 'in-teamsystem', text: 'In TeamSystem' };
+  return { kind: 'da-passare', text: 'Pronto · da passare a TeamSystem' };
+}
+
+export type NextStep =
+  | { kind: 'prepare'; orderId: string } | { kind: 'ts'; orderIds: string[] } | { kind: 'wait' }
+  | { kind: 'dispatch'; orderId: string } | { kind: 'epal'; customerId: string } | null;
+
+/**
+ * Un solo pulsante principale, nell'ordine: Segna pronto → Passa a TeamSystem (amministrazione; il laboratorio aspetta il
+ * documento) → Registra la partenza (solo con il documento emesso) → EPAL rese (fermata partita con EPAL da ritirare).
+ */
+export function nextStep(state: Pick<State, 'orders'>, stop: Pick<Stop, 'groups' | 'customerId' | 'epal'>, isAdmin: boolean): NextStep {
+  const byId = new Map(state.orders.map(o => [o.id, o]));
+  const orders = activeIdsOf(stop).map(id => byId.get(id)).filter((o): o is Order => Boolean(o) && activeOrder(o!));
+  if (!orders.length) return stop.customerId && (stop.epal ?? 0) > 0 ? { kind: 'epal', customerId: stop.customerId } : null;
+  const todo = orders.find(o => o.status !== 'prepared'); if (todo) return { kind: 'prepare', orderId: todo.id };
+  const emitted = orders.find(o => tsState(o) === 'emesso');
+  const toPass = orders.filter(o => tsState(o) !== 'emesso');
+  if (toPass.length && isAdmin) return { kind: 'ts', orderIds: orders.map(o => o.id) };
+  if (emitted) return { kind: 'dispatch', orderId: emitted.id };
+  return { kind: 'wait' };
+}
+
+/** Stato del documento di ogni ordine della fermata, per la fermata aperta: «Ordine 90B910BE · Documento emesso: DDT 128 del 11/12/2026». */
+export function orderDocLines(state: Pick<State, 'orders'>, stop: Pick<Stop, 'groups'>): string[] {
+  const byId = new Map(state.orders.map(o => [o.id, o]));
+  return activeIdsOf(stop).map(id => byId.get(id)).filter((o): o is Order => Boolean(o)).map(o => {
+    const st = tsState(o); const code = o.id.slice(0, 8).toUpperCase();
+    const doc = o.ts?.number && o.ts.date ? docReference({ kind: o.ts.kind, number: o.ts.number, date: o.ts.date }) : '';
+    const text = o.status !== 'prepared' ? 'da preparare' : st === 'emesso' ? `documento emesso: ${doc}` : st === 'passato' ? 'in TeamSystem, numero non ancora registrato' : st === 'da-rifare' ? `da rifare in TeamSystem${doc ? ` (${doc})` : ''}` : 'da passare a TeamSystem';
+    return `Ordine ${code} · ${text}`;
+  });
+}
+
+/** «Partito 06:40 · DDT 128»: ora della prima partenza del giorno e documento. */
+export function departedText(state: Pick<State, 'orders'>, stop: Pick<Stop, 'groups'>, day: string): string {
+  const ids = new Set(stop.groups.filter(g => g.departed).flatMap(g => g.orderIds));
+  const docs = state.orders.filter(o => ids.has(o.id)).flatMap(o => o.documents.filter(d => d.load?.day === day));
+  if (!docs.length) return 'Partito';
+  const first = [...docs].sort((a, b) => a.at.localeCompare(b.at))[0];
+  const time = new Intl.DateTimeFormat('it-IT', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Rome' }).format(new Date(first.at));
+  const doc = first.doc?.number ? `${first.doc.kind === 'FA' ? 'Fattura accompagnatoria' : 'DDT'} ${first.doc.number}` : first.reference;
+  return `Partito ${time}${doc ? ` · ${doc}` : ''}`;
+}
+
+/** Base e strati della pedana disegnata (la base del primo articolo, gli strati più bassi fra gli articoli). */
+export function figureRule(state: Pick<State, 'products'>, pallet: Pick<Pallet, 'rows'>): { perLayer: number; layers: number } {
+  const products = new Map(state.products.map(p => [p.id, p]));
+  const rules = [...new Set(pallet.rows.map(r => r.productId))].map(id => palletRule(products.get(id) ?? {}));
+  return { perLayer: rules[0]?.perLayer ?? 9, layers: rules.length ? Math.min(...rules.map(r => r.layers)) : 6 };
+}
+
+/* ----- Da controllare prima del carico ----- */
+
+export type CheckItem = { key: string; tone: 'stop' | 'warn'; text: string; customer?: string; print?: { stopKeys?: string[]; vehicleIds?: string[] } };
+const TS_CHANGED = ': il pronto è cambiato dopo il passaggio a TeamSystem.';
+
+/**
+ * Avvisi del giorno (quelli dei carichi), con al posto del pronto cambiato il testo per TeamSystem («Market Bianchi:
+ * pronto cambiato dopo il DDT 128: da rifare in TeamSystem.»), le schede superate e i piani cambiati dopo la stampa
+ * (codice del piano stampato diverso da quello di adesso).
+ */
+export function checkItems(state: Pick<State, 'orders'>, loads: DayLoads, opts: { superseded?: Set<string>; printed?: Record<string, { code: string }> } = {}): CheckItem[] {
+  const items: CheckItem[] = [];
+  loads.warnings.forEach((w, i) => {
+    if (w.endsWith(TS_CHANGED)) return;
+    const tone = /ATP .* scaduto|^NON CARICARE|posti\.$/.test(w) ? 'stop' : 'warn';
+    const pallets = /^Pedane da rifare: (.+)$/.exec(w);
+    items.push({ key: 'w' + i, tone, text: pallets ? `Pedane da rifare: ${pallets[1]}. Le pedane scelte non valgono più: controllale nell'ordine.` : w, ...(pallets ? { customer: pallets[1] } : {}) });
+  });
+  const byId = new Map(state.orders.map(o => [o.id, o]));
+  const stops = [...loads.vehicles.flatMap(v => v.stops), ...loads.unassigned, ...loads.pickups];
+  for (const s of stops) for (const id of activeIdsOf(s)) {
+    const o = byId.get(id); if (!o || o.status !== 'prepared' || tsState(o) !== 'da-rifare') continue;
+    const after = o.ts?.number ? `${o.ts.kind === 'FA' ? 'la fattura accompagnatoria' : 'il DDT'} ${o.ts.number}` : 'il passaggio a TeamSystem';
+    items.push({ key: 'ts' + id, tone: 'warn', text: `${s.customer}: pronto cambiato dopo ${after}: da rifare in TeamSystem.` });
+  }
+  for (const s of stops) if (activeIdsOf(s).some(id => opts.superseded?.has(id))) items.push({ key: 'sup' + s.key, tone: 'warn', text: `${s.customer}: scheda superata, le righe sono cambiate.`, print: { stopKeys: [s.key] } });
+  for (const v of loads.vehicles) {
+    const printed = opts.printed?.[`${loads.day}|${v.vehicle.id}`];
+    if (printed && v.stops.length && printed.code !== v.code) items.push({ key: 'plan' + v.vehicle.id, tone: 'warn', text: `Piano cambiato dopo la stampa: ristampa il foglio del ${v.vehicle.name}.`, print: { vehicleIds: [v.vehicle.id] } });
+  }
+  return items;
+}
+
+/* ----- Testata e menu (con una piccola memoria: la pagina li chiede a ogni disegno) ----- */
+
+const WEEK = ['Domenica', 'Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', 'Venerdì', 'Sabato'];
+const MONTHS = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'];
+/** «Giovedì 11 dicembre» */
+export const dayTitle = (day: string) => `${WEEK[new Date(day + 'T12:00:00Z').getUTCDay()]} ${Number(day.slice(8))} ${MONTHS[Number(day.slice(5, 7)) - 1]}`;
+const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+
+let cache: { state: State; day: string; today: string; loads: DayLoads }[] = [];
+/** Carichi del giorno con una memoria delle ultime 3 richieste (stesso stato, giorno e oggi = stesso risultato). */
+export function cachedDayLoads(state: State, day: string, today: string): DayLoads {
+  const hit = cache.find(c => c.state === state && c.day === day && c.today === today); if (hit) return hit.loads;
+  const loads = dayLoads(state, day, today);
+  cache = [{ state, day, today, loads }, ...cache].slice(0, 3);
+  return loads;
+}
+
+/**
+ * Come sono fatte le pedane, con le parole della scheda di carico: «2 intere + 1 da 42» (sulla carta «3 PEDANE: 2 INTERE
+ * + 1 DA 42»); per una sola pedana non intera «3 strati + 4 sciolti». Vuoto se non c'è niente da dire.
+ */
+export function palletBreakdown(pallets: Pallet[]): string {
+  if (!pallets.length) return '';
+  const full = pallets.filter(p => p.kind === 'intera').length;
+  const text = palletSummaryText({ pallets, count: pallets.length, full });
+  const after = text.slice(text.indexOf(': ') + 2);
+  return pallets.length === 1 && !full ? after.replace(/^\d+ cartoni(?: · )?/, '') : after;
+}
+
+/** Nota della testata: «Giovedì 11 dicembre · 2 mezzi · 6 clienti · 14 pedane». */
+export function loadsHeading(loads: DayLoads): string {
+  return `${dayTitle(loads.day)} · ${plural(loads.totals.vehicles, 'mezzo', 'mezzi')} · ${plural(loads.totals.customers, 'cliente', 'clienti')} · ${plural(loads.totals.pallets, 'pedana', 'pedane')}`;
+}
+
+/** Fermate del giorno non ancora partite (contatore del menu). */
+export function openStopsCount(loads: DayLoads): number {
+  return [...loads.vehicles.flatMap(v => v.stops), ...loads.unassigned, ...loads.pickups].filter(s => s.status !== 'partito').length;
+}

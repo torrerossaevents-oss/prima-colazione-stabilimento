@@ -55,6 +55,24 @@ L'inizializzazione locale con `npm run setup` è stata verificata con compilazio
 - Provare un browser senza supporto alla lettura da fotocamera: l'inserimento del codice resta utilizzabile.
 - Verificare che una richiesta non autenticata non acceda all'API pubblicata e che il database rimanga riservato.
 
+### Carichi (11/12/2026)
+
+Prove a mano prima dell'uso vero, con dati «PROVA» (automatiche: `tests/loads-view.test.ts`, `tests/ui/carichi-schermata.mjs`).
+
+- Pedane: 150 cartoni di un articolo da 54 danno «3 pedane: 2 intere + 1 da 42» a video, sulla scheda di carico e sui cartelli; configuratore con una pedana mista scritta per codice, capienza superata, base EPAL e cartoni mancanti.
+- Calendario e «Sposta consegna»: l'ordine cambia giorno anche in «Carichi».
+- Flusso TeamSystem: senza documento emesso la merce non parte; file D/F senza numero; ritorno dei documenti emessi abbinato all'ordine; pronto cambiato dopo il DDT bloccato («Da rifare in TeamSystem»).
+- Doppione del numero di documento bloccato, anche se l'ordine con quel numero è archiviato.
+- ATP scaduto: il mezzo lo dice nella testa e in «Da controllare prima del carico».
+- EPAL una volta per documento.
+- Lotto preso diverso prima e dopo la partenza.
+- Richiamo di un lotto con l'archivio in meno di 5 minuti, dalla scheda «Richiamo di un lotto» di «Carichi».
+- Stampa in bianco e nero con il righello sulla stampante dell'ufficio.
+- Chiusura dal ponte con i dati nuovi, oltre i limiti e oltre la soglia della valvola (200).
+- Spazio dei dati e valvola al salvataggio dell'ufficio.
+- Nessuna richiesta periodica: con «Carichi» aperto e fermo per un minuto passano solo le riletture che c'erano già.
+- Piano in bozza: spostare due fermate e un cliente su un altro mezzo, salvare una volta; da un secondo computer salvare prima e controllare l'avviso, poi «Ricarica il piano».
+
 ## Prima dell'uso operativo
 
 Concordare catalogo, unità, confezionamenti, nomi delle aree e inventario iniziale reale. Verificare le procedure di correzione e le responsabilità effettive. Per aggiungere operatori, implementare e provare accessi/ruoli distinti prima di dichiararli disponibili.

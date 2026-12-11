@@ -1279,7 +1279,7 @@ if (mode === 'prova') {
 }
 for (const [label, viewport] of Object.entries(sizes)) {
   await page.setViewportSize(viewport);
-  for (const view of ['overview', 'inventory', 'production', 'orders', 'calendar', 'history', 'settings']) {
+  for (const view of ['overview', 'inventory', 'production', 'orders', 'calendar', 'loads', 'customers', 'history', 'settings']) {
     await page.goto(base + '/#' + view); await page.waitForTimeout(250);
     const report = await page.evaluate(() => {
       const bad = []; const overflow = document.documentElement.scrollWidth > window.innerWidth + 1;

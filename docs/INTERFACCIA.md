@@ -77,3 +77,17 @@ Richiesta di Teo: vedere come avverrebbero produzione e storico, consultare lo s
 - Configurazione → «Produzione ed etichette»: carico automatico, area di carico e produttore.
 - Ordini (`components/orders-panel.tsx`): cinque riquadri di fase con conteggi; per ogni ordine i passaggi con pallini numerati, la tabella delle righe, documenti, «Prossimo passo» e un solo pulsante principale. Su telefono le azioni occupano tutta la larghezza.
 - Nota tecnica: nelle finestre a scorrimento i blocchi con `overflow: hidden` hanno `flex: none`, altrimenti si schiacciano (trovato con il test dell'interfaccia: il riquadro del lotto era alto 2 px).
+
+## Carichi (11/12/2026)
+
+Contratto di design della schermata «Carichi» (`components/loads-panel.tsx`, logica in `lib/loads-view.ts`, stili fra «pezzo 9 inizio» e «pezzo 9 fine» in `app/globals.css`).
+
+- Testo sempre nero #000 peso 400; bianco 400 solo nella testa scura del mezzo. Gerarchia solo con misura e posizione: cliente 17 px, «3 pedane» 24 px (20 px sul telefono), numeri del giorno come la produzione del giorno. Niente grassetti, grigi, gradienti, emoji.
+- Banchina come unico blocco scuro: testa del mezzo con fondo `--ink-oven` (#10283c), filetto in alto 4 px `--wheat` (#f5b82e), nome, targa, chip ATP; cassone disegnato con «cabina» a sinistra e «porte» a destra, posti da 42 × 28 px col numero della fermata, posti liberi tratteggiati, pedane oltre i posti fuori dal cassone con il bordo `--stop`. I mezzi vanno a capo (flex, base 320 px; colonne «Da assegnare» e «Ritira il cliente» base 240 px): niente scorrimento orizzontale con tanti mezzi; sotto 1100 px una colonna.
+- Stato della fermata sul bordo sinistro di 4 px e a parole nel chip: Da preparare (`--info`), Pronto (`--primary`), Da controllare (`--warn`), Bloccato (`--stop`), Partito (grigio, testo nero). Stato del documento di TeamSystem in un secondo chip a parole.
+- Pedana disegnata uguale su schermo e carta (`PalletFigure`): piccola 54 × 40 nella fermata, grande 150 × 112 nei dettagli con «pedana 2 di 3»; le parole «2 intere + 1 da 42» sono quelle della scheda di carico.
+- Un solo pulsante principale per fermata (Segna pronto → Passa a TeamSystem → Registra la partenza → EPAL rese); il resto nel menu «Altro». Frecce «Consegna prima / dopo» da 36 px, 44 px al tocco; dopo lo spostamento il cursore resta sulla freccia.
+- Bozza e salvataggio unico: barra in basso, fissa mentre si scorre, con «Annulla le modifiche» e «Salva il piano» (un solo `load.plan`); con il conflitto la frase in ambra e «Ricarica il piano». Le stampe sono spente finché la bozza non è salvata. Il messaggio a comparsa sale sopra la barra.
+- Movimento: solo 150 ms sulla fermata spostata; nulla con prefers-reduced-motion.
+- Menu «Stampa il carico» e «Altro» non tagliati dai riquadri (i riquadri della banchina e della testata non nascondono ciò che esce).
+- Nessun aggiornamento periodico: la schermata cambia con la rilettura che la pagina fa già.
