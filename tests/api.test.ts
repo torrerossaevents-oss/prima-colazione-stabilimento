@@ -186,6 +186,58 @@ for (const engine of ['sqlite', 'd1'] as const) {
       assert.equal((await deviceCall('GET', token)).status, 401);
     } finally { await t.close(); }
   });
+
+  test(`[${engine}] G1-1: an archive error while checking the device token is 503 (the bridge retries); a missing, malformed or revoked token is still 401; a valid token gets the same answer as before`, async () => {
+    const t = await open();
+    // Only the device lookup fails; every other query uses the real test database.
+    let failDevices = false;
+    const flaky = {
+      prepare: (query: string) => failDevices && /FROM devices WHERE token_hash/.test(query) ? { bind: () => ({ first: () => Promise.reject(new Error('D1_ERROR: injected failure')) }) } : t.db.prepare(query),
+      batch: (statements: D1PreparedStatement[]) => t.db.batch(statements),
+    } as unknown as D1Database;
+    setEnv(flaky); const r = await routes(); const { post, get } = client(r);
+    const call = (method: 'GET' | 'POST', authorization: string | null, body?: unknown) => (method === 'GET' ? r.production.GET : r.production.POST)(new Request(origin + '/api/devices/production', { method, headers: { ...(authorization ? { authorization } : {}), 'content-type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) }));
+    const withoutTime = async (res: Response) => { const body = await res.json() as Record<string, unknown>; delete body.serverTime; return body; };
+    const quiet = console.error; console.error = () => {};
+    try {
+      await post(product('A1'), 0, 'request-product');
+      assert.equal((await post({ type: 'settings.update', settings: { productionArea: 'Cella' } }, 1, 'request-settings')).status, 200);
+      const created = await (await r.devices.POST(new Request(origin + '/api/devices', { method: 'POST', headers: owner, body: '{"op":"create","name":"PC linea"}' }))).json() as Body;
+      const bearer = 'Bearer ' + created.token!;
+      const started = await post({ type: 'production.start', ident: 'P1', code: 'A1', operator: 'O', lotCode: '261101', expiry: '2099-12-31', counting: 'device' }, 2, 'request-device-start');
+      assert.equal(started.status, 200, started.body.error); const sessionId = started.body.state.sessions[0].id;
+      const before = await call('GET', bearer); assert.equal(before.status, 200);
+      const expected = await withoutTime(before);
+
+      failDevices = true;
+      const get503 = await call('GET', bearer); assert.equal(get503.status, 503);
+      assert.match(String(((await get503.json()) as Body).error), /Archivio non disponibile/);
+      assert.equal((await call('POST', bearer, { eventId: 'hb_0000001', type: 'heartbeat', at: '2026-12-11T08:00:00.000Z', plc: { reachable: true }, queueLength: 1, session: { id: sessionId, cartons: 5 } })).status, 503);
+      const close = { eventId: 'evt_0000001', type: 'session.close', sessionId, closeRequestId: 'req_1', counterStart: 1000, counterEnd: 1010, cartons: 10, closedAt: '2026-12-11T09:00:00.000Z' };
+      assert.equal((await call('POST', bearer, close)).status, 503);
+      assert.equal((await get()).state.sessions[0].status, 'active', 'nothing is saved while the token cannot be checked');
+      // A missing or malformed token is refused without reading the archive: still 401, also during the failure.
+      assert.equal((await call('GET', null)).status, 401);
+      assert.equal((await call('GET', 'Bearer pcd_corto')).status, 401);
+      assert.equal((await call('POST', 'Bearer non-un-token', close)).status, 401);
+      // No database binding at all: also 503, not 401.
+      setEnv(undefined as unknown as D1Database);
+      assert.equal((await call('GET', bearer)).status, 503);
+      assert.equal((await call('POST', bearer, close)).status, 503);
+
+      setEnv(flaky); failDevices = false;
+      const after = await call('GET', bearer); assert.equal(after.status, 200);
+      assert.deepEqual(await withoutTime(after), expected, 'with a valid token the answer is the same as before the failure');
+      const closed = await call('POST', bearer, close); assert.equal(closed.status, 200);
+      assert.equal(((await closed.json()) as Body).ok, true);
+      assert.equal((await get()).state.sessions[0].cartons, 10);
+
+      const list = await (await r.devices.GET(new Request(origin + '/api/devices', { headers: owner }))).json() as { devices: { id: string }[] };
+      assert.equal((await r.devices.POST(new Request(origin + '/api/devices', { method: 'POST', headers: owner, body: JSON.stringify({ op: 'revoke', id: list.devices[0].id }) }))).status, 200);
+      assert.equal((await call('GET', bearer)).status, 401, 'a revoked token is still 401');
+      assert.equal((await call('POST', bearer, { ...close, eventId: 'evt_0000002' })).status, 401);
+    } finally { console.error = quiet; setEnv(t.db); await t.close(); }
+  });
 }
 
 test('[sqlite] a failing statement inside the batch rolls back state, receipt and audit together', async () => {
