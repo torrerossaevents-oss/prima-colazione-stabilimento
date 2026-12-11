@@ -170,3 +170,60 @@ test('pedane a parole come sulla carta: 150 cartoni → 3 pedane: 2 intere + 1 d
   assert.doesNotMatch(palletBreakdown(of('Market PROVA Bianchi')), /cartoni/, 'una pedana sola: niente cartoni ripetuti');
   assert.equal(palletBreakdown([]), '');
 });
+
+test('dopo il cambio di mezzo la fermata si tocca ancora: frecce e mezzo con la chiave della schermata', () => {
+  const { s, van, van2, m, b, nd } = scene();
+  const d = draftFromLoads(dayLoads(s, TODAY, TODAY));
+  // La chiave è quella che la schermata disegna dalla bozza applicata (o dai carichi, se la bozza è uguale).
+  const shown = (x: PlanDraft, id: string) => {
+    const l = dayLoads(applyDraft(s, x, d), TODAY, TODAY);
+    return [...l.vehicles.flatMap(v => v.stops), ...l.unassigned, ...l.pickups].find(st => st.orderIds.includes(id))!.key;
+  };
+  let x = setVehicle(d, shown(d, b), van2);
+  x = setVehicle(x, shown(x, m), van2);
+  assert.deepEqual(cols(x).filter(c => c[1] === van2), [[b, van2, 1], [m, van2, 2]]);
+  const up = moveStop(x, shown(x, m), 'prima');
+  assert.notEqual(up, x, 'la freccia sposta la fermata arrivata da un altro mezzo');
+  assert.deepEqual(cols(up).filter(c => c[1] === van2).sort((p, q) => Number(p[2]) - Number(q[2])), [[m, van2, 1], [b, van2, 2]]);
+  const free = setVehicle(up, shown(up, b), undefined);
+  assert.notEqual(free, up, 'si mette anche fra quelli da assegnare');
+  assert.deepEqual(cols(free).find(c => c[0] === b)?.slice(1), ['-', 2]);
+  const back = setVehicle(free, shown(free, b), van);
+  assert.deepEqual(cols(back).find(c => c[0] === b)?.slice(1), [van, 2], 'e da lì torna su un mezzo, dopo l’occasionale');
+  // Ordine messo nel giorno, poi su un mezzo, poi spostato.
+  let y = addOrders(d, [order(s, nd)]);
+  y = setVehicle(y, shown(y, nd), van2);
+  y = setVehicle(y, shown(y, m), van2);
+  assert.deepEqual(cols(y).filter(c => c[1] === van2).map(c => c[2]), [1, 2]);
+  assert.deepEqual(cols(moveStop(y, shown(y, nd), 'dopo')).find(c => c[0] === nd)?.slice(1), [van2, 2], 'messo nel giorno, sul mezzo, poi spostato');
+});
+
+test('fermate prese da ordini che la schermata non mostra (in attesa di produzione): i numeri si saltano e il piano si salva', () => {
+  let s = base();
+  const van = vehicleId(s, 'Furgone PROVA 1');
+  s = act(s, { type: 'order.create', order: { customerId: customer(s, '8102').id, delivery: 'noi', deliveryAddressId: customer(s, '8102').addresses[0].id, waitAll: true, lines: [{ productId: s.products[2].id, quantity: 900 }] } });
+  const w = lastOrder(s);
+  s = newOrder(s, '8101', [['261204', 20]]); const m = lastOrder(s);
+  s = newOrder(s, '8101', [['261205', 5]], { deliveryAddressId: customer(s, '8101').addresses[1].id }); const u = lastOrder(s);
+  s = act(s, { type: 'load.plan', day: TODAY, entries: [{ orderId: w, vehicleId: van, stop: 1 }, { orderId: m, vehicleId: van, stop: 2 }, { orderId: u, vehicleId: van, stop: 3 }] });
+  const loads = dayLoads(s, TODAY, TODAY);
+  assert.deepEqual(loads.waiting.map(o => o.id), [w], 'l’ordine in attesa non è sulla schermata');
+  const d = draftFromLoads(loads);
+  assert.deepEqual(draftEntries(d, d, s.orders).entries, [], 'bozza com’era: niente da salvare');
+  const x = moveStop(d, d.stops.find(st => st.orderIds.includes(u))!.key, 'prima');
+  const { entries, clear } = draftEntries(x, d, s.orders);
+  assert.deepEqual([...entries].sort((p, q) => (p.stop ?? 0) - (q.stop ?? 0)), [{ orderId: u, vehicleId: van, stop: 2 }, { orderId: m, vehicleId: van, stop: 3 }], 'la fermata 1 resta all’ordine in attesa');
+  const saved = act(s, { type: 'load.plan', day: TODAY, entries, clear });
+  assert.equal(order(saved, w).plan?.stop, 1);
+  assert.deepEqual(dayLoads(saved, TODAY, TODAY).vehicles[0].stops.map(st => st.orderIds[0]), [u, m]);
+  // Anteprima uguale al salvato; lo stesso cliente può stare nella fermata dell'ordine in attesa.
+  assert.deepEqual(dayLoads(applyDraft(s, x, d), TODAY, TODAY).vehicles[0].stops.map(st => st.orderIds[0]), [u, m]);
+  s = newOrder(s, '8102', [['261204', 5]]); const b = lastOrder(s);
+  s = act(s, { type: 'load.plan', day: TODAY, entries: [{ orderId: b, vehicleId: van, stop: 4 }] });
+  const d2 = draftFromLoads(dayLoads(s, TODAY, TODAY));
+  const kb = d2.stops.find(st => st.orderIds.includes(b))!.key;
+  let first = d2; for (let i = 0; i < 3; i++) first = moveStop(first, kb, 'prima');
+  const e2 = draftEntries(first, d2, s.orders).entries;
+  assert.deepEqual(e2.find(e => e.orderId === b), { orderId: b, vehicleId: van, stop: 1 }, 'Bar PROVA Rossi con il suo ordine in attesa');
+  act(s, { type: 'load.plan', day: TODAY, entries: e2 });
+});

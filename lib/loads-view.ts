@@ -16,6 +16,15 @@ export type PlanDraft = { day: string; stops: DraftStop[] };
 export type PlanEntry = { orderId: string; vehicleId?: string; stop?: number };
 
 const column = (s: Pick<DraftStop, 'vehicleId' | 'pickup'>) => s.pickup ? 'ritira' : s.vehicleId ?? '';
+/** Chiave di una fermata come la scrive dayLoads: colonna («ritira», mezzo o «da-assegnare») e cliente con indirizzo. */
+const stopKeyIn = (s: Pick<DraftStop, 'vehicleId' | 'pickup'>, stopKey: string) => `${s.pickup ? 'ritira' : s.vehicleId ?? 'da-assegnare'}|${stopKey}`;
+/**
+ * La fermata della bozza che la schermata ha disegnato con questa chiave. Prima la chiave uguale; se non c'è (fermata
+ * di un mezzo che non esiste più, disegnata da assegnare dopo la bozza), la stessa colonna con lo stesso cliente e indirizzo.
+ */
+function findStop(draft: PlanDraft, key: string): DraftStop | undefined {
+  return draft.stops.find(s => s.key === key) ?? draft.stops.find(s => stopKeyIn(s, s.stopKey) === key);
+}
 /** Ordini della fermata ancora da caricare (i gruppi già partiti restano fuori dal piano). */
 export const activeIdsOf = (s: Pick<Stop, 'groups'>) => s.groups.filter(g => !g.departed).flatMap(g => g.orderIds);
 
@@ -46,7 +55,7 @@ export function draftFromLoads(loads: Pick<DayLoads, 'day' | 'vehicles' | 'unass
 
 /** «Consegna prima» / «Consegna dopo» nella stessa colonna; ai bordi niente cambia. */
 export function moveStop(draft: PlanDraft, key: string, dir: 'prima' | 'dopo'): PlanDraft {
-  const stop = draft.stops.find(s => s.key === key); if (!stop) return draft;
+  const stop = findStop(draft, key); if (!stop) return draft;
   const peers = draft.stops.filter(s => column(s) === column(stop)).sort((a, b) => a.position - b.position);
   const i = peers.indexOf(stop); const j = dir === 'prima' ? i - 1 : i + 1;
   if (j < 0 || j >= peers.length) return draft;
@@ -59,15 +68,16 @@ export function moveStop(draft: PlanDraft, key: string, dir: 'prima' | 'dopo'): 
  * fermata dello stesso cliente e indirizzo che c'è già. I ritiri non vanno sui nostri mezzi.
  */
 export function setVehicle(draft: PlanDraft, key: string, vehicleId: string | undefined): PlanDraft {
-  const stop = draft.stops.find(s => s.key === key);
+  const stop = findStop(draft, key);
   if (!stop || stop.pickup || (stop.vehicleId ?? '') === (vehicleId ?? '')) return draft;
   const target = { vehicleId } as Pick<DraftStop, 'vehicleId' | 'pickup'>;
   const rest = draft.stops.filter(s => s !== stop);
   const same = rest.find(s => column(s) === column(target) && s.stopKey === stop.stopKey);
   if (same) return { ...draft, stops: renumber(rest.map(s => s === same ? { ...s, orderIds: [...s.orderIds, ...stop.orderIds] } : s)) };
   const last = Math.max(0, ...rest.filter(s => column(s) === column(target)).map(s => s.position));
+  // Chiave nuova come quella di dayLoads: la schermata ridisegna la fermata nella colonna nuova e la ritrova.
   const { vehicleId: _old, ...base } = stop; void _old;
-  return { ...draft, stops: renumber([...rest, { ...base, ...(vehicleId ? { vehicleId } : {}), position: last + 1 }]) };
+  return { ...draft, stops: renumber([...rest, { ...base, key: stopKeyIn(target, stop.stopKey), ...(vehicleId ? { vehicleId } : {}), position: last + 1 }]) };
 }
 
 /**
@@ -96,10 +106,44 @@ export function removeOrders(draft: PlanDraft, orderIds: string[]): PlanDraft {
   return { ...draft, stops: renumber(draft.stops.map(s => ({ ...s, orderIds: s.orderIds.filter(id => !out.has(id)) })).filter(s => s.orderIds.length)) };
 }
 
-/** Mezzo e fermata voluti per ogni ordine della bozza: la fermata solo sui nostri mezzi (posizione di consegna). */
-function wanted(draft: PlanDraft): Map<string, { vehicleId?: string; stop?: number }> {
+/** Per mezzo: numero di fermata → clienti con indirizzo (stopKey) che lo tengono. */
+type Taken = Map<string, Map<number, Set<string>>>;
+
+/**
+ * Fermate già prese nel giorno della bozza da ordini attivi che la schermata non mostra (in attesa di produzione, senza
+ * righe da preparare): non sono nella bozza né fra quelli tolti, quindi il loro piano resta com'è e load.plan li conta.
+ */
+function takenStops(draft: PlanDraft, base: PlanDraft, orders: Order[]): Taken {
+  const known = new Set([...draft.stops, ...base.stops].flatMap(s => s.orderIds));
+  const out: Taken = new Map();
+  for (const o of orders) {
+    const p = o.plan;
+    if (known.has(o.id) || !activeOrder(o) || !p || p.day !== draft.day || !p.vehicleId || p.stop === undefined) continue;
+    const byStop = out.get(p.vehicleId) ?? new Map<number, Set<string>>(); out.set(p.vehicleId, byStop);
+    const who = byStop.get(p.stop) ?? new Set<string>(); byStop.set(p.stop, who); who.add(stopKeyOf(o));
+  }
+  return out;
+}
+
+/**
+ * Mezzo e fermata voluti per ogni ordine della bozza: la fermata solo sui nostri mezzi, numerata nell'ordine di consegna.
+ * I numeri presi da ordini che la schermata non mostra si saltano, tranne quando li tiene lo stesso cliente e indirizzo
+ * (stessa fermata): così load.plan non trova due clienti diversi sulla stessa fermata.
+ */
+function wanted(draft: PlanDraft, taken: Taken = new Map()): Map<string, { vehicleId?: string; stop?: number }> {
   const out = new Map<string, { vehicleId?: string; stop?: number }>();
-  for (const s of draft.stops) for (const id of s.orderIds) out.set(id, s.vehicleId ? { vehicleId: s.vehicleId, stop: s.position } : {});
+  const numbers = new Map<DraftStop, number>();
+  const cols = new Map<string, DraftStop[]>();
+  for (const s of draft.stops) if (s.vehicleId && !s.pickup) { const c = cols.get(s.vehicleId) ?? []; c.push(s); cols.set(s.vehicleId, c); }
+  for (const [vehicleId, list] of cols) {
+    const byStop = taken.get(vehicleId); let n = 0;
+    for (const s of [...list].sort((a, b) => a.position - b.position)) {
+      n++;
+      while (byStop?.get(n) && [...byStop.get(n)!].some(k => k !== s.stopKey)) n++;
+      numbers.set(s, n);
+    }
+  }
+  for (const s of draft.stops) for (const id of s.orderIds) out.set(id, s.vehicleId && !s.pickup ? { vehicleId: s.vehicleId, stop: numbers.get(s)! } : {});
   return out;
 }
 
@@ -110,7 +154,7 @@ function wanted(draft: PlanDraft): Map<string, { vehicleId?: string; stop?: numb
  */
 export function draftEntries(draft: PlanDraft, base: PlanDraft, orders: Order[]): { entries: PlanEntry[]; clear: string[] } {
   const byId = new Map(orders.map(o => [o.id, o]));
-  const want = wanted(draft); const entries: PlanEntry[] = [];
+  const want = wanted(draft, takenStops(draft, base, orders)); const entries: PlanEntry[] = [];
   for (const [orderId, w] of want) {
     const o = byId.get(orderId); if (!o || !activeOrder(o)) continue;
     const p = o.plan;
@@ -130,7 +174,7 @@ export const draftDirty = (draft: PlanDraft, base: PlanDraft) => draft.day !== b
 
 /** Lo stato con la bozza applicata (solo per disegnare la schermata: niente si salva). */
 export function applyDraft(state: State, draft: PlanDraft, base: PlanDraft): State {
-  const want = wanted(draft); const removed = new Set(base.stops.flatMap(s => s.orderIds).filter(id => !want.has(id)));
+  const want = wanted(draft, takenStops(draft, base, state.orders)); const removed = new Set(base.stops.flatMap(s => s.orderIds).filter(id => !want.has(id)));
   return {
     ...state,
     orders: state.orders.map(o => {
