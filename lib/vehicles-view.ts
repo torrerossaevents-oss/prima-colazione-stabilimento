@@ -32,8 +32,9 @@ function daysLeft(month: string, today: string): number {
   return Math.round((Date.parse(atpExpiryDay(month) + 'T00:00:00Z') - Date.parse(today + 'T00:00:00Z')) / 86_400_000);
 }
 
-export type ChipTone = 'green' | 'amber' | 'red' | 'gray';
-/** Chip dell'ATP di un mezzo, dallo stato del dominio (atpStatus). */
+export type ChipTone = 'green' | 'amber' | 'blue' | 'red' | 'gray';
+/** Chip dell'ATP di un mezzo, dallo stato del dominio (atpStatus): stessi colori di «Da fare adesso», entro 30 giorni
+ * ambra (warn), entro 60 giorni blu (info), scaduto rosso. */
 export function atpChip(v: Pick<Vehicle, 'atpClass' | 'atpExpiry'>, today: string): { tone: ChipTone; text: string } {
   const status = atpStatus(v, today);
   if (status === 'missing' || !v.atpExpiry) return { tone: 'gray', text: 'Scadenza ATP da scrivere' };
@@ -41,7 +42,7 @@ export function atpChip(v: Pick<Vehicle, 'atpClass' | 'atpExpiry'>, today: strin
   if (status === 'expired') return { tone: 'red', text: `ATP scaduto il ${end}: niente surgelati` };
   if (status === 'ok') return { tone: 'green', text: `ATP${v.atpClass ? ' ' + v.atpClass : ''} valido fino al ${monthText(v.atpExpiry)}` };
   const left = daysLeft(v.atpExpiry, today);
-  return { tone: 'amber', text: left === 0 ? `ATP: scade oggi (${end})` : `ATP: scade fra ${left} ${left === 1 ? 'giorno' : 'giorni'} (${end})` };
+  return { tone: status === 'soon30' ? 'amber' : 'blue', text: left === 0 ? `ATP: scade oggi (${end})` : `ATP: scade fra ${left} ${left === 1 ? 'giorno' : 'giorni'} (${end})` };
 }
 
 /** Euro scritti a mano («10,97», «10», «10.97 €») in centesimi; vuoto = null. Errore con il messaggio da mostrare. */

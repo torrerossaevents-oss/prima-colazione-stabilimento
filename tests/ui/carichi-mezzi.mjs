@@ -1,7 +1,8 @@
 /**
  * Configurazione › Carichi e documenti (carichi, pezzo 4, 11/12/2026) su un'anteprima LOCALE con l'archivio VUOTO:
  * due mezzi (uno con l'ATP che scade entro 30 giorni), voce in «Da fare adesso», targa doppia rifiutata con il messaggio
- * del dominio, modifica e disattivazione, impostazioni salvate con una sola operazione carichi.update, i 2 interruttori
+ * del dominio, un terzo mezzo con l'ATP scaduto (chip e voce rossa «niente surgelati»),
+ * modifica e disattivazione, impostazioni salvate con una sola operazione carichi.update, i 2 interruttori
  * (nessun interruttore del freddo o del numero), giorni degli ordini chiusi, spazio dei dati; tipografia, 44 px al tocco,
  * telefono senza scorrimento orizzontale; modalità prova senza richieste /api/. Solo dati inventati («PROVA»).
  * Uso: npm run dev (altro terminale), poi: node tests/ui/carichi-mezzi.mjs http://localhost:5173 [cartella]
@@ -24,6 +25,8 @@ const month = today.slice(0, 7);
 const [y, m] = month.split('-').map(Number);
 const monthEnd = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10).split('-').reverse().join('/');
 const later = `${y + 1}-${String(m).padStart(2, '0')}`;
+const before = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
+const beforeEnd = new Date(Date.UTC(y, m - 1, 0)).toISOString().slice(0, 10).split('-').reverse().join('/');
 
 const browser = await chromium.launch();
 const errors = [];
@@ -96,17 +99,29 @@ vehicles = (await api()).state.vehicles;
 assert.equal(vehicles[0].slots, 7); assert.equal(vehicles[0].active, true);
 log('mezzo modificato (7 posti), disattivato e riattivato');
 
-// 4. «Da fare adesso»: l'ATP del Furgone PROVA 2 scade entro 30 giorni.
+// 4. Un mezzo con l'ATP scaduto (fine del mese scorso): chip rosso nella tabella.
+await addVehicle('Furgone PROVA 4', 'PROVA004', 3, before);
+await dialog().getByRole('button', { name: 'Salva il mezzo' }).click(); await dialog().waitFor({ state: 'detached' });
+await row('Furgone PROVA 4').locator('.chip.red', { hasText: `ATP scaduto il ${beforeEnd}: niente surgelati` }).waitFor();
+log(`mezzo con l’ATP scaduto: chip rosso «ATP scaduto il ${beforeEnd}: niente surgelati»`);
+
+// 5. «Da fare adesso»: ATP scaduto (voce rossa, per prima) e ATP del Furgone PROVA 2 entro 30 giorni (ambra).
 await page.goto(base + '/#overview');
+const expired = page.locator('.queue-item', { hasText: `ATP del Furgone PROVA 4 scaduto il ${beforeEnd}: niente surgelati` });
+await expired.waitFor();
+assert.match(await expired.getAttribute('class'), /\bstop\b/, 'ATP scaduto: voce rossa');
+assert.equal(await expired.getByRole('button', { name: 'Apri i mezzi' }).count(), 1);
+const atpItems = await page.locator('.queue-item', { hasText: /^ATP del / }).allInnerTexts();
+assert.ok(atpItems[0]?.includes('Furgone PROVA 4'), 'la voce dell’ATP scaduto viene prima');
 const item = page.locator('.queue-item', { hasText: `ATP del Furgone PROVA 2: scade il ${monthEnd}` });
 await item.waitFor();
 assert.match(await item.getAttribute('class'), /warn/);
 await page.screenshot({ path: `${out}/da-fare-adesso-desktop.png` });
 await item.getByRole('button', { name: 'Apri i mezzi' }).click();
 await panel().getByRole('heading', { name: 'Carichi e documenti' }).waitFor();
-log(`«Da fare adesso»: «ATP del Furgone PROVA 2: scade il ${monthEnd}» con «Apri i mezzi»`);
+log(`«Da fare adesso»: voce rossa «ATP del Furgone PROVA 4 scaduto il ${beforeEnd}: niente surgelati» e ambra «ATP del Furgone PROVA 2: scade il ${monthEnd}», con «Apri i mezzi»`);
 
-// 5. Impostazioni: i 2 interruttori soli, una sola POST carichi.update con le sole chiavi cambiate.
+// 6. Impostazioni: i 2 interruttori soli, una sola POST carichi.update con le sole chiavi cambiate.
 const switches = panel().getByRole('switch');
 assert.equal(await switches.count(), 2);
 assert.deepEqual(await switches.evaluateAll(els => els.map(e => e.checked)), [false, false], 'interruttori spenti di base');
@@ -142,7 +157,7 @@ assert.equal(await save.isDisabled(), true, 'dopo il salvataggio la bozza ripart
 assert.equal(await panel().getByLabel('Valore di un’EPAL (euro)').inputValue(), '10,97');
 log('impostazioni salvate con una sola carichi.update (6 chiavi, nessuna del freddo o del numero)');
 
-// 6. Tipografia del pannello e della finestra.
+// 7. Tipografia del pannello e della finestra.
 assert.deepEqual(await typography('section.carichi-settings'), [], 'pannello: testo nero, peso 400');
 await panel().getByRole('button', { name: 'Aggiungi un mezzo' }).click(); await dialog().waitFor();
 assert.deepEqual(await typography('.veh-modal'), [], 'finestra: testo nero, peso 400');
@@ -150,7 +165,7 @@ await page.keyboard.press('Escape'); await dialog().waitFor({ state: 'detached' 
 await page.screenshot({ path: `${out}/carichi-desktop.png`, fullPage: true });
 log('tipografia: tutto nero (bianco sui pulsanti pieni), peso 400');
 
-// 7. Telefono 390 × 844 con il tocco: 44 px, niente scorrimento orizzontale.
+// 8. Telefono 390 × 844 con il tocco: 44 px, niente scorrimento orizzontale.
 const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2, locale: 'it-IT', timezoneId: 'Europe/Rome' });
 const mobile = await phone.newPage(); watch(mobile);
 await mobile.goto(base + '/#settings'); await mobile.locator('section.carichi-settings').getByText('Furgone PROVA 2').waitFor();
@@ -166,7 +181,7 @@ await mobile.keyboard.press('Escape');
 await phone.close();
 log('telefono: pulsanti e campi da 44 px, mezzi a schede, niente scorrimento orizzontale');
 
-// 8. Laboratorio: sola lettura (stessa pagina con il ruolo letto dal server simulato).
+// 9. Laboratorio: sola lettura (stessa pagina con il ruolo letto dal server simulato).
 await page.route('**/api/workspace', async route => {
   if (route.request().method() !== 'GET') return route.continue();
   const res = await route.fetch(); const body = await res.json();
@@ -179,7 +194,7 @@ await panel().getByText('Furgone PROVA 2').waitFor();
 await page.unroute('**/api/workspace');
 log('laboratorio: mezzi e impostazioni in sola lettura');
 
-// 9. Modalità prova: spazio non misurato e nessuna richiesta /api/ mentre si aggiunge un mezzo e si salvano le impostazioni.
+// 10. Modalità prova: spazio non misurato e nessuna richiesta /api/ mentre si aggiunge un mezzo e si salvano le impostazioni.
 await page.reload(); await panel().getByRole('heading', { name: 'Carichi e documenti' }).waitFor();
 await page.getByRole('button', { name: 'Attiva la modalità prova' }).click(); await page.locator('.trial-banner').waitFor();
 const versionBefore = (await api()).version;
@@ -196,14 +211,11 @@ await panel().getByRole('button', { name: 'Salva le impostazioni' }).click();
 await page.getByText('solo in prova, nulla salvato').first().waitFor();
 await page.screenshot({ path: `${out}/carichi-prova-desktop.png`, fullPage: true });
 page.off('request', onTrial);
-// Aprendo Configurazione la pagina di sempre legge l'elenco dei dispositivi (GET /api/devices, non di questo pezzo):
-// si conta a parte. Mezzi e impostazioni non fanno nessuna richiesta.
-const ours = trialRequests.filter(r => !/^GET .*\/api\/devices$/.test(r));
-assert.deepEqual(ours, [], 'in prova nessuna richiesta /api/ da mezzi e impostazioni');
-if (trialRequests.length) console.log('  (in prova, richieste della pagina di sempre: ' + trialRequests.join(', ') + ')');
+// In prova nessuna richiesta /api/, nemmeno l'elenco dei dispositivi (GET /api/devices) aprendo Configurazione.
+assert.deepEqual(trialRequests, [], 'in prova nessuna richiesta /api/');
 assert.equal((await api()).version, versionBefore);
 await page.getByRole('button', { name: 'Esci dalla prova' }).first().click();
-log('modalità prova: mezzo e impostazioni solo nel browser, nessuna richiesta /api/');
+log('modalità prova: mezzo e impostazioni solo nel browser, nessuna richiesta /api/ (nemmeno /api/devices)');
 
 await browser.close();
 assert.deepEqual(errors, [], 'nessun errore nella pagina');

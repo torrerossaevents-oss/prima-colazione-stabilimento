@@ -372,12 +372,14 @@ export default function StabilimentoApp() {
         return () => { document.removeEventListener('visibilitychange', visible); window.removeEventListener('online', back); window.removeEventListener('storage', storage); clearInterval(tick); clearInterval(live); };
     }, [reload]);
     const loadDevices = useCallback(async () => { try { const res = await request('/api/devices'); const data = await res.json() as { devices?: DeviceInfo[] }; if (res.ok && data.devices) setDevices(data.devices); } catch { /* status stays unknown */ } }, []);
+    // In prova nessuna chiamata al server (AGENTS.md): l'elenco dei dispositivi non si legge.
+    const inTrial = trial !== null;
     useEffect(() => {
-        if (view !== 'production' && view !== 'settings') return;
+        if (inTrial || (view !== 'production' && view !== 'settings')) return;
         const first = setTimeout(() => { void loadDevices(); }, 0);
         const timer = setInterval(() => { if (document.visibilityState === 'visible') void loadDevices(); }, 30_000);
         return () => { clearTimeout(first); clearInterval(timer); };
-    }, [view, loadDevices]);
+    }, [view, inTrial, loadDevices]);
     useEffect(() => { if (toast) {
         const t = setTimeout(() => setToast(''), 4500);
         return () => clearTimeout(t);

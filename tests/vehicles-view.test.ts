@@ -23,11 +23,13 @@ test('spazio dei dati a parole, con un decimale e senza arrotondare in su', () =
   assert.equal(stateText(0), '0,0 MB su 2 MB');
 });
 
-test('chip dell’ATP con oggi fisso: i 5 casi', () => {
+test('chip dell’ATP con oggi fisso: i 5 casi, entro 30 giorni ambra ed entro 60 blu', () => {
   assert.deepEqual(atpChip({ atpClass: 'FRC', atpExpiry: '2027-03' }, today), { tone: 'green', text: 'ATP FRC valido fino al 03/2027' });
   assert.deepEqual(atpChip({ atpExpiry: '2027-03' }, today), { tone: 'green', text: 'ATP valido fino al 03/2027' });
-  assert.deepEqual(atpChip({ atpClass: 'FRC', atpExpiry: '2027-01' }, today), { tone: 'amber', text: 'ATP: scade fra 51 giorni (31/01/2027)' });
+  assert.deepEqual(atpChip({ atpClass: 'FRC', atpExpiry: '2027-01' }, today), { tone: 'blue', text: 'ATP: scade fra 51 giorni (31/01/2027)' });
   assert.deepEqual(atpChip({ atpClass: 'FRC', atpExpiry: '2026-12' }, today), { tone: 'amber', text: 'ATP: scade fra 20 giorni (31/12/2026)' });
+  assert.deepEqual(atpChip({ atpClass: 'FRC', atpExpiry: '2027-01' }, '2027-01-01'), { tone: 'amber', text: 'ATP: scade fra 30 giorni (31/01/2027)' }, '30 giorni: ancora ambra');
+  assert.deepEqual(atpChip({ atpClass: 'FRC', atpExpiry: '2027-01' }, '2026-12-31'), { tone: 'blue', text: 'ATP: scade fra 31 giorni (31/01/2027)' }, '31 giorni: blu');
   assert.deepEqual(atpChip({ atpClass: 'FRC', atpExpiry: '2026-12' }, '2026-12-30'), { tone: 'amber', text: 'ATP: scade fra 1 giorno (31/12/2026)' });
   assert.deepEqual(atpChip({ atpClass: 'FRC', atpExpiry: '2026-12' }, '2026-12-31'), { tone: 'amber', text: 'ATP: scade oggi (31/12/2026)' });
   assert.deepEqual(atpChip({ atpClass: 'FRC', atpExpiry: '2026-11' }, today), { tone: 'red', text: 'ATP scaduto il 30/11/2026: niente surgelati' });
