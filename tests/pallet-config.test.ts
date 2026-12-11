@@ -243,3 +243,27 @@ test('orderPalletsInfo e shipmentPalletPlan: stesso source e stesso stale su ape
     same(t, tid, 'aperte', [tag, false], `da produrre (${tag})`);
   }
 });
+
+test('pronto ridotto: la finestra «Pedane» usa i cartoni del pronto come la scheda, e le pedane salvate non sono subito da rifare', () => {
+  let s = base();
+  s = order(s, [['101', 18], ['102', 18]]);
+  const id = s.orders.at(-1)!.id;
+  const get = (st: State) => st.orders.find(o => o.id === id)!;
+  // Pronto ridotto: 101 solo 10 su 18 (il pronto ha 28 cartoni, le righe aperte ancora 36).
+  const lines = get(s).lines.map(l => l.lotId === lotId(s, '261201') ? { lotId: l.lotId, quantity: 10, reason: 'mancano' as const } : { lotId: l.lotId, quantity: l.quantity });
+  const reduced = act(s, { type: 'order.prepare', orderId: id, lines });
+  assert.equal(get(reduced).status, 'prepared');
+  const need = orderPalletNeed(reduced, get(reduced));
+  assert.deepEqual([...need].map(([, n]) => [n.code, n.cartons]), [['101', 10], ['102', 18]], 'il bisogno è quello del pronto, non delle righe aperte');
+  const card = orderPalletsInfo(reduced, get(reduced));
+  assert.deepEqual(proposeOrderPallets(reduced, need), card.pallets, 'la finestra propone le stesse pedane della scheda');
+  // Salvate dalla finestra: il server le accetta con la stessa regola e la scheda le usa, senza «da rifare».
+  const saved = act(reduced, { type: 'order.pallets', orderId: id, pallets: proposeOrderPallets(reduced, need) });
+  const after = orderPalletsInfo(saved, get(saved));
+  assert.deepEqual([after.source, after.stale], ['scelte', false]);
+  assert.equal(shipmentPalletPlan(saved, get(saved), itemsOfOrder(saved, get(saved), 'pronto')).source, 'scelte', 'anche l’uscita le usa');
+  // Le pedane delle righe aperte (36 cartoni) su un pronto da 28 sono rifiutate.
+  assert.throws(() => act(reduced, { type: 'order.pallets', orderId: id, pallets: [p(reduced, ['101', 18], ['102', 18])] }), /in più dell'ordine/);
+  // Prima del pronto il bisogno resta quello delle righe aperte.
+  assert.deepEqual([...orderPalletNeed(s, get(s))].map(([, n]) => n.cartons), [18, 18]);
+});

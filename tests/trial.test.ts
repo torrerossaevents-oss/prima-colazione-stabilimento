@@ -53,3 +53,21 @@ test('lettura dell’archivio di prova salvato: valido ripreso, illeggibile rico
   assert.notDeepEqual(readTrialState(JSON.stringify(state), tomorrow), state, 'una prova del giorno prima viene rigenerata con date attuali');
   assert.equal(activeSession(readTrialState(JSON.stringify(state), tomorrow))!.day, '2026-11-15');
 });
+
+test('calendario della prova: ordini arrivati in giorni diversi, consegne sparse nel mese su tutti e due i furgoni', () => {
+  for (const moment of moments) {
+    const now = new Date(moment); const state = buildTrialState(now); const today = todayRome(now);
+    const dated = state.orders.filter(o => o.date && o.status !== 'cancelled');
+    const days = new Set(dated.map(o => o.plan?.day ?? o.date));
+    assert.ok(days.size >= 10, `consegne in almeno 10 giorni diversi (${moment}: ${days.size})`);
+    assert.ok([...days].some(d => d! > addDays(today, 15)), 'consegne anche fra più di due settimane');
+    assert.ok(dated.some(o => o.status !== 'dispatched' && o.date! < today), 'un ordine in ritardo');
+    assert.ok([...days].every(d => new Date(d + 'T12:00:00Z').getUTCDay() !== 0 || d === today), 'niente consegne di domenica');
+    const vans = new Set(state.orders.map(o => o.plan?.vehicleId).filter(Boolean));
+    assert.equal(vans.size, 2, 'tutti e due i furgoni nel piano');
+    const arrived = new Set(state.orders.filter(o => o.createdAt).map(o => todayRome(o.createdAt!)));
+    assert.ok(arrived.size >= 6, `ordini arrivati in almeno 6 giorni (${arrived.size})`);
+    assert.ok(state.orders.every(o => o.id.startsWith('prova-')), 'identificativi della prova');
+    assert.ok(state.orders.every(o => o.customer.includes('PROVA')), 'solo clienti PROVA');
+  }
+});

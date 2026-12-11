@@ -209,12 +209,13 @@ function RescheduleDialog({ state, order, today, busy, disabled, error, onAction
   const ref = useRef<HTMLElement>(null);
   const titleId = useId().replace(/:/g, '');
   const current = deliveryDayOf(order);
-  const action = useMemo<Action>(() => ({ type: 'order.reschedule', orderId: order.id, day, ...(reason.trim() ? { reason: reason.trim() } : {}) }), [order.id, day, reason]);
   // Le stesse regole del server (lib/domain.ts) sullo stato della pagina: il messaggio è quello che darebbe il salvataggio.
+  // La prova usa l'azione senza motivo, così non riparte a ogni lettera scritta (il motivo è limitato a 300 caratteri dal campo).
   const problem = useMemo(() => {
     if (!day) return '';
-    try { applyAction(state, action, { now: today + 'T11:00:00.000Z', id: () => 'prova-spostamento' }); return ''; } catch (e) { return e instanceof Error ? e.message : 'Operazione non valida.'; }
-  }, [state, action, day, today]);
+    const check: Action = { type: 'order.reschedule', orderId: order.id, day };
+    try { applyAction(state, check, { now: today + 'T11:00:00.000Z', id: () => 'prova-spostamento' }); return ''; } catch (e) { return e instanceof Error ? e.message : 'Operazione non valida.'; }
+  }, [state, order.id, day, today]);
   const warnings = useMemo(() => day && !problem ? rescheduleWarnings(state, order.id, day, today) : [], [state, order.id, day, today, problem]);
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
@@ -224,6 +225,7 @@ function RescheduleDialog({ state, order, today, busy, disabled, error, onAction
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (busy || disabled || !day || problem) return;
+    const action: Action = { type: 'order.reschedule', orderId: order.id, day, ...(reason.trim() ? { reason: reason.trim() } : {}) };
     if (await onAction(action, `Consegna spostata a ${dayFullText(day)}.`)) onClose();
   }
   return <div className="modal-backdrop" onClick={e => { if (e.target === e.currentTarget && !busy) onClose(); }}>

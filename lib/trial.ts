@@ -80,6 +80,26 @@ const plans: Run[][] = [
 ];
 const operators = ['Operatore PROVA A', 'Operatore PROVA B'];
 
+/**
+ * Ordini sparsi nel mese per il calendario (carichi, dal 11/12/2026): arrivano nei giorni della settimana di prova e si
+ * consegnano da 2 giorni prima di oggi (in ritardo) a 23 giorni dopo; la domenica passa al lunedì. Mezzo 1 o 2 = piano
+ * di carico su quel furgone; senza mezzo = data soltanto. Quantità piccole, per non togliere merce agli ordini di oggi.
+ */
+type CalendarOrder = [arrives: number, delivery: number, customer: string, lines: [code: string, quantity: number][], van?: 1 | 2];
+const calendarOrders: CalendarOrder[] = [
+  [0, 2, '9002', [['00123', 8], ['00215', 6]], 1],
+  [1, 4, '9001', [['00210', 6]], 2],
+  [1, 6, '9003', [['00131', 5]]],
+  [2, 8, '9002', [['00124', 10], ['00131', 4]], 1],
+  [2, -2, '9001', [['00123', 5]]],
+  [3, 11, '9001', [['00215', 8]], 1],
+  [4, 13, '9003', [['00210', 5], ['00123', 4]]],
+  [4, 16, '9002', [['00123', 12]], 2],
+  [5, 19, '9001', [['00124', 6]]],
+  [5, 23, '9002', [['00131', 6], ['00215', 4]], 1],
+];
+const notSunday = (day: string) => new Date(day + 'T12:00:00Z').getUTCDay() === 0 ? addDays(day, 1) : day;
+
 export function buildTrialState(now: Date = new Date()): State {
   const today = todayRome(now);
   const nowMinutes = Math.floor((now.getTime() - Date.parse(romeDayStart(today))) / 60_000);
@@ -135,6 +155,16 @@ export function buildTrialState(now: Date = new Date()): State {
     }
     // Ordine aperto di un cliente che ritira (a suo carico): niente indirizzo e niente data consigliata (facoltativa).
     if (d === 5) run({ type: 'order.create', order: { customerId: state.customers!.find(c => c.code === '9003')!.id, delivery: 'ritira', lines: [{ lotId: lotOf('00124', 10).id, quantity: 10 }] } }, at(day, 950));
+    // Ordini del calendario arrivati oggi (giorno d), dopo le altre operazioni del giorno.
+    calendarOrders.filter(([arrives]) => arrives === d).forEach(([, offset, code, lines, van], k) => {
+      const customer = state.customers!.find(c => c.code === code)!;
+      const date = notSunday(addDays(today, offset));
+      run({ type: 'order.create', order: { customerId: customer.id, delivery: customer.delivery ?? 'noi', ...(customer.delivery === 'ritira' ? {} : { deliveryAddressId: customer.addresses[0].id }), date, waitAll: false, lines: lines.map(([c, quantity]) => ({ productId: pid(c), quantity })) } }, at(day, 1040 + k * 10));
+      if (!van) return;
+      const vehicle = state.vehicles!.find(v => v.name === `Furgone PROVA ${van}`)!;
+      const stop = state.orders.filter(o => o.plan?.day === date && o.plan.vehicleId === vehicle.id).length + 1;
+      run({ type: 'load.plan', day: date, entries: [{ orderId: state.orders.at(-1)!.id, vehicleId: vehicle.id, stop }] }, at(day, 1045 + k * 10));
+    });
   }
 
   // Today: one closed run if the morning has passed, then an open one to advance with the simulated counter.

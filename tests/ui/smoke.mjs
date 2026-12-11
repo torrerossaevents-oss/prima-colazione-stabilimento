@@ -402,7 +402,8 @@ log('anagrafica clienti: nuovo cliente con errore corretto senza perdere i dati,
   assert.equal(await d.getByLabel('Indirizzo scritto a mano').count(), 0, 'indirizzo del cliente scelto: niente campo a mano');
   await d.getByRole('button', { name: 'Conferma e prenota' }).click(); await d.waitFor({ state: 'detached' });
   await page.getByText('Ordine prenotato · la consegniamo noi · 9001/1 · Bar Centrale PROVA').first().waitFor();
-  const orderCard = page.locator('article.oc').filter({ hasText: '9001 · Bar Centrale PROVA' }).filter({ hasText: 'Segna pronto' });
+  // La prova ha anche altri ordini del bar con una data (calendario): il nuovo è quello senza data.
+  const orderCard = page.locator('article.oc').filter({ hasText: '9001 · Bar Centrale PROVA' }).filter({ hasText: 'Segna pronto' }).filter({ hasText: 'Senza data' });
   await orderCard.getByText('La consegniamo noi: Via Roma 1 (prova)').waitFor();
   await orderCard.getByText('Senza data').first().waitFor();
   assert.ok((await trialState()).orders.some(o => o.customerCode === '9001' && o.customer === 'Bar Centrale PROVA' && o.delivery === 'noi' && o.deliveryAddress === 'Via Roma 1 (prova)' && o.status === 'reserved'), 'ordine di prova salvato con cliente, consegna e indirizzo');

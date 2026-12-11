@@ -2227,17 +2227,22 @@ function palletCartonsOf(p:Pick<Product,'unit'|'unitsPerBox'>,quantity:number):{
 const palletCodeKey=(v:string)=>v.replace(/\s+/g,'').toUpperCase();
 /**
  * Cartoni ancora da spedire per articolo: righe aperte (richiesto − partito) e da produrre, riga per riga con la regola di
- * cartonsOf (in un cartone c'è un lotto solo). Gli sciolti fuori cartone non vanno sulle pedane: la finestra li avvisa.
+ * cartonsOf (in un cartone c'è un lotto solo). Con il pronto contano le righe del pronto, senza da produrre: è la regola di
+ * orderPalletsInfo e dell'uscita (lib/pallet-config.ts), così le pedane salvate su un pronto ridotto non sono da rifare.
+ * Gli sciolti fuori cartone non vanno sulle pedane: la finestra li avvisa.
  */
-export function orderPalletNeed(state:Pick<State,'products'|'lots'>,order:Pick<Order,'lines'|'toProduce'>):OrderPalletNeed{
+export function orderPalletNeed(state:Pick<State,'products'|'lots'>,order:Pick<Order,'lines'|'toProduce'>&Partial<Pick<Order,'status'|'prepared'>>):OrderPalletNeed{
  const products=new Map(state.products.map(p=>[p.id,p]));const lots=new Map(state.lots.map(l=>[l.id,l]));
  const sums=new Map<string,{code:string;cartons:number;loose:number}>();
  const add=(productId:string|undefined,quantity:number)=>{
   const p=productId?products.get(productId):undefined;if(!p||!(quantity>0))return;
   const c=palletCartonsOf(p,quantity);const row=sums.get(p.id)??{code:p.code,cartons:0,loose:0};row.cartons+=c.cartons;row.loose+=c.loose;sums.set(p.id,row);
  };
- for(const l of order.lines??[])add(lots.get(l.lotId)?.productId,l.quantity-l.shipped);
- for(const x of order.toProduce??[])add(x.productId,x.quantity);
+ if(order.status==='prepared'&&order.prepared)for(const l of order.prepared.lines)add(lots.get(l.lotId)?.productId,l.quantity);
+ else{
+  for(const l of order.lines??[])add(lots.get(l.lotId)?.productId,l.quantity-l.shipped);
+  for(const x of order.toProduce??[])add(x.productId,x.quantity);
+ }
  return new Map([...sums].sort((a,b)=>a[1].code.localeCompare(b[1].code)));
 }
 /**

@@ -311,7 +311,10 @@ for (const engine of ['sqlite', 'd1'] as const) {
         { type: 'epal.adjust', customerId: 'c1', delta: 2, kind: 'rettifica', reason: 'Prova', responsible: 'Ufficio PROVA' },
         { type: 'order.docFix', orderId: 'o1', n: 1, doc: { kind: 'DDT', number: '128', date: '2026-12-11' }, reason: 'Prova', responsible: 'Ufficio PROVA' },
       ]) assert.deepEqual(await post(lab, action), { status: 403, code: 'forbidden' }, action.type);
-      assert.equal((await post(lab, { type: 'epal.return', customerId: 'c1', quantity: 1 })).status, 422, 'EPAL rese: permesso al laboratorio (regola del pezzo 2 non ancora attiva)');
+      // EPAL rese: il laboratorio passa il controllo dei permessi; la regola del pezzo 2 risponde 422 perché il cliente c1 non c'è.
+      const epal = await post(lab, { type: 'epal.return', customerId: 'c1', quantity: 1 });
+      assert.equal(epal.status, 422, 'EPAL rese: permesso al laboratorio, cliente inesistente rifiutato dalla regola');
+      assert.notEqual(epal.code, 'forbidden', 'EPAL rese: non è un rifiuto per permessi');
       assert.equal((await post('ufficio@esempio.it', { type: 'vehicle.add', vehicle: { name: 'Furgone PROVA', plate: 'PROVA01', slots: 8 } })).status, 200, 'l’amministrazione aggiunge il mezzo');
     } finally { globalThis.fetch = original; await t.close(); }
   });
