@@ -697,32 +697,22 @@ Pubblicazione solo dopo il primo giorno di produzione con d2c993d (mercoledì 09
 
 - **Cosa cambia:** la pagina Linea (iPad e PC del reparto) ha una fascia fissa in alto con gli avvisi del ponte. Con il ponte 1.4.6 se ne accendono due:
   - aggancio: ambra all'avvio, rosso dopo 30 s, poi una riga verde per 2 minuti;
-  - numero fermo: dopo 10 minuti.
+  - numero fermo: dopo 10 minuti, «Il numero non sale da N min. Se la linea gira, o hai premuto CHIUDI e non si chiude, guarda le fotocellule.».
   Ogni avviso ha «Perché?» e «Ho visto»; un valore nuovo lo riapre.
+- **Attesa della rilettura:** quando il ponte lascia la lavorazione aperta qui (per esempio con il CHIUDI dal pulsante), l'avviso d'aggancio aspetta che la pagina rilegga le lavorazioni, al massimo 10 s (`ALERT_LIMITS.rereadMaxMs`): niente lampo a ogni chiusura dal pulsante.
 - **G6-3 (decisione di Teo dell'11/12/2026):** dopo una chiusura a mano di una lavorazione con le fotocellule, finché il ponte la segue ancora, la schermata di avvio mostra in ambra «La lavorazione appena chiusa a mano è ancora seguita dal ponte. Aspetta qualche secondo prima di avviare la prossima.».
   - Compare solo con un segnale fresco (meno di 30 s).
   - Non compare mai dopo una chiusura dal pulsante.
   - Non blocca «Avvia produzione».
 - **Ponte nuovo (G1-4):** CHIUDI in attesa, cartoni senza lavorazione, fotocellula coperta, riquadro delle fotocellule e passaggi non contati (ANOM) nell'ultima chiusura sono pronti. Restano spenti finché il ponte non li dichiara (`capabilities`).
 - **Orologio:** la pagina usa solo ore del server. Le ore del ponte nuovo arrivano già corrette (contratto 1.2, «Orologio»); `clockSkewMs` non si usa. Un'ora di un altro giorno porta la data.
+  - Il tempo passato dall'ultima lettura si misura con un orologio che non torna indietro (`performance.now()`), mai con l'orologio dell'iPad o del PC: un orologio che salta non sposta gli avvisi.
+  - Mentre la pagina è nascosta (coperta del tutto da un'altra finestra, browser ridotto a icona, standby) il dato non invecchia. Al ritorno sulla pagina l'ultima lettura non vale più finché non ne arriva una nuova: niente avvisi sul dato vecchio e nessun numero vecchio mostrato come attuale. «Perché?» resta aperto; «Ho visto» non si perde. Sulla schermata di avvio «Il ponte non risponde» resta com'era fino alla lettura nuova; senza lettura compare dopo 10–15 s.
 - **Quando non compaiono:** ponte muto, LOGO! non raggiungibile (niente numero fermo, fotocellule o CHIUDI), senza contapezzi. La pagina Linea non ha la modalità prova; il modulo comunque non dà avvisi in prova.
 - **Soglie e frasi:** solo in `lib/line-alerts.ts` (`ALERT_LIMITS`). Guida: `docs/APP-LINEA-IPAD.md`, «Avvisi».
 - **Lettura dal vivo a riposo:** ogni 3 s solo mentre c'è un avviso che può cambiare presto, altrimenti ogni 10 s come prima. L'ambra «da correggere» dei cartoni senza lavorazione resta a 10 s.
 - **Il ponte non cambia:** resta la 1.4.6. Nessuna migrazione, nessuna modifica a `lib/domain.ts`.
-- **Prove:** `tests/line-alerts.test.ts`, `tests/ui/linea-avvisi.mjs`, pagina Linea in `tests/ui/overlap.mjs`.
-
-## Linea G3-1: parole vere sull'etichetta (11/12/2026, non ancora pubblicata)
-
-- **Cosa cambia:** la coda di Windows dice solo che i dati sono usciti dal PC, non che l'etichetta è uscita dalla Zebra. Un'etichetta mandata alla Zebra non è mai verde né «Pronta»: il riquadro «Etichettatrice» e la riga dell'etichetta, azzurra, dicono «Ultimo invio alla Zebra alle hh:mm: guarda l'applicatore».
-- **Nome del riquadro:** «Ultima etichetta» diventa «Ultimo invio alla Zebra», anche nelle due frasi del ponte 1.4.6 che lo citano. «Ultima etichetta» resta libero per G4. Fino al ponte nuovo `STATO-PONTE.cmd` e i documenti del pacchetto del ponte (`ETICHETTE-ZEBRA.md`, `CONTRATTO-PONTE.md`) dicono ancora «Ultima etichetta»: è lo stesso riquadro.
-- **Tolta dalla coda** («NON RAGGIUNGIBILE»): riquadro e riga dicono «non partita: guarda l'applicatore; se manca, stampala da ZebraDesigner», in rosso, senza ripetere «NON stampata» come se fosse certo. «Etichettatrice» mostra la risposta del ponte senza «NON stampata». Le azioni di oggi non cambiano.
-- **Prova finale E5, passo 9:** la guida del pacchetto del ponte cita le parole di prima. Tabella vecchio → nuovo in `docs/APP-LINEA-IPAD.md` («Prova finale E5, passo 9»), da confermare dal PC reparto; la guida si aggiorna con il pacchetto del ponte nuovo.
-- **Da decidere (PC reparto):**
-  - con il ponte in anteprima sul PC il riquadro «Etichettatrice» dice ancora «Pronta (solo anteprima, nessun invio)», in verde: in anteprima niente va alla Zebra;
-  - dopo «tolta dalla coda», al controllo di stato seguente, «Etichettatrice» mostra la frase del ponte «L’ultima etichetta non è stata stampata (vedi «Ultimo invio alla Zebra»)…», come chiesto, ma dice «non è stata stampata» come se fosse certo;
-  - «NON PRONTA: tolte dalla coda … etichette del ponte rimaste da un invio interrotto, non stampate…» (controllo di stato dopo un invio interrotto) resta come lo scrive il ponte.
-- **Il ponte non cambia:** resta la 1.4.6. Nessuna migrazione, nessuna modifica a `lib/domain.ts`.
-- **Prove:** `tests/label-line.test.ts`, `tests/ui/linea.mjs`.
+- **Prove:** `tests/line-alerts.test.ts` (anche orologio della pagina spostato di un'ora e ritorno sulla pagina), `tests/ui/linea-avvisi.mjs` (anche tetto dell'attesa, lampi in quattro chiusure dal pulsante, ritorno sulla pagina, misure dello spostamento quando sparisce il promemoria), pagina Linea in `tests/ui/overlap.mjs` (anche gli avvisi del ponte 1.4.6 e il promemoria).
 
 ## Prossimo passo
 
@@ -730,6 +720,5 @@ Pubblicazione solo dopo il primo giorno di produzione con d2c993d (mercoledì 09
    - Prima del passo 2: impronta SHA-256 dello ZIP (`(Get-FileHash -Algorithm SHA256 -LiteralPath <ZIP>).Hash`) uguale a quella scritta qui (se no STOP), e ultima «Pubblica su Cloudflare» riuscita partita dal main 067eb2f o successivo.
    - Prima del passo 9: gestionale pubblicato («Pubblica su Cloudflare» riuscita) dal main 3b221e3 o successivo (unione della PR 41), dopo «Controlli» verde sullo stesso commit; `tests/ui/smoke.mjs` e `tests/ui/linea.mjs` girati su a8753c4, che ha lo stesso contenuto di 3b221e3 (commit e ultima riga nel commento della PR 41). Pubblicando un main successivo: «Controlli» verde, smoke.mjs e linea.mjs su quel commit, con commit e ultima riga nel commento della PR.
    - L'impronta dello ZIP si scrive solo qui: un file dello ZIP non può contenere quella dello ZIP. Una versione nuova, verificata dal PC, cambia l'impronta qui.
-   - Con G3-1 pubblicato la pagina Linea usa parole nuove per gli stessi esiti del passo 9: tabella in `docs/APP-LINEA-IPAD.md`, «Prova finale E5, passo 9».
 2. Poi, se Teo lo conferma, solo ciò che è ancora aperto (F12): indirizzi del LOGO! e dell'etichettatrice prenotati nel router; catalogo dall'Excel del gestionale contabile.
 3. Nuove pubblicazioni: Actions → «Pubblica su Cloudflare» → Run workflow dal `main`, dopo «Controlli» verde sullo stesso commit e dopo un backup. **Subito dopo la pubblicazione, ricaricare tutte le pagine aperte (PC ufficio, iPad linea, telefoni).** Dalla versione con il controllo della versione (PR 51) una pagina non ricaricata mostra «Pagina non aggiornata: ricarica (F5)» e non salva; le pagine aperte prima di quella pubblicazione non hanno ancora il controllo, quindi la prima volta vanno ricaricate a mano. Finché l'ambiente «cloudflare» in GitHub non ammette solo `main` (F19), il limite al ramo sta solo nel file del flusso del ramo scelto.

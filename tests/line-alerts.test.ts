@@ -5,8 +5,8 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ALERT_LIMITS, MANUAL_CLOSE_TEXT, alertStatus, lastCloseDetails, lineAlerts, manualCloseOf, sensorCells, type AlertInput } from '../lib/line-alerts.ts';
-import { HOOK_WAIT_TEXT, liveMessage, type Live } from '../lib/live.ts';
+import { ALERT_LIMITS, MANUAL_CLOSE_TEXT, alertStatus, lastCloseDetails, lineAlerts, manualCloseOf, sensorCells, serverNowOf, type AlertInput } from '../lib/line-alerts.ts';
+import { bridgeStatus, HOOK_WAIT_TEXT, liveMessage, liveView, type Live } from '../lib/live.ts';
 
 const T = (rome: string) => Date.parse(`2026-12-05T${rome}+01:00`); // ora di Roma del 05/12 (inverno: UTC+1)
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -17,8 +17,8 @@ const liveAt = (now: number, over: Partial<Live> = {}): Live => ({ lastSeenAt: i
 const run = (now: number, over: Partial<Live> = {}, input: Partial<AlertInput> = {}) => lineAlerts({ live: liveAt(now, over), serverNow: now, session, devicesEnabled: true, ...input });
 const kinds = (v: ReturnType<typeof lineAlerts>) => v.alerts.map(a => `${a.kind}:${a.tone}`);
 
-test('soglie in un solo punto: 30 s, 2 min, 10 min, 60 s', () => {
-  assert.deepEqual({ ...ALERT_LIMITS }, { hookRedMs: 30_000, hookOkMs: 120_000, stalledMs: 600_000, closeRedMs: 60_000, sensorMs: 120_000, unattributedRedMs: 600_000, unattributedMax: 1_000 });
+test('soglie in un solo punto: 30 s, 2 min, 10 min, 60 s, attesa della rilettura al massimo 10 s', () => {
+  assert.deepEqual({ ...ALERT_LIMITS }, { hookRedMs: 30_000, hookOkMs: 120_000, stalledMs: 600_000, closeRedMs: 60_000, sensorMs: 120_000, unattributedRedMs: 600_000, unattributedMax: 1_000, rereadMaxMs: 10_000 });
 });
 
 test('riga di stato: con il ponte 1.4.6 aggancio e numero fermo, mai «non attivi» per tutti', () => {
@@ -110,7 +110,8 @@ test('numero fermo (N2): 10 minuti dal più tardi fra aggancio e ultimo cambio, 
   assert.deepEqual(kinds(run(hooked + 599_999, never)), []);
   const stalled = run(hooked + 600_000, never);
   assert.deepEqual(kinds(stalled), ['stalled:amber']);
-  assert.equal(stalled.alerts[0].text, 'Il numero non sale da 10 min. Se la linea gira, una fotocellula può essere coperta: guarda le fotocellule.');
+  assert.equal(stalled.alerts[0].text, 'Il numero non sale da 10 min. Se la linea gira, o hai premuto CHIUDI e non si chiude, guarda le fotocellule.');
+  assert.equal(stalled.alerts[0].why, 'Il numero dei cartoni è fermo. In una pausa è normale. Se la linea gira, i cartoni non vengono contati: di solito è una fotocellula coperta o spostata. Dopo il CHIUDI la lavorazione si chiude solo quando le due fotocellule sono libere.');
   assert.equal(stalled.fastPoll, true);
   const later = run(hooked + 750_000, never);
   assert.match(later.alerts[0].text, /da 12 min/);
@@ -131,6 +132,18 @@ test('numero fermo (N2): 10 minuti dal più tardi fra aggancio e ultimo cambio, 
   // LOGO! non raggiungibile o ponte non agganciato: niente numero fermo.
   assert.deepEqual(kinds(run(hooked + 900_000, { ...never, plcReachable: false })), []);
   assert.deepEqual(kinds(run(hooked + 900_000, { ...never, lastSeenAt: iso(hooked + 860_000) })), [], 'dato vecchio');
+});
+
+test('numero fermo con il ponte 1.4.6 dopo un CHIUDI che non si chiude: una frase sola per tutti i casi, anche con closePending senza capability', () => {
+  // Il ponte 1.4.6 non dichiara capabilities: CHIUDI in attesa resta spento anche se il campo arriva, e il numero fermo è
+  // l'unico avviso (il 05/12 è durato 61 minuti). La frase vale a linea che gira e a linea ferma dopo il CHIUDI.
+  const hooked = T('09:30:10');
+  const v = run(hooked + 600_000, { hookedAt: iso(hooked), cartonsChangedAt: iso(hooked), closePending: { requestValue: 7, since: iso(hooked + 300_000), sessionId: session.id, sensors: { a: true, b: false } } });
+  assert.deepEqual(kinds(v), ['stalled:amber']);
+  assert.match(v.alerts[0].text, /^Il numero non sale da 10 min\. /);
+  assert.match(v.alerts[0].text, /hai premuto CHIUDI e non si chiude/);
+  assert.match(v.alerts[0].why, /In una pausa è normale\./);
+  assert.match(v.alerts[0].why, /Dopo il CHIUDI la lavorazione si chiude solo quando le due fotocellule sono libere\./);
 });
 
 test('stima del 05/12: con l’ultimo cartone contato fra le 09:55 e le 10:05, N2 compare fra le 10:05 e le 10:15, prima del CHIUDI delle 10:19', () => {
@@ -266,9 +279,10 @@ test('riquadro «Fotocellule» e scheda «Ultima chiusura»: solo con la capabil
   assert.equal(lastCloseDetails(liveAt(now, { lastClose, capabilities: ['lastClose'] }), 'sess-altra'), null, 'solo con lo stesso sessionId');
 });
 
-test('orologio del ponte spostato indietro: le ore del ponte nuovo sono già in ora del server, clockSkewMs non cambia niente', () => {
+test('orologio del ponte spostato indietro: le ore del ponte nuovo sono già in ora del server, clockSkewMs e `at` non cambiano niente', () => {
   // Il PC del reparto è un'ora indietro. Il ponte nuovo manda le ore già corrette sul serverTime (contratto 1.2,
   // «Orologio») e clockSkewMs = −1 h solo per la diagnosi: avvisi, colori, testi e riquadro uguali a quelli senza scarto.
+  // Anche `at`, l'ora del ponte 1.4.6 (del suo orologio), è spostata: non si usa mai per un'età.
   const since = T('10:19:00');
   const fields = { closePending: { requestValue: 7, since: iso(since), sessionId: session.id, sensors: { a: true, b: false } },
     sensors: { a: { covered: true, since: iso(since) }, b: { covered: false, since: iso(T('10:18:00')) } },
@@ -277,16 +291,86 @@ test('orologio del ponte spostato indietro: le ore del ponte nuovo sono già in 
   for (const skew of [-3_600_000, -40_000, 40_000]) {
     for (const now of [since + 59_000, since + 60_000, since + 120_000, T('10:26:00')]) {
       const plain = run(now, { ...fields, capabilities: caps });
-      const skewed = run(now, { ...fields, capabilities: [...caps, 'clockSkew'], clockSkewMs: skew });
+      const skewed = run(now, { ...fields, capabilities: [...caps, 'clockSkew'], clockSkewMs: skew, at: iso(now - 2_000 + skew) });
       assert.deepEqual(skewed.alerts, plain.alerts, `scarto ${skew} ms alle ${iso(now)}`);
     }
-    assert.deepEqual(sensorCells(liveAt(since + 60_000, { ...fields, capabilities: [...caps, 'clockSkew'], clockSkewMs: skew }), since + 60_000), sensorCells(liveAt(since + 60_000, { ...fields, capabilities: caps }), since + 60_000));
+    assert.deepEqual(sensorCells(liveAt(since + 60_000, { ...fields, capabilities: [...caps, 'clockSkew'], clockSkewMs: skew, at: iso(since + 58_000 + skew) }), since + 60_000), sensorCells(liveAt(since + 60_000, { ...fields, capabilities: caps }), since + 60_000));
   }
   // Con lo scarto di −1 h: ambra a 59 s, rosso a 60 s, come senza scarto; nessun avviso spostato di un'ora.
-  assert.deepEqual(kinds(run(since + 59_000, { ...fields, capabilities: [...caps, 'clockSkew'], clockSkewMs: -3_600_000 })), ['unattributed:red', 'closePending:amber']);
-  const red = run(since + 60_000, { ...fields, capabilities: [...caps, 'clockSkew'], clockSkewMs: -3_600_000 });
+  assert.deepEqual(kinds(run(since + 59_000, { ...fields, capabilities: [...caps, 'clockSkew'], clockSkewMs: -3_600_000, at: iso(since + 57_000 - 3_600_000) })), ['unattributed:red', 'closePending:amber']);
+  const red = run(since + 60_000, { ...fields, capabilities: [...caps, 'clockSkew'], clockSkewMs: -3_600_000, at: iso(since + 58_000 - 3_600_000) });
   assert.deepEqual(kinds(red), ['closePending:red', 'unattributed:red']);
   assert.equal(red.alerts[0].text, 'CHIUDI premuto alle 10:19, la lavorazione non si è ancora chiusa. Guarda la fotocellula A: deve essere libera.');
+  // Ponte 1.4.6 con l'orologio un'ora indietro (`at` −1 h): aggancio, riga verde e numero fermo come senza scarto.
+  for (const [now, over] of [[T('09:30:20'), { sessionId: null, hookedAt: null, cartonsChangedAt: iso(T('08:00:00')) }], [T('09:31:00'), {}], [T('09:41:00'), { hookedAt: iso(T('09:30:10')), cartonsChangedAt: iso(T('09:30:10')) }]] as const) {
+    assert.deepEqual(run(now, { ...over, at: iso(now - 2_000 - 3_600_000) }).alerts, run(now, over).alerts, `ponte 1.4.6 alle ${iso(now)}`);
+  }
+});
+
+test('orologio della pagina spostato di +1 h o −1 h fra due letture: stessi avvisi, stessi colori, nessun «Ponte non risponde» finto', t => {
+  // Il tempo passato dall'ultima lettura si misura con l'orologio che non torna indietro della pagina (performance.now(),
+  // qui `mono`), mai come differenza di Date.now(): qui Date.now() della pagina salta di un'ora fra le due letture.
+  // Lavorazione avviata alle 09:30 e ponte non ancora agganciato: ambra, rosso dopo 30 s. Dopo la seconda lettura la
+  // pagina non legge più: «Ponte non risponde» compare solo quando l'ultimo segnale ha davvero più di 30 s.
+  const start = T('09:30:00');
+  const notHooked = { sessionId: null, hookedAt: null, cartonsChangedAt: iso(T('08:00:00')) };
+  const page = (jump: number) => {
+    let wall = Date.parse('2026-12-05T08:30:10.000Z');
+    const clock = t.mock.method(Date, 'now', () => wall);
+    try {
+      const steps: string[] = [];
+      let mark: { at: number; mono: number } | null = null;
+      let read = { serverTime: '', receivedAt: 0 }, live: Live | null = null;
+      const show = (monoNow: number) => {
+        const serverNow = serverNowOf(read, mark, null, monoNow);
+        const serverTime = serverNow === null ? null : iso(serverNow);
+        const k = kinds(lineAlerts({ live, serverNow, session, devicesEnabled: true }));
+        steps.push(`${k.join(',') || '-'}|${bridgeStatus(live, serverTime, session.id).silent ? 'non risponde' : 'risponde'}|${liveView(live, serverTime, session.id).state}`);
+      };
+      const arrive = (server: number, mono: number) => {
+        read = { serverTime: iso(server), receivedAt: Date.now() }; live = liveAt(server, notHooked);
+        show(mono); // nel giro in cui arriva, la lettura è appena arrivata
+        mark = { at: read.receivedAt, mono };
+      };
+      arrive(start + 10_000, 1_000);
+      show(2_000);
+      wall += 3_000 + jump; // l'orologio della pagina salta
+      arrive(start + 13_000, 4_000);
+      for (const mono of [9_000, 24_000, 30_000, 36_000]) show(mono);
+      return steps;
+    } finally { clock.mock.restore(); }
+  };
+  const expected = ['hook:amber|risponde|waiting', 'hook:amber|risponde|waiting', 'hook:amber|risponde|waiting', 'hook:amber|risponde|waiting',
+    'hook:red|risponde|waiting', 'hook:red|risponde|waiting', '-|non risponde|stale'];
+  assert.deepEqual(page(0), expected);
+  assert.deepEqual(page(3_600_000), expected, 'orologio della pagina +1 h');
+  assert.deepEqual(page(-3_600_000), expected, 'orologio della pagina −1 h');
+  // Il tempo passato non è mai negativo: un giro registrato prima della lettura non toglie niente.
+  assert.equal(serverNowOf({ serverTime: iso(start), receivedAt: 5 }, { at: 5, mono: 9_000 }, null, 8_000), start);
+  assert.equal(serverNowOf({ serverTime: 'non valida', receivedAt: 5 }, null, null, 8_000), null);
+  assert.equal(serverNowOf({ serverTime: iso(start), receivedAt: null }, null, null, 8_000), null);
+});
+
+test('ritorno sulla pagina (standby dell’iPad): l’ultima lettura non vale più finché non ne arriva una nuova, come all’apertura', () => {
+  // Mentre l'iPad dorme performance.now() può non andare avanti: al ritorno la pagina non sa quanto tempo è passato.
+  const now = T('10:00:00');
+  const read = { serverTime: iso(now), receivedAt: 1_000_000 };
+  const mark = { at: read.receivedAt, mono: 500 };
+  const live = liveAt(now, { hookedAt: iso(now - 11 * 60_000), cartonsChangedAt: iso(now - 11 * 60_000) });
+  assert.equal(serverNowOf(read, mark, null, 600), now + 100, 'prima dello standby il dato vale');
+  assert.deepEqual(kinds(lineAlerts({ live, serverNow: now, session, devicesEnabled: true })), ['stalled:amber']);
+  // Ritorno sulla pagina: la stessa lettura non vale più. La pagina passa il dato assente: nessun avviso calcolato sul
+  // dato vecchio, conteggio «in lettura» senza numero, stato del ponte in attesa; niente «Ponte non risponde».
+  assert.equal(serverNowOf(read, mark, read.receivedAt, 600), null);
+  const absent = lineAlerts({ live: null, serverNow: null, session, devicesEnabled: true });
+  assert.deepEqual(absent.alerts, []);
+  assert.equal(absent.status, 'Avvisi accesi: aggancio e numero fermo. Gli altri avvisi arrivano con il ponte nuovo.', 'la riga di stato resta');
+  assert.deepEqual(liveView(null, null, session.id), { state: 'loading', cartons: null, ageS: null, plcReachable: false });
+  assert.equal(bridgeStatus(null, null, session.id).silent, false);
+  // Una lettura nuova: tutto come prima.
+  const read2 = { serverTime: iso(now + 4_000), receivedAt: 1_000_900 };
+  assert.equal(serverNowOf(read2, mark, read.receivedAt, 600), now + 4_000);
+  assert.deepEqual(kinds(lineAlerts({ live: liveAt(now + 4_000, { hookedAt: iso(now - 11 * 60_000), cartonsChangedAt: iso(now - 11 * 60_000) }), serverNow: now + 4_000, session, devicesEnabled: true })), ['stalled:amber']);
 });
 
 test('(G6-3) promemoria dopo una chiusura a mano: ambra finché il segnale fresco indica la lavorazione chiusa; mai dopo una chiusura del ponte', () => {

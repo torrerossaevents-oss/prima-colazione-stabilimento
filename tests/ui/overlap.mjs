@@ -1,7 +1,7 @@
 /**
  * Layout check on a local preview: finds visible text boxes that overlap each other
  * or are clipped by their container, on every view and several widths, and on the Linea page with its alerts
- * (G1-3) in landscape and portrait (bridge data simulated in the page, nothing written).
+ * (G1-3, G6-3) in landscape and portrait (bridge data and the open run's counting simulated in the page, nothing written).
  * Usage: node tests/ui/overlap.mjs http://localhost:5173
  */
 import { createRequire } from 'node:module';
@@ -40,6 +40,39 @@ for (const viewport of [{ width: 1180, height: 820 }, { width: 820, height: 1180
   const found = await page.evaluate(scan);
   if (found.length) { problems += found.length; console.log(`! ${viewport.width}x${viewport.height} linea con avvisi:\n  ` + found.join('\n  ')); }
   await page.close();
+}
+// Pagina Linea con gli avvisi del ponte 1.4.6 (G1-3) e il promemoria dopo una chiusura a mano (G6-3): aggancio ambra e
+// rosso, riga verde, numero fermo con «Perché?» aperto e ridotto con «Ho visto», promemoria sulla schermata di avvio. La
+// lavorazione aperta dei dati di prova diventa da fotocellule (o chiusa a mano) solo nella pagina: nessuna scrittura.
+const seeded = (await (await fetch(base + '/api/workspace')).json()).state.sessions.find(s => s.status === 'active');
+if (!seeded) { problems++; console.log('! dati di prova senza lavorazione aperta: avvisi del ponte 1.4.6 non controllati'); }
+const why = async a => { await a.getByRole('button', { name: 'Perché?' }).click(); await a.locator('.line-alert-why').waitFor(); };
+const cases146 = [
+  ['aggancio ambra', now => ({ cartonsChangedAt: iso(now - 5_000) }), false, p => p.locator('.line-alert.amber').waitFor()],
+  ['aggancio rosso con «Perché?»', now => ({ cartonsChangedAt: iso(now - 2 * 3_600_000) }), false, p => why(p.locator('.line-alert.red'))],
+  ['riga verde', now => ({ sessionId: seeded.id, hookedAt: iso(now - 20_000), cartonsChangedAt: iso(now - 20_000) }), false, p => p.locator('.line-alert.green').waitFor()],
+  ['numero fermo con «Perché?»', now => ({ sessionId: seeded.id, hookedAt: iso(now - 30 * 60_000), cartonsChangedAt: iso(now - 11 * 60_000) }), false, p => why(p.locator('.line-alert.amber', { hasText: 'Il numero non sale da' }))],
+  ['numero fermo ridotto con «Ho visto»', now => ({ sessionId: seeded.id, hookedAt: iso(now - 30 * 60_000), cartonsChangedAt: iso(now - 11 * 60_000) }), false, async p => { await p.locator('.line-alert.amber').getByRole('button', { name: 'Ho visto' }).click(); await p.locator('.line-alert.amber.seen').waitFor(); }],
+  ['promemoria dopo una chiusura a mano', now => ({ sessionId: seeded.id, hookedAt: iso(now - 60_000), cartonsChangedAt: iso(now - 10_000) }), true, async p => { await p.locator('.ipad-start').waitFor(); await p.locator('.line-alert.amber', { hasText: 'La lavorazione appena chiusa a mano' }).waitFor(); }],
+];
+for (const viewport of seeded ? [{ width: 1180, height: 820 }, { width: 820, height: 1180 }, { width: 390, height: 844 }] : []) {
+  for (const [label, over, closed, show] of cases146) {
+    const page = await browser.newPage({ viewport });
+    await page.route('**/api/workspace', async r => {
+      if (r.request().method() !== 'GET') return r.continue();
+      const res = await r.fetch(); const json = await res.json(); const now = Date.now();
+      const s = json.state.sessions.find(x => x.id === seeded.id);
+      if (s) Object.assign(s, { source: 'device', startedAt: iso(now - 10 * 60_000) }, closed ? { status: 'closed', closedAt: iso(now - 30_000), closedBy: 'manual-override' } : {});
+      return r.fulfill({ response: res, json: { ...json, devicesEnabled: true } });
+    });
+    await page.route('**/api/workspace/live', r => { const now = Date.now(); return r.fulfill({ json: { serverTime: iso(now), live: { lastSeenAt: iso(now - 1_000), at: iso(now - 1_000), plcReachable: true, sessionId: null, cartons: 64, queueLength: 0, bridgeVersion: '1.4.6', printer: null, hookedAt: null, cartonsChangedAt: iso(now - 60_000), ...over(now) } } }); });
+    await page.goto(base + '/linea');
+    await show(page);
+    await page.waitForTimeout(350);
+    const found = await page.evaluate(scan);
+    if (found.length) { problems += found.length; console.log(`! ${viewport.width}x${viewport.height} linea, ${label}:\n  ` + found.join('\n  ')); }
+    await page.close();
+  }
 }
 await browser.close();
 console.log(problems ? `${problems} problemi di impaginazione` : 'Nessuna scritta sovrapposta o tagliata');

@@ -7,7 +7,9 @@
  * o la procedura di sempre.
  *
  * Orologio (contratto 1.2, «Orologio»): tutte le ore del dato dal vivo sono già in ora del server, anche quelle del
- * ponte nuovo, e l'età è sempre ora del server − ora del campo. clockSkewMs serve solo per la diagnosi: qui non si usa.
+ * ponte nuovo, e l'età è sempre ora del server − ora del campo. clockSkewMs serve solo per la diagnosi: qui non si usa;
+ * bridgeStartedAt e le altre ore del ponte nuovo si usano così come sono. Il tempo passato dall'ultima lettura la pagina
+ * lo misura con un orologio che non torna indietro (performance.now(), serverNowOf), mai come differenza di Date.now().
  */
 import { todayRome } from './domain.ts';
 import { HOOK_WAIT_TEXT, LIVE_STALE_MS, type Live } from './live.ts';
@@ -28,6 +30,11 @@ export const ALERT_LIMITS = {
   unattributedRedMs: 600_000,
   /** (C) Oltre questo numero il conteggio non si mostra: «numero da verificare». */
   unattributedMax: 1_000,
+  /**
+   * (A) Dopo che il ponte ha lasciato la lavorazione aperta qui, l'avviso d'aggancio aspetta la rilettura delle
+   * lavorazioni al massimo per questo tempo, con un timer suo che non dipende dalla fine della lettura.
+   */
+  rereadMaxMs: 10_000,
 } as const;
 
 export type AlertKind = 'hook' | 'closePending' | 'unattributed' | 'sensor' | 'stalled' | 'manualClose';
@@ -49,7 +56,10 @@ export type LineAlert = {
 };
 export type AlertInput = {
   live: Live | null | undefined;
-  /** Ora del server adesso, in ms: ora dell'ultima lettura più il tempo passato qui da allora. null = nessuna lettura. */
+  /**
+   * Ora del server adesso, in ms: ora dell'ultima lettura più il tempo passato qui da allora, misurato con un orologio che
+   * non torna indietro (serverNowOf). null = nessuna lettura valida.
+   */
   serverNow: number | null;
   /** Lavorazione aperta contata dalle fotocellule; null se non c'è o se è manuale. */
   session: { id: string; startedAt: string } | null;
@@ -62,8 +72,9 @@ export type AlertInput = {
   manualClose?: { sessionId: string } | null;
   /**
    * Il ponte ha appena lasciato la lavorazione aperta qui e la pagina sta rileggendo le lavorazioni (subito e 4 s dopo,
-   * al massimo 12 s): l'avviso d'aggancio aspetta la lettura nuova, così dopo una chiusura dal pulsante non compare per
-   * un attimo. All'apertura della pagina e dopo un aggancio non si aspetta.
+   * al massimo ALERT_LIMITS.rereadMaxMs): l'avviso d'aggancio aspetta la lettura nuova, così dopo una chiusura dal pulsante
+   * il banner non lo mostra per un attimo. La riga del conteggio della pagina, fuori da questo modulo, non aspetta (come
+   * prima). All'apertura della pagina, dopo un aggancio e per un'altra lavorazione non si aspetta.
    */
   rereading?: boolean;
 };
@@ -106,6 +117,28 @@ function capabilities(live: Live | null | undefined): Set<string> {
   return new Set(Array.isArray(live?.capabilities) ? live.capabilities.filter((c): c is string => typeof c === 'string') : []);
 }
 
+/**
+ * Ora del server adesso, in ms, una sola per tutta la pagina Linea (avvisi, riquadri, conteggio, avviso all'avvio): ora
+ * del server dell'ultima lettura riuscita più il tempo passato qui da allora, misurato con un orologio che non torna
+ * indietro (performance.now() della pagina), mai come differenza di Date.now(): l'orologio dell'iPad o del PC del reparto
+ * può saltare avanti e indietro (revisione della PR 60, 11/12/2026). Funzione pura: le ore arrivano dalla pagina.
+ * - read.receivedAt identifica la lettura (ora locale di arrivo, usata solo per riconoscerla, mai per un'età);
+ * - mark: ora monotona che la pagina ha registrato per una lettura. Se è di un'altra lettura, questa è appena arrivata
+ *   e il tempo passato è zero;
+ * - monoNow: ora monotona dell'ultimo giro della pagina;
+ * - staleAt: lettura che non vale più perché la pagina è tornata visibile (standby dell'iPad, finestra coperta del tutto
+ *   o ridotta a icona): mentre il dispositivo dorme performance.now() può non andare avanti. Finché non arriva una
+ *   lettura nuova il dato è assente, come all'apertura.
+ * null = nessuna lettura valida.
+ */
+export function serverNowOf(read: { serverTime: string | null | undefined; receivedAt: number | null | undefined }, mark: { at: number; mono: number } | null, staleAt: number | null, monoNow: number): number | null {
+  if (read.receivedAt == null || read.receivedAt === staleAt) return null;
+  const server = read.serverTime ? Date.parse(read.serverTime) : NaN;
+  if (!Number.isFinite(server)) return null;
+  const since = mark && mark.at === read.receivedAt ? monoNow - mark.mono : 0;
+  return server + (Number.isFinite(since) ? Math.max(0, since) : 0);
+}
+
 export function lineAlerts(input: AlertInput): AlertsView {
   if (input.trial || !input.devicesEnabled) return { alerts: [], armed: [], status: '', fastPoll: false };
   const live = input.live ?? null;
@@ -141,7 +174,7 @@ export function lineAlerts(input: AlertInput): AlertsView {
     // per linea (contratto 1.2, «Più dispositivi») ogni attesa nuova ha un inizio diverso; un'attesa dovuta alla riga di un
     // secondo dispositivo con un'altra lavorazione conta dall'avvio e ha la stessa chiave della prima attesa dall'avvio.
     alerts.push({ kind: 'hook', tone, text: HOOK_WAIT_TEXT, seenKey: `hook:${session.id}:${from}:${tone}`, whyKey: `hook:${session.id}:${from}`,
-      why: 'I cartoni si contano solo dopo l’aggancio. Di solito il ponte si aggancia entro una decina di secondi dall’avvio. Se non succede, guarda il PC del reparto: ponte acceso e rete.' });
+      why: 'I cartoni si contano solo dopo l’aggancio. Di solito il ponte si aggancia entro una ventina di secondi dall’avvio. Se non succede, guarda il PC del reparto: ponte acceso e rete.' });
   } else if (session && hooked && plc) {
     // Riga verde solo con il LOGO! raggiungibile: senza, la riga del conteggio dice «LOGO! non raggiungibile».
     const at = serverAt(live.hookedAt);
@@ -200,13 +233,14 @@ export function lineAlerts(input: AlertInput): AlertsView {
   }
 
   // Numero fermo (N2): dal più tardi fra aggancio e ultimo cambio del numero, anche se il numero non è mai cambiato.
-  // Un solo avviso per causa: «fotocellula coperta» e «CHIUDI in attesa» lo nascondono.
+  // Un solo avviso per causa: «fotocellula coperta» e «CHIUDI in attesa» lo nascondono. Con il ponte 1.4.6 è l'unico
+  // avviso durante un CHIUDI che non si chiude (il 05/12 è durato 61 minuti): la frase vale anche a linea ferma.
   if (session && hooked && plc && !alerts.some(a => a.kind === 'closePending' || a.kind === 'sensor')) {
     const times = [serverAt(live.hookedAt), serverAt(live.cartonsChangedAt)].filter((v): v is number => v !== null);
     const from = times.length ? Math.max(...times) : null;
     if (from !== null && now - from >= ALERT_LIMITS.stalledMs) alerts.push({ kind: 'stalled', tone: 'amber', seenKey: `stalled:${session.id}:${from}`, whyKey: `stalled:${session.id}:${from}`,
-      text: `Il numero non sale da ${minutes(now - from)} min. Se la linea gira, una fotocellula può essere coperta: guarda le fotocellule.`,
-      why: 'Il numero dei cartoni è fermo. In una pausa è normale. Se la linea gira, i cartoni non vengono contati: di solito è una fotocellula coperta o spostata.' });
+      text: `Il numero non sale da ${minutes(now - from)} min. Se la linea gira, o hai premuto CHIUDI e non si chiude, guarda le fotocellule.`,
+      why: 'Il numero dei cartoni è fermo. In una pausa è normale. Se la linea gira, i cartoni non vengono contati: di solito è una fotocellula coperta o spostata. Dopo il CHIUDI la lavorazione si chiude solo quando le due fotocellule sono libere.' });
   }
 
   // (G6-3) Dopo una chiusura a mano il ponte segue ancora la lavorazione chiusa fino alla sua lettura successiva: promemoria
