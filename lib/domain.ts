@@ -2585,8 +2585,9 @@ type DispatchDoc={reference:string;doc?:DocInfo;ts?:OrderTs;sharedWith?:string};
 /**
  * Documento della partenza (regole V2 dell'11/12/2026).
  * - Correzione (correctionOf): riferimento e documento dell'uscita corretta; mai un documento scritto.
- * - Solo documentRef (pagine e prove di prima): il riferimento libero, come prima, ma solo se l'ordine non ha un documento
- *   emesso (order.ts con numero): allora valgono le regole qui sotto e il riferimento scritto si ignora.
+ * - Solo documentRef (pagine e prove di prima): il riferimento libero, come prima, ma solo se l'ordine non è passato a
+ *   TeamSystem (nessun order.ts). Passato senza numero: rifiutato ('ts-missing'), va scritto il numero o annullato il
+ *   passaggio. Con il documento emesso valgono le regole qui sotto e il riferimento scritto si ignora.
  * - Uscita nuova: il documento emesso in TeamSystem per quest'uscita ('ts-missing' se manca), con il pronto di allora
  *   ('ts-changed' se è cambiato). La partenza non ricontrolla il proprio numero (l'ha controllato ts.issue). Gli ordini con
  *   lo stesso riferimento PC sono lo stesso documento: chi parte dopo il primo lo ha «condiviso».
@@ -2599,7 +2600,11 @@ function dispatchDocument(state:State,order:Order,action:Extract<Action,{type:'o
   const doc=exit.find(d=>d.doc)?.doc;
   return {reference:exit[0].reference,...(doc?{doc:{...doc}}:{})};
  }
- if(!wrote&&action.documentRef!==undefined&&!order.ts?.number)return {reference:text(action.documentRef,'Riferimento documento di uscita',120)};
+ if(!wrote&&action.documentRef!==undefined){
+  if(!order.ts)return {reference:text(action.documentRef,'Riferimento documento di uscita',120)};
+  // Passato a TeamSystem ma ancora senza numero: il riferimento libero non scavalca il passaggio (revisione dell'11/12/2026).
+  if(!order.ts.number)fail(`L’ordine è già passato a TeamSystem (rif. ${order.ts.ref}) ma il numero del documento non è registrato: scrivi il numero del documento emesso (scheda dell’ordine › Altro › Documento emesso in TeamSystem, oppure «TeamSystem») oppure annulla il passaggio a TeamSystem.`,'ts-missing');
+ }
  const ts=order.ts?.number&&order.ts.date&&order.ts.n===n0?order.ts:fail(TS_MISSING_TEXT,'ts-missing');
  const number=ts.number!;const w=docWords(ts.kind);const doc:DocInfo={kind:ts.kind,number,date:ts.date!};
  if(orderTsSig(order)!==ts.sig)fail(`Il pronto è cambiato dopo l’emissione ${w.del} ${tsDocName(ts)}: l’amministrazione deve correggere il documento in TeamSystem e confermarlo di nuovo.`,'ts-changed');

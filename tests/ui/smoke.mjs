@@ -124,7 +124,8 @@ await dialog().getByRole('button', { name: /Tutto come da foglio/ }).click(); aw
 const todayIt = new Intl.DateTimeFormat('it-IT', { timeZone: 'Europe/Rome', day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date());
 const docRef = `DDT 1 del ${todayIt}`;
 assert.equal(await page.getByRole('button', { name: 'Registra la partenza' }).count(), 0, 'senza documento di TeamSystem niente partenza');
-await page.locator('article.oc').first().locator('summary', { hasText: 'Altro' }).click();
+// Le schede si cercano sempre per numero dell'ordine, mai per nome del cliente (gli ordini di esempio cambiano).
+await page.locator('article.oc', { hasText: `Ordine ${s.state.orders[0].id.slice(0, 8).toUpperCase()}` }).locator('summary', { hasText: 'Altro' }).click();
 await page.getByRole('button', { name: 'Documento emesso in TeamSystem' }).click();
 await dialog().getByLabel('Numero', { exact: true }).fill('1');
 await dialog().getByRole('button', { name: 'Registra il documento' }).click(); await dialog().waitFor({ state: 'detached' });
@@ -1159,7 +1160,7 @@ log('pulsante della linea: lavorazione chiusa dal contapezzi, carico automatico,
   let o = (await api()).state.orders.find(x => x.customer === 'Bar da produrre PROVA');
   assert.deepEqual([o.lines.length, o.toProduce[0].quantity, o.waitAll], [0, 4, true]);
   await page.locator('.orders-stages').getByRole('button', { name: /In attesa di produzione/ }).click();
-  const card = page.locator('article.oc', { hasText: 'Bar da produrre PROVA' });
+  const card = page.locator('article.oc', { hasText: `Ordine ${o.id.slice(0, 8).toUpperCase()}` });
   await card.locator('.chip', { hasText: 'In attesa di produzione' }).waitFor();
   await card.getByText('Il cliente aspetta tutto.').waitFor();
   await card.locator('.oc-counts', { hasText: 'da produrre 4' }).waitFor();
@@ -1174,7 +1175,7 @@ log('pulsante della linea: lavorazione chiusa dal contapezzi, carico automatico,
   o = (await api()).state.orders.find(x => x.id === o.id);
   assert.equal(o.toProduce, undefined); assert.equal(o.lines[0].quantity, 4); assert.equal(o.log[0].cause, 'lot.receive');
   await page.goto(base + '/#orders'); await page.reload(); await page.getByText('Archivio connesso').first().waitFor();
-  const card2 = page.locator('article.oc', { hasText: 'Bar da produrre PROVA' });
+  const card2 = page.locator('article.oc', { hasText: `Ordine ${o.id.slice(0, 8).toUpperCase()}` });
   await card2.getByText(/Registro dell’ordine/).click();
   await card2.getByText(/assegnati 4 CRT DP001 lotto 261206 \(Area A\) · entrata/).waitFor();
   await card2.getByRole('button', { name: 'Segna pronto' }).waitFor();
@@ -1203,7 +1204,7 @@ log('pulsante della linea: lavorazione chiusa dal contapezzi, carico automatico,
   assert.deepEqual([o.lines.map(l => l.quantity), o.toProduce[0].quantity, o.waitAll], [[18], 12, false]);
   await page.goto(base + '/#orders'); await page.reload(); await page.getByText('Archivio connesso').first().waitFor();
   await page.locator('.orders-stages').getByRole('button', { name: /Da completare/ }).click();
-  const card = page.locator('article.oc', { hasText: 'Bar foglio PROVA' });
+  const card = page.locator('article.oc', { hasText: `Ordine ${o.id.slice(0, 8).toUpperCase()}` });
   await page.evaluate(() => { window.__afterPrints = 0; window.print = () => { window.__afterPrints++; }; });
   await card.getByRole('button', { name: 'Foglio di preparazione' }).click();
   await page.waitForFunction(() => window.__afterPrints === 1);

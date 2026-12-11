@@ -115,6 +115,33 @@ test('solo documentRef (pagine di prima): come oggi, senza documento e senza ind
   check(s);
 });
 
+test('passato a TeamSystem senza numero: il documentRef libero è rifiutato finché non c’è il numero o si annulla il passaggio', () => {
+  let s = base();
+  s = newOrder(s, '8101', [['261204', 20]]); const a = lastOrder(s);
+  s = prepare(s, a);
+  s = send(s, [a]);
+  const ref = order(s, a).ts!.ref;
+  rejects(() => dispatch(s, a, { documentRef: 'DDT PROVA scritto a mano' }), `L’ordine è già passato a TeamSystem (rif. ${ref}) ma il numero del documento non è registrato: scrivi il numero del documento emesso (scheda dell’ordine › Altro › Documento emesso in TeamSystem, oppure «TeamSystem») oppure annulla il passaggio a TeamSystem.`, 'ts-missing');
+  assert.equal(order(s, a).status, 'prepared');
+  assert.equal(s.lots.find(l => l.code === '261204')!.quantity, 200, 'magazzino invariato');
+  // Annullato il passaggio, la finestra di prima torna a funzionare come prima.
+  s = act(s, { type: 'ts.cancel', orderIds: [a] });
+  s = dispatch(s, a, { documentRef: 'DDT PROVA scritto a mano' });
+  assert.equal(order(s, a).documents.at(-1)!.reference, 'DDT PROVA scritto a mano');
+  check(s);
+});
+
+test('passato a TeamSystem senza numero, poi il numero: parte con il documento emesso, non con il riferimento scritto', () => {
+  let s = base();
+  s = newOrder(s, '8101', [['261204', 20]]); const a = lastOrder(s);
+  s = prepare(s, a);
+  s = send(s, [a]);
+  s = issue(s, a, '130');
+  s = dispatch(s, a, { documentRef: 'DDT PROVA scritto a mano' });
+  assert.equal(order(s, a).documents.at(-1)!.reference, 'DDT 130 del 11/12/2026');
+  check(s);
+});
+
 test('documento emesso: il documentRef libero non scavalca le regole di TeamSystem (ts-changed, documento da order.ts)', () => {
   let s = base();
   s = newOrder(s, '8101', [['261204', 20]]); const a = lastOrder(s);
