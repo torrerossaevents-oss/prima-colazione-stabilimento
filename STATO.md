@@ -783,3 +783,12 @@ Decisioni di Teo dell'11/12/2026: «la temperatura da inserire la puoi togliere�
 - **Calcoli:** lib/day-loads.ts, lib/bolla.ts, lib/ts-flow.ts (stato del documento e controllo di fine giornata).
 - **Regola per tornare indietro:** il codice di prima accetta gli stati nuovi ma ignora order.ts: nel frattempo le uscite si registrano con il riferimento libero; dopo la ripubblicazione si usa «Correggi documento» per quelle uscite.
 - **Prove:** carichi-teamsystem, carichi-partenza, carichi-piano, carichi-epal-lotti, ts-flow, day-loads, bolla, carichi-archivio-api.
+
+## Carichi 10 · Calendario degli ordini (11/12/2026)
+
+### 10. Calendario (pezzo calendario)
+Decisione di Teo dell'11/12/2026: «creami un bel calendario dove si possono vedere gli ordini per quando sono e quando consegneremo».
+- **Vista nuova «Calendario»** dopo «Ordini», anche da Ctrl K: mese, settimana, elenco sul telefono. Per ogni giorno: arrivati e consegne, stati a parole, totali CRT · pedane · mezzi, barretta dei posti, filtri, pannello del giorno.
+- **Sposta consegna** (order.reschedule, anche il laboratorio): niente giorni passati né ordini partiti; avvisi su posti, ATP, feste e lotti; scritto nello storico.
+- **Piano gratuito:** nessuna lettura nuova, nessun aggiornamento periodico.
+- **Prove:** carichi-reschedule, calendar, ui/carichi-calendario.

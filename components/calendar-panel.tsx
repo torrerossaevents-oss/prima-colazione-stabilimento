@@ -1,0 +1,245 @@
+"use client";
+/**
+ * Calendario degli ordini (decisione di Teo dell'11/12/2026: «creami un bel calendario dove si possono vedere gli ordini
+ * per quando sono e quando consegneremo»). Mese, settimana ed elenco; pannello del giorno; «Sposta consegna».
+ * Nessuna lettura dal server e nessun aggiornamento periodico: tutto si calcola dallo stato della pagina (lib/calendar.ts)
+ * e cambia con la rilettura che la pagina fa già. Mese e vista scelti stanno nello stato della pagina, mai nell'indirizzo.
+ */
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { ChevronDown, ChevronLeft, ChevronRight, Inbox, Search, Truck, X } from 'lucide-react';
+import { addDays, applyAction, type Action, type Order, type State } from '../lib/domain';
+import {
+  CALENDAR_STATUSES, STATUS_NAMES, calendarDays, dayFullText, dayLongText, dayShortText, deliveryDayOf, monthGrid, monthText, MONTHS, orderEntry,
+  rescheduleWarnings, shiftMonth, undated, weekOf, type CalendarDay, type CalendarEntry, type CalendarFilters, type CalendarStatus,
+} from '../lib/calendar';
+
+export type CalendarMode = 'month' | 'week' | 'list';
+/** Giorno di riferimento (mese o settimana visibile) e vista: stato della pagina. */
+export type CalendarPick = { anchor: string; mode: CalendarMode };
+
+type Props = {
+  state: State; today: string; can: (type: Action['type']) => boolean; disabled: boolean; busy: boolean; trial: boolean;
+  error?: string; onClearError?: () => void;
+  onAction: (action: Action, message: string) => Promise<boolean>;
+  onOpenOrder: (customer: string) => void;
+  pick: CalendarPick | null; onPick: (pick: CalendarPick) => void;
+};
+
+const n = (v: number) => new Intl.NumberFormat('it-IT').format(v);
+const plural = (count: number, one: string, many: string) => `${n(count)} ${count === 1 ? one : many}`;
+/** Stati in ordine di urgenza per i chip delle celle. */
+const URGENCY: CalendarStatus[] = ['in-ritardo', 'da-preparare', 'in-attesa', 'pronto', 'partito'];
+const WEEK_HEAD = ['Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab', 'Dom'];
+const WEEK_HEAD_LONG = ['lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato', 'domenica'];
+const totalsText = (crt: number, pallets: number, vehicles?: number) => `${n(crt)} CRT · ${plural(pallets, 'pedana', 'pedane')}${vehicles ? ` · ${plural(vehicles, 'mezzo', 'mezzi')}` : ''}`;
+function weekLabel(days: string[]): string {
+  const [a, b] = [days[0], days[6]];
+  const m = (d: string) => MONTHS[Number(d.slice(5, 7)) - 1];
+  if (a.slice(0, 7) === b.slice(0, 7)) return `${Number(a.slice(8))} – ${Number(b.slice(8))} ${m(b)} ${b.slice(0, 4)}`;
+  return `${Number(a.slice(8))} ${m(a)}${a.slice(0, 4) !== b.slice(0, 4) ? ' ' + a.slice(0, 4) : ''} – ${Number(b.slice(8))} ${m(b)} ${b.slice(0, 4)}`;
+}
+function dayAria(d: CalendarDay): string {
+  const parts = [plural(d.deliveries.length, 'consegna', 'consegne'), plural(d.received.length, 'arrivato', 'arrivati'), plural(d.totals.crt, 'cartone', 'cartoni'), plural(d.totals.pallets, 'pedana', 'pedane')];
+  return `${dayLongText(d.day)}: ${parts.join(', ')}${d.holiday ? `, ${d.holiday}` : d.sunday ? ', domenica' : ''}`;
+}
+
+function StatusChip({ status, count }: { status: CalendarStatus; count?: number }) {
+  return <span className={'chip cal-chip s-' + status}>{STATUS_NAMES[status]}{count !== undefined && <span className="cal-num-in">{n(count)}</span>}</span>;
+}
+
+function SlotsBar({ used, total }: { used: number; total: number }) {
+  if (!total || !used) return null;
+  const ratio = used / total; const tone = ratio > 1 ? 'stop' : ratio > 0.8 ? 'warn' : '';
+  return <span className="cal-slots"><span className={'cal-meter ' + tone} aria-hidden="true"><span style={{ width: `${Math.min(100, Math.round(ratio * 100))}%` }}/></span><span>{n(used)} / {n(total)} posti</span></span>;
+}
+
+/** Una riga d'ordine (pannello del giorno, elenco, senza data). */
+function OrderRow({ entry, note, canMove, disabled, onOpen, onMove }: { entry: CalendarEntry; note?: string; canMove: boolean; disabled: boolean; onOpen: () => void; onMove: () => void }) {
+  const o = entry.order;
+  const moveLabel = deliveryDayOf(o) ? 'Sposta consegna' : 'Metti in un giorno';
+  const meta = [totalsText(entry.crt, entry.pallets), entry.vehicleName, o.delivery === 'ritira' ? 'ritira il cliente' : '', note].filter(Boolean).join(' · ');
+  return <li className={'cal-row s-' + entry.status}>
+    <div className="cal-row-main"><span className="cal-row-name">{o.customer}</span><StatusChip status={entry.status}/></div>
+    <p className="cal-row-meta">{meta}</p>
+    <div className="cal-row-actions">
+      <button type="button" className="button secondary small" onClick={onOpen}>Apri l’ordine</button>
+      {canMove && entry.kind === 'consegna' && <button type="button" className="button secondary small" disabled={disabled} onClick={onMove}>{moveLabel}</button>}
+    </div>
+  </li>;
+}
+
+export default function CalendarPanel({ state, today, can, disabled, busy, error, onClearError, onAction, onOpenOrder, pick, onPick }: Props) {
+  // Sotto 640 px parte l'elenco (la vista si legge solo nel browser: il calendario non si disegna sul server).
+  const [initial] = useState<CalendarPick>(() => ({ anchor: today, mode: typeof window !== 'undefined' && window.matchMedia?.('(max-width: 639px)').matches ? 'list' : 'month' }));
+  const { anchor, mode } = pick ?? initial;
+  const month = anchor.slice(0, 7);
+  const [customer, setCustomer] = useState('');
+  const [delivery, setDelivery] = useState<'' | 'noi' | 'ritira'>('');
+  const [status, setStatus] = useState<'' | CalendarStatus>('');
+  const [gdo, setGdo] = useState(false);
+  const filters = useMemo<CalendarFilters>(() => ({ ...(customer.trim() ? { customer } : {}), ...(delivery ? { delivery } : {}), ...(status ? { status } : {}), ...(gdo ? { gdo } : {}) }), [customer, delivery, status, gdo]);
+  const grid = useMemo(() => monthGrid(month), [month]);
+  const week = useMemo(() => weekOf(anchor), [anchor]);
+  const [from, to] = mode === 'week' ? [week[0], week[6]] : mode === 'list' ? [month + '-01', addDays(shiftMonth(month, 1) + '-01', -1)] : [grid[0][0].day, grid.at(-1)![6].day];
+  // Al massimo 42 giorni, calcolati solo quando cambiano stato, giorni visibili o filtri.
+  const days = useMemo(() => calendarDays(state, from, to, today, filters), [state, from, to, today, filters]);
+  const byDay = useMemo(() => new Map(days.map(d => [d.day, d])), [days]);
+  const noDate = useMemo(() => undated(state, filters, today), [state, filters, today]);
+  const [undatedOpen, setUndatedOpen] = useState(true);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [focusDay, setFocusDay] = useState(today);
+  const [moving, setMoving] = useState<string | null>(null);
+  const gridRef = useRef<HTMLDivElement>(null);
+  const canMove = can('order.reschedule');
+  const selectedDay = selected ? byDay.get(selected) : undefined;
+  const firstInMonth = grid.flat().find(d => d.inMonth)!.day;
+  const focus = byDay.has(focusDay) ? focusDay : byDay.has(today) ? today : mode === 'week' ? week[0] : firstInMonth;
+
+  const setPick = (next: Partial<CalendarPick>) => onPick({ anchor, mode, ...next });
+  const step = (delta: number) => setPick({ anchor: mode === 'week' ? addDays(anchor, 7 * delta) : shiftMonth(month, delta) + '-01' });
+  const label = mode === 'week' ? weekLabel(week) : monthText(month);
+  const prevLabel = mode === 'week' ? 'Settimana precedente' : 'Mese precedente';
+  const nextLabel = mode === 'week' ? 'Settimana successiva' : 'Mese successivo';
+  const openDay = (day: string) => { setSelected(day); setFocusDay(day); };
+  const startMove = (orderId: string) => { onClearError?.(); setMoving(orderId); };
+
+  function onGridKey(e: KeyboardEvent<HTMLDivElement>) {
+    const delta = ({ ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 } as Record<string, number>)[e.key];
+    if (!delta) return;
+    const next = addDays(focus, delta);
+    if (!byDay.has(next)) return;
+    e.preventDefault(); setFocusDay(next);
+    gridRef.current?.querySelector<HTMLButtonElement>(`[data-day="${next}"]`)?.focus();
+  }
+
+  const legend = <p className="cal-legend" aria-label="Legenda degli stati">{CALENDAR_STATUSES.map(s => <StatusChip key={s} status={s}/>)}</p>;
+  const rowProps = (entry: CalendarEntry) => ({ entry, canMove, disabled, onOpen: () => onOpenOrder(entry.order.customer), onMove: () => startMove(entry.order.id) });
+
+  const monthView = () => <div className="cal-month-wrap" key={'m' + month}>
+    <div ref={gridRef} className="cal-month" role="grid" aria-label={`Consegne di ${monthText(month).toLowerCase()}`} onKeyDown={onGridKey}>
+      <div className="cal-row-head" role="row">{WEEK_HEAD.map((h, i) => <span key={h} role="columnheader" className="cal-head" aria-label={WEEK_HEAD_LONG[i]}>{h}</span>)}</div>
+      {grid.map(w => <div key={w[0].day} className="cal-week-row" role="row">{w.map(({ day, inMonth }) => {
+        const d = byDay.get(day)!;
+        const statuses = URGENCY.filter(s => d.counts[s] > 0); const extra = statuses.length - 3;
+        const quiet = !inMonth || d.sunday || Boolean(d.holiday);
+        return <div key={day} role="gridcell" aria-selected={selected === day} className={'cal-cell' + (quiet ? ' quiet' : '') + (inMonth ? '' : ' out') + (selected === day ? ' selected' : '')}>
+          <button type="button" data-day={day} tabIndex={day === focus ? 0 : -1} aria-label={dayAria(d)} aria-current={day === today ? 'date' : undefined} onClick={() => openDay(day)} onFocus={() => setFocusDay(day)}>
+            <span className="cal-top"><span className={'cal-day-num' + (day === today ? ' today' : '')}>{Number(day.slice(8))}</span>{d.holiday && <span className="cal-holiday">{d.holiday}</span>}</span>
+            {d.received.length > 0 && <span className="cal-line"><Inbox aria-hidden="true"/>Arrivati {n(d.received.length)}</span>}
+            {d.deliveries.length > 0 && <span className="cal-line"><Truck aria-hidden="true"/>Consegne {n(d.deliveries.length)}</span>}
+            {statuses.length > 0 && <span className="cal-chips">{statuses.slice(0, 3).map(s => <StatusChip key={s} status={s} count={d.counts[s]}/>)}{extra > 0 && <span className="cal-more">+{extra}</span>}</span>}
+            {d.deliveries.length > 0 && <span className="cal-totals">{totalsText(d.totals.crt, d.totals.pallets, d.totals.vehicles)}</span>}
+            <SlotsBar used={d.totals.slotsUsed} total={d.totals.slotsTotal}/>
+            {d.deliveries.length > 0 && <span className="cal-compact" aria-hidden="true">{n(d.deliveries.length)}</span>}
+          </button>
+        </div>;
+      })}</div>)}
+    </div>
+    <p className="cal-foot">Arrivati: contati dagli ordini fatti dal giorno della pubblicazione.</p>
+  </div>;
+
+  const weekView = () => <div className="cal-week" key={'w' + week[0]}>{week.map(day => {
+    const d = byDay.get(day)!;
+    return <section key={day} className={'cal-wday' + (d.sunday || d.holiday ? ' quiet' : '') + (selected === day ? ' selected' : '')} aria-label={dayAria(d)}>
+      <button type="button" className="cal-wday-head" onClick={() => openDay(day)}>
+        <span>{WEEK_HEAD[(new Date(day + 'T12:00:00Z').getUTCDay() + 6) % 7]}</span><span className={'cal-day-num' + (day === today ? ' today' : '')}>{Number(day.slice(8))}</span>{d.holiday && <span className="cal-holiday">{d.holiday}</span>}
+      </button>
+      {d.received.length > 0 && <p className="cal-arrivals" title={d.received.map(o => o.customer).join(', ')}><Inbox aria-hidden="true"/>Arrivati {n(d.received.length)}</p>}
+      {d.deliveries.map((e, i) => <button type="button" key={e.order.id + e.kind + i} className={'cal-card s-' + e.status} onClick={() => openDay(day)}>
+        <span className="cal-card-name">{e.order.customer}</span>
+        <span>{totalsText(e.crt, e.pallets)}</span>
+        <span>{STATUS_NAMES[e.status]}{e.vehicleName ? ` · ${e.vehicleName}` : e.order.delivery === 'ritira' ? ' · ritira il cliente' : ''}</span>
+      </button>)}
+      {d.deliveries.length > 0 && <SlotsBar used={d.totals.slotsUsed} total={d.totals.slotsTotal}/>}
+    </section>;
+  })}</div>;
+
+  const listView = () => { const listDays = days.filter(d => d.deliveries.length > 0); return <div className="cal-list" key={'l' + month}>
+    {listDays.length ? listDays.map(d => <section key={d.day} className="cal-list-day panel" aria-label={dayLongText(d.day)}>
+      <header className="cal-list-head"><h3>{dayLongText(d.day)} · {plural(d.deliveries.length, 'consegna', 'consegne')} · {totalsText(d.totals.crt, d.totals.pallets)}</h3>{d.holiday && <span className="cal-holiday">{d.holiday}</span>}<SlotsBar used={d.totals.slotsUsed} total={d.totals.slotsTotal}/></header>
+      <ul className="cal-rows">{d.deliveries.map((e, i) => <OrderRow key={e.order.id + e.kind + i} {...rowProps(e)}/>)}</ul>
+    </section>) : <p className="cal-empty">Nessuna consegna a {monthText(month).toLowerCase()}{Object.keys(filters).length ? ' con questi filtri' : ''}.</p>}
+  </div>; };
+
+  return <div className="cal">
+    {noDate.length > 0 && <section className="panel cal-undated">
+      <button type="button" className="cal-undated-head" aria-expanded={undatedOpen} onClick={() => setUndatedOpen(v => !v)}><ChevronDown aria-hidden="true" className={undatedOpen ? '' : 'closed'}/>Senza data ({n(noDate.length)})</button>
+      {undatedOpen && <ul className="cal-rows">{noDate.map(o => <OrderRow key={o.id} {...rowProps(orderEntry(state, o, today))}/>)}</ul>}
+    </section>}
+
+    <div className="cal-bar">
+      <div className="cal-nav">
+        <button type="button" className="icon-button" aria-label={prevLabel} title={prevLabel} onClick={() => step(-1)}><ChevronLeft aria-hidden="true"/></button>
+        <h2 className="cal-label" aria-live="polite">{label}</h2>
+        <button type="button" className="icon-button" aria-label={nextLabel} title={nextLabel} onClick={() => step(1)}><ChevronRight aria-hidden="true"/></button>
+        <button type="button" className="button secondary small" onClick={() => { setPick({ anchor: today }); setFocusDay(today); }}>Oggi</button>
+      </div>
+      <div className="segmented cal-modes" role="radiogroup" aria-label="Vista del calendario">{([['month', 'Mese'], ['week', 'Settimana'], ['list', 'Elenco']] as const).map(([key, text]) => <label key={key} className={mode === key ? 'active' : ''}><input type="radio" name="cal-mode" checked={mode === key} onChange={() => setPick({ mode: key })}/>{text}</label>)}</div>
+    </div>
+    <div className="cal-filters">
+      <label className="search-field cal-search"><Search aria-hidden="true"/><input type="search" value={customer} placeholder="Cliente" aria-label="Filtra per cliente" onChange={e => setCustomer(e.target.value)}/></label>
+      <div className="segmented cal-delivery" role="radiogroup" aria-label="Consegna o ritiro">{([['', 'Tutti'], ['noi', 'Consegna'], ['ritira', 'Ritiro']] as const).map(([key, text]) => <label key={key || 'all'} className={delivery === key ? 'active' : ''}><input type="radio" name="cal-delivery" checked={delivery === key} onChange={() => setDelivery(key)}/>{text}</label>)}</div>
+      <label className="cal-status"><span className="sr-only">Stato</span><select value={status} aria-label="Stato" onChange={e => setStatus(e.target.value as '' | CalendarStatus)}><option value="">Tutti gli stati</option>{CALENDAR_STATUSES.map(s => <option key={s} value={s}>{STATUS_NAMES[s]}</option>)}</select></label>
+      <label className="check-label cal-gdo"><input type="checkbox" checked={gdo} onChange={e => setGdo(e.target.checked)}/>Solo GDO</label>
+    </div>
+    {legend}
+
+    <div className={'cal-layout mode-' + mode + (selectedDay ? ' with-day' : '')}>
+      <div className="cal-main">{mode === 'month' ? monthView() : mode === 'week' ? weekView() : listView()}</div>
+      {selectedDay && <aside className="panel cal-daypanel" aria-label={dayLongText(selectedDay.day)}>
+        <div className="panel-head"><div><h2>{dayLongText(selectedDay.day)}</h2><p>{selectedDay.holiday ?? (selectedDay.sunday ? 'Domenica' : '')}{(selectedDay.holiday || selectedDay.sunday) && selectedDay.deliveries.length ? ' · ' : ''}{selectedDay.deliveries.length ? totalsText(selectedDay.totals.crt, selectedDay.totals.pallets, selectedDay.totals.vehicles) : ''}</p></div><button type="button" className="icon-button" aria-label="Chiudi il giorno" onClick={() => setSelected(null)}><X aria-hidden="true"/></button></div>
+        <div className="panel-body cal-daybody">
+          <SlotsBar used={selectedDay.totals.slotsUsed} total={selectedDay.totals.slotsTotal}/>
+          <h3>Consegne ({n(selectedDay.deliveries.length)})</h3>
+          {selectedDay.deliveries.length ? <ul className="cal-rows">{selectedDay.deliveries.map((e, i) => <OrderRow key={e.order.id + e.kind + i} {...rowProps(e)}/>)}</ul> : <p className="cal-empty">Nessuna consegna.</p>}
+          <h3>Arrivati ({n(selectedDay.received.length)})</h3>
+          {selectedDay.received.length ? <ul className="cal-rows">{selectedDay.received.map(o => { const e = orderEntry(state, o, today); const when = deliveryDayOf(o); return <OrderRow key={o.id} {...rowProps(e)} note={when ? `consegna ${dayShortText(when).toLowerCase()}` : 'senza data'}/>; })}</ul> : <p className="cal-empty">Nessun ordine arrivato.</p>}
+        </div>
+      </aside>}
+    </div>
+
+    {moving && state.orders.some(o => o.id === moving) && <RescheduleDialog state={state} order={state.orders.find(o => o.id === moving)!} today={today} busy={busy} disabled={disabled} error={error} onAction={onAction} onClose={() => { setMoving(null); onClearError?.(); }}/>}
+  </div>;
+}
+
+/** Finestra «Sposta consegna»: avvisi dal vivo (lib/calendar.ts), regole del server provate nel browser prima dell'invio, un solo invio. */
+function RescheduleDialog({ state, order, today, busy, disabled, error, onAction, onClose }: { state: State; order: Order; today: string; busy: boolean; disabled: boolean; error?: string; onAction: Props['onAction']; onClose: () => void }) {
+  const [day, setDay] = useState('');
+  const [reason, setReason] = useState('');
+  const ref = useRef<HTMLElement>(null);
+  const titleId = useId().replace(/:/g, '');
+  const current = deliveryDayOf(order);
+  const action = useMemo<Action>(() => ({ type: 'order.reschedule', orderId: order.id, day, ...(reason.trim() ? { reason: reason.trim() } : {}) }), [order.id, day, reason]);
+  // Le stesse regole del server (lib/domain.ts) sullo stato della pagina: il messaggio è quello che darebbe il salvataggio.
+  const problem = useMemo(() => {
+    if (!day) return '';
+    try { applyAction(state, action, { now: today + 'T11:00:00.000Z', id: () => 'prova-spostamento' }); return ''; } catch (e) { return e instanceof Error ? e.message : 'Operazione non valida.'; }
+  }, [state, action, day, today]);
+  const warnings = useMemo(() => day && !problem ? rescheduleWarnings(state, order.id, day, today) : [], [state, order.id, day, today, problem]);
+  useEffect(() => {
+    const before = document.activeElement as HTMLElement | null;
+    ref.current?.querySelector<HTMLInputElement>('input[type=date]')?.focus();
+    return () => before?.focus();
+  }, []);
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (busy || disabled || !day || problem) return;
+    if (await onAction(action, `Consegna spostata a ${dayFullText(day)}.`)) onClose();
+  }
+  return <div className="modal-backdrop" onClick={e => { if (e.target === e.currentTarget && !busy) onClose(); }}>
+    <section ref={ref} className="modal cal-modal" role="dialog" aria-modal="true" aria-labelledby={titleId} onKeyDown={e => { if (e.key === 'Escape' && !busy) { e.stopPropagation(); onClose(); } }}>
+      <header><div><h2 id={titleId}>Sposta consegna – {order.customer}</h2><p>Adesso: {current ? dayFullText(current) : 'senza data'}</p></div><button type="button" className="icon-button" aria-label="Chiudi finestra" disabled={busy} onClick={onClose}><X aria-hidden="true"/></button></header>
+      <form onSubmit={e => { void submit(e); }} autoComplete="off">
+        <div className="panel-body stack">
+          {error && <div role="alert" className="alert-error">{error}</div>}
+          <label className="field"><span>Nuovo giorno</span><input type="date" name="day" required min={today} max={addDays(today, 180)} value={day} onChange={e => setDay(e.target.value)}/></label>
+          {problem && <div className="notice amber" role="status"><div><p>{problem}</p></div></div>}
+          {warnings.length > 0 && <div className="notice amber cal-warnings" role="status"><div>{warnings.map(w => <p key={w}>{w}</p>)}</div></div>}
+          <label className="field"><span>Motivo (facoltativo)</span><input type="text" name="reason" maxLength={300} value={reason} onChange={e => setReason(e.target.value)}/></label>
+          <p className="cal-modal-help">Cambia la data dell’ordine e il giorno di carico. Lotti, prenotazioni e foglio restano come sono.</p>
+        </div>
+        <footer><button type="button" className="button secondary" disabled={busy} onClick={onClose}>Indietro</button><button type="submit" className="button primary" disabled={busy || disabled || !day || Boolean(problem)}>{busy ? 'Salvataggio…' : 'Sposta la consegna'}</button></footer>
+      </form>
+    </section>
+  </div>;
+}
