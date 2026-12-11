@@ -42,13 +42,13 @@ Senza il collegamento all'archivio (`DB` non configurato: un errore di pubblicaz
 - **Campo assente = non noto.** Un campo che il ponte non manda non vuol dire «falso» né «zero». Il server non lo scrive nella riga di stato, e la pagina non accende l'avviso che ne dipende.
 - **Capability.** La pagina accende un avviso del ponte nuovo solo se il ponte lo dichiara in `capabilities`. Il ponte 1.4.6 non ne dichiara nessuna.
 - **Pulizia del server** (come per il blocco `printer`):
-  - un valore fuori formato diventa `null`;
+  - un valore fuori formato diventa `null`, salvo `closePending` (vedi la sua riga);
   - le stringhe vengono tagliate alla lunghezza massima;
   - le capability fuori elenco vengono scartate;
   - i campi non in elenco vengono ignorati.
 - **Corpo** oltre 16.000 byte: 413, come oggi.
 - **Formati:**
-  - ora = stringa ISO di al massimo 40 caratteri, leggibile come data;
+  - ora = stringa ISO 8601 completa, con data, ora e fuso, e un giorno che esiste (per esempio `2026-12-11T10:19:00.000Z`, come la scrive `toISOString()`, oppure `2026-12-11T11:19:00+01:00`). Solo la data, un'ora senza fuso o una data scritta in altro modo diventano `null`, anche se leggibili;
   - intero = intero sicuro ≥ 0, salvo dove indicato.
 - **Dato dal vivo** (`GET /api/workspace/live`): restituisce questi campi senza identificativo né nome del dispositivo.
 
@@ -58,8 +58,10 @@ Il server li calcola leggendo la riga salvata prima: una lettura D1 in più per 
 
 | Campo | Tipo | Significato |
 | --- | --- | --- |
-| `hookedAt` | ora del server, oppure `null` | Ora del primo heartbeat salvato con l'attuale `session.id`: da quando il ponte è agganciato a quella lavorazione. `null` se `session` è `null`. Riparte quando cambia la lavorazione. |
-| `cartonsChangedAt` | ora del server | Ora del primo heartbeat salvato con `session.id` o `session.cartons` diversi da quelli salvati prima. Con la stessa lavorazione e lo stesso numero resta uguale. Al primo heartbeat dopo la pubblicazione vale l'ora di quel heartbeat. |
+| `hookedAt` | ora del server, oppure `null` | Ora del primo heartbeat salvato con l'attuale `session.id`: da quando il ponte è agganciato a quella lavorazione. `null` se `session` è `null`. Riparte quando cambia la lavorazione. Al primo heartbeat dopo la pubblicazione vale l'ora di quel heartbeat, anche se la lavorazione era già agganciata. |
+| `cartonsChangedAt` | ora del server | Ora del primo heartbeat salvato con `session.id` o `session.cartons` diversi da quelli salvati prima (anche quando la lavorazione si chiude e `session` diventa `null`). Con la stessa lavorazione e lo stesso numero, o ancora senza lavorazione, resta uguale. Al primo heartbeat dopo la pubblicazione vale l'ora di quel heartbeat. |
+
+Se la riga salvata prima non si legge (testo rovinato), il heartbeat si salva lo stesso e i due campi partono dall'ora di quel heartbeat.
 
 L'avviso «numero fermo» (G1-3) conta dal più tardi fra `hookedAt` e `cartonsChangedAt`.
 
@@ -68,7 +70,7 @@ L'avviso «numero fermo» (G1-3) conta dal più tardi fra `hookedAt` e `cartonsC
 | Campo | Tipo e limiti | Significato |
 | --- | --- | --- |
 | `capabilities` | elenco di stringhe, al massimo 16, senza doppioni. Elenco chiuso: `closePending`, `sensors`, `unattributed`, `total`, `anom`, `lastClose`, `clockSkew`, `bridgeStartedAt` | Cosa sa dire il ponte |
-| `closePending` | `null` (nessun CHIUDI in attesa), oppure `{ requestValue: intero, since: ora, sessionId: stringa ≤ 80 o null, sensors: { a: sì/no o null, b: sì/no o null } o null }` | CHIUDI premuto ma non ancora eseguito. `since` = ora del **primo** CHIUDI. `sessionId` = lavorazione a cui si riferisce. `sensors` = fotocellule A e B coperte o no in quel momento |
+| `closePending` | `null` (nessun CHIUDI in attesa), oppure `{ requestValue: intero, since: ora, sessionId: stringa ≤ 80 o null, sensors: { a: sì/no o null, b: sì/no o null } o null }`. Un valore che non è `null` né un oggetto non viene scritto: vale «non noto», perché `null` direbbe «nessun CHIUDI in attesa» | CHIUDI premuto ma non ancora eseguito. `since` = ora del **primo** CHIUDI. `sessionId` = lavorazione a cui si riferisce. `sensors` = fotocellule A e B coperte o no in quel momento |
 | `plc.sensors` | `{ a: { covered: sì/no, since: ora o null }, b: { covered: sì/no, since: ora o null } }` | Stato delle fotocellule A (la prima) e B (la seconda), con l'ora da cui sono in quello stato |
 | `plc.total` | intero | TOT assoluto del LOGO!. Solo per diagnosi e collaudo, mai per contare |
 | `unattributed` | `{ count: intero, firstAt: ora o null, lastAt: ora o null }` | Cartoni passati senza una lavorazione agganciata: il numero, il primo e l'ultimo |
@@ -91,8 +93,8 @@ Il dato dal vivo restituisce `plc.sensors` e `plc.total` come `sensors` e `total
 ### Con il ponte 1.4.6
 Il heartbeat del ponte 1.4.6 dà la stessa riga di stato di prima, più `hookedAt` e `cartonsChangedAt`. Nessun avviso nuovo e nessuna richiesta a Cloudflare in più.
 
-**Prove:** `tests/contratto-ponte-12.test.ts` (SQLite e D1 locale):
+**Prove:** `tests/contratto-ponte-12.test.ts`, tutte sia con SQLite sia con D1 locale:
 - heartbeat uguale a quello del ponte 1.4.6: stessa riga di prima più i due campi, dato dal vivo senza campi nuovi e senza identificativo né nome del dispositivo;
 - una sola lettura D1 in più per heartbeat;
-- `hookedAt` e `cartonsChangedAt`: aggancio, numero fermo, numero cambiato, lavorazione cambiata, heartbeat non salvato entro 5 s, riga salvata prima della pubblicazione;
-- campi del ponte nuovo: pulizia, valori fuori formato, capability sconosciute, `closePending: null`, campi assenti, 413.
+- `hookedAt` e `cartonsChangedAt`: aggancio, numero fermo, numero cambiato, lavorazione cambiata, heartbeat non salvato entro 5 s, riga salvata prima della pubblicazione, lavorazione chiusa e ancora chiusa, riga salvata illeggibile;
+- campi del ponte nuovo: pulizia, valori fuori formato (anche ore senza fuso, solo data o 31 febbraio), capability sconosciute, `closePending: null` e `closePending` fuori formato (non scritto), campi assenti, 413.

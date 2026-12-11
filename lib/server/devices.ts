@@ -68,11 +68,18 @@ function cleanPrinter(value: unknown): PrinterStatus | null {
 /**
  * Contratto 1.2 (docs/CONTRATTO-PONTE-SERVER.md, G1-2). Every new field is optional: an absent field is «not known»
  * and is not written. A value out of format becomes null, strings are cut, capabilities outside the list are dropped.
+ * closePending is the exception: null means «no CHIUDI pending», so a value out of format is not written (not known).
  */
 export const BRIDGE_CAPABILITIES = ['closePending', 'sensors', 'unattributed', 'total', 'anom', 'lastClose', 'clockSkew', 'bridgeStartedAt'] as const;
 const has = (o: Record<string, unknown> | null | undefined, key: string) => Boolean(o) && Object.prototype.hasOwnProperty.call(o, key);
 const record = (x: unknown) => x && typeof x === 'object' && !Array.isArray(x) ? x as Record<string, unknown> : null;
-const when = (x: unknown) => typeof x === 'string' && x.length <= 40 && Number.isFinite(Date.parse(x)) ? x : null;
+// Times of contratto 1.2: complete ISO 8601 with date, time and zone (what toISOString() gives), and a real date.
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$/;
+function when(x: unknown) {
+  if (typeof x !== 'string' || !ISO_TIME.test(x) || !Number.isFinite(Date.parse(x))) return null;
+  const [y, m, d] = x.slice(0, 10).split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d)).getUTCDate() === d ? x : null; // 31/02 is not a day
+}
 const count = (x: unknown) => typeof x === 'number' && Number.isSafeInteger(x) && x >= 0 ? x : null;
 const flag = (x: unknown) => typeof x === 'boolean' ? x : null;
 const text = (x: unknown, max: number) => typeof x === 'string' ? x.slice(0, max) : null;
@@ -81,10 +88,12 @@ function cleanCapabilities(x: unknown): string[] | null {
   const known: readonly string[] = BRIDGE_CAPABILITIES;
   return [...new Set(x.slice(0, 64).filter((c): c is string => typeof c === 'string' && known.includes(c)))].slice(0, 16);
 }
-function cleanClosePending(x: unknown): LiveClosePending | null {
-  const v = record(x); if (!v) return null;
+/** null = no CHIUDI pending (known); an object = CHIUDI pending; anything else = not known, so not written. */
+function closePendingField(x: unknown): { closePending?: LiveClosePending | null } {
+  if (x === null) return { closePending: null };
+  const v = record(x); if (!v) return {};
   const sensors = record(v.sensors);
-  return { requestValue: count(v.requestValue), since: when(v.since), sessionId: text(v.sessionId, 80), sensors: sensors ? { a: flag(sensors.a), b: flag(sensors.b) } : null };
+  return { closePending: { requestValue: count(v.requestValue), since: when(v.since), sessionId: text(v.sessionId, 80), sensors: sensors ? { a: flag(sensors.a), b: flag(sensors.b) } : null } };
 }
 function cleanSensors(x: unknown): LiveSensors | null {
   const v = record(x); if (!v) return null;
@@ -100,7 +109,7 @@ const skew = (x: unknown) => typeof x === 'number' && Number.isSafeInteger(x) &&
 function bridgeFields(body: Record<string, unknown>) {
   return {
     ...(has(body, 'capabilities') ? { capabilities: cleanCapabilities(body.capabilities) } : {}),
-    ...(has(body, 'closePending') ? { closePending: cleanClosePending(body.closePending) } : {}),
+    ...(has(body, 'closePending') ? closePendingField(body.closePending) : {}),
     ...(has(body, 'unattributed') ? { unattributed: cleanUnattributed(body.unattributed) } : {}),
     ...(has(body, 'anom') ? { anom: cleanAnom(body.anom) } : {}),
     ...(has(body, 'lastClose') ? { lastClose: cleanLastClose(body.lastClose) } : {}),
