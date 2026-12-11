@@ -75,6 +75,22 @@ test('lotti nell’ordine dato (FEFO) e piano identico a ogni chiamata', () => {
   assert.equal(items[0].lots[0].cartons, 30, 'gli articoli passati non cambiano');
 });
 
+test('stesso articolo in più voci (A 30 + A 30): si somma prima di calcolare → 1 intera + 1 da 6', () => {
+  const first = item('A', 30); const second = { ...item('A', 30), lots: [{ lotId: 'A-l2', lot: '261202', expiry: '2027-12-02', cartons: 30 }] };
+  const plan = palletPlan([first, second]);
+  assert.equal(palletSummaryText(plan), '2 pedane: 1 intera + 1 da 6');
+  assert.deepEqual(plan.pallets.map(p => [p.kind, p.cartons]), [['intera', 54], ['strati', 6]]);
+  assert.deepEqual(plan.pallets[0].rows.map(r => [r.lot, r.cartons]), [['261201', 30], ['261202', 24]], 'lotti nell’ordine delle voci');
+  assert.deepEqual(plan.pallets[1].rows.map(r => [r.lot, r.cartons]), [['261202', 6]]);
+  assert.deepEqual(plan.defaultRule, ['A'], 'un articolo, una volta sola');
+  assert.equal(first.lots[0].cartons, 30, 'le voci passate non cambiano');
+  // Stesso lotto in due voci: una riga sola per lotto e pedana.
+  const same = palletPlan([item('A', 30), item('A', 30)]);
+  assert.deepEqual(same.pallets.map(p => p.rows.map(r => [r.lotId, r.cartons])), [[['A-l1', 54]], [['A-l1', 6]]]);
+  // Due articoli diversi con lo stesso codice restano separati: conta il productId (3 strati + 3 sciolti ciascuno, 4 + 4 > 6).
+  assert.equal(palletSummaryText(palletPlan([item('A', 30), { ...item('A', 30), productId: 'p-altro' }])), '2 pedane: 1 da 30 + 1 da 30');
+});
+
 test('unità diverse da CRT: cartoni pieni e sciolti', () => {
   assert.deepEqual(cartonsOf({ unit: 'CRT', unitsPerBox: 1 }, 54), { cartons: 54, loose: 0 });
   assert.deepEqual(cartonsOf({ unit: 'pezzi', unitsPerBox: 12 }, 100), { cartons: 8, loose: 4 });

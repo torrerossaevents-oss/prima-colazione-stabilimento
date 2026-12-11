@@ -1,6 +1,8 @@
 /**
  * Pedane di un cliente (carichi, decisioni di Teo del 10/12/2026, D1 e D2): ogni articolo ha la sua pedana
  * (cartoni per strato × strati; vuoto = 9 × 6 = 54). Calcolo puro, uguale su schermo, scheda, cartelli e bolla:
+ * 0) le voci dello stesso articolo (productId) si sommano prima di tutto: A 30 + A 30 = A 60 → 1 intera + 1 da 6;
+ *    lotti nell'ordine delle voci, lo stesso lotto una volta sola; regola e codice della prima voce;
  * 1) per articolo, in ordine di codice, prima le pedane intere, riempite con i lotti nell'ordine dato (FEFO);
  * 2) il resto = strati pieni + uno strato di sciolti;
  * 3) i resti si uniscono solo con la stessa base (cartoni per strato), dal resto più alto, nella prima pedana dove
@@ -49,8 +51,22 @@ function take(item: PalletItem, left: number[], count: number): PalletRow[] {
 
 type Rest = { item: PalletItem; cartons: number; fullLayers: number; loose: number; used: number; rows: PalletRow[] };
 
+/** Una voce per articolo (productId): lotti nell'ordine in cui arrivano, cartoni dello stesso lotto sommati. Non cambia le voci passate. */
+function byProduct(items: PalletItem[]): PalletItem[] {
+  const merged = new Map<string, PalletItem>();
+  for (const item of items) {
+    const into = merged.get(item.productId);
+    if (!into) { merged.set(item.productId, { ...item, lots: item.lots.map(l => ({ ...l })) }); continue; }
+    for (const l of item.lots) {
+      const same = into.lots.find(x => x.lotId === l.lotId);
+      if (same) same.cartons = Math.max(0, same.cartons) + Math.max(0, l.cartons); else into.lots.push({ ...l });
+    }
+  }
+  return [...merged.values()];
+}
+
 export function palletPlan(items: PalletItem[]): PalletPlan {
-  const sorted = items
+  const sorted = byProduct(items)
     .map(item => ({ item, total: item.lots.reduce((t, l) => t + Math.max(0, l.cartons), 0) }))
     .filter(x => x.total > 0)
     .sort((a, b) => a.item.code.localeCompare(b.item.code));

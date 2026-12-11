@@ -41,7 +41,7 @@ Tutto è facoltativo e sta nello stato operativo JSON: nessuna migrazione, nessu
 **Peso dello stato (limite di 2 MB)**
 - La lettura dice quanto pesa lo stato (`stateBytes`) e il limite (`stateMaxBytes`).
 - Valvola manuale: con «Impostazioni dei carichi» (in Configurazione dal pezzo 4) si scelgono i giorni in cui gli ordini chiusi restano a portata di mano (30, 21, 14, 10 o 7); quelli più vecchi vanno in archivio e si ritrovano nella ricerca.
-- Valvola di emergenza: se dopo l'archiviazione lo stato pesa più di 1,8 MB, il salvataggio tiene solo 7 giorni di ordini chiusi, così le chiusure del ponte non ricevono 413.
+- Valvola di emergenza: se dopo l'archiviazione lo stato pesa più di 1,8 MB, il salvataggio tiene solo 7 giorni di ordini chiusi, così le chiusure del ponte non ricevono 413. Se manda in archivio degli ordini lo scrive nello storico (scheda «Ordini»), con il peso, il numero degli ordini e dove ritrovarli. Non rifiuta mai un salvataggio.
 
 ## Regole
 

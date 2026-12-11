@@ -3,8 +3,8 @@
  * hot state + durable receipt + audit rows + archive moves, all conditioned on the
  * same compare-and-swap result, so either everything is stored or nothing is.
  */
-import { applyAction, auditBounds, orderLotIds, auditFilter, AUDIT_CONTINUATION_PREFIX, AUDIT_GROUP_PREFIX, DomainError, HOT_ORDER_DAYS_MIN, initialState, isAuditContinuation, todayRome, upgradeState, validateState, type Action, type Audit, type AuditGroup, type State } from '../domain.ts';
-import { archiveNeeds, partition, rehydrate, type ArchiveKind, type ArchiveRow } from '../archive.ts';
+import { applyAction, auditBounds, orderLotIds, auditFilter, AUDIT_CONTINUATION_PREFIX, AUDIT_GROUP_PREFIX, DomainError, HOT_ORDER_DAYS_MIN, hotOrderDaysOf, initialState, isAuditContinuation, todayRome, upgradeState, validateState, type Action, type Audit, type AuditGroup, type State } from '../domain.ts';
+import { archiveNeeds, emergencyArchiveAudit, partition, rehydrate, type ArchiveKind, type ArchiveRow } from '../archive.ts';
 
 export const WORKSPACE_ID = 'prima-colazione';
 export const MAX_STATE_BYTES = 2_000_000;
@@ -186,8 +186,16 @@ export async function commit(db: D1Database, input: CommitInput): Promise<Commit
 
     const next = applyAction(working, input.action, { now, actor: input.actor, device: input.device, devicesEnabled: input.devicesEnabled });
     let { hot, rows, audit } = partition(next, todayRome(now));
-    // Valvola di emergenza (carichi, 11/12/2026): vicino al limite gli ordini chiusi da più di 7 giorni vanno in archivio, così le chiusure del ponte non ricevono 413
-    if (bytes(JSON.stringify(hot)) > EMERGENCY_STATE_BYTES) ({ hot, rows, audit } = partition(next, todayRome(now), { orderDays: HOT_ORDER_DAYS_MIN }));
+    // Valvola di emergenza (carichi, 11/12/2026): vicino al limite gli ordini chiusi da più di 7 giorni vanno in archivio, così le chiusure del ponte non ricevono 413.
+    // Archivia e basta: non rifiuta mai un salvataggio. Se sposta ordini in più lo scrive nello storico, così l'ufficio sa perché.
+    const weight = bytes(JSON.stringify(hot));
+    if (weight > EMERGENCY_STATE_BYTES) {
+      const usual = new Set(rows.filter(r => r.kind === 'order').map(r => r.id));
+      ({ hot, rows, audit } = partition(next, todayRome(now), { orderDays: HOT_ORDER_DAYS_MIN }));
+      const kept = new Set(hot.orders.map(o => o.id));
+      const moved = next.orders.filter(o => !kept.has(o.id) && !usual.has(o.id));
+      if (moved.length) audit = [...audit, emergencyArchiveAudit(moved, weight, hotOrderDaysOf(next), HOT_ORDER_DAYS_MIN, now, crypto.randomUUID())];
+    }
     const payload = JSON.stringify(hot);
     if (bytes(payload) > MAX_STATE_BYTES) return { ok: false, status: 413, error: 'Archivio operativo al limite anche dopo l’archiviazione dello storico. Esporta un backup e contatta l’assistenza prima di continuare.' };
     const version = row.version + 1;

@@ -1,6 +1,6 @@
 /**
  * Carichi 1/9 via API (motori sqlite e d1): misura dello stato nella lettura, valvola di emergenza a 1,8 MB nel
- * salvataggio, chiusura dal ponte con i dati nuovi presenti, backup → ripristino con i dati nuovi, permessi del
+ * salvataggio (con la voce nello storico), chiusura dal ponte con i dati nuovi presenti e con uno stato grande (1,3–1,5 MB e vicino a 1,8 MB), backup → ripristino con i dati nuovi, permessi del
  * laboratorio. Solo dati inventati, con «PROVA».
  */
 import test from 'node:test';
@@ -57,23 +57,60 @@ function carichiState(): State {
   return { ...s, audit: [] };
 }
 
-/** Ordini chiusi da 8 a 29 giorni fa, abbastanza da passare 1,8 MB senza arrivare a 2 MB. */
-function heavyState(): { state: State; orders: number } {
+/**
+ * Aggiunge a `s` ordini partiti con documento e carico (30 righe), chiusi da `from` a `from + span − 1` giorni fa, finché lo
+ * stato pesa `until` byte. Restituisce quanti ordini ha aggiunto.
+ */
+function addClosedOrders(s: State, until: number, from: number, span: number): number {
   const today = todayRome();
-  const s: State = { ...initialState(), products: [{ id: 'prod-prova-1', code: 'PROVA-1', name: 'Cornetto PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0, inUse: true }] };
+  s.products.push({ id: 'prod-prova-1', code: 'PROVA-1', name: 'Cornetto PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0, inUse: true });
   for (let l = 0; l < 60; l++) s.lots.push({ id: `lotto-prova-${String(l).padStart(30, '0')}`, productId: 'prod-prova-1', code: '261201', expiry: '2099-12-31', area: 'Cella PROVA', quantity: 1000, blocked: 0 });
   let k = 0;
-  while (Buffer.byteLength(JSON.stringify(s)) < 1_880_000) {
-    const day = addDays(today, -(8 + (k % 22))); const at = new Date(Date.parse(romeDayStart(day)) + 10 * 3_600_000).toISOString();
+  while (Buffer.byteLength(JSON.stringify(s)) < until) {
+    const day = addDays(today, -(from + (k % span))); const at = new Date(Date.parse(romeDayStart(day)) + 10 * 3_600_000).toISOString();
     const lines = Array.from({ length: 30 }, (_, i) => ({ lotId: s.lots[(k + i) % 60].id, quantity: 6 }));
     const reference = `DDT ${1000 + k} del ${day.split('-').reverse().join('/')}`;
     const order: Order = { id: `ordine-prova-${String(k).padStart(23, '0')}`, customer: 'Market PROVA Bianchi', destination: 'Via di Prova 9 (prova)', delivery: 'noi', deliveryAddress: 'Via di Prova 9 (prova)', date: day, status: 'dispatched', closedAt: at, documentRef: reference,
       lines: lines.map(l => ({ ...l, shipped: 6 })), documents: [{ reference, at, n: 1, quantities: lines, prepared: { n: 1, at, lines: lines.map(l => ({ lotId: l.lotId, quantity: 6, open: 6 })), pallets: 1 }, doc: { kind: 'DDT', number: String(1000 + k), date: day }, load: { pallets: 1, epalOut: 1, epalIn: 0, tempC: -21.5 } }] };
     s.orders.push(order); k++;
   }
-  validateState(s);
-  return { state: s, orders: k };
+  return k;
 }
+
+/** Ordini chiusi da 8 a 29 giorni fa, abbastanza da passare 1,8 MB senza arrivare a 2 MB. */
+function heavyState(): { state: State; orders: number } {
+  const s: State = { ...initialState(), products: [] };
+  const orders = addClosedOrders(s, 1_880_000, 8, 22);
+  validateState(s);
+  return { state: s, orders };
+}
+
+/** Fa crescere lo stato salvato con ordini chiusi, senza passare dal salvataggio (come dopo settimane di lavoro). */
+async function grow(t: TestDb, until: number, from: number, span: number): Promise<number> {
+  const s = JSON.parse(String((await t.raw('SELECT payload FROM workspaces'))[0].payload)) as State;
+  const orders = addClosedOrders(s, until, from, span);
+  validateState(s);
+  await t.db.prepare('UPDATE workspaces SET payload = ? WHERE id = ?').bind(JSON.stringify(s), 'prima-colazione').run();
+  return orders;
+}
+
+/** Stato dei carichi, ponte registrato e lavorazione partita con il conteggio del ponte: pronta per la chiusura dal pulsante. */
+async function deviceRun(t: TestDb, r: Awaited<ReturnType<typeof routes>>) {
+  const { post } = client(r);
+  await seed(t, carichiState(), 1);
+  const created = await (await r.devices.POST(new Request(origin + '/api/devices', { method: 'POST', headers: owner, body: '{"op":"create","name":"PC linea PROVA"}' }))).json() as Body;
+  const started = await post({ type: 'production.start', ident: 'P1', code: 'A1', operator: 'Operatore PROVA', lotCode: '261101', expiry: '2099-12-31', counting: 'device' }, 1, 'richiesta-avvio-ponte');
+  assert.equal(started.status, 200, started.body.error);
+  const sessionId = started.body.state.sessions[0].id;
+  const closedAt = new Date().toISOString();
+  const close = async (eventId: string) => {
+    const event = { eventId, type: 'session.close', sessionId, closeRequestId: 'req_' + eventId, counterStart: 1000, counterEnd: 1040, cartons: 40, closedAt };
+    const res = await r.production.POST(new Request(origin + '/api/devices/production', { method: 'POST', headers: { authorization: 'Bearer ' + created.token, 'content-type': 'application/json' }, body: JSON.stringify(event) }));
+    return { status: res.status, body: await res.json() as { ok?: boolean; duplicate?: boolean; error?: string } };
+  };
+  return { sessionId, close };
+}
+const emergencyAudit = async (t: TestDb) => (await t.raw("SELECT detail, actor FROM workspace_audit WHERE action = 'order.archiveEmergency'")) as { detail: string; actor: string | null }[];
 
 for (const engine of ['sqlite', 'd1'] as const) {
   const open = engine === 'sqlite' ? sqliteDb : miniflareDb;
@@ -95,6 +132,58 @@ for (const engine of ['sqlite', 'd1'] as const) {
       assert.equal(Number((await t.raw("SELECT count(*) AS n FROM workspace_archive WHERE kind = 'order'"))[0].n), orders, 'ordini chiusi da più di 7 giorni in archivio');
       assert.equal(saved.body.state.orders.length, 0); assert.equal(saved.body.state.products.length, 2);
       assert.equal((await get()).stateBytes, after);
+      const [entry, ...more] = await emergencyAudit(t);
+      assert.equal(more.length, 0, 'una sola voce nello storico per la valvola');
+      assert.match(entry.detail, new RegExp(`^Archiviazione automatica: lo stato operativo pesava 1,8\\d MB \\(il limite è 2 MB\\), quindi ${orders} ordini chiusi da più di 7 giorni sono andati in archivio subito, invece di restare 30 giorni a portata di mano\\.`));
+      assert.match(entry.detail, /\nOrdini: Market PROVA Bianchi \(DDT \d+ del \d\d\/\d\d\/\d{4}\); .*; e altri \d+\.$/);
+      assert.ok(entry.detail.length <= 4000, 'entra in una riga dello storico');
+      assert.equal(entry.actor, null, 'operazione automatica, senza autore');
+      // Il salvataggio dopo non ha più niente da archiviare in fretta: nessuna voce nuova.
+      assert.equal((await post(product('PROVA-3'), 6, 'richiesta-valvola-2')).status, 200);
+      assert.equal((await emergencyAudit(t)).length, 1);
+    } finally { await t.close(); }
+  });
+
+  test(`[${engine}] ponte sicuro con stato grande (1,3–1,5 MB, ordini chiusi da 1 a 20 giorni): la chiusura riesce e la misura del peso c'è`, async () => {
+    const t = await open(); setEnv(t.db); const r = await routes(); const { get } = client(r);
+    try {
+      const { sessionId, close } = await deviceRun(t, r);
+      const orders = await grow(t, 1_420_000, 1, 20);
+      const before = await get();
+      assert.ok(before.stateBytes! >= 1_300_000 && before.stateBytes! <= 1_500_000, `stato grande: ${before.stateBytes} byte`);
+      assert.equal(before.stateMaxBytes, 2_000_000, 'misura del peso nella lettura');
+      const closed = await close('evt_grande_1');
+      assert.deepEqual([closed.status, closed.body.ok, closed.body.duplicate], [200, true, false], closed.body.error);
+      const again = await close('evt_grande_1');
+      assert.deepEqual([again.status, again.body.duplicate], [200, true], 'stesso evento ripetuto dal ponte: nessun doppione');
+      const after = await get();
+      const session = after.state.sessions.find(s => s.id === sessionId)!;
+      assert.deepEqual([session.status, session.closedBy, session.cartons], ['closed', 'device', 40]);
+      assert.equal(after.state.orders.length, orders + 1, 'nessun ordine archiviato: tutti dentro i 21 giorni scelti');
+      assert.ok(after.stateBytes! >= 1_300_000 && after.stateBytes! <= 1_500_000, `dopo la chiusura: ${after.stateBytes} byte`);
+      assert.equal(after.stateMaxBytes, 2_000_000);
+      assert.equal((await emergencyAudit(t)).length, 0, 'sotto 1,8 MB la valvola non scatta');
+      validateState(after.state);
+    } finally { await t.close(); }
+  });
+
+  test(`[${engine}] ponte sicuro vicino a 1,8 MB: la valvola archivia, lo scrive nello storico e la chiusura riesce`, async () => {
+    const t = await open(); setEnv(t.db); const r = await routes(); const { get } = client(r);
+    try {
+      const { sessionId, close } = await deviceRun(t, r);
+      const orders = await grow(t, 1_850_000, 8, 13);
+      const before = await get();
+      assert.ok(before.stateBytes! > EMERGENCY_STATE_BYTES && before.stateBytes! < 2_000_000, `stato vicino al limite: ${before.stateBytes} byte`);
+      const closed = await close('evt_valvola_1');
+      assert.deepEqual([closed.status, closed.body.ok], [200, true], closed.body.error);
+      const after = await get();
+      assert.deepEqual([after.state.sessions.find(s => s.id === sessionId)!.status, after.state.sessions.find(s => s.id === sessionId)!.closedBy], ['closed', 'device']);
+      assert.ok(after.stateBytes! < EMERGENCY_STATE_BYTES, `dopo la valvola: ${after.stateBytes} byte`);
+      assert.equal(after.state.orders.length, 1, 'resta solo l’ordine aperto dei carichi');
+      assert.equal(Number((await t.raw("SELECT count(*) AS n FROM workspace_archive WHERE kind = 'order'"))[0].n), orders, 'ordini chiusi da 8 a 20 giorni in archivio');
+      const [entry] = await emergencyAudit(t);
+      assert.match(entry.detail, new RegExp(`quindi ${orders} ordini chiusi da più di 7 giorni sono andati in archivio subito, invece di restare 21 giorni a portata di mano`));
+      validateState(after.state);
     } finally { await t.close(); }
   });
 
@@ -136,42 +225,42 @@ for (const engine of ['sqlite', 'd1'] as const) {
       for (const key of ['vehicles', 'epal', 'docIndex', 'docsPending', 'carichi', 'customers', 'orders', 'products'] as const) assert.deepEqual(copy[key], original[key], key);
     } finally { await source.close(); await target.close(); }
   });
-}
 
-test('[sqlite] laboratorio: 403 su mezzi, impostazioni dei carichi, rettifica EPAL e correzione del documento', async () => {
-  resetAccessKeyCache();
-  const team = 'prova-team.cloudflareaccess.com'; const aud = 'aud-tag-di-prova-0123456789abcdef';
-  const b64url = (data: Uint8Array | string) => Buffer.from(data).toString('base64').replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
-  const pair = await crypto.subtle.generateKey({ name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['sign', 'verify']);
-  const jwk = { ...(await crypto.subtle.exportKey('jwk', pair.publicKey)), kid: 'k1' };
-  const sign = async (email: string) => {
-    const now = Math.floor(Date.now() / 1000);
-    const head = b64url(JSON.stringify({ alg: 'RS256', kid: 'k1', typ: 'JWT' }));
-    const body = b64url(JSON.stringify({ iss: `https://${team}`, aud: [aud], sub: 'utente-prova', email, exp: now + 600, iat: now }));
-    const sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', pair.privateKey, new TextEncoder().encode(`${head}.${body}`));
-    return `${head}.${body}.${b64url(new Uint8Array(sig))}`;
-  };
-  const original = globalThis.fetch;
-  globalThis.fetch = (async (input: RequestInfo | URL) => String(input) === `https://${team}/cdn-cgi/access/certs` ? Response.json({ keys: [jwk] }) : original(input)) as typeof fetch;
-  const t = await sqliteDb(); setEnv(t.db);
-  Object.assign((globalThis as { __testEnv?: Record<string, unknown> }).__testEnv!, { AUTH_MODE: 'cloudflare-access', ACCESS_TEAM_DOMAIN: team, ACCESS_AUD: aud, ADMIN_EMAILS: 'ufficio@esempio.it', LAB_EMAILS: 'laboratorio@esempio.it' });
-  const site = 'https://gestionale.esempio.it';
-  const workspace = await loadRoute<Route>('app/api/workspace/route.ts');
-  let version = 0;
-  const post = async (email: string, action: unknown) => {
-    const res = await workspace.POST(new Request(site + '/api/workspace', { method: 'POST', headers: { 'cf-access-jwt-assertion': await sign(email), origin: site, 'content-type': 'application/json' }, body: JSON.stringify({ action, expectedVersion: version, requestId: 'req-' + crypto.randomUUID() }) }));
-    const body = await res.json() as { version?: number; code?: string }; if (res.ok && body.version !== undefined) version = body.version;
-    return { status: res.status, code: body.code };
-  };
-  try {
-    const lab = 'laboratorio@esempio.it';
-    for (const action of [
-      { type: 'vehicle.add', vehicle: { name: 'Furgone PROVA', plate: 'PROVA01', slots: 8 } },
-      { type: 'carichi.update', settings: { hotOrderDays: 7 } },
-      { type: 'epal.adjust', customerId: 'c1', delta: 2, kind: 'rettifica', reason: 'Prova', responsible: 'Ufficio PROVA' },
-      { type: 'order.docFix', orderId: 'o1', n: 1, doc: { kind: 'DDT', number: '128', date: '2026-12-11' }, reason: 'Prova', responsible: 'Ufficio PROVA' },
-    ]) assert.deepEqual(await post(lab, action), { status: 403, code: 'forbidden' }, action.type);
-    assert.equal((await post(lab, { type: 'epal.return', customerId: 'c1', quantity: 1 })).status, 422, 'EPAL rese: permesso al laboratorio (regola del pezzo 2 non ancora attiva)');
-    assert.equal((await post('ufficio@esempio.it', { type: 'vehicle.add', vehicle: { name: 'Furgone PROVA', plate: 'PROVA01', slots: 8 } })).status, 200, 'l’amministrazione aggiunge il mezzo');
-  } finally { globalThis.fetch = original; await t.close(); }
-});
+  test(`[${engine}] laboratorio: 403 su mezzi, impostazioni dei carichi, rettifica EPAL e correzione del documento`, async () => {
+    resetAccessKeyCache();
+    const team = 'prova-team.cloudflareaccess.com'; const aud = 'aud-tag-di-prova-0123456789abcdef';
+    const b64url = (data: Uint8Array | string) => Buffer.from(data).toString('base64').replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+    const pair = await crypto.subtle.generateKey({ name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['sign', 'verify']);
+    const jwk = { ...(await crypto.subtle.exportKey('jwk', pair.publicKey)), kid: 'k1' };
+    const sign = async (email: string) => {
+      const now = Math.floor(Date.now() / 1000);
+      const head = b64url(JSON.stringify({ alg: 'RS256', kid: 'k1', typ: 'JWT' }));
+      const body = b64url(JSON.stringify({ iss: `https://${team}`, aud: [aud], sub: 'utente-prova', email, exp: now + 600, iat: now }));
+      const sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', pair.privateKey, new TextEncoder().encode(`${head}.${body}`));
+      return `${head}.${body}.${b64url(new Uint8Array(sig))}`;
+    };
+    const t = await open(); setEnv(t.db);
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => String(input) === `https://${team}/cdn-cgi/access/certs` ? Response.json({ keys: [jwk] }) : original(input, init)) as typeof fetch;
+    Object.assign((globalThis as { __testEnv?: Record<string, unknown> }).__testEnv!, { AUTH_MODE: 'cloudflare-access', ACCESS_TEAM_DOMAIN: team, ACCESS_AUD: aud, ADMIN_EMAILS: 'ufficio@esempio.it', LAB_EMAILS: 'laboratorio@esempio.it' });
+    const site = 'https://gestionale.esempio.it';
+    const workspace = await loadRoute<Route>('app/api/workspace/route.ts');
+    let version = 0;
+    const post = async (email: string, action: unknown) => {
+      const res = await workspace.POST(new Request(site + '/api/workspace', { method: 'POST', headers: { 'cf-access-jwt-assertion': await sign(email), origin: site, 'content-type': 'application/json' }, body: JSON.stringify({ action, expectedVersion: version, requestId: 'req-' + crypto.randomUUID() }) }));
+      const body = await res.json() as { version?: number; code?: string }; if (res.ok && body.version !== undefined) version = body.version;
+      return { status: res.status, code: body.code };
+    };
+    try {
+      const lab = 'laboratorio@esempio.it';
+      for (const action of [
+        { type: 'vehicle.add', vehicle: { name: 'Furgone PROVA', plate: 'PROVA01', slots: 8 } },
+        { type: 'carichi.update', settings: { hotOrderDays: 7 } },
+        { type: 'epal.adjust', customerId: 'c1', delta: 2, kind: 'rettifica', reason: 'Prova', responsible: 'Ufficio PROVA' },
+        { type: 'order.docFix', orderId: 'o1', n: 1, doc: { kind: 'DDT', number: '128', date: '2026-12-11' }, reason: 'Prova', responsible: 'Ufficio PROVA' },
+      ]) assert.deepEqual(await post(lab, action), { status: 403, code: 'forbidden' }, action.type);
+      assert.equal((await post(lab, { type: 'epal.return', customerId: 'c1', quantity: 1 })).status, 422, 'EPAL rese: permesso al laboratorio (regola del pezzo 2 non ancora attiva)');
+      assert.equal((await post('ufficio@esempio.it', { type: 'vehicle.add', vehicle: { name: 'Furgone PROVA', plate: 'PROVA01', slots: 8 } })).status, 200, 'l’amministrazione aggiunge il mezzo');
+    } finally { globalThis.fetch = original; await t.close(); }
+  });
+}

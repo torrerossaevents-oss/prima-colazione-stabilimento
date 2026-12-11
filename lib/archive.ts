@@ -63,6 +63,29 @@ export function partition(state: State, today: string, options: { orderDays?: nu
   return { hot: { ...state, orders, sessions, lots, audit: [] }, rows, audit: state.audit };
 }
 
+/** Nome dell'operazione nello storico per l'archiviazione della valvola di emergenza (scheda «Ordini»). */
+export const EMERGENCY_AUDIT_ACTION = 'order.archiveEmergency';
+
+/**
+ * Voce dello storico della valvola di emergenza (carichi, 11/12/2026): dice all'ufficio perché degli ordini chiusi sono
+ * andati in archivio prima dei giorni scelti. Un solo evento, entro AUDIT_DETAIL_MAX: oltre, «e altri N».
+ */
+export function emergencyArchiveAudit(orders: Pick<Order, 'customer' | 'date' | 'documentRef'>[], stateBytes: number, usualDays: number, keptDays: number, at: string, id: string): Audit {
+  const mb = (stateBytes / 1_000_000).toFixed(2).replace('.', ',');
+  const n = orders.length; const one = n === 1;
+  const head = `Archiviazione automatica: lo stato operativo pesava ${mb} MB (il limite è 2 MB), quindi ${n} ${one ? 'ordine chiuso' : 'ordini chiusi'} da più di ${keptDays} giorni ${one ? 'è andato' : 'sono andati'} in archivio subito, invece di restare ${usualDays} giorni a portata di mano. ${one ? 'Si ritrova' : 'Si ritrovano'} con la ricerca nell'archivio degli ordini. Nessun dato è stato cancellato.`;
+  const label = (o: (typeof orders)[number]) => `${o.customer}${o.documentRef ? ` (${o.documentRef})` : o.date ? ` del ${o.date.split('-').reverse().join('/')}` : ''}`;
+  const names: string[] = []; let size = head.length + 12;
+  for (const o of orders) {
+    const text = label(o);
+    if (size + text.length + 2 > AUDIT_DETAIL_MAX - 40) break;
+    names.push(text); size += text.length + 2;
+  }
+  const others = n - names.length;
+  if (others) names.push(names.length ? `e altri ${others}` : `${others}`);
+  return { id, at, action: EMERGENCY_AUDIT_ACTION, detail: `${head}\n${one ? 'Ordine' : 'Ordini'}: ${names.join('; ')}.` };
+}
+
 /** Archived rows an action may need back in the hot state to be applied with full context. */
 export function archiveNeeds(action: Action, state: State): ArchiveNeeds {
   const needs: ArchiveNeeds = { order: [], session: [], lot: [], lotRef: [] };
