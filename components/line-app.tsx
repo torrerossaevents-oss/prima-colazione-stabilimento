@@ -23,6 +23,8 @@ import { lastCloseDetails, lineAlerts, manualCloseOf, sensorCells, type LineAler
 type Resp = { state: State; version: number; role?: Role; error?: string; duplicate?: boolean; devicesEnabled?: boolean; appVersion?: string };
 type LiveData = { live: Live | null; serverTime: string | null; receivedAt?: number | null };
 const OPERATOR_KEY = 'prima-colazione-linea-operatore';
+/** Attesa massima dell'avviso d'aggancio dopo che il ponte ha lasciato la lavorazione aperta qui (G1-3). */
+const REREAD_HOLD_MS = 12_000;
 const n = (v: number) => new Intl.NumberFormat('it-IT').format(v);
 const itDate = (d: string) => d.split('-').reverse().join('/');
 const time = (v: string) => new Intl.DateTimeFormat('it-IT', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Rome' }).format(new Date(v));
@@ -113,11 +115,15 @@ export default function LineApp() {
   const liveData: LiveData = polled.serverTime && sinceRead > LINE_LIVE_POLL_MS ? { ...polled, serverTime: new Date(Date.parse(polled.serverTime) + sinceRead).toISOString() } : polled;
   // Avvisi della Linea (G1-3, lib/line-alerts.ts): ora del server adesso = ora dell'ultima lettura + tempo passato qui.
   const serverNow = polled.serverTime ? Date.parse(polled.serverTime) + sinceRead : null;
-  // Il ponte ha cambiato lavorazione e la pagina sta rileggendo le lavorazioni (subito e 4 s dopo): l'avviso d'aggancio
-  // aspetta. Si calcola qui, non in un effetto, così non compare nemmeno per un attimo.
+  // Il ponte ha appena lasciato la lavorazione aperta qui (per esempio con CHIUDI): la pagina rilegge le lavorazioni subito
+  // e 4 s dopo, e fino ad allora l'avviso d'aggancio aspetta, al massimo REREAD_HOLD_MS. Si calcola qui, non in un effetto,
+  // così non compare nemmeno per un attimo: nel giro in cui il dato cambia, bridgeSeen ha ancora la lavorazione di prima.
+  // Si parte dalla prima lettura vera: all'apertura della pagina non si aspetta.
   const liveSession = liveData.live?.sessionId ?? null;
-  const [settledLive, setSettledLive] = useState<string | null | undefined>(undefined);
-  const rereading = settledLive !== undefined && settledLive !== liveSession;
+  const hasReading = polled.receivedAt != null;
+  const [bridgeSeen, setBridgeSeen] = useState<{ live: string | null; left: string | null } | null>(null);
+  const justLeft = !bridgeSeen ? null : bridgeSeen.live !== liveSession ? bridgeSeen.live : bridgeSeen.left;
+  const rereading = justLeft !== null && current?.id === justLeft && liveSession !== justLeft;
   const alertView = lineAlerts({ live: polled.live, serverNow, session: deviceRun && current ? { id: current.id, startedAt: current.startedAt } : null, devicesEnabled: Boolean(state) && (devicesEnabled || deviceRun),
     // G6-3: promemoria dopo una chiusura a mano, solo sulla schermata di avvio (nessuna lavorazione aperta qui).
     manualClose: state ? manualCloseOf(state.sessions, polled.live, Boolean(current)) : null, rereading });
@@ -128,16 +134,22 @@ export default function LineApp() {
   // Il ponte ha lasciato o preso una lavorazione (chiusura dal pulsante, avvio da un altro dispositivo): ricarica subito.
   const seenLiveSession = useRef<string | null | undefined>(undefined);
   useEffect(() => {
-    const changed = seenLiveSession.current !== undefined && seenLiveSession.current !== liveSession;
+    if (!hasReading) return;
+    const prev = seenLiveSession.current;
     seenLiveSession.current = liveSession;
-    if (!changed) { queueMicrotask(() => setSettledLive(v => v === undefined ? liveSession : v)); return; }
+    if (prev === undefined) { queueMicrotask(() => setBridgeSeen({ live: liveSession, left: null })); return; }
+    if (prev === liveSession) return;
     void load();
+    queueMicrotask(() => setBridgeSeen({ live: liveSession, left: prev }));
     // Il ponte manda il segnale di stato prima della chiusura: una seconda lettura poco dopo la trova di sicuro.
-    // Fino alla fine di questa lettura l'avviso d'aggancio aspetta (niente lampo dopo una chiusura dal pulsante).
+    // Alla fine di questa lettura, o dopo REREAD_HOLD_MS, l'avviso d'aggancio non aspetta più (niente lampo dopo una
+    // chiusura dal pulsante). Un cambio nuovo del ponte prende il posto di questo.
     let active = true;
-    const again = setTimeout(() => { void load().finally(() => { if (active) setSettledLive(liveSession); }); }, 4_000);
-    return () => { active = false; clearTimeout(again); };
-  }, [liveSession, load]);
+    const release = () => { if (active) setBridgeSeen(s => s && s.live === liveSession && s.left !== null ? { ...s, left: null } : s); };
+    const again = setTimeout(() => { void load().finally(release); }, 4_000);
+    const limit = setTimeout(release, REREAD_HOLD_MS);
+    return () => { active = false; clearTimeout(again); clearTimeout(limit); };
+  }, [liveSession, load, hasReading]);
   const [fullscreen, setFullscreen] = useState({ can: false, on: false });
   useEffect(() => {
     const update = () => setFullscreen({ can: Boolean(document.fullscreenEnabled), on: Boolean(document.fullscreenElement) });

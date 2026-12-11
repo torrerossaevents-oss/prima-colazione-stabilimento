@@ -61,8 +61,9 @@ export type AlertInput = {
    */
   manualClose?: { sessionId: string } | null;
   /**
-   * La pagina sta rileggendo le lavorazioni perché il ponte ha cambiato lavorazione (subito e 4 s dopo): l'avviso
-   * d'aggancio aspetta la lettura nuova, così dopo una chiusura dal pulsante non compare per un attimo.
+   * Il ponte ha appena lasciato la lavorazione aperta qui e la pagina sta rileggendo le lavorazioni (subito e 4 s dopo,
+   * al massimo 12 s): l'avviso d'aggancio aspetta la lettura nuova, così dopo una chiusura dal pulsante non compare per
+   * un attimo. All'apertura della pagina e dopo un aggancio non si aspetta.
    */
   rereading?: boolean;
 };
@@ -136,7 +137,9 @@ export function lineAlerts(input: AlertInput): AlertsView {
     const left = live.sessionId === null ? serverAt(live.cartonsChangedAt) : null;
     const from = Math.max(serverAt(session.startedAt) ?? now, left ?? -Infinity);
     const tone: AlertTone = now - from >= ALERT_LIMITS.hookRedMs ? 'red' : 'amber';
-    // Nella chiave anche l'inizio dell'attesa: un'altra attesa nella stessa lavorazione riapre l'avviso.
+    // Nella chiave anche l'inizio dell'attesa: un'altra attesa nella stessa lavorazione riapre l'avviso. Con un ponte solo
+    // per linea (contratto 1.2, «Più dispositivi») ogni attesa nuova ha un inizio diverso; un'attesa dovuta alla riga di un
+    // secondo dispositivo con un'altra lavorazione conta dall'avvio e ha la stessa chiave della prima attesa dall'avvio.
     alerts.push({ kind: 'hook', tone, text: HOOK_WAIT_TEXT, seenKey: `hook:${session.id}:${from}:${tone}`, whyKey: `hook:${session.id}:${from}`,
       why: 'I cartoni si contano solo dopo l’aggancio. Di solito il ponte si aggancia entro una decina di secondi dall’avvio. Se non succede, guarda il PC del reparto: ponte acceso e rete.' });
   } else if (session && hooked && plc) {

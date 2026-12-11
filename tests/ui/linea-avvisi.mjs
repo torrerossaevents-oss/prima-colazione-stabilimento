@@ -38,12 +38,14 @@ try {
   await post({ type: 'production.start', code, operator: 'Operatore prova', ident: '7/1', counting: 'device' });
   const run = (await api()).state.sessions.find(s => s.status === 'active');
   // Dato dal vivo simulato. shape(now) dà i campi in più rispetto a un ponte 1.4.6 fresco e agganciato; shift sposta l'ora del server.
+  // reads: ogni lettura dal vivo servita, con l'ora e il sessionId mandato.
   let shape = () => ({}); let shift = 0; const reads = [];
+  const readAt = async (pred, ms) => { const end = Date.now() + ms; for (;;) { const r = reads.find(pred); if (r) return r.at; assert.ok(Date.now() < end, 'lettura dal vivo attesa'); await new Promise(ok => setTimeout(ok, 50)); } };
   const liveOf = () => { const now = Date.now() + shift; return { serverTime: iso(now), live: { lastSeenAt: iso(now - 1_000), at: iso(now - 1_000), plcReachable: true, sessionId: run.id, cartons: 12, queueLength: 0, bridgeVersion: '1.4.6', printer: null, hookedAt: iso(now - 5 * 60_000), cartonsChangedAt: iso(now - 30_000), ...shape(now) } }; };
   const open = async (viewport) => {
     const page = await (await browser.newContext({ viewport, hasTouch: true })).newPage();
     const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
-    await page.route('**/api/workspace/live', r => { reads.push(Date.now()); return r.fulfill({ json: liveOf() }); });
+    await page.route('**/api/workspace/live', r => { const json = liveOf(); reads.push({ at: Date.now(), sessionId: json.live.sessionId }); return r.fulfill({ json }); });
     await page.goto(base + '/linea'); await page.locator('.ipad-run-head').waitFor();
     return { page, errors };
   };
@@ -57,10 +59,17 @@ try {
   assert.equal(await banner.count(), 0, 'nessun avviso con tutto a posto');
   log('ponte 1.4.6 a posto: nessun avviso, riga «' + STATUS_146 + '»');
 
-  // (A) Non agganciato: ambra con la frase di oggi, rosso dopo 30 s dall'avvio.
+  // (A) Non agganciato: il ponte lascia la lavorazione aperta qui senza chiuderla. La pagina rilegge le lavorazioni subito
+  // e 4 s dopo e fino ad allora l'avviso aspetta; poi ambra con la frase di oggi, rosso dopo 30 s dall'avvio.
+  const leftFrom = Date.now();
   shape = () => ({ sessionId: null, hookedAt: null, cartonsChangedAt: iso(Date.parse(run.startedAt) - 3_600_000) });
-  const hookAmber = alert('amber').filter({ hasText: 'Ponte non ancora agganciato a questa lavorazione: non avviare la linea.' });
-  await hookAmber.waitFor({ timeout: 8_000 });
+  const HOOK = 'Ponte non ancora agganciato a questa lavorazione: non avviare la linea.';
+  const hookAmber = alert('amber').filter({ hasText: HOOK });
+  const firstNull = await readAt(r => r.at >= leftFrom && r.sessionId === null, 8_000);
+  await page.waitForTimeout(Math.max(0, firstNull + 2_500 - Date.now()));
+  assert.equal(await page.locator('.line-alert').filter({ hasText: HOOK }).count(), 0, 'attesa della rilettura: nessun avviso d’aggancio 2,5 s dopo la lettura');
+  await hookAmber.waitFor({ timeout: Math.max(1_000, firstNull + 9_000 - Date.now()) });
+  const heldMs = Date.now() - firstNull;
   await hookAmber.getByRole('button', { name: 'Perché?' }).click();
   await hookAmber.locator('.line-alert-why').waitFor();
   shift = 40_000;
@@ -69,7 +78,7 @@ try {
   assert.equal(await hookRed.locator('.line-alert-why').filter({ hasText: 'I cartoni si contano solo dopo l’aggancio.' }).count(), 1, 'stessa attesa: «Perché?» resta aperto da ambra a rosso');
   await hookRed.getByRole('button', { name: 'Perché?' }).click();
   await hookRed.locator('.line-alert-why').waitFor({ state: 'detached' });
-  log('aggancio: ambra con «non avviare la linea», rosso dopo 30 s; «Perché?» resta aperto nel passaggio');
+  log(`aggancio: il ponte lascia la lavorazione, l’avviso aspetta la rilettura (niente a 2,5 s, ambra a ${(heldMs / 1000).toFixed(1)} s); ambra con «non avviare la linea», rosso dopo 30 s; «Perché?» resta aperto nel passaggio`);
   // Agganciato: riga verde per 2 minuti dall'aggancio.
   shift = 0; shape = now => ({ hookedAt: iso(now - 20_000), cartonsChangedAt: iso(now - 20_000) });
   await alert('green').filter({ hasText: 'Ponte agganciato: i cartoni vengono contati.' }).waitFor({ timeout: 8_000 });
@@ -171,7 +180,7 @@ try {
   log('chiusura del ponte con il segnale di 5 s fa sulla lavorazione chiusa: nessun promemoria');
   shape = () => ({ sessionId: null, hookedAt: null, capabilities: ALL, lastClose: { sessionId: run.id, anomDelta: 2, waitedMs: 7_400 }, unattributed: { count: 0, firstAt: null, lastAt: null } });
   for (const p of [portrait.page, pc.page, phone.page]) await p.close();
-  const count = async ms => { const from = Date.now(); await page.waitForTimeout(ms); return reads.filter(t => t >= from).length; };
+  const count = async ms => { const from = Date.now(); await page.waitForTimeout(ms); return reads.filter(r => r.at >= from).length; };
   const idle = await count(12_000);
   assert.ok(idle <= 2, `a riposo senza avvisi: lettura ogni 10 s (${idle} letture in 12 s)`);
   shape = now => ({ sessionId: null, hookedAt: null, capabilities: ALL, unattributed: { count: 3, firstAt: iso(now - 120_000), lastAt: iso(now - 30_000) } });
@@ -201,6 +210,19 @@ try {
   shape = () => ({ sessionId: null, hookedAt: null, cartonsChangedAt: iso(Date.now()) });
   await reminder.waitFor({ state: 'detached', timeout: 8_000 });
   log('chiusura a mano: promemoria ambra, «Avvia» resta attivo, riga di stato uguale; sparisce quando il ponte lascia la lavorazione');
+  // Lavorazione avviata mentre il ponte segue ancora quella chiusa a mano: l'avviso d'aggancio arriva subito e resta.
+  // A riposo, senza avvisi, la lettura dal vivo è ogni 10 s: il promemoria torna entro una lettura.
+  shape = now => ({ sessionId: run2.id, cartons: 3, hookedAt: iso(now - 60_000), cartonsChangedAt: iso(now - 10_000) });
+  await reminder.waitFor({ timeout: 15_000 });
+  await page.getByRole('button', { name: 'Avvia produzione' }).click();
+  await page.locator('.ipad-run-head').waitFor();
+  const startedAt = Date.now();
+  const otherRun = page.locator('.line-alert').filter({ hasText: HOOK });
+  await otherRun.waitFor({ timeout: 10_000 });
+  const shownIn = Date.now() - startedAt;
+  await page.waitForTimeout(6_000);
+  assert.equal(await otherRun.count(), 1, 'con il ponte su un’altra lavorazione l’avviso d’aggancio resta');
+  log(`lavorazione avviata con il ponte su un’altra lavorazione: avviso d’aggancio dopo ${(shownIn / 1000).toFixed(1)} s, ancora lì dopo 6 s`);
   assert.deepEqual(errors.filter(e => !/Failed to load resource|net::/.test(e)), [], 'nessun errore nella pagina');
   ok = true;
 } finally {
