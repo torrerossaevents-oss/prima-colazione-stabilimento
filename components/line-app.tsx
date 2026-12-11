@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { Check, CircleAlert, FileUp, FolderOpen, LayoutDashboard, Maximize, Minimize, Play, RefreshCw, Save, ScanLine, Wheat, X } from 'lucide-react';
 import { activeSession, DEFAULT_SHELF_LIFE_MONTHS, LABEL_PRINTABLE, labelJobDue, labelProducts, labelsFor, previousLotFor, productByScan, productionArea, productionDay, productionExpiry, productionLot, todayLotFor, todayRome, type Action, type LabelJob, type LabelTemplate, type Product, type State } from '../lib/domain';
-import { lastJobView, lateWarningText, sessionLabelLine } from '../lib/label-line';
+import { bridgeText, confirmNow, LAST_SEND_BOX, lastJobDetail, lastJobView, lastSendText, lateWarningText, sessionLabelLine } from '../lib/label-line';
 import { canRecord, roleNames, type Role } from '../lib/permissions';
 import { describeError, listPending, readWorkspaceResponse, removePending, request, writePending } from '../lib/client-api';
 import { APP_VERSION, pageOutdated, PAGE_OUTDATED_TEXT } from '../lib/app-version';
@@ -192,20 +192,20 @@ export default function LineApp() {
 type ViewProps = { state: State; busy: boolean; can: (t: Action['type']) => boolean; send: (a: Action, m: string) => Promise<boolean> };
 
 /** Stato del ponte, leggibile da lontano sul PC del reparto: agganciato, LOGO!, ultimo segnale, coda. */
-/** «alle hh:mm» se è di oggi, altrimenti «il gg/mm alle hh:mm»: un'ora di ieri non deve sembrare di oggi. */
-function sentWhen(at: string): string {
-  const day = todayRome(at); const today = todayRome(new Date().toISOString());
-  return day === today ? `alle ${clock(at).slice(0, 5)}` : `il ${day.slice(8, 10)}/${day.slice(5, 7)} alle ${clock(at).slice(0, 5)}`;
-}
-/** Stato dell'etichettatrice in parole semplici: pronta, stampa spenta o problema. */
-function printerView(printer: LivePrinter): { tone: string; text: string } {
+/**
+ * Stato dell'etichettatrice in parole semplici: ultimo invio, stampa spenta o problema. Un'etichetta solo inviata alla coda
+ * non è mai verde né «Pronta» (G3-1): la coda di Windows dice solo che i dati sono usciti dal PC, si guarda l'applicatore.
+ * La data dell'invio si confronta con l'ora del server dell'ultima lettura, se c'è.
+ */
+function printerView(printer: LivePrinter, serverTime: string | null): { tone: string; text: string } {
   if (printer.mode === 'spenta') return { tone: '', text: 'Stampa spenta' };
   // In anteprima «pronta» vuol dire solo cartella dei modelli leggibile: non si invia niente.
-  if (printer.state === 'pronta') return { tone: 'ok', text: printer.mode === 'anteprima' ? 'Pronta (solo anteprima, nessun invio)' : `Pronta: ultima etichetta uscita dalla coda${printer.lastSentAt ? ` ${sentWhen(printer.lastSentAt)}` : ''}` };
+  if (printer.state === 'pronta') return printer.mode === 'anteprima' ? { tone: 'ok', text: 'Pronta (solo anteprima, nessun invio)' } : { tone: '', text: lastSendText(printer.lastSentAt, confirmNow(serverTime, Date.now())) };
   // Windows dice «pronta» anche con la Zebra spenta: la conferma arriva solo da un'etichetta uscita dalla coda.
   if (printer.state === 'da-verificare') return { tone: '', text: 'Da verificare: la coda di Windows è libera, la stampante si conferma con la prima etichetta' };
   if (printer.state === 'in-verifica') return { tone: '', text: 'In verifica' };
-  return { tone: 'bad', text: printer.message || 'Non risponde' };
+  // Le frasi del ponte 1.4.6 rimandano a «Ultima etichetta»: qui il riquadro si chiama «Ultimo invio alla Zebra».
+  return { tone: 'bad', text: printer.message ? bridgeText(printer.message) : 'Non risponde' };
 }
 
 /**
@@ -234,11 +234,12 @@ function LineAlerts({ alerts, seen, onSeen }: { alerts: LineAlert[]; seen: Reado
 }
 
 function BridgeStatusPanel({ status, loading, noRun, printer, due, serverTime, sensors, alertStatus }: { status: BridgeStatus; loading: boolean; noRun: string; printer: LivePrinter | null; due: LabelJob | null; serverTime: string | null; sensors: SensorCell[] | null; alertStatus: string }) {
-  const pv = printer && !status.silent ? printerView(printer) : null;
+  const pv = printer && !status.silent ? printerView(printer, serverTime) : null;
   const job = printer?.lastJob;
   // Rifiutata prima di creare il lavoro: «il ponte riprova» (ambra) solo con il ponte in automatica, per l'invio ancora aperto
   // e prima della sua scadenza; altrimenti non partirà più ed è «non partita, non stampata» (rosso), come la riga dell'etichetta.
   const jv = job ? lastJobView(job, due, serverTime, printer?.mode) : null;
+  const detail = job ? lastJobDetail(job) : null;
   const tone = (v: boolean | null) => v === null ? '' : v ? 'ok' : 'bad';
   const yesNo = (v: boolean | null, none: string) => v === null ? none : v ? 'Sì' : 'No';
   return <section className="line-status" aria-label="Stato del ponte">
@@ -251,7 +252,7 @@ function BridgeStatusPanel({ status, loading, noRun, printer, due, serverTime, s
       <div className={status.silent ? 'bad' : ''}><dt>Ultimo segnale del ponte</dt><dd>{loading ? '…' : status.lastSeenAt ? <>{clock(status.lastSeenAt)} <small>{status.ageS} s fa</small></> : 'Nessuno'}</dd></div>
       {(status.queueLength ?? 0) > 0 && <div className="warn"><dt>Eventi in coda</dt><dd>{n(status.queueLength!)} <small>da inviare</small></dd></div>}
       {pv && <div className={pv.tone}><dt>Etichettatrice</dt><dd>{pv.text}</dd></div>}
-      {pv && job?.at && jv && <div className={jv.tone}><dt>Ultima etichetta</dt><dd>{clock(job.at).slice(0, 5)} <small>{jv.text}{job.lotText ? ` · lotto ${job.lotText}` : ''}{job.ident ? ` · IDENT. ${job.ident}` : ''}{job.result !== 'inviata' && job.message ? ` · ${job.message}` : ''}</small></dd></div>}
+      {pv && job?.at && jv && <div className={jv.tone}><dt>{LAST_SEND_BOX}</dt><dd>{clock(job.at).slice(0, 5)} <small>{jv.text}{job.lotText ? ` · lotto ${job.lotText}` : ''}{job.ident ? ` · IDENT. ${job.ident}` : ''}{detail ? ` · ${detail}` : ''}</small></dd></div>}
     </dl>
     {/* Etichetta uscita dalla coda senza conferma (dal ponte 1.4.4): avviso a parte, anche quando lo stato è un altro, con
         l'ora dell'avviso (dal ponte 1.4.6 resta 30 minuti anche dopo un'etichetta uscita). */}
