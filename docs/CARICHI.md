@@ -67,7 +67,10 @@ In costruzione.
 
 ### 3. Articoli, clienti e nuovo ordine
 
-In costruzione.
+- **Articolo:** «Cartoni per strato» e «Strati per pedana» nella scheda dei prodotti finiti (segnaposto 9 e 6, conto «1 pedana = 9 × 6 = 54 cartoni», «regola di base: da verificare in cella» se vuoti) e nel file del catalogo (colonne in fondo; colonna assente = restano i valori salvati; cella vuota = regola di base, inviata al server come `null`). Si cambiano anche per gli articoli già usati. Dettagli in docs/CATALOGO.md.
+- **Cliente:** telefono, email, GDO, vita residua minima (solo avviso) e orario di consegna nella scheda e nel file dei clienti (colonne `telefono`, `email`, `gdo`, `vita_residua_min`, `orario_consegna` in fondo; cella vuota = resta il salvato). Segno «GDO» nell'elenco. Dettagli in docs/CLIENTI.md.
+- **Nuovo ordine:** «Rif. ordine del cliente (facoltativo)» e «Data dell'ordine del cliente» (`customerRef` di `order.create`), «Copia le righe dell'ultimo ordine» (`lastOrderRows` in `lib/order-head.ts`: ultimo ordine non annullato del cliente, righe per lotto sommate per articolo, da produrre compreso).
+- **Prove:** `tests/catalog-io.test.ts`, `tests/customers.test.ts`, `tests/order-head-carichi.test.ts`, `tests/ui/carichi-anagrafiche.mjs` (solo anteprima locale con archivio vuoto).
 
 ### 4. Mezzi, impostazioni e spazio dei dati
 

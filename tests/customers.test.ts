@@ -475,3 +475,61 @@ test('provincia: solo le sigle italiane ed EE (estero); minuscole accettate e sc
   assert.equal(planCustomerImport(state, [row({ row: 2, legalProvince: 'mi' })]).rows[0].next!.legalProvince, 'MI');
   assert.equal(PROVINCE_CODES.size >= 108, true, 'tutte le province e città metropolitane');
 });
+
+// ---------- Carichi (dal 11/12/2026): telefono, email, GDO, vita residua minima e orario di consegna ----------
+const carichiCsv = (cells: string[]) => 'codice;ragione_sociale;telefono;email;gdo;vita_residua_min;orario_consegna\r\n' + cells.map(c => `7001;;${c}\r\n`).join('');
+test('carichi: le 5 colonne nuove del file (sì, no, vuoto, 70, 70 %, 0,7, «abc»)', () => {
+  let state = act(initialState(), { type: 'customer.add', customer: customer({ phone: '+39 000 1111111', gdo: true, minResidualPercent: 60, deliveryWindow: '05:00-06:00', email: 'a@prova.invalid' }) });
+  const file = parseCustomerCsv(carichiCsv(['+39 000 2222222;b@prova.invalid;no;70 %;06:00-08:00']));
+  assert.deepEqual([file.rows[0].phone, file.rows[0].email, file.rows[0].gdo, file.rows[0].minResidualPercent, file.rows[0].deliveryWindow], ['+39 000 2222222', 'b@prova.invalid', 'no', '70 %', '06:00-08:00']);
+  const plan = planCustomerImport(state, file.rows);
+  assert.equal(plan.errors, 0);
+  assert.deepEqual(plan.rows[0].changes.sort(), ['Cliente GDO', 'Email', 'Orario di consegna', 'Telefono', 'Vita residua minima'].sort());
+  state = act(state, importAction(file.rows));
+  const c = state.customers![0];
+  assert.deepEqual([c.phone, c.email, c.gdo, c.minResidualPercent, c.deliveryWindow], ['+39 000 2222222', 'b@prova.invalid', undefined, 70, '06:00-08:00']);
+  // sì, «70», «70%»: GDO acceso e vita residua 70.
+  for (const [gdo, residual] of [['sì', '70'], ['si', '70%'], ['x', '70'], ['GDO', '70 %']]) {
+    const r = planCustomerImport(state, parseCustomerCsv(carichiCsv([`;;${gdo};${residual};`])).rows).rows[0];
+    assert.equal(r.status, 'aggiornato', gdo); assert.equal(r.next!.gdo, true); assert.equal(r.next!.minResidualPercent, 70);
+  }
+  // Celle vuote: restano i valori salvati.
+  const kept = planCustomerImport(state, parseCustomerCsv(carichiCsv([';;;;'])).rows).rows[0];
+  assert.equal(kept.status, 'invariato');
+  // 0,7 (cella percentuale di Excel), «abc», «forse».
+  assert.match(planCustomerImport(state, parseCustomerCsv(carichiCsv([';;;0,7;'])).rows).rows[0].errors.join(' '), /Vita residua «0,7»: scrivi 70 per il 70 per cento\./);
+  assert.match(planCustomerImport(state, parseCustomerCsv(carichiCsv([';;;abc;'])).rows).rows[0].errors.join(' '), /Vita residua minima: un numero intero da 1 a 100/);
+  assert.match(planCustomerImport(state, parseCustomerCsv(carichiCsv([';;forse;;'])).rows).rows[0].errors.join(' '), /GDO «forse»: scrivi sì o no\./);
+  assert.match(planCustomerImport(state, parseCustomerCsv(carichiCsv(['12;;;;'])).rows).rows[0].errors.join(' '), /Telefono: scrivi solo cifre/);
+  assert.match(planCustomerImport(state, parseCustomerCsv(carichiCsv([';nome-senza-chiocciola;;;'])).rows).rows[0].errors.join(' '), /Email: scrivi un indirizzo come nome@dominio\.it\./);
+});
+test('carichi: un file senza le colonne nuove conserva telefono, email, GDO, vita residua e orario', () => {
+  const extra = { phone: '+39 000 1111111', email: 'a@prova.invalid', gdo: true, minResidualPercent: 70, deliveryWindow: '06:00-08:00' };
+  let state = act(initialState(), { type: 'customer.add', customer: customer(extra) });
+  const file = parseCustomerCsv(`codice;ragione_sociale;note\r\n7001;;nota nuova PROVA\r\n`);
+  state = act(state, importAction(file.rows));
+  const c = state.customers![0];
+  assert.equal(c.note, 'nota nuova PROVA');
+  assert.deepEqual([c.phone, c.email, c.gdo, c.minResidualPercent, c.deliveryWindow], [extra.phone, extra.email, true, 70, extra.deliveryWindow]);
+});
+test('carichi: la modifica del solo telefono si salva (e il resto resta)', () => {
+  let state = act(initialState(), { type: 'customer.add', customer: customer({ gdo: true, minResidualPercent: 70 }) });
+  const saved = state.customers![0];
+  state = act(state, { type: 'customer.update', customerId: saved.id, customer: { ...customer({ gdo: true, minResidualPercent: 70 }), addresses: saved.addresses, phone: '0000 123456' } });
+  const c = state.customers![0];
+  assert.equal(c.phone, '0000 123456'); assert.equal(c.gdo, true); assert.equal(c.minResidualPercent, 70);
+  assert.match(state.audit.at(-1)!.detail, /Telefono/);
+  // Lo stesso salvataggio una seconda volta: niente da salvare.
+  assert.throws(() => act(state, { type: 'customer.update', customerId: saved.id, customer: { ...customer({ gdo: true, minResidualPercent: 70 }), addresses: saved.addresses, phone: '0000 123456' } }), /Nessuna modifica/);
+});
+test('carichi: modello Excel con le 5 colonne in fondo e le istruzioni', async () => {
+  const workbook = new Excel.Workbook(); await workbook.xlsx.load(await customerWorkbook() as unknown as ArrayBuffer);
+  const head = (workbook.getWorksheet('Clienti')!.getRow(1).values as unknown[]).slice(1);
+  assert.deepEqual(head.slice(-5), ['telefono', 'email', 'gdo', 'vita_residua_min', 'orario_consegna']);
+  assert.deepEqual(head.slice(0, 12), ['codice', 'cod_secondario', 'ragione_sociale', 'partita_iva', 'codice_fiscale', 'sede_legale_indirizzo', 'sede_legale_cap', 'sede_legale_comune', 'sede_legale_prov', 'consegna', 'indirizzo_consegna', 'note']);
+  const guide: string[] = []; workbook.getWorksheet('Istruzioni')!.eachRow(r => guide.push(String(r.getCell(1).value)));
+  for (const name of ['telefono', 'email', 'gdo', 'vita_residua_min', 'orario_consegna']) assert.ok(guide.includes(name), name);
+  // Intestazioni alternative.
+  const alt = parseCustomerCsv('codice;ragione_sociale;cellulare;mail;cliente gdo;vita residua minima;fascia oraria\r\n7001;Cliente A PROVA;333 1234567;c@prova.invalid;sì;80;07:00\r\n').rows[0];
+  assert.deepEqual([alt.phone, alt.email, alt.gdo, alt.minResidualPercent, alt.deliveryWindow], ['333 1234567', 'c@prova.invalid', 'sì', '80', '07:00']);
+});

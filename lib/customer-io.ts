@@ -25,6 +25,12 @@ export const customerHeaders: { field: CustomerField; title: string; width: numb
   { field: 'delivery', title: 'consegna', width: 12 },
   { field: 'addresses', title: 'indirizzo_consegna', width: 50 },
   { field: 'note', title: 'note', width: 40 },
+  // Carichi (dal 11/12/2026): in fondo, così le colonne di prima restano al loro posto. Cella vuota = resta il salvato.
+  { field: 'phone', title: 'telefono', width: 18 },
+  { field: 'email', title: 'email', width: 30 },
+  { field: 'gdo', title: 'gdo', width: 8 },
+  { field: 'minResidualPercent', title: 'vita_residua_min', width: 16 },
+  { field: 'deliveryWindow', title: 'orario_consegna', width: 18 },
 ];
 const aliases: Record<string, CustomerField> = {
   codice: 'code', codicecliente: 'code', codcliente: 'code', cod: 'code',
@@ -39,6 +45,11 @@ const aliases: Record<string, CustomerField> = {
   consegna: 'delivery', modoconsegna: 'delivery', mododiconsegna: 'delivery', consegnaabituale: 'delivery', consegnaritiro: 'delivery',
   indirizzoconsegna: 'addresses', indirizzodiconsegna: 'addresses', indirizziconsegna: 'addresses', indirizzidiconsegna: 'addresses',
   note: 'note', nota: 'note',
+  telefono: 'phone', tel: 'phone', cellulare: 'phone',
+  email: 'email', mail: 'email',
+  gdo: 'gdo', clientegdo: 'gdo', grandedistribuzione: 'gdo',
+  vitaresiduamin: 'minResidualPercent', vitaresiduaminima: 'minResidualPercent', vitaresidua: 'minResidualPercent',
+  orarioconsegna: 'deliveryWindow', orariodiconsegna: 'deliveryWindow', fasciaoraria: 'deliveryWindow',
 };
 const required: CustomerField[] = ['code', 'name'];
 const titleOf = (field: CustomerField) => customerHeaders.find(h => h.field === field)!.title;
@@ -118,6 +129,7 @@ export function parseCustomerRows(table: unknown[][]): CustomerFile {
       row: index + 1, code: plain('code').toUpperCase(), secondaryCode: plain('secondaryCode'), name: plain('name'),
       vatNumber: plain('vatNumber', 11), taxCode: plain('taxCode', 11), legalAddress: plain('legalAddress'), legalCap: plain('legalCap', 5),
       legalCity: plain('legalCity'), legalProvince: plain('legalProvince'), delivery: plain('delivery'), addresses: plain('addresses'), note: plain('note'),
+      phone: plain('phone'), email: plain('email'), gdo: plain('gdo'), minResidualPercent: plain('minResidualPercent'), deliveryWindow: plain('deliveryWindow'),
     };
     if (issues.length) row.issues = issues;
     rows.push(row);
@@ -184,6 +196,11 @@ export async function customerWorkbook(): Promise<Uint8Array> {
     ['consegna', 'Facoltativa: «noi» se di solito la consegniamo noi, «ritira» se di solito ritira il cliente a suo carico. Vuoto = non indicata. Nel nuovo ordine è solo un suggerimento: la scelta si fa ogni volta.'],
     ['indirizzo_consegna', `Facoltativo, diverso dalla sede legale. Più indirizzi separati da « | »; un nome facoltativo tra parentesi quadre all’inizio, per esempio «[Magazzino] Via di Prova 1, 00100 Città». Al massimo ${CUSTOMER_ADDRESSES_MAX} per cliente.`],
     ['note', 'Facoltative, al massimo 300 caratteri.'],
+    ['telefono', 'Facoltativo: serve per avvisare il cliente in caso di richiamo di un lotto. Solo cifre, spazi e + ( ) . / -, almeno 6 cifre.'],
+    ['email', 'Facoltativa, per il richiamo di un lotto. Un indirizzo come nome@dominio.it.'],
+    ['gdo', 'Cliente della grande distribuzione: «sì» oppure «no». Vuoto = resta com’è.'],
+    ['vita_residua_min', 'Vita residua minima alla consegna, in per cento della durata: scrivi 70 per il 70 per cento (non 0,7). Da 1 a 100. Per ora è solo un avviso sulla scheda di carico.'],
+    ['orario_consegna', 'Facoltativo, al massimo 60 caratteri, per esempio 06:00-08:00: mette in ordine il giro delle consegne.'],
     ['Aggiornamento', 'Un cliente già presente si aggiorna solo con le celle piene: una cella vuota tiene il valore salvato. Gli indirizzi nuovi si aggiungono a quelli salvati. L’import non cancella e non disattiva mai nessun cliente.'],
     ['Prima di salvare', 'Il gestionale mostra l’anteprima: nuovi, aggiornati, già uguali ed errori. Con un errore non si importa niente: correggi il file e caricalo di nuovo.'],
     ['Limiti', `Al massimo ${CUSTOMER_IMPORT_MAX_ROWS} righe per file, ${CUSTOMERS_MAX} clienti in tutto, ${MAX_COLUMNS} colonne e 5 MB. Le formule non vengono eseguite: si usa il valore salvato.`],

@@ -7,16 +7,17 @@ import { applyAction, initialState, normalizeProduct, type Product, type State }
 
 // Fictitious, recognisable test data only.
 const columns = ['Categoria', 'Cod.', 'Descrizione', 'U.m.', 'Listino 3 - Gel.Cor.', 'GELITRIA SRL', 'Distribuzione'];
-const allColumns = [...columns, 'Tipologia', 'Unità per cartone', 'Scorta minima'];
+const allColumns = [...columns, 'Tipologia', 'Unità per cartone', 'Scorta minima', 'Cartoni per strato', 'Strati per pedana'];
 const row = ['Categoria prova', '001/QA', 'Prodotto di prova PZ.12', 'CRT', 12.345, null, 0];
 const MB5 = 5 * 1024 * 1024;
 const catalog: Product[] = [
   { id: 'id-prova-1', code: '00123', name: 'Prodotto di prova 00123', category: 'Categoria prova', kind: 'raw', unit: 'PZ', unitsPerBox: 12, minStock: 4, priceGelCor: 1.5, priceGelitria: null, priceDistribution: 0 },
-  { id: 'id-prova-2', code: '000-PROVA/A', name: '=2+2 prova formula', category: '', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0, priceGelCor: 1234.567, priceGelitria: null, priceDistribution: null },
+  { id: 'id-prova-2', code: '000-PROVA/A', name: '=2+2 prova formula', category: '', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0, priceGelCor: 1234.567, priceGelitria: null, priceDistribution: null, cartonsPerLayer: 8, layersPerPallet: 5 },
   { id: 'id-prova-3', code: '-PROVA-3', name: '@prova; con "virgolette"\ne a capo', category: '=HYPERLINK("http://example.invalid")', kind: 'packaging', unit: 'KG', unitsPerBox: 5, minStock: 10, priceGelCor: 0.001, priceGelitria: 999999.999, priceDistribution: 2 },
   { id: 'id-prova-4', code: 'PROVA-4', name: '+39 prova più', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 },
 ];
-const expected = catalog.map(product => normalizeProduct(product));
+// The file always has the two pallet columns: an empty cell comes back as null (= base rule 9 × 6), never as a missing key.
+const expected = catalog.map(product => ({ ...normalizeProduct(product), cartonsPerLayer: product.cartonsPerLayer ?? null, layersPerPallet: product.layersPerPallet ?? null }));
 // Copying into a fresh Uint8Array gives the ArrayBuffer-backed BlobPart that the DOM typings require.
 const csvFile = (text: string | Uint8Array, name = 'prova.csv') => new File([typeof text === 'string' ? text : new Uint8Array(text)], name);
 const xlsxFile = (bytes: Uint8Array, name = 'prova.xlsx') => new File([new Uint8Array(bytes)], name);
@@ -98,9 +99,9 @@ test('XLSX export → reimport keeps codes as text with leading zeros, every fie
 });
 test('CSV export → reimport keeps the same data; decimal comma, empty cells and text codes', async () => {
   const csv = catalogCsv(catalog);
-  assert.ok(csv.startsWith('\uFEFFCategoria;Cod.;Descrizione;U.m.;Listino 3 - Gel.Cor.;GELITRIA SRL;Distribuzione;Tipologia;Unità per cartone;Scorta minima\r\n'));
-  assert.match(csv, /\r\nCategoria prova;00123;Prodotto di prova 00123;PZ;1,5;;0;Materia prima;12;4\r\n/);
-  assert.match(csv, /;1234,567;;;Prodotto finito;1;0\r\n/);
+  assert.ok(csv.startsWith('\uFEFFCategoria;Cod.;Descrizione;U.m.;Listino 3 - Gel.Cor.;GELITRIA SRL;Distribuzione;Tipologia;Unità per cartone;Scorta minima;Cartoni per strato;Strati per pedana\r\n'));
+  assert.match(csv, /\r\nCategoria prova;00123;Prodotto di prova 00123;PZ;1,5;;0;Materia prima;12;4;;\r\n/);
+  assert.match(csv, /;1234,567;;;Prodotto finito;1;0;8;5\r\n/);
   assert.equal((await readCatalogFile(csvFile(csv))).products.length, 4);
   assert.deepEqual((await readCatalogFile(csvFile(csv))).products, expected);
   assert.deepEqual(parseCatalogCsv(csv).products, expected);
@@ -137,7 +138,7 @@ test('prices: accepted Italian and dot-decimal forms, ambiguous or invalid forms
 });
 test('empty cells: blank price = not indicated, blank minimum stock = 0, blank CRT packaging = 1, integers without separators', () => {
   const product = parseCatalogRows([allColumns, ['', '001', 'Prova', 'CRT', '  ', null, '', '', '', '']]).products[0];
-  assert.deepEqual(product, { code: '001', name: 'Prova', category: '', unit: 'CRT', kind: 'finished', unitsPerBox: 1, minStock: 0, priceGelCor: null, priceGelitria: null, priceDistribution: null });
+  assert.deepEqual(product, { code: '001', name: 'Prova', category: '', unit: 'CRT', kind: 'finished', unitsPerBox: 1, minStock: 0, priceGelCor: null, priceGelitria: null, priceDistribution: null, cartonsPerLayer: null, layersPerPallet: null });
   assert.throws(() => parseCatalogRows([allColumns, ['', '001', 'Prova', 'PZ', '', '', '', '', '1.000', '']]), /Unità per cartone: inserisci un numero intero.*senza decimali né separatori/);
   // CRT: pieces in the description are never converted into packaging.
   assert.equal(parseCatalogRows([columns, ['QA', '001', 'Cartone PZ.24', 'crt']]).products[0].unitsPerBox, 1);
@@ -183,7 +184,7 @@ test('columns: 60 accepted with unknown columns reported, 61 rejected (rows arra
   const wide = (count: number) => [[...allColumns, ...extra(count - allColumns.length)], ['QA', '001', 'Prova', 'CRT', 1, 2, 3, '', '', '']];
   const ok = parseCatalogRows(wide(60));
   assert.equal(ok.products.length, 1);
-  assert.match(ok.warnings[0], /^Colonne non riconosciute e ignorate: «Extra 1», .*«Extra 50»\.$/);
+  assert.match(ok.warnings[0], /^Colonne non riconosciute e ignorate: «Extra 1», .*«Extra 48»\.$/);
   assert.throws(() => parseCatalogRows(wide(61)), /ha 61 colonne: il limite è 60/);
   const csv = (count: number) => wide(count).map(r => r.join(';')).join('\n');
   assert.equal(parseCatalogCsv(csv(60)).products.length, 1);
@@ -244,7 +245,8 @@ test('export neutralises formula-like text: XLSX as typed text cells, CSV with a
   const lines = csv.split('\r\n');
   assert.ok(lines.some(line => line.includes(";'=2+2;")) && lines.some(line => line.includes(";'+39;")) && lines.some(line => line.includes(";'-meno;")) && lines.some(line => line.includes(";'@somma;")));
   assert.ok(csv.includes(";'\t=tab;") && csv.includes(`;"'\r=cr";`));
-  assert.doesNotMatch(csv.replace(/^\uFEFF/, ''), /(^|;|\r\n)[=+\-@\t\r]/, 'no CSV cell starts with a formula character');
+  // (?!\n): an empty last cell (pallet columns) is followed by the CRLF line end, which is not a cell value.
+  assert.doesNotMatch(csv.replace(/^\uFEFF/, ''), /(^|;|\r\n)[=+\-@\t]|(^|;|\r\n)\r(?!\n)/, 'no CSV cell starts with a formula character');
   const back = parseCatalogCsv(csv).products.map(p => p.name);
   // Leading/trailing whitespace is always trimmed by the catalog, so tab/CR prefixes are not restored.
   assert.deepEqual(back, ['=2+2', '+39', '-meno', '@somma', '=tab', '=cr']);
@@ -296,4 +298,68 @@ test('export writes exactly the products passed and states «tutti» or «filtra
   const csv = await captureDownload(() => exportCatalog([catalog[0]], { scope: 'filtered', format: 'csv' }));
   assert.match(csv.name, /_filtrati_.*\.csv$/); assert.equal(csv.blob.type, 'text/csv;charset=utf-8');
   assert.deepEqual((await readCatalogFile(new File([csv.blob], csv.name))).products, [expected[0]]);
+});
+
+// ---------- 7. Pallet (carichi, 11/12/2026): «Cartoni per strato» and «Strati per pedana», empty = base rule 9 × 6 ----------
+test('pallet columns: values read, empty cell = null (base rule), absent columns = key omitted with a warning', () => {
+  const both = parseCatalogRows([[...columns, 'Cartoni per strato', 'Strati per pedana'], [...row, 8, '5']]).products[0];
+  assert.equal(both.cartonsPerLayer, 8); assert.equal(both.layersPerPallet, 5);
+  const empty = parseCatalogRows([[...columns, 'Cartoni per strato', 'Strati per pedana'], [...row, '', null]]).products[0];
+  assert.equal(empty.cartonsPerLayer, null); assert.equal(empty.layersPerPallet, null);
+  // null survives JSON (undefined would vanish and the server would keep the saved value).
+  assert.deepEqual(JSON.parse(JSON.stringify(empty)).cartonsPerLayer, null);
+  const old = parseCatalogRows([columns, row]);
+  assert.equal(Object.hasOwn(old.products[0], 'cartonsPerLayer'), false); assert.equal(Object.hasOwn(old.products[0], 'layersPerPallet'), false);
+  assert.ok(old.warnings.includes('Il file non ha le colonne della pedana: restano quelle salvate (vuoto = 9 × 6).'));
+  assert.ok(!parseCatalogRows([[...columns, 'Cartoni per strato'], [...row, 8]]).warnings.some(w => /colonne della pedana/.test(w)));
+  // Only one column: the other key is omitted (kept on the server).
+  const one = parseCatalogRows([[...columns, 'Strati per pedana'], [...row, 4]]).products[0];
+  assert.equal(one.layersPerPallet, 4); assert.equal(Object.hasOwn(one, 'cartonsPerLayer'), false);
+});
+test('pallet columns: header aliases are recognised', () => {
+  const p = parseCatalogRows([['Cod.', 'Descrizione', 'U.m.', 'cartoni strato', 'Strati per pallet'], ['001', 'Prova', 'CRT', 7, 3]]).products[0];
+  assert.equal(p.cartonsPerLayer, 7); assert.equal(p.layersPerPallet, 3);
+  const q = parseCatalogRows([['Cod.', 'Descrizione', 'U.m.', 'cartonsPerLayer', 'layersPerPallet'], ['001', 'Prova', 'CRT', 9, 6]]).products[0];
+  assert.equal(q.cartonsPerLayer, 9); assert.equal(q.layersPerPallet, 6);
+});
+test('pallet columns: 0, 100, 9,5 and «9,0» reject the row with the domain message', () => {
+  const head = [...columns, 'Cartoni per strato', 'Strati per pedana'];
+  for (const bad of [0, '0', 100, '100', 9.5, '9,5', '9,0', 'nove'])
+    assert.throws(() => parseCatalogRows([head, [...row, bad, '']]), /Riga 2: Cartoni per strato: un numero intero da 1 a 99, oppure vuoto per la regola di base 9 × 6\./, String(bad));
+  assert.throws(() => parseCatalogRows([head, [...row, '', 31]]), /Riga 2: Strati per pedana: un numero intero da 1 a 30, oppure vuoto per la regola di base \(6 strati\)\./);
+  assert.equal(parseCatalogRows([head, [...row, 99, 30]]).products[0].cartonsPerLayer, 99);
+  assert.equal(parseCatalogRows([head, [...row, '1', '1']]).products[0].layersPerPallet, 1);
+});
+test('pallet: an old file in «update» mode keeps the saved pallet; an empty cell goes back to the base rule, also for a used article', () => {
+  let state: State = initialState(); let next = 0;
+  const context = { now: '2026-12-11T09:00:00Z', id: () => `id-pallet-${++next}` };
+  state = applyAction(state, { type: 'product.add', product: { code: 'PROVA-P', name: 'Prodotto PROVA pedana', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0, cartonsPerLayer: 8, layersPerPallet: 5 } }, context);
+  // Used article (a lot exists): the pallet can still change.
+  state = applyAction(state, { type: 'lot.receive', lot: { productId: state.products[0].id, code: '261211', expiry: '2027-12-11', area: 'Cella PROVA', quantity: 10 } }, context);
+  assert.equal(state.lots.length, 1);
+  const oldFile = parseCatalogRows([['Cod.', 'Descrizione', 'U.m.'], ['PROVA-P', 'Prodotto PROVA pedana', 'CRT']]).products;
+  const kept = applyAction(state, { type: 'product.import', products: JSON.parse(JSON.stringify(oldFile)), mode: 'update' }, context);
+  assert.equal(kept.products[0].cartonsPerLayer, 8); assert.equal(kept.products[0].layersPerPallet, 5);
+  const emptied = parseCatalogRows([['Cod.', 'Descrizione', 'U.m.', 'Cartoni per strato', 'Strati per pedana'], ['PROVA-P', 'Prodotto PROVA pedana', 'CRT', '', '']]).products;
+  const base = applyAction(state, { type: 'product.import', products: JSON.parse(JSON.stringify(emptied)), mode: 'update' }, context);
+  assert.equal(base.products[0].cartonsPerLayer, undefined); assert.equal(base.products[0].layersPerPallet, undefined);
+  assert.equal(Object.hasOwn(JSON.parse(JSON.stringify(base.products[0])), 'cartonsPerLayer'), false);
+  const changed = parseCatalogRows([['Cod.', 'Descrizione', 'U.m.', 'Cartoni per strato', 'Strati per pedana'], ['PROVA-P', 'Prodotto PROVA pedana', 'CRT', 10, 4]]).products;
+  const updated = applyAction(state, { type: 'product.import', products: JSON.parse(JSON.stringify(changed)), mode: 'update' }, context);
+  assert.equal(updated.products[0].cartonsPerLayer, 10); assert.equal(updated.products[0].layersPerPallet, 4);
+});
+test('pallet: XLSX and CSV round trip with 8 × 5 and empty', async () => {
+  const products: Product[] = [
+    { id: 'p1', code: 'PROVA-85', name: 'Prova 8 × 5', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0, cartonsPerLayer: 8, layersPerPallet: 5 },
+    { id: 'p2', code: 'PROVA-BASE', name: 'Prova regola di base', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 },
+  ];
+  for (const back of [(await readCatalogFile(xlsxFile(await catalogWorkbook(products)))).products, parseCatalogCsv(catalogCsv(products)).products]) {
+    assert.equal(back[0].cartonsPerLayer, 8); assert.equal(back[0].layersPerPallet, 5);
+    assert.equal(back[1].cartonsPerLayer, null); assert.equal(back[1].layersPerPallet, null);
+  }
+  const workbook = new Excel.Workbook(); await workbook.xlsx.load(await catalogWorkbook([], 'template') as unknown as ArrayBuffer);
+  const guide = workbook.getWorksheet('Istruzioni')!;
+  const texts: string[] = []; guide.eachRow(r => texts.push(String(r.getCell(2).value)));
+  assert.ok(texts.includes('Facoltativo, intero da 1 a 99. Vuoto = 9.'));
+  assert.ok(texts.includes('Facoltativo, da 1 a 30. Vuoto = 6 (54 cartoni).'));
 });

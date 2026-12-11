@@ -9,11 +9,14 @@ import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } 
 import { CircleAlert, Pencil, Plus, Search, Trash2, Upload, Users, X } from 'lucide-react';
 import { addressText, customerChanges, customerMatches, customerMissing, customerMissingText, normalizeCustomer, normalizeTaxCode, normalizeVatNumber, CUSTOMER_ADDRESSES_MAX, DELIVERY_NAMES, type Action, type Customer, type CustomerInput, type State } from '../lib/domain';
 
-type Draft = { code: string; secondaryCode: string; name: string; vatNumber: string; taxCode: string; legalAddress: string; legalCap: string; legalCity: string; legalProvince: string; delivery: '' | 'noi' | 'ritira'; addresses: { id?: string; label: string; address: string }[]; note: string };
-const empty: Draft = { code: '', secondaryCode: '', name: '', vatNumber: '', taxCode: '', legalAddress: '', legalCap: '', legalCity: '', legalProvince: '', delivery: '', addresses: [], note: '' };
-const draftOf = (c: Customer): Draft => ({ code: c.code, secondaryCode: c.secondaryCode ?? '', name: c.name, vatNumber: c.vatNumber ?? '', taxCode: c.taxCode ?? '', legalAddress: c.legalAddress ?? '', legalCap: c.legalCap ?? '', legalCity: c.legalCity ?? '', legalProvince: c.legalProvince ?? '', delivery: c.delivery ?? '', addresses: c.addresses.map(a => ({ id: a.id, label: a.label ?? '', address: a.address })), note: c.note ?? '' });
+type Draft = { code: string; secondaryCode: string; name: string; vatNumber: string; taxCode: string; legalAddress: string; legalCap: string; legalCity: string; legalProvince: string; delivery: '' | 'noi' | 'ritira'; addresses: { id?: string; label: string; address: string }[]; note: string;
+  /** Carichi (dal 11/12/2026): contatti per il richiamo, GDO, vita residua minima (testo del campo) e orario di consegna. */
+  phone: string; email: string; gdo: boolean; minResidualPercent: string; deliveryWindow: string };
+const empty: Draft = { code: '', secondaryCode: '', name: '', vatNumber: '', taxCode: '', legalAddress: '', legalCap: '', legalCity: '', legalProvince: '', delivery: '', addresses: [], note: '', phone: '', email: '', gdo: false, minResidualPercent: '', deliveryWindow: '' };
+const draftOf = (c: Customer): Draft => ({ code: c.code, secondaryCode: c.secondaryCode ?? '', name: c.name, vatNumber: c.vatNumber ?? '', taxCode: c.taxCode ?? '', legalAddress: c.legalAddress ?? '', legalCap: c.legalCap ?? '', legalCity: c.legalCity ?? '', legalProvince: c.legalProvince ?? '', delivery: c.delivery ?? '', addresses: c.addresses.map(a => ({ id: a.id, label: a.label ?? '', address: a.address })), note: c.note ?? '', phone: c.phone ?? '', email: c.email ?? '', gdo: c.gdo === true, minResidualPercent: c.minResidualPercent ? String(c.minResidualPercent) : '', deliveryWindow: c.deliveryWindow ?? '' });
 // Tutte le righe degli indirizzi, anche vuote: così il messaggio dice il numero giusto della riga senza indirizzo.
-const inputOf = (d: Draft): CustomerInput => ({ ...d, addresses: d.addresses.map(a => ({ ...(a.id ? { id: a.id } : {}), label: a.label, address: a.address })) });
+// Vita residua: vuoto = nessun limite (null); un testo che non è un numero arriva come NaN e lo rifiuta normalizeCustomer con il suo messaggio.
+const inputOf = (d: Draft): CustomerInput => ({ ...d, minResidualPercent: d.minResidualPercent.trim() ? Number(d.minResidualPercent.trim()) : null, addresses: d.addresses.map(a => ({ ...(a.id ? { id: a.id } : {}), label: a.label, address: a.address })) });
 function Field({ label, hint, wide, children }: { label: string; hint?: string; wide?: boolean; children: ReactNode }) { return <label className={'field ' + (wide ? 'span-2' : '')}><span>{label}</span>{children}{hint && <small>{hint}</small>}</label>; }
 const legal = (c: Customer) => [c.legalAddress, [c.legalCap, c.legalCity, c.legalProvince && `(${c.legalProvince})`].filter(Boolean).join(' ')].filter(Boolean).join(', ');
 
@@ -108,7 +111,7 @@ export default function CustomersPanel({ state, canEdit, busy, disabled, saveErr
     {matches.length ? <div className="catalog-table-scroll"><table className="catalog-table customers-table"><caption className="sr-only">Clienti con codice, ragione sociale, dati fiscali, sede, consegna e indirizzi</caption><thead><tr><th>Codice</th><th>Ragione sociale</th><th>P.IVA / Cod. fiscale</th><th>Sede legale</th><th>Consegna</th><th>Indirizzi di consegna</th><th><span className="sr-only">Azioni</span></th></tr></thead><tbody>
       {matches.map(c => <tr key={c.id}>
         <td className="mono" data-label="Codice">{c.secondaryCode ? `${c.code}/${c.secondaryCode}` : c.code}</td>
-        <td data-label="Ragione sociale"><button type="button" className="text-button customer-name" onClick={() => open(canEdit ? 'edit' : 'view', c)}>{c.name}</button>{!c.active && <small>Disattivato</small>}{customerMissing(c).length > 0 && <span className="row-flag warn customer-incomplete" title={customerMissingText(customerMissing(c))}>Da completare</span>}</td>
+        <td data-label="Ragione sociale"><button type="button" className="text-button customer-name" onClick={() => open(canEdit ? 'edit' : 'view', c)}>{c.name}</button>{c.gdo && <span className="chip blue plain customer-gdo" title="Cliente della grande distribuzione">GDO</span>}{!c.active && <small>Disattivato</small>}{customerMissing(c).length > 0 && <span className="row-flag warn customer-incomplete" title={customerMissingText(customerMissing(c))}>Da completare</span>}</td>
         <td className="mono" data-label="P.IVA / Cod. fiscale">{c.vatNumber || '—'}{c.taxCode && c.taxCode !== c.vatNumber && <small>{c.taxCode}</small>}</td>
         <td data-label="Sede legale">{legal(c) || '—'}</td>
         <td data-label="Consegna">{c.delivery ? DELIVERY_NAMES[c.delivery] : 'Non indicata'}</td>
@@ -149,6 +152,15 @@ export default function CustomersPanel({ state, canEdit, busy, disabled, saveErr
               {!draft.addresses.length && <p className="form-help">Nessun indirizzo di consegna.</p>}
               {dialog.mode !== 'view' && draft.addresses.length < CUSTOMER_ADDRESSES_MAX && <button type="button" className="button secondary small" onClick={() => setDraft(d => ({ ...d, addresses: [...d.addresses, { label: '', address: '' }] }))}><Plus size={15}/>Aggiungi indirizzo di consegna</button>}
             </div>
+          </div></section>
+          <section className="form-section"><div className="form-section-head"><h3>Contatti per il richiamo</h3><p>Servono per avvisare il cliente in caso di richiamo di un lotto.</p></div><div className="form-section-body form-grid">
+            <Field label="Telefono"><input type="tel" value={draft.phone} maxLength={40} inputMode="tel" autoComplete="off" onChange={e => change('phone', e.target.value)}/></Field>
+            <Field label="Email"><input type="email" value={draft.email} maxLength={120} autoComplete="off" spellCheck={false} onChange={e => change('email', e.target.value)}/></Field>
+          </div></section>
+          <section className="form-section"><div className="form-section-head"><h3>Grande distribuzione e consegna</h3></div><div className="form-section-body form-grid">
+            <label className="check-label span-2 customer-gdo-check"><input type="checkbox" checked={draft.gdo} onChange={e => change('gdo', e.target.checked)}/>Cliente della grande distribuzione (GDO)</label>
+            <Field label="Vita residua minima alla consegna (%)" hint="Es. 70: alla consegna deve restare almeno il 70 % della durata. Vuoto = nessun limite. Per ora è solo un avviso sulla scheda di carico."><div className="unit-input"><input type="number" inputMode="numeric" min="1" max="100" step="1" value={draft.minResidualPercent} onChange={e => change('minResidualPercent', e.target.value)}/><span>%</span></div></Field>
+            <Field label="Orario di consegna" hint="Serve a mettere in ordine il giro."><input value={draft.deliveryWindow} maxLength={60} onChange={e => change('deliveryWindow', e.target.value)} placeholder="06:00-08:00"/></Field>
           </div></section>
           <section className="form-section"><div className="form-section-head"><h3>Note</h3></div><div className="form-section-body"><Field label="Note" wide><textarea rows={2} value={draft.note} maxLength={300} onChange={e => change('note', e.target.value)}/></Field></div></section>
         </fieldset>

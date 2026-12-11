@@ -725,3 +725,13 @@ In costruzione.
 2. Poi, se Teo lo conferma, solo ciò che è ancora aperto (F12): indirizzi del LOGO! e dell'etichettatrice prenotati nel router; catalogo dall'Excel del gestionale contabile.
 3. Nuove pubblicazioni: Actions → «Pubblica su Cloudflare» → Run workflow dal `main`, dopo «Controlli» verde sullo stesso commit e dopo un backup. **Subito dopo la pubblicazione, ricaricare tutte le pagine aperte (PC ufficio, iPad linea, telefoni).** Dalla versione con il controllo della versione (PR 51) una pagina non ricaricata mostra «Pagina non aggiornata: ricarica (F5)» e non salva; le pagine aperte prima di quella pubblicazione non hanno ancora il controllo, quindi la prima volta vanno ricaricate a mano. Finché l'ambiente «cloudflare» in GitHub non ammette solo `main` (F19), il limite al ramo sta solo nel file del flusso del ramo scelto.
 4. Carichi: onda 1 (base, anagrafiche, mezzi, richiamo), onda 2 (regole, stampe, partenza, file), onda 3 (schermata). Prima della prova vera: prova del righello sulla stampante dell'ufficio, saldi EPAL iniziali firmati, mezzi con l'ATP, domande all'amministrazione (docs/CARICHI.md).
+
+## Carichi 3/9 · Articoli, clienti e nuovo ordine (11/12/2026)
+
+Contenuto della sottosezione «3. Articoli, clienti e nuovo ordine» di «Carichi: dall'ordine alla bolla» (scritto qui in fondo per non toccare le righe degli altri pezzi; all'unione si sposta lì al posto di «In costruzione.»).
+
+### 3. Articoli, clienti e nuovo ordine (pezzo anagrafiche)
+- **Articolo:** «Cartoni per strato» e «Strati per pedana» nella scheda e nel file del catalogo (colonne in fondo; vuoto = 9 × 6), modificabili anche per gli articoli usati.
+- **Cliente:** telefono ed email (per il richiamo), GDO, vita residua minima (solo avviso), orario di consegna; colonne in fondo al file dei clienti; cella vuota = resta il valore salvato.
+- **Nuovo ordine:** rif. ordine del cliente (OdA) e «Copia le righe dell'ultimo ordine».
+- **Prove:** catalog-io, customers, order-head-carichi, ui/carichi-anagrafiche.
