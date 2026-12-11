@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { bollaDrafts, FOOT_NOTES_DEFAULT } from '../lib/bolla.ts';
-import { copiaTutto, ddtCsv, excelText, exportFileName, schedaVoci, TS_CSV_COLONNE, TS_VOCI_ORDINE, uscitaText } from '../lib/teamsystem-export.ts';
+import { bolseqAgainQuestion, bolseqLastText, copiaTutto, ddtCsv, excelText, exportFileName, schedaVoci, TS_CSV_COLONNE, TS_VOCI_ORDINE, uscitaText } from '../lib/teamsystem-export.ts';
 import { trialVat } from '../lib/trial.ts';
 import { act, base, customer, lastOrder, newOrder, order, prepare, send, TODAY, vehicleId } from './helpers/carichi-prova.ts';
 
@@ -92,4 +92,10 @@ test('nomi dei file: CSV per uscita e per giorno, con PROVA in prova', () => {
   assert.equal(exportFileName({ day: TODAY }), 'prima-colazione-ddt-2026-12-11.csv');
   assert.equal(exportFileName({ day: TODAY }, true), 'prima-colazione-PROVA-ddt-2026-12-11.csv');
   assert.equal(exportFileName({ draft: { ...d, customer: { known: false, name: 'Occasionale PROVA' } } }), 'prima-colazione-ddt-2026-12-11-senza-codice-U1.csv');
+});
+
+test('giro 1, punto 16: segno «file già scaricato» e domanda prima di riscaricarlo', () => {
+  assert.equal(bolseqLastText(null), '');
+  assert.equal(bolseqLastText('2026-12-11T09:32:00.000Z'), 'Ultimo file BOLSEQ.TXT scaricato il 11/12/2026 alle 10:32.');
+  assert.equal(bolseqAgainQuestion('2026-12-11T09:32:00.000Z'), 'Hai già scaricato un file BOLSEQ.TXT il 11/12/2026 alle 10:32. Se non l’hai ancora importato in TeamSystem, importa prima quello: il file nuovo contiene solo le bozze scelte adesso. Scaricare il file nuovo?');
 });

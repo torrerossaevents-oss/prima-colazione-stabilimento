@@ -36,7 +36,7 @@ export function lotRow(lot: Lot, day: string): ArchiveRow {
  * Moves out: every audit entry; closed orders and sessions older than HOT_DAYS;
  * lots with no stock, no block and no reference from a hot order.
  * Balances are unaffected: archived lots hold zero quantity by construction.
- * Ordini chiusi (carichi, dal 11/12/2026): restano i giorni scelti in Configurazione (hotOrderDaysOf, 7–30, di base 30)
+ * Ordini chiusi (carichi, dal 11/12/2026): restano i giorni scelti in Configurazione (hotOrderDaysOf, 7–30, di base 14 dal collaudo giro 1)
  * oppure options.orderDays (valvola di emergenza); lavorazioni e lotti come prima (HOT_DAYS).
  */
 export function partition(state: State, today: string, options: { orderDays?: number } = {}): { hot: State; rows: ArchiveRow[]; audit: Audit[] } {
@@ -73,7 +73,7 @@ export const EMERGENCY_AUDIT_ACTION = 'order.archiveEmergency';
 export function emergencyArchiveAudit(orders: Pick<Order, 'customer' | 'date' | 'documentRef'>[], stateBytes: number, usualDays: number, keptDays: number, at: string, id: string): Audit {
   const mb = (stateBytes / 1_000_000).toFixed(2).replace('.', ',');
   const n = orders.length; const one = n === 1;
-  const head = `Archiviazione automatica: lo stato operativo pesava ${mb} MB (il limite è 2 MB), quindi ${n} ${one ? 'ordine chiuso' : 'ordini chiusi'} da più di ${keptDays} giorni ${one ? 'è andato' : 'sono andati'} in archivio subito, invece di restare ${usualDays} giorni a portata di mano. ${one ? 'Si ritrova' : 'Si ritrovano'} con la ricerca nell'archivio degli ordini. Nessun dato è stato cancellato.`;
+  const head = `Archiviazione automatica: lo stato operativo pesava ${mb} MB (il limite è 2 MB), quindi ${n} ${one ? 'ordine chiuso' : 'ordini chiusi'} da più di ${keptDays} ${keptDays === 1 ? 'giorno' : 'giorni'} ${one ? 'è andato' : 'sono andati'} in archivio subito, invece di restare ${usualDays} giorni a portata di mano. ${one ? 'Si ritrova' : 'Si ritrovano'} con la ricerca nell'archivio degli ordini. Nessun dato è stato cancellato.`;
   const label = (o: (typeof orders)[number]) => `${o.customer}${o.documentRef ? ` (${o.documentRef})` : o.date ? ` del ${o.date.split('-').reverse().join('/')}` : ''}`;
   const names: string[] = []; let size = head.length + 12;
   for (const o of orders) {
@@ -124,7 +124,7 @@ export function archiveNeeds(action: Action, state: State): ArchiveNeeds {
       break;
     }
     case 'order.prepare': case 'order.unprepare': case 'order.cancel': case 'order.dispatch': case 'order.document': case 'order.waitAll': case 'order.customerRef': case 'order.pallets':
-    case 'order.docFix': case 'order.fixShippedLot':
+    case 'order.docFix': case 'order.fixShippedLot': case 'order.failedDelivery':
       if (typeof a.orderId === 'string' && !state.orders.some(o => o.id === a.orderId)) needs.order.push(a.orderId);
       // Lotto preso diverso su un ordine partito: tutti e due i lotti possono essere righe vuote archiviate.
       if (action.type === 'order.fixShippedLot') { addLot(a.fromLotId); addLot(a.toLotId); }

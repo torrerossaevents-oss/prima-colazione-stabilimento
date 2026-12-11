@@ -36,7 +36,7 @@ function seedState() {
   s = go(s, { type: 'order.prepare', orderId: first }, oldNow);
   s = go(s, { type: 'ts.send', groups: [{ orderIds: [first], kind: 'DDT' }] }, oldNow);
   s = go(s, { type: 'ts.issue', entries: [{ ref: s.orders.at(-1)!.ts!.ref, number: '77', date: old }], source: 'mano' }, oldNow);
-  s = go(s, { type: 'order.dispatch', orderId: first, load: { pallets: 1, epalOut: 1, epalIn: 0 } }, oldNow);
+  s = go(s, { type: 'order.dispatch', orderId: first, load: { pallets: 1, epalOut: 1, epalIn: 0, vehicleId: s.vehicles![0].id } }, oldNow);
   s = create(s, market, 10); const swap = s.orders.at(-1)!.id; s = go(s, { type: 'order.prepare', orderId: swap });
   s = create(s, market, 12); const ready = s.orders.at(-1)!.id; s = go(s, { type: 'order.prepare', orderId: ready });
   s = go(s, { type: 'ts.send', groups: [{ orderIds: [ready], kind: 'DDT' }] });
@@ -90,7 +90,7 @@ for (const engine of ['sqlite', 'd1'] as const) {
       assert.ok(reads > 0, 'letto per id');
       const fixed = fix.state!.orders.find(o => o.id === x.ids.first) ?? await archivedOrder(t, x.ids.first);
       assert.equal(fixed!.documents.at(-1)!.reference, `DDT 76 del ${x.old.split('-').reverse().join('/')}`);
-      assert.deepEqual(fixed!.documents.at(-1)!.load, { pallets: 1, epalOut: 1, epalIn: 0 }, 'carico invariato');
+      assert.deepEqual(fixed!.documents.at(-1)!.load, { pallets: 1, epalOut: 1, epalIn: 0, vehicleId: x.vehicle, vehicleName: 'Furgone PROVA 1', plate: 'PROVA01', atpClass: 'FRC', atpExpiry: '2099-12', day: x.old }, 'carico invariato');
       assert.deepEqual(fix.state!.docIndex![`D|${x.old.slice(0, 4)}`].includes('77'), false, 'il numero sbagliato esce dall’indice');
       // Lotto partito diverso sull'ordine archiviato: due movimenti, documento e righe aggiornati.
       const lot = await post({ type: 'order.fixShippedLot', orderId: x.ids.first, n: 1, fromLotId: x.l1, toLotId: x.l2, quantity: 5, reason: 'In cella hanno preso il 261202 (prova)', responsible: 'Ufficio PROVA' });

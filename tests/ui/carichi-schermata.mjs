@@ -4,7 +4,9 @@
  * «Salva il piano» = one single POST; a second page saves first → conflict notice, draft kept; print of the load (fake
  * window.print) and «Piano cambiato dopo la stampa» after a saved move; document state and the right main button;
  * no periodic request of its own (60 s with the page still); 390, 820, 1024, 1280, 1440 px without horizontal scroll;
- * buttons ≥ 44 px on touch; typography (black 400, white 400 only in the vehicle head); in trial no request to /api/.
+ * buttons ≥ 44 px on touch; typography (black 400, white 400 only in the vehicle head); in trial no request to /api/ (not even
+ * the 15 s re-read). Tomorrow (collaudo giro 1): 10 pallets on 8 slots, 2 outside with a red border and «Troppo pieno»;
+ * a stop put on the other vehicle, the arrow on that same stop, «Salva il piano» = one POST. Heading counts the draft.
  * Usage: npm run dev (other terminal), then: node tests/ui/carichi-schermata.mjs http://127.0.0.1:5173 [outDir]
  * outDir must be outside the repository. CARICHI_ATTESA_MS changes the 60 s still-page wait (only to try the script).
  */
@@ -165,6 +167,7 @@ await truck('Furgone PROVA 2').locator('.stop', { hasText: 'Hotel Blu PROVA' }).
 await page.locator('.loads-extra', { hasText: 'Senza giorno' }).getByRole('button', { name: 'Metti in questo giorno' }).click();
 await page.locator('.loads-col-assegnare .stop', { hasText: 'Pasticceria Neri PROVA' }).waitFor();
 await page.locator('.loads-draftbar').getByText('Piano di carico modificato, non ancora salvato.').waitFor();
+assert.match(await page.locator('.page-heading p').innerText(), /· 2 mezzi · 6 clienti · \d+ pedane · bozza non salvata$/, 'la testata conta la bozza');
 await typography('.loads', 'bozza 1440');
 await shot('carichi-bozza-1440');
 const before = posts.length;
@@ -172,6 +175,7 @@ await page.getByRole('button', { name: 'Salva il piano' }).click();
 await page.getByText('Piano di carico salvato').first().waitFor();
 await page.locator('.loads-draftbar').waitFor({ state: 'detached' });
 assert.deepEqual(posts.slice(before).map(a => a.type), ['load.plan'], 'una sola POST');
+assert.doesNotMatch(await page.locator('.page-heading p').innerText(), /bozza/, 'salvato: la testata torna quella dell’archivio');
 assert.ok(posts.at(-1).entries.every(e => !('doc' in e)), 'nessun documento nel piano');
 s = await stateOf();
 const planOf = code => s.orders.find(o => o.customerId === c(code).id).plan;
@@ -264,6 +268,42 @@ assert.ok([...new Set(still)].every(k => k === 'GET /api/workspace'), `solo la r
 assert.ok(still.length <= Math.ceil(STILL_MS / 15_000) + 1, `rilettura ogni 15 s, non di più: ${still.length}`);
 log(`pagina ferma ${STILL_MS / 1000} s: ${still.length} riletture GET /api/workspace (quelle di sempre)`);
 
+// 9b. Collaudo giro 1, domani: 10 pedane sul Furgone PROVA 1 da 8 posti → 2 fuori con il bordo rosso e «Troppo pieno»;
+// poi una fermata messa sull'altro mezzo, la freccia sulla stessa fermata e «Salva il piano» (una sola POST).
+const tomorrow = new Date(Date.parse(romeToday + 'T12:00:00Z') + 86_400_000).toISOString().slice(0, 10);
+await order('9101', [[p2.id, 486]], { date: tomorrow });
+await order('9102', [[p1.id, 10]], { date: tomorrow });
+await order('9103', [[p1.id, 10]], { date: tomorrow });
+s = await stateOf();
+const ofDay = code => s.orders.filter(o => o.customerId === c(code).id && o.date === tomorrow)[0].id;
+await post({ type: 'load.plan', day: tomorrow, entries: [{ orderId: ofDay('9101'), vehicleId: van1, stop: 1 }, { orderId: ofDay('9102'), vehicleId: van1, stop: 2 }, { orderId: ofDay('9103'), vehicleId: van2, stop: 1 }] });
+await goLoads();
+await page.getByRole('button', { name: 'Domani' }).click();
+const full = truck('Furgone PROVA 1');
+await full.locator('.truck-over').waitFor();
+assert.equal(await full.locator('.truck-over .truck-slot.over').count(), 2, '10 pedane su 8 posti: 2 fuori');
+assert.equal(await full.locator('.truck-slot.over').first().evaluate(e => getComputedStyle(e).borderTopColor), 'rgb(214, 59, 59)', 'bordo rosso');
+assert.match(await full.locator('.truck-count').innerText(), /^10 di 8 posti · 2 pedane fuori: non ci stanno$/);
+assert.match(await full.locator('.stop', { hasText: 'Market Bianchi PROVA' }).innerText(), /Troppo pieno: 2 pedane fuori/);
+await shot('carichi-troppo-pieno-1440');
+const moving = full.locator('.stop', { hasText: 'Bar Rossi PROVA' });
+await moving.locator('summary', { hasText: 'Altro' }).click();
+await moving.getByLabel('Metti su un altro mezzo').selectOption({ label: 'Furgone PROVA 2 · PROVA02' });
+const van2Bar = truck('Furgone PROVA 2').locator('.stop', { hasText: 'Bar Rossi PROVA' });
+await van2Bar.waitFor();
+await van2Bar.getByRole('button', { name: 'Consegna prima' }).click();
+assert.deepEqual(await truck('Furgone PROVA 2').locator('.stop-name').allInnerTexts(), ['Bar Rossi PROVA', 'Forno Verdi PROVA']);
+const before2 = posts.length;
+await page.getByRole('button', { name: 'Salva il piano' }).click();
+await page.locator('.loads-draftbar').waitFor({ state: 'detached' });
+assert.deepEqual(posts.slice(before2).map(a => a.type), ['load.plan'], 'una sola POST');
+s = await stateOf();
+const planOn = code => s.orders.find(o => o.id === ofDay(code)).plan;
+assert.deepEqual([planOn('9102').vehicleId, planOn('9102').stop, planOn('9103').vehicleId, planOn('9103').stop], [van2, 1, van2, 2]);
+assert.equal(planOn('9101').vehicleId, van1);
+await page.getByRole('button', { name: 'Oggi', exact: true }).click();
+log('domani: 10 pedane su 8 posti (2 fuori, bordo rosso, «Troppo pieno»); fermata su un altro mezzo, freccia sulla stessa, una sola POST');
+
 // 10. Larghezze: niente scorrimento orizzontale; al tocco pulsanti ≥ 44 px.
 for (const [width, height] of [[390, 844], [820, 1180], [1024, 900], [1280, 900], [1440, 900]]) {
   await page.setViewportSize({ width, height });
@@ -294,10 +334,11 @@ const firstDown = trialVan.getByRole('button', { name: 'Consegna dopo' }).first(
 if (await firstDown.isEnabled()) { await firstDown.click(); await page.getByRole('button', { name: 'Salva il piano' }).click(); await page.getByText('solo in prova, nulla salvato').first().waitFor(); }
 await typography('.loads', 'carichi in prova');
 await shot('carichi-prova-1440');
+// Collaudo giro 1: in prova la rilettura dei 15 s è sospesa (nessuna chiamata al server).
+await page.waitForTimeout(16_000);
 page.off('request', onTrial);
-assert.ok(trialRequests.every(r => r === 'GET /api/workspace'), `in prova nessuna richiesta nuova: ${trialRequests.join(', ')}`);
-assert.ok(!trialRequests.some(r => r.startsWith('POST')), 'in prova nessuna scrittura');
-log(`modalità prova: nessuna POST, ${trialRequests.length} riletture di sempre`);
+assert.deepEqual(trialRequests, [], `in prova nessuna richiesta al server: ${trialRequests.join(', ')}`);
+log('modalità prova: nessuna richiesta al server in 16 s, nemmeno la rilettura');
 
 assert.deepEqual(errors.filter(e => !/Failed to load resource/.test(e)), [], 'nessun errore nella console');
 await browser.close();

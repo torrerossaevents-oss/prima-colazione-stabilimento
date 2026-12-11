@@ -111,7 +111,7 @@ assert.match(all, /1\. Codice articolo 00123 · Descrizione Cornetto vuoto PROVA
 const forCard = dialog().locator('.ts-draft').filter({ hasText: 'Forno Verdi PROVA' });
 assert.match(await forCard.locator('.ts-refusal').innerText(), /Manca la partita IVA di Forno Verdi PROVA: senza, TeamSystem creerebbe un cliente nuovo\. Usa «Copia»\./);
 const fileButton = dialog().getByRole('button', { name: 'Scarica il file per TeamSystem' });
-assert.equal(await fileButton.isDisabled(), true, 'spento di base');
+assert.equal(await fileButton.count(), 0, 'spento di base: il pulsante non si vede (collaudo giro 1)');
 await dialog().getByText('Prima l’amministrazione prova il file in TeamSystem con «Test» = Sì, poi lo accende in Configurazione.').waitFor();
 await dialog().getByText(/^In TeamSystem: IMPASCII › Importazione BOLSEQ › Tracciato BOLSEQ-TUTTO\./).waitFor();
 await dialog().getByText('Se l’importazione non va a buon fine, non riscaricare il file: guarda prima la scheda «In TeamSystem».').waitFor();
@@ -166,6 +166,9 @@ await dialog().getByRole('tab', { name: 'Da passare (1)' }).waitFor();
 assert.deepEqual(posts.slice(before).map(a => a.type), ['ts.send'], 'una sola POST');
 assert.deepEqual(posts.at(-1).groups.map(g => [g.orderIds, g.kind]), [[[mOrder.id], 'DDT']]);
 assert.equal(posts.at(-1).manual, undefined);
+// Collaudo giro 1: segno dell'ultimo file scaricato, ricordato in questo browser.
+await dialog().getByText(/^Ultimo file BOLSEQ\.TXT scaricato il \d\d\/\d\d\/\d{4} alle \d\d:\d\d\.$/).waitFor();
+assert.ok(await page.evaluate(() => Boolean(localStorage.getItem('prima-colazione-bolseq-ultimo'))), 'segno salvato nel browser');
 log('file BOLSEQ.TXT: 3 record da 975 caratteri, CRLF, ASCII; una sola POST ts.send');
 
 // 3. «Segna come passati (copiati a mano)» per la fattura accompagnatoria: una POST con manual.

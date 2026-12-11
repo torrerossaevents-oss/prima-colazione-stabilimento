@@ -7,7 +7,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { addDays, applyAction, initialState, romeDayStart, todayRome, validateState, type Action, type Order, type State } from '../lib/domain.ts';
-import { EMERGENCY_STATE_BYTES, emergencyValve } from '../lib/server/workspace.ts';
+import { EMERGENCY_STATE_BYTES, emergencyValve, OFFICE_STATE_BYTES } from '../lib/server/workspace.ts';
 import { resetAccessKeyCache } from '../lib/server/auth.ts';
 import { loadRoute, miniflareDb, setEnv, sqliteDb, type TestDb } from './helpers/d1.ts';
 
@@ -80,7 +80,8 @@ function addClosedOrders(s: State, until: number, from: number, span: number): n
 
 /** Ordini chiusi da 8 a 29 giorni fa, abbastanza da passare 1,8 MB senza arrivare a 2 MB. */
 function heavyState(): { state: State; orders: number } {
-  const s: State = { ...initialState(), products: [] };
+  // 30 giorni scelti in Configurazione (dal collaudo giro 1 la base è 14): la partition di sempre non sposta niente.
+  const s: State = { ...initialState(), products: [], carichi: { hotOrderDays: 30 } };
   const orders = addClosedOrders(s, 1_880_000, 8, 22);
   validateState(s);
   return { state: s, orders };
@@ -173,8 +174,8 @@ for (const engine of ['sqlite', 'd1'] as const) {
     const t = await open(); setEnv(t.db); const r = await routes(); const { get, post } = client(r);
     try {
       const { sessionId, close } = await deviceRun(t, r);
-      // Ordini chiusi da 8 a 29 giorni, con i 30 giorni di base: la partition di sempre non ne sposta nessuno.
-      const orders = await grow(t, 1_880_000, 8, 22, s => { delete s.carichi!.hotOrderDays; });
+      // Ordini chiusi da 8 a 29 giorni, con 30 giorni scelti: la partition di sempre non ne sposta nessuno.
+      const orders = await grow(t, 1_880_000, 8, 22, s => { s.carichi!.hotOrderDays = 30; });
       const before = await get();
       assert.ok(before.stateBytes! > EMERGENCY_STATE_BYTES && before.stateBytes! < 2_000_000, `stato oltre la soglia: ${before.stateBytes} byte`);
       const closed = await close('evt_valvola_1');
@@ -197,6 +198,41 @@ for (const engine of ['sqlite', 'd1'] as const) {
       assert.equal(more.length, 0);
       assert.match(entry.detail, new RegExp(`quindi ${orders} ordini chiusi da più di 7 giorni sono andati in archivio subito, invece di restare 30 giorni a portata di mano`));
       validateState((await get()).state);
+    } finally { await t.close(); }
+  });
+
+  test(`[${engine}] collaudo giro 1, punto 5: valvola a scalini, 7 giorni non bastano e passa a 3`, async () => {
+    const t = await open(); setEnv(t.db); const r = await routes(); const { get, post } = client(r);
+    try {
+      await deviceRun(t, r);
+      // Ordini chiusi da 4 a 6 giorni fa: con 7 giorni la valvola non ne sposta nessuno, con 3 tutti.
+      const orders = await grow(t, 1_880_000, 4, 3);
+      const before = await get();
+      assert.ok(before.stateBytes! > EMERGENCY_STATE_BYTES, `stato oltre la soglia: ${before.stateBytes} byte`);
+      const saved = await post({ type: 'carichi.update', settings: { epalValueCents: 900 } }, before.version, 'richiesta-scalini-1');
+      assert.equal(saved.status, 200, saved.body.error);
+      assert.equal(Number((await t.raw("SELECT count(*) AS n FROM workspace_archive WHERE kind = 'order'"))[0].n), orders, 'ordini chiusi da più di 3 giorni in archivio');
+      assert.ok(await payloadBytes(t) < EMERGENCY_STATE_BYTES, 'stato caldo sotto la soglia');
+      const [entry, ...more] = await emergencyAudit(t);
+      assert.equal(more.length, 0, 'una sola voce');
+      assert.match(entry.detail, new RegExp(`quindi ${orders} ordini chiusi da più di 3 giorni sono andati in archivio subito, invece di restare 21 giorni a portata di mano`));
+    } finally { await t.close(); }
+  });
+
+  test(`[${engine}] collaudo giro 1, punto 5: oltre 1,9 MB l'ufficio si ferma, il ponte chiude fino a 2 MB`, async () => {
+    const t = await open(); setEnv(t.db); const r = await routes(); const { get, post } = client(r);
+    try {
+      const { sessionId, close } = await deviceRun(t, r);
+      // Ordini chiusi oggi: nessuna valvola li può spostare.
+      await grow(t, 1_930_000, 0, 1);
+      const before = await get();
+      assert.ok(before.stateBytes! > OFFICE_STATE_BYTES && before.stateBytes! < 2_000_000, `stato fra 1,9 e 2 MB: ${before.stateBytes} byte`);
+      const office = await post({ type: 'carichi.update', settings: { epalValueCents: 900 } }, before.version, 'richiesta-ufficio-pieno');
+      assert.equal(office.status, 413);
+      assert.match(office.body.error!, /1,9 MB/);
+      const closed = await close('evt_quasi_pieno_1');
+      assert.deepEqual([closed.status, closed.body.ok], [200, true], closed.body.error);
+      assert.equal((await get()).state.sessions.find(s => s.id === sessionId)!.closedBy, 'device', 'la chiusura della linea passa');
     } finally { await t.close(); }
   });
 

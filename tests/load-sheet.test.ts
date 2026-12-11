@@ -81,6 +81,10 @@ test('riga del totale troppo lunga: forma corta con intere e non intere, sempre 
   const many = [1, 2, 3, 4, 5, 6].map(n => p(n, 'intera', 54)).concat([p(7, 'mista', 42), p(8, 'mista', 24)]);
   assert.equal(loadTotalText(many), 'TOTALE 390 CARTONI · 8 PEDANE: 6 INTERE + 2 NON INTERE');
   assert.ok(loadTotalText(many).length <= LOAD_TOTAL_CHARS);
+  // Giro 1: una sola pedana nella forma corta = «1 PEDANA», mai «1 PEDANE: 1 NON INTERA».
+  const layer = (cartons: number) => ({ code: '00123', cartons, full: false });
+  const one = [{ ...p(1, 'mista', 999_999), layers: [layer(9), layer(9), layer(9), layer(9), layer(9), layer(9)] }];
+  assert.equal(loadTotalText(one), 'TOTALE 999.999 CARTONI · 1 PEDANA');
 });
 
 test('tipi dei cartelli: intera, mista, strati con e senza sciolti; oltre 3 righe «+ N righe»', () => {

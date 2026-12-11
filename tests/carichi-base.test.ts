@@ -150,7 +150,8 @@ test('impostazioni dei carichi: ogni chiave, null toglie, false spegne, messaggi
   s = act(s, { type: 'carichi.update', settings: { requireColdChecks: false, hotOrderDays: null, transportReason: '' } });
   assert.equal(s.carichi!.requireColdChecks, undefined, 'false spegne'); assert.equal(s.carichi!.hotOrderDays, undefined); assert.equal(s.carichi!.transportReason, undefined);
   assert.equal(s.carichi!.requireDocNumber, true, 'le chiavi assenti restano');
-  assert.equal(hotOrderDaysOf(s), 30);
+  assert.equal(hotOrderDaysOf(s), 14, 'di base 14 giorni (collaudo giro 1, punto 5)');
+  assert.match(s.audit.at(-1)!.detail, /ordini chiusi a portata di mano 14 giorni/);
   const messages: [Record<string, unknown>, string][] = [
     [{ hotOrderDays: 6 }, 'Ordini chiusi a portata di mano: da 7 a 30 giorni.'],
     [{ hotOrderDays: 31 }, 'Ordini chiusi a portata di mano: da 7 a 30 giorni.'],

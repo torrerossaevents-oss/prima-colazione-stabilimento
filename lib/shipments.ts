@@ -4,7 +4,7 @@
  * temperature) sono quelli della prima registrazione. I documenti senza quantità («Collega documento») non sono uscite.
  * Calcolo puro: niente orologio, niente stato modificato.
  */
-import { orderShipments, type DispatchLoad, type DocInfo, type DocSwap, type Order, type State } from './domain.ts';
+import { docSeriesKey, orderShipments, todayRome, type DispatchLoad, type DocInfo, type DocSwap, type Order, type OrderDocument, type State } from './domain.ts';
 
 export type ShipmentView = {
   n: number; reference: string; at: string;
@@ -50,4 +50,34 @@ export function lastStopOf(state: Pick<State, 'orders'>, customerId: string): nu
     }
   }
   return best?.stop;
+}
+
+/** Una registrazione con quantità, con il giorno della partenza e il carico della prima registrazione dello stesso documento. */
+export type DepartedDoc = { doc: OrderDocument; day: string; load?: DispatchLoad; correction: boolean };
+
+/**
+ * Giorno di una partenza registrata (giro 1, punto 7, stessa regola per Calendario e Carichi): load.day, poi la data del
+ * documento, poi il giorno della registrazione a Roma. Le correzioni (stesso riferimento) stanno nel giorno della prima.
+ */
+export function shipmentDay(d: Pick<OrderDocument, 'load' | 'doc' | 'at'>): string { return d.load?.day ?? d.doc?.date ?? todayRome(d.at); }
+
+/**
+ * Registrazioni con quantità dell'ordine: giorno (shipmentDay della prima registrazione), carico (pedane, mezzo, fermata)
+ * della prima registrazione dello stesso riferimento; per un documento condiviso (doc.shared) quello dell'ordine che l'ha
+ * registrato per primo, cercato nello stato. Le correzioni hanno correction = true e non ripetono le pedane.
+ */
+export function departedDocs(state: Pick<State, 'orders'>, order: Pick<Order, 'documents'>): DepartedDoc[] {
+  const first = new Map<string, OrderDocument>(); const out: DepartedDoc[] = [];
+  for (const d of order.documents) {
+    if (!d.quantities?.length) continue;
+    const head = first.get(d.reference);
+    if (!head) first.set(d.reference, d);
+    let load = (head ?? d).load;
+    if (!load && d.doc?.shared && d.doc.number) {
+      const key = docSeriesKey(d.doc.kind, d.doc.date);
+      for (const o of state.orders) { const x = o.documents.find(y => y.load && y.doc && y.doc.number === d.doc!.number && docSeriesKey(y.doc.kind, y.doc.date) === key); if (x) { load = x.load; break; } }
+    }
+    out.push({ doc: d, day: shipmentDay(head ?? d), ...(load ? { load } : {}), correction: Boolean(head) });
+  }
+  return out;
 }

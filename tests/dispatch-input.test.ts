@@ -85,6 +85,8 @@ test('dispatchSummary: una riga sopra «Registra la partenza» con merce, pedane
   assert.equal(dispatchSummary({ goods: '5 CRT', pallets: 0, pickup: true, doc: { kind: 'FA', number: '12', date: TODAY } }), 'Partono 5 CRT · 0 pedane · ritira il cliente · Fattura accompagnatoria 12');
   assert.equal(dispatchSummary({ goods: '10 CRT', doc: ddt }), 'Partono 10 CRT · DDT 128', 'documento già registrato con un altro ordine: pedane e mezzo sono lì');
   assert.equal(dispatchSummary({ goods: '20 CRT', correctionOf: 2 }), 'Correzione dell’uscita 2: partono 20 CRT');
+  // Giro 1 (piccolo 5): campo Pedane vuoto, niente «0 pedane».
+  assert.equal(dispatchSummary({ goods: '30 CRT', pallets: null, vehicle: 'Furgone 1', doc: ddt }), 'Partono 30 CRT · pedane da scrivere · Furgone 1 · DDT 128');
 });
 
 test('dispatchAction: azione completa con il documento emesso, senza nessuna chiave di temperatura; il dominio la accetta', () => {
@@ -115,13 +117,14 @@ test('dispatchAction: senza documento emesso nessuna azione; ATP scaduto lo rifi
   rejects(() => act(s, built.action), 'ATP del Furgone PROVA 2 scaduto il 30/11/2026: con questo mezzo i surgelati non partono. Scegli un altro mezzo.', 'atp-expired');
   assert.deepEqual(vehicleAtpLine(s.vehicles![1], TODAY), { text: 'ATP FRC del Furgone PROVA 2 scaduto (11/2026): con questo mezzo i surgelati non partono.', tone: 'stop' });
   assert.deepEqual(vehicleAtpLine(s.vehicles![0], TODAY), { text: 'ATP FRC valido fino al 03/2027', tone: 'ok' });
+  assert.deepEqual(vehicleAtpLine({ name: 'Furgone PROVA affitto' }, TODAY), { text: 'Furgone PROVA affitto: scrivi la scadenza dell’ATP di questo mezzo in Configurazione prima di caricare surgelati.', tone: 'stop' });
 });
 
 test('dispatchAction: correzione di un’uscita senza documento né carico; ritiro con la targa del cliente', () => {
   let s = base();
   s = newOrder(s, '8101', [['261204', 30]]); const a = lastOrder(s);
   s = emitted(s, [a], '128');
-  s = dispatch(s, a, { quantities: [{ lotId: lotId(s, '261204'), quantity: 20 }], note: 'Il resto al prossimo giro (prova)', load: { pallets: 1, epalOut: 1 } });
+  s = dispatch(s, a, { quantities: [{ lotId: lotId(s, '261204'), quantity: 20 }], note: 'Il resto al prossimo giro (prova)', load: { pallets: 1, epalOut: 1, vehicleId: vehicleId(s, 'Furgone PROVA 1') } });
   s = act(s, { type: 'order.prepare', orderId: a, lines: [{ lotId: lotId(s, '261204'), quantity: 5, reason: 'correzione' }] });
   const pre = dispatchPrefill(s, order(s, a), TODAY);
   assert.deepEqual(pre.exits, [{ n: 1, reference: 'DDT 128 del 11/12/2026' }]); assert.equal(pre.nextN, 2); assert.equal(pre.correctionFirst, true);
@@ -148,7 +151,7 @@ test('stesso documento già partito con un altro ordine: niente carico nella sec
   s = newOrder(s, '8101', [['261204', 10]]); const a = lastOrder(s);
   s = newOrder(s, '8101', [['261205', 10]]); const b = lastOrder(s);
   s = emitted(s, [a, b], '140');
-  s = dispatch(s, a, { load: { pallets: 1, epalOut: 1 } });
+  s = dispatch(s, a, { load: { pallets: 1, epalOut: 1, vehicleId: vehicleId(s, 'Furgone PROVA 1') } });
   const pre = dispatchPrefill(s, order(s, b), TODAY);
   assert.equal(pre.sharedWith, a);
   const built = dispatchAction(fields({ [`qty-${lotId(s, '261205')}`]: 10, pallets: 1, epalOut: 1 }), order(s, b), s, TODAY);
@@ -193,7 +196,7 @@ test('fixAction: le correzioni della scheda passano dal dominio con i permessi g
   assert.ok('action' in swap); s = act(s, swap.action);
   assert.deepEqual(order(s, a).prepared!.lines.map(l => [l.lotId, l.quantity]), [[lotId(s, '261204'), 15], [lotId(s, '261205'), 5]]);
   s = send(s, [a]); s = issue(s, a, '150');
-  s = dispatch(s, a, { load: { pallets: 1, epalOut: 2 } });
+  s = dispatch(s, a, { load: { pallets: 1, epalOut: 2, vehicleId: vehicleId(s, 'Furgone PROVA 1') } });
   // Correggi documento, lotto partito diverso, rif. del cliente.
   const doc = fixAction('docfix', fields({ exit: 1, kind: 'DDT', number: '151', date: TODAY, reason: 'Numero sbagliato (prova)', responsible: 'Ufficio PROVA' }), a, s);
   assert.ok('action' in doc); s = act(s, doc.action);
@@ -217,5 +220,20 @@ test('fixAction: le correzioni della scheda passano dal dominio con i permessi g
   const lab = ['order.dispatch', 'order.swapLot', 'epal.return'].filter(t => canRecord('laboratorio', t));
   const admin = ['ts.issue', 'order.docFix', 'order.fixShippedLot', 'order.customerRef', 'epal.adjust'].filter(t => !canRecord('laboratorio', t) && canRecord('amministrazione', t));
   assert.deepEqual([lab.length, admin.length], [3, 5]);
+  check(s);
+});
+
+test('giro 1, punto 6: ora vera di partenza, solo informazione (non scavalca il documento)', () => {
+  let s = base();
+  s = newOrder(s, '8101', [['261204', 10]]); const a = lastOrder(s);
+  s = prepare(s, a);
+  rejects(() => dispatch(s, a, { load: { pallets: 1, epalOut: 0, vehicleId: vehicleId(s, 'Furgone PROVA 1'), time: '05:35' } }), TS_MISSING_TEXT, 'ts-missing');
+  s = send(s, [a]); s = issue(s, a, '160');
+  rejects(() => dispatch(s, a, { load: { pallets: 1, epalOut: 0, vehicleId: vehicleId(s, 'Furgone PROVA 1'), time: '25:00' } }), 'Ora vera di partenza: scrivi ore e minuti, per esempio 05:35.');
+  const built = dispatchAction(fields({ [`qty-${lotId(s, '261204')}`]: 10, pallets: 1, epalOut: 0, vehicleId: vehicleId(s, 'Furgone PROVA 1'), time: '05:35' }), order(s, a), s, TODAY);
+  assert.ok('action' in built); assert.equal(built.action.load!.time, '05:35');
+  s = act(s, built.action);
+  assert.equal(order(s, a).documents.at(-1)!.load!.time, '05:35');
+  assert.match(s.audit.at(-1)!.detail, /Ora vera di partenza 05:35\./);
   check(s);
 });

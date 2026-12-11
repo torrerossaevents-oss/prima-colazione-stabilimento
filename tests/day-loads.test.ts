@@ -62,7 +62,7 @@ test('NON CARICARE con «e altri», vita residua, ATP scaduto: avvisi e fermate 
   const day = dayLoads(s, TODAY, TODAY);
   const market = day.vehicles.find(v => v.vehicle.name === 'Furgone PROVA 2')!.stops[0];
   assert.deepEqual(market.doNotLoad, ['00123 lotto 251101 SCADUTO (Cella PROVA)', '00123 lotto 251102 SCADUTO (Cella PROVA)', '00123 lotto 251103 SCADUTO (Cella PROVA)', 'e altri 1']);
-  assert.equal(market.status, 'bloccato', 'ATP scaduto');
+  assert.deepEqual([market.status, market.statusNote], ['non-parte', 'ATP scaduto'], 'ATP scaduto: «Non parte», non «Bloccato» (giro 1)');
   assert.ok(day.warnings.includes('ATP del Furgone PROVA 2 scaduto il 30/11/2026: con questo mezzo i surgelati non partono.'));
   const gdo = day.vehicles.find(v => v.vehicle.name === 'Furgone PROVA 1')!.stops[0];
   assert.deepEqual(gdo.warnings, ['TMC troppo vicino per Super PROVA GDO: lotto 260101 al 5 %, il cliente vuole almeno il 70 %.']);
@@ -89,11 +89,11 @@ test('pedane scelte nel configuratore (numeri uguali) e pedane da rifare (avviso
   assert.ok(second.warnings.includes('Pedane da rifare: Bar PROVA Rossi'));
   assert.equal(second.status, 'da-controllare');
   assert.equal(second.counted, 1, 'pedane contate al pronto');
-  // Più pedane dei posti: fermate bloccate.
+  // Più pedane dei posti: «Troppo pieno: N pedane fuori» (ambra), la partenza resta possibile (giro 1).
   const small = act(s, { type: 'vehicle.update', vehicleId: van, vehicle: { name: 'Furgone PROVA 1', plate: 'AB123CD', slots: 2, atpClass: 'FRC', atpExpiry: '2027-03' } });
   const tight = dayLoads(small, TODAY, TODAY).vehicles.find(v => v.vehicle.id === van)!;
   assert.equal(tight.over, true); assert.equal(tight.slotsUsed, 3);
-  assert.ok(tight.stops.every(x => x.status === 'bloccato'));
+  assert.ok(tight.stops.every(x => x.status === 'troppo-pieno' && x.statusNote === '1 pedana fuori'));
 });
 
 test('stato del documento per fermata, fermate partite, totali ed EPAL da ritirare', () => {
@@ -131,4 +131,30 @@ test('planCodeOf cambia se cambia l’ordine delle fermate o il foglio di un ord
   assert.notEqual(code(more), one, 'un ordine in più nella fermata');
   const v = dayLoads(s, TODAY, TODAY).vehicles.find(x => x.vehicle.id === van)!;
   assert.equal(planCodeOf(v), one);
+});
+
+test('giro 1, punto 7: dopo la partenza ritiri, consegne senza piano e correzioni restano nel giorno', () => {
+  let s = base();
+  const van = vehicleId(s, 'Furgone PROVA 1');
+  // Consegna con il piano, consegna senza piano (secondo giro), ritiro senza piano.
+  s = newOrder(s, '8101', [['261204', 40]], { date: TODAY }); const a = lastOrder(s);
+  s = act(s, { type: 'load.plan', day: TODAY, entries: [{ orderId: a, vehicleId: van, stop: 1 }] });
+  s = newOrder(s, '8102', [['261205', 30]], { date: TODAY }); const b = lastOrder(s);
+  s = newOrder(s, '8103', [['261206', 10]], { date: TODAY }); const r = lastOrder(s);
+  const before = dayLoads(s, TODAY, TODAY).totals;
+  assert.deepEqual([before.customers, before.cartons], [3, 80]);
+  s = emitted(s, [a], '128'); s = dispatch(s, a, { load: { pallets: 1, epalOut: 0, vehicleId: van } });
+  s = emitted(s, [b], '129'); s = dispatch(s, b, { quantities: [{ lotId: lotId(s, '261205'), quantity: 25 }], note: 'Cinque dopo (prova)', load: { pallets: 1, epalOut: 0, vehicleId: van } });
+  // Correzione dell'uscita: stessa fermata, nessuna pedana in più.
+  s = act(s, { type: 'order.prepare', orderId: b, lines: [{ lotId: lotId(s, '261205'), quantity: 5, reason: 'correzione' }] });
+  s = dispatch(s, b, { correctionOf: 1 });
+  s = act(s, { type: 'order.prepare', orderId: r }); s = send(s, [r], 'FA'); s = act(s, { type: 'ts.issue', entries: [{ ref: order(s, r).ts!.ref, number: '7', date: TODAY }], source: 'mano' });
+  s = dispatch(s, r, { load: { pallets: 1, epalOut: 0 } });
+  assert.equal(order(s, b).documents[0].load!.day, TODAY, 'giorno scritto anche senza piano');
+  const day = dayLoads(s, TODAY, TODAY);
+  assert.deepEqual([day.totals.customers, day.totals.cartons], [3, 80], 'stessi clienti e cartoni di prima della partenza');
+  assert.equal(day.unassigned.length, 0, 'niente «da assegnare» per chi è partito');
+  const v1 = day.vehicles.find(v => v.vehicle.id === van)!;
+  assert.deepEqual(v1.stops.map(x => [x.customer, x.status, x.counted]), [['Market PROVA Bianchi', 'partito', 1], ['Bar PROVA Rossi', 'partito', 1]]);
+  assert.deepEqual(day.pickups.map(x => [x.customer, x.status]), [['Forno PROVA Verdi', 'partito']]);
 });

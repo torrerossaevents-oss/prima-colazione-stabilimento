@@ -125,6 +125,16 @@ assert.equal(await dialog().locator('input[name="epalOut"]').inputValue(), '2', 
 assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('name')), 'pallets', 'il cursore è sulle pedane');
 await dialog().getByText('Market PROVA Bianchi ha 4 nostre EPAL: dopo questa partenza 6.').waitFor();
 assert.equal(await dialog().getByText(/temperatura/i).count(), 0, 'niente temperatura');
+// Giro 1 (punto 1): con «consegniamo noi» il mezzo è obbligatorio; senza mezzo la finestra non invia niente.
+assert.equal(await dialog().locator('select[name="vehicleId"]').getAttribute('required'), '', 'mezzo obbligatorio');
+if (await dialog().locator('select[name="vehicleId"]').inputValue() === '') {
+  await dialog().getByLabel('Confermo la partenza effettiva della merce indicata.').check();
+  posts.length = 0;
+  await dialog().getByRole('button', { name: 'Registra la partenza' }).click();
+  await page.waitForTimeout(300);
+  assert.deepEqual(posts, [], 'senza mezzo niente invio');
+  await dialog().getByLabel('Confermo la partenza effettiva della merce indicata.').uncheck();
+}
 // ATP scaduto: il server rifiuta, i dati restano.
 await dialog().locator('select[name="vehicleId"]').selectOption({ label: 'Furgone PROVA 2 · CD456EF' });
 await dialog().locator('.dispatch-atp.stop').waitFor();
@@ -137,6 +147,7 @@ assert.equal(await dialog().locator('input[name="driver"]').inputValue(), 'Autis
 assert.equal((await stateOf()).orders.find(o => o.id === o1).status, 'prepared', 'niente scaricato');
 await dialog().locator('select[name="vehicleId"]').selectOption({ label: 'Furgone PROVA 1 · AB123CD' });
 await dialog().locator('.dispatch-atp.ok').waitFor();
+await dialog().locator('input[name="time"]').fill('05:35');
 // Riepilogo in una riga sopra «Registra la partenza», dal vivo; «Dal piano» dice anche le pedane contate al pronto se sono diverse.
 const summary = dialog().locator('.dispatch-summary');
 assert.equal(await summary.innerText(), 'Partono 30 CRT · 2 pedane · Furgone PROVA 1 · DDT 128');
@@ -156,7 +167,7 @@ s = await stateOf();
 let o = s.orders.find(x => x.id === o1);
 assert.equal(o.status, 'dispatched');
 assert.equal(o.documents[0].reference, `DDT 128 del ${todayIt}`);
-assert.deepEqual([o.documents[0].load.pallets, o.documents[0].load.epalOut, o.documents[0].load.vehicleName, o.documents[0].load.driver], [2, 2, 'Furgone PROVA 1', 'Autista PROVA A']);
+assert.deepEqual([o.documents[0].load.pallets, o.documents[0].load.epalOut, o.documents[0].load.vehicleName, o.documents[0].load.driver, o.documents[0].load.time], [2, 2, 'Furgone PROVA 1', 'Autista PROVA A', '05:35']);
 assert.equal(s.epal[cust('8101').id].balance, 6);
 await showAll(); // partito: fra i completati
 await card('Market PROVA Bianchi').locator('.oc-load', { hasText: '2 pedane · EPAL 2 consegnate / 0 rese · Furgone PROVA 1 · Autista PROVA A' }).waitFor();
@@ -243,7 +254,7 @@ await post({ type: 'order.create', order: { customerId: cust('8104').id, deliver
 const o4 = (await stateOf()).orders.at(-1).id;
 await post({ type: 'order.prepare', orderId: o4, lines: [{ lotId: lot('261205'), quantity: 12, reason: 'mancano' }] });
 await post({ type: 'ts.issue', entries: [{ orderIds: [o4], kind: 'DDT', number: '131', date: today }], source: 'mano' });
-await post({ type: 'order.dispatch', orderId: o4, quantities: [{ lotId: lot('261205'), quantity: 12 }], doc: { kind: 'DDT', number: '131', date: today }, load: { pallets: 1, epalOut: 0, epalIn: 0 } });
+await post({ type: 'order.dispatch', orderId: o4, quantities: [{ lotId: lot('261205'), quantity: 12 }], doc: { kind: 'DDT', number: '131', date: today }, load: { pallets: 1, epalOut: 0, epalIn: 0 } }); // ritira: nessun mezzo
 await post({ type: 'order.prepare', orderId: o4 });
 assert.equal((await stateOf()).orders.find(x => x.id === o4).status, 'prepared', 'residuo pronto, uscita 2 senza documento');
 await page.goto(base + '/#orders');

@@ -33,7 +33,7 @@ export function DispatchForm({ order, state, today, product, lots, isAdmin, star
   // Quantità e EPAL dal vivo, per gli avvisi (i campi restano non controllati).
   const [qty, setQty] = useState<Record<string, number>>(() => Object.fromEntries(lines.map(l => [l.lotId, l.quantity])));
   const [epal, setEpal] = useState({ out: pre.epalOut, in: 0 });
-  const [pallets, setPallets] = useState(pre.pallets);
+  const [pallets, setPallets] = useState<number | null>(pre.pallets);
   const [vehicleId, setVehicleId] = useState(pre.vehicleId ?? '');
   const vehicles = (state.vehicles ?? []).filter(v => v.active);
   const vehicle = vehicles.find(v => v.id === vehicleId);
@@ -50,7 +50,7 @@ export function DispatchForm({ order, state, today, product, lots, isAdmin, star
   return <div className="dispatch-form" onInput={e => {
     const t = e.target as HTMLInputElement;
     if (t.name?.startsWith('qty-')) setQty(prev => ({ ...prev, [t.name.slice(4)]: Number(t.value) || 0 }));
-    if (t.name === 'pallets') setPallets(Number(t.value) || 0);
+    if (t.name === 'pallets') setPallets(t.value.trim() === '' ? null : Number(t.value) || 0);
     if (t.name === 'epalOut' || t.name === 'epalIn') setEpal(prev => ({ ...prev, [t.name === 'epalOut' ? 'out' : 'in']: Number(t.value) || 0 }));
   }}>
     <p className="dispatch-head">{pre.headText}</p>
@@ -96,13 +96,14 @@ export function DispatchForm({ order, state, today, product, lots, isAdmin, star
         {order.delivery === 'ritira'
           ? <label className="field"><span>Targa del mezzo del cliente (facoltativa)</span><input name="plate" maxLength={12} autoCapitalize="characters" spellCheck={false} placeholder="es. AB123CD"/></label>
           : <div className="dispatch-grid two">
-            <label className="field"><span>Mezzo</span><select name="vehicleId" value={vehicleId} onChange={e => setVehicleId(e.target.value)}>
+            <label className="field"><span>Mezzo</span><select name="vehicleId" value={vehicleId} onChange={e => setVehicleId(e.target.value)} required>
               <option value="">{vehicles.length ? 'Scegli il mezzo' : 'Nessun mezzo salvato'}</option>
               {vehicles.map(v => <option key={v.id} value={v.id}>{v.name} · {v.plate}</option>)}
             </select>{vehicle && (() => { const atp = vehicleAtpLine(vehicle, today); return <small className={'dispatch-atp ' + atp.tone}>{atp.text}</small>; })()}</label>
             <label className="field"><span>Autista</span><input name="driver" maxLength={60} list="dispatch-drivers" defaultValue={pre.driver ?? ''} placeholder="Nome dell’autista"/><datalist id="dispatch-drivers">{drivers.map(d => <option key={d} value={d}/>)}</datalist></label>
           </div>}
         {order.delivery === 'ritira' && <label className="field"><span>Autista (facoltativo)</span><input name="driver" maxLength={60} placeholder="Nome di chi ritira"/></label>}
+        <label className="field dispatch-time"><span>Ora vera di partenza (facoltativa)</span><input name="time" type="time" step="60"/><small>Solo informazione: resta nello storico, non cambia il documento.</small></label>
       </fieldset>}
       <label className="check-label"><input type="checkbox" required/>Confermo la partenza effettiva della merce indicata.</label>
       <p className="dispatch-summary" aria-live="polite">{dispatchSummary({

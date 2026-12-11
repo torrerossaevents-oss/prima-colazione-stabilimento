@@ -5,6 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applyAction, initialState, type Action, type State } from '../lib/domain.ts';
+import { dayLoads } from '../lib/day-loads.ts';
 import { CALENDAR_STATUSES, STATUS_NAMES, calendarDays, calendarNote, deliveryDayOf, easterDay, italianHoliday, isSunday, monthGrid, receivedDayOf, rescheduleWarnings, statusOf, undated, weekOf } from '../lib/calendar.ts';
 
 let seq = 0;
@@ -90,7 +91,8 @@ test('consegne: giorno = plan.day, altrimenti data; stati a parole; totali CRT, 
   assert.equal(deliveryDayOf(s.orders[2]), '2026-12-14');
   const [d14] = calendarDays(s, '2026-12-14', '2026-12-14', TODAY);
   assert.deepEqual(d14.deliveries.map(e => e.order.customer), ['Bar PROVA Ritira', 'Bar PROVA Tre', 'Market PROVA Uno']);
-  assert.deepEqual(d14.totals, { crt: 258, pallets: 5, vehicles: 2, slotsUsed: 4, slotsTotal: 14 });
+  // Posti solo dei mezzi con l'ATP valido (giro 1): il Furgone 2 ha l'ATP scaduto, i suoi 6 posti non contano.
+  assert.deepEqual(d14.totals, { crt: 258, pallets: 5, vehicles: 2, slotsUsed: 4, slotsTotal: 8, toProduce: 0, atpOff: [{ name: 'Furgone PROVA 2', why: 'scaduto' }] });
   assert.equal(d14.counts['da-preparare'], 3);
   assert.equal(calendarDays(s, '2026-12-13', '2026-12-13', TODAY)[0].deliveries.length, 0, 'la data consigliata cede al giorno di carico');
   // Il secondo ordine (10/12, non partito) è in ritardo, con le pedane scelte (2).
@@ -194,7 +196,7 @@ test('rescheduleWarnings: posti superati, ATP scaduto, festa o domenica, lotto c
   s = act(s, { type: 'lot.receive', lot: { productId: pid(s, '00123'), code: '261120', expiry: '2026-12-20', area: 'Cella PROVA', quantity: 200 } }, '2026-11-20T09:00:00.000Z');
   s = create(s, 'Market PROVA Sposta', [['00123', 150]], { date: '2026-12-14' });
   const id = last(s).id;
-  assert.deepEqual(rescheduleWarnings(s, id, '2026-12-18', TODAY), ['Venerdì 18/12: 15 pedane per 14 posti dei mezzi attivi.']);
+  assert.deepEqual(rescheduleWarnings(s, id, '2026-12-18', TODAY), ['Venerdì 18/12: 15 pedane per 8 posti dei mezzi con l’ATP valido.']);
   assert.deepEqual(rescheduleWarnings(s, id, '2026-12-25', TODAY), ['Venerdì 25/12 è Natale.', 'Il lotto 261120 di 00123 scade il 20/12/2026, prima della consegna.']);
   assert.deepEqual(rescheduleWarnings(s, id, '2026-12-13', TODAY), ['Domenica 13/12: è domenica.']);
   assert.deepEqual(rescheduleWarnings(s, id, '2026-12-15', TODAY), []);
@@ -202,4 +204,24 @@ test('rescheduleWarnings: posti superati, ATP scaduto, festa o domenica, lotto c
   s = structuredClone(s); last(s).plan = { day: '2026-12-14', vehicleId: v2, at: NOW };
   assert.deepEqual(rescheduleWarnings(s, id, '2026-12-15', TODAY), ['ATP del Furgone PROVA 2 scaduto il 30/11/2026: con questo mezzo i surgelati non partono. Scegli un altro mezzo.']);
   assert.deepEqual(rescheduleWarnings(s, 'non-esiste', '2026-12-15', TODAY), []);
+});
+
+test('giro 1, punto 8: totali del giorno uguali a «Carichi del giorno», con il da produrre; correzioni nel giorno della prima', () => {
+  let s = base();
+  const v1 = s.vehicles![0].id;
+  // Due ordini dello stesso cliente e indirizzo: in Carichi stanno su una pedana mista, nel calendario anche.
+  s = create(s, 'Market PROVA Uno', [['00123', 20]], { date: '2026-12-14' });
+  s = create(s, 'Market PROVA Uno', [['00124', 20]], { date: '2026-12-14' });
+  s = create(s, 'Bar PROVA Ritira', [['00123', 54]], { delivery: 'ritira', deliveryAddress: undefined, date: '2026-12-14' });
+  // Parte subito quello che c'è: 40 da produrre.
+  s = create(s, 'Bar PROVA Manca', [['00124', 520]], { date: '2026-12-14', waitAll: false });
+  s = structuredClone(s); s.orders[0].plan = { day: '2026-12-14', vehicleId: v1, at: NOW };
+  const [cell] = calendarDays(s, '2026-12-14', '2026-12-14', TODAY);
+  const loads = dayLoads(s, '2026-12-14', TODAY).totals;
+  assert.equal(cell.totals.crt, loads.cartons); assert.equal(cell.totals.pallets, loads.pallets);
+  assert.equal(cell.totals.toProduce, loads.toProduce); assert.ok(cell.totals.toProduce > 0, 'di cui da produrre');
+  assert.equal(cell.totals.vehicles, loads.vehicles);
+  // Con un filtro restano le righe mostrate.
+  const [only] = calendarDays(s, '2026-12-14', '2026-12-14', TODAY, { delivery: 'ritira' });
+  assert.deepEqual([only.totals.crt, only.totals.pallets], [54, 1]);
 });

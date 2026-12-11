@@ -10,7 +10,7 @@ import { CircleAlert, Download, Printer, Search, X } from 'lucide-react';
 import { todayRome, type State } from '../lib/domain';
 import {
   balanceText, dayText, fullTraceText, MOVE_KIND_NAMES, movesFromAudit, normalizeLotQuery, ORDER_STATUS_NAMES, recallCsv, recallCsvName, recallItemLine,
-  recallLimitsText, recallLot, recallPages, recallSearchLine, recallTempText, recallTitle, receivedThirdLine, RECALL_SECTIONS, RECALL_TRIAL_TEXT,
+  recallLimitsText, recallNoContactText, recallLot, recallPages, recallSearchLine, recallTempText, recallTitle, receivedThirdLine, RECALL_SECTIONS, RECALL_TRIAL_TEXT,
   simulationText, stampText, timeText, vehicleText, type RecallBlock, type RecallItem, type RecallResult,
 } from '../lib/lot-recall';
 import { describeError, request } from '../lib/client-api';
@@ -199,6 +199,7 @@ function PrintBlock({ block, job }: { block: RecallBlock; job: RecallPrintJob })
       <p>{recallSearchLine(job.result)}</p>
       <p className="recall-p-trace">{fullTraceText(job.result.fullTraceSince)}</p>
       {job.result.truncated && <p className="recall-p-trace">{recallLimitsText(job.result)}</p>}
+      {recallNoContactText(item) && <p className="recall-p-trace">{recallNoContactText(item)}</p>}
       <div className="recall-p-balance"><span>CONTO DEL LOTTO</span><span>{t.equation}{item.balance.ok ? `: ${t.verdict}` : '.'}</span>{!item.balance.ok && <span>{t.verdict}.</span>}</div>
       <p className="recall-p-count">Giacenza contata in cella {counted === undefined ? <span className="recall-p-line"/> : nf(counted)} {item.unit} · differenza {diff === undefined ? <span className="recall-p-line"/> : `${signed(diff)} ${item.unit}`}</p>
     </div>;

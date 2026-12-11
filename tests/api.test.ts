@@ -127,6 +127,11 @@ for (const engine of ['sqlite', 'd1'] as const) {
       const order = linked.body.state.orders.find(o => o.id === 'order-07')!; assert.equal(order.documents.at(-1)!.reference, 'FATTURA-7');
       assert.equal(linked.body.state.lots.find(l => l.id === 'lot-7')!.quantity, 0, 'no second deduction');
       assert.deepEqual((await get()).archive, { order: 39, session: 0, lot: 38, audit: 2 });
+      // Collaudo giro 1, punto 4: la rilettura dei 15 s («?leggero=1») non conta l'archivio (meno CPU e letture D1);
+      // stato, versione e attività recenti arrivano lo stesso. La lettura completa li conta ancora.
+      const light = await (await r.workspace.GET(new Request(origin + '/api/workspace?leggero=1', { headers: owner }))).json() as Body;
+      assert.equal('archive' in light, false, 'niente conteggi nella rilettura leggera');
+      assert.equal(light.version, 5); assert.ok(light.state.orders.some(o => o.id === 'order-07')); assert.ok(light.recentAudit.length >= 1);
       // A new receipt of an archived lot code merges with the same lot (expiry check kept).
       const conflict = await post({ type: 'lot.receive', lot: { productId: 'p1', code: 'L9', expiry: '2098-01-01', area: 'Area A', quantity: 1 } }, 5, 'request-conflict');
       assert.equal(conflict.status, 422); assert.match(conflict.body.error!, /scadenza diversa/);

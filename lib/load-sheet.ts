@@ -100,7 +100,8 @@ export function loadTotalText(pallets: StopPallet[]): string {
   // A 18 pt nei 190 mm entrano circa 60 maiuscole (misurato a video): oltre LOAD_TOTAL_CHARS si passa alla forma
   // corta, i dettagli sono sui cartelli e nei disegni.
   if (long.length <= LOAD_TOTAL_CHARS) return long;
-  const short = `${pallets.length} pedane: ${full ? `${full} ${full === 1 ? 'intera' : 'intere'} + ` : ''}${pallets.length - full} ${pallets.length - full === 1 ? 'non intera' : 'non intere'}`;
+  // Una pedana sola: «1 pedana» (giro 1), altrimenti intere e non intere.
+  const short = pallets.length === 1 ? '1 pedana' : `${pallets.length} pedane: ${full ? `${full} ${full === 1 ? 'intera' : 'intere'} + ` : ''}${pallets.length - full} ${pallets.length - full === 1 ? 'non intera' : 'non intere'}`;
   return upper(`TOTALE ${nf(cartons)} CARTONI · ${short}`);
 }
 
@@ -168,14 +169,15 @@ export function loadSheetRows(state: Pick<State, 'orders' | 'products' | 'lots'>
 
 /**
  * NON CARICARE: lotti degli stessi articoli in giacenza, bloccati o scaduti il giorno del carico (la stessa regola di
- * dayLoads), al massimo 3 righe «00123 Cornetto vuoto · LOTTO 261105 · BLOCCATO · Cella 1», poi «e altri 2: chiedi
+ * dayLoads), al massimo 3 righe «00123 Cornetto vuoto · LOTTO 261105 · 15 CRT DI RESO (DDT 138) · Resi – quarantena»
+ * (quantità e area: giro 1), poi «e altri 2: chiedi
  * all'ufficio».
  */
 export function doNotLoadLines(state: Pick<State, 'products' | 'lots'>, stop: Pick<Stop, 'groups'>, day: string): string[] {
   const products = new Map(state.products.map(p => [p.id, p]));
   const ids = new Set(stopPallets(stop).flatMap(p => p.rows.map(r => r.productId)));
   const bad = state.lots.filter(l => ids.has(l.productId) && l.quantity > 0 && (l.blocked > 0 || (l.expiry && l.expiry < day)))
-    .map(l => { const p = products.get(l.productId); return `${p?.code ?? 'articolo'} ${p?.name ?? ''} · LOTTO ${l.code} · ${l.blocked > 0 ? 'BLOCCATO' : 'SCADUTO'} · ${l.area}`.replace('  ', ' '); });
+    .map(l => { const p = products.get(l.productId); const what = l.expiry && l.expiry < day ? 'SCADUTO' : `${l.blocked} ${p?.unit ?? ''} ${l.returnRef ? `DI RESO (${l.returnRef})` : 'BLOCCATI'}`.replace('  ', ' ').toLocaleUpperCase('it'); return `${p?.code ?? 'articolo'} ${p?.name ?? ''} · LOTTO ${l.code} · ${what} · ${l.area}`.replace('  ', ' '); });
   return [...bad.slice(0, 3), ...(bad.length > 3 ? [`e altri ${bad.length - 3}: chiedi all’ufficio`] : [])];
 }
 

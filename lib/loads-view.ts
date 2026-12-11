@@ -204,9 +204,12 @@ export function cassone(v: Pick<VehicleLoad, 'vehicle' | 'loadOrder'>): Cassone 
 
 /** Colore del bordo della fermata (sempre con lo stato scritto a parole). */
 export function stopTone(status: StopStatus): 'blue' | 'teal' | 'amber' | 'red' | 'gray' {
-  return ({ 'da-preparare': 'blue', pronto: 'teal', 'da-controllare': 'amber', bloccato: 'red', partito: 'gray' } as const)[status];
+  return ({ 'da-preparare': 'blue', pronto: 'teal', 'da-controllare': 'amber', 'non-parte': 'red', 'troppo-pieno': 'amber', partito: 'gray' } as const)[status];
 }
-export const STOP_STATUS_NAMES: Record<StopStatus, string> = { 'da-preparare': 'Da preparare', pronto: 'Pronto', 'da-controllare': 'Da controllare', bloccato: 'Bloccato', partito: 'Partito' };
+/** «Bloccato» resta solo per i lotti (giro 1): il mezzo che non può partire dice «Non parte» e il perché. */
+export const STOP_STATUS_NAMES: Record<StopStatus, string> = { 'da-preparare': 'Da preparare', pronto: 'Pronto', 'da-controllare': 'Da controllare', 'non-parte': 'Non parte', 'troppo-pieno': 'Troppo pieno', partito: 'Partito' };
+/** «Non parte: ATP scaduto», «Troppo pieno: 2 pedane fuori», «Pronto». */
+export function stopStatusText(stop: Pick<Stop, 'status' | 'statusNote'>): string { return `${STOP_STATUS_NAMES[stop.status]}${stop.statusNote ? `: ${stop.statusNote}` : ''}`; }
 
 /* ----- Documento di TeamSystem e pulsante principale ----- */
 
@@ -337,9 +340,12 @@ export function palletBreakdown(pallets: Pallet[]): string {
   return pallets.length === 1 && !full ? after.replace(/^\d+ cartoni(?: · )?/, '') : after;
 }
 
-/** Nota della testata: «Giovedì 11 dicembre · 2 mezzi · 6 clienti · 14 pedane». */
-export function loadsHeading(loads: DayLoads): string {
-  return `${dayTitle(loads.day)} · ${plural(loads.totals.vehicles, 'mezzo', 'mezzi')} · ${plural(loads.totals.customers, 'cliente', 'clienti')} · ${plural(loads.totals.pallets, 'pedana', 'pedane')}`;
+/**
+ * Nota della testata: «Giovedì 11 dicembre · 2 mezzi · 6 clienti · 14 pedane». Con il piano in bozza i numeri sono
+ * quelli della bozza e in fondo c'è «bozza non salvata» (collaudo giro 1).
+ */
+export function loadsHeading(loads: DayLoads, draft = false): string {
+  return `${dayTitle(loads.day)} · ${plural(loads.totals.vehicles, 'mezzo', 'mezzi')} · ${plural(loads.totals.customers, 'cliente', 'clienti')} · ${plural(loads.totals.pallets, 'pedana', 'pedane')}${draft ? ' · bozza non salvata' : ''}`;
 }
 
 /** Fermate del giorno non ancora partite (contatore del menu). */

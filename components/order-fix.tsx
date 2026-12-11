@@ -6,7 +6,8 @@
  * - TsIssueFields: documento emesso in TeamSystem scritto a mano (amministrazione, riserva quando il file non si usa);
  * - DocFixFields: correggi il documento di un'uscita; SwapLotFields: lotto preso diverso sul pronto;
  * - FixShippedFields: lotto partito diverso dopo la partenza; CustomerRefFields: rif. ordine del cliente;
- * - EpalFields: EPAL rese oppure saldo iniziale e rettifiche.
+ * - EpalFields: EPAL rese oppure saldo iniziale e rettifiche;
+ * - FailedFields: consegna non riuscita (giro 1): reso in quarantena, EPAL rientrate, promemoria per TeamSystem.
  */
 import { useState, type ReactNode } from 'react';
 import { availableForLot, DOC_KIND_NAMES, docReference, normalizeDocNumber, orderShipments, type DocKind, type EpalBalance, type Order, type Product, type State } from '../lib/domain';
@@ -131,17 +132,36 @@ export function CustomerRefFields({ order, today }: { order: Order; today: strin
   </>;
 }
 
+export function FailedFields({ order }: { order: Order }) {
+  const exits = shipmentViews(order).filter(x => !order.documents.find(d => d.reference === x.reference && d.quantities?.length)?.failed);
+  const [exit, setExit] = useState(() => String(exits.at(-1)?.n ?? ''));
+  const current = exits.find(x => String(x.n) === exit);
+  return <>
+    <p className="fix-head">{order.customer} · ordine {order.id.slice(0, 8).toUpperCase()}</p>
+    {!exits.length ? <p className="notice amber dispatch-note">Nessuna uscita da segnare come non riuscita.</p> : <>
+      <Field label="Uscita"><select name="exit" value={exit} onChange={e => setExit(e.target.value)}>{exits.map(x => <option key={x.n} value={String(x.n)}>Uscita {x.n} · {x.reference}</option>)}</select></Field>
+      <div className="form-grid">
+        <Field label="Perché non è riuscita" wide><textarea name="reason" required maxLength={300} data-autofocus placeholder="es. cliente chiuso, merce rifiutata"/></Field>
+      </div>
+      {(current?.load?.epalOut ?? 0) > 0 && <label className="check-label"><input type="checkbox" name="epalBack" value="si" defaultChecked/>Sono tornate anche le {n(current!.load!.epalOut)} EPAL consegnate</label>}
+      <p className="form-help">La merce torna in «Resi – quarantena», bloccata, separata dalla merce buona. L’amministrazione trova la voce in «Da correggere in TeamSystem» per la nota di credito.</p>
+    </>}
+  </>;
+}
+
 export function EpalFields({ kind, name, balance }: { kind: 'rese' | 'rettifica'; name: string; balance?: EpalBalance }) {
   const canStart = !balance?.started;
+  const [rese, setRese] = useState(0);
   const [epalKind, setEpalKind] = useState<'iniziale' | 'rettifica'>(canStart ? 'iniziale' : 'rettifica');
   const [direction, setDirection] = useState<'piu' | 'meno'>('piu');
   const now = balance ? `${name}: saldo ${signed(balance.balance)} EPAL${balance.started ? '' : ', saldo iniziale da registrare'}.` : `${name}: saldo EPAL da avviare.`;
   if (kind === 'rese') return <>
     <p className="fix-head">{now}</p>
     <div className="form-grid">
-      <Field label="EPAL rese"><span className="unit-input"><input name="quantity" type="number" min="1" max="999" step="1" required inputMode="numeric" data-autofocus/><span>EPAL</span></span></Field>
+      <Field label="EPAL rese"><span className="unit-input"><input name="quantity" type="number" min="1" max="999" step="1" required inputMode="numeric" data-autofocus onInput={e => setRese(Number((e.target as HTMLInputElement).value) || 0)}/><span>EPAL</span></span></Field>
       <Field label="Nota (facoltativa)" wide><input name="note" maxLength={300} placeholder="es. riportate dall’autista"/></Field>
     </div>
+    {balance && rese > Math.max(0, balance.balance) && <p className="notice amber dispatch-note" role="status">Rese più EPAL di quelle che ha ({signed(balance.balance)}): controlla il numero.</p>}
     <p className="form-help">Il saldo scende delle EPAL rese; può andare sotto zero (allora le dobbiamo noi).</p>
   </>;
   return <>

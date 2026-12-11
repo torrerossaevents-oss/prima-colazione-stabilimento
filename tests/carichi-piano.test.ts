@@ -47,12 +47,12 @@ test('load.plan: stessa fermata dello stesso mezzo solo per lo stesso cliente e 
   s = newOrder(s, '8103', [['261205', 5]]); const r = lastOrder(s);
   s = newOrder(s, '8102', [['261205', 5]]); const f = lastOrder(s);
   const van = vehicleId(s, 'Furgone PROVA 1');
-  rejects(() => act(s, { type: 'load.plan', day: TODAY, entries: [{ orderId: a, vehicleId: van, stop: 2 }, { orderId: c, vehicleId: van, stop: 2 }] }), 'Fermata 2 del Furgone PROVA 1: ci sono due clienti diversi. Dai a ciascuno la sua fermata.');
+  rejects(() => act(s, { type: 'load.plan', day: TODAY, entries: [{ orderId: a, vehicleId: van, stop: 2 }, { orderId: c, vehicleId: van, stop: 2 }] }), 'Fermata 2 del Furgone PROVA 1: ci sono due clienti diversi, Market PROVA Bianchi e Bar PROVA Rossi. Dai a ciascuno la sua fermata.');
   s = act(s, { type: 'load.plan', day: TODAY, entries: [{ orderId: c, vehicleId: van, stop: 2 }, { orderId: a, vehicleId: van, stop: 1 }, { orderId: b, vehicleId: van, stop: 1 }, { orderId: f }, { orderId: r }] });
   assert.equal(s.audit.at(-1)!.detail, 'Piano di carico di venerdì 11/12/2026 – Furgone PROVA 1 · AB123CD: 1 Market PROVA Bianchi, 2 Bar PROVA Rossi; da assegnare: Bar PROVA Rossi; ritira il cliente: Forno PROVA Verdi.');
   assert.deepEqual(order(s, a).plan, { day: TODAY, vehicleId: van, stop: 1, at: '2026-12-11T09:00:00.000Z' });
   // Un altro salvataggio non può mettere un altro cliente sulla fermata 1.
-  rejects(() => act(s, { type: 'load.plan', day: TODAY, entries: [{ orderId: f, vehicleId: van, stop: 1 }] }), 'Fermata 1 del Furgone PROVA 1: ci sono due clienti diversi. Dai a ciascuno la sua fermata.');
+  rejects(() => act(s, { type: 'load.plan', day: TODAY, entries: [{ orderId: f, vehicleId: van, stop: 1 }] }), 'Fermata 1 del Furgone PROVA 1: ci sono due clienti diversi, Market PROVA Bianchi e Bar PROVA Rossi. Dai a ciascuno la sua fermata.');
   s = act(s, { type: 'load.plan', day: TODAY, entries: [{ orderId: f, vehicleId: van, stop: 3 }], clear: [c] });
   assert.equal(order(s, c).plan, undefined);
   assert.match(s.audit.at(-1)!.detail, /; tolti dal giorno: Bar PROVA Rossi\.$/);
@@ -83,4 +83,17 @@ test('order.prepare con le pedane: salvate nel pronto e nel dettaglio; fuori mis
   s = prepare(s, b);
   assert.equal('pallets' in order(s, b).prepared!, false, 'senza pedane: campo assente');
   check(s);
+});
+
+test('giro 1: fermata occupata da un ordine nascosto (in attesa di produzione) e mezzo con l’ATP scaduto nel piano', () => {
+  let s = base();
+  const van = vehicleId(s, 'Furgone PROVA 1'); const old = vehicleId(s, 'Furgone PROVA 2');
+  // Ordine che aspetta tutto: nella schermata non si vede fra le fermate, ma ha il suo posto nel piano.
+  s = newOrder(s, '8102', [['261207', 5]], { waitAll: true }); const w = lastOrder(s);
+  s = act(s, { type: 'load.plan', day: TODAY, entries: [{ orderId: w, vehicleId: van, stop: 2 }] });
+  s = structuredClone(s); order(s, w).toProduce = [{ productId: s.products[2].id, quantity: 50 }]; order(s, w).waitAll = true;
+  s = newOrder(s, '8101', [['261204', 20]]); const a = lastOrder(s);
+  rejects(() => act(s, { type: 'load.plan', day: TODAY, entries: [{ orderId: a, vehicleId: van, stop: 2 }] }), 'Fermata 2 del Furgone PROVA 1: ci sono due clienti diversi, Bar PROVA Rossi (in attesa di produzione, non si vede fra le fermate) e Market PROVA Bianchi. Dai a ciascuno la sua fermata.');
+  s = act(s, { type: 'load.plan', day: TODAY, entries: [{ orderId: a, vehicleId: old, stop: 1 }] });
+  assert.match(s.audit.at(-1)!.detail, / ATP scaduto: questo mezzo non parte \(Furgone PROVA 2\)\.$/);
 });

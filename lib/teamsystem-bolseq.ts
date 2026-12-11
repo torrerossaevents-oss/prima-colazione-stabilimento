@@ -137,7 +137,7 @@ export const BOLSEQ_FORMATO: BolseqFormato = {
   nomeFile: 'BOLSEQ.TXT', // da confermare con il Test di TS
 };
 
-/** Nota del surgelato nel file quando l'amministrazione non ne ha scritta una sua (BS-NOTE ha solo 37 caratteri). */
+/** Nota del file (BS-NOTE) quando l'amministrazione non ne ha scritta una sua (BS-NOTE ha solo 37 caratteri). */
 export const BOLSEQ_NOTA_BASE = 'Surgelato: conservare a -18 C';
 
 /**
@@ -187,7 +187,7 @@ function record(rec: BolseqRecord, values: Record<string, string>): string {
 export type BolseqOpzioni = {
   /** Interruttore «Codici dei clienti uguali a TeamSystem»: senza, BS-CODCLI = 0 e TeamSystem cerca il cliente per partita IVA. */
   codiciClienti?: boolean;
-  /** Nota del surgelato (Configurazione › Carichi, «Note in fondo alla bolla»); assente = BOLSEQ_NOTA_BASE. */
+  /** Nota del file (BS-NOTE), da Configurazione › Carichi, «Note in fondo alla bolla»; assente = BOLSEQ_NOTA_BASE. */
   nota?: string;
   formato?: BolseqFormato;
 };

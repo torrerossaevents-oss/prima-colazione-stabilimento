@@ -128,7 +128,7 @@ assert.deepEqual(await switches.evaluateAll(els => els.map(e => e.checked)), [fa
 assert.equal(await panel().getByText(/freddo|numero (del documento )?obbligatorio/i).count(), 0, 'nessun interruttore del freddo o del numero');
 assert.equal(await panel().getByRole('radio', { name: 'Fattura accompagnatoria' }).isChecked(), true, 'per chi ritira: fattura accompagnatoria di base');
 const select = panel().getByLabel('Ordini chiusi tenuti a portata di mano');
-assert.deepEqual(await select.locator('option').allInnerTexts(), ['30 giorni (base)', '21 giorni', '14 giorni', '10 giorni', '7 giorni']);
+assert.deepEqual(await select.locator('option').allInnerTexts(), ['30 giorni', '21 giorni', '14 giorni (base)', '10 giorni', '7 giorni'] /* base 14 dal collaudo giro 1 */);
 const save = panel().getByRole('button', { name: 'Salva le impostazioni' });
 assert.equal(await save.isDisabled(), true, 'senza modifiche non si salva');
 await panel().getByText('DDT', { exact: true }).click();
@@ -138,7 +138,7 @@ await panel().getByText('Valore di un’EPAL: scrivi un importo come 10,97.').wa
 assert.equal(await save.isDisabled(), true, 'importo non valido: non si salva');
 await panel().getByLabel('Valore di un’EPAL (euro)').fill('10,97');
 await switches.nth(0).check(); await switches.nth(1).check();
-await select.selectOption('14');
+await select.selectOption('21');
 await panel().getByText('Modifiche non salvate').waitFor();
 await page.screenshot({ path: `${out}/impostazioni-desktop.png`, fullPage: true });
 const posts = [];
@@ -150,8 +150,8 @@ await page.waitForTimeout(400);
 page.off('request', onPost);
 assert.equal(posts.length, 1, 'una sola operazione');
 assert.equal(posts[0].type, 'carichi.update');
-assert.deepEqual(posts[0].settings, { pickupKind: 'DDT', transportReason: 'Vendita PROVA', epalValueCents: 1097, bolseqEnabled: true, tsCustomerCode: true, hotOrderDays: 14 });
-assert.deepEqual((await api()).state.carichi, { pickupKind: 'DDT', transportReason: 'Vendita PROVA', epalValueCents: 1097, bolseqEnabled: true, tsCustomerCode: true, hotOrderDays: 14 });
+assert.deepEqual(posts[0].settings, { pickupKind: 'DDT', transportReason: 'Vendita PROVA', epalValueCents: 1097, bolseqEnabled: true, tsCustomerCode: true, hotOrderDays: 21 });
+assert.deepEqual((await api()).state.carichi, { pickupKind: 'DDT', transportReason: 'Vendita PROVA', epalValueCents: 1097, bolseqEnabled: true, tsCustomerCode: true, hotOrderDays: 21 });
 await panel().getByText('Modifiche non salvate').waitFor({ state: 'detached' });
 assert.equal(await save.isDisabled(), true, 'dopo il salvataggio la bozza riparte dal salvato');
 assert.equal(await panel().getByLabel('Valore di un’EPAL (euro)').inputValue(), '10,97');

@@ -7,7 +7,7 @@
 import { lockScroll } from '../lib/scroll-lock';
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { CircleAlert, Pencil, Plus, Search, Trash2, Upload, Users, X } from 'lucide-react';
-import { addressText, customerChanges, customerMatches, customerMissing, customerMissingText, normalizeCustomer, normalizeTaxCode, normalizeVatNumber, CUSTOMER_ADDRESSES_MAX, DELIVERY_NAMES, type Action, type Customer, type CustomerInput, type State } from '../lib/domain';
+import { addressText, customerChanges, customerMatches, customerMissing, customerNoContact, customerMissingText, normalizeCustomer, normalizeTaxCode, normalizeVatNumber, CUSTOMER_ADDRESSES_MAX, DELIVERY_NAMES, type Action, type Customer, type CustomerInput, type State } from '../lib/domain';
 
 type Draft = { code: string; secondaryCode: string; name: string; vatNumber: string; taxCode: string; legalAddress: string; legalCap: string; legalCity: string; legalProvince: string; delivery: '' | 'noi' | 'ritira'; addresses: { id?: string; label: string; address: string }[]; note: string;
   /** Carichi (dal 11/12/2026): contatti per il richiamo, GDO, vita residua minima (testo del campo) e orario di consegna. */
@@ -111,7 +111,7 @@ export default function CustomersPanel({ state, canEdit, busy, disabled, saveErr
     {matches.length ? <div className="catalog-table-scroll"><table className="catalog-table customers-table"><caption className="sr-only">Clienti con codice, ragione sociale, dati fiscali, sede, consegna e indirizzi</caption><thead><tr><th>Codice</th><th>Ragione sociale</th><th>P.IVA / Cod. fiscale</th><th>Sede legale</th><th>Consegna</th><th>Indirizzi di consegna</th><th><span className="sr-only">Azioni</span></th></tr></thead><tbody>
       {matches.map(c => <tr key={c.id}>
         <td className="mono" data-label="Codice">{c.secondaryCode ? `${c.code}/${c.secondaryCode}` : c.code}</td>
-        <td data-label="Ragione sociale"><button type="button" className="text-button customer-name" onClick={() => open(canEdit ? 'edit' : 'view', c)}>{c.name}</button>{c.gdo && <span className="chip blue plain customer-gdo" title="Cliente della grande distribuzione">GDO</span>}{!c.active && <small>Disattivato</small>}{customerMissing(c).length > 0 && <span className="row-flag warn customer-incomplete" title={customerMissingText(customerMissing(c))}>Da completare</span>}</td>
+        <td data-label="Ragione sociale"><button type="button" className="text-button customer-name" onClick={() => open(canEdit ? 'edit' : 'view', c)}>{c.name}</button>{c.gdo && <span className="chip blue plain customer-gdo" title="Cliente della grande distribuzione">GDO</span>}{!c.active && <small>Disattivato</small>}{customerMissing(c).length > 0 && <span className="row-flag warn customer-incomplete" title={customerMissingText(customerMissing(c))}>Da completare</span>}{customerNoContact(c) && <span className="row-flag warn customer-incomplete" title="Né telefono né email: scrivine almeno uno, serve per un richiamo">Recapito da completare</span>}</td>
         <td className="mono" data-label="P.IVA / Cod. fiscale">{c.vatNumber || '—'}{c.taxCode && c.taxCode !== c.vatNumber && <small>{c.taxCode}</small>}</td>
         <td data-label="Sede legale">{legal(c) || '—'}</td>
         <td data-label="Consegna">{c.delivery ? DELIVERY_NAMES[c.delivery] : 'Non indicata'}</td>

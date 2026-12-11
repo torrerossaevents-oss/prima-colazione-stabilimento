@@ -146,11 +146,14 @@ export function buildTrialState(now: Date = new Date()): State {
     run({ type: 'production.close', sessionId: session.id, ...(scrap ? { scrapCartons: scrap, note: 'Cartoni schiacciati in uscita (prova)' } : {}) }, at(day, end));
   };
 
+  // L'ordine già partito (circa 3 giorni fa) cade in un giorno lavorativo: mai di domenica né in una festa (collaudo giro 1).
+  const sentDay = trialWorkday(addDays(first, 3), today);
+  const sentIndex = Math.min(5, Math.max(0, Math.round((Date.parse(sentDay) - Date.parse(first)) / 86_400_000)));
   for (let d = 0; d < 6; d++) {
     const day = addDays(first, d);
     run({ type: 'lot.consume', lotId: lotOf('MP-FAR0', 4).id, quantity: 4, reason: 'Impasti del giorno (prova)', responsible: operators[d % 2] }, at(day, 350));
     plans[d % plans.length].forEach((r, i) => produce(day, r, i, true, (d + i) % 4 === 1 ? 1 + (d % 2) : 0));
-    if (d === 3) {
+    if (d === sentIndex) {
       run({ type: 'order.create', order: { customerId: bar.id, delivery: 'noi', deliveryAddressId: bar.addresses[0].id, date: day, lines: [{ lotId: lotOf('00123', 30).id, quantity: 30 }, { lotId: lotOf('00210', 12).id, quantity: 12 }] } }, at(day, 930));
       const order = state.orders.at(-1)!;
       run({ type: 'order.prepare', orderId: order.id }, at(day, 960));

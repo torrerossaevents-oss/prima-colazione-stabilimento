@@ -177,6 +177,12 @@ export function recallItemLine(item: Pick<RecallItem, 'code' | 'name' | 'expirie
 export function recallSearchLine(r: Pick<RecallResult, 'generatedAt' | 'archiveIncluded'>): string {
   return `Ricerca del ${stampText(r.generatedAt)} · comprende gli ordini archiviati: ${r.archiveIncluded ? 'SÌ' : 'NO'}`;
 }
+/** Collaudo giro 1: clienti del richiamo senza telefono né email, scritti sulla stampa («» se ci sono tutti). */
+export function recallNoContactText(item: Pick<RecallItem, 'received'>): string {
+  const names = [...new Set(item.received.filter(x => !x.phone && !x.email).map(x => x.customer))];
+  if (!names.length) return '';
+  return `Senza recapito: ${names.length} ${names.length === 1 ? 'cliente' : 'clienti'} (${names.join(', ')}). Cerca telefono o email prima di chiamare.`;
+}
 export function fullTraceText(since?: string): string {
   return since
     ? `Il gestionale vede tutte le uscite dal ${dayText(since)}. Prima di quella data, e per i lotti che non conosce, controlla anche i DDT in TeamSystem.`
@@ -285,7 +291,8 @@ export function recallPages(r: RecallResult, opts: { trial: boolean; simulation:
   const pages: RecallBlock[][] = [];
   if (!r.items.length) return [[{ kind: 'empty', item: -1, text: `Il lotto ${r.lot} non è nel gestionale (né nello stato operativo${r.archiveIncluded ? ' né nell’archivio' : ''}): controlla i DDT in TeamSystem.`, mm: RECALL_EMPTY_MM * 2 }]];
   r.items.forEach((it, item) => {
-    const intro = RECALL_INTRO_MM + (r.truncated ? RECALL_TRUNC_MM : 0);
+    // Collaudo giro 1: la riga «Senza recapito: …» (al massimo 2 righe) ha la stessa altezza di quella del risultato tagliato.
+    const intro = RECALL_INTRO_MM + (r.truncated ? RECALL_TRUNC_MM : 0) + (recallNoContactText(it) ? RECALL_TRUNC_MM : 0);
     let page: RecallBlock[] = [{ kind: 'intro', item, mm: intro }]; let used = intro;
     const push = (b: RecallBlock, section?: RecallBlock) => {
       if (used + b.mm > room) { pages.push(page); page = section ? [section] : []; used = section ? section.mm : 0; }

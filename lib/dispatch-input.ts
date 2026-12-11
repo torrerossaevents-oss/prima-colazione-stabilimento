@@ -118,10 +118,11 @@ export function dispatchPrefill(state: State, order: Order, today: string): Disp
   };
 }
 
-/** Riga ATP del mezzo scelto: «ATP FRC valido fino al 03/2027», oppure scaduto (la partenza è rifiutata dal server). */
+/** Riga ATP del mezzo scelto: «ATP FRC valido fino al 03/2027», oppure scaduto o senza scadenza (la partenza è rifiutata dal server). */
 export function vehicleAtpLine(v: { name: string; atpClass?: string; atpExpiry?: string }, today: string): { text: string; tone: 'ok' | 'warn' | 'stop' } {
   const s = atpStatus(v, today);
-  if (!v.atpExpiry || s === 'missing') return { text: `${v.name}: scadenza dell’ATP non scritta in Configurazione.`, tone: 'warn' };
+  // Senza scadenza la partenza è rifiutata dal server (atp-missing, giro 1).
+  if (!v.atpExpiry || s === 'missing') return { text: `${v.name}: scrivi la scadenza dell’ATP di questo mezzo in Configurazione prima di caricare surgelati.`, tone: 'stop' };
   const month = v.atpExpiry.split('-').reverse().join('/');
   if (s === 'expired') return { text: `ATP${v.atpClass ? ' ' + v.atpClass : ''} del ${v.name} scaduto (${month}): con questo mezzo i surgelati non partono.`, tone: 'stop' };
   return { text: `ATP${v.atpClass ? ' ' + v.atpClass : ''} valido fino al ${month}`, tone: s === 'ok' ? 'ok' : 'warn' };
@@ -129,7 +130,7 @@ export function vehicleAtpLine(v: { name: string; atpClass?: string; atpExpiry?:
 
 /**
  * Modulo della finestra → order.dispatch. Campi: exit ('nuova' o il numero dell'uscita da correggere), qty-{lotId},
- * note, pallets, epalOut, epalIn, vehicleId (con «noi»), plate (con «ritira»), driver. Il documento è quello emesso,
+ * note, pallets, epalOut, epalIn, time (ora vera di partenza, facoltativa), vehicleId (con «noi»), plate (con «ritira»), driver. Il documento è quello emesso,
  * mai scritto nel modulo; nessuna chiave della temperatura.
  */
 export function dispatchAction(fd: Fields, order: Order, state: State, today: string): { action: Extract<Action, { type: 'order.dispatch' }> } | { error: string } {
@@ -142,9 +143,9 @@ export function dispatchAction(fd: Fields, order: Order, state: State, today: st
   const pre = dispatchPrefill(state, order, today);
   if (!pre.doc) return { error: pre.blocked!.text };
   if (pre.sharedWith) return { action: { ...base, doc: pre.doc } };
-  const driver = str(fd, 'driver'); const vehicleId = str(fd, 'vehicleId'); const plate = str(fd, 'plate');
+  const driver = str(fd, 'driver'); const vehicleId = str(fd, 'vehicleId'); const plate = str(fd, 'plate'); const time = str(fd, 'time');
   const load = {
-    pallets: int(fd, 'pallets') ?? 0, epalOut: int(fd, 'epalOut') ?? 0, epalIn: int(fd, 'epalIn') ?? 0,
+    pallets: int(fd, 'pallets') ?? 0, epalOut: int(fd, 'epalOut') ?? 0, epalIn: int(fd, 'epalIn') ?? 0, ...(time ? { time } : {}),
     ...(order.delivery === 'ritira' ? (plate ? { plate } : {}) : (vehicleId ? { vehicleId } : {})),
     ...(driver ? { driver } : {}),
   };
@@ -155,10 +156,11 @@ export function dispatchAction(fd: Fields, order: Order, state: State, today: st
  * Riepilogo in una riga sopra «Registra la partenza»: «Partono 30 CRT · 3 pedane · Furgone 1 · DDT 128». goods = totale
  * della merce scritto nella finestra; pallets assente = pedane e mezzo già registrati con un altro ordine dello stesso documento.
  */
-export function dispatchSummary(p: { goods: string; pallets?: number; vehicle?: string; pickup?: boolean; doc?: IssuedDoc; correctionOf?: number }): string {
+export function dispatchSummary(p: { goods: string; pallets?: number | null; vehicle?: string; pickup?: boolean; doc?: IssuedDoc; correctionOf?: number }): string {
   if (p.correctionOf !== undefined) return `Correzione dell’uscita ${p.correctionOf}: partono ${p.goods}`;
   const parts = [`Partono ${p.goods}`];
-  if (p.pallets !== undefined) parts.push(`${n(p.pallets)} ${p.pallets === 1 ? 'pedana' : 'pedane'}`, p.pickup ? 'ritira il cliente' : p.vehicle || 'mezzo da scegliere');
+  // null = campo Pedane vuoto (giro 1): «pedane da scrivere», mai «0 pedane».
+  if (p.pallets !== undefined) parts.push(p.pallets === null ? 'pedane da scrivere' : `${n(p.pallets)} ${p.pallets === 1 ? 'pedana' : 'pedane'}`, p.pickup ? 'ritira il cliente' : p.vehicle || 'mezzo da scegliere');
   if (p.doc) parts.push(`${DOC_KIND_NAMES[p.doc.kind]} ${p.doc.number}`);
   return parts.join(' · ');
 }
@@ -191,14 +193,15 @@ export function tsIssueAction(fd: Fields, order: Order, state: State): { action:
   return { action: { type: 'ts.issue', entries: [{ orderIds: sameDocumentOrders(state, order), kind, number, date }], source: 'mano' } };
 }
 
-export type FixKind = 'tsissue' | 'docfix' | 'swaplot' | 'fixlot' | 'custref' | 'epalrese' | 'epaladjust';
-export const FIX_KINDS: readonly FixKind[] = ['tsissue', 'docfix', 'swaplot', 'fixlot', 'custref', 'epalrese', 'epaladjust'];
+export type FixKind = 'tsissue' | 'docfix' | 'swaplot' | 'fixlot' | 'custref' | 'epalrese' | 'epaladjust' | 'failed';
+export const FIX_KINDS: readonly FixKind[] = ['tsissue', 'docfix', 'swaplot', 'fixlot', 'custref', 'epalrese', 'epaladjust', 'failed'];
 
 /**
  * Finestre della scheda dell'ordine → azione. id = ordine (cliente per le EPAL). Nomi dei campi:
  * docfix: exit, kind, number, date, reason, responsible; swaplot: fromLotId, toLotId, quantity, reason;
  * fixlot: exit, fromLotId, toLotId, quantity, reason, responsible; custref: refNumber, refDate;
- * epalrese: quantity, note; epaladjust: epalKind ('iniziale' | 'rettifica'), direction ('piu' | 'meno'), quantity, reason, responsible.
+ * epalrese: quantity, note; epaladjust: epalKind ('iniziale' | 'rettifica'), direction ('piu' | 'meno'), quantity, reason, responsible;
+ * failed (consegna non riuscita, giro 1): exit, reason, epalBack ('si').
  */
 export function fixAction(kind: FixKind, fd: Fields, id: string, state: State): { action: Action; message: string } | { error: string } {
   const o = state.orders.find(x => x.id === id);
@@ -226,6 +229,9 @@ export function fixAction(kind: FixKind, fd: Fields, id: string, state: State): 
     case 'epalrese': {
       const note = str(fd, 'note');
       return { action: { type: 'epal.return', customerId: id, quantity: Number(str(fd, 'quantity')), ...(note ? { note } : {}) }, message: `EPAL rese registrate: ${str(fd, 'quantity')}` };
+    }
+    case 'failed': {
+      return { action: { type: 'order.failedDelivery', orderId: o!.id, n: Number(str(fd, 'exit')), reason: str(fd, 'reason'), epalBack: str(fd, 'epalBack') === 'si' }, message: 'Consegna non riuscita registrata: merce in quarantena' };
     }
     case 'epaladjust': {
       const epalKind = str(fd, 'epalKind') === 'iniziale' ? 'iniziale' : 'rettifica';

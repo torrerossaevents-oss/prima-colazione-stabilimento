@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import Excel from 'exceljs';
-import { applyAction, auditGroupOf, customerMatches, customerMissing, customerMissingText, initialState, normalizeCustomer, parseAddressCell, planCustomerImport, taxCodeCheckChar, taxCodeValid, vatNumberValid, validateState, CUSTOMERS_MAX, PROVINCE_CODES, type Action, type CustomerRowInput, type State } from '../lib/domain.ts';
+import { applyAction, auditGroupOf, customerMatches, customerMissing, customerNoContact, customerMissingText, initialState, normalizeCustomer, parseAddressCell, planCustomerImport, taxCodeCheckChar, taxCodeValid, vatNumberValid, validateState, CUSTOMERS_MAX, PROVINCE_CODES, type Action, type CustomerRowInput, type State } from '../lib/domain.ts';
 import { customerWorkbook, parseCustomerCsv, parseCustomerRows, readCustomerFile } from '../lib/customer-io.ts';
 import { buildTrialState, readTrialState, trialTaxCode, trialVat } from '../lib/trial.ts';
 import { canRecord } from '../lib/permissions.ts';
@@ -541,4 +541,12 @@ test('file Excel: un telefono letto come numero ha perso lo 0 iniziale (045 → 
   assert.match(file.warnings.join(' '), /1 telefono scritto come numero: Excel toglie lo 0 iniziale \(045 diventa 45\)/);
   const text = parseCustomerRows([['codice', 'ragione_sociale', 'telefono'], ['7001', 'Bar PROVA Uno', '0451234567']]);
   assert.doesNotMatch(text.warnings.join(' '), /telefon/, 'scritto come testo: nessun avviso');
+});
+
+test('giro 1, punto 14: «Recapito da completare» se mancano telefono ed email, solo per i clienti attivi', () => {
+  assert.equal(customerNoContact({ delivery: 'noi', active: true }), true);
+  assert.equal(customerNoContact({ delivery: 'noi', active: true, phone: '045 0000000' }), false);
+  assert.equal(customerNoContact({ delivery: 'noi', active: true, email: 'ordini@prova.invalid' }), false);
+  assert.equal(customerNoContact({ delivery: 'noi', active: false }), false, 'disattivato: niente avviso');
+  assert.equal(customerNoContact({ delivery: 'ritira', active: true }), true, 'anche chi ritira va richiamato in caso di richiamo');
 });

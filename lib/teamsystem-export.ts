@@ -126,4 +126,18 @@ export function exportFileName(what: { draft: BollaDraft } | { day: string }, tr
 }
 
 /** Promemoria sotto «Scarica il file per TeamSystem». */
+/** Collaudo giro 1: dove la pagina ricorda l'ultimo file BOLSEQ scaricato (solo in questo browser). */
+export const BOLSEQ_LAST_KEY = 'prima-colazione-bolseq-ultimo';
+const romeStamp = (iso: string) => {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('it-IT', { timeZone: 'Europe/Rome', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(new Date(iso)).map(x => [x.type, x.value]));
+  return `il ${p.day}/${p.month}/${p.year} alle ${p.hour}:${p.minute}`;
+};
+/** «Ultimo file BOLSEQ.TXT scaricato il 11/12/2026 alle 10:32.» («» se non ce n'è uno o la data non si legge). */
+export function bolseqLastText(iso: string | null): string {
+  return iso && Number.isFinite(Date.parse(iso)) ? `Ultimo file BOLSEQ.TXT scaricato ${romeStamp(iso)}.` : '';
+}
+/** Domanda prima di scaricare un secondo file: un file vecchio non importato andrebbe perso o importato due volte. */
+export function bolseqAgainQuestion(iso: string): string {
+  return `Hai già scaricato un file BOLSEQ.TXT ${romeStamp(iso)}. Se non l’hai ancora importato in TeamSystem, importa prima quello: il file nuovo contiene solo le bozze scelte adesso. Scaricare il file nuovo?`;
+}
 export const TS_IMPASCII_PROMEMORIA = 'In TeamSystem: IMPASCII › Importazione BOLSEQ › Tracciato BOLSEQ-TUTTO. La prima volta Test = Sì. Numerazione automatica, Ricalcolo se prezzo a zero, Gestione documento. Anagrafiche e articoli: non aggiornare. Se l’importazione non va a buon fine, non riscaricare il file: guarda prima la scheda «In TeamSystem».';

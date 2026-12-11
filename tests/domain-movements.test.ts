@@ -55,8 +55,11 @@ test('scrap, internal consumption and returns are explicit moves; no hidden bala
  assert.throws(()=>act(state,{type:'lot.consume',lotId,quantity:141,reason:'Assaggi',responsible:'Resp'}),/non bloccata/);
  state=act(state,{type:'lot.consume',lotId,quantity:40,reason:'Prove di laboratorio',responsible:'Resp'});
  assert.equal(state.lots[0].quantity,106);assert.equal(availableForLot(state,lotId,today),0);
- state=act(state,{type:'lot.return',lot:{productId:state.products[0].id,code:'LOT-A',expiry:'2026-12-31',area:'Area A',quantity:5},reason:'Reso cliente',reference:'Reso 1'});
- assert.equal(state.lots[0].quantity,111);assert.equal(state.lots[0].blocked,11);assert.equal(availableForLot(state,lotId,today),0);
+ // Collaudo giro 1: il reso non si mescola alla merce buona dello stesso lotto; va in «Resi – quarantena», bloccato.
+ assert.throws(()=>act(state,{type:'lot.return',lot:{productId:state.products[0].id,code:'LOT-A',expiry:'2026-12-31',area:'Area A',quantity:5},reason:'Reso cliente',reference:'Reso 1'}),/Resi – quarantena/);
+ state=act(state,{type:'lot.return',lot:{productId:state.products[0].id,code:'LOT-A',expiry:'2026-12-31',area:'',quantity:5},reason:'Reso cliente',reference:'Reso 1'});
+ assert.equal(state.lots[0].quantity,106);assert.equal(state.lots[0].blocked,6);assert.equal(availableForLot(state,lotId,today),0);
+ const back=state.lots.find(l=>l.area==='Resi – quarantena')!;assert.deepEqual([back.code,back.quantity,back.blocked,back.returnRef],['LOT-A',5,5,'Reso 1']);
  assert.throws(()=>act(state,{type:'lot.scrap',lotId,quantity:1,fromBlocked:undefined as unknown as boolean,reason:'x',responsible:'y'}),/bloccata/);
  assert.deepEqual(state.audit.filter(a=>a.moves).map(a=>a.moves![0].kind),['receive','scrap','consume','return']);
  assertLedger(state);

@@ -127,6 +127,7 @@ export function OrderCard({ order: o, lots, today, product, can, disabled, onPre
   if (o.status === 'prepared' && can('order.swapLot')) more.push(['swaplot', 'Lotto preso diverso', o.id]);
   if (shipments.length && can('order.docFix')) more.push(['docfix', 'Correggi documento', o.id]);
   if (shipments.length && can('order.fixShippedLot')) more.push(['fixlot', 'Lotto partito diverso', o.id]);
+  if (shipments.length && can('order.failedDelivery')) more.push(['failed', 'Consegna non riuscita', o.id]);
   if (o.status !== 'cancelled' && can('order.customerRef')) more.push(['custref', 'Rif. ordine cliente', o.id]);
   if (o.customerId && can('epal.return')) more.push(['epalrese', 'EPAL rese', o.customerId]);
   if (o.customerId && can('epal.adjust')) more.push(['epaladjust', 'Rettifica EPAL', o.customerId]);

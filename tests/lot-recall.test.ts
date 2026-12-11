@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applyAction, initialState, type Action, type Order, type State } from '../lib/domain.ts';
 import { partition } from '../lib/archive.ts';
-import { balanceLine, fullTraceText, movesFromAudit, normalizeLotQuery, recallCsv, recallCsvName, recallLimitsText, recallLot, recallPages, recallSearchLine, RECALL_HEAD_MM, RECALL_PAGE_MM, RECALL_SIGN_MM, RECALL_TRUNCATED_TEXT, type RecallResult } from '../lib/lot-recall.ts';
+import { balanceLine, fullTraceText, movesFromAudit, normalizeLotQuery, recallCsv, recallCsvName, recallLimitsText, recallLot, recallNoContactText, recallPages, recallSearchLine, RECALL_HEAD_MM, RECALL_PAGE_MM, RECALL_SIGN_MM, RECALL_TRUNCATED_TEXT, type RecallResult } from '../lib/lot-recall.ts';
 
 let seq = 0;
 const today = '2026-12-11';
@@ -36,7 +36,7 @@ function fixture() {
   s = act(s, { type: 'lot.scrap', lotId: l1.id, quantity: 12, fromBlocked: false, reason: 'Cartoni rotti PROVA', responsible: 'Resp PROVA' });
   s = act(s, { type: 'lot.consume', lotId: l1.id, quantity: 5, reason: 'Assaggi PROVA', responsible: 'Resp PROVA' });
   s = act(s, { type: 'lot.adjust', lotId: l1.id, delta: -3, reason: 'Conta PROVA', responsible: 'Resp PROVA' });
-  s = act(s, { type: 'lot.return', lot: { productId: p1.id, code: '261204', expiry: '2027-12-04', area: 'Cella PROVA', quantity: 4 }, reason: 'Reso PROVA', reference: 'Nota PROVA 1' });
+  s = act(s, { type: 'lot.return', lot: { productId: p1.id, code: '261204', expiry: '2027-12-04', area: '', quantity: 4 }, reason: 'Reso PROVA', reference: 'Nota PROVA 1' }); // in «Resi – quarantena» (collaudo giro 1)
   return { s, p1, p2, l1, l2, market, bar, old, fresh };
 }
 
@@ -64,7 +64,7 @@ test('lotto in un ordine caldo e in uno archiviato: clienti, telefono, documenti
     ['Market PROVA', 'C0123', '045 1234567', 'DDT PROVA 128', '2026-12-11', 300, 'Via PROVA 1, Verona'],
   ]);
   assert.equal(it.received[1].email, 'ordini@prova.example');
-  assert.deepEqual(it.inStock.map(x => [x.area, x.quantity, x.blocked, x.reserved]), [['Cella PROVA', 124, 4, 30]]);
+  assert.deepEqual(it.inStock.map(x => [x.area, x.quantity, x.blocked, x.reserved]), [['Cella PROVA', 120, 0, 30], ['Resi – quarantena', 4, 4, 0]], 'il reso sta a parte, bloccato');
   assert.deepEqual(it.openOrders.map(o => [o.customer, o.quantity, o.status]), [['Market PROVA', 30, 'reserved']]);
   assert.deepEqual(it.otherMoves.map(m => [m.kind, m.delta]), [['receive', 540], ['scrap', -12], ['consume', -5], ['adjust', -3], ['return', 4]]);
   assert.match(it.otherMoves[1].detail, /Cartoni rotti PROVA/);
@@ -186,4 +186,12 @@ test('pagine della stampa: ogni pagina sta nei 277 mm, i titoli non restano soli
   const none = recallPages(recallLot({ state: f.s, lot: '999999', archiveIncluded: true, today }), { trial: false, simulation: false });
   assert.equal(none.length, 1);
   assert.match((none[0][0] as { text: string }).text, /non è nel gestionale/);
+});
+
+test('giro 1, punto 14: sulla stampa del richiamo «Senza recapito: N clienti»', () => {
+  const f = fixture();
+  const r = recallLot({ state: f.s, lot: '261204', productId: f.p1.id, moves: [], archiveIncluded: false, today });
+  assert.equal(recallNoContactText(r.items[0]), 'Senza recapito: 1 cliente (Bar PROVA). Cerca telefono o email prima di chiamare.');
+  const onlyMarket = { ...r.items[0], received: r.items[0].received.filter(x => x.customer === 'Market PROVA') };
+  assert.equal(recallNoContactText(onlyMarket), '');
 });

@@ -7,7 +7,7 @@
  */
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Check, CircleAlert, Pencil, Plus, X } from 'lucide-react';
-import { DOC_KIND_NAMES, hotOrderDaysOf, type Action, type State, type Vehicle } from '../lib/domain';
+import { DOC_KIND_NAMES, HOT_ORDER_DAYS_DEFAULT, hotOrderDaysOf, type Action, type State, type Vehicle } from '../lib/domain';
 import { lockScroll } from '../lib/scroll-lock';
 import { atpChip, carichiSettingsChanges, carichiSettingsDraft, centsFromEuro, EMPTY_VEHICLE, FOOT_NOTES_BASE, HOT_DAY_CHOICES, stateLevel, stateText, TRANSPORT_REASON_BASE, vehicleDraftOf, vehicleInputFromDraft, type CarichiDraft, type VehicleDraft } from '../lib/vehicles-view';
 
@@ -138,7 +138,7 @@ export default function CarichiSettings({ state, today, canEdit, disabled, busy,
               {trial ? <p className="carichi-settings-space">In prova lo spazio non si misura.</p>
                 : stateBytes === null ? <p className="carichi-settings-space">Lo spazio si misura alla prossima lettura dei dati.</p>
                 : <div className="carichi-settings-space"><span className={'meter carichi-settings-meter' + (level === 'ok' ? '' : ' ' + level)} role="meter" aria-label="Spazio dei dati operativi" aria-valuemin={0} aria-valuemax={2_000_000} aria-valuenow={stateBytes} aria-valuetext={stateText(stateBytes)}><span style={{ width: used + '%' }}/></span><span>{stateText(stateBytes)}{level === 'ok' ? '' : level === 'warn' ? ': riduci i giorni qui sotto.' : ': riduci subito i giorni qui sotto.'}</span></div>}
-              <Field label="Ordini chiusi tenuti a portata di mano" hint="Gli ordini chiusi più vecchi vanno nell’archivio: si trovano lo stesso con la ricerca. Sopra 1,8 MB il gestionale archivia da solo quelli di più di 7 giorni."><select value={form.hotOrderDays} onChange={e => set('hotOrderDays', Number(e.target.value))}>{HOT_DAY_CHOICES.map(d => <option key={d} value={d}>{d} giorni{d === 30 ? ' (base)' : ''}</option>)}</select></Field>
+              <Field label="Ordini chiusi tenuti a portata di mano" hint="Gli ordini chiusi più vecchi vanno nell’archivio: si trovano lo stesso con la ricerca. Sopra 1,8 MB il gestionale archivia da solo quelli di più di 7 giorni (se non basta 3, poi 1)."><select value={form.hotOrderDays} onChange={e => set('hotOrderDays', Number(e.target.value))}>{HOT_DAY_CHOICES.map(d => <option key={d} value={d}>{d} giorni{d === HOT_ORDER_DAYS_DEFAULT ? ' (base)' : ''}</option>)}</select></Field>
             </div>
           </section>
         </fieldset>

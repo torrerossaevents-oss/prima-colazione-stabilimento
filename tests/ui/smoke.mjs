@@ -129,8 +129,18 @@ await page.locator('article.oc', { hasText: `Ordine ${s.state.orders[0].id.slice
 await page.getByRole('button', { name: 'Documento emesso in TeamSystem' }).click();
 await dialog().getByLabel('Numero', { exact: true }).fill('1');
 await dialog().getByRole('button', { name: 'Registra il documento' }).click(); await dialog().waitFor({ state: 'detached' });
+// Collaudo giro 1: con i nostri mezzi si parte solo scegliendo il mezzo, con l'ATP valido. Il mezzo PROVA arriva dall'API
+// e la pagina lo rilegge (evento «online»).
+{
+  const { version } = await api();
+  const res = await fetch(base + '/api/workspace', { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ action: { type: 'vehicle.add', vehicle: { name: 'Furgone PROVA 1', plate: 'PROVA01', slots: 8, atpClass: 'FRC', atpExpiry: '2099-12' } }, expectedVersion: version, requestId: 'smoke-mezzo-' + crypto.randomUUID() }) });
+  assert.equal(res.status, 200, await res.text());
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+}
 await page.getByRole('button', { name: 'Registra la partenza' }).click();
 await dialog().locator('.dispatch-doc', { hasText: docRef }).waitFor();
+await dialog().locator('select[name="vehicleId"] option', { hasText: 'Furgone PROVA 1 · PROVA01' }).waitFor({ state: 'attached' });
+await dialog().locator('select[name="vehicleId"]').selectOption({ label: 'Furgone PROVA 1 · PROVA01' });
 await dialog().locator(`input[name="qty-${lotId}"]`).fill('20');
 await dialog().getByLabel('Confermo la partenza effettiva della merce indicata.').check();
 await dialog().getByRole('button', { name: 'Registra la partenza' }).click();
@@ -476,7 +486,8 @@ log('nuovo ordine (prova): elenco a tendina dei clienti (codice/secondario, nome
   await page.route('**/api/workspace', async r => {
     if (r.request().method() !== 'GET') return r.continue();
     const res = await r.fetch(); const body = await res.json();
-    await r.fulfill({ response: res, json: { ...body, appVersion: 'versione-nuova-prova' } });
+    // La ricarica subito dopo il goto può interrompere la lettura della pagina di prima: quella richiesta non conta.
+    await r.fulfill({ response: res, json: { ...body, appVersion: 'versione-nuova-prova' } }).catch(e => { if (!/already handled/.test(String(e))) throw e; });
   });
   await page.goto(base + '/#orders'); await page.reload();
   await page.getByRole('alert').filter({ hasText: 'Pagina non aggiornata: ricarica (F5)' }).waitFor();

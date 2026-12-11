@@ -495,3 +495,10 @@ export function cellRowLayout(row: PickRow): CellRowLayout {
   const cartonsFit = fitText(cartons, CELL_COL.qty, CELL_BIG_PT);
   return { code, lot, cartons, cartonsFit, codeSub: code.fits ? (row.title ?? row.name) : row.code, lotSub: lot.fits ? '' : row.lot, cartonsSub: cartonsFit.fits ? '' : cartons };
 }
+
+/**
+ * Collaudo giro 1: un nome di cliente oltre 28 caratteri non si taglia con i puntini sulla carta. Va su due righe, al 70%
+ * della grandezza (classe «long» in app/globals.css, per .pick-customer e .cell-customer).
+ */
+export const PRINT_NAME_LONG = 28;
+export function printNameClass(name: string): '' | ' long' { return name.trim().length > PRINT_NAME_LONG ? ' long' : ''; }

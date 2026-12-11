@@ -71,7 +71,7 @@ test('due ordini con lo stesso documento: pedane ed EPAL una volta sola, il seco
   s = newOrder(s, '8101', [['261206', 10]]); const b = lastOrder(s);
   s = emitted(s, [a, b], '128');
   assert.equal(order(s, a).ts!.ref, order(s, b).ts!.ref);
-  s = dispatch(s, a, { load: { pallets: 1, epalOut: 3, epalIn: 0 } });
+  s = dispatch(s, a, { load: { pallets: 1, epalOut: 3, epalIn: 0, vehicleId: vehicleId(s, 'Furgone PROVA 1') } });
   const short = a.slice(0, 8).toUpperCase();
   rejects(() => dispatch(s, b, { load: { pallets: 1, epalOut: 3, epalIn: 0 } }), `Lo stesso documento è già registrato con l’ordine ${short}: pedane, EPAL e mezzo sono già lì.`);
   s = dispatch(s, b);
@@ -88,7 +88,7 @@ test('correzione dell’uscita: stesso documento, niente carico, saldo EPAL inva
   let s = base();
   s = newOrder(s, '8101', [['261204', 30]]); const a = lastOrder(s);
   s = emitted(s, [a], '128');
-  s = dispatch(s, a, { quantities: [{ lotId: lotId(s, '261204'), quantity: 20 }], note: 'Una pedana dopo (prova)', load: { pallets: 1, epalOut: 1, epalIn: 0 } });
+  s = dispatch(s, a, { quantities: [{ lotId: lotId(s, '261204'), quantity: 20 }], note: 'Una pedana dopo (prova)', load: { pallets: 1, epalOut: 1, epalIn: 0, vehicleId: vehicleId(s, 'Furgone PROVA 1') } });
   const balance = s.epal![customer(s, '8101').id].balance;
   s = prepare(s, a);
   rejects(() => dispatch(s, a, { correctionOf: 1, doc: { kind: 'DDT', number: '128', date: TODAY } }), 'Correzione: non scrivere un altro documento.');
@@ -195,7 +195,7 @@ test('saldi EPAL al massimo: la partenza parte lo stesso e il dettaglio lo dice'
   s = emitted(s, [a], '128');
   const full: State = { ...s, epal: Object.fromEntries(Array.from({ length: 400 }, (_, i) => [`cliente-prova-${i}`, { balance: 1, firstAt: TODAY, lastAt: TODAY }])) };
   validateState(full);
-  const out = dispatch(full, a, { load: { pallets: 1, epalOut: 2, epalIn: 0 } });
+  const out = dispatch(full, a, { load: { pallets: 1, epalOut: 2, epalIn: 0, vehicleId: vehicleId(full, 'Furgone PROVA 1') } });
   assert.equal(order(out, a).status, 'dispatched');
   assert.match(out.audit.at(-1)!.detail, /Pedane 1 · EPAL consegnate 2, rese 0\. Saldo EPAL non aggiornato: 400 saldi, il massimo\./);
   assert.equal(Object.keys(out.epal!).length, 400);
@@ -207,8 +207,27 @@ test('ordine senza anagrafica: niente saldo EPAL, scritto nel dettaglio; dati ve
   s = act(s, { type: 'order.create', order: { customer: 'Cliente PROVA occasionale', delivery: 'noi', deliveryAddress: 'Via Occasionale 1 (prova)', lines: [{ lotId: lotId(s, '261204'), quantity: 5 }] } });
   const a = s.orders.at(-1)!.id;
   s = emitted(s, [a], '140', undefined, addDays(TODAY, -1));
-  s = dispatch(s, a, { load: { pallets: 1, epalOut: 1, epalIn: 0 } });
+  s = dispatch(s, a, { load: { pallets: 1, epalOut: 1, epalIn: 0, vehicleId: vehicleId(s, 'Furgone PROVA 1') } });
   assert.match(s.audit.at(-1)!.detail, /Pedane 1 · EPAL consegnate 1, rese 0\. Cliente non in anagrafica: saldo EPAL non aggiornato\./);
   assert.equal(s.epal, undefined);
+  check(s);
+});
+
+test('giro 1, punto 1: con «consegniamo noi» il mezzo è obbligatorio e l’ATP deve avere la scadenza', () => {
+  let s = base();
+  s = act(s, { type: 'vehicle.add', vehicle: { name: 'Furgone PROVA affitto', plate: 'EF789GH', slots: 6 } });
+  s = newOrder(s, '8101', [['261204', 20]]); const a = lastOrder(s);
+  s = emitted(s, [a], '128');
+  rejects(() => dispatch(s, a, { load: { pallets: 1, epalOut: 0 } }), 'Scegli il mezzo che parte.', 'vehicle-missing');
+  rejects(() => dispatch(s, a, { load: { pallets: 1, epalOut: 0, vehicleId: '' } }), 'Scegli il mezzo che parte.', 'vehicle-missing');
+  rejects(() => dispatch(s, a, { load: { pallets: 1, epalOut: 0, vehicleId: vehicleId(s, 'Furgone PROVA affitto') } }), 'Scrivi la scadenza dell’ATP di questo mezzo in Configurazione prima di caricare surgelati.', 'atp-missing');
+  assert.equal(s.lots.find(l => l.code === '261204')!.quantity, 200, 'magazzino invariato');
+  s = dispatch(s, a, { load: { pallets: 1, epalOut: 0, vehicleId: vehicleId(s, 'Furgone PROVA 1') } });
+  assert.equal(order(s, a).status, 'dispatched');
+  // Chi ritira non sceglie un nostro mezzo: nessun obbligo.
+  s = newOrder(s, '8103', [['261205', 5]]); const b = lastOrder(s);
+  s = act(s, { type: 'order.prepare', orderId: b }); s = act(s, { type: 'ts.send', groups: [{ orderIds: [b], kind: 'FA' }] }); s = issue(s, b, '7');
+  s = dispatch(s, b, { load: { pallets: 1, epalOut: 0 } });
+  assert.equal(order(s, b).status, 'dispatched');
   check(s);
 });

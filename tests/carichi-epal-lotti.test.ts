@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { orderToProduceTotal, validateState, type State } from '../lib/domain.ts';
-import { act, base, check, customer, dispatch, emitted, lotId, lastOrder, newOrder, order, prepare, rejects, TODAY } from './helpers/carichi-prova.ts';
+import { act, base, check, customer, dispatch, emitted, lotId, lastOrder, newOrder, order, prepare, rejects, TODAY, vehicleId } from './helpers/carichi-prova.ts';
 
 const lot = (s: State, code: string) => s.lots.find(l => l.code === code)!;
 
@@ -55,7 +55,7 @@ test('order.docFix: nuovo numero sull’uscita, indice aggiornato, doppioni e «
   s = newOrder(s, '8101', [['261204', 20]]); const a = lastOrder(s);
   s = newOrder(s, '8102', [['261207', 5]]); const b = lastOrder(s);
   s = emitted(s, [a], '128'); s = emitted(s, [b], '130');
-  s = dispatch(s, a, { load: { pallets: 1, epalOut: 1, epalIn: 0 } }); s = dispatch(s, b);
+  s = dispatch(s, a, { load: { pallets: 1, epalOut: 1, epalIn: 0, vehicleId: vehicleId(s, 'Furgone PROVA 1') } }); s = dispatch(s, b);
   const fix = (extra: Record<string, unknown>) => act(s, { type: 'order.docFix', orderId: a, n: 1, doc: { kind: 'DDT', number: '131', date: TODAY }, reason: 'Numero battuto male (prova)', responsible: 'Ufficio PROVA', ...extra } as never);
   rejects(() => fix({ n: 2 }), 'Uscita 2 non trovata in questo ordine.');
   rejects(() => fix({ doc: { kind: 'DDT', number: '', date: TODAY } }), 'Scrivi il numero che ti ha dato TeamSystem.');
@@ -163,5 +163,29 @@ test('order.fixShippedLot: un lotto scaduto dopo la partenza era valido quel gio
   const later = '2026-12-20T09:00:00.000Z';
   s = act(s, { type: 'order.fixShippedLot', orderId: a, n: 1, fromLotId: lotId(s, '261204'), toLotId: lotId(s, '251212'), quantity: 5, reason: 'Preso il lotto vecchio (prova)', responsible: 'Ufficio PROVA' }, later);
   assert.equal(lot(s, '251212').quantity, 25);
+  check(s);
+});
+
+test('giro 1, punto 2: il reso va in «Resi – quarantena», record separato; NON CARICARE con quantità e area', async () => {
+  const { dayLoads } = await import('../lib/day-loads.ts');
+  const { doNotLoadLines } = await import('../lib/load-sheet.ts');
+  let s = base();
+  const p = s.products.find(x => x.code === '00123')!;
+  // Area di base: «Resi – quarantena», anche con tre aree già usate (non conta nel limite delle tre aree).
+  s = act(s, { type: 'lot.receive', lot: { productId: p.id, code: '261204', expiry: '2027-12-04', area: 'Cella PROVA 2', quantity: 10 } });
+  s = act(s, { type: 'lot.receive', lot: { productId: p.id, code: '261204', expiry: '2027-12-04', area: 'Cella PROVA 3', quantity: 10 } });
+  // Stessa area della merce buona dello stesso lotto: rifiutata.
+  rejects(() => act(s, { type: 'lot.return', lot: { productId: p.id, code: '261204', expiry: '2027-12-04', area: 'Cella PROVA', quantity: 15 }, reason: 'Consegna non riuscita (prova)', reference: 'DDT 138' }),
+    'Il reso non va insieme alla merce buona: in Cella PROVA c’è già il lotto 261204 libero. Mettilo in «Resi – quarantena».');
+  s = act(s, { type: 'lot.return', lot: { productId: p.id, code: '261204', expiry: '2027-12-04', area: '', quantity: 15 }, reason: 'Consegna non riuscita (prova)', reference: 'DDT 138' });
+  const back = s.lots.find(l => l.code === '261204' && l.area === 'Resi – quarantena')!;
+  assert.deepEqual([back.quantity, back.blocked, back.returnRef], [15, 15, 'DDT 138']);
+  assert.equal(s.lots.find(l => l.code === '261204' && l.area === 'Cella PROVA')!.blocked, 0, 'la merce buona resta libera');
+  validateState(s);
+  // L'ordine prenota lo stesso lotto: la scheda dice quanti cartoni e dove sono quelli da non caricare.
+  s = newOrder(s, '8101', [['261204', 9]], { date: TODAY });
+  const stop = dayLoads(s, TODAY, TODAY).unassigned[0];
+  assert.ok(stop.doNotLoad.includes('00123 lotto 261204: 15 CRT di reso (DDT 138) in Resi – quarantena: NON CARICARE quelle'), stop.doNotLoad.join(' | '));
+  assert.ok(doNotLoadLines(s, stop, TODAY).includes('00123 Cornetto vuoto PROVA · LOTTO 261204 · 15 CRT DI RESO (DDT 138) · Resi – quarantena'));
   check(s);
 });

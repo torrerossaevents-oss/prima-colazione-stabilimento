@@ -6,20 +6,22 @@
  *   IMPASCII (spento finché il Test in TeamSystem non va bene, e sempre in prova); un solo ts.send per gruppo di documenti,
  *   e il file si scarica solo dopo che il passaggio è registrato;
  * - «In TeamSystem»: i documenti passati senza numero, con il numero scritto a mano (ts.issue) o «Annulla il passaggio»;
- * - «Fine giornata»: i cinque elenchi del controllo di fine giornata.
+ * - «Fine giornata»: i cinque elenchi del controllo di fine giornata;
+ * - «Da correggere»: i promemoria che restano (giro 1): annullati, spostati, partiti diversi, resi; si chiudono con
+ *   «Fatto» e il motivo (solo amministrazione, ts.fixDone).
  * Nessuna lettura del server e nessun aggiornamento periodico: usa lo stato della pagina. Questa finestra non stampa.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, CircleAlert, ClipboardCopy, Download, FileText, X } from 'lucide-react';
-import { DOC_KIND_NAMES, docReference, type Action, type DocKind, type Order, type State } from '../lib/domain';
+import { DOC_KIND_NAMES, docReference, type Action, type DocKind, type Order, type State, type TsFix } from '../lib/domain';
 import { bollaDrafts, type BollaDraft } from '../lib/bolla';
 import { eveningCheck, EVENING_LISTS, tsState } from '../lib/ts-flow';
 import { BOLSEQ_FORMATO, bolseqBytes, bolseqFile } from '../lib/teamsystem-bolseq';
-import { copiaTutto, ddtCsv, exportFileName, rowValues, schedaVoci, TS_IMPASCII_PROMEMORIA, TS_RIGHE_COLONNE } from '../lib/teamsystem-export';
+import { BOLSEQ_LAST_KEY, bolseqAgainQuestion, bolseqLastText, copiaTutto, ddtCsv, exportFileName, rowValues, schedaVoci, TS_IMPASCII_PROMEMORIA, TS_RIGHE_COLONNE } from '../lib/teamsystem-export';
 import { downloadBytes } from '../lib/catalog-io';
 
-type Tab = 'passare' | 'sistema' | 'sera';
-export type TsRequest = { orderIds?: string[] };
+type Tab = 'passare' | 'sistema' | 'sera' | 'correggere';
+export type TsRequest = { orderIds?: string[]; tab?: 'correggere' };
 type Props = {
   state: State; today: string; trial: boolean; isAdmin: boolean; request: TsRequest; busy: boolean; disabled: boolean; error?: string;
   onAction: (action: Action, message: string, options?: { keepOpen?: boolean }) => Promise<boolean>; onClose: () => void; onOpenOrder?: (orderId: string) => void;
@@ -138,18 +140,34 @@ function WaitingCard({ group, today, isAdmin, lock, onAction }: { group: { ref: 
   </article>;
 }
 
+/** Una voce di «Da correggere in TeamSystem»: testo, quando, ordine; «Fatto» chiede il motivo (amministrazione). */
+function FixCard({ fix, isAdmin, lock, onAction, onOpenOrder }: { fix: TsFix; isAdmin: boolean; lock: boolean; onAction: Props['onAction']; onOpenOrder?: (orderId: string) => void }) {
+  const [open, setOpen] = useState(false); const [reason, setReason] = useState('');
+  return <li className="ts-fix">
+    <div className="ts-fix-text"><span>{fix.text}</span><small>{fix.customer ? `${fix.customer} · ` : ''}dal {timeText(fix.at)}</small></div>
+    {!open && <div className="ts-fix-actions">{fix.orderId && onOpenOrder && <button type="button" className="button ghost small" onClick={() => onOpenOrder(fix.orderId!)}>Apri l’ordine</button>}{isAdmin && <button type="button" className="button secondary small" disabled={lock} onClick={() => setOpen(true)}>Fatto</button>}</div>}
+    {open && <form className="ts-number" onSubmit={e => { e.preventDefault(); if (reason.trim()) void onAction({ type: 'ts.fixDone', fixId: fix.id, reason: reason.trim() }, 'Voce chiusa: corretto in TeamSystem', { keepOpen: true }); }}>
+      <label className="field ts-reason"><span>Cosa hai corretto in TeamSystem</span><textarea rows={2} value={reason} maxLength={300} required autoFocus onChange={e => setReason(e.target.value)} disabled={lock} placeholder="es. DDT 170 corretto a 50 cartoni"/></label>
+      <div className="ts-number-actions"><button type="button" className="button ghost small" disabled={lock} onClick={() => setOpen(false)}>Indietro</button><button type="submit" className="button primary small" disabled={lock || !reason.trim()}>Chiudi la voce</button></div>
+    </form>}
+  </li>;
+}
+
 export function TsDialog({ state, today, trial, isAdmin, request, busy, disabled, error, onAction, onClose, onOpenOrder }: Props) {
   const ref = useRef<HTMLElement>(null);
   const toPass = useMemo(() => tsToPass(state), [state]);
   const drafts = useMemo(() => bollaDrafts(state, toPass.map(o => o.id), today), [state, toPass, today]);
   const waiting = useMemo(() => tsWaiting(state), [state]);
   const evening = useMemo(() => eveningCheck(state, today, today), [state, today]);
-  const [tab, setTab] = useState<Tab>(() => request.orderIds?.length && !drafts.some(d => d.orderIds.some(id => request.orderIds!.includes(id))) && waiting.length ? 'sistema' : 'passare');
+  const fixes = state.tsFixes ?? [];
+  const [tab, setTab] = useState<Tab>(() => request.tab ?? (request.orderIds?.length && !drafts.some(d => d.orderIds.some(id => request.orderIds!.includes(id))) && waiting.length ? 'sistema' : 'passare'));
   const [kinds, setKinds] = useState<Record<string, DocKind>>({});
   const [chosen, setChosen] = useState<Record<string, boolean>>(() => Object.fromEntries(drafts.map(d => [d.id, !request.orderIds?.length || d.orderIds.some(id => request.orderIds!.includes(id))])));
   const lock = busy || disabled;
   const sending = useRef(false);
   const [fileFailed, setFileFailed] = useState('');
+  // Collaudo giro 1: l'ultimo file scaricato da questo browser; prima di un secondo file la pagina chiede conferma.
+  const [lastFile, setLastFile] = useState<string | null>(() => { try { return localStorage.getItem(BOLSEQ_LAST_KEY); } catch { return null; } });
   const withKind = (d: BollaDraft): BollaDraft => { const k = kinds[d.id] ?? d.kind; return k === d.kind ? d : { ...d, kind: k, kindName: DOC_KIND_NAMES[k] }; };
   const shown = drafts.map(withKind);
   const picked = shown.filter(d => chosen[d.id] ?? true);
@@ -172,12 +190,17 @@ export function TsDialog({ state, today, trial, isAdmin, request, busy, disabled
    */
   async function sendFile() {
     if (fileBlock || lock || sending.current) return;
+    if (lastFile && bolseqLastText(lastFile) && !confirm(bolseqAgainQuestion(lastFile))) return;
     sending.current = true; setFileFailed('');
     try {
       const bytes = bolseqBytes(bolseqFile(inFile, settings).testo);
       const ok = await onAction({ type: 'ts.send', groups: inFile.map(d => ({ orderIds: d.orderIds, kind: d.kind })) }, `File per TeamSystem scaricato: ${inFile.length} ${inFile.length === 1 ? 'documento passato' : 'documenti passati'}`, { keepOpen: true });
       if (!ok) { setFileFailed(TS_FILE_NOT_SENT_TEXT); return; }
-      try { downloadBytes(BOLSEQ_FORMATO.nomeFile, bytes, 'text/plain'); }
+      try {
+        downloadBytes(BOLSEQ_FORMATO.nomeFile, bytes, 'text/plain');
+        const at = new Date().toISOString(); setLastFile(at);
+        try { localStorage.setItem(BOLSEQ_LAST_KEY, at); } catch { /* segno solo in memoria */ }
+      }
       catch { setFileFailed(TS_FILE_NOT_SAVED_TEXT); }
     } finally { sending.current = false; }
   }
@@ -187,7 +210,7 @@ export function TsDialog({ state, today, trial, isAdmin, request, busy, disabled
     try { await onAction({ type: 'ts.send', groups: picked.map(d => ({ orderIds: d.orderIds, kind: d.kind })), manual: true }, `Segnati come passati: ${picked.length} ${picked.length === 1 ? 'documento' : 'documenti'}`, { keepOpen: true }); }
     finally { sending.current = false; }
   }
-  const tabs: [Tab, string, number][] = [['passare', 'Da passare', drafts.length], ['sistema', 'In TeamSystem', waiting.length], ['sera', 'Fine giornata', eveningCount]];
+  const tabs: [Tab, string, number][] = [['passare', 'Da passare', drafts.length], ['sistema', 'In TeamSystem', waiting.length], ['correggere', 'Da correggere', fixes.length], ['sera', 'Fine giornata', eveningCount]];
   return <div className="modal-backdrop" onClick={e => { if (e.target === e.currentTarget && !busy) onClose(); }}>
     <section ref={ref} className="modal ts-modal" role="dialog" aria-modal="true" aria-labelledby="ts-dialog-title" onKeyDown={e => { if (e.key === 'Escape' && !busy) { e.stopPropagation(); onClose(); } }}>
       <header><div><h2 id="ts-dialog-title">TeamSystem</h2><p>I dati dei pronti da copiare nel DDT o nella fattura accompagnatoria. Il numero lo dà TeamSystem: poi scrivilo qui.</p></div><button type="button" className="modal-close" aria-label="Chiudi la finestra TeamSystem" disabled={busy} onClick={onClose}><X size={20}/></button></header>
@@ -209,6 +232,13 @@ export function TsDialog({ state, today, trial, isAdmin, request, busy, disabled
           </>}
         </div>}
 
+        {tab === 'correggere' && <div role="tabpanel" id="ts-panel-correggere" aria-labelledby="ts-tab-correggere" className="ts-panel">
+          {!fixes.length ? <p className="ts-empty">Niente da correggere in TeamSystem.</p> : <>
+            <p className="ts-lead">Documenti già emessi da correggere o annullare in TeamSystem. Le voci restano finché qualcuno dell’amministrazione non scrive cosa ha fatto.</p>
+            <ul className="ts-fixes">{[...fixes].reverse().map(f => <FixCard key={f.id} fix={f} isAdmin={isAdmin} lock={lock} onAction={onAction} onOpenOrder={onOpenOrder}/>)}</ul>
+          </>}
+        </div>}
+
         {tab === 'sera' && <div role="tabpanel" id="ts-panel-sera" aria-labelledby="ts-tab-sera" className="ts-panel">
           <p className="ts-lead">Controllo di oggi, {dmy(today)}.</p>
           {EVENING_LISTS.map(l => <section key={l.key} className="ts-evening" aria-label={l.title}>
@@ -220,8 +250,10 @@ export function TsDialog({ state, today, trial, isAdmin, request, busy, disabled
       </div>
       {tab === 'passare' && drafts.length > 0 && <footer className="ts-foot">
         <div className="ts-file">
-          <button type="button" className="button primary" disabled={lock || Boolean(fileBlock)} aria-describedby="ts-file-note" onClick={() => { void sendFile(); }}><Download size={16} aria-hidden="true"/>Scarica il file per TeamSystem</button>
+          {/* Collaudo giro 1: con il file spento in Configurazione il pulsante non si vede, resta solo la frase che spiega perché. */}
+          {(fileOn || trial) && <button type="button" className="button primary" disabled={lock || Boolean(fileBlock)} aria-describedby="ts-file-note" onClick={() => { void sendFile(); }}><Download size={16} aria-hidden="true"/>Scarica il file per TeamSystem</button>}
           <p id="ts-file-note" className="ts-file-note">{fileBlock || `${inFile.length} ${inFile.length === 1 ? 'documento' : 'documenti'} nel file ${BOLSEQ_FORMATO.nomeFile}.`}</p>
+          {fileOn && !trial && bolseqLastText(lastFile) && <p className="ts-file-note ts-file-last">{bolseqLastText(lastFile)}</p>}
           <p className="ts-file-note">{TS_IMPASCII_PROMEMORIA}</p>
           {fileFailed && <div className="notice amber ts-file-failed" role="status"><CircleAlert size={19} aria-hidden="true"/><div><p>{fileFailed}</p></div></div>}
         </div>

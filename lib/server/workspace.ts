@@ -3,13 +3,22 @@
  * hot state + durable receipt + audit rows + archive moves, all conditioned on the
  * same compare-and-swap result, so either everything is stored or nothing is.
  */
-import { applyAction, auditBounds, orderLotIds, auditFilter, AUDIT_CONTINUATION_PREFIX, AUDIT_GROUP_PREFIX, DomainError, HOT_ORDER_DAYS_MIN, hotOrderDaysOf, initialState, isAuditContinuation, todayRome, upgradeState, validateState, type Action, type Audit, type AuditGroup, type State } from '../domain.ts';
+import { applyAction, auditBounds, orderLotIds, auditFilter, AUDIT_CONTINUATION_PREFIX, AUDIT_GROUP_PREFIX, DomainError, hotOrderDaysOf, initialState, isAuditContinuation, todayRome, upgradeState, validateState, type Action, type Audit, type AuditGroup, type State } from '../domain.ts';
 import { archiveNeeds, emergencyArchiveAudit, partition, rehydrate, type ArchiveKind, type ArchiveRow } from '../archive.ts';
 
 export const WORKSPACE_ID = 'prima-colazione';
 export const MAX_STATE_BYTES = 2_000_000;
-/** Valvola di emergenza (carichi, 11/12/2026): sopra questo peso il salvataggio tiene solo 7 giorni di ordini chiusi. */
+/**
+ * Valvola di emergenza (carichi, 11/12/2026): sopra questo peso il salvataggio tiene solo 7 giorni di ordini chiusi;
+ * se non basta 3, poi 1 (collaudo giro 1).
+ */
 export const EMERGENCY_STATE_BYTES = 1_800_000;
+export const EMERGENCY_STEPS = [7, 3, 1] as const;
+/**
+ * Collaudo giro 1: i salvataggi dall'ufficio si fermano sopra 1,9 MB; le chiusure della linea (ponte) arrivano fino a
+ * 2 MB, così una giornata piena non resta mai senza spazio per chiudere le lavorazioni.
+ */
+export const OFFICE_STATE_BYTES = 1_900_000;
 export const MAX_REQUEST_BYTES = 500_000;
 /** Max bytes of JSON bound to a single statement (D1 limit per value is 2 MB). */
 const CHUNK_BYTES = 800_000;
@@ -128,12 +137,15 @@ export async function abandonRequest(db: D1Database, id: string): Promise<{ comm
   return { committed: Boolean(row && row.digest !== ABANDONED) };
 }
 
-/** Snapshot for the interface: hot state, version, recent activity and archive sizes. */
-export async function readWorkspace(db: D1Database) {
+/**
+ * Snapshot for the interface: hot state, version, recent activity and archive sizes. With counts: false (the page's
+ * 15 s re-read, collaudo giro 1) the archive is not counted: one GROUP BY less on every poll; the page keeps the last counts.
+ */
+export async function readWorkspace(db: D1Database, options: { counts?: boolean } = {}) {
   const row = await readRow(db);
   const state = parseState(row?.payload ?? null);
   const recent = await auditPage(db, { limit: RECENT_AUDIT, legacy: state.audit, heads: true });
-  return { state: { ...state, audit: [] }, version: row?.version ?? 0, recentAudit: recent.items, archive: await archiveCounts(db), stateBytes: bytes(row?.payload ?? ''), stateMaxBytes: MAX_STATE_BYTES };
+  return { state: { ...state, audit: [] }, version: row?.version ?? 0, recentAudit: recent.items, ...(options.counts === false ? {} : { archive: await archiveCounts(db) }), stateBytes: bytes(row?.payload ?? ''), stateMaxBytes: MAX_STATE_BYTES };
 }
 
 function chunks<T>(items: T[]): T[][] {
@@ -201,11 +213,16 @@ export async function commit(db: D1Database, input: CommitInput): Promise<Commit
     if (!input.device && weight > EMERGENCY_STATE_BYTES) {
       try {
         const usual = new Set(rows.filter(r => r.kind === 'order').map(r => r.id));
-        const valve = emergencyValve.partition(next, todayRome(now), { orderDays: HOT_ORDER_DAYS_MIN });
+        // A scalini: 7 giorni; se lo stato resta sopra la soglia, 3; poi 1. Una sola voce nello storico, con i giorni usati.
+        let valve = emergencyValve.partition(next, todayRome(now), { orderDays: EMERGENCY_STEPS[0] }); let days: number = EMERGENCY_STEPS[0];
+        let valvePayload = JSON.stringify(valve.hot);
+        for (const step of EMERGENCY_STEPS.slice(1)) {
+          if (bytes(valvePayload) <= EMERGENCY_STATE_BYTES) break;
+          valve = emergencyValve.partition(next, todayRome(now), { orderDays: step }); days = step; valvePayload = JSON.stringify(valve.hot);
+        }
         const kept = new Set(valve.hot.orders.map(o => o.id));
         const moved = next.orders.filter(o => !kept.has(o.id) && !usual.has(o.id));
-        const valveAudit = moved.length ? [...valve.audit, emergencyValve.audit(moved, weight, hotOrderDaysOf(next), HOT_ORDER_DAYS_MIN, now, crypto.randomUUID())] : valve.audit;
-        const valvePayload = JSON.stringify(valve.hot);
+        const valveAudit = moved.length ? [...valve.audit, emergencyValve.audit(moved, weight, hotOrderDaysOf(next), days, now, crypto.randomUUID())] : valve.audit;
         ({ hot, rows } = valve); audit = valveAudit; payload = valvePayload;
       } catch (error) {
         // Si tiene il risultato della prima partition: il salvataggio va avanti.
@@ -213,6 +230,7 @@ export async function commit(db: D1Database, input: CommitInput): Promise<Commit
       }
     }
     if (bytes(payload) > MAX_STATE_BYTES) return { ok: false, status: 413, error: 'Archivio operativo al limite anche dopo l’archiviazione dello storico. Esporta un backup e contatta l’assistenza prima di continuare.' };
+    if (!input.device && bytes(payload) > OFFICE_STATE_BYTES) return { ok: false, status: 413, error: 'Dati operativi oltre 1,9 MB anche dopo l’archiviazione: i salvataggi dall’ufficio sono fermi per lasciare spazio alle chiusure della linea. Esporta un backup e contatta l’assistenza.' };
     const version = row.version + 1;
     const hotIds = new Set([...hot.orders.map(o => 'order:' + o.id), ...hot.sessions.map(s => 'session:' + s.id), ...hot.lots.map(l => 'lot:' + l.id)]);
     const restored = [...new Set(loaded.map(r => `${r.kind}:${r.id}`))].filter(key => hotIds.has(key));

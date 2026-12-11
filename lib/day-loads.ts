@@ -8,17 +8,18 @@
 import { atpStatus, atpExpiryDay, activeOrder, openOrderLines, orderChoicePending, orderSheetCode, orderToProduceText, orderToProduceTotal, orderWaitsProduction, productionLotDay, sheetCodeOf, type AtpStatus, type Order, type State, type Vehicle } from './domain.ts';
 import { groupPalletPlan, itemsOfOrder } from './pallet-config.ts';
 import { palletPlan, palletRule, type PalletItem, type PalletPlan } from './pallet-plan.ts';
-import { lastStopOf } from './shipments.ts';
+import { departedDocs, lastStopOf } from './shipments.ts';
 import { tsState, type TsState } from './ts-flow.ts';
 
-export type StopStatus = 'partito' | 'bloccato' | 'da-controllare' | 'pronto' | 'da-preparare';
+/** 'non-parte': mezzo con l'ATP scaduto o senza scadenza; 'troppo-pieno': più pedane dei posti (la partenza resta possibile). */
+export type StopStatus = 'partito' | 'non-parte' | 'troppo-pieno' | 'da-controllare' | 'pronto' | 'da-preparare';
 /** Un documento della fermata: con il rif. ordine del cliente un gruppo per ordine, gli altri ordini insieme. */
 export type StopGroup = { orderIds: string[]; customerRef?: string; departed: boolean; plan: PalletPlan; stale: string[] };
 export type Stop = {
   key: string; stopKey: string; customer: string; customerId?: string; customerCode?: string; delivery: 'noi' | 'ritira'; address?: string; window?: string;
   vehicleId?: string; position?: number; index: number; loadIndex: number; loadCount: number;
   orderIds: string[]; groups: StopGroup[]; pallets: number; counted?: number; cartons: number;
-  status: StopStatus; warnings: string[]; doNotLoad: string[]; epal?: number; ts: Record<string, TsState>;
+  status: StopStatus; /** Motivo accanto allo stato: «ATP scaduto», «2 pedane fuori». */ statusNote?: string; warnings: string[]; doNotLoad: string[]; epal?: number; ts: Record<string, TsState>;
   /** Codice del foglio di ogni ordine attivo («partito» per le uscite già registrate): entra nel codice del piano. */
   sheets: Record<string, string>;
 };
@@ -63,7 +64,7 @@ type Entry = { order: Order; departed?: { quantities: { lotId: string; quantity:
 
 /**
  * Carichi di un giorno. Ordini del giorno: attivi con righe da preparare e giorno di carico = day, più quelli partiti quel
- * giorno (load.day). opts.superseded: ordini con il foglio superato (li sa la schermata), «da controllare».
+ * giorno (shipmentDay: load.day, data del documento, giorno della registrazione). opts.superseded: ordini con il foglio superato (li sa la schermata), «da controllare».
  */
 export function dayLoads(state: State, day: string, today: string, opts: { superseded?: Set<string> } = {}): DayLoads {
   const products = new Map(state.products.map(p => [p.id, p])); const lots = new Map(state.lots.map(l => [l.id, l]));
@@ -72,7 +73,9 @@ export function dayLoads(state: State, day: string, today: string, opts: { super
   const warnings: string[] = []; const waiting: Order[] = []; const undated: Order[] = []; const late: Order[] = [];
   const entries: Entry[] = [];
   for (const o of state.orders) {
-    for (const d of o.documents) if (d.load?.day === day && d.quantities?.length) entries.push({ order: o, departed: { quantities: d.quantities, pallets: d.load.pallets, vehicleId: d.load.vehicleId, stop: d.load.stop } });
+    // Partenze del giorno (giro 1, punto 7): stessa regola del Calendario (load.day, data del documento, registrazione);
+    // le correzioni e i documenti condivisi prendono mezzo e fermata della prima registrazione, senza ripetere le pedane.
+    for (const x of departedDocs(state, o)) if (x.day === day) entries.push({ order: o, departed: { quantities: x.doc.quantities, pallets: x.correction || !x.doc.load ? (x.load ? 0 : undefined) : x.load?.pallets, vehicleId: x.load?.vehicleId, stop: x.load?.stop } });
     if (!activeOrder(o)) continue;
     const loadDay = orderLoadDay(o);
     if (orderWaitsProduction(o)) { if (loadDay === day) { waiting.push(o); warnings.push(`In attesa di produzione: ${o.customer} (da produrre ${orderToProduceText(state.products, o)}).`); } continue; }
@@ -115,8 +118,11 @@ export function dayLoads(state: State, day: string, today: string, opts: { super
     const stopWarnings: string[] = []; const doNotLoad: string[] = [];
     // NON CARICARE: lotti degli stessi articoli in giacenza, bloccati o scaduti il giorno del carico.
     const productIds = new Set(groups.flatMap(g => g.plan.pallets.flatMap(p => p.rows.map(r => r.productId))));
+    // Giro 1 (punto 2): per la merce bloccata si dicono quantità e area, così si sa quali cartoni evitare.
     const bad = state.lots.filter(l => productIds.has(l.productId) && l.quantity > 0 && (l.blocked > 0 || (l.expiry && l.expiry < day)))
-      .map(l => `${products.get(l.productId)?.code ?? 'articolo'} lotto ${l.code} ${l.blocked > 0 ? 'BLOCCATO' : 'SCADUTO'} (${l.area})`);
+      .map(l => { const p = products.get(l.productId); const code = p?.code ?? 'articolo';
+        if (l.expiry && l.expiry < day) return `${code} lotto ${l.code} SCADUTO (${l.area})`;
+        return `${code} lotto ${l.code}: ${l.blocked} ${p?.unit ?? ''} ${l.returnRef ? `di reso (${l.returnRef})` : 'bloccati'} in ${l.area}: NON CARICARE quelle`.replace('  ', ' '); });
     if (bad.length) doNotLoad.push(...bad.slice(0, 3), ...(bad.length > 3 ? [`e altri ${bad.length - 3}`] : []));
     // Vita residua (solo avviso): (TMC − giorno) / (TMC − giorno di produzione) sotto la soglia del cliente.
     if (c?.minResidualPercent) {
@@ -172,7 +178,14 @@ export function dayLoads(state: State, day: string, today: string, opts: { super
       else if (atp === 'soon30') warnings.push(`ATP del ${v.name} in scadenza entro 30 giorni (${dmy(atpExpiryDay(v.atpExpiry!))}).`);
       else if (atp === 'soon60') warnings.push(`ATP del ${v.name} in scadenza entro 60 giorni (${dmy(atpExpiryDay(v.atpExpiry!))}).`);
       if (over) warnings.push(`${v.name}: ${slotsUsed} pedane per ${v.slots} posti.`);
-      for (const s of own) if (s.status !== 'partito' && (atp === 'expired' || over)) s.status = 'bloccato';
+      else if (atp === 'missing') warnings.push(`${v.name}: scrivi la scadenza dell’ATP in Configurazione prima di caricare surgelati.`);
+      // Giro 1 (punto 9): «Bloccato» resta solo per i lotti. ATP scaduto o mancante = «Non parte»; mezzo pieno = «Troppo pieno».
+      const outside = slotsUsed - v.slots;
+      for (const s of own) {
+        if (s.status === 'partito') continue;
+        if (atp === 'expired' || atp === 'missing') { s.status = 'non-parte'; s.statusNote = atp === 'expired' ? 'ATP scaduto' : 'ATP da scrivere'; }
+        else if (over) { s.status = 'troppo-pieno'; s.statusNote = `${outside} ${outside === 1 ? 'pedana' : 'pedane'} fuori`; }
+      }
     }
     const load: VehicleLoad = { day, vehicle: v, atp, stops: own, loadOrder: [...own].reverse(), slotsUsed, over, code: '' };
     load.code = planCodeOf(load); vehicleLoads.push(load);

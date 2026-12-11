@@ -16,8 +16,8 @@ import { dayLoads, type DayLoads, type Stop, type VehicleLoad } from '../lib/day
 import { loadSheetRows, sheetsCount, stopPallets, type CarichiJob } from '../lib/load-sheet';
 import { atpChip } from '../lib/vehicles-view';
 import {
-  activeIdsOf, addOrders, applyDraft, cassone, checkItems, dayTitle, departedText, draftDirty, draftEntries, draftFromLoads, figureRule, moveStop, nextStep,
-  orderDocLines, palletBreakdown, setVehicle, stopDoc, stopTone, STOP_STATUS_NAMES, type PlanDraft,
+  activeIdsOf, addOrders, applyDraft, cassone, checkItems, dayTitle, departedText, draftDirty, draftEntries, draftFromLoads, figureRule, loadsHeading, moveStop, nextStep,
+  orderDocLines, palletBreakdown, setVehicle, stopDoc, stopStatusText, stopTone, type PlanDraft,
 } from '../lib/loads-view';
 import { printedPlans } from './carichi-print';
 import EpalPanel from './epal-panel';
@@ -35,6 +35,8 @@ type Props = {
   onCalendar?: () => void;
   superseded: (orderId: string) => boolean;
   onDirty: (dirty: boolean) => void;
+  /** Testata con i numeri della bozza (null = senza bozza: vale quella calcolata dall'archivio). */
+  onHeading?: (text: string | null) => void;
 };
 
 const n = (v: number) => new Intl.NumberFormat('it-IT').format(v);
@@ -48,7 +50,7 @@ type Kept = { day: string; trial: boolean; draft: PlanDraft; base: PlanDraft; ve
 let kept: Kept | null = null;
 
 export default function LoadsPanel(props: Props) {
-  const { state, today, day, onDay, can, trial, onDirty } = props;
+  const { state, today, day, onDay, can, trial, onDirty, onHeading } = props;
   const [tab, setTab] = useState<'giorno' | 'epal' | 'richiamo'>('giorno');
   const [edit, setEdit] = useState<Kept | null>(() => kept && kept.day === day && kept.trial === trial ? kept : null);
   const [recallJob, setRecallJob] = useState<RecallPrintJob | null>(null);
@@ -91,13 +93,15 @@ const idSet = (key: string) => new Set(key ? key.split(',') : []);
 
 type DayProps = Props & { edit: Kept | null; setEdit: (k: Kept | null) => void; dirty: boolean; changeDay: (day: string) => void };
 
-function LoadsDay({ state, today, day, can, isAdmin, disabled, busy, trial, version, onAction, onOpen, onPrint, onTs, onGoOrders, onCalendar, superseded, edit, setEdit, dirty, changeDay }: DayProps) {
+function LoadsDay({ state, today, day, can, isAdmin, disabled, busy, trial, version, onAction, onOpen, onPrint, onTs, onGoOrders, onCalendar, superseded, onHeading, edit, setEdit, dirty, changeDay }: DayProps) {
   const supersededKey = state.orders.filter(o => activeOrder(o) && superseded(o.id)).map(o => o.id).join(',');
   const loads = useMemo(() => dayLoads(state, day, today, { superseded: idSet(supersededKey) }), [state, day, today, supersededKey]);
   const base = useMemo(() => draftFromLoads(loads), [loads]);
   const draft = edit?.draft ?? base;
   const view: DayLoads = useMemo(() => edit && dirty ? dayLoads(applyDraft(state, edit.draft, edit.base), day, today, { superseded: idSet(supersededKey) }) : loads, [edit, dirty, state, day, today, supersededKey, loads]);
   const conflict = Boolean(edit && dirty && version !== edit.version && draftDirty(base, edit.base));
+  useEffect(() => { onHeading?.(dirty ? loadsHeading(view, true) : null); }, [dirty, view, onHeading]);
+  useEffect(() => () => onHeading?.(null), [onHeading]);
   const editable = can('load.plan') && day >= addDays(today, -1) && day <= addDays(today, 60);
   const [moved, setMoved] = useState<{ key: string; dir: 'prima' | 'dopo'; nonce: number } | null>(null);
   const [printOpen, setPrintOpen] = useState(false);
@@ -173,7 +177,7 @@ function LoadsDay({ state, today, day, can, isAdmin, disabled, busy, trial, vers
         <div><span>Mezzi</span><b>{n(t.vehicles)}</b><small>in uscita</small></div>
         <div><span>Clienti</span><b>{n(t.customers)}</b>{t.unassigned > 0 && <small>{n(t.unassigned)} da assegnare</small>}</div>
         <div><span>Pedane</span><b>{n(t.pallets)}</b>{t.pallets > 0 && <small>{plural(t.fullPallets, 'intera', 'intere')} · {plural(t.otherPallets, 'altra', 'altre')}</small>}</div>
-        <div><span>Cartoni</span><b>{n(t.cartons)}</b>{t.toProduce > 0 && <small>{n(t.toProduce)} da produrre</small>}</div>
+        <div><span>Cartoni</span><b>{n(t.cartons)}</b>{t.toProduce > 0 && <small>di cui {n(t.toProduce)} da produrre</small>}</div>
         <div><span>EPAL da ritirare</span><b>{n(t.epalToCollect)}</b>{t.epalCustomers > 0 && <small>da {plural(t.epalCustomers, 'cliente', 'clienti')}</small>}</div>
       </div>
     </section>
@@ -280,7 +284,7 @@ function StopCard({ stop, peers, ctx, vehicleId }: { stop: Stop; peers?: Stop[];
   const movable = Boolean(vehicleId && peers && ctx.editable && !departed && can('load.plan'));
   const movablePeers = peers?.filter(p => activeIdsOf(p).length) ?? [];
   const at = movablePeers.indexOf(stop);
-  const status = stop.status === 'partito' ? departedText(state, stop, day) : STOP_STATUS_NAMES[stop.status];
+  const status = stop.status === 'partito' ? departedText(state, stop, day) : stopStatusText(stop);
   const warnings = stop.warnings.filter(w => w.startsWith('TMC') || w.startsWith('NON CARICARE'));
   const close = (e: MouseEvent) => { (e.currentTarget.closest('details') as HTMLDetailsElement | null)?.removeAttribute('open'); };
   const main = (() => {

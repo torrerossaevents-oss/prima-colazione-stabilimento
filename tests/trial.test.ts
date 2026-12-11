@@ -96,3 +96,18 @@ test('prova: le consegne non cadono di domenica né nelle feste italiane; quella
     assert.ok(state.orders.some(o => o.status !== 'dispatched' && o.date! < today), `un ordine in ritardo (${moment})`);
   }
 });
+
+test('prova su 400 date: nessuna festa negli ordini (anche quello partito 3 giorni fa), sempre un ritardo e un pronto da passare', () => {
+  const start = Date.parse('2026-01-01T09:30:00Z');
+  for (let k = 0; k < 400; k++) {
+    const now = new Date(start + k * 86_400_000); const state = buildTrialState(now); const today = todayRome(now);
+    const closed = (d: string) => d !== today && (isSunday(d) || Boolean(italianHoliday(d)));
+    const open = state.orders.filter(o => o.date && o.status !== 'cancelled' && o.status !== 'dispatched');
+    for (const o of open) assert.ok(!closed(o.plan?.day ?? o.date!), `ordine aperto in un giorno chiuso: ${o.plan?.day ?? o.date} (${today})`);
+    const gone = state.orders.filter(o => o.status === 'dispatched');
+    assert.ok(gone.length >= 1, `c’è l’ordine partito (${today})`);
+    for (const o of gone) assert.ok(!closed(o.date!) && !closed(o.documents[0]?.doc?.date ?? o.date!), `ordine partito in un giorno chiuso: ${o.date} (${today})`);
+    assert.ok(open.some(o => o.date! < today), `un ordine in ritardo (${today})`);
+    assert.ok(state.orders.some(o => o.status === 'prepared' && tsState(o) === 'nessuno'), `un pronto da passare (${today})`);
+  }
+});

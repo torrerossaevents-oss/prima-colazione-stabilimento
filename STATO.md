@@ -830,3 +830,12 @@ Decisione di Teo dell'11/12/2026: «il DDT deve passare tutti i dati a teamsyste
 - **Prove:** loads-view, ui/carichi-schermata, smoke e overlap con le viste nuove.
 - Aggiornati la riga 3 e «Prossimo passo».
 - Nel menu «Carichi» sta subito dopo «Calendario», che a sua volta sta subito dopo «Ordini». Dettagli in docs/CARICHI.md (sezione 9) e docs/INTERFACCIA.md («Carichi (11/12/2026)»).
+
+## Carichi · collaudo giro 1 (11/12/2026, ramo ufficio/carichi-pedane-ddt)
+- **Sicurezza della partenza:** mezzo e ATP valido obbligatori per le consegne con i nostri mezzi (anche ATP non scritto); `load.day` sempre; ora vera di partenza facoltativa.
+- **Resi:** in «Resi – quarantena», bloccati, con il riferimento; mai insieme alla merce buona dello stesso lotto; «NON CARICARE» con quantità e riferimento.
+- **Da correggere in TeamSystem:** elenco che resta (`tsFixes`, `ts.fixDone`), scheda nella finestra TeamSystem e voce in «Da fare adesso»; «Consegna non riuscita» (`order.failedDelivery`).
+- **Peso e letture:** rilettura dei 15 s senza i conteggi dell'archivio (`?leggero=1`), sospesa in prova; ordini chiusi di base 14 giorni; valvola 7 → 3 → 1; ufficio fermo oltre 1,9 MB, ponte fino a 2 MB.
+- **Schermate:** «Non parte» / «Troppo pieno: N pedane fuori»; Calendario con gli stessi numeri di Carichi, «di cui N da produrre», posti solo dei mezzi con ATP valido; testata di Carichi con i numeri della bozza; «Recapito da completare»; «Senza recapito: N clienti» sul richiamo; segno dell'ultimo file BOLSEQ e pulsante nascosto se il file è spento; nomi lunghi su due righe nelle stampe; modalità prova senza date chiuse anche per l'ordine partito.
+- **Regola per tornare indietro:** il codice di prima legge lo stato (campi nuovi facoltativi: `tsFixes`, `returnRef`, `load.time`, `documents[].failed`), ma usa 30 giorni caldi e non vede la lista «Da correggere». Prima di tornare indietro: chiudere le voci aperte e portare i giorni a 30 se si vuole il comportamento di prima.
+- Dettagli in docs/CARICHI.md («Collaudo giro 1»).

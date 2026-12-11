@@ -11,7 +11,10 @@ function database() { if (!env.DB) throw new Error('Archivio non disponibile.');
 export async function GET(request: Request) {
  const who = await identify(request, env, import.meta.env.DEV);
  if (!who) return json({ error: 'Accedi per consultare lo stabilimento.' }, 401);
- try { const db = database(); return json({ ...(await readWorkspace(db)), devicesEnabled: (await activeDeviceCount(db)) > 0, role: who.role, appVersion: APP_VERSION }); }
+ try {
+  // «?leggero=1»: rilettura periodica della pagina, senza i conteggi dell'archivio (collaudo giro 1).
+  const db = database(); const light = new URL(request.url).searchParams.get('leggero') === '1';
+  return json({ ...(await readWorkspace(db, { counts: !light })), devicesEnabled: (await activeDeviceCount(db)) > 0, role: who.role, appVersion: APP_VERSION }); }
  catch (error) { const known = domainStatus(error); return known ? json({ ...known, appVersion: APP_VERSION }, known.status) : serverError(error, 'Impossibile leggere l’archivio.'); }
 }
 export async function POST(request: Request) {

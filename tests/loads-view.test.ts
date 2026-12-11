@@ -10,7 +10,7 @@ import { addDays } from '../lib/domain.ts';
 import { dayLoads } from '../lib/day-loads.ts';
 import {
   addOrders, applyDraft, cassone, checkItems, departedText, draftDirty, draftEntries, draftFromLoads, loadsHeading, moveStop, nextStep, openStopsCount, palletBreakdown,
-  removeOrders, setVehicle, stopDoc, stopTone, type PlanDraft,
+  removeOrders, setVehicle, stopDoc, stopStatusText, stopTone, STOP_STATUS_NAMES, type PlanDraft,
 } from '../lib/loads-view.ts';
 import { act, base, customer, dispatch, emitted, issue, lastOrder, newOrder, order, prepare, send, TODAY, vehicleId } from './helpers/carichi-prova.ts';
 
@@ -109,7 +109,10 @@ test('cassone: 8 posti e 10 pedane, dalla cabina in ordine di carico, 2 fuori', 
 });
 
 test('toni degli stati', () => {
-  assert.deepEqual(['da-preparare', 'pronto', 'da-controllare', 'bloccato', 'partito'].map(x => stopTone(x as never)), ['blue', 'teal', 'amber', 'red', 'gray']);
+  assert.deepEqual(['da-preparare', 'pronto', 'da-controllare', 'non-parte', 'troppo-pieno', 'partito'].map(x => stopTone(x as never)), ['blue', 'teal', 'amber', 'red', 'amber', 'gray']);
+  assert.equal(stopStatusText({ status: 'non-parte', statusNote: 'ATP scaduto' }), 'Non parte: ATP scaduto');
+  assert.equal(stopStatusText({ status: 'troppo-pieno', statusNote: '2 pedane fuori' }), 'Troppo pieno: 2 pedane fuori');
+  assert.equal(Object.values(STOP_STATUS_NAMES).includes('Bloccato'), false, '«Bloccato» resta solo per i lotti');
 });
 
 test('stato del documento e pulsante principale per amministrazione e laboratorio', () => {
@@ -226,4 +229,13 @@ test('fermate prese da ordini che la schermata non mostra (in attesa di produzio
   const e2 = draftEntries(first, d2, s.orders).entries;
   assert.deepEqual(e2.find(e => e.orderId === b), { orderId: b, vehicleId: van, stop: 1 }, 'Bar PROVA Rossi con il suo ordine in attesa');
   act(s, { type: 'load.plan', day: TODAY, entries: e2 });
+});
+
+test('giro 1, piccolo 2: in bozza la testata conta i mezzi della bozza e dice che non è salvata', () => {
+  const { s, van2, b } = scene();
+  const d = draftFromLoads(dayLoads(s, TODAY, TODAY));
+  const x = setVehicle(d, d.stops.find(st => st.orderIds.includes(b))!.key, van2);
+  const preview = dayLoads(applyDraft(s, x, d), TODAY, TODAY);
+  assert.match(loadsHeading(preview, true), /^Venerdì 11 dicembre · 2 mezzi · \d+ clienti · \d+ pedane · bozza non salvata$/);
+  assert.doesNotMatch(loadsHeading(dayLoads(s, TODAY, TODAY)), /bozza/);
 });
