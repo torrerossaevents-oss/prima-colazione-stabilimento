@@ -115,6 +115,26 @@ test('solo documentRef (pagine di prima): come oggi, senza documento e senza ind
   check(s);
 });
 
+test('documento emesso: il documentRef libero non scavalca le regole di TeamSystem (ts-changed, documento da order.ts)', () => {
+  let s = base();
+  s = newOrder(s, '8101', [['261204', 20]]); const a = lastOrder(s);
+  s = emitted(s, [a], '128');
+  s = act(s, { type: 'order.unprepare', orderId: a, reason: 'Cartone rotto (prova)' });
+  s = act(s, { type: 'order.prepare', orderId: a, lines: [{ lotId: lotId(s, '261204'), quantity: 10, reason: 'mancano' }] });
+  // La finestra di partenza manda sempre documentRef: con il documento emesso e il pronto cambiato resta bloccata.
+  rejects(() => dispatch(s, a, { documentRef: 'DDT PROVA a caso', note: 'Metà (prova)' }), 'Il pronto è cambiato dopo l’emissione del DDT 128 del 11/12/2026: l’amministrazione deve correggere il documento in TeamSystem e confermarlo di nuovo.', 'ts-changed');
+  assert.equal(order(s, a).ts!.number, '128', 'order.ts resta');
+  assert.equal(s.lots.find(l => l.code === '261204')!.quantity, 200, 'magazzino invariato');
+  // Dopo la conferma parte con il documento emesso, non con il riferimento scritto.
+  s = issue(s, a, '128');
+  s = dispatch(s, a, { documentRef: 'DDT PROVA a caso', note: 'Metà (prova)' });
+  const doc = order(s, a).documents.at(-1)!;
+  assert.equal(doc.reference, 'DDT 128 del 11/12/2026');
+  assert.deepEqual(doc.doc, { kind: 'DDT', number: '128', date: TODAY });
+  assert.equal(order(s, a).ts, undefined, 'documento in TeamSystem consumato');
+  check(s);
+});
+
 test('mezzo: ATP scaduto rifiutato (atp-expired); chi ritira non usa i nostri mezzi; targa del cliente normalizzata', () => {
   let s = base();
   s = newOrder(s, '8101', [['261204', 20]]); const a = lastOrder(s);

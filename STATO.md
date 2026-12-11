@@ -773,6 +773,7 @@ Decisioni di Teo dell'11/12/2026: «la temperatura da inserire la puoi togliere�
 - **Flusso TeamSystem:**
   - pronto → «Passa a TeamSystem» (ts.send) → emissione in TeamSystem → numero e data nel gestionale (ts.issue, dal file esportato da Easyfatt o a mano) → partenza: solo allora lo scarico.
   - Se il pronto cambia dopo l'emissione, la partenza è bloccata finché l'amministrazione non conferma.
+  - Con il documento emesso il riferimento libero (documentRef) non scavalca queste regole; «Annulla il passaggio» libera il numero, che si può registrare di nuovo.
   - Nessuna partenza «da numerare».
 - **Dominio:**
   - load.plan (giorno, mezzo, fermata); pronto con le pedane; partenza con il documento emesso.

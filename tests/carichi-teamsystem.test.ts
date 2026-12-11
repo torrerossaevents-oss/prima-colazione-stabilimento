@@ -144,6 +144,24 @@ test('ts.cancel: prima dell’emissione libero; dopo l’emissione con il motivo
   check(s);
 });
 
+test('ts.cancel dopo l’emissione: lo stesso numero si può registrare di nuovo sullo stesso ordine', () => {
+  let s = base();
+  s = newOrder(s, '8101', [['261204', 20]]); const a = lastOrder(s);
+  s = newOrder(s, '8102', [['261207', 5]]); const b = lastOrder(s);
+  s = emitted(s, [a], '130'); s = emitted(s, [b], '131');
+  assert.deepEqual(s.docIndex, { 'D|2026': ['130', '131'] });
+  s = act(s, { type: 'ts.cancel', orderIds: [a], reason: 'Annullato per sbaglio (prova)' });
+  assert.deepEqual(s.docIndex, { 'D|2026': ['131'] }, 'il numero annullato esce dall’indice, gli altri restano');
+  s = send(s, [a]); s = issue(s, a, '130');
+  assert.equal(order(s, a).ts!.number, '130');
+  assert.deepEqual(s.docIndex, { 'D|2026': ['131', '130'] });
+  // Un numero ancora usato da un altro ordine caldo resta un doppione.
+  s = act(s, { type: 'ts.cancel', orderIds: [a], reason: 'Di nuovo (prova)' });
+  s = send(s, [a]);
+  rejects(() => issue(s, a, '131'), /^Il DDT 131 del 2026 è già registrato: Bar PROVA Rossi, ordine /);
+  check(s);
+});
+
 test('order.cancel e order.swapLot con il documento emesso: frasi per l’amministrazione', () => {
   let s = base();
   s = newOrder(s, '8101', [['261204', 20]]); const a = lastOrder(s);

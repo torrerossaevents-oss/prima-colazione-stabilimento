@@ -1794,6 +1794,8 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   for(const ref of new Set(orders.map(o=>o.ts!.ref))){
    const group=state.orders.filter(o=>o.ts?.ref===ref);const ts=group[0].ts!;
    for(const o of group)delete o.ts;
+   // Il numero annullato esce dall'indice (se nessun documento caldo lo usa): si può registrare di nuovo, anche sullo stesso ordine.
+   if(ts.number&&ts.date)dropDocIndex(state,ts.kind,ts.date,ts.number);
    const w=docWords(ts.kind);
    lines.push(`Passaggio a TeamSystem annullato per ${group[0].customer} (rif. ${ref}).${ts.number?` ${w.Il} ${tsDocName(ts)} resta in TeamSystem: annull${w.lo} lì.`:''}`);
   }
@@ -2550,7 +2552,8 @@ type DispatchDoc={reference:string;doc?:DocInfo;ts?:OrderTs;sharedWith?:string};
 /**
  * Documento della partenza (regole V2 dell'11/12/2026).
  * - Correzione (correctionOf): riferimento e documento dell'uscita corretta; mai un documento scritto.
- * - Solo documentRef (pagine e prove di prima): il riferimento libero, come prima.
+ * - Solo documentRef (pagine e prove di prima): il riferimento libero, come prima, ma solo se l'ordine non ha un documento
+ *   emesso (order.ts con numero): allora valgono le regole qui sotto e il riferimento scritto si ignora.
  * - Uscita nuova: il documento emesso in TeamSystem per quest'uscita ('ts-missing' se manca), con il pronto di allora
  *   ('ts-changed' se è cambiato). La partenza non ricontrolla il proprio numero (l'ha controllato ts.issue). Gli ordini con
  *   lo stesso riferimento PC sono lo stesso documento: chi parte dopo il primo lo ha «condiviso».
@@ -2563,7 +2566,7 @@ function dispatchDocument(state:State,order:Order,action:Extract<Action,{type:'o
   const doc=exit.find(d=>d.doc)?.doc;
   return {reference:exit[0].reference,...(doc?{doc:{...doc}}:{})};
  }
- if(!wrote&&action.documentRef!==undefined)return {reference:text(action.documentRef,'Riferimento documento di uscita',120)};
+ if(!wrote&&action.documentRef!==undefined&&!order.ts?.number)return {reference:text(action.documentRef,'Riferimento documento di uscita',120)};
  const ts=order.ts?.number&&order.ts.date&&order.ts.n===n0?order.ts:fail(TS_MISSING_TEXT,'ts-missing');
  const number=ts.number!;const w=docWords(ts.kind);const doc:DocInfo={kind:ts.kind,number,date:ts.date!};
  if(orderTsSig(order)!==ts.sig)fail(`Il pronto è cambiato dopo l’emissione ${w.del} ${tsDocName(ts)}: l’amministrazione deve correggere il documento in TeamSystem e confermarlo di nuovo.`,'ts-changed');
