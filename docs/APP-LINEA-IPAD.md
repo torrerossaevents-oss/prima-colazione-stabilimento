@@ -62,7 +62,7 @@ La stessa pagina `/linea` serve anche come schermo della linea sul PC del repart
   - Accendendo la stampa automatica con una lavorazione aperta e un invio ancora valido (con l'ora del server dell'ultima lettura, se c'è), la conferma lo dice: il ponte può stamparlo; se l'etichetta è già stata stampata da ZebraDesigner, non accendere prima di quell'ora.
 - **Aggiornamento**:
   - con una lavorazione da fotocellule aperta si legge ogni **3 s**; il ponte manda un segnale ogni 6 s, quindi il numero arriva con al massimo ~9 s di ritardo;
-  - senza lavorazione si legge ogni 10 s, solo per lo stato del ponte;
+  - senza lavorazione si legge ogni 10 s, solo per lo stato del ponte; ogni 3 s solo mentre c'è un avviso (vedi «Avvisi»);
   - quando il ponte chiude o prende una lavorazione la pagina si ricarica subito, invece di aspettare il giro di 15 s;
   - costo: circa 1.200 letture all'ora per schermo aperto, entro i limiti gratuiti di Cloudflare insieme ai segnali del ponte.
 - **Ultima chiusura** (riquadro fisso): dopo una chiusura dal pulsante della linea compare «Ultima chiusura: ore hh:mm – N cartoni – lotto X» con l'esito del carico a magazzino. Resta finché non parte la lavorazione successiva, anche se si ricarica la pagina.
@@ -73,6 +73,20 @@ La stessa pagina `/linea` serve anche come schermo della linea sul PC del repart
 - **Apertura automatica all'accensione** (Edge come app): conviene aprire direttamente `/linea`, cioè `msedge.exe --app=https://<indirizzo del gestionale>/linea --start-fullscreen`.
   - Usare il profilo normale di Edge, **non** `--kiosk`: il kiosk usa una navigazione privata e chiederebbe il codice di Cloudflare Access a ogni avvio.
   - Dal pulsante in alto a destra si passa al gestionale completo.
+
+## Avvisi (11/12/2026, G1-3)
+
+Sull'iPad e sul PC del reparto, sotto la barra in alto, compare una fascia fissa con gli avvisi del ponte. Resta visibile anche scorrendo la pagina.
+
+- **Con il ponte 1.4.6 sono accesi due avvisi:**
+  - **aggancio**: all'avvio di una lavorazione con le fotocellule, «Ponte non ancora agganciato a questa lavorazione: non avviare la linea.», ambra e dopo 30 s rosso. Appena il ponte si aggancia diventa per 2 minuti una riga verde «Ponte agganciato: i cartoni vengono contati.»;
+  - **numero fermo**: se il numero non sale da 10 minuti, ambra: «Il numero non sale da N min. Se la linea gira, una fotocellula può essere coperta: guarda le fotocellule.». In una pausa è normale.
+- **Con il ponte nuovo** (quando sarà installato, con l'OK di Teo) si accendono anche: CHIUDI in attesa, cartoni passati senza lavorazione, fotocellula coperta da 2 minuti, il riquadro delle fotocellule nello stato del ponte e l'ANOM nell'«Ultima chiusura». Si accendono solo se il ponte dice di saperli dare.
+- La riga **«Avvisi accesi: …»** nello stato del ponte dice quali avvisi sono accesi.
+- **«Perché?»** spiega l'avviso. **«Ho visto»** lo riduce a una riga, senza toglierlo; «Apri» lo riapre. Se cambia qualcosa (un altro episodio, il passaggio al rosso, un cartone in più senza lavorazione) l'avviso si riapre da solo.
+- **Nessun avviso nuovo** con il ponte che non risponde (resta «Ponte non risponde»), con il LOGO! non raggiungibile (niente numero fermo, fotocellule o CHIUDI), in modalità prova o senza contapezzi.
+- Nessun suono. Le frasi dicono solo dove guardare o la procedura di sempre.
+- Soglie e frasi stanno in un solo file, `lib/line-alerts.ts`.
 
 ## Dati e sicurezza
 
@@ -88,6 +102,8 @@ La stessa pagina `/linea` serve anche come schermo della linea sul PC del repart
 ## Verifiche
 
 - `tests/label-line.test.ts`: righe dell'etichetta sulla Linea e riquadro «Ultima etichetta» (`lib/label-line.ts`), con i messaggi veri del ponte; regola fissa: mentre il ponte può ancora stampare lo stesso invio nessuna riga dice di stamparla subito.
+- `tests/line-alerts.test.ts`: avvisi della Linea (`lib/line-alerts.ts`), soglie, quando non compaiono, ordine e frasi.
+- `tests/ui/linea-avvisi.mjs`, con un archivio vuoto e un dispositivo di prova: avvisi con il ponte 1.4.6 e con il ponte nuovo, «Perché?» e «Ho visto», tipografia, pulsanti di almeno 44 px e nessuna sovrapposizione su iPad (orizzontale e verticale), PC del reparto e telefono, letture a riposo.
 - `tests/ui/linea.mjs`, con un archivio vuoto e dati di prova inventati, su una vista da iPad (1180×820, tocco) e da PC del reparto (1600×900):
   1-3. scelta dell'etichetta dalle cartelle, etichetta di più articoli, file .nlbl (impronta giusta e diversa), codice con due etichette;
   4. avvio con lotto automatico, IDENT. cambiato durante la lavorazione, +5 e +10;

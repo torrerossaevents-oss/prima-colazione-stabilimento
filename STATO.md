@@ -693,6 +693,16 @@ Pubblicazione solo dopo il primo giorno di produzione con d2c993d (mercoledì 09
 - **Contratto:** `docs/CONTRATTO-PONTE-SERVER.md`, «Contratto 1.2». Con il pacchetto 1.4.8 va riportato in `CONTRATTO-PONTE.md`.
 - **Prove:** `tests/contratto-ponte-12.test.ts`, con SQLite e D1 locale.
 
+## Linea G1-3: avvisi della pagina Linea (11/12/2026, PR 60, non ancora pubblicata)
+
+- **Cosa cambia:** la pagina Linea (iPad e PC del reparto) ha una fascia fissa in alto con gli avvisi del ponte. Con il ponte 1.4.6 se ne accendono due: aggancio (ambra all'avvio, rosso dopo 30 s, poi una riga verde per 2 minuti) e numero fermo (dopo 10 minuti). Ogni avviso ha «Perché?» e «Ho visto»; un valore nuovo lo riapre.
+- **Ponte nuovo (G1-4):** CHIUDI in attesa, cartoni senza lavorazione, fotocellula coperta, riquadro delle fotocellule e ANOM nell'ultima chiusura sono pronti, ma restano spenti finché il ponte non li dichiara (`capabilities`).
+- **Quando non compaiono:** ponte muto, LOGO! non raggiungibile (niente numero fermo, fotocellule o CHIUDI), modalità prova, senza contapezzi.
+- **Soglie e frasi:** solo in `lib/line-alerts.ts` (`ALERT_LIMITS`). Guida: `docs/APP-LINEA-IPAD.md`, «Avvisi».
+- **Lettura dal vivo a riposo:** ogni 3 s solo mentre c'è un avviso, altrimenti ogni 10 s come prima.
+- **Il ponte non cambia:** resta la 1.4.6. Nessuna migrazione, nessuna modifica a `lib/domain.ts`.
+- **Prove:** `tests/line-alerts.test.ts`, `tests/ui/linea-avvisi.mjs`, pagina Linea in `tests/ui/overlap.mjs`.
+
 ## Prossimo passo
 
 1. **Prova finale E5, il resto.** Sul PC del reparto è installato il ponte 1.4.6, ZIP SHA-256 `FBB071E3E1D5D33EE1D8F236779B72907CEF77435BA3968E17A2075B943F2B55` (verificato dal PC il 29/11/2026 sul main 91c1f12 e 067eb2f e online). La parte 1 di E5 è fatta il 30/11/2026 (vedi «Prova finale E5, parte 1»): il passo 9 a Zebra accesa è FALLITO, e la stampa automatica è accesa in produzione per scelta di Teo. Il resto di E5 si fa con il ponte 1.4.8 (C1 se Teo lo approva, regola degli stati F13 rifatta), con la data da decidere con Teo: prove della coda del passo 2, passo 6 (con PROVA8, PROVA9 e IDENT. lungo su 245 e 243), passi 7 e 7a, passo 9 a Zebra accesa (con cambio di IDENT. e conteggio a mano). Fino ad allora vale lo ZIP 1.4.6 qui sopra, o una versione successiva verificata dal PC; si segue `docs/ETICHETTE-ZEBRA.md`, «Prova finale (E5)», con Teo presente e le sue decisioni scritte prima dei passi indicati. **Dal passo 2 «da produrre»:** i cartoni di una lavorazione di prova chiusa con il carico automatico vanno da soli agli ordini in attesa: prima di chiudere una prova con cartoni spegnere il carico automatico (Configurazione) o controllare «Ordini e disponibilità»; «Correggi cartoni» rimette i cartoni prenotati «da produrre» ed è rifiutato se un ordine è pronto (la guida del pacchetto si aggiorna con la 1.4.8). Non più la 1.4.5 (`E10CB225…`, sostituita dalla 1.4.6); mai la 1.4.4 (`056E612F…`), gli altri ZIP 1.4.5 della PR 36 (`3DC19FE6…`), lo ZIP 1.4.6 della testa d13bbcf (`CB6D7358…`) o quello della testa b4a9cbc (`0173B278…`).
