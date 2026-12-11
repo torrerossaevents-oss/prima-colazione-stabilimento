@@ -13,7 +13,8 @@ import { commit, domainStatus, readState, REQUEST_ID, sha256 } from '../../../..
 import { json, readLimited, serverError, requireDb } from '../../../../lib/server/http.ts';
 export const dynamic = 'force-dynamic';
 /**
- * Bridge endpoint (docs/CONTRATTO-PONTE.md). Authenticated only by a dedicated
+ * Bridge endpoint (docs/CONTRATTO-PONTE.md; server changes already valid with the bridge 1.4.6 are in
+ * docs/CONTRATTO-PONTE-SERVER.md until the next bridge package). Authenticated only by a dedicated
  * device token; it can read the active session of its line and close it once.
  */
 type Device = { id: string; line: string };
