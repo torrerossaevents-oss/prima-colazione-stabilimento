@@ -1529,7 +1529,39 @@ fieldset.field > span { margin-bottom: 2px; }
 /* --- pezzo 3 fine --- */
 
 /* --- pezzo 4 inizio --- */
-
+/* Configurazione › Carichi e documenti: mezzi, impostazioni dei carichi, spazio dei dati. */
+.carichi-settings-body { padding-top: 0; padding-bottom: 0; }
+.carichi-settings-fields { min-width: 0; }
+.carichi-settings-form > .carichi-settings-actions, .carichi-settings-form > .carichi-settings-readonly { padding: 0 0 18px; margin-top: 0; }
+.carichi-settings-switches { display: grid; gap: 4px; }
+.carichi-settings-space { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 15px; font-variant-numeric: tabular-nums; }
+.carichi-settings-meter { width: min(320px, 100%); height: 10px; border-radius: 10px; }
+.carichi-settings-meter > span { border-radius: 10px; }
+.carichi-settings .field textarea { min-height: 64px; }
+.veh-table td { vertical-align: top; }
+.veh-table td:first-child { min-width: 150px; }
+.veh-plate { font-variant-numeric: tabular-nums; letter-spacing: .3px; }
+.veh-off td { background: var(--paper-2); }
+.veh-actions { white-space: nowrap; text-align: right; }
+.veh-actions .button + .button { margin-left: 4px; }
+.veh-empty { font-size: 14px; line-height: 1.55; }
+.veh-fields { min-width: 0; }
+@media (max-width: 700px) {
+  .veh-table thead { display: none; }
+  .veh-table, .veh-table tbody, .veh-table tr, .veh-table td { display: block; width: 100%; }
+  .veh-table tr { padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .veh-table tbody tr:last-child { border-bottom: 0; }
+  .veh-table td { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 8px; padding: 4px 0; border-bottom: 0; text-align: left; }
+  .veh-table td[data-label]::before { content: attr(data-label); font-size: 13px; }
+  .veh-table td.num { text-align: left; }
+  .veh-table td > .cell-sub { grid-column: 2; }
+  .veh-table .chip { justify-self: start; white-space: normal; }
+  .veh-table td:first-child { min-width: 0; }
+  .veh-actions { display: flex !important; gap: 8px; padding-top: 8px !important; }
+  .veh-actions .button { flex: 1; }
+  .veh-actions .button + .button { margin-left: 0; }
+}
+@media (pointer: coarse) { .carichi-settings .check-label { min-height: 44px; align-items: center; } }
 /* --- pezzo 4 fine --- */
 
 /* --- pezzo 5 inizio --- */
