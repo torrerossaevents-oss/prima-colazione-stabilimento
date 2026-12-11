@@ -92,17 +92,10 @@ L'orologio del PC del reparto è tornato indietro più volte. Un'ora presa così
 - **Età calcolata dalla pagina.** La pagina calcola «da quanto tempo» sempre come ora del server − ora del campo. L'ora del server è il `serverTime` dell'ultima lettura più il tempo passato da allora. La pagina non usa mai l'orologio dell'iPad o del PC per un'età.
 
 ### Annunciati, arrivano dopo (non in G1-2)
-- **`stateKey` (gruppo tempo reale, G2-4), dal ponte 1.4.8:**
-  - tipo: stringa breve, impronta di `version`, `updated_at` e `last_request_id` dell'archivio;
-  - dove: nella risposta al heartbeat, anche quando il heartbeat non si salva (`stored: false`);
-  - se il calcolo non riesce, il campo manca: il heartbeat resta `ok: true`;
-  - lunghezza massima: dalla pre-consegna G2;
-  - si pubblica solo con il ponte nuovo.
-- **«Sveglia» (gruppo tempo reale, G2-5), dal ponte 1.4.8:**
-  - un parametro sullo stesso percorso `/api/devices/production`;
-  - risposta 404 se la sveglia è spenta, 503 per un errore di D1;
-  - nome e valori del parametro: dalla pre-consegna G2;
-  - si pubblica solo con il ponte nuovo.
+- **`stateKey` e «sveglia» (gruppo tempo reale, G2):**
+  - `stateKey` nella risposta al heartbeat;
+  - il parametro «sveglia» sullo stesso percorso.
+  - Si pubblicano solo con il ponte nuovo.
 - **Fuori dal contratto 1.2:**
   - `restart {at, clean}`;
   - `labelStop` e `printer.halt` (aspettano Teo).
