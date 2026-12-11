@@ -245,7 +245,7 @@ page.on('request', onTrial);
 await page.getByRole('navigation').getByRole('button', { name: 'Calendario' }).click();
 await page.getByRole('heading', { level: 1, name: 'Calendario' }).waitFor();
 await page.locator('.cal-modes label', { hasText: 'Mese' }).click();
-await page.getByRole('button', { name: 'Mese successivo' }).click(); await page.getByRole('button', { name: 'Oggi' }).click();
+await page.getByRole('button', { name: 'Mese successivo' }).click(); await page.getByRole('button', { name: 'Oggi', exact: true }).click();
 const undatedRow = page.locator('.cal-undated .cal-row').first();
 await undatedRow.getByRole('button', { name: 'Metti in un giorno' }).click();
 const trialDialog = page.getByRole('dialog', { name: /Sposta consegna/ });
