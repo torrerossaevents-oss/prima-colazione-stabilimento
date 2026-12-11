@@ -329,6 +329,7 @@ export type Action =
  | {type:'carichi.update';settings:CarichiSettingsInput}
  | {type:'order.customerRef';orderId:string;number:string;date?:string}
  | {type:'order.pallets';orderId:string;pallets:{items:{productId?:string;code?:string;cartons:number}[]}[]|null}
+ | {type:'order.reschedule';orderId:string;day:string;reason?:string}
  | {type:'load.plan';day:string;entries:{orderId:string;vehicleId?:string;stop?:number;doc?:{kind:DocKind;number:string;date:string}}[];clear?:string[]}
  | {type:'order.docFix';orderId:string;n:number;doc:{kind:DocKind;number:string;date:string};reason:string;responsible:string}
  | {type:'order.swapLot';orderId:string;fromLotId:string;toLotId:string;quantity:number;reason:string}
@@ -1618,6 +1619,29 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   order.status=partial?'partial':'dispatched';if(!partial)order.closedAt=now;order.documentRef=reference;
   order.documents.push({reference,at:now,quantities,...(note?{note}:{}),...(autoNote&&note?{autoNote:true}:{}),n,...(prepared?{prepared:{...prepared,n}}:{})});delete order.prepared;
   detail=`Ordine ${order.customer}: uscita ${n}${same?` (correzione dell’uscita ${n})`:''} ${partial?'parziale':'completa'}, documento ${reference}. Giacenza aggiornata una sola volta.${note?` Motivo: ${note}.`:''}`;break;
+ }
+ case 'order.reschedule':{
+  // Calendario (Teo, 11/12/2026): sposta la consegna. Cambia data consigliata e giorno di carico; nessun movimento, prenotazioni e foglio invariati.
+  const order=orderById(action.orderId);
+  if(order.status==='dispatched')fail(`L'ordine di ${order.customer} è già partito: non si sposta.`);
+  if(order.status==='cancelled')fail(`L'ordine di ${order.customer} è annullato: non si sposta.`);
+  const day=date(action.day,'Nuovo giorno di consegna');
+  if(day<today)fail('Non puoi spostare una consegna nel passato.');
+  if(day>addDays(today,180))fail('Nuovo giorno: al massimo fra 180 giorni.');
+  const weekdays=['domenica','lunedì','martedì','mercoledì','giovedì','venerdì','sabato'];
+  const dayText=(d:string)=>`${weekdays[new Date(d+'T12:00:00Z').getUTCDay()]} ${d.split('-').reverse().join('/')}`;
+  const from=order.plan?.day??order.date;
+  if(from===day)fail(`La consegna è già ${dayText(day)}: niente da spostare.`);
+  const reason=optionalText(action.reason,'Motivo',300);
+  order.date=day;let stopNote='';
+  if(order.plan){
+   order.plan.day=day;order.plan.at=now;
+   if(order.plan.stop!==undefined){delete order.plan.stop;stopNote=' La fermata nel giro va rifatta in Carichi.';}
+   if(order.plan.vehicleId&&!(state.vehicles??[]).some(v=>v.id===order.plan!.vehicleId&&v.active))delete order.plan.vehicleId;
+  }
+  // Un lotto già assegnato che scade prima del nuovo giorno: solo un avviso, il FEFO non cambia.
+  const lots=openOrderLines(order).map(l=>lotById(l.lotId)).filter(l=>l.expiry&&l.expiry<day).map(l=>` Attenzione: il lotto ${l.code} di ${productOf(l).code} scade il ${l.expiry.split('-').reverse().join('/')}, prima della consegna.`).join('');
+  detail=`Ordine ${order.customer}: ${from?`consegna spostata da ${dayText(from)} a ${dayText(day)}`:`consegna fissata a ${dayText(day)} (prima senza data)`}.${reason?` Motivo: ${reason}.`:''}${lots}${stopNote}`;break;
  }
  case 'order.cancel':{
   const order=orderById(action.orderId);if(!activeOrder(order))fail('Questo ordine è già chiuso.');const reason=optionalText(action.reason,'Motivo dell’annullamento',300);

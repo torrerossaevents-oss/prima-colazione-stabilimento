@@ -142,3 +142,14 @@ In costruzione.
 ### 9. Schermata Carichi
 
 In costruzione.
+
+### 10. Calendario
+Decisione di Teo dell'11/12/2026: «creami un bel calendario dove si possono vedere gli ordini per quando sono e quando consegneremo».
+- **Dove:** voce «Calendario» nel menu, subito dopo «Ordini», e in Ctrl K. Viste Mese, Settimana ed Elenco; sul telefono (sotto 640 px) parte l'Elenco. Mese e vista restano nella pagina, mai nell'indirizzo.
+- **Ogni giorno:** gli ordini arrivati (dal giorno di Roma di `createdAt`: gli ordini di prima non ce l'hanno e non si contano) e le consegne. Giorno di consegna = giorno di carico (`plan.day`), altrimenti la data consigliata. Gli ordini partiti stanno nel giorno della partenza (`load.day`, altrimenti la data del documento, altrimenti il giorno della registrazione). Gli annullati non si mostrano.
+- **Stati scritti a parole:** Da preparare, In attesa di produzione, Pronto, Partito, In ritardo (consegna prima di oggi, non partita). Il colore sta solo su bordi, fondi e chip.
+- **Totali «CRT · pedane · mezzi»:** cartoni ancora da consegnare (con il pronto, quelli del pronto; il da produrre conta), pedane del configuratore (scelte se valgono ancora, altrimenti la proposta automatica), mezzi distinti del piano. Barretta dei posti: pedane delle consegne con un nostro mezzo (chi ritira non usa i nostri posti) sui posti dei mezzi attivi; verde fino all'80 %, ambra fino al 100 %, rossa oltre.
+- **Filtri:** cliente (anche il codice), consegna o ritiro, stato, solo GDO. **Senza data** in cima, con «Metti in un giorno». Feste nazionali (Pasqua e Lunedì dell'Angelo calcolati) e domeniche con il fondo chiaro.
+- **Sposta consegna** (`order.reschedule {orderId, day, reason?}`, amministrazione e laboratorio): non nel passato, non oltre 180 giorni, non lo stesso giorno, non per ordini partiti o annullati. Cambia la data consigliata e, se c'è il piano, il giorno di carico: la fermata si toglie (va rifatta in Carichi), il mezzo resta se è attivo. Nessun movimento, prenotazioni, lotti e codice del foglio invariati. Avvisi dal vivo nella finestra: posti superati, ATP del mezzo scaduto quel giorno, festa o domenica, lotto che scade prima della consegna (solo avviso, il FEFO non cambia). Lo storico scrive i due giorni, il motivo, il lotto che scade e la fermata tolta.
+- **Piano gratuito:** nessuna lettura nuova e nessun aggiornamento periodico. Il calendario si calcola nel browser (`lib/calendar.ts`, al massimo 42 giorni) e cambia con la rilettura che la pagina fa già. In prova non chiama il server.
+- **Prove:** `tests/carichi-reschedule.test.ts`, `tests/calendar.test.ts`, `tests/ui/carichi-calendario.mjs`.

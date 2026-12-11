@@ -765,3 +765,12 @@ Decisione di Teo dell'11/12/2026: «metti il configuratore di pedane quando fai 
 - **Schermata e stampa:** Ctrl K › «Richiamo di un lotto»; chi l'ha ricevuto (con telefono), giacenza, ordini aperti, lavorazioni, altri movimenti, conto del lotto, conta in cella, simulazione con ora di inizio e fine; CSV.
 - **Prove:** lot-recall, recall-api, ui/carichi-richiamo (tempi nel testo della PR).
 - **Misure (anno finto di 7.300 ordini archiviati, motore d1 di prova):** circa 66.000 righe lette per ricerca (ordini archiviati circa 36.700, storico circa 29.600: si scorre tutto l'archivio con json_each, senza indice), oltre la soglia di circa 50.000 della NOTA V2 e in crescita con gli anni; CPU del Worker da circa 2 a 9 ms su questo PC (9 ms con tutti i test in corsa), vicina al limite di 10 ms del piano gratuito, con uno stato caldo di prova quasi vuoto. Proposta, come lavoro a parte: filtro per data o tabella indice lotto → ordine (migrazione additiva).
+
+## Carichi 10 · Calendario degli ordini (11/12/2026)
+
+### 10. Calendario (pezzo calendario)
+Decisione di Teo dell'11/12/2026: «creami un bel calendario dove si possono vedere gli ordini per quando sono e quando consegneremo».
+- **Vista nuova «Calendario»** dopo «Ordini», anche da Ctrl K: mese, settimana, elenco sul telefono. Per ogni giorno: arrivati e consegne, stati a parole, totali CRT · pedane · mezzi, barretta dei posti, filtri, pannello del giorno.
+- **Sposta consegna** (order.reschedule, anche il laboratorio): niente giorni passati né ordini partiti; avvisi su posti, ATP, feste e lotti; scritto nello storico.
+- **Piano gratuito:** nessuna lettura nuova, nessun aggiornamento periodico.
+- **Prove:** carichi-reschedule, calendar, ui/carichi-calendario.

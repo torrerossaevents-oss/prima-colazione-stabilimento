@@ -18,6 +18,8 @@ export const LAB_ACTIONS: ReadonlySet<Action['type']> = new Set<Action['type']>(
   'load.plan', 'epal.return', 'order.swapLot',
   // Configuratore delle pedane (11/12/2026): anche il laboratorio cambia le pedane di un ordine.
   'order.pallets',
+  // Calendario (11/12/2026): anche il laboratorio sposta una consegna.
+  'order.reschedule',
 ]);
 /** Back-office areas outside the operational log. */
 export type Capability = 'devices' | 'backup';
