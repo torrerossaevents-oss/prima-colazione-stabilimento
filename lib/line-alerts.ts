@@ -62,8 +62,9 @@ export type AlertInput = {
   manualClose?: { sessionId: string } | null;
   /**
    * Il ponte ha appena lasciato la lavorazione aperta qui e la pagina sta rileggendo le lavorazioni (subito e 4 s dopo,
-   * al massimo 12 s): l'avviso d'aggancio aspetta la lettura nuova, così dopo una chiusura dal pulsante non compare per
-   * un attimo. All'apertura della pagina e dopo un aggancio non si aspetta.
+   * al massimo 12 s): l'avviso d'aggancio aspetta la lettura nuova, così dopo una chiusura dal pulsante il banner non lo
+   * mostra per un attimo. La riga del conteggio della pagina, fuori da questo modulo, non aspetta (come prima).
+   * All'apertura della pagina, dopo un aggancio e per un'altra lavorazione non si aspetta.
    */
   rereading?: boolean;
 };
