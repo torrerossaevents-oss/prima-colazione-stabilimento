@@ -7,7 +7,7 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { activeSession, applyAction, initialState, labelJobDue, type Action, type LabelTemplate, type State } from '../lib/domain.ts';
-import { LAST_SEND_BOX, LATE_WARNING_TEXT, NOT_LEFT_TEXT, QUEUE_SILENT_TEXT, QUEUE_SUSPECT_TEXT, SWITCHED_OFF_TEXT, bridgeText, hhmm, labelProgress, labelRetrying, confirmNow, lastJobDetail, lastJobView, lastSendText, lateWarningText, sessionLabelLine, switchOnWarning } from '../lib/label-line.ts';
+import { LAST_SEND_BOX, LATE_WARNING_TEXT, NOT_LEFT_TEXT, QUEUE_SILENT_TEXT, QUEUE_SUSPECT_TEXT, SWITCHED_OFF_TEXT, bridgeText, hhmm, labelProgress, labelRetrying, confirmNow, lastJobDetail, lastJobView, lastSendText, lateWarningText, printerText, printerView, sessionLabelLine, switchOnWarning } from '../lib/label-line.ts';
 import type { LivePrinter } from '../lib/live.ts';
 import { loadRoute, setEnv, sqliteDb } from './helpers/d1.ts';
 
@@ -104,7 +104,7 @@ test('nessuna istruzione di stampa immediata mentre il ponte può ancora stampar
   }
 });
 
-test('etichetta forse ferma nella coda: la frase compare una volta in ogni riga, e il blu o il verde diventano ambra', () => {
+test('etichetta forse ferma nella coda: la frase compare una volta in ogni riga, e il blu diventa ambra', () => {
   const q = { queueSuspect: { at: NOW } };
   // Stampa spenta in Configurazione (azzurro senza avviso).
   const off = running(false); const offRun = activeSession(off)!;
@@ -460,6 +460,9 @@ test('G3-1: un’etichetta solo inviata alla coda non è mai verde né «Pronta�
   assert.equal(lastSendText(NOW, Date.parse(BEFORE)), 'Ultimo invio alla Zebra alle 09:00: guarda l’applicatore');
   assert.equal(lastSendText('2026-11-27T17:20:00.000Z', Date.parse(BEFORE)), 'Ultimo invio alla Zebra il 27/11 alle 18:20: guarda l’applicatore');
   assert.equal(lastSendText(null, Date.parse(BEFORE)), 'Ultimo invio alla Zebra: guarda l’applicatore');
+  // Il giorno è quello di Roma, non quello UTC: 23:30 UTC del 10/12 è già l'11/12 a Roma; 22:59:59 UTC è ancora il 10/12.
+  assert.equal(lastSendText('2026-12-10T23:30:00.000Z', Date.parse('2026-12-11T08:00:00.000Z')), 'Ultimo invio alla Zebra alle 00:30: guarda l’applicatore');
+  assert.equal(lastSendText('2026-12-10T22:59:59.000Z', Date.parse('2026-12-11T08:00:00.000Z')), 'Ultimo invio alla Zebra il 10/12 alle 23:59: guarda l’applicatore');
   // Senza ora del server: l'ora dell'invio, senza data.
   assert.equal(labelProgress(run.label!, run, s, p, null, true).text, 'Ultimo invio alla Zebra alle 09:00: guarda l’applicatore (IDENT. 63/1).');
   // Mai verde e mai «Pronta» nella riga, per nessun esito, con la stampa accesa o spenta, prima e dopo la scadenza.
@@ -481,7 +484,8 @@ test('G3-1: tolta o ferma nella coda (NON RAGGIUNGIBILE): «non partita: guarda 
     const p = printer({}, { id: due.id, result: 'errore', message });
     for (const at of [BEFORE, AFTER]) assert.deepEqual(labelProgress(run.label!, run, s, p, at, true), { text: `${NOT_LEFT_TEXT} (IDENT. 63/1).`, tone: 'bad' }, message);
     assert.deepEqual(lastJobView(p.lastJob!, due, BEFORE, AUTO), { text: NOT_LEFT_TEXT, tone: 'bad' });
-    assert.equal(lastJobDetail(p.lastJob!), null, 'il messaggio del ponte con «NON stampata» non si ripete accanto');
+    // Il messaggio del ponte con «NON stampata» non si ripete accanto; quello della coda bloccata sì (dice da dove toglierla).
+    assert.equal(lastJobDetail(p.lastJob!), /NON stampata/.test(message) ? null : message);
     // Con un'etichetta del ponte forse ferma nella coda: la frase della coda, sempre rossa, come oggi.
     const q = labelProgress(run.label!, run, s, printer({ queueSuspect: { at: NOW } }, { id: due.id, result: 'errore', message }), BEFORE, true);
     assert.equal(q.tone, 'bad');
@@ -492,4 +496,35 @@ test('G3-1: tolta o ferma nella coda (NON RAGGIUNGIBILE): «non partita: guarda 
   const refused = printer({}, { id: due.id, result: 'errore', message: 'RIFIUTATA: coda occupata' }).lastJob!;
   assert.equal(lastJobDetail(refused), 'RIFIUTATA: coda occupata');
   assert.equal(lastJobDetail({ ...refused, result: 'inviata', message: 'INVIATA' }), null);
+});
+
+test('G3-1: riquadro «Etichettatrice»: un invio non è mai verde né «Pronta»; dopo «tolta dalla coda» niente «NON stampata»', () => {
+  // Ponte 1.4.6 in automatica, stato «pronta»: ora dell'ultimo invio, senza colore (ora del server per la data).
+  assert.deepEqual(printerView(printer({ lastSentAt: NOW }), BEFORE), { tone: '', text: 'Ultimo invio alla Zebra alle 09:00: guarda l’applicatore' });
+  assert.deepEqual(printerView(printer({ lastSentAt: '2026-11-27T17:20:00.000Z' }), BEFORE), { tone: '', text: 'Ultimo invio alla Zebra il 27/11 alle 18:20: guarda l’applicatore' });
+  assert.deepEqual(printerView(printer({ lastSentAt: null }), BEFORE), { tone: '', text: 'Ultimo invio alla Zebra: guarda l’applicatore' });
+  // Senza ora del server, l'ora del browser data dalla pagina.
+  assert.equal(printerView(printer({ lastSentAt: NOW }), null, Date.parse('2026-11-29T08:00:00.000Z')).text, 'Ultimo invio alla Zebra il 28/11 alle 09:00: guarda l’applicatore');
+  // Anteprima: niente va alla Zebra, resta «Pronta (solo anteprima, nessun invio)» (da decidere con il PC reparto).
+  assert.deepEqual(printerView(printer({ mode: 'anteprima' }), BEFORE), { tone: 'ok', text: 'Pronta (solo anteprima, nessun invio)' });
+  // Gli altri stati come prima.
+  assert.deepEqual(printerView(printer({ mode: 'spenta', state: 'errore', message: 'x' }), BEFORE), { tone: '', text: 'Stampa spenta' });
+  assert.deepEqual(printerView(printer({ state: 'da-verificare' }), BEFORE), { tone: '', text: 'Da verificare: la coda di Windows è libera, la stampante si conferma con la prima etichetta' });
+  assert.deepEqual(printerView(printer({ state: 'in-verifica' }), BEFORE), { tone: '', text: 'In verifica' });
+  assert.deepEqual(printerView(printer({ state: 'errore', message: null }), BEFORE), { tone: 'bad', text: 'Non risponde' });
+  // In automatica, nessuno stato è verde o dice «Pronta».
+  for (const state of ['pronta', 'da-verificare', 'in-verifica', 'errore', 'non-raggiungibile'] as const) {
+    const v = printerView(printer({ state, message: 'NON PRONTA: stato Normal', lastSentAt: NOW }), BEFORE);
+    assert.notEqual(v.tone, 'ok', state);
+    assert.doesNotMatch(v.text, /Pronta/, state);
+  }
+  // Le due frasi del ponte 1.4.6 con il nome nuovo del riquadro.
+  for (const phrase of BRIDGE_146_PHRASES) assert.deepEqual(printerView(printer({ state: 'errore', message: phrase }), BEFORE), { tone: 'bad', text: bridgeText(phrase) });
+  // Subito dopo «tolta dalla coda» il ponte 1.4.6 manda lo stato «non-raggiungibile» con la sua risposta: senza «NON stampata».
+  const removed = 'ERRORE: NON RAGGIUNGIBILE: etichetta rimasta nella coda di Windows per 15 s (Zebra spenta o non raggiungibile): tolta dalla coda, NON stampata (stati: Error).';
+  const said = 'ERRORE: NON RAGGIUNGIBILE: etichetta rimasta nella coda di Windows per 15 s (Zebra spenta o non raggiungibile): tolta dalla coda (stati: Error). Vedi «Ultimo invio alla Zebra».';
+  assert.equal(printerText(removed), said);
+  assert.deepEqual(printerView(printer({ state: 'non-raggiungibile', message: removed }), BEFORE), { tone: 'bad', text: said });
+  // La coda bloccata e gli altri messaggi restano come li scrive il ponte.
+  for (const m of ['ERRORE: NON RAGGIUNGIBILE: CODA BLOCCATA: rimozione non confermata (Deleting): toglierla da TERMICO DIRETTO', QUEUE_SUSPECT_TEXT, 'Cartella dei modelli non leggibile: ENOENT']) assert.equal(printerText(m), m);
 });

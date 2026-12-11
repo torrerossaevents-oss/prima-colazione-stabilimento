@@ -51,6 +51,31 @@ export function lastSendText(at: string | null | undefined, now: number): string
 }
 
 /**
+ * Messaggio del ponte nel riquadro «Etichettatrice», con il nome nuovo del riquadro dell'ultimo invio. Subito dopo «tolta
+ * dalla coda» (NON RAGGIUNGIBILE) la Zebra può avere già ricevuto i dati: si toglie «NON stampata» e si rimanda al riquadro
+ * dell'ultimo invio, che dice cosa fare. Gli altri messaggi restano come li scrive il ponte.
+ */
+export function printerText(message: string): string {
+  const text = bridgeText(message);
+  return /NON RAGGIUNGIBILE/.test(text) && /tolta dalla coda, NON stampata/.test(text) ? `${text.replace(/,\s*NON stampata/, '')} Vedi «${LAST_SEND_BOX}».` : text;
+}
+
+/**
+ * Riquadro «Etichettatrice» dello stato del ponte in parole semplici: ultimo invio, stampa spenta o problema. Un'etichetta
+ * solo inviata alla coda non è mai verde né «Pronta» (G3-1): la coda di Windows dice solo che i dati sono usciti dal PC,
+ * si guarda l'applicatore. La data dell'invio si confronta con l'ora del server dell'ultima lettura, se c'è.
+ */
+export function printerView(printer: LivePrinter, serverTime: string | null | undefined, browserNow = Date.now()): { tone: '' | 'ok' | 'bad'; text: string } {
+  if (printer.mode === 'spenta') return { tone: '', text: 'Stampa spenta' };
+  // In anteprima «pronta» vuol dire solo cartella dei modelli leggibile: non si invia niente alla Zebra.
+  if (printer.state === 'pronta') return printer.mode === 'anteprima' ? { tone: 'ok', text: 'Pronta (solo anteprima, nessun invio)' } : { tone: '', text: lastSendText(printer.lastSentAt, confirmNow(serverTime, browserNow)) };
+  // Windows dice «pronta» anche con la Zebra spenta: la conferma arriva solo da un'etichetta uscita dalla coda.
+  if (printer.state === 'da-verificare') return { tone: '', text: 'Da verificare: la coda di Windows è libera, la stampante si conferma con la prima etichetta' };
+  if (printer.state === 'in-verifica') return { tone: '', text: 'In verifica' };
+  return { tone: 'bad', text: printer.message ? printerText(printer.message) : 'Non risponde' };
+}
+
+/**
  * hh:mm nell'ora italiana, arrotondata per eccesso al minuto: ogni uso è «fino alle» o «non prima delle», quindi
  * 09:10:37 si scrive 09:11 (con 09:10 alle 09:10:05 si riaccenderebbe mentre l'invio vale ancora). 09:10:00 resta 09:10.
  */
@@ -130,10 +155,10 @@ export function lastJobView(job: PrinterJob, due: LabelJob | null | undefined, s
 /**
  * Messaggio del ponte accanto al riquadro «Ultimo invio alla Zebra», con il nome nuovo del riquadro; null se non serve.
  * Dopo «tolta dalla coda» non si mostra: la pagina non ripete «NON stampata» come se fosse certo
- * (docs/ETICHETTE-ZEBRA.md, «Rischio che resta»).
+ * (docs/ETICHETTE-ZEBRA.md, «Rischio che resta»). Con la coda bloccata si mostra (dice da dove toglierla).
  */
 export function lastJobDetail(job: PrinterJob): string | null {
-  return job.result !== 'inviata' && job.message && !leftInQueue(job) ? bridgeText(job.message) : null;
+  return job.result !== 'inviata' && job.message && !(leftInQueue(job) && /NON stampata/.test(job.message)) ? bridgeText(job.message) : null;
 }
 
 /** Aggiunge, una sola volta, la frase dell'etichetta ferma nella coda; un tono blu diventa ambra. */

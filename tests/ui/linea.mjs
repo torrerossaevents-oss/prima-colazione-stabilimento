@@ -369,10 +369,12 @@ await browser.close();
         // Tolta dalla coda (NON RAGGIUNGIBILE, come lo scrive il ponte): la Zebra può avere già ricevuto i dati, quindi niente
         // «NON stampata» come se fosse certo; l'azione resta quella di oggi.
         const removed = { id: job.id, at: new Date().toISOString(), result: 'errore', message: 'ERRORE: NON RAGGIUNGIBILE: etichetta rimasta nella coda di Windows per 15 s (Zebra spenta o non raggiungibile): tolta dalla coda, NON stampata (stati: Error).', lotText: r.lotCode, ident: 'G2' };
-        sig = { sessionId: r.id, printer: { lastJob: removed } };
+        // Il ponte 1.4.6 manda subito lo stato «non-raggiungibile» con la sua risposta (fino al controllo di stato seguente).
+        sig = { sessionId: r.id, printer: { state: 'non-raggiungibile', message: removed.message, lastJob: removed } };
         await row.filter({ hasText: 'non partita: guarda l’applicatore; se manca, stampala da ZebraDesigner (IDENT. G2).' }).waitFor({ timeout: 8_000 });
         await box('Ultimo invio alla Zebra').getByText(/non partita: guarda l’applicatore; se manca, stampala da ZebraDesigner/).waitFor();
-        for (const el of [row, box('Ultimo invio alla Zebra')]) assert.doesNotMatch(await el.innerText(), /NON stampata/, 'dopo «tolta dalla coda» niente «NON stampata»');
+        await box('Etichettatrice').getByText('tolta dalla coda (stati: Error). Vedi «Ultimo invio alla Zebra».', { exact: false }).waitFor();
+        for (const [name, el] of [['riga', row], ['Ultimo invio alla Zebra', box('Ultimo invio alla Zebra')], ['Etichettatrice', box('Etichettatrice')]]) assert.doesNotMatch(await el.innerText(), /NON stampata/, `${name}: dopo «tolta dalla coda» niente «NON stampata»`);
         // Le due frasi del ponte 1.4.6 che rimandano a «Ultima etichetta» (bridge/core/printer.mjs) con il nome nuovo.
         for (const [state, said] of [
           ['errore', 'L’ultima etichetta ha un esito incerto (vedi «Ultima etichetta»): guardare l’applicatore prima di ristamparla. Si riprova con la prossima.'],
@@ -381,7 +383,7 @@ await browser.close();
           sig = { sessionId: r.id, printer: { state, message: said } };
           await box('Etichettatrice').getByText(said.replace('(vedi «Ultima etichetta»)', '(vedi «Ultimo invio alla Zebra»)'), { exact: true }).waitFor({ timeout: 8_000 });
         }
-        log('tolta dalla coda: «non partita: guarda l’applicatore; se manca, stampala da ZebraDesigner»; le due frasi del ponte 1.4.6 rimandano a «Ultimo invio alla Zebra»');
+        log('tolta dalla coda: riga e «Ultimo invio alla Zebra» «non partita: guarda l’applicatore; se manca, stampala da ZebraDesigner», «Etichettatrice» senza «NON stampata»; le due frasi del ponte 1.4.6 rimandano a «Ultimo invio alla Zebra»');
         // Rifiutata prima di partire, invio aperto e valido: il ponte riprova, anche nel riquadro «Ultimo invio alla Zebra».
         sig = { sessionId: r.id, printer: { lastJob: refused } };
         await row.filter({ hasText: /non ancora partita \(coda occupata\): il ponte riprova da solo fino alle \d{2}:\d{2}, poi stamparla/ }).waitFor({ timeout: 8_000 });
