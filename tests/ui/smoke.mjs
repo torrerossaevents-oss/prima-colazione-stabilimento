@@ -398,6 +398,7 @@ log('anagrafica clienti: nuovo cliente con errore corretto senza perdere i dati,
   assert.equal(await d.getByLabel('Data consigliata (facoltativa)').inputValue(), '', 'data consigliata facoltativa, vuota (Teo, 02/12/2026)');
   await d.locator('.order-row select').first().selectOption({ index: 1 }); await d.getByLabel('Quantità da prenotare').fill('1');
   const before = (await trialState()).orders.length;
+  const idsBefore = new Set((await trialState()).orders.map(o => o.id));
   await d.getByRole('button', { name: 'Conferma e prenota' }).click(); await page.waitForTimeout(300);
   assert.equal(await d.count(), 1, 'senza consegna o ritiro la finestra resta aperta');
   assert.equal((await trialState()).orders.length, before, 'senza consegna o ritiro nessun ordine');
@@ -411,7 +412,10 @@ log('anagrafica clienti: nuovo cliente con errore corretto senza perdere i dati,
   assert.equal(await d.getByLabel('Indirizzo scritto a mano').count(), 0, 'indirizzo del cliente scelto: niente campo a mano');
   await d.getByRole('button', { name: 'Conferma e prenota' }).click(); await d.waitFor({ state: 'detached' });
   await page.getByText('Ordine prenotato · la consegniamo noi · 9001/1 · Bar Centrale PROVA').first().waitFor();
-  const orderCard = page.locator('article.oc').filter({ hasText: '9001 · Bar Centrale PROVA' }).filter({ hasText: 'Segna pronto' });
+  // Anche l'ordine di esempio della prova (PROVA-C3) è di 9001 con consegna a Via Roma 1: si cerca la scheda per numero.
+  const newOrder = (await trialState()).orders.find(o => !idsBefore.has(o.id));
+  assert.ok(newOrder, 'ordine nuovo nello stato di prova');
+  const orderCard = page.locator('article.oc').filter({ hasText: `Ordine ${newOrder.id.slice(0, 8).toUpperCase()}` }).filter({ hasText: 'Segna pronto' });
   await orderCard.getByText('La consegniamo noi: Via Roma 1 (prova)').waitFor();
   await orderCard.getByText('Senza data').first().waitFor();
   assert.ok((await trialState()).orders.some(o => o.customerCode === '9001' && o.customer === 'Bar Centrale PROVA' && o.delivery === 'noi' && o.deliveryAddress === 'Via Roma 1 (prova)' && o.status === 'reserved'), 'ordine di prova salvato con cliente, consegna e indirizzo');

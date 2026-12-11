@@ -7,7 +7,8 @@
  * - numero già usato da un altro cliente: rifiutato con il testo del server, il numero scritto resta;
  * - pronto cambiato dopo l'emissione: «Da rifare in TeamSystem» e finestra bloccata;
  * - lotto preso diverso sul pronto (ritiro), EPAL rese dal menu «Altro»;
- * - tipografia (nero, peso 400), campi di almeno 38 px e niente scorrimento orizzontale a 390, 820 e 1440 px.
+ * - tipografia (nero, peso 400), campi di almeno 38 px e niente scorrimento orizzontale a 390, 820 e 1440 px;
+ * - «Correggi un’uscita» su un pronto senza documento parte dalla correzione dell'ultima uscita, non dal blocco.
  * Usage: dev server on an empty test database, then: node tests/ui/carichi-partenza.mjs http://127.0.0.1:5175 [outDir]
  * outDir must be outside the repository.
  */
@@ -223,6 +224,39 @@ for (const [name, viewport] of Object.entries(sizes)) {
   await page.keyboard.press('Escape'); await dialog().waitFor({ state: 'detached' });
 }
 log('tipografia (nero, peso 400), campi di almeno 38 px e niente scorrimento orizzontale a 390, 820 e 1440 px');
+
+// 8. «Correggi un’uscita» su un pronto senza documento con un'uscita già partita: la finestra parte dalla correzione
+// dell'ultima uscita (non dal blocco «Manca il documento»); dalla coda della panoramica resta la nuova uscita, bloccata.
+await post({ type: 'customer.add', customer: { code: '8104', name: 'Gelateria PROVA Neri', delivery: 'ritira', addresses: [] } });
+s = await stateOf();
+await post({ type: 'order.create', order: { customerId: cust('8104').id, delivery: 'ritira', lines: [{ lotId: lot('261205'), quantity: 20 }] } });
+const o4 = (await stateOf()).orders.at(-1).id;
+await post({ type: 'order.prepare', orderId: o4, lines: [{ lotId: lot('261205'), quantity: 12, reason: 'mancano' }] });
+await post({ type: 'ts.issue', entries: [{ orderIds: [o4], kind: 'DDT', number: '131', date: today }], source: 'mano' });
+await post({ type: 'order.dispatch', orderId: o4, quantities: [{ lotId: lot('261205'), quantity: 12 }], doc: { kind: 'DDT', number: '131', date: today }, load: { pallets: 1, epalOut: 0, epalIn: 0 } });
+await post({ type: 'order.prepare', orderId: o4 });
+assert.equal((await stateOf()).orders.find(x => x.id === o4).status, 'prepared', 'residuo pronto, uscita 2 senza documento');
+await page.goto(base + '/#orders');
+await card('Gelateria PROVA Neri').getByText('In attesa del documento di TeamSystem').waitFor();
+await card('Gelateria PROVA Neri').getByRole('button', { name: 'Correggi un’uscita' }).click();
+await dialog().getByRole('heading', { name: /^Registra la partenza/ }).waitFor();
+assert.equal(await dialog().locator('select[name="exit"]').inputValue(), '1', '«Correggi un’uscita» parte dalla correzione dell’uscita 1');
+await dialog().getByText('Correzione: cambia solo le quantità.').waitFor();
+assert.equal(await dialog().getByText('Manca il documento di TeamSystem').count(), 0, 'niente blocco sulla correzione');
+assert.equal(await dialog().getByRole('button', { name: 'Registra la partenza' }).isVisible(), true, 'pulsante presente sulla correzione');
+assert.ok(await dialog().locator('input[name^="qty-"]').count() > 0, 'campi delle quantità presenti');
+await page.locator('.modal').first().screenshot({ path: `${out}/correggi-uscita-1440.png` });
+// Scegliendo «Nuova uscita» torna il blocco: senza documento la nuova uscita non parte.
+await dialog().locator('select[name="exit"]').focus(); await dialog().locator('select[name="exit"]').selectOption('nuova'); // come chi usa la tendina
+await dialog().getByText('Manca il documento di TeamSystem').waitFor();
+assert.equal(await dialog().getByRole('button', { name: 'Registra la partenza' }).isVisible(), false, 'nuova uscita senza documento: niente pulsante');
+await page.keyboard.press('Escape'); await dialog().waitFor({ state: 'detached' });
+await page.goto(base + '/#overview');
+await page.locator('.queue-item', { hasText: 'Gelateria PROVA Neri' }).getByRole('button', { name: 'Registra partenza' }).click();
+assert.equal(await dialog().locator('select[name="exit"]').inputValue(), 'nuova', 'dalla coda: nuova uscita');
+await dialog().getByText('Manca il documento di TeamSystem').waitFor();
+await page.keyboard.press('Escape'); await dialog().waitFor({ state: 'detached' });
+log('«Correggi un’uscita» senza documento: parte dalla correzione dell’ultima uscita con il pulsante; «Nuova uscita» e la coda restano bloccate');
 assert.deepEqual(errors.filter(e => !/Failed to load resource|ERR_CONNECTION_RESET|ERR_TIMED_OUT|net::/.test(e)), [], 'no runtime errors');
 await browser.close();
 console.log('CARICHI PARTENZA SUPERATO');

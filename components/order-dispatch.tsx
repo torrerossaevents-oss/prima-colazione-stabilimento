@@ -14,8 +14,10 @@ import { dispatchLines, dispatchPrefill, knownDrivers, vehicleAtpLine } from '..
 const n = (v: number) => new Intl.NumberFormat('it-IT').format(v);
 const signed = (v: number) => v < 0 ? `−${n(-v)}` : v > 0 ? `+${n(v)}` : '0';
 
-export function DispatchForm({ order, state, today, product, lots, isAdmin, onBlocked, onIssue }: {
+export function DispatchForm({ order, state, today, product, lots, isAdmin, startCorrection, onBlocked, onIssue }: {
   order: Order; state: State; today: string; product: (id: string) => Product | undefined; lots: (id: string) => Lot | undefined; isAdmin: boolean;
+  /** Aperta da «Correggi un’uscita»: si parte dalla correzione dell'ultima uscita, non dalla nuova (che può essere bloccata). */
+  startCorrection?: boolean;
   /** La finestra dice se il pulsante «Registra la partenza» va tolto (nessun documento per la nuova uscita). */
   onBlocked: (blocked: boolean) => void;
   /** Amministrazione: apre «Documento emesso in TeamSystem» per quest'ordine. */
@@ -23,7 +25,7 @@ export function DispatchForm({ order, state, today, product, lots, isAdmin, onBl
 }) {
   const pre = useMemo(() => dispatchPrefill(state, order, today), [state, order, today]);
   const lines = dispatchLines(order);
-  const [exit, setExit] = useState(() => pre.correctionFirst ? String(pre.exits.at(-1)!.n) : 'nuova');
+  const [exit, setExit] = useState(() => (pre.correctionFirst || startCorrection) && pre.exits.length ? String(pre.exits.at(-1)!.n) : 'nuova');
   const correction = exit !== 'nuova';
   const blocked = !correction && !pre.doc;
   useEffect(() => { onBlocked(blocked); }, [blocked, onBlocked]);
