@@ -6,8 +6,10 @@
  * e il promemoria dopo una chiusura a mano. Nessun suono; nessuna frase «ferma la linea»: le frasi dicono dove guardare
  * o la procedura di sempre.
  *
- * Orologio (contratto 1.2, «Orologio»): tutte le ore del dato dal vivo sono già in ora del server, anche quelle del
- * ponte nuovo, e l'età è sempre ora del server − ora del campo. clockSkewMs serve solo per la diagnosi: qui non si usa;
+ * Orologio (contratto 1.2, «Orologio»): qui si usano solo ore scritte dal server (lastSeenAt, hookedAt, cartonsChangedAt) e
+ * i campi del ponte nuovo; l'età è sempre ora del server − ora del campo. Con il ponte 1.4.6 at e le ore di printer
+ * (lastJob.at, lastSentAt, queueSuspect.at, lateWarning.at) sono ore del PC e qui non si usano (le ore degli invii le porta
+ * sull'ora del server lib/label-line.ts, bridgeTimeToServer). clockSkewMs serve solo per la diagnosi: qui non si usa;
  * bridgeStartedAt e le altre ore del ponte nuovo si usano così come sono. Il tempo passato dall'ultima lettura la pagina
  * lo misura con un orologio che non torna indietro (performance.now(), serverNowOf), mai come differenza di Date.now().
  */
