@@ -36,7 +36,7 @@ function fixture() {
   s = act(s, { type: 'lot.scrap', lotId: l1.id, quantity: 12, fromBlocked: false, reason: 'Cartoni rotti PROVA', responsible: 'Resp PROVA' });
   s = act(s, { type: 'lot.consume', lotId: l1.id, quantity: 5, reason: 'Assaggi PROVA', responsible: 'Resp PROVA' });
   s = act(s, { type: 'lot.adjust', lotId: l1.id, delta: -3, reason: 'Conta PROVA', responsible: 'Resp PROVA' });
-  s = act(s, { type: 'lot.return', lot: { productId: p1.id, code: '261204', expiry: '2027-12-04', area: '', quantity: 4 }, reason: 'Reso PROVA', reference: 'Nota PROVA 1' }); // in «Resi – quarantena» (collaudo giro 1)
+  s = act(s, { type: 'lot.return', lot: { productId: p1.id, code: '261204', expiry: '2027-12-04', area: '', quantity: 4 }, reason: 'Reso PROVA', reference: 'Nota PROVA 1' }); // reso: record suo nell'area del lotto, tutto bloccato (giro 3)
   return { s, p1, p2, l1, l2, market, bar, old, fresh };
 }
 
@@ -64,7 +64,7 @@ test('lotto in un ordine caldo e in uno archiviato: clienti, telefono, documenti
     ['Market PROVA', 'C0123', '045 1234567', 'DDT PROVA 128', '2026-12-11', 300, 'Via PROVA 1, Verona'],
   ]);
   assert.equal(it.received[1].email, 'ordini@prova.example');
-  assert.deepEqual(it.inStock.map(x => [x.area, x.quantity, x.blocked, x.reserved]), [['Cella PROVA', 120, 0, 30], ['Resi – quarantena', 4, 4, 0]], 'il reso sta a parte, bloccato');
+  assert.deepEqual(it.inStock.map(x => [x.area, x.quantity, x.blocked, x.reserved]), [['Cella PROVA', 120, 0, 30], ['Cella PROVA', 4, 4, 0]], 'il reso sta a parte, bloccato');
   assert.deepEqual(it.openOrders.map(o => [o.customer, o.quantity, o.status]), [['Market PROVA', 30, 'reserved']]);
   assert.deepEqual(it.otherMoves.map(m => [m.kind, m.delta]), [['receive', 540], ['scrap', -12], ['consume', -5], ['adjust', -3], ['return', 4]]);
   assert.match(it.otherMoves[1].detail, /Cartoni rotti PROVA/);

@@ -9,7 +9,7 @@
  * Le pagine le divide il programma con altezze fisse in mm (come il foglio di preparazione): il CSS usa le stesse misure.
  */
 import { activeOrder, addDays, atpExpiryDay, docReference, labelExpiryText, nextShipmentNumber, openOrderLines, orderSheetCode, productionLotDay, type DocKind, type Order, type State, type Vehicle } from './domain.ts';
-import { dayLoads, type DayLoads, type Stop, type VehicleLoad } from './day-loads.ts';
+import { dayLoads, shortRef, type DayLoads, type Stop, type VehicleLoad } from './day-loads.ts';
 import { cartonsOf, palletSummaryText, type Pallet } from './pallet-plan.ts';
 import { bollaDrafts, type BollaDraft } from './bolla.ts';
 import { defaultKind, tsState, type TsState } from './ts-flow.ts';
@@ -20,6 +20,11 @@ import { bigWidthMm, fitText, shortOrderId } from './pick-list.ts';
 /** Colonne della scheda: PRESO · PEDANA · CODICE · LOTTO · CARTONI · filetto · «SE DIVERSO, SCRIVI»: CARTONI · LOTTO = 187 mm. */
 export const LOAD_COL = { preso: 13, pedana: 13, codice: 42, lotto: 40, cartoni: 20, filetto: 1, cartoniPresi: 22, lottoPreso: 36 } as const;
 export const LOAD_ROW_MM = 18;
+/**
+ * Riga con il nome dell'articolo su 2 righe (giro 3, punto 8 dell'osservatore: prima si tagliava, «Cornetto vuoto …»):
+ * codice grande (al massimo 24 pt, 9,3 mm) più due righe a 14 pt con interlinea 1,15 (11,4 mm) e il filetto = 24 mm.
+ */
+export const LOAD_ROW_LONG_MM = 24;
 export const HEAD_FIRST_MM = 58;
 export const HEAD_NEXT_MM = 16;
 /** Frase fissa su due righe a 14 pt (giro 2, punto 12: su una riga si tagliava). */
@@ -182,14 +187,14 @@ export function loadSheetRows(state: Pick<State, 'orders' | 'products' | 'lots'>
 
 /**
  * NON CARICARE: lotti degli stessi articoli in giacenza, bloccati o scaduti il giorno del carico (la stessa regola di
- * dayLoads), al massimo 3 righe corte (giro 2, punto 3) «00123 · LOTTO 261204 · 20 CRT DI RESO · RESI – QUARANTENA»
- * (quantità e area: giro 1), poi «e altri 2: chiedi all'ufficio».
+ * dayLoads), al massimo 3 righe corte (giro 2, punto 3) «00123 · LOTTO 261204 · 20 CRT DI RESO (DDT 138) · CELLA 1»
+ * (quantità e area: giro 1; riferimento del reso: giro 3), poi «e altri 2: chiedi all'ufficio».
  */
 export function doNotLoadLines(state: Pick<State, 'products' | 'lots'>, stop: Pick<Stop, 'groups'>, day: string): string[] {
   const products = new Map(state.products.map(p => [p.id, p]));
   const ids = new Set(stopPallets(stop).flatMap(p => p.rows.map(r => r.productId)));
   const bad = state.lots.filter(l => ids.has(l.productId) && l.quantity > 0 && (l.blocked > 0 || (l.expiry && l.expiry < day)))
-    .map(l => { const p = products.get(l.productId); const what = l.expiry && l.expiry < day ? 'SCADUTO' : `${l.blocked} ${p?.unit ?? ''} ${l.returnRef ? 'DI RESO' : 'BLOCCATI'}`.replace('  ', ' '); return upper(`${p?.code ?? 'articolo'} · LOTTO ${l.code} · ${what} · ${l.area}`); });
+    .map(l => { const p = products.get(l.productId); const what = l.expiry && l.expiry < day ? 'SCADUTO' : `${l.blocked} ${p?.unit ?? ''} ${l.returnRef ? `DI RESO (${shortRef(l.returnRef)})` : 'BLOCCATI'}`.replace('  ', ' '); return upper(`${p?.code ?? 'articolo'} · LOTTO ${l.code} · ${what} · ${l.area}`); });
   return [...bad.slice(0, 3), ...(bad.length > 3 ? [`e altri ${bad.length - 3}: chiedi all’ufficio`] : [])];
 }
 
@@ -201,7 +206,7 @@ export type LoadPage = { items: LoadItem[]; first: boolean; final: boolean; heig
 /**
  * Pagine della scheda con le altezze fisse: testa (58 mm la prima, 16 le altre), frase fissa e NON CARICARE solo
  * sulla prima, intestazione delle colonne, sottotitolo dell'ordine (ripetuto con «segue» se l'ordine continua) e righe
- * da 18 mm; il blocco finale (98 mm) solo sull'ultima pagina, e se non entra una pagina in più con il solo blocco finale.
+ * da 18 mm (24 con il nome dell'articolo su 2 righe); il blocco finale (98 mm) solo sull'ultima pagina, e se non entra una pagina in più con il solo blocco finale.
  * Ogni pagina lascia almeno 3 mm liberi in fondo; in prova 8 mm in più per la riga «MODALITÀ PROVA».
  */
 export function loadSheetPages(sheet: { blocks: { rows: unknown[] }[]; nc: string[] }, opts: { trial?: boolean } = {}): LoadPage[] {
@@ -215,16 +220,25 @@ export function loadSheetPages(sheet: { blocks: { rows: unknown[] }[]; nc: strin
       if (cur.heightMm + ORDER_HEAD_MM > limit) next(true);
       cur.items.push({ kind: 'order', block, cont: false }); cur.heightMm += ORDER_HEAD_MM; return;
     }
-    b.rows.forEach((_, row) => {
-      const need = LOAD_ROW_MM + (headDone ? 0 : ORDER_HEAD_MM);
+    b.rows.forEach((r, row) => {
+      const rowMm = loadRowMm(r);
+      const need = rowMm + (headDone ? 0 : ORDER_HEAD_MM);
       if (cur.heightMm + need > limit) { next(true); headDone = false; }
       if (!headDone) { cur.items.push({ kind: 'order', block, cont: row > 0 }); cur.heightMm += ORDER_HEAD_MM; headDone = true; }
-      cur.items.push({ kind: 'row', block, row }); cur.heightMm += LOAD_ROW_MM;
+      cur.items.push({ kind: 'row', block, row }); cur.heightMm += rowMm;
     });
   });
   if (cur.heightMm + FINAL_MM > limit) next(false);
   cur.final = true; cur.heightMm += FINAL_MM; pages.push(cur);
   return pages;
+}
+
+/** Righe del nome dell'articolo a 14 pt nella colonna CODICE (stima prudente bigWidthMm): 1 o 2, oltre si chiude con «…». */
+export function loadNameLines(name: string): 1 | 2 { return bigWidthMm(name, 14) <= LOAD_COL.codice - PAD ? 1 : 2; }
+/** Altezza della riga della scheda: 24 mm se il nome va su 2 righe, altrimenti 18. */
+export function loadRowMm(row: unknown): number {
+  const name = row && typeof row === 'object' ? (row as { name?: unknown }).name : undefined;
+  return typeof name === 'string' && loadNameLines(name) === 2 ? LOAD_ROW_LONG_MM : LOAD_ROW_MM;
 }
 
 /* ----- Testo grande che sta nella colonna (fitText di lib/pick-list.ts, con i minimi del design e mai sotto 14 pt) ----- */

@@ -361,6 +361,8 @@ button.step-row:hover:not(:disabled) > span > b { text-decoration: underline; te
 .meter.stop > span { background: var(--stop); }
 .qty { display: inline-flex; align-items: center; justify-content: flex-end; gap: 9px; }
 .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+/* Giro 3: sul telefono i pulsanti piccoli della barra (per esempio «Stampa il carico di oggi») sono alti 44 px anche senza (pointer: coarse). */
+@media (max-width: 700px) { .toolbar .button.small { min-height: 44px; } }
 .panel > .toolbar { margin: 0; padding: 12px 14px; border-bottom: 1px solid var(--line); }
 .search-field { display: flex; align-items: center; gap: 8px; min-width: 220px; max-width: 380px; height: 38px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-s); background: #fff; }
 .search-field svg { width: 16px; height: 16px; color: var(--primary); }
@@ -1720,6 +1722,8 @@ fieldset.field > span { margin-bottom: 2px; }
 .load-pallet { align-items: center; font-size: 16pt; line-height: 1.2; white-space: nowrap; }
 .load-big { overflow: hidden; line-height: 1.1; white-space: nowrap; text-overflow: ellipsis; }
 .load-name { overflow: hidden; font-size: 14pt; line-height: 1.2; white-space: nowrap; text-overflow: ellipsis; }
+/* Giro 3: nome lungo dell'articolo su 2 righe (riga da 24 mm, LOAD_ROW_LONG_MM), oltre si chiude con «…». */
+.load-name.two { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; white-space: normal; line-height: 1.15; overflow-wrap: anywhere; }
 .load-cartons { align-items: flex-end; }
 .load-write { border-left: 0.4mm solid #000; }
 .load-write + .load-write { border-left-width: 0.4mm; }

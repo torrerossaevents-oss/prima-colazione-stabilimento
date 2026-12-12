@@ -5,53 +5,49 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addDays, allocateFefo, RETURN_AREA, TS_FIXES_MAX, TS_FIXES_WARN, validateState, type State } from '../lib/domain.ts';
+import { addDays, allocateFefo, TS_FIXES_MAX, TS_FIXES_WARN, validateState, type State } from '../lib/domain.ts';
 import { act, base, check, dispatch, emitted, issue, lastOrder, lotId, newOrder, order, prepare, rejects, send, TODAY, vehicleId } from './helpers/carichi-prova.ts';
 
 const product = (s: State, code: string) => s.products.find(p => p.code === code)!;
 const giveBack = (s: State, code: string, lot: string, expiry: string, quantity: number, reference = 'Banco PROVA', area = '') =>
   act(s, { type: 'lot.return', lot: { productId: product(s, code).id, code: lot, expiry, area, quantity }, reason: 'Rientro (prova)', reference });
 
-/* ----- Punto 4: resi mai mescolati con la merce buona ----- */
+/* ----- Punto 4: resi mai mescolati con la merce buona (dal giro 3 senza area speciale: tests/carichi-giro3.test.ts) ----- */
 
-test('punto 4: il reso va sempre in quarantena, anche se si sceglie un’altra area', () => {
+test('punto 4: il reso è un record suo, tutto bloccato, nell’area scelta', () => {
   let s = base();
   s = giveBack(s, '00123', '261299', '2027-12-29', 10, 'Banco PROVA', 'Cella PROVA');
   const r = s.lots.filter(l => l.code === '261299');
-  assert.deepEqual(r.map(l => [l.area, l.quantity, l.blocked, l.returnRef]), [[RETURN_AREA, 10, 10, 'Banco PROVA']]);
+  assert.deepEqual(r.map(l => [l.area, l.quantity, l.blocked, l.returnRef]), [['Cella PROVA', 10, 10, 'Banco PROVA']]);
   check(s);
 });
 
 test('punto 4: un carico buono dello stesso lotto non si unisce al record del reso', () => {
   let s = base();
-  s = giveBack(s, '00123', '261299', '2027-12-29', 10);
-  // Merce buona non entra nella quarantena, né con un'entrata né con un trasferimento né come area di produzione.
-  rejects(() => act(s, { type: 'lot.receive', lot: { productId: product(s, '00123').id, code: '261299', expiry: '2027-12-29', area: RETURN_AREA, quantity: 30 } }), `In «${RETURN_AREA}» entrano solo i resi, con «Reso»: scegli un’altra area per la merce buona.`);
-  rejects(() => act(s, { type: 'lot.transfer', lotId: lotId(s, '261204'), quantity: 5, area: RETURN_AREA }), `In «${RETURN_AREA}» entrano solo i resi, con «Reso»: scegli un’altra area per la merce buona.`);
-  rejects(() => act(s, { type: 'settings.update', settings: { productionArea: RETURN_AREA } }), `In «${RETURN_AREA}» entrano solo i resi, con «Reso»: scegli un’altra area per la merce buona.`);
+  s = giveBack(s, '00123', '261299', '2027-12-29', 10, 'Banco PROVA', 'Cella PROVA');
   s = act(s, { type: 'lot.receive', lot: { productId: product(s, '00123').id, code: '261299', expiry: '2027-12-29', area: 'Cella PROVA', quantity: 30 } });
   const rows = s.lots.filter(l => l.code === '261299').map(l => [l.area, l.quantity, l.blocked, l.returnRef ?? null]);
-  assert.deepEqual(rows, [[RETURN_AREA, 10, 10, 'Banco PROVA'], ['Cella PROVA', 30, 0, null]]);
+  assert.deepEqual(rows, [['Cella PROVA', 10, 10, 'Banco PROVA'], ['Cella PROVA', 30, 0, null]]);
   check(s);
 });
 
-test('punto 4: in quarantena il blocco non scende; il rientro in cella vuole motivo e responsabile e va su un record buono', () => {
+test('punto 4: il reso resta bloccato; il rientro vuole motivo e responsabile e va su un record buono', () => {
   let s = base();
-  s = giveBack(s, '00123', '261299', '2027-12-29', 10);
+  s = giveBack(s, '00123', '261299', '2027-12-29', 10, 'Banco PROVA', 'Cella PROVA');
   const ret = s.lots.find(l => l.returnRef)!;
-  rejects(() => act(s, { type: 'lot.block', lotId: ret.id, blocked: 0 }), `In «${RETURN_AREA}» la merce resta bloccata. Se il reso è buono, usa «Sposta» verso una cella, con motivo e responsabile; se non è buono, «Scarto».`);
+  rejects(() => act(s, { type: 'lot.block', lotId: ret.id, blocked: 0 }), 'È un reso in quarantena: il blocco non si toglie. Se è buono usa «Sposta», se no «Scarto».');
   rejects(() => act(s, { type: 'lot.transfer', lotId: ret.id, quantity: 4, area: 'Cella PROVA' }), 'Motivo del rientro in cella: inserisci un valore valido (massimo 300 caratteri).');
   rejects(() => act(s, { type: 'lot.transfer', lotId: ret.id, quantity: 11, area: 'Cella PROVA', reason: 'Controllato (prova)', responsible: 'Qualità PROVA' }), 'Puoi rimettere in cella al massimo la quantità bloccata del reso.');
   s = act(s, { type: 'lot.transfer', lotId: ret.id, quantity: 4, area: 'Cella PROVA', reason: 'Controllato, integro (prova)', responsible: 'Qualità PROVA' });
   const rows = s.lots.filter(l => l.code === '261299').map(l => [l.area, l.quantity, l.blocked, l.returnRef ?? null]);
-  assert.deepEqual(rows, [[RETURN_AREA, 6, 6, 'Banco PROVA'], ['Cella PROVA', 4, 0, null]]);
-  assert.match(s.audit.at(-1)!.detail, /^Esito reso: rientro in cella\. 4 CRT · 00123 · lotto 261299 da Resi – quarantena a Cella PROVA, ora libero\. Reso: Banco PROVA\. Motivo: Controllato, integro \(prova\)\. Responsabile: Qualità PROVA\./);
+  assert.deepEqual(rows, [['Cella PROVA', 6, 6, 'Banco PROVA'], ['Cella PROVA', 4, 0, null]]);
+  assert.match(s.audit.at(-1)!.detail, /^Esito reso: rientro in cella\. 4 CRT · 00123 · lotto 261299 da Cella PROVA a Cella PROVA, ora libero\. Reso: Banco PROVA\. Motivo: Controllato, integro \(prova\)\. Responsabile: Qualità PROVA\./);
   check(s);
 });
 
-test('punto 4: il FEFO non prenota mai dalla quarantena, anche con un lotto più vecchio', () => {
+test('punto 4: il FEFO non prenota mai dal reso, anche con un lotto più vecchio', () => {
   let s = base();
-  s = giveBack(s, '00123', '261101', '2027-11-01', 10);
+  s = giveBack(s, '00123', '261101', '2027-11-01', 10, 'Banco PROVA', 'Cella PROVA');
   // Anche se un archivio di prima lo avesse sbloccato: il FEFO lo salta.
   const unlocked = structuredClone(s); unlocked.lots.find(l => l.returnRef)!.blocked = 0;
   const pick = allocateFefo(unlocked, product(s, '00123').id, 5, TODAY);

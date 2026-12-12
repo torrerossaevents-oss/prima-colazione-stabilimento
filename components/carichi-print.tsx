@@ -11,7 +11,7 @@ import type { State } from '../lib/domain';
 import { palletRule } from '../lib/pallet-plan';
 import PalletFigure from './pallet-figure';
 import {
-  ADMIN_MM, BOLLA_MM, CUT_MM, CUT_TEXT, FINAL_MM, FIXED_MM, FROZEN_LINE, HEAD_FIRST_MM, HEAD_NEXT_MM, LOAD_COL, LOAD_FIXED_LINE, LOAD_ROW_MM, ORDER_HEAD_MM,
+  ADMIN_MM, BOLLA_MM, CUT_MM, CUT_TEXT, FINAL_MM, FIXED_MM, FROZEN_LINE, HEAD_FIRST_MM, HEAD_NEXT_MM, LOAD_COL, LOAD_FIXED_LINE, ORDER_HEAD_MM, loadNameLines, loadRowMm,
   PLACARD_MM, TABLE_HEAD_MM, TRIAL_MM, TRIAL_TEXT, VSHEET_MM, adminCustomerText, bollaTsText, carichiDocs, dayText, loadRowLayout, ncMm, ncRowMm, palletCaption, placardMoreText, placardNumberFit,
   type AdminRow, type CarichiDoc, type CarichiJob, type LoadSheet, type Placard, type StopPallet, type VehicleBlock, type VehicleSheet,
 } from '../lib/load-sheet';
@@ -95,10 +95,10 @@ function LoadPages({ state, sheet, printedAt, trial }: { state: State; sheet: Lo
       const block = sheet.blocks[item.block];
       if (item.kind === 'order') return <p key={`o${item.block}`} className="load-order" style={mm(ORDER_HEAD_MM)}>{item.cont ? 'SEGUE · ' : ''}{block.title}</p>;
       const row = block.rows[item.row]; const fit = loadRowLayout(row);
-      return <div key={`r${item.block}-${item.row}`} className={'load-row' + (row.articleStart ? ' article' : '')} style={{ ...mm(LOAD_ROW_MM), gridTemplateColumns: COLS }}>
+      return <div key={`r${item.block}-${item.row}`} className={'load-row' + (row.articleStart ? ' article' : '')} style={{ ...mm(loadRowMm(row)), gridTemplateColumns: COLS }}>
         <span className="load-cell load-check">{row.toProduce ? <span className="load-none">—</span> : <Box label={`PRESO ${row.code} lotto ${row.lot}`}/>}</span>
         <span className="load-cell load-pallet">{row.pallets}</span>
-        <span className="load-cell load-code"><span className="load-big" style={{ fontSize: `${fit.code.pt}pt` }}>{row.code}</span><span className="load-name">{row.name}</span></span>
+        <span className="load-cell load-code"><span className="load-big" style={{ fontSize: `${fit.code.pt}pt` }}>{row.code}</span><span className={'load-name' + (loadNameLines(row.name) === 2 ? ' two' : '')}>{row.name}</span></span>
         <span className="load-cell load-lot">{row.toProduce
           ? <><span className="load-big" style={{ fontSize: `${fit.lot.pt}pt` }}>MANCA</span><span className="load-name">DA PRODURRE</span></>
           : <><span className="load-big" style={{ fontSize: `${fit.lot.pt}pt` }}>{row.lot}</span><span className="load-name">{row.tmc ? `TMC ${row.tmc}` : 'senza TMC'}</span></>}</span>
@@ -283,7 +283,7 @@ function AdminPages({ rows, pages, day, printedAt, trial }: { rows: AdminRow[]; 
       <span className="adminlist-second">{r.stopText} · {r.tsText}</span>
       <span className="adminlist-write n">{r.issued ? r.number : <Line label="numero"/>}</span><span className="adminlist-write d">{r.issued ? r.date : <Line label="data"/>}</span>
     </div>; })}
-    {pi === total - 1 && <p className="adminlist-foot" style={mm(ADMIN_MM.foot)}>I numeri tornano nel gestionale con «Carica i documenti emessi» oppure a mano dalla scheda dell’ordine.</p>}
+    {pi === total - 1 && <p className="adminlist-foot" style={mm(ADMIN_MM.foot)}>I numeri non tornano da soli: scrivili a mano nel gestionale («TeamSystem» › «In TeamSystem» › «Registra il numero»).</p>}
   </section>)}</>;
 }
 

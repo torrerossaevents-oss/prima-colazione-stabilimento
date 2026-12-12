@@ -37,7 +37,7 @@
 2. Stampa il carico: foglio di ogni mezzo, schede dei clienti in ordine di carico e cartelli delle pedane (due per foglio: taglia e attacca su due lati).
 3. In cella: segui la scheda dall'alto, prendi solo i lotti scritti, spunta PRESO; se prendi un altro lotto o un'altra quantità scrivilo a destra; pedane fatte ed EPAL; la seconda persona controlla e firma.
 4. «Segna pronto» con le pedane.
-5. Amministrazione: «TeamSystem» › «Da passare»: scarica il file per Easyfatt (o copia i dati), importalo, controlla ed emetti; poi «Carica i documenti emessi» (o scrivi il numero a mano). Meglio la sera prima: senza documento la merce non parte.
+5. Amministrazione: «TeamSystem» › «Da passare»: copia i dati (o, se è acceso, scarica il file per TeamSystem) e riportali in TeamSystem Azienda Cloud; controlla ed emetti. Poi, nella scheda «In TeamSystem», scrivi a mano tipo, numero e data che ti ha dato TeamSystem («Registra il numero»): il numero non torna da solo. Meglio la sera prima: senza documento la merce non parte.
 6. Alla partenza: «Registra la partenza» (documento già scritto): controlla pedane, EPAL e mezzo, conferma.
 7. Al rientro: «EPAL rese». La sera: «TeamSystem» › «Fine giornata». Le schede firmate tornano in ufficio e si conservano.
 

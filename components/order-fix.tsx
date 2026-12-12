@@ -144,7 +144,7 @@ export function FailedFields({ order }: { order: Order }) {
         <Field label="Perché non è riuscita" wide><textarea name="reason" required maxLength={300} data-autofocus placeholder="es. cliente chiuso, merce rifiutata"/></Field>
       </div>
       {(current?.load?.epalOut ?? 0) > 0 && <label className="check-label"><input type="checkbox" name="epalBack" value="si" defaultChecked/>Sono tornate anche le {n(current!.load!.epalOut)} EPAL consegnate</label>}
-      <p className="form-help">La merce torna in «Resi – quarantena», bloccata, separata dalla merce buona. L’amministrazione trova la voce in «Da correggere in TeamSystem» per la nota di credito.</p>
+      <p className="form-help">Tutta la merce dell’uscita torna in quarantena, bloccata, nell’area del suo lotto, su righe separate dalla merce buona. Se per questo documento c’è già un «Reso», usa «Reso» anche per il resto. L’amministrazione trova la voce in «Da correggere in TeamSystem» per la nota di credito.</p>
     </>}
   </>;
 }

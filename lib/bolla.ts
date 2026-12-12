@@ -1,6 +1,6 @@
 /**
  * Bozze per la bolla (decisioni di Teo del 10 e dell'11/12/2026): la base comune di riepilogo da copiare, CSV e file per
- * Easyfatt. Un documento per cliente + indirizzo (o ritiro) + rif. ordine del cliente + tipo; il numero lo dà solo
+ * TeamSystem Azienda Cloud (BOLSEQ). Un documento per cliente + indirizzo (o ritiro) + rif. ordine del cliente + tipo; il numero lo dà solo
  * TeamSystem, qui non c'è. Righe dal pronto, pedane contate al pronto (altrimenti il piano delle pedane), giorno del
  * trasporto = giorno di carico, nota del surgelato in fondo. Calcolo puro: today da fuori, nessuna lettura del server.
  */

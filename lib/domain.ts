@@ -5,14 +5,30 @@ export type Product = { id:string; code:string; name:string; kind:'finished'|'ra
  /** Pedana (carichi, D1 di Teo del 10/12/2026): cartoni per strato (1–99) e strati (1–30). Assente = regola di base 9 × 6 = 54; null o '' in ingresso = torna alla base. */
  cartonsPerLayer?:number|null; layersPerPallet?:number|null };
 export type ProductInput = Omit<Product,'id'>;
-/** returnRef: riferimento del reso (giro 1), solo sui record di «Resi – quarantena»: lo dicono scheda e avvisi NON CARICARE. */
-export type Lot = { id:string; productId:string; code:string; expiry:string; area:string; quantity:number; blocked:number; returnRef?:string };
-/** Area di base dei resi (giro 1, BRC/IFS: resi separati e riconoscibili). Non conta nel limite delle tre aree. */
-export const RETURN_AREA='Resi – quarantena';
-export const isReturnArea=(area:string)=>area.toLocaleLowerCase('it')===RETURN_AREA.toLocaleLowerCase('it');
-const RETURN_AREA_ONLY=`In «${RETURN_AREA}» entrano solo i resi, con «Reso»: scegli un’altra area per la merce buona.`;
-/** Riferimento di un reso che nomina un documento (giro 2, punto 6): DDT, D.D.T., FT, FA, fattura, bolla, con il numero. */
-export const RETURN_DOC_REF=/\b(D\.?D\.?T|FT|FA|fatt(ura)?|bolla)\.?\s*n?\.?\s*\d/i;
+/**
+ * Reso in quarantena (giro 3, decisione del capo-squadra del 12/12/2026): un record di lotto SEPARATO, in una delle aree
+ * che ci sono, con returnRef (il riferimento del reso) e tutto bloccato (blocked = quantity). Nessuna area speciale: così
+ * main legge sempre lo stato. Un reso non si fonde mai con un altro record; FEFO, prenotazioni, righe per lotto, lotto
+ * preso o partito diverso e i carichi lo saltano; ne esce solo con «Sposta» (reso buono → merce buona) o «Scarto».
+ * returnDoc: documento partito a cui il reso si riferisce ('DDT|140|2026'), returnQty: cartoni registrati con il reso;
+ * servono a non contare due volte la stessa merce (reso e consegna non riuscita dello stesso DDT).
+ */
+export type Lot = { id:string; productId:string; code:string; expiry:string; area:string; quantity:number; blocked:number; returnRef?:string; returnDoc?:string; returnQty?:number };
+/** Il reso non si rettifica (giro 3): se è buono si sposta sulla merce buona, se no si scarta. */
+const RETURN_LOCKED='È un reso in quarantena: se è buono usa «Sposta», se no «Scarto».';
+/**
+ * Riferimento di un reso che nomina un documento (giro 2, punto 6; giro 3): DDT, D.D.T., bolla, FT, FA, fatt., fattura
+ * (anche «Fattura accompagnatoria»), con il numero, anche con «-», «/», «n.», «nr», «n°» in mezzo: «DDT-140»,
+ * «ddt nr 5», «FA/12», «Fatt. 12». Gruppi: 1 tipo, 2 numero, 3 anno dopo «del gg/mm/aaaa».
+ */
+export const RETURN_DOC_REF=/\b(D\.?D\.?T|bolla|FT|FA|fatt(?:ura)?)\.?(?:\s+accompagnatoria)?\s*(?:[-/]\s*)?(?:(?:nr|numero|num|n)\.?\s*|n°\s*)?(\d+(?:\/[A-Za-z0-9]+)?)(?:\s+del\s+\d{1,2}\/\d{1,2}\/(\d{4}))?/i;
+/** Documento nominato in un riferimento: tipo, numero come lo normalizza normalizeDocNumber e anno, se scritto. */
+export function refDoc(reference:string):{kind:DocKind;number:string;year?:string}|undefined{
+ const m=RETURN_DOC_REF.exec(reference);if(!m)return undefined;
+ const number=normalizeDocNumber(m[2]);if(!number)return undefined;
+ const year=m[3]??/^\d+\/(\d{4})$/.exec(m[2])?.[1];
+ return {kind:/^(d|b)/i.test(m[1])?'DDT':'FA',number,...(year?{year}:{})};
+}
 export type OrderLine = { lotId:string; quantity:number; shipped:number };
 /**
  * Uscite parziali (metodo approvato da Teo il 02/12/2026): ogni uscita ha il suo foglio, il suo «pronto» con le
@@ -818,8 +834,8 @@ function lotAvailable(lot:Lot,reserved:number,today:string){return lot.expiry&&l
  * disponibili restano fuori perché scadono prima. Senza data, come sempre: i lotti validi oggi.
  */
 export function allocateFefo(state:State,productId:string,quantity:number,today=todayRome(),index=reservationIndex(state),minExpiry?:string){
- // Giro 2 (punto 4): la quarantena dei resi non si prenota mai, nemmeno se qualcosa risultasse libero.
- const all=state.lots.filter(l=>l.productId===productId&&!isReturnArea(l.area)&&!l.returnRef).map(l=>({lot:l,free:Math.max(0,lotAvailable(l,index.get(l.id)??0,today))})).filter(x=>x.free>0);
+ // Giro 2 e 3: un reso in quarantena (returnRef) non si prenota mai, nemmeno se qualcosa risultasse libero.
+ const all=state.lots.filter(l=>l.productId===productId&&!l.returnRef).map(l=>({lot:l,free:Math.max(0,lotAvailable(l,index.get(l.id)??0,today))})).filter(x=>x.free>0);
  const early=(l:Lot)=>Boolean(minExpiry&&l.expiry&&l.expiry<minExpiry);
  const excludedByDate=all.filter(x=>early(x.lot)).reduce((t,x)=>t+x.free,0);
  const lots=all.filter(x=>!early(x.lot))
@@ -859,7 +875,7 @@ export function knownAreas(state:State):string[]{
 }
 function ensureArea(state:State,area:string):string{
  const known=knownAreas(state);const existing=known.find(name=>name.toLocaleLowerCase('it')===area.toLocaleLowerCase('it'));
- if(existing)return existing;if(!isReturnArea(area)&&known.filter(a=>!isReturnArea(a)).length>=3)fail('Sono previste al massimo 3 aree. Scegli una delle aree già presenti.');state.areas=[...known,area];return area;
+ if(existing)return existing;if(known.length>=3)fail('Sono previste al massimo 3 aree. Scegli una delle aree già presenti.');state.areas=[...known,area];return area;
 }
 /**
  * Brings a stored workspace to the current shape without changing balances:
@@ -934,9 +950,9 @@ export function validateState(state:State):void{
  if(state.settings){if(state.settings.autoLoad!==undefined&&typeof state.settings.autoLoad!=='boolean')fail('Impostazioni non valide.');if(state.settings.productionArea&&!knownAreas(state).includes(state.settings.productionArea))fail('Area di carico della produzione sconosciuta.');}
  for(const product of state.products){category(product.category);price(product.priceGelCor,'Listino 3 - Gel.Cor.');price(product.priceGelitria,'GELITRIA SRL');price(product.priceDistribution,'Distribuzione');}
  if(state.sessions.filter(s=>s.status==='active').length>1)fail('Può esserci una sola lavorazione attiva.');
- if(knownAreas(state).filter(a=>!isReturnArea(a)).length>3)fail('Sono previste al massimo 3 aree.');
+ if(knownAreas(state).length>3)fail('Sono previste al massimo 3 aree.');
  const productIds=new Set(state.products.map(p=>p.id));const lotIds=new Set(state.lots.map(l=>l.id));const reservations=reservationIndex(state);
- for(const lot of state.lots){if(!productIds.has(lot.productId))fail('Articolo del lotto inesistente.');number(lot.quantity,'Giacenza');number(lot.blocked,'Quantità bloccata');if(lot.blocked+(reservations.get(lot.id)??0)>lot.quantity)fail('Giacenza insufficiente per blocchi e prenotazioni.');}
+ for(const lot of state.lots){if(!productIds.has(lot.productId))fail('Articolo del lotto inesistente.');number(lot.quantity,'Giacenza');number(lot.blocked,'Quantità bloccata');if((lot.returnRef!==undefined&&typeof lot.returnRef!=='string')||(lot.returnDoc!==undefined&&typeof lot.returnDoc!=='string')||(lot.returnQty!==undefined&&!Number.isSafeInteger(lot.returnQty)))fail('Archivio non valido: reso di un lotto.');if(lot.blocked+(reservations.get(lot.id)??0)>lot.quantity)fail('Giacenza insufficiente per blocchi e prenotazioni.');}
  for(const order of state.orders){
   // Campi di consegna o ritiro (ordini dal 02/12/2026): facoltativi, così gli ordini di prima restano validi.
   if(typeof order.customer!=='string'||typeof order.destination!=='string')fail('Archivio non valido: cliente o destinazione di un ordine.');
@@ -1246,6 +1262,8 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
  const state=structuredClone(previous);const now=context.now??new Date().toISOString();const today=todayRome(now);const id=context.id??(()=>crypto.randomUUID());
  const reservations=()=>reservationIndex(state);
  const lotById=(lotId:string)=>state.lots.find(row=>row.id===lotId)??fail('Lotto non trovato.');
+ /** Giro 3: un reso in quarantena non si ordina, non si prende al posto di un altro lotto e non parte. */
+ const notReturn=(lot:Lot)=>lot.returnRef?fail(`Il lotto ${lot.code} è un reso in quarantena: non si può ordinare né caricare.`):lot;
  const orderById=(orderId:string)=>state.orders.find(row=>row.id===orderId)??fail('Ordine non trovato.');
  const productOf=(lot:Lot)=>state.products.find(p=>p.id===lot.productId)!;
  const moves:Move[]=[];const move=(lot:Lot,delta:number,kind:Move['kind'])=>{lot.quantity+=delta;moves.push({lotId:lot.id,delta,kind});};
@@ -1267,7 +1285,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const product=state.products.find(p=>p.id===session.productId)!;const unit=session.unit??product.unit;
   if(quantity<=0)return 'Nessun cartone buono da caricare.';
   const area=ensureArea(state,state.settings!.productionArea!);
-  const target=state.lots.find(l=>l.productId===session.productId&&l.code===session.lotCode&&l.area===area&&l.expiry===session.expiry)??(()=>{const lot:Lot={id:id(),productId:session.productId,code:session.lotCode,expiry:session.expiry,area,quantity:0,blocked:0};state.lots.push(lot);return lot;})();
+  const target=state.lots.find(l=>l.productId===session.productId&&l.code===session.lotCode&&l.area===area&&l.expiry===session.expiry&&!l.returnRef)??(()=>{const lot:Lot={id:id(),productId:session.productId,code:session.lotCode,expiry:session.expiry,area,quantity:0,blocked:0};state.lots.push(lot);return lot;})();
   number(target.quantity+quantity,'Giacenza');move(target,quantity,kind);product.inUse=true;
   session.stockLoaded=true;session.loadedLotId=target.id;session.loadedQuantity=(session.loadedQuantity??0)+quantity;
   return `Magazzino: caricati ${quantity} ${unit} nel lotto ${target.code} (scadenza ${target.expiry}) in ${area}.`;
@@ -1303,7 +1321,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   // e aggiornate a ogni riga assegnata; gli articoli senza merce libera valida oggi si saltano senza cercare lotti.
   const index=reservationIndex(state);const lotsOf=new Map<string,Lot[]>();const freeOf=new Map<string,number>();
   for(const lot of state.lots){
-   if(isReturnArea(lot.area)||lot.returnRef)continue;
+   if(lot.returnRef)continue;
    const list=lotsOf.get(lot.productId);if(list)list.push(lot);else lotsOf.set(lot.productId,[lot]);
    const f=lotAvailable(lot,index.get(lot.id)??0,today);if(f>0)freeOf.set(lot.productId,(freeOf.get(lot.productId)??0)+f);
   }
@@ -1419,22 +1437,37 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const l=action.lot??fail('Dati lotto mancanti.');const p=state.products.find(p=>p.id===l.productId)??fail('Articolo non trovato.');const expiry=date(l.expiry,'Scadenza',p.kind==='packaging');
   const isReturn=action.type==='lot.return';
   const reason=isReturn?text(action.reason,'Motivo del reso',300):'';const reference=isReturn?text(action.reference,'Riferimento del reso',120):'';
-  // Reso (giro 2, punto 4, BRC/IFS): sempre in «Resi – quarantena», senza scelta dell'area; la merce buona non entra lì.
-  const areaIn=isReturn?RETURN_AREA:text(l.area,'Area',60);
-  if(!isReturn&&isReturnArea(areaIn))fail(RETURN_AREA_ONLY);
-  const code=text(l.code,'Codice lotto',80);
+  const code=text(l.code,'Codice lotto',80);const quantity=number(l.quantity,'Quantità',1);
+  // Giro 3: un reso che nomina un DDT o una fattura partiti non conta due volte la stessa merce. Con la consegna non
+  // riuscita già registrata si rifiuta; per ogni lotto i resi di quel documento non superano i cartoni partiti.
+  let returnDoc:string|undefined;let shippedArea:string|undefined;
+  if(isReturn){
+   const want=refDoc(reference);const sent=want?shippedWith(state,want):undefined;
+   if(want&&sent){
+    const name=docName(want);
+    if(sent.docs.some(d=>d.failed))fail(`Per ${name} è già registrata la consegna non riuscita: la merce è già in quarantena.`);
+    let out=0;for(const d of sent.docs)for(const q of d.quantities){const from=state.lots.find(x=>x.id===q.lotId);if(from&&from.productId===p.id&&from.code===code){out+=q.quantity;shippedArea??=from.area;}}
+    if(!out)fail(`Il lotto ${code} non è partito con ${name}: controlla lotto e riferimento.`);
+    const back=state.lots.filter(x=>x.returnDoc===sent.key&&x.productId===p.id&&x.code===code).reduce((t,x)=>t+(x.returnQty??x.quantity),0);
+    if(back+quantity>out)fail(`Con ${name} sono partiti ${out} ${p.unit} del lotto ${code}${back?` e ne sono già tornati ${back}`:''}: il reso non può superarli. Controlla quantità, lotto e riferimento.`);
+    returnDoc=sent.key;
+   }
+  }
+  // Giro 3: il reso sta in una delle aree che ci sono; di base quella del lotto di partenza (o della merce buona dello stesso lotto).
+  const areaGiven=typeof l.area==='string'&&l.area.trim()!=='';
+  const areaIn=isReturn&&!areaGiven?(shippedArea??state.lots.find(x=>x.productId===p.id&&x.code===code&&!x.returnRef)?.area??fail(`Scegli l’area del reso: il lotto ${code} non è in magazzino.`)):text(l.area,'Area',60);
   const lot:Lot={id:id(),productId:p.id,code,expiry,area:ensureArea(state,areaIn),quantity:0,blocked:0};
-  const quantity=number(l.quantity,'Quantità',1);
   if(state.lots.some(row=>row.productId===lot.productId&&row.code===lot.code&&row.expiry!==lot.expiry))fail('Questo lotto è già presente con una scadenza diversa. Verifica i dati.');
   const running=activeSession(state);if(running&&running.productId===lot.productId&&running.lotCode===lot.code&&running.expiry!==lot.expiry)fail(`Il lotto ${lot.code} è in produzione con scadenza ${running.expiry}: usa la stessa scadenza.`);
   // Un lotto ha una sola scadenza anche rispetto alle lavorazioni già chiuse (per esempio con il carico spento).
   const produced=state.sessions.find(s=>s.productId===lot.productId&&s.lotCode===lot.code&&s.expiry!==lot.expiry);if(produced)fail(`Il lotto ${lot.code} è stato prodotto con scadenza ${produced.expiry}: usa la stessa scadenza.`);
-  // Un record di reso (returnRef) non si unisce mai a merce buona, e un reso solo a un altro reso dello stesso lotto.
-  const target=state.lots.find(row=>row.productId===lot.productId&&row.code===lot.code&&row.area===lot.area&&Boolean(row.returnRef)===isReturn)??(state.lots.push(lot),lot);
-  number(target.quantity+quantity,'Giacenza');move(target,quantity,isReturn?'return':'receive');if(isReturn){target.blocked+=quantity;target.returnRef=safeSlice(target.returnRef&&target.returnRef!==reference?`${target.returnRef}, ${reference}`:reference,120);}p.inUse=true;
+  // Giro 3: il reso è sempre un record nuovo, tutto bloccato; la merce buona si unisce solo a merce buona.
+  const target=isReturn?(state.lots.push(lot),lot):state.lots.find(row=>row.productId===lot.productId&&row.code===lot.code&&row.area===lot.area&&!row.returnRef)??(state.lots.push(lot),lot);
+  number(target.quantity+quantity,'Giacenza');move(target,quantity,isReturn?'return':'receive');
+  if(isReturn){target.blocked=quantity;target.returnRef=reference;target.returnQty=quantity;if(returnDoc)target.returnDoc=returnDoc;}p.inUse=true;
   // Giro 1 (punto 3): un reso con un documento (DDT o fattura) ricorda la nota di credito all'amministrazione.
   if(isReturn&&RETURN_DOC_REF.test(reference))addFix('reso',`Reso di ${quantity} ${p.unit} ${p.code} lotto ${target.code} (${reference}): fai la nota di credito o correggi il documento in TeamSystem.`);
-  detail=isReturn?`Reso da controllare: ${quantity} ${p.unit} · ${p.code} · lotto ${target.code} · ${target.area}, bloccato fino alla verifica. Motivo: ${reason}. Riferimento: ${reference}.`:`Carico manuale: ${quantity} ${p.unit} · ${p.code} · lotto ${target.code} · ${target.area}.`;break;
+  detail=isReturn?`Reso da controllare: ${quantity} ${p.unit} · ${p.code} · lotto ${target.code} · ${target.area}, in quarantena: bloccato fino alla verifica. Motivo: ${reason}. Riferimento: ${reference}.`:`Carico manuale: ${quantity} ${p.unit} · ${p.code} · lotto ${target.code} · ${target.area}.`;break;
  }
  case 'inventory.import':{
   // Inventario iniziale da Excel: una sola operazione, tutte le righe o nessuna, con movimenti espliciti di carico.
@@ -1446,7 +1479,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const rows=plan.rows.filter(r=>r.load);
   if(!rows.length)fail(`Nessuna riga da caricare: ${inventorySkipReasons(plan)}.`);
   for(const r of rows){
-   const p=state.products.find(x=>x.id===r.productId)!;if(isReturnArea(r.area))fail(`Riga ${r.row}: ${RETURN_AREA_ONLY}`);const area=ensureArea(state,r.area);
+   const p=state.products.find(x=>x.id===r.productId)!;const area=ensureArea(state,r.area);
    const target=state.lots.find(l=>l.productId===p.id&&l.code===r.lot&&l.area===area&&!l.returnRef)??(()=>{const lot:Lot={id:id(),productId:p.id,code:r.lot,expiry:r.expiry,area,quantity:0,blocked:0};state.lots.push(lot);return lot;})();
    number(target.quantity+r.quantity,'Giacenza');move(target,r.quantity,'receive');p.inUse=true;
   }
@@ -1508,18 +1541,17 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
  }
  case 'lot.block':{
   const lot=lotById(action.lotId);const blocked=number(action.blocked,'Quantità bloccata');if(blocked>lot.quantity)fail('La quantità bloccata supera la giacenza del lotto.');
-  // Giro 2 (punto 4): nella quarantena dei resi il blocco non scende; il reso buono torna in cella con «Sposta», motivo e responsabile.
-  if(isReturnArea(lot.area)&&blocked<lot.blocked)fail(`In «${RETURN_AREA}» la merce resta bloccata. Se il reso è buono, usa «Sposta» verso una cella, con motivo e responsabile; se non è buono, «Scarto».`);
+  // Giro 2 e 3: un reso in quarantena resta tutto bloccato; il reso buono torna merce buona con «Sposta», motivo e responsabile.
+  if(lot.returnRef&&blocked<lot.blocked)fail('È un reso in quarantena: il blocco non si toglie. Se è buono usa «Sposta», se no «Scarto».');
   // D2b: la merce prenotata che si blocca torna «da produrre» negli ordini non pronti.
   release(lot,blocked-(lot.quantity-reservedOf(lot)));lot.blocked=blocked;detail=`Lotto ${lot.code}: quantità bloccata impostata a ${blocked}.`;break;
  }
  case 'lot.transfer':{
   const lot=lotById(action.lotId);const quantity=number(action.quantity,'Quantità trasferita',1);const areaText=text(action.area,'Area di destinazione',60);
-  // Giro 2 (punto 4, BRC/IFS): la merce buona non entra nella quarantena dei resi; i resi ci arrivano solo con «Reso».
-  if(isReturnArea(areaText))fail(RETURN_AREA_ONLY);
-  const area=ensureArea(state,areaText);if(area===lot.area)fail('Scegli un’area diversa da quella di partenza.');
-  if(isReturnArea(lot.area)||lot.returnRef){
-   // Esito del reso «rientro»: la merce controllata torna in cella libera, con motivo e responsabile, su un record senza reso.
+  const area=ensureArea(state,areaText);
+  if(lot.returnRef){
+   // Esito del reso «rientro» (giro 3): la merce controllata torna merce buona, con motivo e responsabile, su un record
+   // senza reso, anche nella stessa area del reso.
    const reason=text(action.reason,'Motivo del rientro in cella',300);const responsible=text(action.responsible,'Responsabile',100);
    if(quantity>lot.blocked)fail('Puoi rimettere in cella al massimo la quantità bloccata del reso.');
    let target=state.lots.find(row=>row.productId===lot.productId&&row.code===lot.code&&row.expiry===lot.expiry&&row.area===area&&!row.returnRef);
@@ -1528,6 +1560,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
    const p=productOf(lot);
    detail=`Esito reso: rientro in cella. ${quantity} ${p.unit} · ${p.code} · lotto ${lot.code} da ${lot.area} a ${area}, ora libero.${lot.returnRef?` Reso: ${lot.returnRef}.`:''} Motivo: ${reason}. Responsabile: ${responsible}.`;break;
   }
+  if(area===lot.area)fail('Scegli un’area diversa da quella di partenza.');
   if(quantity>lot.quantity-lot.blocked)fail('Puoi trasferire soltanto merce non bloccata.');
   const reservedMoved=quantity-free(lot);
   let target=state.lots.find(row=>row.productId===lot.productId&&row.code===lot.code&&row.expiry===lot.expiry&&row.area===area&&!row.returnRef);
@@ -1535,7 +1568,8 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   move(lot,-quantity,'transfer');move(target,quantity,'transfer');moveReservation(lot,target,reservedMoved);detail=`Trasferimento lotto ${lot.code}: ${quantity} unità da ${lot.area} a ${area}.`;break;
  }
  case 'lot.adjust':{
-  const lot=lotById(action.lotId);if(!Number.isSafeInteger(action.delta)||action.delta===0||Math.abs(action.delta)>1_000_000_000)fail('La rettifica deve essere un numero intero diverso da zero.');const reason=text(action.reason,'Motivo della rettifica',300);const responsible=text(action.responsible,'Responsabile',100);
+  // Giro 3: niente rettifica sui resi, né in più né in meno (una rettifica in più liberava merce della quarantena).
+  const lot=lotById(action.lotId);if(lot.returnRef)fail(RETURN_LOCKED);if(!Number.isSafeInteger(action.delta)||action.delta===0||Math.abs(action.delta)>1_000_000_000)fail('La rettifica deve essere un numero intero diverso da zero.');const reason=text(action.reason,'Motivo della rettifica',300);const responsible=text(action.responsible,'Responsabile',100);
   if(lot.quantity+action.delta<lot.blocked)fail('La rettifica ridurrebbe la giacenza sotto la quantità bloccata.');
   // B13 «trovati meno»: con il rilascio la rettifica passa, salvo merce di un ordine pronto (B5).
   release(lot,lot.blocked+reservedOf(lot)-(lot.quantity+action.delta));move(lot,action.delta,'adjust');detail=`Rettifica lotto ${lot.code}: ${action.delta>0?'+':''}${action.delta}. Motivo: ${reason}. Responsabile: ${responsible}.`;break;
@@ -1548,7 +1582,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   move(lot,-quantity,'scrap');const p=productOf(lot);detail=`Scarto lotto ${lot.code}: −${quantity} ${p.unit} · ${p.code}${action.fromBlocked?' dalla quantità bloccata':''}. Motivo: ${reason}. Responsabile: ${responsible}.`;break;
  }
  case 'lot.consume':{
-  const lot=lotById(action.lotId);const quantity=number(action.quantity,'Quantità consumata',1);const reason=text(action.reason,'Motivo del consumo',300);const responsible=text(action.responsible,'Responsabile',100);
+  const lot=lotById(action.lotId);if(lot.returnRef)fail(RETURN_LOCKED);const quantity=number(action.quantity,'Quantità consumata',1);const reason=text(action.reason,'Motivo del consumo',300);const responsible=text(action.responsible,'Responsabile',100);
   if(lot.expiry&&lot.expiry<today)fail(`Il lotto ${lot.code} è scaduto: registra uno scarto, non un consumo.`);
   if(quantity>lot.quantity-lot.blocked)fail('Puoi consumare soltanto merce non bloccata.');
   release(lot,quantity-free(lot));
@@ -1575,7 +1609,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   // E1 (Teo, 03/12/2026): con una parte da produrre la scelta è obbligatoria, senza valore proposto.
   if(toProduce.length&&typeof input.waitAll!=='boolean')fail('Una parte dell’ordine è da produrre: scegli «Parte subito quello che c’è» oppure «Aspetta tutto».');
   const index=reservations();
-  const lines=expanded.map(line=>{const lot=lotById(line.lotId);const quantity=number(line.quantity,'Quantità richiesta',1);if(lot.expiry&&lot.expiry<today)fail(`Il lotto ${lot.code} è scaduto.`);if(suggested&&lot.expiry&&lot.expiry<suggested)fail(`Il lotto ${lot.code} scade prima della data consigliata ${suggested.split('-').reverse().join('/')}.`);if(quantity>lotAvailable(lot,index.get(lot.id)??0,today))fail(`Disponibilità insufficiente per il lotto ${lot.code}.`);return {lotId:lot.id,quantity,shipped:0};});
+  const lines=expanded.map(line=>{const lot=notReturn(lotById(line.lotId));const quantity=number(line.quantity,'Quantità richiesta',1);if(lot.expiry&&lot.expiry<today)fail(`Il lotto ${lot.code} è scaduto.`);if(suggested&&lot.expiry&&lot.expiry<suggested)fail(`Il lotto ${lot.code} scade prima della data consigliata ${suggested.split('-').reverse().join('/')}.`);if(quantity>lotAvailable(lot,index.get(lot.id)??0,today))fail(`Disponibilità insufficiente per il lotto ${lot.code}.`);return {lotId:lot.id,quantity,shipped:0};});
   // Pedane scelte nel configuratore (Teo, 11/12/2026): facoltative, controllate sulle righe nuove e sul da produrre.
   const pallets=input.pallets===undefined||input.pallets===null?undefined:checkOrderPallets(state,orderPalletNeed(state,{lines,toProduce}),input.pallets);
   // Consegna o ritiro (obbligatorio per gli ordini nuovi). Con «noi» serve l'indirizzo: uno del cliente o scritto a mano.
@@ -1924,22 +1958,29 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   detail=`${lines.join(' ')}${reason?` Motivo: ${reason}.`:''}`;break;
  }
  case 'order.failedDelivery':{
-  // Giro 1 (punto 17): la merce di un'uscita torna indietro. Reso in «Resi – quarantena» (bloccato, con il riferimento),
+  // Giro 1 (punto 17): la merce di un'uscita torna indietro. Reso in quarantena (bloccato, con il riferimento),
   // EPAL consegnate rientrate se dette, voce «Da correggere in TeamSystem» per nota di credito o annullamento. Una volta sola.
   const order=orderById(action.orderId);
   if(order.delivery==='ritira')fail('Il cliente ha ritirato: usa «Reso» se riporta la merce.');
   const reason=typeof action.reason==='string'&&action.reason.trim()?safeSlice(action.reason.trim(),300):fail('Motivo: scrivi perché la consegna non è riuscita.');
   const docs=exitDocuments(order,action.n);if(!docs.length)fail(`Uscita ${String(action.n)} non trovata in questo ordine.`);
   const first=docs[0];if(first.failed)fail(`La consegna non riuscita dell’uscita ${action.n} è già registrata.`);
+  // Giro 3: la consegna non riuscita vuol dire che è tornata indietro tutta l'uscita. Se per lo stesso documento c'è già
+  // un reso, si rifiuta: la stessa merce non si conta due volte.
+  const want=first.doc?.number?{kind:first.doc.kind,number:normalizeDocNumber(first.doc.number)??first.doc.number,year:first.doc.date.slice(0,4)}:refDoc(first.reference);
+  const sent=want?shippedWith(state,want):undefined;
+  if(want&&sent&&!sent.docs.some(d=>d.failed)){
+   const resi=state.lots.filter(x=>x.returnDoc===sent.key);
+   if(resi.length)fail(`Per ${docName(want)} c'è già un reso di ${resi.reduce((t,x)=>t+(x.returnQty??x.quantity),0)} ${productOf(resi[0]).unit}: registra il resto con «Reso».`);
+  }
   const sums=new Map<string,number>();for(const d of docs)for(const q of d.quantities)sums.set(q.lotId,(sums.get(q.lotId)??0)+q.quantity);
-  const area=ensureArea(state,RETURN_AREA);const parts:string[]=[];
+  const parts:string[]=[];
   for(const [lotId,quantity] of sums){
    if(quantity<=0)continue;const from=lotById(lotId);const p=productOf(from);
-   let target=state.lots.find(l=>l.productId===from.productId&&l.code===from.code&&l.area===area);
-   if(!target){target={id:id(),productId:from.productId,code:from.code,expiry:from.expiry,area,quantity:0,blocked:0};state.lots.push(target);}
-   number(target.quantity+quantity,'Giacenza');move(target,quantity,'return');target.blocked+=quantity;
-   target.returnRef=safeSlice(target.returnRef&&target.returnRef!==first.reference?`${target.returnRef}, ${first.reference}`:first.reference,120);
-   parts.push(`${p.code} lotto ${from.code} × ${quantity}`);
+   // Un record di reso nuovo per ogni lotto, nell'area del lotto partito, tutto bloccato: mai fuso con altri record.
+   const target:Lot={id:id(),productId:from.productId,code:from.code,expiry:from.expiry,area:from.area,quantity:0,blocked:0,returnRef:first.reference,returnQty:quantity,...(sent?{returnDoc:sent.key}:{})};
+   state.lots.push(target);number(quantity,'Giacenza');move(target,quantity,'return');target.blocked=quantity;
+   parts.push(`${p.code} lotto ${from.code} × ${quantity} in ${from.area}`);
   }
   first.failed={at:now,reason};
   let epalText='';
@@ -1950,7 +1991,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
    else{const entry=epalEntry(state,order.customerId,today);const before=entry.balance;entry.balance+=back-out;entry.lastAt=today;epalText=` EPAL tornate come prima della partenza: consegnate ${out}, rese ${back} (saldo ${order.customer} ${signed(before)} → ${signed(entry.balance)}).`;}
   }
   addFix('non-riuscita',`Consegna non riuscita (${first.reference}): fai la nota di credito o annulla il documento in TeamSystem.`,order);
-  detail=`Ordine ${order.customer}: consegna non riuscita dell’uscita ${action.n} (${first.reference}). Motivo: ${reason}. Merce tornata in ${area}, bloccata: ${parts.join('; ')}.${epalText} Da fare in TeamSystem: nota di credito o annullamento del documento.`;break;
+  detail=`Ordine ${order.customer}: consegna non riuscita dell’uscita ${action.n} (${first.reference}). Motivo: ${reason}. Merce tornata in quarantena, bloccata, nell’area del lotto: ${parts.join('; ')}.${epalText} Da fare in TeamSystem: nota di credito o annullamento del documento.`;break;
  }
  case 'ts.fixDone':{
   // Giro 1 (punto 3): solo l'amministrazione chiude una voce (lib/permissions.ts), sempre con il motivo.
@@ -1989,7 +2030,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const ready=p.lines.find(l=>l.lotId===from.id&&l.quantity>0)??fail(`Il lotto ${from.code} non è nel pronto di questo ordine.`);
   const quantity=number(action.quantity,'Quantità',1);
   if(quantity>ready.quantity)fail(`Nel pronto ci sono solo ${ready.quantity} ${unit} del lotto ${from.code}.`);
-  const to=lotById(action.toLotId);
+  const to=notReturn(lotById(action.toLotId));
   if(to.productId!==from.productId)fail(`Il lotto ${to.code} è di un altro articolo: il lotto preso deve essere dello stesso articolo.`);
   if(to.expiry&&to.expiry<today)fail(`Il lotto ${to.code} è scaduto: non può partire.`);
   const mine=order.lines.find(l=>l.lotId===to.id);const already=mine?mine.quantity-mine.shipped:0;
@@ -2013,7 +2054,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const quantity=number(action.quantity,'Quantità',1);
   const shipped=exit.reduce((t,d)=>t+d.quantities.filter(q=>q.lotId===from.id).reduce((s,q)=>s+q.quantity,0),0);
   if(quantity>shipped)fail(`All’uscita ${n} sono partiti solo ${shipped} ${unit} del lotto ${from.code}.`);
-  const to=lotById(action.toLotId);
+  const to=notReturn(lotById(action.toLotId));
   if(to.productId!==from.productId)fail(`Il lotto ${to.code} è di un altro articolo: il lotto preso deve essere dello stesso articolo.`);
   // Scaduto rispetto al giorno della partenza: un lotto scaduto dopo è partito quando era valido.
   if(to.expiry&&to.expiry<todayRome(exit[0].at))fail(`Il lotto ${to.code} è scaduto: non può partire.`);
@@ -2174,7 +2215,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
  }
  case 'settings.update':{
   const input=action.settings??fail('Impostazioni mancanti.');const next:Settings={...(state.settings??{})};
-  if(input.productionArea!==undefined){const area=text(input.productionArea,'Area di carico della produzione',60);if(isReturnArea(area))fail(RETURN_AREA_ONLY);next.productionArea=ensureArea(state,area);}
+  if(input.productionArea!==undefined){const area=text(input.productionArea,'Area di carico della produzione',60);next.productionArea=ensureArea(state,area);}
   if(input.autoLoad!==undefined){if(typeof input.autoLoad!=='boolean')fail('Carico automatico: valore non valido.');next.autoLoad=input.autoLoad;}
   if(input.labelProducer!==undefined)next.labelProducer=optionalText(input.labelProducer,'Produttore in etichetta',300);
   if(input.labelPrint!==undefined){if(input.labelPrint==='automatica')next.labelPrint='automatica';else if(input.labelPrint==='spenta')delete next.labelPrint;else fail('Stampa delle etichette: valore non valido.');}
@@ -2684,6 +2725,24 @@ function dropDocIndex(state:State,kind:DocKind,day:string,number:string):void{
  const next=list.filter(x=>x!==number);if(next.length)state.docIndex![key]=next;else delete state.docIndex![key];
 }
 /** Registrazioni (documenti con quantità) dell'uscita n: la prima e le sue correzioni. */
+/** «il DDT 140», «la fattura 45»: il documento nominato nei messaggi dei resi (giro 3). */
+function docName(doc:{kind:DocKind;number:string}):string{return doc.kind==='DDT'?`il DDT ${doc.number}`:`la fattura ${doc.number}`;}
+/**
+ * Registrazioni partite con il documento nominato (giro 3): stesso tipo e numero e, se scritto, stesso anno; senza anno,
+ * l'anno più recente. key ('DDT|140|2026') lega i resi al documento. Le uscite di prima senza doc si leggono dal riferimento.
+ */
+function shippedWith(state:State,want:{kind:DocKind;number:string;year?:string}):{key:string;docs:OrderDocument[]}|undefined{
+ const found:{doc:OrderDocument;year:string}[]=[];
+ for(const o of state.orders)for(const d of o.documents){
+  if(!d.quantities?.length)continue;
+  const ref=d.doc?.number?undefined:refDoc(d.reference);
+  const info=d.doc?.number?{kind:d.doc.kind,number:normalizeDocNumber(d.doc.number)??d.doc.number,year:d.doc.date.slice(0,4)}:ref?{kind:ref.kind,number:ref.number,year:ref.year??d.at.slice(0,4)}:undefined;
+  if(info&&info.kind===want.kind&&info.number===want.number&&(!want.year||info.year===want.year))found.push({doc:d,year:info.year});
+ }
+ if(!found.length)return undefined;
+ const year=want.year??found.reduce((y,f)=>f.year>y?f.year:y,'');
+ return {key:`${want.kind}|${want.number}|${year}`,docs:found.filter(f=>f.year===year).map(f=>f.doc)};
+}
 function exitDocuments(order:Order,n:unknown):OrderDocument[]{
  if(typeof n!=='number'||!Number.isSafeInteger(n))return [];
  const docs=order.documents.filter(d=>d.quantities?.length);const shipments=orderShipments(order);

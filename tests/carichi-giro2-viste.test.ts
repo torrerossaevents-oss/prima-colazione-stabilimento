@@ -35,7 +35,7 @@ test('punto 2: la consegna non riuscita è segnata in partenze, Carichi, foglio 
   assert.equal(v.stops[0].failed, true);
   assert.equal(v.stops[0].statusNote, 'Non consegnato');
   assert.equal(v.slotsUsed, 0);
-  assert.equal(departedText(s, v.stops[0], TODAY), 'Non consegnato · DDT 130 · merce in Resi – quarantena');
+  assert.equal(departedText(s, v.stops[0], TODAY), 'Non consegnato · DDT 130 · merce in quarantena');
   // Foglio del mezzo: fuori da ordine di carico, cassone ed EPAL al rientro.
   const sheet = vehicleSheet(v, TODAY);
   assert.deepEqual(sheet.loadOrder, []);

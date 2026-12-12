@@ -166,24 +166,26 @@ test('order.fixShippedLot: un lotto scaduto dopo la partenza era valido quel gio
   check(s);
 });
 
-test('giro 1, punto 2: il reso va in «Resi – quarantena», record separato; NON CARICARE con quantità e area', async () => {
+test('giro 1, punto 2 (giro 3): il reso è un record separato nell’area scelta; NON CARICARE con quantità, riferimento e area', async () => {
   const { dayLoads } = await import('../lib/day-loads.ts');
   const { doNotLoadLines } = await import('../lib/load-sheet.ts');
   let s = base();
   const p = s.products.find(x => x.code === '00123')!;
-  // Area di base: «Resi – quarantena», anche con tre aree già usate (non conta nel limite delle tre aree).
+  // Giro 3: nessuna area in più; con tre aree il reso sta in una di quelle.
   s = act(s, { type: 'lot.receive', lot: { productId: p.id, code: '261204', expiry: '2027-12-04', area: 'Cella PROVA 2', quantity: 10 } });
   s = act(s, { type: 'lot.receive', lot: { productId: p.id, code: '261204', expiry: '2027-12-04', area: 'Cella PROVA 3', quantity: 10 } });
-  // Giro 2 (punto 4): anche scegliendo l'area della merce buona il reso va in quarantena, su un record suo.
+  // Il reso nell'area della merce buona sta su un record suo, tutto bloccato.
   s = act(s, { type: 'lot.return', lot: { productId: p.id, code: '261204', expiry: '2027-12-04', area: 'Cella PROVA', quantity: 15 }, reason: 'Consegna non riuscita (prova)', reference: 'DDT 138' });
-  const back = s.lots.find(l => l.code === '261204' && l.area === 'Resi – quarantena')!;
+  const back = s.lots.find(l => l.code === '261204' && l.returnRef)!;
+  assert.equal(back.area, 'Cella PROVA');
+  assert.equal(s.areas?.length, 3);
   assert.deepEqual([back.quantity, back.blocked, back.returnRef], [15, 15, 'DDT 138']);
   assert.equal(s.lots.find(l => l.code === '261204' && l.area === 'Cella PROVA')!.blocked, 0, 'la merce buona resta libera');
   validateState(s);
   // L'ordine prenota lo stesso lotto: la scheda dice quanti cartoni e dove sono quelli da non caricare.
   s = newOrder(s, '8101', [['261204', 9]], { date: TODAY });
   const stop = dayLoads(s, TODAY, TODAY).unassigned[0];
-  assert.ok(stop.doNotLoad.includes('00123: lotto 261204 15 CRT di reso in Resi – quarantena'), stop.doNotLoad.join(' | '));
-  assert.ok(doNotLoadLines(s, stop, TODAY).includes('00123 · LOTTO 261204 · 15 CRT DI RESO · RESI – QUARANTENA'));
+  assert.ok(stop.doNotLoad.includes('00123: lotto 261204 15 CRT di reso (DDT 138) in Cella PROVA'), stop.doNotLoad.join(' | '));
+  assert.ok(doNotLoadLines(s, stop, TODAY).includes('00123 · LOTTO 261204 · 15 CRT DI RESO (DDT 138) · CELLA PROVA'));
   check(s);
 });

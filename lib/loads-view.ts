@@ -5,7 +5,7 @@
  * Calcolo puro: today da fuori, nessuna lettura del server, nessun orologio, nessuno stato modificato.
  * Mai il numero del documento nel piano (lo registra «TeamSystem»); niente temperature.
  */
-import { activeOrder, docReference, RETURN_AREA, type Order, type OrderDocument, type State } from './domain.ts';
+import { activeOrder, docReference, type Order, type OrderDocument, type State } from './domain.ts';
 import { isFailed } from './shipments.ts';
 import { dayLoads, stopKeyOf, type DayLoads, type Stop, type StopStatus, type VehicleLoad } from './day-loads.ts';
 import { palletRule, palletSummaryText, type Pallet } from './pallet-plan.ts';
@@ -265,7 +265,7 @@ export function orderDocLines(state: Pick<State, 'orders'>, stop: Pick<Stop, 'gr
 export const departureTime = (d: Pick<OrderDocument, 'at' | 'load'>) => d.load?.time ?? new Intl.DateTimeFormat('it-IT', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Rome' }).format(new Date(d.at));
 /**
  * «Partito 05:40 · DDT 128»: ora vera della prima partenza del giorno (giro 2, punto 10) e documento. Consegna non riuscita
- * (giro 2, punto 2): «Non consegnato · DDT 130 · merce in Resi – quarantena».
+ * (giro 2, punto 2; giro 3): «Non consegnato · DDT 130 · merce in quarantena».
  */
 export function departedText(state: Pick<State, 'orders'>, stop: Pick<Stop, 'groups'>, day: string): string {
   const ids = new Set(stop.groups.filter(g => g.departed).flatMap(g => g.orderIds));
@@ -275,7 +275,7 @@ export function departedText(state: Pick<State, 'orders'>, stop: Pick<Stop, 'gro
   const pick = [...docs].sort((a, b) => a.d.at.localeCompare(b.d.at));
   const first = (failedOnly ? pick : pick.filter(x => !x.failed))[0] ?? pick[0];
   const doc = first.d.doc?.number ? `${first.d.doc.kind === 'FA' ? 'Fattura accompagnatoria' : 'DDT'} ${first.d.doc.number}` : first.d.reference;
-  if (failedOnly) return `Non consegnato${doc ? ` · ${doc}` : ''} · merce in ${RETURN_AREA}`;
+  if (failedOnly) return `Non consegnato${doc ? ` · ${doc}` : ''} · merce in quarantena`;
   return `Partito ${departureTime(first.d)}${doc ? ` · ${doc}` : ''}`;
 }
 

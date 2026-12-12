@@ -82,6 +82,8 @@ const touch = await button.boundingBox();
 await page.screenshot({ path: `${out}/ordini-390.png` });
 await page.setViewportSize({ width: 1440, height: 900 });
 log(`pulsante «Stampa il carico di oggi» in Ordini (alto ${Math.round(touch.height)} px a 390 px)`);
+// Giro 3: al tocco (telefono, 390 px) il pulsante è alto almeno 44 px.
+assert.ok(touch.height >= 44, `pulsante alto ${touch.height} px a 390 px`);
 
 // Stampa finta.
 await page.evaluate(() => { window.__prints = 0; window.print = () => { window.__prints++; }; });

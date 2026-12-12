@@ -68,12 +68,12 @@ test('punto 17: «Consegna non riuscita» = reso in quarantena, EPAL rientrate e
   rejects(() => act(s, { type: 'order.failedDelivery', orderId: a, n: 1, reason: '', epalBack: true }), 'Motivo: scrivi perché la consegna non è riuscita.');
   rejects(() => act(s, { type: 'order.failedDelivery', orderId: a, n: 2, reason: 'Cliente chiuso (prova)', epalBack: true }), 'Uscita 2 non trovata in questo ordine.');
   s = act(s, { type: 'order.failedDelivery', orderId: a, n: 1, reason: 'Cliente chiuso (prova)', epalBack: true });
-  const back = s.lots.filter(l => l.area === 'Resi – quarantena');
-  assert.deepEqual(back.map(l => [l.code, l.quantity, l.blocked, l.returnRef]), [['261204', 20, 20, 'DDT 128 del 11/12/2026'.replace('128', '180')], ['261205', 10, 10, 'DDT 180 del 11/12/2026']]);
+  const back = s.lots.filter(l => l.returnRef);
+  assert.deepEqual(back.map(l => [l.code, l.area, l.quantity, l.blocked, l.returnRef]), [['261204', 'Cella PROVA', 20, 20, 'DDT 180 del 11/12/2026'], ['261205', 'Cella PROVA', 10, 10, 'DDT 180 del 11/12/2026']]);
   assert.equal(s.epal![c.id].balance, 5, 'EPAL rientrate');
   assert.equal(s.tsFixes!.at(-1)!.kind, 'non-riuscita');
   assert.equal(s.tsFixes!.at(-1)!.text, 'Consegna non riuscita (DDT 180 del 11/12/2026): fai la nota di credito o annulla il documento in TeamSystem.');
-  assert.equal(s.audit.at(-1)!.detail, 'Ordine Market PROVA Bianchi: consegna non riuscita dell’uscita 1 (DDT 180 del 11/12/2026). Motivo: Cliente chiuso (prova). Merce tornata in Resi – quarantena, bloccata: 00123 lotto 261204 × 20; 00123 lotto 261205 × 10. EPAL tornate come prima della partenza: consegnate 1, rese 0 (saldo Market PROVA Bianchi 6 → 5). Da fare in TeamSystem: nota di credito o annullamento del documento.');
+  assert.equal(s.audit.at(-1)!.detail, 'Ordine Market PROVA Bianchi: consegna non riuscita dell’uscita 1 (DDT 180 del 11/12/2026). Motivo: Cliente chiuso (prova). Merce tornata in quarantena, bloccata, nell’area del lotto: 00123 lotto 261204 × 20 in Cella PROVA; 00123 lotto 261205 × 10 in Cella PROVA. EPAL tornate come prima della partenza: consegnate 1, rese 0 (saldo Market PROVA Bianchi 6 → 5). Da fare in TeamSystem: nota di credito o annullamento del documento.');
   rejects(() => act(s, { type: 'order.failedDelivery', orderId: a, n: 1, reason: 'Di nuovo (prova)' }), 'La consegna non riuscita dell’uscita 1 è già registrata.');
   validateState(s); check(s);
 });

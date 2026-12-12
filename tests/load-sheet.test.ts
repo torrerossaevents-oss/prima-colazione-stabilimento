@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { dayLoads } from '../lib/day-loads.ts';
 import { configuredPlan, itemsOfOrder } from '../lib/pallet-config.ts';
 import {
-  FINAL_MM, FIXED_MM, HEAD_FIRST_MM, TABLE_HEAD_MM, ncMm, ncRowMm, LOAD_COL, LOAD_TOTAL_CHARS, LOAD_FREE_MM, PAGE_MM, adminCustomerText, adminList, carichiDocs, doNotLoadLines, jobOrderIds, jobPlans, loadRowLayout, loadSheet, loadSheetPages,
+  FINAL_MM, FIXED_MM, HEAD_FIRST_MM, TABLE_HEAD_MM, LOAD_ROW_MM, LOAD_ROW_LONG_MM, loadNameLines, loadRowMm, ncMm, ncRowMm, LOAD_COL, LOAD_TOTAL_CHARS, LOAD_FREE_MM, PAGE_MM, adminCustomerText, adminList, carichiDocs, doNotLoadLines, jobOrderIds, jobPlans, loadRowLayout, loadSheet, loadSheetPages,
   loadTotalText, placardKindText, placardNumberFit, placardsOf, sheetsCount, stopPallets, vehicleSheet, type LoadPage,
 } from '../lib/load-sheet.ts';
 import { act, base, emitted, lastOrder, lotId, newOrder, order, prepare, send, TODAY, vehicleId } from './helpers/carichi-prova.ts';
@@ -127,7 +127,7 @@ test('giro 2, punto 3: NON CARICARE di un reso con area lunga va a capo e la pag
   s = newOrder(s, '8101', [['261204', 20]], { date: TODAY });
   const stop = dayLoads(s, TODAY, TODAY).unassigned[0];
   const nc = doNotLoadLines(s, stop, TODAY);
-  assert.deepEqual(nc, ['00123 · LOTTO 261204 · 20 CRT DI RESO · RESI – QUARANTENA', '00123 · LOTTO 261211 · 5 CRT BLOCCATI · CELLA PROVA LUNGA DI FONDO VICINO ALLA PORTA']);
+  assert.deepEqual(nc, ['00123 · LOTTO 261204 · 20 CRT DI RESO (DDT 130 DEL 11/12/2026, MARKET PROVA BI…) · CELLA PROVA', '00123 · LOTTO 261211 · 5 CRT BLOCCATI · CELLA PROVA LUNGA DI FONDO VICINO ALLA PORTA']);
   // La seconda riga non sta in una riga da 8 mm a 16 pt: il riquadro è più alto di 10 + 8 × 2.
   assert.ok(ncRowMm(nc[1]) > 8, `riga lunga ${ncRowMm(nc[1])} mm`);
   assert.equal(ncMm(nc), 10 + ncRowMm(nc[0]) + ncRowMm(nc[1]));
@@ -249,4 +249,20 @@ test('testo grande: mai sotto i minimi del design (codice 16, lotto 18, cartoni 
   assert.equal(placardNumberFit('3 DI 3').pt, 110);
   assert.ok(placardNumberFit('12 DI 14').pt >= 72 && placardNumberFit('99 DI 99').pt >= 72);
   for (const r of [l, short]) for (const x of [r.code, r.lot, r.cartons]) assert.ok(x.pt >= 14);
+});
+
+test('giro 3: il nome lungo dell’articolo va a capo su 2 righe e la riga è più alta (24 mm), la pagina lo conta', () => {
+  assert.equal(loadNameLines('Plumcake'), 1);
+  assert.equal(loadNameLines('Cornetto vuoto PROVA'), 2);
+  assert.equal(loadRowMm({ name: 'Plumcake' }), LOAD_ROW_MM);
+  assert.equal(loadRowMm({ name: 'Cornetto vuoto PROVA' }), LOAD_ROW_LONG_MM);
+  assert.equal(loadRowMm({}), LOAD_ROW_MM);
+  const short = loadSheetPages({ blocks: [{ rows: [{ name: 'Plumcake' }, { name: 'Plumcake' }] }], nc: [] });
+  const long = loadSheetPages({ blocks: [{ rows: [{ name: 'Cornetto vuoto PROVA' }, { name: 'Plumcake' }] }], nc: [] });
+  assert.equal(long[0].heightMm - short[0].heightMm, LOAD_ROW_LONG_MM - LOAD_ROW_MM);
+  let s = base();
+  s = newOrder(s, '8101', [['261204', 20]], { date: TODAY });
+  const sheet = loadSheet(s, dayLoads(s, TODAY, TODAY).unassigned[0], TODAY);
+  assert.equal(sheet.blocks[0].rows[0].name, 'Cornetto vuoto PROVA');
+  pageOk(sheet.pages, 'nome lungo');
 });

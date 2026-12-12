@@ -12,6 +12,9 @@ import { departedDocs, lastStopOf } from './shipments.ts';
 import { tsState, type TsState } from './ts-flow.ts';
 
 /** 'non-parte': mezzo con l'ATP scaduto o senza scadenza; 'troppo-pieno': più pedane dei posti (la partenza resta possibile). */
+/** Riferimento di un reso accorciato per NON CARICARE (giro 3): al massimo 40 caratteri. */
+export function shortRef(ref: string): string { const t = ref.trim(); return t.length > 40 ? `${t.slice(0, 39)}…` : t; }
+
 export type StopStatus = 'partito' | 'non-parte' | 'troppo-pieno' | 'da-controllare' | 'pronto' | 'da-preparare';
 /** Un documento della fermata: con il rif. ordine del cliente un gruppo per ordine, gli altri ordini insieme. */
 export type StopGroup = { orderIds: string[]; customerRef?: string; departed: boolean; plan: PalletPlan; stale: string[];
@@ -120,14 +123,15 @@ export function dayLoads(state: State, day: string, today: string, opts: { super
       ? prepared.reduce((t, x) => t + (x.prepared?.pallets ?? 0), 0) + departedPallets.reduce<number>((t, p) => t + (p ?? 0), 0) : undefined;
     const cartons = groups.reduce((t, g) => t + g.plan.cartons, 0);
     const stopWarnings: string[] = []; const doNotLoad: string[] = [];
-    // NON CARICARE: lotti degli stessi articoli in giacenza, bloccati o scaduti il giorno del carico. Giro 2 (punto 12):
+    // NON CARICARE: lotti degli stessi articoli in giacenza, bloccati o scaduti il giorno del carico; un reso dice anche il
+    // suo riferimento (giro 3: il reso sta nell'area del lotto, accanto alla merce buona). Giro 2 (punto 12):
     // solo per quello che resta da caricare (una fermata già partita non ripete l'allarme), una frase per articolo.
     const productIds = new Set(groups.filter(g => !g.departed).flatMap(g => g.plan.pallets.flatMap(p => p.rows.map(r => r.productId))));
     const badByProduct = new Map<string, string[]>();
     for (const l of state.lots) {
       if (!productIds.has(l.productId) || l.quantity <= 0 || !(l.blocked > 0 || (l.expiry && l.expiry < day))) continue;
       const p = products.get(l.productId);
-      const part = l.expiry && l.expiry < day ? `lotto ${l.code} SCADUTO in ${l.area}` : `lotto ${l.code} ${l.blocked} ${p?.unit ?? ''} ${l.returnRef ? 'di reso' : 'bloccati'} in ${l.area}`.replace('  ', ' ');
+      const part = l.expiry && l.expiry < day ? `lotto ${l.code} SCADUTO in ${l.area}` : `lotto ${l.code} ${l.blocked} ${p?.unit ?? ''} ${l.returnRef ? `di reso (${shortRef(l.returnRef)})` : 'bloccati'} in ${l.area}`.replace('  ', ' ');
       const list = badByProduct.get(l.productId) ?? []; list.push(part); badByProduct.set(l.productId, list);
     }
     const bad = [...badByProduct].map(([id, parts]) => `${products.get(id)?.code ?? 'articolo'}: ${parts.join('; ')}`);
