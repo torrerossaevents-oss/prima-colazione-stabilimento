@@ -5,10 +5,12 @@
  * Columns: kB/parseValidateMs/applyActionMs = everything in one JSON row (before);
  * hotKB/hotApplyMs = hot state after partition (after). Synthetic rhythm, not real data.
  */
+import { pathToFileURL } from 'node:url';
 import { addDays, applyAction, initialState, validateState, type State } from '../lib/domain.ts';
 import { partition } from '../lib/archive.ts';
 
-function synthetic(days:number):State{
+/** Stato fittizio di `days` giorni (anche per scripts/bench-version-row.ts, G2-2). */
+export function synthetic(days:number):State{
  const state=initialState();
  for(let p=0;p<350;p++)state.products.push({id:`p${p}`,code:`PRV${String(p).padStart(5,'0')}`,name:`Articolo fittizio ${p} 12 x 50 g`,kind:p%3===0?'raw':'finished',unit:'CRT',unitsPerBox:1,minStock:10,category:'Prova',priceGelCor:1.5,priceGelitria:null,priceDistribution:2.25});
  let a=0;
@@ -22,6 +24,8 @@ function synthetic(days:number):State{
  return state;
 }
 const time=(fn:()=>void,runs=3)=>{let best=Infinity;for(let i=0;i<runs;i++){const t=performance.now();fn();best=Math.min(best,performance.now()-t);}return best;};
+// La tabella si stampa solo eseguendo questo file; importandolo si usa solo synthetic.
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
 const rows=[];
 for(const days of [5,30,90,180,365]){
  const state=synthetic(days);const payload=JSON.stringify(state);
@@ -32,3 +36,4 @@ for(const days of [5,30,90,180,365]){
  rows.push({days,lots:state.lots.length,orders:state.orders.length,sessions:state.sessions.length,audit:state.audit.length,kB:Math.round(payload.length/1024),overLimit:payload.length>2_000_000,parseValidateMs:+parseValidate.toFixed(1),applyActionMs:+act.toFixed(1),hotKB:Math.round(hot.length/1024),archivedRows:split.rows.length+split.audit.length,hotApplyMs:+hotApply.toFixed(1)});
 }
 console.table(rows);
+}

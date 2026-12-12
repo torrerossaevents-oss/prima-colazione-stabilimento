@@ -1215,9 +1215,16 @@ log('pulsante della linea: lavorazione chiusa dal contapezzi, carico automatico,
   log('codice del foglio: righe arrivate dopo la stampa mostrate, pronto come da foglio con il motivo «dopo»');
 }
 
+// G2-2: un dispositivo attivo durante la prova, così Configurazione leggerebbe /api/workspace/live fuori dalla prova
+// (controllo dopo l'uscita): il contatore delle letture dal vivo della prova può scattare.
+const liveDevice = await (await fetch(base + '/api/devices', { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ op: 'create', name: 'PC prova G2-2' }) })).json();
+assert.ok(liveDevice.token, 'dispositivo di prova creato');
+await page.reload(); await page.getByText('Archivio connesso').first().waitFor();
 // Trial mode: sample week, simulated counter, close without stock change, nothing sent to the server.
 const versionBefore = (await api()).version; let trialPosts = 0;
 const countPosts = r => { if (r.method() === 'POST' && r.url().includes('/api/')) trialPosts++; }; page.on('request', countPosts);
+// G2-2: in prova nemmeno le letture dal vivo del ponte.
+let trialLive = 0; const countLive = r => { if (new URL(r.url()).pathname === '/api/workspace/live') trialLive++; }; page.on('request', countLive);
 await page.getByRole('button', { name: 'Modalità prova' }).click(); await page.getByText('Prova della linea').waitFor();
 const cartons = async () => Number((await page.locator('.counter-number').innerText()).match(/\d+/)[0]);
 const startCount = await cartons();
@@ -1247,10 +1254,20 @@ await page.waitForTimeout(300);
 assert.match(againMessage, /già il foglio mandato in stampa/);
 assert.equal(await page.evaluate(() => window.__prints), 1, 'annullando la ristampa non si stampa niente');
 log('modalità prova: fogli di oggi, domani e senza data stampati, ristampa solo su richiesta');
+await page.evaluate(() => { location.hash = '#settings'; }); await page.locator('.trial-card').waitFor(); await page.waitForTimeout(7_000);
+page.off('request', countLive);
+assert.equal(trialLive, 0, 'nessuna lettura dal vivo (/api/workspace/live) durante la prova, anche in Configurazione con un dispositivo attivo');
 await page.getByRole('button', { name: 'Esci dalla prova' }).first().click(); await page.getByText('Archivio connesso').first().waitFor();
 page.off('request', countPosts);
 assert.equal(trialPosts, 0, 'nessuna scrittura verso il server durante la prova'); assert.equal((await api()).version, versionBefore);
-log('modalità prova: settimana di esempio, contatore simulato, chiusura, storico di ieri, nessun dato inviato');
+let outLive = 0; const countOut = r => { if (new URL(r.url()).pathname === '/api/workspace/live') outLive++; }; page.on('request', countOut);
+await page.goto(base + '/#settings'); await page.reload(); await page.locator('.trial-card').waitFor();
+for (let i = 0; i < 40 && outLive === 0; i++) await page.waitForTimeout(250);
+page.off('request', countOut);
+assert.ok(outLive > 0, 'fuori prova la stessa Configurazione legge /api/workspace/live: il contatore della prova poteva scattare');
+await fetch(base + '/api/devices', { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ op: 'revoke', id: liveDevice.device.id }) });
+await page.reload(); await page.getByText('Archivio connesso').first().waitFor();
+log('modalità prova: settimana di esempio, contatore simulato, chiusura, storico di ieri, nessun dato inviato; nessuna lettura dal vivo in prova, anche in Configurazione con un dispositivo attivo (fuori prova sì)');
 
 // Typography rule and layout at three widths.
 const sizes = { telefono: { width: 390, height: 844 }, tablet: { width: 820, height: 1180 }, desktop: { width: 1440, height: 900 } };
