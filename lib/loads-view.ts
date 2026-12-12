@@ -172,26 +172,60 @@ export const orderIdsAt = (draft: PlanDraft, key: string): string[] => [...(find
 /**
  * Giro 4 (punto 9), ricontrollo: ordini spostati fra due bozze (per esempio il piano letto quando si è cominciato a
  * modificare e quello salvato intanto da un'altra postazione): entrati o usciti dal giorno, su un'altra colonna (mezzo, da
- * assegnare, ritiro) oppure, su un mezzo, in un ordine diverso rispetto a un altro cliente rimasto sullo stesso mezzo.
- * Chi cambia solo numero perché un altro è uscito o entrato (scivolato) non è spostato. place: «Furgone PROVA 1 · fermata 2».
+ * assegnare, ritiro) oppure, su un mezzo, fuori dall'ordine. Chi cambia solo numero perché un altro è uscito o entrato
+ * (scivolato) non è spostato. place: «Furgone PROVA 1 · fermata 2».
+ * Giro 6: sullo stesso mezzo è spostato solo chi resta fuori dalla sequenza più lunga di clienti rimasti in ordine (fra quelli
+ * che stanno su quel mezzo in tutte e due le bozze). Chi porta il Bar in fondo sposta il Bar, non l'Hotel e il Bistrot che
+ * gli passano davanti. A parità (uno scambio fra due vicini) resta ferma la sequenza con i clienti che venivano prima:
+ * è spostato quello che è salito.
  */
 export type PlanChange = { orderId: string; from?: { vehicleId?: string; pickup?: true; position: number }; to?: { vehicleId?: string; pickup?: true; position: number } };
 export function planChanges(before: PlanDraft, after: PlanDraft): PlanChange[] {
-  const where = (d: PlanDraft) => new Map(d.stops.flatMap(s => s.orderIds.map(id => [id, { ...(s.vehicleId ? { vehicleId: s.vehicleId } : {}), ...(s.pickup ? { pickup: true as const } : {}), position: s.position }] as const)));
-  const a = where(before); const b = where(after); const out: PlanChange[] = [];
+  const a = placesOf(before); const b = placesOf(after); const out: PlanChange[] = [];
   const ids = [...new Set([...a.keys(), ...b.keys()])];
+  const kept = inOrder(a, b);
   for (const id of ids) {
     const x = a.get(id); const y = b.get(id);
-    let moved = !x || !y || column(x) !== column(y);
-    if (!moved && x!.vehicleId) {
-      // Sullo stesso mezzo: spostato se l'ordine rispetto a un altro cliente rimasto su quel mezzo è cambiato.
-      for (const other of ids) {
-        const ox = a.get(other); const oy = b.get(other);
-        if (other === id || !ox || !oy || column(ox) !== column(x!) || column(oy) !== column(y!)) continue;
-        if (Math.sign(x!.position - ox.position) !== Math.sign(y!.position - oy.position)) { moved = true; break; }
-      }
-    }
+    const moved = !x || !y || column(x) !== column(y) || Boolean(x.vehicleId && !kept.has(id));
     if (moved) out.push({ orderId: id, ...(x ? { from: x } : {}), ...(y ? { to: y } : {}) });
+  }
+  return out;
+}
+type Place = NonNullable<PlanChange['from']>;
+const placesOf = (d: PlanDraft) => new Map(d.stops.flatMap(s => s.orderIds.map(id => [id, { ...(s.vehicleId ? { vehicleId: s.vehicleId } : {}), ...(s.pickup ? { pickup: true as const } : {}), position: s.position }] as const)));
+/**
+ * Giro 6: per ogni mezzo, i clienti che ci stanno prima e dopo e che formano la sequenza più lunga rimasta in ordine
+ * (posizione di prima e di dopo che crescono insieme; gli ordini della stessa fermata hanno la stessa posizione). Fra più
+ * sequenze lunghe uguali vale quella che comincia prima nel piano di prima, poi così via: sempre la stessa risposta.
+ */
+function inOrder(a: Map<string, Place>, b: Map<string, Place>): Set<string> {
+  const kept = new Set<string>(); const byVehicle = new Map<string, { id: string; x: number; y: number }[]>();
+  for (const [id, x] of a) {
+    const y = b.get(id); if (!x.vehicleId || !y || column(x) !== column(y)) continue;
+    const list = byVehicle.get(x.vehicleId) ?? []; list.push({ id, x: x.position, y: y.position }); byVehicle.set(x.vehicleId, list);
+  }
+  for (const list of byVehicle.values()) {
+    list.sort((p, q) => p.x - q.x || p.y - q.y || (p.id < q.id ? -1 : p.id > q.id ? 1 : 0));
+    // longest[i]: la sequenza in ordine più lunga che comincia da i.
+    const longest = list.map(() => 1);
+    for (let i = list.length - 1; i >= 0; i--) for (let j = i + 1; j < list.length; j++) if (list[j].y >= list[i].y) longest[i] = Math.max(longest[i], longest[j] + 1);
+    let need = Math.max(0, ...longest); let last = -Infinity;
+    for (let i = 0; i < list.length && need > 0; i++) if (longest[i] === need && list[i].y >= last) { kept.add(list[i].id); last = list[i].y; need--; }
+  }
+  return kept;
+}
+/** Ricontrollo del giro 4: spostati rispetto a un qualsiasi altro cliente dello stesso mezzo (per i clienti toccati da me). */
+function movedAgainstAny(before: PlanDraft, after: PlanDraft, ids: string[]): Set<string> {
+  const a = placesOf(before); const b = placesOf(after); const out = new Set<string>();
+  for (const id of ids) {
+    const x = a.get(id); const y = b.get(id);
+    if (!x || !y || column(x) !== column(y)) { if (x || y) out.add(id); continue; }
+    if (!x.vehicleId) continue;
+    for (const [other, ox] of a) {
+      const oy = b.get(other);
+      if (other === id || !oy || column(ox) !== column(x) || column(oy) !== column(y)) continue;
+      if (Math.sign(x.position - ox.position) !== Math.sign(y.position - oy.position)) { out.add(id); break; }
+    }
   }
   return out;
 }
@@ -203,11 +237,15 @@ export function planChanges(before: PlanDraft, after: PlanDraft): PlanChange[] {
  * Ognuno va nella colonna della tua bozza, subito dopo il cliente che lo precede nella tua bozza (se è ancora su quella
  * colonna), altrimenti in testa. Gli altri clienti restano dove li ha messi l'altra postazione: cambia al massimo il numero
  * della fermata, per fare posto ai tuoi. Un cliente spostato da tutte e due resta come l'ha messo l'altra (both).
+ * Giro 6: per l'altra postazione vale planChanges (sequenza più lunga in ordine): un cliente che lei ha solo fatto scivolare
+ * resta tuo. Per te contano i clienti toccati che hanno cambiato ordine rispetto a un qualsiasi altro cliente del mezzo:
+ * sai già chi hai spostato tu, e anche un vicino che hai toccato tiene il posto che gli hai dato.
  */
 export function rebaseDraft(start: PlanDraft, mine: PlanDraft, current: PlanDraft, touched: Iterable<string>): { draft: PlanDraft; own: string[]; both: string[] } {
-  const minePlan = new Set(planChanges(start, mine).map(c => c.orderId));
+  const touchedIds = [...new Set(touched)];
+  const minePlan = movedAgainstAny(start, mine, touchedIds);
   const otherPlan = new Set(planChanges(start, current).map(c => c.orderId));
-  const candidates = [...new Set(touched)].filter(id => minePlan.has(id));
+  const candidates = touchedIds.filter(id => minePlan.has(id));
   const both = candidates.filter(id => otherPlan.has(id)); const own = candidates.filter(id => !otherPlan.has(id));
   if (!own.length) return { draft: current, own, both };
   const ownSet = new Set(own);

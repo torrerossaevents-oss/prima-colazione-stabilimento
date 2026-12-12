@@ -257,6 +257,22 @@ await page.locator('.loads-draftbar').waitFor({ state: 'detached' });
 assert.deepEqual(await t1.locator('.stop-name').allInnerTexts(), ['Forno Verdi PROVA', 'Market Bianchi PROVA']);
 log('conflitto: «Ricarica il piano» lascia la bozza e mostra il piano dell’archivio');
 
+// 6c. Giro 6: tutte e due le postazioni fanno lo stesso cambio (Market prima del Forno). La barra elenca il solo Market, con
+// «l’avevi spostato anche tu»; «Salva il piano» non manda niente e lo dice, invece di chiudere la bozza in silenzio.
+await t1.locator('.stop', { hasText: 'Market Bianchi PROVA' }).getByRole('button', { name: 'Consegna prima' }).click();
+await post({ type: 'load.plan', day: romeToday, entries: [{ orderId: id('9101'), vehicleId: van1, stop: 1 }, { orderId: id('9103'), vehicleId: van1, stop: 2 }] });
+await page.getByRole('button', { name: 'Aggiorna dati' }).click().catch(() => page.evaluate(() => window.dispatchEvent(new Event('online'))));
+await page.locator('.loads-conflict').waitFor({ timeout: 20_000 });
+assert.deepEqual(await page.locator('.loads-conflict-list li').allInnerTexts(), ['Market Bianchi PROVA: Furgone PROVA 1 · fermata 2 → Furgone PROVA 1 · fermata 1 (l’avevi spostato anche tu: resta così)'], 'solo il Market, non il Forno scivolato');
+const beforeNothing = posts.length;
+await page.getByRole('button', { name: 'Salva il piano' }).click();
+await page.locator('.loads-draftbar').waitFor({ state: 'detached' });
+await page.locator('.toast', { hasText: 'Niente da salvare: le tue modifiche coincidono con il piano di adesso.' }).waitFor();
+assert.equal(posts.length, beforeNothing, 'nessuna POST');
+await shot('carichi-niente-da-salvare-1440');
+assert.deepEqual(await t1.locator('.stop-name').allInnerTexts(), ['Market Bianchi PROVA', 'Forno Verdi PROVA']);
+log('conflitto con lo stesso cambio: barra con il solo Market, «Niente da salvare» e nessuna POST');
+
 // 7. Documento emesso: «Registra la partenza» solo allora; il laboratorio non vede «Passa a TeamSystem» (lo dice la prova di lib).
 s = await stateOf();
 await post({ type: 'ts.send', groups: [{ orderIds: [id('9102')], kind: 'DDT' }] });

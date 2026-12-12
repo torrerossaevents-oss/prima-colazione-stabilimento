@@ -128,7 +128,7 @@ test('giro 3: «Sposta» porta il reso buono sulla merce buona, anche nella stes
   // Giro 4: il rilascio è «Esito del reso» (lot.returnRelease), solo amministrazione.
   s = act(s, { type: 'lot.returnRelease', lotId: ret.id, quantity: 4, area: 'Cella PROVA', reason: 'Controllato, integro (prova)', responsible: 'Qualità PROVA' });
   assert.deepEqual(rows(s, '261204'), [['Cella PROVA', 204, 0, null], ['Cella PROVA', 6, 6, 'Banco PROVA']]);
-  assert.match(s.audit.at(-1)!.detail, /^Esito reso: rientro in cella\. 4 CRT · 00123 · lotto 261204 da Cella PROVA a Cella PROVA, ora libero\. Reso: Banco PROVA\./);
+  assert.match(s.audit.at(-1)!.detail, /^Esito del reso: rientro in cella\. 4 CRT · 00123 · lotto 261204 da Cella PROVA a Cella PROVA, ora libero\. Reso: Banco PROVA\./);
   s = act(s, { type: 'lot.scrap', lotId: ret.id, quantity: 6, fromBlocked: true, reason: 'Rotto (prova)', responsible: 'Qualità PROVA' });
   assert.deepEqual(rows(s, '261204'), [['Cella PROVA', 204, 0, null], ['Cella PROVA', 0, 0, 'Banco PROVA']]);
   check(s);

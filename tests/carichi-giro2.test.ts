@@ -42,7 +42,7 @@ test('punto 4: il reso resta bloccato; il rientro vuole motivo e responsabile e 
   s = act(s, { type: 'lot.returnRelease', lotId: ret.id, quantity: 4, area: 'Cella PROVA', reason: 'Controllato, integro (prova)', responsible: 'Qualità PROVA' });
   const rows = s.lots.filter(l => l.code === '261299').map(l => [l.area, l.quantity, l.blocked, l.returnRef ?? null]);
   assert.deepEqual(rows, [['Cella PROVA', 6, 6, 'Banco PROVA'], ['Cella PROVA', 4, 0, null]]);
-  assert.match(s.audit.at(-1)!.detail, /^Esito reso: rientro in cella\. 4 CRT · 00123 · lotto 261299 da Cella PROVA a Cella PROVA, ora libero\. Reso: Banco PROVA\. Motivo: Controllato, integro \(prova\)\. Responsabile: Qualità PROVA\./);
+  assert.match(s.audit.at(-1)!.detail, /^Esito del reso: rientro in cella\. 4 CRT · 00123 · lotto 261299 da Cella PROVA a Cella PROVA, ora libero\. Reso: Banco PROVA\. Motivo: Controllato, integro \(prova\)\. Responsabile: Qualità PROVA\./);
   check(s);
 });
 

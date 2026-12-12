@@ -37,6 +37,8 @@ type Props = {
   onDirty: (dirty: boolean) => void;
   /** Testata con i numeri della bozza (null = senza bozza: vale quella calcolata dall'archivio). */
   onHeading?: (text: string | null) => void;
+  /** Avviso breve della pagina (giro 6: «Niente da salvare» dopo un conflitto). */
+  onNotice?: (text: string) => void;
 };
 
 const n = (v: number) => new Intl.NumberFormat('it-IT').format(v);
@@ -96,7 +98,7 @@ const idSet = (key: string) => new Set(key ? key.split(',') : []);
 
 type DayProps = Props & { edit: Kept | null; setEdit: (k: Kept | null) => void; dirty: boolean; changeDay: (day: string) => void };
 
-function LoadsDay({ state, today, day, can, isAdmin, disabled, busy, trial, version, onAction, onOpen, onPrint, onTs, onGoOrders, onCalendar, superseded, onHeading, edit, setEdit, dirty, changeDay }: DayProps) {
+function LoadsDay({ state, today, day, can, isAdmin, disabled, busy, trial, version, onAction, onOpen, onPrint, onTs, onGoOrders, onCalendar, superseded, onHeading, onNotice, edit, setEdit, dirty, changeDay }: DayProps) {
   const supersededKey = state.orders.filter(o => activeOrder(o) && superseded(o.id)).map(o => o.id).join(',');
   const loads = useMemo(() => dayLoads(state, day, today, { superseded: idSet(supersededKey) }), [state, day, today, supersededKey]);
   const base = useMemo(() => draftFromLoads(loads), [loads]);
@@ -130,7 +132,9 @@ function LoadsDay({ state, today, day, can, isAdmin, disabled, busy, trial, vers
     if (!edit || saving) return;
     // Con il piano cambiato da un'altra postazione si salvano solo i clienti spostati da te: gli altri restano dove li ha messi lei.
     const { entries, clear } = rebased ? draftEntries(rebased.draft, base, state.orders) : draftEntries(edit.draft, edit.base, state.orders);
-    if (!entries.length && !clear.length) { setEdit(null); return; }
+    // Giro 6: dopo un conflitto può non restare niente di tuo (stesso cambio dell'altra, o cliente rimesso a posto): non si
+    // manda niente, nemmeno i numeri di fermata rifatti sulle colonne dell'altra (buchi lasciati da lei), e lo si dice.
+    if ((rebased && !rebased.own.length) || (!entries.length && !clear.length)) { if (rebased) onNotice?.('Niente da salvare: le tue modifiche coincidono con il piano di adesso.'); setEdit(null); return; }
     setSaving(true);
     const ok = await onAction({ type: 'load.plan', day, entries, ...(clear.length ? { clear } : {}) }, 'Piano di carico salvato');
     setSaving(false);
