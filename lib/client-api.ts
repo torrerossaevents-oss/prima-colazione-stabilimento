@@ -13,14 +13,22 @@ export const SENDING_GRACE_MS = 30_000;
 export class TimeoutError extends Error {}
 export class UncertainResponseError extends Error {}
 
+/**
+ * fetch con un tempo massimo: alla scadenza TimeoutError. Con init.signal (G2-2) chi chiama può fermare la richiesta:
+ * l'abort ferma anche il controllo interno e arriva l'AbortError di fetch, non TimeoutError. Senza signal come prima.
+ */
 export async function request(url: string, init: RequestInit = {}, timeoutMs = 15_000): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const outer = init.signal ?? null;
+  const stop = () => controller.abort();
+  if (outer) { if (outer.aborted) controller.abort(); else outer.addEventListener('abort', stop); }
   try { return await fetch(url, { cache: 'no-store', ...init, signal: controller.signal }); }
   catch (error) {
+    if (outer?.aborted) throw error;
     if (controller.signal.aborted) throw new TimeoutError(`Nessuna risposta dal server entro ${Math.round(timeoutMs / 1000)} secondi.`);
     throw error;
-  } finally { clearTimeout(timer); }
+  } finally { clearTimeout(timer); outer?.removeEventListener('abort', stop); }
 }
 
 /**
