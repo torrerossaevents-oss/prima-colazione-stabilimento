@@ -591,6 +591,128 @@ try {
   }
   assert.deepEqual(flashes, { a: 0, b: 0, c: 0, d: 0 }, 'nessun lampo dell’avviso d’aggancio durante le chiusure dal pulsante');
   assert.deepEqual(errors.filter(e => !/Failed to load resource|net::/.test(e)), [], 'nessun errore nella pagina');
+  // G2-2, avviso d'aggancio con il segnale di versione acceso (D3, D4). Pagina nuova; /live dal server vero
+  // (route.fetch), con version e appVersion veri: la prova cambia solo serverTime e live (vshape, vshift). Prima di ogni
+  // caso «Aggiorna» e una lettura /live con la versione, così D3 è acceso e la lettura dei 2 minuti non cade nella prova.
+  // Le GET /api/workspace si contano senza /live e /receipt. Tetto dell'attesa: ALERT_LIMITS.rereadMaxMs, 10 s.
+  if (!onlyFlashes) {
+    const REREAD_MAX = 10_000;
+    const vp = await (await browser.newContext({ viewport: { width: 1180, height: 820 }, hasTouch: true })).newPage();
+    const vErrors = []; vp.on('pageerror', e => vErrors.push(e.message)); vp.on('console', m => { if (m.type() === 'error') vErrors.push(m.text()); });
+    const idle = () => ({ sessionId: null, hookedAt: null, cartonsChangedAt: iso(Date.now() - 3_600_000) });
+    let vshape = idle; let vshift = 0; const vreads = [];
+    await vp.route('**/api/workspace/live', async r => {
+      const res = await r.fetch(); const body = await res.json();
+      const now = Date.now() + vshift;
+      body.serverTime = iso(now);
+      body.live = { lastSeenAt: iso(now - 1_000), at: iso(now - 1_000), plcReachable: true, sessionId: null, cartons: 0, queueLength: 0, bridgeVersion: '1.4.6', printer: null, hookedAt: null, cartonsChangedAt: null, ...vshape(now) };
+      vreads.push({ at: Date.now(), version: body.version, sessionId: body.live.sessionId });
+      return r.fulfill({ status: res.status(), json: body });
+    });
+    const wsGet = u => u.pathname === '/api/workspace';
+    const vgets = []; vp.on('request', r => { if (r.method() === 'GET' && wsGet(new URL(r.url()))) vgets.push(Date.now()); });
+    const vReadAt = async (pred, ms) => { const end = Date.now() + ms; for (;;) { const x = vreads.find(pred); if (x) return x.at; assert.ok(Date.now() < end, 'lettura dal vivo attesa'); await vp.waitForTimeout(50); } };
+    const vfresh = async () => {
+      await Promise.all([vp.waitForResponse(r => r.request().method() === 'GET' && wsGet(new URL(r.url()))), vp.getByRole('button', { name: 'Aggiorna' }).click()]);
+      const t = Date.now(); await vReadAt(x => x.at > t && Number.isInteger(x.version), 12_000);
+    };
+    const vbanner = vp.getByRole('alert', { name: 'Avvisi della linea' });
+    const vhook = tone => vbanner.locator(`.line-alert.${tone}`).filter({ hasText: HOOK });
+    const vgreen = vbanner.locator('.line-alert.green').filter({ hasText: GREEN });
+    // Prima comparsa dell'avviso d'aggancio nel banner (anche un lampo); la riga del conteggio (.ipad-live) resta fuori.
+    const vwatch = () => vp.evaluate(text => {
+      const shown = () => [...document.querySelectorAll('.line-alert')].some(e => e.textContent.includes(text));
+      window.__vObs?.disconnect(); window.__vHook = shown() ? Date.now() : null;
+      window.__vObs = new MutationObserver(() => { if (window.__vHook === null && shown()) window.__vHook = Date.now(); });
+      window.__vObs.observe(document.body, { childList: true, subtree: true, characterData: true });
+    }, HOOK);
+    const vHookAt = () => vp.evaluate(() => window.__vHook);
+    const startRun = async ident => { await post({ type: 'production.start', code, operator: 'Operatore prova', ident, counting: 'device' }); return (await api()).state.sessions.find(s => s.status === 'active'); };
+    const closeByHand = r => post({ type: 'production.close', sessionId: r.id, override: 'Prova G2-2', cartons: 0 });
+    // Il ponte aggancia r e lo segue da più del tetto, poi «Aggiorna» e una lettura con la versione.
+    const hookFor = async r => {
+      const at = Date.now(); vshape = () => ({ sessionId: r.id, cartons: 1, hookedAt: iso(at), cartonsChangedAt: iso(at) });
+      await vgreen.waitFor({ timeout: 8_000 });
+      await vp.waitForTimeout(REREAD_MAX + 1_000);
+      await vfresh();
+    };
+
+    // (a) Il ponte aggancia A con D3 già acceso; A chiusa a mano e B avviata dall'API, il ponte resta su A: l'avviso
+    //     d'aggancio compare ambra appena la pagina ha B (entro 20 s dall'avvio) e diventa rosso a 30 s.
+    const runA = await startRun('9/a');
+    await vp.goto(base + '/linea'); await vp.locator('.ipad-run-head').filter({ hasText: '9/a' }).waitFor();
+    await vfresh();
+    await hookFor(runA);
+    await closeByHand(runA); const runB = await startRun('9/b'); const startedB = Date.now();
+    await vp.locator('.ipad-run-head').filter({ hasText: '9/b' }).waitFor({ timeout: 20_000 });
+    const hasB = Date.now();
+    await vhook('amber').waitFor({ timeout: 1_500 });
+    const amberB = Date.now();
+    assert.ok(amberB - startedB <= 20_000, `(a) avviso d’aggancio ${amberB - startedB} ms dopo l’avvio di B (al massimo 20 s)`);
+    vshift = 31_000;
+    await vhook('red').waitFor({ timeout: 5_000 });
+    vshift = 0;
+    log(`G2-2 (a): con il ponte rimasto sulla lavorazione chiusa a mano, avviso d’aggancio ambra ${((amberB - hasB) / 1000).toFixed(1)} s dopo che la pagina ha la nuova (${((amberB - startedB) / 1000).toFixed(1)} s dall’avvio), rosso a 30 s`);
+    await closeByHand(runB); vshape = idle;
+
+    // (b) Chiusura dal pulsante come il ponte 1.4.6 (segnale senza lavorazione, session.close entro 1 s): nei 15 s dopo
+    //     esattamente una GET /api/workspace e mai l'avviso d'aggancio.
+    const runC = await startRun('9/c');
+    await vfresh(); await vp.locator('.ipad-run-head').filter({ hasText: '9/c' }).waitFor({ timeout: 5_000 });
+    await hookFor(runC);
+    await vwatch();
+    const leftC = Date.now(); vshape = () => ({ sessionId: null, hookedAt: null, cartonsChangedAt: iso(leftC) });
+    await vp.waitForTimeout(500);
+    await closeByDevice(runC.id);
+    await vp.locator('.ipad-start').waitFor({ timeout: REREAD_MAX + 5_000 });
+    await vp.waitForTimeout(Math.max(0, leftC + REREAD_MAX + 5_000 - Date.now()));
+    const getsC = vgets.filter(g => g >= leftC && g <= leftC + REREAD_MAX + 5_000);
+    assert.equal(getsC.length, 1, `(b) chiusura dal pulsante: GET /api/workspace nei ${(REREAD_MAX + 5_000) / 1000} s dopo (${getsC.length})`);
+    assert.equal(await vHookAt(), null, '(b) nessun lampo dell’avviso d’aggancio');
+    log(`G2-2 (b): chiusura dal pulsante: 1 lettura completa (${((getsC[0] - leftC) / 1000).toFixed(1)} s dopo il segnale senza lavorazione), nessun avviso d’aggancio in ${(REREAD_MAX + 5_000) / 1000} s`);
+
+    // (c) Il ponte lascia A senza chiuderla: la versione non cambia, nessuna GET dal cambio fino a 1 s dopo il tetto;
+    //     l'avviso d'aggancio non c'è 1 s prima del tetto e c'è al più tardi 1 s dopo. Il cambio si conta dalla prima
+    //     /live senza lavorazione servita alla pagina.
+    const runD = await startRun('9/d');
+    await vfresh(); await vp.locator('.ipad-run-head').filter({ hasText: '9/d' }).waitFor({ timeout: 5_000 });
+    await hookFor(runD);
+    await vwatch();
+    const leftD = Date.now(); vshape = () => ({ sessionId: null, hookedAt: null, cartonsChangedAt: iso(leftD) });
+    const nullD = await vReadAt(x => x.at >= leftD && x.sessionId === null, 8_000);
+    await vp.waitForTimeout(Math.max(0, nullD + REREAD_MAX - 1_000 - Date.now()));
+    assert.equal(await vHookAt(), null, '(c) nessun avviso d’aggancio 1 s prima del tetto');
+    await vhook('amber').waitFor({ timeout: Math.max(100, nullD + REREAD_MAX + 1_000 - Date.now()) });
+    const hookD = await vHookAt();
+    await vp.waitForTimeout(Math.max(0, nullD + REREAD_MAX + 1_000 - Date.now()));
+    const getsD = vgets.filter(g => g >= leftD && g <= nullD + REREAD_MAX + 1_000);
+    assert.equal(getsD.length, 0, `(c) versione invariata: nessuna GET /api/workspace dal cambio a 1 s dopo il tetto (${getsD.length})`);
+    assert.ok(hookD >= nullD + REREAD_MAX - 1_000 && hookD <= nullD + REREAD_MAX + 1_000, `(c) avviso d’aggancio a ${hookD - nullD} ms dal cambio (tetto ${REREAD_MAX} ms)`);
+    log(`G2-2 (c): il ponte lascia la lavorazione senza chiuderla: nessuna lettura completa, avviso d’aggancio ambra ${((hookD - nullD) / 1000).toFixed(1)} s dopo il cambio (tetto 10 s)`);
+
+    // (c-bis) Come (c), ma un salvataggio da fuori subito dopo il cambio fa partire la ricarica (D2), che resta senza
+    //     risposta: il tetto vale lo stesso. La GET deve partire dopo il cambio e prima del tetto.
+    await hookFor(runD);
+    const vheld = []; let vholding = false;
+    const vhold = r => { if (vholding && r.request().method() === 'GET') { vheld.push({ r, at: Date.now() }); return; } return r.continue(); };
+    await vp.route(wsGet, vhold);
+    await vwatch();
+    vholding = true;
+    const leftE = Date.now(); vshape = () => ({ sessionId: null, hookedAt: null, cartonsChangedAt: iso(leftE) });
+    await post({ type: 'product.add', product: { code: '00391', name: 'Articolo c-bis PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
+    const nullE = await vReadAt(x => x.at >= leftE && x.sessionId === null, 8_000);
+    await vhook('amber').waitFor({ timeout: Math.max(100, nullE + REREAD_MAX + 1_000 - Date.now()) });
+    const hookE = await vHookAt();
+    vholding = false;
+    assert.ok(vheld.length >= 1 && vheld[0].at >= nullE && vheld[0].at < nullE + REREAD_MAX, `(c-bis) ricarica (D2) partita dopo il cambio e prima del tetto (${vheld.length ? vheld[0].at - nullE : '—'} ms)`);
+    assert.ok(hookE <= nullE + REREAD_MAX + 1_000, `(c-bis) con la ricarica in volo, avviso d’aggancio a ${hookE - nullE} ms dal cambio (tetto ${REREAD_MAX} ms)`);
+    log(`G2-2 (c-bis): ricarica partita ${((vheld[0].at - nullE) / 1000).toFixed(1)} s dopo il cambio e mai finita: avviso d’aggancio ambra ${((hookE - nullE) / 1000).toFixed(1)} s dopo il cambio (tetto 10 s)`);
+    for (const h of vheld) await h.r.abort().catch(() => {});
+    await vp.unroute(wsGet, vhold);
+    await closeByHand(runD); vshape = idle;
+    await vp.getByRole('button', { name: 'Aggiorna' }).click(); await vp.locator('.ipad-start').waitFor({ timeout: 10_000 });
+    assert.deepEqual(vErrors.filter(e => !/Failed to load resource|net::/.test(e)), [], 'G2-2: nessun errore nella pagina');
+  }
   ok = true;
 } finally {
   await browser.close();

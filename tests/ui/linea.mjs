@@ -512,4 +512,178 @@ await browser.close();
     } catch (e) { if (outerOk) throw e; console.error('Pulizia dopo l’errore non riuscita:', e); }
   }
 }
+// 10. G2-2 (Teo: «in tempo reale è meglio», «rendi tutto il piu immediato possibile»): una lettura dal vivo alla volta,
+//     ritmo della lettura, lettura completa solo quando cambia la versione dell'archivio, pagina vecchia. Pagina vera con
+//     un dispositivo di prova (ponte abilitato). /live passa dal server vero (route.fetch): la prova cambia solo serverTime
+//     e live, oppure ritarda, rompe o trattiene la risposta. Conta le /live in volo (request, requestfinished,
+//     requestfailed) e le GET /api/workspace (senza /live e /receipt). Solo dati PROVA.
+{
+  const device = await (await fetch(base + '/api/devices', { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ op: 'create', name: 'PC reparto prova G2-2' }) })).json();
+  assert.ok(device.token, 'dispositivo di prova creato');
+  const g2 = await chromium.launch();
+  let ok10 = false;
+  try {
+    const pg = await (await g2.newContext({ viewport: { width: 1180, height: 820 }, hasTouch: true })).newPage();
+    const pgErrors = []; pg.on('pageerror', e => pgErrors.push(e.message)); pg.on('console', m => { if (m.type() === 'error') pgErrors.push(m.text()); });
+    const iso = ms => new Date(ms).toISOString();
+    const sleep = ms => pg.waitForTimeout(Math.max(0, ms));
+    const until = async (pred, ms, what) => { const end = Date.now() + ms; while (!pred()) { assert.ok(Date.now() < end, what); await sleep(50); } };
+    // Richieste della pagina. lives: ogni /live con partenza e fine (ore di Node); gets: partenza delle GET /api/workspace.
+    const lives = [], gets = []; let inFlight = 0, maxInFlight = 0;
+    const isLive = r => new URL(r.url()).pathname === '/api/workspace/live';
+    const isGet = r => r.method() === 'GET' && new URL(r.url()).pathname === '/api/workspace';
+    pg.on('request', r => { if (isLive(r)) { inFlight++; maxInFlight = Math.max(maxInFlight, inFlight); lives.push({ r, at: Date.now(), end: null }); } else if (isGet(r)) gets.push(Date.now()); });
+    const ended = r => { if (!isLive(r)) return; const x = lives.find(l => l.r === r); if (x && x.end === null) { x.end = Date.now(); inFlight--; } };
+    pg.on('requestfinished', ended); pg.on('requestfailed', ended);
+    const livesIn = (from, to) => lives.filter(l => l.at >= from && l.at < to).length;
+    // Gap fra la fine di una lettura e la partenza della successiva (il ritmo), per le letture partite da from.
+    const gapsFrom = from => { const out = []; for (let i = 1; i < lives.length; i++) if (lives[i - 1].at >= from && lives[i - 1].end !== null) out.push(lives[i].at - lives[i - 1].end); return out; };
+    // /live: mode sceglie cosa fa la prova; shape(now) dà il ponte finto (1.4.6 fresco) in ora del server now = Date.now() + shift.
+    let mode = 'vero', shape = null, shift = 0, appVersion = null;
+    const served = [], held = [];
+    await pg.route('**/api/workspace/live', async route => {
+      const m = mode;
+      served.push({ at: Date.now(), mode: m });
+      if (m === 'eccezione') return route.abort('failed');
+      if (m === 'html') return route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>Accesso</title><p>Pagina di prova</p>' });
+      if (m === '500') return route.fulfill({ status: 500, json: { error: 'Errore di prova del server.' } });
+      if (m === 'muto') { held.push(route); return; } // nessuna risposta: la pagina la ferma da sola dopo 8 s
+      if (m === 'lento') await new Promise(ok => setTimeout(ok, 5_000));
+      const res = await route.fetch(); const body = await res.json();
+      if (shape) { const now = Date.now() + shift; body.serverTime = iso(now); body.live = { lastSeenAt: iso(now - 1_000), at: iso(now - 1_000), plcReachable: true, sessionId: null, cartons: null, queueLength: 0, bridgeVersion: '1.4.6', printer: null, hookedAt: null, cartonsChangedAt: null, ...shape(now) }; }
+      if (appVersion) body.appVersion = appVersion;
+      Object.assign(served.at(-1), { version: body.version, appVersion: body.appVersion, sessionId: body.live?.sessionId ?? null });
+      return route.fulfill({ status: res.status(), json: body });
+    });
+    const okReadAfter = (t, pred = () => true) => served.find(s => s.at > t && Number.isInteger(s.version) && pred(s));
+    // D3 acceso: «Aggiorna» (la lettura dei 2 minuti riparte da qui) e una lettura /live riuscita con la versione dopo.
+    const fresh = async () => {
+      await Promise.all([pg.waitForResponse(r => isGet(r.request())), pg.getByRole('button', { name: 'Aggiorna' }).click()]);
+      const t = Date.now(); await until(() => okReadAfter(t), 12_000, 'lettura /live con la versione dopo «Aggiorna»');
+    };
+    await pg.goto(base + '/linea'); await pg.getByText('Etichetta del prodotto').waitFor();
+
+    // 3. Un salvataggio da fuori (product.add) produce esattamente una lettura completa sulla pagina Linea (D2), e nei 25 s
+    //    dopo nessun'altra: con la versione in /live il giro dei 15 s è spento (D3).
+    await fresh();
+    const v0 = (await api()).version; const added = Date.now();
+    await post({ type: 'product.add', product: { code: '00290', name: 'Articolo G2-2 PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
+    await until(() => okReadAfter(added, s => s.version === v0 + 1), 12_000, '/live con la versione nuova entro una lettura (10 s a riposo)');
+    await sleep(added + 25_000 - Date.now());
+    const afterAdd = gets.filter(g => g > added);
+    const sawNew = okReadAfter(added, s => s.version === v0 + 1).at;
+    assert.equal(afterAdd.length, 1, `product.add da fuori: GET /api/workspace nei 25 s dopo (${afterAdd.length})`);
+    assert.ok(afterAdd[0] >= sawNew, 'la lettura completa parte dopo la /live con la versione nuova');
+    log(`salvataggio da fuori: 1 lettura completa ${((afterAdd[0] - added) / 1000).toFixed(1)} s dopo (la /live con la versione nuova a ${((sawNew - added) / 1000).toFixed(1)} s), nessun'altra in 25 s`);
+
+    // 5. /live con un'altra versione del programma: «Pagina non aggiornata» alla prima lettura (entro 10 s a riposo).
+    appVersion = 'versione-nuova-prova'; const swapped = Date.now();
+    const stale = pg.getByRole('alert').filter({ hasText: 'Pagina non aggiornata: ricarica (F5).' });
+    await stale.waitFor({ timeout: 11_000 });
+    const firstNewApp = served.find(s => s.at >= swapped && s.appVersion === 'versione-nuova-prova');
+    const shownIn = Date.now() - swapped;
+    assert.ok(firstNewApp && Date.now() - firstNewApp.at < 1_500, '«Pagina non aggiornata» con la prima lettura che porta la versione nuova');
+    log(`/live con un’altra versione del programma: «Pagina non aggiornata» dopo ${(shownIn / 1000).toFixed(1)} s (lettura ogni 10 s a riposo)`);
+    appVersion = null; await pg.reload(); await pg.getByText('Etichetta del prodotto').waitFor();
+    assert.equal(await stale.count(), 0, 'dopo il ricaricamento la pagina è aggiornata');
+
+    // 6. e 1. Avvio dalla pagina con il ponte che non aggancia: circa una /live al secondo per 60 s dall'avvio, poi ogni 3 s.
+    //    Nel mezzo /live lenta (5 s) e ritorni sulla pagina: mai due /live in volo, la catena non si ferma.
+    shape = now => ({ sessionId: null, cartons: null, hookedAt: null, cartonsChangedAt: iso(now - 3_600_000) });
+    await pg.getByPlaceholder('Es. 024 o 8000000004642').fill('00290'); await pg.getByRole('button', { name: 'Cerca' }).click();
+    await pg.getByLabel('Operatore').fill('Operatore prova'); await pg.getByLabel(/^IDENT\./).fill('G22/1');
+    await pg.getByRole('button', { name: 'Avvia produzione' }).click(); await pg.locator('.ipad-run-head').waitFor();
+    const run = (await api()).state.sessions.find(s => s.status === 'active');
+    assert.equal(run.source, 'device', 'lavorazione da fotocellule');
+    const t0 = Date.parse(run.startedAt);
+    await sleep(t0 + 11_000 - Date.now());
+    const firstTen = livesIn(t0 + 1_000, t0 + 11_000);
+    assert.ok(firstTen >= 8 && firstTen <= 11, `dopo l’avvio, non agganciata: circa una /live al secondo (${firstTen} in 10 s)`);
+    // /live lenta: risposta dopo 5 s, ritmo di 1 s; ritorni sulla pagina ogni 2 s (dopo un ritorno il dato è assente fino
+    // alla lettura nuova e la pagina legge ogni 3 s: conta solo che le letture non si sovrappongano e non si fermino).
+    mode = 'lento'; const slowFrom = Date.now();
+    while (Date.now() < t0 + 30_000) {
+      await pg.evaluate(() => { for (const v of ['hidden', 'visible']) { Object.defineProperty(document, 'visibilityState', { value: v, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); } delete document.visibilityState; });
+      await sleep(2_000);
+    }
+    mode = 'vero';
+    const slow = served.filter(s => s.at >= slowFrom && s.mode === 'lento').length;
+    assert.ok(slow >= 2, `/live lenta: la catena continua (${slow} letture lente in ${((Date.now() - slowFrom) / 1000).toFixed(0)} s)`);
+    assert.equal(maxInFlight, 1, `mai due /live in volo, anche con /live lenta e i ritorni sulla pagina (al massimo ${maxInFlight})`);
+    log(`/live lenta (5 s) con ritmo di 1 s e ritorni sulla pagina ogni 2 s: ${slow} letture lente, mai due in volo`);
+    await sleep(t0 + 58_000 - Date.now());
+    const lateWindow = livesIn(t0 + 40_000, t0 + 58_000);
+    assert.ok(lateWindow >= 15 && lateWindow <= 19, `ancora non agganciata a 40–58 s: circa una /live al secondo (${lateWindow} in 18 s)`);
+    await sleep(t0 + 75_000 - Date.now());
+    const after60 = livesIn(t0 + 63_000, t0 + 75_000);
+    assert.ok(after60 >= 3 && after60 <= 5, `dopo 60 s dall’avvio mai più una al secondo: ogni 3 s (${after60} in 12 s)`);
+    log(`avvio con il ponte che non aggancia: ${firstTen} /live nei primi 10 s, ${lateWindow} fra 40 e 58 s, ${after60} fra 63 e 75 s`);
+    // Agganciata: ogni 3 s; cinque minuti senza cambi (ora del server spostata di 6 minuti): ogni 10 s.
+    const hookedAt = Date.now();
+    shape = () => ({ sessionId: run.id, cartons: 4, hookedAt: iso(hookedAt), cartonsChangedAt: iso(hookedAt) });
+    await until(() => okReadAfter(hookedAt, s => s.sessionId === run.id), 5_000, 'lettura agganciata');
+    const hookRead = Date.now(); await sleep(10_500);
+    const hookedGaps = gapsFrom(hookRead).slice(0, 3);
+    assert.ok(hookedGaps.length >= 2 && hookedGaps.every(g => g >= 2_700 && g <= 3_600), `agganciata: ogni 3 s (${hookedGaps.join(', ')} ms)`);
+    shift = 6 * 60_000; shape = now => ({ sessionId: run.id, cartons: 4, hookedAt: iso(now - 6 * 60_000), cartonsChangedAt: iso(now - 5.5 * 60_000) });
+    const quietFrom = Date.now();
+    await until(() => okReadAfter(quietFrom), 5_000, 'lettura ferma da 5 minuti');
+    const quietRead = Date.now(); await sleep(24_500);
+    const quietGaps = gapsFrom(quietRead).slice(0, 2);
+    assert.ok(quietGaps.length === 2 && quietGaps.every(g => g >= 9_700 && g <= 10_600), `ferma da 5 minuti senza avvisi: ogni 10 s (${quietGaps.join(', ')} ms)`);
+    log(`ritmo: agganciata ogni 3 s (${hookedGaps.join(', ')} ms), ferma da 5 minuti ogni 10 s (${quietGaps.join(', ')} ms)`);
+
+    // 2. La catena riparte dopo un'eccezione, una pagina HTML con 200, un 500 e una /live senza risposta oltre 8 s.
+    shift = 0; shape = now => ({ sessionId: run.id, cartons: 5, hookedAt: iso(hookedAt), cartonsChangedAt: iso(now - 10_000) });
+    const busyFrom = Date.now();
+    await until(() => okReadAfter(busyFrom), 12_000, 'di nuovo ogni 3 s');
+    // Errori di fila: la catena va avanti dopo ognuno; dal secondo il riquadro degli errori con i testi di oggi (D5).
+    const errorBox = text => pg.locator('.ipad-alert[role=alert]').filter({ hasText: text });
+    for (const m of ['eccezione', 'html', '500', 'muto']) {
+      const from = Date.now(); mode = m;
+      await until(() => served.some(s => s.at >= from && s.mode === m), 5_000, `/live «${m}» dopo l’errore precedente: la catena va avanti`);
+      if (m === 'html') await errorBox('Archivio non raggiungibile: controlla la rete dell’iPad.').waitFor({ timeout: 3_000 });
+      if (m === '500') {
+        await errorBox('Errore di prova del server.').waitFor({ timeout: 3_000 });
+        await errorBox('Errore di prova del server.').getByRole('button', { name: 'Chiudi avviso' }).click();
+        await errorBox('Errore di prova del server.').waitFor({ state: 'detached', timeout: 2_000 });
+      }
+    }
+    mode = 'vero';
+    const hung = lives.at(-1);
+    await until(() => hung.end !== null, 9_500, '/live senza risposta fermata dalla pagina');
+    assert.ok(hung.end - hung.at >= 7_800, `/live senza risposta fermata dopo ${hung.end - hung.at} ms (8 s)`);
+    await errorBox('Nessuna risposta dal server entro 8 secondi.').waitFor({ timeout: 2_000 });
+    const resumed = Date.now();
+    await until(() => okReadAfter(resumed), 6_000, 'la catena riparte dopo la /live senza risposta');
+    await pg.locator('.ipad-alert[role=alert]').waitFor({ state: 'detached', timeout: 3_000 });
+    for (const r of held) await r.abort().catch(() => {});
+    assert.equal(maxInFlight, 1, `mai due /live in volo dopo gli errori (al massimo ${maxInFlight})`);
+    log('errori di fila (eccezione, pagina HTML con 200, 500, /live senza risposta fermata dopo 8 s): la catena va avanti, mai due in volo; riquadro degli errori dal secondo, con «Chiudi avviso», via alla prima lettura riuscita');
+
+    // Scheda nascosta: nessuna richiesta; al ritorno una /live subito.
+    await until(() => inFlight === 0, 5_000, 'nessuna /live in volo');
+    await pg.evaluate(() => { Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true }); document.dispatchEvent(new Event('visibilitychange')); });
+    const hidFrom = Date.now(); await sleep(12_000);
+    const hiddenReqs = livesIn(hidFrom, Date.now()) + gets.filter(g => g >= hidFrom).length;
+    const shownAt = Date.now();
+    await pg.evaluate(() => { Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true }); document.dispatchEvent(new Event('visibilitychange')); delete document.visibilityState; });
+    await until(() => livesIn(shownAt, Date.now() + 1) > 0, 1_500, '/live subito al ritorno');
+    assert.equal(hiddenReqs, 0, `scheda nascosta per 12 s: nessuna richiesta (${hiddenReqs})`);
+    assert.equal(maxInFlight, 1, 'mai due /live in volo');
+    log('scheda nascosta per 12 s: nessuna richiesta; al ritorno una /live subito');
+
+    await post({ type: 'production.close', sessionId: run.id, override: 'Prova G2-2', cartons: 0 });
+    assert.deepEqual(pgErrors.filter(e => !/Failed to load resource|net::/.test(e)), [], 'nessun errore nella pagina');
+    ok10 = true;
+  } finally {
+    try {
+      const open = (await api()).state.sessions.find(x => x.status === 'active');
+      if (open) await post({ type: 'production.close', sessionId: open.id, override: 'Prova G2-2', cartons: 0 });
+      await g2.close();
+      const revoked = await fetch(base + '/api/devices', { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ op: 'revoke', id: device.device.id }) });
+      assert.equal(revoked.status, 200, 'dispositivo di prova revocato');
+    } catch (e) { if (ok10) throw e; console.error('Pulizia del blocco 10 dopo l’errore non riuscita:', e); }
+  }
+}
 console.log('APP LINEA SUPERATA');

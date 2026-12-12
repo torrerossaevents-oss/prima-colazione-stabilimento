@@ -1218,6 +1218,8 @@ log('pulsante della linea: lavorazione chiusa dal contapezzi, carico automatico,
 // Trial mode: sample week, simulated counter, close without stock change, nothing sent to the server.
 const versionBefore = (await api()).version; let trialPosts = 0;
 const countPosts = r => { if (r.method() === 'POST' && r.url().includes('/api/')) trialPosts++; }; page.on('request', countPosts);
+// G2-2: in prova nemmeno le letture dal vivo del ponte.
+let trialLive = 0; const countLive = r => { if (new URL(r.url()).pathname === '/api/workspace/live') trialLive++; }; page.on('request', countLive);
 await page.getByRole('button', { name: 'Modalità prova' }).click(); await page.getByText('Prova della linea').waitFor();
 const cartons = async () => Number((await page.locator('.counter-number').innerText()).match(/\d+/)[0]);
 const startCount = await cartons();
@@ -1247,6 +1249,8 @@ await page.waitForTimeout(300);
 assert.match(againMessage, /già il foglio mandato in stampa/);
 assert.equal(await page.evaluate(() => window.__prints), 1, 'annullando la ristampa non si stampa niente');
 log('modalità prova: fogli di oggi, domani e senza data stampati, ristampa solo su richiesta');
+page.off('request', countLive);
+assert.equal(trialLive, 0, 'nessuna lettura dal vivo (/api/workspace/live) durante la prova');
 await page.getByRole('button', { name: 'Esci dalla prova' }).first().click(); await page.getByText('Archivio connesso').first().waitFor();
 page.off('request', countPosts);
 assert.equal(trialPosts, 0, 'nessuna scrittura verso il server durante la prova'); assert.equal((await api()).version, versionBefore);
