@@ -221,7 +221,11 @@ await other.getByRole('button', { name: 'Salva il piano' }).click();
 await other.locator('.loads-draftbar').waitFor({ state: 'detached' });
 await other.close();
 await page.getByRole('button', { name: 'Aggiorna dati' }).click().catch(() => page.evaluate(() => window.dispatchEvent(new Event('online'))));
-await page.locator('.loads-conflict').getByText('Un’altra postazione ha cambiato il piano. Le tue modifiche restano qui: ricarica per vedere le sue prima di salvare.').waitFor({ timeout: 20_000 });
+await page.locator('.loads-conflict').getByText('Un’altra postazione ha cambiato il piano. Le tue modifiche restano qui; «Salva il piano» salva solo i clienti che hai spostato tu.').waitFor({ timeout: 20_000 });
+// Giro 4 (punto 9): la barra dice chi ha cambiato l'altra postazione, da dove a dove.
+const changed = await page.locator('.loads-conflict-list li').allInnerTexts();
+assert.equal(changed.length, 1, 'solo il cliente spostato dall’altra postazione: ' + changed.join(' | '));
+assert.match(changed[0], /^Hotel Blu PROVA: Furgone PROVA 2 · fermata \d+ → Furgone PROVA 1 · fermata \d+$/);
 assert.equal(await page.locator('.loads-draftbar').getByText('Piano di carico modificato, non ancora salvato.').count(), 1, 'la bozza resta');
 await typography('.loads', 'conflitto 1440');
 await shot('carichi-conflitto-1440');
@@ -314,12 +318,16 @@ for (const [width, height] of [[390, 844], [820, 1180], [1024, 900], [1280, 900]
   await typography('body', `carichi ${width}`);
   if (width === 390 || width === 820) await shot(`carichi-giorno-${width}`);
 }
-const touch = await browser.newContext({ viewport: { width: 820, height: 1180 }, hasTouch: true, isMobile: true, locale: 'it-IT' });
-const tp = await touch.newPage();
-await tp.goto(base + '/#loads'); await tp.getByRole('heading', { level: 1, name: 'Carichi' }).waitFor();
-const small = await tp.locator('.loads button, .loads summary, .loads select').evaluateAll(els => els.filter(e => e.getClientRects().length && e.getBoundingClientRect().height < 43.5).map(e => `${e.tagName} ${e.className} «${(e.textContent || e.getAttribute('aria-label') || '').trim().slice(0, 25)}» ${Math.round(e.getBoundingClientRect().height)}`));
-assert.deepEqual(small, [], 'al tocco almeno 44 px');
-await touch.close();
+// Giro 4: anche a 390 px con il tocco (telefono), compresi «Stampa il carico», «Oggi», «Domani» e «Dettagli» (main .button.small).
+for (const [width, height] of [[820, 1180], [390, 844]]) {
+  const touch = await browser.newContext({ viewport: { width, height }, hasTouch: true, isMobile: true, locale: 'it-IT' });
+  const tp = await touch.newPage();
+  await tp.goto(base + '/#loads'); await tp.getByRole('heading', { level: 1, name: 'Carichi' }).waitFor();
+  const sel = width < 700 ? '.loads button, .loads summary, .loads select, main .button.small' : '.loads button, .loads summary, .loads select';
+  const small = await tp.locator(sel).evaluateAll(els => els.filter(e => e.getClientRects().length && e.getBoundingClientRect().height < 43.5).map(e => `${e.tagName} ${e.className} «${(e.textContent || e.getAttribute('aria-label') || '').trim().slice(0, 25)}» ${Math.round(e.getBoundingClientRect().height)}`));
+  assert.deepEqual(small, [], `al tocco almeno 44 px a ${width}`);
+  await touch.close();
+}
 log('390, 820, 1024, 1280, 1440 px: niente scorrimento orizzontale; al tocco ≥ 44 px');
 
 // 11. Modalità prova: Carichi senza nessuna richiesta /api/ propria.

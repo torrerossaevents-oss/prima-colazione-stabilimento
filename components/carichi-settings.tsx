@@ -105,7 +105,7 @@ export default function CarichiSettings({ state, today, canEdit, disabled, busy,
               <td data-label="Targa" className="veh-plate">{v.plate}</td>
               <td data-label="Posti pedana" className="num">{v.slots} {v.slots === 1 ? 'posto' : 'posti'}</td>
               <td data-label="ATP"><span className={'chip ' + chip.tone}>{chip.text}</span>{v.atpNumber && <span className="cell-sub">Attestato {v.atpNumber}</span>}</td>
-              <td data-label="Stato"><span className={'chip plain ' + (v.active ? 'green' : 'gray')}>{v.active ? 'Attivo' : 'Disattivato'}</span></td>
+              <td data-label="Stato"><span className={'chip plain ' + (!v.active ? 'gray' : chip.tone === 'red' ? 'amber' : 'green')}>{!v.active ? 'Disattivato' : chip.tone === 'red' ? 'Attivo, ma non parte' : 'Attivo'}</span></td>
               {canEdit && <td className="veh-actions"><button type="button" className="button ghost small" disabled={lock} onClick={() => openVehicle(v)} aria-label={`Modifica ${v.name}`}><Pencil size={15}/>Modifica</button><button type="button" className="button ghost small" disabled={lock} onClick={() => void toggleVehicle(v)}>{v.active ? 'Disattiva' : 'Riattiva'}</button></td>}
             </tr>; })}</tbody>
           </table></div> : <p className="veh-empty">Nessun mezzo salvato. Aggiungi targa, posti pedana e scadenza dell’ATP: servono per la schermata Carichi e per la partenza.</p>}

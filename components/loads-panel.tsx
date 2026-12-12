@@ -17,7 +17,7 @@ import { loadSheetRows, sheetsCount, stopPallets, type CarichiJob } from '../lib
 import { atpChip } from '../lib/vehicles-view';
 import {
   activeIdsOf, addOrders, applyDraft, cassone, checkItems, dayTitle, departedText, draftDirty, draftEntries, draftFromLoads, figureRule, loadsHeading, moveStop, nextStep,
-  orderDocLines, palletBreakdown, setVehicle, stopDoc, stopStatusText, stopTone, type PlanDraft,
+  orderDocLines, palletBreakdown, placeText, planChanges, setVehicle, stopDoc, stopStatusText, stopTone, type PlanDraft,
 } from '../lib/loads-view';
 import { printedPlans } from './carichi-print';
 import EpalPanel from './epal-panel';
@@ -117,9 +117,19 @@ function LoadsDay({ state, today, day, can, isAdmin, disabled, busy, trial, vers
     const btn = card?.querySelector<HTMLButtonElement>(`[data-move="${moved.dir}"]`);
     (btn && !btn.disabled ? btn : card?.querySelector<HTMLButtonElement>('[data-move]:not(:disabled)'))?.focus();
   }, [moved]);
+  // Giro 4 (punto 9): cosa ha cambiato l'altra postazione dopo che hai cominciato (piano di adesso contro quello di partenza).
+  const byOther = conflict && edit ? planChanges(edit.base, base) : [];
+  const vehicleName = (id: string) => (state.vehicles ?? []).find(v => v.id === id)?.name;
+  const customerOf = (id: string) => state.orders.find(o => o.id === id)?.customer ?? 'ordine';
   async function save() {
     if (!edit || saving) return;
-    const { entries, clear } = draftEntries(edit.draft, edit.base, state.orders);
+    let { entries, clear } = draftEntries(edit.draft, edit.base, state.orders);
+    if (byOther.length) {
+      // Con il piano cambiato da un'altra postazione si salvano solo i tuoi cambi: le sue fermate degli altri ordini restano.
+      const own = new Set(planChanges(edit.base, edit.draft).map(c => c.orderId));
+      entries = entries.filter(e => own.has(e.orderId)); clear = clear.filter(id => own.has(id));
+      if (!entries.length && !clear.length) { setEdit(null); return; }
+    }
     if (!entries.length && !clear.length) { setEdit(null); return; }
     setSaving(true);
     const ok = await onAction({ type: 'load.plan', day, entries, ...(clear.length ? { clear } : {}) }, 'Piano di carico salvato');
@@ -128,7 +138,9 @@ function LoadsDay({ state, today, day, can, isAdmin, disabled, busy, trial, vers
   }
   function discard() { if (!dirty || confirm('Annullare le modifiche al piano di carico?')) setEdit(null); }
 
-  const printed = typeof localStorage !== 'undefined' ? printedPlans() : {};
+  // Giro 4 (punto 9): i piani stampati stanno nello stato (tutti i browser); quelli solo di questo browser valgono ancora.
+  const local = typeof localStorage !== 'undefined' ? printedPlans() : {};
+  const printed = { ...local, ...Object.fromEntries(Object.entries(state.loadPrints?.plans ?? {}).filter(([k, v]) => !local[k] || v.at > local[k].at)) };
   const checks = checkItems(state, loads, { superseded: idSet(supersededKey), printed });
   const inDraft = new Set(draft.stops.flatMap(s => s.orderIds));
   const inDay = new Set([...loads.vehicles.flatMap(v => v.stops), ...loads.unassigned, ...loads.pickups].flatMap(s => s.orderIds));
@@ -215,7 +227,9 @@ function LoadsDay({ state, today, day, can, isAdmin, disabled, busy, trial, vers
       </>}
 
     {(dirty || conflict) && <div className="loads-draftbar" role="region" aria-label="Piano di carico in bozza">
-      {conflict && <p className="loads-conflict" role="alert">Un’altra postazione ha cambiato il piano. Le tue modifiche restano qui: ricarica per vedere le sue prima di salvare.</p>}
+      {conflict && <div className="loads-conflict" role="alert"><p>Un’altra postazione ha cambiato il piano. Le tue modifiche restano qui; «Salva il piano» salva solo i clienti che hai spostato tu.</p>
+        {byOther.length > 0 && <ul className="loads-conflict-list">{byOther.slice(0, 8).map(c => <li key={c.orderId}>{customerOf(c.orderId)}: {placeText(c.from, vehicleName)} → {placeText(c.to, vehicleName)}</li>)}{byOther.length > 8 && <li>e altri {byOther.length - 8}</li>}</ul>}
+      </div>}
       <p className="dirty-note" aria-live="polite">Piano di carico modificato, non ancora salvato.</p>
       <div className="loads-draft-actions">
         {conflict && <button type="button" className="button ghost" disabled={busy || saving} onClick={() => setEdit(null)}>Ricarica il piano</button>}
@@ -303,7 +317,7 @@ function StopCard({ stop, peers, ctx, vehicleId }: { stop: Stop; peers?: Stop[];
   })();
   return <li className={'stop tone-' + (stop.failed ? 'red' : stopTone(stop.status)) + (ctx.moved === stop.key ? ' moved' : '')} data-stop={stop.key}>
     <div className="stop-head">
-      <span className="stop-pos" aria-label={`${stop.delivery === 'ritira' ? 'Ritiro' : 'Fermata'} ${stop.index}`}>{stop.index}</span>
+      <span className="stop-pos" aria-label={stop.index ? `${stop.delivery === 'ritira' ? 'Ritiro' : 'Fermata'} ${stop.index}` : 'Partito: niente da caricare'}>{stop.index || '–'}</span>
       <div className="stop-who">
         <h3 className="stop-name">{stop.customer}</h3>
         <p className="stop-addr">{stop.delivery === 'ritira' ? 'Ritira il cliente' : stop.address ?? 'Indirizzo da scrivere nell’ordine'}{stop.window ? ` · ${stop.window}` : ''}</p>

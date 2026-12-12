@@ -39,7 +39,8 @@ test('partenza diversa dal pronto e reso con un DDT: voci; ts.fixDone solo ammin
   const p = s.products.find(x => x.code === '00123')!;
   s = act(s, { type: 'lot.return', lot: { productId: p.id, code: '261204', expiry: '2027-12-04', area: '', quantity: 10 }, reason: 'Consegna non riuscita (prova)', reference: 'DDT 170' });
   assert.equal(s.tsFixes!.at(-1)!.kind, 'reso');
-  assert.equal(s.tsFixes!.at(-1)!.text, 'Reso di 10 CRT 00123 lotto 261204 (DDT 170): fai la nota di credito o correggi il documento in TeamSystem.');
+  assert.equal(s.tsFixes!.at(-1)!.text, 'Resi con il DDT 170 del 11/12/2026 (Market PROVA Bianchi): 10 CRT 00123 lotto 261204. Fai la nota di credito o correggi il documento in TeamSystem.');
+  assert.equal(s.tsFixes!.at(-1)!.doc, 'DDT|170|2026');
   // Un reso senza documento (per esempio dal banco) non crea voci.
   const before = s.tsFixes!.length;
   s = act(s, { type: 'lot.return', lot: { productId: p.id, code: '261205', expiry: '2027-12-05', area: '', quantity: 1 }, reason: 'Cartone aperto (prova)', reference: 'Banco PROVA' });
@@ -72,7 +73,7 @@ test('punto 17: «Consegna non riuscita» = reso in quarantena, EPAL rientrate e
   assert.deepEqual(back.map(l => [l.code, l.area, l.quantity, l.blocked, l.returnRef]), [['261204', 'Cella PROVA', 20, 20, 'DDT 180 del 11/12/2026'], ['261205', 'Cella PROVA', 10, 10, 'DDT 180 del 11/12/2026']]);
   assert.equal(s.epal![c.id].balance, 5, 'EPAL rientrate');
   assert.equal(s.tsFixes!.at(-1)!.kind, 'non-riuscita');
-  assert.equal(s.tsFixes!.at(-1)!.text, 'Consegna non riuscita (DDT 180 del 11/12/2026): fai la nota di credito o annulla il documento in TeamSystem.');
+  assert.equal(s.tsFixes!.at(-1)!.text, 'Consegna non riuscita con il DDT 180 del 11/12/2026 (Market PROVA Bianchi). Rientrati in tutto: 20 CRT 00123 lotto 261204; 10 CRT 00123 lotto 261205. Fai la nota di credito o annulla il documento in TeamSystem.');
   assert.equal(s.audit.at(-1)!.detail, 'Ordine Market PROVA Bianchi: consegna non riuscita dell’uscita 1 (DDT 180 del 11/12/2026). Motivo: Cliente chiuso (prova). Merce tornata in quarantena, bloccata, nell’area del lotto: 00123 lotto 261204 × 20 in Cella PROVA; 00123 lotto 261205 × 10 in Cella PROVA. EPAL tornate come prima della partenza: consegnate 1, rese 0 (saldo Market PROVA Bianchi 6 → 5). Da fare in TeamSystem: nota di credito o annullamento del documento.');
   rejects(() => act(s, { type: 'order.failedDelivery', orderId: a, n: 1, reason: 'Di nuovo (prova)' }), 'La consegna non riuscita dell’uscita 1 è già registrata.');
   validateState(s); check(s);

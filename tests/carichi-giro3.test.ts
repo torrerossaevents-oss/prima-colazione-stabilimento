@@ -13,7 +13,7 @@ const product = (s: State, code: string) => s.products.find(p => p.code === code
 const giveBack = (s: State, code: string, lot: string, expiry: string, quantity: number, reference = 'Banco PROVA', area = '') =>
   act(s, { type: 'lot.return', lot: { productId: product(s, code).id, code: lot, expiry, area, quantity }, reason: 'Rientro (prova)', reference });
 const rows = (s: State, code: string) => s.lots.filter(l => l.code === code).map(l => [l.area, l.quantity, l.blocked, l.returnRef ?? null]);
-const ADJUST_TEXT = 'È un reso in quarantena: se è buono usa «Sposta», se no «Scarto».';
+const ADJUST_TEXT = 'È un reso in quarantena: se è buono serve «Esito del reso» (amministrazione), se no «Scarto».';
 /** Ordine di 20 CRT del lotto 261204 partito con il DDT dato (Furgone PROVA 1). */
 function shipped(number: string, lines: [string, number][] = [['261204', 20]]) {
   let s = base();
@@ -124,8 +124,9 @@ test('giro 3: «Sposta» porta il reso buono sulla merce buona, anche nella stes
   let s = base();
   s = giveBack(s, '00123', '261204', '2027-12-04', 10);
   const ret = s.lots.find(l => l.returnRef)!;
-  rejects(() => act(s, { type: 'lot.block', lotId: ret.id, blocked: 0 }), 'È un reso in quarantena: il blocco non si toglie. Se è buono usa «Sposta», se no «Scarto».');
-  s = act(s, { type: 'lot.transfer', lotId: ret.id, quantity: 4, area: 'Cella PROVA', reason: 'Controllato, integro (prova)', responsible: 'Qualità PROVA' });
+  rejects(() => act(s, { type: 'lot.block', lotId: ret.id, blocked: 0 }), 'È un reso in quarantena: il blocco non si toglie. Se è buono serve «Esito del reso» (amministrazione), se no «Scarto».');
+  // Giro 4: il rilascio è «Esito del reso» (lot.returnRelease), solo amministrazione.
+  s = act(s, { type: 'lot.returnRelease', lotId: ret.id, quantity: 4, area: 'Cella PROVA', reason: 'Controllato, integro (prova)', responsible: 'Qualità PROVA' });
   assert.deepEqual(rows(s, '261204'), [['Cella PROVA', 204, 0, null], ['Cella PROVA', 6, 6, 'Banco PROVA']]);
   assert.match(s.audit.at(-1)!.detail, /^Esito reso: rientro in cella\. 4 CRT · 00123 · lotto 261204 da Cella PROVA a Cella PROVA, ora libero\. Reso: Banco PROVA\./);
   s = act(s, { type: 'lot.scrap', lotId: ret.id, quantity: 6, fromBlocked: true, reason: 'Rotto (prova)', responsible: 'Qualità PROVA' });
@@ -144,23 +145,24 @@ test('giro 3: la rettifica su un reso è rifiutata, in più e in meno', () => {
 
 /* ----- 2. Niente doppio conteggio con lo stesso DDT ----- */
 
-test('giro 3: un reso con il DDT, poi la consegna non riuscita dello stesso DDT è rifiutata', () => {
+test('giro 3 (giro 4): un reso con il DDT, poi la consegna non riuscita dello stesso DDT mette in quarantena solo il resto', () => {
   let { s, a } = shipped('140');
   s = giveBack(s, '00123', '261204', '2027-12-04', 15, 'DDT 140');
-  rejects(() => act(s, { type: 'order.failedDelivery', orderId: a, n: 1, reason: 'Cliente chiuso (prova)' }), 'Per il DDT 140 c\'è già un reso di 15 CRT: registra il resto con «Reso».');
+  const failed = act(s, { type: 'order.failedDelivery', orderId: a, n: 1, reason: 'Cliente chiuso (prova)' });
+  assert.deepEqual(failed.lots.filter(l => l.returnRef).map(l => [l.quantity, l.blocked]), [[15, 15], [5, 5]]);
   // Il resto con un altro reso: fino ai 20 partiti, non oltre.
   s = giveBack(s, '00123', '261204', '2027-12-04', 5, 'ddt nr 140');
   assert.deepEqual(s.lots.filter(l => l.returnRef).map(l => [l.area, l.quantity, l.blocked, l.returnRef]), [['Cella PROVA', 15, 15, 'DDT 140'], ['Cella PROVA', 5, 5, 'ddt nr 140']]);
   rejects(() => giveBack(s, '00123', '261204', '2027-12-04', 1, 'DDT-140'), 'Con il DDT 140 sono partiti 20 CRT del lotto 261204 e ne sono già tornati 20: il reso non può superarli. Controlla quantità, lotto e riferimento.');
-  assert.equal(s.tsFixes!.filter(f => f.kind === 'reso').length, 2);
-  check(s);
+  assert.equal(s.tsFixes!.filter(f => f.kind === 'reso').length, 1, 'una voce per documento (giro 4)');
+  check(s); check(failed);
 });
 
 test('giro 3: dopo la consegna non riuscita un reso con quel DDT è rifiutato', () => {
   let { s, a } = shipped('141');
   s = act(s, { type: 'order.failedDelivery', orderId: a, n: 1, reason: 'Cliente chiuso (prova)', epalBack: true });
-  rejects(() => giveBack(s, '00123', '261204', '2027-12-04', 15, 'DDT 141 del 11/12/2026'), 'Per il DDT 141 è già registrata la consegna non riuscita: la merce è già in quarantena.');
-  rejects(() => giveBack(s, '00123', '261204', '2027-12-04', 15, 'DDT141'), 'Per il DDT 141 è già registrata la consegna non riuscita: la merce è già in quarantena.');
+  rejects(() => giveBack(s, '00123', '261204', '2027-12-04', 15, 'DDT 141 del 11/12/2026'), 'Per il DDT 141 è già registrata la consegna non riuscita: il lotto 261204 è già in quarantena.');
+  rejects(() => giveBack(s, '00123', '261204', '2027-12-04', 15, 'DDT141'), 'Per il DDT 141 è già registrata la consegna non riuscita: il lotto 261204 è già in quarantena.');
   assert.equal(s.tsFixes!.filter(f => f.text.includes('141')).length, 1, 'una sola voce «Da correggere» per il documento');
   check(s);
 });
@@ -170,9 +172,8 @@ test('giro 3: un reso di un lotto che non è partito con quel DDT è rifiutato',
   rejects(() => giveBack(s, '00123', '261205', '2027-12-05', 2, 'DDT 142'), 'Il lotto 261205 non è partito con il DDT 142: controlla lotto e riferimento.');
 });
 
-test('giro 3: un DDT che il gestionale non conosce non limita il reso', () => {
-  const s = giveBack(base(), '00123', '261204', '2027-12-04', 30, 'DDT 999');
-  assert.equal(s.lots.filter(l => l.returnRef).length, 1);
+test('giro 3 (giro 4): un DDT che il gestionale non conosce è rifiutato', () => {
+  rejects(() => giveBack(base(), '00123', '261204', '2027-12-04', 30, 'DDT 999'), 'Il DDT 999 non risulta: controlla il numero.');
 });
 
 test('giro 3: la consegna non riuscita mette la merce nell’area del lotto partito, un record per lotto, mai fuso', () => {
@@ -195,11 +196,11 @@ test('giro 3: NON CARICARE dice quantità e riferimento del reso', async () => {
   const { dayLoads } = await import('../lib/day-loads.ts');
   const { doNotLoadLines } = await import('../lib/load-sheet.ts');
   let s = base();
-  s = giveBack(s, '00123', '261204', '2027-12-04', 15, 'DDT 138');
+  s = giveBack(s, '00123', '261204', '2027-12-04', 15, 'Banco PROVA 138');
   s = newOrder(s, '8101', [['261204', 9]], { date: TODAY });
   const stop = dayLoads(s, TODAY, TODAY).unassigned[0];
-  assert.ok(stop.doNotLoad.includes('00123: lotto 261204 15 CRT di reso (DDT 138) in Cella PROVA'), stop.doNotLoad.join(' | '));
-  assert.ok(doNotLoadLines(s, stop, TODAY).includes('00123 · LOTTO 261204 · 15 CRT DI RESO (DDT 138) · CELLA PROVA'), doNotLoadLines(s, stop, TODAY).join(' | '));
+  assert.ok(stop.doNotLoad.includes('00123: lotto 261204 15 CRT di reso (Banco PROVA 138), pedana con il cartello RESO, area Cella PROVA'), stop.doNotLoad.join(' | '));
+  assert.ok(doNotLoadLines(s, stop, TODAY).includes('00123 · LOTTO 261204 · 15 CRT DI RESO (BANCO PROVA 138) · PEDANA CON IL CARTELLO RESO, AREA CELLA PROVA'), doNotLoadLines(s, stop, TODAY).join(' | '));
 });
 
 test('giro 3: il lotto del reso resta lo stesso dell’ordine (stesso codice) ma l’ordine prende la merce buona', () => {

@@ -10,7 +10,7 @@ import { CircleAlert, Download, Printer, Search, X } from 'lucide-react';
 import { todayRome, type State } from '../lib/domain';
 import {
   balanceText, dayText, fullTraceText, MOVE_KIND_NAMES, movesFromAudit, normalizeLotQuery, ORDER_STATUS_NAMES, recallCsv, recallCsvName, recallItemLine,
-  recallLimitsText, recallNoContactText, recallLot, recallPages, recallSearchLine, recallTempText, recallTitle, receivedThirdLine, receivedThirdText, RECALL_FAILED_TEXT, RECALL_SECTIONS, RECALL_TRIAL_TEXT,
+  recallLimitsText, recallNoContactText, recallLot, recallPages, recallReceivedName, recallSearchLine, recallTempText, recallTitle, receivedThirdLine, receivedThirdText, RECALL_FAILED_TEXT, RECALL_SECTIONS, RECALL_TRIAL_TEXT,
   simulationText, stampText, timeText, vehicleText, type RecallBlock, type RecallItem, type RecallResult,
 } from '../lib/lot-recall';
 import { describeError, request } from '../lib/client-api';
@@ -181,8 +181,8 @@ export function LotRecallPanel({ state, today, trial, onPrint }: { state: State;
 
 /* ---------- Stampa: pagine A4 con blocchi ad altezza fissa (lib/lot-recall.ts, recallPages) ---------- */
 
-function Cell({ top, bottom, className }: { top: string; bottom?: string; className?: string }) {
-  return <div className={'recall-p-cell' + (className ? ' ' + className : '')}><span>{top}</span>{bottom !== undefined && <span>{bottom}</span>}</div>;
+function Cell({ top, bottom, className, wrap }: { top: string; bottom?: string; className?: string; wrap?: boolean }) {
+  return <div className={'recall-p-cell' + (className ? ' ' + className : '')}><span className={wrap ? 'wrap' : undefined}>{top}</span>{bottom !== undefined && <span>{bottom}</span>}</div>;
 }
 
 function PrintBlock({ block, job }: { block: RecallBlock; job: RecallPrintJob }) {
@@ -212,7 +212,7 @@ function PrintBlock({ block, job }: { block: RecallBlock; job: RecallPrintJob })
   if (block.kind === 'received') {
     const x = item.received[block.index];
     return <div className="recall-p-row recall-p-received" style={style}>
-      <Cell top={`${x.customer}${x.customerCode ? ` (${x.customerCode})` : ''}`} bottom={x.phone ?? 'telefono non in anagrafica'}/>
+      <Cell top={recallReceivedName(x)} bottom={x.phone ?? 'telefono non in anagrafica'} wrap/>
       <Cell top={x.destination || '—'} bottom={x.document}/>
       <Cell top={dayText(x.date)} bottom={vehicleText(x) || '—'}/>
       <Cell top={nf(x.cartons)} bottom={typeof x.tempC === 'number' ? recallTempText(x.tempC) : hasTemp ? '—' : ''} className="num"/>
@@ -221,11 +221,11 @@ function PrintBlock({ block, job }: { block: RecallBlock; job: RecallPrintJob })
   }
   if (block.kind === 'stock') {
     const s = item.inStock[block.index];
-    return <div className="recall-p-row recall-p-stock" style={style}><Cell top={s.area} bottom=""/><Cell top={dayText(s.expiry) || '—'} bottom=""/><Cell top={`${nf(s.quantity)} ${u}`} bottom="" className="num"/><Cell top={`${nf(s.blocked)} / ${nf(s.reserved)}`} bottom="" className="num"/></div>;
+    return <div className="recall-p-row recall-p-stock" style={style}><Cell top={s.area} bottom="" wrap/><Cell top={dayText(s.expiry) || '—'} bottom=""/><Cell top={`${nf(s.quantity)} ${u}`} bottom="" className="num"/><Cell top={`${nf(s.blocked)} / ${nf(s.reserved)}`} bottom="" className="num"/></div>;
   }
   if (block.kind === 'open') {
     const o = item.openOrders[block.index];
-    return <div className="recall-p-row recall-p-open" style={style}><Cell top={o.customer} bottom=""/><Cell top={orderCode(o.orderId)} bottom=""/><Cell top={ORDER_STATUS_NAMES[o.status]} bottom=""/><Cell top={`${nf(o.quantity)} ${u}`} bottom="" className="num"/></div>;
+    return <div className="recall-p-row recall-p-open" style={style}><Cell top={o.customer} bottom="" wrap/><Cell top={orderCode(o.orderId)} bottom=""/><Cell top={ORDER_STATUS_NAMES[o.status]} bottom=""/><Cell top={`${nf(o.quantity)} ${u}`} bottom="" className="num"/></div>;
   }
   if (block.kind === 'session') {
     const s = item.sessions[block.index];

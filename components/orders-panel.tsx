@@ -211,8 +211,11 @@ export default function OrdersPanel(props: Common & { orders: Order[]; lots: (id
   const visible = orders.filter(o => !words || `${orderSearchText(o)} ${o.id.slice(0, 8)} ${o.documents.map(d => d.reference).join(' ')}`.toLowerCase().includes(words));
   const count = (f: OrderFilter) => visible.filter(o => match(o, f)).length;
   const late = visible.filter(o => active(o) && o.date !== undefined && o.date < today).length;
+  const failedCount = visible.filter(o => !active(o) && o.documents.some(d => d.failed)).length;
   // Passo 2 (B11): «In attesa di produzione» è una fase a sé, tolta da «Da preparare» e «Consegne parziali».
-  function match(o: Order, f: OrderFilter) { return f === 'all' || (f === 'open' ? active(o) : f === 'closed' ? !active(o) : f === 'waiting' ? orderWaitsProduction(o) : o.status === f && !orderWaitsProduction(o)); }
+  // Giro 4 (punto 11): una consegna non riuscita non è «completata»: fuori da Completati, si trova con «Mostra tutti».
+  const failedOut = (o: Order) => o.documents.some(d => d.failed);
+  function match(o: Order, f: OrderFilter) { return f === 'all' || (f === 'open' ? active(o) : f === 'closed' ? !active(o) && !failedOut(o) : f === 'waiting' ? orderWaitsProduction(o) : o.status === f && !orderWaitsProduction(o)); }
   // Aperti: prima con la data consigliata, per data; senza data in fondo. Completati: il chiuso più di recente prima.
   const byDate = compareOrders(orders);
   const byClosing = compareClosed(orders);
@@ -222,7 +225,7 @@ export default function OrdersPanel(props: Common & { orders: Order[]; lots: (id
     ['prepared', 'Pronti alla partenza', 'aspettano il DDT', PackageCheck],
     ['partial', 'Consegne parziali', 'residuo: foglio e pronto per l’uscita successiva', Truck],
     ['waiting', 'In attesa di produzione', 'la merce da produrre arriva da sola', Factory],
-    ['closed', 'Completati', 'consegnati o annullati', CircleCheck],
+    ['closed', 'Completati', failedCount ? `consegnati o annullati · ${failedCount} non ${failedCount === 1 ? 'riuscito' : 'riusciti'} in «Mostra tutti»` : 'consegnati o annullati', CircleCheck],
   ];
   const sections: [string, Order[]][] = filter === 'open'
     ? stages.slice(0, 4).map(([f, label]) => [label, visible.filter(o => match(o, f)).sort(byDate)] as [string, Order[]]).filter(([, list]) => list.length)

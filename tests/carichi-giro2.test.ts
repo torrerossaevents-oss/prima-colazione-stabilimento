@@ -35,10 +35,11 @@ test('punto 4: il reso resta bloccato; il rientro vuole motivo e responsabile e 
   let s = base();
   s = giveBack(s, '00123', '261299', '2027-12-29', 10, 'Banco PROVA', 'Cella PROVA');
   const ret = s.lots.find(l => l.returnRef)!;
-  rejects(() => act(s, { type: 'lot.block', lotId: ret.id, blocked: 0 }), 'È un reso in quarantena: il blocco non si toglie. Se è buono usa «Sposta», se no «Scarto».');
-  rejects(() => act(s, { type: 'lot.transfer', lotId: ret.id, quantity: 4, area: 'Cella PROVA' }), 'Motivo del rientro in cella: inserisci un valore valido (massimo 300 caratteri).');
-  rejects(() => act(s, { type: 'lot.transfer', lotId: ret.id, quantity: 11, area: 'Cella PROVA', reason: 'Controllato (prova)', responsible: 'Qualità PROVA' }), 'Puoi rimettere in cella al massimo la quantità bloccata del reso.');
-  s = act(s, { type: 'lot.transfer', lotId: ret.id, quantity: 4, area: 'Cella PROVA', reason: 'Controllato, integro (prova)', responsible: 'Qualità PROVA' });
+  rejects(() => act(s, { type: 'lot.block', lotId: ret.id, blocked: 0 }), 'È un reso in quarantena: il blocco non si toglie. Se è buono serve «Esito del reso» (amministrazione), se no «Scarto».');
+  // Giro 4: il rientro è «Esito del reso» (lot.returnRelease, solo amministrazione).
+  rejects(() => act(s, { type: 'lot.returnRelease', lotId: ret.id, quantity: 4, area: 'Cella PROVA' } as never), 'Motivo del rientro in cella: inserisci un valore valido (massimo 300 caratteri).');
+  rejects(() => act(s, { type: 'lot.returnRelease', lotId: ret.id, quantity: 11, area: 'Cella PROVA', reason: 'Controllato (prova)', responsible: 'Qualità PROVA' }), 'Puoi rimettere in cella al massimo la quantità bloccata del reso.');
+  s = act(s, { type: 'lot.returnRelease', lotId: ret.id, quantity: 4, area: 'Cella PROVA', reason: 'Controllato, integro (prova)', responsible: 'Qualità PROVA' });
   const rows = s.lots.filter(l => l.code === '261299').map(l => [l.area, l.quantity, l.blocked, l.returnRef ?? null]);
   assert.deepEqual(rows, [['Cella PROVA', 6, 6, 'Banco PROVA'], ['Cella PROVA', 4, 0, null]]);
   assert.match(s.audit.at(-1)!.detail, /^Esito reso: rientro in cella\. 4 CRT · 00123 · lotto 261299 da Cella PROVA a Cella PROVA, ora libero\. Reso: Banco PROVA\. Motivo: Controllato, integro \(prova\)\. Responsabile: Qualità PROVA\./);
@@ -57,8 +58,15 @@ test('punto 4: il FEFO non prenota mai dal reso, anche con un lotto più vecchio
 /* ----- Punto 6: «Da correggere in TeamSystem» ----- */
 
 test('punto 6: riferimenti del reso con un documento: FT 12, DDT138, D.D.T., Bolla, fattura n.', () => {
-  for (const reference of ['FT 12', 'DDT138', 'D.D.T. 40', 'Bolla 7', 'fattura n. 5', 'FA 3']) {
-    const s = giveBack(base(), '00123', '261204', '2027-12-04', 1, reference);
+  // Giro 4: il documento deve essere partito dal gestionale (un numero mai emesso è rifiutato).
+  const shippedAs = (kind: 'DDT' | 'FA', number: string) => {
+    let s = base();
+    s = newOrder(s, '8101', [['261204', 5]]); const a = lastOrder(s);
+    s = prepare(s, a); s = send(s, [a], kind); s = issue(s, a, number);
+    return dispatch(s, a, { load: { pallets: 1, epalOut: 0, vehicleId: vehicleId(s, 'Furgone PROVA 1') } });
+  };
+  for (const [reference, kind, number] of [['FT 12', 'FA', '12'], ['DDT138', 'DDT', '138'], ['D.D.T. 40', 'DDT', '40'], ['Bolla 7', 'DDT', '7'], ['fattura n. 5', 'FA', '5'], ['FA 3', 'FA', '3']] as const) {
+    const s = giveBack(shippedAs(kind, number), '00123', '261204', '2027-12-04', 1, reference);
     assert.equal(s.tsFixes?.at(-1)?.kind, 'reso', reference);
   }
   for (const reference of ['Banco PROVA', 'Cliente PROVA', 'FAX']) assert.equal(giveBack(base(), '00123', '261204', '2027-12-04', 1, reference).tsFixes, undefined, reference);
@@ -101,6 +109,9 @@ test('punto 6: oltre il tetto la voce più vecchia esce con una riga nello stori
   let s = base();
   s.tsFixes = Array.from({ length: TS_FIXES_MAX }, (_, i) => ({ id: `fix-${i}`, at: '2026-12-01T08:00:00.000Z', kind: 'reso' as const, text: `Voce PROVA ${i}` }));
   validateState(s);
+  s = newOrder(s, '8101', [['261204', 5]]); const a = lastOrder(s);
+  s = emitted(s, [a], '501');
+  s = dispatch(s, a, { load: { pallets: 1, epalOut: 0, vehicleId: vehicleId(s, 'Furgone PROVA 1') } });
   s = giveBack(s, '00123', '261204', '2027-12-04', 1, 'DDT 501');
   assert.equal(s.tsFixes!.length, TS_FIXES_MAX);
   assert.equal(s.tsFixes![0].id, 'fix-1');

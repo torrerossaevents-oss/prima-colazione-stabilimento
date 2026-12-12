@@ -166,6 +166,27 @@ export function draftEntries(draft: PlanDraft, base: PlanDraft, orders: Order[])
   return { entries, clear };
 }
 
+/**
+ * Giro 4 (punto 9): ordini che hanno cambiato mezzo, colonna o fermata fra due bozze (per esempio il piano letto quando si
+ * è cominciato a modificare e quello salvato intanto da un'altra postazione). place: «Furgone PROVA 1 · fermata 2».
+ */
+export type PlanChange = { orderId: string; from?: { vehicleId?: string; pickup?: true; position: number }; to?: { vehicleId?: string; pickup?: true; position: number } };
+export function planChanges(before: PlanDraft, after: PlanDraft): PlanChange[] {
+  const where = (d: PlanDraft) => new Map(d.stops.flatMap(s => s.orderIds.map(id => [id, { ...(s.vehicleId ? { vehicleId: s.vehicleId } : {}), ...(s.pickup ? { pickup: true as const } : {}), position: s.position }] as const)));
+  const a = where(before); const b = where(after); const out: PlanChange[] = [];
+  for (const id of new Set([...a.keys(), ...b.keys()])) {
+    const x = a.get(id); const y = b.get(id);
+    if (!x || !y || column(x) !== column(y) || (x.vehicleId && x.position !== y.position)) out.push({ orderId: id, ...(x ? { from: x } : {}), ...(y ? { to: y } : {}) });
+  }
+  return out;
+}
+/** «Furgone PROVA 1 · fermata 2», «da assegnare», «ritira il cliente», «fuori dal giorno». */
+export function placeText(p: PlanChange['from'], vehicleName: (id: string) => string | undefined): string {
+  if (!p) return 'fuori dal giorno';
+  if (p.pickup) return 'ritira il cliente';
+  return p.vehicleId ? `${vehicleName(p.vehicleId) ?? 'mezzo'} · fermata ${p.position}` : 'da assegnare';
+}
+
 /** Firma della bozza: per ogni ordine colonna e (sui mezzi) posizione. */
 function signature(draft: PlanDraft): string {
   return [...wanted(draft)].map(([id, w]) => `${id}=${w.vehicleId ?? ''}:${w.stop ?? ''}`).concat(draft.stops.filter(s => s.pickup).flatMap(s => s.orderIds.map(id => `${id}=ritira`))).sort().join(',');
@@ -198,7 +219,8 @@ export type Cassone = { slots: Slot[]; over: { stop: number; customer: string }[
  */
 export function cassone(v: Pick<VehicleLoad, 'vehicle' | 'loadOrder'>): Cassone {
   const total = Math.max(0, v.vehicle.slots);
-  const queue = v.loadOrder.flatMap(s => Array.from({ length: s.counted ?? s.pallets }, () => ({ stop: s.index, customer: s.customer })));
+  // Giro 4 (punto 4): nel cassone solo quello che resta da caricare, come i posti del mezzo e il foglio del mezzo.
+  const queue = v.loadOrder.filter(s => s.status !== 'partito').flatMap(s => Array.from({ length: s.loadPallets ?? s.counted ?? s.pallets }, () => ({ stop: s.index, customer: s.customer })));
   const slots: Slot[] = Array.from({ length: total }, (_, i) => ({ index: i, row: (i % 2) as 0 | 1, col: Math.floor(i / 2), ...(queue[i] ?? {}) }));
   return { slots, over: queue.slice(total), used: queue.length, total, cols: Math.ceil(total / 2) };
 }

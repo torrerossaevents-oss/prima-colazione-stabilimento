@@ -192,7 +192,7 @@ export function calendarDays(state: Source, from: string, to: string, today: str
         crt: loads.totals.cartons, pallets: loads.totals.pallets, vehicles: loads.totals.vehicles,
         slotsUsed: loads.vehicles.filter(valid).reduce((t, v) => t + v.slotsUsed, 0), slotsTotal: slots.total,
         toProduce: loads.totals.toProduce + loads.waiting.reduce((t, o) => t + (o.toProduce ?? []).reduce((a, x) => a + x.quantity, 0), 0), atpOff: slots.off,
-        waitingCrt, slotsOff: loads.vehicles.filter(v => !valid(v)).reduce((t, v) => t + v.slotsUsed, 0), slotsUnassigned: loads.unassigned.reduce((t, x) => t + (x.counted ?? x.pallets), 0),
+        waitingCrt, slotsOff: loads.vehicles.filter(v => !valid(v)).reduce((t, v) => t + v.slotsUsed, 0), slotsUnassigned: loads.unassigned.reduce((t, x) => t + x.loadPallets, 0),
       }
       : {
         crt: deliveries.reduce((t, e) => t + e.crt, 0), pallets: deliveries.reduce((t, e) => t + e.pallets, 0), vehicles: vehicles.size,

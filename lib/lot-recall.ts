@@ -10,6 +10,7 @@
 import { todayRome, type Lot, type Move, type Order, type Session, type State } from './domain.ts';
 import { cartonsOf } from './pallet-plan.ts';
 import { shipmentViews } from './shipments.ts';
+import { bigWidthMm } from './pick-list.ts';
 
 /** Movimento dello storico su un lotto, come lo legge il server da workspace_audit (json_each dei moves). */
 export type RecallMove = { at: string; action: string; detail: string; actor?: string; lotId: string; delta: number; kind: Move['kind'] };
@@ -127,7 +128,7 @@ export function recallLot(input: RecallInput): RecallResult {
     }
     received.sort((a, b) => a.date.localeCompare(b.date) || a.customer.localeCompare(b.customer, 'it') || a.n - b.n);
     const inStock = state.lots.filter(l => ids.has(l.id) && (l.quantity > 0 || l.blocked > 0))
-      .map(l => ({ lotId: l.id, area: l.area, expiry: l.expiry, quantity: l.quantity, blocked: l.blocked, reserved: reserved.get(l.id) ?? 0 }))
+      .map(l => ({ lotId: l.id, area: recallArea(l), expiry: l.expiry, quantity: l.quantity, blocked: l.blocked, reserved: reserved.get(l.id) ?? 0 }))
       .sort((a, b) => a.area.localeCompare(b.area, 'it'));
     const openOrders: RecallOpenOrder[] = [];
     for (const o of state.orders) {
@@ -257,6 +258,19 @@ export function recallCsv(r: RecallResult, opts: { simulation?: { startedAt: str
 /* ---------- Pagine della stampa (A4 verticale, 190 × 277 mm): blocchi ad altezza fissa, divisi dal programma ---------- */
 
 export const RECALL_PAGE_MM = 277;
+/**
+ * Area nella tabella «Ancora in magazzino» (giro 4, punto 16): un reso lo dice, «Cella PROVA · reso DDT 130», così tre righe
+ * della stessa area non sembrano uguali. Senza documento, il riferimento scritto (al massimo 24 caratteri).
+ */
+export function recallArea(l: Pick<Lot, 'area' | 'returnRef' | 'returnDoc'>): string {
+  if (!l.returnRef) return l.area;
+  const [kind, number] = (l.returnDoc ?? '').split('|');
+  const ref = kind && number ? `${kind === 'FA' ? 'fattura' : 'DDT'} ${number}` : l.returnRef.length > 24 ? `${l.returnRef.slice(0, 23).trimEnd()}…` : l.returnRef;
+  return `${l.area} · reso ${ref}`;
+}
+/** Giro 4 (punto 11): il nome del cliente va a capo (14 pt, fino a 3 righe); ogni riga in più alza la riga di 5,7 mm. */
+export const recallNameExtraMm = (name: string, widthMm: number) => (Math.min(3, Math.max(1, Math.ceil(bigWidthMm(name, 14) / widthMm))) - 1) * 5.7;
+export const recallReceivedName = (x: Pick<RecallReceived, 'customer' | 'customerCode'>) => `${x.customer}${x.customerCode ? ` (${x.customerCode})` : ''}`;
 /** Testa di ogni pagina: titolo 20 pt + «Stampato il … · pag. x di y» 12 pt + filetto. */
 export const RECALL_HEAD_MM = 18;
 export const RECALL_TRIAL_MM = 9;
@@ -320,9 +334,9 @@ export function recallPages(r: RecallResult, opts: { trial: boolean; simulation:
       if (!rows) { page.push({ kind: 'empty', item, text: s.empty, mm: RECALL_EMPTY_MM }); used += RECALL_EMPTY_MM; return; }
       for (let i = 0; i < rows; i++) push({ kind: kind as 'received', item, index: i, mm: mmOf(i) }, section);
     };
-    table('received', it.received.length, i => receivedThirdLine(it.received[i]) ? RECALL_ROW3_MM : RECALL_ROW_MM);
-    table('stock', it.inStock.length, () => RECALL_ROW1_MM);
-    table('open', it.openOrders.length, () => RECALL_ROW1_MM);
+    table('received', it.received.length, i => (receivedThirdLine(it.received[i]) ? RECALL_ROW3_MM : RECALL_ROW_MM) + recallNameExtraMm(recallReceivedName(it.received[i]), 57));
+    table('stock', it.inStock.length, i => RECALL_ROW1_MM + recallNameExtraMm(it.inStock[i].area, 69));
+    table('open', it.openOrders.length, i => RECALL_ROW1_MM + recallNameExtraMm(it.openOrders[i].customer, 75));
     table('session', it.sessions.length, () => RECALL_ROW1_MM);
     table('move', it.otherMoves.length, () => RECALL_ROW_MM);
     if (item === r.items.length - 1 && used + RECALL_SIGN_MM > room) { pages.push(page); page = []; }

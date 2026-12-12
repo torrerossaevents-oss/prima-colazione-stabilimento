@@ -363,6 +363,8 @@ button.step-row:hover:not(:disabled) > span > b { text-decoration: underline; te
 .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
 /* Giro 3: sul telefono i pulsanti piccoli della barra (per esempio «Stampa il carico di oggi») sono alti 44 px anche senza (pointer: coarse). */
 @media (max-width: 700px) { .toolbar .button.small { min-height: 44px; } }
+/* Giro 4 (punto 15): anche gli altri pulsanti piccoli e il menu «Stampa» di Carichi, sui PC con la finestra stretta. */
+@media (max-width: 700px) { main .button.small, .loads-print summary { min-height: 44px; } }
 .panel > .toolbar { margin: 0; padding: 12px 14px; border-bottom: 1px solid var(--line); }
 .search-field { display: flex; align-items: center; gap: 8px; min-width: 220px; max-width: 380px; height: 38px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-s); background: #fff; }
 .search-field svg { width: 16px; height: 16px; color: var(--primary); }
@@ -1568,6 +1570,8 @@ fieldset.field > span { margin-bottom: 2px; }
 .veh-plate { font-variant-numeric: tabular-nums; letter-spacing: .3px; }
 .veh-off td { background: var(--paper-2); }
 .veh-actions { white-space: nowrap; text-align: right; }
+/* Giro 4 (punto 16): la scritta dell'ATP va a capo, così «Disattiva» non esce dalla tabella a 1440 px. */
+.veh-table td .chip { white-space: normal; }
 .veh-actions .button + .button { margin-left: 4px; }
 .veh-empty { font-size: 14px; line-height: 1.55; }
 .veh-fields { min-width: 0; }
@@ -1663,6 +1667,8 @@ fieldset.field > span { margin-bottom: 2px; }
 .recall-p-move.recall-p-row, .recall-p-move .recall-p-row { grid-template-columns: 44mm 40mm 72mm 28mm; }
 .recall-p-cell { display: flex; flex-direction: column; min-width: 0; font-size: 14pt; line-height: 1.2; }
 .recall-p-cell > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* Giro 4 (punto 11): nomi e aree del richiamo a capo, mai «…» (recallNameExtraMm alza la riga). */
+.recall-p-cell > span.wrap { white-space: normal; text-overflow: clip; line-height: 1.15; overflow-wrap: anywhere; }
 .recall-p-cell.num { align-items: flex-end; text-align: right; font-variant-numeric: tabular-nums; }
 .recall-p-third { grid-column: 1 / -1; overflow: hidden; font-size: 14pt; line-height: 1.2; white-space: nowrap; text-overflow: ellipsis; }
 .recall-p-detail { display: -webkit-box; overflow: hidden; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; }
@@ -1675,6 +1681,20 @@ fieldset.field > span { margin-bottom: 2px; }
    (scritte in linea dal componente). Nero #000 peso 400, niente sotto 14 pt tranne «Stampato il» a 12 pt. Le fasce nere
    (.rev) escono anche con «Grafica di sfondo» spenta grazie a print-color-adjust, e il bordo da 1,2 mm resta comunque. */
 .pick-print .rev { color: #fff; background: #000; border: 1.2mm solid #000; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+/* Cartello «RESO – NON USARE» (giro 4, punto 3): un A4 per la pedana del reso, testo grande, nessun taglio. */
+.return-sign { gap: 6mm; }
+.return-sign > p { margin: 0; }
+.return-sign-trial { border: 0.6mm dashed #000; padding: 2mm; text-align: center; font-size: 14pt; }
+.pick-print .return-sign-title { padding: 6mm 4mm; text-align: center; font-size: 54pt; line-height: 1.05; letter-spacing: 0.02em; }
+.return-sign-sub { font-size: 18pt; line-height: 1.25; }
+.return-sign-data { display: grid; gap: 3mm; margin: 0; }
+.return-sign-data > div { display: grid; grid-template-columns: 52mm 1fr; gap: 4mm; align-items: baseline; border-bottom: 0.4mm solid #000; padding-bottom: 2mm; }
+.return-sign-data dt { font-size: 14pt; }
+.return-sign-data dd { margin: 0; font-size: 22pt; line-height: 1.2; overflow-wrap: anywhere; }
+.return-sign-data dd.big { font-size: 40pt; }
+.return-sign-foot { font-size: 16pt; line-height: 1.25; border: 0.6mm solid #000; padding: 3mm; }
+.return-sign-check { font-size: 16pt; margin-top: auto !important; }
+.return-sign-stamp { font-size: 11pt; }
 .load-page, .vsheet-page, .bolla-page, .adminlist-page, .placard-page { font-variant-numeric: tabular-nums; }
 .load-page > *, .vsheet-page > *, .bolla-page > *, .adminlist-page > *, .placard-page > * { flex: none; margin: 0; }
 .load-page p, .vsheet-page p, .bolla-page p, .adminlist-page p, .placard-page p { margin: 0; }
@@ -1701,6 +1721,8 @@ fieldset.field > span { margin-bottom: 2px; }
 .load-customer.long { display: -webkit-box; font-size: 18pt; line-height: 1.05; white-space: normal; text-overflow: clip; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
 /* NON CARICARE: fascia nera da 10 mm, righe da almeno 8 mm */
 .load-nc { display: flex; flex-direction: column; overflow: hidden; box-shadow: inset 0 0 0 1.2mm #000; }
+/* Giro 4: pedane che non stanno sul mezzo, fascia nera a tutta larghezza (altezza da overMm). */
+.load-over { display: flex; align-items: center; margin: 0; padding: 0.6mm 2mm; overflow: hidden; font-size: 16pt; line-height: 1.2; white-space: normal; overflow-wrap: anywhere; }
 .load-nc-band { display: flex; flex: none; align-items: center; height: 10mm; padding: 0 2mm; border-width: 0; font-size: 20pt; line-height: 1; }
 /* Giro 2 (punto 3): la riga va a capo, mai tagliata; l'altezza la calcola ncRowMm (lib/load-sheet.ts). */
 .load-nc-row { display: flex; flex: none; align-items: center; height: auto; min-height: 8mm; padding: 0.6mm 2mm; overflow: hidden; font-size: 16pt; line-height: 1.2; white-space: normal; overflow-wrap: anywhere; }
@@ -1722,8 +1744,23 @@ fieldset.field > span { margin-bottom: 2px; }
 .load-pallet { align-items: center; font-size: 16pt; line-height: 1.2; white-space: nowrap; }
 .load-big { overflow: hidden; line-height: 1.1; white-space: nowrap; text-overflow: ellipsis; }
 .load-name { overflow: hidden; font-size: 14pt; line-height: 1.2; white-space: nowrap; text-overflow: ellipsis; }
-/* Giro 3: nome lungo dell'articolo su 2 righe (riga da 24 mm, LOAD_ROW_LONG_MM), oltre si chiude con «…». */
-.load-name.two { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; white-space: normal; line-height: 1.15; overflow-wrap: anywhere; }
+/* Giro 4 (punto 10): la riga ha due piani. Sopra i valori grandi (PEDANA, CODICE, LOTTO); sotto il nome dell'articolo,
+   largo PEDANA + CODICE (55 mm), e il TMC sotto LOTTO. Il nome va a capo fino a 3 righe (LOAD_ROW_3_MM), mai «…». */
+.load-row { grid-template-rows: minmax(0, 1fr) auto; }
+.load-row > .load-check, .load-row > .load-cartons, .load-row > .load-rule, .load-row > .load-write { grid-row: 1 / 3; }
+.load-row > .load-check { grid-column: 1; }
+.load-row > .load-pallet { grid-column: 2; grid-row: 1; }
+.load-row > .load-code { grid-column: 3; grid-row: 1; justify-content: flex-end; }
+.load-row > .load-lot { grid-column: 4; grid-row: 1; justify-content: flex-end; }
+.load-row > .load-name-cell { display: block; grid-column: 2 / 4; grid-row: 2; padding-bottom: 0.6mm; }
+.load-row > .load-tmc { display: block; grid-column: 4; grid-row: 2; align-self: start; padding-bottom: 0.6mm; }
+.load-row > .load-cartons { grid-column: 5; }
+.load-row > .load-rule { grid-column: 6; }
+.load-row > .load-write.w1 { grid-column: 7; }
+.load-row > .load-write.w2 { grid-column: 8; }
+.load-name-cell.lines-2, .load-name-cell.lines-3 { white-space: normal; text-overflow: clip; line-height: 1.15; overflow-wrap: anywhere; }
+.load-name-cell.lines-2 { max-height: calc(2 * 1.15em); }
+.load-name-cell.lines-3 { max-height: calc(3 * 1.15em); }
 .load-cartons { align-items: flex-end; }
 .load-write { border-left: 0.4mm solid #000; }
 .load-write + .load-write { border-left-width: 0.4mm; }
@@ -1767,6 +1804,9 @@ fieldset.field > span { margin-bottom: 2px; }
 .vsheet-row { display: flex; align-items: center; gap: 2mm; height: 11mm; overflow: hidden; font-size: 16pt; line-height: 1.2; white-space: nowrap; }
 .vsheet-row .load-box { width: 10mm; height: 10mm; }
 .vsheet-row-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* Giro 4 (punto 11): nomi del foglio del mezzo a capo, mai «…»; l'altezza la calcolano vsheetLoadMm e vsheetEpalMm. */
+.vsheet-row.wraps { white-space: normal; line-height: 1.15; }
+.vsheet-row.wraps > .vsheet-row-text { text-overflow: clip; overflow-wrap: anywhere; }
 .vsheet-row.departure { align-items: flex-end; height: 13mm; padding-bottom: 1mm; border-top: 0.8mm solid #000; font-size: 14pt; }
 .vsheet-recount { display: flex; flex-direction: column; justify-content: center; padding: 1mm 2mm; overflow: hidden; border: 0.8mm solid #000; }
 .vsheet-recount-title { font-size: 14pt; line-height: 1.2; white-space: nowrap; }
@@ -1779,7 +1819,7 @@ fieldset.field > span { margin-bottom: 2px; }
 .placard { display: flex; flex-direction: column; padding: 6mm; overflow: hidden; border: 1.2mm solid #000; }
 .placard > * { flex: none; }
 .placard-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 4mm; height: 27mm; }
-.placard-customer { display: -webkit-box; min-width: 0; overflow: hidden; font-size: 36pt; line-height: 1.05; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.placard-customer { display: block; min-width: 0; overflow: hidden; font-size: 36pt; line-height: 1.05; overflow-wrap: anywhere; }
 .placard-stop { flex: none; padding: 1mm 2.5mm; border: 0.8mm solid #000; font-size: 20pt; line-height: 1.2; text-align: right; white-space: nowrap; }
 .placard-word { height: 10mm; font-size: 28pt; line-height: 1; }
 .placard-number { height: 33mm; overflow: hidden; line-height: 0.85; white-space: nowrap; }
@@ -1808,6 +1848,8 @@ fieldset.field > span { margin-bottom: 2px; }
 .adminlist-row { display: grid; grid-template-columns: minmax(0, 1fr) 20mm 42mm 12mm 16mm 14mm; grid-template-rows: repeat(2, minmax(0, 1fr)); column-gap: 1.5mm; align-items: center; overflow: hidden; border-bottom: 0.3mm solid #000; font-size: 14pt; line-height: 1.2; }
 .adminlist-row > span { display: block; align-self: end; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .adminlist-row.head { border-bottom-width: 0.6mm; }
+/* Giro 4 (punto 11): il cliente va a capo fino a 3 righe, mai «…» (adminRowMm). */
+.adminlist-row > .adminlist-customer { white-space: normal; text-overflow: clip; line-height: 1.15; overflow-wrap: anywhere; }
 .adminlist-second { grid-column: 1; }
 .adminlist-row > .adminlist-write { display: flex; align-items: flex-end; gap: 1.5mm; }
 .adminlist-write.n { grid-column: 2 / span 2; }
@@ -1919,8 +1961,9 @@ fieldset.field > span { margin-bottom: 2px; }
   .ts-fields { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 700px) {
-  .ts-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-self: stretch; overflow: visible; }
-  .ts-tabs .tab { padding: 4px 6px; white-space: normal; line-height: 1.2; }
+  /* Giro 4: le quattro schede su una sola fila anche al telefono. */
+  .ts-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: stretch; align-self: stretch; overflow: visible; }
+  .ts-tabs .tab { min-height: 44px; padding: 4px 3px; font-size: 13px; white-space: normal; line-height: 1.2; text-align: center; overflow-wrap: anywhere; }
   .ts-tabs .tab span { display: block; margin-left: 0; }
   .ts-draft, .ts-wait { padding: 12px; }
   .ts-draft-head { grid-template-columns: minmax(0, 1fr); }
@@ -2044,6 +2087,9 @@ fieldset.field > span { margin-bottom: 2px; }
 body:has(.loads-draftbar) .toast { bottom: 120px; }
 .loads-draftbar .dirty-note { font-size: 15px; }
 .loads-conflict { flex-basis: 100%; padding: 8px 12px; border-radius: var(--radius-s); background: var(--warn-soft); font-size: 15px; }
+.loads-conflict > p { margin: 0; }
+.loads-conflict-list { margin: 6px 0 0; padding-left: 20px; }
+.loads-conflict-list > li { margin: 2px 0; }
 .loads-draft-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 @media (max-width: 700px) {
   .loads-draft-actions, .loads-draft-actions .button { width: 100%; }
@@ -2088,10 +2134,11 @@ body:has(.loads-draftbar) .toast { bottom: 120px; }
 .pal-items { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
 .pal-items li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .pal-item-name { min-width: 0; font-size: 14px; overflow-wrap: anywhere; }
-.pal-swatch { display: inline-block; width: 12px; height: 12px; margin-right: 6px; border: 1px solid var(--primary); border-radius: 3px; background: var(--primary-soft); vertical-align: -1px; }
-.pal-swatch[data-color="1"] { border-color: var(--info); background: var(--info-soft); }
-.pal-swatch[data-color="2"] { border-color: var(--warn); background: var(--warn-soft); }
-.pal-swatch[data-color="3"] { border-color: #b98a12; background: var(--wheat-soft); }
+/* Giro 4: segno di colore pieno e tondo, non una casella da spuntare. */
+.pal-swatch { display: inline-block; flex: none; width: 10px; height: 10px; margin-right: 7px; border: 1px solid var(--primary); border-radius: 50%; background: var(--primary); vertical-align: 0; }
+.pal-swatch[data-color="1"] { border-color: var(--info); background: var(--info); }
+.pal-swatch[data-color="2"] { border-color: var(--warn); background: var(--warn); }
+.pal-swatch[data-color="3"] { border-color: #b98a12; background: #b98a12; }
 .pal-swatch[data-color="4"] { border-color: #33505f; background: repeating-linear-gradient(45deg, #fff 0 2px, #33505f 2px 3px); }
 .pal-cartons input { width: 64px; min-height: 38px; padding: 0 8px; font-size: 15px; font-variant-numeric: tabular-nums; text-align: right; }
 .pal-add { display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
@@ -2186,6 +2233,9 @@ body:has(.loads-draftbar) .toast { bottom: 120px; }
 .cal-chips { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
 .cal-chips .chip { min-height: 22px; padding: 1px 7px; font-size: 13px; overflow-wrap: normal; }
 .cal-chips .chip::before { display: none; }
+/* Giro 4: nel mese «Documento emesso 1» sta su una riga a 1440 (meno spazio fra nome e numero). */
+.cal-chips .cal-chip { gap: 0; padding: 1px 6px; }
+.cal-chips .cal-chip .cal-num-in { margin-left: 4px; }
 .cal-more { align-self: center; font-size: 13px; }
 .cal-totals { font-size: 14px; font-variant-numeric: tabular-nums; }
 .cal-slots { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; font-variant-numeric: tabular-nums; }

@@ -12,7 +12,7 @@ import { palletRule } from '../lib/pallet-plan';
 import PalletFigure from './pallet-figure';
 import {
   ADMIN_MM, BOLLA_MM, CUT_MM, CUT_TEXT, FINAL_MM, FIXED_MM, FROZEN_LINE, HEAD_FIRST_MM, HEAD_NEXT_MM, LOAD_COL, LOAD_FIXED_LINE, ORDER_HEAD_MM, loadNameLines, loadRowMm,
-  PLACARD_MM, TABLE_HEAD_MM, TRIAL_MM, TRIAL_TEXT, VSHEET_MM, adminCustomerText, bollaTsText, carichiDocs, dayText, loadRowLayout, ncMm, ncRowMm, palletCaption, placardMoreText, placardNumberFit,
+  PLACARD_MM, TABLE_HEAD_MM, TRIAL_MM, TRIAL_TEXT, VSHEET_MM, adminCustomerText, bollaTsText, carichiDocs, dayText, loadRowLayout, ncMm, overMm, ncRowMm, palletCaption, placardMoreText, placardNumberFit, placardCustomerFit, vsheetLoadMm, vsheetLoadText, vsheetEpalMm, adminRowMm,
   type AdminRow, type CarichiDoc, type CarichiJob, type LoadSheet, type Placard, type StopPallet, type VehicleBlock, type VehicleSheet,
 } from '../lib/load-sheet';
 import type { BollaDraft } from '../lib/bolla';
@@ -87,6 +87,7 @@ function LoadPages({ state, sheet, printedAt, trial }: { state: State; sheet: Lo
       <p className="rev load-nc-band">NON CARICARE</p>
       {sheet.nc.map(line => <p key={line} className="load-nc-row" style={{ minHeight: `${ncRowMm(line)}mm` }}>{line}</p>)}
     </div>}
+    {page.first && sheet.overLine && <p className="rev load-over" style={mm(overMm(sheet.overLine))}>{sheet.overLine}</p>}
     {page.items.length > 0 && <div className="load-table-head" style={{ ...mm(TABLE_HEAD_MM), gridTemplateColumns: COLS }} aria-hidden="true">
       <span className="load-th vertical">PRESO</span><span className="load-th vertical">PEDANA</span><span className="load-th">CODICE</span><span className="load-th">LOTTO</span><span className="load-th">CRT</span><span className="load-rule"/>
       <span className="load-th group">SE DIVERSO, SCRIVI<span className="load-th-sub"><span>CRT</span><span>LOTTO</span></span></span>
@@ -98,14 +99,15 @@ function LoadPages({ state, sheet, printedAt, trial }: { state: State; sheet: Lo
       return <div key={`r${item.block}-${item.row}`} className={'load-row' + (row.articleStart ? ' article' : '')} style={{ ...mm(loadRowMm(row)), gridTemplateColumns: COLS }}>
         <span className="load-cell load-check">{row.toProduce ? <span className="load-none">—</span> : <Box label={`PRESO ${row.code} lotto ${row.lot}`}/>}</span>
         <span className="load-cell load-pallet">{row.pallets}</span>
-        <span className="load-cell load-code"><span className="load-big" style={{ fontSize: `${fit.code.pt}pt` }}>{row.code}</span><span className={'load-name' + (loadNameLines(row.name) === 2 ? ' two' : '')}>{row.name}</span></span>
-        <span className="load-cell load-lot">{row.toProduce
-          ? <><span className="load-big" style={{ fontSize: `${fit.lot.pt}pt` }}>MANCA</span><span className="load-name">DA PRODURRE</span></>
-          : <><span className="load-big" style={{ fontSize: `${fit.lot.pt}pt` }}>{row.lot}</span><span className="load-name">{row.tmc ? `TMC ${row.tmc}` : 'senza TMC'}</span></>}</span>
+        <span className="load-cell load-code"><span className="load-big" style={{ fontSize: `${fit.code.pt}pt` }}>{row.code}</span></span>
+        {/* Giro 4 (punto 10): il nome sotto PEDANA e CODICE insieme, fino a 3 righe, mai con i puntini. */}
+        <span className={'load-cell load-name-cell load-name lines-' + loadNameLines(row.name)}>{row.name}</span>
+        <span className="load-cell load-lot"><span className="load-big" style={{ fontSize: `${fit.lot.pt}pt` }}>{row.toProduce ? 'MANCA' : row.lot}</span></span>
+        <span className="load-cell load-tmc load-name">{row.toProduce ? 'DA PRODURRE' : row.tmc ? `TMC ${row.tmc}` : 'senza TMC'}</span>
         <span className="load-cell load-cartons"><span className="load-big" style={{ fontSize: `${fit.cartons.pt}pt` }}>{row.cartonsText}</span></span>
         <span className="load-rule"/>
-        <span className="load-cell load-write"/>
-        <span className="load-cell load-write"/>
+        <span className="load-cell load-write w1"/>
+        <span className="load-cell load-write w2"/>
       </div>;
     })}
     {page.final && <LoadFinal state={state} sheet={sheet}/>}
@@ -162,7 +164,7 @@ function VehiclePages({ sheet, pages, printedAt, trial }: { sheet: VehicleSheet;
       </div>
     </div>;
     if (b.kind === 'title') return <p key={key} className="vsheet-title section" style={mm(VSHEET_MM.title)}>{b.text}</p>;
-    if (b.kind === 'load') { const r = sheet.loadOrder[b.row]; return <p key={key} className="vsheet-row" style={mm(VSHEET_MM.row)}><span className="vsheet-row-text">{r.n} · {r.customer.toLocaleUpperCase('it')} · {r.pallets} {r.pallets === 1 ? 'PEDANA' : 'PEDANE'} · FERMATA {r.stop}</span><Box label={`caricato ${r.customer}`}/></p>; }
+    if (b.kind === 'load') { const r = sheet.loadOrder[b.row]; return <p key={key} className="vsheet-row wraps" style={mm(vsheetLoadMm(r))}><span className="vsheet-row-text">{vsheetLoadText(r)}</span><Box label={`caricato ${r.customer}`}/></p>; }
     if (b.kind === 'checks') return <div key={key} style={mm(VSHEET_MM.checks)}>
       <p className="vsheet-title section">PRIMA DI CARICARE</p>
       <p className="vsheet-row"><Box label="Cassone pulito"/><span>Cassone pulito, senza odori</span><Box label="ATP valido"/><span>{sheet.atp.expired ? `${sheet.atp.text}: non caricare surgelati` : `${sheet.atp.text}: valido`}</span></p>
@@ -174,7 +176,7 @@ function VehiclePages({ sheet, pages, printedAt, trial }: { sheet: VehicleSheet;
       <p className="vsheet-row">→ cartoni contati <Box label="cartoni contati"/> (devono essere {sheet.recount!.cartons})</p>
     </div>;
     if (b.kind === 'departure') return <p key={key} className="vsheet-row departure" style={mm(VSHEET_MM.departure)}>ALLA PARTENZA: ora<Line w={18} label="ora"/>firma magazziniere<Line label="firma magazziniere"/>firma autista<Line label="firma autista"/></p>;
-    return <div key={key} className="vsheet-epal" style={mm(VSHEET_MM.row)}>{b.customers.map(c => <p key={c} className="vsheet-row half"><span className="vsheet-row-text">{c.toLocaleUpperCase('it')}</span><Box label={`EPAL ritirate ${c}`}/></p>)}</div>;
+    return <div key={key} className="vsheet-epal" style={mm(vsheetEpalMm(b.customers))}>{b.customers.map(c => <p key={c} className="vsheet-row half wraps"><span className="vsheet-row-text">{c.toLocaleUpperCase('it')}</span><Box label={`EPAL ritirate ${c}`}/></p>)}</div>;
   };
   return <>{pages.map((list, pi) => <section key={pi} className="pick-page vsheet-page" aria-label={`Foglio del mezzo ${sheet.title}, pagina ${pi + 1} di ${total}`}>
     <Trial on={trial}/>
@@ -195,10 +197,10 @@ function VehiclePages({ sheet, pages, printedAt, trial }: { sheet: VehicleSheet;
 /* ----- Cartelli ----- */
 
 function PlacardHalf({ state, p, trial }: { state: State; p: Placard; trial: boolean }) {
-  const fit = placardNumberFit(p.numberText);
+  const fit = placardNumberFit(p.numberText); const who = placardCustomerFit(p.customer);
   return <div className="placard" style={mm(trial ? PLACARD_MM - TRIAL_MM / 2 : PLACARD_MM)}>
     <div className="placard-top">
-      <p className="placard-customer">{p.customer}</p>
+      <p className="placard-customer" style={{ fontSize: `${who.pt}pt`, maxHeight: `${who.lines * 1.05}em` }}>{p.customer}</p>
       <p className="placard-stop">{p.stopText}{p.vehicleText ? <><br/>{p.vehicleText}</> : null}</p>
     </div>
     <p className="placard-word">PEDANA</p>
@@ -278,8 +280,8 @@ function AdminPages({ rows, pages, day, printedAt, trial }: { rows: AdminRow[]; 
       <span className="adminlist-second">Fermata · Stato in TeamSystem</span><span className="adminlist-write n">N. TeamSystem</span><span className="adminlist-write d">Data</span>
     </div>}
     {!rows.length && <p className="adminlist-empty">Nessun documento da fare per questo giorno.</p>}
-    {list.map(i => { const r = rows[i]; return <div key={i} className="adminlist-row" style={mm(ADMIN_MM.row)}>
-      <span>{adminCustomerText(r)}</span><span>{r.kind === 'FA' ? 'Fatt. acc.' : 'DDT'}</span><span>{r.customerRef ?? '—'}</span><span className="num">{r.pallets}</span><span className="num">{nf(r.cartons)}</span><span className="num">{r.epal ?? '—'}</span>
+    {list.map(i => { const r = rows[i]; const h = adminRowMm(r); return <div key={i} className="adminlist-row" style={{ ...mm(h), gridTemplateRows: `minmax(0, 1fr) ${ADMIN_MM.row / 2}mm` }}>
+      <span className="adminlist-customer">{adminCustomerText(r)}</span><span>{r.kind === 'FA' ? 'Fatt. acc.' : 'DDT'}</span><span>{r.customerRef ?? '—'}</span><span className="num">{r.pallets}</span><span className="num">{nf(r.cartons)}</span><span className="num">{r.epal ?? '—'}</span>
       <span className="adminlist-second">{r.stopText} · {r.tsText}</span>
       <span className="adminlist-write n">{r.issued ? r.number : <Line label="numero"/>}</span><span className="adminlist-write d">{r.issued ? r.date : <Line label="data"/>}</span>
     </div>; })}

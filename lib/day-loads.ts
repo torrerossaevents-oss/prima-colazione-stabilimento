@@ -22,8 +22,16 @@ export type StopGroup = { orderIds: string[]; customerRef?: string; departed: bo
   failed?: true };
 export type Stop = {
   key: string; stopKey: string; customer: string; customerId?: string; customerCode?: string; delivery: 'noi' | 'ritira'; address?: string; window?: string;
+  /**
+   * index: numero della fermata nel giro; loadIndex/loadCount: ordine di carico. Dal giro 4 contano solo le fermate con
+   * merce ancora da caricare: una fermata partita (o con la consegna non riuscita) ha index 0 e non occupa posti.
+   */
   vehicleId?: string; position?: number; index: number; loadIndex: number; loadCount: number;
   orderIds: string[]; groups: StopGroup[]; pallets: number; counted?: number; cartons: number;
+  /** Pedane ancora da caricare (giro 4): 0 se è partito tutto; contate al pronto o del piano. Usate per i posti del mezzo. */
+  loadPallets: number;
+  /** Pedane che restano fuori dal mezzo (giro 4, punto 11): la scheda lo dice nel riquadro MEZZO. */
+  outPallets?: number;
   status: StopStatus; /** Motivo accanto allo stato: «ATP scaduto», «2 pedane fuori». */ statusNote?: string; warnings: string[]; doNotLoad: string[]; epal?: number; ts: Record<string, TsState>;
   /** Tutte le uscite partite della fermata hanno la consegna non riuscita e non resta niente da caricare (giro 2, punto 2). */
   failed?: true;
@@ -53,6 +61,31 @@ export function planCodeOf(v: Pick<VehicleLoad, 'day' | 'vehicle' | 'stops'>): s
 const dmy = (day: string) => day.split('-').reverse().join('/');
 const days = (a: string, b: string) => Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 86_400_000);
 const windowStart = (w?: string) => { const m = /^\s*(\d{1,2})[:.](\d{2})/.exec(w ?? ''); return m ? Number(m[1]) * 60 + Number(m[2]) : undefined; };
+
+/**
+ * NON CARICARE del giorno raggruppato (giro 4, punto 13): una riga per articolo e lotto da non caricare, con i cartoni,
+ * quanti resi o blocchi e i clienti che hanno quell'articolo da caricare. Stessa regola della scheda (lotti in giacenza
+ * bloccati o scaduti il giorno del carico).
+ */
+function doNotLoadByLot(state: State, stops: Stop[], day: string): string[] {
+  const products = new Map(state.products.map(p => [p.id, p]));
+  const who = new Map<string, Set<string>>();
+  for (const s of stops) for (const g of s.groups) if (!g.departed) for (const p of g.plan.pallets) for (const r of p.rows) { const set = who.get(r.productId) ?? new Set(); set.add(s.customer); who.set(r.productId, set); }
+  const groups = new Map<string, { code: string; lot: string; unit: string; blocked: number; expired: boolean; refs: Set<string>; areas: Set<string>; returns: boolean; productId: string }>();
+  for (const l of state.lots) {
+    if (!who.has(l.productId) || l.quantity <= 0 || !(l.blocked > 0 || (l.expiry && l.expiry < day))) continue;
+    const p = products.get(l.productId); const key = `${l.productId}|${l.code}`;
+    const g = groups.get(key) ?? { code: p?.code ?? 'articolo', lot: l.code, unit: p?.unit ?? '', blocked: 0, expired: false, refs: new Set<string>(), areas: new Set<string>(), returns: false, productId: l.productId };
+    if (l.expiry && l.expiry < day) g.expired = true; else g.blocked += l.blocked;
+    if (l.returnRef) { g.returns = true; g.refs.add(l.returnDoc ?? l.returnRef); }
+    g.areas.add(l.area); groups.set(key, g);
+  }
+  return [...groups.values()].map(g => {
+    const what = g.expired && !g.blocked ? 'SCADUTO' : g.returns ? `${g.blocked} ${g.unit} di reso${g.refs.size > 1 ? ` (${g.refs.size} resi)` : ''}, pedana con il cartello RESO` : `${g.blocked} ${g.unit} bloccati`;
+    const names = [...who.get(g.productId)!].sort((a, b) => a.localeCompare(b, 'it'));
+    return `NON CARICARE ${g.code} lotto ${g.lot}: ${what.replace('  ', ' ')} in ${[...g.areas].join(', ')} (${names.length === 1 ? names[0] : `${names.length} clienti: ${names.join(', ')}`}).`;
+  });
+}
 
 /** Articoli partiti con un'uscita (quantità del documento), per le pedane delle fermate già partite. */
 function shippedItems(state: Pick<State, 'products' | 'lots'>, quantities: { lotId: string; quantity: number }[]): PalletItem[] {
@@ -122,6 +155,7 @@ export function dayLoads(state: State, day: string, today: string, opts: { super
     const counted = countedReady || (!active.length && departedPallets.every(p => typeof p === 'number'))
       ? prepared.reduce((t, x) => t + (x.prepared?.pallets ?? 0), 0) + departedPallets.reduce<number>((t, p) => t + (p ?? 0), 0) : undefined;
     const cartons = groups.reduce((t, g) => t + g.plan.cartons, 0);
+    const loadPallets = !active.length ? 0 : countedReady ? prepared.reduce((t, x) => t + (x.prepared?.pallets ?? 0), 0) : groups.filter(g => !g.departed).reduce((t, g) => t + g.plan.count, 0);
     const stopWarnings: string[] = []; const doNotLoad: string[] = [];
     // NON CARICARE: lotti degli stessi articoli in giacenza, bloccati o scaduti il giorno del carico; un reso dice anche il
     // suo riferimento (giro 3: il reso sta nell'area del lotto, accanto alla merce buona). Giro 2 (punto 12):
@@ -131,7 +165,7 @@ export function dayLoads(state: State, day: string, today: string, opts: { super
     for (const l of state.lots) {
       if (!productIds.has(l.productId) || l.quantity <= 0 || !(l.blocked > 0 || (l.expiry && l.expiry < day))) continue;
       const p = products.get(l.productId);
-      const part = l.expiry && l.expiry < day ? `lotto ${l.code} SCADUTO in ${l.area}` : `lotto ${l.code} ${l.blocked} ${p?.unit ?? ''} ${l.returnRef ? `di reso (${shortRef(l.returnRef)})` : 'bloccati'} in ${l.area}`.replace('  ', ' ');
+      const part = l.expiry && l.expiry < day ? `lotto ${l.code} SCADUTO in ${l.area}` : l.returnRef ? `lotto ${l.code} ${l.blocked} ${p?.unit ?? ''} di reso (${shortRef(l.returnRef)}), pedana con il cartello RESO, area ${l.area}`.replace('  ', ' ') : `lotto ${l.code} ${l.blocked} ${p?.unit ?? ''} bloccati in ${l.area}`.replace('  ', ' ');
       const list = badByProduct.get(l.productId) ?? []; list.push(part); badByProduct.set(l.productId, list);
     }
     const bad = [...badByProduct].map(([id, parts]) => `${products.get(id)?.code ?? 'articolo'}: ${parts.join('; ')}`);
@@ -170,7 +204,7 @@ export function dayLoads(state: State, day: string, today: string, opts: { super
       key, stopKey: stopKeyOf(o), customer: c?.name ?? o.customer, ...(o.customerId ? { customerId: o.customerId } : {}), ...(o.customerCode ? { customerCode: o.customerCode } : {}),
       delivery: o.delivery === 'ritira' ? 'ritira' : 'noi', ...(o.delivery !== 'ritira' && (o.deliveryAddress ?? o.destination) ? { address: o.deliveryAddress ?? o.destination } : {}), ...(c?.deliveryWindow ? { window: c.deliveryWindow } : {}),
       ...(vehicleId ? { vehicleId } : {}), ...(position !== undefined ? { position } : {}), index: 0, loadIndex: 0, loadCount: 0,
-      orderIds, groups, pallets, ...(counted !== undefined ? { counted } : {}), cartons, status, ...(failed ? { failed: true as const, statusNote: 'Non consegnato' } : {}), warnings: stopWarnings, doNotLoad, ...(balance !== undefined ? { epal: balance } : {}), ts, sheets,
+      orderIds, groups, pallets, ...(counted !== undefined ? { counted } : {}), cartons, loadPallets, status, ...(failed ? { failed: true as const, statusNote: 'Non consegnato' } : {}), warnings: stopWarnings, doNotLoad, ...(balance !== undefined ? { epal: balance } : {}), ts, sheets,
     });
   }
 
@@ -178,15 +212,22 @@ export function dayLoads(state: State, day: string, today: string, opts: { super
   const deliveryOrder = (list: Stop[]) => list.map(s => ({ s, last: s.customerId ? lastStopOf(state, s.customerId) : undefined, w: windowStart(s.window) }))
     .sort((a, b) => (a.s.position ?? 1000) - (b.s.position ?? 1000) || (a.w ?? 10_000) - (b.w ?? 10_000) || (a.last ?? 1000) - (b.last ?? 1000) || a.s.customer.localeCompare(b.s.customer, 'it'))
     .map(x => x.s);
-  const number = (list: Stop[]) => { list.forEach((s, i) => { s.index = i + 1; s.loadCount = list.length; s.loadIndex = list.length - i; }); return list; };
+  // Giro 4 (punto 4): numeri e ordine di carico solo per le fermate con merce da caricare; le partite (anche con la
+  // consegna non riuscita) restano nell'elenco senza numero (0), così scheda, foglio del mezzo e cassone dicono lo stesso.
+  const number = (list: Stop[]) => {
+    const live = list.filter(s => s.status !== 'partito');
+    for (const s of list) { s.index = 0; s.loadIndex = 0; s.loadCount = live.length; }
+    live.forEach((s, i) => { s.index = i + 1; s.loadIndex = live.length - i; });
+    return list;
+  };
 
   const vehicleLoads: VehicleLoad[] = [];
   for (const v of state.vehicles ?? []) {
     const own = number(deliveryOrder(stops.filter(s => s.vehicleId === v.id)));
     if (!v.active && !own.length) continue;
     const atp = atpStatus(v, day);
-    // Posti: le fermate partite con la consegna non riuscita non occupano il mezzo (giro 2, punto 2).
-    const slotsUsed = own.filter(s => !s.failed).reduce((t, s) => t + (s.counted ?? s.pallets), 0); const over = slotsUsed > v.slots;
+    // Posti: solo quello che resta da caricare (giro 2, punto 2; giro 4: niente fermate partite né consegne non riuscite).
+    const slotsUsed = own.reduce((t, s) => t + s.loadPallets, 0); const over = slotsUsed > v.slots;
     if (own.length) {
       // Giro 2 (punto 5): avvisi indipendenti. Un mezzo troppo pieno dice anche l'ATP scaduto o da scrivere.
       if (atp === 'expired') warnings.push(`ATP del ${v.name} scaduto il ${dmy(atpExpiryDay(v.atpExpiry!))}: con questo mezzo i surgelati non partono.`);
@@ -197,9 +238,10 @@ export function dayLoads(state: State, day: string, today: string, opts: { super
       // Giro 1 (punto 9): «Bloccato» resta solo per i lotti. ATP scaduto o mancante = «Non parte»; mezzo pieno = «Troppo pieno».
       // Giro 2 (punto 17): «troppo pieno» solo sulle fermate le cui pedane restano fuori, in ordine di carico (le ultime caricate).
       let k = 0; const outOf = new Map<Stop, number>();
-      for (const s of [...own].reverse()) { if (s.status === 'partito') continue; const n = s.counted ?? s.pallets; const out = Math.max(0, Math.min(n, k + n - v.slots)); if (out > 0) outOf.set(s, out); k += n; }
+      for (const s of [...own].reverse()) { if (s.status === 'partito') continue; const n = s.loadPallets; const out = Math.max(0, Math.min(n, k + n - v.slots)); if (out > 0) outOf.set(s, out); k += n; }
       for (const s of own) {
         if (s.status === 'partito') continue;
+        if (outOf.has(s)) s.outPallets = outOf.get(s)!;
         if (atp === 'expired' || atp === 'missing') { s.status = 'non-parte'; s.statusNote = atp === 'expired' ? 'ATP scaduto' : 'ATP da scrivere'; }
         else if (outOf.has(s)) { const out = outOf.get(s)!; s.status = 'troppo-pieno'; s.statusNote = `${out} ${out === 1 ? 'pedana' : 'pedane'} fuori`; }
       }
@@ -213,12 +255,17 @@ export function dayLoads(state: State, day: string, today: string, opts: { super
   const unassigned = number(deliveryOrder(stops.filter(s => s.delivery === 'noi' && (!s.vehicleId || !known.has(s.vehicleId)))));
   const pickups = number(deliveryOrder(stops.filter(s => s.delivery === 'ritira')));
   const all = [...vehicleLoads.flatMap(v => v.stops), ...unassigned, ...pickups];
-  for (const s of all) warnings.push(...s.warnings);
+  // Giro 4 (punto 13): negli avvisi del giorno il NON CARICARE è uno per articolo e lotto, con i clienti che lo hanno;
+  // la scheda di ogni cliente tiene la sua riga.
+  for (const s of all) warnings.push(...s.warnings.filter(w => !w.startsWith('NON CARICARE per ')));
+  warnings.push(...doNotLoadByLot(state, all, day));
 
-  const dayCustomers = new Set(all.map(s => s.customerId ?? `nome:${s.customer}`));
+  // Giro 4 (punto 4): i totali del giorno (Carichi e cella del Calendario) non contano le consegne non riuscite.
+  const delivered = all.filter(s => !s.failed);
+  const dayCustomers = new Set(delivered.map(s => s.customerId ?? `nome:${s.customer}`));
   const epalIds = [...new Set(all.map(s => s.customerId).filter((x): x is string => Boolean(x)))].filter(id => (state.epal?.[id]?.balance ?? 0) > 0);
   const dayOrders = new Set(all.flatMap(s => s.orderIds));
-  const plans = all.flatMap(s => s.groups.map(g => g.plan));
+  const plans = all.flatMap(s => s.groups.filter(g => !g.failed).map(g => g.plan));
   const totals: DayTotals = {
     vehicles: vehicleLoads.filter(v => v.stops.length).length, customers: dayCustomers.size, unassigned: unassigned.length,
     pallets: plans.reduce((t, p) => t + p.count, 0), fullPallets: plans.reduce((t, p) => t + p.full, 0), otherPallets: plans.reduce((t, p) => t + p.count - p.full, 0),

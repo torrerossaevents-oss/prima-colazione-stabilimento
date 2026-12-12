@@ -16,6 +16,8 @@ export const LAB_ACTIONS: ReadonlySet<Action['type']> = new Set<Action['type']>(
   'order.prepare', 'order.unprepare', 'order.dispatch',
   // Carichi (dal 11/12/2026): piano di carico, EPAL rese e lotto preso diverso sul pronto.
   'load.plan', 'epal.return', 'order.swapLot',
+  // Giro 4 (punto 9): il segno «stampato» dei carichi sta nello stato (anche il laboratorio stampa le schede).
+  'load.printed',
   // Configuratore delle pedane (11/12/2026): anche il laboratorio cambia le pedane di un ordine.
   'order.pallets',
   // Calendario (11/12/2026): anche il laboratorio sposta una consegna.

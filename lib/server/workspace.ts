@@ -175,6 +175,19 @@ function chunks<T>(items: T[]): T[][] {
   return out;
 }
 
+/**
+ * Ordini archiviati che nominano un documento (giro 4, reso di un DDT oltre i giorni caldi): al massimo 5 per modello, i più
+ * recenti. Solo quando un reso nomina un documento che non è fra gli ordini caldi: nessuna lettura periodica.
+ */
+async function loadArchivedSearch(db: D1Database, patterns: string[]) {
+  const out: { kind: ArchiveKind; id: string; payload: string }[] = [];
+  for (const pattern of [...new Set(patterns)].slice(0, 2)) {
+    const { results } = await db.prepare("SELECT kind, id, payload FROM workspace_archive WHERE workspace_id = ? AND kind = 'order' AND search LIKE ? ORDER BY day DESC LIMIT 5").bind(WORKSPACE_ID, pattern).all<{ kind: ArchiveKind; id: string; payload: string }>();
+    out.push(...results);
+  }
+  return out;
+}
+
 async function loadArchived(db: D1Database, kind: ArchiveKind, column: 'id' | 'ref', values: string[]) {
   if (!values.length) return [];
   const { results } = await db.prepare(`SELECT kind, id, payload FROM workspace_archive WHERE workspace_id = ? AND kind = ? AND ${column} IN (SELECT value FROM json_each(?))`).bind(WORKSPACE_ID, kind, JSON.stringify([...new Set(values)])).all<{ kind: ArchiveKind; id: string; payload: string }>();
@@ -210,6 +223,7 @@ export async function commit(db: D1Database, input: CommitInput): Promise<Commit
       ...(await loadArchived(db, 'session', 'id', needs.session)),
       ...(await loadArchived(db, 'lot', 'id', needs.lot)),
       ...(await loadArchived(db, 'lot', 'ref', needs.lotRef)),
+      ...(await loadArchivedSearch(db, needs.orderSearch)),
     ];
     let working = rehydrate(stored, loaded);
     const orderLots = loaded.filter(r => r.kind === 'order').flatMap(r => orderLotIds(JSON.parse(r.payload) as State['orders'][number])).filter(id => !working.lots.some(l => l.id === id));

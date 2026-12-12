@@ -59,7 +59,7 @@ test('150 cartoni 9 × 6: TOTALE 150 CARTONI · 3 PEDANE: 2 INTERE + 1 DA 42, tr
   const day = dayLoads(s, TODAY, TODAY); const v = day.vehicles.find(x => x.vehicle.id === van)!; const stop = v.stops[0];
   const sheet = loadSheet(s, stop, TODAY, { vehicle: v });
   assert.equal(sheet.totalText, 'TOTALE 150 CARTONI · 3 PEDANE: 2 INTERE + 1 DA 42');
-  assert.equal(sheet.dayLine, 'VENERDÌ 11/12/2026 · FURGONE PROVA 1 · AB123CD · FERMATA 1 DI 1');
+  assert.equal(sheet.dayLine, 'VENERDÌ 11/12/2026 · FURGONE PROVA 1 · AB123CD');
   assert.equal(sheet.deliveryText, 'CONSEGNIAMO NOI – Via di Prova 9 (prova)');
   assert.equal(sheet.blocks.length, 1);
   assert.match(sheet.blocks[0].title, /^ORDINE [0-9A-F]{8} · USCITA 1 · FOGLIO [0-9A-Z]{4} · 1 riga · 150 cartoni$/);
@@ -73,7 +73,7 @@ test('150 cartoni 9 × 6: TOTALE 150 CARTONI · 3 PEDANE: 2 INTERE + 1 DA 42, tr
   // Il documento non è ancora emesso.
   assert.deepEqual(sheet.doc, { emitted: false, lines: ['DOCUMENTO DA EMETTERE IN TEAMSYSTEM: LA MERCE NON PARTE SENZA'], kind: 'DDT' });
   assert.equal(sheet.epalExpected, 3);
-  assert.deepEqual(sheet.vehicleLines, ['FURGONE PROVA 1 · AB123CD', 'ATP FRC fino 03/2027', 'È l’ultimo: vicino alle porte.']);
+  assert.deepEqual(sheet.vehicleLines, ['FURGONE PROVA 1 · AB123CD', 'ATP FRC fino 03/2027', 'Ultima: vicino alle porte.']);
 });
 
 test('riga del totale troppo lunga: forma corta con intere e non intere, sempre entro LOAD_TOTAL_CHARS', () => {
@@ -121,16 +121,16 @@ test('NON CARICARE: al massimo 3 righe più «e altri N: chiedi all’ufficio»'
 test('giro 2, punto 3: NON CARICARE di un reso con area lunga va a capo e la pagina lo conta', () => {
   let s = base();
   const p = s.products.find(x => x.code === '00123')!.id;
-  s = act(s, { type: 'lot.return', lot: { productId: p, code: '261204', expiry: '2027-12-04', area: '', quantity: 20 }, reason: 'Consegna non riuscita (prova)', reference: 'DDT 130 del 11/12/2026, Market PROVA Bianchi magazzino centrale' });
+  s = act(s, { type: 'lot.return', lot: { productId: p, code: '261204', expiry: '2027-12-04', area: '', quantity: 20 }, reason: 'Consegna non riuscita (prova)', reference: 'Rientro del 11/12/2026, Market PROVA Bianchi magazzino centrale' });
   s = act(s, { type: 'lot.receive', lot: { productId: p, code: '261211', expiry: '2027-12-11', area: 'Cella PROVA lunga di fondo vicino alla porta', quantity: 5 } });
   s = act(s, { type: 'lot.block', lotId: lotId(s, '261211'), blocked: 5 });
   s = newOrder(s, '8101', [['261204', 20]], { date: TODAY });
   const stop = dayLoads(s, TODAY, TODAY).unassigned[0];
   const nc = doNotLoadLines(s, stop, TODAY);
-  assert.deepEqual(nc, ['00123 · LOTTO 261204 · 20 CRT DI RESO (DDT 130 DEL 11/12/2026, MARKET PROVA BI…) · CELLA PROVA', '00123 · LOTTO 261211 · 5 CRT BLOCCATI · CELLA PROVA LUNGA DI FONDO VICINO ALLA PORTA']);
+  assert.deepEqual(nc, ['00123 · LOTTO 261204 · 20 CRT DI RESO (RIENTRO DEL 11/12/2026, MARKET PROVA BI…) · PEDANA CON IL CARTELLO RESO, AREA CELLA PROVA', '00123 · LOTTO 261211 · 5 CRT BLOCCATI · CELLA PROVA LUNGA DI FONDO VICINO ALLA PORTA']);
   // La seconda riga non sta in una riga da 8 mm a 16 pt: il riquadro è più alto di 10 + 8 × 2.
   assert.ok(ncRowMm(nc[1]) > 8, `riga lunga ${ncRowMm(nc[1])} mm`);
-  assert.equal(ncMm(nc), 10 + ncRowMm(nc[0]) + ncRowMm(nc[1]));
+  assert.ok(Math.abs(ncMm(nc) - (10 + ncRowMm(nc[0]) + ncRowMm(nc[1]))) < 1e-9);
   const sheet = loadSheet(s, stop, TODAY);
   assert.equal(sheet.pages[0].heightMm >= HEAD_FIRST_MM + FIXED_MM + ncMm(nc) + TABLE_HEAD_MM, true);
   pageOk(sheet.pages, 'NON CARICARE lungo');
@@ -197,7 +197,7 @@ test('lavoro «carico»: mezzo, schede in ordine di carico, da assegnare, ritiri
   s = act(s, { type: 'load.plan', day: TODAY, entries: [{ orderId: a, vehicleId: van, stop: 1 }, { orderId: b, vehicleId: van, stop: 2 }] });
   const job = { kind: 'carico', day: TODAY, withVehicleSheets: true, withPlacards: true } as const;
   const docs = carichiDocs(s, job, TODAY);
-  assert.deepEqual(docs.map(d => d.kind === 'load' ? `scheda ${d.sheet.customer} ${d.sheet.cornerText}` : d.kind), ['vehicle', 'scheda Bar PROVA Rossi CARICO 1 DI 2', 'scheda Market PROVA Bianchi CARICO 2 DI 2', 'scheda Cliente PROVA occasionale SENZA MEZZO', 'scheda Forno PROVA Verdi RITIRO 1 DI 1', 'placards']);
+  assert.deepEqual(docs.map(d => d.kind === 'load' ? `scheda ${d.sheet.customer} ${d.sheet.cornerText}` : d.kind), ['vehicle', 'scheda Bar PROVA Rossi CARICA 1° DI 2', 'scheda Market PROVA Bianchi CARICA 2° DI 2', 'scheda Cliente PROVA occasionale SENZA MEZZO', 'scheda Forno PROVA Verdi RITIRO 1 DI 1', 'placards']);
   assert.deepEqual(jobOrderIds(s, job, TODAY), [b, a, f, r]);
   assert.deepEqual(jobPlans(s, job, TODAY), [{ key: `${TODAY}|${van}`, code: dayLoads(s, TODAY, TODAY).vehicles.find(x => x.vehicle.id === van)!.code }]);
   assert.deepEqual(sheetsCount(s, job, TODAY), { schede: 4, mezzi: 1, cartelli: 6, riepiloghi: 0, pagine: 11 });
@@ -236,7 +236,7 @@ test('senza mezzo e ritiri: niente «CARICO n DI m» fra clienti che non sono su
   const ids = s.orders.filter(o => o.delivery === 'noi').map(o => o.id);
   s = act(s, { type: 'load.plan', day: TODAY, entries: ids.map((orderId, i) => ({ orderId, vehicleId: van, stop: i + 1 })) });
   const onVan = carichiDocs(s, { kind: 'carico', day: TODAY, vehicleIds: [van], withVehicleSheets: false, withPlacards: false }, TODAY);
-  assert.deepEqual(onVan.map(d => d.kind === 'load' ? `${d.sheet.customer}: ${d.sheet.cornerText}` : d.kind), ['Bar PROVA Rossi: CARICO 1 DI 2', 'Market PROVA Bianchi: CARICO 2 DI 2']);
+  assert.deepEqual(onVan.map(d => d.kind === 'load' ? `${d.sheet.customer}: ${d.sheet.cornerText}` : d.kind), ['Bar PROVA Rossi: CARICA 1° DI 2', 'Market PROVA Bianchi: CARICA 2° DI 2']);
 });
 
 test('testo grande: mai sotto i minimi del design (codice 16, lotto 18, cartoni 20, «3 DI 3» 72) né sotto 14 pt', () => {

@@ -15,19 +15,35 @@ export type ProductInput = Omit<Product,'id'>;
  */
 export type Lot = { id:string; productId:string; code:string; expiry:string; area:string; quantity:number; blocked:number; returnRef?:string; returnDoc?:string; returnQty?:number };
 /** Il reso non si rettifica (giro 3): se è buono si sposta sulla merce buona, se no si scarta. */
-const RETURN_LOCKED='È un reso in quarantena: se è buono usa «Sposta», se no «Scarto».';
+const RETURN_LOCKED='È un reso in quarantena: se è buono serve «Esito del reso» (amministrazione), se no «Scarto».';
 /**
  * Riferimento di un reso che nomina un documento (giro 2, punto 6; giro 3): DDT, D.D.T., bolla, FT, FA, fatt., fattura
  * (anche «Fattura accompagnatoria»), con il numero, anche con «-», «/», «n.», «nr», «n°» in mezzo: «DDT-140»,
- * «ddt nr 5», «FA/12», «Fatt. 12». Gruppi: 1 tipo, 2 numero, 3 anno dopo «del gg/mm/aaaa».
+ * «ddt nr 5», «FA/12», «Fatt. 12». Gruppi: 1 tipo, 2 separatore, 3 numero, 4 anno dopo «del gg/mm/aaaa».
+ * Giro 4: il numero non ha lettere attaccate («DDT 3O2» non è il DDT 3); «fa» e «ft» in minuscolo valgono solo con un
+ * separatore («fa/12», «ft. 3», «fa n. 12»): «tre giorni fa 2 CRT» non è una fattura.
  */
-export const RETURN_DOC_REF=/\b(D\.?D\.?T|bolla|FT|FA|fatt(?:ura)?)\.?(?:\s+accompagnatoria)?\s*(?:[-/]\s*)?(?:(?:nr|numero|num|n)\.?\s*|n°\s*)?(\d+(?:\/[A-Za-z0-9]+)?)(?:\s+del\s+\d{1,2}\/\d{1,2}\/(\d{4}))?/i;
+const DOC_WORD=String.raw`\b(D\.?D\.?T|bolla|FT|FA|fatt(?:ura)?)(\.?(?:\s+accompagnatoria)?\s*(?:[-/]\s*)?(?:(?:nr|numero|num|n)\.?\s*|n°\s*)?)`;
+export const RETURN_DOC_REF=new RegExp(DOC_WORD+String.raw`(\d+(?:\/[A-Za-z0-9]+)?)(?![A-Za-z0-9])(?:\s+del\s+\d{1,2}\/\d{1,2}\/(\d{4}))?`,'i');
+/** «fa 2», «ft 3» in minuscolo e senza separatore: parole comuni, non documenti (giro 4, collaudo D3). */
+const casualDocWord=(word:string,sep:string)=>/^f[at]$/i.test(word)&&word!==word.toUpperCase()&&!/[./\-]|n/i.test(sep);
 /** Documento nominato in un riferimento: tipo, numero come lo normalizza normalizeDocNumber e anno, se scritto. */
 export function refDoc(reference:string):{kind:DocKind;number:string;year?:string}|undefined{
- const m=RETURN_DOC_REF.exec(reference);if(!m)return undefined;
- const number=normalizeDocNumber(m[2]);if(!number)return undefined;
- const year=m[3]??/^\d+\/(\d{4})$/.exec(m[2])?.[1];
- return {kind:/^(d|b)/i.test(m[1])?'DDT':'FA',number,...(year?{year}:{})};
+ for(const m of reference.matchAll(new RegExp(RETURN_DOC_REF.source,'gi'))){
+  if(casualDocWord(m[1],m[2]))continue;
+  const number=normalizeDocNumber(m[3]);if(!number)continue;
+  const year=m[4]??/^\d+\/(\d{4})$/.exec(m[3])?.[1];
+  return {kind:/^(d|b)/i.test(m[1])?'DDT':'FA',number,...(year?{year}:{})};
+ }
+ return undefined;
+}
+/** Un documento con lettere attaccate alle cifre («DDT 3O2»): il testo da mostrare, altrimenti undefined (giro 4). */
+export function docRefTypo(reference:string):string|undefined{
+ for(const m of reference.matchAll(new RegExp(DOC_WORD+String.raw`(\d[0-9A-Za-z]*(?:\/[A-Za-z0-9]+)?)`,'gi'))){
+  if(casualDocWord(m[1],m[2]))continue;
+  if(!/^\d+(?:\/[A-Za-z0-9]+)?$/.test(m[3]))return m[0].trim();
+ }
+ return undefined;
 }
 export type OrderLine = { lotId:string; quantity:number; shipped:number };
 /**
@@ -50,7 +66,12 @@ export type OrderDocument = {reference:string;at:string;quantities:{lotId:string
  /** Carichi (dal 11/12/2026): documento di TeamSystem, carico della prima registrazione, lotti partiti corretti dopo. */
  doc?:DocInfo;load?:DispatchLoad;swaps?:DocSwap[];
  /** Consegna non riuscita (giro 1), sulla prima registrazione dell'uscita: la merce è tornata in quarantena. */
- failed?:{at:string;reason:string}};
+ failed?:{at:string;reason:string};
+ /**
+  * Cartoni già rientrati per lotto partito (giro 4), sulla prima registrazione dell'uscita: resi con questo documento e
+  * consegna non riuscita. Il conto sta con l'ordine, non con il record del reso (che vuoto va in archivio).
+  */
+ returned?:{lotId:string;quantity:number}[]};
 /**
  * Ordine. customer è il nome mostrato (per un cliente dell'anagrafica, la ragione sociale al momento dell'ordine).
  * Dal 02/12/2026 (consegna o ritiro, richiesta di Teo): delivery dice chi porta la merce; deliveryAddress è l'indirizzo di
@@ -121,7 +142,7 @@ export function orderWaitsProduction(o:Order):boolean{return (o.status==='reserv
 /** Operazioni dopo le quali gli ordini in attesa prendono la merce valida libera (D2 e B4). */
 const ASSIGN_AFTER:ReadonlySet<string>=new Set(['lot.receive','lot.return','inventory.import','lot.block','lot.adjust','lot.scrap','lot.consume','production.close','production.deviceClose','production.adjust','order.cancel','order.unprepare','order.dispatch']);
 /** Nomi delle operazioni nel registro dell'ordine. */
-export const ORDER_LOG_CAUSES:Record<string,string>={'production.close':'chiusura lavorazione','production.deviceClose':'chiusura lavorazione dal ponte','production.adjust':'correzione della produzione','lot.receive':'entrata','lot.return':'reso','inventory.import':'inventario','lot.block':'blocco o sblocco','lot.transfer':'trasferimento','lot.adjust':'rettifica','lot.scrap':'scarto','lot.consume':'consumo','order.cancel':'annullamento di un ordine','order.unprepare':'pronto annullato','order.dispatch':'partenza','order.waitAll':'scelta aspetta tutto'};
+export const ORDER_LOG_CAUSES:Record<string,string>={'production.close':'chiusura lavorazione','production.deviceClose':'chiusura lavorazione dal ponte','production.adjust':'correzione della produzione','lot.receive':'entrata','lot.return':'reso','inventory.import':'inventario','lot.block':'blocco o sblocco','lot.transfer':'trasferimento','lot.returnRelease':'esito del reso','lot.returnOutcome':'esito del reso','lot.adjust':'rettifica','lot.scrap':'scarto','lot.consume':'consumo','order.cancel':'annullamento di un ordine','order.unprepare':'pronto annullato','order.dispatch':'partenza','order.waitAll':'scelta aspetta tutto'};
 /**
  * Codice del foglio (B7): 4 caratteri, senza 0, O, 1, I, da id ordine + uscita + righe aperte con lotto. Cambia quando
  * assegnazione o rilascio cambiano le righe fra la stampa e il pronto («foglio superato: ristampa»).
@@ -309,7 +330,8 @@ export type DocPending={orderId:string;n:number;at:string;customer:string;kind:D
  * dal pronto (anche una correzione dell'uscita), reso con un riferimento a un documento, consegna non riuscita.
  */
 export type TsFixKind='annullato'|'spostato'|'partito-diverso'|'reso'|'non-riuscita';
-export type TsFix={id:string;at:string;kind:TsFixKind;text:string;customer?:string;orderId?:string};
+/** doc: documento della voce ('DDT|140|2026', giro 4): resi e consegna non riuscita dello stesso documento fanno una voce sola. */
+export type TsFix={id:string;at:string;kind:TsFixKind;text:string;customer?:string;orderId?:string;doc?:string};
 export const TS_FIXES_MAX=300;
 /** Da qui «Da fare adesso» avvisa che la lista si sta riempiendo (giro 2, punto 6). */
 export const TS_FIXES_WARN=200;
@@ -341,7 +363,18 @@ export type State = {products:Product[];lots:Lot[];orders:Order[];sessions:Sessi
  /** Carichi (dal 11/12/2026): mezzi, saldi EPAL per cliente, numeri dei documenti per serie e anno, uscite da numerare, impostazioni. */
  vehicles?:Vehicle[];epal?:Record<string,EpalBalance>;docIndex?:Record<string,string[]>;docsPending?:DocPending[];carichi?:CarichiSettings;
  /** Promemoria per l'amministrazione che restano (giro 1): si chiudono solo con ts.fixDone. */
- tsFixes?:TsFix[]};
+ tsFixes?:TsFix[];
+ /**
+  * Stampe dei carichi (giro 4, punto 9): piani dei mezzi ('giorno|mezzo' → codice) e schede degli ordini (uscita, partenze,
+  * codice delle righe, mezzo e fermata) mandati in stampa, per tutti i browser. Solo promemoria: niente cambia nel fisico.
+  */
+ loadPrints?:LoadPrints};
+export type PrintedSheet={at:string;n:number;docs:number;code:string;plan:string};
+export type LoadPrints={plans:Record<string,{code:string;at:string}>;sheets:Record<string,PrintedSheet>};
+/** Promemoria delle stampe nello stato: al massimo 100 piani e 300 schede, i più recenti. */
+export const LOAD_PRINTS_MAX={plans:100,sheets:300} as const;
+/** Mezzo e fermata del piano di un ordine, scritti nel promemoria della scheda (giro 4, punto 9): 'mezzo:fermata' o '-'. */
+export function planMark(o:Pick<Order,'plan'>):string{return o.plan?.vehicleId?`${o.plan.vehicleId}:${o.plan.stop??''}`:'-';}
 export type Action =
  | {type:'product.add';product:Omit<Product,'id'>}
  | {type:'product.update';productId:string;product:Omit<Product,'id'>}
@@ -349,8 +382,14 @@ export type Action =
  | {type:'lot.receive';lot:Omit<Lot,'id'|'blocked'>}
  | {type:'lot.block';lotId:string;blocked:number}
  | {type:'lot.transfer';lotId:string;quantity:number;area:string;
-  /** Solo per un reso che torna in cella (esito «rientro», giro 2): obbligatori. */
+  /** Giro 4: su un reso è «Metti da parte» (cambia area, resta in quarantena). Senza, un reso non si sposta. */
+  keepReturn?:boolean;
+  /** Non più usati per i resi (giro 4: il rilascio è lot.returnRelease): accettati e ignorati. */
   reason?:string;responsible?:string}
+ /** Esito del reso «torna merce buona» (giro 4): solo l'amministrazione (lib/permissions.ts). */
+ | {type:'lot.returnRelease';lotId:string;quantity:number;area:string;reason:string;responsible:string}
+ /** Esito di tutti i resi in quarantena dello stesso documento (giro 4): una scelta per tutte le righe. */
+ | {type:'lot.returnOutcome';returnDoc:string;outcome:'release'|'scrap';area?:string;reason:string;responsible:string}
  | {type:'lot.adjust';lotId:string;delta:number;reason:string;responsible:string}
  | {type:'lot.scrap';lotId:string;quantity:number;fromBlocked:boolean;reason:string;responsible:string}
  | {type:'lot.consume';lotId:string;quantity:number;reason:string;responsible:string}
@@ -374,6 +413,8 @@ export type Action =
  | {type:'order.customerRef';orderId:string;number:string;date?:string}
  | {type:'order.pallets';orderId:string;pallets:{items:{productId?:string;code?:string;cartons:number}[]}[]|null}
  | {type:'order.reschedule';orderId:string;day:string;reason?:string}
+ /** Giro 4 (punto 9): piani e schede dei carichi mandati in stampa, nello stato invece che nel solo browser. */
+ | {type:'load.printed';plans:{key:string;code:string}[];sheets:({orderId:string}&Omit<PrintedSheet,'at'>)[]}
  | {type:'load.plan';day:string;entries:{orderId:string;vehicleId?:string;stop?:number;doc?:{kind:DocKind;number:string;date:string}}[];clear?:string[]}
  | {type:'order.docFix';orderId:string;n:number;doc:{kind:DocKind;number:string;date:string};reason:string;responsible:string}
  | {type:'order.swapLot';orderId:string;fromLotId:string;toLotId:string;quantity:number;reason:string}
@@ -913,6 +954,17 @@ export function upgradeState(input:State):State{
  for(const product of state.products)if(used.has(product.id))product.inUse=true;
  if(state.lots.length||state.areas)state.areas=knownAreas(state);
  for(const session of state.sessions){session.line??=PRODUCTION_LINE;session.source??='manual';}
+ // Giro 4 (lunga 28): dopo un ritorno a main, un'entrata o un «Blocco 0» fatti lì su un record di reso lasciano una parte
+ // libera nel record. Torna su un record buono dello stesso lotto e area (stessa giacenza del lotto): il reso resta bloccato.
+ if(Array.isArray(state.lots)&&state.lots.some(l=>l?.returnRef&&l.quantity>l.blocked)){
+  const reserved=reservationIndex(state);
+  for(const lot of [...state.lots]){
+   if(!lot.returnRef)continue;const extra=lot.quantity-lot.blocked-(reserved.get(lot.id)??0);if(extra<=0)continue;
+   let good=state.lots.find(x=>x.productId===lot.productId&&x.code===lot.code&&x.expiry===lot.expiry&&x.area===lot.area&&!x.returnRef);
+   if(!good){good={id:`${lot.id}-buono`,productId:lot.productId,code:lot.code,expiry:lot.expiry,area:lot.area,quantity:0,blocked:0};state.lots.push(good);}
+   lot.quantity-=extra;good.quantity+=extra;
+  }
+ }
  return state;
 }
 /** Whole-workspace invariants. Linear in the number of rows (indexes, no nested scans). */
@@ -1385,13 +1437,40 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
  let assignAfterTransfer=false;
  /** Voci di «Da correggere in TeamSystem» uscite per il tetto (giro 2): si scrivono nello storico dell'evento. */
  const fixesDropped:string[]=[];
- const addFix=(kind:TsFixKind,text:string,order?:Order)=>{
+ const addFix=(kind:TsFixKind,text:string,order?:Order,doc?:string)=>{
   // Giro 2 (punto 6): spostando di nuovo la consegna la voce «spostato» dello stesso ordine si sostituisce.
-  const kept=(state.tsFixes??[]).filter(f=>!(kind==='spostato'&&order&&f.kind==='spostato'&&f.orderId===order.id));
-  const list=[...kept,{id:id(),at:now,kind,text,...(order?{customer:order.customer,orderId:order.id}:{})}];
+  // Giro 4: resi e consegna non riuscita dello stesso documento fanno una voce sola, aggiornata con il totale.
+  const kept=(state.tsFixes??[]).filter(f=>!(kind==='spostato'&&order&&f.kind==='spostato'&&f.orderId===order.id)&&!(doc&&f.doc===doc));
+  const list=[...kept,{id:id(),at:now,kind,text,...(order?{customer:order.customer,orderId:order.id}:{}),...(doc?{doc}:{})}];
   // Oltre il tetto la voce più vecchia esce, ma lo storico lo dice: nessuna voce aperta sparisce in silenzio.
   if(list.length>TS_FIXES_MAX)for(const f of list.splice(0,list.length-TS_FIXES_MAX))fixesDropped.push(f.text);
   state.tsFixes=list;
+ };
+ /**
+  * Voce «Da correggere in TeamSystem» di un documento con resi o consegna non riuscita (giro 4): i totali rientrati per
+  * articolo e lotto, letti dalle uscite (returned), e una sola voce per documento.
+  */
+ const docFix=(key:string,want:{kind:DocKind;number:string})=>{
+  const exits=sentExits(state,{...want,year:key.split('|')[2]});if(!exits.length)return;
+  const totals=new Map<string,{unit:string;code:string;lot:string;qty:number}>();const failedFor:string[]=[];
+  for(const ex of exits){
+   if(ex.first.failed&&!failedFor.includes(ex.order.customer))failedFor.push(ex.order.customer);
+   for(const r of ex.first.returned??[]){
+    const lot=state.lots.find(l=>l.id===r.lotId);if(!lot||r.quantity<=0)continue;const p=productOf(lot);
+    const k=`${p.id}|${lot.code}`;const t=totals.get(k)??{unit:p.unit,code:p.code,lot:lot.code,qty:0};t.qty+=r.quantity;totals.set(k,t);
+   }
+  }
+  const customers=[...new Set(exits.map(ex=>ex.order.customer))].join(', ');
+  const back=[...totals.values()].map(t=>`${t.qty} ${t.unit} ${t.code} lotto ${t.lot}`).join('; ');
+  const name=`${docName(want)} del ${dmy(exits[0].date)}`;
+  if(failedFor.length)addFix('non-riuscita',`Consegna non riuscita con ${name} (${failedFor.join(', ')}). Rientrati in tutto: ${back}. Fai la nota di credito o annulla il documento in TeamSystem.`,exits.find(ex=>ex.first.failed)!.order,key);
+  else addFix('reso',`Resi con ${name} (${customers}): ${back}. Fai la nota di credito o correggi il documento in TeamSystem.`,exits[0].order,key);
+ };
+ /** Esito del reso «torna merce buona»: su un record senza reso dello stesso lotto, nell'area scelta (anche la stessa). */
+ const releaseReturn=(lot:Lot,quantity:number,area:string)=>{
+  let target=state.lots.find(row=>row.productId===lot.productId&&row.code===lot.code&&row.expiry===lot.expiry&&row.area===area&&!row.returnRef);
+  if(!target){target={id:id(),productId:lot.productId,code:lot.code,expiry:lot.expiry,area,quantity:0,blocked:0};state.lots.push(target);}
+  lot.blocked-=quantity;move(lot,-quantity,'transfer');move(target,quantity,'transfer');assignAfterTransfer=true;
  };
  if(action.type==='production.deviceClose'&&!context.device)fail('Chiusura da dispositivo consentita solo al ponte autenticato.');
  if(context.device&&action.type!=='production.deviceClose')fail('Il dispositivo può registrare soltanto la chiusura della lavorazione.');
@@ -1438,19 +1517,39 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const isReturn=action.type==='lot.return';
   const reason=isReturn?text(action.reason,'Motivo del reso',300):'';const reference=isReturn?text(action.reference,'Riferimento del reso',120):'';
   const code=text(l.code,'Codice lotto',80);const quantity=number(l.quantity,'Quantità',1);
-  // Giro 3: un reso che nomina un DDT o una fattura partiti non conta due volte la stessa merce. Con la consegna non
-  // riuscita già registrata si rifiuta; per ogni lotto i resi di quel documento non superano i cartoni partiti.
-  let returnDoc:string|undefined;let shippedArea:string|undefined;
+  // Giro 3 e 4: un reso che nomina un DDT o una fattura non conta due volte la stessa merce. Il conto per lotto sta
+  // sull'uscita (returned), con l'ordine: resi e consegna non riuscita insieme non superano i cartoni partiti.
+  // Un numero mai emesso o scritto con lettere si rifiuta; un documento archiviato torna con archiveNeeds.
+  let returnDoc:string|undefined;let shippedArea:string|undefined;let returnWant:{kind:DocKind;number:string}|undefined;
   if(isReturn){
-   const want=refDoc(reference);const sent=want?shippedWith(state,want):undefined;
-   if(want&&sent){
-    const name=docName(want);
-    if(sent.docs.some(d=>d.failed))fail(`Per ${name} è già registrata la consegna non riuscita: la merce è già in quarantena.`);
-    let out=0;for(const d of sent.docs)for(const q of d.quantities){const from=state.lots.find(x=>x.id===q.lotId);if(from&&from.productId===p.id&&from.code===code){out+=q.quantity;shippedArea??=from.area;}}
-    if(!out)fail(`Il lotto ${code} non è partito con ${name}: controlla lotto e riferimento.`);
-    const back=state.lots.filter(x=>x.returnDoc===sent.key&&x.productId===p.id&&x.code===code).reduce((t,x)=>t+(x.returnQty??x.quantity),0);
-    if(back+quantity>out)fail(`Con ${name} sono partiti ${out} ${p.unit} del lotto ${code}${back?` e ne sono già tornati ${back}`:''}: il reso non può superarli. Controlla quantità, lotto e riferimento.`);
-    returnDoc=sent.key;
+   const typo=docRefTypo(reference);
+   if(typo)fail(`«${typo}»: nel numero del documento ci sono lettere attaccate alle cifre. Controlla il numero (per esempio «${typo.replace(/[0-9][0-9A-Za-z]*$/,t=>t.replace(/[Oo]/g,'0').replace(/[Il]/g,'1').replace(/[^0-9]/g,''))}»).`);
+   const want=refDoc(reference);
+   if(want){
+    const name=docName(want);const Name=name[0].toUpperCase()+name.slice(1);
+    const all=sentExits(state,want);
+    if(!all.length){
+     const issued=state.orders.some(o=>o.ts?.number&&o.ts.date&&o.ts.kind===want.kind&&normalizeDocNumber(o.ts.number)===want.number&&(!want.year||o.ts.date.startsWith(want.year)));
+     if(issued)fail(`${Name} è emesso ma la merce non risulta partita: controlla il numero.`);
+     const years=want.year?[want.year]:[today.slice(0,4),String(Number(today.slice(0,4))-1)];
+     if(years.some(y=>state.docIndex?.[docSeriesKey(want.kind,y)]?.includes(want.number)))fail(`${Name} è di un ordine archiviato che non si è potuto ricaricare: riprova; se si ripete avvisa chi segue il gestionale.`);
+     fail(`${Name} non risulta: controlla il numero.`);
+    }
+    const isLot=(lotId:string)=>{const x=state.lots.find(l=>l.id===lotId);return Boolean(x&&x.productId===p.id&&x.code===code);};
+    const withLot=all.filter(ex=>[...ex.sums.keys()].some(isLot));
+    if(!withLot.length)fail(`Il lotto ${code} non è partito con ${name}: controlla lotto e riferimento.`);
+    const years=[...new Set(withLot.map(ex=>ex.year))].sort();
+    if(!want.year&&years.length>1)fail(`${Name} c’è nel ${years.join(' e nel ')} con il lotto ${code}: scrivi anche la data, per esempio «${want.kind} ${want.number} del ${dmy(withLot[0].date)}».`);
+    const exits=withLot.filter(ex=>ex.year===years[0]);
+    let out=0,back=0,failedLot=false;
+    for(const ex of exits)for(const [lotId,q] of ex.sums){if(!isLot(lotId))continue;out+=q;back+=returnedOf(ex.first,lotId);if(ex.first.failed)failedLot=true;shippedArea??=state.lots.find(l=>l.id===lotId)!.area;}
+    if(back+quantity>out){
+     if(failedLot&&back>=out)fail(`Per ${name} è già registrata la consegna non riuscita: il lotto ${code} è già in quarantena.`);
+     fail(`Con ${name} sono partiti ${out} ${p.unit} del lotto ${code}${back?` e ne sono già tornati ${back}`:''}: il reso non può superarli. Controlla quantità, lotto e riferimento.`);
+    }
+    let left=quantity;
+    for(const ex of exits)for(const [lotId,q] of ex.sums){if(!left||!isLot(lotId))continue;const take=Math.min(left,q-returnedOf(ex.first,lotId));if(take>0){setReturned(ex.first,lotId,returnedOf(ex.first,lotId)+take);left-=take;}}
+    returnDoc=`${want.kind}|${want.number}|${years[0]}`;returnWant=want;
    }
   }
   // Giro 3: il reso sta in una delle aree che ci sono; di base quella del lotto di partenza (o della merce buona dello stesso lotto).
@@ -1465,8 +1564,8 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const target=isReturn?(state.lots.push(lot),lot):state.lots.find(row=>row.productId===lot.productId&&row.code===lot.code&&row.area===lot.area&&!row.returnRef)??(state.lots.push(lot),lot);
   number(target.quantity+quantity,'Giacenza');move(target,quantity,isReturn?'return':'receive');
   if(isReturn){target.blocked=quantity;target.returnRef=reference;target.returnQty=quantity;if(returnDoc)target.returnDoc=returnDoc;}p.inUse=true;
-  // Giro 1 (punto 3): un reso con un documento (DDT o fattura) ricorda la nota di credito all'amministrazione.
-  if(isReturn&&RETURN_DOC_REF.test(reference))addFix('reso',`Reso di ${quantity} ${p.unit} ${p.code} lotto ${target.code} (${reference}): fai la nota di credito o correggi il documento in TeamSystem.`);
+  // Giro 1 (punto 3) e 4: un reso con un documento ricorda la nota di credito all'amministrazione, una voce per documento.
+  if(returnDoc&&returnWant)docFix(returnDoc,returnWant);
   detail=isReturn?`Reso da controllare: ${quantity} ${p.unit} · ${p.code} · lotto ${target.code} · ${target.area}, in quarantena: bloccato fino alla verifica. Motivo: ${reason}. Riferimento: ${reference}.`:`Carico manuale: ${quantity} ${p.unit} · ${p.code} · lotto ${target.code} · ${target.area}.`;break;
  }
  case 'inventory.import':{
@@ -1542,7 +1641,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
  case 'lot.block':{
   const lot=lotById(action.lotId);const blocked=number(action.blocked,'Quantità bloccata');if(blocked>lot.quantity)fail('La quantità bloccata supera la giacenza del lotto.');
   // Giro 2 e 3: un reso in quarantena resta tutto bloccato; il reso buono torna merce buona con «Sposta», motivo e responsabile.
-  if(lot.returnRef&&blocked<lot.blocked)fail('È un reso in quarantena: il blocco non si toglie. Se è buono usa «Sposta», se no «Scarto».');
+  if(lot.returnRef&&blocked<lot.blocked)fail('È un reso in quarantena: il blocco non si toglie. Se è buono serve «Esito del reso» (amministrazione), se no «Scarto».');
   // D2b: la merce prenotata che si blocca torna «da produrre» negli ordini non pronti.
   release(lot,blocked-(lot.quantity-reservedOf(lot)));lot.blocked=blocked;detail=`Lotto ${lot.code}: quantità bloccata impostata a ${blocked}.`;break;
  }
@@ -1550,15 +1649,16 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const lot=lotById(action.lotId);const quantity=number(action.quantity,'Quantità trasferita',1);const areaText=text(action.area,'Area di destinazione',60);
   const area=ensureArea(state,areaText);
   if(lot.returnRef){
-   // Esito del reso «rientro» (giro 3): la merce controllata torna merce buona, con motivo e responsabile, su un record
-   // senza reso, anche nella stessa area del reso.
-   const reason=text(action.reason,'Motivo del rientro in cella',300);const responsible=text(action.responsible,'Responsabile',100);
-   if(quantity>lot.blocked)fail('Puoi rimettere in cella al massimo la quantità bloccata del reso.');
-   let target=state.lots.find(row=>row.productId===lot.productId&&row.code===lot.code&&row.expiry===lot.expiry&&row.area===area&&!row.returnRef);
-   if(!target){target={id:id(),productId:lot.productId,code:lot.code,expiry:lot.expiry,area,quantity:0,blocked:0};state.lots.push(target);}
-   lot.blocked-=quantity;move(lot,-quantity,'transfer');move(target,quantity,'transfer');assignAfterTransfer=true;
+   // Giro 4: «Sposta» non libera più un reso (il rilascio è lot.returnRelease, solo amministrazione). «Metti da parte»
+   // lo porta in un'altra area e lo lascia in quarantena, su un record di reso nuovo con lo stesso riferimento.
+   if(action.keepReturn!==true)fail('È un reso in quarantena: per liberarlo serve «Esito del reso» (amministrazione). Per spostarlo e lasciarlo in quarantena usa «Metti da parte».');
+   if(area===lot.area)fail('Scegli un’area diversa da quella di partenza.');
+   if(quantity>lot.blocked)fail('Puoi mettere da parte al massimo la quantità del reso.');
+   const target:Lot={id:id(),productId:lot.productId,code:lot.code,expiry:lot.expiry,area,quantity:0,blocked:0,returnRef:lot.returnRef,returnQty:quantity,...(lot.returnDoc?{returnDoc:lot.returnDoc}:{})};
+   state.lots.push(target);lot.blocked-=quantity;move(lot,-quantity,'transfer');move(target,quantity,'transfer');target.blocked=quantity;
+   if(lot.returnQty!==undefined)lot.returnQty=Math.max(0,lot.returnQty-quantity);
    const p=productOf(lot);
-   detail=`Esito reso: rientro in cella. ${quantity} ${p.unit} · ${p.code} · lotto ${lot.code} da ${lot.area} a ${area}, ora libero.${lot.returnRef?` Reso: ${lot.returnRef}.`:''} Motivo: ${reason}. Responsabile: ${responsible}.`;break;
+   detail=`Reso messo da parte: ${quantity} ${p.unit} · ${p.code} · lotto ${lot.code} da ${lot.area} a ${area}, resta in quarantena. Reso: ${lot.returnRef}.`;break;
   }
   if(area===lot.area)fail('Scegli un’area diversa da quella di partenza.');
   if(quantity>lot.quantity-lot.blocked)fail('Puoi trasferire soltanto merce non bloccata.');
@@ -1566,6 +1666,34 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   let target=state.lots.find(row=>row.productId===lot.productId&&row.code===lot.code&&row.expiry===lot.expiry&&row.area===area&&!row.returnRef);
   if(!target){target={id:id(),productId:lot.productId,code:lot.code,expiry:lot.expiry,area,quantity:0,blocked:0};state.lots.push(target);}
   move(lot,-quantity,'transfer');move(target,quantity,'transfer');moveReservation(lot,target,reservedMoved);detail=`Trasferimento lotto ${lot.code}: ${quantity} unità da ${lot.area} a ${area}.`;break;
+ }
+ case 'lot.returnRelease':{
+  // Esito del reso «rientro» (giro 3; giro 4: azione a parte, solo amministrazione): la merce controllata torna merce
+  // buona, con motivo e responsabile, su un record senza reso, anche nella stessa area del reso.
+  const lot=lotById(action.lotId);if(!lot.returnRef)fail('Questo lotto non è un reso in quarantena.');
+  const quantity=number(action.quantity,'Quantità buona',1);const area=ensureArea(state,text(action.area,'Area della merce buona',60));
+  const reason=text(action.reason,'Motivo del rientro in cella',300);const responsible=text(action.responsible,'Responsabile',100);
+  if(quantity>lot.blocked)fail('Puoi rimettere in cella al massimo la quantità bloccata del reso.');
+  releaseReturn(lot,quantity,area);const p=productOf(lot);
+  detail=`Esito reso: rientro in cella. ${quantity} ${p.unit} · ${p.code} · lotto ${lot.code} da ${lot.area} a ${area}, ora libero. Reso: ${lot.returnRef}. Motivo: ${reason}. Responsabile: ${responsible}.`;break;
+ }
+ case 'lot.returnOutcome':{
+  // Giro 4: una scelta per tutti i resi in quarantena dello stesso documento (returnDoc): tornano merce buona o si scartano.
+  const key=typeof action.returnDoc==='string'?action.returnDoc:'';
+  const list=key?state.lots.filter(l=>l.returnRef&&l.returnDoc===key&&l.blocked>0):[];
+  if(!list.length)fail('Nessun reso in quarantena per questo documento: forse è già stato chiuso. Ricarica la pagina.');
+  if(action.outcome!=='release'&&action.outcome!=='scrap')fail('Scegli l’esito: torna merce buona oppure scarto.');
+  const reason=text(action.reason,action.outcome==='release'?'Motivo del rientro in cella':'Motivo dello scarto',300);const responsible=text(action.responsible,'Responsabile',100);
+  const area=action.outcome==='release'&&typeof action.area==='string'&&action.area.trim()?ensureArea(state,text(action.area,'Area della merce buona',60)):undefined;
+  const units=new Map<string,number>();const rows:string[]=[];
+  for(const lot of list){
+   const q=lot.blocked;const p=productOf(lot);const to=area??lot.area;
+   if(action.outcome==='release')releaseReturn(lot,q,to);else{lot.blocked-=q;move(lot,-q,'scrap');}
+   units.set(p.unit,(units.get(p.unit)??0)+q);rows.push(`${p.code} lotto ${lot.code} × ${q} ${action.outcome==='release'?(to===lot.area?`in ${to}`:`da ${lot.area} a ${to}`):`da ${lot.area}`}`);
+  }
+  const [kind,num]=key.split('|');const of=docName({kind:kind==='FA'?'FA':'DDT',number:num??''}).replace(/^il /,'del ').replace(/^la /,'della ');
+  const total=[...units].map(([u,q])=>`${q} ${u}`).join(' + ');
+  detail=`Esito del reso ${of}: ${action.outcome==='release'?'torna merce buona':'scarto'}, ${total} in ${rows.length} ${rows.length===1?'riga':'righe'}. ${rows.join('; ')}. Motivo: ${reason}. Responsabile: ${responsible}.`;break;
  }
  case 'lot.adjust':{
   // Giro 3: niente rettifica sui resi, né in più né in meno (una rettifica in più liberava merce della quarantena).
@@ -1965,22 +2093,22 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const reason=typeof action.reason==='string'&&action.reason.trim()?safeSlice(action.reason.trim(),300):fail('Motivo: scrivi perché la consegna non è riuscita.');
   const docs=exitDocuments(order,action.n);if(!docs.length)fail(`Uscita ${String(action.n)} non trovata in questo ordine.`);
   const first=docs[0];if(first.failed)fail(`La consegna non riuscita dell’uscita ${action.n} è già registrata.`);
-  // Giro 3: la consegna non riuscita vuol dire che è tornata indietro tutta l'uscita. Se per lo stesso documento c'è già
-  // un reso, si rifiuta: la stessa merce non si conta due volte.
+  // Giro 3 e 4: la consegna non riuscita riporta indietro l'uscita. I cartoni già rientrati con un reso (returned
+  // sull'uscita) non tornano una seconda volta: in quarantena va solo il resto, per lotto. Uscita, EPAL e voce sempre.
   const want=first.doc?.number?{kind:first.doc.kind,number:normalizeDocNumber(first.doc.number)??first.doc.number,year:first.doc.date.slice(0,4)}:refDoc(first.reference);
-  const sent=want?shippedWith(state,want):undefined;
-  if(want&&sent&&!sent.docs.some(d=>d.failed)){
-   const resi=state.lots.filter(x=>x.returnDoc===sent.key);
-   if(resi.length)fail(`Per ${docName(want)} c'è già un reso di ${resi.reduce((t,x)=>t+(x.returnQty??x.quantity),0)} ${productOf(resi[0]).unit}: registra il resto con «Reso».`);
-  }
+  const key=want?`${want.kind}|${want.number}|${want.year??first.at.slice(0,4)}`:undefined;
   const sums=new Map<string,number>();for(const d of docs)for(const q of d.quantities)sums.set(q.lotId,(sums.get(q.lotId)??0)+q.quantity);
-  const parts:string[]=[];
+  const parts:string[]=[];const already:string[]=[];
   for(const [lotId,quantity] of sums){
    if(quantity<=0)continue;const from=lotById(lotId);const p=productOf(from);
+   const back=Math.min(quantity,returnedOf(first,lotId));const left=quantity-back;
+   if(back>0)already.push(`${p.code} lotto ${from.code} × ${back}`);
+   setReturned(first,lotId,quantity);
+   if(left<=0)continue;
    // Un record di reso nuovo per ogni lotto, nell'area del lotto partito, tutto bloccato: mai fuso con altri record.
-   const target:Lot={id:id(),productId:from.productId,code:from.code,expiry:from.expiry,area:from.area,quantity:0,blocked:0,returnRef:first.reference,returnQty:quantity,...(sent?{returnDoc:sent.key}:{})};
-   state.lots.push(target);number(quantity,'Giacenza');move(target,quantity,'return');target.blocked=quantity;
-   parts.push(`${p.code} lotto ${from.code} × ${quantity} in ${from.area}`);
+   const target:Lot={id:id(),productId:from.productId,code:from.code,expiry:from.expiry,area:from.area,quantity:0,blocked:0,returnRef:first.reference,returnQty:left,...(key?{returnDoc:key}:{})};
+   state.lots.push(target);number(left,'Giacenza');move(target,left,'return');target.blocked=left;
+   parts.push(`${p.code} lotto ${from.code} × ${left} in ${from.area}`);
   }
   first.failed={at:now,reason};
   let epalText='';
@@ -1990,8 +2118,22 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
    if(!order.customerId)epalText=' Cliente non in anagrafica: saldo EPAL non aggiornato.';
    else{const entry=epalEntry(state,order.customerId,today);const before=entry.balance;entry.balance+=back-out;entry.lastAt=today;epalText=` EPAL tornate come prima della partenza: consegnate ${out}, rese ${back} (saldo ${order.customer} ${signed(before)} → ${signed(entry.balance)}).`;}
   }
-  addFix('non-riuscita',`Consegna non riuscita (${first.reference}): fai la nota di credito o annulla il documento in TeamSystem.`,order);
-  detail=`Ordine ${order.customer}: consegna non riuscita dell’uscita ${action.n} (${first.reference}). Motivo: ${reason}. Merce tornata in quarantena, bloccata, nell’area del lotto: ${parts.join('; ')}.${epalText} Da fare in TeamSystem: nota di credito o annullamento del documento.`;break;
+  if(key&&want)docFix(key,want);
+  else addFix('non-riuscita',`Consegna non riuscita (${first.reference}): fai la nota di credito o annulla il documento in TeamSystem.`,order);
+  detail=`Ordine ${order.customer}: consegna non riuscita dell’uscita ${action.n} (${first.reference}). Motivo: ${reason}. ${parts.length?`Merce tornata in quarantena, bloccata, nell’area del lotto: ${parts.join('; ')}.`:'Nessun cartone in più in quarantena.'}${already.length?` Merce già rientrata con i resi: ${already.join('; ')}.`:''}${epalText} Da fare in TeamSystem: nota di credito o annullamento del documento.`;break;
+ }
+ case 'load.printed':{
+  const plans=action.plans as unknown;const sheets=action.sheets as unknown;const bad='Stampa dei carichi non valida.';
+  if(!Array.isArray(plans)||!Array.isArray(sheets)||plans.length+sheets.length<1||plans.length>50||sheets.length>350)fail(bad);
+  const s60=(v:unknown,max=160)=>typeof v==='string'&&v.length>0&&v.length<=max;
+  for(const x of plans as {key?:unknown;code?:unknown}[])if(!x||!s60(x.key)||!s60(x.code,40))fail(bad);
+  for(const x of sheets as Record<string,unknown>[])if(!x||!s60(x.orderId)||!s60(x.code,40)||!s60(x.plan)||!Number.isSafeInteger(x.n)||(x.n as number)<1||!Number.isSafeInteger(x.docs)||(x.docs as number)<0)fail(bad);
+  const prev=state.loadPrints??{plans:{},sheets:{}};
+  const keep=<T extends {at:string}>(m:Record<string,T>,max:number)=>Object.fromEntries(Object.entries(m).sort((a,b)=>b[1].at.localeCompare(a[1].at)).slice(0,max));
+  const nextPlans={...prev.plans};for(const x of action.plans)nextPlans[x.key]={code:x.code,at:now};
+  const nextSheets={...prev.sheets};for(const x of action.sheets){const known=state.orders.some(o=>o.id===x.orderId);if(known)nextSheets[x.orderId]={at:now,n:x.n,docs:x.docs,code:x.code,plan:x.plan};}
+  state.loadPrints={plans:keep(nextPlans,LOAD_PRINTS_MAX.plans),sheets:keep(nextSheets,LOAD_PRINTS_MAX.sheets)};
+  detail=`Stampa dei carichi: ${action.sheets.length} ${action.sheets.length===1?'scheda':'schede'}${action.plans.length?` e ${action.plans.length} ${action.plans.length===1?'foglio del mezzo':'fogli dei mezzi'}`:''} mandati in stampa.`;break;
  }
  case 'ts.fixDone':{
   // Giro 1 (punto 3): solo l'amministrazione chiude una voce (lib/permissions.ts), sempre con il motivo.
@@ -2569,9 +2711,15 @@ function checkCarichiData(state:State):void{
   if(!Array.isArray(state.docsPending))bad('documenti da numerare');
   for(const d of state.docsPending as unknown[])if(!obj(d)||!str(d.orderId)||!int(d.n,1)||!str(d.at)||!str(d.customer)||!kind(d.kind))bad('documenti da numerare');
  }
+ if(state.loadPrints!==undefined){
+  const lp=state.loadPrints as unknown as Record<string,unknown>;
+  if(!obj(lp)||!obj(lp.plans)||!obj(lp.sheets))bad('stampe dei carichi');
+  for(const v of Object.values(lp.plans as Record<string,unknown>))if(!obj(v)||!str(v.code)||!str(v.at))bad('stampe dei carichi');
+  for(const v of Object.values(lp.sheets as Record<string,unknown>))if(!obj(v)||!str(v.code)||!str(v.at)||!str(v.plan)||!int(v.n,1)||!int(v.docs,0))bad('stampe dei carichi');
+ }
  if(state.tsFixes!==undefined){
   if(!Array.isArray(state.tsFixes))bad('da correggere in TeamSystem');
-  for(const f of state.tsFixes as unknown[])if(!obj(f)||!str(f.id)||!str(f.at)||!str(f.kind)||!str(f.text)||!optStr(f.customer)||!optStr(f.orderId))bad('da correggere in TeamSystem');
+  for(const f of state.tsFixes as unknown[])if(!obj(f)||!str(f.id)||!str(f.at)||!str(f.kind)||!str(f.text)||!optStr(f.customer)||!optStr(f.orderId)||!optStr(f.doc))bad('da correggere in TeamSystem');
  }
  if(state.carichi!==undefined){
   const c=state.carichi as unknown;
@@ -2607,6 +2755,7 @@ function checkCarichiData(state:State):void{
    if(d.doc!==undefined){const x=d.doc;if(!obj(x)||!kind(x.kind)||!optStr(x.number)||!str(x.date)||!optTrue(x.shared))bad('dati della partenza');}
    if(d.load!==undefined&&!checkLoad(d.load))bad('dati della partenza');
    if(d.failed!==undefined){const f=d.failed;if(!obj(f)||!str(f.at)||!str(f.reason))bad('dati della partenza');}
+   if(d.returned!==undefined){if(!Array.isArray(d.returned))bad('dati della partenza');for(const r of d.returned as unknown[])if(!obj(r)||!str(r.lotId)||!int(r.quantity,0))bad('dati della partenza');}
    if(d.swaps!==undefined){
     if(!Array.isArray(d.swaps))bad('dati della partenza');
     for(const w of d.swaps as unknown[])if(!obj(w)||!str(w.at)||!str(w.fromLotId)||!str(w.toLotId)||!int(w.quantity,1)||!str(w.reason)||!str(w.responsible))bad('dati della partenza');
@@ -2727,22 +2876,31 @@ function dropDocIndex(state:State,kind:DocKind,day:string,number:string):void{
 /** Registrazioni (documenti con quantità) dell'uscita n: la prima e le sue correzioni. */
 /** «il DDT 140», «la fattura 45»: il documento nominato nei messaggi dei resi (giro 3). */
 function docName(doc:{kind:DocKind;number:string}):string{return doc.kind==='DDT'?`il DDT ${doc.number}`:`la fattura ${doc.number}`;}
+/** Uscita partita con un documento (giro 4): ordine, numero dell'uscita, prima registrazione, anno e cartoni per lotto. */
+type SentExit={order:Order;n:number;first:OrderDocument;year:string;date:string;sums:Map<string,number>};
 /**
- * Registrazioni partite con il documento nominato (giro 3): stesso tipo e numero e, se scritto, stesso anno; senza anno,
- * l'anno più recente. key ('DDT|140|2026') lega i resi al documento. Le uscite di prima senza doc si leggono dal riferimento.
+ * Uscite partite con il documento nominato (giro 3 e 4): stesso tipo e numero e, se scritto, stesso anno (senza anno, tutti
+ * gli anni: decide chi chiama). Le uscite di prima senza doc si leggono dal riferimento. Solo ordini caldi.
  */
-function shippedWith(state:State,want:{kind:DocKind;number:string;year?:string}):{key:string;docs:OrderDocument[]}|undefined{
- const found:{doc:OrderDocument;year:string}[]=[];
- for(const o of state.orders)for(const d of o.documents){
-  if(!d.quantities?.length)continue;
-  const ref=d.doc?.number?undefined:refDoc(d.reference);
-  const info=d.doc?.number?{kind:d.doc.kind,number:normalizeDocNumber(d.doc.number)??d.doc.number,year:d.doc.date.slice(0,4)}:ref?{kind:ref.kind,number:ref.number,year:ref.year??d.at.slice(0,4)}:undefined;
-  if(info&&info.kind===want.kind&&info.number===want.number&&(!want.year||info.year===want.year))found.push({doc:d,year:info.year});
+function sentExits(state:State,want:{kind:DocKind;number:string;year?:string}):SentExit[]{
+ const out:SentExit[]=[];
+ for(const o of state.orders){
+  const docs=o.documents.filter(d=>d.quantities?.length);if(!docs.length)continue;
+  const shipments=orderShipments(o);const byN=new Map<number,SentExit>();
+  docs.forEach((d,i)=>{
+   const ref=d.doc?.number?undefined:refDoc(d.reference);
+   const info=d.doc?.number?{kind:d.doc.kind,number:normalizeDocNumber(d.doc.number)??d.doc.number,year:d.doc.date.slice(0,4),date:d.doc.date}:ref?{kind:ref.kind,number:ref.number,year:ref.year??d.at.slice(0,4),date:todayRome(d.at)}:undefined;
+   if(!info||info.kind!==want.kind||info.number!==want.number||(want.year&&info.year!==want.year))return;
+   const n=shipments[i].n;let ex=byN.get(n);
+   if(!ex){ex={order:o,n,first:exitDocuments(o,n)[0]??d,year:info.year,date:info.date,sums:new Map()};byN.set(n,ex);out.push(ex);}
+   for(const q of d.quantities)ex.sums.set(q.lotId,(ex.sums.get(q.lotId)??0)+q.quantity);
+  });
  }
- if(!found.length)return undefined;
- const year=want.year??found.reduce((y,f)=>f.year>y?f.year:y,'');
- return {key:`${want.kind}|${want.number}|${year}`,docs:found.filter(f=>f.year===year).map(f=>f.doc)};
+ return out;
 }
+/** Cartoni del lotto partito già rientrati con l'uscita (giro 4). */
+function returnedOf(first:OrderDocument,lotId:string):number{return first.returned?.find(r=>r.lotId===lotId)?.quantity??0;}
+function setReturned(first:OrderDocument,lotId:string,quantity:number):void{const list=first.returned??=[];const row=list.find(r=>r.lotId===lotId);if(row)row.quantity=quantity;else list.push({lotId,quantity});}
 function exitDocuments(order:Order,n:unknown):OrderDocument[]{
  if(typeof n!=='number'||!Number.isSafeInteger(n))return [];
  const docs=order.documents.filter(d=>d.quantities?.length);const shipments=orderShipments(order);

@@ -73,6 +73,7 @@ function download(name: string, text: string) { downloadBytes(name, new TextEnco
 
 function DraftCard({ draft, chosen, onChoose, kind, onKind, refusals, notes, isAdmin, trial, lock }: { draft: BollaDraft; chosen: boolean; onChoose: (v: boolean) => void; kind: DocKind; onKind: (k: DocKind) => void; refusals: string[]; notes: string[]; isAdmin: boolean; trial: boolean; lock: boolean }) {
   const voci = schedaVoci(draft);
+  const warnings = draft.warnings.filter(w => !(/partita IVA/i.test(w) && [...refusals, ...notes].some(r => /partita IVA/i.test(r))));
   const titleId = `ts-draft-${draft.id.replace(/[^A-Za-z0-9-]/g, '')}`;
   return <article className="ts-draft" aria-labelledby={titleId}>
     <header className="ts-draft-head">
@@ -80,7 +81,8 @@ function DraftCard({ draft, chosen, onChoose, kind, onKind, refusals, notes, isA
       <p className="ts-draft-sub">Ordine {draft.orderIds.map(short).join(', ')} · uscita {draft.n} · rif. {draft.ref}</p>
       {isAdmin && <div className="segmented two ts-kind" role="radiogroup" aria-label={`Documento per ${draft.customer.name}`}>{(['DDT', 'FA'] as const).map(k => <label key={k} className={kind === k ? 'active' : ''}><input type="radio" name={`${titleId}-kind`} checked={kind === k} disabled={lock} onChange={() => onKind(k)}/>{DOC_KIND_NAMES[k]}</label>)}</div>}
     </header>
-    {draft.warnings.length > 0 && <div className="notice amber"><CircleAlert size={19} aria-hidden="true"/><div>{draft.warnings.map(w => <p key={w}>{w}</p>)}</div></div>}
+    {/* Giro 4 (punto 16): la mancanza di partita IVA e codice fiscale si dice una volta sola, nel riquadro del file. */}
+    {warnings.length > 0 && <div className="notice amber"><CircleAlert size={19} aria-hidden="true"/><div>{warnings.map(w => <p key={w}>{w}</p>)}</div></div>}
     {refusals.length > 0 && <div className="notice amber ts-refusal"><CircleAlert size={19} aria-hidden="true"/><div><p>Non va nel file per TeamSystem:</p>{refusals.map(w => <p key={w}>{w}</p>)}</div></div>}
     {notes.length > 0 && <div className="notice amber"><CircleAlert size={19} aria-hidden="true"/><div><p>Nel file per TeamSystem:</p>{notes.map(w => <p key={w}>{w}</p>)}</div></div>}
     <dl className="ts-fields">{voci.map(v => <div key={v.key} className="ts-field"><dt>{v.label}</dt><dd>{v.value || <span className="ts-missing">non c’è</span>}</dd><div className="ts-field-copy">{v.value ? <CopyButton text={v.value} label={v.label}/> : null}</div></div>)}</dl>

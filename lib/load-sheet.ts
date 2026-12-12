@@ -25,6 +25,8 @@ export const LOAD_ROW_MM = 18;
  * codice grande (al massimo 24 pt, 9,3 mm) più due righe a 14 pt con interlinea 1,15 (11,4 mm) e il filetto = 24 mm.
  */
 export const LOAD_ROW_LONG_MM = 24;
+/** Giro 4 (punto 10): nome su 3 righe, mai con i puntini: 9,3 + 3 × 5,7 mm e il filetto = 30 mm. */
+export const LOAD_ROW_3_MM = 30;
 export const HEAD_FIRST_MM = 58;
 export const HEAD_NEXT_MM = 16;
 /** Frase fissa su due righe a 14 pt (giro 2, punto 12: su una riga si tagliava). */
@@ -46,6 +48,11 @@ export function ncRowMm(line: string): number {
   const lines = Math.max(1, Math.ceil(bigWidthMm(line, 16) / NC_TEXT_MM));
   return Math.max(8, Math.round((lines * 6.8 + 1.2) * 10) / 10);
 }
+/**
+ * Giro 4 (punto 11): «NON STA SUL MEZZO: N PEDANE FUORI — chiedi all’ufficio» è una fascia nera a tutta larghezza sotto il
+ * NON CARICARE, a 16 pt come le sue righe: nel riquadro MEZZO da 40 mm non ci stava (collaudo UI del giro 4).
+ */
+export const overMm = (line?: string) => line ? Math.round((ncRowMm(line) + 2.4) * 10) / 10 : 0;
 export const ncMm = (lines: string[]) => lines.length > 0 ? Math.round((10 + lines.reduce((t, l) => t + ncRowMm(l), 0)) * 10) / 10 : 0;
 /** Blocco finale: totale 8 · pedane disegnate 26 · tre riquadri 60 × 40 (non 36: il testo del documento e lo spazio
  * per il numero non stanno in 36 mm a 14 pt) · due righe di firme da 12 = 98 mm. */
@@ -187,14 +194,16 @@ export function loadSheetRows(state: Pick<State, 'orders' | 'products' | 'lots'>
 
 /**
  * NON CARICARE: lotti degli stessi articoli in giacenza, bloccati o scaduti il giorno del carico (la stessa regola di
- * dayLoads), al massimo 3 righe corte (giro 2, punto 3) «00123 · LOTTO 261204 · 20 CRT DI RESO (DDT 138) · CELLA 1»
- * (quantità e area: giro 1; riferimento del reso: giro 3), poi «e altri 2: chiedi all'ufficio».
+ * dayLoads), al massimo 3 righe corte (giro 2, punto 3) «00123 · LOTTO 261204 · 20 CRT DI RESO (DDT 138) · PEDANA CON IL
+ * CARTELLO RESO, AREA CELLA 1» (quantità e area: giro 1; riferimento del reso: giro 3; cartello: giro 4), poi «e altri 2: chiedi all'ufficio».
  */
 export function doNotLoadLines(state: Pick<State, 'products' | 'lots'>, stop: Pick<Stop, 'groups'>, day: string): string[] {
   const products = new Map(state.products.map(p => [p.id, p]));
   const ids = new Set(stopPallets(stop).flatMap(p => p.rows.map(r => r.productId)));
   const bad = state.lots.filter(l => ids.has(l.productId) && l.quantity > 0 && (l.blocked > 0 || (l.expiry && l.expiry < day)))
-    .map(l => { const p = products.get(l.productId); const what = l.expiry && l.expiry < day ? 'SCADUTO' : `${l.blocked} ${p?.unit ?? ''} ${l.returnRef ? `DI RESO (${shortRef(l.returnRef)})` : 'BLOCCATI'}`.replace('  ', ' '); return upper(`${p?.code ?? 'articolo'} · LOTTO ${l.code} · ${what} · ${l.area}`); });
+    .map(l => { const p = products.get(l.productId); const what = l.expiry && l.expiry < day ? 'SCADUTO' : `${l.blocked} ${p?.unit ?? ''} ${l.returnRef ? `DI RESO (${shortRef(l.returnRef)})` : 'BLOCCATI'}`.replace('  ', ' ');
+      // Giro 4: il reso ha lo stesso lotto e la stessa area della merce buona: sullo scaffale lo distingue il cartello RESO.
+      return upper(l.returnRef && !(l.expiry && l.expiry < day) ? `${p?.code ?? 'articolo'} · LOTTO ${l.code} · ${what} · PEDANA CON IL CARTELLO RESO, AREA ${l.area}` : `${p?.code ?? 'articolo'} · LOTTO ${l.code} · ${what} · ${l.area}`); });
   return [...bad.slice(0, 3), ...(bad.length > 3 ? [`e altri ${bad.length - 3}: chiedi all’ufficio`] : [])];
 }
 
@@ -209,10 +218,10 @@ export type LoadPage = { items: LoadItem[]; first: boolean; final: boolean; heig
  * da 18 mm (24 con il nome dell'articolo su 2 righe); il blocco finale (98 mm) solo sull'ultima pagina, e se non entra una pagina in più con il solo blocco finale.
  * Ogni pagina lascia almeno 3 mm liberi in fondo; in prova 8 mm in più per la riga «MODALITÀ PROVA».
  */
-export function loadSheetPages(sheet: { blocks: { rows: unknown[] }[]; nc: string[] }, opts: { trial?: boolean } = {}): LoadPage[] {
+export function loadSheetPages(sheet: { blocks: { rows: unknown[] }[]; nc: string[]; over?: string }, opts: { trial?: boolean } = {}): LoadPage[] {
   const trial = opts.trial ? TRIAL_MM : 0;
   const pages: LoadPage[] = [];
-  let cur: LoadPage = { items: [], first: true, final: false, heightMm: trial + HEAD_FIRST_MM + FIXED_MM + ncMm(sheet.nc) + TABLE_HEAD_MM };
+  let cur: LoadPage = { items: [], first: true, final: false, heightMm: trial + HEAD_FIRST_MM + FIXED_MM + ncMm(sheet.nc) + overMm(sheet.over) + TABLE_HEAD_MM };
   const next = (table: boolean) => { pages.push(cur); cur = { items: [], first: false, final: false, heightMm: trial + HEAD_NEXT_MM + (table ? TABLE_HEAD_MM : 0) }; };
   sheet.blocks.forEach((b, block) => {
     let headDone = false;
@@ -233,12 +242,18 @@ export function loadSheetPages(sheet: { blocks: { rows: unknown[] }[]; nc: strin
   return pages;
 }
 
-/** Righe del nome dell'articolo a 14 pt nella colonna CODICE (stima prudente bigWidthMm): 1 o 2, oltre si chiude con «…». */
-export function loadNameLines(name: string): 1 | 2 { return bigWidthMm(name, 14) <= LOAD_COL.codice - PAD ? 1 : 2; }
-/** Altezza della riga della scheda: 24 mm se il nome va su 2 righe, altrimenti 18. */
+/**
+ * Giro 4 (punto 10, direttore artistico 4): il nome dell'articolo sta sotto PEDANA e CODICE insieme (grid-column 2 / 4,
+ * 55 mm), non più nella sola colonna CODICE (42 mm); sotto LOTTO resta il TMC. A 14 pt (il minimo della carta).
+ */
+export const LOAD_NAME_MM = LOAD_COL.pedana + LOAD_COL.codice - PAD;
+/** Righe del nome a 14 pt nei 53 mm (stima prudente bigWidthMm): 1, 2 o 3; mai i puntini (giro 4). */
+export function loadNameLines(name: string): 1 | 2 | 3 { return Math.min(3, Math.max(1, Math.ceil(bigWidthMm(name, 14) / LOAD_NAME_MM))) as 1 | 2 | 3; }
+/** Altezza della riga della scheda: 18 mm con il nome su una riga, 24 su due, 30 su tre. */
 export function loadRowMm(row: unknown): number {
   const name = row && typeof row === 'object' ? (row as { name?: unknown }).name : undefined;
-  return typeof name === 'string' && loadNameLines(name) === 2 ? LOAD_ROW_LONG_MM : LOAD_ROW_MM;
+  const lines = typeof name === 'string' ? loadNameLines(name) : 1;
+  return lines === 3 ? LOAD_ROW_3_MM : lines === 2 ? LOAD_ROW_LONG_MM : LOAD_ROW_MM;
 }
 
 /* ----- Testo grande che sta nella colonna (fitText di lib/pick-list.ts, con i minimi del design e mai sotto 14 pt) ----- */
@@ -250,6 +265,14 @@ export function loadRowLayout(row: Pick<LoadRow, 'code' | 'lot' | 'cartonsText' 
     lot: fit(row.toProduce ? 'MANCA' : row.lot, LOAD_COL.lotto - PAD, 28, 18),
     cartons: fit(row.cartonsText, LOAD_COL.cartoni - PAD, 32, 20),
   };
+}
+/**
+ * Nome del cliente sul cartello (giro 4, punto 11): nei 27 mm in alto, largo 110 mm accanto alla fermata, da 36 pt in giù
+ * finché sta tutto (al massimo 3 righe, interlinea 1,05), mai sotto 20 pt e mai con «…».
+ */
+export function placardCustomerFit(name: string): { pt: number; lines: number } {
+  for (let pt = 36; pt >= 20; pt -= 2) { const lines = Math.ceil(bigWidthMm(name, pt) / 110); if (lines <= 3 && lines * pt * MM_PER_PT * 1.05 <= 27) return { pt, lines }; }
+  return { pt: 20, lines: 3 };
 }
 /** «3 DI 3» sul cartello: da 110 pt fino a 72. */
 export const placardNumberFit = (text: string) => fit(text, PLACARD_NUMBER_MM, 110, 72);
@@ -264,6 +287,8 @@ export type LoadSheet = {
   /** Riquadro in alto a destra: «CARICO n DI m» solo sul mezzo; «SENZA MEZZO» o «RITIRO n DI m» (ordine dei ritiri). */
   cornerText: string;
   deliveryText: string; dayLine: string; residualLine?: string; blocks: LoadBlock[]; nc: string[];
+  /** Giro 4: le pedane di questa fermata che non stanno sul mezzo, in fascia nera a tutta larghezza. */
+  overLine?: string;
   pallets: StopPallet[]; totalText: string; doc: LoadDoc; vehicleLines: string[]; epalExpected: number; epalNote?: string; pages: LoadPage[];
 };
 
@@ -304,26 +329,32 @@ export function loadSheet(state: State, stop: Stop, day: string, opts: { vehicle
   const nc = doNotLoadLines(state, stop, day);
   const pallets = stopPallets(stop);
   const v = opts.vehicle;
-  const where = stop.delivery === 'ritira' ? `RITIRA IL CLIENTE · ${stop.index} DI ${stop.loadCount}` : v ? `${vehicleText(v.vehicle)} · FERMATA ${stop.index} DI ${stop.loadCount}` : 'MEZZO DA ASSEGNARE';
+  // Giro 4 (punto 4): sulla scheda un numero solo, quello del foglio del mezzo («CARICA 2° DI 3»): niente «FERMATA n DI m».
+  const where = stop.delivery === 'ritira' ? `RITIRA IL CLIENTE · ${stop.index} DI ${stop.loadCount}` : v ? vehicleText(v.vehicle) : 'MEZZO DA ASSEGNARE';
   const vehicleLines: string[] = [];
   if (stop.delivery === 'ritira') vehicleLines.push('RITIRA IL CLIENTE', 'Mezzo del cliente: controlla che sia frigorifero.');
   else if (!v) vehicleLines.push('MEZZO DA ASSEGNARE', 'Chiedi all’ufficio su quale mezzo va.');
   else {
     vehicleLines.push(vehicleText(v.vehicle), atpText(v.vehicle, day).text);
-    const after = v.stops.find(s => s.index === stop.index - 1);
-    vehicleLines.push(after ? `Carica dopo: ${upper(after.customer)}` : 'È l’ultimo: vicino alle porte.');
+    // Giro 4 (punti 4 e 11): «Dopo questa: X» è il cliente da caricare subito dopo. Chi non sta sul mezzo lo dice nella
+    // fascia nera sopra la tabella (overLine), e qui non scrive «vicino alle porte»; un mezzo che non parte non ha un dopo.
+    const next = v.stops.find(s => s.status !== 'partito' && s.loadIndex === stop.loadIndex + 1);
+    const stops = vehicleLines[1].startsWith('NON PARTE');
+    if (next && !stops) vehicleLines.push(`Dopo questa: ${upper(next.customer)}`);
+    else if (!next && !stops && !stop.outPallets) vehicleLines.push('Ultima: vicino alle porte.');
   }
+  const overLine = v && stop.delivery !== 'ritira' && stop.outPallets ? `NON STA SUL MEZZO: ${stop.outPallets} ${stop.outPallets === 1 ? 'PEDANA FUORI' : 'PEDANE FUORI'} — chiedi all’ufficio` : undefined;
   const epal = stop.epal ?? 0;
   // «CARICO n DI m» vale solo fra le fermate dello stesso mezzo: senza mezzo o per chi ritira non c'è un ordine di carico.
-  const cornerText = stop.delivery === 'ritira' ? `RITIRO ${stop.index} DI ${stop.loadCount}` : v ? `CARICO ${stop.loadIndex} DI ${stop.loadCount}` : 'SENZA MEZZO';
+  const cornerText = stop.delivery === 'ritira' ? `RITIRO ${stop.index} DI ${stop.loadCount}` : v ? `CARICA ${stop.loadIndex}° DI ${stop.loadCount}` : 'SENZA MEZZO';
   return {
     stop, day, customer: stop.customer, ...(stop.customerCode ? { customerCode: stop.customerCode } : {}), loadIndex: stop.loadIndex, loadCount: stop.loadCount, cornerText,
     deliveryText: stop.delivery === 'ritira' ? 'RITIRA IL CLIENTE' : `CONSEGNIAMO NOI${stop.address ? ` – ${stop.address}` : ''}`,
     dayLine: `${dayText(day)} · ${where}`,
     ...(residualLine(state, stop, day) ? { residualLine: residualLine(state, stop, day) } : {}),
-    blocks, nc, pallets, totalText: loadTotalText(pallets), doc: loadDoc(state, active), vehicleLines,
+    blocks, nc, ...(overLine ? { overLine } : {}), pallets, totalText: loadTotalText(pallets), doc: loadDoc(state, active), vehicleLines,
     epalExpected: pallets.length, ...(epal > 0 ? { epalNote: stop.delivery === 'ritira' ? `Il cliente ne ha ${epal} nostre: chiedile indietro.` : `Il cliente ne ha ${epal} nostre: le ritira l’autista.` } : {}),
-    pages: loadSheetPages({ blocks: blocks.map(b => ({ rows: b.rows })), nc }, { trial: opts.trial }),
+    pages: loadSheetPages({ blocks: blocks.map(b => ({ rows: b.rows })), nc, ...(overLine ? { over: overLine } : {}) }, { trial: opts.trial }),
   };
 }
 
@@ -391,14 +422,16 @@ export function vehicleSheet(v: VehicleLoad, day: string): VehicleSheet {
   const slots: (number | null)[] = Array.from({ length: v.vehicle.slots }, () => null); const over: number[] = [];
   let k = 0;
   // Giro 2 (punto 2): nel cassone solo quello che resta da caricare; le fermate già partite non occupano posti.
-  for (const s of v.loadOrder) { if (s.status === 'partito') continue; for (let i = 0; i < (s.counted ?? s.pallets); i++) { if (k < slots.length) slots[k] = s.index; else over.push(s.index); k++; } }
-  // La consegna non riuscita non è una fermata del giro: fuori dall'ordine di carico e dalle EPAL al rientro.
+  for (const s of v.loadOrder) { if (s.status === 'partito') continue; for (let i = 0; i < s.loadPallets; i++) { if (k < slots.length) slots[k] = s.index; else over.push(s.index); k++; } }
+  // La consegna non riuscita non è una fermata del giro: fuori dalle EPAL al rientro. Giro 4: l'ordine di carico ha solo
+  // le fermate da caricare, con lo stesso numero della scheda («CARICA 2° DI 3»).
   const live = v.loadOrder.filter(s => !s.failed);
+  const toLoad = v.loadOrder.filter(s => s.status !== 'partito');
   const all = live.flatMap(s => stopPallets(s).map(p => ({ customer: s.customer, number: p.number, count: p.count, cartons: p.cartons })));
   const recount = all.length ? all[stableHash(`${day}|${v.vehicle.id}`) % all.length] : undefined;
   return {
     title: vehicleText(v.vehicle), atp: atpText(v.vehicle, day), planCode: v.code, day, slots, over,
-    loadOrder: live.map((s, i) => ({ n: i + 1, customer: s.customer, pallets: s.counted ?? s.pallets, stop: s.index })),
+    loadOrder: toLoad.map(s => ({ n: s.loadIndex, customer: s.customer, pallets: s.loadPallets, stop: s.index })),
     ...(recount ? { recount } : {}),
     epalCustomers: v.stops.filter(s => !s.failed).map(s => s.customer),
   };
@@ -417,6 +450,17 @@ export function packBlocks<T>(blocks: { h: number; item: T }[], first: number, n
 }
 
 export const VSHEET_MM = { head: 30, cassone: 42, title: 8, row: 11, checks: 19, recount: 28, departure: 13 } as const;
+/**
+ * Giro 4 (punto 11): i nomi delle stampe non finiscono più con «…». Righe di testo a `pt` in `widthMm` (stima prudente
+ * bigWidthMm), da 1 a 3; la riga stampata è alta quanto serve (interlinea 1,15) e la pagina lo conta.
+ */
+export function textLines(text: string, pt: number, widthMm: number): 1 | 2 | 3 { return Math.min(3, Math.max(1, Math.ceil(bigWidthMm(text, pt) / widthMm))) as 1 | 2 | 3; }
+const linesMm = (lines: number, pt: number) => Math.round((lines * pt * MM_PER_PT * 1.15 + 2) * 10) / 10;
+/** Riga dell'ordine di carico nel foglio del mezzo: 16 pt in 176 mm (190 meno la casella). */
+export const vsheetLoadText = (r: VehicleSheet['loadOrder'][number]) => `${r.n} · ${upper(r.customer)} · ${r.pallets} ${r.pallets === 1 ? 'PEDANA' : 'PEDANE'} · FERMATA ${r.stop}`;
+export function vsheetLoadMm(r: VehicleSheet['loadOrder'][number]): number { const n = textLines(vsheetLoadText(r), 16, 176); return n === 1 ? VSHEET_MM.row : linesMm(n, 16); }
+/** Due clienti per riga nel rientro EPAL: 14 pt in 80 mm ciascuno; la riga è alta quanto il nome più lungo. */
+export function vsheetEpalMm(customers: string[]): number { const n = Math.max(1, ...customers.map(c => textLines(upper(c), 14, 80))); return n === 1 ? VSHEET_MM.row : linesMm(n, 14); }
 export type VehicleBlock = { kind: 'cassone' } | { kind: 'title'; text: string } | { kind: 'load'; row: number } | { kind: 'checks' } | { kind: 'recount' } | { kind: 'departure' } | { kind: 'epal'; customers: string[] };
 /** Pagine del foglio del mezzo (di solito una; con tanti clienti le righe continuano). */
 export function vehicleSheetPages(sheet: VehicleSheet, opts: { trial?: boolean } = {}): VehicleBlock[][] {
@@ -424,13 +468,13 @@ export function vehicleSheetPages(sheet: VehicleSheet, opts: { trial?: boolean }
   const blocks: { h: number; item: VehicleBlock }[] = [
     { h: VSHEET_MM.cassone, item: { kind: 'cassone' } },
     { h: VSHEET_MM.title, item: { kind: 'title', text: 'ORDINE DI CARICO' } },
-    ...sheet.loadOrder.map((_, row) => ({ h: VSHEET_MM.row, item: { kind: 'load', row } as VehicleBlock })),
+    ...sheet.loadOrder.map((r, row) => ({ h: vsheetLoadMm(r), item: { kind: 'load', row } as VehicleBlock })),
     { h: VSHEET_MM.checks, item: { kind: 'checks' } },
     ...(sheet.recount ? [{ h: VSHEET_MM.recount, item: { kind: 'recount' } as VehicleBlock }] : []),
     { h: VSHEET_MM.departure, item: { kind: 'departure' } },
     { h: VSHEET_MM.title, item: { kind: 'title', text: 'AL RIENTRO: EPAL ritirate' } },
   ];
-  for (let i = 0; i < sheet.epalCustomers.length; i += 2) blocks.push({ h: VSHEET_MM.row, item: { kind: 'epal', customers: sheet.epalCustomers.slice(i, i + 2) } });
+  for (let i = 0; i < sheet.epalCustomers.length; i += 2) { const customers = sheet.epalCustomers.slice(i, i + 2); blocks.push({ h: vsheetEpalMm(customers), item: { kind: 'epal', customers } }); }
   return packBlocks(blocks, t + VSHEET_MM.head, t + HEAD_NEXT_MM);
 }
 
@@ -457,6 +501,8 @@ export function bollaPages(d: Pick<BollaDraft, 'rows'>, opts: { trial?: boolean 
 
 export type AdminRow = { orderIds: string[]; stopText: string; customer: string; code?: string; kind: DocKind; customerRef?: string; pallets: number; cartons: number; epal?: number; tsText: string; issued: boolean; number?: string; date?: string };
 export const ADMIN_MM = { head: 22, tableHead: 13, row: 14, foot: 12 } as const;
+/** Giro 4 (punto 11): il cliente va a capo (14 pt in 78 mm, fino a 3 righe); ogni riga in più alza la riga di 5,7 mm. */
+export function adminRowMm(r: Pick<AdminRow, 'customer' | 'code'>): number { return ADMIN_MM.row + (textLines(adminCustomerText(r), 14, 78) - 1) * 5.7; }
 /** Cliente nell'elenco: prima il codice di TeamSystem, poi il nome, così il codice resta leggibile quando il nome lungo si taglia. */
 export function adminCustomerText(r: Pick<AdminRow, 'customer' | 'code'>): string {
   return r.code ? `${r.code} · ${r.customer}` : r.customer;
@@ -484,16 +530,16 @@ export function adminList(state: State, loads: DayLoads, today: string): AdminRo
       });
     }
   };
-  for (const v of loads.vehicles) for (const s of v.stops) add(s, `${upper(v.vehicle.name)} · ${s.index}`);
+  for (const v of loads.vehicles) for (const s of v.stops) add(s, s.index ? `${upper(v.vehicle.name)} · ${s.index}` : upper(v.vehicle.name));
   for (const s of loads.unassigned) add(s, 'DA ASSEGNARE');
   for (const s of loads.pickups) add(s, 'RITIRA');
   return out;
 }
 export function adminPages(rows: AdminRow[], opts: { trial?: boolean } = {}): number[][] {
   const t = opts.trial ? TRIAL_MM : 0;
-  const pages = packBlocks(rows.map((_, i) => ({ h: ADMIN_MM.row, item: i })), t + ADMIN_MM.head + ADMIN_MM.tableHead, t + ADMIN_MM.head + ADMIN_MM.tableHead);
+  const pages = packBlocks(rows.map((r, i) => ({ h: adminRowMm(r), item: i })), t + ADMIN_MM.head + ADMIN_MM.tableHead, t + ADMIN_MM.head + ADMIN_MM.tableHead);
   const last = pages.at(-1)!;
-  if (t + ADMIN_MM.head + ADMIN_MM.tableHead + last.length * ADMIN_MM.row + ADMIN_MM.foot > limit) pages.push([]);
+  if (t + ADMIN_MM.head + ADMIN_MM.tableHead + last.reduce((h, i) => h + adminRowMm(rows[i]), 0) + ADMIN_MM.foot > limit) pages.push([]);
   return pages;
 }
 

@@ -249,6 +249,11 @@ await post({ type: 'ts.cancel', orderIds: [fOrder.id] });
 await page.reload();
 await openTs();
 await typography('body', 'Da passare 390');
+// Giro 4: le quattro schede su una sola fila (stessa altezza dall'alto), ognuna di almeno 44 px.
+const tabBoxes = await dialog().locator('.ts-tabs .tab').evaluateAll(els => els.map(e => { const r = e.getBoundingClientRect(); return { top: Math.round(r.top), h: r.height }; }));
+assert.equal(tabBoxes.length, 4);
+assert.equal(new Set(tabBoxes.map(b => b.top)).size, 1, 'schede di TeamSystem su una sola fila a 390');
+assert.ok(tabBoxes.every(b => b.h >= 43.5), 'schede di TeamSystem alte almeno 44 px a 390');
 await shot('ts-da-passare-390');
 await dialog().getByRole('tab', { name: /^In TeamSystem/ }).click();
 await typography('body', 'In TeamSystem 390');

@@ -4,7 +4,7 @@
  * cartone, il lotto deciso dal gestionale (FEFO) e le quantità. Nessun cambio a stato, regole o API.
  * Decisione di Teo: «è importante che gli diamo da cercare il lotto che scade prima».
  */
-import { activeOrder, labelExpiryText, labelsFor, lastExitPrepared, nextShipmentNumber, openOrderLines, orderDateText, orderSheetCode, orderShipments, orderWaitsProduction, stockIndex, toProduceShown, type Lot, type Order, type Session, type State } from './domain.ts';
+import { activeOrder, labelExpiryText, labelsFor, lastExitPrepared, nextShipmentNumber, openOrderLines, orderDateText, orderSheetCode, orderShipments, orderWaitsProduction, planMark, stockIndex, toProduceShown, type Lot, type Order, type Session, type State } from './domain.ts';
 
 export type PickRow = {
   lotId: string;
@@ -93,7 +93,8 @@ export function asksCustomer(o: Order): boolean {
   return Boolean(lastExitPrepared(o)?.lines.some(l => l.reason === 'cliente' && l.quantity < l.open));
 }
 /** Promemoria di stampa del foglio (solo nel browser): ora, uscita, partenze già registrate allora e codice del foglio (B7). */
-export type PickPrinted = { at: string; n: number; docs?: number; code?: string };
+/** plan (giro 4, punto 9): mezzo e fermata della scheda di carico stampata ('mezzo:fermata' o '-'); senza, non si controllano. */
+export type PickPrinted = { at: string; n: number; docs?: number; code?: string; plan?: string };
 /** Uscita del foglio: quella del pronto in corso, altrimenti la prossima. */
 export const pickExitNumber = (o: Order) => o.prepared?.n ?? nextShipmentNumber(o);
 /**
@@ -108,6 +109,8 @@ export function pickPrintedCurrent(p: PickPrinted | undefined, o: Order): p is P
  * foglio vale. Un promemoria di prima, senza codice, vale finché l'ordine non ha assegnazioni o rilasci nel registro.
  */
 export function pickCodeCurrent(p: PickPrinted, o: Order): boolean {
+  // Giro 4 (punto 9): una scheda di carico con un altro mezzo o un'altra fermata è superata, anche a ordine pronto.
+  if (p.plan !== undefined && p.plan !== planMark(o)) return false;
   if (o.status === 'prepared') return true;
   return p.code === undefined ? !o.log?.length : p.code === orderSheetCode(o);
 }

@@ -142,6 +142,9 @@ for (const engine of ['sqlite', 'd1'] as const) {
         { type: 'order.docFix', orderId: x.ids.first, n: 1, doc: { kind: 'DDT', number: '76', date: x.old }, reason: 'Prova', responsible: 'Ufficio PROVA' },
         { type: 'order.fixShippedLot', orderId: x.ids.first, n: 1, fromLotId: x.l1, toLotId: x.l2, quantity: 1, reason: 'Prova', responsible: 'Ufficio PROVA' },
         { type: 'epal.adjust', customerId: x.market, delta: 2, kind: 'rettifica', reason: 'Prova', responsible: 'Ufficio PROVA' },
+        // Giro 4: il rilascio di un reso è dell'amministrazione (BRC/IFS: persona autorizzata).
+        { type: 'lot.returnRelease', lotId: x.l1, quantity: 1, area: 'Cella PROVA', reason: 'Prova', responsible: 'Laboratorio PROVA' },
+        { type: 'lot.returnOutcome', returnDoc: 'DDT|77|2026', outcome: 'release', reason: 'Prova', responsible: 'Laboratorio PROVA' },
       ]) { const r = await post(lab, action); assert.deepEqual([r.status, r.code], [403, 'forbidden'], action.type); }
       for (const action of [
         { type: 'load.plan', day: x.today, entries: [{ orderId: x.ids.planned, vehicleId: x.vehicle, stop: 1 }] },
@@ -151,6 +154,37 @@ for (const engine of ['sqlite', 'd1'] as const) {
       ]) { const r = await post(lab, action); assert.equal(r.status, 200, `${action.type}: ${r.error}`); }
       assert.equal((await post('ufficio@esempio.it', { type: 'ts.issue', entries: [{ ref: x.passedRef, number: '95', date: x.today }], source: 'mano' })).status, 200, 'l’amministrazione registra il numero');
     } finally { globalThis.fetch = original; await t.close(); }
+  });
+}
+
+for (const engine of ['sqlite', 'd1'] as const) {
+  test(`[${engine}] giro 4: reso con il DDT di un ordine archiviato: l’ordine torna dall’archivio e il limite vale`, async () => {
+    const t = await (engine === 'sqlite' ? sqliteDb : miniflareDb)();
+    setEnv(t.db);
+    const workspace = await loadRoute<Route>('app/api/workspace/route.ts');
+    const headers = { origin, 'oai-authenticated-user-id': 'test-owner', 'content-type': 'application/json' };
+    let version = 1;
+    const post = async (action: Action) => {
+      const res = await workspace.POST(new Request(origin + '/api/workspace', { method: 'POST', headers, body: JSON.stringify({ action, expectedVersion: version, requestId: 'req-' + crypto.randomUUID() }) }));
+      const body = await res.json() as Body; if (res.ok && body.version !== undefined) version = body.version;
+      return { status: res.status, ...body };
+    };
+    try {
+      const x = seedState(); await seed(t, x.state);
+      assert.equal((await post({ type: 'epal.return', customerId: x.market, quantity: 1 })).status, 200);
+      assert.ok(await archivedOrder(t, x.ids.first), 'l’ordine del DDT 77 è in archivio');
+      const lot = { productId: x.state.products[0].id, code: '261201', expiry: '2099-12-31', area: '' };
+      const over = await post({ type: 'lot.return', lot: { ...lot, quantity: 25 }, reason: 'Rientro (prova)', reference: 'DDT 77' });
+      assert.equal(over.status, 422);
+      assert.equal(over.error, 'Con il DDT 77 sono partiti 20 CRT del lotto 261201: il reso non può superarli. Controlla quantità, lotto e riferimento.');
+      const ok = await post({ type: 'lot.return', lot: { ...lot, quantity: 5 }, reason: 'Rientro (prova)', reference: 'DDT 77' });
+      assert.equal(ok.status, 200, ok.error);
+      const again = await post({ type: 'lot.return', lot: { ...lot, quantity: 16 }, reason: 'Rientro (prova)', reference: 'DDT 77' });
+      assert.equal(again.status, 422);
+      assert.match(again.error ?? '', /ne sono già tornati 5/);
+      const none = await post({ type: 'lot.return', lot: { ...lot, quantity: 1 }, reason: 'Rientro (prova)', reference: 'DDT 320' });
+      assert.equal(none.error, 'Il DDT 320 non risulta: controlla il numero.');
+    } finally { await t.close(); }
   });
 }
 

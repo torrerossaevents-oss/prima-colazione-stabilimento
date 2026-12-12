@@ -175,17 +175,17 @@ test('giro 1, punto 2 (giro 3): il reso è un record separato nell’area scelta
   s = act(s, { type: 'lot.receive', lot: { productId: p.id, code: '261204', expiry: '2027-12-04', area: 'Cella PROVA 2', quantity: 10 } });
   s = act(s, { type: 'lot.receive', lot: { productId: p.id, code: '261204', expiry: '2027-12-04', area: 'Cella PROVA 3', quantity: 10 } });
   // Il reso nell'area della merce buona sta su un record suo, tutto bloccato.
-  s = act(s, { type: 'lot.return', lot: { productId: p.id, code: '261204', expiry: '2027-12-04', area: 'Cella PROVA', quantity: 15 }, reason: 'Consegna non riuscita (prova)', reference: 'DDT 138' });
+  s = act(s, { type: 'lot.return', lot: { productId: p.id, code: '261204', expiry: '2027-12-04', area: 'Cella PROVA', quantity: 15 }, reason: 'Consegna non riuscita (prova)', reference: 'Bar PROVA 138' });
   const back = s.lots.find(l => l.code === '261204' && l.returnRef)!;
   assert.equal(back.area, 'Cella PROVA');
   assert.equal(s.areas?.length, 3);
-  assert.deepEqual([back.quantity, back.blocked, back.returnRef], [15, 15, 'DDT 138']);
+  assert.deepEqual([back.quantity, back.blocked, back.returnRef], [15, 15, 'Bar PROVA 138']);
   assert.equal(s.lots.find(l => l.code === '261204' && l.area === 'Cella PROVA')!.blocked, 0, 'la merce buona resta libera');
   validateState(s);
   // L'ordine prenota lo stesso lotto: la scheda dice quanti cartoni e dove sono quelli da non caricare.
   s = newOrder(s, '8101', [['261204', 9]], { date: TODAY });
   const stop = dayLoads(s, TODAY, TODAY).unassigned[0];
-  assert.ok(stop.doNotLoad.includes('00123: lotto 261204 15 CRT di reso (DDT 138) in Cella PROVA'), stop.doNotLoad.join(' | '));
-  assert.ok(doNotLoadLines(s, stop, TODAY).includes('00123 · LOTTO 261204 · 15 CRT DI RESO (DDT 138) · CELLA PROVA'));
+  assert.ok(stop.doNotLoad.includes('00123: lotto 261204 15 CRT di reso (Bar PROVA 138), pedana con il cartello RESO, area Cella PROVA'), stop.doNotLoad.join(' | '));
+  assert.ok(doNotLoadLines(s, stop, TODAY).includes('00123 · LOTTO 261204 · 15 CRT DI RESO (BAR PROVA 138) · PEDANA CON IL CARTELLO RESO, AREA CELLA PROVA'));
   check(s);
 });

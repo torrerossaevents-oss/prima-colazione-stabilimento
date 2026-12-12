@@ -71,7 +71,7 @@ log(`dati PROVA inseriti (versione ${seeded}, giorno ${today})`);
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
-const requests = []; page.on('request', r => requests.push({ method: r.method(), url: r.url() }));
+const requests = []; page.on('request', r => requests.push({ method: r.method(), url: r.url(), body: r.postData() ?? '' }));
 await page.goto(base + '/#orders'); await page.getByText('Archivio connesso').first().waitFor();
 const button = page.getByRole('button', { name: 'Stampa il carico di oggi' });
 await button.waitFor();
@@ -95,7 +95,7 @@ await page.waitForFunction(() => window.__prints === 1);
 assert.ok(await page.evaluate(() => document.body.classList.contains('printing-pick')));
 const text = await block.innerText();
 for (const c of ['FURGONE PROVA 1 · AB123CD', 'ATP FRC · SCADE 03/2027', 'PIANO ', 'CASSONE: CABINA → PORTE', 'ORDINE DI CARICO', 'PRIMA DI CARICARE', 'Cassone pulito, senza odori', 'PEDANA DA RICONTARE OGGI', 'ALLA PARTENZA',
-  'SCHEDA DI CARICO', 'CARICO 1 DI 3', 'CARICO 3 DI 3', 'RITIRO 1 DI 1', 'SURGELATO · CONSERVARE A −18 °C', 'TOTALE 150 CARTONI · 3 PEDANE: 2 INTERE + 1 DA 42', 'DDT 128 DEL', 'EMESSO IN TEAMSYSTEM',
+  'SCHEDA DI CARICO', 'CARICA 1° DI 3', 'CARICA 3° DI 3', 'RITIRO 1 DI 1', 'SURGELATO · CONSERVARE A −18 °C', 'TOTALE 150 CARTONI · 3 PEDANE: 2 INTERE + 1 DA 42', 'DDT 128 DEL', 'EMESSO IN TEAMSYSTEM',
   'DA EMETTERE IN TEAMSYSTEM: LA MERCE NON PARTE SENZA', 'NON CARICARE', 'LOTTO 261101 · 20 CRT BLOCCATI · CELLA PROVA', 'TMC minimo per questo cliente: dopo il', 'Vs. ordine 4500012345', 'SEGUE · ORDINE',
   'DA PRODURRE', 'RITIRA IL CLIENTE', 'SE DIVERSO, SCRIVI', 'PREPARATO DA', 'CONTROLLATO DA (2ª PERSONA)', 'Stampato il']) assert.ok(text.includes(c), `manca «${c}»`);
 assert.equal(text.replace(/−18 °C/g, '').match(/°C/g), null, 'nessuna temperatura da scrivere sulla carta');
@@ -165,9 +165,16 @@ await page.emulateMedia({ media: 'screen' }); await page.setViewportSize({ width
 await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
 await block.waitFor({ state: 'detached' });
 assert.ok(!(await page.evaluate(() => document.body.classList.contains('printing-pick'))));
-assert.equal(requests.slice(before).filter(r => r.method === 'POST').length, 0, 'la stampa non manda POST');
-assert.equal((await api()).version, seeded, 'versione del server invariata');
-log('PDF in bianco e nero salvato; nessuna POST; blocco di stampa tolto dopo la stampa');
+// Giro 4 (punto 9): dopo la stampa una sola POST, «load.printed», così anche le altre postazioni sanno cosa è stampato.
+const printPosts = requests.slice(before).filter(r => r.method === 'POST');
+assert.equal(printPosts.length, 1, 'la stampa manda una sola POST');
+assert.equal(JSON.parse(printPosts[0].body).action.type, 'load.printed');
+for (let i = 0; i < 50 && (await api()).version !== seeded + 1; i++) await new Promise(r => setTimeout(r, 200));
+assert.equal((await api()).version, seeded + 1, 'una sola versione in più');
+version = seeded + 1;
+const printedState = (await api()).state.loadPrints;
+assert.ok(Object.keys(printedState.sheets).length >= 4 && Object.keys(printedState.plans).length >= 1, 'schede e fogli dei mezzi segnati nello stato');
+log('PDF in bianco e nero salvato; una sola POST load.printed (schede e fogli dei mezzi nello stato); blocco di stampa tolto dopo la stampa');
 
 // Cartelli: Ordini › «Stampa i cartelli delle pedane di oggi», solo cartelli, due uguali per A4 con «TAGLIA QUI».
 const placardButton = page.getByRole('button', { name: 'Stampa i cartelli delle pedane di oggi' });
@@ -227,7 +234,7 @@ await page.emulateMedia({ media: 'screen' }); await page.setViewportSize({ width
 await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
 await placardBlock.waitFor({ state: 'detached' });
 assert.equal(requests.slice(beforePlacards).filter(r => r.method === 'POST').length, 0, 'i cartelli non mandano POST');
-assert.equal((await api()).version, seeded, 'versione del server invariata dopo i cartelli');
+assert.equal((await api()).version, seeded + 1, 'versione del server invariata dopo i cartelli (i cartelli non segnano la stampa)');
 log(`cartelli: ${placardLabels.length} pagine A4 (${[...byCustomer].map(([w, l]) => `${w.split(' ')[0]} ${l.length}`).join(', ')}), due uguali per foglio con «TAGLIA QUI», ${placardProblems.used} mm su 277, niente sotto 14 pt, PDF in bianco e nero`);
 
 // Promemoria: ogni ordine stampato ha il foglio «mandato in stampa»; un piano per il mezzo.

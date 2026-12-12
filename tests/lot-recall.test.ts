@@ -64,7 +64,7 @@ test('lotto in un ordine caldo e in uno archiviato: clienti, telefono, documenti
     ['Market PROVA', 'C0123', '045 1234567', 'DDT PROVA 128', '2026-12-11', 300, 'Via PROVA 1, Verona'],
   ]);
   assert.equal(it.received[1].email, 'ordini@prova.example');
-  assert.deepEqual(it.inStock.map(x => [x.area, x.quantity, x.blocked, x.reserved]), [['Cella PROVA', 120, 0, 30], ['Cella PROVA', 4, 4, 0]], 'il reso sta a parte, bloccato');
+  assert.deepEqual(it.inStock.map(x => [x.area, x.quantity, x.blocked, x.reserved]), [['Cella PROVA', 120, 0, 30], ['Cella PROVA · reso Nota PROVA 1', 4, 4, 0]], 'il reso sta a parte, bloccato, e la riga lo dice (giro 4)');
   assert.deepEqual(it.openOrders.map(o => [o.customer, o.quantity, o.status]), [['Market PROVA', 30, 'reserved']]);
   assert.deepEqual(it.otherMoves.map(m => [m.kind, m.delta]), [['receive', 540], ['scrap', -12], ['consume', -5], ['adjust', -3], ['return', 4]]);
   assert.match(it.otherMoves[1].detail, /Cartoni rotti PROVA/);
