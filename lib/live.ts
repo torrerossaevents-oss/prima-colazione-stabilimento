@@ -29,6 +29,120 @@ export const LINE_LIVE_POLL_MS = 3_000;
 export const LINE_IDLE_POLL_MS = 10_000;
 /** Oltre questo ritardo il dato è fermo e la pagina Linea scrive «Ponte non risponde» (ponte chiuso, PC in pausa, finestra bloccata). */
 export const LIVE_STALE_MS = 30_000;
+/**
+ * Pagina Linea, G2-2 (Teo: «in tempo reale è meglio», «rendi tutto il piu immediato possibile»): dopo «Avvia produzione»
+ * una lettura al secondo finché il ponte non aggancia, al massimo per 60 s; 10 s dopo 5 minuti senza cambi dei dati del
+ * ponte (lavorazione seguita e cartoni) e senza avvisi accesi.
+ */
+export const LINE_ATTACH_POLL_MS = 1_000;
+export const LINE_ATTACH_WINDOW_MS = 60_000;
+export const LINE_QUIET_MS = 300_000;
+/** Con la versione dell'archivio in /live la pagina Linea rilegge tutto ogni 2 minuti, più a ogni cambio di versione. */
+export const LINE_FULL_RELOAD_MS = 120_000;
+/** Fra due ricariche per un cambio di versione: al massimo una ogni 15 s, con una ricarica finale per i cambi visti nel frattempo. */
+export const LINE_RELOAD_GAP_MS = 15_000;
+
+/** Ora del server in ms, o null se il testo non è un'ora valida. */
+const serverMs = (value: string | null | undefined) => { const t = typeof value === 'string' ? Date.parse(value) : NaN; return Number.isFinite(t) ? t : null; };
+
+export type LinePollInput = {
+  /** Lavorazione aperta qui contata dalle fotocellule (startedAt in ora del server); null se non c'è o se è manuale. */
+  run: { id: string; startedAt: string } | null;
+  /** C'è un avviso della Linea che può cambiare presto (fastPoll di lineAlerts, G1-3). */
+  alertsFast: boolean;
+  /**
+   * Ora del server adesso in ms (serverNowOf: ora del server dell'ultima lettura /live riuscita più il tempo passato
+   * qui, misurato con performance.now()). null = nessuna lettura riuscita: niente regole 2 e 4.
+   */
+  serverNow?: number | null;
+  /** Dato del ponte dell'ultima lettura: lavorazione seguita e ora del server dell'ultimo cambio (contratto 1.2, #59). */
+  live?: { sessionId: string | null; cartonsChangedAt?: string | null } | null;
+  /** Ripiego senza cartonsChangedAt: ora del server in cui la pagina ha visto cambiare lavorazione seguita o cartoni (liveChangeMark). */
+  seenChangeAt?: number | null;
+};
+
+/**
+ * Ogni quanto la pagina Linea legge /api/workspace/live (G2-2), con le regole in quest'ordine:
+ * 1. nessuna lavorazione da fotocellule: 3 s con un avviso acceso, altrimenti 10 s (regola di G1-3);
+ * 2. lavorazione non ancora agganciata e avviata da meno di 60 s (ora del server): 1 s;
+ * 3. avviso acceso: 3 s, anche dopo 5 minuti senza cambi;
+ * 4. 5 minuti senza cambi dall'avvio o dall'ultimo cambio (lavorazione seguita o cartoni, mai le altre ore): 10 s;
+ * 5. altrimenti 3 s.
+ * Solo ore del server: l'orologio del dispositivo non conta.
+ */
+export function linePollMs(input: LinePollInput): number {
+  const run = input.run;
+  if (!run) return input.alertsFast ? LINE_LIVE_POLL_MS : LINE_IDLE_POLL_MS;
+  const now = typeof input.serverNow === 'number' && Number.isFinite(input.serverNow) ? input.serverNow : null;
+  const started = serverMs(run.startedAt);
+  if (now !== null && started !== null && input.live?.sessionId !== run.id && now - started < LINE_ATTACH_WINDOW_MS) return LINE_ATTACH_POLL_MS;
+  if (input.alertsFast) return LINE_LIVE_POLL_MS;
+  if (now !== null && started !== null) {
+    const changed = serverMs(input.live?.cartonsChangedAt) ?? (typeof input.seenChangeAt === 'number' && Number.isFinite(input.seenChangeAt) ? input.seenChangeAt : null);
+    if (now - Math.max(started, changed ?? -Infinity) >= LINE_QUIET_MS) return LINE_IDLE_POLL_MS;
+  }
+  return LINE_LIVE_POLL_MS;
+}
+
+/** Ultimo cambio visto dalla pagina della coppia {lavorazione seguita, cartoni}, in ora del server. */
+export type LiveChangeMark = { key: string; at: number };
+/**
+ * Ripiego di linePollMs se /live non ha cartonsChangedAt: la pagina tiene la coppia {sessionId, cartons} dell'ultima
+ * lettura e segna quando cambia, con l'ora del server di quella lettura. Contano solo questi due dati: mai lastSeenAt,
+ * plcReachable, coda, stampante o altre ore.
+ */
+export function liveChangeMark(prev: LiveChangeMark | null, live: { sessionId: string | null; cartons: number | null } | null | undefined, serverTime: string | null | undefined): LiveChangeMark | null {
+  const at = serverMs(serverTime);
+  if (at === null) return prev;
+  const key = JSON.stringify([live?.sessionId ?? null, live?.cartons ?? null]);
+  return prev && prev.key === key ? prev : { key, at };
+}
+
+export type VersionReloadInput = {
+  /** version dell'ultima lettura /live riuscita: conta solo un numero. */
+  liveVersion: unknown;
+  /** performance.now() alla partenza di quella lettura. */
+  sentAt: number | null;
+  /** Versione della pagina (ultimo apply()); null = nessuno stato. */
+  pageVersion: number | null;
+  /** performance.now() dell'ultimo apply() (lettura completa o risposta di un invio). */
+  appliedAt: number | null;
+  /** performance.now() della partenza dell'ultima lettura completa (load()). */
+  loadStartedAt: number | null;
+  /** Una lettura completa è in volo. */
+  loading: boolean;
+  /** performance.now() dell'ultima ricarica partita per un cambio di versione; null = nessuna. */
+  lastReloadAt: number | null;
+  /** Invio in corso. */
+  busy: boolean;
+  /** L'avviso d'aggancio aspetta la rilettura delle lavorazioni (D4): la ricarica non aspetta i 15 s. */
+  rereading: boolean;
+  /** performance.now() adesso. */
+  now: number;
+};
+/**
+ * Ricarica completa quando cambia la versione dell'archivio (G2-2, D2). Risposte:
+ * - 'no': niente da ricaricare (versione uguale o non numerica, nessuno stato, oppure lettura /live partita prima
+ *   dell'ultimo apply() o della partenza dell'ultima lettura completa, che la copre; se quella è fallita, la ricarica
+ *   riparte con la lettura /live successiva, senza un giro stretto di ricariche);
+ * - 'wait': c'è già una lettura completa in volo, partita prima: si ricontrolla alla sua fine (mai due insieme);
+ * - 'send': invio in corso, la ricarica è rimandata ma non persa;
+ * - 'now': subito (la prima, dopo 15 s dalla precedente, o mentre l'avviso d'aggancio aspetta: D4, regola 5);
+ * - un numero: fra quei ms, quando sono passati 15 s dalla ricarica precedente (ricarica finale per i cambi visti).
+ * Confronto con !==, mai con >: un ripristino del backup può abbassare la versione. Tempi di performance.now().
+ */
+export function versionReloadDue(input: VersionReloadInput): 'no' | 'wait' | 'send' | 'now' | number {
+  const v = input.liveVersion;
+  if (typeof v !== 'number' || !Number.isSafeInteger(v) || input.pageVersion === null || v === input.pageVersion) return 'no';
+  if (input.sentAt === null) return 'no';
+  const covered = Math.max(input.appliedAt ?? -Infinity, input.loadStartedAt ?? -Infinity);
+  if (input.sentAt <= covered) return 'no';
+  if (input.loading) return 'wait';
+  if (input.busy) return 'send';
+  if (input.lastReloadAt === null || input.rereading) return 'now';
+  const left = input.lastReloadAt + LINE_RELOAD_GAP_MS - input.now;
+  return left <= 0 ? 'now' : left;
+}
 
 /** Avviso all'avvio di una lavorazione da fotocellule con il ponte che non risponde (osservazione dal campo del 30/11/2026). */
 export const START_SILENT_TEXT = 'Il ponte non risponde: i cartoni non verranno contati finché non compare «Ponte agganciato». Avvia la linea solo dopo.';
