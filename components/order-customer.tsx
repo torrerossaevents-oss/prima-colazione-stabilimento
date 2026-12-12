@@ -38,6 +38,11 @@ export default function OrderCustomer({ customers, head, onChange, onAddCustomer
   const [active, setActive] = useState(0);
   const [waitingCode, setWaitingCode] = useState('');
   const input = useRef<HTMLInputElement>(null);
+  // Chiusura dell'elenco 150 ms dopo l'uscita dal campo (per lasciare il clic sulla voce). Si annulla quando il fuoco
+  // torna nel campo: altrimenti, rientrando e premendo Invio entro quel tempo, l'elenco si chiudeva dopo e l'Invio
+  // non sceglieva il cliente (collaudo giro 2, punto 11).
+  const blurTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(blurTimer.current), []);
   const changeButton = useRef<HTMLButtonElement>(null);
   const freeInput = useRef<HTMLInputElement>(null);
   const newCodeInput = useRef<HTMLInputElement>(null);
@@ -97,8 +102,8 @@ export default function OrderCustomer({ customers, head, onChange, onAddCustomer
       </div> : <div className="combo">
         <input id={uid + '-input'} ref={input} role="combobox" aria-expanded={open} aria-controls={listId} aria-autocomplete="list"
           aria-activedescendant={open ? `${uid}-opt-${activeIndex}` : undefined} autoComplete="off" value={query} placeholder="Codice, nome o comune del cliente"
-          onFocus={() => setOpen(true)} onChange={e => { setQuery(e.target.value); setOpen(true); setActive(0); }}
-          onBlur={() => setTimeout(() => setOpen(false), 150)}
+          onFocus={() => { clearTimeout(blurTimer.current); setOpen(true); }} onChange={e => { setQuery(e.target.value); setOpen(true); setActive(0); }}
+          onBlur={() => { clearTimeout(blurTimer.current); blurTimer.current = setTimeout(() => setOpen(false), 150); }}
           onKeyDown={e => {
             if (e.key === 'ArrowDown') { e.preventDefault(); if (!open) setOpen(true); else move(1); }
             else if (e.key === 'ArrowUp') { e.preventDefault(); move(-1); }

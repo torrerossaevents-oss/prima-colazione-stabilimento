@@ -11,7 +11,7 @@ import { CALENDAR_STATUSES, STATUS_NAMES, calendarDays, calendarNote, deliveryDa
 let seq = 0;
 const NOW = '2026-12-11T09:00:00.000Z'; // venerdì 11/12/2026, 10:00 a Roma
 const TODAY = '2026-12-11';
-const act = (s: State, a: Action, now = NOW) => applyAction(s, a, { now, id: () => `id-${++seq}` });
+const act = (s: State, a: Action, now = NOW) => applyAction(s, a, { now, id: () => `id-${++seq}`, legacyDispatch: true });
 const pid = (s: State, code: string) => s.products.find(p => p.code === code)!.id;
 
 function base(): State {
@@ -92,7 +92,8 @@ test('consegne: giorno = plan.day, altrimenti data; stati a parole; totali CRT, 
   const [d14] = calendarDays(s, '2026-12-14', '2026-12-14', TODAY);
   assert.deepEqual(d14.deliveries.map(e => e.order.customer), ['Bar PROVA Ritira', 'Bar PROVA Tre', 'Market PROVA Uno']);
   // Posti solo dei mezzi con l'ATP valido (giro 1): il Furgone 2 ha l'ATP scaduto, i suoi 6 posti non contano.
-  assert.deepEqual(d14.totals, { crt: 258, pallets: 5, vehicles: 2, slotsUsed: 4, slotsTotal: 8, toProduce: 0, atpOff: [{ name: 'Furgone PROVA 2', why: 'scaduto' }] });
+  // Giro 2 (punto 9): la pedana sul mezzo con l'ATP scaduto sta a parte (slotsOff), non nei posti dei mezzi validi.
+  assert.deepEqual(d14.totals, { crt: 258, pallets: 5, vehicles: 2, slotsUsed: 3, slotsTotal: 8, toProduce: 0, atpOff: [{ name: 'Furgone PROVA 2', why: 'scaduto' }], waitingCrt: 0, slotsOff: 1, slotsUnassigned: 0 });
   assert.equal(d14.counts['da-preparare'], 3);
   assert.equal(calendarDays(s, '2026-12-13', '2026-12-13', TODAY)[0].deliveries.length, 0, 'la data consigliata cede al giorno di carico');
   // Il secondo ordine (10/12, non partito) è in ritardo, con le pedane scelte (2).

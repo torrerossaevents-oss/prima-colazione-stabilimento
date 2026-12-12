@@ -248,7 +248,9 @@ log('stato del documento: in TeamSystem, emesso; «Registra la partenza» solo c
 // 8. Schede EPAL e richiamo: le colonne °C e NON CONFORME non ci sono senza dati.
 await page.getByRole('tab', { name: 'EPAL dei clienti' }).click();
 await page.getByRole('heading', { name: 'EPAL dei clienti' }).waitFor();
-await post({ type: 'order.dispatch', orderId: id('9102') });
+s = await stateOf();
+// Giro 2, punto 8: «consegniamo noi» parte solo con il carico (mezzo del piano), anche dall'API.
+await post({ type: 'order.dispatch', orderId: id('9102'), load: { pallets: 1, epalOut: 0, vehicleId: planOf('9102')?.vehicleId ?? van1 } });
 await page.getByRole('tab', { name: 'Richiamo di un lotto' }).click();
 await page.getByRole('textbox', { name: 'Lotto', exact: true }).fill('261202');
 await page.getByRole('button', { name: 'Cerca', exact: true }).click();

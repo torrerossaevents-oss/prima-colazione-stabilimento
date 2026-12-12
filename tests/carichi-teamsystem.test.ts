@@ -192,7 +192,7 @@ test('ts.issue via API: doppione con il primo ordine in archivio rifiutato senza
   try {
     // Il primo ordine (Bar PROVA Rossi) è partito 10 giorni fa con il DDT 77; ordini caldi per 7 giorni.
     const old = addDays(todayRome(), -10); const oldNow = new Date(Date.now() - 10 * 86_400_000).toISOString();
-    const go = (s: State, a: Action, now = oldNow) => applyAction(s, a, { now, id: () => 'prova-' + crypto.randomUUID().slice(0, 12) });
+    const go = (s: State, a: Action, now = oldNow) => applyAction(s, a, { now, id: () => 'prova-' + crypto.randomUUID().slice(0, 12), legacyDispatch: true });
     let s = go(initialState(), { type: 'product.add', product: { code: '00123', name: 'Cornetto PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
     s = go(s, { type: 'lot.receive', lot: { productId: s.products[0].id, code: '261201', expiry: '2099-12-31', area: 'Cella PROVA', quantity: 100 } });
     s = go(s, { type: 'customer.add', customer: { code: '8102', name: 'Bar PROVA Rossi', delivery: 'noi', addresses: [{ address: 'Piazza di Prova 1 (prova)' }] } });

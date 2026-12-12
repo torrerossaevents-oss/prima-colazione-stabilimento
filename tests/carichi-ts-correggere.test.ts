@@ -73,7 +73,7 @@ test('punto 17: «Consegna non riuscita» = reso in quarantena, EPAL rientrate e
   assert.equal(s.epal![c.id].balance, 5, 'EPAL rientrate');
   assert.equal(s.tsFixes!.at(-1)!.kind, 'non-riuscita');
   assert.equal(s.tsFixes!.at(-1)!.text, 'Consegna non riuscita (DDT 180 del 11/12/2026): fai la nota di credito o annulla il documento in TeamSystem.');
-  assert.equal(s.audit.at(-1)!.detail, 'Ordine Market PROVA Bianchi: consegna non riuscita dell’uscita 1 (DDT 180 del 11/12/2026). Motivo: Cliente chiuso (prova). Merce tornata in Resi – quarantena, bloccata: 00123 lotto 261204 × 20; 00123 lotto 261205 × 10. EPAL rientrate 1 (saldo Market PROVA Bianchi 6 → 5). Da fare in TeamSystem: nota di credito o annullamento del documento.');
+  assert.equal(s.audit.at(-1)!.detail, 'Ordine Market PROVA Bianchi: consegna non riuscita dell’uscita 1 (DDT 180 del 11/12/2026). Motivo: Cliente chiuso (prova). Merce tornata in Resi – quarantena, bloccata: 00123 lotto 261204 × 20; 00123 lotto 261205 × 10. EPAL tornate come prima della partenza: consegnate 1, rese 0 (saldo Market PROVA Bianchi 6 → 5). Da fare in TeamSystem: nota di credito o annullamento del documento.');
   rejects(() => act(s, { type: 'order.failedDelivery', orderId: a, n: 1, reason: 'Di nuovo (prova)' }), 'La consegna non riuscita dell’uscita 1 è già registrata.');
   validateState(s); check(s);
 });

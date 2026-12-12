@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { dayLoads } from '../lib/day-loads.ts';
 import { configuredPlan, itemsOfOrder } from '../lib/pallet-config.ts';
 import {
-  FINAL_MM, LOAD_COL, LOAD_TOTAL_CHARS, LOAD_FREE_MM, PAGE_MM, adminCustomerText, adminList, carichiDocs, doNotLoadLines, jobOrderIds, jobPlans, loadRowLayout, loadSheet, loadSheetPages,
+  FINAL_MM, FIXED_MM, HEAD_FIRST_MM, TABLE_HEAD_MM, ncMm, ncRowMm, LOAD_COL, LOAD_TOTAL_CHARS, LOAD_FREE_MM, PAGE_MM, adminCustomerText, adminList, carichiDocs, doNotLoadLines, jobOrderIds, jobPlans, loadRowLayout, loadSheet, loadSheetPages,
   loadTotalText, placardKindText, placardNumberFit, placardsOf, sheetsCount, stopPallets, vehicleSheet, type LoadPage,
 } from '../lib/load-sheet.ts';
 import { act, base, emitted, lastOrder, lotId, newOrder, order, prepare, send, TODAY, vehicleId } from './helpers/carichi-prova.ts';
@@ -111,10 +111,29 @@ test('NON CARICARE: al massimo 3 righe più «e altri N: chiedi all’ufficio»'
   s = newOrder(s, '8101', [['261204', 20]], { date: TODAY });
   const stop = dayLoads(s, TODAY, TODAY).unassigned[0];
   const nc = doNotLoadLines(s, stop, TODAY);
-  assert.deepEqual(nc, ['00123 Cornetto vuoto PROVA · LOTTO 251101 · SCADUTO · Cella PROVA', '00123 Cornetto vuoto PROVA · LOTTO 251102 · SCADUTO · Cella PROVA', '00123 Cornetto vuoto PROVA · LOTTO 251103 · SCADUTO · Cella PROVA', 'e altri 2: chiedi all’ufficio']);
+  // Giro 2 (punto 3): testo corto, in maiuscolo, senza il nome dell'articolo (stava tagliato sulla carta).
+  assert.deepEqual(nc, ['00123 · LOTTO 251101 · SCADUTO · CELLA PROVA', '00123 · LOTTO 251102 · SCADUTO · CELLA PROVA', '00123 · LOTTO 251103 · SCADUTO · CELLA PROVA', 'e altri 2: chiedi all’ufficio']);
   const sheet = loadSheet(s, stop, TODAY);
   pageOk(sheet.pages, 'con NON CARICARE');
   assert.equal(sheet.dayLine, 'VENERDÌ 11/12/2026 · MEZZO DA ASSEGNARE');
+});
+
+test('giro 2, punto 3: NON CARICARE di un reso con area lunga va a capo e la pagina lo conta', () => {
+  let s = base();
+  const p = s.products.find(x => x.code === '00123')!.id;
+  s = act(s, { type: 'lot.return', lot: { productId: p, code: '261204', expiry: '2027-12-04', area: '', quantity: 20 }, reason: 'Consegna non riuscita (prova)', reference: 'DDT 130 del 11/12/2026, Market PROVA Bianchi magazzino centrale' });
+  s = act(s, { type: 'lot.receive', lot: { productId: p, code: '261211', expiry: '2027-12-11', area: 'Cella PROVA lunga di fondo vicino alla porta', quantity: 5 } });
+  s = act(s, { type: 'lot.block', lotId: lotId(s, '261211'), blocked: 5 });
+  s = newOrder(s, '8101', [['261204', 20]], { date: TODAY });
+  const stop = dayLoads(s, TODAY, TODAY).unassigned[0];
+  const nc = doNotLoadLines(s, stop, TODAY);
+  assert.deepEqual(nc, ['00123 · LOTTO 261204 · 20 CRT DI RESO · RESI – QUARANTENA', '00123 · LOTTO 261211 · 5 CRT BLOCCATI · CELLA PROVA LUNGA DI FONDO VICINO ALLA PORTA']);
+  // La seconda riga non sta in una riga da 8 mm a 16 pt: il riquadro è più alto di 10 + 8 × 2.
+  assert.ok(ncRowMm(nc[1]) > 8, `riga lunga ${ncRowMm(nc[1])} mm`);
+  assert.equal(ncMm(nc), 10 + ncRowMm(nc[0]) + ncRowMm(nc[1]));
+  const sheet = loadSheet(s, stop, TODAY);
+  assert.equal(sheet.pages[0].heightMm >= HEAD_FIRST_MM + FIXED_MM + ncMm(nc) + TABLE_HEAD_MM, true);
+  pageOk(sheet.pages, 'NON CARICARE lungo');
 });
 
 test('pedane scelte nel configuratore: righe e cartelli uguali alle pedane scelte', () => {
@@ -165,7 +184,7 @@ test('foglio del mezzo: cassone dalla cabina, ordine di carico, pedana da ricont
   assert.ok(sheet.recount && sheet.recount.count >= 1 && sheet.recount.cartons > 0);
   // Mezzo con l'ATP scaduto.
   const old = dayLoads(s, TODAY, TODAY).vehicles.find(x => x.vehicle.name === 'Furgone PROVA 2')!;
-  assert.deepEqual(vehicleSheet(old, TODAY).atp, { text: 'ATP SCADUTO (11/2026)', expired: true });
+  assert.deepEqual(vehicleSheet(old, TODAY).atp, { text: 'NON PARTE · ATP SCADUTO (11/2026)', expired: true });
 });
 
 test('lavoro «carico»: mezzo, schede in ordine di carico, da assegnare, ritiri; ordini per il promemoria; piani; numeri', () => {

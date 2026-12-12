@@ -12,7 +12,7 @@ import { printNameClass, bigWidthMm, cellCartonsText, cellDateText, cellDelivery
 const TODAY = '2026-12-02';
 let seq = 0;
 const ctx = (now = TODAY + 'T07:00:00.000Z', extra: Context = {}): Context => ({ now, id: () => 'id-' + String(++seq).padStart(4, '0'), ...extra });
-const act = (s: State, a: Action, c = ctx()) => applyAction(s, a, c);
+const act = (s: State, a: Action, c = ctx()) => applyAction(s, a, { ...c, legacyDispatch: true });
 const product = (id: string, code: string, name: string, unit = 'CRT', unitsPerBox = 1): Product => ({ id, code, name, kind: 'finished', unit, unitsPerBox, minStock: 0 });
 const lot = (id: string, productId: string, code: string, expiry: string, quantity: number, area = 'Cella PROVA', blocked = 0): Lot => ({ id, productId, code, expiry, area, quantity, blocked });
 const order = (id: string, lines: [string, number, number?][], status: Order['status'] = 'reserved'): Order => ({ id, customer: 'Cliente PROVA', destination: 'Via Prova 1', date: TODAY, status, lines: lines.map(([lotId, quantity, shipped]) => ({ lotId, quantity, shipped: shipped ?? 0 })), documents: [] });

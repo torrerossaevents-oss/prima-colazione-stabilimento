@@ -11,7 +11,7 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowDown, ArrowUp, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, MoreHorizontal, Printer, TriangleAlert } from 'lucide-react';
-import { activeOrder, addDays, orderSheetCode, type Action, type Order, type State } from '../lib/domain';
+import { activeOrder, addDays, atpStatus, orderSheetCode, type Action, type Order, type State } from '../lib/domain';
 import { dayLoads, type DayLoads, type Stop, type VehicleLoad } from '../lib/day-loads';
 import { loadSheetRows, sheetsCount, stopPallets, type CarichiJob } from '../lib/load-sheet';
 import { atpChip } from '../lib/vehicles-view';
@@ -148,7 +148,12 @@ function LoadsDay({ state, today, day, can, isAdmin, disabled, busy, trial, vers
     elenco: sheetsCount(state, { kind: 'elenco', day }, today),
   } : null; }, [printOpen, state, day, today, dayOrdersKey]);
   const print = (job: CarichiJob) => { setPrintOpen(false); onPrint(job); };
-  const ctx: StopCtx = { state, day, can, isAdmin, disabled, editable: editable && !busy, dirty, onOpen, onPrint: print, onTs, onGoOrders, move, setVehicle: (key, vehicleId) => update(setVehicle(draft, key, vehicleId)), vehicles: active, moved: moved?.key };
+  const ctx: StopCtx = { state, day, can, isAdmin, disabled, editable: editable && !busy, dirty, onOpen, onPrint: print, onTs, onGoOrders, move, setVehicle: (key, vehicleId) => {
+    // Giro 2 (punto 5): un mezzo con l'ATP scaduto o da scrivere non parte: assegnarlo chiede conferma.
+    const v = vehicleId ? (state.vehicles ?? []).find(x => x.id === vehicleId) : undefined; const st = v ? atpStatus(v, day) : undefined;
+    if (v && (st === 'expired' || st === 'missing') && !window.confirm(`${v.name} non parte: ATP ${st === 'expired' ? 'scaduto' : 'da scrivere'}. Lo metti nel piano lo stesso? La merce non partirà con questo mezzo.`)) return;
+    update(setVehicle(draft, key, vehicleId));
+  }, vehicles: active, moved: moved?.key };
 
   return <div ref={rootRef} className={'loads-day' + (dirty ? ' has-draft' : '')}>
     <section className="panel loads-head" aria-labelledby="loads-day-title">
@@ -248,6 +253,7 @@ function Truck({ load, today, ctx }: { load: VehicleLoad; today: string; ctx: St
   const cols = Math.max(1, c.cols);
   return <section className="loads-truck" aria-label={`${load.vehicle.name} · ${load.vehicle.plate}`}>
     <header className="truck-head">
+      {(atpStatus(load.vehicle, ctx.day) === 'expired' || atpStatus(load.vehicle, ctx.day) === 'missing') && <p className="truck-nogo" role="alert">Questo mezzo non parte: ATP {atpStatus(load.vehicle, ctx.day) === 'expired' ? 'scaduto' : 'da scrivere'}</p>}
       <div className="truck-title"><h2 className="truck-name">{load.vehicle.name}</h2><span className="truck-plate">{load.vehicle.plate}</span><span className={'chip ' + atp.tone}>{atp.text}</span>{!load.vehicle.active && <span className="chip gray">disattivato</span>}</div>
       <div className="truck-box">
         <span className="truck-end">cabina</span>
@@ -295,7 +301,7 @@ function StopCard({ stop, peers, ctx, vehicleId }: { stop: Stop; peers?: Stop[];
     if (step.kind === 'dispatch') return can('order.dispatch') ? <button type="button" className="button primary small" disabled={disabled} onClick={() => ctx.onOpen('dispatch', step.orderId)}>Registra la partenza</button> : null;
     return can('epal.return') ? <button type="button" className="button primary small" disabled={disabled} onClick={() => ctx.onOpen('epalrese', step.customerId)}>EPAL rese</button> : null;
   })();
-  return <li className={'stop tone-' + stopTone(stop.status) + (ctx.moved === stop.key ? ' moved' : '')} data-stop={stop.key}>
+  return <li className={'stop tone-' + (stop.failed ? 'red' : stopTone(stop.status)) + (ctx.moved === stop.key ? ' moved' : '')} data-stop={stop.key}>
     <div className="stop-head">
       <span className="stop-pos" aria-label={`${stop.delivery === 'ritira' ? 'Ritiro' : 'Fermata'} ${stop.index}`}>{stop.index}</span>
       <div className="stop-who">

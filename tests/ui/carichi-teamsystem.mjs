@@ -209,14 +209,15 @@ page.on('request', onStill); await page.waitForTimeout(STILL_MS); page.off('requ
 assert.deepEqual(still, [], `finestra aperta ${STILL_MS / 1000} s: nessuna richiesta`);
 log(`finestra aperta ${STILL_MS / 1000} s: nessuna richiesta`);
 
-// «Apri l'ordine» porta alla scheda, che dice «DDT … emesso».
+// «Apri l'ordine» porta alla scheda, che dice «DDT … emesso» nel chip, con la data (giro 2: la riga sotto non lo ripete).
 await dialog().locator('.ts-evening li').filter({ hasText: 'DDT 128' }).getByRole('button', { name: 'Apri l’ordine' }).click();
 await dialog().waitFor({ state: 'detached' });
 const orderCard = page.locator('article.oc').filter({ hasText: 'Market Bianchi PROVA' });
-await orderCard.getByText(`DDT 128 del ${dmy(romeToday)} emesso in TeamSystem`).waitFor();
+await orderCard.locator('.oc-ts .chip.teal', { hasText: `DDT 128 del ${dmy(romeToday)} emesso` }).waitFor();
+assert.equal(await orderCard.locator('.oc-tsdoc').count(), 0, 'la data del documento non si ripete sotto il chip');
 await typography('article.oc', 'scheda ordine 1440');
 await orderCard.screenshot({ path: `${out}/ts-scheda-ordine-1440.png` });
-log('la scheda dell’ordine dice «DDT 128 … emesso in TeamSystem»');
+log('la scheda dell’ordine dice «DDT 128 del … emesso» una volta sola, nel chip');
 
 // 6b. «Conferma il numero»: il pronto cambia dopo l'emissione (un cartone in meno). La scheda è «Da confermare» con l'avviso;
 // il numero è già scritto, una sola POST ts.issue con lo stesso numero, poi il documento torna emesso.

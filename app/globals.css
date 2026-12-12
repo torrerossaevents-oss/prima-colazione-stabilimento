@@ -1120,6 +1120,7 @@ fieldset.field > span { margin-bottom: 2px; }
 .oc-ready-title { font-size: 15px; }
 .oc-ready ul { margin: 4px 0 0; padding-left: 18px; }
 .oc-reduced { display: block; font-size: 13px; color: #000; }
+.oc-failed { margin-top: 2px; padding: 2px 6px; border-left: 3px solid var(--stop); background: var(--stop-soft); }
 .oc-docs li.oc-ship { display: flex; align-items: flex-start; gap: 4px; }
 .oc-docs li.oc-ship svg { flex: none; margin: 2px 0 0; }
 /* Finestra «Segna pronto»: due scelte grandi, poi una riga per lotto aperto. */
@@ -1429,7 +1430,8 @@ fieldset.field > span { margin-bottom: 2px; }
 .pick-customer { flex: 1 1 auto; min-width: 0; font-size: 18pt; line-height: 1.15; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Collaudo giro 1: nome lungo (oltre 28 caratteri) su due righe al 70%, mai tagliato a metà. */
 .pick-customer.long, .cell-customer.long { white-space: normal; text-overflow: clip; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; }
-.pick-customer.long { font-size: 12.6pt; }
+/* Giro 2 (punto 17): almeno 14 pt; interlinea stretta perché le due righe stiano nei 24 pt × 1,15 della testa. */
+.pick-customer.long { font-size: 14pt; line-height: 0.98; }
 .cell-customer.long { font-size: 19.6pt; }
 .pick-copy { font-size: 16pt; border: 0.6mm solid #000; padding: 0.5mm 2mm; white-space: nowrap; }
 /* Con il riquadro di consegna o ritiro la riga resta alta come prima (24 pt × 1,15). */
@@ -1503,6 +1505,8 @@ fieldset.field > span { margin-bottom: 2px; }
 .customers-panel .catalog-heading { margin-bottom: 14px; }
 .customers-table td { vertical-align: top; }
 .customers-table .customer-name { padding: 0; text-align: left; color: #000; font-size: 15px; }
+/* Giro 2 (punto 17): un solo segno «Da completare: …», su una riga sua sotto il nome. */
+.customers-table .customer-incomplete { display: flex; margin-top: 4px; white-space: normal; }
 .customers-table td small { display: block; }
 .inventory-import .catalog-import-counts:has(> div:nth-child(4)) { grid-template-columns: repeat(4, 1fr); }
 .customer-modal { width: min(860px, 100%); }
@@ -1661,7 +1665,7 @@ fieldset.field > span { margin-bottom: 2px; }
 .recall-p-third { grid-column: 1 / -1; overflow: hidden; font-size: 14pt; line-height: 1.2; white-space: nowrap; text-overflow: ellipsis; }
 .recall-p-detail { display: -webkit-box; overflow: hidden; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; }
 .recall-p-empty { display: flex; align-items: center; font-size: 14pt; line-height: 1.2; }
-.recall-page .recall-p-sign { display: flex; align-items: flex-end; gap: 2mm; height: 18mm; margin-top: auto; padding-bottom: 2mm; font-size: 14pt; }
+.recall-page .recall-p-sign { display: flex; align-items: flex-end; gap: 2mm; height: 18mm; margin-top: auto; padding-bottom: 2mm; font-size: 14pt; break-inside: avoid; }
 /* --- pezzo 5 fine --- */
 
 /* --- pezzo 6 inizio --- */
@@ -1689,11 +1693,15 @@ fieldset.field > span { margin-bottom: 2px; }
 .load-frozen { align-self: flex-start; padding: 0 1.5mm; border: 0.5mm solid #000; }
 .load-residual { font-size: 14pt; line-height: 1.25; }
 .load-head .load-stamp { margin-top: auto; padding-bottom: 0.5mm; }
-.load-fixed { display: flex; align-items: center; overflow: hidden; font-size: 14pt; line-height: 1.2; white-space: nowrap; text-overflow: ellipsis; }
-/* NON CARICARE: fascia nera da 10 mm, righe da 8 mm */
+/* Giro 2 (punto 12): la frase fissa va su due righe (FIXED_MM 13), mai tagliata. */
+.load-fixed { display: flex; align-items: center; overflow: hidden; font-size: 14pt; line-height: 1.2; white-space: normal; overflow-wrap: anywhere; }
+/* Nome lungo del cliente (oltre PRINT_NAME_LONG caratteri) sulla prima pagina: due righe a 18 pt, mai tagliato con «…». */
+.load-customer.long { display: -webkit-box; font-size: 18pt; line-height: 1.05; white-space: normal; text-overflow: clip; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+/* NON CARICARE: fascia nera da 10 mm, righe da almeno 8 mm */
 .load-nc { display: flex; flex-direction: column; overflow: hidden; box-shadow: inset 0 0 0 1.2mm #000; }
 .load-nc-band { display: flex; flex: none; align-items: center; height: 10mm; padding: 0 2mm; border-width: 0; font-size: 20pt; line-height: 1; }
-.load-nc-row { display: flex; flex: none; align-items: center; height: 8mm; padding: 0 2mm; overflow: hidden; font-size: 16pt; line-height: 1.2; white-space: nowrap; text-overflow: ellipsis; }
+/* Giro 2 (punto 3): la riga va a capo, mai tagliata; l'altezza la calcola ncRowMm (lib/load-sheet.ts). */
+.load-nc-row { display: flex; flex: none; align-items: center; height: auto; min-height: 8mm; padding: 0.6mm 2mm; overflow: hidden; font-size: 16pt; line-height: 1.2; white-space: normal; overflow-wrap: anywhere; }
 /* Tabella: colonne in mm (13 · 13 · 42 · 40 · 20 · 1 · 22 · 36) */
 .load-table-head, .load-row { display: grid; overflow: hidden; }
 .load-table-head { align-items: end; border-bottom: 0.8mm solid #000; }
@@ -1732,6 +1740,8 @@ fieldset.field > span { margin-bottom: 2px; }
 .load-panel-title, .load-panel-line { overflow: hidden; font-size: 14pt; line-height: 1.2; white-space: nowrap; text-overflow: ellipsis; }
 .load-panel-text { display: -webkit-box; overflow: hidden; font-size: 14pt; line-height: 1.2; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
 .load-panel-text.two { -webkit-line-clamp: 2; }
+/* Giro 2 (punto 5): mezzo che non parte per l'ATP, grande su fondo nero (60 mm: va a capo, mai tagliato). */
+.load-panel-stop { margin: 0.5mm 0; padding: 0.5mm 1mm; font-size: 16pt; line-height: 1.15; white-space: normal; overflow-wrap: anywhere; }
 .load-panel-write, .load-sign { display: flex; align-items: flex-end; gap: 1.5mm; height: 11mm; padding-bottom: 0.5mm; font-size: 14pt; line-height: 1.2; white-space: nowrap; }
 .load-line { display: inline-block; min-width: 8mm; height: 9mm; border-bottom: 0.4mm solid #000; }
 .load-sign { height: 12mm; }
@@ -1986,6 +1996,8 @@ fieldset.field > span { margin-bottom: 2px; }
 .stop.tone-teal { border-left-color: var(--primary); }
 .stop.tone-amber { border-left-color: var(--warn); }
 .stop.tone-red { border-left-color: var(--stop); }
+/* Giro 2 (punto 5): riga rossa in testa al mezzo che non parte (testo bianco su fondo pieno). */
+.truck-nogo { margin: 0 0 8px; padding: 6px 10px; border-radius: 6px; background: var(--stop); color: #fff; font-size: 15px; font-weight: 400; }
 .stop.tone-gray { border-left-color: var(--line-strong); background: var(--paper-2); }
 .stop.moved { animation: stop-moved 150ms ease-out; }
 @keyframes stop-moved { from { transform: translateY(6px); } to { transform: none; } }

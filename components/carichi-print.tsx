@@ -12,11 +12,11 @@ import { palletRule } from '../lib/pallet-plan';
 import PalletFigure from './pallet-figure';
 import {
   ADMIN_MM, BOLLA_MM, CUT_MM, CUT_TEXT, FINAL_MM, FIXED_MM, FROZEN_LINE, HEAD_FIRST_MM, HEAD_NEXT_MM, LOAD_COL, LOAD_FIXED_LINE, LOAD_ROW_MM, ORDER_HEAD_MM,
-  PLACARD_MM, TABLE_HEAD_MM, TRIAL_MM, TRIAL_TEXT, VSHEET_MM, adminCustomerText, bollaTsText, carichiDocs, dayText, loadRowLayout, ncMm, palletCaption, placardMoreText, placardNumberFit,
+  PLACARD_MM, TABLE_HEAD_MM, TRIAL_MM, TRIAL_TEXT, VSHEET_MM, adminCustomerText, bollaTsText, carichiDocs, dayText, loadRowLayout, ncMm, ncRowMm, palletCaption, placardMoreText, placardNumberFit,
   type AdminRow, type CarichiDoc, type CarichiJob, type LoadSheet, type Placard, type StopPallet, type VehicleBlock, type VehicleSheet,
 } from '../lib/load-sheet';
 import type { BollaDraft } from '../lib/bolla';
-import { fitText } from '../lib/pick-list';
+import { fitText, printNameClass } from '../lib/pick-list';
 
 export type { CarichiJob } from '../lib/load-sheet';
 export { jobOrderIds, jobPlans, sheetsCount } from '../lib/load-sheet';
@@ -69,7 +69,7 @@ function LoadPages({ state, sheet, printedAt, trial }: { state: State; sheet: Lo
     {page.first
       ? <header className="load-head" style={mm(HEAD_FIRST_MM)}>
         <div className="load-head-top">
-          <div className="load-who"><p className="load-customer">{sheet.customer}</p><p className="load-kind">SCHEDA DI CARICO{sheet.customerCode ? ` · CLIENTE ${sheet.customerCode}` : ''}</p></div>
+          <div className="load-who"><p className={'load-customer' + printNameClass(sheet.customer)}>{sheet.customer}</p><p className="load-kind">SCHEDA DI CARICO{sheet.customerCode ? ` · CLIENTE ${sheet.customerCode}` : ''}</p></div>
           <p className="load-carico">{sheet.cornerText}</p>
         </div>
         <p className="load-delivery">{sheet.deliveryText}</p>
@@ -83,9 +83,9 @@ function LoadPages({ state, sheet, printedAt, trial }: { state: State; sheet: Lo
         <p className="load-stamp">SCHEDA DI CARICO · {stampText(pi)}</p>
       </header>}
     {page.first && <p className="load-fixed" style={mm(FIXED_MM)}>{LOAD_FIXED_LINE}</p>}
-    {page.first && sheet.nc.length > 0 && <div className="load-nc" style={mm(ncMm(sheet.nc.length))}>
+    {page.first && sheet.nc.length > 0 && <div className="load-nc" style={mm(ncMm(sheet.nc))}>
       <p className="rev load-nc-band">NON CARICARE</p>
-      {sheet.nc.map(line => <p key={line} className="load-nc-row">{line}</p>)}
+      {sheet.nc.map(line => <p key={line} className="load-nc-row" style={{ minHeight: `${ncRowMm(line)}mm` }}>{line}</p>)}
     </div>}
     {page.items.length > 0 && <div className="load-table-head" style={{ ...mm(TABLE_HEAD_MM), gridTemplateColumns: COLS }} aria-hidden="true">
       <span className="load-th vertical">PRESO</span><span className="load-th vertical">PEDANA</span><span className="load-th">CODICE</span><span className="load-th">LOTTO</span><span className="load-th">CRT</span><span className="load-rule"/>
@@ -132,7 +132,7 @@ function LoadFinal({ state, sheet }: { state: State; sheet: LoadSheet }) {
       </div>
       <div className="load-panel">
         <p className="load-panel-title">MEZZO</p>
-        {sheet.vehicleLines.map((l, i) => <p key={l} className={i === 1 ? 'load-panel-line' : 'load-panel-text two'}>{l}</p>)}
+        {sheet.vehicleLines.map((l, i) => <p key={l} className={l.startsWith('NON PARTE') ? 'rev load-panel-stop' : i === 1 ? 'load-panel-line' : 'load-panel-text two'}>{l}</p>)}
       </div>
       <div className="load-panel">
         <p className="load-panel-title">EPAL · PREVISTE {sheet.epalExpected}</p>
@@ -165,7 +165,7 @@ function VehiclePages({ sheet, pages, printedAt, trial }: { sheet: VehicleSheet;
     if (b.kind === 'load') { const r = sheet.loadOrder[b.row]; return <p key={key} className="vsheet-row" style={mm(VSHEET_MM.row)}><span className="vsheet-row-text">{r.n} · {r.customer.toLocaleUpperCase('it')} · {r.pallets} {r.pallets === 1 ? 'PEDANA' : 'PEDANE'} · FERMATA {r.stop}</span><Box label={`caricato ${r.customer}`}/></p>; }
     if (b.kind === 'checks') return <div key={key} style={mm(VSHEET_MM.checks)}>
       <p className="vsheet-title section">PRIMA DI CARICARE</p>
-      <p className="vsheet-row"><Box label="Cassone pulito"/><span>Cassone pulito, senza odori</span><Box label="ATP valido"/><span>{sheet.atp.expired ? 'ATP SCADUTO: non caricare surgelati' : `${sheet.atp.text}: valido`}</span></p>
+      <p className="vsheet-row"><Box label="Cassone pulito"/><span>Cassone pulito, senza odori</span><Box label="ATP valido"/><span>{sheet.atp.expired ? `${sheet.atp.text}: non caricare surgelati` : `${sheet.atp.text}: valido`}</span></p>
     </div>;
     if (b.kind === 'recount') return <div key={key} className="vsheet-recount" style={mm(VSHEET_MM.recount)}>
       <p className="vsheet-recount-title">PEDANA DA RICONTARE OGGI</p>
@@ -182,7 +182,7 @@ function VehiclePages({ sheet, pages, printedAt, trial }: { sheet: VehicleSheet;
       ? <header className="vsheet-head" style={mm(VSHEET_MM.head)}>
         <p className="vsheet-name">{sheet.title}</p>
         <div className="vsheet-line">
-          {sheet.atp.expired ? <p className="rev vsheet-atp">ATP SCADUTO – NON CARICARE SURGELATI</p> : <p className="vsheet-atp">{sheet.atp.text.toLocaleUpperCase('it').replace(' FINO ', ' · SCADE ')}</p>}
+          {sheet.atp.expired ? <p className="rev vsheet-atp">{sheet.atp.text}</p> : <p className="vsheet-atp">{sheet.atp.text.toLocaleUpperCase('it').replace(' FINO ', ' · SCADE ')}</p>}
           <p className="vsheet-day">{dayText(sheet.day)}</p>
         </div>
         <p className="load-stamp">FOGLIO DEL MEZZO · PIANO {sheet.planCode} · Stampato il {stamp(printedAt)} · pag. {pi + 1} di {total}</p>

@@ -61,7 +61,8 @@ test('NON CARICARE con «e altri», vita residua, ATP scaduto: avvisi e fermate 
   s = act(s, { type: 'load.plan', day: TODAY, entries: [{ orderId: a, vehicleId: vehicleId(s, 'Furgone PROVA 2'), stop: 1 }, { orderId: g, vehicleId: vehicleId(s, 'Furgone PROVA 1'), stop: 1 }] });
   const day = dayLoads(s, TODAY, TODAY);
   const market = day.vehicles.find(v => v.vehicle.name === 'Furgone PROVA 2')!.stops[0];
-  assert.deepEqual(market.doNotLoad, ['00123 lotto 251101 SCADUTO (Cella PROVA)', '00123 lotto 251102 SCADUTO (Cella PROVA)', '00123 lotto 251103 SCADUTO (Cella PROVA)', 'e altri 1']);
+  // Giro 2 (punto 12): una frase sola per articolo.
+  assert.deepEqual(market.doNotLoad, ['00123: lotto 251101 SCADUTO in Cella PROVA; lotto 251102 SCADUTO in Cella PROVA; lotto 251103 SCADUTO in Cella PROVA; lotto 261210 5 CRT bloccati in Cella PROVA']);
   assert.deepEqual([market.status, market.statusNote], ['non-parte', 'ATP scaduto'], 'ATP scaduto: «Non parte», non «Bloccato» (giro 1)');
   assert.ok(day.warnings.includes('ATP del Furgone PROVA 2 scaduto il 30/11/2026: con questo mezzo i surgelati non partono.'));
   const gdo = day.vehicles.find(v => v.vehicle.name === 'Furgone PROVA 1')!.stops[0];
@@ -89,11 +90,12 @@ test('pedane scelte nel configuratore (numeri uguali) e pedane da rifare (avviso
   assert.ok(second.warnings.includes('Pedane da rifare: Bar PROVA Rossi'));
   assert.equal(second.status, 'da-controllare');
   assert.equal(second.counted, 1, 'pedane contate al pronto');
-  // Più pedane dei posti: «Troppo pieno: N pedane fuori» (ambra), la partenza resta possibile (giro 1).
+  // Più pedane dei posti: «Troppo pieno: N pedane fuori» (ambra), la partenza resta possibile (giro 1). Giro 2 (punto 17):
+  // solo sulla fermata caricata per ultima (la prima da consegnare), le altre restano come sono.
   const small = act(s, { type: 'vehicle.update', vehicleId: van, vehicle: { name: 'Furgone PROVA 1', plate: 'AB123CD', slots: 2, atpClass: 'FRC', atpExpiry: '2027-03' } });
   const tight = dayLoads(small, TODAY, TODAY).vehicles.find(v => v.vehicle.id === van)!;
   assert.equal(tight.over, true); assert.equal(tight.slotsUsed, 3);
-  assert.ok(tight.stops.every(x => x.status === 'troppo-pieno' && x.statusNote === '1 pedana fuori'));
+  assert.deepEqual(tight.stops.map(x => [x.status, x.statusNote ?? '']), [['troppo-pieno', '1 pedana fuori'], ['da-controllare', '']]);
 });
 
 test('stato del documento per fermata, fermate partite, totali ed EPAL da ritirare', () => {

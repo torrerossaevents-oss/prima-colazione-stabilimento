@@ -7,7 +7,7 @@ import { balanceLine, fullTraceText, movesFromAudit, normalizeLotQuery, recallCs
 
 let seq = 0;
 const today = '2026-12-11';
-const act = (s: State, action: Action, at = '2026-12-11T08:00:00.000Z') => applyAction(s, action, { now: at, id: () => `id-${++seq}`, actor: 'Ufficio PROVA' });
+const act = (s: State, action: Action, at = '2026-12-11T08:00:00.000Z') => applyAction(s, action, { now: at, id: () => `id-${++seq}`, actor: 'Ufficio PROVA', legacyDispatch: true });
 
 /** Due articoli fatti lo stesso giorno (lotto 261204), un cliente con telefono, uscite oggi e 40 giorni fa. */
 function fixture() {
@@ -191,7 +191,11 @@ test('pagine della stampa: ogni pagina sta nei 277 mm, i titoli non restano soli
 test('giro 1, punto 14: sulla stampa del richiamo «Senza recapito: N clienti»', () => {
   const f = fixture();
   const r = recallLot({ state: f.s, lot: '261204', productId: f.p1.id, moves: [], archiveIncluded: false, today });
-  assert.equal(recallNoContactText(r.items[0]), 'Senza recapito: 1 cliente (Bar PROVA). Cerca telefono o email prima di chiamare.');
-  const onlyMarket = { ...r.items[0], received: r.items[0].received.filter(x => x.customer === 'Market PROVA') };
+  // Giro 2 (punto 12): totale unico per tutto il richiamo, l'elenco nel CSV (non si taglia più a due righe).
+  assert.equal(recallNoContactText(r), 'Senza recapito: 1 cliente, elenco nel CSV. Cerca telefono o email prima di chiamare.');
+  const onlyMarket = { items: [{ ...r.items[0], received: r.items[0].received.filter(x => x.customer === 'Market PROVA') }] };
   assert.equal(recallNoContactText(onlyMarket), '');
+  // Cinque clienti senza recapito: sempre una riga sola.
+  const many = { items: [{ ...r.items[0], received: Array.from({ length: 5 }, (_, i) => ({ ...r.items[0].received[0], customer: `Cliente PROVA ${i}`, phone: undefined, email: undefined })) }] };
+  assert.equal(recallNoContactText(many), 'Senza recapito: 5 clienti, elenco nel CSV. Cerca telefono o email prima di chiamare.');
 });

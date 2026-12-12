@@ -7,7 +7,7 @@ import { addItem, addPallet, newOrderNeed, palletHeadText, collectPalletErrors, 
 
 let seq = 0;
 const NOW = '2026-12-11T09:00:00.000Z';
-const act = (s: State, a: Action) => applyAction(s, a, { now: NOW, id: () => `id-${++seq}` });
+const act = (s: State, a: Action) => applyAction(s, a, { now: NOW, id: () => `id-${++seq}`, legacyDispatch: true });
 const pid = (s: State, code: string) => s.products.find(p => p.code === code)!.id;
 const lotId = (s: State, code: string) => s.lots.find(l => l.code === code)!.id;
 

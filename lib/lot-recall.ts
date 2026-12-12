@@ -29,6 +29,10 @@ export type RecallReceived = {
   cartons: number; quantity: number; vehicle?: string; plate?: string; tempC?: number; nc: boolean; orderId: string; n: number;
   /** Il lotto partito è stato corretto dopo la partenza (order.fixShippedLot). */
   corrected: boolean;
+  /** Consegna non riuscita (giro 2, punto 2): la riga resta, con la nota «consegna non riuscita, merce rientrata». */
+  failed?: true;
+  /** Ora vera di partenza (load.time, giro 2 punto 10), se scritta. */
+  time?: string;
 };
 export type RecallStock = { lotId: string; area: string; expiry: string; quantity: number; blocked: number; reserved: number };
 export type RecallOpenOrder = { orderId: string; customer: string; quantity: number; status: Order['status'] };
@@ -116,6 +120,8 @@ export function recallLot(input: RecallInput): RecallResult {
           ...(load?.vehicleName ? { vehicle: load.vehicleName } : {}), ...(load?.plate ? { plate: load.plate } : {}),
           ...(typeof temp === 'number' ? { tempC: temp } : {}), nc: Boolean(load?.nc), orderId: o.id, n: view.n,
           corrected: view.swaps.some(s => ids.has(s.fromLotId) || ids.has(s.toLotId)),
+          ...(o.documents.some(d => d.reference === view.reference && d.quantities?.length && d.failed) ? { failed: true as const } : {}),
+          ...(load?.time ? { time: load.time } : {}),
         });
       }
     }
@@ -177,11 +183,14 @@ export function recallItemLine(item: Pick<RecallItem, 'code' | 'name' | 'expirie
 export function recallSearchLine(r: Pick<RecallResult, 'generatedAt' | 'archiveIncluded'>): string {
   return `Ricerca del ${stampText(r.generatedAt)} · comprende gli ordini archiviati: ${r.archiveIncluded ? 'SÌ' : 'NO'}`;
 }
-/** Collaudo giro 1: clienti del richiamo senza telefono né email, scritti sulla stampa («» se ci sono tutti). */
-export function recallNoContactText(item: Pick<RecallItem, 'received'>): string {
-  const names = [...new Set(item.received.filter(x => !x.phone && !x.email).map(x => x.customer))];
-  if (!names.length) return '';
-  return `Senza recapito: ${names.length} ${names.length === 1 ? 'cliente' : 'clienti'} (${names.join(', ')}). Cerca telefono o email prima di chiamare.`;
+/**
+ * Clienti del richiamo senza telefono né email (collaudo giro 1). Giro 2 (punto 12): un totale unico in cima al richiamo,
+ * per tutti gli articoli, senza l'elenco (che si tagliava): l'elenco è nel CSV. «» se ci sono tutti.
+ */
+export function recallNoContactText(r: Pick<RecallResult, 'items'>): string {
+  const names = new Set(r.items.flatMap(it => it.received.filter(x => !x.phone && !x.email).map(x => x.customer)));
+  if (!names.size) return '';
+  return `Senza recapito: ${names.size} ${names.size === 1 ? 'cliente' : 'clienti'}, elenco nel CSV. Cerca telefono o email prima di chiamare.`;
 }
 export function fullTraceText(since?: string): string {
   return since
@@ -233,7 +242,7 @@ export function recallCsv(r: RecallResult, opts: { simulation?: { startedAt: str
   const rows: unknown[][] = [];
   for (const it of r.items) {
     const base = (section: string) => [section, it.code, it.name, it.lot, it.expiries.map(dayText).join(', ')];
-    for (const x of it.received) rows.push([...base('Ricevuto'), x.customer, x.customerCode ?? '', x.phone ?? '', x.email ?? '', x.destination, x.document, dayText(x.date), x.quantity, it.unit, x.cartons, vehicleText(x), typeof x.tempC === 'number' ? recallTempText(x.tempC) : '', x.nc ? 'SÌ' : '', [`ordine ${x.orderId.slice(0, 8).toUpperCase()} uscita ${x.n}`, x.corrected ? 'lotto corretto dopo la partenza' : ''].filter(Boolean).join(' · ')]);
+    for (const x of it.received) rows.push([...base('Ricevuto'), x.customer, x.customerCode ?? '', x.phone ?? '', x.email ?? '', x.destination, x.document, dayText(x.date), x.quantity, it.unit, x.cartons, vehicleText(x), typeof x.tempC === 'number' ? recallTempText(x.tempC) : '', x.nc ? 'SÌ' : '', [`ordine ${x.orderId.slice(0, 8).toUpperCase()} uscita ${x.n}`, x.time ? `partito alle ${x.time}` : '', x.failed ? 'consegna non riuscita, merce rientrata' : '', x.corrected ? 'lotto corretto dopo la partenza' : ''].filter(Boolean).join(' · ')]);
     for (const s of it.inStock) rows.push([...base('In magazzino'), '', '', '', '', s.area, '', '', s.quantity, it.unit, '', '', '', '', [s.blocked ? `bloccati ${s.blocked}` : '', s.reserved ? `prenotati ${s.reserved}` : ''].filter(Boolean).join(' · ')]);
     for (const o of it.openOrders) rows.push([...base('Ordine aperto'), o.customer, '', '', '', '', '', '', o.quantity, it.unit, '', '', '', '', `${ORDER_STATUS_NAMES[o.status]} · ordine ${o.orderId.slice(0, 8).toUpperCase()}`]);
     for (const s of it.sessions) rows.push([...base('Lavorazione'), '', '', '', '', '', '', dayText(s.day), s.cartons, 'cartoni', s.cartons, '', '', '', [s.ident ? `IDENT. ${s.ident}` : '', s.scrapCartons ? `scarti ${s.scrapCartons}` : '', s.operator ? `operatore ${s.operator}` : ''].filter(Boolean).join(' · ')]);
@@ -280,7 +289,10 @@ export const RECALL_SECTIONS = {
 } as const;
 
 /** Una terza riga serve se l'uscita è NON CONFORME, corretta dopo la partenza o se c'è l'email del cliente. */
-export const receivedThirdLine = (x: RecallReceived) => x.nc || x.corrected || Boolean(x.email);
+export const receivedThirdLine = (x: RecallReceived) => x.nc || x.corrected || Boolean(x.failed) || Boolean(x.email);
+export const RECALL_FAILED_TEXT = 'consegna non riuscita, merce rientrata';
+/** Terza riga della stampa: NON CONFORME, consegna non riuscita, lotto corretto, email. */
+export const receivedThirdText = (x: RecallReceived) => [x.nc ? 'NON CONFORME' : '', x.failed ? RECALL_FAILED_TEXT : '', x.corrected ? 'lotto corretto dopo la partenza' : '', x.email ?? ''].filter(Boolean).join(' · ');
 
 /**
  * Pagine della stampa: per ogni articolo l'introduzione e le cinque tabelle, con righe ad altezza fissa; una tabella
@@ -292,7 +304,7 @@ export function recallPages(r: RecallResult, opts: { trial: boolean; simulation:
   if (!r.items.length) return [[{ kind: 'empty', item: -1, text: `Il lotto ${r.lot} non è nel gestionale (né nello stato operativo${r.archiveIncluded ? ' né nell’archivio' : ''}): controlla i DDT in TeamSystem.`, mm: RECALL_EMPTY_MM * 2 }]];
   r.items.forEach((it, item) => {
     // Collaudo giro 1: la riga «Senza recapito: …» (al massimo 2 righe) ha la stessa altezza di quella del risultato tagliato.
-    const intro = RECALL_INTRO_MM + (r.truncated ? RECALL_TRUNC_MM : 0) + (recallNoContactText(it) ? RECALL_TRUNC_MM : 0);
+    const intro = RECALL_INTRO_MM + (r.truncated ? RECALL_TRUNC_MM : 0) + (item === 0 && recallNoContactText(r) ? RECALL_TRUNC_MM : 0);
     let page: RecallBlock[] = [{ kind: 'intro', item, mm: intro }]; let used = intro;
     const push = (b: RecallBlock, section?: RecallBlock) => {
       if (used + b.mm > room) { pages.push(page); page = section ? [section] : []; used = section ? section.mm : 0; }

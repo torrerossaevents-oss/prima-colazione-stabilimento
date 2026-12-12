@@ -11,6 +11,7 @@ import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)('playwright');
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync } from 'node:fs';
+import { partiConDocumento } from './partenza-prova.mjs';
 
 const base = process.argv[2] || 'http://127.0.0.1:5173';
 const out = process.argv[3] || 'ui-richiamo-output';
@@ -36,11 +37,15 @@ const [market, bar] = s.customers;
 s = await post({ type: 'lot.receive', lot: { productId: p1.id, code: '261204', expiry: '2027-12-04', area: 'Cella PROVA', quantity: 540 } });
 s = await post({ type: 'lot.receive', lot: { productId: p2.id, code: '261204', expiry: '2027-12-04', area: 'Cella PROVA', quantity: 60 } });
 const [l1, l2] = s.lots;
-for (const [c, q, ref] of [[market, 300, 'DDT PROVA 128'], [bar, 100, 'DDT PROVA 129']]) {
+s = await post({ type: 'vehicle.add', vehicle: { name: 'Furgone PROVA 1', plate: 'PROVA01', slots: 8, atpClass: 'FRC', atpExpiry: '2099-12' } });
+const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+for (const [c, q, number] of [[market, 300, '128'], [bar, 100, '129']]) {
   s = await post({ type: 'order.create', order: { customerId: c.id, delivery: 'noi', deliveryAddressId: c.addresses[0].id, lines: [{ lotId: l1.id, quantity: q }, ...(c === market ? [{ lotId: l2.id, quantity: 20 }] : [])] } });
   const id = s.orders.at(-1).id;
   s = await post({ type: 'order.prepare', orderId: id });
-  s = await post({ type: 'order.dispatch', orderId: id, documentRef: ref });
+  // Giro 2, punto 8: parte con il documento emesso in TeamSystem e con il mezzo.
+  await partiConDocumento({ post, state: async () => (await api()).state, orderId: id, number, date: today, vehicleId: s.vehicles[0].id });
+  s = (await api()).state;
 }
 s = await post({ type: 'order.create', order: { customerId: market.id, delivery: 'noi', deliveryAddressId: market.addresses[0].id, lines: [{ lotId: l1.id, quantity: 30 }] } });
 s = await post({ type: 'lot.scrap', lotId: l1.id, quantity: 12, fromBlocked: false, reason: 'Cartoni rotti PROVA', responsible: 'Responsabile PROVA' });
@@ -110,7 +115,7 @@ await dialog().getByRole('textbox', { name: 'Lotto', exact: true }).fill('L 2612
 await dialog().getByRole('button', { name: 'Cerca' }).click();
 await dialog().getByText('RICHIAMO DEL LOTTO L 261204').waitFor();
 const found = Date.now() - t0;
-for (const text of ['Market PROVA (C0123)', '045 1234567', 'DDT PROVA 128', 'Bar PROVA (C0200)', '00124 · Treccia PROVA', 'Il conto torna.', 'comprende gli ordini archiviati: SÌ', 'Non è ancora indicato da quando tutte le uscite']) await dialog().locator('.recall-result').getByText(text).first().waitFor();
+for (const text of ['Market PROVA (C0123)', '045 1234567', 'DDT 128 del', 'Bar PROVA (C0200)', '00124 · Treccia PROVA', 'Il conto torna.', 'comprende gli ordini archiviati: SÌ', 'Non è ancora indicato da quando tutte le uscite']) await dialog().locator('.recall-result').getByText(text).first().waitFor();
 log(`ricerca 261204 con «L» davanti: 2 articoli, clienti con telefono, conto che torna (${found} ms)`);
 await dialog().getByRole('textbox', { name: /Giacenza contata in cella/ }).first().fill('120');
 await dialog().getByText('Nel gestionale: 128 CRT. Differenza −8 CRT: da verificare.').waitFor();

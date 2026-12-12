@@ -10,6 +10,7 @@ import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)('playwright');
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
+import { partiConDocumento } from './partenza-prova.mjs';
 
 const base = process.argv[2] || 'http://localhost:5173';
 const out = process.argv[3] || 'ui-smoke-output';
@@ -168,7 +169,7 @@ s = await stateOf();
 assert.equal(s.orders.at(-1).status, 'prepared', 'ancora pronto: la partenza non è ancora registrata');
 assert.equal(s.orders.at(-1).pallets.length, 2, 'nessuno cancella le pedane scelte da solo');
 log('pronto ridotto, prima della partenza: la scheda dice «Pedane da rifare» con le automatiche del pronto; la finestra «Pedane» lo avvisa; l’ordine è ancora pronto e le pedane scelte restano salvate');
-await post({ type: 'order.dispatch', orderId: order.id, documentRef: 'DDT PROVA 1' });
+await partiConDocumento({ post, state: stateOf, orderId: order.id, number: '901', date: new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()) }); // ritira: nessun mezzo
 await page.goto(base + '/#orders');
 await page.locator('article.oc', { hasText: 'Market Bianchi PROVA' }).first().locator('.chip', { hasText: 'Pedane da rifare' }).waitFor();
 await page.locator('article.oc', { hasText: 'Market Bianchi PROVA' }).first().screenshot({ path: `${out}/scheda-ordine-da-rifare-1440.png` });

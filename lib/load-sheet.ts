@@ -13,7 +13,7 @@ import { dayLoads, type DayLoads, type Stop, type VehicleLoad } from './day-load
 import { cartonsOf, palletSummaryText, type Pallet } from './pallet-plan.ts';
 import { bollaDrafts, type BollaDraft } from './bolla.ts';
 import { defaultKind, tsState, type TsState } from './ts-flow.ts';
-import { fitText, shortOrderId } from './pick-list.ts';
+import { bigWidthMm, fitText, shortOrderId } from './pick-list.ts';
 
 /* ----- Misure (mm) e testi fissi: le stesse nel CSS (components/carichi-print.tsx le scrive in linea) ----- */
 
@@ -22,7 +22,8 @@ export const LOAD_COL = { preso: 13, pedana: 13, codice: 42, lotto: 40, cartoni:
 export const LOAD_ROW_MM = 18;
 export const HEAD_FIRST_MM = 58;
 export const HEAD_NEXT_MM = 16;
-export const FIXED_MM = 8;
+/** Frase fissa su due righe a 14 pt (giro 2, punto 12: su una riga si tagliava). */
+export const FIXED_MM = 13;
 /**
  * Intestazione delle colonne: 21 mm e non 8. A 14 pt (il minimo) «PRESO» e «PEDANA» sono larghe 15–20 mm e le loro
  * colonne 13 mm: le due parole stanno in verticale; «CARTONI» (21 mm) non sta in 20 mm e diventa «CRT»; a destra
@@ -30,8 +31,17 @@ export const FIXED_MM = 8;
  */
 export const TABLE_HEAD_MM = 21;
 export const ORDER_HEAD_MM = 9;
-/** Riquadro NON CARICARE: fascia da 10 mm più 8 mm per riga (al massimo 3 righe più «e altri N»). */
-export const ncMm = (rows: number) => rows > 0 ? 10 + 8 * rows : 0;
+/**
+ * Riquadro NON CARICARE: fascia da 10 mm più una riga per lotto (al massimo 3 righe più «e altri N»). Giro 2 (punto 3):
+ * la riga va a capo invece di tagliarsi; è alta almeno 8 mm e 6,8 mm per ogni riga di testo a 16 pt (interlinea 1,2),
+ * con la larghezza stimata in modo prudente (bigEm) nei 182 mm utili del riquadro.
+ */
+export const NC_TEXT_MM = 182;
+export function ncRowMm(line: string): number {
+  const lines = Math.max(1, Math.ceil(bigWidthMm(line, 16) / NC_TEXT_MM));
+  return Math.max(8, Math.round((lines * 6.8 + 1.2) * 10) / 10);
+}
+export const ncMm = (lines: string[]) => lines.length > 0 ? Math.round((10 + lines.reduce((t, l) => t + ncRowMm(l), 0)) * 10) / 10 : 0;
 /** Blocco finale: totale 8 · pedane disegnate 26 · tre riquadri 60 × 40 (non 36: il testo del documento e lo spazio
  * per il numero non stanno in 36 mm a 14 pt) · due righe di firme da 12 = 98 mm. */
 export const FINAL_MM = 98;
@@ -66,11 +76,14 @@ const monthText = (m?: string) => m ? m.split('-').reverse().join('/') : '';
 const nf = (v: number) => new Intl.NumberFormat('it-IT').format(v);
 /** «FURGONE 1 · AB123CD» */
 export const vehicleText = (v: Pick<Vehicle, 'name' | 'plate'>) => upper(`${v.name}${v.plate ? ` · ${v.plate}` : ''}`);
-/** «ATP FRC fino 03/2027», «ATP SCADUTO (11/2026)», «ATP: scadenza non indicata» */
+/**
+ * «ATP FRC fino 03/2027»; il mezzo che non parte (giro 2, punto 5): «NON PARTE · ATP SCADUTO (11/2026)» o «NON PARTE · ATP
+ * DA SCRIVERE». expired = il mezzo non parte (ATP scaduto o senza scadenza): sulla carta in grande, su fondo nero.
+ */
 export function atpText(v: Pick<Vehicle, 'atpClass' | 'atpExpiry'>, day: string): { text: string; expired: boolean } {
-  if (!v.atpExpiry) return { text: `ATP${v.atpClass ? ' ' + v.atpClass : ''}: scadenza non indicata`, expired: false };
+  if (!v.atpExpiry) return { text: 'NON PARTE · ATP DA SCRIVERE', expired: true };
   const expired = atpExpiryDay(v.atpExpiry) < day;
-  return { text: expired ? `ATP SCADUTO (${monthText(v.atpExpiry)})` : `ATP${v.atpClass ? ' ' + v.atpClass : ''} fino ${monthText(v.atpExpiry)}`, expired };
+  return { text: expired ? `NON PARTE · ATP SCADUTO (${monthText(v.atpExpiry)})` : `ATP${v.atpClass ? ' ' + v.atpClass : ''} fino ${monthText(v.atpExpiry)}`, expired };
 }
 
 /* ----- Pedane della fermata ----- */
@@ -169,15 +182,14 @@ export function loadSheetRows(state: Pick<State, 'orders' | 'products' | 'lots'>
 
 /**
  * NON CARICARE: lotti degli stessi articoli in giacenza, bloccati o scaduti il giorno del carico (la stessa regola di
- * dayLoads), al massimo 3 righe «00123 Cornetto vuoto · LOTTO 261105 · 15 CRT DI RESO (DDT 138) · Resi – quarantena»
- * (quantità e area: giro 1), poi «e altri 2: chiedi
- * all'ufficio».
+ * dayLoads), al massimo 3 righe corte (giro 2, punto 3) «00123 · LOTTO 261204 · 20 CRT DI RESO · RESI – QUARANTENA»
+ * (quantità e area: giro 1), poi «e altri 2: chiedi all'ufficio».
  */
 export function doNotLoadLines(state: Pick<State, 'products' | 'lots'>, stop: Pick<Stop, 'groups'>, day: string): string[] {
   const products = new Map(state.products.map(p => [p.id, p]));
   const ids = new Set(stopPallets(stop).flatMap(p => p.rows.map(r => r.productId)));
   const bad = state.lots.filter(l => ids.has(l.productId) && l.quantity > 0 && (l.blocked > 0 || (l.expiry && l.expiry < day)))
-    .map(l => { const p = products.get(l.productId); const what = l.expiry && l.expiry < day ? 'SCADUTO' : `${l.blocked} ${p?.unit ?? ''} ${l.returnRef ? `DI RESO (${l.returnRef})` : 'BLOCCATI'}`.replace('  ', ' ').toLocaleUpperCase('it'); return `${p?.code ?? 'articolo'} ${p?.name ?? ''} · LOTTO ${l.code} · ${what} · ${l.area}`.replace('  ', ' '); });
+    .map(l => { const p = products.get(l.productId); const what = l.expiry && l.expiry < day ? 'SCADUTO' : `${l.blocked} ${p?.unit ?? ''} ${l.returnRef ? 'DI RESO' : 'BLOCCATI'}`.replace('  ', ' '); return upper(`${p?.code ?? 'articolo'} · LOTTO ${l.code} · ${what} · ${l.area}`); });
   return [...bad.slice(0, 3), ...(bad.length > 3 ? [`e altri ${bad.length - 3}: chiedi all’ufficio`] : [])];
 }
 
@@ -192,10 +204,10 @@ export type LoadPage = { items: LoadItem[]; first: boolean; final: boolean; heig
  * da 18 mm; il blocco finale (98 mm) solo sull'ultima pagina, e se non entra una pagina in più con il solo blocco finale.
  * Ogni pagina lascia almeno 3 mm liberi in fondo; in prova 8 mm in più per la riga «MODALITÀ PROVA».
  */
-export function loadSheetPages(sheet: { blocks: { rows: unknown[] }[]; nc: unknown[] }, opts: { trial?: boolean } = {}): LoadPage[] {
+export function loadSheetPages(sheet: { blocks: { rows: unknown[] }[]; nc: string[] }, opts: { trial?: boolean } = {}): LoadPage[] {
   const trial = opts.trial ? TRIAL_MM : 0;
   const pages: LoadPage[] = [];
-  let cur: LoadPage = { items: [], first: true, final: false, heightMm: trial + HEAD_FIRST_MM + FIXED_MM + ncMm(sheet.nc.length) + TABLE_HEAD_MM };
+  let cur: LoadPage = { items: [], first: true, final: false, heightMm: trial + HEAD_FIRST_MM + FIXED_MM + ncMm(sheet.nc) + TABLE_HEAD_MM };
   const next = (table: boolean) => { pages.push(cur); cur = { items: [], first: false, final: false, heightMm: trial + HEAD_NEXT_MM + (table ? TABLE_HEAD_MM : 0) }; };
   sheet.blocks.forEach((b, block) => {
     let headDone = false;
@@ -364,14 +376,17 @@ export type VehicleSheet = {
 export function vehicleSheet(v: VehicleLoad, day: string): VehicleSheet {
   const slots: (number | null)[] = Array.from({ length: v.vehicle.slots }, () => null); const over: number[] = [];
   let k = 0;
-  for (const s of v.loadOrder) for (let i = 0; i < (s.counted ?? s.pallets); i++) { if (k < slots.length) slots[k] = s.index; else over.push(s.index); k++; }
-  const all = v.loadOrder.flatMap(s => stopPallets(s).map(p => ({ customer: s.customer, number: p.number, count: p.count, cartons: p.cartons })));
+  // Giro 2 (punto 2): nel cassone solo quello che resta da caricare; le fermate già partite non occupano posti.
+  for (const s of v.loadOrder) { if (s.status === 'partito') continue; for (let i = 0; i < (s.counted ?? s.pallets); i++) { if (k < slots.length) slots[k] = s.index; else over.push(s.index); k++; } }
+  // La consegna non riuscita non è una fermata del giro: fuori dall'ordine di carico e dalle EPAL al rientro.
+  const live = v.loadOrder.filter(s => !s.failed);
+  const all = live.flatMap(s => stopPallets(s).map(p => ({ customer: s.customer, number: p.number, count: p.count, cartons: p.cartons })));
   const recount = all.length ? all[stableHash(`${day}|${v.vehicle.id}`) % all.length] : undefined;
   return {
     title: vehicleText(v.vehicle), atp: atpText(v.vehicle, day), planCode: v.code, day, slots, over,
-    loadOrder: v.loadOrder.map((s, i) => ({ n: i + 1, customer: s.customer, pallets: s.counted ?? s.pallets, stop: s.index })),
+    loadOrder: live.map((s, i) => ({ n: i + 1, customer: s.customer, pallets: s.counted ?? s.pallets, stop: s.index })),
     ...(recount ? { recount } : {}),
-    epalCustomers: v.stops.map(s => s.customer),
+    epalCustomers: v.stops.filter(s => !s.failed).map(s => s.customer),
   };
 }
 

@@ -24,7 +24,7 @@ function oldShipment() {
   const today = todayRome(); const old = addDays(today, -40);
   let seq = 0; const at = (day: string, h: number) => `${day}T${String(h).padStart(2, '0')}:00:00.000Z`;
   let s = initialState();
-  const run = (a: Action, when: string) => { s = applyAction(s, a, { now: when, id: () => `prova-${++seq}`, actor: 'Ufficio PROVA' }); };
+  const run = (a: Action, when: string) => { s = applyAction(s, a, { now: when, id: () => `prova-${++seq}`, actor: 'Ufficio PROVA', legacyDispatch: true }); };
   run({ type: 'product.add', product: { code: '00123', name: 'Cornetto PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } }, at(old, 6));
   run({ type: 'customer.add', customer: { code: 'C0123', name: 'Market PROVA', addresses: [{ address: 'Via PROVA 1, Verona' }], phone: '045 1234567' } }, at(old, 6));
   const p = s.products[0]; const c = s.customers![0];

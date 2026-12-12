@@ -5,7 +5,8 @@
  * Calcolo puro: today da fuori, nessuna lettura del server, nessun orologio, nessuno stato modificato.
  * Mai il numero del documento nel piano (lo registra «TeamSystem»); niente temperature.
  */
-import { activeOrder, docReference, type Order, type State } from './domain.ts';
+import { activeOrder, docReference, RETURN_AREA, type Order, type OrderDocument, type State } from './domain.ts';
+import { isFailed } from './shipments.ts';
 import { dayLoads, stopKeyOf, type DayLoads, type Stop, type StopStatus, type VehicleLoad } from './day-loads.ts';
 import { palletRule, palletSummaryText, type Pallet } from './pallet-plan.ts';
 import { tsState } from './ts-flow.ts';
@@ -260,15 +261,22 @@ export function orderDocLines(state: Pick<State, 'orders'>, stop: Pick<Stop, 'gr
   });
 }
 
-/** «Partito 06:40 · DDT 128»: ora della prima partenza del giorno e documento. */
+/** Ora di una partenza: l'ora vera scritta alla partenza (load.time, giro 1 punto 6), altrimenti quella della registrazione. */
+export const departureTime = (d: Pick<OrderDocument, 'at' | 'load'>) => d.load?.time ?? new Intl.DateTimeFormat('it-IT', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Rome' }).format(new Date(d.at));
+/**
+ * «Partito 05:40 · DDT 128»: ora vera della prima partenza del giorno (giro 2, punto 10) e documento. Consegna non riuscita
+ * (giro 2, punto 2): «Non consegnato · DDT 130 · merce in Resi – quarantena».
+ */
 export function departedText(state: Pick<State, 'orders'>, stop: Pick<Stop, 'groups'>, day: string): string {
   const ids = new Set(stop.groups.filter(g => g.departed).flatMap(g => g.orderIds));
-  const docs = state.orders.filter(o => ids.has(o.id)).flatMap(o => o.documents.filter(d => d.load?.day === day));
-  if (!docs.length) return 'Partito';
-  const first = [...docs].sort((a, b) => a.at.localeCompare(b.at))[0];
-  const time = new Intl.DateTimeFormat('it-IT', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Rome' }).format(new Date(first.at));
-  const doc = first.doc?.number ? `${first.doc.kind === 'FA' ? 'Fattura accompagnatoria' : 'DDT'} ${first.doc.number}` : first.reference;
-  return `Partito ${time}${doc ? ` · ${doc}` : ''}`;
+  const docs = state.orders.filter(o => ids.has(o.id)).flatMap(o => o.documents.filter(d => d.load?.day === day).map(d => ({ d, failed: isFailed(d, o) })));
+  const failedOnly = stop.groups.some(g => g.departed) && stop.groups.filter(g => g.departed).every(g => g.failed);
+  if (!docs.length) return failedOnly ? 'Non consegnato' : 'Partito';
+  const pick = [...docs].sort((a, b) => a.d.at.localeCompare(b.d.at));
+  const first = (failedOnly ? pick : pick.filter(x => !x.failed))[0] ?? pick[0];
+  const doc = first.d.doc?.number ? `${first.d.doc.kind === 'FA' ? 'Fattura accompagnatoria' : 'DDT'} ${first.d.doc.number}` : first.d.reference;
+  if (failedOnly) return `Non consegnato${doc ? ` · ${doc}` : ''} · merce in ${RETURN_AREA}`;
+  return `Partito ${departureTime(first.d)}${doc ? ` · ${doc}` : ''}`;
 }
 
 /** Base e strati della pedana disegnata (la base del primo articolo, gli strati più bassi fra gli articoli). */

@@ -114,7 +114,7 @@ posts.length = 0;
 await dialog().getByRole('button', { name: 'Registra il documento' }).click(); await dialog().waitFor({ state: 'detached' });
 assert.deepEqual(posts, ['ts.issue']);
 await page.goto(base + '/#orders');
-await card('Market PROVA Bianchi').locator('.oc-ts .chip.teal', { hasText: 'DDT 128 emesso' }).waitFor();
+await card('Market PROVA Bianchi').locator('.oc-ts .chip.teal', { hasText: /DDT 128 del \d\d\/\d\d\/\d{4} emesso/ }).waitFor();
 await card('Market PROVA Bianchi').screenshot({ path: `${out}/scheda-documento-emesso-1440.png` });
 await card('Market PROVA Bianchi').getByRole('button', { name: 'Registra la partenza' }).click();
 await dialog().getByRole('heading', { name: 'Registra la partenza – Uscita 1' }).waitFor();
@@ -183,7 +183,7 @@ assert.equal(await dialog().getByLabel('Numero', { exact: true }).inputValue(), 
 await page.locator('.modal').first().screenshot({ path: `${out}/numero-doppio-1440.png` });
 await dialog().getByLabel('Numero', { exact: true }).fill('129');
 await dialog().getByRole('button', { name: 'Registra il documento' }).click(); await dialog().waitFor({ state: 'detached' });
-await card('Bar PROVA Rossi').locator('.oc-ts .chip.teal', { hasText: 'DDT 129 emesso' }).waitFor();
+await card('Bar PROVA Rossi').locator('.oc-ts .chip.teal', { hasText: /DDT 129 del \d\d\/\d\d\/\d{4} emesso/ }).waitFor();
 log('numero doppio di un altro cliente rifiutato con il testo del server, numero conservato; 129 registrato');
 
 // 4. Pronto cambiato dopo l'emissione: «Da rifare in TeamSystem», finestra bloccata con il testo del server.

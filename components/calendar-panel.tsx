@@ -32,7 +32,7 @@ const URGENCY: CalendarStatus[] = ['in-ritardo', 'da-preparare', 'in-attesa', 'p
 const WEEK_HEAD = ['Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab', 'Dom'];
 const WEEK_HEAD_LONG = ['lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato', 'domenica'];
 /** «445 CRT, di cui 40 da produrre · 13 pedane · 2 mezzi»: gli stessi numeri di «Carichi del giorno» (giro 1, punto 8). */
-const totalsText = (crt: number, pallets: number, vehicles?: number, toProduce?: number) => `${n(crt)} CRT${toProduce ? `, di cui ${n(toProduce)} da produrre` : ''} · ${plural(pallets, 'pedana', 'pedane')}${vehicles ? ` · ${plural(vehicles, 'mezzo', 'mezzi')}` : ''}`;
+const totalsText = (crt: number, pallets: number, vehicles?: number, toProduce?: number, waiting?: number) => `${n(crt)} CRT${waiting ? ` + ${n(waiting)} CRT in attesa di produzione` : ''}${toProduce ? `, di cui ${n(toProduce)} da produrre` : ''} · ${plural(pallets, 'pedana', 'pedane')}${vehicles ? ` · ${plural(vehicles, 'mezzo', 'mezzi')}` : ''}`;
 function weekLabel(days: string[]): string {
   const [a, b] = [days[0], days[6]];
   const m = (d: string) => MONTHS[Number(d.slice(5, 7)) - 1];
@@ -50,9 +50,11 @@ function StatusChip({ status, count }: { status: CalendarStatus; count?: number 
 
 /** Posti usati sui posti dei mezzi con l'ATP valido; accanto i mezzi che quel giorno non partono (giro 1, punto 8). */
 function SlotsBar({ totals }: { totals: CalendarDay['totals'] }) {
-  const { slotsUsed: used, slotsTotal: total, atpOff } = totals;
-  if (!used) return null;
-  const off = atpOff.length ? <span className="cal-atp-off">{atpOff.map(v => `${v.name}: ATP ${v.why}`).join(' · ')}</span> : null;
+  const { slotsUsed: used, slotsTotal: total, atpOff, slotsOff, slotsUnassigned } = totals;
+  if (!used && !slotsOff && !slotsUnassigned) return null;
+  // Giro 2 (punto 9): a parte le pedane su un mezzo che non parte e quelle ancora da assegnare.
+  const apart = [slotsOff ? `${plural(slotsOff, 'pedana', 'pedane')} su mezzo non valido` : '', slotsUnassigned ? `${n(slotsUnassigned)} da assegnare` : ''].filter(Boolean).join(' · ');
+  const off = atpOff.length || apart ? <span className="cal-atp-off">{[...atpOff.map(v => `${v.name}: ATP ${v.why}`), apart].filter(Boolean).join(' · ')}</span> : null;
   if (!total) return <span className="cal-slots"><span>{n(used)} pedane, nessun mezzo con l’ATP valido</span>{off}</span>;
   const ratio = used / total; const tone = ratio > 1 ? 'stop' : ratio > 0.8 ? 'warn' : '';
   return <span className="cal-slots"><span className={'cal-meter ' + tone} aria-hidden="true"><span style={{ width: `${Math.min(100, Math.round(ratio * 100))}%` }}/></span><span>{n(used)} / {n(total)} posti</span>{off}</span>;
@@ -133,7 +135,7 @@ export default function CalendarPanel({ state, today, can, disabled, busy, error
             {d.received.length > 0 && <span className="cal-line"><Inbox aria-hidden="true"/>Arrivati {n(d.received.length)}</span>}
             {d.deliveries.length > 0 && <span className="cal-line"><Truck aria-hidden="true"/>Consegne {n(d.deliveries.length)}</span>}
             {statuses.length > 0 && <span className="cal-chips">{statuses.slice(0, 3).map(s => <StatusChip key={s} status={s} count={d.counts[s]}/>)}{extra > 0 && <span className="cal-more">+{extra}</span>}</span>}
-            {d.deliveries.length > 0 && <span className="cal-totals">{totalsText(d.totals.crt, d.totals.pallets, d.totals.vehicles, d.totals.toProduce)}</span>}
+            {d.deliveries.length > 0 && <span className="cal-totals">{totalsText(d.totals.crt, d.totals.pallets, d.totals.vehicles, d.totals.toProduce, d.totals.waitingCrt)}</span>}
             <SlotsBar totals={d.totals}/>
             {d.deliveries.length > 0 && <span className="cal-compact" aria-hidden="true">{n(d.deliveries.length)}</span>}
           </button>
@@ -161,7 +163,7 @@ export default function CalendarPanel({ state, today, can, disabled, busy, error
 
   const listView = () => { const listDays = days.filter(d => d.deliveries.length > 0); return <div className="cal-list" key={'l' + month}>
     {listDays.length ? listDays.map(d => <section key={d.day} className="cal-list-day panel" aria-label={dayLongText(d.day)}>
-      <header className="cal-list-head"><h3>{dayLongText(d.day)} · {plural(d.deliveries.length, 'consegna', 'consegne')} · {totalsText(d.totals.crt, d.totals.pallets, undefined, d.totals.toProduce)}</h3>{d.holiday && <span className="cal-holiday">{d.holiday}</span>}<SlotsBar totals={d.totals}/></header>
+      <header className="cal-list-head"><h3>{dayLongText(d.day)} · {plural(d.deliveries.length, 'consegna', 'consegne')} · {totalsText(d.totals.crt, d.totals.pallets, undefined, d.totals.toProduce, d.totals.waitingCrt)}</h3>{d.holiday && <span className="cal-holiday">{d.holiday}</span>}<SlotsBar totals={d.totals}/></header>
       <ul className="cal-rows">{d.deliveries.map((e, i) => <OrderRow key={e.order.id + e.kind + i} {...rowProps(e)}/>)}</ul>
     </section>) : <p className="cal-empty">Nessuna consegna a {monthText(month).toLowerCase()}{Object.keys(filters).length ? ' con questi filtri' : ''}.</p>}
   </div>; };
@@ -192,7 +194,7 @@ export default function CalendarPanel({ state, today, can, disabled, busy, error
     <div className={'cal-layout mode-' + mode + (selectedDay ? ' with-day' : '')}>
       <div className="cal-main">{mode === 'month' ? monthView() : mode === 'week' ? weekView() : listView()}</div>
       {selectedDay && <aside className="panel cal-daypanel" aria-label={dayLongText(selectedDay.day)}>
-        <div className="panel-head"><div><h2>{dayLongText(selectedDay.day)}</h2><p>{selectedDay.holiday ?? (selectedDay.sunday ? 'Domenica' : '')}{(selectedDay.holiday || selectedDay.sunday) && selectedDay.deliveries.length ? ' · ' : ''}{selectedDay.deliveries.length ? totalsText(selectedDay.totals.crt, selectedDay.totals.pallets, selectedDay.totals.vehicles, selectedDay.totals.toProduce) : ''}</p></div><button type="button" className="icon-button" aria-label="Chiudi il giorno" onClick={() => setSelected(null)}><X aria-hidden="true"/></button></div>
+        <div className="panel-head"><div><h2>{dayLongText(selectedDay.day)}</h2><p>{selectedDay.holiday ?? (selectedDay.sunday ? 'Domenica' : '')}{(selectedDay.holiday || selectedDay.sunday) && selectedDay.deliveries.length ? ' · ' : ''}{selectedDay.deliveries.length ? totalsText(selectedDay.totals.crt, selectedDay.totals.pallets, selectedDay.totals.vehicles, selectedDay.totals.toProduce, selectedDay.totals.waitingCrt) : ''}</p></div><button type="button" className="icon-button" aria-label="Chiudi il giorno" onClick={() => setSelected(null)}><X aria-hidden="true"/></button></div>
         <div className="panel-body cal-daybody">
           <SlotsBar totals={selectedDay.totals}/>
           <h3>Consegne ({n(selectedDay.deliveries.length)})</h3>

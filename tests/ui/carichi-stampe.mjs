@@ -94,7 +94,7 @@ assert.ok(await page.evaluate(() => document.body.classList.contains('printing-p
 const text = await block.innerText();
 for (const c of ['FURGONE PROVA 1 · AB123CD', 'ATP FRC · SCADE 03/2027', 'PIANO ', 'CASSONE: CABINA → PORTE', 'ORDINE DI CARICO', 'PRIMA DI CARICARE', 'Cassone pulito, senza odori', 'PEDANA DA RICONTARE OGGI', 'ALLA PARTENZA',
   'SCHEDA DI CARICO', 'CARICO 1 DI 3', 'CARICO 3 DI 3', 'RITIRO 1 DI 1', 'SURGELATO · CONSERVARE A −18 °C', 'TOTALE 150 CARTONI · 3 PEDANE: 2 INTERE + 1 DA 42', 'DDT 128 DEL', 'EMESSO IN TEAMSYSTEM',
-  'DA EMETTERE IN TEAMSYSTEM: LA MERCE NON PARTE SENZA', 'NON CARICARE', 'LOTTO 261101 · 20 CRT BLOCCATI · Cella PROVA', 'TMC minimo per questo cliente: dopo il', 'Vs. ordine 4500012345', 'SEGUE · ORDINE',
+  'DA EMETTERE IN TEAMSYSTEM: LA MERCE NON PARTE SENZA', 'NON CARICARE', 'LOTTO 261101 · 20 CRT BLOCCATI · CELLA PROVA', 'TMC minimo per questo cliente: dopo il', 'Vs. ordine 4500012345', 'SEGUE · ORDINE',
   'DA PRODURRE', 'RITIRA IL CLIENTE', 'SE DIVERSO, SCRIVI', 'PREPARATO DA', 'CONTROLLATO DA (2ª PERSONA)', 'Stampato il']) assert.ok(text.includes(c), `manca «${c}»`);
 assert.equal(text.replace(/−18 °C/g, '').match(/°C/g), null, 'nessuna temperatura da scrivere sulla carta');
 assert.ok(!/temperatura|Temp\./i.test(text));

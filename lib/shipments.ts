@@ -52,8 +52,23 @@ export function lastStopOf(state: Pick<State, 'orders'>, customerId: string): nu
   return best?.stop;
 }
 
-/** Una registrazione con quantità, con il giorno della partenza e il carico della prima registrazione dello stesso documento. */
-export type DepartedDoc = { doc: OrderDocument; day: string; load?: DispatchLoad; correction: boolean };
+/**
+ * Consegna non riuscita (giro 2, punto 2): failed sta sulla prima registrazione dell'uscita; con order vale anche per le
+ * correzioni della stessa uscita (stesso riferimento). Una consegna non riuscita non è mai una consegna fatta.
+ */
+export function isFailed(doc: Pick<OrderDocument, 'failed' | 'reference' | 'quantities'>, order?: Pick<Order, 'documents'>): boolean {
+  if (doc.failed) return true;
+  return Boolean(order?.documents.some(d => d.reference === doc.reference && d.quantities?.length && d.failed));
+}
+/** L'ordine ha almeno un'uscita la cui consegna non è riuscita (scheda: «Consegna non riuscita» in rosso). */
+export function orderFailed(order: Pick<Order, 'documents'>): boolean { return order.documents.some(d => d.quantities?.length && d.failed); }
+/** Uscite registrate la cui consegna non è ancora segnata come non riuscita (menu «Consegna non riuscita»). */
+export function exitsNotFailed(order: Pick<Order, 'documents'>): number[] {
+  return shipmentViews(order).filter(x => !order.documents.some(d => d.reference === x.reference && d.quantities?.length && d.failed)).map(x => x.n);
+}
+
+/** Una registrazione con quantità, con il giorno della partenza e il carico della prima registrazione dello stesso documento. failed: consegna non riuscita. */
+export type DepartedDoc = { doc: OrderDocument; day: string; load?: DispatchLoad; correction: boolean; failed: boolean };
 
 /**
  * Giorno di una partenza registrata (giro 1, punto 7, stessa regola per Calendario e Carichi): load.day, poi la data del
@@ -77,7 +92,7 @@ export function departedDocs(state: Pick<State, 'orders'>, order: Pick<Order, 'd
       const key = docSeriesKey(d.doc.kind, d.doc.date);
       for (const o of state.orders) { const x = o.documents.find(y => y.load && y.doc && y.doc.number === d.doc!.number && docSeriesKey(y.doc.kind, y.doc.date) === key); if (x) { load = x.load; break; } }
     }
-    out.push({ doc: d, day: shipmentDay(head ?? d), ...(load ? { load } : {}), correction: Boolean(head) });
+    out.push({ doc: d, day: shipmentDay(head ?? d), ...(load ? { load } : {}), correction: Boolean(head), failed: isFailed(head ?? d) || isFailed(d) });
   }
   return out;
 }

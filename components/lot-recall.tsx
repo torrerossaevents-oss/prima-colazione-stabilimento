@@ -10,7 +10,7 @@ import { CircleAlert, Download, Printer, Search, X } from 'lucide-react';
 import { todayRome, type State } from '../lib/domain';
 import {
   balanceText, dayText, fullTraceText, MOVE_KIND_NAMES, movesFromAudit, normalizeLotQuery, ORDER_STATUS_NAMES, recallCsv, recallCsvName, recallItemLine,
-  recallLimitsText, recallNoContactText, recallLot, recallPages, recallSearchLine, recallTempText, recallTitle, receivedThirdLine, RECALL_SECTIONS, RECALL_TRIAL_TEXT,
+  recallLimitsText, recallNoContactText, recallLot, recallPages, recallSearchLine, recallTempText, recallTitle, receivedThirdLine, receivedThirdText, RECALL_FAILED_TEXT, RECALL_SECTIONS, RECALL_TRIAL_TEXT,
   simulationText, stampText, timeText, vehicleText, type RecallBlock, type RecallItem, type RecallResult,
 } from '../lib/lot-recall';
 import { describeError, request } from '../lib/client-api';
@@ -46,7 +46,7 @@ function ItemTables({ item }: { item: RecallItem }) {
         <td>{x.customer}{x.customerCode ? ` (${x.customerCode})` : ''}{x.email && <small className="recall-sub">{x.email}</small>}</td>
         <td>{x.phone ? <a className="recall-phone" href={`tel:${x.phone.replace(/[^\d+]/g, '')}`}>{x.phone}</a> : <span className="recall-missing">non in anagrafica</span>}</td>
         <td>{x.destination || '—'}</td>
-        <td>{x.document}<small className="recall-sub">ordine {orderCode(x.orderId)} · uscita {x.n}{x.corrected ? ' · lotto corretto dopo la partenza' : ''}</small></td>
+        <td>{x.document}<small className="recall-sub">ordine {orderCode(x.orderId)} · uscita {x.n}{x.time ? ` · partito alle ${x.time}` : ''}{x.failed ? ` · ${RECALL_FAILED_TEXT}` : ''}{x.corrected ? ' · lotto corretto dopo la partenza' : ''}</small></td>
         <td>{dayText(x.date)}</td>
         <td className="num">{nf(x.cartons)}</td>
         <td>{vehicleText(x) || '—'}</td>
@@ -199,7 +199,7 @@ function PrintBlock({ block, job }: { block: RecallBlock; job: RecallPrintJob })
       <p>{recallSearchLine(job.result)}</p>
       <p className="recall-p-trace">{fullTraceText(job.result.fullTraceSince)}</p>
       {job.result.truncated && <p className="recall-p-trace">{recallLimitsText(job.result)}</p>}
-      {recallNoContactText(item) && <p className="recall-p-trace">{recallNoContactText(item)}</p>}
+      {block.item === 0 && recallNoContactText(job.result) && <p className="recall-p-trace">{recallNoContactText(job.result)}</p>}
       <div className="recall-p-balance"><span>CONTO DEL LOTTO</span><span>{t.equation}{item.balance.ok ? `: ${t.verdict}` : '.'}</span>{!item.balance.ok && <span>{t.verdict}.</span>}</div>
       <p className="recall-p-count">Giacenza contata in cella {counted === undefined ? <span className="recall-p-line"/> : nf(counted)} {item.unit} · differenza {diff === undefined ? <span className="recall-p-line"/> : `${signed(diff)} ${item.unit}`}</p>
     </div>;
@@ -216,7 +216,7 @@ function PrintBlock({ block, job }: { block: RecallBlock; job: RecallPrintJob })
       <Cell top={x.destination || '—'} bottom={x.document}/>
       <Cell top={dayText(x.date)} bottom={vehicleText(x) || '—'}/>
       <Cell top={nf(x.cartons)} bottom={typeof x.tempC === 'number' ? recallTempText(x.tempC) : hasTemp ? '—' : ''} className="num"/>
-      {receivedThirdLine(x) && <p className="recall-p-third">{[x.nc ? 'NON CONFORME' : '', x.corrected ? 'lotto corretto dopo la partenza' : '', x.email ?? ''].filter(Boolean).join(' · ')}</p>}
+      {receivedThirdLine(x) && <p className="recall-p-third">{receivedThirdText(x)}</p>}
     </div>;
   }
   if (block.kind === 'stock') {

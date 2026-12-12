@@ -55,6 +55,22 @@ async function readRow(db: D1Database): Promise<Row | null> {
 async function readReceipt(db: D1Database, id: string) {
   return db.prepare('SELECT id, digest, version FROM workspace_requests WHERE id = ? AND workspace_id = ?').bind(id, WORKSPACE_ID).first<Receipt>();
 }
+/**
+ * Collaudo giro 2 (punto 13): la stessa riga (versione, ora e ultima richiesta uguali) si legge, si aggiorna e si
+ * controlla una volta sola per isolato del Worker; le letture dopo riusano il risultato. Solo per le risposte di sola
+ * lettura (readWorkspace): commit rilegge e ricontrolla sempre la riga. Nessuno modifica lo stato restituito.
+ */
+const parsedCache = new WeakMap<D1Database, { key: string; payload: string; state: State }>();
+function parsedOnce(db: D1Database, row: Row | null): State {
+  if (!row) return parseState(null);
+  const key = `${row.version}|${row.updated_at ?? ''}|${row.last_request_id ?? ''}`;
+  const hit = parsedCache.get(db);
+  // Stessa chiave e stesso testo (il confronto di due stringhe uguali costa molto meno di parse + upgrade + validate).
+  if (hit && hit.key === key && hit.payload === row.payload) return hit.state;
+  const state = parseState(row.payload);
+  parsedCache.set(db, { key, payload: row.payload, state });
+  return state;
+}
 /** Parses, upgrades (idempotent, no balance change) and validates a stored state. */
 export function parseState(payload: string | null): State {
   const state = upgradeState(payload ? JSON.parse(payload) as State : initialState());
@@ -143,7 +159,7 @@ export async function abandonRequest(db: D1Database, id: string): Promise<{ comm
  */
 export async function readWorkspace(db: D1Database, options: { counts?: boolean } = {}) {
   const row = await readRow(db);
-  const state = parseState(row?.payload ?? null);
+  const state = parsedOnce(db, row);
   const recent = await auditPage(db, { limit: RECENT_AUDIT, legacy: state.audit, heads: true });
   return { state: { ...state, audit: [] }, version: row?.version ?? 0, recentAudit: recent.items, ...(options.counts === false ? {} : { archive: await archiveCounts(db) }), stateBytes: bytes(row?.payload ?? ''), stateMaxBytes: MAX_STATE_BYTES };
 }
@@ -171,7 +187,7 @@ export async function commit(db: D1Database, input: CommitInput): Promise<Commit
   for (let attempt = 0; attempt < (input.expectedVersion === null ? 3 : 1); attempt++) {
     const repeated = await readReceipt(db, input.requestId);
     if (repeated) {
-      if (repeated.digest === digest) return { ok: true, duplicate: true, ...(await readWorkspace(db)) };
+      if (repeated.digest === digest) return { ok: true, duplicate: true, ...(await readWorkspace(db, { counts: false })) };
       if (repeated.digest === ABANDONED) return { ok: false, status: 409, code: 'request-abandoned', error: 'Questa operazione era stata scartata: non è stata registrata. Inseriscila di nuovo se serve.' };
       return { ok: false, status: 409, code: 'event-id-reused', error: 'Identificativo operazione già utilizzato. Ricarica e riprova.' };
     }
@@ -181,7 +197,7 @@ export async function commit(db: D1Database, input: CommitInput): Promise<Commit
     const fresh = !stored_row;
     const row: Row = stored_row ?? { payload: JSON.stringify(initialState()), version: 0, last_request_id: null };
     if (input.expectedVersion !== null && row.version !== input.expectedVersion) {
-      return { ok: false, status: 409, error: 'Un altro dispositivo ha aggiornato i dati. Sono stati ricaricati: controlla e ripeti l’operazione.', ...(await readWorkspace(db)) };
+      return { ok: false, status: 409, error: 'Un altro dispositivo ha aggiornato i dati. Sono stati ricaricati: controlla e ripeti l’operazione.', ...(await readWorkspace(db, { counts: false })) };
     }
     // Strictly after the previous commit: operations saved within the same millisecond keep their order in the log.
     const previous = Date.parse(row.updated_at ?? '');
@@ -255,9 +271,9 @@ export async function commit(db: D1Database, input: CommitInput): Promise<Commit
     const results = await db.batch(statements);
     if (results[0].meta.changes !== 1) {
       const completed = await readReceipt(db, input.requestId);
-      if (completed) return completed.digest === digest ? { ok: true, duplicate: true, ...(await readWorkspace(db)) } : { ok: false, status: 409, code: 'event-id-reused', error: 'Identificativo operazione già utilizzato.' };
+      if (completed) return completed.digest === digest ? { ok: true, duplicate: true, ...(await readWorkspace(db, { counts: false })) } : { ok: false, status: 409, code: 'event-id-reused', error: 'Identificativo operazione già utilizzato.' };
       if (input.expectedVersion === null) continue;
-      return { ok: false, status: 409, error: 'Dati aggiornati da un altro dispositivo. Controlla le quantità e riprova.', ...(await readWorkspace(db)) };
+      return { ok: false, status: 409, error: 'Dati aggiornati da un altro dispositivo. Controlla le quantità e riprova.', ...(await readWorkspace(db, { counts: false })) };
     }
     if (results[1].meta.changes !== 1) throw new Error('Durable receipt was not committed');
     const recent = await auditPage(db, { limit: RECENT_AUDIT, heads: true });

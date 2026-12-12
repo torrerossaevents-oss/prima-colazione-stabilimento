@@ -25,8 +25,12 @@ export const STATUS_NAMES: Record<CalendarStatus, string> = { 'da-preparare': 'D
 export type CalendarFilters = { customer?: string; delivery?: 'noi' | 'ritira'; status?: CalendarStatus; gdo?: boolean };
 /** Una riga del giorno: un ordine da consegnare (attivo) o una partenza registrata quel giorno. */
 export type CalendarEntry = { order: Order; kind: 'consegna' | 'partito'; status: CalendarStatus; crt: number; pallets: number; vehicleId?: string; vehicleName?: string };
-/** toProduce: parte dei cartoni ancora da produrre; atpOff: mezzi attivi che quel giorno non partono (posti non contati). */
-export type CalendarTotals = { crt: number; pallets: number; vehicles: number; slotsUsed: number; slotsTotal: number; toProduce: number; atpOff: { name: string; why: 'scaduto' | 'da scrivere' }[] };
+/**
+ * toProduce: parte dei cartoni ancora da produrre; atpOff: mezzi attivi che quel giorno non partono (posti non contati).
+ * Giro 2 (punto 9): waitingCrt = cartoni degli ordini «aspetta tutto» del giorno (fuori dai carichi, «+ N CRT in attesa di
+ * produzione»); slotsUsed = pedane sui mezzi con l'ATP valido; slotsOff = pedane su mezzi che non partono; slotsUnassigned = da assegnare.
+ */
+export type CalendarTotals = { crt: number; pallets: number; vehicles: number; slotsUsed: number; slotsTotal: number; toProduce: number; atpOff: { name: string; why: 'scaduto' | 'da scrivere' }[]; waitingCrt: number; slotsOff: number; slotsUnassigned: number };
 export type CalendarDay = {
   day: string; received: Order[]; deliveries: CalendarEntry[]; counts: Record<CalendarStatus, number>; totals: CalendarTotals;
   holiday?: string; sunday: boolean; late: CalendarEntry[];
@@ -119,7 +123,9 @@ function shipmentsByDay(state: Source, order: Order): Map<string, { crt: number;
   const out = new Map<string, { crt: number; pallets: number; vehicleId?: string; vehicleName?: string }>();
   const lots = new Map(state.lots.map(l => [l.id, l])); const products = new Map(state.products.map(p => [p.id, p]));
   const seen = new Set<string>();
-  for (const { doc: d, day } of departedDocs(state, order)) {
+  for (const { doc: d, day, failed } of departedDocs(state, order)) {
+    // Giro 2 (punto 2): la consegna non riuscita non è una consegna: non conta né nei cartoni né nei posti.
+    if (failed) continue;
     const row = out.get(day) ?? { crt: 0, pallets: 0 };
     const items: PalletItem[] = [];
     for (const q of d.quantities) {
@@ -165,7 +171,7 @@ export function calendarDays(state: Source, from: string, to: string, today: str
       byDay.get(day)!.deliveries.push({ order, kind: 'consegna', status, ...load, ...(vehicleId ? { vehicleId, vehicleName: vehicleName(vehicleId) } : {}) });
     }
     if (filters.status && filters.status !== 'partito') continue;
-    if (!departedDocs(state, order).some(x => x.day >= from && x.day <= last)) continue;
+    if (!departedDocs(state, order).some(x => !x.failed && x.day >= from && x.day <= last)) continue;
     for (const [shipDay, row] of shipmentsByDay(state, order)) {
       const bucket = byDay.get(shipDay); if (!bucket) continue;
       bucket.deliveries.push({ order, kind: 'partito', status: 'partito', crt: row.crt, pallets: row.pallets, ...(row.vehicleId ? { vehicleId: row.vehicleId, vehicleName: row.vehicleName ?? vehicleName(row.vehicleId) } : {}) });
@@ -179,12 +185,20 @@ export function calendarDays(state: Source, from: string, to: string, today: str
     const slots = daySlots(state, day);
     // Senza filtri i numeri sono quelli di «Carichi del giorno» (una sola funzione: dayLoads); con i filtri le righe mostrate.
     const loads = !filtered && deliveries.length ? dayLoads(state as State, day, today) : undefined;
+    const valid = (v: { atp: string }) => v.atp !== 'expired' && v.atp !== 'missing';
+    const waitingCrt = loads ? loads.waiting.reduce((t, o) => t + activeLoad(state, o).crt, 0) : 0;
     const totals: CalendarTotals = loads
-      ? { crt: loads.totals.cartons, pallets: loads.totals.pallets, vehicles: loads.totals.vehicles, slotsUsed: [...loads.vehicles.flatMap(v => v.stops), ...loads.unassigned].reduce((t, x) => t + (x.counted ?? x.pallets), 0), slotsTotal: slots.total, toProduce: loads.totals.toProduce, atpOff: slots.off }
+      ? {
+        crt: loads.totals.cartons, pallets: loads.totals.pallets, vehicles: loads.totals.vehicles,
+        slotsUsed: loads.vehicles.filter(valid).reduce((t, v) => t + v.slotsUsed, 0), slotsTotal: slots.total,
+        toProduce: loads.totals.toProduce + loads.waiting.reduce((t, o) => t + (o.toProduce ?? []).reduce((a, x) => a + x.quantity, 0), 0), atpOff: slots.off,
+        waitingCrt, slotsOff: loads.vehicles.filter(v => !valid(v)).reduce((t, v) => t + v.slotsUsed, 0), slotsUnassigned: loads.unassigned.reduce((t, x) => t + (x.counted ?? x.pallets), 0),
+      }
       : {
         crt: deliveries.reduce((t, e) => t + e.crt, 0), pallets: deliveries.reduce((t, e) => t + e.pallets, 0), vehicles: vehicles.size,
         slotsUsed: deliveries.filter(e => e.order.delivery !== 'ritira').reduce((t, e) => t + e.pallets, 0), slotsTotal: slots.total,
         toProduce: deliveries.filter(e => e.kind === 'consegna').reduce((t, e) => t + (e.order.toProduce ?? []).reduce((a, x) => a + x.quantity, 0), 0), atpOff: slots.off,
+        waitingCrt: 0, slotsOff: 0, slotsUnassigned: 0,
       };
     const holiday = italianHoliday(day);
     return { day, received, deliveries, counts, totals, ...(holiday ? { holiday } : {}), sunday: isSunday(day), late: deliveries.filter(e => e.status === 'in-ritardo') };
@@ -223,7 +237,7 @@ export function calendarNote(state: Source, month: string, today: string): strin
   for (const o of state.orders) {
     const status = statusOf(o, today); if (!status) continue;
     if (status !== 'partito' && deliveryDayOf(o)?.startsWith(month)) count++;
-    const days = new Set(departedDocs(state, o).map(x => x.day));
+    const days = new Set(departedDocs(state, o).filter(x => !x.failed).map(x => x.day));
     for (const d of days) if (d.startsWith(month)) count++;
   }
   const none = undated(state).length;

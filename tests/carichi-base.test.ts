@@ -11,7 +11,7 @@ import { trialVat } from '../lib/trial.ts';
 
 let seq = 0;
 const NOW = '2026-12-10T09:00:00.000Z'; // 10:00 a Roma
-const act = (s: State, a: Action) => applyAction(s, a, { now: NOW, id: () => `id-${++seq}` });
+const act = (s: State, a: Action) => applyAction(s, a, { now: NOW, id: () => `id-${++seq}`, legacyDispatch: true });
 const VAT = trialVat('9000000077');
 
 const productInput = (extra: Record<string, unknown> = {}) => ({ code: 'PROVA-21', name: 'Cornetto PROVA', kind: 'finished' as const, unit: 'CRT', unitsPerBox: 1, minStock: 0, ...extra });

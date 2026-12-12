@@ -11,6 +11,7 @@ import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)('playwright');
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
+import { partiConDocumento } from './partenza-prova.mjs';
 
 const base = process.argv[2] || 'http://localhost:5173';
 const out = process.argv[3] || 'ui-smoke-output';
@@ -57,7 +58,7 @@ await order({ customer: 'Hotel Blu PROVA', delivery: 'noi', deliveryAddress: 'Vi
 s = await stateOf();
 const gone = s.orders.at(-1).id;
 await post({ type: 'order.prepare', orderId: gone });
-await post({ type: 'order.dispatch', orderId: gone, documentRef: 'DDT PROVA 1' });
+await partiConDocumento({ post, state: stateOf, orderId: gone, number: '901', date: romeToday, vehicleId: s.vehicles[0].id });
 await post({ type: 'order.prepare', orderId: s.orders[1].id });
 
 const browser = await chromium.launch();

@@ -11,7 +11,7 @@ import { rescheduleWarnings } from '../lib/calendar.ts';
 let seq = 0;
 const NOW = '2026-12-11T09:00:00.000Z'; // venerdì 11/12/2026, 10:00 a Roma
 const TODAY = '2026-12-11';
-const act = (s: State, a: Action) => applyAction(s, a, { now: NOW, id: () => `id-${++seq}` });
+const act = (s: State, a: Action) => applyAction(s, a, { now: NOW, id: () => `id-${++seq}`, legacyDispatch: true });
 const pid = (s: State, code: string) => s.products.find(p => p.code === code)!.id;
 
 /** 00123 con un lotto che scade il 14/12/2026 e uno lontano; un ordine consegnato da noi per sabato 12/12. */

@@ -67,4 +67,8 @@ export function emitted(s: State, orderIds: string[], number: string, pallets?: 
   s = send(s, orderIds, 'DDT', now);
   return issue(s, orderIds[0], number, date, now);
 }
-export const dispatch = (s: State, orderId: string, extra: Record<string, unknown> = {}, now = NOW) => act(s, { type: 'order.dispatch', orderId, ...extra } as Action, now);
+/**
+ * Partenza delle prove scritte prima del giro 2: con legacyDispatch, così «consegniamo noi» senza il carico e il riferimento
+ * libero restano provabili; le regole del giro 2 (punto 8) si provano con act (tests/carichi-giro2.test.ts).
+ */
+export const dispatch = (s: State, orderId: string, extra: Record<string, unknown> = {}, now = NOW) => applyAction(s, { type: 'order.dispatch', orderId, ...extra } as Action, { now, id: () => `${(++seq).toString(16).padStart(8, '0')}-prova`, legacyDispatch: true });

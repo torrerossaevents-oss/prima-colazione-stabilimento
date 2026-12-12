@@ -338,7 +338,9 @@ log('inventario iniziale da Excel: modello scaricato, anteprima con errore e lot
   assert.deepEqual([a.legalCap, b.secondaryCode, b.delivery, b.active], ['00184', '7', 'ritira', true]);
   await page.goto(base + '/#customers'); await page.getByRole('button', { name: 'Secondo cliente PROVA' }).waitFor();
   // Da completare (decisione di Teo del 02/12/2026): etichetta sulla riga e filtro con il numero; ai due manca qualcosa.
-  await page.locator('tr', { hasText: 'Secondo cliente PROVA' }).getByText('Da completare', { exact: true }).waitFor();
+  // Giro 2 (punto 17): un solo segno per riga che dice cosa manca («Da completare: …, recapito»).
+  await page.locator('tr', { hasText: 'Secondo cliente PROVA' }).locator('.customer-incomplete', { hasText: /^Da completare: / }).waitFor();
+  assert.equal(await page.locator('tr', { hasText: 'Secondo cliente PROVA' }).locator('.customer-incomplete').count(), 1, 'un solo segno «Da completare» per cliente');
   await page.getByRole('button', { name: /^Da completare\s*2$/ }).click();
   assert.equal(await page.locator('.customers-table tbody tr').count(), 2, 'il filtro mostra i due clienti da completare');
   await page.getByRole('button', { name: 'Modifica il cliente 9102' }).click();
@@ -435,7 +437,11 @@ log('anagrafica clienti: nuovo cliente con errore corretto senza perdere i dati,
   await page.getByRole('button', { name: 'Nuovo ordine' }).first().click();
   assert.equal(await d.getByRole('radio', { name: 'La consegniamo noi' }).count(), 0, 'consegna o ritiro solo dopo il cliente');
   await d.locator('.order-row select').first().selectOption({ index: 1 }); await d.getByLabel('Quantità da prenotare').fill('1');
-  await combo.fill('9001'); await combo.press('Enter');
+  // Giro 2, punto 11 (smoke a volte rosso): fuori dal campo e dentro di nuovo prima dei 150 ms della chiusura dell'elenco,
+  // poi Invio dopo quei 150 ms. Prima il timer chiudeva l'elenco e l'Invio non sceglieva il cliente; ora si annulla.
+  await combo.focus(); await d.getByLabel('Quantità da prenotare').focus(); await page.waitForTimeout(50);
+  await combo.fill('9001'); await page.waitForTimeout(200); await combo.press('Enter');
+  await d.locator('.customer-picked').getByText('9001/1 · Bar Centrale PROVA').waitFor({ timeout: 2000 });
   await d.getByRole('radio', { name: 'La consegniamo noi' }).check({ force: true });
   await d.getByRole('radio', { name: 'Bancone: Via Roma 1 (prova)' }).check({ force: true });
   const ordersBefore = (await trialState()).orders.length;
