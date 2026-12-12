@@ -1242,6 +1242,14 @@ fieldset.field > span { margin-bottom: 2px; }
 .line-alert.seen .line-alert-text { font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .line-alert-why { margin: 8px 0 2px 38px; font-size: 17px; line-height: 1.45; }
 .line-alert-status { margin: 0; font-size: 15px; line-height: 1.4; }
+/* Riquadro «Guarda l'applicatore» (G3-2) nella stessa section: azzurro come .ipad-alert.info, testo nero 400, nessun
+   pulsante. Prodotto e dati in grande (come il nome del prodotto sull'iPad e i dati della lavorazione sul PC); titolo e
+   rimedio grandi come il testo degli altri avvisi. */
+.line-alert.info { border-color: #c9d8f5; border-left-color: var(--info); background: var(--info-soft); }
+.line-alert.info .line-alert-row { align-items: flex-start; }
+.line-alert.info svg { color: var(--info); }
+.line-alert.info .line-alert-text { display: flex; flex-direction: column; gap: 4px; }
+.line-alert.info .line-alert-big { font-size: 28px; line-height: 1.2; }
 /* Pagina Linea: scelta dell'etichetta dalle cartelle di ZebraDesigner (28/11/2026). */
 .line-folders, .line-labels { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
 .line-folders .ipad-btn, .line-labels .ipad-btn { justify-content: flex-start; text-align: left; }
@@ -1269,6 +1277,7 @@ fieldset.field > span { margin-bottom: 2px; }
   .ipad-live { font-size: 22px; }
   .line-silent { font-size: 30px; padding: 18px 24px; }
   .line-alert-text { font-size: 30px; } .line-alert.seen .line-alert-text { font-size: 20px; } .line-alert-why { font-size: 22px; } .line-alert-status { font-size: 20px; }
+  .line-alert.info .line-alert-big { font-size: 40px; }
   .line-status-grid dt { font-size: 20px; } .line-status-grid dd { font-size: 36px; } .line-status-grid dd small { font-size: 20px; }
   .line-last-close h2 { font-size: 40px; } .line-last-product, .line-last-todo { font-size: 24px; } .line-load { font-size: 28px; }
 }
