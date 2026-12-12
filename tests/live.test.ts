@@ -213,6 +213,12 @@ test('versionReloadDue: ricarica quando cambia la versione, mai due insieme, mai
   assert.equal(due({ loadStartedAt: 1_050 }), 'no', 'anche se è fallita: si riparte dalla lettura /live dopo, niente giro stretto');
   assert.equal(due({ loading: true }), 'wait', 'una lettura completa partita prima è in volo: mai due insieme');
   assert.equal(due({ loading: true, rereading: true }), 'wait');
+  assert.equal(due({ loading: true, loadStartedAt: null }), 'wait', 'senza l’ora di partenza: si aspetta');
+  // Una lettura completa in volo da 15 s o più è ferma (corpo fermo a metà): non si aspetta più.
+  assert.equal(due({ loading: true, loadStartedAt: 400, now: 15_399 }), 'wait', 'in volo da meno di 15 s: si aspetta');
+  assert.equal(due({ loading: true, loadStartedAt: 400, now: 15_400 }), 'now', 'in volo da 15 s: ferma, non si aspetta più');
+  assert.equal(due({ loading: true, loadStartedAt: 400, now: 15_400, busy: true }), 'send', 'ferma, con un invio in corso: rimandata');
+  assert.equal(due({ loading: true, loadStartedAt: 400, now: 15_400, lastReloadAt: 10_000 }), 9_600, 'ferma, con una ricarica 5,4 s prima: aspetta i 15 s da quella');
   // Durante un invio: rimandata, poi sì.
   assert.equal(due({ busy: true }), 'send');
   assert.equal(due({ busy: false }), 'now');

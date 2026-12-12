@@ -1,14 +1,15 @@
 /**
  * G2-2: /api/workspace/live porta anche la versione dell'archivio (una riga senza payload, lib/server/version.ts) e la
  * versione del programma, così la pagina Linea rilegge tutto solo quando l'archivio cambia e una pagina vecchia se ne
- * accorge alla prima lettura. request() con il segnale di chi chiama (una lettura alla volta). Solo dati di prova.
+ * accorge alla prima lettura. request() con il segnale di chi chiama (una lettura alla volta) e jsonWithin() (anche il
+ * corpo entro il tempo massimo). Solo dati di prova.
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Action } from '../lib/domain.ts';
 import { APP_VERSION } from '../lib/app-version.ts';
 import { readVersionRow } from '../lib/server/version.ts';
-import { request, TimeoutError } from '../lib/client-api.ts';
+import { jsonWithin, request, TimeoutError } from '../lib/client-api.ts';
 import { loadRoute, setEnv, sqliteDb } from './helpers/d1.ts';
 
 type Route = { GET: (r: Request) => Promise<Response>; POST: (r: Request) => Promise<Response> };
@@ -117,4 +118,19 @@ test('request(): senza signal come prima (testo del tempo scaduto); con un abort
     const idle = new AbortController();
     await assert.rejects(request('/x', { signal: idle.signal }, 30), (e: unknown) => e instanceof TimeoutError);
   } finally { globalThis.fetch = realFetch; }
+});
+
+test('jsonWithin(): il corpo entro il tempo che resta; un corpo fermo a metà dà TimeoutError con il testo di request()', { timeout: 10_000 }, async () => {
+  const json = (text: string) => new Response(text, { status: 200, headers: { 'content-type': 'application/json' } });
+  assert.deepEqual(await jsonWithin(json('{"serverTime":"2026-12-12T08:00:00.000Z"}'), 1_000, 8_000), { serverTime: '2026-12-12T08:00:00.000Z' });
+  assert.equal(await jsonWithin(json('<!doctype html><title>Accesso</title>'), 1_000, 8_000), null, 'non JSON: null');
+  assert.equal(await jsonWithin(new Response(null, { status: 500 }), 1_000, 8_000), null, 'senza corpo: null');
+  // Corpo che comincia e non finisce mai (connessione ferma a metà): si ferma al tempo che resta, non dopo.
+  const stuck = () => new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('{"serverTime":')); } }), { status: 200, headers: { 'content-type': 'application/json' } });
+  const from = performance.now();
+  await assert.rejects(jsonWithin(stuck(), 50, 8_000), (e: unknown) => e instanceof TimeoutError && e.message === 'Nessuna risposta dal server entro 8 secondi.');
+  const took = performance.now() - from;
+  assert.ok(took >= 40 && took < 2_000, `fermata dopo ${Math.round(took)} ms (50 ms che restavano)`);
+  // Tempo già finito: TimeoutError subito, con lo stesso testo.
+  await assert.rejects(jsonWithin(stuck(), -100, 8_000), (e: unknown) => e instanceof TimeoutError && e.message === 'Nessuna risposta dal server entro 8 secondi.');
 });

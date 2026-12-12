@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { request, TimeoutError } from '../lib/client-api';
+import { jsonWithin, request, TimeoutError } from '../lib/client-api';
 import { LIVE_POLL_MS, type Live } from '../lib/live';
 
 export type LiveCount = {
@@ -24,6 +24,8 @@ export type LiveCount = {
 };
 
 type LiveBody = { live?: Live | null; serverTime?: unknown; version?: unknown; appVersion?: unknown; error?: unknown };
+/** Tempo massimo di una lettura, dalla partenza alla fine del corpo. */
+const LIVE_TIMEOUT_MS = 8_000;
 const EMPTY: LiveCount = { live: null, serverTime: null, receivedAt: null, version: null, appVersion: null, sentAt: null, failures: 0, lastError: null };
 
 /**
@@ -31,7 +33,8 @@ const EMPTY: LiveCount = { live: null, serverTime: null, receivedAt: null, versi
  * passato false. Una lettura alla volta (G2-2): la successiva si programma solo alla fine della precedente, con un solo
  * setTimeout; l'intervallo sta in un ref, e se si accorcia l'attesa in corso si riprogramma. Pagina nascosta: nessuna
  * richiesta; al ritorno una lettura subito, se non ce n'è già una in volo. Dopo un errore si aspetta l'intervallo normale.
- * Le letture fallite (eccezione, risposta non OK, non JSON o senza serverTime) lasciano i dati dell'ultima riuscita.
+ * Le letture fallite (eccezione, risposta non OK, non JSON o senza serverTime, nessuna risposta o corpo non finito entro
+ * 8 s) lasciano i dati dell'ultima riuscita.
  */
 export function useLiveCount(enabled: boolean, intervalMs: number = LIVE_POLL_MS): LiveCount {
   const [data, setData] = useState<LiveCount>(EMPTY);
@@ -60,9 +63,10 @@ export function useLiveCount(enabled: boolean, intervalMs: number = LIVE_POLL_MS
       const sentAt = performance.now();
       let next: LiveCount | null = null; let error: Error | null = null;
       try {
-        const res = await request('/api/workspace/live', { signal: own.signal }, 8_000);
-        let body: LiveBody | null = null;
-        try { const parsed: unknown = await res.json(); body = parsed && typeof parsed === 'object' ? parsed as LiveBody : null; } catch { body = null; }
+        const res = await request('/api/workspace/live', { signal: own.signal }, LIVE_TIMEOUT_MS);
+        // Anche il corpo entro gli 8 s: un corpo fermo a metà non deve fermare la catena (TimeoutError, testo di request()).
+        const parsed = await jsonWithin(res, sentAt + LIVE_TIMEOUT_MS - performance.now(), LIVE_TIMEOUT_MS);
+        const body = parsed && typeof parsed === 'object' ? parsed as LiveBody : null;
         if (res.ok && body && typeof body.serverTime === 'string') {
           next = { live: body.live ?? null, serverTime: body.serverTime, receivedAt: Date.now(), version: typeof body.version === 'number' && Number.isSafeInteger(body.version) ? body.version : null,
             appVersion: typeof body.appVersion === 'string' ? body.appVersion : null, sentAt, failures: 0, lastError: null };

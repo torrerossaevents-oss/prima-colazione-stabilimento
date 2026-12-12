@@ -523,7 +523,25 @@ await browser.close();
   const g2 = await chromium.launch();
   let ok10 = false;
   try {
-    const pg = await (await g2.newContext({ viewport: { width: 1180, height: 820 }, hasTouch: true })).newPage();
+    const ctx10 = await g2.newContext({ viewport: { width: 1180, height: 820 }, hasTouch: true });
+    // Corpo della /live fermo a metà, solo con window.__liveStall: la risposta vera arriva, ma la pagina riceve un corpo che
+    // comincia e non finisce mai (connessione ferma a metà). window.__liveStalled: ore (performance.now()) di quelle letture.
+    // Con window.__fullStallOnce la prossima lettura completa (GET /api/workspace) riceve un corpo che non finisce mai,
+    // senza passare dalla rete.
+    await ctx10.addInitScript(() => {
+      const real = window.fetch.bind(window);
+      const endless = head => new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode(head)); } }), { status: 200, headers: { 'content-type': 'application/json' } });
+      window.__liveStalled = [];
+      window.fetch = async (input, init) => {
+        const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, location.href);
+        if (window.__fullStallOnce && url.pathname === '/api/workspace' && String(init?.method || 'GET').toUpperCase() === 'GET') { window.__fullStallOnce = false; return endless('{"state":'); }
+        const res = await real(input, init);
+        if (!window.__liveStall || url.pathname !== '/api/workspace/live') return res;
+        window.__liveStalled.push(performance.now());
+        return endless('{"serverTime":');
+      };
+    });
+    const pg = await ctx10.newPage();
     const pgErrors = []; pg.on('pageerror', e => pgErrors.push(e.message)); pg.on('console', m => { if (m.type() === 'error') pgErrors.push(m.text()); });
     const iso = ms => new Date(ms).toISOString();
     const sleep = ms => pg.waitForTimeout(Math.max(0, ms));
@@ -549,7 +567,10 @@ await browser.close();
       if (m === '500') return route.fulfill({ status: 500, json: { error: 'Errore di prova del server.' } });
       if (m === 'muto') { held.push(route); return; } // nessuna risposta: la pagina la ferma da sola dopo 8 s
       if (m === 'lento') await new Promise(ok => setTimeout(ok, 5_000));
-      const res = await route.fetch(); const body = await res.json();
+      // Una sola nuova prova se il server di prova chiude la connessione mentre la si riusa (Node la chiude dopo 5 s ferma,
+      // proprio il ritardo di «lento»): la richiesta non era arrivata al server.
+      const res = await route.fetch().catch(e => { if (/socket hang up|ECONNRESET/.test(String(e?.message))) return route.fetch(); throw e; });
+      const body = await res.json();
       if (shape) { const now = Date.now() + shift; body.serverTime = iso(now); body.live = { lastSeenAt: iso(now - 1_000), at: iso(now - 1_000), plcReachable: true, sessionId: null, cartons: null, queueLength: 0, bridgeVersion: '1.4.6', printer: null, hookedAt: null, cartonsChangedAt: null, ...shape(now) }; }
       if (appVersion) body.appVersion = appVersion;
       Object.assign(served.at(-1), { version: body.version, appVersion: body.appVersion, sessionId: body.live?.sessionId ?? null });
@@ -642,6 +663,7 @@ await browser.close();
     for (const m of ['eccezione', 'html', '500', 'muto']) {
       const from = Date.now(); mode = m;
       await until(() => served.some(s => s.at >= from && s.mode === m), 5_000, `/live «${m}» dopo l’errore precedente: la catena va avanti`);
+      if (m === 'eccezione') { await sleep(1_000); assert.equal(await pg.locator('.ipad-alert[role=alert]').count(), 0, 'al primo errore nessun riquadro (dal secondo)'); }
       if (m === 'html') await errorBox('Archivio non raggiungibile: controlla la rete dell’iPad.').waitFor({ timeout: 3_000 });
       if (m === '500') {
         await errorBox('Errore di prova del server.').waitFor({ timeout: 3_000 });
@@ -660,6 +682,54 @@ await browser.close();
     for (const r of held) await r.abort().catch(() => {});
     assert.equal(maxInFlight, 1, `mai due /live in volo dopo gli errori (al massimo ${maxInFlight})`);
     log('errori di fila (eccezione, pagina HTML con 200, 500, /live senza risposta fermata dopo 8 s): la catena va avanti, mai due in volo; riquadro degli errori dal secondo, con «Chiudi avviso», via alla prima lettura riuscita');
+
+    // Corpo della /live fermo a metà: anche lì la lettura si ferma dopo 8 s e la catena va avanti (con una lettura alla
+    // volta un corpo che non finisce fermerebbe tutto). Il riquadro degli errori compare solo con due letture fallite di fila,
+    // quindi solo se la catena è andata avanti dopo la prima; resta alla terza (la X della serie di prima, chiusa con 3
+    // errori, non vale per questa) e sparisce alla prima lettura riuscita.
+    await until(() => inFlight === 0, 5_000, 'nessuna /live in volo');
+    await pg.evaluate(() => { window.__liveStall = true; });
+    const stallBox = errorBox('Nessuna risposta dal server entro 8 secondi.');
+    await stallBox.waitFor({ timeout: 30_000 });
+    await pg.waitForFunction(() => window.__liveStalled.length >= 3, null, { timeout: 15_000 });
+    await sleep(9_000);
+    assert.equal(await stallBox.count(), 1, 'riquadro ancora presente alla terza lettura ferma');
+    const stalls = await pg.evaluate(() => { window.__liveStall = false; return window.__liveStalled.slice(); });
+    const stallGaps = stalls.slice(1).map((t, i) => Math.round(t - stalls[i]));
+    assert.ok(stalls.length === 3 && stallGaps.every(g => g >= 7_800), `una lettura ferma alla volta, ognuna fermata dopo 8 s (${stallGaps.join(', ')} ms fra una e l’altra)`);
+    const unstuck = Date.now();
+    await until(() => okReadAfter(unstuck), 12_000, 'la catena riparte dopo il corpo fermo');
+    await pg.locator('.ipad-alert[role=alert]').waitFor({ state: 'detached', timeout: 3_000 });
+    assert.equal(maxInFlight, 1, `mai due /live in volo con il corpo fermo (al massimo ${maxInFlight})`);
+    log(`corpo della /live fermo a metà: ogni lettura fermata dopo 8 s e la catena va avanti (${stallGaps.join(', ')} ms fra una e l’altra); riquadro «Nessuna risposta dal server entro 8 secondi.» dalla seconda, ancora alla terza, via alla prima lettura riuscita`);
+
+    // D3: la lettura dei 2 minuti che scade durante un invio (qui «Cambia IDENT.», con il POST trattenuto) parte alla fine
+    //     dell'invio: non si fa durante l'invio e non si perde, anche con una lettura completa rimasta ferma a metà in volo
+    //     (partita con «Aggiorna» poco prima).
+    await Promise.all([pg.waitForResponse(r => isGet(r.request())), pg.getByRole('button', { name: 'Aggiorna' }).click()]);
+    const loadOkAt = Date.now(); // «Aggiorna» riuscito: i 2 minuti contano da qui
+    await until(() => okReadAfter(loadOkAt), 12_000, 'lettura /live con la versione dopo «Aggiorna»');
+    let releasePost = null;
+    const holdPost = async route => { if (route.request().method() !== 'POST') return route.fallback(); await new Promise(ok => { releasePost = ok; }); return route.fallback(); };
+    await pg.route('**/api/workspace', holdPost);
+    await sleep(loadOkAt + 110_000 - Date.now());
+    await pg.evaluate(() => { window.__fullStallOnce = true; });
+    await pg.getByRole('button', { name: 'Aggiorna' }).click();
+    await pg.waitForFunction(() => window.__fullStallOnce === false, null, { timeout: 3_000 });
+    await sleep(loadOkAt + 116_500 - Date.now());
+    await pg.getByRole('button', { name: 'Cambia IDENT.' }).click();
+    await pg.getByLabel('Nuovo IDENT.').fill('G22/2');
+    const sentIdent = Date.now(); await pg.getByRole('button', { name: 'Salva IDENT.' }).click();
+    await until(() => releasePost !== null, 3_000, 'invio di «Salva IDENT.» trattenuto');
+    assert.ok(Date.now() < loadOkAt + 119_500, 'invio partito prima della scadenza dei 2 minuti');
+    await sleep(loadOkAt + 124_000 - Date.now());
+    assert.equal(gets.filter(g => g >= sentIdent).length, 0, 'nessuna lettura completa durante l’invio, anche alla scadenza dei 2 minuti');
+    const released = Date.now(); releasePost();
+    await pg.locator('.ipad-facts').filter({ hasText: 'G22/2' }).waitFor({ timeout: 5_000 });
+    await until(() => gets.some(g => g >= released), 3_000, 'lettura dei 2 minuti alla fine dell’invio');
+    const deferred = gets.find(g => g >= released) - released;
+    await pg.unroute('**/api/workspace', holdPost);
+    log(`2 minuti scaduti durante un invio, con una lettura completa ferma a metà in volo (POST trattenuto da ${((sentIdent - loadOkAt) / 1000).toFixed(0)} a ${((released - loadOkAt) / 1000).toFixed(0)} s): nessuna lettura completa durante l’invio, una ${(deferred / 1000).toFixed(1)} s dopo la fine`);
 
     // Scheda nascosta: nessuna richiesta; al ritorno una /live subito.
     await until(() => inFlight === 0, 5_000, 'nessuna /live in volo');

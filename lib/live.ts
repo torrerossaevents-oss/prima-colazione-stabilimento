@@ -125,7 +125,9 @@ export type VersionReloadInput = {
  * - 'no': niente da ricaricare (versione uguale o non numerica, nessuno stato, oppure lettura /live partita prima
  *   dell'ultimo apply() o della partenza dell'ultima lettura completa, che la copre; se quella è fallita, la ricarica
  *   riparte con la lettura /live successiva, senza un giro stretto di ricariche);
- * - 'wait': c'è già una lettura completa in volo, partita prima: si ricontrolla alla sua fine (mai due insieme);
+ * - 'wait': c'è già una lettura completa in volo, partita prima e da meno di 15 s: si ricontrolla alla sua fine (mai due
+ *   insieme). Una lettura in volo da 15 s o più si considera ferma (corpo fermo a metà) e non si aspetta più, come non la
+ *   aspettava il giro dei 15 s;
  * - 'send': invio in corso, la ricarica è rimandata ma non persa;
  * - 'now': subito (la prima, dopo 15 s dalla precedente, o mentre l'avviso d'aggancio aspetta: D4, regola 5);
  * - un numero: fra quei ms, quando sono passati 15 s dalla ricarica precedente (ricarica finale per i cambi visti).
@@ -137,7 +139,7 @@ export function versionReloadDue(input: VersionReloadInput): 'no' | 'wait' | 'se
   if (input.sentAt === null) return 'no';
   const covered = Math.max(input.appliedAt ?? -Infinity, input.loadStartedAt ?? -Infinity);
   if (input.sentAt <= covered) return 'no';
-  if (input.loading) return 'wait';
+  if (input.loading && (input.loadStartedAt === null || input.now - input.loadStartedAt < LINE_RELOAD_GAP_MS)) return 'wait';
   if (input.busy) return 'send';
   if (input.lastReloadAt === null || input.rereading) return 'now';
   const left = input.lastReloadAt + LINE_RELOAD_GAP_MS - input.now;

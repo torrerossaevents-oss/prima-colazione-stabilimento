@@ -13,6 +13,8 @@ export const SENDING_GRACE_MS = 30_000;
 export class TimeoutError extends Error {}
 export class UncertainResponseError extends Error {}
 
+const timeoutText = (ms: number) => `Nessuna risposta dal server entro ${Math.round(ms / 1000)} secondi.`;
+
 /**
  * fetch con un tempo massimo: alla scadenza TimeoutError. Con init.signal (G2-2) chi chiama può fermare la richiesta:
  * l'abort ferma anche il controllo interno e arriva l'AbortError di fetch, non TimeoutError. Senza signal come prima.
@@ -26,9 +28,21 @@ export async function request(url: string, init: RequestInit = {}, timeoutMs = 1
   try { return await fetch(url, { cache: 'no-store', ...init, signal: controller.signal }); }
   catch (error) {
     if (outer?.aborted) throw error;
-    if (controller.signal.aborted) throw new TimeoutError(`Nessuna risposta dal server entro ${Math.round(timeoutMs / 1000)} secondi.`);
+    if (controller.signal.aborted) throw new TimeoutError(timeoutText(timeoutMs));
     throw error;
   } finally { clearTimeout(timer); outer?.removeEventListener('abort', stop); }
+}
+
+/**
+ * Corpo JSON di una risposta di request() entro `leftMs` (G2-2): request() aspetta al massimo l'arrivo della risposta, non
+ * la fine del corpo, e un corpo fermo a metà terrebbe ferma per sempre la lettura dopo. Alla scadenza TimeoutError con il
+ * testo di request() per `timeoutMs`; un corpo che non è JSON dà null. La lettura rimasta a metà si abbandona.
+ */
+export async function jsonWithin(res: Response, leftMs: number, timeoutMs: number): Promise<unknown> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new TimeoutError(timeoutText(timeoutMs))), Math.max(0, leftMs)); });
+  try { return await Promise.race([res.json().catch(() => null), late]); }
+  finally { clearTimeout(timer); }
 }
 
 /**

@@ -80,7 +80,10 @@ export default function LineApp() {
   // come prima: ogni 15 s. Mai una lettura completa automatica durante un invio.
   const versionSignal = useRef(false);
   const pendingLoad = useRef(false);
-  const autoLoad = useCallback(() => { if (busyNow.current) pendingLoad.current = true; else void load(); }, [load]);
+  // Lettura completa automatica (D3, D5): durante un invio si rimanda alla sua fine. Quella di D5 non parte se ce n'è già
+  // una in volo (quella in volo mostra o toglie gli errori); i 2 minuti e la lettura rimandata partono comunque, così una
+  // lettura completa rimasta ferma a metà non ferma le letture automatiche.
+  const autoLoad = useCallback((unlessLoading = false) => { if (busyNow.current) pendingLoad.current = true; else if (!unlessLoading || loadsFlying.current === 0) void load(); }, [load]);
   useEffect(() => {
     const first = setTimeout(() => { void load(); }, 0);
     const tick = setInterval(() => { if (document.visibilityState === 'visible' && !busyNow.current && !versionSignalOn(versionSignal)) void load(); }, 15_000);
@@ -88,7 +91,7 @@ export default function LineApp() {
     document.addEventListener('visibilitychange', visible);
     return () => { clearTimeout(first); clearInterval(tick); document.removeEventListener('visibilitychange', visible); };
   }, [load]);
-  useEffect(() => { if (!busy && pendingLoad.current) { pendingLoad.current = false; void load(); } }, [busy, load]);
+  useEffect(() => { if (!busy && pendingLoad.current) { pendingLoad.current = false; autoLoad(); } }, [busy, autoLoad]);
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(''), 4000); return () => clearTimeout(t); }, [toast]);
 
   /** Same protocol as the main app: expected version + stable id; an uncertain answer keeps the id for the retry. */
@@ -264,17 +267,20 @@ export default function LineApp() {
     if (typeof due === 'number') { const t = setTimeout(() => setReloadCheck(k => k + 1), due); return () => clearTimeout(t); }
   }, [polled.version, polled.sentAt, state, version, busy, rereading, reloadCheck, loadEnds, load]);
   // D3: con il segnale di versione, una lettura completa 2 minuti dopo l'ultima riuscita (senza segnale ci pensa il giro dei 15 s).
+  // Se scade durante un invio la lettura si rimanda alla fine dell'invio (autoLoad), non si perde; a pagina nascosta ci
+  // pensa la lettura al ritorno.
   useEffect(() => {
     if (!versionOn || lastOkLoad === null) return;
-    const t = setTimeout(() => { if (document.visibilityState === 'visible' && versionSignalOn(versionSignal)) autoLoad(); }, Math.max(0, lastOkLoad + LINE_FULL_RELOAD_MS - performance.now()));
+    const t = setTimeout(() => { if (document.visibilityState === 'visible') autoLoad(); }, Math.max(0, lastOkLoad + LINE_FULL_RELOAD_MS - performance.now()));
     return () => clearTimeout(t);
   }, [versionOn, lastOkLoad, autoLoad]);
   // D5: al primo errore di /live dopo una lettura riuscita, e alla prima lettura riuscita dopo gli errori, lettura completa
-  // (mostra o toglie gli errori di oggi); intanto il giro dei 15 s (il segnale di versione è spento).
+  // (mostra o toglie gli errori di oggi; se una è già in volo basta quella); intanto il giro dei 15 s (il segnale di
+  // versione è spento).
   const lastFailures = useRef(0);
   useEffect(() => {
     const prev = lastFailures.current; lastFailures.current = polled.failures;
-    if ((prev === 0 && polled.failures === 1 && polled.receivedAt != null) || (prev > 0 && polled.failures === 0)) autoLoad();
+    if ((prev === 0 && polled.failures === 1 && polled.receivedAt != null) || (prev > 0 && polled.failures === 0)) autoLoad(true);
   }, [polled.failures, polled.receivedAt, autoLoad]);
   // D6: pagina vecchia riconosciuta alla prima lettura di /live.
   useEffect(() => { if (pageOutdated(polled.appVersion)) queueMicrotask(() => setOutdated(true)); }, [polled.appVersion]);
@@ -288,8 +294,10 @@ export default function LineApp() {
   const bridgeWarning = absent && monoNow - absent.mono < START_WARNING_GRACE_MS ? (absent.warned ? silentWarning : '') : silentWarning;
   // D5: lettura completa riuscita ma /live fallita 2 o più volte di fila: nello stesso riquadro degli errori, con i testi di
   // oggi (describeError). Nasce dai dati e sparisce alla prima lettura /live riuscita; la X lo toglie fino all'errore dopo.
-  const [liveErrorHidden, setLiveErrorHidden] = useState<number | null>(null);
-  const liveError = loadOk && polled.failures >= 2 && polled.failures !== liveErrorHidden ? describeError(polled.lastError, 'Archivio non raggiungibile: controlla la rete dell’iPad.') : '';
+  // La X vale per quella serie di errori (since: arrivo dell'ultima lettura riuscita) e per quel numero di errori.
+  const [liveErrorHidden, setLiveErrorHidden] = useState<{ since: number | null; failures: number } | null>(null);
+  const liveErrorClosed = liveErrorHidden !== null && liveErrorHidden.since === polled.receivedAt && liveErrorHidden.failures === polled.failures;
+  const liveError = (devicesEnabled || deviceRun) && loadOk && polled.failures >= 2 && !liveErrorClosed ? describeError(polled.lastError, 'Archivio non raggiungibile: controlla la rete dell’iPad.') : '';
   const shownError = error || liveError;
   const [fullscreen, setFullscreen] = useState({ can: false, on: false });
   useEffect(() => {
@@ -314,7 +322,7 @@ export default function LineApp() {
     </div>
     <main className="ipad-main">
       {outdated && <div className="ipad-alert" role="alert"><CircleAlert size={22}/><span>Pagina non aggiornata: ricarica (F5). È uscita una versione nuova del gestionale: finché non ricarichi la pagina non si salva niente.</span><button className="ipad-btn" onClick={() => location.reload()}><RefreshCw size={20}/>Ricarica</button></div>}
-      {shownError && <div className="ipad-alert" role="alert"><CircleAlert size={22}/><span>{shownError}</span><button className="ipad-icon" aria-label="Chiudi avviso" onClick={() => { if (error) setError(''); else setLiveErrorHidden(polled.failures); }}><X size={20}/></button></div>}
+      {shownError && <div className="ipad-alert" role="alert"><CircleAlert size={22}/><span>{shownError}</span><button className="ipad-icon" aria-label="Chiudi avviso" onClick={() => { if (error) setError(''); else setLiveErrorHidden({ since: polled.receivedAt, failures: polled.failures }); }}><X size={20}/></button></div>}
       {uncertain && !shownError && <div className="ipad-alert amber" role="status"><CircleAlert size={22}/><span>Un’operazione è in attesa di conferma: se la ripeti non viene registrata due volte.</span></div>}
       {state && devicesEnabled && <BridgeStatusPanel status={bridgeStatus(liveData.live, liveData.serverTime, deviceRun ? current!.id : null)} loading={!liveData.serverTime} noRun={current ? 'Lavorazione manuale' : 'Nessuna lavorazione'} printer={liveData.live?.printer ?? null} due={current?.label ? labelJobDue(state, current.label, current) : null} serverTime={liveData.serverTime} live={liveData.live} startedAt={current?.startedAt ?? null} sensors={sensorCells(liveData.live, serverNow)} alertStatus={alertView.status}/>}
       {!state ? <p className="ipad-loading"><RefreshCw size={20} className="spin"/> Collegamento al gestionale…</p>
