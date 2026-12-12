@@ -525,20 +525,24 @@ await browser.close();
   try {
     const ctx10 = await g2.newContext({ viewport: { width: 1180, height: 820 }, hasTouch: true });
     // Corpo della /live fermo a metà, solo con window.__liveStall: la risposta vera arriva, ma la pagina riceve un corpo che
-    // comincia e non finisce mai (connessione ferma a metà). window.__liveStalled: ore (performance.now()) di quelle letture.
+    // comincia e non finisce mai (connessione ferma a metà). window.__liveStalled: ore (performance.now()) di quelle letture;
+    // window.__liveClosed: ore in cui la pagina le ha chiuse (abort del segnale della richiesta).
     // Con window.__fullStallOnce la prossima lettura completa (GET /api/workspace) riceve un corpo che non finisce mai,
     // senza passare dalla rete.
     await ctx10.addInitScript(() => {
       const real = window.fetch.bind(window);
-      const endless = head => new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode(head)); } }), { status: 200, headers: { 'content-type': 'application/json' } });
-      window.__liveStalled = [];
+      const endless = (head, signal) => new Response(new ReadableStream({ start(c) {
+        c.enqueue(new TextEncoder().encode(head));
+        signal?.addEventListener('abort', () => { window.__liveClosed.push(performance.now()); c.error(new DOMException('The operation was aborted.', 'AbortError')); });
+      } }), { status: 200, headers: { 'content-type': 'application/json' } });
+      window.__liveStalled = []; window.__liveClosed = [];
       window.fetch = async (input, init) => {
         const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, location.href);
         if (window.__fullStallOnce && url.pathname === '/api/workspace' && String(init?.method || 'GET').toUpperCase() === 'GET') { window.__fullStallOnce = false; return endless('{"state":'); }
         const res = await real(input, init);
         if (!window.__liveStall || url.pathname !== '/api/workspace/live') return res;
         window.__liveStalled.push(performance.now());
-        return endless('{"serverTime":');
+        return endless('{"serverTime":', init?.signal);
       };
     });
     const pg = await ctx10.newPage();
@@ -694,14 +698,16 @@ await browser.close();
     await pg.waitForFunction(() => window.__liveStalled.length >= 3, null, { timeout: 15_000 });
     await sleep(9_000);
     assert.equal(await stallBox.count(), 1, 'riquadro ancora presente alla terza lettura ferma');
-    const stalls = await pg.evaluate(() => { window.__liveStall = false; return window.__liveStalled.slice(); });
+    const [stalls, closed] = await pg.evaluate(() => { window.__liveStall = false; return [window.__liveStalled.slice(), window.__liveClosed.slice()]; });
     const stallGaps = stalls.slice(1).map((t, i) => Math.round(t - stalls[i]));
     assert.ok(stalls.length === 3 && stallGaps.every(g => g >= 7_800), `una lettura ferma alla volta, ognuna fermata dopo 8 s (${stallGaps.join(', ')} ms fra una e l’altra)`);
+    const closedAfter = closed.map((t, i) => Math.round(t - stalls[i]));
+    assert.ok(closed.length === stalls.length && closedAfter.every(d => d >= 7_000 && d <= 9_000), `ogni corpo fermo chiuso dalla pagina alla scadenza, nessuna richiesta lasciata aperta (${closedAfter.join(', ')} ms)`);
     const unstuck = Date.now();
     await until(() => okReadAfter(unstuck), 12_000, 'la catena riparte dopo il corpo fermo');
     await pg.locator('.ipad-alert[role=alert]').waitFor({ state: 'detached', timeout: 3_000 });
     assert.equal(maxInFlight, 1, `mai due /live in volo con il corpo fermo (al massimo ${maxInFlight})`);
-    log(`corpo della /live fermo a metà: ogni lettura fermata dopo 8 s e la catena va avanti (${stallGaps.join(', ')} ms fra una e l’altra); riquadro «Nessuna risposta dal server entro 8 secondi.» dalla seconda, ancora alla terza, via alla prima lettura riuscita`);
+    log(`corpo della /live fermo a metà: ogni lettura fermata e chiusa dopo 8 s e la catena va avanti (${stallGaps.join(', ')} ms fra una e l’altra, chiusa dopo ${closedAfter.join(', ')} ms); riquadro «Nessuna risposta dal server entro 8 secondi.» dalla seconda, ancora alla terza, via alla prima lettura riuscita`);
 
     // D3: la lettura dei 2 minuti che scade durante un invio (qui «Cambia IDENT.», con il POST trattenuto) parte alla fine
     //     dell'invio: non si fa durante l'invio e non si perde, anche con una lettura completa rimasta ferma a metà in volo
@@ -724,12 +730,49 @@ await browser.close();
     assert.ok(Date.now() < loadOkAt + 119_500, 'invio partito prima della scadenza dei 2 minuti');
     await sleep(loadOkAt + 124_000 - Date.now());
     assert.equal(gets.filter(g => g >= sentIdent).length, 0, 'nessuna lettura completa durante l’invio, anche alla scadenza dei 2 minuti');
+    // Anche la lettura rimandata resta ferma a metà (window.__fullStallOnce): quella dei 2 minuti riparte comunque 2 minuti
+    // dopo lo scatto del timer (4 minuti dopo «Aggiorna»), senza altre letture complete nel frattempo.
+    await pg.evaluate(() => { window.__fullStallOnce = true; });
     const released = Date.now(); releasePost();
     await pg.locator('.ipad-facts').filter({ hasText: 'G22/2' }).waitFor({ timeout: 5_000 });
-    await until(() => gets.some(g => g >= released), 3_000, 'lettura dei 2 minuti alla fine dell’invio');
-    const deferred = gets.find(g => g >= released) - released;
+    await pg.waitForFunction(() => window.__fullStallOnce === false, null, { timeout: 3_000 });
+    const deferred = Date.now() - released;
     await pg.unroute('**/api/workspace', holdPost);
-    log(`2 minuti scaduti durante un invio, con una lettura completa ferma a metà in volo (POST trattenuto da ${((sentIdent - loadOkAt) / 1000).toFixed(0)} a ${((released - loadOkAt) / 1000).toFixed(0)} s): nessuna lettura completa durante l’invio, una ${(deferred / 1000).toFixed(1)} s dopo la fine`);
+    await until(() => gets.some(g => g >= released), loadOkAt + 242_000 - Date.now(), 'lettura dei 2 minuti di nuovo 2 minuti dopo lo scatto, con quella rimandata ferma a metà');
+    const nextFull = gets.find(g => g >= released);
+    assert.ok(nextFull >= loadOkAt + 239_000, `nessuna lettura completa prima dei 4 minuti da «Aggiorna» (la prima a ${((nextFull - loadOkAt) / 1000).toFixed(1)} s)`);
+    log(`2 minuti scaduti durante un invio, con una lettura completa ferma a metà in volo (POST trattenuto da ${((sentIdent - loadOkAt) / 1000).toFixed(0)} a ${((released - loadOkAt) / 1000).toFixed(0)} s): nessuna lettura completa durante l’invio, una ${(deferred / 1000).toFixed(1)} s dopo la fine; rimasta ferma anche quella, la successiva a ${((nextFull - loadOkAt) / 1000).toFixed(1)} s da «Aggiorna»`);
+
+    // D2 con due letture complete ferme a metà in volo da più di 15 s e una appena finita (quella dei 2 minuti): un
+    // salvataggio da fuori si ricarica alla prima /live con la versione nuova, senza aspettare 15 s da quella finita.
+    await until(() => okReadAfter(nextFull), 5_000, '/live dopo la lettura dei 2 minuti');
+    const vD = (await api()).version; const savedD = Date.now();
+    await post({ type: 'product.add', product: { code: '00291', name: 'Articolo G2-2 PROVA 2', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
+    await until(() => okReadAfter(savedD, s => s.version === vD + 1), 6_000, '/live con la versione nuova');
+    const sawD = okReadAfter(savedD, s => s.version === vD + 1).at;
+    await until(() => gets.some(g => g >= sawD), 1_500, 'ricarica alla prima /live con la versione nuova, anche con letture complete ferme in volo');
+    const reloadD = gets.find(g => g >= sawD);
+    log(`salvataggio da fuori con letture complete ferme in volo: ricarica ${reloadD - sawD} ms dopo la /live con la versione nuova (${((reloadD - nextFull) / 1000).toFixed(1)} s dopo la lettura finita prima)`);
+
+    // D5 con le letture ferme in volo: al primo errore di /live la lettura completa parte subito (quelle ferme non contano).
+    // Poi, passati 15 s dalla ricarica qui sopra, un salvataggio da fuori durante gli errori: alla prima /live riuscita,
+    // con la versione nuova (D2 e D5 insieme), una sola lettura completa, mai due.
+    mode = 'eccezione'; const failFrom = Date.now();
+    await until(() => served.some(s => s.at >= failFrom && s.mode === 'eccezione'), 6_000, '/live con un errore');
+    const failedAt = served.find(s => s.at >= failFrom && s.mode === 'eccezione').at;
+    await until(() => gets.some(g => g >= failedAt), 1_500, 'al primo errore di /live lettura completa subito, anche con letture ferme in volo');
+    const onError = gets.find(g => g >= failedAt) - failedAt;
+    await sleep(reloadD + 16_000 - Date.now());
+    await post({ type: 'product.add', product: { code: '00292', name: 'Articolo G2-2 PROVA 3', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
+    const backFrom = Date.now(); mode = 'vero';
+    await until(() => okReadAfter(backFrom), 6_000, 'prima /live riuscita dopo gli errori');
+    const back = okReadAfter(backFrom).at;
+    await sleep(back + 2_000 - Date.now());
+    const burst = gets.filter(g => g >= back && g < back + 2_000);
+    assert.ok(burst.length >= 1, 'alla prima /live riuscita dopo gli errori una lettura completa');
+    assert.ok(burst.every((g, i) => i === 0 || g - burst[i - 1] >= 250), `alla prima /live riuscita dopo gli errori mai due letture complete insieme (${burst.map(g => g - back).join(', ')} ms)`);
+    await pg.locator('.ipad-alert[role=alert]').waitFor({ state: 'detached', timeout: 3_000 });
+    log(`errori di /live con letture complete ferme in volo: lettura completa ${onError} ms dopo il primo errore; alla prima /live riuscita (versione nuova) ${burst.length} lettura completa (${burst.map(g => g - back).join(', ')} ms), mai due insieme`);
 
     // Scheda nascosta: nessuna richiesta; al ritorno una /live subito.
     await until(() => inFlight === 0, 5_000, 'nessuna /live in volo');

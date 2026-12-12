@@ -42,6 +42,25 @@ export const LINE_FULL_RELOAD_MS = 120_000;
 /** Fra due ricariche per un cambio di versione: al massimo una ogni 15 s, con una ricarica finale per i cambi visti nel frattempo. */
 export const LINE_RELOAD_GAP_MS = 15_000;
 
+/**
+ * C'è una lettura completa in volo partita da meno di LINE_RELOAD_GAP_MS (G2-2, D2 e D5). Una in volo da più tempo si
+ * considera ferma (corpo fermo a metà): non si aspetta e non fa saltare le altre letture. startedAt: performance.now()
+ * della partenza di ogni lettura completa ancora in volo.
+ */
+export function freshLoadInFlight(startedAt: Iterable<number>, now: number): boolean {
+  for (const at of startedAt) if (now - at < LINE_RELOAD_GAP_MS) return true;
+  return false;
+}
+
+/**
+ * Ora (performance.now()) della lettura dei 2 minuti (G2-2, D3): 2 minuti dopo l'ultima lettura completa riuscita o, se
+ * è più tardi, dopo l'ultima volta che il timer è scattato. Così, se la lettura partita allo scatto resta ferma a metà (o
+ * se è saltata o rimandata), la successiva parte comunque 2 minuti dopo.
+ */
+export function fullReloadAt(lastOkLoad: number, lastFiredAt: number | null): number {
+  return Math.max(lastOkLoad, lastFiredAt ?? -Infinity) + LINE_FULL_RELOAD_MS;
+}
+
 /** Ora del server in ms, o null se il testo non è un'ora valida. */
 const serverMs = (value: string | null | undefined) => { const t = typeof value === 'string' ? Date.parse(value) : NaN; return Number.isFinite(t) ? t : null; };
 
@@ -109,7 +128,7 @@ export type VersionReloadInput = {
   appliedAt: number | null;
   /** performance.now() della partenza dell'ultima lettura completa (load()). */
   loadStartedAt: number | null;
-  /** Una lettura completa è in volo. */
+  /** Una lettura completa partita da meno di 15 s è in volo (freshLoadInFlight); una più vecchia è ferma e non conta. */
   loading: boolean;
   /** performance.now() dell'ultima ricarica partita per un cambio di versione; null = nessuna. */
   lastReloadAt: number | null;

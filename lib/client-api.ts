@@ -16,27 +16,30 @@ export class UncertainResponseError extends Error {}
 const timeoutText = (ms: number) => `Nessuna risposta dal server entro ${Math.round(ms / 1000)} secondi.`;
 
 /**
- * fetch con un tempo massimo: alla scadenza TimeoutError. Con init.signal (G2-2) chi chiama può fermare la richiesta:
- * l'abort ferma anche il controllo interno e arriva l'AbortError di fetch, non TimeoutError. Senza signal come prima.
+ * fetch con un tempo massimo fino all'arrivo della risposta: alla scadenza TimeoutError. Con init.signal (G2-2) chi chiama
+ * può fermare la richiesta: prima della risposta arriva l'AbortError di fetch, non TimeoutError; dopo la risposta il
+ * segnale resta collegato e l'abort chiude il corpo ancora in arrivo (jsonWithin). Senza signal come prima.
  */
 export async function request(url: string, init: RequestInit = {}, timeoutMs = 15_000): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const outer = init.signal ?? null;
   const stop = () => controller.abort();
-  if (outer) { if (outer.aborted) controller.abort(); else outer.addEventListener('abort', stop); }
+  if (outer) { if (outer.aborted) controller.abort(); else outer.addEventListener('abort', stop, { once: true }); }
   try { return await fetch(url, { cache: 'no-store', ...init, signal: controller.signal }); }
   catch (error) {
+    outer?.removeEventListener('abort', stop);
     if (outer?.aborted) throw error;
     if (controller.signal.aborted) throw new TimeoutError(timeoutText(timeoutMs));
     throw error;
-  } finally { clearTimeout(timer); outer?.removeEventListener('abort', stop); }
+  } finally { clearTimeout(timer); }
 }
 
 /**
  * Corpo JSON di una risposta di request() entro `leftMs` (G2-2): request() aspetta al massimo l'arrivo della risposta, non
  * la fine del corpo, e un corpo fermo a metà terrebbe ferma per sempre la lettura dopo. Alla scadenza TimeoutError con il
- * testo di request() per `timeoutMs`; un corpo che non è JSON dà null. La lettura rimasta a metà si abbandona.
+ * testo di request() per `timeoutMs`; un corpo che non è JSON dà null. Il corpo rimasto a metà lo chiude chi chiama, con
+ * l'abort del segnale dato a request() (useLiveCount lo fa alla fine di ogni lettura).
  */
 export async function jsonWithin(res: Response, leftMs: number, timeoutMs: number): Promise<unknown> {
   let timer: ReturnType<typeof setTimeout> | undefined;

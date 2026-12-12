@@ -7,7 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Action, State } from '../lib/domain.ts';
 import { loadRoute, setEnv, sqliteDb } from './helpers/d1.ts';
-import { bridgeStatus, liveChangeMark, liveMessage, linePollMs, liveView, startBridgeWarning, startWarningReady, versionReloadDue, LINE_ATTACH_POLL_MS, LINE_ATTACH_WINDOW_MS, LINE_FULL_RELOAD_MS, LINE_IDLE_POLL_MS, LINE_LIVE_POLL_MS, LINE_QUIET_MS, LINE_RELOAD_GAP_MS, LIVE_POLL_MS, LIVE_STALE_MS, START_SILENT_TEXT, START_WARNING_GRACE_MS } from '../lib/live.ts';
+import { bridgeStatus, freshLoadInFlight, fullReloadAt, liveChangeMark, liveMessage, linePollMs, liveView, startBridgeWarning, startWarningReady, versionReloadDue, LINE_ATTACH_POLL_MS, LINE_ATTACH_WINDOW_MS, LINE_FULL_RELOAD_MS, LINE_IDLE_POLL_MS, LINE_LIVE_POLL_MS, LINE_QUIET_MS, LINE_RELOAD_GAP_MS, LIVE_POLL_MS, LIVE_STALE_MS, START_SILENT_TEXT, START_WARNING_GRACE_MS } from '../lib/live.ts';
 
 type Route = { GET: (r: Request) => Promise<Response>; POST: (r: Request) => Promise<Response> };
 const origin = 'http://127.0.0.1';
@@ -196,6 +196,19 @@ test('linePollMs senza cartonsChangedAt: ripiego con la coppia lavorazione/carto
   // Senza ora del server la marca non cambia.
   assert.equal(liveChangeMark(mark, beat(0, 99), null), mark);
   assert.equal(liveChangeMark(mark, beat(0, 99), 'non è un’ora'), mark);
+});
+
+test('freshLoadInFlight e fullReloadAt: una lettura completa ferma a metà non ferma le altre (G2-2)', () => {
+  // D2 e D5: conta solo una lettura completa in volo da meno di 15 s; una più vecchia è ferma.
+  assert.equal(freshLoadInFlight([], 1_000), false, 'nessuna in volo');
+  assert.equal(freshLoadInFlight([400], 15_399), true, 'in volo da meno di 15 s');
+  assert.equal(freshLoadInFlight([400], 15_400), false, 'in volo da 15 s: ferma, non conta');
+  assert.equal(freshLoadInFlight([400, 30_000], 31_000), true, 'una ferma e una partita da 1 s: conta quella nuova');
+  assert.equal(freshLoadInFlight(new Map([[3, 400], [7, 2_000]]).values(), 60_000), false, 'solo letture ferme (dai valori di una Map, come la pagina)');
+  // D3: 2 minuti dopo l'ultima riuscita o, se è più tardi, dopo l'ultimo scatto del timer.
+  assert.equal(fullReloadAt(1_000, null), 1_000 + LINE_FULL_RELOAD_MS, '2 minuti dopo l’ultima lettura riuscita');
+  assert.equal(fullReloadAt(1_000, 121_000), 241_000, 'scattato e la lettura è rimasta ferma: di nuovo 2 minuti dopo lo scatto');
+  assert.equal(fullReloadAt(121_500, 121_000), 241_500, 'riuscita dopo lo scatto: 2 minuti dalla riuscita');
 });
 
 test('versionReloadDue: ricarica quando cambia la versione, mai due insieme, mai durante un invio', () => {

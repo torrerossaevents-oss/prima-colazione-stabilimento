@@ -110,13 +110,31 @@ test('request(): senza signal come prima (testo del tempo scaduto); con un abort
     const pending = request('/x', { signal: outer.signal }, 5_000);
     outer.abort();
     await assert.rejects(pending, (e: unknown) => e instanceof DOMException && e.name === 'AbortError' && !(e instanceof TimeoutError));
-    assert.equal(listeners, 0, 'listener tolto nel finally');
+    assert.equal(listeners, 0, 'fermata prima della risposta: listener tolto');
     // Segnale già fermato prima della chiamata: AbortError subito.
     const done = new AbortController(); done.abort();
     await assert.rejects(request('/x', { signal: done.signal }, 5_000), (e: unknown) => e instanceof DOMException && e.name === 'AbortError');
     // Con un segnale che non si ferma: la scadenza resta TimeoutError e il listener si toglie lo stesso.
     const idle = new AbortController();
     await assert.rejects(request('/x', { signal: idle.signal }, 30), (e: unknown) => e instanceof TimeoutError);
+    // Dopo la risposta il segnale di chi chiama resta collegato: l'abort ferma la richiesta e chiude il corpo ancora in
+    // arrivo (corpo fermo a metà). Il tempo massimo vale solo fino alla risposta.
+    let sent: AbortSignal | undefined;
+    globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+      sent = init?.signal ?? undefined;
+      return new Response(new ReadableStream({ start(c) {
+        c.enqueue(new TextEncoder().encode('{"serverTime":'));
+        init?.signal?.addEventListener('abort', () => c.error(new DOMException('The operation was aborted.', 'AbortError')));
+      } }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }) as typeof fetch;
+    const reading = new AbortController();
+    const res = await request('/x', { signal: reading.signal }, 30);
+    await new Promise(ok => setTimeout(ok, 80));
+    assert.equal(sent?.aborted, false, 'risposta arrivata: il tempo massimo non chiude il corpo');
+    const body = res.text();
+    reading.abort();
+    assert.equal(sent?.aborted, true, 'abort dopo la risposta: richiesta fermata');
+    await assert.rejects(body, (e: unknown) => e instanceof DOMException && e.name === 'AbortError', 'corpo fermo a metà chiuso');
   } finally { globalThis.fetch = realFetch; }
 });
 

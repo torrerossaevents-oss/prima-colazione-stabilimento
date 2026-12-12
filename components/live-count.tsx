@@ -74,6 +74,9 @@ export function useLiveCount(enabled: boolean, intervalMs: number = LIVE_POLL_MS
       } catch (e) {
         error = e instanceof TimeoutError || e instanceof TypeError ? e : null;
       } finally {
+        // Fine della lettura: la richiesta si chiude, anche con un corpo rimasto a metà (request() tiene collegato il
+        // segnale anche dopo la risposta); a lettura finita l'abort non cambia niente.
+        own.abort();
         if (flying === own) flying = null;
         if (!stopped) {
           const ok = next;

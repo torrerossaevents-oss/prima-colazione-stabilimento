@@ -17,7 +17,7 @@ import { APP_VERSION, pageOutdated, PAGE_OUTDATED_TEXT } from '../lib/app-versio
 import LabelPreview from './label-preview';
 import { useLiveCount } from './live-count';
 import { lastLineClose, type LineClose } from '../lib/line-close';
-import { bridgeStatus, liveChangeMark, liveMessage, linePollMs, liveView, startBridgeWarning, versionReloadDue, LINE_FULL_RELOAD_MS, LINE_IDLE_POLL_MS, LIVE_STALE_MS, START_WARNING_GRACE_MS, type BridgeStatus, type Live, type LiveChangeMark, type LivePrinter } from '../lib/live';
+import { bridgeStatus, freshLoadInFlight, fullReloadAt, liveChangeMark, liveMessage, linePollMs, liveView, startBridgeWarning, versionReloadDue, LINE_IDLE_POLL_MS, LIVE_STALE_MS, START_WARNING_GRACE_MS, type BridgeStatus, type Live, type LiveChangeMark, type LivePrinter } from '../lib/live';
 import { ALERT_LIMITS, lastCloseDetails, lineAlerts, manualCloseOf, sensorCells, serverNowOf, type LineAlert, type SensorCell } from '../lib/line-alerts';
 
 type Resp = { state: State; version: number; role?: Role; error?: string; duplicate?: boolean; devicesEnabled?: boolean; appVersion?: string };
@@ -50,7 +50,7 @@ export default function LineApp() {
   const appliedAt = useRef<number | null>(null);      // ultimo apply(): lettura completa o risposta di un invio
   const loadStartedAt = useRef<number | null>(null);  // partenza dell'ultima lettura completa
   const loadsStarted = useRef(0);                     // letture complete partite: la prima dopo un cambio del ponte (D4)
-  const loadsFlying = useRef(0);                      // letture complete in volo
+  const flyingSince = useRef(new Map<number, number>()); // letture complete in volo: numero → partenza (performance.now())
   const loadEnded = useRef(new Set<(seq: number) => void>()); // chi aspetta la fine di una lettura completa (D4)
   const [loadOk, setLoadOk] = useState(false);        // l'ultima lettura completa è riuscita (D3, D5)
   const [lastOkLoad, setLastOkLoad] = useState<number | null>(null); // performance.now() dell'ultima riuscita (D3)
@@ -62,7 +62,7 @@ export default function LineApp() {
     setState(data.state); setVersion(data.version); if (data.role) setRole(data.role); if (typeof data.devicesEnabled === 'boolean') setDevicesEnabled(data.devicesEnabled);
   };
   const load = useCallback(async () => {
-    const seq = ++loadsStarted.current; loadStartedAt.current = performance.now(); loadsFlying.current += 1;
+    const seq = ++loadsStarted.current; const startedAt = performance.now(); loadStartedAt.current = startedAt; flyingSince.current.set(seq, startedAt);
     try {
       const res = await request('/api/workspace'); const data = await readWorkspaceResponse<Resp>(res);
       if (!res.ok) throw new Error(data.error || 'Archivio non raggiungibile.');
@@ -73,7 +73,7 @@ export default function LineApp() {
         if (r.ok && body.committed) removePending(p.id); else setUncertain(true);
       }
     } catch (e) { setLoadOk(false); setError(describeError(e, 'Archivio non raggiungibile: controlla la rete dell’iPad.')); }
-    finally { loadsFlying.current -= 1; setLoadEnds(k => k + 1); for (const ended of [...loadEnded.current]) ended(seq); }
+    finally { flyingSince.current.delete(seq); setLoadEnds(k => k + 1); for (const ended of [...loadEnded.current]) ended(seq); }
   }, []);
   // Segnale di versione (D3): con /live attivo, l'ultima lettura /live riuscita con la versione, l'ultima lettura completa
   // riuscita e nessuna operazione incerta, la pagina rilegge tutto quando cambia la versione e ogni 2 minuti. Altrimenti
@@ -81,9 +81,9 @@ export default function LineApp() {
   const versionSignal = useRef(false);
   const pendingLoad = useRef(false);
   // Lettura completa automatica (D3, D5): durante un invio si rimanda alla sua fine. Quella di D5 non parte se ce n'è già
-  // una in volo (quella in volo mostra o toglie gli errori); i 2 minuti e la lettura rimandata partono comunque, così una
-  // lettura completa rimasta ferma a metà non ferma le letture automatiche.
-  const autoLoad = useCallback((unlessLoading = false) => { if (busyNow.current) pendingLoad.current = true; else if (!unlessLoading || loadsFlying.current === 0) void load(); }, [load]);
+  // una in volo da meno di 15 s (quella mostra o toglie gli errori); una in volo da più tempo è ferma a metà e non conta
+  // (freshLoadInFlight). I 2 minuti e la lettura rimandata partono comunque.
+  const autoLoad = useCallback((unlessLoading = false) => { if (busyNow.current) pendingLoad.current = true; else if (!unlessLoading || !freshLoadInFlight(flyingSince.current.values(), performance.now())) void load(); }, [load]);
   useEffect(() => {
     const first = setTimeout(() => { void load(); }, 0);
     const tick = setInterval(() => { if (document.visibilityState === 'visible' && !busyNow.current && !versionSignalOn(versionSignal)) void load(); }, 15_000);
@@ -261,22 +261,30 @@ export default function LineApp() {
   const [reloadCheck, setReloadCheck] = useState(0);
   useEffect(() => {
     if (document.visibilityState !== 'visible') return;
+    const now = performance.now();
     const due = versionReloadDue({ liveVersion: polled.version, sentAt: polled.sentAt, pageVersion: state ? version : null, appliedAt: appliedAt.current, loadStartedAt: loadStartedAt.current,
-      loading: loadsFlying.current > 0, lastReloadAt: lastVersionReload.current, busy, rereading, now: performance.now() });
+      loading: freshLoadInFlight(flyingSince.current.values(), now), lastReloadAt: lastVersionReload.current, busy, rereading, now });
     if (due === 'now') { lastVersionReload.current = performance.now(); void load(); return; }
     if (typeof due === 'number') { const t = setTimeout(() => setReloadCheck(k => k + 1), due); return () => clearTimeout(t); }
   }, [polled.version, polled.sentAt, state, version, busy, rereading, reloadCheck, loadEnds, load]);
   // D3: con il segnale di versione, una lettura completa 2 minuti dopo l'ultima riuscita (senza segnale ci pensa il giro dei 15 s).
   // Se scade durante un invio la lettura si rimanda alla fine dell'invio (autoLoad), non si perde; a pagina nascosta ci
-  // pensa la lettura al ritorno.
+  // pensa la lettura al ritorno. Il timer riparte anche da quando è scattato (fullReloadAt): se la lettura partita allora
+  // resta ferma a metà, la successiva parte comunque 2 minuti dopo.
+  const fullTimerAt = useRef<number | null>(null);
+  const [fullTimerRuns, setFullTimerRuns] = useState(0);
   useEffect(() => {
     if (!versionOn || lastOkLoad === null) return;
-    const t = setTimeout(() => { if (document.visibilityState === 'visible') autoLoad(); }, Math.max(0, lastOkLoad + LINE_FULL_RELOAD_MS - performance.now()));
+    const t = setTimeout(() => {
+      fullTimerAt.current = performance.now();
+      if (document.visibilityState === 'visible') autoLoad();
+      setFullTimerRuns(k => k + 1);
+    }, Math.max(0, fullReloadAt(lastOkLoad, fullTimerAt.current) - performance.now()));
     return () => clearTimeout(t);
-  }, [versionOn, lastOkLoad, autoLoad]);
+  }, [versionOn, lastOkLoad, autoLoad, fullTimerRuns]);
   // D5: al primo errore di /live dopo una lettura riuscita, e alla prima lettura riuscita dopo gli errori, lettura completa
-  // (mostra o toglie gli errori di oggi; se una è già in volo basta quella); intanto il giro dei 15 s (il segnale di
-  // versione è spento).
+  // (mostra o toglie gli errori di oggi; se una è già in volo da meno di 15 s basta quella); intanto il giro dei 15 s (il
+  // segnale di versione è spento).
   const lastFailures = useRef(0);
   useEffect(() => {
     const prev = lastFailures.current; lastFailures.current = polled.failures;
