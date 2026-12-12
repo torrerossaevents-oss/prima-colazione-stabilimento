@@ -9,7 +9,9 @@
  * per ogni ordine: dopo un'assegnazione nuova la scheda dell'ordine dice «Foglio superato: ristampa». Sul foglio del mezzo
  * «PEDANA n DI m» della pedana da ricontare si vede tutto anche con un cliente dal nome lungo. Ordini › «Stampa i cartelli
  * di oggi»: un cartello per pedana numerato da 1 a M per cliente (Market: 3), due uguali per A4 con «TAGLIA QUI», misure
- * e PDF in bianco e nero.
+ * e PDF in bianco e nero. Ricontrollo del giro 4: un nome dell'articolo più lungo di 3 righe finisce con «…»; Magazzino
+ * dice «1 area» al singolare; il cartello RESO esce solo dopo che il server ha accettato il reso (un DDT che il gestionale
+ * non conosce: niente cartello), con «Stampato il» a 12 pt.
  * Richiede Playwright con Chromium. Non fa parte di npm test.
  */
 import { createRequire } from 'node:module';
@@ -34,10 +36,11 @@ const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome', year: 
 
 // Dati PROVA: 9 articoli (pedana di base 9 × 6), 3 clienti con la consegna e uno che ritira, un mezzo, un lotto bloccato.
 let s;
-for (const [code, name] of [['00123', 'Cornetto vuoto PROVA'], ['00124', 'Cornetto albicocca PROVA'], ['00210', 'Plumcake PROVA'], ...Array.from({ length: 6 }, (_, i) => [`T0${i + 1}`, `Treccia PROVA ${i + 1}`])])
+const LONG_NAME = 'Treccia farcita PROVA con crema pasticcera alla vaniglia, gocce di cioccolato fondente, granella di nocciole tostate e glassa allo zucchero per la colazione';
+for (const [code, name] of [['00123', 'Cornetto vuoto PROVA'], ['00124', 'Cornetto albicocca PROVA'], ['00210', 'Plumcake PROVA'], ...Array.from({ length: 6 }, (_, i) => [`T0${i + 1}`, `Treccia PROVA ${i + 1}`]), ['00400', LONG_NAME]])
   s = await post({ type: 'product.add', product: { code, name, kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
 const prod = code => s.products.find(p => p.code === code);
-const lots = [['00123', '261204', '2027-12-04', 100], ['00123', '261205', '2027-12-05', 120], ['00124', '261206', '2027-12-06', 100], ['00210', '261207', '2027-12-07', 10], ['00123', '261101', '2027-11-01', 20]];
+const lots = [['00123', '261204', '2027-12-04', 100], ['00123', '261205', '2027-12-05', 120], ['00124', '261206', '2027-12-06', 100], ['00210', '261207', '2027-12-07', 10], ['00123', '261101', '2027-11-01', 20], ['00400', '261400', '2027-12-08', 10]];
 for (let i = 1; i <= 6; i++) for (const d of ['01', '02']) lots.push([`T0${i}`, `2611${d}`, `2027-11-${d}`, 30]);
 for (const [code, lot, expiry, quantity] of lots) s = await post({ type: 'lot.receive', lot: { productId: prod(code).id, code: lot, expiry, area: 'Cella PROVA', quantity } });
 const lotOf = (code, lot) => s.lots.find(l => l.code === lot && l.productId === prod(code).id).id;
@@ -60,7 +63,7 @@ const bar = await order('C0200', [{ lotId: lotOf('00123', '261205'), quantity: 1
 // GDO: 12 righe (6 articoli × 2 lotti) più una riga con il da produrre, con il rif. ordine del cliente: più pagine.
 const gdoLines = []; for (let i = 1; i <= 6; i++) for (const d of ['01', '02']) gdoLines.push({ lotId: lotOf(`T0${i}`, `2611${d}`), quantity: 30 });
 const gdo = await order('C0300', [...gdoLines, { productId: prod('00210').id, quantity: 30 }], { waitAll: false, customerRef: { number: '4500012345' } });
-const forno = await order('C0400', [{ lotId: lotOf('00124', '261206'), quantity: 54 }]);
+const forno = await order('C0400', [{ lotId: lotOf('00124', '261206'), quantity: 54 }, { lotId: lotOf('00400', '261400'), quantity: 5 }]);
 s = await post({ type: 'load.plan', day: today, entries: [{ orderId: market, vehicleId: van, stop: 1 }, { orderId: bar, vehicleId: van, stop: 2 }, { orderId: gdo, vehicleId: van, stop: 3 }] });
 s = await post({ type: 'order.prepare', orderId: bar });
 s = await post({ type: 'ts.send', groups: [{ orderIds: [bar], kind: 'DDT' }] });
@@ -147,6 +150,15 @@ const problems = await page.evaluate(() => {
 });
 assert.deepEqual(problems.bad, [], 'misure della stampa');
 log(`misure in stampa: pagine nella loro altezza con 3 mm liberi, niente sotto 14 pt, caselle ≥ 10 mm, colonne ${problems.cols} mm`);
+// Ricontrollo del giro 4: il nome di 156 caratteri non sta in 3 righe: si ferma alla terza con «…» (line-clamp), non sparisce.
+const longName = await page.evaluate(name => {
+  const el = [...document.querySelectorAll('.pick-print .load-name-cell')].find(e => e.textContent === name); if (!el) return null;
+  const st = getComputedStyle(el); const lines = el.clientHeight / parseFloat(st.lineHeight);
+  return { className: el.className, clamp: st.webkitLineClamp, display: st.display, cut: el.scrollHeight > el.clientHeight + 1, lines: Math.round(lines * 10) / 10 };
+}, LONG_NAME);
+await page.locator('.pick-print .load-name-cell', { hasText: 'Treccia farcita PROVA' }).locator('xpath=ancestor::*[contains(@class, "load-row")][1]').screenshot({ path: `${out}/nome-lungo-tre-righe.png` });
+assert.ok(longName && /\blines-3\b/.test(longName.className) && longName.clamp === '3' && longName.cut && longName.lines <= 3.05, `nome lungo: ${JSON.stringify(longName)}`);
+log(`nome dell'articolo di ${LONG_NAME.length} caratteri: 3 righe e poi «…» (${JSON.stringify(longName)})`);
 // Pedana da ricontare con il cliente dal nome più lungo possibile: il numero resta tutto visibile.
 const longRecount = await page.evaluate(() => {
   const who = document.querySelector('.vsheet-recount-who'); if (!who) return 'manca la pedana da ricontare';
@@ -258,6 +270,49 @@ const still = requests.slice(quiet).map(r => `${r.method} ${new URL(r.url).pathn
 assert.ok(still.every(k => k === 'GET /api/workspace'), `solo la rilettura di sempre: ${[...new Set(still)].join(', ')}`);
 assert.ok(still.length <= Math.ceil(STILL_MS / 15_000) + 1, `rilettura ogni 15 s, non di più: ${still.length}`);
 log(`pagina ferma ${STILL_MS / 1000} s: ${still.length} riletture GET /api/workspace, nessuna richiesta nuova`);
-assert.deepEqual(errors, []);
+// Ricontrollo del giro 4: Magazzino al singolare («1 area»).
+await page.goto(base + '/#inventory'); await page.getByRole('heading', { level: 1, name: 'Magazzino' }).waitFor();
+assert.match(await page.locator('.page-heading p').innerText(), /^10 articoli, \d+ lotti in giacenza, 1 area$/);
+log(`Magazzino: «${await page.locator('.page-heading p').innerText()}»`);
+
+// Ricontrollo del giro 4: il cartello RESO esce solo dopo che il server ha accettato il reso.
+await page.getByRole('tab', { name: /^Giacenze e lotti/ }).click();
+await page.evaluate(() => { window.__prints = 0; window.print = () => { window.__prints++; }; });
+async function fillReturn(reference) {
+  await page.getByRole('button', { name: 'Registra reso' }).click();
+  const dialog = page.getByRole('dialog'); await dialog.waitFor();
+  await dialog.locator('select[name=productId]').selectOption({ label: '00123 · Cornetto vuoto PROVA (CRT)' });
+  await dialog.locator('input[name=lotCode]').fill('261204');
+  await dialog.locator('input[name=expiry]').fill('2027-12-04');
+  await dialog.locator('input[name=quantity]').fill('4');
+  await dialog.locator('input[name=reference]').fill(reference);
+  await dialog.locator('textarea[name=reason]').fill('Cartoni schiacciati (prova)');
+  assert.equal(await dialog.getByLabel(/Stampa il cartello RESO appena il reso è registrato/).isChecked(), true, 'cartello scelto di partenza');
+  assert.equal(await dialog.getByRole('button', { name: 'Stampa il cartello RESO' }).count(), 0, 'niente cartello prima di salvare');
+  await dialog.getByRole('button', { name: 'Conferma e salva' }).click();
+  return dialog;
+}
+const refused = await fillReturn('Bar PROVA Rossi, DDT 320');
+await refused.getByText(/non risulta/).waitFor();
+await page.waitForTimeout(500);
+assert.equal(await page.evaluate(() => window.__prints), 0, 'reso rifiutato: nessun cartello');
+assert.equal(await page.locator('.pick-print[data-kind=return-sign]').count(), 0);
+await refused.getByRole('button', { name: 'Indietro' }).click();
+await fillReturn('Bar PROVA Rossi, rientro a voce (prova)');
+const sign = page.locator('.pick-print[data-kind=return-sign]');
+await sign.waitFor({ state: 'attached' });
+await page.waitForFunction(() => window.__prints === 1);
+const signText = await sign.innerText();
+for (const c of ['RESO – NON USARE', '261204', '4 CRT', 'Bar PROVA Rossi, rientro a voce (prova)', 'Cella PROVA', 'Stampato il']) assert.ok(signText.includes(c), `cartello RESO: manca «${c}»`);
+await page.setViewportSize({ width: 794, height: 1123 }); await page.emulateMedia({ media: 'print' });
+const stampPt = await page.locator('.return-sign-stamp').evaluate(el => parseFloat(getComputedStyle(el).fontSize) * 0.75);
+assert.ok(stampPt >= 12 - 0.01, `«Stampato il» del cartello a ${stampPt} pt`);
+await page.pdf({ path: `${out}/cartello-reso.pdf`, preferCSSPageSize: true, printBackground: false });
+await page.emulateMedia({ media: 'screen' }); await page.setViewportSize({ width: 1440, height: 900 });
+await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+await sign.waitFor({ state: 'detached' });
+log(`cartello RESO: niente con il DDT 320 rifiutato; dopo il reso accettato un solo cartello, «Stampato il» a ${stampPt} pt`);
+
+assert.deepEqual(errors.filter(e => !/status of 422/.test(e)), []);
 await browser.close();
 log('fatto');

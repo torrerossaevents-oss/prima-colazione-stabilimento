@@ -17,7 +17,7 @@ import { loadSheetRows, sheetsCount, stopPallets, type CarichiJob } from '../lib
 import { atpChip } from '../lib/vehicles-view';
 import {
   activeIdsOf, addOrders, applyDraft, cassone, checkItems, dayTitle, departedText, draftDirty, draftEntries, draftFromLoads, figureRule, loadsHeading, moveStop, nextStep,
-  orderDocLines, palletBreakdown, placeText, planChanges, setVehicle, stopDoc, stopStatusText, stopTone, type PlanDraft,
+  orderDocLines, orderIdsAt, palletBreakdown, placeText, planChanges, rebaseDraft, setVehicle, stopDoc, stopStatusText, stopTone, type PlanDraft,
 } from '../lib/loads-view';
 import { printedPlans } from './carichi-print';
 import EpalPanel from './epal-panel';
@@ -45,8 +45,11 @@ const dm = (day: string) => `${day.slice(8)}/${day.slice(5, 7)}`;
 const dmy = (day: string) => day.split('-').reverse().join('/');
 const CHIP: Record<ReturnType<typeof stopTone>, string> = { blue: 'blue', teal: 'green', amber: 'amber', red: 'red', gray: 'gray' };
 
-/** Bozza tenuta finché la pagina è aperta: cambiando vista la schermata si rimonta, la bozza non si perde. */
-type Kept = { day: string; trial: boolean; draft: PlanDraft; base: PlanDraft; version: number };
+/**
+ * Bozza tenuta finché la pagina è aperta: cambiando vista la schermata si rimonta, la bozza non si perde. touched: gli ordini
+ * su cui hai agito tu (frecce, altro mezzo, «Metti in questo giorno»); dopo un conflitto si salvano solo questi.
+ */
+type Kept = { day: string; trial: boolean; draft: PlanDraft; base: PlanDraft; version: number; touched: string[] };
 let kept: Kept | null = null;
 
 export default function LoadsPanel(props: Props) {
@@ -108,8 +111,8 @@ function LoadsDay({ state, today, day, can, isAdmin, disabled, busy, trial, vers
   const [saving, setSaving] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
-  function update(next: PlanDraft) { setEdit({ day, trial, draft: next, base: edit?.base ?? base, version: edit?.version ?? version }); }
-  function move(key: string, dir: 'prima' | 'dopo') { update(moveStop(draft, key, dir)); setMoved({ key, dir, nonce: Date.now() }); }
+  function update(next: PlanDraft, ids: string[]) { setEdit({ day, trial, draft: next, base: edit?.base ?? base, version: edit?.version ?? version, touched: [...new Set([...(edit?.touched ?? []), ...ids])] }); }
+  function move(key: string, dir: 'prima' | 'dopo') { update(moveStop(draft, key, dir), orderIdsAt(draft, key)); setMoved({ key, dir, nonce: Date.now() }); }
   // Dopo lo spostamento il cursore resta sulla freccia usata (o sull'altra, se la fermata è arrivata al bordo).
   useEffect(() => {
     if (!moved) return;
@@ -117,19 +120,16 @@ function LoadsDay({ state, today, day, can, isAdmin, disabled, busy, trial, vers
     const btn = card?.querySelector<HTMLButtonElement>(`[data-move="${moved.dir}"]`);
     (btn && !btn.disabled ? btn : card?.querySelector<HTMLButtonElement>('[data-move]:not(:disabled)'))?.focus();
   }, [moved]);
-  // Giro 4 (punto 9): cosa ha cambiato l'altra postazione dopo che hai cominciato (piano di adesso contro quello di partenza).
-  const byOther = conflict && edit ? planChanges(edit.base, base) : [];
+  // Giro 4 (punto 9): cosa ha spostato l'altra postazione dopo che hai cominciato (piano di adesso contro quello di partenza),
+  // senza chi è solo scivolato di posizione. Ricontrollo: il piano da salvare è quello di adesso con sopra solo i tuoi spostamenti.
+  const byOther = useMemo(() => conflict && edit ? planChanges(edit.base, base) : [], [conflict, edit, base]);
+  const rebased = useMemo(() => conflict && edit ? rebaseDraft(edit.base, edit.draft, base, edit.touched) : null, [conflict, edit, base]);
   const vehicleName = (id: string) => (state.vehicles ?? []).find(v => v.id === id)?.name;
   const customerOf = (id: string) => state.orders.find(o => o.id === id)?.customer ?? 'ordine';
   async function save() {
     if (!edit || saving) return;
-    let { entries, clear } = draftEntries(edit.draft, edit.base, state.orders);
-    if (byOther.length) {
-      // Con il piano cambiato da un'altra postazione si salvano solo i tuoi cambi: le sue fermate degli altri ordini restano.
-      const own = new Set(planChanges(edit.base, edit.draft).map(c => c.orderId));
-      entries = entries.filter(e => own.has(e.orderId)); clear = clear.filter(id => own.has(id));
-      if (!entries.length && !clear.length) { setEdit(null); return; }
-    }
+    // Con il piano cambiato da un'altra postazione si salvano solo i clienti spostati da te: gli altri restano dove li ha messi lei.
+    const { entries, clear } = rebased ? draftEntries(rebased.draft, base, state.orders) : draftEntries(edit.draft, edit.base, state.orders);
     if (!entries.length && !clear.length) { setEdit(null); return; }
     setSaving(true);
     const ok = await onAction({ type: 'load.plan', day, entries, ...(clear.length ? { clear } : {}) }, 'Piano di carico salvato');
@@ -164,7 +164,7 @@ function LoadsDay({ state, today, day, can, isAdmin, disabled, busy, trial, vers
     // Giro 2 (punto 5): un mezzo con l'ATP scaduto o da scrivere non parte: assegnarlo chiede conferma.
     const v = vehicleId ? (state.vehicles ?? []).find(x => x.id === vehicleId) : undefined; const st = v ? atpStatus(v, day) : undefined;
     if (v && (st === 'expired' || st === 'missing') && !window.confirm(`${v.name} non parte: ATP ${st === 'expired' ? 'scaduto' : 'da scrivere'}. Lo metti nel piano lo stesso? La merce non partirà con questo mezzo.`)) return;
-    update(setVehicle(draft, key, vehicleId));
+    update(setVehicle(draft, key, vehicleId), orderIdsAt(draft, key));
   }, vehicles: active, moved: moved?.key };
 
   return <div ref={rootRef} className={'loads-day' + (dirty ? ' has-draft' : '')}>
@@ -209,8 +209,8 @@ function LoadsDay({ state, today, day, can, isAdmin, disabled, busy, trial, vers
       </li>)}</ul>
     </section>}
 
-    {undated.length > 0 && <OrderList title={`Senza giorno (${undated.length})`} orders={undated} state={state} canPlace={editable} disabled={disabled || busy} onPlace={o => update(addOrders(draft, [o]))}/>}
-    {late.length > 0 && <OrderList title={`In ritardo, non partiti (${late.length})`} orders={late} state={state} canPlace={editable} disabled={disabled || busy} onPlace={o => update(addOrders(draft, [o]))} late/>}
+    {undated.length > 0 && <OrderList title={`Senza giorno (${undated.length})`} orders={undated} state={state} canPlace={editable} disabled={disabled || busy} onPlace={o => update(addOrders(draft, [o]), [o.id])}/>}
+    {late.length > 0 && <OrderList title={`In ritardo, non partiti (${late.length})`} orders={late} state={state} canPlace={editable} disabled={disabled || busy} onPlace={o => update(addOrders(draft, [o]), [o.id])} late/>}
 
     {!(state.vehicles ?? []).length && <div className="notice blue"><CircleAlert size={19} aria-hidden="true"/><div><p>Nessun mezzo salvato. Aggiungi targa, posti pedana e scadenza dell’ATP in Configurazione › Carichi e documenti.</p></div></div>}
     {!all.length ? <div className="empty-state loads-empty"><h3>Nessun carico per {dayTitle(day).split(' ')[0].toLocaleLowerCase('it')} {dm(day)}</h3><p>Qui compaiono gli ordini con questo giorno di carico o questa data consigliata.</p><button type="button" className="button secondary" onClick={() => onGoOrders('')}>Apri gli ordini</button></div>
@@ -228,7 +228,7 @@ function LoadsDay({ state, today, day, can, isAdmin, disabled, busy, trial, vers
 
     {(dirty || conflict) && <div className="loads-draftbar" role="region" aria-label="Piano di carico in bozza">
       {conflict && <div className="loads-conflict" role="alert"><p>Un’altra postazione ha cambiato il piano. Le tue modifiche restano qui; «Salva il piano» salva solo i clienti che hai spostato tu.</p>
-        {byOther.length > 0 && <ul className="loads-conflict-list">{byOther.slice(0, 8).map(c => <li key={c.orderId}>{customerOf(c.orderId)}: {placeText(c.from, vehicleName)} → {placeText(c.to, vehicleName)}</li>)}{byOther.length > 8 && <li>e altri {byOther.length - 8}</li>}</ul>}
+        {byOther.length > 0 && <ul className="loads-conflict-list">{byOther.slice(0, 8).map(c => <li key={c.orderId}>{customerOf(c.orderId)}: {placeText(c.from, vehicleName)} → {placeText(c.to, vehicleName)}{rebased?.both.includes(c.orderId) ? ' (l’avevi spostato anche tu: resta così)' : ''}</li>)}{byOther.length > 8 && <li>e altri {byOther.length - 8}</li>}</ul>}
       </div>}
       <p className="dirty-note" aria-live="polite">Piano di carico modificato, non ancora salvato.</p>
       <div className="loads-draft-actions">

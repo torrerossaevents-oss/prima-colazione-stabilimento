@@ -247,7 +247,7 @@ export function loadSheetPages(sheet: { blocks: { rows: unknown[] }[]; nc: strin
  * 55 mm), non più nella sola colonna CODICE (42 mm); sotto LOTTO resta il TMC. A 14 pt (il minimo della carta).
  */
 export const LOAD_NAME_MM = LOAD_COL.pedana + LOAD_COL.codice - PAD;
-/** Righe del nome a 14 pt nei 53 mm (stima prudente bigWidthMm): 1, 2 o 3; mai i puntini (giro 4). */
+/** Righe del nome a 14 pt nei 53 mm (stima prudente bigWidthMm): 1, 2 o 3. Un nome più lungo di 3 righe finisce con «…» (CSS line-clamp, ricontrollo del giro 4). */
 export function loadNameLines(name: string): 1 | 2 | 3 { return Math.min(3, Math.max(1, Math.ceil(bigWidthMm(name, 14) / LOAD_NAME_MM))) as 1 | 2 | 3; }
 /** Altezza della riga della scheda: 18 mm con il nome su una riga, 24 su due, 30 su tre. */
 export function loadRowMm(row: unknown): number {

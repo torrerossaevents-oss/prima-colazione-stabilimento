@@ -166,19 +166,72 @@ export function draftEntries(draft: PlanDraft, base: PlanDraft, orders: Order[])
   return { entries, clear };
 }
 
+/** Ordini della fermata che la schermata ha disegnato con questa chiave (quelli che un'azione sulla fermata sposta). */
+export const orderIdsAt = (draft: PlanDraft, key: string): string[] => [...(findStop(draft, key)?.orderIds ?? [])];
+
 /**
- * Giro 4 (punto 9): ordini che hanno cambiato mezzo, colonna o fermata fra due bozze (per esempio il piano letto quando si
- * è cominciato a modificare e quello salvato intanto da un'altra postazione). place: «Furgone PROVA 1 · fermata 2».
+ * Giro 4 (punto 9), ricontrollo: ordini spostati fra due bozze (per esempio il piano letto quando si è cominciato a
+ * modificare e quello salvato intanto da un'altra postazione): entrati o usciti dal giorno, su un'altra colonna (mezzo, da
+ * assegnare, ritiro) oppure, su un mezzo, in un ordine diverso rispetto a un altro cliente rimasto sullo stesso mezzo.
+ * Chi cambia solo numero perché un altro è uscito o entrato (scivolato) non è spostato. place: «Furgone PROVA 1 · fermata 2».
  */
 export type PlanChange = { orderId: string; from?: { vehicleId?: string; pickup?: true; position: number }; to?: { vehicleId?: string; pickup?: true; position: number } };
 export function planChanges(before: PlanDraft, after: PlanDraft): PlanChange[] {
   const where = (d: PlanDraft) => new Map(d.stops.flatMap(s => s.orderIds.map(id => [id, { ...(s.vehicleId ? { vehicleId: s.vehicleId } : {}), ...(s.pickup ? { pickup: true as const } : {}), position: s.position }] as const)));
   const a = where(before); const b = where(after); const out: PlanChange[] = [];
-  for (const id of new Set([...a.keys(), ...b.keys()])) {
+  const ids = [...new Set([...a.keys(), ...b.keys()])];
+  for (const id of ids) {
     const x = a.get(id); const y = b.get(id);
-    if (!x || !y || column(x) !== column(y) || (x.vehicleId && x.position !== y.position)) out.push({ orderId: id, ...(x ? { from: x } : {}), ...(y ? { to: y } : {}) });
+    let moved = !x || !y || column(x) !== column(y);
+    if (!moved && x!.vehicleId) {
+      // Sullo stesso mezzo: spostato se l'ordine rispetto a un altro cliente rimasto su quel mezzo è cambiato.
+      for (const other of ids) {
+        const ox = a.get(other); const oy = b.get(other);
+        if (other === id || !ox || !oy || column(ox) !== column(x!) || column(oy) !== column(y!)) continue;
+        if (Math.sign(x!.position - ox.position) !== Math.sign(y!.position - oy.position)) { moved = true; break; }
+      }
+    }
+    if (moved) out.push({ orderId: id, ...(x ? { from: x } : {}), ...(y ? { to: y } : {}) });
   }
   return out;
+}
+
+/**
+ * Ricontrollo del giro 4: il piano da salvare dopo un conflitto (409). Si parte dal piano di adesso (current, con i cambi
+ * dell'altra postazione) e ci si mettono sopra solo i clienti spostati da te: quelli toccati da una tua azione (touched:
+ * frecce, «Metti su un altro mezzo», «Metti in questo giorno») e davvero spostati rispetto al piano di partenza (start).
+ * Ognuno va nella colonna della tua bozza, subito dopo il cliente che lo precede nella tua bozza (se è ancora su quella
+ * colonna), altrimenti in testa. Gli altri clienti restano dove li ha messi l'altra postazione: cambia al massimo il numero
+ * della fermata, per fare posto ai tuoi. Un cliente spostato da tutte e due resta come l'ha messo l'altra (both).
+ */
+export function rebaseDraft(start: PlanDraft, mine: PlanDraft, current: PlanDraft, touched: Iterable<string>): { draft: PlanDraft; own: string[]; both: string[] } {
+  const minePlan = new Set(planChanges(start, mine).map(c => c.orderId));
+  const otherPlan = new Set(planChanges(start, current).map(c => c.orderId));
+  const candidates = [...new Set(touched)].filter(id => minePlan.has(id));
+  const both = candidates.filter(id => otherPlan.has(id)); const own = candidates.filter(id => !otherPlan.has(id));
+  if (!own.length) return { draft: current, own, both };
+  const ownSet = new Set(own);
+  // Colonne del piano di adesso senza i miei clienti, nell'ordine di consegna.
+  const cols = new Map<string, DraftStop[]>();
+  for (const s of [...current.stops].sort((a, b) => a.position - b.position)) {
+    const orderIds = s.orderIds.filter(id => !ownSet.has(id)); if (!orderIds.length) continue;
+    const list = cols.get(column(s)) ?? []; list.push({ ...s, orderIds }); cols.set(column(s), list);
+  }
+  const keys = new Set([...cols.values()].flat().map(s => s.key));
+  // I miei, nell'ordine della mia bozza; un cliente tolto dal giorno nella mia bozza resta fuori.
+  for (const s of [...mine.stops].sort((a, b) => a.position - b.position)) {
+    const mineHere = s.orderIds.filter(id => ownSet.has(id)); if (!mineHere.length) continue;
+    const list = cols.get(column(s)) ?? []; cols.set(column(s), list);
+    const same = list.find(x => x.stopKey === s.stopKey);
+    if (same) { same.orderIds = [...same.orderIds, ...mineHere]; continue; }
+    const before = mine.stops.filter(x => column(x) === column(s) && x.position < s.position).sort((a, b) => b.position - a.position);
+    let at = 0;
+    for (const p of before) { const i = list.findIndex(x => x.orderIds.some(id => p.orderIds.includes(id))); if (i >= 0) { at = i + 1; break; } }
+    let key = s.key; let k = 2; while (keys.has(key)) key = `${s.key}#${k++}`; keys.add(key);
+    list.splice(at, 0, { key, stopKey: s.stopKey, ...(s.vehicleId ? { vehicleId: s.vehicleId } : {}), ...(s.pickup ? { pickup: true as const } : {}), position: 0, orderIds: mineHere });
+  }
+  const stops = [...cols.values()].flatMap(list => list.map((s, i) => ({ ...s, position: i + 1 })));
+  return { draft: { day: current.day, stops }, own, both };
 }
 /** «Furgone PROVA 1 · fermata 2», «da assegnare», «ritira il cliente», «fuori dal giorno». */
 export function placeText(p: PlanChange['from'], vehicleName: (id: string) => string | undefined): string {

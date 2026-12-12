@@ -209,14 +209,20 @@ await page.locator('.loads-draftbar').waitFor({ state: 'detached' });
 await page.locator('.loads-checks').getByText('Piano cambiato dopo la stampa: ristampa il foglio del Furgone PROVA 1.').waitFor();
 log('stampa del carico con i fogli contati; «Piano cambiato dopo la stampa» dopo uno spostamento salvato');
 
-// 6. Conflitto: una seconda pagina salva prima; la bozza resta e compare l'avviso.
+// 6. Conflitto: una seconda pagina salva prima; la bozza resta e compare l'avviso. Ricontrollo del giro 4: sul Furgone 1 ci
+// sono Market 1, Bar 2, Forno 3; l'altra postazione mette il Bar sul Furgone 2 (il Forno scivola alla 2), io parto dal piano
+// vecchio e sposto Forno «prima» e Market «dopo». La barra elenca solo il Bar; «Salva il piano» manda solo Forno e Market.
+assert.deepEqual(await t1.locator('.stop-name').allInnerTexts(), ['Market Bianchi PROVA', 'Bar Rossi PROVA', 'Forno Verdi PROVA']);
+await t1.locator('.stop', { hasText: 'Forno Verdi PROVA' }).getByRole('button', { name: 'Consegna prima' }).click();
 await t1.locator('.stop', { hasText: 'Market Bianchi PROVA' }).getByRole('button', { name: 'Consegna dopo' }).click();
+assert.deepEqual(await t1.locator('.stop-name').allInnerTexts(), ['Forno Verdi PROVA', 'Market Bianchi PROVA', 'Bar Rossi PROVA']);
 const other = await browser.newPage({ viewport: { width: 1280, height: 900 }, locale: 'it-IT' });
 await other.goto(base + '/#loads');
 await other.getByRole('heading', { level: 1, name: 'Carichi' }).waitFor();
-const otherVan = other.locator('.loads-truck', { has: other.getByRole('heading', { name: 'Furgone PROVA 2' }) });
-await otherVan.locator('.stop', { hasText: 'Hotel Blu PROVA' }).locator('summary', { hasText: 'Altro' }).click();
-await otherVan.getByLabel('Metti su un altro mezzo').selectOption({ label: 'Furgone PROVA 1 · PROVA01' });
+const otherVan = other.locator('.loads-truck', { has: other.getByRole('heading', { name: 'Furgone PROVA 1' }) });
+const otherBar = otherVan.locator('.stop', { hasText: 'Bar Rossi PROVA' });
+await otherBar.locator('summary', { hasText: 'Altro' }).click();
+await otherBar.getByLabel('Metti su un altro mezzo').selectOption({ label: 'Furgone PROVA 2 · PROVA02' });
 await other.getByRole('button', { name: 'Salva il piano' }).click();
 await other.locator('.loads-draftbar').waitFor({ state: 'detached' });
 await other.close();
@@ -224,24 +230,42 @@ await page.getByRole('button', { name: 'Aggiorna dati' }).click().catch(() => pa
 await page.locator('.loads-conflict').getByText('Un’altra postazione ha cambiato il piano. Le tue modifiche restano qui; «Salva il piano» salva solo i clienti che hai spostato tu.').waitFor({ timeout: 20_000 });
 // Giro 4 (punto 9): la barra dice chi ha cambiato l'altra postazione, da dove a dove.
 const changed = await page.locator('.loads-conflict-list li').allInnerTexts();
-assert.equal(changed.length, 1, 'solo il cliente spostato dall’altra postazione: ' + changed.join(' | '));
-assert.match(changed[0], /^Hotel Blu PROVA: Furgone PROVA 2 · fermata \d+ → Furgone PROVA 1 · fermata \d+$/);
+assert.equal(changed.length, 1, 'solo il cliente spostato dall’altra postazione, non il Forno scivolato: ' + changed.join(' | '));
+assert.equal(changed[0], 'Bar Rossi PROVA: Furgone PROVA 1 · fermata 2 → Furgone PROVA 2 · fermata 2');
 assert.equal(await page.locator('.loads-draftbar').getByText('Piano di carico modificato, non ancora salvato.').count(), 1, 'la bozza resta');
 await typography('.loads', 'conflitto 1440');
 await shot('carichi-conflitto-1440');
+const beforeConflictSave = posts.length;
+await page.getByRole('button', { name: 'Salva il piano' }).click();
+await page.locator('.loads-draftbar').waitFor({ state: 'detached' });
+const conflictPosts = posts.slice(beforeConflictSave);
+assert.deepEqual(conflictPosts.map(a => a.type), ['load.plan'], 'una sola POST');
+assert.deepEqual(conflictPosts[0].entries.map(e => [e.orderId, e.vehicleId, e.stop]).sort(), [[id('9101'), van1, 2], [id('9103'), van1, 1]].sort(), 'solo Forno e Market, il Bar no');
+s = await stateOf();
+assert.deepEqual([planOf('9103').stop, planOf('9101').stop], [1, 2], 'Furgone 1: Forno, poi Market');
+assert.deepEqual([planOf('9102').vehicleId, planOf('9102').stop], [van2, 2], 'il Bar resta sul Furgone 2, dove l’ha messo l’altra postazione');
+assert.deepEqual(await t1.locator('.stop-name').allInnerTexts(), ['Forno Verdi PROVA', 'Market Bianchi PROVA']);
+log('conflitto: avviso con il solo cliente spostato dall’altra postazione; «Salva il piano» salva solo i miei, il suo spostamento resta');
+
+// 6b. «Ricarica il piano» lascia la bozza e riprende il piano dell'archivio.
+await t1.locator('.stop', { hasText: 'Market Bianchi PROVA' }).getByRole('button', { name: 'Consegna prima' }).click();
+await post({ type: 'load.plan', day: romeToday, entries: [{ orderId: id('9104'), vehicleId: van2, stop: 3 }] });
+await page.getByRole('button', { name: 'Aggiorna dati' }).click().catch(() => page.evaluate(() => window.dispatchEvent(new Event('online'))));
+await page.locator('.loads-conflict').waitFor({ timeout: 20_000 });
 await page.getByRole('button', { name: 'Ricarica il piano' }).click();
 await page.locator('.loads-draftbar').waitFor({ state: 'detached' });
-log('conflitto: avviso, bozza conservata finché non si ricarica il piano');
+assert.deepEqual(await t1.locator('.stop-name').allInnerTexts(), ['Forno Verdi PROVA', 'Market Bianchi PROVA']);
+log('conflitto: «Ricarica il piano» lascia la bozza e mostra il piano dell’archivio');
 
 // 7. Documento emesso: «Registra la partenza» solo allora; il laboratorio non vede «Passa a TeamSystem» (lo dice la prova di lib).
 s = await stateOf();
 await post({ type: 'ts.send', groups: [{ orderIds: [id('9102')], kind: 'DDT' }] });
 await page.reload(); await page.getByRole('heading', { level: 1, name: 'Carichi' }).waitFor();
-assert.match(await truck('Furgone PROVA 1').locator('.stop', { hasText: 'Bar Rossi PROVA' }).innerText(), /In TeamSystem/);
+assert.match(await truck('Furgone PROVA 2').locator('.stop', { hasText: 'Bar Rossi PROVA' }).innerText(), /In TeamSystem/);
 s = await stateOf();
 await post({ type: 'ts.issue', entries: [{ ref: s.orders.find(o => o.id === id('9102')).ts.ref, number: '128', date: romeToday }], source: 'mano' });
 await page.reload(); await page.getByRole('heading', { level: 1, name: 'Carichi' }).waitFor();
-const emitted = truck('Furgone PROVA 1').locator('.stop', { hasText: 'Bar Rossi PROVA' });
+const emitted = truck('Furgone PROVA 2').locator('.stop', { hasText: 'Bar Rossi PROVA' });
 assert.match(await emitted.innerText(), /Documento emesso · DDT 128/);
 assert.deepEqual(await emitted.locator('.button.primary').allInnerTexts(), ['Registra la partenza']);
 await emitted.getByRole('button', { name: 'Registra la partenza' }).click();

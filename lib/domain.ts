@@ -25,12 +25,18 @@ const RETURN_LOCKED='È un reso in quarantena: se è buono serve «Esito del res
  */
 const DOC_WORD=String.raw`\b(D\.?D\.?T|bolla|FT|FA|fatt(?:ura)?)(\.?(?:\s+accompagnatoria)?\s*(?:[-/]\s*)?(?:(?:nr|numero|num|n)\.?\s*|n°\s*)?)`;
 export const RETURN_DOC_REF=new RegExp(DOC_WORD+String.raw`(\d+(?:\/[A-Za-z0-9]+)?)(?![A-Za-z0-9])(?:\s+del\s+\d{1,2}\/\d{1,2}\/(\d{4}))?`,'i');
-/** «fa 2», «ft 3» in minuscolo e senza separatore: parole comuni, non documenti (giro 4, collaudo D3). */
-const casualDocWord=(word:string,sep:string)=>/^f[at]$/i.test(word)&&word!==word.toUpperCase()&&!/[./\-]|n/i.test(sep);
+/**
+ * «fa 2», «ft 3» in minuscolo e senza separatore: parole comuni, non documenti (giro 4, collaudo D3). Ricontrollo del giro 4:
+ * subito dopo «reso», «resa», «rientro» o «rif.» sono la fattura («reso fa 152»), se dopo il numero non c'è una quantità
+ * («reso fa 2 CRT» resta una frase).
+ */
+const casualDocWord=(word:string,sep:string,before='',after='')=>/^f[at]$/i.test(word)&&word!==word.toUpperCase()&&!/[./\-]|n/i.test(sep)
+ &&!(/(?:^|[^\p{L}])(?:res[oaie]|rientr[oaie]|rientrat[oaie]|rif\.?|riferimento)\s*$/iu.test(before)&&!/^\s*(?:crt|cartoni|cartone|pedane|pedana|pz|pezzi|colli|kg|casse)(?![\p{L}])/iu.test(after));
+const casualMatch=(m:RegExpMatchArray)=>casualDocWord(m[1],m[2],m.input!.slice(0,m.index),m.input!.slice(m.index!+m[0].length));
 /** Documento nominato in un riferimento: tipo, numero come lo normalizza normalizeDocNumber e anno, se scritto. */
 export function refDoc(reference:string):{kind:DocKind;number:string;year?:string}|undefined{
  for(const m of reference.matchAll(new RegExp(RETURN_DOC_REF.source,'gi'))){
-  if(casualDocWord(m[1],m[2]))continue;
+  if(casualMatch(m))continue;
   const number=normalizeDocNumber(m[3]);if(!number)continue;
   const year=m[4]??/^\d+\/(\d{4})$/.exec(m[3])?.[1];
   return {kind:/^(d|b)/i.test(m[1])?'DDT':'FA',number,...(year?{year}:{})};
@@ -40,7 +46,7 @@ export function refDoc(reference:string):{kind:DocKind;number:string;year?:strin
 /** Un documento con lettere attaccate alle cifre («DDT 3O2»): il testo da mostrare, altrimenti undefined (giro 4). */
 export function docRefTypo(reference:string):string|undefined{
  for(const m of reference.matchAll(new RegExp(DOC_WORD+String.raw`(\d[0-9A-Za-z]*(?:\/[A-Za-z0-9]+)?)`,'gi'))){
-  if(casualDocWord(m[1],m[2]))continue;
+  if(casualMatch(m))continue;
   if(!/^\d+(?:\/[A-Za-z0-9]+)?$/.test(m[3]))return m[0].trim();
  }
  return undefined;
