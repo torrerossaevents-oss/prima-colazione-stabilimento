@@ -292,6 +292,41 @@ await t1.locator('.stop-name', { hasText: 'Forno Verdi PROVA' }).waitFor({ timeo
 assert.deepEqual(await t1.locator('.stop-name').allInnerTexts(), ['Market Bianchi PROVA', 'Forno Verdi PROVA']);
 log('conflitto con il mio cliente cambiato dall’altra: «Niente da salvare: … li ha già cambiati l’altra postazione.», nessuna POST');
 
+// 6e. Giro 8 (caso C1): sul Furgone 1 Market, Bar, Forno, Hotel. Io porto il Bar giù (Market, Forno, Bar, Hotel) e poi il
+// Market sul Furgone 2: il Bar torna al numero 2, ma dopo il Forno. L'altra postazione manda l'Hotel sul Furgone 2. Dopo
+// «Salva il piano» il Furgone 1 è Forno 1, Bar 2 (prima si salvava Bar 1, Forno 2 e il mio scambio si perdeva in silenzio).
+s = await stateOf();
+const keep6e = ['9101', '9102', '9103', '9104'].map(code => ({ orderId: id(code), ...(planOf(code)?.vehicleId ? { vehicleId: planOf(code).vehicleId } : {}), ...(planOf(code)?.stop ? { stop: planOf(code).stop } : {}) }));
+await post({ type: 'load.plan', day: romeToday, entries: ['9101', '9102', '9103', '9104'].map((code, i) => ({ orderId: id(code), vehicleId: van1, stop: i + 1 })) });
+await page.getByRole('button', { name: 'Aggiorna dati' }).click().catch(() => page.evaluate(() => window.dispatchEvent(new Event('online'))));
+await t1.locator('.stop-name', { hasText: 'Hotel Blu PROVA' }).waitFor({ timeout: 20_000 });
+assert.deepEqual(await t1.locator('.stop-name').allInnerTexts(), ['Market Bianchi PROVA', 'Bar Rossi PROVA', 'Forno Verdi PROVA', 'Hotel Blu PROVA']);
+await t1.locator('.stop', { hasText: 'Bar Rossi PROVA' }).getByRole('button', { name: 'Consegna dopo' }).click();
+const market6e = t1.locator('.stop', { hasText: 'Market Bianchi PROVA' });
+await market6e.locator('summary', { hasText: 'Altro' }).click();
+await market6e.getByLabel('Metti su un altro mezzo').selectOption({ label: 'Furgone PROVA 2 · PROVA02' });
+assert.deepEqual(await t1.locator('.stop-name').allInnerTexts(), ['Forno Verdi PROVA', 'Bar Rossi PROVA', 'Hotel Blu PROVA']);
+await post({ type: 'load.plan', day: romeToday, entries: [{ orderId: id('9104'), vehicleId: van2, stop: 1 }] });
+await page.getByRole('button', { name: 'Aggiorna dati' }).click().catch(() => page.evaluate(() => window.dispatchEvent(new Event('online'))));
+await page.locator('.loads-conflict').waitFor({ timeout: 20_000 });
+assert.deepEqual(await page.locator('.loads-conflict-list li').allInnerTexts(), ['Hotel Blu PROVA: Furgone PROVA 1 · fermata 4 → Furgone PROVA 2 · fermata 1'], 'la barra elenca il solo Hotel');
+await shot('carichi-c1-conflitto-1440');
+const beforeC1 = posts.length;
+await page.getByRole('button', { name: 'Salva il piano' }).click();
+await page.locator('.loads-draftbar').waitFor({ state: 'detached' });
+assert.deepEqual(posts.slice(beforeC1).map(a => a.type), ['load.plan'], 'una sola POST');
+s = await stateOf();
+assert.deepEqual([planOf('9103').vehicleId, planOf('9103').stop, planOf('9102').vehicleId, planOf('9102').stop], [van1, 1, van1, 2], 'Furgone 1: Forno 1, Bar 2');
+assert.equal(planOf('9101').vehicleId, van2, 'il Market sul Furgone 2, come l’avevo messo io');
+assert.equal(planOf('9104').vehicleId, van2, 'l’Hotel sul Furgone 2, come l’ha messo l’altra');
+assert.deepEqual(await t1.locator('.stop-name').allInnerTexts(), ['Forno Verdi PROVA', 'Bar Rossi PROVA']);
+await shot('carichi-c1-dopo-salva-1440');
+// Il piano torna com'era prima del passo 6e, per i passi che seguono.
+await post({ type: 'load.plan', day: romeToday, entries: keep6e });
+await page.getByRole('button', { name: 'Aggiorna dati' }).click().catch(() => page.evaluate(() => window.dispatchEvent(new Event('online'))));
+await t1.locator('.stop-name', { hasText: 'Market Bianchi PROVA' }).waitFor({ timeout: 20_000 });
+log('conflitto C1: Bar giù e Market sul Furgone 2, l’altra porta l’Hotel sul Furgone 2 -> Furgone 1 «Forno 1, Bar 2», una sola POST');
+
 // 7. Documento emesso: «Registra la partenza» solo allora; il laboratorio non vede «Passa a TeamSystem» (lo dice la prova di lib).
 s = await stateOf();
 await post({ type: 'ts.send', groups: [{ orderIds: [id('9102')], kind: 'DDT' }] });

@@ -1,12 +1,18 @@
 /**
- * Giro 7 (13/12/2026): prova a regola fissa sul piano dopo un conflitto. Un generatore con seme fisso (niente Math.random:
- * a ogni giro gli stessi casi) costruisce 400 piani di partenza con 2-3 mezzi e 3-6 clienti, poi le modifiche dell'altra
- * postazione (il piano di adesso) e le mie (frecce, «Metti su un altro mezzo», «Togli dal giorno»). Per ogni caso:
- * (a) chi resta nella stessa colonna alla stessa fermata non è mai spostato, né dall'altra né da me;
+ * Giro 7 (13/12/2026), rivista al giro 8: prova a regola fissa sul piano dopo un conflitto. Un generatore con seme fisso
+ * (niente Math.random: a ogni giro gli stessi casi) costruisce 800 piani di partenza con 2-3 mezzi e 3-6 clienti, poi le
+ * modifiche dell'altra postazione (il piano di adesso) e le mie (frecce, «Metti su un altro mezzo», «Togli dal giorno»).
+ * Giro 8: anche gli scenari «io: freccia su o giù su un cliente, poi un altro cliente su un altro mezzo» e «l'altra: toglie
+ * o aggiunge un cliente nella stessa colonna». Per ogni caso:
+ * (a) per l'altra: chi resta nella stessa colonna alla stessa fermata non è mai spostato. Per me (giro 8) un cliente toccato
+ *     è mio spostamento solo se cambia giorno o colonna, oppure cambia ordine rispetto ad almeno un altro cliente che sta
+ *     nella stessa colonna sia nella partenza sia nella mia bozza: la stessa fermata non basta per escluderlo;
  * (b) dopo rebaseDraft ogni mio cliente (own) finisce dove l'avevo messo io: stessa colonna, dopo il cliente che lo
- *     precedeva nella mia bozza;
+ *     precedeva nella mia bozza (salvo i clienti spostati anche dall'altra, che restano dove li ha messi lei);
  * (c) ogni cliente che non è mio resta dove l'ha messo l'altra: stessa colonna e stesso ordine;
- * (d) nessun cliente sparisce o si duplica. Solo dati di prova.
+ * (d) nessun cliente sparisce o si duplica;
+ * (e) giro 8: l'ordine fra i miei clienti spostati e gli altri clienti rimasti nella colonna della mia bozza è quello della
+ *     mia bozza, salvo i clienti spostati dall'altra. Solo dati di prova.
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -59,6 +65,31 @@ function edits(r: Rand, start: PlanDraft, vehicles: string[], times: number) {
   for (let i = 0; i < times; i++) { const e = edit(r, draft, vehicles); draft = e.draft; touched.push(...e.touched); }
   return { draft, touched };
 }
+/**
+ * Giro 8, scenario mio: freccia su o giù su un cliente di un mezzo, poi un altro cliente su un altro mezzo (come il caso
+ * C1: B giù, poi A sul Furgone 2). Restituisce anche la colonna della freccia, per lo scenario dell'altra.
+ */
+function arrowThenVehicle(r: Rand, start: PlanDraft, vehicles: string[]): { draft: PlanDraft; touched: string[]; column?: string } {
+  const onVehicles = start.stops.filter(s => s.vehicleId && start.stops.filter(x => col(x) === col(s)).length > 1);
+  if (!onVehicles.length) return edits(r, start, vehicles, 2);
+  const arrow = pick(r, onVehicles); const touched = orderIdsAt(start, arrow.key);
+  let draft = moveStop(start, arrow.key, r() < 0.5 ? 'prima' : 'dopo');
+  const rest = draft.stops.filter(s => s.stopKey !== arrow.stopKey && !s.pickup);
+  if (rest.length) {
+    const second = pick(r, rest); touched.push(...orderIdsAt(draft, second.key));
+    draft = setVehicle(draft, second.key, pick(r, vehicles.filter(v => v !== second.vehicleId)));
+  }
+  return { draft, touched, column: col(arrow) };
+}
+/** Giro 8, scenario dell'altra: toglie un cliente dalla colonna o ne aggiunge uno nuovo (PROVA) in un punto a caso. */
+let added = 0;
+function removeOrAdd(r: Rand, start: PlanDraft, column: string): PlanDraft {
+  const here = start.stops.filter(s => col(s) === column).sort((a, b) => a.position - b.position);
+  if (here.length && r() < 0.5) return removeOrders(start, orderIdsAt(start, pick(r, here).key));
+  const at = between(r, 1, here.length + 1); const stopKey = `cliente-prova-nuovo-${++added}`;
+  const shifted = start.stops.map(s => col(s) === column && s.position >= at ? { ...s, position: s.position + 1 } : s);
+  return { ...start, stops: [...shifted, { key: `${column || 'da-assegnare'}|${stopKey}`, stopKey, ...(column ? { vehicleId: column } : {}), position: at, orderIds: [`nuovo${added}`] }] };
+}
 
 type Spot = { col: string; position: number };
 const spots = (d: PlanDraft) => new Map(d.stops.flatMap(s => s.orderIds.map(id => [id, { col: col(s), position: s.position }] as const)));
@@ -66,32 +97,51 @@ const still = (a: Map<string, Spot>, b: Map<string, Spot>, id: string) => {
   const x = a.get(id); const y = b.get(id);
   return Boolean(x && y && x.col === y.col && x.position === y.position);
 };
+const onVehicle = (x: Spot) => x.col !== '' && x.col !== 'ritira';
+/** La regola dei miei spostamenti (giro 8), scritta di nuovo qui senza guardare il codice. */
+function movedByMe(a: Map<string, Spot>, b: Map<string, Spot>, id: string): boolean {
+  const x = a.get(id); const y = b.get(id);
+  if (!x || !y) return Boolean(x || y);
+  if (x.col !== y.col) return true;
+  // L'ordine conta solo sui mezzi: «da assegnare» e i ritiri non hanno numeri di fermata da salvare.
+  if (!onVehicle(x)) return false;
+  for (const [other, ox] of a) {
+    const oy = b.get(other);
+    if (other === id || !oy || ox.col !== x.col || oy.col !== y.col) continue;
+    if (Math.sign(x.position - ox.position) !== Math.sign(y.position - oy.position)) return true;
+  }
+  return false;
+}
 const show = (d: PlanDraft) => [...d.stops].sort((a, b) => col(a).localeCompare(col(b)) || a.position - b.position).map(s => `${col(s) || 'da-assegnare'}#${s.position}:${s.orderIds.join('+')}`).join(' ');
 
-test('giro 7: 400 casi con seme fisso -> regole (a) stessa fermata mai spostata, (b) i miei dove li ho messi, (c) gli altri come l’altra, (d) nessuno perso o doppio', () => {
-  const r = rng(20261213); let checked = 0; let withOwn = 0; let stillSeen = 0;
-  for (let c = 0; c < 400; c++) {
+test('giro 8: 800 casi con seme fisso -> regole (a) chi è fermo e chi è mio, (b) i miei dove li ho messi, (c) gli altri come l’altra, (d) nessuno perso o doppio, (e) i miei nell’ordine della mia bozza', () => {
+  const r = rng(20261213); let checked = 0; let withOwn = 0; let stillSeen = 0; let stillButMine = 0; let arrowCases = 0; let removeAddCases = 0; let orderChecks = 0;
+  for (let c = 0; c < 800; c++) {
     const vehicles = Array.from({ length: between(r, 2, 3) }, (_, i) => `furgone-prova-${i + 1}`);
     const start = startPlan(r, vehicles);
-    const other = edits(r, start, vehicles, between(r, 1, 3)).draft;
-    const mineEdit = edits(r, start, vehicles, between(r, 1, 3));
+    const mineEdit: { draft: PlanDraft; touched: string[]; column?: string } = r() < 0.35 ? arrowThenVehicle(r, start, vehicles) : edits(r, start, vehicles, between(r, 1, 3));
+    if (mineEdit.column !== undefined) arrowCases++;
+    const sameColumn = mineEdit.column ?? col(pick(r, start.stops));
+    const other = r() < 0.35 ? (removeAddCases++, removeOrAdd(r, start, sameColumn)) : edits(r, start, vehicles, between(r, 1, 3)).draft;
     const mine = mineEdit.draft; const touched = mineEdit.touched;
-    const where = `caso ${c}\n partenza ${show(start)}\n altra    ${show(other)}\n mia      ${show(mine)}`;
+    const where = `caso ${c}\n partenza ${show(start)}\n altra    ${show(other)}\n mia      ${show(mine)}\n toccati  ${touched.join(',')}`;
     const a = spots(start); const now = spots(other); const my = spots(mine);
 
-    // (a) Stessa colonna e stessa fermata: mai spostato.
+    // (a) Per l'altra: stessa colonna e stessa fermata, mai spostato. Per me: la regola del giro 8.
     const byOther = new Set(planChanges(start, other).map(x => x.orderId));
     const byMe = new Set(planChanges(start, mine).map(x => x.orderId));
     const { draft, own, both } = rebaseDraft(start, mine, other, touched);
     for (const id of a.keys()) {
       if (still(a, now, id)) { stillSeen++; assert.equal(byOther.has(id), false, `${where}\n ${id} è rimasto al suo posto nel piano dell’altra`); }
-      if (still(a, my, id)) {
-        assert.equal(byMe.has(id), false, `${where}\n ${id} è rimasto al suo posto nella mia bozza`);
-        assert.equal(own.includes(id) || both.includes(id), false, `${where}\n ${id} non è un mio spostamento`);
-      }
+      if (still(a, my, id)) assert.equal(byMe.has(id), false, `${where}\n ${id} è rimasto al suo posto nella mia bozza`);
     }
+    const minePlan = [...new Set(touched)].filter(id => movedByMe(a, my, id));
+    assert.deepEqual([...own, ...both].sort(), minePlan.sort(), `${where}\n miei spostamenti sbagliati: own ${own} both ${both}`);
+    assert.deepEqual([...both].sort(), minePlan.filter(id => byOther.has(id)).sort(), `${where}\n both sbagliati`);
+    stillButMine += minePlan.filter(id => still(a, my, id)).length;
     // Determinismo: stessa domanda, stessa risposta.
     assert.deepEqual(planChanges(start, other), planChanges(start, other));
+    assert.deepEqual(rebaseDraft(start, mine, other, touched), { draft, own, both });
 
     const out = spots(draft); const ownSet = new Set(own);
     // (d) Nessuno sparisce o si duplica.
@@ -104,7 +154,7 @@ test('giro 7: 400 casi con seme fisso -> regole (a) stessa fermata mai spostata,
     for (const s of draft.stops) perCol.set(col(s), [...(perCol.get(col(s)) ?? []), s.position]);
     for (const list of perCol.values()) assert.deepEqual([...list].sort((x, y) => x - y), list.map((_, i) => i + 1), `${where}\n numeri di fermata ${show(draft)}`);
 
-    // (b) I miei dove li ho messi io: stessa colonna, dopo il cliente che li precedeva nella mia bozza.
+    // (b) I miei dove li ho messi io: stessa colonna, dopo il cliente che li precedeva nella mia bozza (non spostato dall'altra).
     for (const id of own) {
       withOwn++;
       const m = my.get(id); const o = out.get(id);
@@ -112,7 +162,7 @@ test('giro 7: 400 casi con seme fisso -> regole (a) stessa fermata mai spostata,
       assert.ok(o, `${where}\n ${id} manca nel risultato ${show(draft)}`);
       assert.equal(o!.col, m.col, `${where}\n ${id} doveva stare nella colonna ${m.col} ${show(draft)}`);
       const before = mine.stops.filter(s => col(s) === m.col && s.position < m.position).sort((x, y) => y.position - x.position);
-      const prev = before.flatMap(s => s.orderIds).find(p => out.get(p)?.col === m.col);
+      const prev = before.flatMap(s => s.orderIds).find(p => out.get(p)?.col === m.col && !byOther.has(p));
       const sameStop = draft.stops.find(s => s.orderIds.includes(id))!.orderIds.some(x => x !== id && !ownSet.has(x));
       if (prev && !sameStop) assert.ok(out.get(prev)!.position < o!.position, `${where}\n ${id} doveva venire dopo ${prev}: ${show(draft)}`);
     }
@@ -123,9 +173,24 @@ test('giro 7: 400 casi con seme fisso -> regole (a) stessa fermata mai spostata,
       const nx = now.get(x)!; const ny = now.get(y)!; if (x === y || nx.col !== ny.col) continue;
       assert.equal(Math.sign(out.get(x)!.position - out.get(y)!.position), Math.sign(nx.position - ny.position), `${where}\n ${x} e ${y} dovevano restare nell’ordine dell’altra: ${show(draft)}`);
     }
+    // (e) Giro 8: i miei rispetto agli altri rimasti nella colonna della mia bozza, nell'ordine della mia bozza (salvo chi ha
+    // spostato anche l'altra). Fermate diverse nella mia bozza: ordine stretto; stessa fermata: si salta.
+    for (const id of own) {
+      const m = my.get(id); const o = out.get(id); if (!m || !o || !onVehicle(m)) continue;
+      for (const [z, oz] of out) {
+        const mz = my.get(z);
+        if (z === id || ownSet.has(z) || byOther.has(z) || !mz || mz.col !== m.col || oz.col !== o.col || mz.position === m.position) continue;
+        orderChecks++;
+        assert.equal(Math.sign(o.position - oz.position), Math.sign(m.position - mz.position), `${where}\n ${id} e ${z} dovevano restare nell’ordine della mia bozza: ${show(draft)}`);
+      }
+    }
     checked++;
   }
-  assert.equal(checked, 400);
-  assert.ok(withOwn > 100, `pochi casi con clienti miei: ${withOwn}`);
-  assert.ok(stillSeen > 100, `pochi casi con clienti fermi: ${stillSeen}`);
+  assert.equal(checked, 800);
+  assert.ok(withOwn > 200, `pochi casi con clienti miei: ${withOwn}`);
+  assert.ok(stillSeen > 200, `pochi casi con clienti fermi: ${stillSeen}`);
+  assert.ok(stillButMine > 10, `pochi casi con un mio cliente alla stessa fermata ma fuori ordine: ${stillButMine}`);
+  assert.ok(arrowCases > 150, `pochi casi «freccia e poi altro mezzo»: ${arrowCases}`);
+  assert.ok(removeAddCases > 150, `pochi casi «l’altra toglie o aggiunge»: ${removeAddCases}`);
+  assert.ok(orderChecks > 500, `pochi confronti per la regola (e): ${orderChecks}`);
 });

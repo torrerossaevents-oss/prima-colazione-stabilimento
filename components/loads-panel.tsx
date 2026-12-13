@@ -17,7 +17,7 @@ import { loadSheetRows, sheetsCount, stopPallets, type CarichiJob } from '../lib
 import { atpChip } from '../lib/vehicles-view';
 import {
   activeIdsOf, addOrders, applyDraft, cassone, checkItems, dayTitle, departedText, draftDirty, draftEntries, draftFromLoads, figureRule, loadsHeading, moveStop, nextStep,
-  orderDocLines, orderIdsAt, palletBreakdown, placedAsMine, placeText, planChanges, rebaseDraft, setVehicle, stopDoc, stopStatusText, stopTone, type PlanDraft,
+  nothingToSaveText, orderDocLines, orderIdsAt, palletBreakdown, placeText, planChanges, rebaseDraft, setVehicle, stopDoc, stopStatusText, stopTone, type PlanDraft,
 } from '../lib/loads-view';
 import { printedPlans } from './carichi-print';
 import EpalPanel from './epal-panel';
@@ -136,7 +136,8 @@ function LoadsDay({ state, today, day, can, isAdmin, disabled, busy, trial, vers
     // manda niente, nemmeno i numeri di fermata rifatti sulle colonne dell'altra (buchi lasciati da lei), e lo si dice.
     // Giro 7: «coincidono» solo se il piano di adesso tiene davvero i clienti che hai toccato dove li avevi messi tu.
     if ((rebased && !rebased.own.length) || (!entries.length && !clear.length)) {
-      if (rebased) onNotice?.(placedAsMine(edit.draft, base, edit.touched) ? 'Niente da salvare: le tue modifiche coincidono con il piano di adesso.' : 'Niente da salvare: i clienti che avevi spostato li ha già cambiati l’altra postazione.');
+      // Giro 8: se nessun cliente toccato era davvero spostato da te (rimesso com'era), lo dice (nothingToSaveText).
+      if (rebased) onNotice?.(nothingToSaveText(edit.draft, base, rebased));
       setEdit(null); return;
     }
     setSaving(true);

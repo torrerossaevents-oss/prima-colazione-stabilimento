@@ -230,15 +230,17 @@ function inOrder(a: Map<string, Place>, b: Map<string, Place>): Set<string> {
   return kept;
 }
 /**
- * Ricontrollo del giro 4: spostati rispetto a un qualsiasi altro cliente dello stesso mezzo (per i clienti toccati da me).
- * Giro 7: chi resta nella stessa colonna alla stessa fermata non è spostato nemmeno da me.
+ * Ricontrollo del giro 4: i miei spostamenti (per i clienti toccati da me, bozza contro piano di partenza). Un cliente è
+ * spostato da me se cambia giorno o colonna, oppure se cambia ordine rispetto ad almeno un altro cliente che sta nella
+ * stessa colonna sia nella partenza sia nella bozza.
+ * Giro 8: la stessa fermata non basta per escluderlo. Furgone 1 con A B C D: porto B giù (A C B D) e poi A sul Furgone 2;
+ * B torna al numero 2, ma adesso viene dopo C: è mio spostamento e lo scambio si salva (C1 B2).
  */
 function movedAgainstAny(before: PlanDraft, after: PlanDraft, ids: string[]): Set<string> {
   const a = placesOf(before); const b = placesOf(after); const out = new Set<string>();
   for (const id of ids) {
     const x = a.get(id); const y = b.get(id);
-    if (before.day === after.day && samePlace(x, y)) continue;
-    if (!x || !y || column(x) !== column(y)) { if (x || y) out.add(id); continue; }
+    if (before.day !== after.day || !x || !y || column(x) !== column(y)) { if (x || y) out.add(id); continue; }
     if (!x.vehicleId) continue;
     for (const [other, ox] of a) {
       const oy = b.get(other);
@@ -259,6 +261,9 @@ function movedAgainstAny(before: PlanDraft, after: PlanDraft, ids: string[]): Se
  * Giro 6: per l'altra postazione vale planChanges (sequenza più lunga in ordine): un cliente che lei ha solo fatto scivolare
  * resta tuo. Per te contano i clienti toccati che hanno cambiato ordine rispetto a un qualsiasi altro cliente del mezzo:
  * sai già chi hai spostato tu, e anche un vicino che hai toccato tiene il posto che gli hai dato.
+ * Giro 8: la stessa fermata non esclude un tuo spostamento (vedi movedAgainstAny) e il tuo cliente resta, rispetto ai clienti
+ * che l'altra non ha spostato, nell'ordine della tua bozza: subito dopo il cliente che lo precede, se questo non lo porta
+ * oltre un cliente che nella tua bozza viene dopo di lui.
  */
 export function rebaseDraft(start: PlanDraft, mine: PlanDraft, current: PlanDraft, touched: Iterable<string>): { draft: PlanDraft; own: string[]; both: string[] } {
   const touchedIds = [...new Set(touched)];
@@ -267,7 +272,7 @@ export function rebaseDraft(start: PlanDraft, mine: PlanDraft, current: PlanDraf
   const candidates = touchedIds.filter(id => minePlan.has(id));
   const both = candidates.filter(id => otherPlan.has(id)); const own = candidates.filter(id => !otherPlan.has(id));
   if (!own.length) return { draft: current, own, both };
-  const ownSet = new Set(own);
+  const ownSet = new Set(own); const mineAt = placesOf(mine);
   // Colonne del piano di adesso senza i miei clienti, nell'ordine di consegna.
   const cols = new Map<string, DraftStop[]>();
   for (const s of [...current.stops].sort((a, b) => a.position - b.position)) {
@@ -284,6 +289,15 @@ export function rebaseDraft(start: PlanDraft, mine: PlanDraft, current: PlanDraf
     const before = mine.stops.filter(x => column(x) === column(s) && x.position < s.position).sort((a, b) => b.position - a.position);
     let at = 0;
     for (const p of before) { const i = list.findIndex(x => x.orderIds.some(id => p.orderIds.includes(id))); if (i >= 0) { at = i + 1; break; } }
+    // Giro 8: rispetto ai clienti che l'altra non ha spostato e che nella mia bozza stanno in questa colonna, il mio va
+    // dopo quelli che lo precedono e prima di quelli che lo seguono nella mia bozza (l'ordine che ho scelto io).
+    let lo = 0; let hi = list.length;
+    list.forEach((x, i) => {
+      const fixed = x.orderIds.filter(id => !otherPlan.has(id)).map(id => mineAt.get(id)).filter((m): m is Place => Boolean(m) && column(m!) === column(s));
+      if (fixed.some(m => m.position < s.position)) lo = Math.max(lo, i + 1);
+      if (fixed.some(m => m.position > s.position)) hi = Math.min(hi, i);
+    });
+    if (lo <= hi) at = Math.min(Math.max(at, lo), hi);
     let key = s.key; let k = 2; while (keys.has(key)) key = `${s.key}#${k++}`; keys.add(key);
     list.splice(at, 0, { key, stopKey: s.stopKey, ...(s.vehicleId ? { vehicleId: s.vehicleId } : {}), ...(s.pickup ? { pickup: true as const } : {}), position: 0, orderIds: mineHere });
   }
@@ -298,6 +312,16 @@ export function rebaseDraft(start: PlanDraft, mine: PlanDraft, current: PlanDraf
 export function placedAsMine(mine: PlanDraft, current: PlanDraft, ids: Iterable<string>): boolean {
   const moved = new Set(planChanges(mine, current).map(c => c.orderId));
   return [...ids].every(id => !moved.has(id));
+}
+/**
+ * Giro 8: l'avviso quando dopo un conflitto non resta niente di mio da salvare (r.own vuoto). Se nessun cliente toccato era
+ * davvero un mio spostamento (per esempio l'ho spostato e poi rimesso com'era), lo dice; altrimenti «coincidono» solo se il
+ * piano di adesso tiene i miei spostamenti dove li avevo messi, se no «li ha già cambiati l'altra postazione».
+ */
+export function nothingToSaveText(mine: PlanDraft, current: PlanDraft, r: Pick<ReturnType<typeof rebaseDraft>, 'own' | 'both'>): string {
+  const moved = [...r.own, ...r.both];
+  if (!moved.length) return 'Niente da salvare: non avevi spostato nessun cliente.';
+  return placedAsMine(mine, current, moved) ? 'Niente da salvare: le tue modifiche coincidono con il piano di adesso.' : 'Niente da salvare: i clienti che avevi spostato li ha già cambiati l’altra postazione.';
 }
 /** «Furgone PROVA 1 · fermata 2», «da assegnare», «ritira il cliente», «fuori dal giorno». */
 export function placeText(p: PlanChange['from'], vehicleName: (id: string) => string | undefined): string {
