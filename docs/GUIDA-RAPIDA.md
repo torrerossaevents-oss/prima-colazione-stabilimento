@@ -41,7 +41,7 @@
 6. Alla partenza: «Registra la partenza» (documento già scritto): controlla pedane, EPAL e mezzo, conferma.
 7. Al rientro: «EPAL rese». La sera: «TeamSystem» › «Fine giornata». Le schede firmate tornano in ufficio e si conservano.
 
-In «Carichi» ogni mezzo ha il cassone disegnato dalla cabina alle porte; ogni fermata dice a che punto è il documento di TeamSystem e ha un solo pulsante verde, quello del passo dopo. Le frecce e «Metti su un altro mezzo» (menu «Altro») cambiano solo lo schermo finché non premi «Salva il piano». Se intanto un'altra postazione ha salvato il piano, la barra in basso dice chi ha spostato: «Salva il piano» salva solo i clienti che hai spostato tu, «Ricarica il piano» lascia le tue modifiche.
+In «Carichi» ogni mezzo ha il cassone disegnato dalla cabina alle porte; ogni fermata dice a che punto è il documento di TeamSystem e ha un solo pulsante verde, quello del passo dopo. Le frecce e «Metti su un altro mezzo» (menu «Altro») cambiano solo lo schermo finché non premi «Salva il piano». Se intanto un'altra postazione ha salvato il piano, la barra in basso dice chi ha spostato: «Salva il piano» salva solo i clienti che hai spostato tu, «Ricarica il piano» lascia le tue modifiche. Se non resta niente di tuo da salvare, la bozza si chiude con uno di due avvisi: «Niente da salvare: le tue modifiche coincidono con il piano di adesso.» vuol dire che l'altra postazione ha fatto il tuo stesso cambio; «Niente da salvare: i clienti che avevi spostato li ha già cambiati l’altra postazione.» vuol dire che quei clienti li ha sistemati lei in un altro modo: guarda il piano e, se serve, spostali di nuovo.
 
 **Pedane dell'ordine:** nel nuovo ordine il gestionale le propone; per una pedana mista scrivi il codice e premi Invio.
 

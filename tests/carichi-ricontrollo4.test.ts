@@ -7,7 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { refDoc, type State } from '../lib/domain.ts';
 import { dayLoads } from '../lib/day-loads.ts';
-import { draftEntries, draftFromLoads, moveStop, orderIdsAt, planChanges, rebaseDraft, setVehicle, type PlanDraft } from '../lib/loads-view.ts';
+import { draftEntries, draftFromLoads, moveStop, orderIdsAt, placedAsMine, planChanges, rebaseDraft, setVehicle, type PlanDraft } from '../lib/loads-view.ts';
 import { act, base, check, lastOrder, newOrder, order, TODAY, vehicleId } from './helpers/carichi-prova.ts';
 
 /** Tre clienti con la consegna sul Furgone PROVA 1 (fermate 1, 2, 3) e il Furgone PROVA 2 vuoto. */
@@ -201,4 +201,85 @@ test('giro 6 (R4, R6): niente di mio da salvare; cliente tolto dal mezzo dall’
 test('giro 6: «reso, fa 152» e «reso: fa 152» nominano la fattura 152 come «reso fa 152»; le frasi normali restano frasi', () => {
   for (const ref of ['reso fa 152', 'reso, fa 152', 'reso: fa 152', 'reso; fa 152', 'reso - fa 152', 'Reso,fa 152 Bar PROVA', 'rif.: fa 152']) assert.deepEqual(refDoc(ref), { kind: 'FA', number: '152' }, ref);
   for (const ref of ['consegna fa 10', 'consegna, fa 10 cartoni', '3 giorni fa 2 CRT', 'fa 12', 'reso fa 2 CRT', 'reso, fa 2 CRT', 'reso: fa 2 cartoni', 'tornato, fa 12']) assert.equal(refDoc(ref), undefined, ref);
+});
+
+test('giro 7: «reso – fa 152», «reso — fa 152», «reso. fa 152», «reso (fa 152)» nominano la fattura 152; le frasi restano frasi', () => {
+  for (const ref of ['reso – fa 152', 'reso — fa 152', 'reso. fa 152', 'reso (fa 152)', 'reso—fa 152', 'Reso – ft 152']) assert.deepEqual(refDoc(ref), { kind: 'FA', number: '152' }, ref);
+  for (const ref of ['reso. fa 2 CRT', 'reso (fa 2 cartoni)', 'reso – fa 15 pz', 'consegna. fa 10', '3 giorni fa 2 CRT', 'reso: tornato 3 giorni fa 2']) assert.equal(refDoc(ref), undefined, ref);
+});
+
+test('giro 7 (N13): l’altra scambia Bar e Bistrot, l’Hotel resta alla fermata 3; io porto l’Hotel sul Furgone 2 -> salvato', () => {
+  const { s, market, bar, hotel, bistrot, v1, v2 } = fourStops();
+  const start = draftOf(s);
+  const s2 = check(act(s, { type: 'load.plan', day: TODAY, entries: [[market, 1], [bistrot, 2], [hotel, 3], [bar, 4]].map(([orderId, stop]) => ({ orderId: orderId as string, vehicleId: v1, stop: stop as number })) }));
+  const barra = planChanges(start, draftOf(s2)).map(c => c.orderId);
+  assert.equal(barra.includes(hotel), false, 'l’Hotel è rimasto alla fermata 3: non è spostato');
+  assert.equal(barra.includes(market), false);
+  assert.deepEqual([...barra].sort(), [bar, bistrot].sort(), 'lo scambio dell’altra: Bar e Bistrot');
+  const { s3, r } = saveRebased(s2, start, setVehicle(start, keyOf(start, hotel), v2), [hotel]);
+  assert.deepEqual(r.own, [hotel]); assert.deepEqual(r.both, []);
+  assert.equal(where(s3, hotel), `${v2}#1`);
+  assert.deepEqual([market, bistrot, bar].map(id => where(s3, id)), [`${v1}#1`, `${v1}#2`, `${v1}#3`]);
+});
+
+test('giro 7: chi resta alla stessa fermata non è mai spostato (giro a tre che lascia il Bar al suo posto)', () => {
+  const { s, market, bar, hotel, v1 } = threeStops();
+  const start = draftOf(s);
+  // Market, Bar, Hotel -> Hotel, Bar, Market: il Bar resta alla fermata 2.
+  const s2 = check(act(s, { type: 'load.plan', day: TODAY, entries: [[hotel, 1], [bar, 2], [market, 3]].map(([orderId, stop]) => ({ orderId: orderId as string, vehicleId: v1, stop: stop as number })) }));
+  assert.equal(planChanges(start, draftOf(s2)).some(c => c.orderId === bar), false);
+});
+
+test('giro 7 (N8): io metto l’Hotel sul Furgone 2, l’altra lo manda su «da assegnare» -> resta all’altra, avviso «li ha già cambiati»', () => {
+  const { s, hotel, v2 } = fourStops();
+  const start = draftOf(s);
+  const s2 = check(savePlan(s, setVehicle(start, keyOf(start, hotel), undefined), start));
+  const mine = setVehicle(start, keyOf(start, hotel), v2);
+  const { s3, r, entries } = saveRebased(s2, start, mine, [hotel]);
+  assert.deepEqual(r.both, [hotel]); assert.deepEqual(r.own, []); assert.deepEqual(entries, []);
+  assert.equal(where(s3, hotel).startsWith(v2), false);
+  assert.equal(placedAsMine(mine, draftOf(s2), [hotel]), false);
+});
+
+test('giro 7 (N10): l’altra sposta il Bar a domani, io lo porto in testa -> il Bar resta a domani, avviso «li ha già cambiati»', () => {
+  const { s, bar } = fourStops();
+  const start = draftOf(s);
+  const s2 = check(act(s, { type: 'order.reschedule', orderId: bar, day: '2026-12-14' }));
+  const mine = moveStop(start, keyOf(start, bar), 'prima');
+  const { s3, r } = saveRebased(s2, start, mine, [bar]);
+  assert.deepEqual(r.both, [bar]); assert.deepEqual(r.own, []);
+  assert.notEqual(order(s3, bar).plan?.day, TODAY);
+  assert.equal(placedAsMine(mine, draftOf(s2), [bar]), false);
+});
+
+test('giro 7 (N11): l’altra annulla l’Hotel, io lo porto in testa -> resta annullato, avviso «li ha già cambiati»', () => {
+  const { s, hotel } = fourStops();
+  const start = draftOf(s);
+  const s2 = check(act(s, { type: 'order.cancel', orderId: hotel, reason: 'prova' }));
+  let mine = moveStop(start, keyOf(start, hotel), 'prima'); mine = moveStop(mine, keyOf(mine, hotel), 'prima');
+  // Niente di mio (own vuoto): la schermata non manda niente, nemmeno il Bistrot rinumerato nel buco lasciato dall'Hotel.
+  const { s3, r } = saveRebased(s2, start, mine, [hotel]);
+  assert.deepEqual(r.own, []);
+  assert.equal(order(s3, hotel).status, 'cancelled');
+  assert.equal(placedAsMine(mine, draftOf(s2), [hotel]), false);
+});
+
+test('giro 7 (N1b): l’altra scambia Market e Bar, io metto il Bar sul Furgone 2 -> resta all’altra, avviso «li ha già cambiati»', () => {
+  const { s, bar, v2 } = fourStops();
+  const start = draftOf(s);
+  const s2 = check(savePlan(s, moveStop(start, keyOf(start, bar), 'prima'), start));
+  const mine = setVehicle(start, keyOf(start, bar), v2);
+  const { r } = saveRebased(s2, start, mine, [bar]);
+  assert.deepEqual(r.own, []); assert.deepEqual(r.both, [bar]);
+  assert.equal(placedAsMine(mine, draftOf(s2), [bar]), false);
+});
+
+test('giro 7: tutte e due portano il Bar in fondo -> niente da salvare e «coincidono» è vero', () => {
+  const { s, bar } = fourStops();
+  const start = draftOf(s);
+  const s2 = check(savePlan(s, barToEnd(start, bar), start));
+  const mine = barToEnd(start, bar);
+  const { r, entries } = saveRebased(s2, start, mine, [bar]);
+  assert.deepEqual(r.own, []); assert.deepEqual(entries, []);
+  assert.equal(placedAsMine(mine, draftOf(s2), [bar]), true);
 });

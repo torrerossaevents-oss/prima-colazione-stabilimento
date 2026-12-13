@@ -29,10 +29,11 @@ export const RETURN_DOC_REF=new RegExp(DOC_WORD+String.raw`(\d+(?:\/[A-Za-z0-9]+
  * «fa 2», «ft 3» in minuscolo e senza separatore: parole comuni, non documenti (giro 4, collaudo D3). Ricontrollo del giro 4:
  * subito dopo «reso», «resa», «rientro» o «rif.» sono la fattura («reso fa 152»), se dopo il numero non c'è una quantità
  * («reso fa 2 CRT» resta una frase). Giro 6: fra la parola e «fa» può esserci una virgola, i due punti, il punto e virgola o
- * un trattino («reso, fa 152», «reso: fa 152»).
+ * un trattino («reso, fa 152», «reso: fa 152»). Giro 7: anche il trattino lungo (– e —), il punto e la parentesi aperta
+ * («reso – fa 152», «reso. fa 152», «reso (fa 152)»).
  */
 const casualDocWord=(word:string,sep:string,before='',after='')=>/^f[at]$/i.test(word)&&word!==word.toUpperCase()&&!/[./\-]|n/i.test(sep)
- &&!(/(?:^|[^\p{L}])(?:res[oaie]|rientr[oaie]|rientrat[oaie]|rif\.?|riferimento)[\s,:;-]*$/iu.test(before)&&!/^\s*(?:crt|cartoni|cartone|pedane|pedana|pz|pezzi|colli|kg|casse)(?![\p{L}])/iu.test(after));
+ &&!(/(?:^|[^\p{L}])(?:res[oaie]|rientr[oaie]|rientrat[oaie]|rif\.?|riferimento)[\s,:;.(\-–—]*$/iu.test(before)&&!/^\s*(?:crt|cartoni|cartone|pedane|pedana|pz|pezzi|colli|kg|casse)(?![\p{L}])/iu.test(after));
 const casualMatch=(m:RegExpMatchArray)=>casualDocWord(m[1],m[2],m.input!.slice(0,m.index),m.input!.slice(m.index!+m[0].length));
 /** Documento nominato in un riferimento: tipo, numero come lo normalizza normalizeDocNumber e anno, se scritto. */
 export function refDoc(reference:string):{kind:DocKind;number:string;year?:string}|undefined{

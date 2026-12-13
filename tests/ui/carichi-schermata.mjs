@@ -273,6 +273,25 @@ await shot('carichi-niente-da-salvare-1440');
 assert.deepEqual(await t1.locator('.stop-name').allInnerTexts(), ['Market Bianchi PROVA', 'Forno Verdi PROVA']);
 log('conflitto con lo stesso cambio: barra con il solo Market, «Niente da salvare» e nessuna POST');
 
+// 6d. Giro 7: io porto il Forno in testa, l'altra postazione lo mette su «da assegnare». Non resta niente di mio, ma il piano di
+// adesso non tiene il Forno dove l'avevo messo io: l'avviso lo dice, niente «coincidono». Poi il Forno torna al suo posto.
+await t1.locator('.stop', { hasText: 'Forno Verdi PROVA' }).getByRole('button', { name: 'Consegna prima' }).click();
+await post({ type: 'load.plan', day: romeToday, entries: [{ orderId: id('9103') }] });
+await page.getByRole('button', { name: 'Aggiorna dati' }).click().catch(() => page.evaluate(() => window.dispatchEvent(new Event('online'))));
+await page.locator('.loads-conflict').waitFor({ timeout: 20_000 });
+const beforeChanged = posts.length;
+await page.getByRole('button', { name: 'Salva il piano' }).click();
+await page.locator('.loads-draftbar').waitFor({ state: 'detached' });
+await page.locator('.toast', { hasText: 'Niente da salvare: i clienti che avevi spostato li ha già cambiati l’altra postazione.' }).waitFor();
+assert.equal(posts.length, beforeChanged, 'nessuna POST');
+assert.equal(await page.locator('.toast', { hasText: 'coincidono' }).count(), 0);
+await shot('carichi-niente-da-salvare-cambiati-1440');
+await post({ type: 'load.plan', day: romeToday, entries: [{ orderId: id('9103'), vehicleId: van1, stop: 2 }] });
+await page.getByRole('button', { name: 'Aggiorna dati' }).click().catch(() => page.evaluate(() => window.dispatchEvent(new Event('online'))));
+await t1.locator('.stop-name', { hasText: 'Forno Verdi PROVA' }).waitFor({ timeout: 20_000 });
+assert.deepEqual(await t1.locator('.stop-name').allInnerTexts(), ['Market Bianchi PROVA', 'Forno Verdi PROVA']);
+log('conflitto con il mio cliente cambiato dall’altra: «Niente da salvare: … li ha già cambiati l’altra postazione.», nessuna POST');
+
 // 7. Documento emesso: «Registra la partenza» solo allora; il laboratorio non vede «Passa a TeamSystem» (lo dice la prova di lib).
 s = await stateOf();
 await post({ type: 'ts.send', groups: [{ orderIds: [id('9102')], kind: 'DDT' }] });

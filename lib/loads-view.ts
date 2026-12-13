@@ -178,6 +178,9 @@ export const orderIdsAt = (draft: PlanDraft, key: string): string[] => [...(find
  * che stanno su quel mezzo in tutte e due le bozze). Chi porta il Bar in fondo sposta il Bar, non l'Hotel e il Bistrot che
  * gli passano davanti. A parità (uno scambio fra due vicini) resta ferma la sequenza con i clienti che venivano prima:
  * è spostato quello che è salito.
+ * Giro 7: chi resta nella stessa colonna alla stessa fermata (stesso giorno, stesso numero) non è mai spostato; fra le
+ * sequenze più lunghe vale quella con più clienti rimasti alla stessa fermata. Se l'altra scambia Forno e Pasticceria
+ * e l'Hotel resta alla fermata 3, la barra elenca Forno e Pasticceria, non l'Hotel.
  */
 export type PlanChange = { orderId: string; from?: { vehicleId?: string; pickup?: true; position: number }; to?: { vehicleId?: string; pickup?: true; position: number } };
 export function planChanges(before: PlanDraft, after: PlanDraft): PlanChange[] {
@@ -186,17 +189,21 @@ export function planChanges(before: PlanDraft, after: PlanDraft): PlanChange[] {
   const kept = inOrder(a, b);
   for (const id of ids) {
     const x = a.get(id); const y = b.get(id);
+    if (before.day === after.day && samePlace(x, y)) continue;
     const moved = !x || !y || column(x) !== column(y) || Boolean(x.vehicleId && !kept.has(id));
     if (moved) out.push({ orderId: id, ...(x ? { from: x } : {}), ...(y ? { to: y } : {}) });
   }
   return out;
 }
 type Place = NonNullable<PlanChange['from']>;
+/** Stessa colonna e stessa fermata nelle due bozze (giro 7): mai spostato. */
+const samePlace = (x: Place | undefined, y: Place | undefined) => Boolean(x && y && column(x) === column(y) && x.position === y.position);
 const placesOf = (d: PlanDraft) => new Map(d.stops.flatMap(s => s.orderIds.map(id => [id, { ...(s.vehicleId ? { vehicleId: s.vehicleId } : {}), ...(s.pickup ? { pickup: true as const } : {}), position: s.position }] as const)));
 /**
  * Giro 6: per ogni mezzo, i clienti che ci stanno prima e dopo e che formano la sequenza più lunga rimasta in ordine
- * (posizione di prima e di dopo che crescono insieme; gli ordini della stessa fermata hanno la stessa posizione). Fra più
- * sequenze lunghe uguali vale quella che comincia prima nel piano di prima, poi così via: sempre la stessa risposta.
+ * (posizione di prima e di dopo che crescono insieme; gli ordini della stessa fermata hanno la stessa posizione). Giro 7:
+ * fra più sequenze lunghe uguali vale quella con più clienti rimasti alla stessa fermata; a parità ancora, quella che
+ * comincia prima nel piano di prima, poi così via: sempre la stessa risposta.
  */
 function inOrder(a: Map<string, Place>, b: Map<string, Place>): Set<string> {
   const kept = new Set<string>(); const byVehicle = new Map<string, { id: string; x: number; y: number }[]>();
@@ -206,19 +213,31 @@ function inOrder(a: Map<string, Place>, b: Map<string, Place>): Set<string> {
   }
   for (const list of byVehicle.values()) {
     list.sort((p, q) => p.x - q.x || p.y - q.y || (p.id < q.id ? -1 : p.id > q.id ? 1 : 0));
-    // longest[i]: la sequenza in ordine più lunga che comincia da i.
-    const longest = list.map(() => 1);
-    for (let i = list.length - 1; i >= 0; i--) for (let j = i + 1; j < list.length; j++) if (list[j].y >= list[i].y) longest[i] = Math.max(longest[i], longest[j] + 1);
-    let need = Math.max(0, ...longest); let last = -Infinity;
-    for (let i = 0; i < list.length && need > 0; i++) if (longest[i] === need && list[i].y >= last) { kept.add(list[i].id); last = list[i].y; need--; }
+    // best[i]: la sequenza in ordine migliore che comincia da i: più lunga e, a parità, con più clienti fermi (x = y).
+    const still = list.map(p => p.x === p.y ? 1 : 0);
+    const best = list.map((_, i) => ({ len: 1, still: still[i] }));
+    const better = (p: { len: number; still: number }, q: { len: number; still: number }) => p.len > q.len || (p.len === q.len && p.still > q.still);
+    for (let i = list.length - 1; i >= 0; i--) for (let j = i + 1; j < list.length; j++) {
+      const next = { len: best[j].len + 1, still: best[j].still + still[i] };
+      if (list[j].y >= list[i].y && better(next, best[i])) best[i] = next;
+    }
+    const need = best.reduce((m, p) => better(p, m) ? p : m, { len: 0, still: 0 }); let last = -Infinity;
+    // Si prende sempre il primo che porta ancora a una sequenza migliore: la risposta non cambia da un giro all'altro.
+    for (let i = 0; i < list.length && need.len > 0; i++) {
+      if (best[i].len === need.len && best[i].still === need.still && list[i].y >= last) { kept.add(list[i].id); last = list[i].y; need.len--; need.still -= still[i]; }
+    }
   }
   return kept;
 }
-/** Ricontrollo del giro 4: spostati rispetto a un qualsiasi altro cliente dello stesso mezzo (per i clienti toccati da me). */
+/**
+ * Ricontrollo del giro 4: spostati rispetto a un qualsiasi altro cliente dello stesso mezzo (per i clienti toccati da me).
+ * Giro 7: chi resta nella stessa colonna alla stessa fermata non è spostato nemmeno da me.
+ */
 function movedAgainstAny(before: PlanDraft, after: PlanDraft, ids: string[]): Set<string> {
   const a = placesOf(before); const b = placesOf(after); const out = new Set<string>();
   for (const id of ids) {
     const x = a.get(id); const y = b.get(id);
+    if (before.day === after.day && samePlace(x, y)) continue;
     if (!x || !y || column(x) !== column(y)) { if (x || y) out.add(id); continue; }
     if (!x.vehicleId) continue;
     for (const [other, ox] of a) {
@@ -270,6 +289,15 @@ export function rebaseDraft(start: PlanDraft, mine: PlanDraft, current: PlanDraf
   }
   const stops = [...cols.values()].flatMap(list => list.map((s, i) => ({ ...s, position: i + 1 })));
   return { draft: { day: current.day, stops }, own, both };
+}
+/**
+ * Giro 7: dopo un conflitto senza niente di mio da salvare, il piano di adesso tiene i clienti che ho toccato dove li avevo
+ * messi io? Sì se, fra la mia bozza e il piano di adesso, nessuno di loro risulta spostato (vale planChanges: chi è solo
+ * scivolato di numero è al suo posto). Serve a dire «coincidono» solo quando è vero.
+ */
+export function placedAsMine(mine: PlanDraft, current: PlanDraft, ids: Iterable<string>): boolean {
+  const moved = new Set(planChanges(mine, current).map(c => c.orderId));
+  return [...ids].every(id => !moved.has(id));
 }
 /** «Furgone PROVA 1 · fermata 2», «da assegnare», «ritira il cliente», «fuori dal giorno». */
 export function placeText(p: PlanChange['from'], vehicleName: (id: string) => string | undefined): string {
