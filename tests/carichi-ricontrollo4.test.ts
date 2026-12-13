@@ -472,12 +472,13 @@ test('giro 9 (C10): lo stesso scambio fatto da tutte e due (B A C) -> niente da 
   assert.equal(nothingToSaveText(mine, draftOf(s2), r, [A]), 'Niente da salvare: le tue modifiche coincidono con il piano di adesso.');
 });
 
-test('giro 10: «g», «sett» e la «h» staccata seguita dalla punteggiatura sono parole di tempo', () => {
-  for (const ref of ['reso fa 3 g', 'reso fa 3g', 'reso fa 2 sett', 'reso fa 2 sett.', 'reso fa 2sett', 'reso fa 2 h, Mario', 'reso fa 2 h.']) {
-    assert.equal(refDoc(ref), undefined, ref);
-    assert.equal(docRefTypo(ref), undefined, ref);
-  }
-  for (const ref of ['reso fa 152', 'reso fa 152 h dopo', 'reso fa 152 ora in cella', 'reso fa 152 giallo']) {
-    assert.deepEqual(refDoc(ref), { kind: 'FA', number: '152' }, ref);
-  }
+test('giro 10: una lettera o una sigla dopo il numero non fa sparire la fattura (nel dubbio è un documento, così il controllo parte)', () => {
+  const casi: Array<[string, string]> = [
+    ['reso fa 152 g.', '152'], ['reso fa 152 G. Rossi', '152'], ['rif. fa 152 g. Rossi', '152'], ['rientro fa 7 g. Bianchi', '7'],
+    ['reso fa 45 g. Rossi', '45'], ['reso fa 152 G.R.', '152'], ['reso fa 152 g, 3 CRT', '152'], ['reso fa 152 g: Mario', '152'],
+    ['reso fa 152 g!', '152'], ['reso fa 1520 g', '1520'], ['reso ft 12 g.', '12'], ['reso fa 152 sett. B', '152'],
+    ['reso fa 152 sett B', '152'], ['reso fa 152 sett.B', '152'], ['reso fa 152 sett.', '152'], ['reso fa 152 sett', '152'],
+    ['reso fa 152 h, Mario', '152'], ['reso fa 152 h; ok', '152'], ['reso fa 152 h dopo', '152'], ['reso fa 152 ora in cella', '152'],
+  ];
+  for (const [ref, number] of casi) assert.equal(refDoc(ref)?.number, number, ref);
 });
