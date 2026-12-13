@@ -35,10 +35,12 @@ export const RETURN_DOC_REF=new RegExp(DOC_WORD+String.raw`(\d+(?:\/[A-Za-z0-9]+
  * Giro 9: «ora» non è una parola di tempo (vuol dire anche «adesso»: «reso fa 152 ora in cella» è la fattura 152); «ore» sì.
  * «h» è tempo solo attaccata al numero («2h») o come ultima parola («reso fa 3 h»). Le parole di tempo attaccate al numero
  * («3gg», «2h», «10min», «3giorni») lasciano la frase e non sono un errore di battitura (docRefTypo).
+ * Giro 10: anche «g» e «sett» («reso fa 3 g», «reso fa 2 sett.»); la «h» staccata è tempo anche se dopo c'è la punteggiatura
+ * («reso fa 2 h, Mario»).
  */
-const TIME_WORD=String.raw`(?:giorn[oi]|gg|settiman[ae]|minut[oi]|min|ore|mes[ei]|ann[oi])`;
+const TIME_WORD=String.raw`(?:giorn[oi]|gg|g|settiman[ae]|sett|minut[oi]|min|ore|mes[ei]|ann[oi])`;
 /** Dopo il numero c'è una parola di tempo? attached: la parola è attaccata al numero («3gg», «2h»). */
-const timeAfter=(after:string,attached=false)=>new RegExp(String.raw`^\s*(?:${TIME_WORD}(?![\p{L}])|h(?![\p{L}])${attached?'':String.raw`(?=[\s.,;:!?)\]]*$)`})(?!\.?\s*\d)`,'iu').test(after);
+const timeAfter=(after:string,attached=false)=>new RegExp(String.raw`^\s*(?:${TIME_WORD}(?![\p{L}])|h(?![\p{L}])${attached?'':String.raw`(?=\s*(?:[.,;:!?)\]]|$))`})(?!\.?\s*\d)`,'iu').test(after);
 const casualDocWord=(word:string,sep:string,before='',after='',attached=false)=>/^f[at]$/i.test(word)&&word!==word.toUpperCase()&&!/[./\-]|n/i.test(sep)
  &&!(/(?:^|[^\p{L}])(?:res[oaie]|rientr[oaie]|rientrat[oaie]|rif\.?|riferimento)[\s,:;.(\-–—]*$/iu.test(before)&&!/^\s*(?:crt|cartoni|cartone|pedane|pedana|pz|pezzi|colli|kg|casse)(?![\p{L}])/iu.test(after)
   &&!timeAfter(after,attached));

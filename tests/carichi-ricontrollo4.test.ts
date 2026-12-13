@@ -471,3 +471,13 @@ test('giro 9 (C10): lo stesso scambio fatto da tutte e due (B A C) -> niente da 
   assert.equal(placedAsMine(mine, draftOf(s2), [A]), true);
   assert.equal(nothingToSaveText(mine, draftOf(s2), r, [A]), 'Niente da salvare: le tue modifiche coincidono con il piano di adesso.');
 });
+
+test('giro 10: «g», «sett» e la «h» staccata seguita dalla punteggiatura sono parole di tempo', () => {
+  for (const ref of ['reso fa 3 g', 'reso fa 3g', 'reso fa 2 sett', 'reso fa 2 sett.', 'reso fa 2sett', 'reso fa 2 h, Mario', 'reso fa 2 h.']) {
+    assert.equal(refDoc(ref), undefined, ref);
+    assert.equal(docRefTypo(ref), undefined, ref);
+  }
+  for (const ref of ['reso fa 152', 'reso fa 152 h dopo', 'reso fa 152 ora in cella', 'reso fa 152 giallo']) {
+    assert.deepEqual(refDoc(ref), { kind: 'FA', number: '152' }, ref);
+  }
+});
