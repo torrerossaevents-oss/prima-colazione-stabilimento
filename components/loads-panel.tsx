@@ -136,8 +136,8 @@ function LoadsDay({ state, today, day, can, isAdmin, disabled, busy, trial, vers
     // manda niente, nemmeno i numeri di fermata rifatti sulle colonne dell'altra (buchi lasciati da lei), e lo si dice.
     // Giro 7: «coincidono» solo se il piano di adesso tiene davvero i clienti che hai toccato dove li avevi messi tu.
     if ((rebased && !rebased.own.length) || (!entries.length && !clear.length)) {
-      // Giro 8: se nessun cliente toccato era davvero spostato da te (rimesso com'era), lo dice (nothingToSaveText).
-      if (rebased) onNotice?.(nothingToSaveText(edit.draft, base, rebased));
+      // Giro 9: due avvisi, «coincidono» o «li ha già cambiati l'altra postazione» (nothingToSaveText).
+      if (rebased) onNotice?.(nothingToSaveText(edit.draft, base, rebased, edit.touched));
       setEdit(null); return;
     }
     setSaving(true);

@@ -5,7 +5,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { refDoc, type State } from '../lib/domain.ts';
+import { docRefTypo, refDoc, type State } from '../lib/domain.ts';
 import { dayLoads } from '../lib/day-loads.ts';
 import { draftEntries, draftFromLoads, moveStop, nothingToSaveText, orderIdsAt, placedAsMine, planChanges, rebaseDraft, setVehicle, type PlanDraft } from '../lib/loads-view.ts';
 import { act, base, check, lastOrder, newOrder, order, TODAY, vehicleId } from './helpers/carichi-prova.ts';
@@ -210,9 +210,30 @@ test('giro 7: «reso – fa 152», «reso — fa 152», «reso. fa 152», «reso
 
 test('giro 8: «reso fa 3 giorni» e le altre parole di tempo restano frasi; «reso fa 152» resta la fattura 152', () => {
   for (const ref of ['reso fa 3 giorni', 'reso. fa 3 giorni', 'reso – fa 2 settimane', 'reso (fa 10 minuti)', 'reso fa 2 ore', 'reso fa 1 mese', 'reso fa 2 anni',
-    'reso fa 1 giorno', 'reso fa 5 gg', 'reso fa 1 settimana', 'reso fa 1 minuto', 'reso fa 20 min', 'reso fa 1 ora', 'reso fa 3 h', 'reso fa 4 mesi', 'reso fa 1 anno', 'Reso, fa 3 Giorni']) assert.equal(refDoc(ref), undefined, ref);
+    'reso fa 1 giorno', 'reso fa 5 gg', 'reso fa 1 settimana', 'reso fa 1 minuto', 'reso fa 20 min', 'reso fa 3 h', 'reso fa 4 mesi', 'reso fa 1 anno', 'Reso, fa 3 Giorni']) assert.equal(refDoc(ref), undefined, ref);
   for (const ref of ['reso fa 152', 'reso, fa 152', 'reso: fa 152', 'reso – fa 152', 'reso — fa 152', 'reso. fa 152', 'reso (fa 152)', 'reso fa 152 anno 2026']) assert.deepEqual(refDoc(ref), { kind: 'FA', number: '152' }, ref);
   assert.deepEqual(refDoc('reso fa 152 del 01/12/2026'), { kind: 'FA', number: '152', year: '2026' });
+});
+
+test('giro 9: «ora» non è una parola di tempo («reso fa 152 ora in cella» è la fattura 152); «h» solo attaccata o in fondo', () => {
+  for (const ref of ['reso fa 152 ora in cella', 'reso fa 152, ora rientrato', 'reso fa 152 ora', 'reso fa 1 ora', 'reso: fa 152 ora è in cella', 'reso fa 152 h dopo']) {
+    assert.deepEqual(refDoc(ref), { kind: 'FA', number: ref.includes('fa 1 ora') ? '1' : '152' }, ref);
+    assert.equal(docRefTypo(ref), undefined, ref);
+  }
+  for (const ref of ['reso fa 2 ore', 'reso fa 2 ore in cella', 'reso fa 3 h', 'reso fa 3 h.', 'reso (fa 3 h)', 'reso fa 3 giorni']) assert.equal(refDoc(ref), undefined, ref);
+});
+
+test('giro 9: parole di tempo attaccate al numero («3gg», «2h», «10min», «3giorni») restano frasi, senza avviso di errore di battitura', () => {
+  for (const ref of ['reso fa 3gg', 'reso fa 2h', 'reso fa 10min', 'reso fa 3giorni', 'reso fa 1giorno', 'reso, fa 2h in cella', 'reso (fa 10min)', 'reso fa 2ore', 'reso fa 2settimane', 'reso fa 3mesi', 'reso fa 1anno', 'Reso fa 3GG']) {
+    assert.equal(refDoc(ref), undefined, ref);
+    assert.equal(docRefTypo(ref), undefined, ref);
+  }
+  // Una lettera che non fa una parola di tempo resta un possibile errore di battitura; «FA» maiuscolo è sempre un documento.
+  assert.equal(docRefTypo('reso fa 152a'), 'fa 152a');
+  assert.equal(docRefTypo('reso fa 3O2'), 'fa 3O2');
+  assert.equal(docRefTypo('DDT 3O2'), 'DDT 3O2');
+  assert.equal(docRefTypo('reso FA 3gg'), 'FA 3gg');
+  assert.equal(docRefTypo('reso fa 2ora'), 'fa 2ora');
 });
 
 test('giro 7 (N13): l’altra scambia Bar e Bistrot, l’Hotel resta alla fermata 3; io porto l’Hotel sul Furgone 2 -> salvato', () => {
@@ -332,17 +353,18 @@ test('giro 8 (C2): io porto B in testa e poi E dal Furgone 2 in testa al Furgone
   assert.equal(order(s3, D).plan?.vehicleId, undefined, 'D resta da assegnare, come l’ha messo l’altra');
 });
 
-test('giro 8 (C11): sposto B giù e poi su (torna com’era), l’altra porta B sul Furgone 2 -> «non avevi spostato nessun cliente»', () => {
+test('giro 9 (C11): sposto B giù e poi su (torna com’era), l’altra porta B sul Furgone 2 -> niente da salvare, «li ha già cambiati»', () => {
   const { s: s0, ids, v1, v2 } = lettered(3); const [A, B, C] = ids;
   const s = lay(s0, [[A, v1, 1], [B, v1, 2], [C, v1, 3]]);
   const start = draftOf(s);
   let mine = moveStop(start, keyOf(start, B), 'dopo'); mine = moveStop(mine, keyOf(mine, B), 'prima');
   const s2 = lay(s, [[B, v2, 1]]);
   // own vuoto: la schermata non manda niente (nemmeno C rinumerato nel buco lasciato da B) e chiude la bozza con l'avviso.
+  // Giro 9: niente terzo avviso. Senza miei spostamenti veri conta dove stanno i clienti toccati: B l'ha spostato l'altra.
   const r = rebaseDraft(start, mine, draftOf(s2), [B]);
   assert.deepEqual(r.own, []); assert.deepEqual(r.both, []);
   assert.equal(order(s2, B).plan?.vehicleId, v2);
-  assert.equal(nothingToSaveText(mine, draftOf(s2), r), 'Niente da salvare: non avevi spostato nessun cliente.');
+  assert.equal(nothingToSaveText(mine, draftOf(s2), r, [B]), 'Niente da salvare: i clienti che avevi spostato li ha già cambiati l’altra postazione.');
 });
 
 test('giro 8: l’avviso «Niente da salvare» conta solo i miei spostamenti veri', () => {
@@ -351,12 +373,101 @@ test('giro 8: l’avviso «Niente da salvare» conta solo i miei spostamenti ver
   // Tutte e due portano il Bar in fondo: «coincidono».
   const same = check(savePlan(s, barToEnd(start, bar), start));
   const mineSame = barToEnd(start, bar);
-  assert.equal(nothingToSaveText(mineSame, draftOf(same), rebaseDraft(start, mineSame, draftOf(same), [bar])), 'Niente da salvare: le tue modifiche coincidono con il piano di adesso.');
+  assert.equal(nothingToSaveText(mineSame, draftOf(same), rebaseDraft(start, mineSame, draftOf(same), [bar]), [bar]), 'Niente da salvare: le tue modifiche coincidono con il piano di adesso.');
   // Io metto l'Hotel sul Furgone 2, l'altra lo manda su «da assegnare»: «li ha già cambiati».
   const other = check(savePlan(s, setVehicle(start, keyOf(start, hotel), undefined), start));
   const mineHotel = setVehicle(start, keyOf(start, hotel), v2);
-  assert.equal(nothingToSaveText(mineHotel, draftOf(other), rebaseDraft(start, mineHotel, draftOf(other), [hotel])), 'Niente da salvare: i clienti che avevi spostato li ha già cambiati l’altra postazione.');
-  // Ho toccato il Bar ma l'ho rimesso com'era, e anche l'Hotel che l'altra ha spostato: nessun mio spostamento vero.
+  assert.equal(nothingToSaveText(mineHotel, draftOf(other), rebaseDraft(start, mineHotel, draftOf(other), [hotel]), [hotel]), 'Niente da salvare: i clienti che avevi spostato li ha già cambiati l’altra postazione.');
+  // Giro 9: ho toccato il Bar ma l'ho rimesso com'era; l'altra ha spostato solo l'Hotel. Nessun mio spostamento vero e il
+  // Bar sta dove l'avevo lasciato io: «coincidono». Il terzo avviso «non avevi spostato nessun cliente» non c'è più.
   let back = moveStop(start, keyOf(start, bar), 'dopo'); back = moveStop(back, keyOf(back, bar), 'prima');
-  assert.equal(nothingToSaveText(back, draftOf(other), rebaseDraft(start, back, draftOf(other), [bar])), 'Niente da salvare: non avevi spostato nessun cliente.');
+  const backText = nothingToSaveText(back, draftOf(other), rebaseDraft(start, back, draftOf(other), [bar]), [bar]);
+  assert.equal(backText, 'Niente da salvare: le tue modifiche coincidono con il piano di adesso.');
+  assert.doesNotMatch(backText, /non avevi spostato/);
+});
+
+/** Giro 9: lettere dei clienti di un mezzo, con il nome dato a ogni ordine (per esempio «c» per il secondo ordine di C). */
+const named = (s: State, v: string, names: Record<string, string>) => s.orders.filter(o => o.plan?.day === TODAY && o.plan.vehicleId === v && o.status !== 'cancelled' && names[o.id])
+  .sort((a, b) => a.plan!.stop! - b.plan!.stop! || (names[a.id] < names[b.id] ? -1 : 1)).map(o => `${names[o.id]}${o.plan!.stop}`).join(' ');
+
+test('giro 9 (D7): l’altra aggiunge un secondo ordine di C alla sua fermata, io porto C in testa e D sul Furgone 2 -> «C1 c1 A2 B3», D sul Furgone 2', () => {
+  const { s: s0, ids, v1, v2 } = lettered(4); const [A, B, C, D] = ids;
+  let s = lay(s0, [[A, v1, 1], [B, v1, 2], [C, v1, 3], [D, v1, 4]]);
+  const start = draftOf(s);
+  s = newOrder(s, '8202', [['261207', 1]], { date: TODAY }); const c = lastOrder(s);
+  let mine = moveStop(start, keyOf(start, C), 'prima'); mine = moveStop(mine, keyOf(mine, C), 'prima'); mine = setVehicle(mine, keyOf(mine, D), v2);
+  const s2 = lay(s, [[c, v1, 3]]);
+  const { s3, r } = saveRebased(s2, start, mine, [C, D]);
+  assert.deepEqual([...r.own].sort(), [C, D].sort()); assert.deepEqual(r.both, []);
+  const names = { [A]: 'A', [B]: 'B', [C]: 'C', [D]: 'D', [c]: 'c' };
+  assert.equal(named(s3, v1, names), 'C1 c1 A2 B3', 'il nuovo ordine di C segue il mio cliente C');
+  assert.equal(named(s3, v2, names), 'D1');
+});
+
+test('giro 9 (D7b): l’altra aggiunge un secondo ordine di C alla sua fermata, io porto solo C in testa -> salvato «C1 c1 A2 B3 D4», nessun avviso', () => {
+  const { s: s0, ids, v1 } = lettered(4); const [A, B, C, D] = ids;
+  let s = lay(s0, [[A, v1, 1], [B, v1, 2], [C, v1, 3], [D, v1, 4]]);
+  const start = draftOf(s);
+  s = newOrder(s, '8202', [['261207', 1]], { date: TODAY }); const c = lastOrder(s);
+  let mine = moveStop(start, keyOf(start, C), 'prima'); mine = moveStop(mine, keyOf(mine, C), 'prima');
+  const s2 = lay(s, [[c, v1, 3]]);
+  // Per l'altra il nuovo ordine c è un cambio, ma non rende «spostato» il cliente C: C resta mio.
+  assert.deepEqual(planChanges(start, draftOf(s2)).map(x => x.orderId), [c]);
+  const { s3, r, entries } = saveRebased(s2, start, mine, [C]);
+  assert.deepEqual(r.own, [C]); assert.deepEqual(r.both, []);
+  assert.ok(entries.length > 0, 'qualcosa da salvare: niente avviso «li ha già cambiati»');
+  const names = { [A]: 'A', [B]: 'B', [C]: 'C', [D]: 'D', [c]: 'c' };
+  assert.equal(named(s3, v1, names), 'C1 c1 A2 B3 D4');
+});
+
+test('giro 9 (D7c): l’altra aggiunge un secondo ordine di C, io porto C sul Furgone 2 -> il nuovo ordine segue C sul Furgone 2', () => {
+  const { s: s0, ids, v1, v2 } = lettered(3); const [A, B, C] = ids;
+  let s = lay(s0, [[A, v1, 1], [B, v1, 2], [C, v1, 3]]);
+  const start = draftOf(s);
+  s = newOrder(s, '8202', [['261207', 1]], { date: TODAY }); const c = lastOrder(s);
+  const mine = setVehicle(start, keyOf(start, C), v2);
+  const s2 = lay(s, [[c, v1, 3]]);
+  const { s3 } = saveRebased(s2, start, mine, [C]);
+  const names = { [A]: 'A', [B]: 'B', [C]: 'C', [c]: 'c' };
+  assert.equal(named(s3, v1, names), 'A1 B2'); assert.equal(named(s3, v2, names), 'C1 c1');
+});
+
+test('giro 9 (D7d): l’altra porta sul Furgone 1 un ordine di C che stava sul Furgone 2, io porto C in testa -> resta all’altra', () => {
+  // Un ordine che c'era già e che l'altra ha spostato non segue il mio cliente: il cliente C sul Furgone 1 l'ha cambiato lei.
+  const { s: s0, ids, v1, v2 } = lettered(3); const [A, B, C] = ids;
+  let s = newOrder(s0, '8202', [['261207', 1]], { date: TODAY }); const c = lastOrder(s);
+  s = lay(s, [[A, v1, 1], [B, v1, 2], [C, v1, 3], [c, v2, 1]]);
+  const start = draftOf(s);
+  let mine = moveStop(start, keyOf(start, C), 'prima'); mine = moveStop(mine, keyOf(mine, C), 'prima');
+  const s2 = lay(s, [[c, v1, 3]]);
+  const { s3, r } = saveRebased(s2, start, mine, [C]);
+  assert.deepEqual(r.own, [C]);
+  const names = { [A]: 'A', [B]: 'B', [C]: 'C', [c]: 'c' };
+  assert.equal(named(s3, v1, names), 'A1 B2 C3 c3');
+  assert.equal(nothingToSaveText(mine, draftOf(s2), r, [C]), 'Niente da salvare: i clienti che avevi spostato li ha già cambiati l’altra postazione.');
+});
+
+test('giro 9 (C9): l’altra mette un cliente nuovo in testa (E A B C), io porto C in testa -> «C1 E2 A3 B4», senza buchi', () => {
+  const { s: s0, ids, v1 } = lettered(4); const [A, B, C, E] = ids;
+  const s = lay(s0, [[A, v1, 1], [B, v1, 2], [C, v1, 3]]);
+  const start = draftOf(s);
+  let mine = moveStop(start, keyOf(start, C), 'prima'); mine = moveStop(mine, keyOf(mine, C), 'prima');
+  const s2 = lay(s, [[E, v1, 1], [A, v1, 2], [B, v1, 3], [C, v1, 4]]);
+  assert.deepEqual(planChanges(start, draftOf(s2)).map(x => x.orderId), [E]);
+  const { s3 } = saveRebased(s2, start, mine, [C]);
+  // E può stare fra C e A: conta che C venga prima di A e di B.
+  assert.equal(columnOf(s3, v1, ids), 'C1 D2 A3 B4');
+});
+
+test('giro 9 (C10): lo stesso scambio fatto da tutte e due (B A C) -> niente da mandare, avviso «coincidono»', () => {
+  const { s: s0, ids, v1 } = lettered(3); const [A, B, C] = ids;
+  const s = lay(s0, [[A, v1, 1], [B, v1, 2], [C, v1, 3]]);
+  const start = draftOf(s); const mine = moveStop(start, keyOf(start, A), 'dopo');
+  const s2 = lay(s, [[B, v1, 1], [A, v1, 2]]);
+  // Per l'altra è salito B, quindi A resta mio (own), ma il piano salvato non cambia: niente da mandare.
+  const { s3, r, entries, clear } = saveRebased(s2, start, mine, [A]);
+  assert.deepEqual(r.own, [A]); assert.deepEqual(entries, []); assert.deepEqual(clear, []);
+  assert.equal(columnOf(s3, v1, ids), 'B1 A2 C3');
+  assert.equal(placedAsMine(mine, draftOf(s2), [A]), true);
+  assert.equal(nothingToSaveText(mine, draftOf(s2), r, [A]), 'Niente da salvare: le tue modifiche coincidono con il piano di adesso.');
 });

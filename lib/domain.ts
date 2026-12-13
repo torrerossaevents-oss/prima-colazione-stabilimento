@@ -32,11 +32,22 @@ export const RETURN_DOC_REF=new RegExp(DOC_WORD+String.raw`(\d+(?:\/[A-Za-z0-9]+
  * un trattino («reso, fa 152», «reso: fa 152»). Giro 7: anche il trattino lungo (– e —), il punto e la parentesi aperta
  * («reso – fa 152», «reso. fa 152», «reso (fa 152)»). Giro 8: anche dopo il numero una parola di tempo lascia la frase
  * («reso fa 3 giorni», «reso (fa 10 minuti)», «reso fa 2 ore»), se non segue un altro numero («fa 152 anno 2026»).
+ * Giro 9: «ora» non è una parola di tempo (vuol dire anche «adesso»: «reso fa 152 ora in cella» è la fattura 152); «ore» sì.
+ * «h» è tempo solo attaccata al numero («2h») o come ultima parola («reso fa 3 h»). Le parole di tempo attaccate al numero
+ * («3gg», «2h», «10min», «3giorni») lasciano la frase e non sono un errore di battitura (docRefTypo).
  */
-const casualDocWord=(word:string,sep:string,before='',after='')=>/^f[at]$/i.test(word)&&word!==word.toUpperCase()&&!/[./\-]|n/i.test(sep)
+const TIME_WORD=String.raw`(?:giorn[oi]|gg|settiman[ae]|minut[oi]|min|ore|mes[ei]|ann[oi])`;
+/** Dopo il numero c'è una parola di tempo? attached: la parola è attaccata al numero («3gg», «2h»). */
+const timeAfter=(after:string,attached=false)=>new RegExp(String.raw`^\s*(?:${TIME_WORD}(?![\p{L}])|h(?![\p{L}])${attached?'':String.raw`(?=[\s.,;:!?)\]]*$)`})(?!\.?\s*\d)`,'iu').test(after);
+const casualDocWord=(word:string,sep:string,before='',after='',attached=false)=>/^f[at]$/i.test(word)&&word!==word.toUpperCase()&&!/[./\-]|n/i.test(sep)
  &&!(/(?:^|[^\p{L}])(?:res[oaie]|rientr[oaie]|rientrat[oaie]|rif\.?|riferimento)[\s,:;.(\-–—]*$/iu.test(before)&&!/^\s*(?:crt|cartoni|cartone|pedane|pedana|pz|pezzi|colli|kg|casse)(?![\p{L}])/iu.test(after)
-  &&!/^\s*(?:giorn[oi]|gg|settiman[ae]|minut[oi]|min|ora|ore|h|mes[ei]|ann[oi])(?![\p{L}])(?!\.?\s*\d)/iu.test(after));
+  &&!timeAfter(after,attached));
 const casualMatch=(m:RegExpMatchArray)=>casualDocWord(m[1],m[2],m.input!.slice(0,m.index),m.input!.slice(m.index!+m[0].length));
+/** Giro 9: «fa 3gg», «fa 2h»: numero con una parola di tempo attaccata, letto come numero seguito da quella parola. */
+const casualAttached=(m:RegExpMatchArray)=>{
+ const t=/^(\d+)(\p{L}+)$/u.exec(m[3]);
+ return Boolean(t&&timeAfter(t[2],true)&&casualDocWord(m[1],m[2],m.input!.slice(0,m.index),t[2]+m.input!.slice(m.index!+m[0].length),true));
+};
 /** Documento nominato in un riferimento: tipo, numero come lo normalizza normalizeDocNumber e anno, se scritto. */
 export function refDoc(reference:string):{kind:DocKind;number:string;year?:string}|undefined{
  for(const m of reference.matchAll(new RegExp(RETURN_DOC_REF.source,'gi'))){
@@ -50,7 +61,7 @@ export function refDoc(reference:string):{kind:DocKind;number:string;year?:strin
 /** Un documento con lettere attaccate alle cifre («DDT 3O2»): il testo da mostrare, altrimenti undefined (giro 4). */
 export function docRefTypo(reference:string):string|undefined{
  for(const m of reference.matchAll(new RegExp(DOC_WORD+String.raw`(\d[0-9A-Za-z]*(?:\/[A-Za-z0-9]+)?)`,'gi'))){
-  if(casualMatch(m))continue;
+  if(casualMatch(m)||casualAttached(m))continue;
   if(!/^\d+(?:\/[A-Za-z0-9]+)?$/.test(m[3]))return m[0].trim();
  }
  return undefined;

@@ -264,6 +264,9 @@ function movedAgainstAny(before: PlanDraft, after: PlanDraft, ids: string[]): Se
  * Giro 8: la stessa fermata non esclude un tuo spostamento (vedi movedAgainstAny) e il tuo cliente resta, rispetto ai clienti
  * che l'altra non ha spostato, nell'ordine della tua bozza: subito dopo il cliente che lo precede, se questo non lo porta
  * oltre un cliente che nella tua bozza viene dopo di lui.
+ * Giro 9: una fermata con più ordini dello stesso cliente è un'unità sola. Gli ordini nuovi che l'altra ha aggiunto alla
+ * fermata di un tuo cliente seguono il tuo cliente (followersOf): Furgone 1 con A B C D, l'altra aggiunge c (secondo ordine
+ * di C), tu porti C in testa e D sul Furgone 2 -> Furgone 1 «C1 c1 A2 B3», D sul Furgone 2.
  */
 export function rebaseDraft(start: PlanDraft, mine: PlanDraft, current: PlanDraft, touched: Iterable<string>): { draft: PlanDraft; own: string[]; both: string[] } {
   const touchedIds = [...new Set(touched)];
@@ -273,16 +276,20 @@ export function rebaseDraft(start: PlanDraft, mine: PlanDraft, current: PlanDraf
   const both = candidates.filter(id => otherPlan.has(id)); const own = candidates.filter(id => !otherPlan.has(id));
   if (!own.length) return { draft: current, own, both };
   const ownSet = new Set(own); const mineAt = placesOf(mine);
-  // Colonne del piano di adesso senza i miei clienti, nell'ordine di consegna.
+  // Giro 9: gli ordini nuovi (fuori dal piano di partenza) che l'altra ha messo nella fermata di un mio cliente seguono il
+  // mio cliente: la fermata è un'unità sola. Solo se in quella fermata non c'è nessun altro ordine dell'altra già presente.
+  const followers = followersOf(start, mine, current, ownSet);
+  // Colonne del piano di adesso senza i miei clienti (e senza chi li segue), nell'ordine di consegna.
   const cols = new Map<string, DraftStop[]>();
   for (const s of [...current.stops].sort((a, b) => a.position - b.position)) {
-    const orderIds = s.orderIds.filter(id => !ownSet.has(id)); if (!orderIds.length) continue;
+    const orderIds = s.orderIds.filter(id => !ownSet.has(id) && !followers.has(id)); if (!orderIds.length) continue;
     const list = cols.get(column(s)) ?? []; list.push({ ...s, orderIds }); cols.set(column(s), list);
   }
   const keys = new Set([...cols.values()].flat().map(s => s.key));
   // I miei, nell'ordine della mia bozza; un cliente tolto dal giorno nella mia bozza resta fuori.
   for (const s of [...mine.stops].sort((a, b) => a.position - b.position)) {
-    const mineHere = s.orderIds.filter(id => ownSet.has(id)); if (!mineHere.length) continue;
+    const ownHere = s.orderIds.filter(id => ownSet.has(id)); if (!ownHere.length) continue;
+    const mineHere = [...ownHere, ...[...followers].filter(([, lead]) => ownHere.includes(lead)).map(([id]) => id)];
     const list = cols.get(column(s)) ?? []; cols.set(column(s), list);
     const same = list.find(x => x.stopKey === s.stopKey);
     if (same) { same.orderIds = [...same.orderIds, ...mineHere]; continue; }
@@ -305,6 +312,23 @@ export function rebaseDraft(start: PlanDraft, mine: PlanDraft, current: PlanDraf
   return { draft: { day: current.day, stops }, own, both };
 }
 /**
+ * Giro 9: gli ordini che seguono un mio cliente (follower -> mio ordine). Nel piano di adesso, la fermata di un mio ordine
+ * che è ancora nella mia bozza può contenere ordini nuovi dell'altra (assenti dal piano di partenza: per esempio un secondo
+ * ordine dello stesso cliente). Se tutti gli altri ordini di quella fermata sono nuovi, vanno con il mio cliente (stessa
+ * colonna, stessa fermata): il nuovo ordine non rende spostato il cliente. Se c'è anche un ordine che c'era già, la fermata
+ * resta dell'altra e il mio cliente ci si unisce.
+ */
+function followersOf(start: PlanDraft, mine: PlanDraft, current: PlanDraft, own: Set<string>): Map<string, string> {
+  const before = new Set(start.stops.flatMap(s => s.orderIds)); const inMine = new Set(mine.stops.flatMap(s => s.orderIds));
+  const out = new Map<string, string>();
+  for (const s of current.stops) {
+    const lead = s.orderIds.find(id => own.has(id) && inMine.has(id)); if (!lead) continue;
+    const rest = s.orderIds.filter(id => !own.has(id));
+    if (rest.length && rest.every(id => !before.has(id))) for (const id of rest) out.set(id, lead);
+  }
+  return out;
+}
+/**
  * Giro 7: dopo un conflitto senza niente di mio da salvare, il piano di adesso tiene i clienti che ho toccato dove li avevo
  * messi io? Sì se, fra la mia bozza e il piano di adesso, nessuno di loro risulta spostato (vale planChanges: chi è solo
  * scivolato di numero è al suo posto). Serve a dire «coincidono» solo quando è vero.
@@ -314,14 +338,14 @@ export function placedAsMine(mine: PlanDraft, current: PlanDraft, ids: Iterable<
   return [...ids].every(id => !moved.has(id));
 }
 /**
- * Giro 8: l'avviso quando dopo un conflitto non resta niente di mio da salvare (r.own vuoto). Se nessun cliente toccato era
- * davvero un mio spostamento (per esempio l'ho spostato e poi rimesso com'era), lo dice; altrimenti «coincidono» solo se il
- * piano di adesso tiene i miei spostamenti dove li avevo messi, se no «li ha già cambiati l'altra postazione».
+ * L'avviso quando dopo un conflitto non resta niente di mio da salvare. Due avvisi (giro 9: il terzo, «non avevi spostato
+ * nessun cliente», non compariva mai, perché una bozza uguale alla partenza non ha «Salva il piano»): «coincidono» solo se il
+ * piano di adesso tiene i miei spostamenti dove li avevo messi, se no «li ha già cambiati l'altra postazione». Senza nessun
+ * mio spostamento vero (per esempio un cliente spostato e poi rimesso com'era) contano i clienti che ho toccato.
  */
-export function nothingToSaveText(mine: PlanDraft, current: PlanDraft, r: Pick<ReturnType<typeof rebaseDraft>, 'own' | 'both'>): string {
+export function nothingToSaveText(mine: PlanDraft, current: PlanDraft, r: Pick<ReturnType<typeof rebaseDraft>, 'own' | 'both'>, touched: Iterable<string>): string {
   const moved = [...r.own, ...r.both];
-  if (!moved.length) return 'Niente da salvare: non avevi spostato nessun cliente.';
-  return placedAsMine(mine, current, moved) ? 'Niente da salvare: le tue modifiche coincidono con il piano di adesso.' : 'Niente da salvare: i clienti che avevi spostato li ha già cambiati l’altra postazione.';
+  return placedAsMine(mine, current, moved.length ? moved : touched ?? []) ? 'Niente da salvare: le tue modifiche coincidono con il piano di adesso.' : 'Niente da salvare: i clienti che avevi spostato li ha già cambiati l’altra postazione.';
 }
 /** «Furgone PROVA 1 · fermata 2», «da assegnare», «ritira il cliente», «fuori dal giorno». */
 export function placeText(p: PlanChange['from'], vehicleName: (id: string) => string | undefined): string {
