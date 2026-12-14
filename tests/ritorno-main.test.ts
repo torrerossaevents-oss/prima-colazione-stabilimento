@@ -1,0 +1,129 @@
+/**
+ * Collaudo giro 2, punto 1, e giro 3: lo stato scritto da questo ramo si legge ancora con il codice di main (regola per
+ * tornare indietro di STATO.md). Il codice di main si prende con `git archive origin/main lib`; senza origin/main (copia senza
+ * storia, per esempio in CI) la prova si salta. Solo dati «PROVA».
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import type { State } from '../lib/domain.ts';
+import { act, base, dispatch, emitted, lastOrder, newOrder, vehicleId } from './helpers/carichi-prova.ts';
+
+type MainDomain = { validateState: (s: State) => void; upgradeState?: (s: State) => State };
+
+function mainLib(): { dir: string; domain: string } | undefined {
+  try { execFileSync('git', ['rev-parse', '--verify', '--quiet', 'origin/main'], { stdio: 'ignore' }); } catch { return undefined; }
+  const tar = execFileSync('git', ['archive', '--format=tar', 'origin/main', 'lib'], { maxBuffer: 64 * 1024 * 1024 });
+  const dir = mkdtempSync(join(tmpdir(), 'main-lib-'));
+  const out = spawnSync('tar', ['-x', '-C', dir], { input: tar });
+  if (out.status !== 0) { rmSync(dir, { recursive: true, force: true }); return undefined; }
+  return { dir, domain: join(dir, 'lib', 'domain.ts') };
+}
+const lib = mainLib();
+const skip = lib ? false : 'origin/main non disponibile in questa copia';
+const readsWith = (main: MainDomain, s: State) => { const copy = structuredClone(s); main.validateState(main.upgradeState ? main.upgradeState(copy) : copy); };
+
+/**
+ * Uno stato del ramo con carichi veri: mezzo, partenza con il carico, consegna non riuscita, reso con un DDT, voci
+ * «Da correggere in TeamSystem» e, se date, altre aree (fino a 3 in tutto). Dal giro 3 i resi sono record di lotto
+ * con returnRef nelle aree che ci sono: nessuna quarta area.
+ */
+function branchState(extraAreas: string[]): State {
+  let s = base();
+  const p = s.products[0].id;
+  extraAreas.forEach((area, i) => { s = act(s, { type: 'lot.receive', lot: { productId: p, code: `26129${i}`, expiry: `2027-12-2${i}`, area, quantity: 5 } }); });
+  s = newOrder(s, '8101', [['261204', 20]]); const a = lastOrder(s);
+  s = emitted(s, [a], '140');
+  s = dispatch(s, a, { load: { pallets: 1, epalOut: 1, vehicleId: vehicleId(s, 'Furgone PROVA 1'), time: '05:40' } });
+  s = act(s, { type: 'order.failedDelivery', orderId: a, n: 1, reason: 'Cliente chiuso (prova)', epalBack: true });
+  s = newOrder(s, '8102', [['261205', 10]]); const b = lastOrder(s);
+  s = emitted(s, [b], '141');
+  s = dispatch(s, b, { load: { pallets: 1, epalOut: 0, vehicleId: vehicleId(s, 'Furgone PROVA 1'), time: '05:50' } });
+  s = act(s, { type: 'lot.return', lot: { productId: p, code: '261205', expiry: '2027-12-05', area: extraAreas.at(-1) ?? '', quantity: 4 }, reason: 'Cartoni schiacciati (prova)', reference: 'DDT 141' });
+  return s;
+}
+
+test('stato del ramo letto da main: una sola area, resi in quarantena e consegna non riuscita', { skip }, async () => {
+  const main = await import(pathToFileURL(lib!.domain).href) as MainDomain;
+  const s = branchState([]);
+  assert.equal(s.lots.filter(l => l.returnRef).length, 2);
+  assert.deepEqual(s.tsFixes?.map(f => f.kind), ['non-riuscita', 'reso']);
+  assert.doesNotThrow(() => readsWith(main, s));
+});
+
+test('stato del ramo letto da main: tre aree, resi in quarantena, consegne non riuscite e voci «Da correggere»', { skip }, async () => {
+  const main = await import(pathToFileURL(lib!.domain).href) as MainDomain;
+  const s = branchState(['Cella 2 PROVA', 'Banchina PROVA']);
+  assert.equal(s.areas?.length, 3);
+  assert.deepEqual(s.lots.filter(l => l.returnRef).map(l => l.area), ['Cella PROVA', 'Banchina PROVA']);
+  assert.ok(s.orders.some(o => o.documents.some(d => d.failed)));
+  assert.equal(s.tsFixes?.length, 2);
+  assert.doesNotThrow(() => readsWith(main, s));
+});
+
+/**
+ * Giro 4 (lunga, passaggi 24-26): con main si legge sempre, ma main non ha la valvola e tiene caldi 30 giorni: con uno stato
+ * grande dopo pochi giorni dà 413. Procedura di STATO.md («Tornare a main»): prima del ritorno «Ordini chiusi a portata di
+ * mano» al minimo (7 giorni) e un salvataggio, che archivia; poi main lavora. Stato del ramo da 1,5 MB (ordini da 15 righe
+ * partiti negli ultimi 8-13 giorni), poi 100 ordini fatti con il codice di main.
+ */
+test('ritorno a main con 1,5 MB: procedura (7 giorni e archiviazione), poi 100 ordini di main sotto i 2 MB', { skip }, async t => {
+  type MainFull = MainDomain & { applyAction: (s: State, a: unknown, c?: { now?: string; id?: () => string }) => State };
+  const main = await import(pathToFileURL(lib!.domain).href) as MainFull;
+  const mainArchive = await import(pathToFileURL(join(lib!.dir, 'lib', 'archive.ts')).href) as { partition: (s: State, today: string) => { hot: State } };
+  /** Limite dello stato di main (lib/server/workspace.ts di main, MAX_STATE_BYTES): oltre, 413. */
+  const MAIN_MAX = 2_000_000;
+  const { partition } = await import('../lib/archive.ts');
+  const { addDays, docSeriesKey } = await import('../lib/domain.ts');
+  const TODAY = '2026-12-11';
+  let s = branchState(['Cella 2 PROVA', 'Banchina PROVA']);
+  const p = s.products[0].id;
+  for (let i = 0; i < 15; i++) s = act(s, { type: 'lot.receive', lot: { productId: p, code: `2611${String(10 + i)}`, expiry: '2027-11-30', area: 'Cella PROVA', quantity: 100000 } });
+  const lots = s.lots.filter(l => !l.returnRef && l.quantity >= 100000);
+  s = act(s, { type: 'order.create', order: { customerId: s.customers![0].id, delivery: 'noi', deliveryAddressId: s.customers![0].addresses![0].id, lines: lots.map(l => ({ lotId: l.id, quantity: 12 })) } } as never); const a = lastOrder(s);
+  s = emitted(s, [a], '500');
+  s = dispatch(s, a, { load: { pallets: 3, epalOut: 0, vehicleId: vehicleId(s, 'Furgone PROVA 1'), time: '05:40' } });
+  // Copie PROVA dell'ordine partito, chiuse fra 8 e 13 giorni fa (calde con i 14 giorni di base), fino a circa 1,5 MB.
+  const model = JSON.stringify(s.orders.find(o => o.id === a));
+  const series = docSeriesKey('DDT', TODAY);
+  let i = 0;
+  while (JSON.stringify(s).length < 1_500_000) {
+    const day = addDays(TODAY, -8 - (i % 6)); const number = String(1000 + i); const at = `${day}T06:00:00.000Z`;
+    const o = JSON.parse(model.replaceAll(a, `copia-prova-${i}`)) as State['orders'][number];
+    o.createdAt = at; o.date = day; if (o.closedAt) o.closedAt = at;
+    for (const d of o.documents) { d.at = at; if (d.doc) { d.doc.number = number; d.doc.date = day; } if (d.load) d.load.day = day; d.reference = `DDT ${number} del ${day.split('-').reverse().join('/')}`; }
+    if (o.ts) { o.ts.number = number; o.ts.date = day; }
+    delete o.log; s.orders.push(o); (s.docIndex![series] ??= []).push(number); i++;
+  }
+  const big = JSON.stringify(s).length;
+  assert.ok(big >= 1_500_000 && big < 1_600_000, `stato del ramo ${big} byte`);
+  assert.doesNotThrow(() => readsWith(main, s), 'main legge lo stato da 1,5 MB');
+  // Procedura: 7 giorni e un salvataggio (il server fa partition a ogni salvataggio).
+  s = act(s, { type: 'carichi.update', settings: { hotOrderDays: 7 } });
+  const hot = partition(s, TODAY).hot;
+  const light = JSON.stringify(hot).length;
+  assert.ok(light < 700_000, `dopo la procedura ${light} byte`);
+  // Con il codice di main: 100 ordini da 15 righe, pronti e partiti; main tiene caldi 30 giorni e non ha la valvola.
+  let m = main.upgradeState ? main.upgradeState(structuredClone(hot)) : structuredClone(hot);
+  let seq = 0; const ctx = (k: number) => ({ now: `${addDays(TODAY, 1 + Math.floor(k / 20))}T07:${String(k % 60).padStart(2, '0')}:00.000Z`, id: () => `main-prova-${++seq}` });
+  const mainLots = m.lots.filter(l => !l.returnRef && l.quantity >= 50000);
+  const c = m.customers![0];
+  for (let k = 0; k < 100; k++) {
+    m = main.applyAction(m, { type: 'order.create', order: { customerId: c.id, delivery: 'noi', deliveryAddressId: c.addresses![0].id, lines: mainLots.map(l => ({ lotId: l.id, quantity: 1 })) } }, ctx(k));
+    const id = m.orders.at(-1)!.id;
+    m = main.applyAction(m, { type: 'order.prepare', orderId: id }, ctx(k));
+    m = main.applyAction(m, { type: 'order.dispatch', orderId: id, documentRef: `DDT ${9000 + k} PROVA` }, ctx(k));
+  }
+  main.validateState(m);
+  const after = JSON.stringify(mainArchive.partition(m, addDays(TODAY, 6)).hot).length;
+  const perOrder = (after - light) / 100;
+  assert.ok(after < MAIN_MAX, `con main dopo 100 ordini ${after} byte`);
+  t.diagnostic(`ramo ${big} byte → dopo la procedura ${light} → main dopo 100 ordini ${after} (${Math.round(perOrder)} byte a ordine)`);
+  assert.ok(perOrder > 1500 && perOrder < 6000, `peso di un ordine da 15 righe con main: ${Math.round(perOrder)} byte`);
+});
+
+test.after(() => { if (lib) rmSync(lib.dir, { recursive: true, force: true }); });

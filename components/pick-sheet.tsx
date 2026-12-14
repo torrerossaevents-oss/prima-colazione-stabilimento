@@ -6,7 +6,7 @@
  */
 import { Fragment } from 'react';
 import { nextShipmentNumber, orderSheetCode, type Order, type State } from '../lib/domain';
-import { CELL_EXPIRED_TEXT, CELL_FIXED_LINE, CELL_ROW_MM, CELL_ROWS_PER_PAGE, cellDateText, cellDeliveryText, cellRowLayout, orderSheetCodeText, pagesWithBox, toProduceBoxMm, PICK_PART_ONLY_TEXT, PICK_ROWS_LAST_PAGE, PICK_ROWS_PER_PAGE, PICK_TO_PRODUCE_MAX, PICK_TO_PRODUCE_TITLE, toProduceSlots, headExtraLines, PICK_OLDER_PAGE_MM, cellShowArea, cellTotalText, olderPages, pickCartonsText, pickDateText, pickDelivery, pickList, pickResidualText, cellResidualText, pickRowLayout, pickTotalsText, PICK_EXPIRED_TEXT, PICK_ROW_MM, shortOrderId, type OlderLot, type PickList, type PickRow } from '../lib/pick-list';
+import { CELL_EXPIRED_TEXT, CELL_FIXED_LINE, CELL_ROW_MM, CELL_ROWS_PER_PAGE, cellDateText, cellDeliveryText, cellRowLayout, orderSheetCodeText, pagesWithBox, toProduceBoxMm, PICK_PART_ONLY_TEXT, PICK_ROWS_LAST_PAGE, PICK_ROWS_PER_PAGE, PICK_TO_PRODUCE_MAX, PICK_TO_PRODUCE_TITLE, toProduceSlots, headExtraLines, PICK_OLDER_PAGE_MM, cellShowArea, cellTotalText, olderPages, pickCartonsText, pickDateText, pickDelivery, pickList, pickResidualText, cellResidualText, pickRowLayout, pickTotalsText, printNameClass, PICK_EXPIRED_TEXT, PICK_ROW_MM, shortOrderId, type OlderLot, type PickList, type PickRow } from '../lib/pick-list';
 
 const n = (v: number) => new Intl.NumberFormat('it-IT').format(v);
 const stamp = (iso: string) => new Intl.DateTimeFormat('it-IT', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Rome' }).format(new Date(iso)).replace(', ', ' alle ');
@@ -56,7 +56,7 @@ function Head({ order, list, copy, printedAt, page, pages }: { order: Order; lis
   // Righe in più della testa, ognuna su una riga sua: «PARTE SOLO QUESTO» (passo 2, solo con «Parte subito») e il residuo.
   const residual = pickResidualText(list);
   return <header className="pick-head">
-    <div className="pick-head-top"><span className="pick-customer">{order.customer}</span><span className="pick-exit">USCITA {list.exit.n}</span><span className="pick-copy">{copy}</span></div>
+    <div className="pick-head-top"><span className={'pick-customer' + printNameClass(order.customer)}>{order.customer}</span><span className="pick-exit">USCITA {list.exit.n}</span><span className="pick-copy">{copy}</span></div>
     <Delivery order={order}/>
     {/* Tre righe fisse: lo spazio della testa non dipende dalla lunghezza dei totali. */}
     <div className="pick-head-info">
@@ -163,7 +163,7 @@ export function CellSheet({ state, order, today, printedAt }: { state: State; or
   return <>{pages.map((rows, p) => <section key={p} className="pick-page cell-page" aria-label={`COPIA CELLA, pagina ${p + 1} di ${pages.length}`}>
     <header className="cell-head">
       <div className="cell-head-top">
-        <p className="cell-customer">{order.customer}</p>
+        <p className={'cell-customer' + printNameClass(order.customer)}>{order.customer}</p>
         <span className="cell-exit">USCITA {list.exit.n}</span>
         <span className="cell-copy">COPIA CELLA</span>
       </div>

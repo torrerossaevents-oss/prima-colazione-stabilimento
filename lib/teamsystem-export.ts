@@ -1,0 +1,143 @@
+/**
+ * Dati per TeamSystem Azienda Cloud dalle bozze della bolla (lib/bolla.ts): la scheda con «Copia» e «Copia tutto», il CSV
+ * generico per l'amministrazione (uno per uscita e uno per giorno) e i nomi dei file. Il numero e la data del documento
+ * li dà TeamSystem: qui non ci sono. Calcolo puro: nessuna libreria, niente orologio.
+ */
+import type { BollaDraft, BollaRow } from './bolla.ts';
+
+/** Voci della scheda. */
+export type VoceKey = 'tipo' | 'codiceCliente' | 'ragioneSociale' | 'partitaIva' | 'codiceFiscale' | 'sede' | 'destinazione' | 'causale' | 'porto' | 'trasporto' | 'vettore' | 'dataTrasporto' | 'aspetto' | 'colli' | 'epal' | 'oda' | 'annotazioni';
+
+/**
+ * Ordine delle voci nella scheda e in «Copia tutto». PROVVISORIO: si sistema con le schermate della maschera DDT di
+ * TeamSystem che manderà Teo. Per cambiare l'ordine basta spostare le voci qui.
+ */
+export const TS_VOCI_ORDINE: VoceKey[] = ['tipo', 'codiceCliente', 'ragioneSociale', 'partitaIva', 'codiceFiscale', 'sede', 'destinazione', 'causale', 'porto', 'trasporto', 'vettore', 'dataTrasporto', 'aspetto', 'colli', 'epal', 'oda', 'annotazioni'];
+
+export const TS_VOCI_NOMI: Record<VoceKey, string> = {
+  tipo: 'Tipo di documento', codiceCliente: 'Codice cliente', ragioneSociale: 'Ragione sociale', partitaIva: 'Partita IVA', codiceFiscale: 'Codice fiscale',
+  sede: 'Sede legale', destinazione: 'Destinazione', causale: 'Causale del trasporto', porto: 'Porto', trasporto: 'Trasporto a cura del',
+  vettore: 'Vettore o mezzo', dataTrasporto: 'Data del trasporto', aspetto: 'Aspetto dei beni', colli: 'Colli', epal: 'Pedane EPAL',
+  oda: 'Rif. ordine del cliente (OdA)', annotazioni: 'Annotazioni',
+};
+
+/** Porto: da confermare con l'amministrazione (come lo scrive oggi sui DDT fatti a mano). */
+export const TS_PORTO: Record<BollaDraft['delivery'], string> = { noi: 'Franco', ritira: 'Franco partenza' };
+
+/** Colonne delle righe nella scheda e in «Copia tutto». */
+export const TS_RIGHE_COLONNE = ['Codice articolo', 'Descrizione', 'Quantità', 'Lotto', 'TMC'] as const;
+
+export type VoceScheda = { key: VoceKey; label: string; value: string };
+
+const dmy = (day: string) => day ? day.split('-').reverse().join('/') : '';
+const nf = (v: number) => new Intl.NumberFormat('it-IT', { maximumFractionDigits: 3 }).format(v);
+
+/** Quantità della riga: i cartoni («54 CRT»); con un'altra unità anche la quantità vera. */
+export function rowQuantity(r: BollaRow): string {
+  return r.unit === 'CRT' ? `${nf(r.quantity)} CRT` : `${nf(r.quantity)} ${r.unit} (${nf(r.cartons)} CRT)`;
+}
+/** I valori di una riga nell'ordine di TS_RIGHE_COLONNE. */
+export function rowValues(r: BollaRow): string[] {
+  return [r.code, r.description, rowQuantity(r), r.lot, dmy(r.expiry)];
+}
+
+/** Voci della scheda di una bozza, nell'ordine di TS_VOCI_ORDINE; valore vuoto = non c'è (niente da copiare). */
+export function schedaVoci(d: BollaDraft): VoceScheda[] {
+  const c = d.customer;
+  const sede = [c.address, [c.cap, c.city].filter(Boolean).join(' '), c.province].filter(Boolean).join(', ');
+  const vettore = d.delivery === 'ritira'
+    ? `Destinatario${d.plate ? ` · targa ${d.plate}` : ''}`
+    : `Mittente${d.vehicleName ? ` – ${d.vehicleName}` : ''}${d.plate ? ` · ${d.plate}` : ''}${d.driver ? ` · ${d.driver}` : ''}`;
+  const epal = d.epalOut !== undefined ? `Consegnate ${d.epalOut}` : `${d.pallets} da consegnare (le rese si contano alla consegna)`;
+  const values: Record<VoceKey, string> = {
+    tipo: d.kindName, codiceCliente: c.code ?? '', ragioneSociale: c.name, partitaIva: c.vatNumber ?? '', codiceFiscale: c.taxCode ?? '', sede,
+    destinazione: d.delivery === 'ritira' ? 'Ritira il cliente' : d.destination ?? '', causale: d.transportReason, porto: TS_PORTO[d.delivery],
+    trasporto: d.carrier, vettore, dataTrasporto: dmy(d.transportDay), aspetto: d.appearance, colli: String(d.pieces), epal,
+    oda: d.customerRef ? `${d.customerRef.number}${d.customerRef.date ? ` del ${dmy(d.customerRef.date)}` : ''}` : '', annotazioni: d.footNotes,
+  };
+  return TS_VOCI_ORDINE.map(key => ({ key, label: TS_VOCI_NOMI[key], value: values[key] }));
+}
+
+/** «Copia tutto»: le voci con un valore, una per riga, poi le righe del documento. */
+export function copiaTutto(d: BollaDraft): string {
+  const head = schedaVoci(d).filter(v => v.value).map(v => `${v.label}: ${v.value}`);
+  const rows = d.rows.map((r, i) => `${i + 1}. ${TS_RIGHE_COLONNE.map((col, k) => `${col} ${rowValues(r)[k] || '—'}`).join(' · ')}`);
+  return [...head, `Righe (${d.rows.length}):`, ...rows].join('\n');
+}
+
+/** Riferimento dell'uscita per il CSV: «ORDINE 90B910BE · USCITA 1 · FOGLIO 7KQ3». */
+export function uscitaText(d: BollaDraft): string {
+  return `ORDINE ${d.orderIds.map(id => id.slice(0, 8).toUpperCase()).join('+')} · USCITA ${d.n}${d.sheetCode ? ` · FOGLIO ${d.sheetCode}` : ''}`;
+}
+
+/** Colonne del CSV (mappa 05 §5.2; le colonne nuove sempre in fondo, rif_gestionale per ultima). */
+export const TS_CSV_COLONNE = [
+  'id_uscita', 'rif_uscita', 'tipo_documento', 'numero_documento', 'data_documento', 'causale_trasporto', 'codice_cliente', 'cod_secondario',
+  'ragione_sociale', 'partita_iva', 'codice_fiscale', 'sede_indirizzo', 'sede_cap', 'sede_comune', 'sede_provincia', 'destinazione_nome',
+  'destinazione_indirizzo', 'trasporto_a_cura', 'aspetto_beni', 'colli', 'pedane', 'epal_a_rendere', 'peso_lordo_kg', 'note_documento',
+  'riga', 'codice_articolo', 'descrizione', 'um', 'quantita', 'cartoni', 'lotto', 'scadenza', 'movimenta_magazzino',
+  'porto', 'vettore', 'data_trasporto', 'rif_ordine_cliente', 'data_ordine_cliente', 'rif_gestionale',
+] as const;
+type Col = (typeof TS_CSV_COLONNE)[number];
+const FORMULA = /^[=+\-@\t\r]/;
+/** Un testo che comincia con «=», «+», «-» o «@» diventa testo per Excel: apostrofo davanti (anche il CSV delle EPAL). */
+export function excelText(value: string): string {
+  return FORMULA.test(value) ? `'${value}` : value;
+}
+/** Testi liberi, lotto e codice articolo: protetti con excelText. Le altre colonne sono codici e date del gestionale. */
+const FREE: ReadonlySet<Col> = new Set<Col>(['ragione_sociale', 'sede_indirizzo', 'sede_comune', 'destinazione_indirizzo', 'note_documento', 'descrizione', 'vettore', 'lotto', 'codice_articolo']);
+function cell(col: Col, value: string | number): string {
+  if (typeof value === 'number') return String(value).replace('.', ',');
+  const text = FREE.has(col) ? excelText(value) : value;
+  return /[;,"\r\n]|^\s|\s$/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+/** CSV generico per l'amministrazione: una riga per riga del documento, testata ripetuta; «;», CRLF, UTF-8 con BOM. */
+export function ddtCsv(drafts: BollaDraft[]): string {
+  const lines = [TS_CSV_COLONNE.join(';')];
+  for (const d of drafts) {
+    const c = d.customer;
+    d.rows.forEach((r, i) => {
+      const row: Record<Col, string | number> = {
+        id_uscita: d.id, rif_uscita: uscitaText(d), tipo_documento: d.kindName, numero_documento: '', data_documento: '', causale_trasporto: d.transportReason,
+        codice_cliente: c.code ?? '', cod_secondario: '', ragione_sociale: c.name, partita_iva: c.vatNumber ?? '', codice_fiscale: c.taxCode ?? '',
+        sede_indirizzo: c.address ?? '', sede_cap: c.cap ?? '', sede_comune: c.city ?? '', sede_provincia: c.province ?? '', destinazione_nome: '',
+        destinazione_indirizzo: d.delivery === 'ritira' ? '' : d.destination ?? '', trasporto_a_cura: d.carrier, aspetto_beni: d.appearance, colli: d.pieces,
+        pedane: d.pallets, epal_a_rendere: d.epalOut ?? '', peso_lordo_kg: '', note_documento: d.footNotes,
+        riga: i + 1, codice_articolo: r.code, descrizione: r.description, um: r.unit, quantita: r.quantity, cartoni: r.cartons, lotto: r.lot, scadenza: r.expiry,
+        movimenta_magazzino: 'N', porto: TS_PORTO[d.delivery], vettore: schedaVoci(d).find(v => v.key === 'vettore')!.value, data_trasporto: d.transportDay,
+        rif_ordine_cliente: d.customerRef?.number ?? '', data_ordine_cliente: d.customerRef?.date ?? '', rif_gestionale: d.ref,
+      };
+      lines.push(TS_CSV_COLONNE.map(col => cell(col, row[col])).join(';'));
+    });
+  }
+  return '﻿' + lines.join('\r\n') + '\r\n';
+}
+
+/**
+ * Nomi dei file: CSV di un'uscita «prima-colazione-ddt-2026-12-11-8101-U1.csv», CSV del giorno
+ * «prima-colazione-ddt-2026-12-11.csv»; in prova «prima-colazione-PROVA-…».
+ */
+export function exportFileName(what: { draft: BollaDraft } | { day: string }, trial = false): string {
+  const head = `prima-colazione-${trial ? 'PROVA-' : ''}ddt-`;
+  if ('day' in what) return `${head}${what.day}.csv`;
+  const d = what.draft; const code = (d.customer.code ?? 'senza-codice').replace(/[^A-Za-z0-9-]/g, '_');
+  return `${head}${d.transportDay}-${code}-U${d.n}.csv`;
+}
+
+/** Promemoria sotto «Scarica il file per TeamSystem». */
+/** Collaudo giro 1: dove la pagina ricorda l'ultimo file BOLSEQ scaricato (solo in questo browser). */
+export const BOLSEQ_LAST_KEY = 'prima-colazione-bolseq-ultimo';
+const romeStamp = (iso: string) => {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('it-IT', { timeZone: 'Europe/Rome', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(new Date(iso)).map(x => [x.type, x.value]));
+  return `il ${p.day}/${p.month}/${p.year} alle ${p.hour}:${p.minute}`;
+};
+/** «Ultimo file BOLSEQ.TXT scaricato il 11/12/2026 alle 10:32.» («» se non ce n'è uno o la data non si legge). */
+export function bolseqLastText(iso: string | null): string {
+  return iso && Number.isFinite(Date.parse(iso)) ? `Ultimo file BOLSEQ.TXT scaricato ${romeStamp(iso)}.` : '';
+}
+/** Domanda prima di scaricare un secondo file: un file vecchio non importato andrebbe perso o importato due volte. */
+export function bolseqAgainQuestion(iso: string): string {
+  return `Hai già scaricato un file BOLSEQ.TXT ${romeStamp(iso)}. Se non l’hai ancora importato in TeamSystem, importa prima quello: il file nuovo contiene solo le bozze scelte adesso. Scaricare il file nuovo?`;
+}
+export const TS_IMPASCII_PROMEMORIA = 'In TeamSystem: IMPASCII › Importazione BOLSEQ › Tracciato BOLSEQ-TUTTO. La prima volta Test = Sì. Numerazione automatica, Ricalcolo se prezzo a zero, Gestione documento. Anagrafiche e articoli: non aggiornare. Se l’importazione non va a buon fine, non riscaricare il file: guarda prima la scheda «In TeamSystem».';
