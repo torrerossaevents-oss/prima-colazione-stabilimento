@@ -6,7 +6,7 @@ export type CatalogImport = { products: ProductInput[]; warnings: string[] };
 /** `all` = the complete catalog; `filtered` = only the rows currently shown by search/category filters. */
 export type ExportScope = 'all' | 'filtered';
 export type ExportOptions = { scope?: ExportScope; format?: 'xlsx' | 'csv' };
-type Field = 'category' | 'code' | 'name' | 'unit' | 'priceGelCor' | 'priceGelitria' | 'priceDistribution' | 'kind' | 'unitsPerBox' | 'minStock';
+type Field = 'category' | 'code' | 'name' | 'unit' | 'priceGelCor' | 'priceGelitria' | 'priceDistribution' | 'kind' | 'unitsPerBox' | 'minStock' | 'cartonsPerLayer' | 'layersPerPallet';
 export const MAX_FILE_BYTES = 5 * 1024 * 1024;
 const MAX_ROWS = 350;
 const MAX_SHEET_ROWS = 1000;
@@ -22,6 +22,9 @@ const headers: { field: Field; title: string; width: number }[] = [
   { field: 'kind', title: 'Tipologia', width: 23 },
   { field: 'unitsPerBox', title: 'Unità per cartone', width: 21 },
   { field: 'minStock', title: 'Scorta minima', width: 19 },
+  // Pedana (carichi, 11/12/2026): in fondo, così le colonne di prima restano al loro posto. Vuoto = regola di base 9 × 6.
+  { field: 'cartonsPerLayer', title: 'Cartoni per strato', width: 20 },
+  { field: 'layersPerPallet', title: 'Strati per pedana', width: 19 },
 ];
 const aliases: Record<string, Field> = {
   categoria: 'category', categoriacommerciale: 'category', category: 'category',
@@ -34,6 +37,8 @@ const aliases: Record<string, Field> = {
   tipologia: 'kind', tipo: 'kind', tipooperativo: 'kind', kind: 'kind',
   unitapercartone: 'unitsPerBox', unitsperbox: 'unitsPerBox',
   scortaminima: 'minStock', minstock: 'minStock',
+  cartoniperstrato: 'cartonsPerLayer', cartonistrato: 'cartonsPerLayer', cartonsperlayer: 'cartonsPerLayer',
+  stratiperpedana: 'layersPerPallet', stratipedana: 'layersPerPallet', stratiperpallet: 'layersPerPallet', layersperpallet: 'layersPerPallet',
 };
 function normalizedHeader(value: unknown): string {
   return typeof value === 'string' ? value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '') : '';
@@ -69,6 +74,16 @@ function integer(value: unknown, label: string, row: number, fallback?: number):
   const raw = textCell(value, label, row);
   if (!/^\d+$/.test(raw)) throw new Error(`Riga ${row}, ${label}: inserisci un numero intero da 0 in su, senza decimali né separatori delle migliaia (es. 1000).`);
   return Number(raw);
+}
+/**
+ * Pedana: cella vuota = null (torna alla regola di base 9 × 6; null resta nel JSON, undefined sparirebbe e il server
+ * terrebbe il valore salvato). Un testo che non è un intero diventa NaN: lo rifiuta normalizeProduct con il suo messaggio.
+ */
+function palletCell(value: unknown, label: string, row: number): number | null {
+  if (isEmpty(value)) return null;
+  if (typeof value === 'number') return value;
+  const raw = textCell(value, label, row);
+  return /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
 }
 function kind(value: unknown, row: number): ProductInput['kind'] {
   const raw = textCell(value, 'Tipologia', row).toLowerCase();
@@ -147,9 +162,13 @@ export function parseCatalogRows(rows: unknown[][]): CatalogImport {
         priceGelCor: price(value('priceGelCor'), 'Listino 3 - Gel.Cor.', rowNumber),
         priceGelitria: price(value('priceGelitria'), 'GELITRIA SRL', rowNumber),
         priceDistribution: price(value('priceDistribution'), 'Distribuzione', rowNumber),
+        cartonsPerLayer: palletCell(value('cartonsPerLayer'), 'Cartoni per strato', rowNumber),
+        layersPerPallet: palletCell(value('layersPerPallet'), 'Strati per pedana', rowNumber),
       });
+      // Pedana: una cella vuota in una colonna presente arriva al server come null (regola di base).
+      for (const field of ['cartonsPerLayer', 'layersPerPallet'] as const) if (header.mapping[field] && product[field] === undefined) product[field] = null;
       // An absent column is not a request to erase an existing optional value.
-      for (const field of ['category', 'priceGelCor', 'priceGelitria', 'priceDistribution', 'kind', 'minStock'] as const) if (!header.mapping[field]) delete (product as Partial<ProductInput>)[field];
+      for (const field of ['category', 'priceGelCor', 'priceGelitria', 'priceDistribution', 'kind', 'minStock', 'cartonsPerLayer', 'layersPerPallet'] as const) if (!header.mapping[field]) delete (product as Partial<ProductInput>)[field];
       seen.set(code, rowNumber);
       products.push(product);
     } catch (error) { const message = error instanceof Error ? error.message : 'Dati non validi.'; issues.push(message.startsWith('Riga ') ? message : `Riga ${rowNumber}: ${message}`); }
@@ -161,6 +180,7 @@ export function parseCatalogRows(rows: unknown[][]): CatalogImport {
   if (missingPrices) warnings.push(`${missingPrices} ${missingPrices === 1 ? 'prodotto senza prezzi indicati nel file' : 'prodotti senza prezzi indicati nel file'}.`);
   if (!header.mapping.kind) warnings.push('Tipologia non presente nel file: i nuovi articoli sono Prodotti finiti, quelli esistenti mantengono la loro tipologia.');
   if (!header.mapping.minStock) warnings.push('Scorta minima non presente nel file: 0 per i nuovi articoli, invariata per quelli esistenti.');
+  if (!header.mapping.cartonsPerLayer && !header.mapping.layersPerPallet) warnings.push('Il file non ha le colonne della pedana: restano quelle salvate (vuoto = 9 × 6).');
   warnings.push('Il file aggiorna solo il catalogo: giacenze, lotti e scadenze restano invariati.');
   return { products, warnings };
 }
@@ -311,7 +331,7 @@ export function exportFileName(scope: ExportScope, format: 'xlsx' | 'csv', now: 
   return `Catalogo_Prima_Colazione_${scopeNames[scope]}_${todayRome(now)}.${format}`;
 }
 function exportRow(product: Product): Record<Field, string | number | null> {
-  return { category: product.category ?? '', code: product.code, name: product.name, unit: product.unit, kind: kindNames[product.kind], unitsPerBox: product.unitsPerBox, minStock: product.minStock, priceGelCor: product.priceGelCor ?? null, priceGelitria: product.priceGelitria ?? null, priceDistribution: product.priceDistribution ?? null };
+  return { category: product.category ?? '', code: product.code, name: product.name, unit: product.unit, kind: kindNames[product.kind], unitsPerBox: product.unitsPerBox, minStock: product.minStock, priceGelCor: product.priceGelCor ?? null, priceGelitria: product.priceGelitria ?? null, priceDistribution: product.priceDistribution ?? null, cartonsPerLayer: product.cartonsPerLayer ?? null, layersPerPallet: product.layersPerPallet ?? null };
 }
 /** CSV for Excel in Italian locale: UTF-8 BOM, «;» separator, decimal comma, CRLF. Formula-like text gets a leading apostrophe. */
 export function catalogCsv(products: Product[]): string {
@@ -350,6 +370,8 @@ export async function catalogWorkbook(products: Product[], scope: ExportScope | 
       ['Tipologia', 'Prodotto finito, Materia prima o Imballaggio. Se vuoto: Prodotto finito.'],
       ['Unità per cartone', 'Per CRT inserisci 1 o lascia vuoto. Per altre unità specifica quante unità sono contenute in un cartone.'],
       ['Scorta minima', 'Intero da 0 in su. Vuoto = 0.'],
+      ['Cartoni per strato', 'Facoltativo, intero da 1 a 99. Vuoto = 9.'],
+      ['Strati per pedana', 'Facoltativo, da 1 a 30. Vuoto = 6 (54 cartoni).'],
       ['Limiti', `Massimo ${MAX_ROWS} prodotti, ${MAX_SHEET_ROWS} righe, ${MAX_COLUMNS} colonne e 5 MB. Le formule non vengono eseguite: si usa il valore salvato.`],
       ['Giacenze e lotti', 'Questo file importa solo il catalogo. Le quantità effettive, i lotti e le scadenze si registrano dalle entrate di magazzino.'],
       ['Aggiorna esistenti', 'Questa modalità sostituisce i dati con quelli del file. Celle vuote nelle colonne categoria/listini cancellano il dato; colonne categoria/listini assenti conservano il dato esistente. Nessuna giacenza viene sostituita.'],

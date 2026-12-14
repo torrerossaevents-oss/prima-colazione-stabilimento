@@ -23,7 +23,10 @@ Dal 9 novembre 2026 il catalogo prevede anche categoria commerciale e tre listin
 | Ricezione o inventario iniziale | Aumenta il fisico della quantità effettivamente contata |
 | Prenotazione di un ordine | Riduce il disponibile, non il fisico |
 | Preparazione (pronto con le quantità di ogni uscita, dal 02/12/2026) | Mantiene il fisico e l'impegno; la partenza scarica solo quello che è pronto |
-| Partenza con riferimento documento | Riduce il fisico e chiude l'impegno della quantità partita |
+| Piano di carico (dal 11/12/2026) | Nessun effetto sul fisico: giorno, mezzo e fermata dell'ordine |
+| Partenza con il documento emesso in TeamSystem (tipo, numero e data, doppioni bloccati) | Riduce il fisico e chiude l'impegno della quantità partita, solo dopo l'emissione; pedane, EPAL e mezzo una volta per documento |
+| Lotto preso diverso | Prima della partenza cambia il pronto e le prenotazioni, non il fisico; dopo la partenza corregge giacenze e documento con due movimenti, solo l'amministrazione |
+| EPAL a rendere | Saldo per cliente aggiornato alla partenza, alle rese e con le rettifiche motivate |
 | Partenza parziale | Conserva il residuo da consegnare |
 | Annullamento del residuo | Libera soltanto la quantità non partita |
 | Associazione della fattura successiva | Collega il documento, senza nuovo scarico |
@@ -57,4 +60,4 @@ Le modifiche contemporanee devono produrre un conflitto comprensibile, non una s
 
 ## Esclusioni attuali
 
-Nessuna emissione di fatture, contabilità, marginalità o gestione eventi. Nessuna connessione operativa a TeamSystem, etichettatrice o ricette. Nessun funzionamento offline del conteggio industriale garantito dall'app web: il ponte locale persistente è un componente distinto ancora da integrare e collaudare.
+Nessuna emissione di fatture, contabilità, marginalità o gestione eventi. Con TeamSystem nessuna connessione automatica: il programma è TeamSystem Azienda Cloud; il gestionale prepara i dati da copiare e un file da importare a mano (BOLSEQ di DDT o fattura accompagnatoria senza numero e con «movimenta magazzino = no», spento finché non è provato su una copia; CSV generico); il numero lo dà solo TeamSystem e si scrive a mano nel gestionale (docs/CARICHI.md, «File per TeamSystem»). Nessuna connessione operativa a etichettatrice o ricette. Nessun funzionamento offline del conteggio industriale garantito dall'app web: il ponte locale persistente è un componente distinto ancora da integrare e collaudare.
