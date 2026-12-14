@@ -147,6 +147,15 @@ test('laboratorio: cartone rotto «da decidere» senza domanda né scarto; lotto
   assert.ok(canRecordAction('laboratorio', built!.action));
   const s1 = run(s, built!.action);
   assert.deepEqual(brokenToScrap(order(s1, a), 'laboratorio'), [], 'niente finestra di scarto per il laboratorio');
+  // L'amministrazione risponde dalla voce delle mancanze: senza Sì/No niente azione; con No lo scarto chiude il cartone.
+  const entry = openBroken(order(s1, a))[0];
+  assert.equal(entry.decide, true);
+  assert.equal(brokenScrapAction(order(s1, a), entry, { responsible: 'Ufficio PROVA', reason: '' }).error, 'Il cliente lo vuole dopo? Scegli Sì o No.');
+  assert.equal(brokenScrapAction(order(s1, a), entry, { responsible: ' ', reason: '', later: 'no' }).error, 'Scrivi chi registra lo scarto.');
+  const answer = brokenScrapAction(order(s1, a), entry, { responsible: 'Ufficio PROVA', reason: '', later: 'no' });
+  assert.deepEqual(answer.action!.brokenOf, { orderId: a, n: 1, later: false });
+  const s2 = run(s1, answer.action!);
+  assert.deepEqual(openBroken(order(s2, a)), []);
   for (const rows of [{ [id4]: { q: '0', other: { lotId: id5, q: '30' } }, [id5]: { q: '20' } }, { [id4]: { q: '31', agreed: true }, [id5]: { q: '20' } }]) {
     const r = buildConfirm(s, order(s, a), draftOf(rows, { accept: true }), 'laboratorio', TODAY);
     assert.equal(r.built, undefined);

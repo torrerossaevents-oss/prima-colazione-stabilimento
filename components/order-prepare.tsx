@@ -155,7 +155,7 @@ function ConfirmRow({ r, lotId, open, row, t, admin, state, today, problems, set
   const id = (k: string) => `${k}-${lotId}`;
   const r4 = problems.find(p => p.code === 'extra-not-free' || p.code === 'lot-in-production');
   return <fieldset className="prepare-row confirm-row" aria-describedby={problems.length ? id('err') : undefined}>
-    <legend><span className="confirm-r">{r}</span>{t.code} · {t.name}</legend>
+    <legend><span className="confirm-r">{r}</span>{' '}{t.code} · {t.name}</legend>
     <p className="confirm-proposed">Sul foglio: lotto {t.lot} · {t.expiry} · {n(open)} {t.unit}</p>
     <div className="confirm-fields">
       <label className="field"><span>Cartoni presi del lotto {t.lot}</span><input id={id('q')} name={'pq-' + lotId} type="number" inputMode="numeric" min="0" step="1" max={admin ? undefined : rest} required value={row.q} onChange={e => setRow({ q: e.target.value })}/></label>
@@ -165,13 +165,13 @@ function ConfirmRow({ r, lotId, open, row, t, admin, state, today, problems, set
     {isReduced && row.reason === 'altro' && <div className="confirm-broken">
       <label className="check-label"><input type="checkbox" checked={broken} onChange={e => setRow({ broken: e.target.checked })}/>È un cartone rotto ({n(rest - q)} {t.unit})</label>
       {broken && admin && <fieldset className="field segmented-field"><legend>Il cliente lo vuole dopo?</legend><div className="segmented two" role="radiogroup">
-        {([['si', 'Sì, parte dopo'], ['no', 'No, chiudi']] as const).map(([v, text]) => <label key={v} className={row.later === v ? 'active' : ''}><input type="radio" name={'later-' + lotId} value={v} required checked={row.later === v} onChange={() => setRow({ later: v })}/>{text}</label>)}
+        {([['si', 'Sì, parte dopo'], ['no', 'No, chiudi']] as const).map(([v, text]) => <label key={v} className={row.later === v ? 'active' : ''}><input type="radio" name={'later-' + lotId} value={v} checked={row.later === v} onChange={() => setRow({ later: v })}/>{text}</label>)}
       </div><small>Dopo il salvataggio si apre lo scarto del cartone, già compilato.</small></fieldset>}
       {broken && !admin && <p className="form-help">Resta «da decidere»: l’amministrazione chiede al cliente e registra lo scarto.</p>}
       {!broken && noteSaysBroken(row.note) && <p className="form-help">La nota parla di un cartone rotto: spunta la casella se va scartato.</p>}
     </div>}
     {row.other && <div className="confirm-other">
-      <label className="field"><span>Lotto preso davvero</span><select name={'po-' + lotId} required value={row.other.lotId} onChange={e => setRow({ other: { ...row.other!, lotId: e.target.value } })}>
+      <label className="field span-2"><span>Lotto preso davvero</span><select name={'po-' + lotId} required value={row.other.lotId} onChange={e => setRow({ other: { ...row.other!, lotId: e.target.value } })}>
         <option value="">Scegli il lotto scritto sul foglio</option>
         {choices.map(c => <option key={c.lot.id} value={c.lot.id}>{c.lot.code} · {dayText(c.lot.expiry)} · {c.inProduction ? 'in produzione' : `${n(c.free)} liberi`}</option>)}
       </select></label>
