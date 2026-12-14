@@ -1145,6 +1145,39 @@ fieldset.field > span { margin-bottom: 2px; }
   .oc-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 4px; } .oc-steps li + li::before { display: none; }
   .oc-actions, .oc-actions .button { width: 100%; } .oc-actions .button { justify-content: center; }
 }
+/* flusso-ordini: inizio */
+/* Striscia dei 6 passi dell'ordine (14/12/2026): stesse forme della striscia di prima, su sei colonne. Sotto 600 px una
+   riga «Passo 4 di 6 · TeamSystem» con una barra a sei tacche. Testo nero, peso 400 (AGENTS.md). */
+.oc-flow { display: flex; flex-direction: column; }
+.oc-steps.oc-flow-steps { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.oc-flow-steps li.warn .oc-step-dot { border-color: var(--warn); background: var(--warn-soft); color: #000; }
+.oc-flow-steps li.current .oc-step-dot { background: #fff; color: #000; }
+.oc-flow-now { display: none; }
+.oc-flow-now p { margin: 0; font-size: 15px; color: #000; }
+.oc-flow-bar { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; margin-top: 8px; }
+.oc-flow-bar span { height: 6px; border-radius: 999px; background: var(--line); }
+.oc-flow-bar .done { background: var(--primary); }
+.oc-flow-bar .current { background: var(--primary-soft); box-shadow: inset 0 0 0 1px var(--primary); }
+.oc-flow-bar .warn { background: var(--warn); }
+.oc-flow-bar .stopped { background: var(--line-strong); }
+@media (max-width: 700px) { .oc-steps.oc-flow-steps { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 600px) { .oc-flow-steps { display: none; } .oc-flow-now { display: block; } }
+/* «Manca qualcosa (n)»: chiuso di base, ogni riga porta dove si sistema. Non è un blocco: sfondo caldo, niente rosso. */
+.oc-missing { margin: 0; }
+.oc-missing > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 34px; list-style: none; cursor: pointer; font-size: 13px; color: #000; }
+.oc-missing > summary::-webkit-details-marker { display: none; }
+.oc-missing > summary .chip { transition: border-color 140ms ease; }
+.oc-missing > summary:hover .chip, .oc-missing[open] > summary .chip { border-color: var(--warn); }
+.oc-missing > summary:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: var(--radius-s); }
+.oc-missing ul { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 0; padding: 0; list-style: none; }
+.oc-missing-fix { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 40px; padding: 8px 12px; border: 1px solid #f3d9a0; border-radius: var(--radius-s); background: var(--warn-soft); color: #000; font: inherit; font-size: 14px; font-weight: 400; text-align: left; cursor: pointer; transition: border-color 140ms ease, background-color 140ms ease; }
+.oc-missing-fix:hover { border-color: var(--warn); background: #fff; }
+.oc-missing-fix:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.oc-missing-fix svg { flex: none; color: var(--warn); }
+.oc-missing-text { display: block; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius-s); background: var(--paper-2); font-size: 14px; color: #000; }
+@media (pointer: coarse) { .oc-missing > summary, .oc-missing-fix { min-height: 44px; } }
+@media (prefers-reduced-motion: reduce) { .oc-missing > summary .chip, .oc-missing-fix { transition: none; } }
+/* flusso-ordini: fine */
 /* Casella alta 40 px: il campo dentro resta di almeno 38 px (AGENTS.md, campi leggibili). */
 .orders .toolbar .search-field { flex: 1 1 360px; max-width: 520px; height: 40px; }
 .catalog-detail-label { margin-top: 18px; }

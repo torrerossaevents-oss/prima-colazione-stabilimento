@@ -36,13 +36,16 @@ import { buildTrialState, readTrialState, trialFileName, TRIAL_ACTOR, TRIAL_STOR
 import { knownAreas, orderPalletsText, planMark, TS_FIXES_MAX, TS_FIXES_WARN, type OrderPallet } from '../lib/domain';
 import { newOrderNeed, orderPalletsInfo } from '../lib/pallet-config';
 import { OrderPallets, OrderPalletsDialog, orderPalletsBlock } from './order-pallets';
-import { TsDialog, tsToPass, tsWaiting } from './ts-dialog';
+import { TsDialog } from './ts-dialog';
 import { eveningCheck, EVENING_LISTS } from '../lib/ts-flow';
 import CalendarPanel, { type CalendarPick } from './calendar-panel';
 import { calendarNote } from '../lib/calendar';
 import LoadsPanel from './loads-panel';
 import { cachedDayLoads, loadsHeading, openStopsCount } from '../lib/loads-view';
 import { DispatchForm } from './order-dispatch';
+import { FLOW_STEPS, orderFlow, type OrderFlow } from '../lib/order-flow';
+import { tsMancanze, type Dove } from '../lib/ts-mancanze';
+import { orderLoadDay, stopKeyOf } from '../lib/day-loads';
 import { CustomerRefFields, DocFixFields, EpalFields, FailedFields, FixShippedFields, SwapLotFields, TsIssueFields } from './order-fix';
 import { dispatchAction, dispatchMessage, fixAction, FIX_KINDS, type FixKind } from '../lib/dispatch-input';
 type View = 'overview' | 'inventory' | 'production' | 'orders' | 'calendar' | 'loads' | 'customers' | 'history' | 'settings';
@@ -206,7 +209,11 @@ export default function StabilimentoApp() {
     /** Stock grouped by product (total, lots on click) or one row per lot. */
     const [stockView, setStockView] = useState<'product' | 'lot'>('product');
     const [areaFilter, setAreaFilter] = useState('');
-    const [catalogFocus, setCatalogFocus] = useState<{ code: string; nonce: number } | null>(null);
+    const [catalogFocus, setCatalogFocus] = useState<{ code: string; nonce: number; id?: string; campo?: string } | null>(null);
+    /** «Manca…» → scheda del cliente con il cursore sul campo (customers-panel, focusRequest). */
+    const [customerFocus, setCustomerFocus] = useState<{ customerId?: string; campo: string; nonce: number } | null>(null);
+    /** «Manca…» → un campo di una schermata che non ha una richiesta propria (piano di carico, Configurazione). */
+    const [fieldFocus, setFieldFocus] = useState<{ view: View; find: () => HTMLElement | null; nonce: number } | null>(null);
     const [version, setVersion] = useState(0);
     const [liveLoaded, setLoaded] = useState(false);
     /** Trial data is always «loaded»; the real archive is loaded once the server answered. */
@@ -827,7 +834,50 @@ export default function StabilimentoApp() {
         if (old && confirm(`${old === 1 ? 'Un ordine ha' : `${old} ordini hanno`} già il foglio mandato in stampa. Ristampare anche ${old === 1 ? 'quello' : 'quelli'}?\n\nOK: ristampa tutti (${due.length}). Annulla: ${fresh.length ? `stampa solo ${fresh.length === 1 ? 'il nuovo' : `i ${fresh.length} nuovi`}` : 'non stampa niente'}.`)) ids = due.map(o => o.id);
         printPick('sheet', ids);
     }
-    const orderProps = { today, product, can, disabled, onPrepare: (orderId: string) => open('prepare', orderId), onOpen: (type: 'dispatch' | 'document' | 'cancel' | 'unprepare' | FixKind, orderId: string, mode?: 'correzione') => open(type, orderId, mode), onPickSheet: (orderId: string) => printPick('sheet', [orderId]), onSign: (orderId: string) => printPick('sign', [orderId]), printed: (orderId: string) => { const o = state.orders.find(x => x.id === orderId); const p = printedOf(orderId); return o && printedCurrent(p, o) ? p : undefined; }, superseded: (orderId: string) => { const o = state.orders.find(x => x.id === orderId); return Boolean(o && pickSheetSuperseded(printedOf(orderId), o)); }, onWaitAll: (orderId: string, waitAll: boolean) => { void act({ type: 'order.waitAll', orderId, waitAll }, waitAll ? 'Il cliente aspetta tutto' : 'Parte subito quello che c’è'); }, onPallets: (id: string) => { setError(''); setPalletsOrderId(id); }, palletsInfo: (o: State['orders'][number]) => { const info = orderPalletsInfo(state, o); return { text: orderPalletsText(state, info.pallets), count: info.pallets.length, source: info.source, stale: info.stale }; } };
+    // «Manca…» (Teo, 14/12/2026: «ogni passo dice cosa manca e porta con un clic dove si sistema»): apre la schermata
+    // giusta e mette il cursore sul campo. Niente si salva qui: si sistema nella schermata aperta, con i suoi controlli.
+    function openFix(dove: Dove) {
+        setError(''); const nonce = Date.now();
+        switch (dove.kind) {
+            case 'cliente': go('customers'); setCustomerFocus({ ...(dove.customerId ? { customerId: dove.customerId } : {}), campo: dove.campo, nonce }); return;
+            case 'articolo': go('inventory'); setTab('catalog'); setCatalogFocus({ code: productsById.get(dove.itemId)?.code ?? '', id: dove.itemId, campo: dove.campo, nonce }); return;
+            case 'pedane': setPalletsOrderId(dove.orderId); return;
+            case 'mezzo': {
+                const o = state.orders.find(x => x.id === dove.orderId); if (!o) return;
+                // Il piano si cambia da ieri in avanti (loads-panel): un ordine in ritardo o senza giorno si mette nel giorno di oggi.
+                const day = orderLoadDay(o); const editable = Boolean(day && day >= addDays(today, -1));
+                const key = 'da-assegnare|' + stopKeyOf(o); const ref = 'ordine ' + o.id.slice(0, 8).toUpperCase() + ' ';
+                go('loads'); setLoadsDay(editable ? day! : today);
+                setFieldFocus({ view: 'loads', nonce, find: () => {
+                    if (!editable) {
+                        // «Senza giorno» o «In ritardo, non partiti»: il cursore su «Metti in questo giorno» dell'ordine.
+                        const row = [...document.querySelectorAll<HTMLElement>('.loads-extra-list li')].find(li => li.querySelector('.loads-extra-name')?.textContent === o.customer && Boolean(li.textContent?.includes(ref)));
+                        return row?.querySelector<HTMLElement>('button') ?? null;
+                    }
+                    // La fermata ancora senza mezzo: si apre il suo «Altro» e il cursore va su «Metti su un altro mezzo».
+                    const stop = document.querySelector<HTMLElement>(`li.stop[data-stop="${CSS.escape(key)}"]`); if (!stop) return null;
+                    const menu = stop.querySelector<HTMLDetailsElement>('details.stop-menu'); const select = menu?.querySelector('select') as HTMLElement | null | undefined;
+                    if (menu && select) { menu.open = true; return select; }
+                    return stop.querySelector<HTMLElement>('summary') ?? stop;
+                } });
+                return;
+            }
+            case 'lotto': go('inventory'); setTab('lots'); setStockView('lot'); setLotFilter('all'); setAreaFilter(''); setSearch(dove.lotCode); return;
+            case 'impostazioni': go('settings'); setFieldFocus({ view: 'settings', nonce, find: () => [...document.querySelectorAll<HTMLInputElement>('input[role="switch"]')].find(x => x.closest('label')?.textContent?.includes('Codici dei clienti uguali a TeamSystem')) ?? null }); return;
+        }
+    }
+    /** Chi può andare a sistemare: il laboratorio non apre anagrafica, catalogo e Configurazione (sola lettura della mancanza). */
+    const canFix = (dove: Dove) => dove.kind === 'pedane' ? can('order.pallets') : dove.kind === 'mezzo' ? can('load.plan') : dove.kind === 'lotto' ? true : dove.kind === 'cliente' ? can('customer.add') : dove.kind === 'articolo' ? can('product.add') : isAdmin;
+    // Il campo compare dopo il cambio di schermata: si cerca per qualche fotogramma, poi si lascia stare (niente errori).
+    useEffect(() => {
+        if (!fieldFocus || view !== fieldFocus.view) return;
+        let frame = 0; let tries = 0;
+        const look = () => { const el = fieldFocus.find(); if (el) { el.scrollIntoView({ block: 'center' }); el.focus(); return; } if (++tries < 30) frame = requestAnimationFrame(look); };
+        frame = requestAnimationFrame(look);
+        return () => cancelAnimationFrame(frame);
+    }, [fieldFocus, view]);
+    const flowOf = (o: State['orders'][number]): OrderFlow => orderFlow(state, o);
+    const orderProps = { flowOf, mancanze: (o: State['orders'][number]) => tsMancanze(state, [o.id]), onFix: openFix, canFix, today, product, can, disabled, onPrepare: (orderId: string) => open('prepare', orderId), onOpen: (type: 'dispatch' | 'document' | 'cancel' | 'unprepare' | FixKind, orderId: string, mode?: 'correzione') => open(type, orderId, mode), onPickSheet: (orderId: string) => printPick('sheet', [orderId]), onSign: (orderId: string) => printPick('sign', [orderId]), printed: (orderId: string) => { const o = state.orders.find(x => x.id === orderId); const p = printedOf(orderId); return o && printedCurrent(p, o) ? p : undefined; }, superseded: (orderId: string) => { const o = state.orders.find(x => x.id === orderId); return Boolean(o && pickSheetSuperseded(printedOf(orderId), o)); }, onWaitAll: (orderId: string, waitAll: boolean) => { void act({ type: 'order.waitAll', orderId, waitAll }, waitAll ? 'Il cliente aspetta tutto' : 'Parte subito quello che c’è'); }, onPallets: (id: string) => { setError(''); setPalletsOrderId(id); }, palletsInfo: (o: State['orders'][number]) => { const info = orderPalletsInfo(state, o); return { text: orderPalletsText(state, info.pallets), count: info.pallets.length, source: info.source, stale: info.stale }; } };
     function orderCard(o: State['orders'][number], extraLots?: Map<string, State['lots'][number]>) {
         return <OrderCard key={o.id} order={o} lots={id => lotsById.get(id) ?? extraLots?.get(id)} {...orderProps}/>;
     }
@@ -838,29 +888,39 @@ export default function StabilimentoApp() {
     for (const l of state.lots) { const p = product(l.productId); if (l.quantity > 0 && l.expiry && l.expiry < today) queue.push({ key: 'exp' + l.id, tone: 'stop', icon: Ban, title: `Lotto ${l.code} scaduto`, detail: `${p?.name}: ${n(l.quantity)} ${p?.unit} in ${l.area}`, action: 'Registra scarto', run: () => open('scrap', l.id), needs: 'lot.scrap' }); }
     // Ordini: pronti alla partenza, residui da preparare (uscita successiva), da preparare. I residui «senti il cliente» dopo.
     const askLater: QueueItem[] = [];
+    // Prima del pronto: «Segna pronto», oppure «Rifai le pedane» quando le pedane scelte non valgono più (stesso pulsante della scheda).
+    const prepareStep = (o: State['orders'][number], flow: OrderFlow): Pick<QueueItem, 'action' | 'run' | 'needs'> => flow.primary === 'pallets'
+        ? { action: flow.label, run: () => { setError(''); setPalletsOrderId(o.id); }, needs: 'order.pallets' }
+        : { action: 'Segna pronto', run: () => open('prepare', o.id), needs: 'order.prepare' };
     for (const o of state.orders) {
         const exit = exitOf(o); const exitText = exit > 1 ? ` (uscita ${exit})` : '';
-        if (o.status === 'prepared') queue.push({ key: 'o' + o.id, tone: 'info', icon: Truck, title: `${o.delivery === 'ritira' ? 'Pronto per il ritiro' : 'Pronto alla partenza'}: ${o.customer}${exitText}`, detail: `${orderDeliveryText(o)}, ${orderDateText(o).toLocaleLowerCase('it')}`, action: 'Registra partenza', run: () => open('dispatch', o.id), needs: 'order.dispatch' });
+        // Percorso in 6 passi (lib/order-flow.ts): titolo e azione dal passo attuale, come nella scheda dell'ordine; un pronto
+        // senza documento propone la scheda TeamSystem o il numero, mai la partenza (docs/CARICHI.md:55).
+        const flow = orderFlow(state, o); const where = flow.current >= 0 ? `Passo ${flow.current + 1} di ${FLOW_STEPS.length} · ${FLOW_STEPS[flow.current]} · ` : '';
+        if (o.status === 'prepared') {
+            const step = flow.primary === 'dispatch' ? { title: o.delivery === 'ritira' ? 'Pronto per il ritiro' : 'Pronto alla partenza', icon: Truck, run: () => open('dispatch', o.id), needs: 'order.dispatch' as const }
+                : flow.primary === 'tsNumber' ? { title: 'Numero del documento da salvare', icon: FileText, run: () => open('tsissue', o.id), needs: 'ts.issue' as const }
+                : { title: 'Da copiare in TeamSystem', icon: FileText, run: () => { setError(''); setTsOpen({ orderIds: [o.id] }); }, needs: 'ts.send' as const };
+            queue.push({ key: 'o' + o.id, tone: 'info', icon: step.icon, title: `${step.title}: ${o.customer}${exitText}`, detail: `${where}${orderDeliveryText(o)}, ${orderDateText(o).toLocaleLowerCase('it')}`, action: flow.label, run: step.run, needs: step.needs });
+        }
         // Passo 2 (B11, E1): «in attesa di produzione» (niente da preparare, oppure «Aspetta tutto»): nessuna voce qui.
         else if (orderWaitsProduction(o) || ((o.status === 'partial' || o.status === 'reserved') && !openOrderLines(o).length)) continue;
         else if (o.status === 'partial') {
             const shipments = orderShipments(o); const sent = shipments.reduce((t, sh) => t + sh.quantities.reduce((a, q) => a + q.quantity, 0), 0); const last = shipments.at(-1);
-            const item: QueueItem = { key: 'o' + o.id, tone: 'warn', icon: Truck, title: `${asksCustomer(o) ? 'Residuo: senti il cliente' : 'Residuo da preparare'}: ${o.customer} (uscita ${exit})`, detail: `già partiti ${n(sent)}${last ? ` il ${date(last.at.slice(0, 10))}` : ''}, ${o.delivery === 'ritira' ? 'ritira il cliente' : o.delivery === 'noi' ? 'la consegniamo noi' : orderDeliveryText(o)}${orderChoicePending(o) ? ', scelta del cliente da fare (parte subito o aspetta tutto)' : ''}`, action: 'Segna pronto', run: () => open('prepare', o.id), needs: 'order.prepare' };
+            const item: QueueItem = { key: 'o' + o.id, tone: 'warn', icon: Truck, title: `${asksCustomer(o) ? 'Residuo: senti il cliente' : 'Residuo da preparare'}: ${o.customer} (uscita ${exit})`, detail: `${where}già partiti ${n(sent)}${last ? ` il ${date(last.at.slice(0, 10))}` : ''}, ${o.delivery === 'ritira' ? 'ritira il cliente' : o.delivery === 'noi' ? 'la consegniamo noi' : orderDeliveryText(o)}${orderChoicePending(o) ? ', scelta del cliente da fare (parte subito o aspetta tutto)' : ''}`, ...prepareStep(o, flow) };
             (asksCustomer(o) ? askLater : queue).push(item);
         }
-        else if (o.status === 'reserved' && (!o.date || o.date <= tomorrow)) queue.push({ key: 'o' + o.id, tone: 'info', icon: ClipboardList, title: `Da preparare: ${o.customer}`, detail: `${o.delivery ? (o.delivery === 'ritira' ? 'Ritira il cliente' : 'La consegniamo noi') + ', ' : ''}${!o.date ? 'senza data (decide il magazziniere)' : o.date < today ? `data consigliata ${date(o.date)} (passata)` : o.date === today ? 'data consigliata: oggi' : 'data consigliata: domani'}, ${o.lines.length} ${o.lines.length === 1 ? 'riga' : 'righe'}${orderChoicePending(o) ? ', scelta del cliente da fare (parte subito o aspetta tutto)' : ''}`, action: 'Segna pronto', run: () => open('prepare', o.id), needs: 'order.prepare' });
+        else if (o.status === 'reserved' && (!o.date || o.date <= tomorrow)) queue.push({ key: 'o' + o.id, tone: 'info', icon: ClipboardList, title: `Da preparare: ${o.customer}`, detail: `${where}${o.delivery ? (o.delivery === 'ritira' ? 'Ritira il cliente' : 'La consegniamo noi') + ', ' : ''}${!o.date ? 'senza data (decide il magazziniere)' : o.date < today ? `data consigliata ${date(o.date)} (passata)` : o.date === today ? 'data consigliata: oggi' : 'data consigliata: domani'}, ${o.lines.length} ${o.lines.length === 1 ? 'riga' : 'righe'}${orderChoicePending(o) ? ', scelta del cliente da fare (parte subito o aspetta tutto)' : ''}`, ...prepareStep(o, flow) });
     }
     queue.push(...askLater);
     // TeamSystem (solo amministrazione): pronti da passare, documenti senza numero, dalle 17 il controllo di fine giornata.
     if (isAdmin) {
-        const toPass = tsToPass(state).length; const waiting = tsWaiting(state).length;
-        if (toPass) queue.push({ key: 'ts-passare', tone: 'info', icon: FileText, title: `Pronti da passare a TeamSystem: ${toPass}`, detail: 'Copia i dati nel DDT o nella fattura accompagnatoria, poi segnali come passati.', action: 'Apri TeamSystem', run: () => setTsOpen({}), needs: 'ts.send' });
+        // Pronti da passare e documenti senza numero: una voce per ordine qui sopra (orderFlow), con la stessa parola della scheda.
         // Giro 1 (punto 3): promemoria che restano finché l'amministrazione non li chiude (nessuna lettura in più).
         const fixes = state.tsFixes ?? [];
         // Giro 2 (punto 6): da 200 voci un avviso, prima che al tetto (300) la più vecchia esca dalla lista.
         if (fixes.length >= TS_FIXES_WARN) queue.push({ key: 'ts-correggere-pieno', tone: 'warn', icon: TriangleAlert, title: `Lista «Da correggere in TeamSystem» quasi piena: ${fixes.length} su ${TS_FIXES_MAX}`, detail: 'Chiudi le voci già sistemate: oltre il massimo la più vecchia esce dalla lista (lo storico lo scrive).', action: 'Apri', run: () => setTsOpen({ tab: 'correggere' }), needs: 'ts.fixDone' });
         if (fixes.length) queue.push({ key: 'ts-correggere', tone: 'warn', icon: FileText, title: `Da correggere in TeamSystem: ${fixes.length}`, detail: fixes.at(-1)!.text, action: 'Apri', run: () => setTsOpen({ tab: 'correggere' }), needs: 'ts.fixDone' });
-        if (waiting) queue.push({ key: 'ts-numero', tone: 'info', icon: FileText, title: `In TeamSystem senza numero: ${waiting}`, detail: 'Quando il documento è emesso, scrivi tipo, numero e data: solo dopo la merce parte.', action: 'Apri TeamSystem', run: () => setTsOpen({}), needs: 'ts.issue' });
         if (Number(new Intl.DateTimeFormat('en-GB', { hour: '2-digit', hourCycle: 'h23', timeZone: 'Europe/Rome' }).format(new Date(now))) >= 17) {
             const evening = eveningCheck(state, today, today);
             for (const l of EVENING_LISTS) if (evening[l.key].length) queue.push({ key: 'ts-sera-' + l.key, tone: 'warn', icon: FileText, title: `Fine giornata: ${l.title.toLocaleLowerCase('it')} (${evening[l.key].length})`, detail: evening[l.key][0].text, action: 'Apri TeamSystem', run: () => setTsOpen({}), needs: 'ts.issue' });
@@ -945,7 +1005,7 @@ export default function StabilimentoApp() {
  <ProductionSummaryPanel sessions={state.sessions} today={today} archivedCount={archiveCounts.session || 0} onExport={DownloadFile}/>
  <section className="panel" style={{ marginTop: 16 }}><div className="panel-head"><h2>Lavorazioni salvate</h2><span className="chip gray">{state.sessions.filter(s => s.status === 'closed').length} negli ultimi 30 giorni</span></div>{state.sessions.some(s => s.status === 'closed') ? <div className="table-wrap"><table className="data-table"><thead><tr><th>Articolo</th><th>Lotto</th><th>Operatore</th><th>Giorno / orari</th><th>Cartoni letti</th><th>Scarti</th><th>Unità</th><th>Origine</th></tr></thead><tbody>{[...state.sessions].reverse().filter(s => s.status === 'closed').map(s => <tr key={s.id}><td><b>{s.productName}</b><span className="cell-sub">{s.productCode}</span></td><td>{s.lotCode}</td><td>{s.operator}</td><td>{date(s.day)}<small className="cell-sub">{date(s.startedAt, true)} → {s.closedAt ? date(s.closedAt, true) : '—'}</small></td><td>{n(s.cartons)}</td><td>{n(s.scrapCartons || 0)}</td><td>{n(s.cartons * s.unitsPerBox)} {s.unit || ''}</td><td>{s.closedBy === 'device' ? 'Ponte' : s.closedBy === 'manual-override' ? 'Chiusura manuale (ponte)' : 'Manuale'}{s.device?.anomalies.length ? <small className="cell-sub">Da verificare: {s.device.anomalies.join(', ')}</small> : null}{s.closeNote && <small className="cell-sub">{s.closeNote}</small>}</td></tr>)}</tbody></table></div> : <div className="panel-body"><p className="muted">Le lavorazioni chiuse appariranno qui. Chiudere non cancella mai lo storico.</p></div>}</section></>}
  {view === 'orders' && <OrdersPanel orders={state.orders} lots={id => lotsById.get(id)} {...orderProps} filter={orderFilter as OrderFilter} onFilter={setOrderFilter} search={search} onSearch={setSearch} onNew={can('order.create') ? () => open('order') : undefined} onPrintDue={printDueSheets} onPrintLoads={() => printCarichi({ kind: 'carico', day: today, withVehicleSheets: true, withPlacards: false })} onPrintPlacards={() => printCarichi({ kind: 'cartelli', day: today })} printDueDisabled={!loaded} onTs={can('ts.send') ? orderIds => { setError(''); setTsOpen({ orderIds }); } : undefined} archived={(orderFilter === 'closed' || orderFilter === 'all') && (archiveCounts.order || 0) > 0 ? <ArchivedOrders search={search} count={archiveCounts.order || 0} renderOrder={orderCard} hotOrderIds={new Set(state.orders.map(o => o.id))} refreshKey={version}/> : null}/>}
- {view === 'customers' && <CustomersPanel state={state} canEdit={can('customer.add')} busy={busy} disabled={disabled} saveError={error} pending={!trial && Boolean(pendingInfo)} onClearError={() => setError('')} onAction={act} onImport={can('customer.import') ? () => setCustomerImportOpen(true) : undefined} onDialogChange={onCustomerDialog}/>}
+ {view === 'customers' && <CustomersPanel state={state} canEdit={can('customer.add')} focusRequest={customerFocus} busy={busy} disabled={disabled} saveError={error} pending={!trial && Boolean(pendingInfo)} onClearError={() => setError('')} onAction={act} onImport={can('customer.import') ? () => setCustomerImportOpen(true) : undefined} onDialogChange={onCustomerDialog}/>}
  {view === 'loads' && <LoadsPanel state={state} today={today} day={loadsDay || today} onDay={setLoadsDay} can={can} isAdmin={isAdmin} disabled={disabled} busy={busy} trial={Boolean(trial)} version={version} onAction={act} onOpen={(type, id) => open(type, id)} onPrint={printCarichi} onTs={orderIds => { setError(''); setTsOpen({ orderIds }); }} onGoOrders={customer => { go('orders'); setOrderFilter('all'); setSearch(customer); }} onCalendar={() => { setCalendarPick(p => ({ anchor: loadsDay || today, mode: p?.mode ?? (window.matchMedia?.('(max-width: 639px)').matches ? 'list' : 'month') })); go('calendar'); }} superseded={id => orderProps.superseded(id)} onDirty={setLoadsDirty} onHeading={setLoadsDraftHeading} onNotice={setToast}/>}
  {view === 'calendar' && <CalendarPanel state={state} today={today} can={can} disabled={disabled} busy={busy} trial={Boolean(trial)} error={error} onClearError={() => setError('')} onAction={act} pick={calendarPick} onPick={setCalendarPick} onOpenOrder={customer => { go('orders'); setOrderFilter('all'); setSearch(customer); }}/>}
  {view === 'history' && <HistoryPanel recent={recentAudit} total={archiveCounts.audit || 0} today={today} local={trial?.audit} onExport={() => DownloadFile((trial ? 'prima-colazione-PROVA-stato-' : 'prima-colazione-stato-operativo-') + today + '.json', JSON.stringify({ exportedAt: new Date().toISOString(), version: trial ? null : version, ...(trial ? { prova: 'Dati di esempio della modalità prova: non sono registrazioni reali.' } : {}), note: 'Esportazione dello stato operativo (non è un backup completo: usa Configurazione → Backup).', state }, null, 2), 'application/json')} loaded={loaded}/>}
