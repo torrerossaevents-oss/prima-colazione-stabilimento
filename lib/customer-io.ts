@@ -5,9 +5,11 @@
  */
 import { checkXlsxArchive, csvTable, decodeCsv, downloadBytes, isEmpty, MAX_FILE_BYTES, newWorkbook, XLSX_TYPE } from './catalog-io.ts';
 import { FORMULA_WITHOUT_VALUE, headTable, oddCell, sheetTable, wideNote } from './inventory-io.ts';
-import { CUSTOMER_ADDRESSES_MAX, CUSTOMER_IMPORT_MAX_ROWS, CUSTOMERS_MAX, todayRome, type CustomerField, type CustomerRowInput } from './domain.ts';
+import { CUSTOMER_ADDRESSES_MAX, CUSTOMER_IMPORT_MAX_ROWS, CUSTOMERS_MAX, PRICE_LISTS, todayRome, type CustomerField, type CustomerRowInput, type PriceListKey } from './domain.ts';
 
 export type CustomerFile = { rows: CustomerRowInput[]; warnings: string[] };
+/** Nomi dei listini delle impostazioni (PR G): la colonna «listino» accetta il numero oppure il nome. */
+export type CustomerFileOptions = { names?: Partial<Record<PriceListKey, string>> };
 const MAX_SHEET_ROWS = 400;
 const MAX_COLUMNS = 40;
 const HEADER_SCAN_ROWS = 20;
@@ -31,6 +33,8 @@ export const customerHeaders: { field: CustomerField; title: string; width: numb
   { field: 'gdo', title: 'gdo', width: 8 },
   { field: 'minResidualPercent', title: 'vita_residua_min', width: 16 },
   { field: 'deliveryWindow', title: 'orario_consegna', width: 18 },
+  // Listino (PR G, pezzo G2): da 1 a 8, oppure il nome scritto nelle impostazioni. Vuoto = resta il salvato.
+  { field: 'priceList', title: 'listino', width: 10 },
 ];
 const aliases: Record<string, CustomerField> = {
   codice: 'code', codicecliente: 'code', codcliente: 'code', cod: 'code',
@@ -50,6 +54,7 @@ const aliases: Record<string, CustomerField> = {
   gdo: 'gdo', clientegdo: 'gdo', grandedistribuzione: 'gdo',
   vitaresiduamin: 'minResidualPercent', vitaresiduaminima: 'minResidualPercent', vitaresidua: 'minResidualPercent',
   orarioconsegna: 'deliveryWindow', orariodiconsegna: 'deliveryWindow', fasciaoraria: 'deliveryWindow',
+  listino: 'priceList', listinocliente: 'priceList', numerolistino: 'priceList', listinoarticolo: 'priceList', listinogenerale: 'priceList',
 };
 const required: CustomerField[] = ['code', 'name'];
 const titleOf = (field: CustomerField) => customerHeaders.find(h => h.field === field)!.title;
@@ -58,7 +63,7 @@ function normalizedHeader(value: unknown): string {
 }
 type Mapping = Partial<Record<CustomerField, number>>;
 /** Intestazioni secondarie: se nella stessa riga c'è anche quella principale della colonna, si ignorano con un avviso. */
-const secondaryAliases = new Set(['localita', 'sedelegalelocalita', 'mododiconsegna', 'consegnaabituale', 'indirizzodiconsegna']);
+const secondaryAliases = new Set(['localita', 'sedelegalelocalita', 'mododiconsegna', 'consegnaabituale', 'indirizzodiconsegna', 'listinogenerale']);
 type HeaderCell = { column: number; title: string; secondary: boolean };
 /** repeated: per ogni colonna ripetuta, le intestazioni come sono scritte nel file (per il messaggio). */
 function mapHeader(row: unknown[]): { mapping: Mapping; repeated: string[][]; unknown: string[]; ignored: string[] } {
@@ -96,7 +101,18 @@ const padded = (value: number, length: number) => Number.isSafeInteger(value) &&
  * Righe del foglio (array di celle) → righe dei clienti. Errori di forma del file (intestazioni, limiti): eccezione.
  * Una cella sbagliata (data, collegamento, errore, formula senza valore) è un errore di quella riga, nell'anteprima.
  */
-export function parseCustomerRows(table: unknown[][]): CustomerFile {
+/**
+ * Listino della colonna «listino»: il numero così com'è, «Listino 3» → 3, un nome dei listini delle impostazioni → il suo
+ * numero. Un nome sconosciuto resta testo: lo segnala planCustomerImport sulla riga.
+ */
+function listinoText(text: string, options: CustomerFileOptions): string {
+  const number = /^(?:listino\s*)?0*(\d{1,2})$/i.exec(text);
+  if (number) return number[1];
+  const wanted = text.toLocaleLowerCase('it');
+  const key = PRICE_LISTS.find(k => options.names?.[k]?.trim().toLocaleLowerCase('it') === wanted);
+  return key ?? text;
+}
+export function parseCustomerRows(table: unknown[][], options: CustomerFileOptions = {}): CustomerFile {
   if (table.length > MAX_SHEET_ROWS) throw new Error(`Il foglio ha ${table.length} righe: il limite è ${MAX_SHEET_ROWS} righe (intestazione compresa) e ${CUSTOMER_IMPORT_MAX_ROWS} clienti.`);
   const header = locateHeader(table);
   if (!header) throw new Error(`Intestazioni mancanti: servono almeno ${required.map(titleOf).join(' e ')} nella stessa riga, entro le prime ${HEADER_SCAN_ROWS}. Usa il modello dei clienti.`);
@@ -132,6 +148,7 @@ export function parseCustomerRows(table: unknown[][]): CustomerFile {
       vatNumber: plain('vatNumber', 11), taxCode: plain('taxCode', 11), legalAddress: plain('legalAddress'), legalCap: plain('legalCap', 5),
       legalCity: plain('legalCity'), legalProvince: plain('legalProvince'), delivery: plain('delivery'), addresses: plain('addresses'), note: plain('note'),
       phone: plain('phone'), email: plain('email'), gdo: plain('gdo'), minResidualPercent: plain('minResidualPercent'), deliveryWindow: plain('deliveryWindow'),
+      priceList: listinoText(plain('priceList'), options),
     };
     if (issues.length) row.issues = issues;
     rows.push(row);
@@ -145,21 +162,21 @@ export function parseCustomerRows(table: unknown[][]): CustomerFile {
   return { rows, warnings };
 }
 
-export function parseCustomerCsv(input: string): CustomerFile {
+export function parseCustomerCsv(input: string, options: CustomerFileOptions = {}): CustomerFile {
   if (new TextEncoder().encode(input).byteLength > MAX_FILE_BYTES) throw new Error('Il file supera il limite di 5 MB.');
   return parseCustomerRows(csvTable(input, {
     maxRows: MAX_SHEET_ROWS, maxColumns: MAX_COLUMNS,
     columns: row => `Il CSV, alla riga ${row}, supera ${MAX_COLUMNS} colonne: il limite è ${MAX_COLUMNS}. Elimina le colonne estranee ai clienti.`,
     rows: () => `Il CSV supera ${MAX_SHEET_ROWS} righe: il limite è ${MAX_SHEET_ROWS} righe e ${CUSTOMER_IMPORT_MAX_ROWS} clienti.`,
-  }));
+  }), options);
 }
-export async function readCustomerFile(file: File): Promise<CustomerFile> {
+export async function readCustomerFile(file: File, options: CustomerFileOptions = {}): Promise<CustomerFile> {
   if (file.size > MAX_FILE_BYTES) throw new Error('Il file supera il limite di 5 MB.');
   if (!file.size) throw new Error('Il file è vuoto.');
   const extension = file.name.split('.').pop()?.toLowerCase();
   if (extension === 'csv' || extension === 'txt') {
     const { text, warning } = decodeCsv(new Uint8Array(await file.arrayBuffer()));
-    const result = parseCustomerCsv(text);
+    const result = parseCustomerCsv(text, options);
     if (warning) result.warnings.unshift(warning);
     return result;
   }
@@ -172,7 +189,7 @@ export async function readCustomerFile(file: File): Promise<CustomerFile> {
   const found = workbook.worksheets.filter(sheet => { try { return locateHeader(headTable(sheet, HEADER_SCAN_ROWS, MAX_COLUMNS)) !== null; } catch { return true; } });
   const candidates = found.length === 1 ? [{ sheet: found[0], ...sheetTable(found[0], MAX_SHEET_ROWS, MAX_COLUMNS) }] : found.map(sheet => ({ sheet, table: [] as unknown[][], formulas: 0 }));
   if (candidates.length !== 1) throw new Error(candidates.length ? 'Più fogli contengono dei clienti. Salva un file con un solo foglio da importare.' : `Nessun foglio contiene le colonne ${required.map(titleOf).join(' e ')}. Usa il modello dei clienti.${wideNote(workbook.worksheets, MAX_COLUMNS)}`);
-  const result = parseCustomerRows(candidates[0].table);
+  const result = parseCustomerRows(candidates[0].table, options);
   if (candidates[0].formulas) result.warnings.unshift(`${candidates[0].formulas} ${candidates[0].formulas === 1 ? 'cella con formula' : 'celle con formula'}: importato il valore già calcolato e salvato nel file; le formule non vengono eseguite.`);
   return result;
 }
@@ -204,6 +221,7 @@ export async function customerWorkbook(): Promise<Uint8Array> {
     ['gdo', 'Cliente della grande distribuzione: «sì» oppure «no». Vuoto = resta com’è.'],
     ['vita_residua_min', 'Vita residua minima alla consegna, in per cento della durata: scrivi 70 per il 70 per cento (non 0,7). Da 1 a 100. Per ora è solo un avviso sulla scheda di carico.'],
     ['orario_consegna', 'Facoltativo, al massimo 60 caratteri, per esempio 06:00-08:00: mette in ordine il giro delle consegne.'],
+    ['listino', 'Facoltativo: il numero del listino di TeamSystem, da 1 a 8, oppure il suo nome scritto nelle impostazioni dei listini. Vuoto = resta quello salvato; senza listino vale il listino predefinito.'],
     ['Aggiornamento', 'Un cliente già presente si aggiorna solo con le celle piene: una cella vuota tiene il valore salvato. Gli indirizzi nuovi si aggiungono a quelli salvati. L’import non cancella e non disattiva mai nessun cliente.'],
     ['Prima di salvare', 'Il gestionale mostra l’anteprima: nuovi, aggiornati, già uguali ed errori. Con un errore non si importa niente: correggi il file e caricalo di nuovo.'],
     ['Limiti', `Al massimo ${CUSTOMER_IMPORT_MAX_ROWS} righe per file, ${CUSTOMERS_MAX} clienti in tutto, ${MAX_COLUMNS} colonne e 5 MB. Le formule non vengono eseguite: si usa il valore salvato.`],

@@ -18,6 +18,7 @@ import { bolseqFile } from '../lib/teamsystem-bolseq.ts';
 import { trialVat } from '../lib/trial.ts';
 import { resetAccessKeyCache } from '../lib/server/auth.ts';
 import { loadRoute, setEnv, sqliteDb } from './helpers/d1.ts';
+import { priceKeysIn, stripPrices } from '../lib/price-privacy.ts';
 
 let sequence = 0;
 const DAY14 = '2026-12-14T09:00:00.000Z';
@@ -240,6 +241,19 @@ test('caso 30: B annullato con un riporto preso → il riporto torna in attesa c
   assert.match(back.note!, /tornato dall’ordine del 21\/12 annullato/);
   assert.match(s.audit.at(-1)!.detail, /tornano in attesa per il prossimo ordine: X01 40 CRT/);
   validateState(s);
+});
+
+test('riservatezza (correzioni v4.1, punto 5): il laboratorio non riceve il prezzo dei riporti, né in attesa né entrati in un ordine', () => {
+  let s = orderA(base()); s = carry(s, lastOrder(s).id, 'X01', 40);
+  const [d] = pending(s, cid(s, '9101'));
+  const waiting = s;
+  s = create(s, '9101', [['X01', 50]], { waitAll: true, carry: { take: [d.id], keep: [], cancel: [] } }, '2026-12-21T09:00:00.000Z');
+  assert.ok(d.price && lastOrder(s).carried?.[0].price, 'la prova parte con i prezzi dei riporti');
+  for (const state of [waiting, s]) {
+    assert.deepEqual(priceKeysIn(stripPrices(state)), []);
+    assert.ok(priceKeysIn(state).some(k => /carr(ied|yovers)\[0\]\.price$/.test(k)), 'l’amministrazione li ha');
+  }
+  assert.equal(stripPrices(s).orders.at(-1)!.carried?.[0].quantity, 40, 'quantità e origine del riporto restano');
 });
 
 test('prova sulla carta (riporto e listino): linePrices(B) = 298,00 €; prezzo, sconti e data di origine restano dopo il cambio di listino', () => {

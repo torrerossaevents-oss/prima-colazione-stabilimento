@@ -1,0 +1,15 @@
+Codice articolo;Descrizione;UM;Aliquota IVA;Prezzo vendita(1);Prezzo vendita(2);Prezzo vendita(3);Prezzo vendita(4);Prezzo vendita(5);Prezzo vendita(6);Prezzo vendita(7);Prezzo vendita(8);Prezzo vendita ivato(1);Prezzo vendita ivato(2);Prezzo vendita ivato(3);Prezzo vendita ivato(4);Prezzo vendita ivato(5);Prezzo vendita ivato(6);Prezzo vendita ivato(7);Prezzo vendita ivato(8);Famiglia;Codice a barre;Peso netto;Pezzi per confezione;Fattore di conversione;Seconda UM
+A001;Cornetto vuoto PROVA 50 pz;CR;10;;;3,00000;;3,40000;;;;;;3,30000;;3,74000;;;;;;;;;
+A002;Treccia PROVA;crt;10;;;;;2,10000;;;;;;;;2,31000;;;;;;;;;
+A003;Farina PROVA 25 kg;pz;4;;;;;1,00000;;;;;;;;1,10000;;;;;;;;;
+A005;Brioche PROVA;CT;10;;;;;;;;;;;;;;;;;;;;;;
+A006;Bomba crema PROVA;PZ;10;;;;;0,90000;;;;;;;;0,99000;;;;;;;;;
+A007;Plumcake PROVA;CR;10;;;;;13,00000;;;;;;;;14,30000;;;;;;;;;
+A008;Saccottino PROVA;CR;10;;;;;1,23456;;;;;;;;1,35802;;;;;;;;;
+B100;Girella PROVA nuova;CR;10;;;;;4,50000;4,20000;;;;;;;4,95000;4,62000;;;;;;;;
+B101;Pane PROVA nuovo;kg;4;;;;;2,00000;;;;;;;;2,20000;;;;;;;;;
+B102;Senza unita PROVA;;10;;;;;1,00000;;;;;;;;1,10000;;;;;;;;;
+B103;Doppione PROVA;CR;10;;;;;1,00000;;;;;;;;1,10000;;;;;;;;;
+B103;Doppione PROVA;CR;10;;;;;1,10000;;;;;;;;1,21000;;;;;;;;;
+B104;Prezzo sbagliato PROVA;CR;10;;;;;tre euro;;;;;;;;;;;;;;;;;
+B105;Senza prezzo PROVA;CR;10;;;;;;;;;;;;;;;;;;;;;;

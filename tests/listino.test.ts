@@ -5,6 +5,9 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readdirSync, readFileSync } from 'node:fs';
+import { extname, join } from 'node:path';
 import {
   applyAction, initialState, validateState, planCustomerImport, customerPriceList, productPriceLists, priceListName,
   DEFAULT_PRICE_LIST, LEGACY_PRICE_FIELDS, type Action, type Context, type Product, type State,
@@ -55,6 +58,34 @@ test('i tre prezzi di prima si leggono come listini 3, 5 e 7 e i nomi non stanno
   assert.doesNotThrow(() => validateState(s));
   assert.equal(priceListName(s, 5), 'Nome PROVA'); assert.equal(priceListName(s, 2), 'Listino 2');
   assert.equal(DEFAULT_PRICE_LIST, 5);
+});
+
+/**
+ * Correzioni v4.1, punto 2: nessun nome di azienda cliente nel repository. La prova non scrive i nomi: confronta
+ * l'impronta SHA-256 di ogni parola (e di ogni coppia di parole vicine, per i nomi scritti con il punto in mezzo) dei file di testo.
+ * Unica eccezione, contata: le due chiavi di prima dei dati già salvati (LEGACY_PRICE_FIELDS e il tipo Product in
+ * lib/domain.ts), che servono a leggere archivi e backup di prima; si tolgono solo dopo una migrazione dei dati.
+ */
+test('nessun nome di cliente nei file del repository, salvo le due chiavi di prima dei dati salvati', () => {
+  const NAMES = new Set(['4ef3ef1b9faa094c81825660de8537027f5bb9afeac39d0e513b3229914dc49e', 'dfe9ec98e726325bc1f9965cd262c5f792ac6971b16d6404f4cc5254682d1574']);
+  const hash = (w: string) => createHash('sha256').update(w).digest('hex');
+  const TEXT = new Set(['.ts', '.tsx', '.mjs', '.js', '.json', '.md', '.txt', '.css', '.csv', '.gam', '.sql', '.toml', '.yml', '.yaml', '.html']);
+  const SKIP = new Set(['node_modules', '.git', '.wrangler', '.sites-runtime', 'dist', '.next', 'downloads']);
+  const files: string[] = [];
+  const walk = (dir: string) => { for (const e of readdirSync(dir, { withFileTypes: true })) {
+    if (e.isDirectory()) { if (!SKIP.has(e.name) && !e.name.startsWith('foglio-stampa-output')) walk(join(dir, e.name)); }
+    else if (TEXT.has(extname(e.name).toLowerCase())) files.push(join(dir, e.name)); } };
+  walk('.');
+  const found: string[] = []; const legacy: string[] = [];
+  for (const file of files) readFileSync(file, 'utf8').split('\n').forEach((line, i) => {
+    const words = (line.match(/[A-Z]?[a-z0-9]+|[A-Z]+(?![a-z])/g) ?? []).map(w => w.toLowerCase());
+    if (!words.some((w, k) => NAMES.has(hash(w)) || (k > 0 && NAMES.has(hash(words[k - 1] + w))))) return;
+    const where = `${file.replaceAll('\\', '/')}:${i + 1}`;
+    if (where.startsWith('lib/domain.ts:') && /LEGACY_PRICE_FIELDS:|^ priceGel/.test(line)) legacy.push(where); else found.push(where);
+  });
+  assert.ok(files.length > 100, 'la prova legge davvero i file del repository');
+  assert.deepEqual(found, [], 'nomi di clienti fuori dalle chiavi di prima');
+  assert.equal(legacy.length, 2, 'le chiavi di prima stanno solo nel tipo Product e in LEGACY_PRICE_FIELDS');
 });
 
 test('una pagina vecchia che manda i prezzi di prima riceve «ricarica (F5)» e lo stato non cambia', () => {
