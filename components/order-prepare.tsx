@@ -9,12 +9,15 @@
  * Il laboratorio non vede lotto diverso, cartoni in più, «il cliente non vuole il resto» e la domanda sul cartone rotto:
  * il server li rifiuta comunque (permissions.ts, canRecordAction).
  * Il «Codice del foglio» (B7, R6) passa da checkSheetCode: un foglio vecchio spegne il salvataggio e offre «Ristampa».
+ * Pedane e mezzo (F5): sotto le righe, la proposta delle pedane e il mezzo proposto, già scelti (LoadPallets); le somme
+ * sbagliate o il mezzo mancante spengono il salvataggio, con il messaggio.
  */
 import { useState, type Dispatch, type SetStateAction } from 'react';
 import { ClipboardCheck, PenLine, Printer, Repeat2, Truck, CircleHelp, X } from 'lucide-react';
 import { openOrderLines, PREPARED_REASON_NAMES, SHEET_REPRINT_TEXT, stockIndex, toProduceShown, type Lot, type OpenBroken, type Order, type PreparedReason, type Product, type State } from '../lib/domain';
 import { sheetRows } from '../lib/pick-list';
-import { brokenScrapReason, buildConfirm, fillDraft, lotChoices, noteSaysBroken, rowBroken, sheetStatus, type ConfirmDraft, type ConfirmProblem, type RowDraft } from '../lib/load-confirm';
+import { allOpenLines, brokenScrapReason, buildConfirm, buildLoad, fillDraft, loadedOf, lotChoices, noteSaysBroken, rowBroken, sheetStatus, type ConfirmDraft, type ConfirmProblem, type LoadDraft, type RowDraft } from '../lib/load-confirm';
+import { LoadPallets } from './load-confirm-pallets';
 
 const n = (v: number) => new Intl.NumberFormat('it-IT').format(v);
 /** Motivi che si scelgono nella finestra (la correzione di una partenza è a parte, in fondo). */
@@ -28,8 +31,8 @@ type Props = {
   lot: (id: string) => Lot | undefined; product: (id: string) => Product | undefined;
   diff: boolean; onDiff: () => void;
   draft: ConfirmDraft; setDraft: Dispatch<SetStateAction<ConfirmDraft>>;
-  onAll: (sheet?: string) => void;
-  onSheet: (lines: { lotId: string; quantity: number; reason?: PreparedReason }[], sheet: string) => void;
+  onAll: (sheet: string | undefined, load: NonNullable<ReturnType<typeof buildLoad>['load']>) => void;
+  onSheet: (lines: { lotId: string; quantity: number; reason?: PreparedReason }[], sheet: string, load: NonNullable<ReturnType<typeof buildLoad>['load']>) => void;
   /** «Non si legge» / «Segna da chiarire»: order.unclear con la riga del foglio. */
   onUnclear: (note: string, row?: number) => void;
   onReprint: () => void;
@@ -70,25 +73,36 @@ export function PrepareForm({ order, state, today, admin, exitN, lot, product, d
     </div>
   </div>;
   const changedNotice = changed ? <div className="notice amber" role="alert"><div><p>L’ordine è cambiato mentre la finestra era aperta. Controlla le righe e il foglio: le quantità già scritte restano, le righe nuove sono vuote.</p></div></div> : null;
+  // Pedane e mezzo (F5): bozza nella conferma; senza bozza = «Come proposto» con il mezzo proposto.
+  const loadDraft: LoadDraft = draft.load ?? {};
+  const setLoad = (patch: Partial<LoadDraft>) => setDraft(d => ({ ...d, load: { ...(d.load ?? {}), ...patch } }));
+  const loadFor = (lines: { lotId: string; quantity: number }[]) => buildLoad(state, order, loadDraft, loadedOf({ lines }), today);
   const startDiff = () => {
     if (check?.status === 'after') setDraft(d => ({ ...d, rows: { ...Object.fromEntries(sheetLines.map(l => [l.lotId, { q: String(l.quantity), reason: l.reason ?? '', note: '' }])), ...d.rows } }));
     else setDraft(d => fillDraft(d, order));
     onDiff();
   };
-  if (!diff) return <div className="confirm">
+  if (!diff) {
+    const allLoad = loadFor(check?.status === 'after' ? sheetLines : allOpenLines(order));
+    const load = allLoad.load;
+    return <div className="confirm">
     {changedNotice}
     <div className="notice"><div><p>Prendi il foglio firmato dal magazziniere. Controlla che il foglio dica USCITA {exitN}.</p></div></div>
     {produceNotice}
     {codeField}
+    <LoadPallets built={allLoad} draft={loadDraft} setLoad={setLoad} lot={lot} product={product}/>
     <div className="prepare-choice">
       {check?.status === 'after'
-        ? <button type="button" className="button primary prepare-big" disabled={busy || reprint || !sheetLines.some(l => l.quantity > 0)} onClick={() => onSheet(sheetLines, sheetCode)}><ClipboardCheck size={20}/>Pronto come da foglio stampato<small>le righe arrivate dopo restano fuori</small></button>
-        : <button type="button" className="button primary prepare-big" disabled={busy || !ready} onClick={() => onAll(sheetCode.length === 4 ? sheetCode : undefined)}><ClipboardCheck size={20}/>Tutto come da foglio<small>tutte le righe spuntate OK</small></button>}
-      <button type="button" className="button secondary prepare-big" disabled={busy || reprint || !(ready || check?.status === 'after')} onClick={startDiff}><PenLine size={20}/>Ci sono differenze<small>scritte a penna sul foglio</small></button>
+        ? <button type="button" className="button primary prepare-big" disabled={busy || reprint || !sheetLines.some(l => l.quantity > 0) || !load} onClick={() => load && onSheet(sheetLines, sheetCode, load)}><ClipboardCheck size={20}/>Pronto come da foglio stampato<small>le righe arrivate dopo restano fuori</small></button>
+        : <button type="button" className="button primary prepare-big" disabled={busy || !ready || !load} onClick={() => load && onAll(sheetCode.length === 4 ? sheetCode : undefined, load)}><ClipboardCheck size={20}/>Tutto come da foglio<small>righe e pedane come scritto sopra</small></button>}
+      <button type="button" className="button secondary prepare-big" disabled={busy || reprint || !(ready || check?.status === 'after')} onClick={startDiff}><PenLine size={20}/>Ci sono differenze<small>righe scritte a penna sul foglio</small></button>
     </div>
   </div>;
+  }
 
-  const { built, problems } = buildConfirm(state, order, draft, admin ? 'amministrazione' : 'laboratorio', today, rowLabel);
+  // Righe senza le pedane (le pedane si controllano a parte, sotto, su quello che parte).
+  const { built, problems } = buildConfirm(state, order, { ...draft, load: undefined }, admin ? 'amministrazione' : 'laboratorio', today, rowLabel);
+  const rowsLoad = built ? buildLoad(state, order, loadDraft, loadedOf(built.action), today) : undefined;
   const rowProblems = (lotId: string) => problems.filter(p => p.lotId === lotId && (draft.tried || p.code === 'extra-not-free' || p.code === 'lot-in-production' || p.code === 'admin-only'));
   const setRow = (lotId: string, patch: Partial<RowDraft>) => setDraft(d => ({ ...d, rows: { ...d.rows, [lotId]: { ...(d.rows[lotId] ?? { q: '', reason: '', note: '' }), ...patch } } }));
   const reduced = rowIds.some(id => { const r = draft.rows[id]; const q = int(r?.q ?? ''); const other = r?.other ? Math.min(int(r.other.q) || 0, residual(id)) : 0; return Number.isFinite(q) && q < residual(id) - other; });
@@ -112,6 +126,7 @@ export function PrepareForm({ order, state, today, admin, exitN, lot, product, d
     {admin && (reduced || (order.toProduce ?? []).length > 0) && <label className="check-label"><input type="checkbox" name="closeRest" checked={draft.closeRest} onChange={e => setDraft(d => ({ ...d, closeRest: e.target.checked }))}/>Il cliente non vuole il resto: chiudi quello che non parte</label>}
     {offPallet.length > 0 && <div className="notice amber"><div><p>Togli dalla pedana e rimetti al loro posto:</p><ul>{offPallet.map(x => { const t = label(x.lotId); return <li key={x.lotId}>{n(x.less)} {t.unit} di {t.code} lotto {t.lot}</li>; })}</ul><label className="check-label"><input type="checkbox" name="offPallet" required/>Fatto: sulla pedana c’è solo il pronto</label></div></div>}
     {built && <Summary built={built.action} label={label} closeRest={draft.closeRest}/>}
+    <LoadPallets built={rowsLoad} draft={loadDraft} setLoad={setLoad} lot={lot} product={product}/>
     {draft.tried && problems.filter(p => !p.lotId).map((p, i) => <p key={i} className="confirm-error" role="alert">{p.text}</p>)}
   </div>;
 }

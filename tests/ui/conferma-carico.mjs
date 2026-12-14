@@ -8,6 +8,9 @@
  *   di altri ordini (frase esatta, «Tolti dal camion»); «Non si legge» = order.unclear con la riga;
  * - R6: codice del foglio vecchio → salvataggio spento e «Ristampa»;
  * - bozza conservata dopo un conflitto di salvataggio (409); «Correggi la conferma» riapre le righe di prima;
+ * - F5, pedane e mezzo: proposta delle pedane già pronta e mezzo già scelto quando c'è un solo mezzo attivo; «Tutto come
+ *   da foglio» manda anche le pedane; somme sbagliate = pulsante spento e messaggio; con «ritira» nessun mezzo; con due
+ *   mezzi attivi «Scegli il mezzo», pulsante spento finché non si sceglie;
  * - testo nero peso 400, niente scorrimento orizzontale, pulsanti di almeno 44 px a 390 px.
  * Uso: gestionale di prova acceso e vuoto, poi: node tests/ui/conferma-carico.mjs http://127.0.0.1:5212 <cartella fuori dal repo>
  */
@@ -63,7 +66,7 @@ const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 await page.addInitScript(() => { window.print = () => { window.__printed = (window.__printed ?? 0) + 1; }; });
 const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error' && !/409|Conflict/.test(m.text())) errors.push(m.text()); });
-const posts = []; page.on('request', r => { if (r.method() === 'POST' && r.url().endsWith('/api/workspace')) posts.push(r.postDataJSON()?.action?.type); });
+const posts = []; const sent = []; page.on('request', r => { if (r.method() === 'POST' && r.url().endsWith('/api/workspace')) { posts.push(r.postDataJSON()?.action?.type); sent.push(r.postDataJSON()?.action); } });
 const dialog = () => page.getByRole('dialog').last();
 const short = id => 'Ordine ' + id.slice(0, 8).toUpperCase();
 const card = id => page.locator('article.oc', { hasText: short(id) }).first();
@@ -100,9 +103,17 @@ async function look(where, minTouch = false) {
   assert.equal(report.overflow, false, `${where}: niente scorrimento orizzontale`);
 }
 
-// 1. «Tutto come da foglio»: un clic, un salvataggio.
+const vehicle1 = s.vehicles.find(v => v.name === 'Furgone PROVA 1').id;
+const load = () => dialog().locator('section.lcp-confirm');
+
+// 1. «Tutto come da foglio»: un clic, un salvataggio, con le pedane proposte e l'unico mezzo attivo già scelto (F5).
 await openConfirm(D);
 await dialog().getByText('Controlla che il foglio dica USCITA 1.').waitFor();
+await load().getByRole('heading', { name: 'Pedane e mezzo' }).waitFor();
+assert.deepEqual(await load().locator('.lcp-list li').allInnerTexts(), ['P1\nresto · 00123 lotto 261204 × 12']);
+assert.equal(await load().getByLabel('Mezzo').inputValue(), vehicle1, 'un solo mezzo attivo: già scelto');
+await load().getByText('Proposto: è l’unico mezzo attivo.').waitFor();
+assert.equal(await load().getByLabel('EPAL consegnate').inputValue(), '1', 'EPAL proposte = pedane');
 await look('scelta 1440');
 await page.locator('.modal').last().screenshot({ path: `${out}/scelta-1440.png` });
 posts.length = 0;
@@ -110,7 +121,9 @@ await dialog().getByRole('button', { name: /Tutto come da foglio/ }).click(); aw
 assert.deepEqual(posts, ['order.prepare']);
 assert.equal((await order(D)).status, 'prepared');
 assert.ok((await order(D)).prepared.confirm, 'conferma del carico salvata');
-log('«Tutto come da foglio»: un clic, un salvataggio, conferma salvata');
+assert.deepEqual(sent.at(-1).load, { pallets: [{ k: 'strati', r: [[lot('261204'), 12]] }], vehicleId: vehicle1, epalOut: 1 });
+assert.deepEqual((await order(D)).prepared.loads.map(l => [l.v, l.pallets.length, l.vehicleId, l.epalOut]), [[1, 1, vehicle1, 1]]);
+log('«Tutto come da foglio»: un clic, un salvataggio, conferma e pedane v1 salvate, mezzo già scelto');
 
 // 2. Ordine A: righe R1 e R2 nell'ordine del foglio; R2 «Parte al prossimo giro»; R1 cartone rotto, Sì; poi lo scarto.
 await openConfirm(A);
@@ -132,6 +145,23 @@ await row('R1').getByText('R1: cartone rotto, il cliente lo vuole dopo? Scegli S
 assert.deepEqual(posts, [], 'senza la risposta niente invio');
 await row('R1').getByText('Sì, parte dopo').click();
 await dialog().locator('.confirm-summary', { hasText: '00123 lotto 261204 × 29' }).waitFor();
+// F5: la proposta segue le righe (29 cartoni); pedane scritte a mano con un cartone in meno = pulsante spento e messaggio.
+assert.deepEqual(await load().locator('.lcp-list li').allInnerTexts(), ['P1\nresto · 00123 lotto 261204 × 29']);
+await load().getByRole('button', { name: 'Pedane diverse dal foglio' }).click();
+await load().getByLabel('Cartoni').fill('28');
+const sumsText = 'Le pedane non tornano con il carico confermato: 261204 28 invece di 29.';
+await load().getByText(sumsText, { exact: true }).waitFor();
+await load().getByText('00123 lotto 261204: 28 su 29 CRT, mancano 1').waitFor();
+assert.equal(await dialog().getByRole('button', { name: 'Salva la conferma' }).isDisabled(), true, 'somme sbagliate: pulsante spento');
+await look('pedane sbagliate 1440');
+await page.locator('.modal').last().screenshot({ path: `${out}/pedane-sbagliate-1440.png`, fullPage: true });
+await load().getByRole('button', { name: 'Aggiungi una pedana' }).click();
+await load().locator('fieldset.lcp-pallet').nth(1).getByLabel('Lotto').selectOption({ label: '00123 lotto 261204' });
+await load().locator('fieldset.lcp-pallet').nth(1).getByLabel('Cartoni').fill('1');
+await load().locator('fieldset.lcp-pallet').nth(1).getByText('resto').click();
+await load().getByText('2 pedane · scritte dal foglio').waitFor();
+assert.equal(await load().getByText(sumsText).count(), 0);
+assert.equal(await dialog().getByRole('button', { name: 'Salva la conferma' }).isDisabled(), false, 'somme giuste: pulsante acceso');
 await look('differenze 1440');
 await page.locator('.modal').last().screenshot({ path: `${out}/differenze-cartone-rotto-1440.png`, fullPage: true });
 await dialog().getByRole('button', { name: 'Salva la conferma' }).click();
@@ -146,7 +176,9 @@ const a = s.orders.find(o => o.id === A);
 assert.deepEqual(a.prepared.lines.map(l => [s.lots.find(x => x.id === l.lotId).code, l.quantity, l.open, l.reason ?? '']), [['261204', 29, 29, ''], ['261205', 0, 20, 'mezzo']]);
 assert.deepEqual(a.prepared.broken.map(b => [b.quantity, b.later, b.scrapped]), [[1, true, true]]);
 assert.equal(s.lots.find(l => l.code === '261204').quantity, 199, 'scarto di 1 cartone');
+assert.deepEqual(a.prepared.loads[0].pallets, [{ k: 'strati', r: [[lot('261204'), 28]] }, { k: 'strati', r: [[lot('261204'), 1]] }], 'pedane come scritte dal foglio');
 log('R1/R2 come il foglio; «Parte al prossimo giro» = 0 con «mezzo»; cartone rotto con la domanda, poi lo scarto compilato: 2 salvataggi');
+log('F5: pedane scritte dal foglio, somme sbagliate = «Salva la conferma» spento e la frase del dominio; giuste = salvate così');
 
 // 3. R4: lotto ancora in produzione → «Falli partire dopo».
 await openConfirm(C);
@@ -159,12 +191,15 @@ await row('R' + rC).getByText(prodText, { exact: true }).waitFor();
 await row('R' + rC).getByRole('button', { name: 'Segna da chiarire' }).waitFor();
 await page.locator('.modal').last().screenshot({ path: `${out}/lotto-in-produzione-1440.png`, fullPage: true });
 await row('R' + rC).getByRole('button', { name: 'Falli partire dopo' }).click();
+await load().getByText('Ritira il cliente: nessun nostro mezzo.').waitFor();
+assert.equal(await load().getByLabel('Mezzo').count(), 0, 'ritira: nessun campo del mezzo');
 assert.equal(await row('R' + rC).locator('select[name^="pr-"]').inputValue(), 'mancano');
 posts.length = 0;
 await dialog().getByRole('button', { name: 'Salva la conferma' }).click(); await page.locator('.modal').waitFor({ state: 'detached' });
 assert.deepEqual(posts, ['order.prepare']);
 s = await stateOf();
 assert.deepEqual(s.orders.find(o => o.id === C).prepared.lines.map(l => [s.lots.find(x => x.id === l.lotId).code, l.quantity, l.reason ?? '']), [['261201', 0, 'mancano'], ['261204', 5, '']]);
+assert.equal(s.orders.find(o => o.id === C).prepared.loads[0].vehicleId, undefined, 'ritira: nessun mezzo salvato');
 log('R4 lotto in produzione: frase esatta, «Falli partire dopo» = riga ridotta con «Mancano in cella»');
 
 // 4. R4: cartoni in più che sono di altri ordini → «Tolti dal camion»; poi «Non si legge» = da chiarire con la riga.
@@ -232,8 +267,27 @@ await page.locator('.modal').last().screenshot({ path: `${out}/differenze-390.pn
 await dialog().getByRole('button', { name: 'Indietro' }).click();
 await openConfirm(E);
 await look('scelta 390', true);
-await page.locator('.modal').last().screenshot({ path: `${out}/scelta-390.png` });
+await page.locator('.modal').last().screenshot({ path: `${out}/scelta-390.png`, fullPage: true });
+await dialog().getByRole('button', { name: 'Indietro' }).click();
 log('390×844: niente scorrimento orizzontale, pulsanti e campi di almeno 44 px, testo nero peso 400');
+
+// 9. F5: due mezzi attivi e nessun piano = nessuna proposta, «Scegli il mezzo» e «Tutto come da foglio» spento.
+await post({ type: 'vehicle.add', vehicle: { name: 'Furgone PROVA 2', plate: 'EF789GH', slots: 6, atpClass: 'FRC', atpExpiry: '2027-06' } });
+s = await stateOf();
+const G = await newOrder('8101', [['261204', 3]]);
+await openConfirm(G);
+assert.equal(await load().getByLabel('Mezzo').inputValue(), '', 'due mezzi: nessuno scelto');
+await load().getByText('Scegli il mezzo che parte.', { exact: true }).waitFor();
+assert.equal(await dialog().getByRole('button', { name: /Tutto come da foglio/ }).isDisabled(), true, 'senza mezzo: pulsante spento');
+await look('mezzo da scegliere 390', true);
+await page.locator('.modal').last().screenshot({ path: `${out}/mezzo-da-scegliere-390.png`, fullPage: true });
+await load().getByLabel('Mezzo').selectOption(vehicle1);
+await load().getByLabel('Autista (facoltativo)').fill('Autista PROVA');
+posts.length = 0;
+await dialog().getByRole('button', { name: /Tutto come da foglio/ }).click(); await page.locator('.modal').waitFor({ state: 'detached' });
+assert.deepEqual(posts, ['order.prepare']);
+assert.deepEqual((await order(G)).prepared.loads.map(l => [l.vehicleId, l.driver, l.epalOut]), [[vehicle1, 'Autista PROVA', 1]]);
+log('F5: due mezzi attivi = «Scegli il mezzo», pulsante spento; scelto il mezzo, un clic e un salvataggio con mezzo e autista');
 
 assert.deepEqual(errors, [], 'nessun errore nella pagina');
 await browser.close();

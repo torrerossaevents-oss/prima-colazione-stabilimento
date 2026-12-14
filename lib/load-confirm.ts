@@ -10,7 +10,9 @@
  * - `other`: «Lotto diverso», il lotto preso davvero e quanti cartoni (solo amministrazione);
  * - `reason`/`note`: il motivo se mancano cartoni; con «Altro» e cartone rotto, `broken` e la risposta `later`.
  */
-import { checkSheetCode, openBroken, openOrderLines, orderShipments, orderChoicePending, orderToProduceTotal, PREPARED_REASONS, stockIndex, swapLosers, type Action, type Lot, type Order, type OrderPrepared, type PreparedReason, type State } from './domain.ts';
+import { atpExpiryDay, atpStatus, checkSheetCode, LOAD_PALLET_KINDS, openBroken, openOrderLines, orderShipments, orderChoicePending, orderToProduceTotal, PREPARED_REASONS, stockIndex, swapLosers, vehicleProposal, type Action, type LoadInput, type LoadPallet, type LoadPalletKind, type Lot, type Order, type OrderPrepared, type PreparedReason, type State, type Vehicle, type VehicleProposal } from './domain.ts';
+import { shipmentPalletPlan } from './pallet-config.ts';
+import { palletRule, type PalletItem } from './pallet-plan.ts';
 
 /**
  * Mezzo proposto (F4, R2 della v4 e correzioni v4.1 punto 1): la funzione sta nel dominio, perché il server la usa quando
@@ -42,6 +44,8 @@ export type ConfirmDraft = {
   accept: boolean;
   /** Solo per la pagina: dopo il primo «Salva» si mostrano tutti i problemi. */
   tried?: boolean;
+  /** Pedane e mezzo (F5). Assente = la conferma non manda le pedane (prove di prima); la pagina usa sempre withLoad. */
+  load?: LoadDraft;
 };
 export const emptyDraft = (): ConfirmDraft => ({ rows: {}, sheet: '', closeRest: false, accept: false });
 
@@ -62,12 +66,13 @@ export function fillDraft(draft: ConfirmDraft, order: Order): ConfirmDraft {
 }
 /**
  * «Correggi la conferma»: la nuova conferma parte dalle righe di quella annullata (nota dell'osservatore v4). Le righe
- * ridotte tornano con quantità, motivo e nota; le altre piene.
+ * ridotte tornano con quantità, motivo e nota; le altre piene. Pedane, mezzo, EPAL e autista tornano dall'ultima versione
+ * (F5): se le righe cambiano, le somme non tornano e la pagina lo dice («Come proposto» le rifà).
  */
-export function seedDraft(prepared: Pick<OrderPrepared, 'lines' | 'confirm'>): ConfirmDraft {
+export function seedDraft(prepared: Pick<OrderPrepared, 'lines' | 'confirm' | 'loads'>): ConfirmDraft {
   const rows: Record<string, RowDraft> = {};
   for (const l of prepared.lines) rows[l.lotId] = { q: String(l.quantity), reason: l.quantity < l.open ? l.reason ?? '' : '', note: l.note ?? '' };
-  return { ...emptyDraft(), rows, sheet: prepared.confirm?.sheet ?? '' };
+  return { ...emptyDraft(), rows, sheet: prepared.confirm?.sheet ?? '', ...(prepared.loads?.length ? { load: loadDraftOf(prepared.loads.at(-1)!) } : {}) };
 }
 
 const int = (text: string) => { const t = text.trim(); return /^\d{1,6}$/.test(t) ? Number(t) : NaN; };
@@ -113,7 +118,7 @@ export function lotChoices(state: State, lotId: string, today: string): LotChoic
 }
 
 /** Problema di una riga: testo, riga (R n) e, per R4, il codice con le strade da offrire. */
-export type ConfirmProblem = { text: string; lotId?: string; code?: 'extra-not-free' | 'lot-in-production' | 'losers' | 'admin-only' | 'reprint' };
+export type ConfirmProblem = { text: string; lotId?: string; code?: 'extra-not-free' | 'lot-in-production' | 'losers' | 'admin-only' | 'reprint' | 'load' };
 export type BuiltConfirm = {
   action: Extract<Action, { type: 'order.prepare' }>;
   /** Ordini che perdono merce con il lotto diverso (anteprima). */
@@ -219,6 +224,12 @@ export function buildConfirm(state: State, order: Order, draft: ConfirmDraft, ro
     ...(sheet.length === 4 ? { sheet } : {}),
     ...(broken.length ? { broken } : {}),
   };
+  // Pedane e mezzo (F5): con la bozza delle pedane, le somme per lotto devono tornare con quello che parte.
+  if (draft.load) {
+    const res = buildLoad(state, order, draft.load, loadedOf(action), today);
+    if (!res.load) return { problems: res.problems.map(text => ({ text, code: 'load' as const })) };
+    action.load = res.load;
+  }
   const partial = !draft.closeRest && (orderToProduceTotal(order) > 0 || lines.some(l => l.quantity < (postOpen.get(l.lotId) ?? 0)) || broken.some(b => b.later));
   return { built: { action, losers, brokenDecided: broken.filter(b => b.decide !== true).length, partial }, problems };
 }
@@ -246,3 +257,160 @@ export function brokenScrapAction(order: Order, entry: { n: number; lotId: strin
     brokenOf: { orderId: order.id, n: entry.n, ...(entry.decide ? { later: input.later === 'si' } : {}) } } };
 }
 export const brokenScrapReason = (order: Pick<Order, 'customer'>, n: number) => `Cartone rotto al carico: ordine ${order.customer}, uscita ${n}`;
+
+/* ----- Pedane e mezzo della conferma (F5, progetto v4; R2 «un solo camion») ----- */
+
+/** Una riga di una pedana scritta a mano: lotto e cartoni (testo del campo). */
+export type LoadRowDraft = { lotId: string; q: string };
+export type LoadPalletDraft = { k: LoadPalletKind; r: LoadRowDraft[] };
+/**
+ * Bozza delle pedane: pallets assente = «Come proposto» (si rifà da sola quando cambiano le righe); vehicleId assente =
+ * il mezzo proposto (proposedVehicle), '' = nessun mezzo scelto; epalOut assente = tante quante le pedane (ipotesi del
+ * progetto v2, da confermare con Teo).
+ */
+export type LoadDraft = { pallets?: LoadPalletDraft[]; vehicleId?: string; epalOut?: string; driver?: string };
+/** La pagina manda sempre le pedane: una bozza senza la parte delle pedane vale «Come proposto». */
+export const withLoad = (draft: ConfirmDraft): ConfirmDraft => draft.load ? draft : { ...draft, load: {} };
+
+/** Cartoni che partono per lotto: righe del pronto più cartoni in più (come la somma che fa il dominio). */
+export function loadedOf(action: { lines?: { lotId: string; quantity: number }[]; extra?: { lotId: string; quantity: number }[] }): Map<string, number> {
+  const m = new Map<string, number>();
+  for (const l of [...(action.lines ?? []), ...(action.extra ?? [])]) if (l.quantity > 0) m.set(l.lotId, (m.get(l.lotId) ?? 0) + l.quantity);
+  return m;
+}
+/** Righe di «Tutto come da foglio»: tutto il residuo delle righe aperte. */
+export const allOpenLines = (order: Order) => openOrderLines(order).map(l => ({ lotId: l.lotId, quantity: l.quantity - l.shipped }));
+
+/**
+ * Articoli e lotti per il pianificatore, con le quantità delle righe così come sono (il dominio somma le pedane nella
+ * stessa unità delle righe: per gli articoli in CRT sono cartoni). Lotti per scadenza, come il foglio.
+ */
+function loadItems(state: Pick<State, 'lots' | 'products'>, loaded: Map<string, number>): PalletItem[] {
+  const byProduct = new Map<string, PalletItem>();
+  for (const [lotId, q] of loaded) {
+    const lot = state.lots.find(l => l.id === lotId); const p = lot && state.products.find(x => x.id === lot.productId);
+    if (!lot || !p || q <= 0) continue;
+    const item = byProduct.get(p.id) ?? { productId: p.id, code: p.code, rule: palletRule(p), lots: [] };
+    item.lots.push({ lotId, lot: lot.code, expiry: lot.expiry ?? '', cartons: q });
+    byProduct.set(p.id, item);
+  }
+  const fefo = (a: { expiry: string; lot: string }, b: { expiry: string; lot: string }) => (a.expiry || '9999').localeCompare(b.expiry || '9999') || a.lot.localeCompare(b.lot);
+  return [...byProduct.values()].map(i => ({ ...i, lots: [...i.lots].sort(fefo) })).sort((a, b) => a.code.localeCompare(b.code));
+}
+
+/**
+ * Pedane proposte per quello che parte: le pedane scelte nell'ordine se valgono ancora, altrimenti la proposta
+ * automatica (shipmentPalletPlan, come il foglio stampato), con i lotti FEFO. Le somme per lotto tornano sempre.
+ */
+export function proposeLoadPallets(state: State, order: Order, loaded: Map<string, number>): LoadPallet[] {
+  const { plan } = shipmentPalletPlan(state, order, loadItems(state, loaded));
+  return plan.pallets.map(p => {
+    const r: [string, number][] = [];
+    for (const row of p.rows) { const same = r.find(x => x[0] === row.lotId); if (same) same[1] += row.cartons; else r.push([row.lotId, row.cartons]); }
+    return { k: p.kind, r };
+  }).filter(p => p.r.length);
+}
+export const palletsDraftOf = (pallets: LoadPallet[]): LoadPalletDraft[] => pallets.map(p => ({ k: p.k, r: p.r.map(([lotId, q]) => ({ lotId, q: String(q) })) }));
+/** Bozza dall'ultima versione salvata (Correggi la conferma). */
+export function loadDraftOf(l: { pallets: LoadPallet[]; vehicleId?: string; epalOut?: number; driver?: string }): LoadDraft {
+  return { pallets: palletsDraftOf(l.pallets), ...(l.vehicleId ? { vehicleId: l.vehicleId } : {}), ...(l.epalOut !== undefined ? { epalOut: String(l.epalOut) } : {}), ...(l.driver ? { driver: l.driver } : {}) };
+}
+
+/** Frase delle somme sbagliate: la stessa del dominio (confirmLoad), così pagina e server dicono la stessa cosa. */
+export const loadSumsText = (diffs: string[]) => `Le pedane non tornano con il carico confermato: ${diffs.join('; ')}.`;
+export const VEHICLE_MISSING_TEXT = 'Scegli il mezzo che parte.';
+
+export type LoadSum = { lotId: string; code: string; got: number; want: number };
+export type VehicleChoice = { vehicle: Vehicle; atp: ReturnType<typeof atpStatus> };
+export type BuiltLoad = {
+  /** Pedane mostrate (proposte o scritte a mano, quelle che si leggono). */
+  pallets: LoadPallet[];
+  proposed: boolean;
+  sums: LoadSum[];
+  /** Mezzo: 'noi' obbligatorio, 'ritira' nessun nostro mezzo, altrimenti facoltativo (ordini di prima). */
+  vehicle: { mode: 'noi' | 'ritira' | 'facoltativo'; value: string; proposal: VehicleProposal; choices: VehicleChoice[] };
+  epalOut: number | undefined;
+  /** Avvisi che non fermano il salvataggio (pedana intera fuori regola, più pedane dei posti del mezzo). */
+  warnings: string[];
+  problems: string[];
+  /** Le pedane da mandare con order.prepare, solo senza problemi. */
+  load?: LoadInput;
+};
+
+const whole = (text: string, max: number) => { const t = text.trim(); return /^\d{1,6}$/.test(t) && Number(t) <= max ? Number(t) : NaN; };
+
+/**
+ * Bozza delle pedane → pedane da mandare (o i problemi). Stessi controlli del dominio (confirmLoad), detti prima e con
+ * le stesse parole: somme per lotto uguali a quello che parte, mezzo con «consegniamo noi», EPAL da 0 a 999.
+ */
+export function buildLoad(state: State, order: Order, draft: LoadDraft, loaded: Map<string, number>, today: string): BuiltLoad {
+  const lots = new Map(state.lots.map(l => [l.id, l]));
+  const code = (lotId: string) => lots.get(lotId)?.code ?? '(lotto archiviato)';
+  const problems: string[] = [];
+  const proposed = !draft.pallets;
+  let pallets: LoadPallet[];
+  if (draft.pallets) {
+    pallets = [];
+    if (!draft.pallets.length) problems.push('Scrivi almeno una pedana.');
+    draft.pallets.forEach((p, i) => {
+      const where = `P${i + 1}`; const r: [string, number][] = [];
+      if (!LOAD_PALLET_KINDS.includes(p.k)) problems.push(`${where}: scegli intera, resto o mista.`);
+      if (!p.r.length) problems.push(`${where} è vuota: scrivi un lotto oppure togli la pedana.`);
+      for (const row of p.r) {
+        if (!row.lotId) { problems.push(`${where}: scegli il lotto.`); continue; }
+        const q = whole(row.q, 99_999);
+        if (!Number.isFinite(q) || q < 1) { problems.push(`${where}: scrivi i cartoni del lotto ${code(row.lotId)}.`); continue; }
+        if (r.some(x => x[0] === row.lotId)) { problems.push(`${where}: lotto ${code(row.lotId)} scritto due volte, scrivilo una volta sola.`); continue; }
+        r.push([row.lotId, q]);
+      }
+      pallets.push({ k: p.k, r });
+    });
+  } else pallets = proposeLoadPallets(state, order, loaded);
+  if (draft.pallets && pallets.length > 99) problems.push('Pedane: da 1 a 99.');
+  // Somme per lotto, nell'ordine delle righe che partono, poi i lotti scritti in più.
+  const got = new Map<string, number>(); for (const p of pallets) for (const [lotId, q] of p.r) got.set(lotId, (got.get(lotId) ?? 0) + q);
+  const sums: LoadSum[] = [...new Set([...loaded.keys(), ...got.keys()])].map(lotId => ({ lotId, code: code(lotId), got: got.get(lotId) ?? 0, want: loaded.get(lotId) ?? 0 }));
+  const diffs = sums.filter(x => x.got !== x.want);
+  if (!problems.length && diffs.length) problems.push(loadSumsText(diffs.map(x => `${x.code} ${x.got} invece di ${x.want}`)));
+  // Mezzo (R2 v4, correzioni v4.1 punto 1): proposto solo con «consegniamo noi»; mai da un'uscita passata.
+  const mode = order.delivery === 'noi' ? 'noi' as const : order.delivery === 'ritira' ? 'ritira' as const : 'facoltativo' as const;
+  const proposal = vehicleProposal(state, order, today);
+  const choices = (state.vehicles ?? []).filter(v => v.active).map(vehicle => ({ vehicle, atp: atpStatus(vehicle, today) }));
+  const value = mode === 'ritira' ? '' : draft.vehicleId ?? proposal.vehicleId ?? '';
+  if (mode === 'noi' && !value) problems.push(`${proposal.warning ? `${proposal.warning} ` : ''}${VEHICLE_MISSING_TEXT}`);
+  const chosen = choices.find(c => c.vehicle.id === value);
+  if (value && !chosen) problems.push('Mezzo non trovato o disattivato.');
+  if (chosen?.atp === 'expired') problems.push(`ATP del ${chosen.vehicle.name} scaduto il ${atpExpiryDay(chosen.vehicle.atpExpiry!).split('-').reverse().join('/')}: con questo mezzo i surgelati non partono. Scegli un altro mezzo.`);
+  if (chosen?.atp === 'missing') problems.push('Scrivi la scadenza dell’ATP di questo mezzo in Configurazione prima di caricare surgelati.');
+  // EPAL consegnate: di base tante quante le pedane.
+  const epalText = draft.epalOut ?? String(pallets.length);
+  const epalOut = epalText.trim() === '' ? undefined : whole(epalText, 999);
+  if (epalOut !== undefined && !Number.isFinite(epalOut)) problems.push('EPAL consegnate: un numero intero da 0 a 999.');
+  const driver = mode === 'ritira' ? '' : (draft.driver ?? '').trim().slice(0, 60);
+  // Avvisi: gli stessi del dominio per la pedana intera, più i posti del mezzo.
+  const warnings: string[] = [];
+  pallets.forEach((p, i) => {
+    if (p.k !== 'intera' || !p.r.length) return;
+    const products = [...new Set(p.r.map(([lotId]) => lots.get(lotId)?.productId))];
+    if (products.length > 1) { warnings.push(`P${i + 1} intera con più articoli: controlla il foglio.`); return; }
+    const product = state.products.find(y => y.id === products[0]); if (!product) return;
+    const per = palletRule(product).perPallet; const total = p.r.reduce((t, [, q]) => t + q, 0);
+    if (total !== per) warnings.push(`P${i + 1} intera con ${total} cartoni, la pedana di ${product.code} è di ${per}.`);
+  });
+  if (chosen && pallets.length > chosen.vehicle.slots) warnings.push(`Il ${chosen.vehicle.name} ha ${chosen.vehicle.slots} posti pedana: le pedane sono ${pallets.length}.`);
+  const load: LoadInput | undefined = problems.length ? undefined : {
+    pallets, ...(value ? { vehicleId: value } : {}), ...(epalOut !== undefined ? { epalOut } : {}), ...(driver ? { driver } : {}),
+  };
+  return { pallets, proposed, sums, vehicle: { mode, value, proposal, choices }, epalOut: Number.isFinite(epalOut) ? epalOut : undefined, warnings, problems, ...(load ? { load } : {}) };
+}
+
+/**
+ * Pulsante spento per le pedane (criterio F5): la pagina spegne il salvataggio quando le righe sono a posto ma le
+ * pedane o il mezzo no. Restituisce i problemi da mostrare (vuoto = si può salvare).
+ */
+export function loadBlockers(state: State, order: Order, draft: ConfirmDraft, role: ConfirmRole, today: string): string[] {
+  const d = withLoad(draft);
+  const { built, problems } = buildConfirm(state, order, d, role, today);
+  if (built) return [];
+  return problems.every(p => p.code === 'load') ? problems.map(p => p.text) : [];
+}

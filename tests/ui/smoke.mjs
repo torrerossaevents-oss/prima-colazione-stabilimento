@@ -104,6 +104,15 @@ await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
 await page.locator('.pick-print').waitFor({ state: 'detached' });
 assert.equal((await api()).version, versionPick, 'la stampa del foglio non scrive niente sul server');
 log('foglio di preparazione: copia della cella da confermare a penna e copia dell’ufficio completa, cartello a parte, promemoria di stampa, niente scritto');
+// Collaudo giro 1: con i nostri mezzi si parte solo scegliendo il mezzo, con l'ATP valido. Il mezzo PROVA arriva dall'API
+// e la pagina lo rilegge (evento «online»). Dal pezzo F5 (14/12/2026) serve già alla conferma del carico: con «consegniamo
+// noi» le pedane confermate portano il mezzo, e l'unico mezzo attivo è già scelto (tests/load-confirm-pallets.test.ts).
+{
+  const { version } = await api();
+  const res = await fetch(base + '/api/workspace', { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ action: { type: 'vehicle.add', vehicle: { name: 'Furgone PROVA 1', plate: 'PROVA01', slots: 8, atpClass: 'FRC', atpExpiry: '2099-12' } }, expectedVersion: version, requestId: 'smoke-mezzo-' + crypto.randomUUID() }) });
+  assert.equal(res.status, 200, await res.text());
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+}
 // Uscite parziali: «Segna pronto» apre la finestra dell'uscita 1. «Ci sono differenze» mostra la riga con il residuo
 // e, se si riduce, il motivo obbligatorio; «Indietro» non cambia niente.
 await page.getByRole('button', { name: 'Segna pronto' }).click();
@@ -135,14 +144,6 @@ await page.locator('article.oc', { hasText: `Ordine ${s.state.orders[0].id.slice
 await page.getByRole('button', { name: 'Documento emesso in TeamSystem' }).click();
 await dialog().getByLabel('Numero', { exact: true }).fill('1');
 await dialog().getByRole('button', { name: 'Registra il documento' }).click(); await dialog().waitFor({ state: 'detached' });
-// Collaudo giro 1: con i nostri mezzi si parte solo scegliendo il mezzo, con l'ATP valido. Il mezzo PROVA arriva dall'API
-// e la pagina lo rilegge (evento «online»).
-{
-  const { version } = await api();
-  const res = await fetch(base + '/api/workspace', { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ action: { type: 'vehicle.add', vehicle: { name: 'Furgone PROVA 1', plate: 'PROVA01', slots: 8, atpClass: 'FRC', atpExpiry: '2099-12' } }, expectedVersion: version, requestId: 'smoke-mezzo-' + crypto.randomUUID() }) });
-  assert.equal(res.status, 200, await res.text());
-  await page.evaluate(() => window.dispatchEvent(new Event('online')));
-}
 await page.getByRole('button', { name: 'Registra la partenza' }).click();
 await dialog().locator('.dispatch-doc', { hasText: docRef }).waitFor();
 await dialog().locator('select[name="vehicleId"] option', { hasText: 'Furgone PROVA 1 · PROVA01' }).waitFor({ state: 'attached' });
