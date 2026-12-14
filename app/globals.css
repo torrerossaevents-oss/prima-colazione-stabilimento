@@ -2545,3 +2545,10 @@ body:has(.loads-draftbar) .toast { bottom: 120px; }
   .lcp-row .icon-button { min-width: 44px; min-height: 44px; }
 }
 /* Conferma del carico: fine */
+/* Lotto partito diverso e Correggi le pedane (F5b): stessi pezzi della conferma (lcp-), più il segno «cambia». */
+.fx-changed { display: inline-block; margin-left: 8px; padding: 0 6px; border: 1px solid var(--line-strong); border-radius: var(--radius-s); background: var(--warn-soft); font-size: 13px; line-height: 1.5; }
+.fx-window { display: contents; }
+@media (max-width: 560px), (pointer: coarse) {
+  .modal:has(.fx-window) .button, .modal:has(.fx-window) .segmented label, .modal:has(.fx-window) .field input, .modal:has(.fx-window) .field select { min-height: 44px; }
+  .modal:has(.fx-window) .icon-button { min-width: 44px; min-height: 44px; }
+}
