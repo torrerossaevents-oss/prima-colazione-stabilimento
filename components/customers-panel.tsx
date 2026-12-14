@@ -22,7 +22,7 @@ const inputOf = (d: Draft): CustomerInput => ({ ...d, priceList: d.priceList ? N
 function Field({ label, hint, wide, children }: { label: string; hint?: string; wide?: boolean; children: ReactNode }) { return <label className={'field ' + (wide ? 'span-2' : '')}><span>{label}</span>{children}{hint && <small>{hint}</small>}</label>; }
 const legal = (c: Customer) => [c.legalAddress, [c.legalCap, c.legalCity, c.legalProvince && `(${c.legalProvince})`].filter(Boolean).join(' ')].filter(Boolean).join(', ');
 
-export default function CustomersPanel({ state, canEdit, busy, disabled, saveError, pending = false, onClearError, onAction, onImport, onDialogChange, focusRequest }: {
+export default function CustomersPanel({ state, canEdit, busy, disabled, saveError, pending = false, onClearError, onAction, onImport, onDialogChange, focusRequest, onFocusHandled }: {
   state: State; canEdit: boolean; busy: boolean; disabled: boolean; saveError?: string;
   /** Un'operazione aspetta la conferma del server: il riquadro arancione è dietro la scheda, quindi lo dice la scheda. */
   pending?: boolean; onClearError?: () => void;
@@ -36,6 +36,8 @@ export default function CustomersPanel({ state, canEdit, busy, disabled, saveErr
    * non è in anagrafica) con il cursore sul campo che manca (data-campo).
    */
   focusRequest?: { customerId?: string; campo: string; nonce: number } | null;
+  /** Richiesta usata: chi la manda la toglie, così rientrando in Clienti non si riapre niente (revisione del reparto, UI-2). */
+  onFocusHandled?: () => void;
 }) {
   const customers = state.customers ?? [];
   const [query, setQuery] = useState('');
@@ -78,6 +80,7 @@ export default function CustomersPanel({ state, canEdit, busy, disabled, saveErr
     let live = true;
     queueMicrotask(() => {
       if (!live) return;
+      onFocusHandled?.();
       const c = focusRequest.customerId ? customers.find(x => x.id === focusRequest.customerId) : undefined;
       if (focusRequest.customerId && !c) return;
       if (!c && !canEdit) return;

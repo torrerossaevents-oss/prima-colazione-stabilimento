@@ -19,6 +19,9 @@ export const LAB_ACTIONS: ReadonlySet<Action['type']> = new Set<Action['type']>(
   'load.plan', 'epal.return',
   // Flusso completo (14/12/2026): «da chiarire» quando il foglio non si legge.
   'order.unclear',
+  // Collaudo 4 della scheda (14/12): «i rimanenti sono del lotto scritto: nessun cambio». Non cambia lotti (conferma il lotto
+  // scritto, come un pronto semplice), quindi resta anche al laboratorio; il cambio vero (order.swapLot) no.
+  'order.keepLot',
   // Giro 4 (punto 9): il segno «stampato» dei carichi sta nello stato (anche il laboratorio stampa le schede).
   'load.printed',
   // Configuratore delle pedane (11/12/2026): anche il laboratorio cambia le pedane di un ordine.

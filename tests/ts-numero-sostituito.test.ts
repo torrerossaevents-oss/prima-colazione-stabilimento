@@ -1,6 +1,6 @@
 /**
  * Numero del documento sostituito con «ts.issue» (collaudo finale della scheda TeamSystem, 14/12/2026). Il numero di prima
- * torna libero solo se chi scrive conferma «Il numero era sbagliato, in TeamSystem non esiste» (wrongPrevious sull'entrata,
+ * torna libero solo se chi scrive conferma «Il numero di prima non è di questo ordine (era sbagliato o è di un’altra uscita)» (wrongPrevious sull'entrata,
  * nessun campo nuovo nello stato); altrimenti era un documento vero e resta fra i numeri usati, così il doppione è
  * rifiutato. Prove: le porte una per una, poi 300 sequenze a caso con seme fisso confrontate con un modello. Solo «PROVA».
  */
@@ -9,9 +9,10 @@ import assert from 'node:assert/strict';
 import type { State } from '../lib/domain.ts';
 import { act, base, check, lastOrder, newOrder, order, rejects, TODAY } from './helpers/carichi-prova.ts';
 
-type Entry = { number: string; wrongPrevious?: boolean };
-const issueOn = (s: State, id: string, e: Entry) => act(s, { type: 'ts.issue', entries: [{ orderIds: [id], number: e.number, date: TODAY, ...(e.wrongPrevious !== undefined ? { wrongPrevious: e.wrongPrevious } : {}) }], source: 'mano' });
-const DOPPIONE = /^Il DDT 128 del 2026 è già registrato/;
+type Entry = { number: string; wrongPrevious?: boolean; reuse?: boolean };
+const issueOn = (s: State, id: string, e: Entry) => act(s, { type: 'ts.issue', entries: [{ orderIds: [id], number: e.number, date: TODAY, ...(e.wrongPrevious !== undefined ? { wrongPrevious: e.wrongPrevious } : {}), ...(e.reuse !== undefined ? { reuse: e.reuse } : {}) }], source: 'mano' });
+/** Doppione: registrato su un ordine caldo, oppure rimasto fra i numeri usati dopo una sostituzione (revisione del reparto, S1). */
+const DOPPIONE = /^Il DDT 128 del 2026 è (già registrato|fra i numeri già usati)/;
 
 /** Due ordini pronti per chi riceve la consegna (Market e Bar PROVA): il primo con il DDT 128. */
 function twoOrders(): { s: State; a: string; b: string } {
@@ -36,7 +37,7 @@ test('sostituito senza conferma: il 128 era vero, resta usato e il doppione è r
   check(s);
 });
 
-test('sostituito con «il numero era sbagliato, in TeamSystem non esiste»: il 128 torna libero', () => {
+test('sostituito con «il numero di prima non è di questo ordine»: il 128 torna libero', () => {
   let { s, a, b } = twoOrders();
   s = issueOn(s, a, { number: '131', wrongPrevious: true });
   assert.deepEqual(s.docIndex!['D|2026'], ['131'], 'il numero sbagliato torna libero');
@@ -94,3 +95,43 @@ test('300 sequenze a caso (seme 20261214): accettato o rifiutato sempre come dic
   assert.ok(steps >= 2000 && accepted > 300 && freed > 20, `casi vari: ${steps} passi, ${accepted} accettati, ${freed} liberati`);
 });
 const validateLater: State[] = [];
+
+/**
+ * Revisione del reparto (14/12/2026, S1): «Sì, il DDT … è di questo ordine: usalo qui» (reuse). 300 sequenze a caso con seme
+ * fisso confrontate con un modello: un numero rimasto solo fra i numeri usati dopo una sostituzione senza casella si prende
+ * solo con la conferma; un numero tenuto da un altro ordine mai, nemmeno con la conferma; la conferma su un numero libero
+ * o sullo stesso numero non cambia niente.
+ */
+test('300 sequenze a caso con la conferma «usalo qui» (seme 20261215): accettato o rifiutato come dice il modello', () => {
+  const start = (() => {
+    let s = base(); const ids: string[] = [];
+    for (const [code, lot] of [['8101', '261204'], ['8102', '261205'], ['8101', '261206']] as const) { s = newOrder(s, code, [[lot, 2]]); ids.push(lastOrder(s)); s = act(s, { type: 'order.prepare', orderId: lastOrder(s) }); }
+    return { s, ids };
+  })();
+  const r = rng(20261215); let steps = 0; let reusedOk = 0; let reuseRefused = 0;
+  for (let k = 0; k < 300; k++) {
+    let s = start.s; const held = new Map<string, string>(); const used = new Set<string>();
+    for (let step = 0; step < 8; step++) {
+      const id = start.ids[Math.floor(r() * 3)]; const number = String(1 + Math.floor(r() * 4)); const roll = r(); const reuse = r() < 0.5;
+      const prev = held.get(id);
+      const wrongPrevious = roll < 0.6 ? undefined : roll < 0.8;
+      const heldByOther = [...held.entries()].some(([o, x]) => o !== id && x === number);
+      // Solo nell'indice: usato, nessun ordine lo tiene (né questo né un altro).
+      const onlyIndex = used.has(number) && ![...held.values()].includes(number);
+      const expectOk = number === prev || (!heldByOther && (!used.has(number) || (onlyIndex && reuse)));
+      let next: State | undefined;
+      try { next = issueOn(s, id, { number, ...(wrongPrevious !== undefined ? { wrongPrevious } : {}), ...(reuse ? { reuse: true } : {}) } as Entry); } catch { next = undefined; }
+      steps++;
+      assert.equal(Boolean(next), expectOk, `sequenza ${k}, passo ${step}: ordine ${id.slice(0, 8)}, numero ${number}, prima ${prev ?? '—'}, casella ${String(wrongPrevious)}, conferma ${reuse}, usati ${[...used].join(',')}`);
+      if (onlyIndex && number !== prev) { if (next) reusedOk++; else reuseRefused++; }
+      if (!next) continue;
+      s = next; held.set(id, number); used.add(number);
+      if (prev && prev !== number && wrongPrevious === true && ![...held.values()].includes(prev)) used.delete(prev);
+      assert.deepEqual([...(s.docIndex?.['D|2026'] ?? [])].sort(), [...used].sort(), `sequenza ${k}, passo ${step}: indice dei numeri`);
+      // Ogni numero solo nell'indice ha la sua traccia (dove era); nessuna traccia per i numeri tenuti da un ordine.
+      for (const x of used) assert.equal(Boolean(s.docWhere?.[`D|2026|${x}`]), ![...held.values()].includes(x), `sequenza ${k}, passo ${step}: traccia del ${x}`);
+    }
+    if (k % 60 === 0) check(s);
+  }
+  assert.ok(steps === 2400 && reusedOk > 50 && reuseRefused > 50, `casi vari: ${steps} passi, ${reusedOk} ripresi con la conferma, ${reuseRefused} rifiutati senza`);
+});

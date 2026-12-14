@@ -24,10 +24,13 @@ export type IssuedDoc = { kind: DocKind; number: string; date: string };
 
 /** Testo del server (lib/domain.ts, codice 'ts-missing'): la prova dispatch-input controlla che restino uguali. */
 export const TS_MISSING_TEXT = 'Manca il documento di TeamSystem: prima l’amministrazione lo emette e registra numero e data (scheda dell’ordine › Altro › Documento emesso in TeamSystem, oppure «TeamSystem»).';
+/** «del DDT 128 del 11/12/2026», «della fattura accompagnatoria 45 del 11/12/2026»: l'articolo giusto per tipo (collaudo 4). */
+export function issuedOfText(doc: IssuedDoc): string {
+  return `${doc.kind === 'DDT' ? 'del DDT' : 'della fattura accompagnatoria'} ${doc.number} del ${doc.date.split('-').reverse().join('/')}`;
+}
 /** Testo del server (codice 'ts-changed'). */
 export function tsChangedText(doc: IssuedDoc): string {
-  const dmy = doc.date.split('-').reverse().join('/');
-  return `Il pronto è cambiato dopo l’emissione ${doc.kind === 'DDT' ? 'del DDT' : 'della fattura accompagnatoria'} ${doc.number} del ${dmy}: l’amministrazione deve correggere il documento in TeamSystem e confermarlo di nuovo.`;
+  return `Il pronto è cambiato dopo l’emissione ${issuedOfText(doc)}: l’amministrazione deve correggere il documento in TeamSystem e confermarlo di nuovo.`;
 }
 
 const n = (v: number) => new Intl.NumberFormat('it-IT').format(v);
@@ -211,14 +214,15 @@ export function tsIssueKind(state: State, order: Order): DocKind { return order.
 
 /**
  * «Documento emesso in TeamSystem» scritto a mano (amministrazione). Campi: kind, number, date e, se sostituisce un numero
- * già salvato, wrongPrevious = 'si' («Il numero era sbagliato, in TeamSystem non esiste»: solo allora il vecchio torna libero).
+ * già salvato, wrongPrevious = 'si' («Il numero di prima non è di questo ordine»: solo allora il vecchio torna libero); reuse =
+ * 'si' («Sì, il DDT … è di questo ordine: usalo qui», revisione del reparto S1: numero rimasto solo fra i numeri usati).
  */
 export function tsIssueAction(fd: Fields, order: Order, state: State): { action: Extract<Action, { type: 'ts.issue' }> } | { error: string } {
   const kind = str(fd, 'kind') === 'FA' ? 'FA' : str(fd, 'kind') === 'DDT' ? 'DDT' : tsIssueKind(state, order);
   const number = str(fd, 'number'); const date = str(fd, 'date');
   if (!number) return { error: 'Scrivi il numero che ti ha dato TeamSystem.' };
   if (!date) return { error: 'Scrivi la data del documento.' };
-  return { action: { type: 'ts.issue', entries: [{ orderIds: sameDocumentOrders(state, order), kind, number, date, ...(str(fd, 'wrongPrevious') === 'si' ? { wrongPrevious: true } : {}) }], source: 'mano' } };
+  return { action: { type: 'ts.issue', entries: [{ orderIds: sameDocumentOrders(state, order), kind, number, date, ...(str(fd, 'wrongPrevious') === 'si' ? { wrongPrevious: true } : {}), ...(str(fd, 'reuse') === 'si' ? { reuse: true } : {}) }], source: 'mano' } };
 }
 
 export type FixKind = 'tsissue' | 'docfix' | 'swaplot' | 'fixlot' | 'palletsfix' | 'custref' | 'epalrese' | 'epaladjust' | 'failed';
@@ -335,7 +339,8 @@ const tsReminder = (doc?: IssuedDoc) => doc ? ` Ricordati di correggere il docum
 
 /**
  * Finestre della scheda dell'ordine → azione. id = ordine (cliente per le EPAL). Nomi dei campi:
- * docfix: exit, kind, number, date, reason, responsible, wrongPrevious ('si': il numero di prima torna libero);
+ * docfix: exit, kind, number, date, reason, responsible, wrongPrevious ('si': il numero di prima torna libero), reuse ('si':
+ *   «Sì, il DDT … è di questo ordine: usalo qui», numero tolto da un'altra uscita senza casella, collaudo 7);
  * swaplot: fromLotId, toLotId, quantity, reason, restSame ('si': il resto della riga spuntata è davvero del lotto scritto);
  * fixlot: exit, fromLotId, toLotId, quantity, reason, responsible, load (pedane scritte a mano, JSON), loadError;
  * palletsfix: exit, reason, load, loadError; custref: refNumber, refDate;
@@ -353,7 +358,7 @@ export function fixAction(kind: FixKind, fd: Fields, id: string, state: State): 
     }
     case 'docfix': {
       const docKind: DocKind = str(fd, 'kind') === 'FA' ? 'FA' : 'DDT';
-      return { action: { type: 'order.docFix', orderId: o!.id, n: Number(str(fd, 'exit')), doc: { kind: docKind, number: str(fd, 'number'), date: str(fd, 'date') }, reason: str(fd, 'reason'), responsible: str(fd, 'responsible'), ...(str(fd, 'wrongPrevious') === 'si' ? { wrongPrevious: true } : {}) }, message: 'Documento corretto' };
+      return { action: { type: 'order.docFix', orderId: o!.id, n: Number(str(fd, 'exit')), doc: { kind: docKind, number: str(fd, 'number'), date: str(fd, 'date') }, reason: str(fd, 'reason'), responsible: str(fd, 'responsible'), ...(str(fd, 'wrongPrevious') === 'si' ? { wrongPrevious: true } : {}), ...(str(fd, 'reuse') === 'si' ? { reuse: true } : {}) }, message: 'Documento corretto' };
     }
     case 'swaplot': {
       return { action: { type: 'order.swapLot', orderId: o!.id, fromLotId: str(fd, 'fromLotId'), toLotId: str(fd, 'toLotId'), quantity: Number(str(fd, 'quantity')), reason: str(fd, 'reason'), ...(str(fd, 'restSame') === 'si' ? { restSame: true } : {}) }, message: 'Lotto preso diverso registrato nel pronto' };

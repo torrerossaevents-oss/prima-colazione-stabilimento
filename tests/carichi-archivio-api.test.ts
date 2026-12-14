@@ -82,12 +82,12 @@ for (const engine of ['sqlite', 'd1'] as const) {
       reads = 0;
       const dup = await post({ type: 'ts.issue', entries: [{ ref: x.passedRef, number: '77', date: x.old }], source: 'mano' });
       assert.equal(dup.status, 422);
-      assert.equal(dup.error, `Il DDT 77 del ${x.old.slice(0, 4)} è già registrato su un ordine archiviato. Controlla il numero su TeamSystem.`);
+      assert.equal(dup.error, `Il DDT 77 del ${x.old.slice(0, 4)} è già registrato: non è su nessun ordine a portata di mano, quindi è di un ordine archiviato o di un documento sostituito prima. Controlla il numero su TeamSystem.`);
       const blocked = await post({ type: 'order.dispatch', orderId: x.ids.passed });
       assert.equal(blocked.status, 409); assert.equal(blocked.code, 'ts-missing');
       assert.equal(reads, 0, 'nessuna lettura dell’archivio');
       // Correzione del documento dell'ordine archiviato: torna, si corregge, l'indice cambia. Il 77 era sbagliato (casella
-      // «Il numero era sbagliato», collaudo 3 del 14/12): solo così esce dall'indice.
+      // «Il numero di prima non è di questo ordine», collaudo 3 del 14/12): solo così esce dall'indice.
       const fix = await post({ type: 'order.docFix', orderId: x.ids.first, n: 1, doc: { kind: 'DDT', number: '76', date: x.old }, reason: 'Numero battuto male (prova)', responsible: 'Ufficio PROVA', wrongPrevious: true });
       assert.equal(fix.status, 200, fix.error);
       assert.ok(reads > 0, 'letto per id');

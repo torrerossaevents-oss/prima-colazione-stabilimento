@@ -10,10 +10,10 @@
  * - FailedFields: consegna non riuscita (giro 1): reso in quarantena, EPAL rientrate, promemoria per TeamSystem.
  */
 import { useState, type ReactNode } from 'react';
-import { availableForLot, DOC_KIND_NAMES, docReference, docReplaces, normalizeDocNumber, orderShipments, type DocKind, type EpalBalance, type Order, type Product, type State } from '../lib/domain';
+import { availableForLot, DOC_KIND_NAMES, docReference, docReplaces, docReuseText, docUsedOnlyInIndex, normalizeDocNumber, orderShipments, type DocKind, type EpalBalance, type Order, type Product, type State } from '../lib/domain';
 import { sameDocumentOrders, tsIssueKind } from '../lib/dispatch-input';
 import { shipmentViews } from '../lib/shipments';
-import { altPending } from '../lib/ts-mancanze';
+import { altPending, swapReopened } from '../lib/ts-mancanze';
 
 const n = (v: number) => new Intl.NumberFormat('it-IT').format(v);
 const dmy = (d: string) => d.split('-').reverse().join('/');
@@ -39,12 +39,25 @@ const lotText = (state: State, lotId: string, product: (id: string) => Product |
 
 /**
  * Un numero, un tipo o un anno diverso sostituisce il documento salvato (docReplaces). Il vecchio torna libero solo con
- * questa casella (collaudo finale e collaudo 3, 14/12): senza, era un documento vero e resta fra i numeri usati.
+ * questa casella (collaudo finale e collaudo 3, 14/12): senza, resta fra i numeri usati. Revisione del reparto (S1): vale
+ * anche per i numeri scambiati fra due uscite, non solo per quelli battuti male.
  */
+export const WRONG_PREVIOUS_LABEL = 'Il numero di prima non è di questo ordine (era sbagliato o è di un’altra uscita)';
 export function WrongPrevious({ previous, checked, onChange }: { previous: string; checked?: boolean; onChange?: (v: boolean) => void }) {
   return <div className="wrong-previous">
-    <label className="check-label"><input type="checkbox" name="wrongPrevious" value="si" {...(onChange ? { checked: Boolean(checked), onChange: e => onChange(e.target.checked) } : {})}/>Il numero era sbagliato, in TeamSystem non esiste</label>
-    <p className="form-help">Spunta solo se {previous} non esiste in TeamSystem: allora torna libero. Altrimenti resta fra i numeri usati e nessun altro ordine può prenderlo.</p>
+    <label className="check-label"><input type="checkbox" name="wrongPrevious" value="si" {...(onChange ? { checked: Boolean(checked), onChange: e => onChange(e.target.checked) } : {})}/>{WRONG_PREVIOUS_LABEL}</label>
+    <p className="form-help">Spunta se {previous} non è di questo ordine: torna libero e l’ordine giusto potrà prenderlo. Se non la spunti resta fra i numeri usati: un altro ordine lo prende solo confermando che è suo.</p>
+  </div>;
+}
+
+/**
+ * Numero rimasto solo fra i numeri usati dopo una correzione (S1, revisione del reparto): la conferma esplicita «Sì, il DDT
+ * … è di questo ordine: usalo qui» (reuse), con dove era. Senza la casella il server rifiuta.
+ */
+export function ReuseNumber({ kind, number, where }: { kind: DocKind; number: string; where: string }) {
+  return <div className="wrong-previous reuse-number">
+    <p className="form-help">{DOC_KIND_NAMES[kind]} {number} è fra i numeri già usati: {where}. Nessun documento del gestionale lo usa adesso.</p>
+    <label className="check-label"><input type="checkbox" name="reuse" value="si"/>{docReuseText(kind, number)}</label>
   </div>;
 }
 
@@ -54,6 +67,8 @@ export function TsIssueFields({ order, state, today }: { order: Order; state: St
   const [number, setNumber] = useState(ts?.number ?? '');
   const [date, setDate] = useState(ts?.date ?? today);
   const others = sameDocumentOrders(state, order).slice(1).map(id => state.orders.find(o => o.id === id)!);
+  // S1: il numero scritto è rimasto solo fra i numeri usati dopo una correzione (non è di questo ordine già).
+  const where = docUsedOnlyInIndex(state, kind, date, number);
   return <>
     <p className="fix-head">{order.customer} · ordine {order.id.slice(0, 8).toUpperCase()} · uscita {order.prepared?.n ?? '—'}{ts ? ` · rif. ${ts.ref}` : ''}</p>
     {ts?.number && ts.date && <p className="notice amber dispatch-note">Già registrato: {docReference({ kind: ts.kind, number: ts.number, date: ts.date })}. Lo stesso numero lo conferma dopo una correzione del pronto; un numero o un tipo diverso lo sostituisce.</p>}
@@ -64,18 +79,21 @@ export function TsIssueFields({ order, state, today }: { order: Order; state: St
     </div>
     <p className="fix-preview" aria-live="polite">{willBe(kind, number, date)}</p>
     {ts?.number && ts.date && docReplaces({ kind: ts.kind, number: ts.number, date: ts.date }, kind, number, date) && <WrongPrevious previous={docReference({ kind: ts.kind, number: ts.number, date: ts.date })}/>}
+    {where && <ReuseNumber key={`${kind}|${number}|${date}`} kind={kind} number={normalizeDocNumber(number)!} where={where}/>}
     {others.length > 0 && <p className="form-help">Vale anche per {others.map(o => `${o.customer} (ordine ${o.id.slice(0, 8).toUpperCase()})`).join(', ')}: stesso documento.</p>}
     <p className="form-help">Scrivilo solo dopo averlo emesso in TeamSystem: è la riserva quando il file non si usa.</p>
   </>;
 }
 
-export function DocFixFields({ order, today }: { order: Order; today: string }) {
+export function DocFixFields({ order, state, today }: { order: Order; state: State; today: string }) {
   const exits = shipmentViews(order);
   const [exit, setExit] = useState(() => String(exits.at(-1)?.n ?? ''));
   const current = exits.find(x => String(x.n) === exit);
   const [kind, setKind] = useState<DocKind>(current?.doc?.kind ?? 'DDT');
   const [number, setNumber] = useState('');
   const [date, setDate] = useState(current?.doc?.date ?? today);
+  // Collaudo 7: numero tolto da un'altra uscita senza casella (numeri scambiati): si riprende con la conferma, come in ts.issue.
+  const where = docUsedOnlyInIndex(state, kind, date, number);
   return <>
     <Field label="Uscita"><select name="exit" value={exit} onChange={e => setExit(e.target.value)}>{exits.map(x => <option key={x.n} value={String(x.n)}>Uscita {x.n} · {x.reference}</option>)}</select></Field>
     <KindChoice value={kind} onChange={setKind}/>
@@ -85,6 +103,7 @@ export function DocFixFields({ order, today }: { order: Order; today: string }) 
     </div>
     <p className="fix-preview" aria-live="polite">{willBe(kind, number, date)}</p>
     {current?.doc?.number && docReplaces({ kind: current.doc.kind, number: current.doc.number, date: current.doc.date }, kind, number, date) && <WrongPrevious key={exit} previous={docReference({ kind: current.doc.kind, number: current.doc.number, date: current.doc.date })}/>}
+    {where && <ReuseNumber key={`${exit}|${kind}|${number}|${date}`} kind={kind} number={normalizeDocNumber(number)!} where={where}/>}
     <div className="form-grid">
       <Field label="Motivo della correzione" wide><textarea name="reason" required maxLength={300}/></Field>
       <Field label="Responsabile"><input name="responsible" required maxLength={100}/></Field>
@@ -93,7 +112,7 @@ export function DocFixFields({ order, today }: { order: Order; today: string }) 
   </>;
 }
 
-export function SwapLotFields({ order, state, today, product, initialFrom }: { order: Order; state: State; today: string; product: (id: string) => Product | undefined; initialFrom?: string }) {
+export function SwapLotFields({ order, state, today, product, initialFrom, busy, onKeep }: { order: Order; state: State; today: string; product: (id: string) => Product | undefined; initialFrom?: string; busy?: boolean; onKeep?: (lotId: string) => void }) {
   // Con la conferma del carico solo le righe segnate «ha preso un altro lotto»: le altre si cambiano rifacendo la conferma.
   const ready = (order.prepared?.lines ?? []).filter(l => l.quantity > 0 && (!order.prepared?.confirm || l.altLot === true));
   const [from, setFrom] = useState(ready.find(l => l.lotId === initialFrom)?.lotId ?? ready[0]?.lotId ?? '');
@@ -109,9 +128,15 @@ export function SwapLotFields({ order, state, today, product, initialFrom }: { o
   // Righe spuntate «ha preso un altro lotto» ancora da cambiare: si dice quante restano (collaudo 14/12).
   const pending = altPending(order);
   const others = pending.filter(l => l.lotId !== from).length;
+  // Riga riaperta per il resto (collaudo 4, 14/12): se il resto è davvero del lotto scritto si dice senza registrare un cambio.
+  const reopened = Boolean(onKeep) && swapReopened(order, from);
   return <>
     <p className="fix-head">{order.customer} · pronto dell’uscita {order.prepared?.n ?? '—'}</p>
-    {pending.length > 0 && <p className="notice amber dispatch-note swap-pending" role="status">{others === 0 ? 'Ultima riga spuntata «ha preso un altro lotto».' : others === 1 ? 'Dopo questa resta 1 riga spuntata «ha preso un altro lotto»: si apre subito dopo.' : `Dopo questa restano ${n(others)} righe spuntate «ha preso un altro lotto»: si aprono una dopo l’altra.`} Finché non le registri, la scheda per TeamSystem dice «Manca il lotto preso davvero».</p>}
+    {pending.length > 0 && <p className="notice amber dispatch-note swap-pending" role="status">{others === 0 ? 'Ultima riga spuntata «ha preso un altro lotto».' : others === 1 ? 'Dopo questa resta 1 riga spuntata «ha preso un altro lotto»: si apre subito dopo.' : `Dopo questa restano ${n(others)} righe spuntate «ha preso un altro lotto»: si aprono una dopo l’altra.`} {pending.length === 1 ? 'Finché non la registri' : 'Finché non le registri'}, la scheda per TeamSystem dice «Manca il lotto preso davvero».</p>}
+    {reopened && fromLine && <div className="swap-keep">
+      <p className="form-help">Una parte di questa riga è già cambiata. Se per i rimanenti il magazziniere ha preso proprio il lotto scritto, confermalo qui: non si registra nessun cambio.</p>
+      <button type="button" className="button secondary" disabled={busy} onClick={() => onKeep!(from)}>I rimanenti {n(fromLine.quantity)} {unit} sono del lotto {fromLot?.code}: nessun cambio</button>
+    </div>}
     <div className="form-grid">
       <Field label="Lotto scritto nel pronto" wide><select name="fromLotId" required value={from} onChange={e => { setFrom(e.target.value); setQty(''); }}>{ready.map(l => <option key={l.lotId} value={l.lotId}>{lotText(state, l.lotId, product)} · {n(l.quantity)} {product(state.lots.find(x => x.id === l.lotId)?.productId ?? '')?.unit}</option>)}</select></Field>
       <Field label="Lotto preso davvero" wide>{choices.length ? <select name="toLotId" required key={from}>{choices.map(l => <option key={l.id} value={l.id}>L {l.code} · TMC {l.expiry ? dmy(l.expiry) : '—'} · {l.area} · {n(Math.max(0, availableForLot(state, l.id, today)))} liberi</option>)}</select> : <p className="form-help">Nessun altro lotto valido di questo articolo in magazzino.</p>}</Field>

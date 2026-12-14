@@ -187,7 +187,7 @@ test('tsIssueAction: numero, data e ordini dello stesso riferimento; doppione ri
   rejects(() => act(s, dup.action), 'La fattura accompagnatoria 45 del 2026 è già registrata: Market PROVA Bianchi, ordine ' + a.slice(0, 8).toUpperCase() + ', 11/12/2026. Controlla il numero su TeamSystem.');
   const fix = fixAction('tsissue', fields({ kind: 'DDT', number: '7', date: TODAY }), c, s);
   assert.ok('action' in fix); assert.equal(fix.message, 'Documento registrato: DDT 7 del 11/12/2026');
-  // «Il numero era sbagliato, in TeamSystem non esiste» (casella wrongPrevious = 'si'): solo allora va al server (collaudo finale, 14/12).
+  // «Il numero di prima non è di questo ordine (era sbagliato o è di un’altra uscita)» (casella wrongPrevious = 'si'): solo allora va al server (collaudo finale, 14/12; testo della revisione del reparto).
   const wrong = tsIssueAction(fields({ kind: 'FA', number: '46', date: TODAY, wrongPrevious: 'si' }), order(done, a), done);
   assert.ok('action' in wrong); assert.equal(wrong.action.entries[0].wrongPrevious, true);
   const kept = tsIssueAction(fields({ kind: 'FA', number: '46', date: TODAY }), order(done, a), done);

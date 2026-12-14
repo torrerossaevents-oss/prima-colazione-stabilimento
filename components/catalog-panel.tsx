@@ -25,6 +25,8 @@ type Props = {
    * the order card, 14/12/2026) it opens that product in edit mode with the cursor on the field (data-campo).
    */
   focusRequest?: { code: string; nonce: number; id?: string; campo?: string } | null;
+  /** Richiesta usata: chi la manda la toglie, così rientrando nel catalogo non si riapre niente (revisione del reparto, UI-2). */
+  onFocusHandled?: () => void;
   /** False for the laboratorio profile: the catalog is read-only. */
   canEdit?: boolean;
 };
@@ -63,7 +65,7 @@ function PricesBlock({state,product,unit}:{state:State;product:Product;unit:stri
   </div>;
 }
 
-export default function CatalogPanel({state,busy,disabled,onAction,onReceive,createRequested,onCreateRequestHandled,saveError,onClearError,focusRequest,canEdit=true}:Props) {
+export default function CatalogPanel({state,busy,disabled,onAction,onReceive,createRequested,onCreateRequestHandled,saveError,onClearError,focusRequest,onFocusHandled,canEdit=true}:Props) {
   const [query,setQuery]=useState('');
   const [category,setCategory]=useState('');
   const [kindFilter,setKindFilter]=useState<''|Product['kind']>('');
@@ -119,7 +121,7 @@ export default function CatalogPanel({state,busy,disabled,onAction,onReceive,cre
   function close() { if(lock)return;uploadSequence.current++;setDialog(null);setLocalError(''); }
   useEffect(()=>{if(createRequested){if(canEdit)open('new');onCreateRequestHandled?.();}},[createRequested]);
   // Deferred to the next microtask: the request comes from the global search, not from this render.
-  useEffect(()=>{if(!focusRequest)return;let live=true;queueMicrotask(()=>{if(!live)return;const p=focusRequest.id?state.products.find(x=>x.id===focusRequest.id):state.products.find(x=>x.code===focusRequest.code);setQuery(focusRequest.code);if(!p)return;if(focusRequest.campo&&canEdit){focusField.current=focusRequest.campo;open('edit',p);}else open('details',p);});return()=>{live=false;};},[focusRequest?.nonce]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(()=>{if(!focusRequest)return;let live=true;queueMicrotask(()=>{if(!live)return;onFocusHandled?.();const p=focusRequest.id?state.products.find(x=>x.id===focusRequest.id):state.products.find(x=>x.code===focusRequest.code);setQuery(focusRequest.code);if(!p)return;if(focusRequest.campo&&canEdit){focusField.current=focusRequest.campo;open('edit',p);}else open('details',p);});return()=>{live=false;};},[focusRequest?.nonce]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(()=>{
     if(!dialog)return;
     const before=document.activeElement as HTMLElement|null;

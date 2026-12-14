@@ -43,6 +43,9 @@ export function altPending(o: Order | undefined): PreparedLine[] {
   return o?.status === 'prepared' ? (o.prepared?.lines ?? []).filter(l => l.altLot === true && l.quantity > 0) : [];
 }
 
+/** Riga riaperta per il resto: la regola sta nel dominio, così pulsante e server dicono lo stesso (collaudo 5). */
+export { swapReopened } from './domain.ts';
+
 type Ctx = { state: State; customers: Map<string, NonNullable<State['customers']>[number]>; lots: Map<string, State['lots'][number]>; products: Map<string, State['products'][number]>; today?: string };
 const ctxOf = (state: State, today?: string): Ctx => ({ state, today, customers: new Map((state.customers ?? []).map(c => [c.id, c])), lots: new Map(state.lots.map(l => [l.id, l])), products: new Map(state.products.map(p => [p.id, p])) });
 
