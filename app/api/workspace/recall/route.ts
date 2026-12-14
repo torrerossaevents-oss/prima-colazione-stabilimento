@@ -24,7 +24,7 @@ export async function GET(request: Request) {
  try {
   const read = await readRecall(requireDb(env.DB), { lot, productId });
   const now = new Date().toISOString();
-  return json({ ...recallLot({ state: read.state, lot, productId, archivedOrders: read.archivedOrders, archivedLots: read.archivedLots, archivedSessions: read.archivedSessions, moves: read.moves, archiveIncluded: true, truncated: read.truncated, today: todayRome(now), now }), appVersion: APP_VERSION });
+  return json({ ...recallLot({ state: read.state, lot, productId, archivedOrders: read.archivedOrders, archivedLots: read.archivedLots, archivedSessions: read.archivedSessions, moves: read.moves, ...(read.lotProducts ? { lotProducts: read.lotProducts } : {}), archiveIncluded: true, truncated: read.truncated, today: todayRome(now), now }), appVersion: APP_VERSION });
  } catch (error) { return serverError(error, 'Impossibile leggere il richiamo.'); }
 }
 

@@ -12,11 +12,13 @@
  * - Resi: movimenti 'return' sui lotti dell'articolo, con il cliente del documento a cui il reso si riferisce.
  * - Filtro del cliente: id, codice oppure una parte del nome.
  * Il periodo dei movimenti usa l'ora dell'evento a Roma; la data del documento sui movimenti (Move.day) arriva con F10.
+ * - Riporti (PR F, pezzo F17): sulla riga di vendita la parte che viene da riporti entrati nell'ordine (carried, una voce
+ *   per riporto, senza prezzo), con la regola di carriedOnExits (lib/lot-recall.ts); testo con carriedText.
  */
 import { addDays, DOC_KIND_NAMES, refDoc, todayRome, type DocKind, type Lot, type Order, type Session, type State } from './domain.ts';
 import { cartonsOf } from './pallet-plan.ts';
 import { shipmentViews, type ShipmentView } from './shipments.ts';
-import { dayText, type RecallMove } from './lot-recall.ts';
+import { carriedOnExits, dayText, type ExitCarried, type RecallMove } from './lot-recall.ts';
 
 /** Periodo di base: 3 mesi fino a oggi (giudice, criterio 5). */
 export const TRACE_DEFAULT_MONTHS = 3;
@@ -52,6 +54,8 @@ export type TraceSale = {
   corrected: boolean;
   /** Consegna non riuscita: la riga resta, ma non conta nel venduto. */
   failed?: true;
+  /** Parte della riga che viene da riporti entrati nell'ordine (F17): «di cui 40 riportati dall'ordine … del 14/12». */
+  carried?: ExitCarried[];
 };
 export type TraceProduction = { kind: 'lavorazione' | 'entrata'; day: string; lot: string; cartons: number; scrapCartons: number; ident?: string; operator?: string; status?: Session['status']; detail?: string };
 export type TraceReturn = { at: string; day: string; lot: string; quantity: number; reference?: string; document?: string; customer?: string; detail: string; actor?: string };
@@ -146,7 +150,7 @@ function customerMatches(o: Order, code: string | undefined, q: string): boolean
 }
 
 /** Riga di vendita leggera: l'oggetto completo (TraceSale) si costruisce solo per le righe che vanno nella risposta. */
-type SaleRow = { date: string; o: Order; view: ShipmentView; lotId: string; lot: Lot; quantity: number; failed: boolean };
+type SaleRow = { date: string; o: Order; view: ShipmentView; lotId: string; lot: Lot; quantity: number; failed: boolean; carried?: ExitCarried[] };
 
 /** Tipo, numero e anno del documento di un'uscita: dal documento di TeamSystem, altrimenti letti nel riferimento. */
 function docOf(view: Pick<ShipmentView, 'doc' | 'reference'>, date: string): Pick<TraceSale, 'date' | 'reference' | 'docKind' | 'docNumber' | 'docYear'> {
@@ -171,12 +175,16 @@ export function productHistory(input: TraceInput): TraceResult {
   const codeOf = (o: Order) => o.customerCode ?? (o.customerId ? customers.get(o.customerId)?.code : undefined);
   const q = input.customer?.trim() || undefined;
   const day = romeDayCache();
+  // Riporti (F17): qui ci sono tutti i lotti dell'articolo (stato e archivio), quindi basta sapere se il lotto è suo.
+  const productOf = (lotId: string) => (lots.has(lotId) ? productId : undefined);
 
   // 1. Righe leggere del periodo (e del cliente), senza testi: su mesi di uscite sono migliaia.
   const rows: SaleRow[] = [];
   for (const o of orders) {
     if (!o.documents.length || (q && !customerMatches(o, codeOf(o), q))) continue;
-    for (const view of shipmentViews(o)) {
+    const views = shipmentViews(o);
+    const carried = o.carried?.length ? carriedOnExits(o, productOf, views) : undefined;
+    for (const view of views) {
       const date = view.doc?.date ?? day(view.at);
       if (!inPeriod(date)) continue;
       let failed: boolean | undefined;
@@ -184,7 +192,7 @@ export function productHistory(input: TraceInput): TraceResult {
         const lot = lots.get(lotId);
         if (!lot || quantity <= 0) continue;
         failed ??= o.documents.some(d => d.reference === view.reference && d.quantities?.length && d.failed);
-        rows.push({ date, o, view, lotId, lot, quantity, failed });
+        rows.push({ date, o, view, lotId, lot, quantity, failed, carried: carried?.get(`${view.n}|${lotId}`) });
       }
     }
   }
@@ -216,6 +224,7 @@ export function productHistory(input: TraceInput): TraceResult {
       lot: r.lot.code, lotId: r.lotId, expiry: r.lot.expiry || undefined, quantity: r.quantity, cartons: cartonsOf(box, r.quantity).cartons,
       vehicle: load?.vehicleName || undefined, plate: load?.plate || undefined, orderId: r.o.id, n: r.view.n,
       corrected: r.view.swaps.some(s => s.fromLotId === r.lotId || s.toLotId === r.lotId), failed: r.failed ? true : undefined,
+      carried: r.carried,
     };
   });
 

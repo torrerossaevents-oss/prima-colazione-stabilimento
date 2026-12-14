@@ -200,3 +200,104 @@ for (const engine of ['sqlite', 'd1'] as const) {
     } finally { setEnv(t.db); await t.close(); }
   });
 }
+
+/**
+ * Riporti nella ricerca (PR F, pezzo F17): A (rif. del cliente 4501) di 40 giorni fa riporta 40 a B di 35 giorni fa, che
+ * parte in due uscite (RIP05 30, poi RIP10 60). Dopo l'archivio A e B sono archiviati, e anche il lotto vuoto RIP05.
+ * Richiamo del lotto RIP10: «di cui 10 riportati dall'ordine n. 4501» sulla seconda uscita, letto da B.carried; il lotto
+ * RIP05 della prima uscita si legge con UNA lettura in più (solo perché c'è un riporto). Ricerca per articolo: 30 e 10.
+ */
+function carriedFixture() {
+  const today = todayRome();
+  let seq = 0; const at = (day: string, h: number) => `${day}T${String(h).padStart(2, '0')}:00:00.000Z`;
+  let s = initialState();
+  const run = (a: Action, when: string) => { s = applyAction(s, a, { now: when, id: () => `rip-${String(++seq).padStart(4, '0')}`, actor: 'Ufficio PROVA', legacyDispatch: true }); };
+  const dA = addDays(today, -40); const dB = addDays(today, -35);
+  run({ type: 'product.add', product: { code: '00777', name: 'Brioche PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } }, at(dA, 6));
+  run({ type: 'customer.add', customer: { code: 'C0777', name: 'Forno PROVA', delivery: 'ritira', phone: '045 7654321' } }, at(dA, 6));
+  run({ type: 'carichi.update', settings: { carryEnabled: true } }, at(dA, 6));
+  const p = s.products[0]; const k = s.customers![0];
+  run({ type: 'lot.receive', lot: { productId: p.id, code: 'RIP00', expiry: addDays(today, 300), area: 'Cella PROVA', quantity: 60 } }, at(dA, 6));
+  run({ type: 'order.create', order: { customerId: k.id, delivery: 'ritira', lines: [{ productId: p.id, quantity: 100 }], waitAll: false, customerRef: { number: '4501' } } } as Action, at(dA, 7));
+  const a = s.orders.at(-1)!.id;
+  run({ type: 'order.carry', orderId: a, productId: p.id, quantity: 40 }, at(dA, 7));
+  run({ type: 'order.prepare', orderId: a }, at(dA, 8));
+  run({ type: 'order.dispatch', orderId: a, documentRef: 'DDT PROVA 400' }, at(dA, 9));
+  run({ type: 'lot.receive', lot: { productId: p.id, code: 'RIP05', expiry: addDays(today, 305), area: 'Cella PROVA', quantity: 30 } }, at(dB, 5));
+  run({ type: 'lot.receive', lot: { productId: p.id, code: 'RIP10', expiry: addDays(today, 310), area: 'Cella PROVA', quantity: 150 } }, at(dB, 5));
+  run({ type: 'order.create', order: { customerId: k.id, delivery: 'ritira', lines: [{ productId: p.id, quantity: 50 }], waitAll: true, carry: { take: s.carryovers!.map(c => c.id), keep: [], cancel: [] } } } as Action, at(dB, 6));
+  const b = s.orders.at(-1)!.id;
+  const l05 = s.lots.find(l => l.code === 'RIP05')!.id; const l10 = s.lots.find(l => l.code === 'RIP10')!.id;
+  run({ type: 'order.prepare', orderId: b, lines: [{ lotId: l05, quantity: 30 }, { lotId: l10, quantity: 0, reason: 'cliente' }], confirmPartial: true }, at(dB, 7));
+  run({ type: 'order.dispatch', orderId: b, documentRef: 'DDT PROVA 351', quantities: [{ lotId: l05, quantity: 30 }] }, at(dB, 8));
+  run({ type: 'order.prepare', orderId: b }, at(addDays(dB, 1), 7));
+  run({ type: 'order.dispatch', orderId: b, documentRef: 'DDT PROVA 352', quantities: [{ lotId: l10, quantity: 60 }] }, at(addDays(dB, 1), 8));
+  return { s, p, a, b, today };
+}
+
+for (const engine of ['sqlite', 'd1'] as const) {
+  const open = engine === 'sqlite' ? sqliteDb : miniflareDb;
+  test(`[${engine}] riporti: richiamo e ricerca per articolo dicono da quale ordine vengono, con A e B archiviati`, async () => {
+    const t = await open(); setEnv(t.db);
+    const workspace = await loadRoute<Route>('app/api/workspace/route.ts');
+    const recall = await loadRoute<Route>('app/api/workspace/recall/route.ts');
+    try {
+      const f = carriedFixture();
+      await seed(t, f.s, 30);
+      const res = await workspace.POST(new Request(origin + '/api/workspace', { method: 'POST', headers: owner, body: JSON.stringify({ action: { type: 'product.add', product: { code: '00998', name: 'Articolo PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } }, expectedVersion: 30, requestId: 'prova-trace-rip1' }) }));
+      assert.equal(res.status, 200);
+      const archived = (await t.raw("SELECT kind, id FROM workspace_archive ORDER BY kind, id")).map(r => `${r.kind}:${r.id}`);
+      assert.ok(archived.includes(`order:${f.a}`) && archived.includes(`order:${f.b}`), archived.join(', '));
+      assert.ok(archived.includes(`lot:${f.s.lots.find(l => l.code === 'RIP05')!.id}`), 'il lotto vuoto RIP05 è archiviato');
+
+      // Spia: batch e letture fuori dal batch.
+      let batches = 0; let outside = 0; const real = new WeakMap<object, D1PreparedStatement>();
+      const wrap = (st: D1PreparedStatement): D1PreparedStatement => {
+        const proxy = new Proxy(st, { get: (target, key) => {
+          const v = Reflect.get(target, key); if (typeof v !== 'function') return v;
+          if (key === 'bind') return (...a: unknown[]) => wrap(v.apply(target, a));
+          if (key === 'first' || key === 'all' || key === 'run' || key === 'raw') return (...a: unknown[]) => { outside++; return v.apply(target, a); };
+          return v.bind(target);
+        } });
+        real.set(proxy, st); return proxy;
+      };
+      const spy = { prepare: (q: string) => wrap(t.db.prepare(q)), batch: (list: D1PreparedStatement[]) => { batches++; return t.db.batch(list.map(x => real.get(x) ?? x)); } } as unknown as D1Database;
+      const get = async (query: string) => {
+        batches = 0; outside = 0; setEnv(spy);
+        const r = await recall.GET(new Request(`${origin}/api/workspace/recall?${query}`, { headers: owner }));
+        setEnv(t.db);
+        return { status: r.status, text: await r.clone().text(), body: await r.json() as Record<string, any>, reads: [batches, outside] };
+      };
+      const dA = addDays(f.today, -40);
+
+      // Richiamo del lotto RIP10: seconda uscita di B, 10 riportati; il lotto RIP05 letto con una lettura in più.
+      const r10 = await get(`lot=RIP10&productId=${f.p.id}`);
+      assert.equal(r10.status, 200, r10.body.error);
+      assert.deepEqual(r10.reads, [1, 1], 'un batch e una lettura in più per il lotto archiviato della prima uscita');
+      const [row10] = r10.body.items[0].received;
+      assert.deepEqual([row10.orderId, row10.n, row10.quantity], [f.b, 2, 60]);
+      assert.deepEqual(row10.carried.map((c: any) => [c.fromOrderId, c.fromCustomerOrderNo, c.fromDate, c.quantity, c.times]), [[f.a, '4501', dA, 10, 1]]);
+      // Richiamo del lotto RIP05: prima uscita, 30 riportati; il lotto RIP10 è nello stato, nessuna lettura in più.
+      const r05 = await get(`lot=RIP05&productId=${f.p.id}`);
+      assert.deepEqual(r05.reads, [1, 0]);
+      assert.deepEqual(r05.body.items[0].received.map((x: any) => [x.n, x.quantity, x.carried.map((c: any) => c.quantity)]), [[1, 30, [30]]]);
+      // Lotto di A: nessun riporto sulla sua uscita.
+      const r00 = await get(`lot=RIP00&productId=${f.p.id}`);
+      assert.deepEqual(r00.reads, [1, 0]);
+      assert.equal(r00.body.items[0].received[0].carried, undefined);
+
+      // Ricerca per articolo (ordini d'archivio ridotti dal database): le stesse voci, in un solo batch.
+      const h = await get(`productId=${f.p.id}`);
+      assert.equal(h.status, 200, h.body.error);
+      assert.deepEqual(h.reads, [1, 0]);
+      assert.deepEqual(h.body.sales.map((x: any) => [x.lot, x.orderId === f.b, x.quantity, (x.carried ?? []).map((c: any) => [c.fromCustomerOrderNo, c.fromDate, c.quantity])]), [
+        ['RIP00', false, 60, []],
+        ['RIP05', true, 30, [['4501', dA, 30]]],
+        ['RIP10', true, 60, [['4501', dA, 10]]],
+      ]);
+      // Niente prezzi nella ricerca (la vede anche il laboratorio).
+      for (const x of [r10, r05, h]) assert.doesNotMatch(x.text, /"price"|listDate/);
+      assert.equal((await t.raw('SELECT version FROM workspaces'))[0].version, 31, 'la ricerca non scrive niente');
+    } finally { setEnv(t.db); await t.close(); }
+  });
+}
