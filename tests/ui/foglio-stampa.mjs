@@ -25,6 +25,7 @@
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
+import { partiConDocumento } from './partenza-prova.mjs';
 const { chromium } = createRequire(import.meta.url)('playwright');
 const base = process.argv[2] || 'http://localhost:5173'; const out = process.argv[3] || 'foglio-stampa-output'; mkdirSync(out, { recursive: true });
 const api = async () => (await (await fetch(base + '/api/workspace')).json());
@@ -76,7 +77,9 @@ s = await api();
 {
   const o = s.state.orders.find(x => x.customer === 'Cliente residuo PROVA');
   await post({ type: 'order.prepare', orderId: o.id, lines: o.lines.map(l => ({ lotId: l.lotId, quantity: 2, reason: 'mancano' })) });
-  await post({ type: 'order.dispatch', orderId: o.id, documentRef: 'FT PROVA 2026/000123 del giorno prima, riferimento lungo' });
+  // Giro 2, punto 8: parte con il documento emesso in TeamSystem e con il mezzo.
+  await post({ type: 'vehicle.add', vehicle: { name: 'Furgone PROVA 1', plate: 'PROVA01', slots: 8, atpClass: 'FRC', atpExpiry: '2099-12' } });
+  await partiConDocumento({ post, state: async () => (await api()).state, orderId: o.id, number: '123', date: day(0), vehicleId: (await api()).state.vehicles[0].id });
 }
 // Allegato dell'ufficio: lotto più vecchio di T07, arrivato dopo gli ordini, con un codice lungo senza spazi né trattini.
 await post({ type: 'lot.receive', lot: { productId: pid(6), code: 'LOTTOLUNGHISSIMO2026X', expiry: '2027-09-01', area: 'Cella 2 PROVA', quantity: 7 } });
@@ -107,7 +110,7 @@ s = await api();
   await post({ type: 'order.create', order: { customer: 'Cliente uscita 2 da produrre PROVA', delivery: 'noi', deliveryAddress: 'Via del Secondo Giro 2 (prova)', date: day(1), waitAll: false, lines: [...all.slice(13, 26).map(l => ({ lotId: l.lotId, quantity: 1 })), { productId: byCodeP('T13'), quantity: 2 }] } });
   const o = (await api()).state.orders.find(x => x.customer === 'Cliente uscita 2 da produrre PROVA');
   await post({ type: 'order.prepare', orderId: o.id, lines: o.lines.map((l, i) => ({ lotId: l.lotId, quantity: i < 7 ? 1 : 0, ...(i < 7 ? {} : { reason: 'mancano' }) })) });
-  await post({ type: 'order.dispatch', orderId: o.id, documentRef: 'DDT PROVA 2026/000777 uscita 1' }); }
+  await partiConDocumento({ post, state: async () => (await api()).state, orderId: o.id, number: '777', date: day(0), vehicleId: (await api()).state.vehicles[0].id }); }
 s = await api();
 console.log('ordini', s.state.orders.map(o => `${o.customer}: ${o.lines.length}`).join(' | '));
 

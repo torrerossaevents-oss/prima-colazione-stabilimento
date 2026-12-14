@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { initialState, applyAction, availableForLot, productTotals, reservedForLot, activeSession, todayRome, validateState, type State, type Action, type ProductInput } from '../lib/domain.ts';
 let sequence=0;
 const context={now:'2026-11-07T10:00:00.000Z',id:()=>`id-${++sequence}`};
-const act=(state:State,action:Action)=>applyAction(state,action,context);
+const act=(state:State,action:Action)=>applyAction(state,action,{...context,legacyDispatch:true});
 function fixture(){
  let state=act(initialState(),{type:'product.add',product:{code:'PC001',name:'Articolo di prova',kind:'finished',unit:'confezioni',unitsPerBox:12,minStock:20}});
  state=act(state,{type:'lot.receive',lot:{productId:state.products[0].id,code:'LOT-A',expiry:'2026-12-31',area:'Area A',quantity:150}});
@@ -34,7 +34,7 @@ test('partial dispatch can complete remaining quantity exactly',()=>{
 });
 test('expired lots cannot be promised or dispatched even if previously reserved',()=>{
  let state=fixture();state.lots[0].expiry='2026-11-06';assert.equal(availableForLot(state,state.lots[0].id,'2026-11-07'),0);assert.throws(()=>reserve(state),/scaduto/);
- state=reserve(fixture());state=act(state,{type:'order.prepare',orderId:state.orders[0].id});assert.throws(()=>applyAction(state,{type:'order.dispatch',orderId:state.orders[0].id,documentRef:'DDT-1'},{...context,now:'2027-01-01T00:00:00.000Z'}),/scaduto/);
+ state=reserve(fixture());state=act(state,{type:'order.prepare',orderId:state.orders[0].id});assert.throws(()=>applyAction(state,{type:'order.dispatch',orderId:state.orders[0].id,documentRef:'DDT-1'},{...context,legacyDispatch:true,now:'2027-01-01T00:00:00.000Z'}),/scaduto/);
 });
 test('unknown code or concurrent production session cannot start',()=>{
  let state=fixture();const start={type:'production.start' as const,ident:'P1',code:'UNKNOWN',operator:'Operatore prova',lotCode:'261101',expiry:'2026-12-31'};assert.throws(()=>act(state,start),/Codice sconosciuto/);state=act(state,{...start,code:'PC001'});assert.throws(()=>act(state,{...start,code:'PC001'}),/Chiudi e salva/);

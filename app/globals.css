@@ -361,8 +361,12 @@ button.step-row:hover:not(:disabled) > span > b { text-decoration: underline; te
 .meter.stop > span { background: var(--stop); }
 .qty { display: inline-flex; align-items: center; justify-content: flex-end; gap: 9px; }
 .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+/* Giro 3: sul telefono i pulsanti piccoli della barra (per esempio «Stampa il carico di oggi») sono alti 44 px anche senza (pointer: coarse). */
+@media (max-width: 700px) { .toolbar .button.small { min-height: 44px; } }
+/* Giro 4 (punto 15): anche gli altri pulsanti piccoli e il menu «Stampa» di Carichi, sui PC con la finestra stretta. */
+@media (max-width: 700px) { main .button.small, .loads-print summary { min-height: 44px; } }
 .panel > .toolbar { margin: 0; padding: 12px 14px; border-bottom: 1px solid var(--line); }
-.search-field { display: flex; align-items: center; gap: 8px; min-width: 220px; max-width: 380px; height: 36px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-s); background: #fff; }
+.search-field { display: flex; align-items: center; gap: 8px; min-width: 220px; max-width: 380px; height: 38px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-s); background: #fff; }
 .search-field svg { width: 16px; height: 16px; color: var(--primary); }
 .search-field input { width: 100%; min-width: 0; height: 100%; padding: 0; border: 0; background: transparent; font-size: 14px; }
 .search-field:focus-within { border-color: var(--primary); box-shadow: 0 0 0 3px rgb(0 128 111 / 16%); }
@@ -663,6 +667,8 @@ fieldset.field > span { margin-bottom: 2px; }
   .span-2 { grid-column: auto; }
   .toolbar { align-items: stretch; }
   .search-field { max-width: none; flex: 1; }
+  /* nelle colonne flex (Storico, campi dei moduli) flex:1 schiaccerebbe l'altezza a una riga */
+  .history-filters .search-field, .field .search-field { flex: 0 0 auto; }
   .integration-grid { grid-template-columns: minmax(0, 1fr); }
   .modal { width: 100%; border-radius: 0; border-left: 0; }
   .modal > header, .modal form > .panel-body, .modal > .panel-body, .modal > footer, .modal form > footer { padding-left: 16px; padding-right: 16px; }
@@ -744,7 +750,10 @@ fieldset.field > span { margin-bottom: 2px; }
 .day-nav { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .day-picker { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: var(--radius-s); background: #fff; }
 .day-picker svg { color: var(--primary); }
-.day-picker input { height: 100%; border: 0; background: transparent; font-size: 14px; }
+.day-picker input { height: 100%; min-height: 34px; border: 0; background: transparent; font-size: 14px; }
+/* Collaudo giro 1: campo del giorno alto almeno 38 px (44 px al tocco), comodo da toccare. */
+.day-picker { min-height: 38px; height: auto; }
+@media (pointer: coarse) { .day-picker { min-height: 44px; } .day-picker input { min-height: 42px; } }
 .day-picker:focus-within { border-color: var(--primary); box-shadow: 0 0 0 3px rgb(0 128 111 / 16%); }
 .day-picker input:focus-visible { outline: none; }
 .day-totals { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); border-bottom: 1px solid var(--line); }
@@ -1115,6 +1124,7 @@ fieldset.field > span { margin-bottom: 2px; }
 .oc-ready-title { font-size: 15px; }
 .oc-ready ul { margin: 4px 0 0; padding-left: 18px; }
 .oc-reduced { display: block; font-size: 13px; color: #000; }
+.oc-failed { margin-top: 2px; padding: 2px 6px; border-left: 3px solid var(--stop); background: var(--stop-soft); }
 .oc-docs li.oc-ship { display: flex; align-items: flex-start; gap: 4px; }
 .oc-docs li.oc-ship svg { flex: none; margin: 2px 0 0; }
 /* Finestra «Segna pronto»: due scelte grandi, poi una riga per lotto aperto. */
@@ -1135,7 +1145,8 @@ fieldset.field > span { margin-bottom: 2px; }
   .oc-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 4px; } .oc-steps li + li::before { display: none; }
   .oc-actions, .oc-actions .button { width: 100%; } .oc-actions .button { justify-content: center; }
 }
-.orders .toolbar .search-field { flex: 1 1 360px; max-width: 520px; }
+/* Casella alta 40 px: il campo dentro resta di almeno 38 px (AGENTS.md, campi leggibili). */
+.orders .toolbar .search-field { flex: 1 1 360px; max-width: 520px; height: 40px; }
 .catalog-detail-label { margin-top: 18px; }
 .catalog-detail-label .catalog-section-label { margin-bottom: 10px; }
 /* Inside scrolling dialogs these blocks must keep their height (overflow: hidden would let flex shrink them). */
@@ -1421,6 +1432,11 @@ fieldset.field > span { margin-bottom: 2px; }
 .pick-head { border-bottom: 0.8mm solid #000; padding-bottom: 1mm; }
 .pick-head-top { display: flex; justify-content: space-between; align-items: baseline; gap: 4mm; }
 .pick-customer { flex: 1 1 auto; min-width: 0; font-size: 18pt; line-height: 1.15; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Collaudo giro 1: nome lungo (oltre 28 caratteri) su due righe al 70%, mai tagliato a metà. */
+.pick-customer.long, .cell-customer.long { white-space: normal; text-overflow: clip; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; }
+/* Giro 2 (punto 17): almeno 14 pt; interlinea stretta perché le due righe stiano nei 24 pt × 1,15 della testa. */
+.pick-customer.long { font-size: 14pt; line-height: 0.98; }
+.cell-customer.long { font-size: 19.6pt; }
 .pick-copy { font-size: 16pt; border: 0.6mm solid #000; padding: 0.5mm 2mm; white-space: nowrap; }
 /* Con il riquadro di consegna o ritiro la riga resta alta come prima (24 pt × 1,15). */
 .pick-delivery { font-size: 22pt; line-height: 1.05; display: flex; align-items: baseline; gap: 3mm; min-width: 0; white-space: nowrap; }
@@ -1493,6 +1509,8 @@ fieldset.field > span { margin-bottom: 2px; }
 .customers-panel .catalog-heading { margin-bottom: 14px; }
 .customers-table td { vertical-align: top; }
 .customers-table .customer-name { padding: 0; text-align: left; color: #000; font-size: 15px; }
+/* Giro 2 (punto 17): un solo segno «Da completare: …», su una riga sua sotto il nome. */
+.customers-table .customer-incomplete { display: flex; margin-top: 4px; white-space: normal; }
 .customers-table td small { display: block; }
 .inventory-import .catalog-import-counts:has(> div:nth-child(4)) { grid-template-columns: repeat(4, 1fr); }
 .customer-modal { width: min(860px, 100%); }
@@ -1520,5 +1538,781 @@ fieldset.field > span { margin-bottom: 2px; }
 .oc-log { margin: 8px 0 0; color: #000; font-weight: 400; }
 .oc-log summary { cursor: pointer; padding: 8px 0; }
 .oc-log ul { margin: 4px 0 0; padding-left: 18px; }
+/* Registro chiuso: il contenuto nascosto non si impagina (la prova delle sovrapposizioni lo trovava sotto «Prossimo passo» e «Pronto per l’uscita» a 390 px). */
+.oc-log:not([open]) > :not(summary) { display: none; }
 .oc-superseded { border-left: 3px solid #b54708; padding-left: 8px; }
 .sheet-code { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+
+/* ===== Carichi (dal 11/12/2026): ogni pezzo scrive solo fra i suoi segni ===== */
+/* --- pezzo 3 inizio --- */
+/* Articoli, clienti e nuovo ordine: pedana, contatti, GDO, rif. ordine del cliente, «come l'ultimo». */
+.form-grid > .pallet-help { margin: 0; font-size: 14px; }
+.customer-gdo { margin-left: 8px; vertical-align: 1px; }
+.form-grid > .customer-gdo-check { align-items: center; min-height: 38px; padding: 0; }
+.order-copy-last { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.order-copy-last small { font-size: 13px; line-height: 1.5; }
+.customer-import-contacts small { display: block; }
+@media (pointer: coarse) { .form-grid > .customer-gdo-check { min-height: 44px; } }
+/* --- pezzo 3 fine --- */
+
+/* --- pezzo 4 inizio --- */
+/* Configurazione › Carichi e documenti: mezzi, impostazioni dei carichi, spazio dei dati. */
+.carichi-settings-body { padding-top: 0; padding-bottom: 0; }
+.carichi-settings-fields { min-width: 0; }
+.carichi-settings-form > .carichi-settings-actions, .carichi-settings-form > .carichi-settings-readonly { padding: 0 0 18px; margin-top: 0; }
+.carichi-settings-switches { display: grid; gap: 4px; }
+.carichi-settings-space { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 15px; font-variant-numeric: tabular-nums; }
+.carichi-settings-meter { width: min(320px, 100%); height: 10px; border-radius: 10px; }
+.carichi-settings-meter > span { border-radius: 10px; }
+.carichi-settings .field textarea { min-height: 64px; }
+.veh-table td { vertical-align: top; }
+.veh-table td:first-child { min-width: 150px; }
+.veh-plate { font-variant-numeric: tabular-nums; letter-spacing: .3px; }
+.veh-off td { background: var(--paper-2); }
+.veh-actions { white-space: nowrap; text-align: right; }
+/* Giro 4 (punto 16): la scritta dell'ATP va a capo, così «Disattiva» non esce dalla tabella a 1440 px. */
+.veh-table td .chip { white-space: normal; }
+.veh-actions .button + .button { margin-left: 4px; }
+.veh-empty { font-size: 14px; line-height: 1.55; }
+.veh-fields { min-width: 0; }
+@media (max-width: 700px) {
+  .veh-table thead { display: none; }
+  .veh-table, .veh-table tbody, .veh-table tr, .veh-table td { display: block; width: 100%; }
+  .veh-table tr { padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .veh-table tbody tr:last-child { border-bottom: 0; }
+  .veh-table td { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 8px; padding: 4px 0; border-bottom: 0; text-align: left; }
+  .veh-table td[data-label]::before { content: attr(data-label); font-size: 13px; }
+  .veh-table td.num { text-align: left; }
+  .veh-table td > .cell-sub { grid-column: 2; }
+  .veh-table .chip { justify-self: start; white-space: normal; }
+  .veh-table td:first-child { min-width: 0; }
+  .veh-actions { display: flex !important; gap: 8px; padding-top: 8px !important; }
+  .veh-actions .button { flex: 1; }
+  .veh-actions .button + .button { margin-left: 0; }
+}
+@media (pointer: coarse) { .carichi-settings .check-label { min-height: 44px; align-items: center; } }
+/* --- pezzo 4 fine --- */
+
+/* --- pezzo 5 inizio --- */
+/* Richiamo di un lotto (carichi 5/9): finestra larga 1060 px, testo #000 peso 400; il colore solo su bordi e fondi. */
+.recall-modal { width: min(1060px, 100%); }
+.recall-body { padding: 16px 22px 22px; }
+.recall-search { display: grid; grid-template-columns: minmax(150px, 0.9fr) minmax(220px, 1.4fr) minmax(250px, 1fr) auto; gap: 12px 14px; align-items: end; }
+.recall-mode { min-width: 0; }
+.recall-mode .segmented { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.recall-go { min-height: 38px; }
+.recall-note { margin: 12px 0 0; padding: 9px 14px; border: 1px solid #f0d79f; border-left: 4px solid var(--warn); border-radius: var(--radius-s); background: var(--warn-soft); font-size: 14px; line-height: 1.5; }
+.recall-note.sim { border-color: var(--line-strong); border-left-color: var(--ink-oven); background: var(--paper-2); }
+.recall-wait { margin: 12px 0 0; font-size: 14px; }
+.recall-panel .recall-error { margin: 12px 0 0; }
+.recall-result { display: grid; gap: 18px; margin-top: 18px; }
+.recall-summary { padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius-m); background: var(--paper-2); }
+.recall-summary h3 { font-size: 20px; line-height: 1.25; }
+.recall-summary p { margin-top: 4px; font-size: 14px; line-height: 1.5; }
+.recall-summary .recall-truncated { padding-left: 10px; border-left: 4px solid var(--stop); }
+.recall-item { display: grid; gap: 12px; padding-top: 14px; border-top: 2px solid var(--ink-oven); }
+.recall-item-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 16px; }
+.recall-item-head h3 { font-size: 18px; line-height: 1.3; }
+.recall-item-head span { font-size: 15px; font-variant-numeric: tabular-nums; }
+.recall-balance { padding: 12px 16px; border: 1px solid #bfe5d1; border-left: 6px solid var(--ok); border-radius: var(--radius-s); background: var(--ok-soft); }
+.recall-balance.warn { border-color: #f3d9a0; border-left-color: var(--warn); background: var(--warn-soft); }
+.recall-balance-title { font-size: 13px; letter-spacing: .04em; text-transform: uppercase; }
+.recall-balance-eq, .recall-balance-verdict { margin-top: 3px; font-size: 16px; line-height: 1.45; font-variant-numeric: tabular-nums; }
+.recall-count { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px 16px; }
+.recall-count .field { width: 230px; }
+.recall-count-diff { padding-bottom: 9px; font-size: 14px; }
+.recall-table-title { margin: 2px 0 6px; font-size: 15px; }
+.recall-table td { vertical-align: top; }
+.recall-table .recall-sub { display: block; margin-top: 2px; font-size: 13px; }
+.recall-missing { font-size: 13px; }
+.recall-phone { color: #000; white-space: nowrap; text-underline-offset: 3px; }
+.recall-nc { display: flex; width: max-content; margin: 4px 0 0 auto; }
+.recall-detail { min-width: 280px; white-space: normal; }
+.recall-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.recall-empty { padding: 6px 0; font-size: 14px; }
+.recall-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+@media (max-width: 900px) { .recall-search { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .recall-grid { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 560px) {
+  .recall-body { padding: 14px 16px 18px; }
+  .recall-search { grid-template-columns: minmax(0, 1fr); }
+  .recall-count .field { width: 100%; }
+  .recall-actions .button { flex: 1; }
+}
+@media (pointer: coarse) { .recall-go, .recall-actions .button, .recall-mode .segmented label { min-height: 44px; } }
+/* Stampa del richiamo: pagine .pick-page (190 × 277 mm) con blocchi ad altezza fissa, divise da recallPages. */
+.recall-page > * { flex: none; margin: 0; }
+.recall-page p { margin: 0; }
+.recall-p-head { display: flex; flex-direction: column; justify-content: flex-end; height: 18mm; padding-bottom: 1mm; border-bottom: 0.6mm solid #000; }
+.recall-p-h1 { overflow: hidden; font-size: 20pt; line-height: 1.15; white-space: nowrap; text-overflow: ellipsis; }
+.recall-p-stamp { display: flex; justify-content: space-between; gap: 4mm; font-size: 12pt; line-height: 1.2; }
+.recall-p-trial { display: flex; align-items: center; height: 9mm; border-bottom: 0.4mm solid #000; font-size: 14pt; }
+.pick-print .recall-p-sim { display: flex; align-items: center; height: 14mm; padding: 0 3mm; border: 1.2mm solid #000; background: #000; color: #fff; font-size: 14pt; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.recall-p-intro { display: flex; flex-direction: column; gap: 1mm; padding-top: 2mm; overflow: hidden; }
+.recall-p-intro > p, .recall-p-intro > div { flex: none; font-size: 14pt; line-height: 1.2; }
+.recall-p-intro > .recall-p-item { overflow: hidden; font-size: 16pt; white-space: nowrap; text-overflow: ellipsis; }
+.recall-p-trace { display: -webkit-box; overflow: hidden; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.recall-p-balance { display: flex; flex-direction: column; margin-top: 1mm; padding: 1.5mm 2.5mm; border: 0.8mm solid #000; }
+.recall-p-balance span:nth-child(2) { display: -webkit-box; overflow: hidden; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font-variant-numeric: tabular-nums; }
+.recall-page .recall-p-count { display: flex; align-items: flex-end; gap: 2mm; margin-top: auto; padding-bottom: 1.5mm; }
+.recall-p-line { display: inline-block; min-width: 32mm; height: 7mm; border-bottom: 0.4mm solid #000; }
+.recall-p-line.long { min-width: 70mm; }
+.recall-p-section { display: flex; flex-direction: column; justify-content: flex-end; }
+.recall-p-title { padding-top: 0.5mm; border-top: 0.8mm solid #000; font-size: 14pt; line-height: 1.2; }
+.recall-p-row { display: grid; align-items: center; gap: 0 2mm; overflow: hidden; border-bottom: 0.3mm solid #000; }
+.recall-p-headrow { height: 12.6mm; border-bottom-width: 0.6mm; }
+.recall-p-received.recall-p-row, .recall-p-received .recall-p-row { grid-template-columns: 58mm 62mm 40mm 24mm; }
+.recall-p-stock.recall-p-row, .recall-p-stock .recall-p-row { grid-template-columns: 70mm 40mm 40mm 34mm; }
+.recall-p-open.recall-p-row, .recall-p-open .recall-p-row { grid-template-columns: 76mm 30mm 44mm 34mm; }
+.recall-p-session.recall-p-row, .recall-p-session .recall-p-row { grid-template-columns: 34mm 36mm 80mm 34mm; }
+.recall-p-move.recall-p-row, .recall-p-move .recall-p-row { grid-template-columns: 44mm 40mm 72mm 28mm; }
+.recall-p-cell { display: flex; flex-direction: column; min-width: 0; font-size: 14pt; line-height: 1.2; }
+.recall-p-cell > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* Giro 4 (punto 11): nomi e aree del richiamo a capo, mai «…» (recallNameExtraMm alza la riga). */
+.recall-p-cell > span.wrap { white-space: normal; text-overflow: clip; line-height: 1.15; overflow-wrap: anywhere; }
+.recall-p-cell.num { align-items: flex-end; text-align: right; font-variant-numeric: tabular-nums; }
+.recall-p-third { grid-column: 1 / -1; overflow: hidden; font-size: 14pt; line-height: 1.2; white-space: nowrap; text-overflow: ellipsis; }
+.recall-p-detail { display: -webkit-box; overflow: hidden; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; }
+.recall-p-empty { display: flex; align-items: center; font-size: 14pt; line-height: 1.2; }
+.recall-page .recall-p-sign { display: flex; align-items: flex-end; gap: 2mm; height: 18mm; margin-top: auto; padding-bottom: 2mm; font-size: 14pt; break-inside: avoid; }
+/* --- pezzo 5 fine --- */
+
+/* --- pezzo 6 inizio --- */
+/* Stampe del carico (carichi 6/9): pagine .pick-page 190 × 277 mm divise da lib/load-sheet.ts con altezze fisse in mm
+   (scritte in linea dal componente). Nero #000 peso 400, niente sotto 14 pt tranne «Stampato il» a 12 pt. Le fasce nere
+   (.rev) escono anche con «Grafica di sfondo» spenta grazie a print-color-adjust, e il bordo da 1,2 mm resta comunque. */
+.pick-print .rev { color: #fff; background: #000; border: 1.2mm solid #000; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+/* Cartello «RESO – NON USARE» (giro 4, punto 3): un A4 per la pedana del reso, testo grande, nessun taglio. */
+.return-sign { gap: 6mm; }
+.return-sign > p { margin: 0; }
+.return-sign-trial { border: 0.6mm dashed #000; padding: 2mm; text-align: center; font-size: 14pt; }
+.pick-print .return-sign-title { padding: 6mm 4mm; text-align: center; font-size: 54pt; line-height: 1.05; letter-spacing: 0.02em; }
+.return-sign-sub { font-size: 18pt; line-height: 1.25; }
+.return-sign-data { display: grid; gap: 3mm; margin: 0; }
+.return-sign-data > div { display: grid; grid-template-columns: 52mm 1fr; gap: 4mm; align-items: baseline; border-bottom: 0.4mm solid #000; padding-bottom: 2mm; }
+.return-sign-data dt { font-size: 14pt; }
+.return-sign-data dd { margin: 0; font-size: 22pt; line-height: 1.2; overflow-wrap: anywhere; }
+.return-sign-data dd.big { font-size: 40pt; }
+.return-sign-foot { font-size: 16pt; line-height: 1.25; border: 0.6mm solid #000; padding: 3mm; }
+.return-sign-check { font-size: 16pt; margin-top: auto !important; }
+.return-sign-stamp { font-size: 12pt; }
+.load-page, .vsheet-page, .bolla-page, .adminlist-page, .placard-page { font-variant-numeric: tabular-nums; }
+.load-page > *, .vsheet-page > *, .bolla-page > *, .adminlist-page > *, .placard-page > * { flex: none; margin: 0; }
+.load-page p, .vsheet-page p, .bolla-page p, .adminlist-page p, .placard-page p { margin: 0; }
+.load-trial { display: flex; align-items: center; justify-content: center; border: 0.6mm dashed #000; font-size: 14pt; line-height: 1.2; }
+.load-stamp { overflow: hidden; font-size: 12pt; line-height: 1.25; white-space: nowrap; text-overflow: ellipsis; }
+/* Testa della scheda */
+.load-head { display: flex; flex-direction: column; overflow: hidden; border-bottom: 0.8mm solid #000; }
+.load-head > p { flex: none; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.load-head-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 4mm; }
+.load-who { min-width: 0; }
+.load-customer { overflow: hidden; font-size: 28pt; line-height: 1.15; white-space: nowrap; text-overflow: ellipsis; }
+.load-customer.next { font-size: 20pt; line-height: 1.2; }
+.load-kind { font-size: 14pt; line-height: 1.2; }
+.load-carico { flex: none; padding: 0.5mm 2.5mm; border: 0.8mm solid #000; font-size: 24pt; line-height: 1.15; white-space: nowrap; }
+.load-carico.next { padding: 0 2mm; font-size: 16pt; }
+.load-delivery { font-size: 18pt; line-height: 1.2; }
+.load-day, .load-frozen { font-size: 16pt; line-height: 1.25; }
+.load-frozen { align-self: flex-start; padding: 0 1.5mm; border: 0.5mm solid #000; }
+.load-residual { font-size: 14pt; line-height: 1.25; }
+.load-head .load-stamp { margin-top: auto; padding-bottom: 0.5mm; }
+/* Giro 2 (punto 12): la frase fissa va su due righe (FIXED_MM 13), mai tagliata. */
+.load-fixed { display: flex; align-items: center; overflow: hidden; font-size: 14pt; line-height: 1.2; white-space: normal; overflow-wrap: anywhere; }
+/* Nome lungo del cliente (oltre PRINT_NAME_LONG caratteri) sulla prima pagina: due righe a 18 pt, mai tagliato con «…». */
+.load-customer.long { display: -webkit-box; font-size: 18pt; line-height: 1.05; white-space: normal; text-overflow: clip; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+/* NON CARICARE: fascia nera da 10 mm, righe da almeno 8 mm */
+.load-nc { display: flex; flex-direction: column; overflow: hidden; box-shadow: inset 0 0 0 1.2mm #000; }
+/* Giro 4: pedane che non stanno sul mezzo, fascia nera a tutta larghezza (altezza da overMm). */
+.load-over { display: flex; align-items: center; margin: 0; padding: 0.6mm 2mm; overflow: hidden; font-size: 16pt; line-height: 1.2; white-space: normal; overflow-wrap: anywhere; }
+.load-nc-band { display: flex; flex: none; align-items: center; height: 10mm; padding: 0 2mm; border-width: 0; font-size: 20pt; line-height: 1; }
+/* Giro 2 (punto 3): la riga va a capo, mai tagliata; l'altezza la calcola ncRowMm (lib/load-sheet.ts). */
+.load-nc-row { display: flex; flex: none; align-items: center; height: auto; min-height: 8mm; padding: 0.6mm 2mm; overflow: hidden; font-size: 16pt; line-height: 1.2; white-space: normal; overflow-wrap: anywhere; }
+/* Tabella: colonne in mm (13 · 13 · 42 · 40 · 20 · 1 · 22 · 36) */
+.load-table-head, .load-row { display: grid; overflow: hidden; }
+.load-table-head { align-items: end; border-bottom: 0.8mm solid #000; }
+.load-th { padding: 0 1mm 1mm; overflow: hidden; font-size: 14pt; line-height: 1.15; white-space: nowrap; }
+.load-th.vertical { align-self: stretch; display: flex; align-items: center; justify-content: flex-end; padding: 0.5mm 0; writing-mode: vertical-rl; transform: rotate(180deg); }
+.load-th.group { display: flex; flex-direction: column; grid-column: 7 / span 2; padding: 0; text-align: center; }
+.load-th-sub { display: grid; grid-template-columns: 22mm 36mm; margin-top: 1mm; }
+.load-rule { align-self: stretch; background: #000; border-left: 1mm solid #000; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.load-order { display: block; overflow: hidden; padding: 0 1mm; line-height: 7.6mm; border-top: 0.8mm solid #000; border-bottom: 0.4mm solid #000; font-size: 14pt; white-space: nowrap; text-overflow: ellipsis; }
+.load-row { border-bottom: 0.4mm solid #000; }
+.load-row.article { border-top: 1mm solid #000; }
+.load-cell { display: flex; flex-direction: column; justify-content: center; min-width: 0; padding: 0 1mm; overflow: hidden; }
+.load-check { align-items: center; }
+.load-box { display: inline-block; flex: none; width: 11mm; height: 11mm; border: 0.8mm solid #000; vertical-align: middle; }
+.load-none { font-size: 16pt; }
+.load-pallet { align-items: center; font-size: 16pt; line-height: 1.2; white-space: nowrap; }
+.load-big { overflow: hidden; line-height: 1.1; white-space: nowrap; text-overflow: ellipsis; }
+.load-name { overflow: hidden; font-size: 14pt; line-height: 1.2; white-space: nowrap; text-overflow: ellipsis; }
+/* Giro 4 (punto 10): la riga ha due piani. Sopra i valori grandi (PEDANA, CODICE, LOTTO); sotto il nome dell'articolo,
+   largo PEDANA + CODICE (55 mm), e il TMC sotto LOTTO. Il nome va a capo fino a 3 righe (LOAD_ROW_3_MM), mai «…». */
+.load-row { grid-template-rows: minmax(0, 1fr) auto; }
+.load-row > .load-check, .load-row > .load-cartons, .load-row > .load-rule, .load-row > .load-write { grid-row: 1 / 3; }
+.load-row > .load-check { grid-column: 1; }
+.load-row > .load-pallet { grid-column: 2; grid-row: 1; }
+.load-row > .load-code { grid-column: 3; grid-row: 1; justify-content: flex-end; }
+.load-row > .load-lot { grid-column: 4; grid-row: 1; justify-content: flex-end; }
+.load-row > .load-name-cell { display: block; grid-column: 2 / 4; grid-row: 2; padding-bottom: 0.6mm; }
+.load-row > .load-tmc { display: block; grid-column: 4; grid-row: 2; align-self: start; padding-bottom: 0.6mm; }
+.load-row > .load-cartons { grid-column: 5; }
+.load-row > .load-rule { grid-column: 6; }
+.load-row > .load-write.w1 { grid-column: 7; }
+.load-row > .load-write.w2 { grid-column: 8; }
+.load-name-cell.lines-2, .load-name-cell.lines-3 { white-space: normal; text-overflow: clip; line-height: 1.15; overflow-wrap: anywhere; }
+.load-name-cell.lines-2 { max-height: calc(2 * 1.15em); }
+.load-name-cell.lines-3 { max-height: calc(3 * 1.15em); }
+/* Ricontrollo del giro 4: un nome più lungo delle righe previste finisce con «…» visibile, non sparisce sotto il bordo. */
+.load-row > .load-name-cell.lines-2, .load-row > .load-name-cell.lines-3 { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; }
+.load-row > .load-name-cell.lines-2 { -webkit-line-clamp: 2; line-clamp: 2; }
+.load-row > .load-name-cell.lines-3 { -webkit-line-clamp: 3; line-clamp: 3; }
+.load-cartons { align-items: flex-end; }
+.load-write { border-left: 0.4mm solid #000; }
+.load-write + .load-write { border-left-width: 0.4mm; }
+/* Blocco finale (98 mm): totale, pedane disegnate, tre riquadri da 36 mm, firme */
+.load-final { display: flex; flex-direction: column; gap: 0; overflow: hidden; }
+.load-final > * { flex: none; }
+.load-total { display: flex; align-items: center; height: 8mm; overflow: hidden; font-size: 18pt; line-height: 1.2; white-space: nowrap; text-overflow: ellipsis; }
+.load-pallets { display: flex; align-items: flex-start; justify-content: space-between; gap: 3mm; height: 26mm; }
+.load-figures { display: flex; align-items: flex-start; gap: 2mm; min-width: 0; }
+.load-figure { display: flex; flex-direction: column; align-items: center; width: 30mm; margin: 0; }
+.load-figure .palfig-print { width: 30mm; height: 20mm; }
+.load-figure figcaption { height: 6mm; overflow: hidden; font-size: 14pt; line-height: 1.2; white-space: nowrap; }
+.load-more { align-self: center; width: 34mm; font-size: 14pt; line-height: 1.2; }
+.load-done { display: flex; flex: none; align-items: center; gap: 2mm; height: 20mm; font-size: 14pt; }
+.load-boxes { display: grid; grid-template-columns: repeat(3, 60mm); gap: 5mm; height: 40mm; }
+.load-panel { display: flex; flex-direction: column; height: 40mm; padding: 1mm 1.5mm; overflow: hidden; border: 0.6mm solid #000; }
+.load-panel > p { flex: none; }
+.load-panel-title, .load-panel-line { overflow: hidden; font-size: 14pt; line-height: 1.2; white-space: nowrap; text-overflow: ellipsis; }
+.load-panel-text { display: -webkit-box; overflow: hidden; font-size: 14pt; line-height: 1.2; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+.load-panel-text.two { -webkit-line-clamp: 2; }
+/* Giro 2 (punto 5): mezzo che non parte per l'ATP, grande su fondo nero (60 mm: va a capo, mai tagliato). */
+.load-panel-stop { margin: 0.5mm 0; padding: 0.5mm 1mm; font-size: 16pt; line-height: 1.15; white-space: normal; overflow-wrap: anywhere; }
+.load-panel-write, .load-sign { display: flex; align-items: flex-end; gap: 1.5mm; height: 11mm; padding-bottom: 0.5mm; font-size: 14pt; line-height: 1.2; white-space: nowrap; }
+.load-line { display: inline-block; min-width: 8mm; height: 9mm; border-bottom: 0.4mm solid #000; }
+.load-sign { height: 12mm; }
+/* Foglio del mezzo */
+.vsheet-head { display: flex; flex-direction: column; justify-content: space-between; overflow: hidden; border-bottom: 0.8mm solid #000; }
+.vsheet-name { overflow: hidden; font-size: 28pt; line-height: 1.15; white-space: nowrap; text-overflow: ellipsis; }
+.vsheet-line { display: flex; align-items: center; justify-content: space-between; gap: 4mm; }
+.vsheet-atp { padding: 0 2mm; font-size: 18pt; line-height: 1.25; white-space: nowrap; }
+.vsheet-day { font-size: 18pt; line-height: 1.25; white-space: nowrap; }
+.vsheet-title { display: flex; align-items: center; overflow: hidden; font-size: 14pt; line-height: 1.2; white-space: nowrap; text-overflow: ellipsis; }
+.vsheet-title.section { height: 8mm; border-top: 0.8mm solid #000; }
+.vsheet-cassone { display: flex; flex-direction: column; gap: 1mm; padding-top: 1mm; overflow: hidden; }
+.vsheet-cassone .vsheet-title { height: 7mm; }
+.vsheet-truck { display: grid; grid-template-columns: 9mm minmax(0, 1fr) 9mm; gap: 2mm; height: 32mm; }
+.vsheet-end { display: flex; align-items: center; justify-content: center; border: 0.8mm solid #000; font-size: 14pt; writing-mode: vertical-rl; transform: rotate(180deg); }
+.vsheet-slots { display: grid; grid-template-rows: repeat(2, minmax(0, 1fr)); gap: 1.5mm; }
+.vsheet-slot { display: flex; align-items: center; justify-content: center; min-width: 0; border: 0.8mm solid #000; font-size: 20pt; }
+.vsheet-slot.free { border-style: dashed; border-width: 0.4mm; }
+.vsheet-row { display: flex; align-items: center; gap: 2mm; height: 11mm; overflow: hidden; font-size: 16pt; line-height: 1.2; white-space: nowrap; }
+.vsheet-row .load-box { width: 10mm; height: 10mm; }
+.vsheet-row-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* Giro 4 (punto 11): nomi del foglio del mezzo a capo, mai «…»; l'altezza la calcolano vsheetLoadMm e vsheetEpalMm. */
+.vsheet-row.wraps { white-space: normal; line-height: 1.15; }
+.vsheet-row.wraps > .vsheet-row-text { text-overflow: clip; overflow-wrap: anywhere; }
+.vsheet-row.departure { align-items: flex-end; height: 13mm; padding-bottom: 1mm; border-top: 0.8mm solid #000; font-size: 14pt; }
+.vsheet-recount { display: flex; flex-direction: column; justify-content: center; padding: 1mm 2mm; overflow: hidden; border: 0.8mm solid #000; }
+.vsheet-recount-title { font-size: 14pt; line-height: 1.2; white-space: nowrap; }
+.vsheet-recount-who { display: flex; gap: 2mm; min-width: 0; font-size: 16pt; line-height: 1.2; white-space: nowrap; }
+.vsheet-recount-pallet { flex: none; }
+.vsheet-recount-customer { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.vsheet-epal { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6mm; }
+.vsheet-row.half { min-width: 0; font-size: 14pt; }
+/* Cartelli: due uguali su un A4, metà 190 × 131 mm (127 in prova), linea «TAGLIA QUI» da 12 mm */
+.placard { display: flex; flex-direction: column; padding: 6mm; overflow: hidden; border: 1.2mm solid #000; }
+.placard > * { flex: none; }
+.placard-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 4mm; height: 27mm; }
+.placard-customer { display: block; min-width: 0; overflow: hidden; font-size: 36pt; line-height: 1.05; overflow-wrap: anywhere; }
+.placard-stop { flex: none; padding: 1mm 2.5mm; border: 0.8mm solid #000; font-size: 20pt; line-height: 1.2; text-align: right; white-space: nowrap; }
+.placard-word { height: 10mm; font-size: 28pt; line-height: 1; }
+.placard-number { height: 33mm; overflow: hidden; line-height: 0.85; white-space: nowrap; }
+.placard-body { display: flex; align-items: flex-end; justify-content: space-between; gap: 4mm; height: 36mm; }
+.placard-lines { display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
+.placard-kind { overflow: hidden; font-size: 24pt; line-height: 1.15; white-space: nowrap; text-overflow: ellipsis; }
+.placard-row { overflow: hidden; font-size: 16pt; line-height: 1.2; white-space: nowrap; text-overflow: ellipsis; }
+.placard-foot { margin-top: auto; overflow: hidden; font-size: 14pt; line-height: 1.2; white-space: nowrap; text-overflow: ellipsis; }
+.placard-cut { display: flex; align-items: center; justify-content: center; border-top: 0.5mm dashed #000; font-size: 14pt; }
+/* Riepilogo per la bolla ed elenco per l'amministrazione */
+.bolla-head, .adminlist-head { display: flex; flex-direction: column; gap: 0.3mm; overflow: hidden; border-bottom: 0.8mm solid #000; }
+.bolla-head > p, .adminlist-head > p { flex: none; font-size: 14pt; line-height: 1.2; }
+.bolla-head > .load-stamp, .adminlist-head > .load-stamp { font-size: 12pt; }
+.bolla-head > .bolla-title, .adminlist-head > .bolla-title { overflow: hidden; font-size: 20pt; line-height: 1.2; white-space: nowrap; text-overflow: ellipsis; }
+.bolla-field { display: grid; grid-template-columns: 38mm minmax(0, 1fr); gap: 2mm; }
+.bolla-field > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.bolla-field.notes > span:last-child { display: -webkit-box; white-space: normal; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.bolla-warn { display: -webkit-box; overflow: hidden; padding-left: 2mm; border-left: 1.2mm solid #000; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.bolla-row { display: grid; grid-template-columns: 26mm minmax(0, 1fr) 24mm 28mm 20mm 16mm; gap: 1.5mm; align-items: center; overflow: hidden; border-bottom: 0.3mm solid #000; font-size: 14pt; line-height: 1.2; }
+.bolla-row > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.bolla-row.head { border-bottom-width: 0.6mm; }
+.bolla-row .num, .adminlist-row .num { text-align: right; }
+.bolla-foot { display: flex; flex-direction: column; justify-content: flex-end; gap: 1mm; border-top: 0.8mm solid #000; }
+.bolla-foot > p { flex: none; font-size: 14pt; line-height: 1.2; }
+.bolla-issued { padding: 0 2mm; }
+.adminlist-row { display: grid; grid-template-columns: minmax(0, 1fr) 20mm 42mm 12mm 16mm 14mm; grid-template-rows: repeat(2, minmax(0, 1fr)); column-gap: 1.5mm; align-items: center; overflow: hidden; border-bottom: 0.3mm solid #000; font-size: 14pt; line-height: 1.2; }
+.adminlist-row > span { display: block; align-self: end; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.adminlist-row.head { border-bottom-width: 0.6mm; }
+/* Giro 4 (punto 11): il cliente va a capo fino a 3 righe, mai «…» (adminRowMm). */
+.adminlist-row > .adminlist-customer { white-space: normal; text-overflow: clip; line-height: 1.15; overflow-wrap: anywhere; }
+.adminlist-second { grid-column: 1; }
+.adminlist-row > .adminlist-write { display: flex; align-items: flex-end; gap: 1.5mm; }
+.adminlist-write.n { grid-column: 2 / span 2; }
+.adminlist-write.d { grid-column: 4 / span 3; }
+.adminlist-write .load-line { flex: 1; height: 5mm; }
+.adminlist-empty { padding: 3mm 0; font-size: 14pt; }
+.adminlist-foot { display: flex; align-items: flex-end; font-size: 14pt; line-height: 1.2; }
+/* --- pezzo 6 fine --- */
+
+/* --- pezzo 7 inizio --- */
+/* Partenza, correzioni ed EPAL (carichi 7/9): finestra larga 760 px, testo #000 peso 400; il colore solo su bordi e fondi. */
+.modal.modal-wide { width: min(760px, 100%); }
+.chip.teal { border-color: #0e7490; background: #e0f2f6; color: #000; }
+.chip.teal::before { background: #0e7490; }
+.dispatch-form { display: flex; flex-direction: column; gap: 14px; color: #000; }
+.dispatch-head, .fix-head { margin: 0; font-size: 15px; line-height: 1.45; }
+.dispatch-box { display: flex; flex-direction: column; gap: 10px; min-width: 0; margin: 0; padding: 12px 14px 14px; border: 1px solid var(--line); border-radius: var(--radius-m); }
+.dispatch-box > legend { padding: 0 6px; font-size: 14px; }
+.dispatch-doc { margin: 0; }
+.dispatch-doc .chip { min-height: 32px; padding: 4px 12px; font-size: 15px; white-space: normal; }
+.dispatch-doc .chip svg { width: 16px; height: 16px; color: #0e7490; }
+.dispatch-note { margin: 0; padding: 10px 14px; font-size: 14px; line-height: 1.5; }
+.dispatch-line { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px 14px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.dispatch-qty { display: flex; align-items: center; gap: 10px; }
+.dispatch-qty small { font-size: 13px; white-space: nowrap; }
+.dispatch-qty .unit-input { width: 150px; }
+.dispatch-qty .unit-input input, .dispatch-grid .unit-input input { width: 100%; min-width: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.dispatch-total, .dispatch-balance { margin: 0; font-size: 14px; line-height: 1.5; font-variant-numeric: tabular-nums; }
+.dispatch-balance { padding: 8px 12px; border-left: 4px solid var(--line-strong); background: var(--paper-2); }
+.dispatch-summary { margin: 0; padding-top: 10px; border-top: 1px solid var(--line); font-size: 15px; line-height: 1.45; font-variant-numeric: tabular-nums; }
+.dispatch-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.dispatch-grid.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.dispatch-atp { padding-left: 8px; border-left: 4px solid var(--ok); }
+.dispatch-atp.warn { border-left-color: var(--warn); }
+.dispatch-atp.stop { border-left-color: var(--stop); }
+.fix-preview { min-height: 1.5em; margin: 0; font-size: 14px; }
+.oc-ts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0; font-size: 14px; color: #000; }
+.oc-load { display: block; font-size: 13px; color: #000; }
+.oc-more > div { min-width: 240px; }
+.oc-foot .oc-more > div { top: auto; bottom: calc(100% + 4px); }
+.epal-panel .panel-head { flex-wrap: wrap; gap: 10px 16px; }
+.epal-filter { font-size: 14px; }
+.epal-chip { margin-left: 8px; }
+.epal-actions { display: flex; justify-content: flex-end; gap: 6px; white-space: nowrap; }
+.epal-note { margin: 0; padding: 10px 16px 14px; font-size: 13px; color: #000; }
+@media (max-width: 640px) {
+  .dispatch-line { grid-template-columns: minmax(0, 1fr); }
+  .dispatch-qty { justify-content: space-between; }
+  .dispatch-grid, .dispatch-grid.two { grid-template-columns: minmax(0, 1fr); }
+  .oc-more > div { left: 0; right: auto; }
+}
+/* --- pezzo 7 fine --- */
+
+/* --- pezzo 8 inizio --- */
+/* Finestra «TeamSystem» (file-teamsystem): scheda con «Copia», numero a mano, fine giornata. */
+.modal.ts-modal { width: min(1060px, 100%); }
+.ts-body { gap: 16px; }
+.ts-tabs { align-self: flex-start; }
+.ts-panel { display: flex; flex-direction: column; gap: 16px; }
+.ts-lead { font-size: 15px; line-height: 1.5; }
+.ts-empty { padding: 4px 0; font-size: 15px; }
+.ts-draft, .ts-wait { display: flex; flex-direction: column; gap: 12px; padding: 16px; border: 1px solid var(--line); border-left: 4px solid var(--primary); border-radius: var(--radius-m); background: #fff; }
+.ts-draft-head { display: grid; grid-template-columns: minmax(0, 1fr) minmax(220px, 300px); gap: 4px 16px; align-items: start; }
+.ts-draft-pick { grid-column: 1; padding: 0; font-size: 18px; line-height: 1.3; }
+.ts-draft-pick input { width: 20px; height: 20px; margin-top: 2px; }
+.ts-draft-title { font-size: 18px; }
+.ts-draft-sub { grid-column: 1; font-size: 14px; }
+.ts-kind { grid-column: 2; grid-row: 1 / span 2; }
+.ts-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 20px; }
+.ts-field { display: grid; grid-template-columns: 150px minmax(0, 1fr) auto; gap: 10px; align-items: center; min-height: 44px; padding: 4px 0; border-bottom: 1px solid var(--line); }
+.ts-field dt { font-size: 14px; }
+.ts-field dd { min-width: 0; font-size: 15px; overflow-wrap: anywhere; }
+.ts-missing { font-size: 14px; }
+.ts-field-copy { display: flex; justify-content: flex-end; min-width: 84px; }
+.ts-copy { min-width: 84px; justify-content: center; }
+.ts-rows td, .ts-rows th { vertical-align: middle; }
+.ts-cell { display: inline-flex; align-items: center; gap: 4px; }
+.ts-copy-icon { display: inline-grid; place-items: center; min-width: 30px; height: 30px; padding: 0 4px; border: 1px solid transparent; border-radius: var(--radius-s); background: transparent; color: var(--primary); font-size: 13px; cursor: pointer; }
+.ts-copy-icon:hover:not(:disabled) { border-color: var(--line); background: var(--primary-soft); }
+.ts-copy-icon svg { width: 15px; height: 15px; }
+.ts-draft-actions, .ts-wait-actions, .ts-number-actions, .ts-foot-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.ts-wait { border-left-color: var(--info); }
+.oc-tsdoc { display: flex; align-items: center; gap: 6px; margin: 8px 0 0; padding: 6px 10px; border-left: 4px solid var(--info); border-radius: var(--radius-s); background: var(--info-soft); font-size: 14px; }
+.oc-tsdoc svg { flex: none; color: var(--info); }
+.oc-tsdoc.emesso { border-left-color: var(--primary); background: var(--primary-soft); }
+.oc-tsdoc.da-rifare { border-left-color: var(--warn); background: var(--warn-soft); }
+.ts-wait-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
+.ts-wait-head h4 { font-size: 17px; }
+.ts-wait-head p { margin-top: 2px; font-size: 14px; }
+.ts-number { display: grid; grid-template-columns: minmax(200px, 1.2fr) minmax(140px, 1fr) minmax(150px, 1fr); gap: 12px; align-items: end; }
+.ts-number .ts-reason, .ts-number > .form-help, .ts-number-actions { grid-column: 1 / -1; }
+.ts-number-actions { justify-content: flex-end; }
+.ts-evening { display: flex; flex-direction: column; gap: 6px; }
+/* «Da correggere in TeamSystem» (giro 1): voci che restano finché non si chiudono. */
+.ts-fixes { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.ts-fix { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px 12px; align-items: center; padding: 10px 12px; border: 1px solid #f0d79f; border-left: 4px solid var(--warn); border-radius: var(--radius-s); background: var(--warn-soft); font-size: 14px; line-height: 1.45; }
+.ts-fix-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 320px; }
+.ts-fix-text small { font-size: 13px; color: #000; }
+.ts-fix-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.ts-fix form { flex: 1 1 100%; }
+.ts-evening h4 { font-size: 16px; }
+.ts-evening ul { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.ts-evening li { display: flex; justify-content: space-between; gap: 12px; align-items: center; padding: 8px 12px; border: 1px solid #f0d79f; border-left: 4px solid var(--warn); border-radius: var(--radius-s); background: var(--warn-soft); font-size: 14px; line-height: 1.45; }
+.modal > footer.ts-foot { flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 12px 20px; }
+.ts-file { display: flex; flex-direction: column; gap: 4px; max-width: 560px; }
+.ts-file .button { align-self: flex-start; }
+.ts-file-note { font-size: 13px; line-height: 1.45; }
+@media (max-width: 900px) {
+  .ts-fields { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 700px) {
+  /* Giro 4: le quattro schede su una sola fila anche al telefono. */
+  .ts-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: stretch; align-self: stretch; overflow: visible; }
+  .ts-tabs .tab { min-height: 44px; padding: 4px 3px; font-size: 13px; white-space: normal; line-height: 1.2; text-align: center; overflow-wrap: anywhere; }
+  .ts-tabs .tab span { display: block; margin-left: 0; }
+  .ts-draft, .ts-wait { padding: 12px; }
+  .ts-draft-head { grid-template-columns: minmax(0, 1fr); }
+  .ts-kind { grid-column: 1; grid-row: auto; }
+  .ts-field { grid-template-columns: minmax(0, 1fr) auto; }
+  .ts-field dt { grid-column: 1 / -1; }
+  .ts-number { grid-template-columns: minmax(0, 1fr); }
+  .ts-evening li { flex-direction: column; align-items: stretch; }
+  .modal > footer.ts-foot { position: static; }
+  .ts-foot .button { width: 100%; }
+  .ts-foot-actions { width: 100%; }
+}
+/* --- pezzo 8 fine --- */
+
+/* --- pezzo 9 inizio --- */
+/* Schermata «Carichi» (carichi 9/9): testo #000 peso 400; la banchina (testa dei mezzi) è l'unico blocco scuro, testo
+   bianco 400; il colore solo su bordi, fondi, chip e dentro le pedane disegnate. Movimento: 150 ms solo sulla fermata
+   spostata, nulla con prefers-reduced-motion. */
+.loads-tabs { margin-bottom: 14px; }
+.loads-head { margin-bottom: 16px; overflow: visible; }
+.loads-head .loads-totals { overflow: hidden; border-radius: 0 0 var(--radius-m) var(--radius-m); }
+.loads-head .day-head h2 { font-size: 18px; }
+.loads-totals small { font-size: 13px; }
+.loads-print > summary { gap: 6px; }
+.loads-print > summary[aria-disabled] { opacity: .55; cursor: not-allowed; }
+.loads-print > div { min-width: 320px; }
+.loads-print-note { padding: 6px 10px 4px; font-size: 13px; }
+.loads-checks { margin-bottom: 16px; }
+.loads-checks .queue-text p { font-size: 15px; line-height: 1.4; }
+.loads-extra { margin-bottom: 16px; }
+.loads-extra-head { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 8px 18px; cursor: pointer; list-style: none; }
+.loads-extra-head::-webkit-details-marker { display: none; }
+.loads-extra-head svg { color: var(--primary); transition: transform 150ms ease; }
+.loads-extra:not([open]) .loads-extra-head svg { transform: rotate(-90deg); }
+.loads-extra-head h2 { font-size: 17px; }
+.loads-extra-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+.loads-extra-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px 16px; flex-wrap: wrap; padding: 10px 18px; border-bottom: 1px solid var(--line); }
+.loads-extra-list li:last-child { border-bottom: 0; }
+.loads-extra-name { font-size: 15px; }
+.loads-extra-meta { font-size: 14px; font-variant-numeric: tabular-nums; }
+.loads-readonly { margin: 0 0 12px; font-size: 14px; }
+.loads-done { margin-bottom: 16px; }
+.loads-empty { border: 1px dashed var(--line-strong); border-radius: var(--radius-m); background: var(--paper); }
+.loads-empty .button { margin-top: 14px; }
+
+/* Banchina: un mezzo per colonna (almeno 320 px), poi «Da assegnare» e «Ritira il cliente»; sotto 1100 px una colonna. */
+.loads-dock { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px; }
+.loads-truck { flex: 1 1 320px; min-width: min(320px, 100%); display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--radius-m); background: var(--paper); }
+.loads-side { flex: .8 1 240px; min-width: min(240px, 100%); display: flex; flex-direction: column; gap: 16px; }
+@media (max-width: 1099px) { .loads-truck, .loads-side { flex-basis: 100%; } }
+.truck-head { padding: 12px 14px 10px; border-radius: calc(var(--radius-m) - 1px) calc(var(--radius-m) - 1px) 0 0; border-top: 4px solid var(--wheat); background: var(--ink-oven); color: #fff; }
+.truck-head * { color: #fff; }
+.truck-head .chip { color: #000; }
+.truck-title { display: flex; align-items: center; gap: 6px 10px; flex-wrap: wrap; }
+.truck-name { font-size: 20px; line-height: 1.2; }
+.truck-plate { font-size: 15px; font-variant-numeric: tabular-nums; letter-spacing: .02em; }
+.truck-box { display: flex; align-items: center; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.truck-end { font-size: 13px; }
+.truck-slots { display: grid; grid-auto-rows: 28px; gap: 4px; padding: 4px; border: 1px solid #5d7a92; border-radius: 4px; flex: 0 1 auto; min-width: 0; }
+.truck-slot { display: grid; place-items: center; min-width: 0; height: 28px; border-radius: 3px; background: #fff; font-size: 15px; line-height: 1; font-variant-numeric: tabular-nums; }
+.truck-head .truck-slot { color: #000; }
+.truck-slot.free { background: transparent; border: 1px dashed #8aa5bd; }
+.truck-over { display: flex; gap: 4px; flex-wrap: wrap; }
+.truck-slot.over { width: 42px; border: 2px solid var(--stop); }
+.truck-count { margin-top: 8px; font-size: 14px; font-variant-numeric: tabular-nums; }
+
+.loads-col { border: 1px solid var(--line); border-radius: var(--radius-m); background: var(--paper); }
+.loads-col-head { padding: 12px 14px; border-radius: calc(var(--radius-m) - 1px) calc(var(--radius-m) - 1px) 0 0; border-top: 4px dashed #8aa5bd; background: var(--paper-2); border-bottom: 1px solid var(--line); }
+.loads-col-head h2 { font-size: 17px; }
+.loads-col-head p { margin-top: 2px; font-size: 13px; line-height: 1.45; }
+.loads-col-empty { padding: 14px; font-size: 14px; }
+
+/* Fermate: bordo sinistro nel colore dello stato, stato sempre scritto. */
+.loads-stops { list-style: none; margin: 0; padding: 0; }
+.stop { position: relative; padding: 12px 14px 12px 16px; border-left: 4px solid var(--info); border-bottom: 1px solid var(--line); background: var(--paper); }
+.stop:last-child { border-bottom: 0; border-radius: 0 0 calc(var(--radius-m) - 1px) calc(var(--radius-m) - 1px); }
+.stop.tone-teal { border-left-color: var(--primary); }
+.stop.tone-amber { border-left-color: var(--warn); }
+.stop.tone-red { border-left-color: var(--stop); }
+/* Giro 2 (punto 5): riga rossa in testa al mezzo che non parte (testo bianco su fondo pieno). */
+.truck-nogo { margin: 0 0 8px; padding: 6px 10px; border-radius: 6px; background: var(--stop); color: #fff; font-size: 15px; font-weight: 400; }
+.stop.tone-gray { border-left-color: var(--line-strong); background: var(--paper-2); }
+.stop.moved { animation: stop-moved 150ms ease-out; }
+@keyframes stop-moved { from { transform: translateY(6px); } to { transform: none; } }
+.stop-head { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; align-items: start; gap: 10px; }
+.stop-pos { display: grid; place-items: center; width: 28px; height: 28px; border: 2px solid var(--ink-oven); border-radius: 50%; background: #fff; font-size: 15px; line-height: 1; font-variant-numeric: tabular-nums; }
+.stop-name { font-size: 17px; line-height: 1.3; overflow-wrap: anywhere; }
+.stop-addr { font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; }
+.stop-count { font-size: 24px; line-height: 1.1; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.stop-figs { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px; margin: 10px 0 0 38px; }
+.stop-more { font-size: 14px; }
+.stop-meta { margin: 6px 0 0 38px; font-size: 14px; font-variant-numeric: tabular-nums; }
+.stop-state { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0 38px; }
+.stop-state .chip { white-space: normal; }
+.stop-warn { margin: 8px 0 0 38px; padding: 6px 10px 6px 26px; border: 1px solid #f0d79f; border-radius: var(--radius-s); background: var(--warn-soft); font-size: 14px; line-height: 1.45; }
+.stop-actions { display: flex; align-items: center; gap: 6px 8px; flex-wrap: wrap; margin: 10px 0 0 38px; }
+.stop-arrows { display: inline-flex; gap: 4px; }
+.stop-arrows .icon-button { width: 36px; height: 36px; border: 1px solid var(--line-strong); background: #fff; }
+.stop-arrows .icon-button:disabled { opacity: .4; }
+.stop-wait { display: inline-flex; align-items: center; min-height: 34px; padding: 0 10px; border: 1px dashed var(--line-strong); border-radius: var(--radius-s); font-size: 14px; }
+.stop-menu > div { min-width: 240px; }
+.stop-vehicle { padding: 6px 10px 8px; }
+.stop-toggle { margin-left: auto; min-height: 34px; font-size: 14px; }
+.stop-open { margin: 12px 0 0; min-width: 0; padding-top: 12px; border-top: 1px dashed var(--line-strong); display: grid; gap: 12px; }
+.stop-bigfigs { display: flex; flex-wrap: wrap; gap: 12px 16px; }
+.stop-bigfig { margin: 0; display: grid; gap: 4px; justify-items: start; }
+.stop-bigfig figcaption { display: flex; align-items: baseline; gap: 6px; }
+.stop-fig-word { font-size: 14px; }
+.stop-fig-num { font-size: 26px; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.stop-fig-cap { font-size: 13px; }
+.stop-rows caption { padding: 0 0 6px; text-align: left; font-size: 14px; }
+.stop-rows .data-table td, .stop-rows .data-table th { padding: 8px 6px; font-size: 13px; }
+.stop-rows .data-table td:first-child, .stop-rows .data-table th:first-child { padding-left: 0; }
+.stop-rows .data-table td:last-child, .stop-rows .data-table th:last-child { padding-right: 0; }
+.stop-docs h4 { font-size: 15px; }
+.stop-docs ul { margin: 4px 0 8px; padding-left: 18px; font-size: 14px; line-height: 1.5; }
+
+/* Barra della bozza, fissa in fondo. */
+.loads-day.has-draft { padding-bottom: 8px; }
+.loads-draftbar { position: sticky; bottom: 0; z-index: 15; display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap; margin-top: 16px; padding: 12px 16px; border: 1px solid #f0d79f; border-left: 4px solid var(--warn); border-radius: var(--radius-m); background: #fff; box-shadow: var(--shadow-float); }
+body:has(.loads-draftbar) .toast { bottom: 120px; }
+.loads-draftbar .dirty-note { font-size: 15px; }
+.loads-conflict { flex-basis: 100%; padding: 8px 12px; border-radius: var(--radius-s); background: var(--warn-soft); font-size: 15px; }
+.loads-conflict > p { margin: 0; }
+.loads-conflict-list { margin: 6px 0 0; padding-left: 20px; }
+.loads-conflict-list > li { margin: 2px 0; }
+.loads-draft-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+@media (max-width: 700px) {
+  .loads-draft-actions, .loads-draft-actions .button { width: 100%; }
+  body:has(.loads-draftbar) .toast { bottom: 230px; }
+  .loads-print > div { min-width: 0; width: min(320px, calc(100vw - 40px)); }
+  .stop-figs, .stop-meta, .stop-state, .stop-warn, .stop-actions, .stop-open { margin-left: 0; }
+  .stop-count { font-size: 20px; }
+  .loads-tabs .tab { padding: 4px 6px; white-space: normal; line-height: 1.2; }
+}
+@media (pointer: coarse) {
+  .stop-arrows .icon-button { width: 44px; height: 44px; }
+  .stop-toggle, .stop-wait, .loads-extra-head { min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) { .stop.moved { animation: none; } .loads-extra-head svg { transition: none; } }
+@media print { .loads-draftbar { display: none; } }
+/* --- pezzo 9 fine --- */
+
+/* --- configuratore inizio --- */
+/* Configuratore delle pedane (11/12/2026): sezione del nuovo ordine, finestra «Pedane – cliente», pedana disegnata. */
+.pal-section { display: grid; gap: 12px; min-width: 0; padding-top: 14px; border-top: 1px solid var(--line); }
+.pal-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.pal-head h3 { margin: 0; font-size: 17px; font-weight: 400; }
+.pal-summary { font-size: 15px; font-variant-numeric: tabular-nums; }
+.pal-mode { min-width: 0; margin: 0 0 0 auto; padding: 0; border: 0; }
+.pal-mode .segmented { width: 260px; max-width: 100%; }
+.pal-alert { padding: 10px 14px; border: 1px solid #f0c2bf; border-left: 4px solid var(--stop); border-radius: var(--radius-s); background: var(--stop-soft); font-size: 14px; }
+.pal-alert p { margin: 0; }
+.pal-alert ul { margin: 4px 0 0; padding-left: 18px; }
+.pal-help, .pal-empty, .pal-loose { margin: 0; font-size: 14px; }
+.pal-loose { padding-left: 8px; border-left: 3px solid var(--warn); }
+.pal-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.pal-card { display: grid; align-content: start; gap: 10px; min-width: 0; margin: 0; padding: 10px 12px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-m); background: #fff; }
+.pal-card.has-error { border-color: var(--warn); }
+.pal-card legend { padding: 0 4px; font-size: 15px; font-variant-numeric: tabular-nums; }
+.pal-card-top { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; }
+.palfig { display: block; flex: none; overflow: visible; }
+.palfig-big { width: 150px; height: 112px; }
+.palfig-small { width: 54px; height: 40px; }
+.palfig-print { width: 30mm; height: 22mm; }
+.pal-capacity { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; font-size: 14px; font-variant-numeric: tabular-nums; }
+.pal-capacity .meter { width: 96px; height: 8px; }
+.pal-items { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+.pal-items li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.pal-item-name { min-width: 0; font-size: 14px; overflow-wrap: anywhere; }
+/* Giro 4: segno di colore pieno e tondo, non una casella da spuntare. */
+.pal-swatch { display: inline-block; flex: none; width: 10px; height: 10px; margin-right: 7px; border: 1px solid var(--primary); border-radius: 50%; background: var(--primary); vertical-align: 0; }
+.pal-swatch[data-color="1"] { border-color: var(--info); background: var(--info); }
+.pal-swatch[data-color="2"] { border-color: var(--warn); background: var(--warn); }
+.pal-swatch[data-color="3"] { border-color: #b98a12; background: #b98a12; }
+.pal-swatch[data-color="4"] { border-color: #33505f; background: repeating-linear-gradient(45deg, #fff 0 2px, #33505f 2px 3px); }
+.pal-cartons input { width: 64px; min-height: 38px; padding: 0 8px; font-size: 15px; font-variant-numeric: tabular-nums; text-align: right; }
+.pal-add { display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
+.pal-add input { min-height: 38px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-s); background: #fff; color: #000; font-size: 15px; }
+.pal-add input:focus-visible { outline: none; border-color: var(--primary); box-shadow: 0 0 0 3px rgb(0 128 111 / 16%); }
+.pal-miss { margin: 0; padding-left: 8px; border-left: 3px solid var(--warn); font-size: 14px; }
+.pal-errors { display: grid; gap: 4px; }
+.pal-errors p { margin: 0; }
+.pal-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.pal-left { padding: 10px 12px; border: 1px solid #f0d79f; border-left: 4px solid var(--warn); border-radius: var(--radius-s); background: var(--warn-soft); }
+.pal-left-title { margin: 0 0 6px; font-size: 15px; }
+.pal-left ul { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.pal-left li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; font-size: 14px; font-variant-numeric: tabular-nums; }
+.pal-block { flex: 1 1 220px; margin: 0 auto 0 0; padding-left: 8px; border-left: 3px solid var(--stop); font-size: 14px; }
+.modal footer:has(.pal-block) { flex-wrap: wrap; }
+.modal.pal-modal { width: min(1060px, 100%); }
+.pal-modal .pal-section { padding-top: 0; border-top: 0; }
+.oc-pallets { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0; font-size: 14px; font-variant-numeric: tabular-nums; }
+@media (max-width: 640px) {
+  .pal-grid { grid-template-columns: minmax(0, 1fr); }
+  .palfig-big { width: 54px; height: 40px; }
+  .pal-mode { margin-left: 0; width: 100%; }
+  .pal-mode .segmented { width: 100%; }
+  .pal-block { flex-basis: 100%; }
+}
+@media (pointer: coarse) {
+  .pal-cartons input, .pal-add input { min-height: 44px; }
+}
+/* --- configuratore fine --- */
+
+/* --- calendario inizio --- */
+/* Calendario degli ordini (11/12/2026): mese, settimana, elenco, pannello del giorno, «Sposta consegna». Testo nero 400, colore solo su bordi, fondi e chip. */
+.cal { display: grid; gap: 12px; min-width: 0; }
+.cal-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
+.cal-nav { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.cal-label { min-width: 190px; margin: 0 4px; font-size: 20px; font-weight: 400; text-align: center; font-variant-numeric: tabular-nums; }
+.cal-modes { width: 330px; max-width: 100%; }
+.cal-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.cal-search { min-width: 180px; max-width: 260px; flex: 1 1 180px; }
+.cal-delivery { width: 270px; max-width: 100%; }
+.cal-status select { min-height: 38px; padding: 6px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-s); background: #fff; font-size: 14px; color: #000; }
+.cal-gdo { padding: 0; align-items: center; }
+.cal-legend { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; }
+/* Stati: bordo e fondo nel colore dello stato, testo nero; Partito grigio. */
+.cal-chip { color: #000; white-space: normal; text-align: left; overflow-wrap: anywhere; }
+.cal-chip .cal-num-in { margin-left: 5px; font-variant-numeric: tabular-nums; }
+.cal-chip.s-da-preparare { border-color: var(--info); background: var(--info-soft); }
+.cal-chip.s-da-preparare::before { background: var(--info); }
+.cal-chip.s-in-attesa { border-color: var(--wheat); background: var(--wheat-soft); }
+.cal-chip.s-in-attesa::before { background: var(--wheat); }
+.cal-chip.s-pronto { border-color: var(--primary); background: var(--primary-soft); }
+.cal-chip.s-pronto::before { background: var(--primary); }
+.cal-chip.s-in-teamsystem { border-color: var(--ink-oven-3); background: var(--info-soft); }
+.cal-chip.s-in-teamsystem::before { background: var(--ink-oven-3); }
+.cal-chip.s-documento-emesso { border-color: #0e7490; background: #e0f2f6; }
+.cal-chip.s-documento-emesso::before { background: #0e7490; }
+.cal-chip.s-partito { border-color: var(--line-strong); background: #eef1f0; }
+.cal-chip.s-partito::before { background: #8a9893; }
+.cal-chip.s-in-ritardo { border-color: var(--stop); background: var(--stop-soft); }
+.cal-chip.s-in-ritardo::before { background: var(--stop); }
+.cal-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-items: start; }
+@media (min-width: 1100px) { .cal-layout.with-day { grid-template-columns: minmax(0, 1fr) 380px; } }
+/* Settimana: 7 colonne di schede; il pannello del giorno sta a destra solo se resta spazio, altrimenti sotto. */
+@media (min-width: 1100px) and (max-width: 1599px) { .cal-layout.with-day.mode-week { grid-template-columns: minmax(0, 1fr); } }
+/* Le scelte del calendario restano su una riga anche sul telefono. */
+.cal .segmented { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.cal .segmented label { border-top: 0; border-left: 1px solid var(--line-strong); padding: 6px 4px; }
+.cal .segmented label:first-child { border-left: 0; }
+.cal-main { min-width: 0; }
+.cal-month-wrap, .cal-week, .cal-list { animation: cal-in 150ms ease-out; }
+@keyframes cal-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .cal-month-wrap, .cal-week, .cal-list { animation: none; } }
+/* Mese: 7 colonne da lunedì; celle alte almeno 132 px. */
+.cal-month { overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius-m); background: #fff; }
+.cal-row-head, .cal-week-row { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.cal-head { padding: 8px 10px; border-bottom: 1px solid var(--line); background: var(--paper-2); font-size: 14px; }
+.cal-week-row + .cal-week-row .cal-cell { border-top: 1px solid var(--line); }
+.cal-cell { min-width: 0; border-left: 1px solid var(--line); }
+.cal-cell:first-child { border-left: 0; }
+.cal-cell.quiet { background: var(--paper-2); }
+.cal-cell > button { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; width: 100%; height: 100%; min-height: 132px; padding: 6px 8px 8px; border: 0; border-radius: 0; background: transparent; font: inherit; color: #000; text-align: left; cursor: pointer; }
+.cal-cell > button:hover { background: rgb(0 128 111 / 5%); }
+.cal-cell > button:focus-visible { outline: 2px solid var(--ring); outline-offset: -3px; }
+.cal-cell.selected > button { box-shadow: inset 0 0 0 2px var(--primary); }
+.cal-cell.out .cal-day-num { opacity: .55; }
+.cal-top { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; min-width: 0; width: 100%; }
+.cal-day-num { display: inline-flex; align-items: center; justify-content: center; flex: none; min-width: 28px; height: 28px; font-size: 17px; font-variant-numeric: tabular-nums; }
+.cal-day-num.today { border: 2px solid var(--primary); border-radius: 50%; }
+.cal-holiday { min-width: 0; font-size: 14px; line-height: 1.3; }
+.cal-line { display: inline-flex; align-items: center; gap: 5px; font-size: 14px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.cal-line svg { flex: none; width: 15px; height: 15px; color: var(--primary); }
+.cal-chips { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.cal-chips .chip { min-height: 22px; padding: 1px 7px; font-size: 13px; overflow-wrap: normal; }
+.cal-chips .chip::before { display: none; }
+/* Giro 4: nel mese «Documento emesso 1» sta su una riga a 1440 (meno spazio fra nome e numero). */
+.cal-chips .cal-chip { gap: 0; padding: 1px 6px; }
+.cal-chips .cal-chip .cal-num-in { margin-left: 4px; }
+.cal-more { align-self: center; font-size: 13px; }
+.cal-totals { font-size: 14px; font-variant-numeric: tabular-nums; }
+.cal-slots { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; font-variant-numeric: tabular-nums; }
+/* Mezzi che quel giorno non partono (ATP scaduto o da scrivere): testo nero, segno ambra a sinistra (giro 1). */
+.cal-atp-off { font-size: 12px; color: #000; padding-left: 8px; border-left: 3px solid var(--warn); }
+.cal-meter { position: relative; display: inline-block; width: 64px; height: 4px; overflow: hidden; border-radius: 4px; background: #e6ece9; }
+.cal-meter > span { position: absolute; inset: 0 auto 0 0; background: var(--ok); }
+.cal-meter.warn > span { background: var(--warn); }
+.cal-meter.stop > span { background: var(--stop); }
+.cal-compact { display: none; }
+.cal-foot { margin: 8px 0 0; font-size: 14px; }
+/* Settimana: 7 colonne con le schede degli ordini. */
+.cal-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; }
+.cal-wday { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 6px; border: 1px solid var(--line); border-radius: var(--radius-m); background: #fff; }
+.cal-wday.quiet { background: var(--paper-2); }
+.cal-wday.selected { border-color: var(--primary); }
+.cal-wday-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-height: 36px; padding: 2px 4px; border: 0; border-radius: var(--radius-s); background: transparent; font: inherit; font-size: 14px; color: #000; text-align: left; cursor: pointer; }
+.cal-wday-head:hover { background: rgb(0 128 111 / 6%); }
+.cal-arrivals { display: flex; gap: 5px; margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+.cal-arrivals svg { flex: none; width: 14px; height: 14px; margin-top: 2px; color: var(--primary); }
+.cal-card { display: grid; gap: 2px; min-width: 0; padding: 6px 8px; border: 1px solid var(--line); border-left: 4px solid var(--line-strong); border-radius: var(--radius-s); background: #fff; font: inherit; font-size: 13px; color: #000; text-align: left; cursor: pointer; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.cal-card-name { font-size: 15px; }
+.cal-card.s-da-preparare, .cal-row.s-da-preparare { border-left-color: var(--info); }
+.cal-card.s-in-attesa, .cal-row.s-in-attesa { border-left-color: var(--wheat); }
+.cal-card.s-pronto, .cal-row.s-pronto { border-left-color: var(--primary); }
+.cal-card.s-in-teamsystem, .cal-row.s-in-teamsystem { border-left-color: var(--ink-oven-3); }
+.cal-card.s-documento-emesso, .cal-row.s-documento-emesso { border-left-color: #0e7490; }
+.cal-card.s-partito, .cal-row.s-partito { border-left-color: #8a9893; }
+.cal-card.s-in-ritardo, .cal-row.s-in-ritardo { border-left-color: var(--stop); }
+/* Elenco, pannello del giorno e senza data: righe d'ordine. */
+.cal-list { display: grid; gap: 12px; }
+.cal-list-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+.cal-list-head h3 { margin: 0; font-size: 17px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.cal-rows { display: grid; gap: 8px; margin: 0; padding: 10px; list-style: none; }
+.cal-row { display: grid; gap: 4px; min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-left: 4px solid var(--line-strong); border-radius: var(--radius-s); background: #fff; }
+.cal-row-main { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
+.cal-row-name { min-width: 0; font-size: 15px; overflow-wrap: anywhere; }
+.cal-row-meta { margin: 0; font-size: 14px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.cal-row-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.cal-empty { margin: 0; padding: 4px 0; font-size: 14px; }
+.cal-daypanel { min-width: 0; }
+.cal-daypanel .panel-head h2 { font-size: 17px; font-weight: 400; }
+.cal-daybody { display: grid; gap: 8px; padding: 12px 14px; }
+.cal-daybody h3 { margin: 6px 0 0; font-size: 15px; font-weight: 400; }
+.cal-daybody .cal-rows { padding: 0; }
+.cal-undated-head { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 8px 14px; border: 0; background: transparent; font: inherit; font-size: 15px; color: #000; text-align: left; cursor: pointer; }
+.cal-undated-head svg { width: 18px; height: 18px; color: var(--primary); transition: transform 150ms ease; }
+.cal-undated-head svg.closed { transform: rotate(-90deg); }
+.cal-undated .cal-rows { padding-top: 0; }
+.cal-modal-help { margin: 0; font-size: 14px; }
+.cal-warnings p + p { margin-top: 4px; }
+@media (max-width: 1099px) {
+  .cal-week { grid-template-columns: minmax(0, 1fr); }
+  .cal-wday { display: grid; grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 899px) {
+  .cal-cell > button { min-height: 112px; padding: 4px 5px 6px; }
+  .cal-totals { font-size: 13px; }
+}
+/* Telefono: la vista Mese resta leggibile con il solo numero delle consegne; il resto è nell'elenco e nel pannello del giorno. */
+@media (max-width: 639px) {
+  .cal-label { min-width: 0; font-size: 17px; }
+  .cal-nav { flex-wrap: wrap; }
+  .cal-modes, .cal-delivery, .cal-search { width: 100%; max-width: none; flex-basis: 100%; }
+  .cal-head { padding: 6px 2px; text-align: center; font-size: 13px; }
+  .cal-cell > button { align-items: center; min-height: 64px; padding: 4px 2px; }
+  .cal-cell > button > :not(.cal-top):not(.cal-compact) { display: none; }
+  .cal-holiday { display: none; }
+  .cal-compact { display: block; min-width: 22px; padding: 0 4px; border-radius: 999px; background: var(--primary-soft); font-size: 13px; text-align: center; font-variant-numeric: tabular-nums; }
+}
+@media (pointer: coarse) {
+  .cal-status select, .cal-wday-head { min-height: 44px; }
+  .cal-gdo { min-height: 44px; }
+}
+@media print { .cal { display: none; } }
+/* --- calendario fine --- */

@@ -36,7 +36,9 @@ const shortDate = (d: string) => new Intl.DateTimeFormat('it-IT', { weekday: 'sh
  * vero lo sceglie il magazziniere), quindi vale per consegne e ritiri: Oltre la data consigliata / Consigliato
  * oggi / Consigliato domani / Consigliato + giorno; «Senza data» se manca.
  */
-export function deliveryLabel(order: { status: Order['status']; date?: string | null }, today: string): { label: string; tone: 'red' | 'amber' | 'blue' | 'gray' } {
+export function deliveryLabel(order: { status: Order['status']; date?: string | null; documents?: Order['documents'] }, today: string): { label: string; tone: 'red' | 'amber' | 'blue' | 'gray' } {
+  // Giro 2 (punto 2): una consegna non riuscita non è una consegna fatta.
+  if (order.documents?.some(d => d.quantities?.length && d.failed)) return { label: 'Consegna non riuscita', tone: 'red' };
   if (order.status === 'dispatched') return { label: 'Consegnato', tone: 'gray' };
   if (order.status === 'cancelled') return { label: 'Annullato', tone: 'gray' };
   const date = orderDate(order);
