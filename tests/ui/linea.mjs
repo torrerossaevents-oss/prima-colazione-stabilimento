@@ -7,7 +7,7 @@
 import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)('playwright');
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
 
@@ -213,9 +213,10 @@ await browser.close();
     await chip('LOGO! raggiungibile').getByText('No').waitFor();
     await chip('Eventi in coda').getByText('2').waitFor();
     await beat({ id: run.id, cartons: 38 }, { bridgeVersion: '1.4.0', printer: { mode: 'anteprima', state: 'pronta', message: null, templates: 101, lastJob: { id: run.id + ':1', at: new Date().toISOString(), result: 'anteprima', message: null, lotText: run.lotCode, ident: '63/1' } } });
-    await chip('Etichettatrice').getByText('Pronta (solo anteprima, nessun invio)').waitFor({ timeout: 9_000 });
-    await chip('Ultima etichetta').getByText(new RegExp(`anteprima, non stampata · lotto ${run.lotCode} · IDENT. 63/1`)).waitFor();
-    log('etichettatrice nello stato del ponte: pronta in anteprima, ultima etichetta con lotto e IDENT.');
+    await chip('Etichettatrice').getByText('Solo anteprima: nessun invio alla Zebra', { exact: true }).waitFor({ timeout: 9_000 });
+    await chip('Ultimo invio alla Zebra').getByText(new RegExp(`anteprima, non stampata · lotto ${run.lotCode} · IDENT. 63/1`)).waitFor();
+    assert.doesNotMatch(await status.innerText(), /Pronta/, 'G3-1: mai «Pronta» nello stato del ponte');
+    log('etichettatrice nello stato del ponte: solo anteprima, nessun invio alla Zebra; «Ultimo invio alla Zebra» con lotto e IDENT.');
     const head = await pc.locator('.ipad-run-head').innerText();
     for (const v of [run.productCode, run.productName, run.lotCode, run.expiry.split('-').reverse().join('/')]) assert.ok(head.includes(v), `in grande: ${v}`);
     const sizes = await pc.evaluate(() => { const px = s => parseFloat(getComputedStyle(document.querySelector(s)).fontSize); return { count: px('.ipad-count-n'), name: px('.ipad-run-head h1'), lot: px('.ipad-facts dd'), chip: px('.line-status-grid dd') }; });
@@ -293,7 +294,9 @@ await browser.close();
         const lp = await (await wide.newContext({ viewport: { width: 1180, height: 820 }, hasTouch: true })).newPage();
         const lpErrors = []; lp.on('pageerror', e => lpErrors.push(e.message)); lp.on('console', m => { if (m.type() === 'error') lpErrors.push(m.text()); });
         let sig = {};
-        const liveOf = o => { const server = Date.now() + (o.shiftMs ?? 0); return { serverTime: new Date(server).toISOString(), live: { lastSeenAt: new Date(server - (o.ageMs ?? 0)).toISOString(), at: null, plcReachable: true, sessionId: o.sessionId ?? null, cartons: 0, queueLength: 0, bridgeVersion: '1.4.4', printer: { mode: 'automatica', state: 'pronta', message: null, templates: 5, lastSentAt: null, queueSuspect: null, lateWarning: null, lastJob: null, ...o.printer } } }; };
+        // pcSkewMs (G3-1): orologio del PC del ponte rispetto al server, nell'ora del heartbeat (at = lastSeenAt + pcSkewMs); senza,
+        // at è null come prima e le ore del ponte restano com'è.
+        const liveOf = o => { const server = Date.now() + (o.shiftMs ?? 0); const seen = server - (o.ageMs ?? 0); return { serverTime: new Date(server).toISOString(), live: { lastSeenAt: new Date(seen).toISOString(), at: o.pcSkewMs === undefined ? null : new Date(seen + o.pcSkewMs).toISOString(), plcReachable: true, sessionId: o.sessionId ?? null, cartons: 0, queueLength: 0, bridgeVersion: o.bridgeVersion ?? '1.4.4', printer: { mode: 'automatica', state: 'pronta', message: null, templates: 5, lastSentAt: null, queueSuspect: null, lateWarning: null, lastJob: null, ...o.printer } } }; };
         await lp.route('**/api/workspace/live', r => r.fulfill({ json: liveOf(sig) }));
         const fromFolder = async (folder, name) => { await lp.getByRole('group', { name: 'Cartelle delle etichette' }).getByRole('button', { name: folder }).click(); await lp.getByRole('group', { name: `Etichette della cartella ${folder}` }).getByRole('button', { name }).click(); await lp.getByText('Avvio della produzione').waitFor(); };
         const otherFile = async () => { await lp.locator('input[type=file]').setInputFiles({ name: 'PLUMCAKE GRANDE.nlbl', mimeType: 'application/octet-stream', buffer: Buffer.from('altra versione') }); await lp.getByRole('group', { name: 'Etichette con lo stesso nome' }).getByText(/c’è solo un’etichetta con lo stesso nome/).waitFor(); };
@@ -343,17 +346,72 @@ await browser.close();
         const lineStatus = lp.getByRole('region', { name: 'Stato del ponte' });
         const box = name => lineStatus.locator('.line-status-grid > div').filter({ has: lp.locator('dt', { hasText: new RegExp(`^${name}$`) }) });
         const refused = { id: job.id, at: new Date().toISOString(), result: 'errore', message: 'RIFIUTATA: coda occupata', lotText: r.lotCode, ident: 'G2' };
-        // Ora dell'ultima etichetta uscita: con la data se non è di oggi.
+        // G3-1: il riquadro «Etichettatrice» dice l'ultimo invio alla Zebra, non le parole vecchie. Invio di 36 ore fa, prima dell'avvio
+        // della lavorazione G2 (il caso della mattina): con la data e senza «guarda l’applicatore».
         sig = { sessionId: r.id, printer: { lastSentAt: new Date(Date.now() - 36 * 3_600_000).toISOString() } };
-        await box('Etichettatrice').getByText(/^Pronta: ultima etichetta uscita dalla coda il \d{2}\/\d{2} alle \d{2}:\d{2}$/).waitFor({ timeout: 8_000 });
+        await box('Etichettatrice').getByText(/^Ultimo invio alla Zebra alle \d{2}:\d{2} del \d{2}\/\d{2}$/).waitFor({ timeout: 8_000 });
+        // Invio di adesso, dopo l'avvio: «guarda l’applicatore».
         sig = { sessionId: r.id, printer: { lastSentAt: new Date().toISOString() } };
-        await box('Etichettatrice').getByText(/^Pronta: ultima etichetta uscita dalla coda alle \d{2}:\d{2}$/).waitFor({ timeout: 8_000 });
+        await box('Etichettatrice').getByText(/^Ultimo invio alla Zebra alle \d{2}:\d{2}: guarda l’applicatore$/).waitFor({ timeout: 8_000 });
         await row.filter({ hasText: 'etichetta in attesa del ponte (IDENT. G2).' }).waitFor();
-        // Rifiutata prima di partire, invio aperto e valido: il ponte riprova, anche nel riquadro «Ultima etichetta».
+        // Ponte pronto senza l'ora dell'ultimo invio.
+        sig = { sessionId: r.id };
+        await box('Etichettatrice').getByText('Ultimo invio alla Zebra: ora non nota', { exact: true }).waitFor({ timeout: 8_000 });
+        // Ponte 1.4.6 con l'invio di questa lavorazione uscito dalla coda («pronta» e «inviata»): niente verde né parole vecchie,
+        // l'ora dell'invio sull'ora del server e «guarda l’applicatore». Le ore del ponte sono tutte sull'orologio del PC, 2 minuti
+        // indietro: la pagina le porta sull'ora del server con lo scarto dello stesso heartbeat (lastSeenAt − at).
+        const sentAt = Date.now(); const pcSentAt = new Date(sentAt - 120_000).toISOString(); const sentHm = hhmm.format(new Date(sentAt));
+        const sentRow = `: ultimo invio alla Zebra alle ${sentHm} (IDENT. G2): guarda l’applicatore.`;
+        sig = { sessionId: r.id, pcSkewMs: -120_000, bridgeVersion: '1.4.6', printer: { lastSentAt: pcSentAt, lastJob: { id: job.id, at: pcSentAt, result: 'inviata', message: null, lotText: r.lotCode, ident: 'G2' } } };
+        await box('Etichettatrice').getByText(`Ultimo invio alla Zebra alle ${sentHm}: guarda l’applicatore`, { exact: true }).waitFor({ timeout: 8_000 });
+        await row.filter({ hasText: sentRow }).waitFor();
+        assert.equal(await box('Ultimo invio alla Zebra').locator('dd').innerText(), `${sentHm} inviata · lotto ${r.lotCode} · IDENT. G2`);
+        assert.equal(await row.getAttribute('class'), 'ipad-alert info', 'riga azzurra');
+        for (const [what, loc] of [['riga dell’etichetta', row], ['Etichettatrice', box('Etichettatrice')], ['Ultimo invio alla Zebra', box('Ultimo invio alla Zebra')]]) {
+          const [cls, bg, text] = await loc.evaluate(e => [e.className, getComputedStyle(e).backgroundColor, e.textContent]);
+          assert.doesNotMatch(cls, /\bok\b/, `${what}: niente classe ok (${cls})`);
+          assert.notEqual(bg, 'rgb(232, 246, 236)', `${what}: niente sfondo verde`);
+          assert.doesNotMatch(text, /Pronta/, `${what}: ${text}`);
+        }
+        assert.doesNotMatch(await lp.locator('body').innerText(), /Pronta/, 'G3-1: «Pronta» in nessun punto della pagina');
+        { const ink = await lp.evaluate(() => [...document.querySelectorAll('.line-status *, .ipad-run-head .ipad-alert *')].filter(e => e.childElementCount === 0 && e.textContent.trim() && !e.closest('svg')).map(e => { const s = getComputedStyle(e); return [e.textContent.trim().slice(0, 30), s.color, s.fontWeight]; }).filter(([, c, w]) => !['rgb(0, 0, 0)', 'rgb(255, 255, 255)'].includes(c) || w !== '400'));
+          assert.deepEqual(ink, [], 'G3-1: testo nero o bianco, peso 400'); }
+        // Schermate per la PR (dati PROVA): iPad orizzontale, iPad verticale, PC del reparto.
+        { const size = lp.viewportSize();
+          for (const [width, height] of [[1180, 820], [820, 1180], [1600, 900]]) {
+            await lp.setViewportSize({ width, height }); await lp.evaluate(() => window.scrollTo(0, 0));
+            await row.filter({ hasText: sentRow }).waitFor();
+            await lp.screenshot({ path: `${out}/g3-1-${width}x${height}.png`, fullPage: true });
+          }
+          await lp.setViewportSize(size); }
+        log(`G3-1: ponte 1.4.6 «pronta» e «inviata» con il PC 2 minuti indietro → «Ultimo invio alla Zebra alle ${sentHm}: guarda l’applicatore» sull’ora del server, riga azzurra, niente verde né parole vecchie`);
+        // Tolta dalla coda dopo l'invio (ponte 1.4.6): «non partita: guarda l’applicatore», mai «NON stampata».
+        const removed = 'ERRORE: NON RAGGIUNGIBILE: etichetta PROVA rimasta nella coda di Windows per 15 s (Zebra spenta o non raggiungibile): tolta dalla coda, NON stampata.';
+        const removedShown = 'ERRORE: NON RAGGIUNGIBILE: etichetta PROVA rimasta nella coda di Windows per 15 s (Zebra spenta o non raggiungibile): tolta dalla coda: non partita, guarda l’applicatore.';
+        sig = { sessionId: r.id, printer: { state: 'non-raggiungibile', message: removed, lastJob: { id: job.id, at: new Date().toISOString(), result: 'errore', message: removed, lotText: r.lotCode, ident: 'G2' } } };
+        await row.filter({ hasText: ': etichetta non partita: guarda l’applicatore; se manca, stampala da ZebraDesigner (IDENT. G2).' }).waitFor({ timeout: 8_000 });
+        assert.equal(await row.getAttribute('class'), 'ipad-alert', 'riga rossa');
+        await box('Etichettatrice').getByText(removedShown, { exact: true }).waitFor();
+        assert.match(await box('Etichettatrice').getAttribute('class'), /bad/);
+        assert.equal(await box('Ultimo invio alla Zebra').locator('dd').innerText(), `${hhmm.format(new Date(Date.parse(sig.printer.lastJob.at)))} non partita: guarda l’applicatore · lotto ${r.lotCode} · IDENT. G2 · ${removedShown}`);
+        assert.match(await box('Ultimo invio alla Zebra').getAttribute('class'), /bad/);
+        for (const t of [await row.innerText(), await lineStatus.innerText()]) assert.doesNotMatch(t, /NON stampata/, t);
+        // Le due frasi del ponte 1.4.6 (lette da bridge/core/printer.mjs) nel riquadro «Etichettatrice», con il nome nuovo del riquadro.
+        const bridgeSentences = [...readFileSync(new URL('../../bridge/core/printer.mjs', import.meta.url), 'utf8').matchAll(/'(L’ultima etichetta [^']*\(vedi «Ultima etichetta»\)[^']*)'/g)].map(m => m[1]);
+        assert.equal(bridgeSentences.length, 2, 'le due frasi del ponte con «Ultima etichetta»');
+        for (const sentence of bridgeSentences) {
+          const uncertain = sentence.includes('esito incerto');
+          const shown = sentence.replace('(vedi «Ultima etichetta»)', '(vedi «Ultimo invio alla Zebra»)').replace('non è stata stampata', 'non è partita');
+          sig = { sessionId: r.id, printer: { state: uncertain ? 'errore' : 'non-raggiungibile', message: sentence, lastJob: { id: job.id, at: new Date().toISOString(), result: uncertain ? 'incerta' : 'errore', message: uncertain ? 'ESITO INCERTO: risposta non riconosciuta' : removed, lotText: r.lotCode, ident: 'G2' } } };
+          await box('Etichettatrice').getByText(shown, { exact: true }).waitFor({ timeout: 8_000 });
+          assert.doesNotMatch(await lineStatus.innerText(), /«Ultima etichetta»|non è stata stampata|NON stampata/);
+        }
+        log('«tolta dalla coda»: riga rossa «non partita: guarda l’applicatore; se manca, stampala da ZebraDesigner», mai «NON stampata»; le due frasi del ponte 1.4.6 con il nome nuovo del riquadro');
+        // Rifiutata prima di partire, invio aperto e valido: il ponte riprova, anche nel riquadro «Ultimo invio alla Zebra».
         sig = { sessionId: r.id, printer: { lastJob: refused } };
         await row.filter({ hasText: /non ancora partita \(coda occupata\): il ponte riprova da solo fino alle \d{2}:\d{2}, poi stamparla/ }).waitFor({ timeout: 8_000 });
-        await box('Ultima etichetta').getByText(/non ancora partita, il ponte riprova/).waitFor();
-        assert.match(await box('Ultima etichetta').getAttribute('class'), /warn/);
+        await box('Ultimo invio alla Zebra').getByText(/non ancora partita, il ponte riprova/).waitFor();
+        assert.match(await box('Ultimo invio alla Zebra').getAttribute('class'), /warn/);
         // Con un'etichetta ferma nella coda: toglierla, Zebra accesa solo con la coda senza lavori del ponte, niente stampa a mano prima dell'ora.
         sig = { sessionId: r.id, printer: { lastJob: refused, queueSuspect: { at: new Date().toISOString() } } };
         await row.filter({ hasText: 'Toglierla (Annulla) e accendere la Zebra solo quando nella coda non resta nessun lavoro del ponte, neanche «Eliminazione in corso»: il ponte riprova da solo fino alle' }).waitFor({ timeout: 8_000 });
@@ -362,24 +420,24 @@ await browser.close();
           assert.ok(!t.includes('poi stamparla da ZebraDesigner') && !t.includes('e stampare da ZebraDesigner'), 'nessuna stampa a mano mentre il ponte riprova: ' + t); }
         // Stessa rifiutata dopo la scadenza dell'invio (ora del server): non partirà più.
         sig = { sessionId: r.id, shiftMs: Date.parse(job.notAfter) - Date.now() + 60_000, printer: { lastJob: refused } };
-        await box('Ultima etichetta').getByText(/non partita, non stampata/).waitFor({ timeout: 8_000 });
-        assert.match(await box('Ultima etichetta').getAttribute('class'), /bad/);
+        await box('Ultimo invio alla Zebra').getByText(/non partita, non stampata/).waitFor({ timeout: 8_000 });
+        assert.match(await box('Ultimo invio alla Zebra').getAttribute('class'), /bad/);
         await row.filter({ hasText: 'etichetta NON stampata (coda occupata): stampare da ZebraDesigner.' }).waitFor();
-        log('«il ponte riprova» solo per l’invio aperto e prima della scadenza, uguale nella riga e in «Ultima etichetta»; con l’etichetta ferma nella coda niente stampa a mano prima dell’ora');
+        log('«il ponte riprova» solo per l’invio aperto e prima della scadenza, uguale nella riga e in «Ultimo invio alla Zebra»; con l’etichetta ferma nella coda niente stampa a mano prima dell’ora');
         // Stampa spenta in Configurazione con la stessa rifiutata: non partirà più; riaccesa prima della scadenza, il ponte la riprova.
         sig = { sessionId: r.id, printer: { lastJob: refused } };
-        await box('Ultima etichetta').getByText(/non ancora partita, il ponte riprova/).waitFor({ timeout: 8_000 });
+        await box('Ultimo invio alla Zebra').getByText(/non ancora partita, il ponte riprova/).waitFor({ timeout: 8_000 });
         await post({ type: 'settings.update', settings: { labelPrint: 'spenta' } });
         await lp.getByRole('button', { name: 'Aggiorna' }).click();
-        await box('Ultima etichetta').getByText(/non partita, non stampata/).waitFor({ timeout: 8_000 });
-        assert.match(await box('Ultima etichetta').getAttribute('class'), /bad/);
+        await box('Ultimo invio alla Zebra').getByText(/non partita, non stampata/).waitFor({ timeout: 8_000 });
+        assert.match(await box('Ultimo invio alla Zebra').getAttribute('class'), /bad/);
         await row.filter({ hasText: 'stampa automatica spenta in Configurazione: si stampa da ZebraDesigner.' }).waitFor();
         // Invio non chiuso con il ponte in automatica, prima della scadenza: ambra, aspettare 2 minuti e non riaccendere prima dell'ora.
         assert.match(await row.getAttribute('class'), /amber/);
-        assert.match(await row.innerText(), /Prima aspettare 2 minuti dallo spegnimento e guardare «Ultima etichetta»: il ponte può avere già in invio questa etichetta\. Non riaccendere la stampa automatica prima delle \d{2}:\d{2} con questa lavorazione aperta: il ponte la stamperebbe anche lui\./);
+        assert.match(await row.innerText(), /Prima aspettare 2 minuti dallo spegnimento e guardare «Ultimo invio alla Zebra»: il ponte può avere già in invio questa etichetta\. Non riaccendere la stampa automatica prima delle \d{2}:\d{2} con questa lavorazione aperta: il ponte la stamperebbe anche lui\./);
         await post({ type: 'settings.update', settings: { labelPrint: 'automatica' } });
         await lp.getByRole('button', { name: 'Aggiorna' }).click();
-        await box('Ultima etichetta').getByText(/non ancora partita, il ponte riprova/).waitFor({ timeout: 8_000 });
+        await box('Ultimo invio alla Zebra').getByText(/non ancora partita, il ponte riprova/).waitFor({ timeout: 8_000 });
         await row.filter({ hasText: /il ponte riprova da solo fino alle \d{2}:\d{2}/ }).waitFor();
         log('stampa spenta in Configurazione: «non partita, non stampata» e «si stampa da ZebraDesigner»; riaccesa prima della scadenza: «il ponte riprova»');
         // Ponte muto da oltre 30 s, prima della scadenza: non stamparla a mano; l'etichetta ferma si toglie, senza «stampare».
@@ -409,9 +467,29 @@ await browser.close();
         await post({ type: 'production.close', sessionId: r.id, override: 'Prova etichette', cartons: 0 });
         sig = { sessionId: null, printer: { lastJob: refused } };
         await lp.getByText('Etichetta del prodotto').waitFor({ timeout: 9_000 });
-        await box('Ultima etichetta').getByText(/non partita, non stampata/).waitFor({ timeout: 8_000 });
-        assert.match(await box('Ultima etichetta').getAttribute('class'), /bad/);
-        log('lavorazione chiusa con la stampa accesa: «Ultima etichetta» non partita, non stampata, in rosso');
+        await box('Ultimo invio alla Zebra').getByText(/non partita, non stampata/).waitFor({ timeout: 8_000 });
+        assert.match(await box('Ultimo invio alla Zebra').getAttribute('class'), /bad/);
+        log('lavorazione chiusa con la stampa accesa: «Ultimo invio alla Zebra» non partita, non stampata, in rosso');
+        // G3-1: senza lavorazione aperta il riquadro «Etichettatrice» non manda a guardare l'applicatore, nemmeno con un invio di adesso.
+        sig = { sessionId: null, printer: { lastSentAt: new Date().toISOString() } };
+        await box('Etichettatrice').getByText(/^Ultimo invio alla Zebra alle \d{2}:\d{2}$/).waitFor({ timeout: 15_000 });
+        assert.equal(await row.count(), 0, 'nessuna riga dell’etichetta senza lavorazione aperta');
+        assert.doesNotMatch(await lineStatus.innerText(), /guarda l’applicatore|Pronta/);
+        log('lavorazione chiusa: «Ultimo invio alla Zebra alle hh:mm», senza «guarda l’applicatore»');
+        // G3-1: con una lavorazione a mano aperta (il ponte non la aggancia e non stampa per lei) «guarda l’applicatore» segue lo
+        // stesso avvio: solo per un invio fatto dopo l'avvio della lavorazione aperta.
+        await post({ type: 'production.start', code, operator: 'Operatore prova', ident: 'G6', labelId: 'prova-plumcake', counting: 'manual' });
+        const manual = (await api()).state.sessions.find(x => x.status === 'active');
+        assert.equal(manual.source, 'manual');
+        await lp.reload(); await lp.locator('.ipad-run-head').waitFor();
+        const manualSent = Date.now(); assert.ok(manualSent >= Date.parse(manual.startedAt), 'invio dopo l’avvio della lavorazione a mano');
+        sig = { sessionId: null, printer: { lastSentAt: new Date(manualSent).toISOString() } };
+        await box('Etichettatrice').getByText(`Ultimo invio alla Zebra alle ${hhmm.format(new Date(manualSent))}: guarda l’applicatore`, { exact: true }).waitFor({ timeout: 15_000 });
+        sig = { sessionId: null, printer: { lastSentAt: new Date(Date.parse(manual.startedAt) - 60_000).toISOString() } };
+        await box('Etichettatrice').getByText(/^Ultimo invio alla Zebra alle \d{2}:\d{2}( del \d{2}\/\d{2})?$/).waitFor({ timeout: 15_000 });
+        assert.doesNotMatch(await lineStatus.innerText(), /guarda l’applicatore/);
+        await post({ type: 'production.close', sessionId: manual.id, override: 'Prova etichette', cartons: 0 });
+        log('lavorazione a mano aperta: «Ultimo invio alla Zebra … : guarda l’applicatore» solo per un invio fatto dopo il suo avvio');
         assert.deepEqual(lpErrors.filter(e => !/Failed to load resource|net::/.test(e)), [], 'nessun errore nella pagina');
         ok9 = true;
       } finally {
@@ -432,6 +510,293 @@ await browser.close();
       const revoked = await fetch(base + '/api/devices', { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ op: 'revoke', id: created.device.id }) });
       assert.equal(revoked.status, 200, 'dispositivo di prova revocato');
     } catch (e) { if (outerOk) throw e; console.error('Pulizia dopo l’errore non riuscita:', e); }
+  }
+}
+// 10. G2-2 (Teo: «in tempo reale è meglio», «rendi tutto il piu immediato possibile»): una lettura dal vivo alla volta,
+//     ritmo della lettura, lettura completa solo quando cambia la versione dell'archivio, pagina vecchia. Pagina vera con
+//     un dispositivo di prova (ponte abilitato). /live passa dal server vero (route.fetch): la prova cambia solo serverTime
+//     e live, oppure ritarda, rompe o trattiene la risposta. Conta le /live in volo (request, requestfinished,
+//     requestfailed) e le GET /api/workspace (senza /live e /receipt). Solo dati PROVA.
+{
+  const device = await (await fetch(base + '/api/devices', { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ op: 'create', name: 'PC reparto prova G2-2' }) })).json();
+  assert.ok(device.token, 'dispositivo di prova creato');
+  const g2 = await chromium.launch();
+  let ok10 = false;
+  try {
+    const ctx10 = await g2.newContext({ viewport: { width: 1180, height: 820 }, hasTouch: true });
+    // Corpo della /live fermo a metà, solo con window.__liveStall: la risposta vera arriva, ma la pagina riceve un corpo che
+    // comincia e non finisce mai (connessione ferma a metà). window.__liveStalled: ore (performance.now()) di quelle letture;
+    // window.__liveClosed: ore in cui la pagina le ha chiuse (abort del segnale della richiesta).
+    // Con window.__fullStallOnce la prossima lettura completa (GET /api/workspace) riceve un corpo che non finisce mai,
+    // senza passare dalla rete.
+    await ctx10.addInitScript(() => {
+      const real = window.fetch.bind(window);
+      const endless = (head, signal) => new Response(new ReadableStream({ start(c) {
+        c.enqueue(new TextEncoder().encode(head));
+        signal?.addEventListener('abort', () => { window.__liveClosed.push(performance.now()); c.error(new DOMException('The operation was aborted.', 'AbortError')); });
+      } }), { status: 200, headers: { 'content-type': 'application/json' } });
+      window.__liveStalled = []; window.__liveClosed = [];
+      window.fetch = async (input, init) => {
+        const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, location.href);
+        if (window.__fullStallOnce && url.pathname === '/api/workspace' && String(init?.method || 'GET').toUpperCase() === 'GET') { window.__fullStallOnce = false; return endless('{"state":'); }
+        const res = await real(input, init);
+        if (!window.__liveStall || url.pathname !== '/api/workspace/live') return res;
+        window.__liveStalled.push(performance.now());
+        return endless('{"serverTime":', init?.signal);
+      };
+    });
+    const pg = await ctx10.newPage();
+    const pgErrors = []; pg.on('pageerror', e => pgErrors.push(e.message)); pg.on('console', m => { if (m.type() === 'error') pgErrors.push(m.text()); });
+    const iso = ms => new Date(ms).toISOString();
+    const sleep = ms => pg.waitForTimeout(Math.max(0, ms));
+    const until = async (pred, ms, what) => { const end = Date.now() + ms; while (!pred()) { assert.ok(Date.now() < end, what); await sleep(50); } };
+    // Richieste della pagina. lives: ogni /live con partenza e fine (ore di Node); gets: partenza delle GET /api/workspace.
+    const lives = [], gets = []; let inFlight = 0, maxInFlight = 0;
+    const isLive = r => new URL(r.url()).pathname === '/api/workspace/live';
+    const isGet = r => r.method() === 'GET' && new URL(r.url()).pathname === '/api/workspace';
+    pg.on('request', r => { if (isLive(r)) { inFlight++; maxInFlight = Math.max(maxInFlight, inFlight); lives.push({ r, at: Date.now(), end: null }); } else if (isGet(r)) gets.push(Date.now()); });
+    const ended = r => { if (!isLive(r)) return; const x = lives.find(l => l.r === r); if (x && x.end === null) { x.end = Date.now(); inFlight--; } };
+    pg.on('requestfinished', ended); pg.on('requestfailed', ended);
+    const livesIn = (from, to) => lives.filter(l => l.at >= from && l.at < to).length;
+    // Gap fra la fine di una lettura e la partenza della successiva (il ritmo), per le letture partite da from.
+    const gapsFrom = from => { const out = []; for (let i = 1; i < lives.length; i++) if (lives[i - 1].at >= from && lives[i - 1].end !== null) out.push(lives[i].at - lives[i - 1].end); return out; };
+    // /live: mode sceglie cosa fa la prova; shape(now) dà il ponte finto (1.4.6 fresco) in ora del server now = Date.now() + shift.
+    let mode = 'vero', shape = null, shift = 0, appVersion = null;
+    const served = [], held = [];
+    await pg.route('**/api/workspace/live', async route => {
+      const m = mode;
+      served.push({ at: Date.now(), mode: m });
+      if (m === 'eccezione') return route.abort('failed');
+      if (m === 'html') return route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>Accesso</title><p>Pagina di prova</p>' });
+      if (m === '500') return route.fulfill({ status: 500, json: { error: 'Errore di prova del server.' } });
+      if (m === 'muto') { held.push(route); return; } // nessuna risposta: la pagina la ferma da sola dopo 8 s
+      if (m === 'lento') await new Promise(ok => setTimeout(ok, 5_000));
+      // Una sola nuova prova se il server di prova chiude la connessione mentre la si riusa (Node la chiude dopo 5 s ferma,
+      // proprio il ritardo di «lento»): la richiesta non era arrivata al server.
+      const res = await route.fetch().catch(e => { if (/socket hang up|ECONNRESET/.test(String(e?.message))) return route.fetch(); throw e; });
+      const body = await res.json();
+      if (shape) { const now = Date.now() + shift; body.serverTime = iso(now); body.live = { lastSeenAt: iso(now - 1_000), at: iso(now - 1_000), plcReachable: true, sessionId: null, cartons: null, queueLength: 0, bridgeVersion: '1.4.6', printer: null, hookedAt: null, cartonsChangedAt: null, ...shape(now) }; }
+      if (appVersion) body.appVersion = appVersion;
+      Object.assign(served.at(-1), { version: body.version, appVersion: body.appVersion, sessionId: body.live?.sessionId ?? null });
+      return route.fulfill({ status: res.status(), json: body });
+    });
+    const okReadAfter = (t, pred = () => true) => served.find(s => s.at > t && Number.isInteger(s.version) && pred(s));
+    // D3 acceso: «Aggiorna» (la lettura dei 2 minuti riparte da qui) e una lettura /live riuscita con la versione dopo.
+    const fresh = async () => {
+      await Promise.all([pg.waitForResponse(r => isGet(r.request())), pg.getByRole('button', { name: 'Aggiorna' }).click()]);
+      const t = Date.now(); await until(() => okReadAfter(t), 12_000, 'lettura /live con la versione dopo «Aggiorna»');
+    };
+    await pg.goto(base + '/linea'); await pg.getByText('Etichetta del prodotto').waitFor();
+
+    // 3. Un salvataggio da fuori (product.add) produce esattamente una lettura completa sulla pagina Linea (D2), e nei 25 s
+    //    dopo nessun'altra: con la versione in /live il giro dei 15 s è spento (D3).
+    await fresh();
+    const v0 = (await api()).version; const added = Date.now();
+    await post({ type: 'product.add', product: { code: '00290', name: 'Articolo G2-2 PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
+    await until(() => okReadAfter(added, s => s.version === v0 + 1), 12_000, '/live con la versione nuova entro una lettura (10 s a riposo)');
+    await sleep(added + 25_000 - Date.now());
+    const afterAdd = gets.filter(g => g > added);
+    const sawNew = okReadAfter(added, s => s.version === v0 + 1).at;
+    assert.equal(afterAdd.length, 1, `product.add da fuori: GET /api/workspace nei 25 s dopo (${afterAdd.length})`);
+    assert.ok(afterAdd[0] >= sawNew, 'la lettura completa parte dopo la /live con la versione nuova');
+    log(`salvataggio da fuori: 1 lettura completa ${((afterAdd[0] - added) / 1000).toFixed(1)} s dopo (la /live con la versione nuova a ${((sawNew - added) / 1000).toFixed(1)} s), nessun'altra in 25 s`);
+
+    // 5. /live con un'altra versione del programma: «Pagina non aggiornata» alla prima lettura (entro 10 s a riposo).
+    appVersion = 'versione-nuova-prova'; const swapped = Date.now();
+    const stale = pg.getByRole('alert').filter({ hasText: 'Pagina non aggiornata: ricarica (F5).' });
+    await stale.waitFor({ timeout: 11_000 });
+    const firstNewApp = served.find(s => s.at >= swapped && s.appVersion === 'versione-nuova-prova');
+    const shownIn = Date.now() - swapped;
+    assert.ok(firstNewApp && Date.now() - firstNewApp.at < 1_500, '«Pagina non aggiornata» con la prima lettura che porta la versione nuova');
+    log(`/live con un’altra versione del programma: «Pagina non aggiornata» dopo ${(shownIn / 1000).toFixed(1)} s (lettura ogni 10 s a riposo)`);
+    appVersion = null; await pg.reload(); await pg.getByText('Etichetta del prodotto').waitFor();
+    assert.equal(await stale.count(), 0, 'dopo il ricaricamento la pagina è aggiornata');
+
+    // 6. e 1. Avvio dalla pagina con il ponte che non aggancia: circa una /live al secondo per 60 s dall'avvio, poi ogni 3 s.
+    //    Nel mezzo /live lenta (5 s) e ritorni sulla pagina: mai due /live in volo, la catena non si ferma.
+    shape = now => ({ sessionId: null, cartons: null, hookedAt: null, cartonsChangedAt: iso(now - 3_600_000) });
+    await pg.getByPlaceholder('Es. 024 o 8000000004642').fill('00290'); await pg.getByRole('button', { name: 'Cerca' }).click();
+    await pg.getByLabel('Operatore').fill('Operatore prova'); await pg.getByLabel(/^IDENT\./).fill('G22/1');
+    await pg.getByRole('button', { name: 'Avvia produzione' }).click(); await pg.locator('.ipad-run-head').waitFor();
+    const run = (await api()).state.sessions.find(s => s.status === 'active');
+    assert.equal(run.source, 'device', 'lavorazione da fotocellule');
+    const t0 = Date.parse(run.startedAt);
+    await sleep(t0 + 11_000 - Date.now());
+    const firstTen = livesIn(t0 + 1_000, t0 + 11_000);
+    assert.ok(firstTen >= 8 && firstTen <= 11, `dopo l’avvio, non agganciata: circa una /live al secondo (${firstTen} in 10 s)`);
+    // /live lenta: risposta dopo 5 s, ritmo di 1 s; ritorni sulla pagina ogni 2 s (dopo un ritorno il dato è assente fino
+    // alla lettura nuova e la pagina legge ogni 3 s: conta solo che le letture non si sovrappongano e non si fermino).
+    mode = 'lento'; const slowFrom = Date.now();
+    while (Date.now() < t0 + 30_000) {
+      await pg.evaluate(() => { for (const v of ['hidden', 'visible']) { Object.defineProperty(document, 'visibilityState', { value: v, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); } delete document.visibilityState; });
+      await sleep(2_000);
+    }
+    mode = 'vero';
+    const slow = served.filter(s => s.at >= slowFrom && s.mode === 'lento').length;
+    assert.ok(slow >= 2, `/live lenta: la catena continua (${slow} letture lente in ${((Date.now() - slowFrom) / 1000).toFixed(0)} s)`);
+    assert.equal(maxInFlight, 1, `mai due /live in volo, anche con /live lenta e i ritorni sulla pagina (al massimo ${maxInFlight})`);
+    log(`/live lenta (5 s) con ritmo di 1 s e ritorni sulla pagina ogni 2 s: ${slow} letture lente, mai due in volo`);
+    await sleep(t0 + 58_000 - Date.now());
+    const lateWindow = livesIn(t0 + 40_000, t0 + 58_000);
+    assert.ok(lateWindow >= 15 && lateWindow <= 19, `ancora non agganciata a 40–58 s: circa una /live al secondo (${lateWindow} in 18 s)`);
+    await sleep(t0 + 75_000 - Date.now());
+    const after60 = livesIn(t0 + 63_000, t0 + 75_000);
+    assert.ok(after60 >= 3 && after60 <= 5, `dopo 60 s dall’avvio mai più una al secondo: ogni 3 s (${after60} in 12 s)`);
+    log(`avvio con il ponte che non aggancia: ${firstTen} /live nei primi 10 s, ${lateWindow} fra 40 e 58 s, ${after60} fra 63 e 75 s`);
+    // Agganciata: ogni 3 s; cinque minuti senza cambi (ora del server spostata di 6 minuti): ogni 10 s.
+    const hookedAt = Date.now();
+    shape = () => ({ sessionId: run.id, cartons: 4, hookedAt: iso(hookedAt), cartonsChangedAt: iso(hookedAt) });
+    await until(() => okReadAfter(hookedAt, s => s.sessionId === run.id), 5_000, 'lettura agganciata');
+    const hookRead = Date.now(); await sleep(10_500);
+    const hookedGaps = gapsFrom(hookRead).slice(0, 3);
+    assert.ok(hookedGaps.length >= 2 && hookedGaps.every(g => g >= 2_700 && g <= 3_600), `agganciata: ogni 3 s (${hookedGaps.join(', ')} ms)`);
+    shift = 6 * 60_000; shape = now => ({ sessionId: run.id, cartons: 4, hookedAt: iso(now - 6 * 60_000), cartonsChangedAt: iso(now - 5.5 * 60_000) });
+    const quietFrom = Date.now();
+    await until(() => okReadAfter(quietFrom), 5_000, 'lettura ferma da 5 minuti');
+    const quietRead = Date.now(); await sleep(24_500);
+    const quietGaps = gapsFrom(quietRead).slice(0, 2);
+    assert.ok(quietGaps.length === 2 && quietGaps.every(g => g >= 9_700 && g <= 10_600), `ferma da 5 minuti senza avvisi: ogni 10 s (${quietGaps.join(', ')} ms)`);
+    log(`ritmo: agganciata ogni 3 s (${hookedGaps.join(', ')} ms), ferma da 5 minuti ogni 10 s (${quietGaps.join(', ')} ms)`);
+
+    // 2. La catena riparte dopo un'eccezione, una pagina HTML con 200, un 500 e una /live senza risposta oltre 8 s.
+    shift = 0; shape = now => ({ sessionId: run.id, cartons: 5, hookedAt: iso(hookedAt), cartonsChangedAt: iso(now - 10_000) });
+    const busyFrom = Date.now();
+    await until(() => okReadAfter(busyFrom), 12_000, 'di nuovo ogni 3 s');
+    // Errori di fila: la catena va avanti dopo ognuno; dal secondo il riquadro degli errori con i testi di oggi (D5).
+    const errorBox = text => pg.locator('.ipad-alert[role=alert]').filter({ hasText: text });
+    for (const m of ['eccezione', 'html', '500', 'muto']) {
+      const from = Date.now(); mode = m;
+      await until(() => served.some(s => s.at >= from && s.mode === m), 5_000, `/live «${m}» dopo l’errore precedente: la catena va avanti`);
+      if (m === 'eccezione') { await sleep(1_000); assert.equal(await pg.locator('.ipad-alert[role=alert]').count(), 0, 'al primo errore nessun riquadro (dal secondo)'); }
+      if (m === 'html') await errorBox('Archivio non raggiungibile: controlla la rete dell’iPad.').waitFor({ timeout: 3_000 });
+      if (m === '500') {
+        await errorBox('Errore di prova del server.').waitFor({ timeout: 3_000 });
+        await errorBox('Errore di prova del server.').getByRole('button', { name: 'Chiudi avviso' }).click();
+        await errorBox('Errore di prova del server.').waitFor({ state: 'detached', timeout: 2_000 });
+      }
+    }
+    mode = 'vero';
+    const hung = lives.at(-1);
+    await until(() => hung.end !== null, 9_500, '/live senza risposta fermata dalla pagina');
+    assert.ok(hung.end - hung.at >= 7_800, `/live senza risposta fermata dopo ${hung.end - hung.at} ms (8 s)`);
+    await errorBox('Nessuna risposta dal server entro 8 secondi.').waitFor({ timeout: 2_000 });
+    const resumed = Date.now();
+    await until(() => okReadAfter(resumed), 6_000, 'la catena riparte dopo la /live senza risposta');
+    await pg.locator('.ipad-alert[role=alert]').waitFor({ state: 'detached', timeout: 3_000 });
+    for (const r of held) await r.abort().catch(() => {});
+    assert.equal(maxInFlight, 1, `mai due /live in volo dopo gli errori (al massimo ${maxInFlight})`);
+    log('errori di fila (eccezione, pagina HTML con 200, 500, /live senza risposta fermata dopo 8 s): la catena va avanti, mai due in volo; riquadro degli errori dal secondo, con «Chiudi avviso», via alla prima lettura riuscita');
+
+    // Corpo della /live fermo a metà: anche lì la lettura si ferma dopo 8 s e la catena va avanti (con una lettura alla
+    // volta un corpo che non finisce fermerebbe tutto). Il riquadro degli errori compare solo con due letture fallite di fila,
+    // quindi solo se la catena è andata avanti dopo la prima; resta alla terza (la X della serie di prima, chiusa con 3
+    // errori, non vale per questa) e sparisce alla prima lettura riuscita.
+    await until(() => inFlight === 0, 5_000, 'nessuna /live in volo');
+    await pg.evaluate(() => { window.__liveStall = true; });
+    const stallBox = errorBox('Nessuna risposta dal server entro 8 secondi.');
+    await stallBox.waitFor({ timeout: 30_000 });
+    await pg.waitForFunction(() => window.__liveStalled.length >= 3, null, { timeout: 15_000 });
+    await sleep(9_000);
+    assert.equal(await stallBox.count(), 1, 'riquadro ancora presente alla terza lettura ferma');
+    const [stalls, closed] = await pg.evaluate(() => { window.__liveStall = false; return [window.__liveStalled.slice(), window.__liveClosed.slice()]; });
+    const stallGaps = stalls.slice(1).map((t, i) => Math.round(t - stalls[i]));
+    assert.ok(stalls.length === 3 && stallGaps.every(g => g >= 7_800), `una lettura ferma alla volta, ognuna fermata dopo 8 s (${stallGaps.join(', ')} ms fra una e l’altra)`);
+    const closedAfter = closed.map((t, i) => Math.round(t - stalls[i]));
+    assert.ok(closed.length === stalls.length && closedAfter.every(d => d >= 7_000 && d <= 9_000), `ogni corpo fermo chiuso dalla pagina alla scadenza, nessuna richiesta lasciata aperta (${closedAfter.join(', ')} ms)`);
+    const unstuck = Date.now();
+    await until(() => okReadAfter(unstuck), 12_000, 'la catena riparte dopo il corpo fermo');
+    await pg.locator('.ipad-alert[role=alert]').waitFor({ state: 'detached', timeout: 3_000 });
+    assert.equal(maxInFlight, 1, `mai due /live in volo con il corpo fermo (al massimo ${maxInFlight})`);
+    log(`corpo della /live fermo a metà: ogni lettura fermata e chiusa dopo 8 s e la catena va avanti (${stallGaps.join(', ')} ms fra una e l’altra, chiusa dopo ${closedAfter.join(', ')} ms); riquadro «Nessuna risposta dal server entro 8 secondi.» dalla seconda, ancora alla terza, via alla prima lettura riuscita`);
+
+    // D3: la lettura dei 2 minuti che scade durante un invio (qui «Cambia IDENT.», con il POST trattenuto) parte alla fine
+    //     dell'invio: non si fa durante l'invio e non si perde, anche con una lettura completa rimasta ferma a metà in volo
+    //     (partita con «Aggiorna» poco prima).
+    await Promise.all([pg.waitForResponse(r => isGet(r.request())), pg.getByRole('button', { name: 'Aggiorna' }).click()]);
+    const loadOkAt = Date.now(); // «Aggiorna» riuscito: i 2 minuti contano da qui
+    await until(() => okReadAfter(loadOkAt), 12_000, 'lettura /live con la versione dopo «Aggiorna»');
+    let releasePost = null;
+    const holdPost = async route => { if (route.request().method() !== 'POST') return route.fallback(); await new Promise(ok => { releasePost = ok; }); return route.fallback(); };
+    await pg.route('**/api/workspace', holdPost);
+    await sleep(loadOkAt + 110_000 - Date.now());
+    await pg.evaluate(() => { window.__fullStallOnce = true; });
+    await pg.getByRole('button', { name: 'Aggiorna' }).click();
+    await pg.waitForFunction(() => window.__fullStallOnce === false, null, { timeout: 3_000 });
+    await sleep(loadOkAt + 116_500 - Date.now());
+    await pg.getByRole('button', { name: 'Cambia IDENT.' }).click();
+    await pg.getByLabel('Nuovo IDENT.').fill('G22/2');
+    const sentIdent = Date.now(); await pg.getByRole('button', { name: 'Salva IDENT.' }).click();
+    await until(() => releasePost !== null, 3_000, 'invio di «Salva IDENT.» trattenuto');
+    assert.ok(Date.now() < loadOkAt + 119_500, 'invio partito prima della scadenza dei 2 minuti');
+    await sleep(loadOkAt + 124_000 - Date.now());
+    assert.equal(gets.filter(g => g >= sentIdent).length, 0, 'nessuna lettura completa durante l’invio, anche alla scadenza dei 2 minuti');
+    // Anche la lettura rimandata resta ferma a metà (window.__fullStallOnce): quella dei 2 minuti riparte comunque 2 minuti
+    // dopo lo scatto del timer (4 minuti dopo «Aggiorna»), senza altre letture complete nel frattempo.
+    await pg.evaluate(() => { window.__fullStallOnce = true; });
+    const released = Date.now(); releasePost();
+    await pg.locator('.ipad-facts').filter({ hasText: 'G22/2' }).waitFor({ timeout: 5_000 });
+    await pg.waitForFunction(() => window.__fullStallOnce === false, null, { timeout: 3_000 });
+    const deferred = Date.now() - released;
+    await pg.unroute('**/api/workspace', holdPost);
+    await until(() => gets.some(g => g >= released), loadOkAt + 242_000 - Date.now(), 'lettura dei 2 minuti di nuovo 2 minuti dopo lo scatto, con quella rimandata ferma a metà');
+    const nextFull = gets.find(g => g >= released);
+    assert.ok(nextFull >= loadOkAt + 239_000, `nessuna lettura completa prima dei 4 minuti da «Aggiorna» (la prima a ${((nextFull - loadOkAt) / 1000).toFixed(1)} s)`);
+    log(`2 minuti scaduti durante un invio, con una lettura completa ferma a metà in volo (POST trattenuto da ${((sentIdent - loadOkAt) / 1000).toFixed(0)} a ${((released - loadOkAt) / 1000).toFixed(0)} s): nessuna lettura completa durante l’invio, una ${(deferred / 1000).toFixed(1)} s dopo la fine; rimasta ferma anche quella, la successiva a ${((nextFull - loadOkAt) / 1000).toFixed(1)} s da «Aggiorna»`);
+
+    // D2 con due letture complete ferme a metà in volo da più di 15 s e una appena finita (quella dei 2 minuti): un
+    // salvataggio da fuori si ricarica alla prima /live con la versione nuova, senza aspettare 15 s da quella finita.
+    await until(() => okReadAfter(nextFull), 5_000, '/live dopo la lettura dei 2 minuti');
+    const vD = (await api()).version; const savedD = Date.now();
+    await post({ type: 'product.add', product: { code: '00291', name: 'Articolo G2-2 PROVA 2', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
+    await until(() => okReadAfter(savedD, s => s.version === vD + 1), 6_000, '/live con la versione nuova');
+    const sawD = okReadAfter(savedD, s => s.version === vD + 1).at;
+    await until(() => gets.some(g => g >= sawD), 1_500, 'ricarica alla prima /live con la versione nuova, anche con letture complete ferme in volo');
+    const reloadD = gets.find(g => g >= sawD);
+    log(`salvataggio da fuori con letture complete ferme in volo: ricarica ${reloadD - sawD} ms dopo la /live con la versione nuova (${((reloadD - nextFull) / 1000).toFixed(1)} s dopo la lettura finita prima)`);
+
+    // D5 con le letture ferme in volo: al primo errore di /live la lettura completa parte subito (quelle ferme non contano).
+    // Poi, passati 15 s dalla ricarica qui sopra, un salvataggio da fuori durante gli errori: alla prima /live riuscita,
+    // con la versione nuova (D2 e D5 insieme), una sola lettura completa, mai due.
+    mode = 'eccezione'; const failFrom = Date.now();
+    await until(() => served.some(s => s.at >= failFrom && s.mode === 'eccezione'), 6_000, '/live con un errore');
+    const failedAt = served.find(s => s.at >= failFrom && s.mode === 'eccezione').at;
+    await until(() => gets.some(g => g >= failedAt), 1_500, 'al primo errore di /live lettura completa subito, anche con letture ferme in volo');
+    const onError = gets.find(g => g >= failedAt) - failedAt;
+    await sleep(reloadD + 16_000 - Date.now());
+    await post({ type: 'product.add', product: { code: '00292', name: 'Articolo G2-2 PROVA 3', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
+    const backFrom = Date.now(); mode = 'vero';
+    await until(() => okReadAfter(backFrom), 6_000, 'prima /live riuscita dopo gli errori');
+    const back = okReadAfter(backFrom).at;
+    await sleep(back + 2_000 - Date.now());
+    const burst = gets.filter(g => g >= back && g < back + 2_000);
+    assert.ok(burst.length >= 1, 'alla prima /live riuscita dopo gli errori una lettura completa');
+    assert.ok(burst.every((g, i) => i === 0 || g - burst[i - 1] >= 250), `alla prima /live riuscita dopo gli errori mai due letture complete insieme (${burst.map(g => g - back).join(', ')} ms)`);
+    await pg.locator('.ipad-alert[role=alert]').waitFor({ state: 'detached', timeout: 3_000 });
+    log(`errori di /live con letture complete ferme in volo: lettura completa ${onError} ms dopo il primo errore; alla prima /live riuscita (versione nuova) ${burst.length} lettura completa (${burst.map(g => g - back).join(', ')} ms), mai due insieme`);
+
+    // Scheda nascosta: nessuna richiesta; al ritorno una /live subito.
+    await until(() => inFlight === 0, 5_000, 'nessuna /live in volo');
+    await pg.evaluate(() => { Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true }); document.dispatchEvent(new Event('visibilitychange')); });
+    const hidFrom = Date.now(); await sleep(12_000);
+    const hiddenReqs = livesIn(hidFrom, Date.now()) + gets.filter(g => g >= hidFrom).length;
+    const shownAt = Date.now();
+    await pg.evaluate(() => { Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true }); document.dispatchEvent(new Event('visibilitychange')); delete document.visibilityState; });
+    await until(() => livesIn(shownAt, Date.now() + 1) > 0, 1_500, '/live subito al ritorno');
+    assert.equal(hiddenReqs, 0, `scheda nascosta per 12 s: nessuna richiesta (${hiddenReqs})`);
+    assert.equal(maxInFlight, 1, 'mai due /live in volo');
+    log('scheda nascosta per 12 s: nessuna richiesta; al ritorno una /live subito');
+
+    await post({ type: 'production.close', sessionId: run.id, override: 'Prova G2-2', cartons: 0 });
+    assert.deepEqual(pgErrors.filter(e => !/Failed to load resource|net::/.test(e)), [], 'nessun errore nella pagina');
+    ok10 = true;
+  } finally {
+    try {
+      const open = (await api()).state.sessions.find(x => x.status === 'active');
+      if (open) await post({ type: 'production.close', sessionId: open.id, override: 'Prova G2-2', cartons: 0 });
+      await g2.close();
+      const revoked = await fetch(base + '/api/devices', { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ op: 'revoke', id: device.device.id }) });
+      assert.equal(revoked.status, 200, 'dispositivo di prova revocato');
+    } catch (e) { if (ok10) throw e; console.error('Pulizia del blocco 10 dopo l’errore non riuscita:', e); }
   }
 }
 console.log('APP LINEA SUPERATA');
