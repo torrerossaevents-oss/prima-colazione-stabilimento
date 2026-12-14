@@ -1,0 +1,150 @@
+/**
+ * Prezzo atteso nella scheda TeamSystem e interruttore «Prezzo a TeamSystem» (PR H, pezzo G4, 14/12/2026), su
+ * un'anteprima LOCALE con l'archivio di prova VUOTO. Solo dati PROVA.
+ * 1. Configurazione › Carichi: «Prezzo a TeamSystem» c'è, spento, con «Solo dopo il Test con Teo».
+ * 2. Amministrazione: A e B, stesso cliente, fanno una bozza sola con due righe; nella colonna Prezzo il prezzo atteso
+ *    («3,20 €» per il lotto di A; «40 CRT a 3,20 € + 50 CRT a 3,40 €» per quello di B, che ha un riporto), senza «Copia»;
+ *    la nota interna del riporto c'è; nessun «Copia» porta un prezzo o un riporto.
+ * 3. Laboratorio: qui non si prova a video (dalla pagina Ordini non apre la finestra TeamSystem e il server gli toglie i
+ *    prezzi): la cella senza prezzi «da TeamSystem» è in tests/ts-price.test.ts, il filtro in tests/price-privacy.test.ts.
+ * 4. A 1440 e a 390×844: testo nero peso 400, niente scorrimento orizzontale fuori dalla tabella.
+ * Uso: gestionale di prova acceso (strumenti/locale.sh), poi: node tests/ui/prezzo-ts.mjs http://127.0.0.1:5207 [cartella foto]
+ * La cartella delle foto deve stare fuori dal repository.
+ */
+import { createRequire } from 'node:module';
+import assert from 'node:assert/strict';
+import { mkdirSync } from 'node:fs';
+const { chromium } = createRequire(import.meta.url)('playwright');
+
+const base = process.argv[2] || 'http://localhost:5173';
+const out = process.argv[3] || 'ui-smoke-output';
+if (!/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(base)) throw new Error('Solo anteprima locale.');
+mkdirSync(out, { recursive: true });
+const log = (...a) => console.log('✓', ...a);
+const romeToday = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+const ddmm = romeToday.split('-').slice(1).reverse().join('/');
+const api = async () => (await (await fetch(base + '/api/workspace')).json());
+const post = async action => {
+  for (let attempt = 0; ; attempt++) {
+    const { version } = await api();
+    const res = await fetch(base + '/api/workspace', { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ action, expectedVersion: version, requestId: 'prezzo-ts-' + crypto.randomUUID() }) });
+    if (res.status === 409 && attempt < 2) continue; // un server appena acceso può vedere due volte la stessa richiesta
+    assert.equal(res.status, 200, await res.text()); return;
+  }
+};
+const stateOf = async () => (await api()).state;
+assert.equal((await api()).version, 0, 'l’archivio di prova deve partire vuoto');
+
+// Dati PROVA: X a 3,20 € sul listino 2; A di X 100 (60 in cella, 40 messi da parte); poi X a 3,40 €; B di X 50 + il riporto.
+await post({ type: 'product.add', product: { code: 'PROVA-X', name: 'Cornetto albicocca PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
+let s = await stateOf();
+const [px] = s.products;
+await post({ type: 'carichi.update', settings: { carryEnabled: true } });
+await post({ type: 'catalog.prices', updatedAt: romeToday, rows: [{ productId: px.id, lists: { '2': 3.2 }, tsUnit: 'CRT' }] });
+await post({ type: 'lot.receive', lot: { productId: px.id, code: '261201', expiry: '2027-12-01', area: 'Cella PROVA', quantity: 60 } });
+await post({ type: 'customer.add', customer: { code: '9301', name: 'Bar Rossi PROVA', delivery: 'ritira', priceList: 2, legalAddress: 'Via Legale 3 (prova)', legalCap: '00100', legalCity: 'Città di Prova', legalProvince: 'RM' } });
+s = await stateOf();
+const customer = s.customers[0];
+await post({ type: 'order.create', order: { customerId: customer.id, delivery: 'ritira', lines: [{ productId: px.id, quantity: 100 }], carryRest: true } });
+s = await stateOf();
+const A = s.orders.at(-1);
+await post({ type: 'order.prepare', orderId: A.id });
+await post({ type: 'catalog.prices', updatedAt: romeToday, rows: [{ productId: px.id, lists: { '2': 3.4 }, tsUnit: 'CRT' }] });
+await post({ type: 'lot.receive', lot: { productId: px.id, code: '261210', expiry: '2027-12-10', area: 'Cella PROVA', quantity: 90 } });
+s = await stateOf();
+await post({ type: 'order.create', order: { customerId: customer.id, delivery: 'ritira', lines: [{ productId: px.id, quantity: 50 }], waitAll: true, carry: { take: s.carryovers.map(c => c.id), keep: [], cancel: [] } } });
+s = await stateOf();
+const B = s.orders.at(-1);
+assert.equal(B.carried?.[0]?.quantity, 40, 'B ha preso il riporto');
+await post({ type: 'order.prepare', orderId: B.id });
+
+const browser = await chromium.launch();
+const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'it-IT' });
+await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base });
+const page = await context.newPage();
+const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+page.on('dialog', d => d.accept());
+
+/** Testo nero su chiaro e bianco su scuro, peso 400; niente esce a destra (come tests/ui/riporti.mjs). */
+async function typography(scope, where) {
+  await page.waitForFunction(() => document.getAnimations().every(a => a.playState !== 'running'));
+  const report = await page.locator(scope).first().evaluate(root => {
+    const bad = [];
+    const isDark = c => { const m = c.match(/\d+(\.\d+)?/g); if (!m) return false; const [r, g, b, a = 1] = m.map(Number); return a > 0.5 && (0.299 * r + 0.587 * g + 0.114 * b) < 128; };
+    const bgOf = el => { for (let e = el; e; e = e.parentElement) { const bg = getComputedStyle(e).backgroundColor; if (bg && !bg.endsWith(', 0)') && bg !== 'transparent') return bg; } return 'rgb(255, 255, 255)'; };
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT); const seen = new Set();
+    while (walker.nextNode()) {
+      const el = walker.currentNode.parentElement; if (!el || seen.has(el) || !walker.currentNode.textContent.trim()) continue; seen.add(el);
+      const st = getComputedStyle(el); if (st.visibility === 'hidden' || st.display === 'none' || el.closest('svg, option, .sr-only') || !el.getClientRects().length) continue;
+      const dark = isDark(bgOf(el)); const ok = dark ? st.color === 'rgb(255, 255, 255)' : st.color === 'rgb(0, 0, 0)';
+      if (st.fontWeight !== '400' || !ok) bad.push(`${el.tagName.toLowerCase()}.${el.className} «${walker.currentNode.textContent.trim().slice(0, 30)}» ${st.color} w${st.fontWeight}`);
+    }
+    const wide = [...root.querySelectorAll('*')].filter(x => x.getClientRects().length && !x.closest('.table-scroll') && x.getBoundingClientRect().right > window.innerWidth + 1).map(x => `${x.tagName.toLowerCase()}.${x.className}`).slice(0, 5);
+    return { bad, wide, overflow: document.documentElement.scrollWidth > window.innerWidth + 1 };
+  });
+  assert.deepEqual(report.bad, [], `${where}: testo nero o bianco, peso 400`);
+  assert.deepEqual(report.wide, [], `${where}: niente esce a destra`);
+  assert.equal(report.overflow, false, `${where}: niente scorrimento orizzontale`);
+}
+const tsDialog = () => page.getByRole('dialog', { name: 'TeamSystem' });
+const draftOf = () => tsDialog().locator('article.ts-draft').filter({ hasText: 'Bar Rossi PROVA' });
+async function openTs() {
+  await page.goto(base + '/#orders'); await page.reload(); await page.waitForLoadState('networkidle'); await page.getByRole('heading', { name: 'Ordini', level: 1 }).waitFor();
+  await page.locator('.toolbar').getByRole('button', { name: 'TeamSystem' }).click();
+  await tsDialog().waitFor();
+}
+
+// ---------- 1. Interruttore spento in Configurazione.
+await page.goto(base + '/#settings');
+const sw = page.getByRole('switch', { name: 'Prezzo a TeamSystem' });
+await sw.waitFor();
+assert.equal(await sw.isChecked(), false, '«Prezzo a TeamSystem» spento di base');
+const help = await page.locator('#carichi-tsprice-help').innerText();
+assert.match(help, /^Solo dopo il Test con Teo/, help);
+await sw.scrollIntoViewIfNeeded();
+await page.screenshot({ path: `${out}/g4-1440-configurazione.png`, fullPage: false });
+log('Configurazione: «Prezzo a TeamSystem» spento, «Solo dopo il Test con Teo»');
+
+// ---------- 2. Amministrazione: prezzo atteso nelle righe, nota interna, niente prezzo nei «Copia».
+await openTs();
+const cellOf = draft => draft.locator('table.ts-rows tbody td.ts-col-prezzo');
+/** Testo della cella su una riga sola (a schermo ogni prezzo sta su una sua riga). */
+const texts = async loc => (await loc.allInnerTexts()).map(t => t.replace(/\s+/g, ' ').trim());
+const dB = draftOf();
+await dB.waitFor();
+assert.equal(await tsDialog().locator('article.ts-draft').count(), 1, 'A e B nella stessa bozza');
+assert.match(await dB.locator('.ts-draft-sub').innerText(), new RegExp(`${A.id.slice(0, 8).toUpperCase()}.*${B.id.slice(0, 8).toUpperCase()}|${B.id.slice(0, 8).toUpperCase()}.*${A.id.slice(0, 8).toUpperCase()}`));
+assert.deepEqual(await texts(cellOf(dB)), ['3,20 €', '40 CRT a 3,20 € + 50 CRT a 3,40 €'], 'prezzo atteso: lotto di A, lotto di B con il riporto');
+assert.equal(await cellOf(dB).getByRole('button').count(), 0, 'il prezzo non ha «Copia»');
+assert.match(await dB.locator('.ts-rows-help').innerText(), /Prezzo: Quello scritto è il listino del gestionale, sconti del cliente esclusi; controlla che TeamSystem proponga lo stesso\./);
+const note = await dB.locator('.ts-carry').innerText();
+assert.ok(note.includes(`Riporto dall’ordine del ${ddmm}: PROVA-X 40 CRT, prezzo di origine 3,20 €; verifica lo sconto del cliente in TeamSystem.`), note);
+assert.equal(await dB.locator('.ts-carry li').count(), 1, 'una nota sola: solo il riporto di B');
+for (const d of [dB]) {
+  const copies = d.getByRole('button', { name: /^Copia/ }); const n = await copies.count();
+  assert.ok(n > 5, 'ci sono i «Copia»');
+  for (let i = 0; i < n; i++) {
+    await page.evaluate(() => navigator.clipboard.writeText(''));
+    await copies.nth(i).click();
+    const text = await page.evaluate(() => navigator.clipboard.readText());
+    assert.doesNotMatch(text, /riport|Rif\. ns|€|3,20|3,40|verifica lo sconto/i, `«Copia» n. ${i + 1}: niente prezzo e niente riporto`);
+  }
+}
+await dB.locator('[data-sezione="righe"]').screenshot({ path: `${out}/g4-1440-scheda-prezzo.png` });
+await dB.locator('.ts-carry').screenshot({ path: `${out}/g4-1440-nota-interna.png` });
+await typography('.ts-modal', 'finestra TeamSystem 1440');
+log('amministrazione: una bozza per A e B, «3,20 €» e «40 CRT a 3,20 € + 50 CRT a 3,40 €» senza «Copia», nota interna, nessun «Copia» con prezzo o riporto');
+
+// ---------- 4. Telefono.
+await page.setViewportSize({ width: 390, height: 844 });
+await openTs();
+await cellOf(draftOf()).nth(1).scrollIntoViewIfNeeded();
+assert.deepEqual(await texts(cellOf(draftOf()).nth(1)), ['40 CRT a 3,20 € + 50 CRT a 3,40 €']);
+await draftOf().locator('[data-sezione="righe"]').screenshot({ path: `${out}/g4-390-scheda-prezzo.png` });
+await typography('.ts-modal', 'finestra TeamSystem 390');
+log('390×844: prezzo leggibile, testo nero 400, niente scorrimento orizzontale');
+await page.setViewportSize({ width: 1440, height: 900 });
+
+assert.deepEqual(errors, [], 'nessun errore nella console');
+await browser.close();
+log('prezzo-ts: tutto a posto');

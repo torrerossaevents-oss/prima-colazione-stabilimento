@@ -112,7 +112,7 @@ function RigheTable({ s, daCambiare }: { s: SchedaSezione; daCambiare: Set<strin
           {c.fonte === 'teamsystem' || (c.fonte === 'controlla' && !v)
             ? <span className="ts-auto-cell">da TeamSystem</span>
             : c.fonte === 'controlla'
-            ? <span className="ts-cell ts-cell-controlla">{v}</span>
+            ? <span className="ts-cell ts-cell-controlla">{v.split(' + ').map((t, j) => <span key={j} className="ts-price-part">{j ? '+ ' : ''}{t}</span>)}</span>
             : <span className="ts-cell">{v || '—'}{c.voce !== 'descrizione' && r.copie[k] ? <CopyButton text={r.copie[k]} label={`${labelOf(c.campo)}, riga ${i + 1}`} className="ts-copy-icon" iconOnly/> : null}{c.voce === 'lotto' && daCambiare.has(r.lotId) ? <span className="ts-tag ts-tag-warn">da cambiare</span> : null}</span>}
         </td>; })}
         <td className="ts-col-copia"><CopyButton text={cols.map(k => r.copie[k]).join('\t')} label={`riga ${i + 1}`}>Copia la riga</CopyButton></td>

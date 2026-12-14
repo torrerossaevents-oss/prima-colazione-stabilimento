@@ -2477,7 +2477,8 @@ body:has(.loads-draftbar) .toast { bottom: 120px; }
 .ts-rows th, .ts-rows td { padding: 8px 10px; }
 .ts-rows .ts-cell { white-space: nowrap; }
 .ts-rows .ts-col-descrizione .ts-cell { min-width: 150px; white-space: normal; }
-.ts-rows .ts-col-prezzo .ts-cell { min-width: 90px; white-space: normal; }
+.ts-rows .ts-col-prezzo .ts-cell { flex-direction: column; align-items: flex-start; gap: 0; }
+.ts-price-part { white-space: nowrap; }
 /* Campi che propone TeamSystem (Data, Peso): solo l'aiuto, niente da scrivere qui. */
 .ts-row-teamsystem .ts-row-help { flex: 1 1 220px; }
 /* Mancanze: ognuna porta dove si sistema; nessuna ferma la copia. */
