@@ -45,7 +45,7 @@ export function acquireLock(dataDir) {
 }
 
 export class BridgeService {
-  constructor({ config, token, access = null, dataDir, plc, now = Date.now, fetchImpl = globalThis.fetch, echo = false, labelSender }) {
+  constructor({ config, token, access = null, dataDir, plc, now = Date.now, fetchImpl = globalThis.fetch, echo = false, labelSender, monoNow }) {
     this.config = config;
     this.plc = plc;
     this.now = now;
@@ -64,7 +64,8 @@ export class BridgeService {
       retry: config.retry, now, fetchImpl, log: (level, message) => this.log(level, message),
     });
     // Etichettatrice: modulo separato, il ciclo non aspetta mai la stampa (core/printer.mjs).
-    this.printer = new LabelPrinter({ config: config.printer ?? { mode: 'spenta' }, dataDir, store: this.store, log: (level, message) => this.log(level, message), now, ...(labelSender ? { sender: labelSender } : {}) });
+    // monoNow (G4): orologio che non torna indietro per i tempi di «Ultima etichetta» (predefinito performance.now).
+    this.printer = new LabelPrinter({ config: config.printer ?? { mode: 'spenta' }, dataDir, store: this.store, log: (level, message) => this.log(level, message), now, ...(labelSender ? { sender: labelSender } : {}), ...(monoNow ? { mono: monoNow } : {}) });
     this.counter = this.store.getState('counter');
     this.closeRef = this.store.getState('closeRef');
     this.pendingClose = null;
@@ -93,6 +94,9 @@ export class BridgeService {
     const tag = this.config.mode === 'simulazione' ? 'SIMULAZIONE' : 'IMPIANTO';
     if (this.config.printer?.error) this.log('ALLARME', `Blocco printer di ponte.local.json non valido: ${this.config.printer.error} La stampa delle etichette resta spenta; il conteggio funziona.`);
     this.log('INFO', `Avvio servizio ponte ${BRIDGE_VERSION} — modalità ${tag}, linea ${this.config.line}. Scritture sul PLC: ${this.config.plc.writesEnabled ? 'abilitate' : 'disabilitate'}. Etichettatrice: ${this.config.printer?.mode ?? 'spenta'}.`);
+    // «Ultima etichetta» (G4): chiave printer.lastLabelStop. Un valore sbagliato vale spenta e non spegne la stampa.
+    if (this.config.printer?.warning) this.log('AVVISO', this.config.printer.warning);
+    if (this.config.printer?.lastLabelStop === true) this.log('INFO', `«Ultima etichetta» accesa (printer.lastLabelStop): pausa e ripresa della Zebra${this.printer.haltCapable() ? '' : ', ma senza modalità automatica e coda configurata nessun comando parte'}.`);
     const session = this.store.openSession();
     const queue = this.store.counts()['in-coda'];
     if (this.counter || session || queue) {
@@ -196,7 +200,7 @@ export class BridgeService {
     const remote = result.activeSession;
     this.remoteSessionId = remote?.id ?? null;
     // L'etichetta parte anche se il LOGO! non si legge: la stampa non dipende dal conteggio.
-    this.printer.offer(remote, result.serverTime);
+    this.printer.offer(remote, result.serverTime, result.labelStop ?? null);
     const local = this.store.openSession();
     if (local && remote?.id !== local.id) {
       this.store.stopFollowing(local.id, 'lavorazione-non-attiva-sul-gestionale');
@@ -310,6 +314,8 @@ export class BridgeService {
         queueLength: this.store.counts()['in-coda'],
         session: session ? { id: session.id, cartons: partialOf(this.counter, this.modulo) } : null,
         ...(this.printer.config.mode !== 'spenta' ? { printer: this.printer.status() } : {}),
+        // G4: capability solo con la chiave printer.lastLabelStop accesa, la modalità automatica e la coda configurata.
+        ...(this.printer.haltCapable() ? { capabilities: ['labelStop'] } : {}),
       }, at);
       if (await this.transmitter.sendHeartbeat()) this.lastHeartbeatSentAt = at;
     }
@@ -333,7 +339,7 @@ export class BridgeService {
       lavorazione: session ? { id: session.id, stato: session.status, baseline: session.baseline,
         cartoni: partialOf(this.counter, this.modulo), anomalie: session.anomalies } : null,
       chiusuraInAttesa: this.pendingClose,
-      etichettatrice: this.printer.config.mode === 'spenta' ? { modalita: 'spenta' } : (() => { const st = this.printer.status(); return { modalita: st.mode, stato: st.state, messaggio: st.message, modelli: st.templates, ultima: st.lastJob, etichettaFermaInCoda: st.queueSuspect, etichettaForseInRitardo: st.lateWarning }; })(),
+      etichettatrice: this.printer.config.mode === 'spenta' ? { modalita: 'spenta' } : (() => { const st = this.printer.status(); return { modalita: st.mode, stato: st.state, messaggio: st.message, modelli: st.templates, ultima: st.lastJob, etichettaFermaInCoda: st.queueSuspect, etichettaForseInRitardo: st.lateWarning, pausaUltimaEtichetta: st.halt }; })(),
       coda: this.store.counts(),
       ultimoHeartbeatInviato: this.lastHeartbeatSentAt,
     };

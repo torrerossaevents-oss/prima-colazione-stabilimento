@@ -151,3 +151,12 @@ test('1.4.6: STATO-PONTE in modalità spenta non dice «nessuna»; righe sulle l
   assert.match(run({ gestionale: { raggiungibile: false, lavorazioneAttiva: null } }), /non lette \(gestionale non raggiungibile\): PROVA-ETICHETTA non parte\./);
   assert.match(run({ gestionale: { raggiungibile: true } }), /non lette \(mai lette o token di un’altra linea: vedere ponte\.log\): PROVA-ETICHETTA non parte\./);
 });
+
+test('G4-3: STATO-PONTE mostra la pausa della Zebra di «Ultima etichetta» solo se c’è', async t => {
+  const run = await statoPonte(t);
+  const e = { modalita: 'automatica', stato: 'pronta', ultima: null };
+  assert.doesNotMatch(run({ etichettatrice: { ...e, pausaUltimaEtichetta: null } }), /Pausa della Zebra/);
+  const out = run({ etichettatrice: { ...e, pausaUltimaEtichetta: { stopId: 'S1:u1', sessionId: 'S1', state: 'in-pausa', cause: null, at: '2026-12-14T16:00:00.000Z', pausedSince: '2026-12-14T16:00:00.000Z', message: 'Comando di pausa uscito dalla coda di Windows.' } } });
+  assert.match(out, /Pausa della Zebra \(«Ultima etichetta» S1:u1\): in-pausa, comando di pausa dalle 2026-12-14T16:00:00\.000Z \(ora UTC\) — Comando di pausa uscito dalla coda di Windows\./);
+  assert.match(out, /Ultima etichetta: nessuna\./, 'la riga dell’ultima etichetta resta com’era');
+});

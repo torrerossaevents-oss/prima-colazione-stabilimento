@@ -1,0 +1,413 @@
+/**
+ * «Ultima etichetta» nel ponte di prova (G4-3, core/halt.mjs chiamato da core/printer.mjs): pausa (~PP) e ripresa (~PS)
+ * della Zebra, tabella degli stati del contratto (docs/CONTRATTO-PONTE-SERVER.md, «G4: labelStop e printer.halt»).
+ * LabelPrinter vero con un invio FINTO (nessuna stampante, nessun PowerShell), orologi finti, modello PROVA inventato.
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
+import { LabelPrinter, powershellArgs } from '../core/printer.mjs';
+import { HALT_CAUSES, HALT_COMMANDS, HALT_STATES, RESUME_TRY_MS, commandOutcome } from '../core/halt.mjs';
+import { validatePrinter } from '../core/config.mjs';
+
+const TEMPLATE = '^XA\r\n^PW1181\r\n^LL945\r\n^FT1100,900^A0I,60,60^FH\\^CI28^FDCORNETTO PROVA^FS^CI27\r\n^SLS,5^SO2,0,0,1,0,0,0\r\n^FT1023,180^A0I,48,48^FC%,{,#^FH\\^CI28^FD{d/{m/{Y^FS^CI27\r\n^FT1023,111^A0I,48,48^FH\\^CI28^FD260414^FS^CI27\r\n^FT1180,54^A0I,48,48^FH\\^CI28^FDIDENT.^FS^CI27\r\n^FT1056,54^A0I,48,48^FH\\^CI28^FD63/1^FS^CI27\r\n^PQ1,0,1,Y^XZ\r\n';
+const SHA = createHash('sha256').update(Buffer.from(TEMPLATE, 'utf8')).digest('hex');
+const PS1 = readFileSync(new URL('../stampa-raw.ps1', import.meta.url), 'latin1');
+const T0 = Date.parse('2026-12-14T09:00:00.000Z');
+const iso = ms => new Date(ms).toISOString();
+const INVIATA = { ok: true, message: 'INVIATA 900 byte, uscita dalla coda in 1 s (stati: Printing)' };
+const RIFIUTATA = { ok: false, message: 'RIFIUTATA: Stampante non pronta (stato Paused): etichetta non inviata.' };
+const INCERTO = { ok: false, message: 'ERRORE: ESITO INCERTO: etichetta uscita dalla coda dopo stati di errore o letture non riuscite (stati: Error): controllare se e\' stampata prima di ristamparla.' };
+const NON_RAGG = { ok: false, message: 'ERRORE: NON RAGGIUNGIBILE: etichetta rimasta nella coda di Windows per 15 s (Zebra spenta o non raggiungibile): tolta dalla coda, NON stampata (stati: Spooling).' };
+
+/** Archivio di stato finto, come BridgeStore.getState/setState (copia JSON): lo stesso oggetto vale per il «riavvio». */
+function memoryStore() {
+  const map = new Map();
+  return { map, getState: k => map.has(k) ? JSON.parse(map.get(k)) : null, setState: (k, v) => { map.set(k, JSON.stringify(v)); } };
+}
+
+/**
+ * Banco di prova: printer con la chiave accesa (salvo key), invio finto che registra «Invia S:n» e «Comando Pausa/Ripresa».
+ * reply(call) decide la risposta; hold(name) rende la prossima risposta di quel tipo pendente finché non si chiama release.
+ */
+function bench(t, { key = true, mode = 'automatica', store = memoryStore(), dir } = {}) {
+  // key 'assente' = chiave non scritta nel blocco printer.
+  const dataDir = dir ?? mkdtempSync(join(tmpdir(), 'ponte-pausa-test-'));
+  if (!dir) {
+    writeFileSync(join(dataDir, 'PROVA__CORNETTO.zpl'), TEMPLATE, 'utf8');
+    t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  }
+  const clock = { t: T0, m: 1_000 };
+  const calls = []; const logs = [];
+  const replies = { Invia: [], Comando: [] }; const holds = {};
+  const sender = async ({ action, file, command }) => {
+    if (action === 'Stato') return { ok: true, message: 'PRONTA' };
+    const name = action === 'Invia' ? `Invia ${basename(file, '.zpl').replace('_', ':')}` : `Comando ${command}`;
+    calls.push(name);
+    const held = holds[action];
+    if (held) { delete holds[action]; return held.promise; }
+    const r = replies[action].shift();
+    if (r instanceof Error) throw r;
+    return r ?? INVIATA;
+  };
+  const make = () => new LabelPrinter({ config: { mode, templatesDir: dataDir, queue: 'TERMICO PROVA', statusEveryMs: 3_600_000, sendTimeoutMs: 5000, queueWaitMs: 15_000, ...(key === 'assente' ? {} : { lastLabelStop: key }) },
+    dataDir, store, log: (level, message) => logs.push(`${level} ${message}`), now: () => clock.t, mono: () => clock.m, sender });
+  const b = {
+    p: make(), clock, calls, logs, store, dataDir, replies,
+    restart() { b.p.stop(); b.p = make(); return b.p; },
+    hold(action) { let release; const promise = new Promise(r => { release = r; }); holds[action] = { promise }; return value => release(value ?? INVIATA); },
+    async settle() { for (let i = 0; i < 200 && (b.p.busy || b.p.checking || b.p.queue.length); i++) { await b.p.idle; await new Promise(r => setImmediate(r)); } await new Promise(r => setImmediate(r)); },
+    async read(session, stop) { b.p.offer(session, iso(clock.t), stop); await b.settle(); },
+    /** Attende (tempo vero, al massimo 2 s) che l'invio finto abbia ricevuto n chiamate: composizione e file sono asincroni. */
+    async calledTimes(n) { for (let i = 0; i < 400 && calls.length < n; i++) await new Promise(r => setTimeout(r, 5)); assert.ok(calls.length >= n, `attese ${n} chiamate, ${calls.length}`); },
+    halt: () => b.p.status().halt,
+  };
+  return b;
+}
+const label = job => ({ templateId: 'prova', status: 'ok', zplFile: 'PROVA__CORNETTO.zpl', zplSha256: SHA, lotText: '261214', expiryText: '14/12/2027', ident: job?.ident ?? '1/A', auto: true, job });
+const job = (sid, n, ident = `${n}/${sid}`, ttl = 600_000) => ({ id: `${sid}:${n}`, kind: n === 1 ? 'avvio' : 'ident', at: iso(T0), notAfter: iso(T0 + ttl), ident });
+const session = (sid, j) => ({ id: sid, productCode: `PROVA-${sid}`, source: 'device', label: label(j) });
+const stopOf = (sid, extra = {}) => ({ id: `${sid}:u1`, sessionId: sid, at: iso(T0), notAfter: iso(T0 + 120_000), cancelled: false, next: null, ...extra });
+const alarms = b => b.logs.filter(l => l.startsWith('ALLARME'));
+
+test('elenchi chiusi uguali al contratto; solo due comandi, byte costruiti da stampa-raw.ps1', () => {
+  assert.deepEqual(HALT_STATES, ['in-corso', 'in-pausa', 'non-eseguita', 'incerta', 'ripresa', 'annullata', 'ripresa-mancata', 'ferma-a-mano', 'superata']);
+  assert.deepEqual(HALT_CAUSES, ['etichetta-non-partita', 'ripresa-non-riuscita', 'senza-invio', 'etichetta-partita', 'ripresa-inviata', 'senza-comando']);
+  assert.deepEqual(HALT_COMMANDS, { Pausa: '~PP', Ripresa: '~PS' });
+  assert.equal(RESUME_TRY_MS, 60_000);
+  // Il ponte passa solo il nome del comando: i byte sono nello script, e solo quei due.
+  assert.ok(PS1.includes("$ByteDelComando = @{ 'Pausa' = '~PP'; 'Ripresa' = '~PS' }"));
+  assert.ok(PS1.includes("[ValidateSet('Pausa', 'Ripresa')][string]$Comando"));
+  assert.ok(PS1.includes("if ($File) { throw 'Con -Azione Comando non si indica -File: comando non inviato.' }"));
+  assert.doesNotMatch(PS1, /\^JUS'|~JU|~SD/, 'mai il blocco delle impostazioni nello script');
+  // L'azione Invia rifiuta ancora i «~» nei file (riga identica al ponte 1.4.6).
+  assert.ok(PS1.includes("  if ($text.Contains('~') -or $text -match '\\^(CC|CT|CD|JU|JS|DF|XF|DG|MT|MN|PR|LT|LH)') { throw 'Comando non ammesso nel file: invio rifiutato.' }"));
+  assert.deepEqual(['inviata', 'rifiutata', 'non-raggiungibile', 'incerta', 'incerta'].map(String), [INVIATA, RIFIUTATA, NON_RAGG, INCERTO, { ok: false, message: 'ERRORE: NON RAGGIUNGIBILE: CODA BLOCCATA: etichetta non tolta' }].map(commandOutcome));
+});
+
+test('powershellArgs: con Comando solo Pausa o Ripresa e mai -File; un nome fuori elenco non parte', () => {
+  for (const command of ['Pausa', 'Ripresa']) {
+    const args = powershellArgs({ action: 'Comando', queue: 'TERMICO PROVA', file: 'C:/x/etichetta.zpl', waitMs: 15_000, command });
+    const after = args.slice(args.indexOf('-Azione'));
+    assert.deepEqual(after, ['-Azione', 'Comando', '-Coda', 'TERMICO PROVA', '-Comando', command, '-AttesaSecondi', '15']);
+    assert.ok(!after.includes('-File'), 'mai -File con Comando');
+  }
+  for (const command of ['~PP', 'Stato', undefined, 'pausa ; calc']) assert.throws(() => powershellArgs({ action: 'Comando', queue: 'TERMICO PROVA', command }), /non ammesso/);
+  const invia = powershellArgs({ action: 'Invia', queue: 'TERMICO PROVA', file: 'C:/x/e.zpl', waitMs: 15_000, command: 'Pausa' });
+  assert.ok(!invia.includes('-Comando'), 'con Invia nessun comando');
+});
+
+test('chiave: predefinita spenta; non booleana = spenta con AVVISO, la stampa resta accesa', () => {
+  const base = { mode: 'automatica', templatesDir: 'C:/x', queue: 'TERMICO PROVA' };
+  assert.equal(validatePrinter(base).lastLabelStop, false);
+  assert.equal(validatePrinter({ ...base, lastLabelStop: true }).lastLabelStop, true);
+  for (const value of ['true', 1, 'si', null, {}]) {
+    const p = validatePrinter({ ...base, lastLabelStop: value });
+    assert.deepEqual([p.mode, p.lastLabelStop], ['automatica', false], String(value));
+    assert.match(p.warning, /printer\.lastLabelStop non è true o false/);
+  }
+  assert.equal(validatePrinter({ ...base, lastLabelStop: false }).warning, undefined);
+  assert.deepEqual(validatePrinter({ mode: 'spenta', lastLabelStop: 'si' }).mode, 'spenta');
+});
+
+test('chiave spenta: nessun comando, nessuna capability, halt null; con la chiave capability solo in automatica con la coda', async t => {
+  for (const key of [false, 'assente']) {
+    const b = bench(t, { key });
+    await b.read(session('A', job('A', 1)), null);
+    await b.read(session('A', null), stopOf('A'));
+    await b.read(session('B', job('B', 1)), stopOf('A', { next: { sessionId: 'B', source: 'device' } }));
+    assert.deepEqual(b.calls, ['Invia A:1', 'Invia B:1'], 'invii come il ponte 1.4.6, nessun comando');
+    assert.equal(b.halt(), null); assert.ok('halt' in b.p.status(), 'printer.halt sempre presente');
+    assert.equal(b.p.haltCapable(), false);
+  }
+  assert.equal(bench(t).p.haltCapable(), true);
+  assert.equal(bench(t, { mode: 'anteprima' }).p.haltCapable(), false);
+});
+
+test('stop di A con A attiva: ~PP; in-corso (senza segno) poi in-pausa con pausedSince in ora del server', async t => {
+  const b = bench(t);
+  await b.read(session('A', job('A', 1)), null);
+  b.clock.t += 5_000;
+  b.p.offer(session('A', null), iso(b.clock.t + 3_000), stopOf('A')); // ora del gestionale 3 s avanti
+  // Il ~PP parte subito (coda vuota): in-corso, segno messo prima dell'invio, pausedSince ancora null.
+  const before = b.halt();
+  assert.deepEqual([before.state, before.pausedSince, b.store.getState('labelHalt').mark, b.store.getState('labelHalt').inFlight], ['in-corso', null, true, 'Pausa']);
+  await b.settle();
+  const h = b.halt();
+  assert.deepEqual(Object.keys(h), ['stopId', 'sessionId', 'state', 'cause', 'at', 'pausedSince', 'message']);
+  assert.deepEqual([h.stopId, h.sessionId, h.state, h.cause], ['A:u1', 'A', 'in-pausa', null]);
+  assert.equal(h.pausedSince, iso(b.clock.t + 3_000)); assert.equal(b.store.getState('labelHalt').mark, true);
+  assert.deepEqual(b.calls, ['Invia A:1', 'Comando Pausa']);
+  await b.read(session('A', null), stopOf('A'));
+  assert.equal(b.calls.length, 2, 'stesso stop letto di nuovo: nessun secondo ~PP');
+});
+
+test('stop di A e B attiva nella stessa lettura: ~PP, etichetta di B, ~PS; un secondo invio di B non manda un altro ~PS', async t => {
+  const b = bench(t);
+  await b.read(session('A', job('A', 1)), null);
+  await b.read(session('B', job('B', 1)), stopOf('A', { next: { sessionId: 'B', source: 'device' } }));
+  assert.deepEqual(b.calls, ['Invia A:1', 'Comando Pausa', 'Invia B:1', 'Comando Ripresa']);
+  const h = b.halt();
+  assert.deepEqual([h.state, h.cause, h.pausedSince, b.store.getState('labelHalt').mark], ['ripresa', null, null, false]);
+  await b.read(session('B', job('B', 2)), stopOf('A', { next: { sessionId: 'B', source: 'device' } }));
+  assert.deepEqual(b.calls.slice(4), ['Invia B:2'], 'segno cancellato: nessun altro ~PS');
+});
+
+test('etichetta di B già «inviata» (stato del ponte costruito): superata, nessun comando; viene prima della scadenza', async t => {
+  for (const expired of [false, true]) {
+    const store = memoryStore();
+    // Ponte appena aggiornato: l'etichetta di B nei fatti solo come ultima etichetta salvata dal ponte di prima.
+    store.setState('labelLastJob', { id: 'B:1', at: iso(T0), result: 'inviata', message: null, lotText: '261214', ident: '1/B' });
+    store.setState('labelJobsDone', ['B:1']);
+    const b = bench(t, { store });
+    await b.read(session('B', job('B', 1)), stopOf('A', expired ? { notAfter: iso(T0 - 1) } : {}));
+    assert.deepEqual(b.calls, [], expired ? 'scaduto ma B già inviata' : 'non scaduto');
+    assert.equal(b.halt().state, 'superata');
+    assert.equal(b.store.getState('labelHalt').mark, false);
+  }
+});
+
+test('stop scaduto: non-eseguita con ALLARME e nessun comando, anche con B attiva; poi B inviata = ferma-a-mano (etichetta-partita)', async t => {
+  const b = bench(t);
+  await b.read(session('A', null), stopOf('A', { notAfter: iso(T0 - 1_000) }));
+  assert.equal(b.halt().state, 'non-eseguita'); assert.deepEqual(b.calls, []);
+  assert.match(alarms(b).join('\n'), /A:u1 non eseguita: richiesta letta dopo la scadenza/);
+  const c = bench(t);
+  await c.read(session('B', job('B', 1)), stopOf('A', { notAfter: iso(T0 - 1_000) }));
+  assert.deepEqual(c.calls, ['Invia B:1'], 'nessun comando, l’etichetta di B parte come sempre');
+  assert.deepEqual([c.halt().state, c.halt().cause], ['ferma-a-mano', 'etichetta-partita']);
+});
+
+test('ricontrollo prima del ~PP: stop durante un invio = ~PP dopo l’invio; B avviata mentre il ~PP è in coda = ~PP, B, ~PS; etichetta di A in attesa scartata', async t => {
+  const b = bench(t);
+  const releaseA1 = b.hold('Invia');
+  b.p.offer(session('A', job('A', 1)), iso(T0), null);
+  await b.calledTimes(1);
+  b.p.offer(session('A', job('A', 2)), iso(T0), null); // IDENT. nuovo di A, in attesa dietro l'invio lento
+  b.p.offer(session('A', null), iso(T0), stopOf('A'));
+  assert.deepEqual(b.p.queue.map(q => q.command ?? q.job.id), ['Pausa'], 'etichetta A:2 in attesa scartata prima del ~PP');
+  b.p.offer(session('B', job('B', 1)), iso(T0), stopOf('A', { next: { sessionId: 'B', source: 'device' } }));
+  assert.equal(b.halt().state, 'in-corso');
+  releaseA1(); await b.settle();
+  assert.deepEqual(b.calls, ['Invia A:1', 'Comando Pausa', 'Invia B:1', 'Comando Ripresa']);
+  assert.equal(b.halt().state, 'ripresa');
+  assert.match(b.logs.join('\n'), /Etichetta A:2 in attesa scartata/);
+});
+
+test('ricontrollo prima del ~PP: etichetta di B già uscita prima del suo turno = superata, nessun comando', async t => {
+  const b = bench(t);
+  const releaseA1 = b.hold('Invia');
+  b.p.offer(session('A', job('A', 1)), iso(T0), null);
+  await b.calledTimes(1);
+  b.p.offer(session('B', job('B', 1)), iso(T0), null);   // B in coda prima di vedere lo stop
+  b.p.offer(session('B', job('B', 1)), iso(T0), stopOf('A', { next: { sessionId: 'B', source: 'device' } }));
+  releaseA1(); await b.settle();
+  assert.deepEqual(b.calls, ['Invia A:1', 'Invia B:1']);
+  assert.deepEqual([b.halt().state, b.store.getState('labelHalt').mark], ['superata', false]);
+});
+
+test('esito del ~PP: NON RAGGIUNGIBILE o RIFIUTATA = non-eseguita senza segno; ESITO INCERTO = incerta con segno, poi ripresa come in-pausa', async t => {
+  for (const reply of [NON_RAGG, RIFIUTATA]) {
+    const b = bench(t);
+    b.replies.Comando.push(reply);
+    await b.read(session('A', null), stopOf('A'));
+    assert.deepEqual([b.halt().state, b.halt().pausedSince, b.store.getState('labelHalt').mark], ['non-eseguita', null, false]);
+    await b.read(session('B', job('B', 1)), stopOf('A', { next: { sessionId: 'B', source: 'device' } }));
+    assert.deepEqual(b.calls, ['Comando Pausa', 'Invia B:1'], 'nessun ~PS senza segno');
+    assert.deepEqual([b.halt().state, b.halt().cause], ['ferma-a-mano', 'etichetta-partita']);
+  }
+  const b = bench(t);
+  b.replies.Comando.push(INCERTO);
+  await b.read(session('A', null), stopOf('A'));
+  assert.deepEqual([b.halt().state, b.store.getState('labelHalt').mark], ['incerta', true]);
+  assert.ok(b.halt().pausedSince, 'pausedSince anche con esito incerto');
+  await b.read(session('B', job('B', 1)), stopOf('A', { next: { sessionId: 'B', source: 'device' } }));
+  assert.deepEqual(b.calls, ['Comando Pausa', 'Invia B:1', 'Comando Ripresa']);
+  assert.equal(b.halt().state, 'ripresa');
+});
+
+test('ripresa: ~PS al primo «inviata» dopo dei RIFIUTATA (un solo ~PS); ~PS non riuscito = ripresa-mancata (ripresa-non-riuscita)', async t => {
+  const b = bench(t);
+  await b.read(session('A', null), stopOf('A'));
+  b.replies.Invia.push(RIFIUTATA, RIFIUTATA);
+  const next = stopOf('A', { next: { sessionId: 'B', source: 'device' } });
+  for (let i = 0; i < 3; i++) { b.clock.m += 10_000; await b.read(session('B', job('B', 1)), next); if (i < 2) assert.equal(b.halt().state, 'in-pausa', 'mentre si riprova resta in pausa'); }
+  assert.deepEqual(b.calls, ['Comando Pausa', 'Invia B:1', 'Invia B:1', 'Invia B:1', 'Comando Ripresa']);
+  assert.equal(b.halt().state, 'ripresa');
+  const c = bench(t);
+  await c.read(session('A', null), stopOf('A'));
+  c.replies.Comando.push(RIFIUTATA);
+  await c.read(session('B', job('B', 1)), next);
+  assert.deepEqual([c.halt().state, c.halt().cause, c.store.getState('labelHalt').mark], ['ripresa-mancata', 'ripresa-non-riuscita', false]);
+  await c.read(session('B', job('B', 2)), next);
+  assert.deepEqual(c.calls, ['Comando Pausa', 'Invia B:1', 'Comando Ripresa', 'Invia B:2'], 'nessun altro ~PS');
+});
+
+test('ripresa-mancata (etichetta-non-partita): esito incerto di B, oppure 60 s di tentativi (orologio mono, anche senza letture)', async t => {
+  const next = stopOf('A', { next: { sessionId: 'B', source: 'device' } });
+  const a = bench(t);
+  await a.read(session('A', null), stopOf('A'));
+  a.replies.Invia.push(INCERTO);
+  await a.read(session('B', job('B', 1)), next);
+  assert.deepEqual([a.halt().state, a.halt().cause], ['ripresa-mancata', 'etichetta-non-partita']);
+  assert.deepEqual(a.calls, ['Comando Pausa', 'Invia B:1']);
+  // 60 s di RIFIUTATA, con l'orologio del PC che torna indietro: conta l'orologio mono.
+  const b = bench(t);
+  await b.read(session('A', null), stopOf('A'));
+  b.replies.Invia.push(...Array(8).fill(RIFIUTATA));
+  for (let i = 0; i < 6; i++) { b.clock.m += 10_000; b.clock.t -= 60_000; await b.read(session('B', job('B', 1)), next); }
+  assert.equal(b.halt().state, 'in-pausa', '50 s: ancora in pausa');
+  b.clock.m += 10_001; await b.read(session('B', job('B', 1)), next);
+  assert.deepEqual([b.halt().state, b.halt().cause], ['ripresa-mancata', 'etichetta-non-partita']);
+  b.replies.Invia.length = 0;
+  await b.read(session('B', job('B', 1)), next);
+  assert.equal(b.calls.at(-1), 'Invia B:1', 'B riesce dopo'); assert.ok(!b.calls.includes('Comando Ripresa'), 'nessun ~PS più tardi');
+  // Gestionale giù dopo il primo rifiuto: decide tick().
+  const c = bench(t);
+  await c.read(session('A', null), stopOf('A'));
+  c.replies.Invia.push(RIFIUTATA);
+  await c.read(session('B', job('B', 1)), next);
+  c.clock.m += RESUME_TRY_MS - 1; c.p.tick(); await c.settle();
+  assert.equal(c.halt().state, 'in-pausa');
+  c.clock.m += 1; c.p.tick(); await c.settle();
+  assert.equal(c.halt().state, 'ripresa-mancata');
+});
+
+test('lavorazione dopo senza invio (manuale, oppure da contapezzi senza etichetta): ferma-a-mano (senza-invio), mai ~PS più tardi', async t => {
+  const a = bench(t);
+  await a.read(session('A', null), stopOf('A'));
+  await a.read(null, stopOf('A', { next: { sessionId: 'M', source: 'manual' } }));
+  assert.deepEqual([a.halt().state, a.halt().cause, a.store.getState('labelHalt').mark], ['ferma-a-mano', 'senza-invio', false]);
+  await a.read(session('C', job('C', 1)), stopOf('A', { next: { sessionId: 'M', source: 'manual' } }));
+  assert.deepEqual(a.calls, ['Comando Pausa', 'Invia C:1'], 'C con la stampa automatica più tardi: nessun ~PS');
+  const b = bench(t);
+  await b.read(session('A', null), stopOf('A'));
+  await b.read(session('B', null), stopOf('A', { next: { sessionId: 'B', source: 'device' } }));
+  assert.deepEqual([b.halt().state, b.halt().cause], ['ferma-a-mano', 'senza-invio']);
+  // Stop non eseguito e lavorazione dopo manuale: ferma-a-mano (E3, primo testo).
+  const c = bench(t);
+  await c.read(null, stopOf('A', { notAfter: iso(T0 - 1), next: { sessionId: 'M', source: 'manual' } }));
+  assert.deepEqual([c.halt().state, c.halt().cause], ['ferma-a-mano', 'senza-invio']);
+});
+
+test('Annulla: ~PP in coda tolto; ~PP in invio = si aspetta poi ~PS; con il segno ~PS (annullata, ripresa-inviata); non-eseguita senza comando', async t => {
+  // 1. ~PP ancora in coda (dietro un invio lento).
+  const a = bench(t);
+  const release = a.hold('Invia');
+  a.p.offer(session('A', job('A', 1)), iso(T0), null);
+  await a.calledTimes(1);
+  a.p.offer(session('A', null), iso(T0), stopOf('A'));
+  a.p.offer(session('A', null), iso(T0), stopOf('A', { cancelled: true }));
+  release(); await a.settle();
+  assert.deepEqual(a.calls, ['Invia A:1']);
+  assert.deepEqual([a.halt().state, a.halt().cause], ['annullata', 'senza-comando']);
+  // 2. ~PP in invio: si aspetta l'esito, poi ~PS.
+  const b = bench(t);
+  const releasePP = b.hold('Comando');
+  b.p.offer(session('A', null), iso(T0), stopOf('A'));
+  await b.calledTimes(1);
+  b.p.offer(session('A', null), iso(T0), stopOf('A', { cancelled: true }));
+  releasePP(); await b.settle();
+  assert.deepEqual(b.calls, ['Comando Pausa', 'Comando Ripresa']);
+  assert.deepEqual([b.halt().state, b.halt().cause, b.halt().pausedSince], ['annullata', 'ripresa-inviata', null]);
+  // 3. Con il segno, senza invio da fare: ~PS senza etichetta nuova.
+  const c = bench(t);
+  await c.read(session('A', null), stopOf('A'));
+  await c.read(session('A', null), stopOf('A', { cancelled: true }));
+  assert.deepEqual(c.calls, ['Comando Pausa', 'Comando Ripresa']);
+  assert.deepEqual([c.halt().state, c.halt().cause], ['annullata', 'ripresa-inviata']);
+  // 4. non-eseguita: annullata senza comando.
+  const d = bench(t);
+  await d.read(session('A', null), stopOf('A', { notAfter: iso(T0 - 1) }));
+  await d.read(session('A', null), stopOf('A', { notAfter: iso(T0 - 1), cancelled: true }));
+  assert.deepEqual(d.calls, []);
+  assert.deepEqual([d.halt().state, d.halt().cause], ['annullata', 'senza-comando']);
+  // ~PS di Annulla non riuscito: ripresa-mancata.
+  const e = bench(t);
+  await e.read(session('A', null), stopOf('A'));
+  e.replies.Comando.push(NON_RAGG);
+  await e.read(session('A', null), stopOf('A', { cancelled: true }));
+  assert.deepEqual([e.halt().state, e.halt().cause], ['ripresa-mancata', 'ripresa-non-riuscita']);
+});
+
+test('Annulla con l’invio «ident» nella stessa lettura: prima l’etichetta col nuovo IDENT., poi ~PS; invio non riuscito = ripresa-mancata', async t => {
+  const b = bench(t);
+  await b.read(session('A', job('A', 1)), null);
+  await b.read(session('A', null), stopOf('A'));
+  await b.read(session('A', job('A', 2, '2/A')), stopOf('A', { cancelled: true }));
+  assert.deepEqual(b.calls, ['Invia A:1', 'Comando Pausa', 'Invia A:2', 'Comando Ripresa']);
+  assert.deepEqual([b.halt().state, b.halt().cause], ['annullata', 'ripresa-inviata']);
+  const c = bench(t);
+  await c.read(session('A', null), stopOf('A'));
+  c.replies.Invia.push(NON_RAGG);
+  await c.read(session('A', job('A', 2, '2/A')), stopOf('A', { cancelled: true }));
+  assert.deepEqual(c.calls, ['Comando Pausa', 'Invia A:2']);
+  assert.deepEqual([c.halt().state, c.halt().cause], ['ripresa-mancata', 'etichetta-non-partita']);
+});
+
+test('decisione 3: stop già annullato quando il ponte lo vede per la prima volta = annullata (senza-comando), nessun comando', async t => {
+  const b = bench(t);
+  await b.read(session('A', null), stopOf('A', { cancelled: true }));
+  assert.deepEqual(b.calls, []);
+  assert.deepEqual([b.halt().stopId, b.halt().state, b.halt().cause], ['A:u1', 'annullata', 'senza-comando']);
+});
+
+test('memoria: riavvio in pausa = ALLARME «Zebra in pausa dal …», nessun secondo ~PP, ripresa con B; comando interrotto = incerta', async t => {
+  const b = bench(t);
+  await b.read(session('A', null), stopOf('A'));
+  b.restart();
+  assert.equal(b.halt().state, 'in-pausa');
+  assert.ok(alarms(b).some(l => /^ALLARME Zebra in pausa dal 14\/12\/2026 10:00 per "Ultima etichetta": riparte al primo invio di un altro prodotto\.$/.test(l)), alarms(b).join('\n'));
+  await b.read(session('A', null), stopOf('A'));
+  await b.read(session('B', job('B', 1)), stopOf('A', { next: { sessionId: 'B', source: 'device' } }));
+  assert.deepEqual(b.calls, ['Comando Pausa', 'Invia B:1', 'Comando Ripresa'], 'un solo ~PP anche dopo il riavvio');
+  // ~PP interrotto dalla chiusura del ponte.
+  const c = bench(t);
+  c.hold('Comando');
+  c.p.offer(session('A', null), iso(T0), stopOf('A'));
+  await c.calledTimes(1);
+  c.restart();
+  assert.deepEqual([c.halt().state, c.store.getState('labelHalt').mark], ['incerta', true]);
+  assert.ok(c.halt().pausedSince);
+  assert.match(alarms(c).join('\n'), /comando di pausa interrotto dalla chiusura del ponte/);
+  await c.read(session('A', null), stopOf('A'));
+  assert.deepEqual(c.calls, ['Comando Pausa'], 'nessun secondo ~PP');
+  // ~PS interrotto: ripresa-mancata (ripresa-non-riuscita), mai un secondo ~PS.
+  const d = bench(t);
+  await d.read(session('A', null), stopOf('A'));
+  d.hold('Comando');
+  d.p.offer(session('B', job('B', 1)), iso(T0), stopOf('A', { next: { sessionId: 'B', source: 'device' } }));
+  await d.calledTimes(3);
+  d.restart();
+  assert.deepEqual([d.halt().state, d.halt().cause], ['ripresa-mancata', 'ripresa-non-riuscita']);
+  await d.read(session('B', job('B', 2)), stopOf('A', { next: { sessionId: 'B', source: 'device' } }));
+  assert.deepEqual(d.calls, ['Comando Pausa', 'Invia B:1', 'Comando Ripresa', 'Invia B:2']);
+});
+
+test('~PS dovuto ma perso con l’arresto (drain): rimesso in coda in testa alla prima lettura dopo il riavvio', async t => {
+  const b = bench(t);
+  await b.read(session('A', null), stopOf('A'));
+  // Stato salvato come dopo un arresto tra l'esito di B e la partenza del ~PS.
+  const h = b.store.getState('labelHalt');
+  b.store.setState('labelHalt', { ...h, owed: 'Ripresa' });
+  b.store.setState('labelSentSessions', ['B']);
+  b.restart();
+  assert.equal(b.halt().state, 'in-pausa');
+  await b.read(session('B', job('B', 1)), stopOf('A', { next: { sessionId: 'B', source: 'device' } }));
+  assert.deepEqual(b.calls, ['Comando Pausa', 'Comando Ripresa', 'Invia B:1'], '~PS rimesso in coda prima di altro');
+  assert.equal(b.halt().state, 'ripresa');
+});
+
+test('un errore della pausa non ferma l’invio dell’etichetta (e non lancia nel ciclo)', async t => {
+  const b = bench(t);
+  const original = b.store.setState;
+  b.store.setState = (k, v) => { if (k === 'labelHalt') throw new Error('disco PROVA pieno'); return original(k, v); };
+  assert.doesNotThrow(() => b.p.offer(session('B', job('B', 1)), iso(T0), stopOf('A')));
+  await b.settle();
+  assert.deepEqual(b.calls, ['Invia B:1']);
+  assert.match(b.logs.join('\n'), /ERRORE «Ultima etichetta»: disco PROVA pieno/);
+  assert.doesNotThrow(() => b.p.tick());
+});
