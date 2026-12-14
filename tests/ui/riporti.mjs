@@ -9,7 +9,8 @@
  * 4. Scheda TeamSystem di B: la nota interna «Riporto dall'ordine …» c'è, ma nessun «Copia» la contiene.
  * 5. «Annulla» con motivo dall'elenco: il riporto sparisce e resta nello storico.
  * 6. Laboratorio: niente elenco e niente righe dei riporti nelle schede.
- * 7. A 1440 e a 390×844: testo nero peso 400, pulsanti e scelte dei riporti di almeno 44 px, niente scorrimento orizzontale.
+ * 7. A 1440 e a 390×844: testo nero peso 400, pulsanti e scelte dei riporti di almeno 44 px, niente scorrimento orizzontale;
+ *    a 390 l'errore della finestra (motivo di soli spazi) torna in vista dopo «Conferma e prenota» (collaudo F16).
  * Uso: gestionale di prova acceso (strumenti/locale.sh), poi: node tests/ui/riporti.mjs http://127.0.0.1:5208 [cartella foto]
  * La cartella delle foto deve stare fuori dal repository.
  */
@@ -257,6 +258,27 @@ await typography('.modal', 'nuovo ordine 390');
 await tall('.carry-box', 'riquadro 390');
 await page.screenshot({ path: `${out}/riporti-390-nuovo-ordine.png`, fullPage: false });
 log('390×844: elenco e riquadro senza scorrimento, pulsanti di almeno 44 px');
+// Collaudo F16: a telefono l'errore della finestra sta in cima; dopo «Conferma e prenota» (in fondo) deve tornare in vista.
+await orderDialog().locator('.order-row select').first().selectOption(py.id);
+await orderDialog().locator('.order-row input[type=number]').first().fill('5');
+await orderDialog().locator('.carry-box').getByText('Togli e annulla').click();
+await orderDialog().getByLabel('Perché lo togli?').first().fill('   ');
+{ const wait = orderDialog().getByText(/^Aspetta tutto \(/).first(); if (await wait.count()) await wait.click(); }
+const scroller = orderDialog().locator('form > .panel-body');
+const waitingBefore = ((await stateOf()).carryovers ?? []).length;
+for (const round of [1, 2]) {
+  await scroller.evaluate(x => { x.scrollTop = x.scrollHeight; });
+  await orderDialog().getByRole('button', { name: 'Conferma e prenota' }).click();
+  const alert = orderDialog().locator('.alert-error');
+  await alert.waitFor({ timeout: 8000 }).catch(async e => { await page.screenshot({ path: `${out}/riporti-390-errore-mancante.png` }); throw e; });
+  await page.waitForFunction(() => { const a = document.querySelector('.modal .alert-error')?.getBoundingClientRect(); const b = document.querySelector('.modal form > .panel-body')?.getBoundingClientRect(); return a && b && a.top >= b.top - 1 && a.bottom <= b.bottom + 1; }, undefined, { timeout: 5000 }).catch(() => undefined);
+  const [a, v] = [await alert.boundingBox(), await scroller.boundingBox()];
+  assert.ok(a && v && a.y >= v.y - 1 && a.y + a.height <= v.y + v.height + 1, `390: errore della finestra in vista dopo «Conferma» (tocco ${round}): ${JSON.stringify(a)} in ${JSON.stringify(v)}`);
+  assert.match(await alert.innerText(), /Scrivi perché togli il riporto/);
+}
+assert.equal(((await stateOf()).carryovers ?? []).length, waitingBefore, '390: con il motivo di soli spazi non si salva');
+await page.screenshot({ path: `${out}/riporti-390-errore-in-vista.png`, fullPage: false });
+log('390×844: errore «Scrivi perché togli il riporto» in vista dopo «Conferma e prenota», anche al secondo tocco');
 
 assert.deepEqual(errors, [], 'nessun errore nella console');
 await browser.close();
