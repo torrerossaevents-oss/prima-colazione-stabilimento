@@ -7,7 +7,7 @@
 import { DOC_KIND_NAMES, activeOrder, nextShipmentNumber, openOrderLines, orderSheetCode, orderShipments, type CustomerRef, type DocKind, type Order, type State } from './domain.ts';
 import { groupPalletPlan, itemsOfOrder } from './pallet-config.ts';
 import { cartonsOf } from './pallet-plan.ts';
-import { orderLoadDay } from './day-loads.ts';
+import { orderLoadDay, orderVehicle } from './day-loads.ts';
 import { tsGroups, tsRef, tsState, type TsState } from './ts-flow.ts';
 
 /** Nota in fondo al documento quando l'amministrazione non ne ha scritta un'altra (Configurazione › Carichi e documenti). */
@@ -34,7 +34,7 @@ export type BollaDraft = {
 const dmy = (day: string) => day.split('-').reverse().join('/');
 
 /** Righe da documentare di un ordine: il pronto; altrimenti le righe aperte (con l'avviso); per un ordine partito, l'ultima uscita. */
-function orderRows(o: Order): { lines: { lotId: string; quantity: number }[]; notReady: boolean } {
+export function orderRows(o: Order): { lines: { lotId: string; quantity: number }[]; notReady: boolean } {
   if (o.status === 'prepared' && o.prepared) return { lines: o.prepared.lines.filter(l => l.quantity > 0).map(l => ({ lotId: l.lotId, quantity: l.quantity })), notReady: false };
   if (activeOrder(o)) return { lines: openOrderLines(o).map(l => ({ lotId: l.lotId, quantity: l.quantity - l.shipped })), notReady: o.status !== 'prepared' };
   const shipments = orderShipments(o); const last = Math.max(0, ...shipments.map(s => s.n));
@@ -82,7 +82,8 @@ export function bollaDrafts(state: State, orderIds: string[], today: string): Bo
     const pieces = rows.reduce((t, r) => t + r.cartons, 0);
     const epalOut = departed?.load?.epalOut;
     const customerRef = orders.find(o => o.customerRef)?.customerRef;
-    const plan = first.plan?.vehicleId ? vehicles.get(first.plan.vehicleId) : undefined;
+    // Il mezzo del piano; se manca, l'unico mezzo attivo (Teo, 14/12/2026: un solo camion).
+    const plan = (first.plan?.vehicleId ? vehicles.get(first.plan.vehicleId) : undefined) ?? orderVehicle(state, first);
     const vehicleName = departed?.load?.vehicleName ?? plan?.name; const plate = departed?.load?.plate ?? plan?.plate; const driver = departed?.load?.driver;
     const footNotes = `${state.carichi?.footNotes ?? FOOT_NOTES_DEFAULT}${epalOut ? ` EPAL a rendere: consegnate ${epalOut}.` : ''}${customerRef ? ` Vs. ordine n. ${customerRef.number}${customerRef.date ? ` del ${dmy(customerRef.date)}` : ''}.` : ''}`;
     const sorted = [...group.orderIds].sort();

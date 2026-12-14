@@ -41,7 +41,7 @@ test('pedana: si cambia anche per un articolo già usato; l’import senza colon
   s = act(s, { type: 'lot.receive', lot: { productId: s.products[0].id, code: '261210', expiry: '2027-12-10', area: 'Cella PROVA', quantity: 40 } });
   s = act(s, { type: 'product.update', productId: s.products[0].id, product: productInput({ cartonsPerLayer: 10, layersPerPallet: 4 }) });
   assert.equal(s.products[0].cartonsPerLayer, 10, 'articolo usato: pedana modificabile');
-  assert.throws(() => act(s, { type: 'product.update', productId: s.products[0].id, product: productInput({ unit: 'pezzi' }) }), /listini, scorta minima e pedana\./);
+  assert.throws(() => act(s, { type: 'product.update', productId: s.products[0].id, product: productInput({ unit: 'pezzi' }) }), /categoria, scorta minima e pedana\./);
   s = act(s, { type: 'product.import', mode: 'update', products: [productInput({ name: 'Cornetto PROVA da file' })] });
   assert.equal(s.products[0].name, 'Cornetto PROVA da file');
   assert.equal(s.products[0].cartonsPerLayer, 10, 'import senza colonne: pedana conservata'); assert.equal(s.products[0].layersPerPallet, 4);

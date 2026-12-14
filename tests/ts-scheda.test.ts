@@ -1,7 +1,8 @@
 /**
  * Scheda per TeamSystem a sezioni (lib/ts-scheda-ordine.ts e lib/ts-scheda.ts): un solo elenco ordinato come la maschera
  * FATTRA «Fattura immediata Ddt» (foto di Teo del 14/12/2026). Testata, Dati aggiuntivi e Riferimenti dalle foto; righe e
- * piede da confermare. I valori che propone TeamSystem (pagamento, listino, prezzo, IVA…) restano sempre vuoti.
+ * piede da confermare. I valori che propone TeamSystem (pagamento, listino, IVA…) restano sempre vuoti; il prezzo atteso
+ * del gestionale (PR H, G4) si prova in tests/ts-price.test.ts.
  * Solo dati inventati, con «PROVA».
  */
 import test from 'node:test';
@@ -53,18 +54,20 @@ test('l’ordine a schermo segue l’elenco: scambiando due righe dell’elenco 
   assert.equal(schedaSezioni(d, piedePrima)[0].sezione, 'piede');
 });
 
-test('pagamento, banca, Tipo IVA, listino, prezzo e IVA non hanno mai un valore preso dal gestionale', () => {
+test('pagamento, banca, Tipo IVA, listino e IVA non hanno mai un valore preso dal gestionale; il prezzo senza prezzi resta vuoto', () => {
   for (const d of scenario()) {
     const sezioni = schedaSezioni(d);
     const campi = sezioni.flatMap(s => s.campi);
-    for (const voce of ['condPagamento', 'banca', 'tipoIva', 'listino', 'prezzo', 'iva']) {
+    for (const voce of ['condPagamento', 'banca', 'tipoIva', 'listino', 'iva']) {
       const c = campi.find(x => x.voce === voce);
       assert.ok(c, voce); assert.equal(c.valore, '', voce); assert.equal(c.fonte, 'teamsystem', voce);
     }
     for (const c of campi) if (c.fonte !== 'copia' && c.fonte !== 'controlla') assert.equal(c.valore, c.fonte === 'fisso' ? TS_SCHEDA.find(x => x.voce === c.voce)!.fisso : '', c.voce);
     const righe = sezioni.find(s => s.sezione === 'righe')!;
     const col = (voce: string) => righe.campi.findIndex(c => c.voce === voce);
-    for (const r of righe.righe!) { assert.equal(r.valori[col('prezzo')], ''); assert.equal(r.valori[col('iva')], ''); }
+    // Prezzo (G4): 'controlla'; senza i prezzi (scenario senza listino) nessun valore e niente da copiare.
+    assert.equal(righe.campi[col('prezzo')].fonte, 'controlla');
+    for (const r of righe.righe!) { assert.equal(r.valori[col('prezzo')], ''); assert.equal(r.copie[col('prezzo')], ''); assert.equal(r.valori[col('iva')], ''); }
   }
 });
 
@@ -120,7 +123,7 @@ test('Sez., Num., Dep., C.t.: il valore scritto che TeamSystem mette già (0, 0,
   assert.deepEqual(destra, ['Data', 'Sez.', 'Num.', 'Rag.', 'Dep.', 'C.t.', 'Dep.c.']);
   const first = testata.findIndex(c => c.destra);
   assert.ok(testata.slice(first).every(c => c.destra), 'il riquadro di destra viene dopo quello di sinistra');
-  assert.equal(copiaSezione(schedaSezioni(d)[0]), 'Cli: 8101', '«Copia la sezione» resta solo per i valori del gestionale');
+  assert.equal(copiaSezione(schedaSezioni(d)[0]), '8101', 'si copiano solo i valori del gestionale, senza scritte');
 });
 
 test('Pedane EPAL: nella casella solo il numero, la spiegazione nell’aiuto', () => {
@@ -134,19 +137,49 @@ test('«Ordine da confermare» solo su righe e piede (non ancora visti nelle fot
   assert.deepEqual(schedaSezioni(d).map(s => [s.sezione, s.daConfermare]), [['testata', false], ['dati-aggiuntivi', false], ['riferimenti', false], ['righe', true], ['piede', true]]);
 });
 
-test('«Copia la sezione»: solo i campi da copiare con un valore, «Campo: valore»; le righe una per riga', () => {
+test('«Copia la sezione»: solo i valori del gestionale, senza le scritte; le righe con Tab e la quantità solo come numero', () => {
   const [d, f] = scenario();
   const [testata, aggiuntivi, , righe, piede] = schedaSezioni(d);
-  assert.equal(copiaSezione(testata), 'Cli: 8101');
-  assert.equal(copiaSezione(aggiuntivi).split('\n')[0], `Ns. ordine: ${d.ref}`);
-  assert.ok(copiaSezione(aggiuntivi).includes('Vs. ordine: 4500012345 del 09/12/2026'));
-  assert.ok(!copiaSezione(aggiuntivi).includes('Cond. Pagam.'), 'il pagamento lo propone TeamSystem');
+  assert.equal(copiaSezione(testata), '8101');
+  assert.equal(copiaSezione(aggiuntivi).split('\n')[0], d.ref);
+  assert.ok(copiaSezione(aggiuntivi).includes('4500012345 del 09/12/2026'));
+  assert.ok(!/Cond\. Pagam\.|Vs\. ordine:|Ns\. ordine:/.test(copiaSezione(aggiuntivi)), 'niente scritte e niente pagamento');
   assert.deepEqual(copiaSezione(righe).split('\n'), [
-    '1. Codice articolo 00123 · Descrizione Cornetto vuoto PROVA · Quantità 54 CRT · Lotto 261204 · TMC 04/12/2027',
-    '2. Codice articolo 00124 · Descrizione Cornetto albicocca PROVA · Quantità 10 CRT · Lotto 261206 · TMC 06/12/2027',
+    '00123\tCornetto vuoto PROVA\t54\t261204\t04/12/2027',
+    '00124\tCornetto albicocca PROVA\t10\t261206\t06/12/2027',
   ]);
-  assert.ok(copiaSezione(piede).includes('Colli: 64'));
-  assert.ok(!copiaSezione(piede).includes('Peso'), 'il peso il gestionale non lo conosce');
+  assert.ok(copiaSezione(piede).split('\n').includes('64'));
   const fAgg = schedaSezioni(f)[1];
-  assert.ok(!copiaSezione(fAgg).includes('Vs. ordine'), 'senza OdA niente riga');
+  assert.ok(!copiaSezione(fAgg).includes('4500012345'), 'senza OdA niente riga');
+});
+
+test('Note: senza il «Vs. ordine», che ha già il suo campo (osservatore, 14/12)', () => {
+  const [d] = scenario();
+  assert.match(d.footNotes, /Vs\. ordine n\. 4500012345 del 09\/12\/2026\./, 'la bozza (stampa e CSV) lo tiene');
+  const note = schedaSezioni(d).flatMap(s => s.campi).find(c => c.voce === 'annotazioni')!;
+  assert.ok(note.valore.length > 0);
+  assert.ok(!note.valore.includes('4500012345'), note.valore);
+});
+
+test('piede con le parole della guida di TeamSystem: Spedizione = mezzo mittente/destinatario, 1^ Vettore vuoto con il mezzo nel suo aiuto, Destinatario', () => {
+  const [d, f] = scenario();
+  const piede = schedaSezioni(d).find(s => s.sezione === 'piede')!;
+  assert.deepEqual(piede.campi.slice(0, 6).map(c => c.campo), ['Spedizione', 'Imballo', 'Aspetto beni', '1^ Vettore', '2^ Vettore', 'Destinatario']);
+  const v = Object.fromEntries(piede.campi.map(c => [c.voce, c]));
+  assert.equal(v.trasporto.valore, 'Mezzo mittente'); assert.match(v.trasporto.aiuto!, /codice/);
+  assert.equal(v.vettore.valore, '', 'il vettore in TeamSystem è un codice: con il nostro mezzo resta vuoto');
+  assert.match(v.vettore.aiuto!, /lascialo vuoto.*Mezzo: Furgone PROVA 1 · targa /);
+  assert.equal(v.destinatario.valore, ''); assert.equal(v.destinatario.aiuto, `TeamSystem la riprende dalla destinazione della testata: controlla che sia «${d.destination}»`);
+  const w = Object.fromEntries(schedaSezioni(f).find(s => s.sezione === 'piede')!.campi.map(c => [c.voce, c]));
+  assert.equal(w.trasporto.valore, 'Mezzo destinatario'); assert.match(w.vettore.aiuto!, /Ritira il cliente/);
+});
+
+test('quantità delle righe: per un articolo in pezzi si copia la quantità in pezzi, mai i cartoni, e senza unità', () => {
+  const [d] = scenario();
+  const pz = { ...d, rows: [{ ...d.rows[0], unit: 'pz', quantity: 120, cartons: 2 }, { ...d.rows[1], unit: 'kg', quantity: 12.5, cartons: 1 }] };
+  const righe = schedaSezioni(pz).find(s => s.sezione === 'righe')!;
+  const q = righe.campi.findIndex(c => c.voce === 'quantita');
+  assert.equal(righe.righe![0].valori[q], '120 pz (2 CRT)', 'a schermo l’unità resta esplicita');
+  assert.equal(righe.righe![0].copie[q], '120'); assert.equal(righe.righe![1].copie[q], '12,5');
+  assert.deepEqual(copiaSezione(righe).split('\n').map(l => l.split('\t')[2]), ['120', '12,5']);
 });

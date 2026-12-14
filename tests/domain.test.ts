@@ -83,23 +83,25 @@ test('another genuine receipt of the same lot increments stock and preserves blo
 // The API test (authentication, CAS conflicts, permanent retries, atomic rollback)
 // moved to tests/api.test.ts, where it runs on both SQLite and the local D1 runtime.
 
-function catalogProduct(code='0000123'):ProductInput{return {code,name:'Prodotto di prova 50 x 80 g',kind:'finished',unit:'CRT',unitsPerBox:1,minStock:0,category:'Croissanteria',priceGelCor:null,priceGelitria:0,priceDistribution:12.345};}
+function catalogProduct(code='0000123'):ProductInput{return {code,name:'Prodotto di prova 50 x 80 g',kind:'finished',unit:'CRT',unitsPerBox:1,minStock:0,category:'Croissanteria'};}
+/** Listini 1-8 (PR G): i prezzi arrivano solo dalle importazioni (product.import, catalog.prices). */
+function pricedProduct(code='0000123'):ProductInput{return {...catalogProduct(code),priceLists:{'3':null,'7':0,'5':12.345}};}
 
 test('product prices preserve missing, free and three-decimal values separately',()=>{
- const state=act(initialState(),{type:'product.add',product:catalogProduct()});
- assert.equal(state.products[0].priceGelCor,null);assert.equal(state.products[0].priceGelitria,0);assert.equal(state.products[0].priceDistribution,12.345);
+ const state=act(initialState(),{type:'product.import',mode:'skip',products:[pricedProduct()]});
+ assert.deepEqual(state.products[0].priceLists,{'7':0,'5':12.345});
  assert.equal(state.products[0].code,'0000123');assert.equal(state.products[0].unitsPerBox,1);
- for(const invalid of [-0.001,1.2345,1_000_000,NaN,Infinity])assert.throws(()=>act(initialState(),{type:'product.add',product:{...catalogProduct(),priceGelCor:invalid}}),/Listino 3 - Gel\.Cor\./);
- const edge=act(initialState(),{type:'product.add',product:{...catalogProduct(),priceGelCor:999_999.999,priceGelitria:0.001,priceDistribution:1.005}});
- assert.equal(edge.products[0].priceGelCor,999_999.999);assert.equal(edge.products[0].priceGelitria,0.001);assert.equal(edge.products[0].priceDistribution,1.005);
+ for(const invalid of [-0.001,1.2345,1_000_000,NaN,Infinity])assert.throws(()=>act(initialState(),{type:'product.import',mode:'skip',products:[{...catalogProduct(),priceLists:{'3':invalid}}]}),/Listino 3/);
+ const edge=act(initialState(),{type:'product.import',mode:'skip',products:[{...catalogProduct(),priceLists:{'3':999_999.999,'7':0.001,'5':1.005}}]});
+ assert.deepEqual(edge.products[0].priceLists,{'3':999_999.999,'7':0.001,'5':1.005});
 });
 
 test('old products without optional fields still validate and work',()=>{
- const state=fixture();delete state.products[0].category;delete state.products[0].priceGelCor;delete state.products[0].priceGelitria;delete state.products[0].priceDistribution;
+ const state=fixture();delete state.products[0].category;delete state.products[0].priceLists;
  assert.doesNotThrow(()=>validateState(state));
- const next=reserve(state);assert.equal(next.lots[0].quantity,150);assert.equal(reservedForLot(next,next.lots[0].id),30);assert.equal(next.products[0].priceGelCor,undefined);
+ const next=reserve(state);assert.equal(next.lots[0].quantity,150);assert.equal(reservedForLot(next,next.lots[0].id),30);assert.equal(next.products[0].priceLists,undefined);
  const updated=act(next,{type:'product.update',productId:next.products[0].id,product:{...next.products[0],name:'Descrizione aggiornata'}});
- assert.equal(updated.products[0].category,'');assert.equal(updated.products[0].priceGelCor,null);assert.equal(updated.products[0].id,state.products[0].id);
+ assert.equal(updated.products[0].category,'');assert.equal(updated.products[0].priceLists,undefined);assert.equal(updated.products[0].id,state.products[0].id);
 });
 
 test('CRT means stock in cartons and never infers pieces from the product name',()=>{
@@ -112,7 +114,7 @@ test('catalog import is atomic, normalizes codes and retains leading zeroes',()=
  const state=act(before,{type:'product.import',products,mode:'skip'});
  assert.deepEqual(state.products.map(p=>p.code),['00ABC','000ABC']);assert.equal(before.products.length,0);assert.equal(state.audit.length,1);assert.equal(state.lots.length,0);
  const snapshot=structuredClone(state);
- assert.throws(()=>act(state,{type:'product.import',products:[catalogProduct('NEW'),{...catalogProduct('BAD'),priceGelCor:0.0001}],mode:'update'}),/Riga 2.*3 decimali/);
+ assert.throws(()=>act(state,{type:'product.import',products:[catalogProduct('NEW'),{...catalogProduct('BAD'),priceLists:{'3':0.0001}}],mode:'update'}),/Riga 2.*3 decimali/);
  assert.deepEqual(state,snapshot);
 });
 
@@ -124,15 +126,15 @@ test('duplicate normalized codes in an import reject every row',()=>{
 
 test('skip imports are repeatable and leave existing product values untouched',()=>{
  const product=catalogProduct();let state=act(initialState(),{type:'product.import',products:[product],mode:'skip'});const first=structuredClone(state.products);
- state=act(state,{type:'product.import',products:[{...product,name:'Non sostituire',priceDistribution:99}],mode:'skip'});assert.deepEqual(state.products,first);
+ state=act(state,{type:'product.import',products:[{...product,name:'Non sostituire',priceLists:{'5':99}}],mode:'skip'});assert.deepEqual(state.products,first);
  state=act(state,{type:'product.import',products:[product],mode:'skip'});assert.deepEqual(state.products,first);assert.match(state.audit.at(-1)!.detail,/0 aggiunti, 0 aggiornati, 1/);
 });
 
 test('import updates preserve IDs, stock, order references and production snapshots',()=>{
  let state=reserve(fixture());state=act(state,{type:'production.start',ident:'P1',code:'PC001',operator:'Prova',lotCode:'261101',expiry:'2026-12-31'});
  const original=structuredClone(state);const product=state.products[0];
- state=act(state,{type:'product.import',products:[{...product,code:' pc001 ',name:'Nuova descrizione',category:'Nuova categoria',priceGelCor:0,priceGelitria:null,priceDistribution:8.765,minStock:30}],mode:'update'});
- assert.equal(state.products[0].id,product.id);assert.equal(state.products[0].name,'Nuova descrizione');assert.equal(state.products[0].priceDistribution,8.765);assert.deepEqual(state.lots,original.lots);assert.deepEqual(state.orders,original.orders);assert.deepEqual(state.sessions,original.sessions);
+ state=act(state,{type:'product.import',products:[{...product,code:' pc001 ',name:'Nuova descrizione',category:'Nuova categoria',priceLists:{'3':0,'7':null,'5':8.765},minStock:30}],mode:'update'});
+ assert.equal(state.products[0].id,product.id);assert.equal(state.products[0].name,'Nuova descrizione');assert.deepEqual(state.products[0].priceLists,{'3':0,'5':8.765});assert.deepEqual(state.lots,original.lots);assert.deepEqual(state.orders,original.orders);assert.deepEqual(state.sessions,original.sessions);
  const once=structuredClone(state.products);state=act(state,{type:'product.import',products:[{...state.products[0]}],mode:'update'});assert.deepEqual(state.products,once);
 });
 
@@ -140,7 +142,7 @@ test('referenced product edits block identity and stock-unit changes, including 
  const state=fixture();state.lots[0].quantity=0;const product=state.products[0];
  const changes:Partial<ProductInput>[]=[{code:'NEWCODE'},{unit:'pacchi'},{unitsPerBox:6},{kind:'raw'}];
  for(const change of changes)assert.throws(()=>act(state,{type:'product.update',productId:product.id,product:{...product,...change}}),/è già stato usato/);
- const updated=act(state,{type:'product.update',productId:product.id,product:{...product,name:'Nuovo nome',category:'Nuova',minStock:22,priceGelCor:2.345}});assert.equal(updated.products[0].id,product.id);assert.equal(updated.products[0].name,'Nuovo nome');assert.deepEqual(updated.lots,state.lots);
+ const updated=act(state,{type:'product.update',productId:product.id,product:{...product,name:'Nuovo nome',category:'Nuova',minStock:22}});assert.equal(updated.products[0].id,product.id);assert.equal(updated.products[0].name,'Nuovo nome');assert.deepEqual(updated.lots,state.lots);
 });
 
 test('a closed production session also protects product structure',()=>{
@@ -161,9 +163,9 @@ test('unreferenced products may change structure but never collide with another 
 });
 
 test('omitted optional fields preserve metadata while explicit null or empty clear it',()=>{
- let state=act(initialState(),{type:'product.add',product:catalogProduct()});const legacy={code:'0000123',name:'Nome cambiato',kind:'finished' as const,unit:'CRT',unitsPerBox:1,minStock:0};
- state=act(state,{type:'product.update',productId:state.products[0].id,product:legacy});assert.equal(state.products[0].priceDistribution,12.345);assert.equal(state.products[0].category,'Croissanteria');assert.equal(state.products[0].priceGelitria,0);
- state=act(state,{type:'product.import',products:[{...legacy,category:'',priceDistribution:null}],mode:'update'});assert.equal(state.products[0].priceDistribution,null);assert.equal(state.products[0].category,'');assert.equal(state.products[0].priceGelitria,0);
+ let state=act(initialState(),{type:'product.import',mode:'skip',products:[pricedProduct()]});const legacy={code:'0000123',name:'Nome cambiato',kind:'finished' as const,unit:'CRT',unitsPerBox:1,minStock:0};
+ state=act(state,{type:'product.update',productId:state.products[0].id,product:legacy});assert.equal(state.products[0].priceLists?.['5'],12.345);assert.equal(state.products[0].category,'Croissanteria');assert.equal(state.products[0].priceLists?.['7'],0);
+ state=act(state,{type:'product.import',products:[{...legacy,category:'',priceLists:{'5':null}}],mode:'update'});assert.equal(state.products[0].priceLists?.['5'],undefined);assert.equal(state.products[0].category,'');assert.equal(state.products[0].priceLists?.['7'],0);
 });
 
 test('350-article catalog allows existing updates but rejects additions atomically',()=>{
