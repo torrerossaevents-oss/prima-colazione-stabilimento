@@ -130,10 +130,19 @@ export type OrderDocument = {reference:string;at:string;quantities:{lotId:string
  /** Consegna non riuscita (giro 1), sulla prima registrazione dell'uscita: la merce è tornata in quarantena. */
  failed?:{at:string;reason:string};
  /**
+  * «Merce non partita» (F7), sulla prima registrazione dell'uscita: late = parte più tardi (giorno e posto, nessun
+  * movimento); notLeft = non parte più (storno nel lotto, merce bloccata). Una volta ciascuno; late poi notLeft sì.
+  */
+ late?:{at:string;day:string;where:NotLeftWhere;reason:string};notLeft?:{at:string;reason:string};
+ /**
   * Cartoni già rientrati per lotto partito (giro 4), sulla prima registrazione dell'uscita: resi con questo documento e
   * consegna non riuscita. Il conto sta con l'ordine, non con il record del reso (che vuoto va in archivio).
   */
  returned?:{lotId:string;quantity:number}[]};
+/** Dove resta la merce che parte più tardi (F7): in cella oppure sul camion. */
+export type NotLeftWhere='cella'|'camion';
+/** Avviso sulla catena del freddo di «Parte più tardi» (F7): lo stesso testo nello storico e nella finestra (F8b). */
+export const notLeftColdText=(where:NotLeftWhere)=>`Merce surgelata ferma ${where==='cella'?'in cella':'sul camion'}: controlla la temperatura (catena del freddo) prima di farla ripartire; se non è sicura usa «Non parte più».`;
 /**
  * Ordine. customer è il nome mostrato (per un cliente dell'anagrafica, la ragione sociale al momento dell'ordine).
  * Dal 02/12/2026 (consegna o ritiro, richiesta di Teo): delivery dice chi porta la merce; deliveryAddress è l'indirizzo di
@@ -502,6 +511,7 @@ export type Action =
  | {type:'ts.cancel';orderIds:string[];reason?:string}
  | {type:'ts.fixDone';fixId:string;reason:string}
  | {type:'order.failedDelivery';orderId:string;n:number;reason:string;epalBack?:boolean}
+ | {type:'order.notLeft';orderId:string;n:number;mode:'later'|'never';day?:string;where?:NotLeftWhere;reason:string}
  | {type:'production.start';code:string;operator:string;ident?:string;lotCode?:string;expiry?:string;continueLot?:boolean;labelId?:string;labelFileSha256?:string;counting?:'manual'|'device'}
  | {type:'labels.import';labels:LabelTemplate[]}
  | {type:'production.ident';sessionId:string;ident:string}
@@ -1840,7 +1850,9 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
     if(!withLot.length)fail(`Il lotto ${code} non è partito con ${name}: controlla lotto e riferimento.`);
     const years=[...new Set(withLot.map(ex=>ex.year))].sort();
     if(!want.year&&years.length>1)fail(`${Name} c’è nel ${years.join(' e nel ')} con il lotto ${code}: scrivi anche la data, per esempio «${want.kind} ${want.number} del ${dmy(withLot[0].date)}».`);
-    const exits=withLot.filter(ex=>ex.year===years[0]);
+    // F7: un'uscita con «Non parte più» non è partita: niente reso con quel documento.
+    const exits=withLot.filter(ex=>ex.year===years[0]&&!ex.first.notLeft);
+    if(!exits.length)fail(`Con ${name} la merce del lotto ${code} non è partita («Non parte più»): niente reso.`);
     let out=0,back=0,failedLot=false;
     for(const ex of exits)for(const [lotId,q] of ex.sums){if(!isLot(lotId))continue;out+=q;back+=returnedOf(ex.first,lotId);if(ex.first.failed)failedLot=true;shippedArea??=state.lots.find(l=>l.id===lotId)!.area;}
     if(back+quantity>out){
@@ -2548,7 +2560,8 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const ids=action.orderIds as unknown;
   if(!Array.isArray(ids)||!ids.length||ids.length>50||ids.some(x=>typeof x!=='string'))fail('Annullamento del passaggio non valido.');
   const orders=(ids as string[]).map(orderById);
-  for(const o of orders)if(!o.ts)fail(`L’ordine di ${o.customer} non è passato a TeamSystem.`);
+  // F7: già scaricato al numero del documento (passaggio consumato): se la merce non è partita c'è «Merce non partita».
+  for(const o of orders)if(!o.ts){const sent=o.documents.findLast(d=>d.tsRef&&d.quantities.length);if(sent)fail(`L’ordine di ${o.customer} è già scaricato con ${sent.reference}: se la merce non è partita usa «Merce non partita» nella scheda dell’ordine.`);fail(`L’ordine di ${o.customer} non è passato a TeamSystem.`);}
   const issued=orders.some(o=>o.ts!.number);
   const reason=issued?text(action.reason,'Motivo',300):optionalText(action.reason,'Motivo',300);
   const lines:string[]=[];
@@ -2572,6 +2585,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const reason=typeof action.reason==='string'&&action.reason.trim()?safeSlice(action.reason.trim(),300):fail('Motivo: scrivi perché la consegna non è riuscita.');
   const docs=exitDocuments(order,action.n);if(!docs.length)fail(`Uscita ${String(action.n)} non trovata in questo ordine.`);
   const first=docs[0];if(first.failed)fail(`La consegna non riuscita dell’uscita ${action.n} è già registrata.`);
+  if(first.notLeft)fail(`La merce dell’uscita ${action.n} non è partita («Non parte più»): la consegna non riuscita non serve.`);
   // Giro 3 e 4: la consegna non riuscita riporta indietro l'uscita. I cartoni già rientrati con un reso (returned
   // sull'uscita) non tornano una seconda volta: in quarantena va solo il resto, per lotto. Uscita, EPAL e voce sempre.
   const want=first.doc?.number?{kind:first.doc.kind,number:normalizeDocNumber(first.doc.number)??first.doc.number,year:first.doc.date.slice(0,4)}:refDoc(first.reference);
@@ -2600,6 +2614,72 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   if(key&&want)docFix(key,want);
   else addFix('non-riuscita',`Consegna non riuscita (${first.reference}): fai la nota di credito o annulla il documento in TeamSystem.`,order);
   detail=`Ordine ${order.customer}: consegna non riuscita dell’uscita ${action.n} (${first.reference}). Motivo: ${reason}. ${parts.length?`Merce tornata in quarantena, bloccata, nell’area del lotto: ${parts.join('; ')}.`:'Nessun cartone in più in quarantena.'}${already.length?` Merce già rientrata con i resi: ${already.join('; ')}.`:''}${epalText} Da fare in TeamSystem: nota di credito o annullamento del documento.`;break;
+ }
+ case 'order.notLeft':{
+  // F7 (progetto v2/v3/v4): la merce di un'uscita già scaricata (di solito al numero del documento, F6) non è partita.
+  // Solo amministrazione (lib/permissions.ts), anche per chi ritira. later: nessun movimento; never: storno nel lotto,
+  // merce bloccata. Una volta per strada e per uscita; dopo «Parte più tardi» si può ancora «Non parte più», non il contrario.
+  const order=orderById(action.orderId);const n=action.n;
+  if(action.mode!=='later'&&action.mode!=='never')fail('Scegli «Parte più tardi» oppure «Non parte più».');
+  const docs=exitDocuments(order,n);if(!docs.length)fail(`Uscita ${String(n)} non trovata in questo ordine.`);
+  const first=docs[0];
+  if(first.notLeft)fail(`«Non parte più» per l’uscita ${n} è già registrato.`);
+  if(action.mode==='later'&&first.late)fail(`«Parte più tardi» per l’uscita ${n} è già registrato.`);
+  if(first.failed)fail(`Per l’uscita ${n} è già registrata la consegna non riuscita: la merce è partita.`);
+  if(first.returned?.some(r=>r.quantity>0))fail(`Per l’uscita ${n} ci sono già dei resi: la merce è partita. Usa «Reso».`);
+  const reason=text(action.reason,'Motivo',300);
+  const docLabel=first.doc?.number?tsDocName({kind:first.doc.kind,number:first.doc.number,date:first.doc.date}):first.reference;
+  const docThe=first.doc?.number?`${docWords(first.doc.kind).il} ${docLabel}`:`il documento ${first.reference}`;
+  const sums=new Map<string,number>();for(const d of docs)for(const q of d.quantities)sums.set(q.lotId,(sums.get(q.lotId)??0)+q.quantity);
+  if(action.mode==='later'){
+   const day=date(action.day,'Giorno della partenza');
+   if(day<today)fail('Il giorno della partenza non può essere nel passato.');
+   if(day>addDays(today,180))fail('Giorno della partenza: al massimo fra 180 giorni.');
+   const where:NotLeftWhere=action.where==='cella'||action.where==='camion'?action.where:fail('Dove resta la merce: in cella oppure sul camion.');
+   first.late={at:now,day,where,reason};
+   // Come lo spostamento della consegna: un lotto dell'uscita che scade prima del giorno è solo un avviso.
+   const expiring=[...sums.keys()].map(x=>state.lots.find(l=>l.id===x)).filter((l):l is Lot=>Boolean(l?.expiry&&l.expiry<day)).map(l=>` Attenzione: il lotto ${l.code} di ${productOf(l).code} scade il ${dmy(l.expiry)}, prima della consegna.`).join('');
+   addFix('spostato',`Merce non partita con ${docThe}: parte ${dayName(day)}. Correggi la data del trasporto in TeamSystem.`,order);
+   detail=`Ordine ${order.customer}, uscita ${n} (${docLabel}): merce non partita, parte più tardi, ${dayName(day)}. Motivo: ${reason}. ${notLeftColdText(where)} Nessun movimento: la giacenza resta quella già scaricata.${expiring}`;break;
+  }
+  // «Non parte più» chiude l'ordine: con un resto ancora da far partire prima si annulla l'ordine (order.cancel, che libera
+  // prenotazioni, «da produrre» e pronto con le sue regole), poi lo storno.
+  if(activeOrder(order))fail(`L’ordine di ${order.customer} ha ancora merce da far partire: prima annulla il resto dell’ordine (Annulla ordine), poi registra «Non parte più».`);
+  const parts:string[]=[];
+  for(const [lotId,quantity] of sums){
+   if(quantity<=0)continue;
+   const lot=lotById(lotId);let left=quantity;
+   for(const line of order.lines.filter(l=>l.lotId===lotId)){const take=Math.min(left,line.shipped);line.shipped-=take;left-=take;}
+   if(left>0)fail(`Il lotto ${lot.code} dell’uscita ${n} non torna con le righe dell’ordine: avvisa chi segue il gestionale.`);
+   // Storno: movimento 'dispatch' positivo (come fixShippedLot), merce bloccata nel suo lotto fino al controllo del freddo.
+   number(lot.quantity+quantity,'Giacenza');move(lot,quantity,'dispatch');lot.blocked+=quantity;
+   parts.push(`${productOf(lot).code} lotto ${lot.code} × ${quantity}`);
+  }
+  first.notLeft={at:now,reason};
+  // Stesso documento con merce di altre uscite ancora partite: il documento si corregge, non si annulla; le EPAL (registrate
+  // una volta per documento) tornano quando non parte più niente del documento.
+  const want=first.doc?.number?{kind:first.doc.kind,number:normalizeDocNumber(first.doc.number)??first.doc.number,year:first.doc.date.slice(0,4)}:refDoc(first.reference);
+  const all=want?sentExits(state,{...want,year:want.year??first.at.slice(0,4)}):[];
+  const others=all.filter(ex=>!(ex.order===order&&ex.n===n)&&!ex.first.notLeft);
+  const docLoad=first.load??all.map(ex=>ex.first.load).find(Boolean);
+  let epalText='';
+  const out=docLoad?.epalOut??0;const back=docLoad?.epalIn??0;
+  if(out||back){
+   if(others.length)epalText=' Saldo EPAL non cambiato: nello stesso documento c’è merce di altri ordini.';
+   else if(order.customerId&&state.epal?.[order.customerId]){const entry=state.epal[order.customerId];const before=entry.balance;entry.balance+=back-out;entry.lastAt=today;epalText=` EPAL tornate come prima della partenza: consegnate ${out}, rese ${back} (saldo ${order.customer} ${signed(before)} → ${signed(entry.balance)}).`;}
+   else epalText=' Saldo EPAL non aggiornato: il cliente non ha un saldo EPAL nel gestionale.';
+  }
+  // L'ordine resta chiuso: annullato se non è partito niente, partito se restano altre uscite.
+  let statusText=' L’ordine era già annullato.';
+  if(order.status==='dispatched'&&!order.lines.some(l=>l.shipped>0)){order.status='cancelled';order.cancelNote=safeSlice(`Non parte più: ${reason}`,300);statusText=' Ordine chiuso: non è partito niente.';}
+  else if(order.status==='dispatched')statusText=' Ordine chiuso: restano partite le altre uscite.';
+  order.closedAt=now;
+  // La voce «spostato» di questo documento non serve più: il documento si annulla o si corregge.
+  const stale=`Merce non partita con ${docThe}:`;
+  if(state.tsFixes?.some(f=>f.kind==='spostato'&&f.orderId===order.id&&f.text.startsWith(stale)))state.tsFixes=state.tsFixes.filter(f=>!(f.kind==='spostato'&&f.orderId===order.id&&f.text.startsWith(stale)));
+  const todo=others.length?`correggi ${docThe} togliendo questa merce`:`annulla ${docThe}`;
+  addFix('annullato',others.length?`Merce non partita, non parte più (${order.customer}): correggi ${docThe} in TeamSystem togliendo questa merce (nel documento c’è anche merce di altri ordini).`:`Merce non partita, non parte più (${order.customer}): annulla ${docThe} in TeamSystem.`,order);
+  detail=`Ordine ${order.customer}, uscita ${n} (${docLabel}): la merce non parte più. Motivo: ${reason}. Merce tornata nel suo lotto e bloccata: ${parts.join('; ')}. Controllo della catena del freddo prima di sbloccarla.${statusText}${epalText} Da fare in TeamSystem: ${todo}.`;break;
  }
  case 'load.printed':{
   const plans=action.plans as unknown;const sheets=action.sheets as unknown;const bad='Stampa dei carichi non valida.';
@@ -2676,6 +2756,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   // Lotto partito diverso, dopo la partenza (solo amministrazione): due movimenti 'dispatch', così il richiamo dice il lotto vero.
   const order=orderById(action.orderId);const n=action.n;
   const exit=exitDocuments(order,n);if(!exit.length)fail(`Uscita ${String(n)} non trovata in questo ordine.`);
+  if(exit[0].notLeft)fail(`La merce dell’uscita ${n} non è partita («Non parte più»): niente da correggere.`);
   if(action.fromLotId===action.toLotId)fail('Scegli un lotto diverso da quello scritto.');
   const from=lotById(action.fromLotId);const unit=productOf(from).unit;
   const quantity=number(action.quantity,'Quantità',1);
@@ -3263,6 +3344,9 @@ function checkCarichiData(state:State):void{
    if(d.load!==undefined&&!checkLoad(d.load))bad('dati della partenza');
    if(!optStr(d.tsRef))bad('dati della partenza');
    if(d.failed!==undefined){const f=d.failed;if(!obj(f)||!str(f.at)||!str(f.reason))bad('dati della partenza');}
+   // F7: «Merce non partita», solo la forma.
+   if(d.late!==undefined){const x=d.late;if(!obj(x)||!str(x.at)||typeof x.day!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(x.day)||(x.where!=='cella'&&x.where!=='camion')||!str(x.reason))bad('dati della partenza');}
+   if(d.notLeft!==undefined){const x=d.notLeft;if(!obj(x)||!str(x.at)||!str(x.reason))bad('dati della partenza');}
    if(d.returned!==undefined){if(!Array.isArray(d.returned))bad('dati della partenza');for(const r of d.returned as unknown[])if(!obj(r)||!str(r.lotId)||!int(r.quantity,0))bad('dati della partenza');}
    if(d.swaps!==undefined){
     if(!Array.isArray(d.swaps))bad('dati della partenza');
