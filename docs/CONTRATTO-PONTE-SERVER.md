@@ -204,6 +204,8 @@ Windows». I testi della Linea non dicono di più.
   Con l'IDENT. cambiato dopo lo stop crea, nello stesso commit, un invio normale `ident` (il ponte manda `~PS` solo dopo che
   quell'invio risulta «inviata»). La regola è quella di `labelJobDue`: l'invio si crea quando, tolto lo stop, nessun invio
   vale più, anche con l'IDENT. cambiato e poi rimesso (A → B → A; la Zebra riceve di nuovo l'etichetta di A).
+  Se il ponte legge l'Annulla quando la lavorazione dello stop è già chiusa (CHIUDI nello stesso intervallo di lettura o
+  rete giù), non manda `~PS` subito: segue la ripresa normale (`ripresa`, `ripresa-mancata`, `ferma-a-mano`), non `annullata`.
 - `production.labelLastDone { sessionId, stopId, operator }`: il tocco «Fatto» sotto E2 ed E3. Segna `doneAt`, non manda
   niente alla Zebra; vale anche con la lavorazione chiusa.
 - Con uno stop non annullato `labelJobDue` dà `null` (nessun invio vecchio di A dopo lo stop) e `production.ident` salva

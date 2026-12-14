@@ -142,6 +142,16 @@ test('dopo Annulla, prima della risposta del ponte: niente E1 né S2 da un print
   assert.equal(kindTone(alertOf({ state: withStop() }, STOP + 40_000, before[2])), 'S2:blue');
 });
 
+test('Annulla letto dal ponte con A già chiusa: ripresa normale, quindi E1, S3 e S4 come senza Annulla', () => {
+  const st = withStop({ cancelledAt: iso(STOP + 20_000), cancelledBy: 'Operatore PROVA' }, closedA, [B()]);
+  const paused = halt({ state: 'in-pausa', at: iso(STOP + 10_000), pausedSince: iso(STOP + 10_000) });
+  assert.equal(kindTone(alertOf({ state: st }, STOP + 140_000, paused)), 'S3:amber', 'in-pausa su B: S3');
+  assert.equal(kindTone(alertOf({ state: st }, STOP + 140_000, halt({ state: 'incerta', at: iso(STOP + 10_000), pausedSince: iso(STOP + 10_000) }))), 'E1:red', 'incerta su B: E1');
+  const resumedAt = STOP + 150_000;
+  assert.equal(kindTone(alertOf({ state: st }, resumedAt + 10_000, halt({ state: 'ripresa', at: iso(resumedAt) }))), 'S4:green', 'ripresa: S4');
+  assert.equal(kindTone(alertOf({ state: st, noRead: true }, STOP + 140_000, paused)), 'ultimo-noto:amber', 'dato non aggiornato: «Ultimo stato noto»');
+});
+
 test('in-pausa: S2 azzurro sulla lavorazione di A, S3 dopo CHIUDI (ambra lo stesso giorno, rosso dal giorno dopo)', () => {
   const paused = halt({ state: 'in-pausa', at: iso(STOP + 12_000), pausedSince: iso(STOP + 12_000) });
   const s2 = alertOf({ state: withStop() }, STOP + 20_000, paused)!;

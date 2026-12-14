@@ -171,9 +171,10 @@ export function lastLabelAlert(input: LastLabelInput): LastLabelAlert | null {
       const text = (h.cause === 'senza-invio' ? LAST_LABEL_TEXTS.E3noSend : LAST_LABEL_TEXTS.E3labelSent(afterCode(state, live, stop))) + (red ? LAST_LABEL_TEXTS.since(ddmm(at), hhmm(at)) : '');
       return make('E3', red ? 'red' : 'amber', text, { done });
     }
-    // Dopo «Annulla» contano solo gli stati che il ponte raggiunge dopo l'annullamento (annullata, ripresa-mancata, e
-    // ferma-a-mano già sopra): niente E1 né S2 da un printer.halt di prima, come dall'ora (byTime) con lo stop annullato.
-    if (stop.cancelled && state_ !== 'annullata') return null;
+    // Dopo «Annulla», con A ancora aperta, contano solo gli stati che il ponte raggiunge dopo l'annullamento (annullata,
+    // ripresa-mancata, e ferma-a-mano già sopra): niente E1 né S2 da un printer.halt di prima, come dall'ora (byTime).
+    // Con A già chiusa il ponte che legge l'Annulla in ritardo segue la ripresa normale (G4-3): E1, S3 e S4 come sempre.
+    if (stop.cancelled && activeHere && state_ !== 'annullata') return null;
     // E1 dal ponte: solo E1, mai S3 (nota N4). Anche con il dato non aggiornato: è l'ultimo stato noto e chiede di guardare.
     if (state_ === 'incerta' || state_ === 'non-eseguita') return e1();
     // Con il dato non aggiornato niente S2, S3, S4 né testo dopo Annulla: la pagina non sa cosa fa il ponte adesso.
@@ -195,7 +196,8 @@ export function lastLabelAlert(input: LastLabelInput): LastLabelAlert | null {
   // S3: dipende solo da printer.halt (in-pausa), anche senza stop o oltre i 7 giorni. Ambra lo stesso giorno, rosso dal dopo.
   // Una pausa di uno stop già annullato, con il ponte che risponde, aspetta solo la sua risposta all'annullamento: niente
   // S3 nel frattempo. Con il dato non aggiornato resta «Ultimo stato noto»: la Zebra può essere ancora in pausa.
-  const paused = halt?.state === 'in-pausa' && !(fresh && stop?.cancelled && halt.stopId === stop.id) ? ms(halt.pausedSince) : null;
+  const ownOpen = stop ? state.sessions.find(s => s.id === stop.sessionId)?.status === 'active' : false;
+  const paused = halt?.state === 'in-pausa' && !(fresh && stop?.cancelled && ownOpen && halt.stopId === stop.id) ? ms(halt.pausedSince) : null;
   if (paused === null) return null;
   const red = laterDay(paused, now);
   if (fresh) return make('S3', red ? 'red' : 'amber', LAST_LABEL_TEXTS.S3(codeOf(halt!.sessionId), ddmm(paused), hhmm(paused)), { sessionId: halt!.sessionId, code: codeOf(halt!.sessionId), key: `S3:${halt!.stopId}:${red ? 'red' : 'amber'}` });
