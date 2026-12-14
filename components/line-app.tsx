@@ -7,7 +7,7 @@
  * Stesso archivio e stesse regole del gestionale: ogni operazione passa da /api/workspace con
  * versione attesa e identificativo stabile (una risposta persa non crea doppioni).
  */
-import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
 import { Check, CircleAlert, FileUp, FolderOpen, LayoutDashboard, Maximize, Minimize, Play, RefreshCw, Save, ScanLine, Wheat, X } from 'lucide-react';
 import { activeSession, DEFAULT_SHELF_LIFE_MONTHS, LABEL_PRINTABLE, labelJobDue, labelProducts, labelsFor, previousLotFor, productByScan, productionArea, productionDay, productionExpiry, productionLot, todayLotFor, todayRome, type Action, type LabelJob, type LabelTemplate, type Product, type State } from '../lib/domain';
 import { bridgeText, bridgeTimeToServer, LAST_SEND_BOX, lastJobView, lateWarningText, sentClock, sessionLabelLine, type LiveClock } from '../lib/label-line';
@@ -19,6 +19,9 @@ import { useLiveCount } from './live-count';
 import { lastLineClose, type LineClose } from '../lib/line-close';
 import { bridgeStatus, freshLoadInFlight, fullReloadAt, liveChangeMark, liveMessage, linePollMs, liveView, startBridgeWarning, versionReloadDue, LINE_IDLE_POLL_MS, LIVE_STALE_MS, START_WARNING_GRACE_MS, type BridgeStatus, type Live, type LiveChangeMark, type LivePrinter } from '../lib/live';
 import { ALERT_LIMITS, lastCloseDetails, lineAlerts, manualCloseOf, sensorCells, serverNowAfterAbsence, serverNowOf, type LineAlert, type SensorCell } from '../lib/line-alerts';
+// G4-2: «Ultima etichetta» (logica e testi in lib/last-label.ts).
+import { lastLabelAlert, lastLabelButtonVisible, lastLabelFast } from '../lib/last-label';
+import { LastLabelAlertRow, LastLabelButton } from './last-label';
 
 type Resp = { state: State; version: number; role?: Role; error?: string; duplicate?: boolean; devicesEnabled?: boolean; appVersion?: string };
 // noRead: dopo un ritorno sulla pagina nessuna lettura nuova da START_WARNING_GRACE_MS: il ponte conta come muto.
@@ -202,6 +205,8 @@ export default function LineApp() {
   const alertView = lineAlerts({ live: absent ? null : liveData.live, serverNow: alertServerNow, session: deviceRun && current ? { id: current.id, startedAt: current.startedAt } : null, devicesEnabled: Boolean(state) && (devicesEnabled || deviceRun),
     // G6-3: promemoria dopo una chiusura a mano, solo sulla schermata di avvio (nessuna lavorazione aperta qui).
     manualClose: state ? manualCloseOf(state.sessions, absent ? null : liveData.live, Boolean(current)) : null, rereading });
+  // G4-2: avviso di «Ultima etichetta» (S1-S4, E1-E3) dall'ultimo stop della linea e da printer.halt, su ogni schermata.
+  const lastAlert = state ? lastLabelAlert({ state, live: liveData.live, serverNow, noRead }) : null;
   // Ripiego senza cartonsChangedAt in /live: la pagina segna quando cambiano lavorazione seguita o cartoni (liveChangeMark).
   const [changeMark, setChangeMark] = useState<LiveChangeMark | null>(null);
   useEffect(() => {
@@ -209,7 +214,7 @@ export default function LineApp() {
     const live = polled.live, serverTime = polled.serverTime;
     queueMicrotask(() => setChangeMark(m => liveChangeMark(m, live, serverTime)));
   }, [polled.receivedAt, polled.live, polled.serverTime]);
-  const wantPollMs = linePollMs({ run: deviceRun && current ? { id: current.id, startedAt: current.startedAt } : null, alertsFast: alertView.fastPoll, serverNow: alertServerNow, live: absent ? null : liveData.live, seenChangeAt: changeMark?.at ?? null });
+  const wantPollMs = linePollMs({ run: deviceRun && current ? { id: current.id, startedAt: current.startedAt } : null, alertsFast: alertView.fastPoll || lastLabelFast(lastAlert), serverNow: alertServerNow, live: absent ? null : liveData.live, seenChangeAt: changeMark?.at ?? null });
   useEffect(() => { if (wantPollMs !== pollMs) queueMicrotask(() => setPollMs(wantPollMs)); }, [wantPollMs, pollMs]);
   // «Ho visto»: l'avviso resta, ridotto a una riga, finché il suo valore non cambia (seenKey) e finché resta nel banner. Si
   // tengono solo le chiavi degli avvisi presenti, perché la pagina resta aperta per giorni: un avviso che sparisce con un
@@ -338,7 +343,8 @@ export default function LineApp() {
         <button className="ipad-icon" aria-label="Apri il gestionale completo" onClick={() => window.location.assign('/')}><LayoutDashboard size={22}/></button>
       </div>
     </header>
-    {alertView.alerts.length > 0 && <LineAlerts alerts={alertView.alerts} seen={seenAlerts} onSeen={markSeen} why={whyOpen} onWhy={setWhyOpen}/>}
+    {(alertView.alerts.length > 0 || lastAlert) && <LineAlerts alerts={alertView.alerts} seen={seenAlerts} onSeen={markSeen} why={whyOpen} onWhy={setWhyOpen}
+      extra={lastAlert && <LastLabelAlertRow key={lastAlert.done?.stopId ?? lastAlert.sessionId ?? lastAlert.kind} alert={lastAlert} canCancel={can('production.labelLastCancel')} canDone={can('production.labelLastDone')} operator={current?.operator ?? ''} operatorKey={OPERATOR_KEY} busy={busy} send={send}/>}/>}
     </div>
     <main className="ipad-main">
       {outdated && <div className="ipad-alert" role="alert"><CircleAlert size={22}/><span>Pagina non aggiornata: ricarica (F5). È uscita una versione nuova del gestionale: finché non ricarichi la pagina non si salva niente.</span><button className="ipad-btn" onClick={() => location.reload()}><RefreshCw size={20}/>Ricarica</button></div>}
@@ -389,10 +395,11 @@ function printerView(printer: LivePrinter, serverTime: string | null, live: Live
  * «Perché?» resta aperto per lo stesso episodio (whyKey): non si chiude da solo quando il colore o il numero cambiano.
  * Lo stato di «Ho visto» e di «Perché?» lo tiene la pagina (LineApp), non il banner, che sparisce quando non ci sono avvisi.
  */
-function LineAlerts({ alerts, seen, onSeen, why, onWhy }: { alerts: LineAlert[]; seen: ReadonlySet<string>; onSeen: (key: string, seen: boolean) => void; why: string | null; onWhy: (key: string | null) => void }) {
+function LineAlerts({ alerts, seen, onSeen, why, onWhy, extra }: { alerts: LineAlert[]; seen: ReadonlySet<string>; onSeen: (key: string, seen: boolean) => void; why: string | null; onWhy: (key: string | null) => void; extra?: ReactNode }) {
   // «Perché?» segue l'episodio dell'avviso (whyKey): resta aperto da ambra a rosso e quando il numero sale; un episodio
   // nuovo parte chiuso. «Ho visto» lo chiude, così «Apri» riporta l'avviso senza la spiegazione.
   return <section className="line-alerts" role="alert" aria-label="Avvisi della linea">
+    {extra}
     {alerts.map(a => {
       const small = seen.has(a.seenKey); const open = !small && why === a.whyKey;
       return <div key={a.kind} className={`line-alert ${a.tone}${small ? ' seen' : ''}`}>
@@ -481,6 +488,8 @@ function RunView({ state, sessionId, busy, can, send, now, serverNow, liveData }
       {can('production.ident') && (editingIdent
         ? <div className="ipad-row"><label className="ipad-field grow"><span>Nuovo IDENT.</span><input value={newIdent} onChange={e => setNewIdent(e.target.value)} maxLength={8} placeholder={s.ident ?? 'Es. 63/1'} autoFocus/></label><button className="ipad-btn" disabled={busy} onClick={() => { setEditingIdent(false); setNewIdent(''); }}>Annulla</button><button className="ipad-btn primary" disabled={busy || !newIdent.trim() || newIdent.trim() === s.ident} onClick={() => void changeIdent()}><Check size={22}/>Salva IDENT.</button></div>
         : <button className="ipad-btn" disabled={busy} onClick={() => setEditingIdent(true)}>Cambia IDENT.</button>)}
+      {/* G4-2: «Ultima etichetta» solo con tutte le condizioni (lib/last-label.ts); altrimenti non c'è, senza scritte. */}
+      <LastLabelButton visible={can('production.labelLast') && lastLabelButtonVisible({ state, session: s, live: liveData.live, serverNow, noRead: liveData.noRead })} sessionId={s.id} code={s.productCode} operator={s.operator} operatorKey={OPERATOR_KEY} busy={busy} send={send}/>
       {editingIdent && <p className="ipad-help">Al massimo 8 caratteri: lettere, cifre, spazio e / . -. Il conteggio continua: non serve fermare né premere il pulsante. Il nuovo IDENT. resta nella lavorazione e nello storico.</p>}
     </div>
     <div className="ipad-card ipad-counter">

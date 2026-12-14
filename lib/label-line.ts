@@ -199,6 +199,8 @@ function withQueue(printer: LivePrinter | null): (line: LabelLine) => LabelLine 
 
 /** Riga di oggi con la stampa automatica spenta in Configurazione. */
 export const SWITCHED_OFF_TEXT = 'stampa automatica spenta in Configurazione: si stampa da ZebraDesigner.';
+/** Riga dell'etichetta dopo «Ultima etichetta» (G4-2), finché lo stop non è annullato. Testo da confermare. */
+export const LAST_LABEL_STOP_LINE = '«Ultima etichetta» richiesta: il ponte non manda altre etichette di questa lavorazione';
 
 /**
  * Stampa automatica spenta in Configurazione (L1 e L2, ricontrollo del PC reparto del 29/11/2026). Lo spegnimento non
@@ -248,6 +250,10 @@ export function labelProgress(label: SessionLabel, session: Session, state: Stat
     return q(switchedOff(current ? expected! : null, label, last, printer, serverTime, silent, resend, live));
   }
   const manual = q({ text: `etichetta attuale (IDENT. ${label.ident}) non inviata: stamparla da ZebraDesigner.`, tone: 'amber' });
+  // «Ultima etichetta» (G4): con uno stop non annullato il gestionale non dà più invii di questa lavorazione (labelJobDue
+  // null), apposta: niente «stamparla da ZebraDesigner» con la Zebra ferma per lo stop. Resta solo l'etichetta già inviata.
+  if (label.stop && !label.stop.cancelledAt && !(expected && current && last?.id === expected.id && last.result === 'inviata'))
+    return q({ text: `${LAST_LABEL_STOP_LINE} (IDENT. ${label.ident}).`, tone: 'info' });
   if (!expected || !current) return manual;
   const due = labelJobDue(state, label, session);
   const until = hhmm(expected.notAfter);

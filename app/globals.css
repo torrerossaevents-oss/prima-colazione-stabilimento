@@ -1253,6 +1253,22 @@ fieldset.field > span { margin-bottom: 2px; }
 .line-alert.seen .line-alert-text { font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .line-alert-why { margin: 8px 0 2px 38px; font-size: 17px; line-height: 1.45; }
 .line-alert-status { margin: 0; font-size: 15px; line-height: 1.4; }
+/* G4-2 «Ultima etichetta»: azzurro per S2 (testo nero 400 sul fondo chiaro), righe che vanno a capo con i pulsanti,
+   conferma di «Annulla» e di «Fatto» dentro l'avviso, conferma del pulsante nella lavorazione. */
+.line-alert.blue { border-color: #c9d9f6; border-left-color: var(--info); background: var(--info-soft); }
+.line-alert.blue svg { color: var(--info); }
+/* Icone dei pulsanti dentro gli avvisi colorati: come gli altri pulsanti (il bianco del rosso resta solo sull'icona dell'avviso). */
+.last-label-alert .ipad-btn svg { color: var(--primary); }
+.last-label-alert .ipad-btn.primary svg { color: #fff; }
+.last-label-alert .line-alert-row { flex-wrap: wrap; }
+.last-label-alert .line-alert-text { flex: 1 1 360px; }
+.last-label-ask { display: flex; flex-direction: column; gap: 10px; margin: 10px 0 4px 38px; font-size: 18px; line-height: 1.4; }
+.last-label-ask p { margin: 0; }
+.last-label-ask-title { font-size: 22px; }
+.last-label-btn { align-self: flex-start; }
+.last-label-confirm h2 { margin: 0; font-size: 26px; }
+.last-label-confirm p { margin: 0; font-size: 19px; line-height: 1.45; }
+.last-label-rule { padding: 10px 12px; border-left: 5px solid var(--warn); border-radius: 8px; background: var(--warn-soft); }
 /* Pagina Linea: scelta dell'etichetta dalle cartelle di ZebraDesigner (28/11/2026). */
 .line-folders, .line-labels { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
 .line-folders .ipad-btn, .line-labels .ipad-btn { justify-content: flex-start; text-align: left; }
@@ -1283,6 +1299,7 @@ fieldset.field > span { margin-bottom: 2px; }
   .line-status-grid dt { font-size: 20px; } .line-status-grid dd { font-size: 36px; } .line-status-grid dd small { font-size: 20px; }
   .line-last-close h2 { font-size: 40px; } .line-last-product, .line-last-todo { font-size: 24px; } .line-load { font-size: 28px; }
 }
+@media (max-width: 760px) { .last-label-ask { margin-left: 0; } }
 @media (max-width: 760px) { .line-alerts { padding: 8px 12px; } .line-alert-row { flex-wrap: wrap; } .line-alert-text { flex-basis: calc(100% - 40px); } .line-alert.seen .line-alert-text { flex-basis: 0; } .line-alert-why { margin-left: 0; } }
 @media (max-width: 760px) { .ipad-scan { grid-template-columns: minmax(0, 1fr); } .ipad-scan img { max-width: 260px; } .ipad-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); } .ipad-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .ipad-count-n { font-size: 72px; } .ipad-status { display: none; } }
 .install-steps { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 8px; font-size: 15px; line-height: 1.5; }

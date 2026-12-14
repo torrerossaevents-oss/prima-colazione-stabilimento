@@ -15,6 +15,8 @@ export default function ProductionSettings({ state, canEdit, disabled, bridge = 
   const [autoLoad, setAutoLoad] = useState(current.autoLoad !== false);
   const [area, setArea] = useState(productionArea(state) ?? '');
   const [producer, setProducer] = useState(current.labelProducer ?? '');
+  // G4-2: pulsante «Ultima etichetta» sulla Linea, spento di default; serve anche il ponte nuovo con la funzione accesa.
+  const [lastLabel, setLastLabel] = useState(current.lastLabelButton === true);
   // Stampa automatica delle etichette (Teo, 28/11/2026): spenta di default, si accende solo dopo la prova finale a linea ferma.
   // Si salva subito, da sola: spegnerla ferma gli invii senza dover premere «Salva impostazioni» (revisione del PC reparto).
   const labelPrint = current.labelPrint === 'automatica';
@@ -38,11 +40,11 @@ export default function ProductionSettings({ state, canEdit, disabled, bridge = 
     try { if (onLabelPrint) await onLabelPrint(on); else await onSave({ labelPrint: on ? 'automatica' : 'spenta' }); } finally { setSwitching(false); }
   }
   const areas = knownAreas(state);
-  const dirty = autoLoad !== (current.autoLoad !== false) || area !== (productionArea(state) ?? '') || producer !== (current.labelProducer ?? '') ;
+  const dirty = autoLoad !== (current.autoLoad !== false) || area !== (productionArea(state) ?? '') || producer !== (current.labelProducer ?? '') || lastLabel !== (current.lastLabelButton === true);
   async function save(e: FormEvent) {
     e.preventDefault(); if (saving || !dirty) return;
     setSaving(true);
-    try { await onSave({ autoLoad, ...(area.trim() ? { productionArea: area.trim() } : {}), labelProducer: producer }); } finally { setSaving(false); }
+    try { await onSave({ autoLoad, ...(area.trim() ? { productionArea: area.trim() } : {}), labelProducer: producer, lastLabelButton: lastLabel }); } finally { setSaving(false); }
   }
   return <section className="panel" style={{ margin: "0 0 24px" }} aria-labelledby="production-settings-title">
     <div className="panel-head"><div><h2 id="production-settings-title">Produzione ed etichette</h2><p>Valgono per tutte le lavorazioni. Lotto e scadenza si calcolano dalla data di produzione e dalla durata di ogni prodotto.</p></div></div>
@@ -57,6 +59,7 @@ export default function ProductionSettings({ state, canEdit, disabled, bridge = 
           <label className="field"><span>Area di carico della produzione</span><input value={area} list="production-areas" maxLength={60} onChange={e => setArea(e.target.value)} required={autoLoad} placeholder="Scegli dove entra la produzione"/><datalist id="production-areas">{areas.map(a => <option key={a} value={a}/>)}</datalist><small>{area.trim() ? '' : 'Obbligatoria per il carico automatico. '}Fino a tre aree in tutto. Ora: {areas.length ? areas.join(', ') : 'nessuna'}.</small></label>
           <label className="field span-2"><span>Produttore e indirizzo in etichetta</span><input value={producer} maxLength={300} onChange={e => setProducer(e.target.value)} placeholder="Ragione sociale e indirizzo dello stabilimento"/></label>
         </div>
+        <label className="check-label"><input type="checkbox" checked={lastLabel} onChange={e => setLastLabel(e.target.checked)}/>{'Pulsante "Ultima etichetta" sulla Linea'}: a fine prodotto ferma l’etichettatrice dopo l’etichetta dell’ultimo cartone; riparte da sola con l’etichetta del prodotto dopo. Compare solo con la stampa automatica e con il ponte nuovo che ha la funzione accesa sul PC del reparto: con il ponte di adesso (1.4.6) il pulsante non c’è.</label>
       </fieldset>
       {canEdit ? <div className="page-actions"><button className="button primary" type="submit" disabled={!dirty || disabled || saving}><Check size={16}/>{saving ? 'Salvataggio…' : 'Salva impostazioni'}</button>{dirty && <span className="dirty-note">Modifiche non salvate</span>}</div>
         : <p className="form-help"><PackageCheck size={15} aria-hidden="true"/> Le impostazioni sono gestite dall’amministrazione.</p>}
