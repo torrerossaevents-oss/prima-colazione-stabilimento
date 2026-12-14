@@ -596,12 +596,43 @@ const labelCanSend=(state:State,session:Session)=>Boolean(session.label?.auto&&s
  */
 export function labelJobDue(state:State,label:SessionLabel|undefined,session:Session|undefined=label?sessionOfLabel(state,label):undefined):LabelJob|null{
  if(!label||!session||session.label!==label||!labelCanSend(state,session))return null;
+ if(label.stop&&!label.stop.cancelledAt)return null; // «Ultima etichetta» (G4): nessun invio vecchio di A dopo lo stop
  const job=label.jobs.at(-1);if(!job||job.ident!==label.ident)return null;
  const lastChange=session.identChanges?.at(-1)?.at;
  return lastChange&&Date.parse(job.at)<Date.parse(lastChange)?null:job;
 }
 // Numero progressivo che non si ripete anche quando i job più vecchi escono dalla lista (LABEL_JOBS_KEPT).
 const labelJob=(session:Session,kind:LabelJob['kind'],now:string,ident:string):LabelJob=>({id:`${session.id}:${session.label!.jobSeq=(session.label!.jobSeq??session.label!.jobs.length)+1}`,kind,at:now,notAfter:new Date(Date.parse(now)+LABEL_JOB_TTL_MS).toISOString(),ident});
+/**
+ * «Ultima etichetta» (G4): l'ultimo stop della linea è ancora aperto? Chiuso solo se il heartbeat del ponte parla di
+ * questo stop e dice `ripresa`, `annullata` o `superata`, oppure `ripresa-mancata` o `ferma-a-mano` con «Fatto» già
+ * toccato. Uno stop annullato senza conferma del ponte resta aperto (nota N3 del brief): così un E2 dopo Annulla non
+ * sparisce con un secondo «Ultima etichetta».
+ */
+export function labelStopOpen(stop:Pick<LabelStop,'id'|'doneAt'>,halt:LabelHalt|null|undefined):boolean{
+ if(!halt||halt.stopId!==stop.id)return true;
+ if(halt.state==='ripresa'||halt.state==='annullata'||halt.state==='superata')return false;
+ return !((halt.state==='ripresa-mancata'||halt.state==='ferma-a-mano')&&stop.doneAt);
+}
+/** La lavorazione e lo stop con questo id (anche chiusa), oppure null. */
+export function labelStopSession(state:State,stopId:string):{session:Session;stop:LabelStop}|null{
+ const session=state.sessions.find(s=>s.label?.stop?.id===stopId);return session?{session,stop:session.label!.stop!}:null;
+}
+/**
+ * L'ultimo stop della linea per ora di richiesta, cercato fra TUTTE le lavorazioni da contapezzi della linea, aperte o
+ * chiuse: resta anche dopo CHIUDI e con la lavorazione dopo (B) già attiva. null se non c'è o se è più vecchio di 7 giorni.
+ * next = la prima lavorazione della linea (qualunque conteggio) avviata dopo quella dello stop.
+ */
+export function lineLabelStop(state:State,line:string=PRODUCTION_LINE,now:string):LineLabelStop|null{
+ const onLine=state.sessions.filter(s=>(s.line??PRODUCTION_LINE)===line);
+ let last:Session|undefined;
+ for(const s of onLine)if(s.source==='device'&&s.label?.stop&&(!last||Date.parse(s.label.stop.at)>Date.parse(last.label!.stop!.at)))last=s;
+ const stop=last?.label?.stop;
+ if(!last||!stop||Date.parse(now)-Date.parse(stop.at)>LABEL_STOP_WINDOW_MS)return null;
+ const t=(s:Session)=>Date.parse(s.startedAt),from=t(last);
+ const after=onLine.filter(s=>t(s)>from).sort((a,b)=>t(a)-t(b))[0];
+ return {id:stop.id,sessionId:last.id,at:stop.at,notAfter:stop.notAfter,cancelled:Boolean(stop.cancelledAt),next:after?{sessionId:after.id,source:after.source==='device'?'device':'manual'}:null};
+}
 const HEX64=/^[0-9a-f]{64}$/;
 /** Nome del file ZPL sul PC: lettere, cifre e pochi segni; niente percorsi, «..», caratteri di controllo o nomi riservati di Windows
  * (anche COM¹, LPT²: \p{N} comprende gli apici). Stessa regola del ponte e del catalogo (bridge/core/zpl.mjs, ZPL_FILE_NAME). */
@@ -1053,6 +1084,7 @@ export function validateState(state:State):void{
  if(state.inventoryImports!==undefined&&(!Array.isArray(state.inventoryImports)||state.inventoryImports.length>INVENTORY_IMPORTS_KEPT))fail('Archivio non valido: elenco degli inventari caricati.');
  if(state.inventoryCovered!==undefined&&(!Array.isArray(state.inventoryCovered)||state.inventoryCovered.length>INVENTORY_COVERED_MAX))fail('Archivio non valido: lotti degli inventari caricati.');
  for(const s of state.sessions)if(s.label&&(typeof s.label!=='object'||!Array.isArray(s.label.jobs)||(s.label.zplFile!==undefined&&!ZPL_FILE.test(s.label.zplFile))||(s.label.fileMismatch!==undefined&&s.label.fileMismatch!==true)))fail('Etichetta di una lavorazione non valida.');
+ for(const s of state.sessions){const stop=s.label?.stop;if(stop!==undefined&&(!stop||typeof stop!=='object'||typeof stop.id!=='string'||typeof stop.at!=='string'||typeof stop.notAfter!=='string'))fail('«Ultima etichetta» di una lavorazione non valida.');}
  if(!state||typeof state!=='object')fail('Archivio non valido.');
  for(const key of ['products','lots','orders','sessions','audit'] as const){if(!Array.isArray(state[key]))fail('Archivio non valido.');if(new Set(state[key].map(row=>row.id)).size!==state[key].length)fail('Identificativi duplicati nell’archivio.');}
  if(new Set(state.products.map(p=>p.code)).size!==state.products.length)fail('Codici articolo duplicati.');
@@ -2348,9 +2380,47 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   if(ident===from)fail(`L’IDENT. di questa lavorazione è già ${ident}.`);
   session.identChanges=[...(session.identChanges??[]),{at:now,from,to:ident}].slice(-IDENT_CHANGES_KEPT);session.ident=ident;
   // Con la stampa automatica fissata all'avvio, l'etichetta aggiornata parte subito.
+  let queued=false;const stopped=Boolean(session.label?.stop&&!session.label.stop.cancelledAt);
+  if(session.label){session.label.ident=ident;if(!stopped&&labelCanSend(state,session)){session.label.jobs=[...session.label.jobs,labelJob(session,'ident',now,ident)].slice(-LABEL_JOBS_KEPT);queued=true;}}
+  detail=`IDENT. cambiato durante la lavorazione ${session.productCode} · lotto ${session.lotCode}: ${from||'—'} → ${ident}.${stopped?' IDENT. cambiato dopo «Ultima etichetta»: nessuna etichetta inviata.':queued?' Etichetta aggiornata: invio preparato per il ponte.':session.label?.auto?' Etichetta aggiornata non inviata (stampa automatica spenta o modello non più stampabile nel catalogo): stamparla da ZebraDesigner.':''}`;break;
+ }
+ case 'production.labelLast':{
+  // «Ultima etichetta» (G4): richiesta al ponte di fermare la Zebra dopo l'etichetta in corso. Mai in label.jobs.
+  const session=state.sessions.find(row=>row.id===action.sessionId)??fail('Lavorazione non trovata.');
+  if(session.status!=='active')fail('La lavorazione è chiusa: «Ultima etichetta» si chiede solo durante la lavorazione.');
+  if(session.source!=='device')fail('«Ultima etichetta» vale solo per le lavorazioni con il conteggio del contapezzi.');
+  const label=(labelCanSend(state,session)?session.label:undefined)??fail('«Ultima etichetta» vale solo con la stampa automatica dell’etichetta attiva per questa lavorazione.');
+  if(state.settings?.lastLabelButton!==true)fail('Il pulsante «Ultima etichetta» è spento in Configurazione.');
+  if(label.stop&&!label.stop.cancelledAt)fail('"Ultima etichetta" già richiesta per questa lavorazione.');
+  const last=lineLabelStop(state,session.line??PRODUCTION_LINE,now);const lastStop=last&&labelStopSession(state,last.id)?.stop;
+  if(lastStop&&labelStopOpen(lastStop,context.bridge?.halt))fail('C\'è ancora un fermo dell\'etichettatrice da chiudere.','label-stop-open');
+  // Il ponte deve dichiarare la funzione in un heartbeat recente (ora del server): nascondere il pulsante non basta.
+  const bridge=context.bridge;const age=Date.parse(now)-Date.parse(bridge?.lastSeenAt??'');
+  if(!bridge||!Array.isArray(bridge.capabilities)||!bridge.capabilities.includes('labelStop')||!(age>=0&&age<=BRIDGE_LABEL_STOP_MAX_AGE_MS))fail('Il PC del reparto non può fermare l’etichettatrice adesso (ponte senza questa funzione o senza segnale recente): «Ultima etichetta» non registrata.','label-stop-unavailable');
+  const operator=text(action.operator,'Operatore',100);
+  label.stopSeq=(label.stopSeq??0)+1;
+  label.stop={id:`${session.id}:u${label.stopSeq}`,at:now,notAfter:new Date(Date.parse(now)+LABEL_STOP_TTL_MS).toISOString(),operator};
+  detail=`"Ultima etichetta" richiesta per ${session.productCode} · lotto ${session.lotCode} da ${operator}: il ponte mette in pausa l'etichettatrice dopo l'etichetta in corso.`;break;
+ }
+ case 'production.labelLastCancel':{
+  // «Annulla: non era l'ultima». Con l'IDENT. cambiato dopo lo stop, l'etichetta nuova parte nello stesso evento.
+  const session=state.sessions.find(row=>row.id===action.sessionId)??fail('Lavorazione non trovata.');
+  if(session.status!=='active')fail('La lavorazione è chiusa: «Ultima etichetta» si annulla solo durante la lavorazione.');
+  const label=session.label;const stop=(label?.stop&&!label.stop.cancelledAt?label.stop:undefined)??fail('Nessuna «Ultima etichetta» da annullare in questa lavorazione.');
+  const operator=text(action.operator,'Operatore',100);
+  stop.cancelledAt=now;stop.cancelledBy=operator;
   let queued=false;
-  if(session.label){session.label.ident=ident;if(labelCanSend(state,session)){session.label.jobs=[...session.label.jobs,labelJob(session,'ident',now,ident)].slice(-LABEL_JOBS_KEPT);queued=true;}}
-  detail=`IDENT. cambiato durante la lavorazione ${session.productCode} · lotto ${session.lotCode}: ${from||'—'} → ${ident}.${queued?' Etichetta aggiornata: invio preparato per il ponte.':session.label?.auto?' Etichetta aggiornata non inviata (stampa automatica spenta o modello non più stampabile nel catalogo): stamparla da ZebraDesigner.':''}`;break;
+  if(label&&label.ident!==label.jobs.at(-1)?.ident&&labelCanSend(state,session)){label.jobs=[...label.jobs,labelJob(session,'ident',now,label.ident)].slice(-LABEL_JOBS_KEPT);queued=true;}
+  detail=`Annullata «Ultima etichetta»${queued?': etichetta con il nuovo IDENT. preparata':''} (${session.productCode} · lotto ${session.lotCode}${queued?`, IDENT. ${label!.ident}`:''}, da ${operator}).`;break;
+ }
+ case 'production.labelLastDone':{
+  // «Fatto» sotto E2 o E3: toglie l'avviso dalla Linea, anche con la lavorazione chiusa. Non manda niente alla Zebra.
+  const session=state.sessions.find(row=>row.id===action.sessionId)??fail('Lavorazione non trovata.');
+  const stop=(typeof action.stopId==='string'&&session.label?.stop?.id===action.stopId?session.label.stop:undefined)??fail('«Ultima etichetta» non trovata in questa lavorazione.');
+  if(stop.doneAt)fail('«Fatto» già registrato per questa «Ultima etichetta».');
+  const operator=text(action.operator,'Operatore',100);
+  stop.doneAt=now;stop.doneBy=operator;
+  detail=`«Fatto» su «Ultima etichetta» di ${session.productCode} · lotto ${session.lotCode} da ${operator}: avviso tolto dalla Linea.`;break;
  }
  case 'labels.import':{
   // La durata vale quella della scheda del prodotto: una differenza con il modello diventa un avviso (Teo, 28/11/2026).
@@ -2420,8 +2490,9 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   if(input.autoLoad!==undefined){if(typeof input.autoLoad!=='boolean')fail('Carico automatico: valore non valido.');next.autoLoad=input.autoLoad;}
   if(input.labelProducer!==undefined)next.labelProducer=optionalText(input.labelProducer,'Produttore in etichetta',300);
   if(input.labelPrint!==undefined){if(input.labelPrint==='automatica')next.labelPrint='automatica';else if(input.labelPrint==='spenta')delete next.labelPrint;else fail('Stampa delle etichette: valore non valido.');}
+  if(input.lastLabelButton!==undefined){if(input.lastLabelButton===true)next.lastLabelButton=true;else if(input.lastLabelButton===false)delete next.lastLabelButton;else fail('Pulsante «Ultima etichetta»: valore non valido.');}
   state.settings=next;
-  detail=`Impostazioni di produzione aggiornate: carico automatico ${next.autoLoad===false?'disattivato':'attivo'}, area ${productionArea(state)}, stampa automatica delle etichette ${next.labelPrint==='automatica'?'accesa':'spenta'}.`;break;
+  detail=`Impostazioni di produzione aggiornate: carico automatico ${next.autoLoad===false?'disattivato':'attivo'}, area ${productionArea(state)}, stampa automatica delle etichette ${next.labelPrint==='automatica'?'accesa':'spenta'}, pulsante «Ultima etichetta» sulla Linea ${next.lastLabelButton===true?'acceso':'spento'}.`;break;
  }
  default:fail('Operazione non riconosciuta.');
  }

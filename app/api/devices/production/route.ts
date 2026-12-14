@@ -1,5 +1,5 @@
 import { env } from 'cloudflare:workers';
-import { activeSession, labelJobDue, type Action, type SessionLabel, type State } from '../../../../lib/domain.ts';
+import { activeSession, labelJobDue, lineLabelStop, type Action, type SessionLabel, type State } from '../../../../lib/domain.ts';
 
 /**
  * Etichetta fissata nella lavorazione (contratto 1.1, solo campi in più: il ponte 1.3.1 li ignora).
@@ -35,9 +35,11 @@ export async function GET(request: Request) {
  const device = await deviceOrError(request);
  if (device instanceof Response) return device;
  try {
-  const state = await readState(requireDb(env.DB)); const session = activeSession(state);
+  const state = await readState(requireDb(env.DB)); const session = activeSession(state); const now = new Date().toISOString();
   const active = session && session.source === 'device' && (session.line ?? 'linea-1') === device.line ? session : null;
-  return json({ serverTime: new Date().toISOString(), line: device.line, deviceId: device.id, activeSession: active && { id: active.id, productCode: active.productCode, productName: active.productName, lotCode: active.lotCode, expiry: active.expiry, unitsPerBox: active.unitsPerBox, startedAt: active.startedAt, operator: active.operator, source: active.source, ...(active.label ? { label: deviceLabel(active.label, state) } : {}) } });
+  // labelStop (G4, «Ultima etichetta»): in cima e fuori da activeSession, così resta anche dopo CHIUDI e con la lavorazione
+  // dopo già attiva. Il ponte 1.4.6 lo ignora (transmitter.getActiveSession legge solo activeSession, line e serverTime).
+  return json({ labelStop: lineLabelStop(state, device.line, now), serverTime: now, line: device.line, deviceId: device.id, activeSession: active && { id: active.id, productCode: active.productCode, productName: active.productName, lotCode: active.lotCode, expiry: active.expiry, unitsPerBox: active.unitsPerBox, startedAt: active.startedAt, operator: active.operator, source: active.source, ...(active.label ? { label: deviceLabel(active.label, state) } : {}) } });
  } catch (error) { return serverError(error, 'Archivio non disponibile.'); }
 }
 export async function POST(request: Request) {

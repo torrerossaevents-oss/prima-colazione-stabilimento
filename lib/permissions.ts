@@ -22,6 +22,10 @@ export const LAB_ACTIONS: ReadonlySet<Action['type']> = new Set<Action['type']>(
   'order.pallets',
   // Calendario (11/12/2026): anche il laboratorio sposta una consegna.
   'order.reschedule',
+  // «Ultima etichetta» (G4): «Fatto» sotto E2/E3 lo tocca chi avvia una lavorazione sulla Linea (chi sblocca la Zebra a mano).
+  // production.labelLast e production.labelLastCancel NON sono qui: solo amministrazione, provvisorio finché Teo non
+  // risponde alla domanda 1 del brief G4 (chi può premere «Ultima etichetta»). Basta aggiungerle a questa lista.
+  'production.labelLastDone',
 ]);
 /** Back-office areas outside the operational log. */
 export type Capability = 'devices' | 'backup';

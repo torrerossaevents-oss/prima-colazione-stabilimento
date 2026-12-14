@@ -192,6 +192,64 @@ for (const engine of ['sqlite', 'd1'] as const) {
     } finally { await t.close(); }
   });
 
+  test(`[${engine}] G4: labelStop in cima alla GET anche dopo CHIUDI e con B attiva; printer.halt e capability puliti; dato dal vivo senza il dispositivo`, async () => {
+    const t = await open(); setEnv(t.db); const r = await routes();
+    const live = await loadRoute<Route>('app/api/workspace/live/route.ts');
+    let version = 0;
+    const post = async (action: Action) => { const res = await r.workspace.POST(new Request(origin + '/api/workspace', { method: 'POST', headers: owner, body: JSON.stringify({ action, expectedVersion: version, requestId: 'req-' + crypto.randomUUID() }) })); const body = await res.json() as Body; assert.equal(res.status, 200, body.error); version = body.version; return body.state; };
+    try {
+      const labels = ['PROVA-A', 'PROVA-B'].map((code, i) => ({ id: 'prova-' + i, folder: 'PROVA', name: code + '.nlbl', codes: [code], status: 'ok' as const, zplFile: `PROVA__${i}.zpl`, zplSha256: String(i).repeat(64) }));
+      for (const a of [product('PROVA-A'), product('PROVA-B'), { type: 'labels.import', labels } as Action, { type: 'settings.update', settings: { productionArea: 'Cella', labelPrint: 'automatica', lastLabelButton: true } } as Action]) await post(a);
+      const created = await (await r.devices.POST(new Request(origin + '/api/devices', { method: 'POST', headers: owner, body: '{"op":"create","name":"PC PROVA G4"}' }))).json() as Body;
+      const bearer = { authorization: 'Bearer ' + created.token!, 'content-type': 'application/json' };
+      const read = async () => (await (await r.production.GET(new Request(origin + '/api/devices/production', { headers: bearer }))).json()) as Record<string, unknown> & { labelStop: Record<string, unknown> | null; activeSession: { id: string } | null };
+      const heartbeat = async (extra: Record<string, unknown>) => {
+        await t.db.prepare('UPDATE device_status SET last_seen_at = ?').bind('2000-01-01T00:00:00.000Z').run(); // un heartbeat salvato ogni 5 s
+        const res = await r.production.POST(new Request(origin + '/api/devices/production', { method: 'POST', headers: bearer, body: JSON.stringify({ eventId: 'hb_' + crypto.randomUUID(), type: 'heartbeat', at: new Date().toISOString(), bridgeVersion: '1.4.6.4', plc: { reachable: true }, queueLength: 0, session: null, ...extra }) }));
+        assert.equal(res.status, 200);
+        return JSON.parse(String((await t.raw('SELECT payload FROM device_status'))[0].payload)) as { printer: Record<string, unknown>; capabilities?: string[] };
+      };
+      assert.equal((await read()).labelStop, null, 'nessuno stop: null, ma il campo c’è');
+      const a = (await post({ type: 'production.start', code: 'PROVA-A', operator: 'Operatore PROVA', ident: '1/A', counting: 'device' })).sessions[0];
+      const saved = await heartbeat({ capabilities: ['labelStop', 'sensors', 'suono'], printer: { mode: 'automatica', state: 'pronta', halt: null } });
+      assert.deepEqual(saved.capabilities, ['labelStop', 'sensors'], 'labelStop nell’elenco chiuso');
+      assert.equal(saved.printer.halt, null);
+      const stop = (await post({ type: 'production.labelLast', sessionId: a.id, operator: 'Operatore PROVA' })).sessions[0].label!.stop!;
+      const expected = { id: `${a.id}:u1`, sessionId: a.id, at: stop.at, notAfter: stop.notAfter, cancelled: false, next: null };
+      let got = await read();
+      assert.equal(Object.keys(got)[0], 'labelStop', 'primo campo della risposta');
+      assert.deepEqual(got.labelStop, expected); assert.equal(got.activeSession!.id, a.id); assert.equal('labelStop' in (got.activeSession as object), false, 'fuori da activeSession');
+      // CHIUDI dal pulsante della linea: activeSession null, lo stop resta.
+      const closed = await r.production.POST(new Request(origin + '/api/devices/production', { method: 'POST', headers: bearer, body: JSON.stringify({ eventId: 'evt_g4_0001', type: 'session.close', sessionId: a.id, closeRequestId: 'req_g4_1', counterStart: 0, counterEnd: 13, cartons: 13, closedAt: new Date().toISOString() }) }));
+      assert.equal(closed.status, 200); version = (await client(r).get()).version;
+      got = await read(); assert.equal(Object.keys(got)[0], 'labelStop'); assert.equal(got.activeSession, null); assert.deepEqual(got.labelStop, expected, 'dopo CHIUDI');
+      // «Avvia» di B prima della lettura del ponte: lo stop di A resta, con next = B.
+      const b = (await post({ type: 'production.start', code: 'PROVA-B', operator: 'Operatore PROVA', ident: '2/B', counting: 'device' })).sessions.find(s => s.status === 'active')!;
+      got = await read(); assert.equal(got.activeSession!.id, b.id); assert.deepEqual(got.labelStop, { ...expected, next: { sessionId: b.id, source: 'device' } }, 'con B già attiva');
+
+      // printer.halt pulito dal server: stato e causa fuori elenco → null, stringhe tagliate, ore solo ISO complete.
+      const at = '2026-12-14T09:00:00.000Z';
+      let p = (await heartbeat({ capabilities: ['labelStop'], printer: { mode: 'automatica', state: 'pronta', halt: { stopId: 'x'.repeat(120), sessionId: 'y'.repeat(120), state: 'ferma-per-sempre', cause: 'boh', at: '2026-12-14T09:00:00', pausedSince: at, message: 'm'.repeat(300), extra: 'scartato' } } })).printer;
+      assert.deepEqual(p.halt, { stopId: 'x'.repeat(80), sessionId: 'y'.repeat(80), state: null, cause: null, at: null, pausedSince: at, message: 'm'.repeat(200) });
+      const good = { stopId: expected.id, sessionId: a.id, state: 'in-pausa', cause: null, at, pausedSince: '2026-12-14T08:59:58.000+01:00', message: 'Comando di pausa uscito dalla coda di Windows' };
+      p = (await heartbeat({ capabilities: ['labelStop'], printer: { mode: 'automatica', state: 'pronta', halt: good } })).printer;
+      assert.deepEqual(p.halt, good);
+      p = (await heartbeat({ capabilities: ['labelStop'], printer: { mode: 'automatica', state: 'pronta', halt: { ...good, state: 'ripresa-mancata', cause: 'ripresa-non-riuscita', at: '2026-02-31T10:00:00.000Z', pausedSince: '2026-12-14', stopId: 7 } } })).printer;
+      assert.deepEqual(p.halt, { ...good, state: 'ripresa-mancata', cause: 'ripresa-non-riuscita', at: null, pausedSince: null, stopId: null });
+      for (const odd of ['in-pausa', 5, true, ['in-pausa']]) assert.equal((await heartbeat({ printer: { mode: 'automatica', halt: odd } })).printer.halt, null, `non oggetto: ${JSON.stringify(odd)}`);
+      p = (await heartbeat({ printer: { mode: 'automatica', state: 'pronta' } })).printer;
+      assert.equal('halt' in p, false, 'ponte 1.4.6: nessun campo halt, riga come prima');
+
+      // Dato dal vivo: printer.halt e capability, senza identificativo né nome del dispositivo.
+      await heartbeat({ capabilities: ['labelStop'], printer: { mode: 'automatica', state: 'pronta', halt: good } });
+      const body = await (await live.GET(new Request(origin + '/api/workspace/live', { headers: owner }))).json() as { live: { printer: { halt: unknown }; capabilities: string[] } };
+      assert.deepEqual(body.live.printer.halt, good); assert.deepEqual(body.live.capabilities, ['labelStop']);
+      const list = await (await r.devices.GET(new Request(origin + '/api/devices', { headers: owner }))).json() as { devices: { id: string }[] };
+      const text = JSON.stringify(body);
+      assert.equal(text.includes(list.devices[0].id), false, 'nessun id del dispositivo'); assert.equal(text.includes('PC PROVA G4'), false, 'nessun nome del dispositivo');
+    } finally { await t.close(); }
+  });
+
   test(`[${engine}] G1-1: an archive error while checking the device token is 503 (the bridge retries); a missing, malformed or revoked token is still 401; a valid token gets the same answer as before`, async () => {
     const t = await open();
     // Only the device lookup fails; every other query uses the real test database.

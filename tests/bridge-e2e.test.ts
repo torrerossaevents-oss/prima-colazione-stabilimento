@@ -202,3 +202,74 @@ test('etichette di punta a punta: catalogo e stampa nel gestionale vero → GET 
     assert.equal(sent.length, 2, 'stampa spenta nel gestionale: nessun invio');
   } finally { store.close(); server.close(); await rm(dir, { recursive: true, force: true }); await t.close(); }
 });
+
+test('G4-2: «Ultima etichetta» con il ponte 1.4.6 vero: azione rifiutata senza la capability; dopo uno stop labelStop è ignorato e non parte nessun invio in più', async () => {
+  const { LabelPrinter } = await import('../bridge/core/printer.mjs');
+  const { createHash } = await import('node:crypto');
+  const { writeFile, readFile } = await import('node:fs/promises');
+  const t = await sqliteDb(); setEnv(t.db);
+  const workspace = await loadRoute<Route>('app/api/workspace/route.ts');
+  const devices = await loadRoute<Route>('app/api/devices/route.ts');
+  const production = await loadRoute<Route>('app/api/devices/production/route.ts');
+  const server = createServer(async (req, res) => {
+    const chunks: Buffer[] = []; for await (const c of req) chunks.push(c as Buffer);
+    const request = new Request('http://127.0.0.1' + req.url, { method: req.method, headers: req.headers as Record<string, string>, ...(req.method === 'POST' ? { body: Buffer.concat(chunks) } : {}) });
+    const response = req.url === '/api/devices/production' ? await (req.method === 'GET' ? production.GET : production.POST)(request) : new Response('not found', { status: 404 });
+    res.writeHead(response.status, { 'content-type': 'application/json' }); res.end(await response.text());
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const dir = await mkdtemp(join(tmpdir(), 'ponte ultima etichetta '));
+  const zpl = '﻿\x10CT~~CD,~CC^~CT~\r\n^XA~TA000^MTD~SD21^JUS^XZ\r\n^XA\r\n^MMT\r\n^PW1181\r\n^LL945\r\n^LS0\r\n^FT1100,900^A0I,60,60^FH\\^CI28^FDCORNETTO PROVA -18°C^FS^CI27\r\n^SLS,5^SO2,0,0,1,0,0,0\r\n^FT1023,180^A0I,48,48^FC%,{,#^FH\\^CI28^FD{d/{m/{Y^FS^CI27\r\n^FT1023,111^A0I,48,48^FH\\^CI28^FD260414^FS^CI27\r\n^FT1180,54^A0I,48,48^FH\\^CI28^FDIDENT.^FS^CI27\r\n^FT1056,54^A0I,48,48^FH\\^CI28^FD63/1^FS^CI27\r\n^PQ1,0,1,Y^XZ\r\n';
+  await writeFile(join(dir, 'PROVA__CORNETTO.zpl'), zpl, 'utf8');
+  const sha = createHash('sha256').update(Buffer.from(zpl, 'utf8')).digest('hex');
+  let version = 0;
+  const send = async (action: Action) => { const res = await workspace.POST(new Request(origin + '/api/workspace', { method: 'POST', headers: { ...owner, origin }, body: JSON.stringify({ action, expectedVersion: version, requestId: 'req-' + crypto.randomUUID() }) })); const body = await res.json() as { state: State; version: number; error?: string; code?: string }; if (res.status === 200) version = body.version; return { status: res.status, body }; };
+  const post = async (action: Action) => { const r = await send(action); assert.equal(r.status, 200, r.body.error); return r.body.state; };
+  const store = new BridgeStore(join(dir, 'ponte.sqlite'), { mode: 'simulazione', line: 'linea-1' });
+  try {
+    await post({ type: 'product.add', product: { code: 'C1', name: 'Cornetto PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
+    await post({ type: 'labels.import', labels: [{ id: 'prova-cornetto', folder: 'PROVA', name: 'CORNETTO.nlbl', codes: ['C1'], status: 'ok', zplFile: 'PROVA__CORNETTO.zpl', zplSha256: sha }] });
+    await post({ type: 'settings.update', settings: { productionArea: 'Cella', labelPrint: 'automatica', lastLabelButton: true } });
+    const created = await (await devices.POST(new Request(origin + '/api/devices', { method: 'POST', headers: { ...owner, origin }, body: '{"op":"create","name":"PC prova"}' }))).json() as { token: string };
+    const a = (await post({ type: 'production.start', ident: '63/1', code: 'C1', operator: 'Operatore prova', counting: 'device' })).sessions[0];
+    const tx = new Transmitter({ store, baseUrl: origin, token: created.token, timeoutMs: 5000, retry: { baseMs: 10, maxMs: 50 } });
+    const sent: string[] = []; const actions: string[] = [];
+    const printer = new LabelPrinter({ config: { mode: 'automatica', templatesDir: dir, queue: 'TERMICO PROVA', statusEveryMs: 60_000, sendTimeoutMs: 5000 }, dataDir: dir, store, log: () => {}, sender: async ({ action, file }: { action: string; file?: string }) => { actions.push(action); if (action === 'Invia') sent.push(await readFile(file!, 'utf8')); return { ok: true, message: action === 'Stato' ? 'PRONTA' : 'INVIATA' }; } });
+    const offer = async () => { const r = await tx.getActiveSession(); assert.equal(r.ok, true); printer.offer(r.activeSession, r.serverTime); await new Promise(res => setTimeout(res, 50)); await printer.idle; return r; };
+    await offer();
+    assert.equal(sent.length, 1, 'etichetta di avvio di A, come oggi');
+
+    // Heartbeat vero del ponte 1.4.6: nessuna capability, quindi il server rifiuta «Ultima etichetta».
+    store.setHeartbeat({ eventId: 'hb_' + Date.now(), type: 'heartbeat', at: new Date().toISOString(), bridgeVersion: '1.4.6', plc: { reachable: true, lastReadAt: new Date().toISOString() }, queueLength: 0, session: { id: a.id, cartons: 10 }, printer: printer.status() }, new Date().toISOString());
+    assert.equal(await tx.sendHeartbeat(), true);
+    const refused = await send({ type: 'production.labelLast', sessionId: a.id, operator: 'Operatore prova' });
+    assert.equal(refused.status, 409); assert.equal(refused.body.code, 'label-stop-unavailable');
+
+    // Uno stop registrato con un heartbeat fatto a mano (capability labelStop), poi il ponte 1.4.6 vero rilegge.
+    await t.db.prepare('UPDATE device_status SET last_seen_at = ?').bind('2000-01-01T00:00:00.000Z').run();
+    const hb = await production.POST(new Request(origin + '/api/devices/production', { method: 'POST', headers: { authorization: 'Bearer ' + created.token, 'content-type': 'application/json' }, body: JSON.stringify({ eventId: 'hb_' + crypto.randomUUID(), type: 'heartbeat', at: new Date().toISOString(), bridgeVersion: '1.4.6.4', plc: { reachable: true }, queueLength: 0, session: { id: a.id, cartons: 10 }, capabilities: ['labelStop'], printer: { mode: 'automatica', state: 'pronta', halt: null } }) }));
+    assert.equal(hb.status, 200);
+    await post({ type: 'production.labelLast', sessionId: a.id, operator: 'Operatore prova' });
+    const raw = await requestJson({ url: origin + '/api/devices/production', method: 'GET', token: created.token, body: undefined, timeoutMs: 5000 });
+    assert.equal(Object.keys(raw.json)[0], 'labelStop'); assert.equal(raw.json.labelStop.id, `${a.id}:u1`);
+    assert.equal(raw.json.activeSession.label.job, null, 'nessun invio dovuto dopo lo stop');
+    const read = await offer();
+    assert.deepEqual(Object.keys(read).sort(), ['activeSession', 'line', 'ok', 'serverTime'], 'il trasmettitore 1.4.6 non espone labelStop');
+    assert.equal('labelStop' in read.activeSession, false);
+    assert.equal(sent.length, 1, 'nessun invio in più dopo lo stop');
+    await post({ type: 'production.ident', sessionId: a.id, ident: '72' });
+    await offer();
+    assert.equal(sent.length, 1, 'IDENT. cambiato dopo lo stop: nessun invio');
+    assert.equal(actions.filter(x => x !== 'Invia' && x !== 'Stato').length, 0, 'solo le azioni di sempre');
+
+    // Prodotto dopo: CHIUDI e avvio; il ponte 1.4.6 stampa l'etichetta nuova come oggi, lo stop di A resta solo nella GET.
+    await post({ type: 'production.close', sessionId: a.id, override: 'Chiusura PROVA a mano', cartons: 10 });
+    const b = (await post({ type: 'production.start', ident: '64/1', code: 'C1', operator: 'Operatore prova', counting: 'device' })).sessions.find(s => s.status === 'active')!;
+    const next = await offer();
+    assert.equal(next.activeSession.id, b.id);
+    assert.equal(sent.length, 2); assert.ok(sent[1].includes('^FD64/1^FS'), 'etichetta della lavorazione dopo');
+    await offer();
+    assert.equal(sent.length, 2, 'una sola stampa per invio');
+  } finally { store.close(); server.close(); await rm(dir, { recursive: true, force: true }); await t.close(); }
+});

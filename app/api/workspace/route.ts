@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:workers';
-import type { Action } from '../../../lib/domain.ts';
+import type { Action, BridgeLabelContext } from '../../../lib/domain.ts';
 import { commit, domainStatus, MAX_REQUEST_BYTES, readWorkspace, REQUEST_ID } from '../../../lib/server/workspace.ts';
-import { activeDeviceCount } from '../../../lib/server/devices.ts';
+import { activeDeviceCount, liveStatus } from '../../../lib/server/devices.ts';
 import { json, readLimited, sameOrigin, serverError } from '../../../lib/server/http.ts';
 import { identify } from '../../../lib/server/auth.ts';
 import { canRecord } from '../../../lib/permissions.ts';
@@ -32,7 +32,11 @@ export async function POST(request: Request) {
   // The profile decides which operations can be recorded (lib/permissions.ts).
   if (!canRecord(who.role, String((input.action as { type?: unknown }).type))) return json({ error: 'Operazione riservata all’amministrazione: con l’accesso del laboratorio non si può registrare.', code: 'forbidden' }, 403);
   const db = database();
-  const result = await commit(db, { action: input.action, expectedVersion: input.expectedVersion, requestId: input.requestId, actor: who.id, devicesEnabled: (await activeDeviceCount(db)) > 0 });
+  // «Ultima etichetta» (G4): solo per questa azione la riga del ponte (ultimo segnale in ora del server, capability,
+  // printer.halt) va al dominio, che rifiuta senza la capability labelStop o con un segnale vecchio.
+  let bridge: BridgeLabelContext | null | undefined;
+  if ((input.action as { type?: unknown }).type === 'production.labelLast') { const live = await liveStatus(db); bridge = live ? { lastSeenAt: live.lastSeenAt, capabilities: live.capabilities ?? null, halt: live.printer?.halt ?? null } : null; }
+  const result = await commit(db, { action: input.action, expectedVersion: input.expectedVersion, requestId: input.requestId, actor: who.id, devicesEnabled: (await activeDeviceCount(db)) > 0, ...(bridge !== undefined ? { bridge } : {}) });
   // Ogni risposta dice la versione del programma: una pagina vecchia lo vede e chiede di ricaricare (lib/app-version.ts).
   if (!result.ok) { const { status, ...body } = result; return json({ ...body, ok: undefined, appVersion: APP_VERSION }, status); }
   return json({ ...result, ok: undefined, appVersion: APP_VERSION });
