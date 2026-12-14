@@ -158,7 +158,7 @@ for (const engine of ['sqlite', 'd1'] as const) {
         { query: 'productId=p-prova', truncated: false },
         { query: `productId=p-prova&from=${yearFrom}&to=${yearTo}`, truncated: true },
       ];
-      const times: number[] = []; const cpu: number[] = []; const rows: number[][] = [];
+      const times: number[] = []; const cpu: number[] = []; const fastest: number[] = []; const rows: number[][] = [];
       for (const c of cases) {
         setEnv(live);
         const start = performance.now();
@@ -181,16 +181,20 @@ for (const engine of ['sqlite', 'd1'] as const) {
         } else assert.ok(body.salesTotal >= 2000 * 3 - 6, `righe: ${body.salesTotal}`);
         copy = JSON.parse(JSON.stringify(lastBatch)) as D1Result[]; setEnv(cached);
         assert.equal((await ask(c.query)).status, 200);
-        const cpuStart = process.cpuUsage();
-        for (let round = 0; round < 20; round++) assert.equal((await ask(c.query)).status, 200);
+        const cpuStart = process.cpuUsage(); let best = Infinity;
+        for (let round = 0; round < 20; round++) { const t0 = performance.now(); const res2 = await ask(c.query); await res2.text(); best = Math.min(best, performance.now() - t0); assert.equal(res2.status, 200); }
         const used = process.cpuUsage(cpuStart);
-        cpu.push(Math.round((used.user + used.system) / 1000 / 20 * 10) / 10);
+        cpu.push(Math.round((used.user + used.system) / 1000 / 20 * 10) / 10); fastest.push(Math.round(best * 10) / 10);
       }
       setEnv(t.db);
       const sum = (r: number[]) => r.reduce((a, b) => a + b, 0);
       const rowsText = engine === 'd1' ? `; righe lette ${rows.map(r => `${sum(r)} (${r.join(' + ')})`).join(' e ')}` : '';
-      console.log(`[${engine}] ricerca per articolo su 7.300 ordini archiviati (3 mesi e anno intero tagliato): ${times.join(' ms e ')} ms; CPU del Worker ${cpu.join(' ms e ')} ms${rowsText}`);
+      console.log(`[${engine}] ricerca per articolo su 7.300 ordini archiviati (3 mesi e anno intero tagliato): ${times.join(' ms e ')} ms; CPU del Worker ${cpu.join(' ms e ')} ms (giro più veloce ${fastest.join(' ms e ')} ms)${rowsText}`);
       assert.ok(Math.max(...times) < 5000, `troppo lento: ${times.join(', ')} ms`);
+      // Collaudo fase 1 (F9): limite di CPU sul giro più veloce dei 20 (la media del PC carico di altri lavori oscilla
+      // troppo). Su questo PC 3 mesi costano circa 18-20 ms (prima della correzione 23-29 ms): il limite ferma un ritorno
+      // indietro, non garantisce i 10 ms del piano gratuito, che vanno letti nella dashboard di Cloudflare (STATO.md).
+      assert.ok(fastest[0] < 30, `CPU della ricerca di 3 mesi: giro più veloce ${fastest[0]} ms (limite 30 ms)`);
       if (engine === 'd1') {
         for (const r of rows) assert.ok(r.every(Number.isFinite), `meta.rows_read di tutte le letture: ${r.join(', ')}`);
         // Il richiamo per lotto ne legge circa 66.000 (STATO.md, carichi 5/9): la ricerca per articolo di 3 mesi molto meno.

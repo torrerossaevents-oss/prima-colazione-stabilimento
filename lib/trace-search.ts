@@ -145,8 +145,29 @@ function customerMatches(o: Order, code: string | undefined, q: string): boolean
   return o.customerId === q || (code ?? '').toLocaleLowerCase('it') === customerKey(q) || o.customer.toLocaleLowerCase('it').includes(customerKey(q));
 }
 
+/**
+ * Uscita vista come shipmentViews (lib/shipments.ts) ma solo con quello che serve qui: n come orderShipments (stesso
+ * riferimento = stessa uscita), ora, documento e carico della prima registrazione, quantità sommate SOLO sui lotti
+ * dell'articolo, lotti corretti. Collaudo fase 1 (F9): shipmentViews su ogni ordine letto era la parte più cara di CPU.
+ */
+type Exit = Pick<ShipmentView, 'n' | 'reference' | 'at' | 'doc' | 'load' | 'swaps'> & { sums: Map<string, number> };
 /** Riga di vendita leggera: l'oggetto completo (TraceSale) si costruisce solo per le righe che vanno nella risposta. */
-type SaleRow = { date: string; o: Order; view: ShipmentView; lotId: string; lot: Lot; quantity: number; failed: boolean };
+type SaleRow = { date: string; o: Order; view: Exit; lotId: string; lot: Lot; quantity: number; failed: boolean };
+/** Uscite dell'ordine con quantità sui lotti dati, in ordine di n (uguali a shipmentViews su quei lotti: prova in tests/trace-search.test.ts). */
+export function productExits(o: Pick<Order, 'documents'>, lots: { has(lotId: string): boolean }): Exit[] {
+  const byRef = new Map<string, number>(); const byN = new Map<number, Exit>(); let hit = false;
+  for (const d of o.documents) {
+    const qs = d.quantities; if (!qs?.length) continue;
+    const seen = byRef.get(d.reference); const n = seen ?? d.n ?? byRef.size + 1; if (seen === undefined) byRef.set(d.reference, n);
+    let ex = byN.get(n);
+    if (!ex) { ex = { n, reference: d.reference, at: d.at, doc: d.doc, load: d.load, swaps: [], sums: new Map() }; byN.set(n, ex); }
+    for (const x of qs) if (lots.has(x.lotId)) { ex.sums.set(x.lotId, (ex.sums.get(x.lotId) ?? 0) + x.quantity); hit = true; }
+    if (d.swaps?.length) ex.swaps.push(...d.swaps);
+  }
+  if (!hit) return [];
+  const out = [...byN.values()];
+  return out.length > 1 ? out.sort((a, b) => a.n - b.n) : out;
+}
 
 /** Tipo, numero e anno del documento di un'uscita: dal documento di TeamSystem, altrimenti letti nel riferimento. */
 function docOf(view: Pick<ShipmentView, 'doc' | 'reference'>, date: string): Pick<TraceSale, 'date' | 'reference' | 'docKind' | 'docNumber' | 'docYear'> {
@@ -176,22 +197,21 @@ export function productHistory(input: TraceInput): TraceResult {
   const rows: SaleRow[] = [];
   for (const o of orders) {
     if (!o.documents.length || (q && !customerMatches(o, codeOf(o), q))) continue;
-    for (const view of shipmentViews(o)) {
+    for (const view of productExits(o, lots)) {
       const date = view.doc?.date ?? day(view.at);
       if (!inPeriod(date)) continue;
       let failed: boolean | undefined;
-      for (const { lotId, quantity } of view.quantities) {
-        const lot = lots.get(lotId);
-        if (!lot || quantity <= 0) continue;
+      for (const [lotId, quantity] of view.sums) {
+        if (quantity <= 0) continue;
         failed ??= o.documents.some(d => d.reference === view.reference && d.quantities?.length && d.failed);
-        rows.push({ date, o, view, lotId, lot, quantity, failed });
+        rows.push({ date, o, view, lotId, lot: lots.get(lotId)!, quantity, failed });
       }
     }
   }
   rows.sort((a, b) => cmp(a.date, b.date) || cmp(a.view.reference, b.view.reference) || cmp(a.lot.code, b.lot.code) || a.view.n - b.view.n);
 
   // 2. Totali e «a chi e quanto» su tutte le righe; consegne non riuscite escluse.
-  const byCustomer = new Map<string, TraceCustomer & { exits: Set<string> }>();
+  const byCustomer = new Map<string, TraceCustomer & { exits: Set<Exit> }>();
   let sold = 0; let soldCartons = 0;
   for (const r of rows) {
     if (r.failed) continue;
@@ -200,18 +220,21 @@ export function productHistory(input: TraceInput): TraceResult {
     const key = r.o.customerId ?? r.o.customer;
     let c = byCustomer.get(key);
     if (!c) { const code = codeOf(r.o); c = { customer: r.o.customer, ...(code ? { customerCode: code } : {}), quantity: 0, cartons: 0, documents: 0, lastDate: r.date, exits: new Set() }; byCustomer.set(key, c); }
-    c.quantity += r.quantity; c.cartons += cartons; c.exits.add(`${r.o.id}|${r.view.n}`); if (r.date > c.lastDate) c.lastDate = r.date;
+    c.quantity += r.quantity; c.cartons += cartons; c.exits.add(r.view); if (r.date > c.lastDate) c.lastDate = r.date;
   }
 
   // 3. Righe complete solo per le più recenti.
+  // Documento e testo una volta per uscita (più lotti della stessa uscita lo condividono).
+  const heads = new Map<Exit, ReturnType<typeof docOf> & { text: string }>();
   const sales = rows.slice(-TRACE_MAX_ROWS).map((r): TraceSale => {
-    const head = docOf(r.view, r.date);
+    let head = heads.get(r.view);
+    if (!head) { const h = docOf(r.view, r.date); head = { ...h, text: traceDocumentText(h) }; heads.set(r.view, head); }
     const c = r.o.customerId ? customers.get(r.o.customerId) : undefined;
     const code = codeOf(r.o);
     const load = r.view.load;
     // Forma fissa (niente spread di oggetti facoltativi): i campi assenti restano undefined e il JSON non li scrive.
     return {
-      date: r.date, document: traceDocumentText(head), docKind: head.docKind, docNumber: head.docNumber, docYear: head.docYear, reference: r.view.reference,
+      date: r.date, document: head.text, docKind: head.docKind, docNumber: head.docNumber, docYear: head.docYear, reference: r.view.reference,
       customer: r.o.customer, customerCode: code || undefined, phone: c?.phone || undefined, destination: destinationOf(r.o),
       lot: r.lot.code, lotId: r.lotId, expiry: r.lot.expiry || undefined, quantity: r.quantity, cartons: cartonsOf(box, r.quantity).cartons,
       vehicle: load?.vehicleName || undefined, plate: load?.plate || undefined, orderId: r.o.id, n: r.view.n,

@@ -8,7 +8,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { initialState, todayRome, type Lot, type Order, type OrderDocument, type Session, type State } from '../lib/domain.ts';
 import type { RecallMove } from '../lib/lot-recall.ts';
-import { productHistory, romeDay, romeDayCache, traceDefaultFrom, tracePeriod, TRACE_LATE_DAYS, TRACE_MAX_DAYS, TRACE_MAX_ROWS, type TraceInput } from '../lib/trace-search.ts';
+import { shipmentViews } from '../lib/shipments.ts';
+import { productExits, productHistory, romeDay, romeDayCache, traceDefaultFrom, tracePeriod, TRACE_LATE_DAYS, TRACE_MAX_DAYS, TRACE_MAX_ROWS, type TraceInput } from '../lib/trace-search.ts';
 
 const product = (id: string, code: string, unit = 'CRT', unitsPerBox = 1) => ({ id, code, name: `Articolo PROVA ${code}`, kind: 'finished' as const, unit, unitsPerBox, minStock: 0, inUse: true });
 const lot = (id: string, productId: string, code: string, extra: Partial<Lot> = {}): Lot => ({ id, productId, code, expiry: '2027-12-31', area: 'Cella PROVA', quantity: 0, blocked: 0, ...extra });
@@ -238,4 +239,40 @@ test('molte righe: nella risposta solo le 500 più recenti; totali e «a chi e q
   ]);
   // Nel JSON i campi assenti non ci sono.
   assert.equal('phone' in JSON.parse(JSON.stringify(r.sales.find(x => x.customer === 'Bar PROVA Due'))), false);
+});
+
+/**
+ * Collaudo fase 1 (F9, CPU): productHistory non chiama più shipmentViews su ogni ordine ma productExits, che raggruppa
+ * solo i lotti dell'articolo. Prova a caso (seme 15122026, 400 ordini) contro shipmentViews: stesse uscite (n, riferimento,
+ * ora, documento, carico, lotti corretti) e stesse quantità sui lotti dell'articolo, anche con correzioni, n mancanti o
+ * ripetuti, «Collega documento» senza quantità e lotti di altri articoli.
+ */
+test('uscite leggere uguali a shipmentViews sui lotti dell’articolo (seme 15122026, 400 ordini)', () => {
+  const rand = rng(15122026); const pick = <T>(a: T[]) => a[Math.floor(rand() * a.length)];
+  const mine = new Set(['l1', 'l2', 'a1']); const all = ['l1', 'l2', 'a1', 'x1', 'x2'];
+  let compared = 0;
+  for (let k = 0; k < 400; k++) {
+    const docs: OrderDocument[] = [];
+    for (let i = 0, nDocs = Math.floor(rand() * 6); i < nDocs; i++) {
+      const ref = pick(['DDT 1', 'DDT 2', 'FA 3', 'Rif PROVA 4']);
+      const qs: [string, number][] = rand() < 0.15 ? [] : [...new Set([pick(all), pick(all), pick(all)])].map(l => [l, Math.floor(rand() * 20) - 2]);
+      const extra: Partial<OrderDocument> = {};
+      if (rand() < 0.5) extra.doc = { kind: rand() < 0.5 ? 'DDT' : 'FA', number: String(i + 1), date: dayOf(Math.floor(rand() * 30)) };
+      if (rand() < 0.3) extra.load = { pallets: 1, epalOut: 0, epalIn: 0, vehicleName: `Furgone PROVA ${i}`, plate: 'AB123CD' };
+      if (rand() < 0.2) extra.swaps = [{ fromLotId: pick(all), toLotId: pick(all), quantity: 1 }] as OrderDocument['swaps'];
+      const d = doc(ref, `${dayOf(Math.floor(rand() * 30))}T0${Math.floor(rand() * 9)}:00:00.000Z`, qs, extra);
+      if (rand() < 0.3) delete (d as Partial<OrderDocument>).n; else d.n = 1 + Math.floor(rand() * 3);
+      if (!qs.length && rand() < 0.5) delete (d as Partial<OrderDocument>).quantities;
+      docs.push(d);
+    }
+    const o = order(`o${k}`, 'Market PROVA Uno', docs);
+    const want = shipmentViews(o).filter(v => v.quantities.some(q => mine.has(q.lotId))).map(v => ({
+      n: v.n, reference: v.reference, at: v.at, doc: v.doc, load: v.load, swaps: v.swaps,
+      sums: Object.fromEntries(v.quantities.filter(q => mine.has(q.lotId)).map(q => [q.lotId, q.quantity])),
+    }));
+    const got = productExits(o, mine).filter(e => e.sums.size).map(e => ({ n: e.n, reference: e.reference, at: e.at, doc: e.doc, load: e.load, swaps: e.swaps, sums: Object.fromEntries(e.sums) }));
+    assert.deepEqual(got, want, `ordine ${k}`);
+    if (want.length) compared++;
+  }
+  assert.ok(compared >= 200, `ordini con uscite dell’articolo: ${compared}`);
 });
