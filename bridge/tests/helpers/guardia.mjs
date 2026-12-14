@@ -38,6 +38,11 @@ function rigaDi(command, rest) {
   return [command, ...args].map(a => String(a ?? '').trim()).join(' ');
 }
 
+/**
+ * @typedef {{ violazioni: { cosa: string, stack: string | undefined }[], dimentica: (n: number) => void, rimuovi: () => void }} Guardia
+ */
+
+/** @returns {Guardia} */
 export function installaGuardia() {
   const gia = globalThis[CHIAVE];
   if (gia) { gia.utenti++; return gia.api; }
@@ -62,7 +67,7 @@ export function installaGuardia() {
     return connect.apply(this, args);
   };
   syncBuiltinESMExports();
-  const stato = { utenti: 1, api: null };
+  const stato = { utenti: 1, api: /** @type {Guardia} */ (/** @type {unknown} */ (null)) };
   stato.api = {
     violazioni,
     /** Toglie dall'elenco le violazioni provocate apposta da una prova di controllo (le ultime n). */
