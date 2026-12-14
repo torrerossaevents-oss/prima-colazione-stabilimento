@@ -125,8 +125,8 @@ const shortId = (await card.locator('.oc-id').innerText()).replace(/^Ordine\s+/,
 assert.match(shortId, /^[0-9A-F]{8}$/, 'ordine nuovo con un identificativo proprio');
 let f = await flowOf(card);
 assert.deepEqual(f.steps, ['done', 'done', 'current', 'todo', 'todo', 'todo']);
-assert.equal(f.current, 2); assert.equal(f.now, 'Passo 3 di 6 · Pronto'); assert.deepEqual(f.primary, ['Segna pronto']);
-log(`ordine ${shortId}: Passo 3 di 6 · Pronto, un solo pulsante principale «Segna pronto»`);
+assert.equal(f.current, 2); assert.equal(f.now, 'Passo 3 di 6 · Carico confermato'); assert.deepEqual(f.primary, ['Segna pronto']);
+log(`ordine ${shortId}: Passo 3 di 6 · Carico confermato, un solo pulsante principale «Segna pronto»`);
 
 // 2. Pedane: la finestra mostra la proposta automatica dell'ordine.
 await card.getByRole('button', { name: 'Pedane', exact: true }).click();
