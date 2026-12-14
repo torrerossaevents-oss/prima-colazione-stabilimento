@@ -255,6 +255,8 @@ export function ordseqFile(bozze: OrdseqBozza[], opzioni: OrdseqOpzioni): Ordseq
     return s;
   };
   const oggi = dataFissa(opzioni.oggi, campo('TESTA', 'ORS-DATAORD'));
+  /** Collaudo fase 1 (F11): un valore che non entra o una data non valida diventano un rifiuto con il motivo, mai un'eccezione. */
+  const entra = (fn: () => unknown) => { try { fn(); return true; } catch { return false; } };
   for (const d of bozze) {
     const warn: string[] = []; const refuse: string[] = [...d.blocchi];
     const txt = (rec: OrdseqRecord, chiave: string, value: string | undefined, suffix = '', words = false) => {
@@ -267,10 +269,16 @@ export function ordseqFile(bozze: OrdseqBozza[], opzioni: OrdseqOpzioni): Ordseq
       return v;
     };
     const cust = d.customer;
-    const codice = cust.code && /^\d{1,5}$/.test(cust.code) ? String(Number(cust.code)) : '';
+    // Collaudo fase 1 (F11): la ragione sociale è obbligatoria e non deve sparire con le lettere non latine.
+    if (!cust.name.trim()) refuse.push('Manca la ragione sociale del cliente: nell’ordine di TeamSystem è obbligatoria.');
+    else if (!bolseqAscii(cust.name).trim()) refuse.push(`La ragione sociale «${cust.name}» non si scrive in lettere latine: correggila nell’anagrafica.`);
+    // Il codice 0 (anche «000») non è un cliente di TeamSystem.
+    const codice = cust.code && /^\d{1,5}$/.test(cust.code) && Number(cust.code) > 0 ? String(Number(cust.code)) : '';
     if (!codice) refuse.push(`Manca il codice TeamSystem di ${cust.name} (da 1 a 5 cifre): nell’ordine di TeamSystem è obbligatorio.`);
     const vat = cust.vatNumber ?? '';
     if (!vatNumberValid(vat)) refuse.push(`Manca la partita IVA di ${cust.name}: nell’ordine di TeamSystem è obbligatoria.`);
+    if (!entra(() => dataFissa(d.deliveryDay, campo('CORPO', 'ORS-DATACONS')))) refuse.push(`Giorno del trasporto non valido (${d.deliveryDay}): controlla il piano di carico o la data dell’ordine.`);
+    if (d.customerRef?.date && !entra(() => dataFissa(d.customerRef!.date!, campo('TESTA', 'ORS-DATAVSORD')))) refuse.push(`Data dell’ordine del cliente non valida (${d.customerRef.date}): correggila nell’ordine.`);
     const corpo: string[] = [];
     const lottoMax = f.lotto === 'secondo' ? lunghezzaCampo(campo('CORPO', 'ORS-COD-LOTTO-2')) : lunghezzaCampo(campo('CORPO', 'ORS-COD-LOTTO'));
     d.rows.forEach((r, i) => {
@@ -278,9 +286,11 @@ export function ordseqFile(bozze: OrdseqBozza[], opzioni: OrdseqOpzioni): Ordseq
       if (!r.lot) refuse.push(`${where}: manca il lotto.`);
       else if (bolseqAscii(r.lot) !== r.lot || r.lot.length > lottoMax) refuse.push(`${where}: il lotto non entra nel file così com’è (al massimo ${lottoMax} caratteri).`);
       if (!r.expiry) refuse.push(`${where}: manca la scadenza.`);
+      else if (!entra(() => dataFissa(r.expiry, campo('CORPO', 'ORS-DATASCAD')))) refuse.push(`${where}: scadenza non valida (${r.expiry}).`);
       const code = bolseqAscii(r.code).trim();
       if (!code || code !== r.code || code.length > lunghezzaCampo(campo('CORPO', 'ORS-CODART'))) refuse.push(`${where}: il codice articolo non entra nel file così com’è.`);
       if (r.loose || !Number.isInteger(r.cartons) || r.cartons <= 0) refuse.push(`${where}: ${String(r.quantity).replace('.', ',')} ${r.unit} non sono cartoni interi.`);
+      else if (!entra(() => { num('CORPO', 'ORS-QTAORD', r.cartons); num('CORPO', 'ORS-COLLI', r.cartons); })) refuse.push(`${where}: ${r.cartons} cartoni non entrano nel file.`);
       if (refuse.length) return;
       const lot = bolseqAscii(r.lot);
       corpo.push(componiRecord(ORDSEQ_CAMPI, ORDSEQ_LUNGHEZZA, 'CORPO', {
@@ -293,8 +303,13 @@ export function ordseqFile(bozze: OrdseqBozza[], opzioni: OrdseqOpzioni): Ordseq
       }));
     });
     if (!d.rows.length) refuse.push('L’ordine non ha righe da passare.');
+    const totale = d.rows.reduce((t, r) => t + r.cartons, 0);
+    if (!refuse.length && !entra(() => num('TESTA', 'ORS-TOTCOLLI', totale))) refuse.push(`In tutto ${totale} cartoni: il totale non entra nel file.`);
     if (refuse.length) { rifiuti[d.id] = refuse; if (warn.length) avvisi[d.id] = warn; continue; }
+    // Collaudo fase 1 (F11): un codice della destinazione non valido non sparisce in silenzio.
+    const destOk = !!d.destinationCode && /^\d{1,5}$/.test(d.destinationCode) && Number(d.destinationCode) > 0;
     if (d.delivery === 'noi' && !d.destinationCode) warn.push('Destinazione senza codice di TeamSystem: controllala nell’ordine in TeamSystem.');
+    else if (d.delivery === 'noi' && !destOk) warn.push(`Codice della destinazione «${d.destinationCode}» non valido (da 1 a 5 cifre): destinazione senza codice, controllala nell’ordine in TeamSystem.`);
     const ref = d.customerRef; let numVs = ''; let rif = d.ref;
     if (ref) {
       numVs = bolseqAscii(ref.number).trim();
@@ -302,19 +317,21 @@ export function ordseqFile(bozze: OrdseqBozza[], opzioni: OrdseqOpzioni): Ordseq
     }
     const serie = String(d.kind === 'FA' ? f.serieFa : f.serieDdt);
     const cap = cust.cap && /^\d{5}$/.test(cust.cap) ? cust.cap : '';
-    const cf = cust.taxCode && /^[A-Z0-9]{11,16}$/.test(cust.taxCode) ? cust.taxCode : '';
+    // Codice fiscale in maiuscolo (come lo scrive TeamSystem); se non è valido resta vuoto, con l'avviso.
+    const cfIn = (cust.taxCode ?? '').trim().toUpperCase(); const cf = /^[A-Z0-9]{11,16}$/.test(cfIn) ? cfIn : '';
+    if (cfIn && !cf) warn.push(`Codice fiscale «${cust.taxCode}» di ${cust.name} non valido: lasciato vuoto, controllalo in TeamSystem.`);
     const testa = componiRecord(ORDSEQ_CAMPI, ORDSEQ_LUNGHEZZA, 'TESTA', {
       'ORS-DITTA': String(f.ditta), 'ORS-TIPO': '1', 'ORS-SERIEORD': serie, 'ORS-SERIEORD-2': serie, 'ORS-NUMORD': String(f.numeroOrdine),
       'ORS-CODICE': codice, 'ORS-RAGSOC': txt('TESTA', 'ORS-RAGSOC', cust.name), 'ORS-INDIRIZZO': txt('TESTA', 'ORS-INDIRIZZO', cust.address), 'ORS-CAP': cap,
       'ORS-LOCALITA': txt('TESTA', 'ORS-LOCALITA', cust.city), 'ORS-PROV': bolseqAscii(cust.province ?? '').slice(0, 2).toUpperCase(),
       'ORS-PARTIVA': vat, 'ORS-CODFISC': cf, 'ORS-DEP': String(f.deposito), 'ORS-DEP-2': String(f.deposito), 'ORS-DATAORD': oggi,
-      'ORS-CAUT': String(f.causale), 'ORS-TOTCOLLI': num('TESTA', 'ORS-TOTCOLLI', d.rows.reduce((t, r) => t + r.cartons, 0)),
+      'ORS-CAUT': String(f.causale), 'ORS-TOTCOLLI': num('TESTA', 'ORS-TOTCOLLI', totale),
       'ORS-CODPAGAM': String(f.codPagamento),
       ...(ref ? { 'ORS-NUMVSORD': numVs, 'ORS-DATAVSORD': ref.date ? dataFissa(ref.date, campo('TESTA', 'ORS-DATAVSORD')) : '' } : {}),
       'ORS-RIFVSORD': txt('TESTA', 'ORS-RIFVSORD', rif),
       'ORS-NOTE': txt('TESTA', 'ORS-NOTE', opzioni.nota ?? BOLSEQ_NOTA_BASE, '', true),
       'ORS-SPESEINC': f.speseIncasso, 'ORS-SPESEBOLLI': f.speseBolli,
-      ...(d.destinationCode && /^\d{1,5}$/.test(d.destinationCode) ? { 'ORS-CODDEST': String(Number(d.destinationCode)) } : {}),
+      ...(destOk ? { 'ORS-CODDEST': String(Number(d.destinationCode)) } : {}),
     });
     lines.push(testa, ...corpo); inclusi.push(d.id);
     if (warn.length) avvisi[d.id] = warn;

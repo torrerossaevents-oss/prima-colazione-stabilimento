@@ -6,6 +6,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
 import { ORDSEQ_CAMPI, ORDSEQ_FORMATO, ORDSEQ_LUNGHEZZA, leggiOrdseq, ordseqBozze, ordseqBytes, ordseqFile, type OrdseqBozza, type OrdseqRecord } from '../lib/teamsystem-ordseq.ts';
 import { BOLSEQ_NOTA_BASE } from '../lib/teamsystem-bolseq.ts';
 import { componiRecord, controllaTracciato, leggiData, leggiNumero, lunghezzaCampo } from '../lib/tracciato-fisso.ts';
@@ -32,6 +33,15 @@ function withVat(s: State, code = '8101', name = 'Market PROVA Bianchi', vatNumb
 function conferma(s: State, orderId: string): State {
   const next = structuredClone(s); const o = next.orders.find(x => x.id === orderId)!;
   (o.prepared as unknown as { confirm: { at: string } }).confirm = { at: '2026-12-11T09:30:00.000Z' };
+  return next;
+}
+/**
+ * Pronto senza conferma del carico: con F1 ogni pronto nuovo ha la conferma, quindi questo caso è solo dei pronti salvati
+ * prima del flusso completo. Si toglie il campo dallo stato, così la prova vale con e senza F1 (collaudo fase 1, ramo E sopra A).
+ */
+function senzaConferma(s: State, orderId: string): State {
+  const next = structuredClone(s); const o = next.orders.find(x => x.id === orderId)!;
+  delete (o.prepared as unknown as { confirm?: unknown }).confirm;
   return next;
 }
 /** «Da chiarire» (F1, order.unclear): anche questo scritto nello stato finché F1 non c'è. DA COLLEGARE DOPO F1. */
@@ -162,9 +172,9 @@ test('porte del flusso: non pronto, carico non confermato, «da chiarire» = rif
   s = newOrder(s, '8101', [['261204', 10]]); const id = lastOrder(s);
   const nonPronto = ordseqFile(ordseqBozze(s, [id], TODAY), { oggi: TODAY });
   assert.equal(nonPronto.testo, ''); assert.deepEqual(nonPronto.rifiuti[`${id}-U1`], ['L’ordine non è pronto: nel file vanno solo i carichi confermati dal magazzino.', 'L’ordine non ha righe da passare.']);
-  s = prepare(s, id);
-  const senzaConferma = ordseqFile(ordseqBozze(s, [id], TODAY), { oggi: TODAY });
-  assert.equal(senzaConferma.testo, ''); assert.deepEqual(senzaConferma.rifiuti[`${id}-U1`], ['Manca la conferma del carico: nel file vanno solo lotti e quantità confermati dal magazzino.']);
+  s = senzaConferma(prepare(s, id), id);
+  const nonConfermato = ordseqFile(ordseqBozze(s, [id], TODAY), { oggi: TODAY });
+  assert.equal(nonConfermato.testo, ''); assert.deepEqual(nonConfermato.rifiuti[`${id}-U1`], ['Manca la conferma del carico: nel file vanno solo lotti e quantità confermati dal magazzino.']);
   s = conferma(s, id);
   assert.notEqual(ordseqFile(ordseqBozze(s, [id], TODAY), { oggi: TODAY }).testo, '', 'confermato: entra');
   const chiarire = ordseqFile(ordseqBozze(daChiarire(s, id, 'R2 non si legge il lotto'), [id], TODAY), { oggi: TODAY });
@@ -291,4 +301,63 @@ test('generatore a caso (seme 14122026, 400 ordini): o rifiuto con motivo, o una
     });
   }
   assert.ok(entrati > 100 && rifiutati > 50, `casi entrati ${entrati}, rifiutati ${rifiutati}: tutte e due le strade provate`);
+});
+
+/**
+ * Collaudo fase 1 (F11, difetto basso): dati obbligatori vuoti o non validi. Ragione sociale che non si scrive in lettere
+ * latine o codice cliente 0 = rifiuto; codice della destinazione o codice fiscale non validi = avviso (il campo resta
+ * vuoto); quantità che non entra nel campo o data non valida = rifiuto con il motivo, mai un'eccezione.
+ */
+test('dati della testa: ragione sociale vuota, codice 0, destinazione e codice fiscale non validi, quantità e date fuori campo', () => {
+  const { s, id } = pronto(); const [b] = ordseqBozze(s, [id], TODAY);
+  const con = (x: Partial<OrdseqBozza>, c: Partial<OrdseqBozza['customer']> = {}) => ordseqFile([{ ...b, ...x, customer: { ...b.customer, ...c } }], { oggi: TODAY });
+  assert.deepEqual(con({}, { name: 'Кафе ПРОВА' }).rifiuti[b.id], ['La ragione sociale «Кафе ПРОВА» non si scrive in lettere latine: correggila nell’anagrafica.']);
+  assert.deepEqual(con({}, { code: '000' }).rifiuti[b.id], ['Manca il codice TeamSystem di Market PROVA Bianchi (da 1 a 5 cifre): nell’ordine di TeamSystem è obbligatorio.']);
+  const dest = con({ delivery: 'noi', destinationCode: '123456' });
+  assert.deepEqual(dest.avvisi[b.id], ['Codice della destinazione «123456» non valido (da 1 a 5 cifre): destinazione senza codice, controllala nell’ordine in TeamSystem.']);
+  const cfMin = con({ delivery: 'ritira' }, { taxCode: 'rssmra80a01h501u' });
+  assert.equal(leggiOrdseq(cfMin.testo)[0].valori['ORS-CODFISC'], 'RSSMRA80A01H501U', 'minuscolo: scritto in maiuscolo');
+  const cfBad = con({ delivery: 'ritira' }, { taxCode: 'RSS-MRA' });
+  assert.equal(leggiOrdseq(cfBad.testo)[0].valori['ORS-CODFISC'], '');
+  assert.deepEqual(cfBad.avvisi[b.id], ['Codice fiscale «RSS-MRA» di Market PROVA Bianchi non valido: lasciato vuoto, controllalo in TeamSystem.']);
+  const tanti = con({ rows: [{ ...b.rows[0], quantity: 1e9, cartons: 1e9 }] });
+  assert.equal(tanti.testo, ''); assert.deepEqual(tanti.rifiuti[b.id], ['Riga 1 (00123 lotto 261204): 1000000000 cartoni non entrano nel file.']);
+  const giorno = con({ deliveryDay: '2026-02-30' });
+  assert.equal(giorno.testo, ''); assert.deepEqual(giorno.rifiuti[b.id], ['Giorno del trasporto non valido (2026-02-30): controlla il piano di carico o la data dell’ordine.']);
+  const scad = con({ rows: [{ ...b.rows[0], expiry: '2027-13-01' }] });
+  assert.equal(scad.testo, ''); assert.deepEqual(scad.rifiuti[b.id], ['Riga 1 (00123 lotto 261204): scadenza non valida (2027-13-01).']);
+  const rif = con({ customerRef: { number: 'A1', date: '2026-02-30' } });
+  assert.equal(rif.testo, ''); assert.deepEqual(rif.rifiuti[b.id], ['Data dell’ordine del cliente non valida (2026-02-30): correggila nell’ordine.']);
+});
+
+test('dati della testa a caso (seme 15122026, 360 bozze): mai un’eccezione; dentro solo con ragione sociale e codice validi', () => {
+  const rnd = prng(15122026); const int = (n: number) => Math.floor(rnd() * n); const pick = <T,>(xs: T[]) => xs[int(xs.length)];
+  const { s, id } = pronto(); const [b] = ordseqBozze(s, [id], TODAY);
+  const esiti: string[] = []; const falliti: string[] = [];
+  for (let k = 0; k < 360; k++) {
+    const name = pick(['Bar PROVA', 'Кафе ПРОВА', '  ', 'Caffè PROVA', '東京 PROVA', 'Forno PROVA Verdi S.r.l. con un nome molto lungo']);
+    const code = pick(['123', '000', '0', '99999', '100000', 'A12', '7']);
+    const taxCode = pick([undefined, 'RSSMRA80A01H501U', 'rssmra80a01h501u', 'RSS-MRA', '01234567897']);
+    const destinationCode = pick([undefined, '3', '123456', 'ABC', '00000']);
+    const delivery = pick(['noi', 'ritira'] as const);
+    const cartons = pick([1, 10, 999, 1e9, 99999999]);
+    const deliveryDay = pick(['2026-12-15', '2026-02-30', '2026-12-31']);
+    const expiry = pick(['2027-12-04', '2027-13-01', '2027-02-29']);
+    const bozza: OrdseqBozza = { ...b, id: `caso-${k}`, delivery, deliveryDay, ...(destinationCode ? { destinationCode } : {}),
+      customer: { ...b.customer, name, code, ...(taxCode ? { taxCode } : {}) }, rows: [{ ...b.rows[0], quantity: cartons, cartons, expiry }] };
+    let out: ReturnType<typeof ordseqFile>;
+    try { out = ordseqFile([bozza], { oggi: TODAY }); } catch (e) { esiti.push(`caso ${k}: ECCEZIONE ${(e as Error).message}`); continue; }
+    esiti.push(`caso ${k}: ${out.inclusi.length ? 'dentro' : 'fuori'} | rifiuti ${JSON.stringify(out.rifiuti[bozza.id] ?? [])} | avvisi ${JSON.stringify(out.avvisi[bozza.id] ?? [])}`);
+    if (!out.inclusi.length) { if (!out.rifiuti[bozza.id]?.length) falliti.push(`caso ${k}: fuori senza motivo`); continue; }
+    const [t] = leggiOrdseq(out.testo);
+    if (t.valori['ORS-RAGSOC'] === '') falliti.push(`caso ${k}: ragione sociale vuota`);
+    if (!(Number(t.valori['ORS-CODICE']) > 0)) falliti.push(`caso ${k}: codice 0`);
+    if (delivery === 'noi' && destinationCode && !/^\d{1,5}$/.test(destinationCode) && !out.avvisi[bozza.id]?.some(a => a.includes('Codice della destinazione'))) falliti.push(`caso ${k}: destinazione tolta senza avviso`);
+    if (taxCode && !/^[A-Z0-9]{11,16}$/.test(taxCode.toUpperCase()) && !out.avvisi[bozza.id]?.some(a => a.includes('Codice fiscale'))) falliti.push(`caso ${k}: codice fiscale tolto senza avviso`);
+    if (taxCode && /^[A-Z0-9]{11,16}$/.test(taxCode.toUpperCase()) && t.valori['ORS-CODFISC'] !== taxCode.toUpperCase()) falliti.push(`caso ${k}: codice fiscale valido non scritto`);
+  }
+  if (process.env.ESITI_FILE) writeFileSync(process.env.ESITI_FILE, esiti.join('\n') + '\n');
+  assert.deepEqual(esiti.filter(e => e.includes('ECCEZIONE')), []);
+  assert.deepEqual(falliti, []);
+  assert.ok(esiti.filter(e => e.includes('dentro')).length >= 20 && esiti.filter(e => e.includes('fuori')).length >= 100, 'tutte e due le strade');
 });
