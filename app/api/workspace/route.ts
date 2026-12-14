@@ -5,6 +5,7 @@ import { activeDeviceCount } from '../../../lib/server/devices.ts';
 import { json, readLimited, sameOrigin, serverError } from '../../../lib/server/http.ts';
 import { identify } from '../../../lib/server/auth.ts';
 import { canRecordAction } from '../../../lib/permissions.ts';
+import { forRole } from '../../../lib/price-privacy.ts';
 import { APP_VERSION, pageOutdated, PAGE_OUTDATED_TEXT } from '../../../lib/app-version.ts';
 export const dynamic = 'force-dynamic';
 function database() { if (!env.DB) throw new Error('Archivio non disponibile.'); return env.DB; }
@@ -14,8 +15,9 @@ export async function GET(request: Request) {
  try {
   // «?leggero=1»: rilettura periodica della pagina, senza i conteggi dell'archivio (collaudo giro 1).
   const db = database(); const light = new URL(request.url).searchParams.get('leggero') === '1';
-  return json({ ...(await readWorkspace(db, { counts: !light })), devicesEnabled: (await activeDeviceCount(db)) > 0, role: who.role, appVersion: APP_VERSION }); }
- catch (error) { const known = domainStatus(error); return known ? json({ ...known, appVersion: APP_VERSION }, known.status) : serverError(error, 'Impossibile leggere l’archivio.'); }
+  // Il laboratorio non riceve prezzi (lib/price-privacy.ts), in nessuna risposta.
+  return json(forRole(who.role, { ...(await readWorkspace(db, { counts: !light })), devicesEnabled: (await activeDeviceCount(db)) > 0, role: who.role, appVersion: APP_VERSION })); }
+ catch (error) { const known = domainStatus(error); return known ? json(forRole(who.role, { ...known, appVersion: APP_VERSION }), known.status) : serverError(error, 'Impossibile leggere l’archivio.'); }
 }
 export async function POST(request: Request) {
  const who = await identify(request, env, import.meta.env.DEV);
@@ -34,7 +36,8 @@ export async function POST(request: Request) {
   const db = database();
   const result = await commit(db, { action: input.action, expectedVersion: input.expectedVersion, requestId: input.requestId, actor: who.id, devicesEnabled: (await activeDeviceCount(db)) > 0 });
   // Ogni risposta dice la versione del programma: una pagina vecchia lo vede e chiede di ricaricare (lib/app-version.ts).
-  if (!result.ok) { const { status, ...body } = result; return json({ ...body, ok: undefined, appVersion: APP_VERSION }, status); }
-  return json({ ...result, ok: undefined, appVersion: APP_VERSION });
- } catch (error) { const known = domainStatus(error); return known ? json({ ...known, appVersion: APP_VERSION }, known.status) : serverError(error); }
+  // Anche la risposta del salvataggio (stato nuovo, doppione, conflitto) passa senza prezzi al laboratorio.
+  if (!result.ok) { const { status, ...body } = result; return json(forRole(who.role, { ...body, ok: undefined, appVersion: APP_VERSION }), status); }
+  return json(forRole(who.role, { ...result, ok: undefined, appVersion: APP_VERSION }));
+ } catch (error) { const known = domainStatus(error); return known ? json(forRole(who.role, { ...known, appVersion: APP_VERSION }), known.status) : serverError(error); }
 }

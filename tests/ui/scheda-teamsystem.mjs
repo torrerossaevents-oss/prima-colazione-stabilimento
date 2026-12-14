@@ -169,7 +169,7 @@ assert.ok((await draft.locator('.ts-tag').allInnerTexts()).every(t => t === 'pro
 assert.match(await draft.locator('[data-sezione="dati-aggiuntivi"] .ts-auto').innerText(), /^Li riempie TeamSystem dal codice cliente, dai solo un’occhiata: Cond\. Pagam\. · Spese incasso · Banca · Agente · Tipo IVA · Listino · Lettera di intento$/);
 for (const [campo, v] of [['Sez.', '0'], ['Num.', '0'], ['Dep.', '0'], ['C.t.', '1']]) {
   const r = draft.locator('[data-sezione="testata"] .ts-row').filter({ has: page.locator('.ts-row-campo', { hasText: new RegExp(`^${campo.replace('.', '\\.')}$`) }) });
-  assert.equal(await r.locator('.ts-val').innerText(), v, campo); assert.equal(await r.getByRole('button', { name: `Copia ${campo}` }).count(), 1, `Copia ${campo}`);
+  assert.equal(await r.locator('.ts-val').innerText(), v, campo); assert.equal(await r.getByRole('button', { name: `Copia ${campo}` }).count(), 0, `niente Copia su ${campo}: TeamSystem lo mette già (osservatore 14/12)`);
 }
 const cols = await draft.locator('[data-sezione="testata"] .ts-cols > .ts-rows-list').evaluateAll(xs => xs.map(x => ({ x: Math.round(x.getBoundingClientRect().left), text: x.innerText })));
 assert.equal(cols.length, 2); assert.ok(cols[1].x > cols[0].x + 200, 'a 1280 px la testata ha due colonne');
@@ -257,7 +257,7 @@ await draft.locator('.ts-save').getByLabel('Numero di TeamSystem').fill('77');
 assert.equal(await draft.locator('.ts-save h3').innerText(), `Fattura accompagnatoria n. 77 del ${dmy(romeToday)}`);
 await draft.locator('.ts-save').screenshot({ path: `${out}/fix1-numero-1280.png` });
 await draft.locator('.ts-save').getByRole('button', { name: 'Salva il numero' }).click();
-await draft.locator('.ts-save').getByText(`«Fattura accompagnatoria n. 77 del ${dmy(romeToday)} · ${RITIRA}» Confermi?`).waitFor();
+await draft.locator('.ts-save').getByText(`«Fattura accompagnatoria n. 77 del ${dmy(romeToday)} · ${RITIRA} · Vs. ordine ${RIF} · ordine ${shortId}» Confermi?`).waitFor();
 await draft.locator('.ts-save').evaluate(el => el.scrollIntoView({ block: 'center' }));
 await page.screenshot({ path: `${out}/p5-conferma-numero-1280.png` });
 await draft.locator('.ts-save').getByRole('button', { name: 'Sì, salva il numero' }).click();

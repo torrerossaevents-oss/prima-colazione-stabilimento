@@ -112,6 +112,8 @@ test('ts.issue: stesso numero sullo stesso riferimento = conferma con l’impron
   s = act(s, { type: 'order.unprepare', orderId: a, reason: 'Manca un cartone (prova)' });
   assert.match(s.audit.at(-1)!.detail, / Il DDT 128 del 11\/12\/2026 resta emesso in TeamSystem: se la merce non parte, annullalo lì\.$/);
   assert.equal(order(s, a).ts!.number, '128', 'order.ts resta');
+  assert.match(s.tsFixes!.at(-1)!.text, /^Pronto annullato dopo l’emissione: il DDT 128 del 11\/12\/2026 è in TeamSystem per merce non partita\./);
+  assert.equal(s.tsFixes!.at(-1)!.orderId, a);
   s = act(s, { type: 'order.prepare', orderId: a, lines: [{ lotId: s.lots.find(l => l.code === '261204')!.id, quantity: 20 }, { lotId: s.lots.find(l => l.code === '261206')!.id, quantity: 8, reason: 'mancano' }] });
   assert.match(s.audit.at(-1)!.detail, / Il pronto è cambiato dopo il passaggio a TeamSystem: l’amministrazione deve rifare o confermare il documento\.$/);
   assert.notEqual(orderTsSig(order(s, a)), sig);
@@ -122,7 +124,11 @@ test('ts.issue: stesso numero sullo stesso riferimento = conferma con l’impron
   s = issue(s, a, '131');
   assert.equal(order(s, a).ts!.number, '131');
   assert.match(s.audit.at(-1)!.detail, / · sostituisce DDT 128 del 11\/12\/2026, che resta fra i numeri usati\. Scarico non fatto per Market PROVA Bianchi: Manca il mezzo nelle pedane confermate: registra la partenza scegliendo il mezzo\.$/);
-  assert.deepEqual(s.docIndex!['D|2026'], ['128', '131'], 'il vecchio resta nell’indice: TeamSystem non riusa i numeri');
+  assert.deepEqual(s.docIndex!['D|2026'], ['128', '131'], 'senza la conferma «il numero era sbagliato» il 128 era un documento vero');
+  // Il 128 resta usato: su un altro ordine è un doppione (collaudo finale, 14/12). Il caso «scritto sbagliato» che torna
+  // libero è in tests/ts-numero-sostituito.test.ts.
+  s = newOrder(s, '8101', [['261204', 2]]); const b = lastOrder(s);
+  rejects(() => emitted(s, [b], '128'), /^Il DDT 128 del 2026 è già registrato/);
   check(s);
 });
 

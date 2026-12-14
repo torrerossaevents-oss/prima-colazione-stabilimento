@@ -1204,6 +1204,49 @@ fieldset.field > span { margin-bottom: 2px; }
 .oc-missing-text { display: block; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius-s); background: var(--paper-2); font-size: 14px; color: #000; }
 @media (pointer: coarse) { .oc-missing > summary, .oc-missing-fix { min-height: 44px; } }
 @media (prefers-reduced-motion: reduce) { .oc-missing > summary .chip, .oc-missing-fix { transition: none; } }
+/* Riporti al prossimo ordine (PR F, F16): riquadro del nuovo ordine, elenco «Riporti in attesa», note interne. Testo nero
+   peso 400; bordi interi (niente barre laterali); pulsanti e scelte di almeno 44 px. */
+.carry-box { display: grid; gap: 10px; min-width: 0; margin: 12px 0 0; padding: 12px; border: 1px solid #c9d9f6; border-radius: 10px; background: var(--info-soft); }
+.carry-box legend { padding: 0 4px; font-size: 15px; color: #000; }
+.carry-lead { margin: 0; font-size: 14px; line-height: 1.5; color: #000; }
+.carry-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.carry-item { display: grid; gap: 8px; min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-s); background: #fff; }
+.carry-item.keep, .carry-item.cancel { background: var(--paper-2); }
+.carry-what { display: flex; align-items: flex-start; gap: 8px; margin: 0; font-size: 14px; line-height: 1.45; color: #000; overflow-wrap: anywhere; }
+.carry-what svg { flex: none; margin-top: 2px; color: var(--info); }
+.carry-note, .carry-sum { margin: 0; font-size: 14px; line-height: 1.45; color: #000; }
+.carry-modes label { min-height: 44px; }
+.carry-reason { margin: 0; }
+.carry-panel { margin: 0 0 14px; border: 1px solid var(--line); border-radius: var(--radius-s); background: #fff; }
+.carry-panel > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-height: 44px; padding: 8px 14px; list-style: none; cursor: pointer; color: #000; }
+.carry-panel > summary::-webkit-details-marker { display: none; }
+.carry-panel > summary::after { content: ''; width: 8px; height: 8px; margin-left: auto; border-right: 1.5px solid #000; border-bottom: 1.5px solid #000; transform: rotate(45deg); transition: transform 160ms ease-out; }
+.carry-panel[open] > summary::after { transform: rotate(-135deg); }
+.carry-panel > summary:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.carry-panel-title { font-size: 16px; }
+.carry-panel-hint { font-size: 14px; color: #000; }
+.carry-panel-body { display: grid; gap: 10px; padding: 0 14px 14px; }
+.carry-rows { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.carry-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-s); background: var(--paper-2); }
+.carry-row-main { display: grid; gap: 2px; min-width: 0; flex: 1 1 22rem; }
+.carry-row-main p { margin: 0; font-size: 14px; line-height: 1.45; color: #000; overflow-wrap: anywhere; }
+.carry-row-who { font-size: 15px; }
+.carry-row-flags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px !important; }
+.carry-row-flags .chip { white-space: normal; }
+.carry-cancel { min-height: 44px; }
+.carry-cancel-form { display: grid; gap: 8px; flex: 1 1 20rem; min-width: 0; }
+.carry-cancel-form .field { margin: 0; }
+.carry-cancel-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.carry-cancel-actions .button { min-height: 44px; }
+.oc-carry { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.oc-carry li { display: flex; align-items: flex-start; gap: 6px; font-size: 14px; line-height: 1.45; color: #000; }
+.oc-carry svg { flex: none; margin-top: 3px; color: var(--info); }
+.wait-choice-help { display: block; font-size: 13px; color: #000; }
+.ts-carry { padding: 10px 12px; border: 1px solid #c9d9f6; border-radius: var(--radius-s); background: var(--info-soft); color: #000; font-size: 14px; line-height: 1.5; }
+.ts-carry-title { margin: 0 0 4px; }
+.ts-carry ul { margin: 0; padding-left: 18px; }
+@media (max-width: 600px) { .carry-cancel, .carry-cancel-actions .button { flex: 1 1 auto; } .carry-row > .carry-cancel { width: 100%; } }
+@media (prefers-reduced-motion: reduce) { .carry-panel > summary::after { transition: none; } }
 /* Telefono: gli articoli dell'ordine come piccole schede (articolo, poi lotto e quantità), senza tabella che scorre. */
 @media (max-width: 480px) {
   .oc .table-scroll:has(> .oc-lines) { overflow: visible; }
@@ -1215,6 +1258,12 @@ fieldset.field > span { margin-bottom: 2px; }
   .oc-lines td[data-label]::before { content: attr(data-label); font-size: 13px; color: #000; }
   .oc-lines td.num { text-align: left; }
 }
+/* Pronto: «preso un altro lotto» e il resto che parte dopo (simulazioni del 14/12). */
+.prepare-otherlot { margin-top: 12px; display: grid; gap: 4px; }
+.prepare-otherlot .button { justify-self: start; white-space: normal; text-align: left; min-height: 40px; }
+.prepare-alt { margin-top: 6px; }
+.prepare-rest { margin-top: 12px; }
+.dispatch-docdate { margin: 8px 0 0; }
 /* flusso-ordini: fine */
 /* Casella alta 40 px: il campo dentro resta di almeno 38 px (AGENTS.md, campi leggibili). */
 .orders .toolbar .search-field { flex: 1 1 360px; max-width: 520px; height: 40px; }
@@ -2463,6 +2512,7 @@ body:has(.loads-draftbar) .toast { bottom: 120px; }
 .ts-tag-fix:hover { border-color: var(--warn); background: #fffaf0; }
 .ts-tag-fix:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .ts-auto-cell { font-size: 13px; white-space: nowrap; }
+.ts-cell-controlla { padding: 2px 6px; border-radius: var(--radius-s); background: #eef2f1; color: #000; }
 /* Il codice cliente TeamSystem («Cli»): il primo dato da scrivere, da lì TeamSystem riempie anagrafica, pagamento e listino. */
 .ts-row-key { margin: 2px 0 6px; padding: 12px 14px; border: 1px solid #bfe0d6; border-radius: var(--radius-s); background: var(--primary-soft); }
 .ts-row-key:last-child { border-bottom: 1px solid #bfe0d6; }
@@ -2477,6 +2527,9 @@ body:has(.loads-draftbar) .toast { bottom: 120px; }
 .ts-rows th, .ts-rows td { padding: 8px 10px; }
 .ts-rows .ts-cell { white-space: nowrap; }
 .ts-rows .ts-col-descrizione .ts-cell { min-width: 150px; white-space: normal; }
+.ts-rows .ts-col-prezzo .ts-cell { flex-direction: column; align-items: flex-start; gap: 0; }
+.ts-price-part { white-space: nowrap; }
+.ts-rows .ts-col-prezzo .ts-price-check { min-width: 24ch; max-width: 32ch; margin: 2px 0 4px; white-space: normal; }
 /* Campi che propone TeamSystem (Data, Peso): solo l'aiuto, niente da scrivere qui. */
 .ts-row-teamsystem .ts-row-help { flex: 1 1 220px; }
 /* Mancanze: ognuna porta dove si sistema; nessuna ferma la copia. */
@@ -2513,6 +2566,9 @@ body:has(.loads-draftbar) .toast { bottom: 120px; }
 .ts-file-how > summary { display: inline-flex; align-items: center; min-height: 34px; font-size: 14px; text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; cursor: pointer; }
 .ts-file-how > summary:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: var(--radius-s); }
 .ts-file-how[open] { display: flex; flex-direction: column; gap: 6px; }
+.ts-file-ordseq { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.ts-file-ordseq .button { align-self: flex-start; }
+.ts-ordseq-out { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.45; }
 @media (max-width: 700px) {
   .ts-row { grid-template-columns: minmax(0, 1fr) auto; padding: 8px 6px; }
   .ts-row-name { grid-column: 1 / -1; }
@@ -2548,6 +2604,32 @@ body:has(.loads-draftbar) .toast { bottom: 120px; }
 @media (prefers-reduced-motion: reduce) {
   .ts-manca-item, .ts-manca-item svg, .ts-tag-fix { transition: none; }
   .ts-manca-item:hover svg { transform: none; }
+}
+/* Numero lontano dall'ultimo della serie: solo un avviso (osservatore, 14/12). */
+.ts-save-far { margin: 8px 0 0; padding: 8px 12px; }
+/* Riga spuntata «ha preso un altro lotto» senza il cambio registrato (collaudo 14/12): bordo giallo e avviso sotto. */
+.ts-rows tr.ts-row-dacambiare td { background: var(--warn-soft); }
+.ts-rows .ts-tag-warn { margin-left: 4px; }
+.ts-rows-dacambiare { align-items: center; gap: 8px; margin: 0; padding: 8px 12px; }
+.ts-rows-dacambiare > svg { flex: none; color: #9a6a00; }
+.swap-pending { margin: 0 0 12px; }
+/* «Il numero era sbagliato, in TeamSystem non esiste»: solo quando un numero diverso sostituisce quello salvato. */
+.wrong-previous { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; flex-basis: 100%; }
+.wrong-previous .form-help { margin: 0; }
+/* Sotto i 600 px ogni riga è una piccola scheda: nome della colonna a sinistra, valore e «Copia» a destra (collaudo 14/12). */
+@container (max-width: 599px) {
+  .ts-scheda .table-scroll { overflow-x: visible; }
+  .ts-rows, .ts-rows tbody, .ts-rows tr, .ts-rows td { display: block; width: 100%; }
+  .ts-rows thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .ts-rows tr { margin: 0 0 10px; border: 1px solid var(--line); border-radius: var(--radius-s); }
+  .ts-rows tr.ts-row-dacambiare { border-color: #e6c46e; }
+  .ts-rows td { display: grid; grid-template-columns: minmax(92px, 34%) minmax(0, 1fr); align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--line); text-align: left; }
+  .ts-rows td.num { text-align: left; }
+  .ts-rows td:last-child { border-bottom: 0; }
+  .ts-rows td::before { content: attr(data-label); font-size: 13px; line-height: 1.3; }
+  .ts-rows td.ts-col-copia { display: flex; justify-content: flex-end; }
+  .ts-rows td.ts-col-copia::before { content: none; }
+  .ts-rows .ts-cell, .ts-rows .ts-col-descrizione .ts-cell { min-width: 0; flex-wrap: wrap; white-space: normal; overflow-wrap: anywhere; }
 }
 /* scheda-ts: fine */
 /* Conferma del carico (flusso completo, F3, 14/12/2026): righe R1… come il foglio, testo nero peso 400. */
@@ -2602,3 +2684,77 @@ body:has(.loads-draftbar) .toast { bottom: 120px; }
   .modal:has(.fx-window) .button, .modal:has(.fx-window) .segmented label, .modal:has(.fx-window) .field input, .modal:has(.fx-window) .field select { min-height: 44px; }
   .modal:has(.fx-window) .icon-button { min-width: 44px; min-height: 44px; }
 }
+
+/* Importa listino da TeamSystem (PR G, pezzo G2, 14/12/2026): stesse superfici della finestra di importazione del catalogo. */
+.listino-body { display: flex; flex-direction: column; gap: 14px; padding: 16px 22px 18px; }
+.listino-body > .catalog-upload-box { margin-top: 0; }
+.listino-body > .catalog-error { margin: 0; }
+.listino-body .catalog-import-preview-head { margin: 4px 0 8px; }
+.listino-body .catalog-import-preview-head h3 { font-size: 16px; }
+.listino-columns { border: 1px solid var(--line); border-radius: var(--radius-m); background: #fff; }
+.listino-columns > summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; padding: 8px 14px; cursor: pointer; font-size: 15px; list-style-position: inside; }
+.listino-columns > summary span { font-size: 13px; }
+.listino-columns[open] > summary { border-bottom: 1px solid var(--line); }
+.listino-columns > .form-help { margin: 12px 14px 0; }
+.listino-columns-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; padding: 12px 14px 14px; }
+.listino-columns .page-actions { padding: 0 14px 14px; }
+.listino-counts { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 1px; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius-m); background: var(--line); }
+.listino-count { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-height: 64px; padding: 10px 12px; border: 0; background: #fff; text-align: left; cursor: pointer; transition: background-color 120ms ease; }
+.listino-count strong { font-size: 22px; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.listino-count span { font-size: 13px; }
+.listino-count:hover { background: var(--paper-2); }
+.listino-count.active { background: var(--primary-soft); outline: 2px solid var(--primary); outline-offset: -2px; }
+.listino-count-controllare strong::after, .listino-count-da-sistemare strong::after { content: ""; display: inline-block; width: 8px; height: 8px; margin-left: 8px; border-radius: 50%; vertical-align: middle; background: var(--warn); }
+.listino-count-da-sistemare strong::after { background: var(--stop); }
+.listino-preview .catalog-table { min-width: 820px; }
+.listino-preview td { vertical-align: top; }
+.listino-preview td small { display: block; font-size: 13px; }
+.listino-preview td.listino-note { min-width: 240px; }
+.listino-changes, .listino-notes { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: 13px; font-variant-numeric: tabular-nums; }
+.listino-changes li { white-space: nowrap; }
+.listino-changes li.big { padding: 0 6px; border-radius: 4px; background: var(--warn-soft); }
+.listino-notes .row-flag { align-items: flex-start; white-space: normal; line-height: 1.4; }
+.listino-notes .row-flag::before { flex-shrink: 0; margin-top: 5px; }
+/* «.stop» è anche la classe delle fermate dei carichi (bordo e sfondo): qui resta solo il pallino rosso. */
+.listino-notes .row-flag.stop { position: static; padding: 0; border: 0; background: none; }
+.listino-none { font-size: 13px; }
+.listino-empty { padding: 12px 14px; border: 1px dashed var(--line-strong); border-radius: var(--radius-m); }
+.listino-check { width: 20px; height: 20px; accent-color: var(--primary); }
+.listino-date { max-width: 320px; }
+.listino-second { flex-wrap: wrap; background: var(--warn-soft) !important; }
+.listino-second > div { flex: 1 1 320px; min-width: 0; font-size: 14px; line-height: 1.5; }
+.listino-second b { display: block; font-size: 15px; }
+.listino-prices { display: flex; flex-direction: column; gap: 4px; }
+.listino-prices-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; font-size: 14px; }
+.catalog-modal > .listino-prices { margin-left: 22px; margin-right: 22px; }
+.listino-prices .catalog-detail-prices { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 4px; overflow: visible; border: 0; background: none; }
+.listino-prices .catalog-detail-prices > div { flex: 0 1 180px; min-width: 140px; border: 1px solid var(--line); border-radius: var(--radius-m); }
+.listino-prices .catalog-section-hint { margin-left: 0; margin-right: 0; }
+.catalog-price .row-flag { display: flex; justify-content: flex-end; margin-top: 2px; font-size: 12px; }
+@media (max-width: 760px) {
+  .listino-body { padding: 14px 14px 16px; }
+  .listino-counts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .listino-columns-grid { grid-template-columns: 1fr 1fr; }
+  .listino-second .button { flex: 1 1 100%; }
+  .listino-date { max-width: none; }
+}
+/* Telefono e tablet stretto: ogni riga dell'anteprima diventa una scheda, con il nome della colonna sopra il valore. */
+@media (max-width: 760px) {
+  .listino-preview { max-height: none; overflow: visible; border: 0; }
+  .listino-preview .catalog-table { min-width: 0; }
+  .listino-preview .catalog-table thead { display: none; }
+  .listino-preview .catalog-table, .listino-preview .catalog-table tbody { display: block; }
+  .listino-preview .catalog-table tbody { display: grid; gap: 10px; }
+  .listino-preview .catalog-table tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 12px; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-m); background: #fff; }
+  .listino-preview .catalog-table td { display: block; width: auto; min-width: 0; padding: 0; border: 0; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+  .listino-preview .catalog-table td.listino-wide { grid-column: 1 / -1; }
+  .listino-preview .catalog-table td.listino-note { min-width: 0; padding-top: 8px; border-top: 1px solid var(--line); }
+  .listino-preview .catalog-table td[data-label]::before { content: attr(data-label); display: block; margin-bottom: 2px; font-size: 12px; }
+  .listino-changes li { white-space: normal; }
+}
+@media (max-width: 420px) { .listino-columns-grid { grid-template-columns: 1fr; } .listino-count { min-height: 56px; padding: 8px 10px; } }
+/* Elenco «da sistemare» dell'ultimo listino (correzioni v4.1, punto 7): resta nel catalogo dopo l'importazione. */
+.listino-tofix { margin-bottom: 14px; border-left: 4px solid var(--stop); }
+.listino-tofix > .form-help { margin: 12px 14px 8px; }
+.listino-tofix > .listino-preview { max-height: 360px; margin: 0 14px 14px; overflow: auto; }
+.listino-tofix-flag { white-space: normal; line-height: 1.4; }

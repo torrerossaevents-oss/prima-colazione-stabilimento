@@ -7,7 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Action, State } from '../lib/domain.ts';
 import { loadRoute, setEnv, sqliteDb } from './helpers/d1.ts';
-import { bridgeStatus, liveMessage, liveView, startBridgeWarning, startWarningReady, LIVE_POLL_MS, LIVE_STALE_MS, START_SILENT_TEXT, START_WARNING_GRACE_MS } from '../lib/live.ts';
+import { bridgeStatus, freshLoadInFlight, fullReloadAt, liveChangeMark, liveMessage, linePollMs, liveView, startBridgeWarning, startWarningReady, versionReloadDue, LINE_ATTACH_POLL_MS, LINE_ATTACH_WINDOW_MS, LINE_FULL_RELOAD_MS, LINE_IDLE_POLL_MS, LINE_LIVE_POLL_MS, LINE_QUIET_MS, LINE_RELOAD_GAP_MS, LIVE_POLL_MS, LIVE_STALE_MS, START_SILENT_TEXT, START_WARNING_GRACE_MS } from '../lib/live.ts';
 
 type Route = { GET: (r: Request) => Promise<Response>; POST: (r: Request) => Promise<Response> };
 const origin = 'http://127.0.0.1';
@@ -125,4 +125,127 @@ test('finestra di avvio: niente lampo dell’avviso prima di una lettura fresca,
   assert.equal(startWarningReady({ openedAt: null, receivedAt: null, now: t }), true);
   assert.ok(START_WARNING_GRACE_MS > 8_000, 'oltre il timeout di una lettura');
   assert.ok(START_WARNING_GRACE_MS <= 10_000, 'l’avviso arriva al più 10 s dopo l’apertura');
+});
+
+// G2-2: ritmo di lettura della pagina Linea (linePollMs), solo ore del server.
+test('linePollMs: 1 s fino all’aggancio (al massimo 60 s), 3 s con una lavorazione, 10 s dopo 5 minuti fermi o a riposo', () => {
+  assert.deepEqual([LINE_ATTACH_POLL_MS, LINE_ATTACH_WINDOW_MS, LINE_QUIET_MS, LINE_FULL_RELOAD_MS, LINE_RELOAD_GAP_MS, LINE_LIVE_POLL_MS, LINE_IDLE_POLL_MS, LIVE_POLL_MS, LIVE_STALE_MS], [1_000, 60_000, 300_000, 120_000, 15_000, 3_000, 10_000, 6_000, 30_000]);
+  const start = Date.parse('2026-12-12T08:00:00.000Z');
+  const run = { id: 'S1', startedAt: new Date(start).toISOString() };
+  const at = (ms: number) => new Date(start + ms).toISOString();
+  const poll = (serverNow: number | null, live: { sessionId: string | null; cartonsChangedAt?: string | null } | null, alertsFast = false, seenChangeAt: number | null = null) => linePollMs({ run, alertsFast, serverNow, live, seenChangeAt });
+  const other = { sessionId: null, cartonsChangedAt: at(-3_600_000) };
+  // 1. Nessuna lavorazione da fotocellule (regola di G1-3).
+  assert.equal(linePollMs({ run: null, alertsFast: false, serverNow: start, live: null }), 10_000);
+  assert.equal(linePollMs({ run: null, alertsFast: true, serverNow: start, live: null }), 3_000, 'a riposo 3 s solo con un avviso acceso');
+  // 2. Avviata, non agganciata: 1 s per i primi 60 s (anche con l'avviso d'aggancio acceso).
+  assert.equal(poll(start + 10_000, other), 1_000);
+  assert.equal(poll(start + 59_000, other), 1_000);
+  assert.equal(poll(start + 59_000, other, true), 1_000);
+  assert.equal(poll(start + 59_000, null), 1_000, 'nessun dato del ponte: non agganciata');
+  assert.equal(poll(start + 60_000, other), 3_000, 'avviata da 60 s: 3 s');
+  // Agganciata dopo 5 s: 3 s.
+  assert.equal(poll(start + 5_000, { sessionId: 'S1', cartonsChangedAt: at(4_000) }), 3_000);
+  // Senza ora del server (nessuna lettura /live riuscita): niente regole 2 e 4.
+  assert.equal(poll(null, other), 3_000);
+  assert.equal(poll(null, { sessionId: 'S1', cartonsChangedAt: at(0) }), 3_000);
+  // 4. Cinque minuti senza cambi dall'avvio o dall'ultimo cambio: 10 s; al primo cambio di nuovo 3 s.
+  const hooked = (changed: number) => ({ sessionId: 'S1', cartonsChangedAt: at(changed) });
+  assert.equal(poll(start + LINE_QUIET_MS - 1, hooked(-60_000)), 3_000, 'conta dall’avvio, non da un cambio di prima');
+  assert.equal(poll(start + LINE_QUIET_MS, hooked(-60_000)), 10_000);
+  assert.equal(poll(start + 3_600_000, hooked(3_600_000 - LINE_QUIET_MS)), 10_000, 'pausa senza cartoni: 10 s dopo 5 minuti');
+  assert.equal(poll(start + 3_600_000, hooked(3_600_000 - LINE_QUIET_MS + 1)), 3_000);
+  assert.equal(poll(start + 3_600_000, hooked(3_600_000 - 1_000)), 3_000, 'un cartone in più: di nuovo 3 s');
+  // 3. Con un avviso acceso 3 s, anche dopo 5 minuti fermi.
+  assert.equal(poll(start + 3_600_000, hooked(0), true), 3_000);
+  // Orologio della pagina spostato di ±1 ora: stessi risultati (conta solo l'ora del server).
+  const realNow = Date.now;
+  try {
+    for (const shift of [3_600_000, -3_600_000]) {
+      Date.now = () => realNow() + shift;
+      assert.deepEqual([poll(start + 10_000, other), poll(start + 60_000, other), poll(start + LINE_QUIET_MS, hooked(-60_000)), poll(null, other)], [1_000, 3_000, 10_000, 3_000]);
+    }
+  } finally { Date.now = realNow; }
+  // Ore non valide: come assenti.
+  assert.equal(poll(start + LINE_QUIET_MS, { sessionId: 'S1', cartonsChangedAt: 'non è un’ora' }), 10_000, 'senza cambio valido conta l’avvio');
+  assert.equal(linePollMs({ run: { id: 'S1', startedAt: 'non è un’ora' }, alertsFast: false, serverNow: start, live: other }), 3_000);
+});
+
+test('linePollMs senza cartonsChangedAt: ripiego con la coppia lavorazione/cartoni vista dalla pagina, stessi risultati', () => {
+  const start = Date.parse('2026-12-12T08:00:00.000Z');
+  const run = { id: 'S1', startedAt: new Date(start).toISOString() };
+  const iso = (ms: number) => new Date(start + ms).toISOString();
+  type Beat = { sessionId: string | null; cartons: number | null; lastSeenAt: string; plcReachable: boolean; printer?: unknown };
+  let mark: ReturnType<typeof liveChangeMark> = null;
+  const read = (ms: number, beat: Beat) => { mark = liveChangeMark(mark, beat, iso(ms)); return linePollMs({ run, alertsFast: false, serverNow: start + ms, live: { sessionId: beat.sessionId }, seenChangeAt: mark?.at ?? null }); };
+  const beat = (ms: number, cartons: number, extra: Partial<Beat> = {}): Beat => ({ sessionId: 'S1', cartons, lastSeenAt: iso(ms - 1_000), plcReachable: true, ...extra });
+  assert.equal(read(5_000, beat(5_000, 0)), 3_000, 'agganciata');
+  assert.equal(mark!.at, start + 5_000, 'prima lettura: il cambio è adesso');
+  assert.equal(read(120_000, beat(120_000, 40)), 3_000);
+  // Cambi solo dell'ultimo segnale, del LOGO! o della stampante: non contano.
+  assert.equal(read(200_000, beat(200_000, 40, { plcReachable: false })), 3_000);
+  assert.equal(read(300_000, beat(300_000, 40, { printer: { state: 'errore' } })), 3_000);
+  assert.equal(mark!.at, start + 120_000, 'ultimo cambio: il cartone di 120 s');
+  assert.equal(read(120_000 + LINE_QUIET_MS - 1, beat(120_000 + LINE_QUIET_MS - 1, 40)), 3_000);
+  assert.equal(read(120_000 + LINE_QUIET_MS, beat(120_000 + LINE_QUIET_MS, 40)), 10_000, '5 minuti senza cambi: 10 s');
+  assert.equal(read(500_000, beat(500_000, 41)), 3_000, 'un cartone in più: di nuovo 3 s');
+  assert.equal(read(500_000 + LINE_QUIET_MS - 1_000, beat(500_000 + LINE_QUIET_MS - 1_000, 41, { sessionId: 'S2' })), 3_000, 'un’altra lavorazione seguita: cambio');
+  assert.equal(mark!.at, start + 500_000 + LINE_QUIET_MS - 1_000);
+  // Stessi risultati con cartonsChangedAt dal server.
+  assert.equal(linePollMs({ run, alertsFast: false, serverNow: start + 120_000 + LINE_QUIET_MS, live: { sessionId: 'S1', cartonsChangedAt: iso(120_000) } }), 10_000);
+  // Senza ora del server la marca non cambia.
+  assert.equal(liveChangeMark(mark, beat(0, 99), null), mark);
+  assert.equal(liveChangeMark(mark, beat(0, 99), 'non è un’ora'), mark);
+});
+
+test('freshLoadInFlight e fullReloadAt: una lettura completa ferma a metà non ferma le altre (G2-2)', () => {
+  // D2 e D5: conta solo una lettura completa in volo da meno di 15 s; una più vecchia è ferma.
+  assert.equal(freshLoadInFlight([], 1_000), false, 'nessuna in volo');
+  assert.equal(freshLoadInFlight([400], 15_399), true, 'in volo da meno di 15 s');
+  assert.equal(freshLoadInFlight([400], 15_400), false, 'in volo da 15 s: ferma, non conta');
+  assert.equal(freshLoadInFlight([400, 30_000], 31_000), true, 'una ferma e una partita da 1 s: conta quella nuova');
+  assert.equal(freshLoadInFlight(new Map([[3, 400], [7, 2_000]]).values(), 60_000), false, 'solo letture ferme (dai valori di una Map, come la pagina)');
+  // D3: 2 minuti dopo l'ultima riuscita o, se è più tardi, dopo l'ultimo scatto del timer.
+  assert.equal(fullReloadAt(1_000, null), 1_000 + LINE_FULL_RELOAD_MS, '2 minuti dopo l’ultima lettura riuscita');
+  assert.equal(fullReloadAt(1_000, 121_000), 241_000, 'scattato e la lettura è rimasta ferma: di nuovo 2 minuti dopo lo scatto');
+  assert.equal(fullReloadAt(121_500, 121_000), 241_500, 'riuscita dopo lo scatto: 2 minuti dalla riuscita');
+});
+
+test('versionReloadDue: ricarica quando cambia la versione, mai due insieme, mai durante un invio', () => {
+  const base = { liveVersion: 121 as unknown, sentAt: 1_000 as number | null, pageVersion: 120 as number | null, appliedAt: 500 as number | null, loadStartedAt: 400 as number | null, loading: false, lastReloadAt: null as number | null, busy: false, rereading: false, now: 1_100 };
+  const due = (patch: Partial<typeof base> = {}) => versionReloadDue({ ...base, ...patch });
+  assert.equal(due({ liveVersion: 120 }), 'no', 'versione uguale');
+  assert.equal(due(), 'now', 'versione diversa, in su');
+  assert.equal(due({ liveVersion: 17, pageVersion: 42 }), 'now', 'in giù dopo un ripristino del backup (!==, mai >)');
+  for (const liveVersion of [null, undefined, '121', 1.5, NaN]) assert.equal(due({ liveVersion }), 'no', `versione non numerica: ${String(liveVersion)}`);
+  assert.equal(due({ pageVersion: null }), 'no', 'nessuno stato');
+  assert.equal(due({ sentAt: null }), 'no');
+  assert.equal(due({ appliedAt: 1_200 }), 'no', 'lettura partita prima dell’ultimo apply(): ignorata');
+  assert.equal(due({ appliedAt: 1_000 }), 'no', 'partita nello stesso istante: ignorata');
+  assert.equal(due({ loadStartedAt: 1_050, loading: true }), 'no', 'una lettura completa partita dopo la copre');
+  assert.equal(due({ loadStartedAt: 1_050 }), 'no', 'anche se è fallita: si riparte dalla lettura /live dopo, niente giro stretto');
+  assert.equal(due({ loading: true }), 'wait', 'una lettura completa partita prima è in volo: mai due insieme');
+  assert.equal(due({ loading: true, rereading: true }), 'wait');
+  assert.equal(due({ loading: true, loadStartedAt: null }), 'wait', 'senza l’ora di partenza: si aspetta');
+  // Una lettura completa in volo da 15 s o più è ferma (corpo fermo a metà): non si aspetta più.
+  assert.equal(due({ loading: true, loadStartedAt: 400, now: 15_399 }), 'wait', 'in volo da meno di 15 s: si aspetta');
+  assert.equal(due({ loading: true, loadStartedAt: 400, now: 15_400 }), 'now', 'in volo da 15 s: ferma, non si aspetta più');
+  assert.equal(due({ loading: true, loadStartedAt: 400, now: 15_400, busy: true }), 'send', 'ferma, con un invio in corso: rimandata');
+  assert.equal(due({ loading: true, loadStartedAt: 400, now: 15_400, lastReloadAt: 10_000 }), 9_600, 'ferma, con una ricarica 5,4 s prima: aspetta i 15 s da quella');
+  // Durante un invio: rimandata, poi sì.
+  assert.equal(due({ busy: true }), 'send');
+  assert.equal(due({ busy: false }), 'now');
+  // Due cambi in 15 s: una ricarica subito e una finale.
+  assert.equal(due({ lastReloadAt: null }), 'now', 'la prima subito');
+  assert.equal(due({ sentAt: 4_900, appliedAt: 2_300, loadStartedAt: 2_000, lastReloadAt: 2_000, now: 5_000 }), 12_000, 'la seconda aspetta i 15 s');
+  assert.equal(due({ sentAt: 16_900, appliedAt: 2_300, loadStartedAt: 2_000, lastReloadAt: 2_000, now: 17_000 }), 'now', 'finale dopo 15 s');
+  assert.equal(due({ sentAt: 16_900, appliedAt: 2_300, loadStartedAt: 2_000, lastReloadAt: 2_000, now: 17_000, liveVersion: 120 }), 'no', 'già ricaricata da un’altra lettura: niente');
+  // Mentre l'avviso d'aggancio aspetta (D4, regola 5): subito, anche entro 15 s dalla precedente o già in attesa.
+  assert.equal(due({ sentAt: 4_900, appliedAt: 2_300, loadStartedAt: 2_000, lastReloadAt: 2_000, now: 5_000, rereading: true }), 'now');
+  const waiting = { sentAt: 4_900, appliedAt: 2_300, loadStartedAt: 2_000, lastReloadAt: 2_000, now: 8_000 };
+  assert.equal(due(waiting), 9_000, 'già in attesa per i 15 s');
+  assert.equal(due({ ...waiting, rereading: true }), 'now', 'rereading diventa vero: subito');
+  // rereading durante un invio: rimandata, poi sì.
+  assert.equal(due({ ...waiting, rereading: true, busy: true }), 'send');
+  assert.equal(due({ ...waiting, rereading: true, busy: false }), 'now');
 });

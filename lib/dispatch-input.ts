@@ -209,13 +209,16 @@ export function sameDocumentOrders(state: State, order: Order): string[] {
 /** Tipo di documento della finestra «Documento emesso in TeamSystem»: quello già passato, altrimenti quello di base. */
 export function tsIssueKind(state: State, order: Order): DocKind { return order.ts?.kind ?? defaultKind(state, order); }
 
-/** «Documento emesso in TeamSystem» scritto a mano (amministrazione). Campi: kind, number, date. */
+/**
+ * «Documento emesso in TeamSystem» scritto a mano (amministrazione). Campi: kind, number, date e, se sostituisce un numero
+ * già salvato, wrongPrevious = 'si' («Il numero era sbagliato, in TeamSystem non esiste»: solo allora il vecchio torna libero).
+ */
 export function tsIssueAction(fd: Fields, order: Order, state: State): { action: Extract<Action, { type: 'ts.issue' }> } | { error: string } {
   const kind = str(fd, 'kind') === 'FA' ? 'FA' : str(fd, 'kind') === 'DDT' ? 'DDT' : tsIssueKind(state, order);
   const number = str(fd, 'number'); const date = str(fd, 'date');
   if (!number) return { error: 'Scrivi il numero che ti ha dato TeamSystem.' };
   if (!date) return { error: 'Scrivi la data del documento.' };
-  return { action: { type: 'ts.issue', entries: [{ orderIds: sameDocumentOrders(state, order), kind, number, date }], source: 'mano' } };
+  return { action: { type: 'ts.issue', entries: [{ orderIds: sameDocumentOrders(state, order), kind, number, date, ...(str(fd, 'wrongPrevious') === 'si' ? { wrongPrevious: true } : {}) }], source: 'mano' } };
 }
 
 export type FixKind = 'tsissue' | 'docfix' | 'swaplot' | 'fixlot' | 'palletsfix' | 'custref' | 'epalrese' | 'epaladjust' | 'failed';
@@ -332,7 +335,8 @@ const tsReminder = (doc?: IssuedDoc) => doc ? ` Ricordati di correggere il docum
 
 /**
  * Finestre della scheda dell'ordine → azione. id = ordine (cliente per le EPAL). Nomi dei campi:
- * docfix: exit, kind, number, date, reason, responsible; swaplot: fromLotId, toLotId, quantity, reason;
+ * docfix: exit, kind, number, date, reason, responsible, wrongPrevious ('si': il numero di prima torna libero);
+ * swaplot: fromLotId, toLotId, quantity, reason, restSame ('si': il resto della riga spuntata è davvero del lotto scritto);
  * fixlot: exit, fromLotId, toLotId, quantity, reason, responsible, load (pedane scritte a mano, JSON), loadError;
  * palletsfix: exit, reason, load, loadError; custref: refNumber, refDate;
  * epalrese: quantity, note; epaladjust: epalKind ('iniziale' | 'rettifica'), direction ('piu' | 'meno'), quantity, reason, responsible;
@@ -349,10 +353,10 @@ export function fixAction(kind: FixKind, fd: Fields, id: string, state: State): 
     }
     case 'docfix': {
       const docKind: DocKind = str(fd, 'kind') === 'FA' ? 'FA' : 'DDT';
-      return { action: { type: 'order.docFix', orderId: o!.id, n: Number(str(fd, 'exit')), doc: { kind: docKind, number: str(fd, 'number'), date: str(fd, 'date') }, reason: str(fd, 'reason'), responsible: str(fd, 'responsible') }, message: 'Documento corretto' };
+      return { action: { type: 'order.docFix', orderId: o!.id, n: Number(str(fd, 'exit')), doc: { kind: docKind, number: str(fd, 'number'), date: str(fd, 'date') }, reason: str(fd, 'reason'), responsible: str(fd, 'responsible'), ...(str(fd, 'wrongPrevious') === 'si' ? { wrongPrevious: true } : {}) }, message: 'Documento corretto' };
     }
     case 'swaplot': {
-      return { action: { type: 'order.swapLot', orderId: o!.id, fromLotId: str(fd, 'fromLotId'), toLotId: str(fd, 'toLotId'), quantity: Number(str(fd, 'quantity')), reason: str(fd, 'reason') }, message: 'Lotto preso diverso registrato nel pronto' };
+      return { action: { type: 'order.swapLot', orderId: o!.id, fromLotId: str(fd, 'fromLotId'), toLotId: str(fd, 'toLotId'), quantity: Number(str(fd, 'quantity')), reason: str(fd, 'reason'), ...(str(fd, 'restSame') === 'si' ? { restSame: true } : {}) }, message: 'Lotto preso diverso registrato nel pronto' };
     }
     case 'fixlot': {
       // F5b: con le pedane scritte a mano il campo «load»; somme sbagliate = loadError, nessuna azione (pulsante spento).

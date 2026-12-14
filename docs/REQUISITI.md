@@ -14,7 +14,7 @@ Il pilota implementato prevede una linea e accesso del solo proprietario. Lo sta
 
 Ogni articolo ha codice univoco, descrizione, tipo, unità di misura e confezionamento. Le soglie minime sono definite dall'azienda. Ogni lotto conserva articolo, codice lotto, scadenza e area.
 
-Dal 9 novembre 2026 il catalogo prevede anche categoria commerciale e tre listini distinti, con importazione Excel/CSV, esportazione Excel, inserimento e modifica manuali. La ricerca progressiva include codice, descrizione e lotti associati. Vedere `CATALOGO.md` per formato e regole: importare prodotti non crea quantità a magazzino.
+Dal 9 novembre 2026 il catalogo prevede anche categoria commerciale e listini (dal 14/12/2026 otto listini numerati come in TeamSystem, vedi `CATALOGO.md`), con importazione Excel/CSV, esportazione Excel, inserimento e modifica manuali. La ricerca progressiva include codice, descrizione e lotti associati. Vedere `CATALOGO.md` per formato e regole: importare prodotti non crea quantità a magazzino.
 
 **Disponibile = presente − bloccato − prenotato.** La disponibilità vendibile esclude inoltre i lotti scaduti. I cartoni sono convertiti nell'unità del prodotto con il confezionamento dichiarato; non sommare unità diverse come se fossero omogenee.
 
@@ -55,6 +55,8 @@ Il conteggio è distinto dalla quantità buona. Regola concordata il 14/11/2026:
 ## Ordini e controlli
 
 Un ordine collega destinazione, data e righe riferite a lotti disponibili. Le quantità prenotate non possono superare il disponibile. Dal 06/12/2026 (passo 2, decisioni di Teo del 02/12/2026) un ordine oltre il disponibile si salva: la parte che manca resta «da produrre», senza lotto e non prenotata, con la scelta obbligatoria «Parte subito quello che c'è» o «Aspetta tutto» (03/12/2026). La merce valida che entra va da sola agli ordini in attesa, prima quelli con la data consigliata più vicina; la merce prenotata che si blocca, si rettifica, si scarta, si consuma o si corregge in meno torna «da produrre», mai negli ordini pronti; quella che si sposta fra aree porta con sé la prenotazione. La preparazione e la consegna sono passaggi diversi. Il residuo resta visibile in caso di partenza parziale.
+
+Riporto al prossimo ordine (PR F, decisioni di Teo del 14/12/2026): quando arriva l'ordine l'amministrazione può togliere la parte «da produrre» (mai una riga con lotto, mai dopo il pronto, il passaggio a TeamSystem o una partenza) e metterla da parte per il cliente dell'anagrafica; finché aspetta non è domanda alla produzione (in «Ordini e disponibilità» si vede solo come «in attesa del prossimo ordine», prove in `tests/order-demand-carry.test.ts`) e non sta sul documento. Entra da sola nel prossimo ordine del cliente, che deve dire cosa fare di ogni riporto in attesa (prendere, lasciare, annullare con motivo), con il prezzo e gli sconti di listino dell'ordine di origine; se quell'ordine si annulla, i riporti non partiti tornano in attesa. Il richiamo del lotto e la ricerca per articolo dicono, sull'uscita, quanto viene da quale riporto e da quale ordine, anche con gli ordini archiviati (`tests/carry-origin.test.ts`, `tests/trace-api.test.ts`). Interruttore `carryEnabled`, spento di base. Prove: `tests/carryover.test.ts`.
 
 Le modifiche contemporanee devono produrre un conflitto comprensibile, non una sovrascrittura silenziosa. Un reinvio con lo stesso identificativo non deve ripetere un movimento già registrato.
 

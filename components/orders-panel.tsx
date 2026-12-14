@@ -7,7 +7,7 @@
  * «In attesa di produzione», la scelta «Aspetta tutto» e il registro delle assegnazioni e dei rilasci.
  */
 import type { ReactNode } from 'react';
-import { Ban, CalendarDays, ChevronRight, Layers3, Check, CircleCheck, ClipboardList, Factory, FileText, MapPin, MoreHorizontal, PackageCheck, Plus, Printer, Search, TriangleAlert, Truck } from 'lucide-react';
+import { Ban, CalendarDays, ChevronRight, CornerDownRight, Layers3, Check, CircleCheck, ClipboardList, Factory, FileText, MapPin, MoreHorizontal, PackageCheck, Plus, Printer, Search, TriangleAlert, Truck } from 'lucide-react';
 import { addDays, docReference, nextShipmentNumber, openOrderLines, ORDER_LOG_CAUSES, orderChoicePending, orderDeliveryText, orderSearchText, orderShipments, orderToProduceTotal, orderWaitsProduction, preparedOffPallet, toProduceShown, preparedReasonText, customerRefText, LOAD_PALLET_KIND_NAMES, type Action, type Lot, type Order, type Product } from '../lib/domain';
 import { compareClosed, compareOrders } from '../lib/order-head';
 import { palletsFixExits, type ExitLoad, type FixKind } from '../lib/dispatch-input';
@@ -39,7 +39,9 @@ type Common = { today: string; product: (id: string) => Product | undefined; can
   mancanze?: (order: Order) => Mancanza[];
   /** Porta dove si sistema la mancanza, con il cursore sul campo; canFix dice se chi guarda può andarci. */
   onFix?: (dove: Dove) => void;
-  canFix?: (dove: Dove) => boolean };
+  canFix?: (dove: Dove) => boolean;
+  /** Riporti (PR F, F16): mostra da dove viene la merce riportata e cosa è stato messo da parte (solo amministrazione). */
+  carryInfo?: boolean };
 const printedText = (iso: string) => new Intl.DateTimeFormat('it-IT', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Rome' }).format(new Date(iso)).replace(', ', ' alle ');
 
 const n = (v: number) => new Intl.NumberFormat('it-IT').format(v);
@@ -133,7 +135,7 @@ function MissingList({ items, onFix, canFix }: { items: Mancanza[]; onFix?: (dov
   </details>;
 }
 
-export function OrderCard({ order: o, lots, today, product, can, disabled, onPrepare, onOpen, onPickSheet, onSign, printed, superseded, onWaitAll, onPallets, palletsInfo, onTs, flowOf, mancanze, onFix, canFix }: Common & { order: Order; lots: (id: string) => Lot | undefined }) {
+export function OrderCard({ order: o, lots, today, product, can, disabled, onPrepare, onOpen, onPickSheet, onSign, printed, superseded, onWaitAll, onPallets, palletsInfo, onTs, flowOf, mancanze, onFix, canFix, carryInfo }: Common & { order: Order; lots: (id: string) => Lot | undefined }) {
   const d = due(o, today); const flow = flowOf(o); const ts = tsState(o); const chip = tsChip(o);
   // Passo 2: richiesti = righe con lotto + «da produrre» (senza lotto, non prenotato).
   const toProduce = orderToProduceTotal(o); const waiting = orderWaitsProduction(o);
@@ -204,7 +206,8 @@ export function OrderCard({ order: o, lots, today, product, can, disabled, onPre
   // Con «Salva il numero» come pulsante principale la stessa voce in «Altro» sarebbe un doppione.
   if (o.status === 'prepared' && can('ts.issue') && flow.primary !== 'tsNumber') more.push(['tsissue', 'Documento emesso in TeamSystem', o.id]);
   // F5b: con il carico confermato il dominio rifiuta «Lotto preso diverso» (si usa «Correggi la conferma»): voce solo sui pronti di prima.
-  if (o.status === 'prepared' && !o.prepared?.confirm && can('order.swapLot')) more.push(['swaplot', 'Lotto preso diverso', o.id]);
+  // Dopo la conferma del carico solo per le righe segnate «ha preso un altro lotto» (altLot): il dominio accetta solo quelle.
+  if (o.status === 'prepared' && (!o.prepared?.confirm || (o.prepared.lines ?? []).some(l => l.altLot === true && l.quantity > 0)) && can('order.swapLot')) more.push(['swaplot', 'Lotto preso diverso', o.id]);
   if (shipments.length && can('order.docFix')) more.push(['docfix', 'Correggi documento', o.id]);
   if (shipments.length && can('order.fixShippedLot')) more.push(['fixlot', 'Lotto partito diverso', o.id]);
   // F5b: «Correggi le pedane» (order.palletsFix, solo amministrazione) sulle uscite e sul pronto con le pedane confermate.
@@ -248,6 +251,10 @@ export function OrderCard({ order: o, lots, today, product, can, disabled, onPre
       </tr>; })}</tbody>
     </table></div>
     <p className="oc-counts">Richiesti {n(requested)} · partiti {n(shipped)} · pronti {n(ready)} · da preparare {n(isOpen ? residual - ready : 0)}{isOpen && toProduce ? ` · da produrre ${n(toProduce)}` : ''}{o.status === 'cancelled' && residual + toProduce ? ` · annullati ${n(residual + toProduce)}${toProduce ? ` (di cui ${n(toProduce)} da produrre)` : ''}` : ''}{o.cancelNote ? ` (${o.cancelNote})` : ''}</p>
+    {carryInfo && (o.carried?.length || o.carriedOut?.length) ? <ul className="oc-carry" aria-label="Riporti di quest’ordine">
+      {(o.carried ?? []).map(c => { const p = product(c.productId); return <li key={'in' + c.carryId}><CornerDownRight size={14} aria-hidden="true"/><span>Di cui {n(c.quantity)} {p?.unit ?? ''} di {p?.code ?? 'articolo'} riportati dall’ordine {c.fromCustomerOrderNo ? `n. ${c.fromCustomerOrderNo} ` : ''}del {c.fromDate.split('-').slice(1).reverse().join('/')}{c.times > 1 ? ` (riportati ${n(c.times)} volte)` : ''}. Solo interno, non va sul documento.</span></li>; })}
+      {(o.carriedOut ?? []).map(c => { const p = product(c.productId); return <li key={'out' + c.carryId}><CornerDownRight size={14} aria-hidden="true"/><span>Messi da parte per il prossimo ordine del cliente: {n(c.quantity)} {p?.unit ?? ''} di {p?.code ?? 'articolo'}. Non sono di quest’ordine e non vanno sul suo documento.</span></li>; })}
+    </ul> : null}
     {isOpen && pallets && pallets.count > 0 && <p className="oc-pallets">Pedane: {pallets.text} · {pallets.source === 'scelte' ? 'scelte a mano' : 'proposta automatica'}{pallets.stale && <span className="chip amber">Pedane da rifare</span>}</p>}
     {isOpen && o.ts && tsState(o) !== 'emesso' && <p className={'oc-tsdoc ' + tsState(o)}><FileText size={14} aria-hidden="true"/>{tsCardText(o)}</p>}
     {isOpen && toProduce > 0 && (orderChoicePending(o)
@@ -287,8 +294,10 @@ export function OrderCard({ order: o, lots, today, product, can, disabled, onPre
   </article>;
 }
 
-export default function OrdersPanel(props: Common & { orders: Order[]; lots: (id: string) => Lot | undefined; filter: OrderFilter; onFilter: (f: OrderFilter) => void; search: string; onSearch: (q: string) => void; onNew?: () => void; archived?: ReactNode; onPrintDue?: () => void; printDueDisabled?: boolean; onPrintLoads?: () => void; onPrintPlacards?: () => void }) {
-  const { orders, filter, onFilter, search, onSearch, onNew, archived, today, onPrintDue, printDueDisabled, onPrintLoads, onPrintPlacards, onTs } = props;
+export default function OrdersPanel(props: Common & { orders: Order[]; lots: (id: string) => Lot | undefined; filter: OrderFilter; onFilter: (f: OrderFilter) => void; search: string; onSearch: (q: string) => void; onNew?: () => void; archived?: ReactNode; onPrintDue?: () => void; printDueDisabled?: boolean; onPrintLoads?: () => void; onPrintPlacards?: () => void;
+  /** Riporti in attesa (PR F, F16): elenco con il contatore, solo per l'amministrazione. */
+  carryovers?: ReactNode }) {
+  const { orders, filter, onFilter, search, onSearch, onNew, archived, today, onPrintDue, printDueDisabled, onPrintLoads, onPrintPlacards, onTs, carryovers } = props;
   const words = search.trim().toLowerCase();
   const visible = orders.filter(o => !words || `${orderSearchText(o)} ${o.id.slice(0, 8)} ${o.documents.map(d => d.reference).join(' ')}`.toLowerCase().includes(words));
   const count = (f: OrderFilter) => visible.filter(o => match(o, f)).length;
@@ -317,6 +326,7 @@ export default function OrdersPanel(props: Common & { orders: Order[]; lots: (id
       <button className={'stage ' + (filter === 'open' ? 'active' : '')} aria-pressed={filter === 'open'} onClick={() => onFilter('open')}><span className="stage-count">{n(count('open'))}</span><span className="stage-name">Da completare</span><small>{late ? `${late} oltre la data consigliata` : 'tutti gli ordini aperti'}</small></button>
       {stages.map(([f, label, hint, Icon], i) => <button key={f} className={'stage ' + (filter === f ? 'active' : '')} aria-pressed={filter === f} onClick={() => onFilter(f)}><span className="stage-count"><Icon size={16} aria-hidden="true"/>{n(count(f))}</span><span className="stage-name">{i < 3 ? `${i + 1}. ` : ''}{label}</span><small>{hint}</small></button>)}
     </div>
+    {carryovers}
     <div className="toolbar"><label className="search-field"><Search size={17}/><input aria-label="Cerca ordine" placeholder="Cerca cliente, destinazione, DDT o fattura…" value={search} onChange={e => onSearch(e.target.value)}/></label>{filter !== 'all' && <button className="button ghost small" onClick={() => onFilter('all')}>Mostra tutti</button>}{onTs && <button className="button secondary small" onClick={() => onTs()}><FileText size={15}/>TeamSystem</button>}{onPrintDue && <button className="button secondary small" disabled={printDueDisabled} onClick={onPrintDue}><Printer size={15}/>Stampa fogli di oggi, domani e senza data</button>}{onPrintLoads && <button className="button secondary small" disabled={printDueDisabled} onClick={onPrintLoads}><Truck size={15}/>Stampa il carico di oggi</button>}{onPrintPlacards && <button className="button secondary small" disabled={printDueDisabled} onClick={onPrintPlacards}><Layers3 size={15}/>Stampa i cartelli delle pedane di oggi</button>}</div>
     {sections.some(([, list]) => list.length) ? sections.map(([label, list]) => <section key={label || 'list'} className="orders-section" aria-label={label || 'Ordini'}>
       {label && <h2 className="orders-section-head">{label} <span>{n(list.length)}</span></h2>}
