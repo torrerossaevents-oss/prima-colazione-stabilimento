@@ -215,8 +215,11 @@ export type Order = { id:string; customer:string; destination:string; customerId
  * times: quante volte è stato riportato (1 = la prima). note: per esempio «tornato dall'ordine … annullato».
  */
 export type Carryover={id:string;customerId:string;productId:string;quantity:number;fromOrderId:string;fromCustomerOrderNo?:string;fromDate:string;times:number;price?:LinePrice;at:string;by?:string;note?:string};
-/** Riporto entrato in un ordine: copia della voce del deposito (carryId = id del riporto). */
-export type OrderCarried={carryId:string;fromOrderId:string;fromCustomerOrderNo?:string;fromDate:string;productId:string;quantity:number;times:number;price?:LinePrice};
+/**
+ * Riporto entrato in un ordine: copia della voce del deposito (carryId = id del riporto). at: quando era stato messo da
+ * parte (assente negli ordini di prima): se l'ordine si annulla, il riporto torna in attesa con i suoi giorni d'attesa.
+ */
+export type OrderCarried={carryId:string;fromOrderId:string;fromCustomerOrderNo?:string;fromDate:string;productId:string;quantity:number;times:number;price?:LinePrice;at?:string};
 /** Parte tolta dall'ordine e messa da parte (carryId = id del riporto nel deposito). */
 export type OrderCarriedOut={carryId:string;productId:string;quantity:number;at:string;by?:string};
 /** Riporti in attesa al massimo (rifiuto in order.carry; il ritorno da un ordine annullato non si rifiuta mai). */
@@ -1251,7 +1254,7 @@ function checkCarryovers(state:State,productIds:Set<string>):void{
  for(const order of state.orders){
   if(order.carried!==undefined){
    if(!Array.isArray(order.carried)||order.carried.length>350)fail('Archivio non valido: riporti di un ordine.');
-   for(const c of order.carried){if(!c||typeof c!=='object'||!str(c.carryId,80)||!str(c.fromOrderId,80)||!opt(c.fromCustomerOrderNo,80)||!day(c.fromDate)||!str(c.productId,80)||!qty(c.quantity)||!qty(c.times))fail('Archivio non valido: riporti di un ordine.');price(c.price);}
+   for(const c of order.carried){if(!c||typeof c!=='object'||!str(c.carryId,80)||!str(c.fromOrderId,80)||!opt(c.fromCustomerOrderNo,80)||!day(c.fromDate)||!str(c.productId,80)||!qty(c.quantity)||!qty(c.times)||!opt(c.at,40))fail('Archivio non valido: riporti di un ordine.');price(c.price);}
   }
   if(order.carriedOut!==undefined){
    if(!Array.isArray(order.carriedOut)||order.carriedOut.length>350)fail('Archivio non valido: riporti di un ordine.');
@@ -2209,7 +2212,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   // Listino (PR G): prezzo congelato per articolo; una nuova importazione non lo cambia più.
   const productIds=[...new Set([...lines.map(l=>lotById(l.lotId).productId),...toProduce.map(t=>t.productId)])];
   const frozen=freezeOrderPrices(state,linked,productIds);
-  const order:Order={id:id(),...head,destination:delivery==='noi'?deliveryAddress!:DELIVERY_NAMES.ritira,...(suggested?{date:suggested}:{}),status:'reserved',lines,documents:[],...(toProduce.length?{toProduce,...(carryRest?{}:{waitAll:input.waitAll})}:{}),...(taken.length?{carried:taken.map(t=>({carryId:t.id,fromOrderId:t.fromOrderId,...(t.fromCustomerOrderNo?{fromCustomerOrderNo:t.fromCustomerOrderNo}:{}),fromDate:t.fromDate,productId:t.productId,quantity:t.quantity,times:t.times,...(t.price?{price:t.price}:{})}))}:{}),...(customerRef?{customerRef}:{}),...(pallets?{pallets}:{}),createdAt:now,...(frozen.prices?{prices:frozen.prices}:{}),...(frozen.priceDate?{priceDate:frozen.priceDate}:{})};state.orders.push(order);
+  const order:Order={id:id(),...head,destination:delivery==='noi'?deliveryAddress!:DELIVERY_NAMES.ritira,...(suggested?{date:suggested}:{}),status:'reserved',lines,documents:[],...(toProduce.length?{toProduce,...(carryRest?{}:{waitAll:input.waitAll})}:{}),...(taken.length?{carried:taken.map(t=>({carryId:t.id,fromOrderId:t.fromOrderId,...(t.fromCustomerOrderNo?{fromCustomerOrderNo:t.fromCustomerOrderNo}:{}),fromDate:t.fromDate,productId:t.productId,quantity:t.quantity,times:t.times,...(t.price?{price:t.price}:{}),at:t.at}))}:{}),...(customerRef?{customerRef}:{}),...(pallets?{pallets}:{}),createdAt:now,...(frozen.prices?{prices:frozen.prices}:{}),...(frozen.priceDate?{priceDate:frozen.priceDate}:{})};state.orders.push(order);
   // Riporti presi o annullati escono dal deposito; «Parte subito e riporta il resto» mette da parte il da produrre, nello stesso evento.
   if(taken.length||dropped.length){const gone=new Set([...taken,...dropped.map(x=>x.entry)].map(x=>x.id));state.carryovers=state.carryovers!.filter(c=>!gone.has(c.id));if(!state.carryovers.length)delete state.carryovers;}
   const carriedOut=carryRest&&order.toProduce?[...order.toProduce].flatMap(x=>carryOut(order,x.productId,x.quantity)):[];
@@ -2416,7 +2419,8 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   // Giro 2 (punto 6): passato ma senza numero, l'amministrazione può aver già fatto il documento.
   else if(order.ts)addFix('annullato',`Ordine annullato dopo il passaggio a TeamSystem (rif. ${order.ts.ref}), numero non registrato: controlla se il documento è già fatto in TeamSystem e, se c’è, annullalo.`,order);
   delete order.ts;
-  // Riporti (PR F, F15): quelli entrati in questo ordine e non partiti tornano in attesa, con la nota; times e prezzo restano.
+  // Riporti (PR F, F15): quelli entrati in questo ordine e non partiti tornano in attesa, con la nota; times, prezzo e
+  // giorni d'attesa (at della prima messa da parte, collaudo F16) restano.
   // La merce partita copre per prima i riporti (come in linePrices); torna al massimo quello che resta aperto.
   const back:Carryover[]=[];
   if(order.carried?.length&&order.customerId){
@@ -2429,7 +2433,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
     for(const c of order.carried.filter(x=>x.productId===productId)){
      const gone=Math.min(c.quantity,shipped);shipped-=gone;const quantity=Math.min(c.quantity-gone,open);open-=quantity;
      if(quantity<=0)continue;
-     back.push({id:used.has(c.carryId)?id():c.carryId,customerId:order.customerId,productId,quantity,fromOrderId:c.fromOrderId,...(c.fromCustomerOrderNo?{fromCustomerOrderNo:c.fromCustomerOrderNo}:{}),fromDate:c.fromDate,times:c.times,...(c.price?{price:c.price}:{}),at:now,...(context.actor?{by:context.actor}:{}),note:`tornato dall’ordine ${label} annullato`});
+     back.push({id:used.has(c.carryId)?id():c.carryId,customerId:order.customerId,productId,quantity,fromOrderId:c.fromOrderId,...(c.fromCustomerOrderNo?{fromCustomerOrderNo:c.fromCustomerOrderNo}:{}),fromDate:c.fromDate,times:c.times,...(c.price?{price:c.price}:{}),at:c.at??now,...(context.actor?{by:context.actor}:{}),note:`tornato dall’ordine ${label} annullato`});
     }
    }
    if(back.length)(state.carryovers??=[]).push(...back);

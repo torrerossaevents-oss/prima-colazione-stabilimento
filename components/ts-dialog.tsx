@@ -24,6 +24,7 @@ import { BOLSEQ_LAST_KEY, bolseqAgainQuestion, bolseqLastText, copiaTutto, ddtCs
 import { tsMancanze, type Dove, type Mancanza } from '../lib/ts-mancanze';
 import { CopyButton, MancanzeList, SchedaView } from './ts-scheda-view';
 import { downloadBytes } from '../lib/catalog-io';
+import { carryTsNotes } from './carryovers-panel';
 
 type Tab = 'passare' | 'sistema' | 'sera' | 'correggere';
 export type TsRequest = { orderIds?: string[]; tab?: 'correggere' };
@@ -145,7 +146,7 @@ function SaveNumber({ draft, kind, today, lock, resend, error, onAction, onSaved
   </form>;
 }
 
-function DraftCard({ draft, chosen, onChoose, kind, onKind, refusals, notes, fileOn, mancanze, isAdmin, trial, today, lock, resend, error, onAction, onFix, canFix, onSaved, onFailed }: { draft: BollaDraft; chosen: boolean; fileOn: boolean; onChoose: (v: boolean) => void; kind: DocKind; onKind: (k: DocKind) => void; refusals: string[]; notes: string[]; mancanze: Mancanza[]; isAdmin: boolean; trial: boolean; today: string; lock: boolean; resend: boolean; error: string; onAction: Props['onAction']; onFix?: (dove: Dove) => void; canFix?: (dove: Dove) => boolean; onSaved: (s: SavedNumber) => void; onFailed: (failed: boolean) => void }) {
+function DraftCard({ draft, chosen, onChoose, kind, onKind, refusals, notes, fileOn, mancanze, isAdmin, trial, today, lock, resend, error, onAction, onFix, canFix, onSaved, onFailed, carryNotes = [] }: { carryNotes?: string[]; draft: BollaDraft; chosen: boolean; fileOn: boolean; onChoose: (v: boolean) => void; kind: DocKind; onKind: (k: DocKind) => void; refusals: string[]; notes: string[]; mancanze: Mancanza[]; isAdmin: boolean; trial: boolean; today: string; lock: boolean; resend: boolean; error: string; onAction: Props['onAction']; onFix?: (dove: Dove) => void; canFix?: (dove: Dove) => boolean; onSaved: (s: SavedNumber) => void; onFailed: (failed: boolean) => void }) {
   const warnings = warningsNotInMancanze(draft, mancanze, fileOn ? [...refusals, ...notes] : []);
   const titleId = `ts-draft-${draft.id.replace(/[^A-Za-z0-9-]/g, '')}`;
   return <article className="ts-draft" aria-labelledby={titleId}>
@@ -159,6 +160,8 @@ function DraftCard({ draft, chosen, onChoose, kind, onKind, refusals, notes, fil
     {/* Gli avvisi sul file servono solo con il file acceso: chi copia a mano non li legge (direttore artistico, 14/12). */}
     {fileOn && refusals.length > 0 && <div className="notice amber ts-refusal"><CircleAlert size={19} aria-hidden="true"/><div><p>Non va nel file per TeamSystem:</p>{refusals.map(w => <p key={w}>{w}</p>)}</div></div>}
     {fileOn && notes.length > 0 && <div className="notice amber"><CircleAlert size={19} aria-hidden="true"/><div><p>Nel file per TeamSystem:</p>{notes.map(w => <p key={w}>{w}</p>)}</div></div>}
+    {/* Riporti (PR F, F16): nota solo interna, fuori da ogni «Copia»: sul documento va solo quello che parte oggi. */}
+    {isAdmin && carryNotes.length > 0 && <div className="ts-carry" role="note"><p className="ts-carry-title">Solo per te, non va nel documento</p><ul>{carryNotes.map(t => <li key={t}>{t}</li>)}</ul></div>}
     <SchedaView draft={draft} idPrefix={titleId} mancanze={mancanze} onFix={onFix} canFix={canFix}/>
     <div className="ts-draft-actions">
       <CopyButton text={copiaTutto({ ...draft, kind, kindName: DOC_KIND_NAMES[kind] })} label={`tutto per ${draft.customer.name}`} className="button secondary small">Copia tutto</CopyButton>
@@ -306,7 +309,7 @@ export function TsDialog({ state, today, trial, isAdmin, request, busy, disabled
             <p className="ts-lead">{isAdmin
               ? 'Apri in TeamSystem la procedura del documento e copia i campi nell’ordine della scheda. Quando TeamSystem ha emesso il documento, salva qui il numero.'
               : 'I dati da copiare in TeamSystem, nell’ordine della maschera. Il numero lo salva l’amministrazione quando il documento è emesso.'}</p>
-            {shown.map(d => <DraftCard key={d.id} draft={d} chosen={chosen[d.id] ?? true} onChoose={v => setChosen(c => ({ ...c, [d.id]: v }))} kind={d.kind} onKind={k => setKinds(m => ({ ...m, [d.id]: k }))} refusals={check.rifiuti[d.id] ?? []} notes={check.avvisi[d.id] ?? []} fileOn={fileOn} mancanze={mancanzeOf(d.orderIds)} isAdmin={isAdmin} trial={trial} today={today} lock={lock} resend={resendOf(d)} error={saveFailed === d.id ? inlineError : ''} onAction={onAction} onFix={onFix} canFix={canFix} onSaved={v => { setSaved(v); setSaveFailed(''); }} onFailed={f => { setSaveFailed(f ? d.id : ''); if (!f) setSaved(null); }}/>)}
+            {shown.map(d => <DraftCard key={d.id} carryNotes={carryTsNotes(d.orderIds.flatMap(id => state.orders.filter(o => o.id === id)), d.rows.map(r => r.productId), id => state.products.find(p => p.id === id))} draft={d} chosen={chosen[d.id] ?? true} onChoose={v => setChosen(c => ({ ...c, [d.id]: v }))} kind={d.kind} onKind={k => setKinds(m => ({ ...m, [d.id]: k }))} refusals={check.rifiuti[d.id] ?? []} notes={check.avvisi[d.id] ?? []} fileOn={fileOn} mancanze={mancanzeOf(d.orderIds)} isAdmin={isAdmin} trial={trial} today={today} lock={lock} resend={resendOf(d)} error={saveFailed === d.id ? inlineError : ''} onAction={onAction} onFix={onFix} canFix={canFix} onSaved={v => { setSaved(v); setSaveFailed(''); }} onFailed={f => { setSaveFailed(f ? d.id : ''); if (!f) setSaved(null); }}/>)}
           </>}
         </div>}
 

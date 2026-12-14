@@ -70,20 +70,22 @@ export default function CarichiSettings({ state, today, canEdit, disabled, busy,
 
   // ----- Impostazioni e giorni: una bozza; si salva una sola carichi.update con le sole chiavi cambiate.
   const hotDays = hotOrderDaysOf(state);
-  const saved = carichiSettingsDraft(state.carichi, hotDays);
+  // Riporto al prossimo ordine (PR F, F16): interruttore in più nella stessa bozza, spento di base.
+  type Draft = CarichiDraft & { carryEnabled: boolean };
+  const saved: Draft = { ...carichiSettingsDraft(state.carichi, hotDays), carryEnabled: state.carichi?.carryEnabled === true };
   const savedKey = JSON.stringify(saved);
-  const [form, setForm] = useState<CarichiDraft>(saved);
+  const [form, setForm] = useState<Draft>(saved);
   const [formStart, setFormStart] = useState(savedKey);
   const [resync, setResync] = useState(false);
   // Il salvato è cambiato (un nostro salvataggio, un'altra postazione, la prova): la bozza riparte da lì se non ha modifiche.
   const untouched = JSON.stringify(form) === formStart;
   // Stato che segue le props durante il disegno (come consiglia React), senza un effetto in più.
-  if (savedKey !== formStart && (untouched || resync)) { setForm(JSON.parse(savedKey) as CarichiDraft); setFormStart(savedKey); setResync(false); }
+  if (savedKey !== formStart && (untouched || resync)) { setForm(JSON.parse(savedKey) as Draft); setFormStart(savedKey); setResync(false); }
   let changes: ReturnType<typeof carichiSettingsChanges> = {};
   let epalError = '';
-  try { centsFromEuro(form.epalValue); changes = carichiSettingsChanges(form, state.carichi, hotDays); } catch (err) { epalError = err instanceof Error ? err.message : 'Valore non valido.'; }
+  try { centsFromEuro(form.epalValue); changes = { ...carichiSettingsChanges(form, state.carichi, hotDays), ...(form.carryEnabled !== saved.carryEnabled ? { carryEnabled: form.carryEnabled } : {}) }; } catch (err) { epalError = err instanceof Error ? err.message : 'Valore non valido.'; }
   const settingsDirty = Boolean(epalError) || Object.keys(changes).length > 0;
-  const set = <K extends keyof CarichiDraft>(key: K, value: CarichiDraft[K]) => setForm(f => ({ ...f, [key]: value }));
+  const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setForm(f => ({ ...f, [key]: value }));
   async function saveSettings(e: FormEvent) {
     e.preventDefault(); if (lock || epalError || !Object.keys(changes).length) return;
     if (await onAction({ type: 'carichi.update', settings: changes }, 'Impostazioni dei carichi salvate')) setResync(true);
@@ -129,6 +131,8 @@ export default function CarichiSettings({ state, today, canEdit, disabled, busy,
                 <label className="check-label"><input type="checkbox" role="switch" checked={form.bolseqEnabled} onChange={e => set('bolseqEnabled', e.target.checked)} aria-describedby="carichi-bolseq-help"/>File per TeamSystem (BOLSEQ), in prova</label>
                 <label className="check-label"><input type="checkbox" role="switch" checked={form.tsCustomerCode} onChange={e => set('tsCustomerCode', e.target.checked)}/>Codici dei clienti uguali a TeamSystem (il file scrive il codice cliente)</label>
                 <p id="carichi-bolseq-help" className="form-help">Accendilo solo dopo che l’importazione in TeamSystem con «Test» = Sì è andata bene.</p>
+                <label className="check-label"><input type="checkbox" role="switch" checked={form.carryEnabled} onChange={e => set('carryEnabled', e.target.checked)} aria-describedby="carichi-carry-help"/>Riporti al prossimo ordine</label>
+                <p id="carichi-carry-help" className="form-help">Acceso, quando arriva un ordine la parte ancora da produrre si può mettere da parte: entra da sola nel prossimo ordine del cliente, con il prezzo di allora, e non va mai sul documento. Accendilo dopo le prove finali.</p>
               </div>
             </div>
           </section>

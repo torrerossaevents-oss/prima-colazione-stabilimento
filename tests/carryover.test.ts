@@ -235,9 +235,10 @@ test('caso 30: B annullato con un riporto preso → il riporto torna in attesa c
   assert.equal(totalOf(s, b, pid(s, 'X01')), 90);
   s = act(s, { type: 'order.cancel', orderId: b.id, reason: 'Il cliente non lo vuole PROVA' }, '2026-12-21T10:00:00.000Z');
   const [back] = pending(s, cid(s, '9101'));
-  // Stessa voce (id, origine, quantità, times, prezzo); cambiano solo l'ora e la nota del ritorno.
-  assert.deepEqual({ ...back, note: undefined, at: undefined }, { ...d, note: undefined, at: undefined });
-  assert.equal(back.at, '2026-12-21T10:00:00.000Z');
+  // Stessa voce (id, origine, quantità, times, prezzo, ora della messa da parte); cambiano solo chi l'ha fatto tornare e la nota.
+  // L'ora resta quella del 14/12 (collaudo F16): l'elenco «Riporti in attesa» conta i giorni d'attesa dalla prima messa da parte.
+  assert.deepEqual({ ...back, note: undefined, by: undefined }, { ...d, note: undefined, by: undefined });
+  assert.equal(back.at, DAY14);
   assert.match(back.note!, /tornato dall’ordine del 21\/12 annullato/);
   assert.match(s.audit.at(-1)!.detail, /tornano in attesa per il prossimo ordine: X01 40 CRT/);
   validateState(s);
@@ -254,6 +255,18 @@ test('riservatezza (correzioni v4.1, punto 5): il laboratorio non riceve il prez
     assert.ok(priceKeysIn(state).some(k => /carr(ied|yovers)\[0\]\.price$/.test(k)), 'l’amministrazione li ha');
   }
   assert.equal(stripPrices(s).orders.at(-1)!.carried?.[0].quantity, 40, 'quantità e origine del riporto restano');
+});
+
+test('caso 30, ordine di prima senza l’ora della messa da parte: il riporto torna con l’ora dell’annullamento', () => {
+  let s = orderA(base()); s = carry(s, lastOrder(s).id, 'X01', 40);
+  const [d] = pending(s, cid(s, '9101'));
+  s = create(s, '9101', [['X01', 50]], { waitAll: true, carry: { take: [d.id], keep: [], cancel: [] } }, '2026-12-21T09:00:00.000Z');
+  const b = lastOrder(s);
+  assert.equal(b.carried![0].at, DAY14);
+  delete b.carried![0].at; validateState(s);
+  s = act(s, { type: 'order.cancel', orderId: b.id, reason: 'Il cliente non lo vuole PROVA' }, '2026-12-21T10:00:00.000Z');
+  assert.equal(pending(s, cid(s, '9101'))[0].at, '2026-12-21T10:00:00.000Z');
+  validateState(s);
 });
 
 test('prova sulla carta (riporto e listino): linePrices(B) = 298,00 €; prezzo, sconti e data di origine restano dopo il cambio di listino', () => {
@@ -278,7 +291,7 @@ test('prova sulla carta (riporto e listino): linePrices(B) = 298,00 €; prezzo,
   const b = lastOrder(s);
   assert.equal(totalOf(s, b, pid(s, 'X01')), 90);
   assert.equal(b.prices![pid(s, 'X01')].unit, 3.4);
-  assert.deepEqual(b.carried, [{ carryId: d.id, fromOrderId: a.id, fromDate: '2026-12-14', productId: pid(s, 'X01'), quantity: 40, times: 1, price: d.price }]);
+  assert.deepEqual(b.carried, [{ carryId: d.id, fromOrderId: a.id, fromDate: '2026-12-14', productId: pid(s, 'X01'), quantity: 40, times: 1, price: d.price, at: d.at }]);
   const rows = linePrices(b, s);
   assert.deepEqual(rows.map(r => [r.quantity, r.price?.unit, r.carryId ?? null]), [[40, 3.2, d.id], [50, 3.4, null]]);
   assert.equal(orderAmount(b, s).amount, 298);
