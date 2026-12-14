@@ -147,7 +147,7 @@ test('correggi le pedane: dopo la partenza somme sull’uscita, prima sul pronto
 });
 
 test('correggi le pedane: la v21 si rifiuta e si dice prima (le versioni del lotto corretto non contano)', () => {
-  let { s, a } = ready([['261204', 10]], x => [pal(x, 'strati', ['261204', 10])]);
+  const made = ready([['261204', 10]], x => [pal(x, 'strati', ['261204', 10])]); const a = made.a; let s = made.s;
   for (let i = 0; i < 18; i++) s = act(s, { type: 'order.palletsFix', orderId: a, n: 1, load: { pallets: [{ k: i % 2 ? 'strati' : 'mista', r: [[lotId(s, '261204'), 10]] }] }, reason: `Giro ${i} (prova)` } as Action);
   assert.equal(exitLoad(order(s, a), 1)!.tooMany, false, 'la v20 è la prossima: si può ancora');
   assert.equal(exitLoad(order(s, a), 1)!.nextV, 20);
