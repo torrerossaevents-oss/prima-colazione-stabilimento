@@ -104,9 +104,10 @@ function PalletsFixBody({ order, x, state, product, onBlocked }: { order: Order;
   </>;
 }
 
-export function PalletsFixFields({ order, state, product, onBlocked }: { order: Order; state: State; product: (id: string) => Product | undefined; onBlocked: (blocked: boolean) => void }) {
+export function PalletsFixFields({ order, state, product, onBlocked, initialExit }: { order: Order; state: State; product: (id: string) => Product | undefined; onBlocked: (blocked: boolean) => void; initialExit?: number }) {
   const exits = palletsFixExits(order);
-  const [exit, setExit] = useState(() => String(exits.at(-1)?.n ?? ''));
+  // F8a: dall'avviso «Pedane dell'uscita n da aggiornare» la finestra parte da quell'uscita.
+  const [exit, setExit] = useState(() => String(initialExit ?? exits.at(-1)?.n ?? ''));
   const x = exits.find(e => String(e.n) === exit) ?? exits.at(-1);
   const none = !x;
   // onBlocked è il setState della pagina (stabile): spento senza uscite, riacceso quando la finestra si chiude.
