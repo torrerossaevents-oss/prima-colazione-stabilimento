@@ -485,16 +485,16 @@ function RunView({ state, sessionId, busy, can, send, now, serverNow, liveData, 
   const labelLine = sessionLabelLine(s, state, liveData.live?.printer ?? null, liveData.serverTime, Boolean(liveData.serverTime && liveData.live), silentBridge, liveData.live);
   // G3-2, riquadro «Guarda l'applicatore»: memoria di questa lavorazione (key=current.id: riparte con ogni lavorazione).
   // Si aggiorna una volta per ogni lettura riuscita nuova (cambio di polled.receivedAt), con i dati grezzi della lettura e
-  // mai con liveData, che dopo un ritorno sulla pagina è assente; una lettura già vista non cambia niente.
+  // mai con liveData, che dopo un ritorno sulla pagina è assente; una lettura già vista non cambia niente. Il passo si fa
+  // nello stesso disegno che porta la lettura (stato aggiornato durante il disegno, come vuole React per i valori derivati):
+  // così il riquadro passa dal caso 2 al caso 1 senza un disegno vuoto in mezzo, che lo farebbe sparire e ricomparire.
   const [applicatorMemory, setApplicatorMemory] = useState(() => newApplicatorMemory(sessionId));
-  useEffect(() => {
-    const reading = { receivedAt: polled.receivedAt, serverTime: polled.serverTime, live: polled.live };
-    queueMicrotask(() => setApplicatorMemory(m => applicatorStep(m, reading, s)));
-  }, [polled.receivedAt, polled.serverTime, polled.live, s]);
+  const steppedMemory = applicatorStep(applicatorMemory, { receivedAt: polled.receivedAt, serverTime: polled.serverTime, live: polled.live }, s);
+  if (steppedMemory !== applicatorMemory) setApplicatorMemory(steppedMemory);
   // Cosa mostrare adesso, sull'ora del server di adesso: null al ritorno sulla pagina finché non arriva una lettura nuova.
   // Il riquadro si disegna in LineApp, nella section degli avvisi: si passa solo quando cambia la sua chiave (niente giri di
   // render) e si toglie quando RunView si smonta (chiusura della lavorazione).
-  const applicator = applicatorBox(applicatorMemory, serverNow, { session: s, state, labelLine, live: liveData.live });
+  const applicator = applicatorBox(steppedMemory, serverNow, { session: s, state, labelLine, live: liveData.live });
   const applicatorKey = applicator?.key ?? null;
   const passApplicator = useEffectEvent(() => onApplicator(applicator));
   useEffect(() => { passApplicator(); }, [applicatorKey]);

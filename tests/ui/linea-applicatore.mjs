@@ -151,6 +151,7 @@ try {
   assert.ok(!(await box.innerText()).includes('ZebraDesigner'), 'lotto di ieri: nel riquadro mai ZebraDesigner');
   log(`caso 2 con il lotto di ieri, il ponte riprova: «${textsA[0]}», ${textsA[1]} e ${textsA[2]} in grande, «${textsA[3]}» con l’ora della riga (${waitA}), niente ZebraDesigner nel riquadro`);
   await checkRoles('lotto di ieri');
+  log(`lotto di ieri: un solo rimedio, grande come il titolo e mai più piccolo (${await checkSizes('lotto di ieri')})`);
   log('ordine rosso, rosso, ambra, riquadro, verde; section senza ruolo (regione «Avvisi della linea»); role="alert" solo sul testo dei rossi e dell’ambra, role="status" sul riquadro e sul testo della riga verde; «Perché?» e «Ho visto» fuori dal ruolo; nessun pulsante nel riquadro');
   for (const [width, height] of [[820, 1180], [1600, 900], [1180, 820]]) {
     await page.setViewportSize({ width, height });
@@ -187,11 +188,20 @@ try {
   await row.filter({ hasText: 'etichetta in attesa del ponte (IDENT. 63/1).' }).waitFor({ timeout: 10_000 });
   await region.waitFor({ state: 'detached', timeout: 5_000 });
   log('lotto di oggi, etichetta in attesa del ponte: nessun avviso e nessun riquadro');
+  // Dal caso 2 al caso 1: il primo invio rifiutato dalla coda, poi uscito. Il riquadro resta lo stesso elemento della
+  // pagina (segnato qui), senza sparire e ricomparire fra i due casi.
+  const W0 = Date.now() + shift;
+  printer = { lastJob: { id: run.label.jobs[0].id, at: iso(W0), result: 'errore', message: 'RIFIUTATA: coda occupata', lotText: run.label.lotText, ident: '63/1' } };
+  await box.filter({ hasText: 'Prima etichetta di questa lavorazione: etichetta non ancora partita (coda occupata)' }).waitFor({ timeout: 10_000 });
+  await box.evaluate(el => { el.dataset.provaG32 = 'caso2'; });
   const X = Date.now() + shift;
   printer = { lastSentAt: iso(X), lastJob: { id: run.label.jobs[0].id, at: iso(X), result: 'inviata', message: null, lotText: run.label.lotText, ident: '63/1' } };
   await box.waitFor({ timeout: 10_000 });
   const sentX = sentHm(X, Date.now() + shift), factsB = `Lotto ${run.label.lotText} · Scadenza ${run.label.expiryText} · IDENT. 63/1`;
   const textsB = [`Prima etichetta mandata alla Zebra alle ${sentX}: guarda se è uscita sull’applicatore.`, `${B.code} · ${B.name}`, factsB, REMEDY];
+  await box.filter({ hasText: 'Prima etichetta mandata alla Zebra' }).waitFor({ timeout: 10_000 });
+  assert.equal(await box.evaluate(el => el.dataset.provaG32 ?? null), 'caso2', 'dal caso 2 al caso 1 il riquadro resta lo stesso elemento, senza sparire');
+  log('dal caso 2 (prima etichetta rifiutata dalla coda) al caso 1 (uscita): il riquadro cambia testo senza sparire e ricomparire');
   assert.deepEqual(await boxTexts(), textsB, 'caso 1: testi del riquadro');
   await row.filter({ hasText: `ultimo invio alla Zebra alle ${sentX} (IDENT. 63/1): guarda l’applicatore.` }).waitFor();
   assert.match(await lastSend.innerText(), new RegExp(`^${sentX}\\s+inviata · lotto ${run.label.lotText} · IDENT\\. 63/1$`));
