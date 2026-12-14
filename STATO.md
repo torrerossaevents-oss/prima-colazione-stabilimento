@@ -685,6 +685,14 @@ Pubblicazione solo dopo il primo giorno di produzione con d2c993d (mercoledì 09
 - **Contratto:** le righe 401/503 sono in `docs/CONTRATTO-PONTE-SERVER.md`, perché `docs/CONTRATTO-PONTE.md` è nel pacchetto del ponte. **Con il pacchetto 1.4.8 vanno riportate in `CONTRATTO-PONTE.md`**, e `CONTRATTO-PONTE-SERVER.md` si svuota.
 - **Prove:** `tests/api.test.ts` e `tests/bridge-e2e.test.ts`, «G1-1» (trasmettitore vero del ponte 1.4.6 con 5 minuti di archivio non disponibile su un orologio finto).
 
+## Linea G1-2: contratto ponte 1.2 lato server (11/12/2026, PR 59, non ancora pubblicata)
+
+- **Cosa cambia:** il server calcola due ore nuove nella riga di stato del ponte, anche con il ponte 1.4.6: `hookedAt` (da quando il ponte è agganciato alla lavorazione) e `cartonsChangedAt` (ultima volta che il numero o la lavorazione sono cambiati). Le calcola dalla riga salvata prima: una lettura D1 in più per heartbeat, nessuna migrazione.
+- **Ponte nuovo (1.4.8, G1-4):** il server accetta e pulisce i campi facoltativi del contratto 1.2 (`capabilities`, `closePending`, fotocellule, TOT, cartoni senza lavorazione, ANOM, ultima chiusura, scarto dell'orologio, partenza del ponte). Il ponte 1.4.6 non li manda: con lui la riga di stato è quella di prima più le due ore.
+- **Il ponte non cambia:** resta la 1.4.6. Nessun avviso nuovo in questo passo: gli avvisi arrivano con G1-3.
+- **Contratto:** `docs/CONTRATTO-PONTE-SERVER.md`, «Contratto 1.2». Con il pacchetto 1.4.8 va riportato in `CONTRATTO-PONTE.md`.
+- **Prove:** `tests/contratto-ponte-12.test.ts`, con SQLite e D1 locale.
+
 ## Carichi: dall'ordine alla bolla (11/12/2026)
 
 Richiesta di Teo del 10/12/2026 (fascicolo «ordini, magazzino, pedane, DDT»), decisioni D1–D11; «fai tutto tu» per il resto. Unione e pubblicazione solo con l'OK di Teo, chiesto prima di ogni onda. Pubblicazione in 3 onde, a linea ferma, dopo backup e accordo con il PC reparto.
