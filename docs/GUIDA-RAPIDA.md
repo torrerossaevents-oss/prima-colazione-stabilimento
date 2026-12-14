@@ -42,7 +42,7 @@
 7. Solo se lo scarico non è partito (lo storico dice «Scarico non fatto» e il motivo) o per un pronto di prima: «Registra la partenza» (documento già scritto): controlla pedane, EPAL e mezzo, conferma.
 8. Al rientro: «EPAL rese». La sera: «TeamSystem» › «Fine giornata». Le schede firmate tornano in ufficio e si conservano.
 
-**A che punto è un ordine:** ogni ordine ha sei passi, Ordine, Pedane, Pronto, TeamSystem, Numero, Partito, e un solo pulsante verde: quello del passo dopo. Sul telefono leggi «Passo 4 di 6 · TeamSystem». «Da fare adesso» e la finestra TeamSystem dicono la stessa cosa.
+**A che punto è un ordine:** ogni ordine ha sei passi, Ordine, Pedane, Carico confermato, TeamSystem, Numero, Partito, e un solo pulsante verde: quello del passo dopo. Sul telefono leggi «Passo 4 di 6 · TeamSystem». «Da fare adesso» e la finestra TeamSystem dicono la stessa cosa. **Fascia rossa:** se un foglio è «da chiarire» da più di 15 minuti, o se il numero del documento è salvato ma il magazzino non è sceso, in cima a ogni pagina compare una fascia rossa e il titolo della scheda del browser comincia con «(!)». Tocca la voce: si apre l'ordine, con il motivo in «Da fare adesso».
 
 **Manca qualcosa (n):** sulla scheda dell'ordine e nella scheda TeamSystem trovi cosa manca, per esempio la partita IVA di un cliente o il codice di un articolo. Non blocca niente: puoi copiare lo stesso. Un clic sulla riga ti porta dove si sistema, con il cursore già sul campo. Ci trovi anche gli ordini «da chiarire», i pronti di prima senza la conferma del carico e i cartoni rotti di cui manca lo scarto.
 

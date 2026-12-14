@@ -1002,6 +1002,33 @@ fieldset.field > span { margin-bottom: 2px; }
 .history-panel > .panel-head { flex-wrap: wrap; }
 .history-panel > .panel-head > div:first-child { flex: 1 1 240px; min-width: 0; }
 @media (max-width: 900px) { .trial-banner { padding: 10px 16px; } }
+/* ── Fascia rossa del flusso (F8a): «Da chiarire» oltre 15 minuti e «Da scaricare», in cima a ogni pagina, per tutti ── */
+.flow-band {
+  position: sticky; top: var(--topbar-h); z-index: 29;
+  display: flex; align-items: flex-start; gap: 12px;
+  padding: 8px 28px; border-bottom: 1px solid #7d140f;
+  background: #a8201a; color: #fff; font-size: 14px; line-height: 1.45;
+}
+.flow-band > svg { flex: none; margin-top: 9px; color: #fff; }
+.flow-band ul { display: grid; gap: 2px; flex: 1; min-width: 0; margin: 0; padding: 0; list-style: none; }
+.flow-band li button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 40px; padding: 3px 0; border: 0; background: none; color: #fff; font: inherit; font-weight: 400; text-align: left; cursor: pointer; }
+.flow-band-text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.flow-band-title { font-size: 15px; }
+.flow-band-detail { display: -webkit-box; min-width: 0; overflow: hidden; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.flow-band-go, .flow-band-more { display: inline-flex; flex: none; align-items: center; gap: 4px; min-height: 34px; padding: 4px 10px; border: 1px solid rgb(255 255 255 / 75%); border-radius: var(--radius-s); background: none; color: #fff; font: inherit; font-weight: 400; white-space: nowrap; }
+.flow-band-more { align-self: center; cursor: pointer; }
+.flow-band li button:hover .flow-band-go, .flow-band-more:hover { background: rgb(255 255 255 / 14%); }
+.flow-band button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+@media (max-width: 900px) { .flow-band { padding: 8px 16px; } }
+@media (max-width: 600px) {
+  /* Telefono: solo il titolo, il motivo è nell'ordine e in «Da fare adesso»; la fascia resta bassa. */
+  .flow-band-detail { display: none; }
+  .flow-band li button { padding: 4px 0; }
+  .flow-band-go, .flow-band-more { min-height: 44px; }
+}
+@media print { .flow-band { display: none; } }
+/* Le voci rosse di «Da fare adesso» non prendono il bordo azzurro delle fermate (.stop dei Carichi): come le altre righe. */
+.queue .queue-item.stop { border-left: 0; padding-left: 18px; }
 
 /* ── Storico: filtri per giorno e tipo, voci raggruppate per data ── */
 .history-filters { display: flex; flex-direction: column; gap: 12px; }
