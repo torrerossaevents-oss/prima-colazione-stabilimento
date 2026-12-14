@@ -68,12 +68,13 @@ test('ts.issue: per riferimento e per ordini; «0128» = «128»; date fuori mis
   s = act(s, { type: 'ts.issue', entries: [{ ref, number: '0128', date: TODAY }], source: 'xml' });
   assert.equal(order(s, a).ts!.number, '128', '«0128» = «128»');
   assert.equal(order(s, a).ts!.source, 'xml');
-  assert.equal(s.audit.at(-1)!.detail, `Documento emesso in TeamSystem: DDT 128 del 11/12/2026 per Market PROVA Bianchi (ordini ${a.slice(0, 8).toUpperCase()}) · dal file di TeamSystem.`);
+  // F6: senza pedane confermate (niente mezzo) il numero si registra e lo scarico no; il dettaglio lo dice.
+  assert.equal(s.audit.at(-1)!.detail, `Documento emesso in TeamSystem: DDT 128 del 11/12/2026 per Market PROVA Bianchi (ordini ${a.slice(0, 8).toUpperCase()}) · dal file di TeamSystem. Scarico non fatto per Market PROVA Bianchi: Manca il mezzo nelle pedane confermate: registra la partenza scegliendo il mezzo.`);
   assert.deepEqual(s.docIndex, { 'D|2026': ['128'] });
   // Per ordini, senza passaggio: il passaggio si crea adesso, senza sentAt.
   s = act(s, { type: 'ts.issue', entries: [{ orderIds: [b], kind: 'FA', number: '45', date: addDays(TODAY, -31) }], source: 'mano' });
   assert.equal(order(s, b).ts!.kind, 'FA'); assert.equal(order(s, b).ts!.sentAt, undefined); assert.equal(order(s, b).ts!.number, '45');
-  assert.match(s.audit.at(-1)!.detail, /^Documento emesso in TeamSystem: Fattura accompagnatoria 45 del 10\/11\/2026 per Bar PROVA Rossi .* · scritto a mano\.$/);
+  assert.match(s.audit.at(-1)!.detail, /^Documento emesso in TeamSystem: Fattura accompagnatoria 45 del 10\/11\/2026 per Bar PROVA Rossi .* · scritto a mano\. Scarico non fatto per Bar PROVA Rossi: Manca il mezzo nelle pedane confermate: registra la partenza scegliendo il mezzo\.$/);
   check(s);
 });
 
@@ -116,11 +117,11 @@ test('ts.issue: stesso numero sullo stesso riferimento = conferma con l’impron
   assert.notEqual(orderTsSig(order(s, a)), sig);
   s = issue(s, a, '128');
   assert.equal(order(s, a).ts!.sig, orderTsSig(order(s, a)), 'impronta aggiornata');
-  assert.match(s.audit.at(-1)!.detail, / · scritto a mano · confermato dopo la correzione\.$/);
+  assert.match(s.audit.at(-1)!.detail, / · scritto a mano · confermato dopo la correzione\. Scarico non fatto per Market PROVA Bianchi: Manca il mezzo nelle pedane confermate: registra la partenza scegliendo il mezzo\.$/);
   assert.deepEqual(s.docIndex!['D|2026'], ['128']);
   s = issue(s, a, '131');
   assert.equal(order(s, a).ts!.number, '131');
-  assert.match(s.audit.at(-1)!.detail, / · sostituisce DDT 128 del 11\/12\/2026, che resta fra i numeri usati\.$/);
+  assert.match(s.audit.at(-1)!.detail, / · sostituisce DDT 128 del 11\/12\/2026, che resta fra i numeri usati\. Scarico non fatto per Market PROVA Bianchi: Manca il mezzo nelle pedane confermate: registra la partenza scegliendo il mezzo\.$/);
   assert.deepEqual(s.docIndex!['D|2026'], ['128', '131'], 'il vecchio resta nell’indice: TeamSystem non riusa i numeri');
   check(s);
 });

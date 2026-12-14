@@ -138,7 +138,8 @@ test('punto 7: su un ritiro del cliente la consegna non riuscita non si registra
   let s = base();
   s = newOrder(s, '8103', [['261204', 20]]); const a = lastOrder(s);
   s = emitted(s, [a], '183');
-  s = dispatch(s, a, { load: { pallets: 1, epalOut: 0 } });
+  // F6: chi ritira parte da solo al numero del documento (scarico automatico).
+  assert.equal(order(s, a).status, 'dispatched');
   rejects(() => act(s, { type: 'order.failedDelivery', orderId: a, n: 1, reason: 'Non è venuto (prova)' }), 'Il cliente ha ritirato: usa «Reso» se riporta la merce.');
 });
 
@@ -155,7 +156,7 @@ test('punto 8: «consegniamo noi» senza il blocco del carico è rifiutata; il r
   // Chi ritira: il mezzo non serve.
   s = newOrder(s, '8103', [['261205', 5]]); const c = lastOrder(s);
   s = emitted(s, [c], '185');
-  s = act(s, { type: 'order.dispatch', orderId: c });
+  // F6: parte da solo al numero del documento, senza mezzo.
   assert.equal(order(s, c).status, 'dispatched');
   check(s);
 });

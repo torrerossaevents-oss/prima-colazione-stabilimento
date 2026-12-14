@@ -50,7 +50,8 @@ export function tsMancanze(state: State, orderIds: string[]): Mancanza[] {
     }
     if (o.delivery === 'noi') {
       if (!o.deliveryAddress?.trim()) add({ key: `indirizzo:${o.id}`, testo: `Manca l’indirizzo di consegna di ${o.customer}`, dove: { kind: 'cliente', ...(c ? { customerId: c.id } : {}), campo: 'addresses' } });
-      if (!o.plan?.vehicleId) add({ key: `mezzo:${o.id}`, testo: `Manca il mezzo nel piano di carico di ${o.customer}`, dove: { kind: 'mezzo', orderId: o.id } });
+      // F6: il mezzo vale anche se viene dalle pedane confermate (ultima versione), non solo dal piano di carico.
+      if (!(o.prepared?.loads?.at(-1)?.vehicleId ?? o.plan?.vehicleId)) add({ key: `mezzo:${o.id}`, testo: `Manca il mezzo nel piano di carico di ${o.customer}`, dove: { kind: 'mezzo', orderId: o.id } });
     }
     // Conferma del carico (F1b): i pronti salvati da questa versione l'hanno sempre; quelli di prima no.
     if (o.status === 'prepared' && !o.prepared?.confirm) add({ key: `conferma:${o.id}`, testo: `Manca la conferma del carico di ${o.customer}`, dove: { kind: 'conferma', orderId: o.id } });
