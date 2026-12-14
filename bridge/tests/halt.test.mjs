@@ -529,3 +529,16 @@ test('errore della pausa nel ricontrollo prima del ~PP: nessun comando, l’etic
   // Il ~PP non è partito (non-eseguita), poi l'etichetta di B è uscita senza pausa del ponte: ferma-a-mano, mai in-corso.
   assert.deepEqual([b.halt().state, b.halt().cause, b.store.getState('labelHalt').mark], ['ferma-a-mano', 'etichetta-partita', false]);
 });
+
+test('errore della pausa nel ricontrollo prima del ~PS: nessun ~PS, ripresa-mancata (la ripresa la fa una persona), la coda va avanti', async t => {
+  const store = memoryStore();
+  const original = store.setState; let armed = true;
+  store.setState = (k, v) => { if (armed && k === 'labelHalt' && v?.inFlight === 'Ripresa') { armed = false; throw new Error('disco PROVA pieno'); } return original(k, v); };
+  const b = bench(t, { store });
+  await b.read(session('A', null), stopOf('A'));
+  await b.read(session('B', job('B', 1)), stopOf('A', { next: { sessionId: 'B', source: 'device' } }));
+  assert.deepEqual(b.calls, ['Comando Pausa', 'Invia B:1']);
+  assert.deepEqual([b.halt().state, b.halt().cause, b.store.getState('labelHalt').mark], ['ripresa-mancata', 'ripresa-non-riuscita', false]);
+  await b.read(session('B', job('B', 2)), stopOf('A', { next: { sessionId: 'B', source: 'device' } }));
+  assert.deepEqual(b.calls, ['Comando Pausa', 'Invia B:1', 'Invia B:2'], 'la coda va avanti, mai un ~PS più tardi');
+});
