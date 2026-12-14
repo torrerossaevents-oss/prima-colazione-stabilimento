@@ -4,6 +4,8 @@
  * segnata «ha preso un altro lotto». Per togliere «Manca il lotto preso davvero» bisognava registrare un lotto mai preso.
  * Ora c'è order.keepLot: «I rimanenti N CRT sono del lotto X: nessun cambio». Toglie solo il segno della riga, non cambia
  * pronto, prenotazioni né giacenza, resta nello storico con autore e ora; il server lo accetta solo per righe segnate.
+ * Collaudo 5: e solo se la riga è già cambiata in parte in questo pronto (stessa regola di swapReopened, che decide il
+ * pulsante): una riga segnata mai cambiata si registra con «Lotto preso diverso», non con «nessun cambio».
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -46,6 +48,8 @@ test('vicolo cieco: dopo 1 su 3 senza conferma, «i rimanenti 2 CRT sono del lot
   check(after);
 });
 
+const notYet = (code: string) => `Il lotto ${code} non è ancora cambiato in questo pronto: registra il lotto preso davvero con «Lotto preso diverso». «Nessun cambio» vale solo per i rimanenti di una riga già cambiata in parte.`;
+
 test('order.keepLot si accetta solo per una riga segnata del pronto', () => {
   const { s: start, id } = marked();
   // Riga non segnata (resto già confermato con la casella): niente da confermare.
@@ -62,6 +66,24 @@ test('order.keepLot si accetta solo per una riga segnata del pronto', () => {
   const once = keep(swap(start, id, 1), id);
   rejects(() => keep(once, id), 'La riga del lotto 261204 non è segnata «ha preso un altro lotto»: niente da confermare.');
   rejects(() => applyAction(start, { type: 'order.keepLot', orderId: id, lotId: 7 } as never, { now: NOW }), 'Lotto rimasto non valido.');
+});
+
+test('collaudo 5: «nessun cambio» solo se la riga è già cambiata in parte in questo pronto, come il pulsante', () => {
+  const { s: start, id } = marked();
+  const from = lotId(start, '261204');
+  // Riga segnata, mai cambiata: il pulsante non c'è e il server rifiuta (422, senza codice).
+  assert.equal(swapReopened(order(start, id), from), false);
+  rejects(() => keep(start, id), notYet('261204'), undefined);
+  assert.throws(() => keep(start, id), (e: { code?: string }) => e.code === undefined, 'errore 422, non 409');
+  // Cambiata in parte in un pronto di prima, poi «Annulla pronto» e nuovo pronto segnato: il cambio vecchio non conta.
+  const s = swap(start, id, 1);
+  let again = act(s, { type: 'order.unprepare', orderId: id, reason: 'Rifatto (prova)' }, '2026-12-11T09:05:00.000Z');
+  again = act(again, { type: 'order.prepare', orderId: id, lines: order(again, id).lines.map(l => ({ lotId: l.lotId, quantity: l.quantity, ...(l.lotId === from ? { altLot: true } : {}) })) }, '2026-12-11T09:06:00.000Z');
+  assert.equal(swapReopened(order(again, id), from), false);
+  rejects(() => keep(again, id), notYet('261204'));
+  // Cambiata in parte in questo pronto: il pulsante c'è e il server accetta.
+  assert.equal(swapReopened(order(s, id), from), true);
+  assert.deepEqual(altPending(order(keep(s, id), id)), []);
 });
 
 test('order.keepLot: anche il laboratorio, come «Lotto preso diverso»', () => {
@@ -90,33 +112,34 @@ function rng(seed: number) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 
 /**
  * 300 sequenze a caso (seme 20261216) su due righe spuntate (00123 ×4 dal 261204, 00124 ×3 dal 261206): cambi parziali o
  * totali, con o senza «il resto è del lotto scritto», e «nessun cambio» su righe a caso. Un modello dice quali righe sono
- * segnate: keepLot passa solo su quelle, non cambia altro che il segno, e la mancanza c'è finché resta una riga segnata.
+ * segnate e quali già cambiate in questo pronto: keepLot passa solo sulle righe segnate e già cambiate (collaudo 5), non cambia
+ * altro che il segno, e la mancanza c'è finché resta una riga segnata.
  */
-test('300 sequenze a caso (seme 20261216): «nessun cambio» passa solo sulle righe segnate e toglie solo il segno', () => {
+test('300 sequenze a caso (seme 20261216): «nessun cambio» passa solo sulle righe segnate già cambiate in parte e toglie solo il segno', () => {
   let s0 = base(); s0 = newOrder(s0, '8103', [['261204', 4], ['261206', 3]]); const id = lastOrder(s0);
   s0 = act(s0, { type: 'lot.receive', lot: { productId: s0.lots.find(l => l.code === '261206')!.productId, code: '261209', expiry: '2027-12-09', area: 'Cella PROVA', quantity: 50 } });
   s0 = act(s0, { type: 'order.prepare', orderId: id, lines: [{ lotId: lotId(s0, '261204'), quantity: 4, altLot: true }, { lotId: lotId(s0, '261206'), quantity: 3, altLot: true }] });
   const pairs: Record<string, string> = { '261204': '261205', '261206': '261209' };
-  const r = rng(20261216); let kept = 0; let refused = 0; let swaps = 0;
+  const r = rng(20261216); let kept = 0; let refused = 0; let notSwapped = 0; let swaps = 0;
   for (let k = 0; k < 300; k++) {
-    let s = s0; const markedNow = new Map<string, number>([['261204', 4], ['261206', 3]]);
+    let s = s0; const markedNow = new Map<string, number>([['261204', 4], ['261206', 3]]); const swapped = new Set<string>();
     for (let step = 0; step < 6; step++) {
       const code = r() < 0.5 ? '261204' : '261206';
       const line = order(s, id).prepared!.lines.find(l => l.lotId === lotId(s, code));
       const where = `sequenza ${k}, passo ${step}, lotto ${code}`;
       if (r() < 0.45) {
         // Nessun cambio.
-        const expectOk = markedNow.has(code);
-        let after: State | undefined; try { after = keep(s, id, code); } catch { after = undefined; }
+        const expectOk = markedNow.has(code) && swapped.has(code);
+        let after: State | undefined; let message = ''; try { after = keep(s, id, code); } catch (e) { after = undefined; message = (e as Error).message; }
         assert.equal(Boolean(after), expectOk, `${where}: nessun cambio`);
-        if (!after) { refused++; continue; }
+        if (!after) { refused++; if (markedNow.has(code)) { notSwapped++; assert.equal(message, notYet(code), `${where}: messaggio`); } continue; }
         assert.equal(sameBut(after), sameBut(s), `${where}: solo il segno`);
         markedNow.delete(code); kept++; s = after;
       } else {
         if (!line || line.quantity < 1) continue;
         const quantity = 1 + Math.floor(r() * line.quantity); const restSame = r() < 0.3;
         s = act(s, { type: 'order.swapLot', orderId: id, fromLotId: line.lotId, toLotId: lotId(s, pairs[code]), quantity, reason: 'prova', ...(restSame ? { restSame: true } : {}) });
-        swaps++;
+        swaps++; swapped.add(code);
         if (markedNow.has(code)) { const left = markedNow.get(code)! - quantity; if (left === 0 || restSame) markedNow.delete(code); else markedNow.set(code, left); }
       }
       const model = [...markedNow.keys()].sort();
@@ -125,7 +148,7 @@ test('300 sequenze a caso (seme 20261216): «nessun cambio» passa solo sulle ri
     }
     if (k < 5) check(s);
   }
-  assert.ok(kept > 150 && refused > 150 && swaps > 600, `casi vari: ${kept} «nessun cambio», ${refused} rifiutati, ${swaps} cambi`);
+  assert.ok(kept > 50 && refused > 150 && notSwapped > 50 && swaps > 600, `casi vari: ${kept} «nessun cambio», ${refused} rifiutati (${notSwapped} su righe segnate mai cambiate), ${swaps} cambi`);
 });
 
 test('«dopo l’emissione» con l’articolo giusto per tipo: della fattura accompagnatoria, del DDT', async () => {

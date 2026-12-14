@@ -160,6 +160,16 @@ export function orderToProduceText(products:Pick<Product,'id'|'code'|'unit'>[],o
  * Fase «In attesa di produzione» (B11 ed E1): ordine aperto non pronto con «da produrre» e senza righe da preparare,
  * oppure con «Aspetta tutto». Niente voce in «Da fare adesso», niente foglio nella stampa di oggi e domani.
  */
+/**
+ * Riga spuntata «ha preso un altro lotto» già cambiata in parte in questo pronto (cambio dal suo lotto registrato dopo il
+ * pronto) e riaperta per il resto (collaudo 4, 14/12): solo lì vale «I rimanenti … sono del lotto …: nessun cambio»
+ * (order.keepLot). La usano la finestra (pulsante) e il server (collaudo 5). Si ricava dal registro dell'ordine.
+ */
+export function swapReopened(o:Order|undefined,lotId:string):boolean{
+ const p=o?.status==='prepared'?o.prepared:undefined;
+ if(!p?.lines.some(l=>l.lotId===lotId&&l.altLot===true&&l.quantity>0))return false;
+ return (o!.log??[]).some(e=>e.cause==='order.swapLot'&&e.lotId===lotId&&e.delta<0&&e.at>=p.at);
+}
 export function orderWaitsProduction(o:Order):boolean{return (o.status==='reserved'||o.status==='partial')&&orderToProduceTotal(o)>0&&(o.waitAll===true||!openOrderLines(o).length);}
 /** Operazioni dopo le quali gli ordini in attesa prendono la merce valida libera (D2 e B4). */
 const ASSIGN_AFTER:ReadonlySet<string>=new Set(['lot.receive','lot.return','inventory.import','lot.block','lot.adjust','lot.scrap','lot.consume','production.close','production.deviceClose','production.adjust','order.cancel','order.unprepare','order.dispatch']);
@@ -2240,6 +2250,8 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const lot=lotById(action.lotId);const unit=productOf(lot).unit;
   const ready=p.lines.find(l=>l.lotId===lot.id&&l.quantity>0)??fail(`Il lotto ${lot.code} non è nel pronto di questo ordine.`);
   if(ready.altLot!==true)fail(`La riga del lotto ${lot.code} non è segnata «ha preso un altro lotto»: niente da confermare.`);
+  // Collaudo 5: una riga segnata mai cambiata in questo pronto si registra con «Lotto preso diverso».
+  if(!swapReopened(order,lot.id))fail(`Il lotto ${lot.code} non è ancora cambiato in questo pronto: registra il lotto preso davvero con «Lotto preso diverso». «Nessun cambio» vale solo per i rimanenti di una riga già cambiata in parte.`);
   delete ready.altLot;
   detail=`Ordine ${order.customer}: nel pronto dell’uscita ${p.n} i rimanenti ${ready.quantity} ${unit} sono davvero del lotto ${lot.code} (${productOf(lot).code}): nessun cambio. Pronto, prenotazioni e giacenza invariati.`;break;
  }
