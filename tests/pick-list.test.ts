@@ -7,12 +7,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applyAction, initialState, type Action, type Context, type LabelTemplate, type Lot, type Order, type Product, type State } from '../lib/domain.ts';
-import { bigWidthMm, cellCartonsText, cellDateText, cellDeliveryText, cellPages, cellRowLayout, cellShowArea, cellTotalText, fitPt, fitText, looseText, olderPages, olderRowMm, pickBatch, pickCartonsText, pickDateText, pickDelivery, pickList, pickPages, pickRowLayout, pickTotalsText, PICK_COL, PICK_EXPIRED_OFFICE, PICK_OLDER_PAGE_MM, PICK_OTHER_TITLES_SHORT, PICK_ROW_CONTENT_MM, PICK_ROWS_LAST_PAGE, PICK_ROWS_PER_PAGE, type OlderLot, type PickRow } from '../lib/pick-list.ts';
+import { printNameClass, bigWidthMm, cellCartonsText, cellDateText, cellDeliveryText, cellPages, cellRowLayout, cellShowArea, cellTotalText, fitPt, fitText, looseText, olderPages, olderRowMm, pickBatch, pickCartonsText, pickDateText, pickDelivery, pickList, pickPages, pickRowLayout, pickTotalsText, PICK_COL, PICK_EXPIRED_OFFICE, PICK_OLDER_PAGE_MM, PICK_OTHER_TITLES_SHORT, PICK_ROW_CONTENT_MM, PICK_ROWS_LAST_PAGE, PICK_ROWS_PER_PAGE, type OlderLot, type PickRow } from '../lib/pick-list.ts';
 
 const TODAY = '2026-12-02';
 let seq = 0;
 const ctx = (now = TODAY + 'T07:00:00.000Z', extra: Context = {}): Context => ({ now, id: () => 'id-' + String(++seq).padStart(4, '0'), ...extra });
-const act = (s: State, a: Action, c = ctx()) => applyAction(s, a, c);
+const act = (s: State, a: Action, c = ctx()) => applyAction(s, a, { ...c, legacyDispatch: true });
 const product = (id: string, code: string, name: string, unit = 'CRT', unitsPerBox = 1): Product => ({ id, code, name, kind: 'finished', unit, unitsPerBox, minStock: 0 });
 const lot = (id: string, productId: string, code: string, expiry: string, quantity: number, area = 'Cella PROVA', blocked = 0): Lot => ({ id, productId, code, expiry, area, quantity, blocked });
 const order = (id: string, lines: [string, number, number?][], status: Order['status'] = 'reserved'): Order => ({ id, customer: 'Cliente PROVA', destination: 'Via Prova 1', date: TODAY, status, lines: lines.map(([lotId, quantity, shipped]) => ({ lotId, quantity, shipped: shipped ?? 0 })), documents: [] });
@@ -382,4 +382,10 @@ test('copia della cella: lotto scaduto fuori dal totale; testo intero sotto quan
   const wide = cellRowLayout({ ...r, code: 'CODICE-PROVA-MOLTO-LUNGO-X', lot: 'LOTTO-PROVA-MOLTO-LUNGO' });
   assert.deepEqual([wide.code.fits, wide.codeSub, wide.lot.fits, wide.lotSub], [false, 'CODICE-PROVA-MOLTO-LUNGO-X', false, 'LOTTO-PROVA-MOLTO-LUNGO']);
   assert.equal(cellRowLayout(r).lotSub, '');
+});
+
+test('giro 1, punto 13: nome del cliente lungo (oltre 28 caratteri) su due righe e più piccolo, mai tagliato', () => {
+  assert.equal(printNameClass('Market PROVA Bianchi'), '');
+  assert.equal(printNameClass('X'.repeat(28)), '');
+  assert.equal(printNameClass('Supermercato PROVA Bianchi & Figli s.r.l.'), ' long');
 });

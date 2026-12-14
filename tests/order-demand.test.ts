@@ -12,7 +12,7 @@ import { buildTrialState } from '../lib/trial.ts';
 
 const TODAY = '2026-11-16';
 let seq = 0; const ctx = { now: TODAY + 'T09:00:00.000Z', id: () => 'id-' + (++seq) };
-const act = (s: State, a: Action) => applyAction(s, a, ctx);
+const act = (s: State, a: Action) => applyAction(s, a, { ...ctx, legacyDispatch: true });
 function product(s: State, code: string, extra: Partial<{ kind: 'finished' | 'raw' | 'packaging'; unit: string; unitsPerBox: number; minStock: number }> = {}) {
   s = act(s, { type: 'product.add', product: { code, name: `Articolo ${code} PROVA`, kind: extra.kind ?? 'finished', unit: extra.unit ?? 'CRT', unitsPerBox: extra.unitsPerBox ?? 1, minStock: extra.minStock ?? 0 } });
   return { s, id: s.products.at(-1)!.id };

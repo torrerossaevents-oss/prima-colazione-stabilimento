@@ -3,6 +3,7 @@
  * interface with realistic density. Refuses any non-local address or non-empty archive.
  * Usage: node tests/ui/seed-preview.mjs http://localhost:5173
  */
+import { partiConDocumento } from './partenza-prova.mjs';
 const base = process.argv[2] || 'http://localhost:5173';
 if (!/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(base)) throw new Error('Solo anteprima locale.');
 let version = (await (await fetch(base + '/api/workspace')).json()).version;
@@ -44,8 +45,11 @@ state = await act({ type: 'order.create', order: { delivery: 'noi', customer: 'B
 state = await act({ type: 'order.create', order: { delivery: 'noi', customer: 'Pasticceria Esempio', destination: 'Piazza Fittizia 3', date: day(0), lines: [{ lotId: lot('L2611D'), quantity: 20 }] } });
 state = await act({ type: 'order.prepare', orderId: state.orders[1].id });
 state = await act({ type: 'order.create', order: { delivery: 'noi', customer: 'Distributore Test Sud', destination: 'Magazzino di prova, Latina', date: day(0), lines: [{ lotId: lot('L2611G'), quantity: 60 }] } });
-state = await act({ type: 'order.prepare', orderId: state.orders[2].id });
-state = await act({ type: 'order.dispatch', orderId: state.orders[2].id, documentRef: 'DDT 412/2026 (prova)', quantities: [{ lotId: lot('L2611G'), quantity: 40 }], note: 'Il resto al prossimo giro' });
+// Uscita parziale (40 di 60): pronto ridotto, passaggio a TeamSystem con il numero emesso, partenza con il mezzo (giro 2, punto 8).
+state = await act({ type: 'vehicle.add', vehicle: { name: 'Furgone PROVA 1', plate: 'PROVA01', slots: 8, atpClass: 'FRC', atpExpiry: '2099-12' } });
+state = await act({ type: 'order.prepare', orderId: state.orders[2].id, lines: [{ lotId: lot('L2611G'), quantity: 40, reason: 'mancano' }] });
+await partiConDocumento({ post: act, state: async () => (await (await fetch(base + '/api/workspace')).json()).state, orderId: state.orders[2].id, number: '412', date: day(0), vehicleId: state.vehicles[0].id, extra: { note: 'Il resto al prossimo giro' } });
+state = (await (await fetch(base + '/api/workspace')).json()).state;
 for (const [code, lotCode, cartons] of [['00123', '261101', 200], ['00124', '261102', 150], ['00123', '261101', 54]]) {
   state = await act({ type: 'production.start', ident: 'P1', code, operator: 'Operatore prova', lotCode, expiry: day(30) });
   const s = state.sessions.at(-1).id;

@@ -10,7 +10,7 @@ import { canRecord } from '../lib/permissions.ts';
 let sequence = 0;
 const now = '2026-12-03T09:00:00.000Z';
 const today = '2026-12-03';
-const act = (state: State, action: Action, at = now) => applyAction(state, action, { now: at, id: () => `id-${++sequence}` });
+const act = (state: State, action: Action, at = now) => applyAction(state, action, { now: at, id: () => `id-${++sequence}`, legacyDispatch: true });
 
 /** L'esempio di Teo: Bar PROVA Uno ritira; Cornetto 40, Treccia 20, Saccottino 30, tutto disponibile. */
 function fixture(treccia = 20) {
