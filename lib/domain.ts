@@ -377,13 +377,24 @@ export type Customer={id:string;code:string;secondaryCode?:string;name:string;va
  /** Carichi (dal 11/12/2026): telefono ed email per il richiamo, GDO, vita residua minima in % (solo avviso), orario di consegna. */
  phone?:string;email?:string;gdo?:true;minResidualPercent?:number;deliveryWindow?:string;
  /** Listino del cliente (PR G, 14/12/2026), da 1 a 8; assente = listino predefinito delle impostazioni. */
- priceList?:number};
+ priceList?:number;
+ /**
+  * Sconti % del cliente in TeamSystem (PR G, pezzo G2): fino a 3, a cascata, copiati dall'importazione solo per mostrarli.
+  * TeamSystem resta il padrone: il gestionale non li applica agli importi.
+  */
+ discounts?:number[]};
 /** Dati di un cliente come li manda la scheda: tutti i campi (vuoto = cancellato), indirizzi con il loro id se già salvati. */
 export type CustomerInput={code:string;secondaryCode?:string;name:string;vatNumber?:string;taxCode?:string;legalAddress?:string;legalCap?:string;legalCity?:string;legalProvince?:string;delivery?:DeliveryMode|'';addresses?:{id?:string;label?:string;address:string}[];note?:string;
  phone?:string;email?:string;gdo?:boolean;minResidualPercent?:number|null;deliveryWindow?:string;
  /** null o '' toglie il listino; assente: customer.update tiene quello salvato (pagina di prima del listino). */
- priceList?:number|null};
-export type CustomerField='code'|'secondaryCode'|'name'|'vatNumber'|'taxCode'|'legalAddress'|'legalCap'|'legalCity'|'legalProvince'|'delivery'|'addresses'|'note'|'phone'|'email'|'gdo'|'minResidualPercent'|'deliveryWindow'|'priceList';
+ priceList?:number|null;
+ /** Sconti % di TeamSystem: null o [] li toglie; assente: customer.update tiene quelli salvati (la scheda non li manda). */
+ discounts?:number[]|null};
+/** Riga di customer.prices: null toglie, assente lascia com'è. */
+export type CustomerPriceRow={customerId:string;priceList?:number|null;discounts?:number[]|null};
+/** Al massimo 3 sconti % per cliente, come le tre caselle «% sconto» di TeamSystem. */
+export const CUSTOMER_DISCOUNTS_MAX=3;
+export type CustomerField='code'|'secondaryCode'|'name'|'vatNumber'|'taxCode'|'legalAddress'|'legalCap'|'legalCity'|'legalProvince'|'delivery'|'addresses'|'note'|'phone'|'email'|'gdo'|'minResidualPercent'|'deliveryWindow'|'priceList'|'discounts';
 /** Una riga del file dei clienti come la legge lib/customer-io.ts: testi così come scritti, i controlli sono in planCustomerImport. */
 export type CustomerRowInput={row:number;code:string;secondaryCode?:string;name?:string;vatNumber?:string;taxCode?:string;legalAddress?:string;legalCap?:string;legalCity?:string;legalProvince?:string;delivery?:string;addresses?:string;note?:string;phone?:string;email?:string;gdo?:string;minResidualPercent?:string;deliveryWindow?:string;priceList?:string;issues?:{field:CustomerField;text:string}[]};
 /** Limiti pensati per lo stato operativo di 2 MB (i clienti non si archiviano mai). */
@@ -507,6 +518,8 @@ export type Action =
  | {type:'customer.update';customerId:string;customer:CustomerInput}
  | {type:'customer.active';customerId:string;active:boolean}
  | {type:'customer.import';file:string;rows:CustomerRowInput[]}
+ /** Listino (PR G, pezzo G2): listino e sconti % dei clienti già in anagrafica, dal file di TeamSystem; assente = invariato. */
+ | {type:'customer.prices';file:string;rows:CustomerPriceRow[]}
  | {type:'order.create';order:{customer?:string;customerId?:string;delivery?:DeliveryMode;deliveryAddress?:string;deliveryAddressId?:string;destination?:string;date?:string;waitAll?:boolean;customerRef?:{number:string;date?:string};lines:({lotId:string;quantity:number}|{productId:string;quantity:number})[];pallets?:{items:{productId?:string;code?:string;cartons:number}[]}[]}}
  | {type:'order.prepare';orderId:string;lines?:{lotId:string;quantity:number;reason?:PreparedReason;note?:string}[];confirmPartial?:boolean;pallets?:number}
  | {type:'order.waitAll';orderId:string;waitAll:boolean}
@@ -1304,6 +1317,12 @@ const CUSTOMER_CODE=/^[A-Z0-9][A-Z0-9.\-]{0,19}$/;
 export const PROVINCE_CODES:ReadonlySet<string>=new Set(('AG AL AN AO AP AQ AR AT AV BA BG BI BL BN BO BR BS BT BZ CA CB CE CH CL CN CO CR CS CT CZ EN FC FE FG FI FM FR GE GO GR IM IS KR LC LE LI LO LT LU MB MC ME MI MN MO MS MT NA NO NU OR PA PC PD PE PG PI PN PO PR PT PU PV PZ RA RC RE RG RI RM RN RO SA SI SO SP SR SS SU SV TA TE TN TO TP TR TS TV UD VA VB VC VE VI VR VT VV CI OG OT VS EE').split(' '));
 /** Indirizzo uguale per la deduplica: maiuscole, spazi e punteggiatura finale non contano. */
 const sameAddress=(a:string)=>a.toLocaleLowerCase('it').replace(/\s+/g,' ').replace(/[.,;\s]+$/,'').trim();
+/** Sconti % del cliente (G2): da 1 a 3 numeri maggiori di 0 e fino a 100, al massimo 2 decimali; vuoto = nessuno. */
+function customerDiscounts(value:unknown):number[]|undefined{
+ if(value===undefined||value===null)return undefined;
+ if(!Array.isArray(value)||value.length>CUSTOMER_DISCOUNTS_MAX||value.some(d=>typeof d!=='number'||!Number.isFinite(d)||d<=0||d>100||Math.abs(d*100-Math.round(d*100))>1e-6))fail(`Sconti del cliente: fino a ${CUSTOMER_DISCOUNTS_MAX} percentuali maggiori di 0 e fino a 100, al massimo 2 decimali.`);
+ const list=value as number[];return list.length?list.map(d=>Math.round(d*100)/100):undefined;
+}
 /**
  * Un solo controllo per la scheda, l'import e la validazione dello stato. Campi facoltativi vuoti = assenti.
  * P.IVA e codice fiscale possono mancare tutti e due (un cliente aggiunto al volo): l'anteprima lo segnala.
@@ -1340,10 +1359,11 @@ export function normalizeCustomer(input:CustomerInput):Omit<Customer,'id'|'activ
   if(a.id!==undefined&&(typeof a.id!=='string'||!a.id||a.id.length>80))fail('Indirizzi di consegna non validi.');
   return {...(a.id?{id:a.id}:{}),...(label?{label}:{}),address};
  });
+ const discounts=customerDiscounts(input.discounts);
  // Listino (PR G): da 1 a 8; vuoto = listino predefinito delle impostazioni.
  const priceList=input.priceList===undefined||input.priceList===null||(input.priceList as unknown)===''?undefined:input.priceList;
  if(priceList!==undefined&&(typeof priceList!=='number'||!Number.isSafeInteger(priceList)||priceList<1||priceList>8))fail('Listino: un numero da 1 a 8, oppure vuoto per il listino predefinito.');
- return {code,...(secondaryCode?{secondaryCode}:{}),name,...(vatNumber?{vatNumber}:{}),...(taxCode?{taxCode}:{}),...(legalAddress?{legalAddress}:{}),...(legalCap?{legalCap}:{}),...(legalCity?{legalCity}:{}),...(legalProvince?{legalProvince}:{}),...(delivery?{delivery}:{}),addresses,...(note?{note}:{}),...contacts,...(priceList!==undefined?{priceList}:{})};
+ return {code,...(secondaryCode?{secondaryCode}:{}),name,...(vatNumber?{vatNumber}:{}),...(taxCode?{taxCode}:{}),...(legalAddress?{legalAddress}:{}),...(legalCap?{legalCap}:{}),...(legalCity?{legalCity}:{}),...(legalProvince?{legalProvince}:{}),...(delivery?{delivery}:{}),addresses,...(note?{note}:{}),...contacts,...(priceList!==undefined?{priceList}:{}),...(discounts?{discounts}:{})};
 }
 /** Clienti attivi in ordine di codice (per il nuovo ordine e la ricerca). */
 export function activeCustomers(state:State):Customer[]{return (state.customers??[]).filter(c=>c.active).sort((a,b)=>a.code.localeCompare(b.code,'it',{numeric:true}));}
@@ -1376,7 +1396,7 @@ export function customerMissing(c:{vatNumber?:string;taxCode?:string;legalAddres
 /** Collaudo giro 1: cliente attivo senza telefono né email, da completare per poterlo chiamare (richiamo di un lotto). */
 export function customerNoContact(c:{active?:boolean;phone?:string;email?:string;delivery?:DeliveryMode|''}):boolean{return c.active!==false&&!c.phone?.trim()&&!c.email?.trim();}
 export function customerMissingText(missing:string[]):string{return missing.length?`Da completare: ${missing.join(', ')}.`:'';}
-const CUSTOMER_FIELD_NAMES:Record<CustomerField,string>={code:'Codice',secondaryCode:'Codice secondario',name:'Ragione sociale',vatNumber:'Partita IVA',taxCode:'Codice fiscale',legalAddress:'Indirizzo sede legale',legalCap:'CAP',legalCity:'Comune',legalProvince:'Provincia',delivery:'Consegna',addresses:'Indirizzi di consegna',note:'Note',phone:'Telefono',email:'Email',gdo:'Cliente GDO',minResidualPercent:'Vita residua minima',deliveryWindow:'Orario di consegna',priceList:'Listino'};
+const CUSTOMER_FIELD_NAMES:Record<CustomerField,string>={code:'Codice',secondaryCode:'Codice secondario',name:'Ragione sociale',vatNumber:'Partita IVA',taxCode:'Codice fiscale',legalAddress:'Indirizzo sede legale',legalCap:'CAP',legalCity:'Comune',legalProvince:'Provincia',delivery:'Consegna',addresses:'Indirizzi di consegna',note:'Note',phone:'Telefono',email:'Email',gdo:'Cliente GDO',minResidualPercent:'Vita residua minima',deliveryWindow:'Orario di consegna',priceList:'Listino',discounts:'Sconti di TeamSystem'};
 export type CustomerImportStatus='nuovo'|'aggiornato'|'invariato'|'errore';
 export type CustomerRowPlan={row:number;code:string;name:string;status:CustomerImportStatus;errors:string[];warnings:string[];changes:string[];next?:CustomerInput;customerId?:string};
 export type CustomerImportPlan={rows:CustomerRowPlan[];added:number;updated:number;unchanged:number;errors:number;fileError?:string};
@@ -1471,7 +1491,9 @@ export function planCustomerImport(state:State,input:unknown):CustomerImportPlan
   const listText=str(raw?.priceList);const listValue=!listText?previous?.priceList:/^[1-8]$/.test(listText)?Number(listText):undefined;
   if(listText&&listValue===undefined)errors.push(`Listino «${listText}»: scrivi un numero da 1 a 8, oppure lascia vuoto per il listino predefinito.`);
   const next:CustomerInput={code,secondaryCode:secondary||previous?.secondaryCode||'',name:pick('name'),vatNumber:vatText||previous?.vatNumber||'',taxCode:taxText||previous?.taxCode||'',legalAddress:pick('legalAddress'),legalCap:pick('legalCap'),legalCity:pick('legalCity'),legalProvince:pick('legalProvince'),delivery:delivery??'',addresses,note:pick('note'),
-   phone:str(raw?.phone)||previous?.phone||'',email:str(raw?.email)||previous?.email||'',gdo:gdo===true,minResidualPercent:residual??null,deliveryWindow:str(raw?.deliveryWindow)||previous?.deliveryWindow||'',priceList:listValue??null};
+   phone:str(raw?.phone)||previous?.phone||'',email:str(raw?.email)||previous?.email||'',gdo:gdo===true,minResidualPercent:residual??null,deliveryWindow:str(raw?.deliveryWindow)||previous?.deliveryWindow||'',priceList:listValue??null,
+   // Sconti (G2): il file dei clienti non li porta, restano quelli salvati.
+   ...(previous?.discounts?{discounts:previous.discounts}:{})};
   let normalized:ReturnType<typeof normalizeCustomer>|undefined;
   if(!errors.length){try{normalized=normalizeCustomer(next);}catch(e){if(e instanceof DomainError)errors.push(e.message);else throw e;}}
   const changes=normalized&&previous?customerChanges(normalizeCustomer(previous),normalized):[];
@@ -1841,7 +1863,9 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const customers=state.customers??[];
   const previous=customers.find(c=>c.id===action.customerId)??fail('Cliente non trovato.');
   // Una scheda di prima del listino non manda priceList: il listino salvato resta (null o '' lo toglie).
-  const sent=action.customer&&typeof action.customer==='object'&&action.customer.priceList===undefined&&previous.priceList!==undefined?{...action.customer,priceList:previous.priceList}:action.customer;
+  const kept=action.customer&&typeof action.customer==='object'&&action.customer.priceList===undefined&&previous.priceList!==undefined?{...action.customer,priceList:previous.priceList}:action.customer;
+  // Gli sconti di TeamSystem non sono nella scheda: se non arrivano restano quelli salvati (G2).
+  const sent=kept&&typeof kept==='object'&&kept.discounts===undefined&&previous.discounts!==undefined?{...kept,discounts:previous.discounts}:kept;
   const input=normalizeCustomer(sent);
   if(customers.some(c=>c.id!==previous.id&&c.code===input.code))fail(`Il codice cliente ${input.code} esiste già.`);
   // Un indirizzo già salvato tiene il suo id (gli ordini potranno riferirsi a quello); uno nuovo ne riceve uno.
@@ -1851,6 +1875,29 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   if(!changes.length)fail('Nessuna modifica da salvare: la scheda è uguale a quella salvata.');
   for(const key of Object.keys(previous) as (keyof Customer)[])if(key!=='id'&&key!=='active')delete previous[key];
   Object.assign(previous,input,{addresses});detail=`Cliente ${customerSummary(previous)} aggiornato: ${changes.join(', ')}.`;break;
+ }
+ case 'customer.prices':{
+  // Listino (PR G, pezzo G2): dall'anteprima dell'importazione di TeamSystem, tutto o niente. Cambia solo listino e
+  // sconti dei clienti già in anagrafica; nessun cliente nuovo, niente cancellato. Storico senza sconti né prezzi.
+  const file=text(action.file,'Nome del file',160);
+  const rows=Array.isArray(action.rows)?action.rows:fail('Listini dei clienti: dati non validi.');
+  if(!rows.length)fail('Nessun cliente da aggiornare.');
+  if(rows.length>CUSTOMERS_MAX)fail(`Listini dei clienti: al massimo ${CUSTOMERS_MAX} righe.`);
+  const seen=new Set<string>();const changed:Customer[]=[];
+  for(const [index,row] of rows.entries()){
+   if(!row||typeof row!=='object'||Array.isArray(row)||Object.keys(row).some(k=>!['customerId','priceList','discounts'].includes(k)))fail(`Riga ${index+1}: si cambiano solo listino e sconti del cliente.`);
+   const customer=(state.customers??[]).find(c=>c.id===row.customerId)??fail(`Riga ${index+1}: cliente non trovato.`);
+   if(seen.has(customer.id))fail(`Cliente ${customer.code} due volte: ogni cliente una volta sola.`);seen.add(customer.id);
+   try{
+    const next=normalizeCustomer({...customer,delivery:customer.delivery??'',...(row.priceList!==undefined?{priceList:row.priceList}:{}),...(row.discounts!==undefined?{discounts:row.discounts}:{})});
+    if(next.priceList===customer.priceList&&JSON.stringify(next.discounts??[])===JSON.stringify(customer.discounts??[]))continue;
+    if(next.priceList===undefined)delete customer.priceList;else customer.priceList=next.priceList;
+    if(next.discounts===undefined)delete customer.discounts;else customer.discounts=next.discounts;
+    changed.push(customer);
+   }catch(e){if(e instanceof DomainError)fail(`Cliente ${customer.code}: ${e.message}`);throw e;}
+  }
+  if(!changed.length)fail('Nessuna modifica: listini e sconti sono già uguali a quelli del file.');
+  detail=`Listini dei clienti dal file «${file}»: ${changed.length===1?'1 cliente aggiornato':`${changed.length} clienti aggiornati`} (listino e sconti di TeamSystem). Clienti: ${changed.slice(0,30).map(c=>c.code).join(', ')}${changed.length>30?` e altri ${changed.length-30}`:''}.`;break;
  }
  case 'customer.active':{
   const customer=(state.customers??[]).find(c=>c.id===action.customerId)??fail('Cliente non trovato.');
