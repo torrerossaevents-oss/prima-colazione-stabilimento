@@ -136,3 +136,27 @@ test('1.4.6: IMPOSTA-ETICHETTATRICE.cmd con un modo scritto male non cambia nien
   // Coda di soli spazi = Invio (dal ponte 1.4.5), ancora com'era.
   assert.ok(lines.includes('if "%coda: =%"=="" set "coda="'));
 });
+
+test('G4-3: imposta-etichettatrice conserva la chiave printer.lastLabelStop (anche con la stampa spenta e riaccesa)', t => {
+  const { dir, complete } = plantDir(); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'ponte.local.json');
+  const models = join(dir, 'ZPL PROVA'); mkdirSync(models);
+  writeFileSync(file, JSON.stringify({ ...complete, printer: { mode: 'anteprima', templatesDir: models, queue: 'TERMICO PROVA', lastLabelStop: true } }), 'utf8');
+  let n = 0; const stamp = () => new Date(2026, 11, 14, 9, 0, n++);
+  for (const modo of ['automatica', 'spenta', 'anteprima', 'automatica']) {
+    const { block } = setPrinterBlock(file, { modo }, stamp());
+    assert.equal(block.lastLabelStop, true, `modo ${modo}`);
+    assert.equal(JSON.parse(readFileSync(file, 'utf8')).printer.lastLabelStop, true);
+  }
+  assert.equal(loadPlantConfig(file).config.printer.lastLabelStop, true);
+  // Senza la chiave nel file lo strumento non la aggiunge; un valore sbagliato resta com'è e il ponte lo legge come spenta.
+  writeFileSync(file, JSON.stringify({ ...complete, printer: { mode: 'anteprima', templatesDir: models, queue: 'TERMICO PROVA' } }), 'utf8');
+  setPrinterBlock(file, { modo: 'automatica' }, stamp());
+  assert.equal('lastLabelStop' in JSON.parse(readFileSync(file, 'utf8')).printer, false);
+  assert.equal(loadPlantConfig(file).config.printer.lastLabelStop, false);
+  writeFileSync(file, JSON.stringify({ ...complete, printer: { mode: 'anteprima', templatesDir: models, queue: 'TERMICO PROVA', lastLabelStop: 'si' } }), 'utf8');
+  setPrinterBlock(file, { modo: 'automatica' }, stamp());
+  const p = loadPlantConfig(file).config.printer;
+  assert.deepEqual([p.mode, p.lastLabelStop, JSON.parse(readFileSync(file, 'utf8')).printer.lastLabelStop], ['automatica', false, 'si']);
+  assert.match(p.warning, /lastLabelStop/);
+});
