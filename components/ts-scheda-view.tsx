@@ -36,11 +36,11 @@ export function CopyButton({ text, label, children = 'Copia', className = 'butto
 export const TS_DA_CONFERMARE_TEXT = 'Ordine dei campi da confermare';
 
 /** Le mancanze: pulsanti che portano dove si sistemano (se la pagina sa aprirli), altrimenti un elenco. */
-export function MancanzeList({ items, onFix, lead = 'Da sistemare. Intanto puoi copiare lo stesso.' }: { items: Mancanza[]; onFix?: (dove: Dove) => void; lead?: string }) {
+export function MancanzeList({ items, onFix, canFix, lead = 'Da sistemare. Intanto puoi copiare lo stesso.' }: { items: Mancanza[]; onFix?: (dove: Dove) => void; canFix?: (dove: Dove) => boolean; lead?: string }) {
   if (!items.length) return null;
   return <div className="ts-manca">
     <p className="ts-manca-lead"><CircleAlert size={17} aria-hidden="true"/>{lead}</p>
-    <ul>{items.map(m => <li key={m.key}>{onFix
+    <ul>{items.map(m => <li key={m.key}>{onFix && (canFix?.(m.dove) ?? true)
       ? <button type="button" className="ts-manca-item" onClick={() => onFix(m.dove)}><span>{m.testo}</span><ArrowRight size={15} aria-hidden="true"/></button>
       : <span className="ts-manca-text">{m.testo}</span>}</li>)}</ul>
   </div>;

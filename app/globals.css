@@ -1955,12 +1955,6 @@ fieldset.field > span { margin-bottom: 2px; }
 .ts-draft-title { font-size: 18px; }
 .ts-draft-sub { grid-column: 1; font-size: 14px; }
 .ts-kind { grid-column: 2; grid-row: 1 / span 2; }
-.ts-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 20px; }
-.ts-field { display: grid; grid-template-columns: 150px minmax(0, 1fr) auto; gap: 10px; align-items: center; min-height: 44px; padding: 4px 0; border-bottom: 1px solid var(--line); }
-.ts-field dt { font-size: 14px; }
-.ts-field dd { min-width: 0; font-size: 15px; overflow-wrap: anywhere; }
-.ts-missing { font-size: 14px; }
-.ts-field-copy { display: flex; justify-content: flex-end; min-width: 84px; }
 .ts-copy { min-width: 84px; justify-content: center; }
 .ts-rows td, .ts-rows th { vertical-align: middle; }
 .ts-cell { display: inline-flex; align-items: center; gap: 4px; }
@@ -1994,9 +1988,6 @@ fieldset.field > span { margin-bottom: 2px; }
 .ts-file { display: flex; flex-direction: column; gap: 4px; max-width: 560px; }
 .ts-file .button { align-self: flex-start; }
 .ts-file-note { font-size: 13px; line-height: 1.45; }
-@media (max-width: 900px) {
-  .ts-fields { grid-template-columns: minmax(0, 1fr); }
-}
 @media (max-width: 700px) {
   /* Giro 4: le quattro schede su una sola fila anche al telefono. */
   .ts-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: stretch; align-self: stretch; overflow: visible; }
@@ -2005,8 +1996,6 @@ fieldset.field > span { margin-bottom: 2px; }
   .ts-draft, .ts-wait { padding: 12px; }
   .ts-draft-head { grid-template-columns: minmax(0, 1fr); }
   .ts-kind { grid-column: 1; grid-row: auto; }
-  .ts-field { grid-template-columns: minmax(0, 1fr) auto; }
-  .ts-field dt { grid-column: 1 / -1; }
   .ts-number { grid-template-columns: minmax(0, 1fr); }
   .ts-evening li { flex-direction: column; align-items: stretch; }
   .modal > footer.ts-foot { position: static; }
