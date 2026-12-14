@@ -138,3 +138,20 @@ test('rete assente: GET restituisce un esito senza eccezioni; heartbeat solo l‚Ä
   server.activeSession = { id: 's-10', source: 'manual' };
   assert.equal((await tx.getActiveSession()).activeSession, null, 'nessun conteggio per lavorazioni manuali');
 });
+
+test('G4-3: la GET restituisce anche labelStop (fuori da activeSession), pulito; assente o fuori formato = null', async t => {
+  const { server, tx } = await fixture(t);
+  assert.equal((await tx.getActiveSession()).labelStop, null, 'gestionale senza il campo: null');
+  const stop = { id: 's-1:u1', sessionId: 's-1', at: '2026-12-14T09:00:00.000Z', notAfter: '2026-12-14T09:02:00.000Z', cancelled: false, next: { sessionId: 's-2', source: 'manual' } };
+  server.labelStop = stop;
+  server.openSession({ id: 's-2', productCode: 'PROVA-B' });
+  const read = await tx.getActiveSession();
+  assert.deepEqual(read.labelStop, stop);
+  assert.equal(read.activeSession.id, 's-2'); assert.equal('labelStop' in read.activeSession, false);
+  server.labelStop = { ...stop, next: { sessionId: 's-2', source: 'altro' }, extra: 'scartato' };
+  assert.deepEqual((await tx.getActiveSession()).labelStop, { ...stop, next: null }, 'campi in pi√π tolti, next fuori formato = null');
+  for (const bad of [null, 'stop', [], { ...stop, id: '' }, { ...stop, id: 'x'.repeat(81) }, { ...stop, cancelled: 'no' }, { ...stop, notAfter: 'domani' }, { ...stop, sessionId: 7 }]) {
+    server.labelStop = bad;
+    assert.equal((await tx.getActiveSession()).labelStop, null, JSON.stringify(bad));
+  }
+});

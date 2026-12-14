@@ -56,6 +56,19 @@ export async function requestJson({ fetchImpl = globalThis.fetch, url, method, t
   }
 }
 
+/**
+ * labelStop della GET (G4, docs/CONTRATTO-PONTE-SERVER.md): { id, sessionId, at, notAfter, cancelled, next }. Fuori formato
+ * o assente → null: il ponte non esegue niente che non riconosce.
+ */
+export function cleanLabelStop(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const id = x => typeof x === 'string' && x.length > 0 && x.length <= 80 ? x : null;
+  if (!id(value.id) || !id(value.sessionId) || typeof value.cancelled !== 'boolean' || typeof value.notAfter !== 'string' || !Number.isFinite(Date.parse(value.notAfter))) return null;
+  const n = value.next && typeof value.next === 'object' ? value.next : null;
+  const next = n && id(n.sessionId) && (n.source === 'manual' || n.source === 'device') ? { sessionId: n.sessionId, source: n.source } : null;
+  return { id: value.id, sessionId: value.sessionId, at: typeof value.at === 'string' ? value.at : null, notAfter: value.notAfter, cancelled: value.cancelled, next };
+}
+
 export class Transmitter {
   constructor({ store, baseUrl, token, access = null, timeoutMs, retry, now = Date.now, fetchImpl = globalThis.fetch, log = () => {} }) {
     Object.assign(this, { store, token, access, timeoutMs, retry, now, fetchImpl, log });
@@ -74,7 +87,10 @@ export class Transmitter {
     this.authPaused = true;
   }
 
-  /** GET della lavorazione attiva. Non lancia: restituisce { ok, activeSession } oppure { ok:false, reason }. */
+  /**
+   * GET della lavorazione attiva. Non lancia: restituisce { ok, activeSession, line, serverTime, labelStop } oppure
+   * { ok:false, reason }. labelStop (G4) è fuori da activeSession, pulito da cleanLabelStop (null se assente o fuori formato).
+   */
   async getActiveSession() {
     if (this.authPaused) return { ok: false, reason: 'auth' };
     try {
@@ -88,7 +104,7 @@ export class Transmitter {
       const active = json.activeSession;
       // Il ponte non conta per lavorazioni manuali (il server dovrebbe già inviare null).
       const activeSession = active && active.source !== 'manual' && typeof active.id === 'string' ? active : null;
-      return { ok: true, activeSession, line: json.line, serverTime: json.serverTime };
+      return { ok: true, activeSession, line: json.line, serverTime: json.serverTime, labelStop: cleanLabelStop(json.labelStop) };
     } catch (error) {
       this.lastError = `GET: ${error.message}`;
       return { ok: false, reason: error.kind ?? 'rete', error: error.message };
