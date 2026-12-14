@@ -7,16 +7,18 @@
 import { lockScroll } from '../lib/scroll-lock';
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { CircleAlert, Pencil, Plus, Search, Trash2, Upload, Users, X } from 'lucide-react';
-import { addressText, customerChanges, customerMatches, customerMissing, customerNoContact, customerMissingText, normalizeCustomer, normalizeTaxCode, normalizeVatNumber, CUSTOMER_ADDRESSES_MAX, DELIVERY_NAMES, type Action, type Customer, type CustomerInput, type State } from '../lib/domain';
+import { addressText, customerChanges, customerMatches, customerMissing, customerNoContact, customerMissingText, normalizeCustomer, normalizeTaxCode, normalizeVatNumber, CUSTOMER_ADDRESSES_MAX, DELIVERY_NAMES, PRICE_LISTS, defaultPriceList, priceListName, type Action, type Customer, type CustomerInput, type State } from '../lib/domain';
 
 type Draft = { code: string; secondaryCode: string; name: string; vatNumber: string; taxCode: string; legalAddress: string; legalCap: string; legalCity: string; legalProvince: string; delivery: '' | 'noi' | 'ritira'; addresses: { id?: string; label: string; address: string }[]; note: string;
   /** Carichi (dal 11/12/2026): contatti per il richiamo, GDO, vita residua minima (testo del campo) e orario di consegna. */
-  phone: string; email: string; gdo: boolean; minResidualPercent: string; deliveryWindow: string };
-const empty: Draft = { code: '', secondaryCode: '', name: '', vatNumber: '', taxCode: '', legalAddress: '', legalCap: '', legalCity: '', legalProvince: '', delivery: '', addresses: [], note: '', phone: '', email: '', gdo: false, minResidualPercent: '', deliveryWindow: '' };
-const draftOf = (c: Customer): Draft => ({ code: c.code, secondaryCode: c.secondaryCode ?? '', name: c.name, vatNumber: c.vatNumber ?? '', taxCode: c.taxCode ?? '', legalAddress: c.legalAddress ?? '', legalCap: c.legalCap ?? '', legalCity: c.legalCity ?? '', legalProvince: c.legalProvince ?? '', delivery: c.delivery ?? '', addresses: c.addresses.map(a => ({ id: a.id, label: a.label ?? '', address: a.address })), note: c.note ?? '', phone: c.phone ?? '', email: c.email ?? '', gdo: c.gdo === true, minResidualPercent: c.minResidualPercent ? String(c.minResidualPercent) : '', deliveryWindow: c.deliveryWindow ?? '' });
+  phone: string; email: string; gdo: boolean; minResidualPercent: string; deliveryWindow: string;
+  /** Listino (PR G, pezzo G2): da 1 a 8, vuoto = predefinito. Gli sconti di TeamSystem non sono nella scheda. */
+  priceList: string };
+const empty: Draft = { code: '', secondaryCode: '', name: '', vatNumber: '', taxCode: '', legalAddress: '', legalCap: '', legalCity: '', legalProvince: '', delivery: '', addresses: [], note: '', phone: '', email: '', gdo: false, minResidualPercent: '', deliveryWindow: '', priceList: '' };
+const draftOf = (c: Customer): Draft => ({ code: c.code, secondaryCode: c.secondaryCode ?? '', name: c.name, vatNumber: c.vatNumber ?? '', taxCode: c.taxCode ?? '', legalAddress: c.legalAddress ?? '', legalCap: c.legalCap ?? '', legalCity: c.legalCity ?? '', legalProvince: c.legalProvince ?? '', delivery: c.delivery ?? '', addresses: c.addresses.map(a => ({ id: a.id, label: a.label ?? '', address: a.address })), note: c.note ?? '', phone: c.phone ?? '', email: c.email ?? '', gdo: c.gdo === true, minResidualPercent: c.minResidualPercent ? String(c.minResidualPercent) : '', deliveryWindow: c.deliveryWindow ?? '', priceList: c.priceList ? String(c.priceList) : '' });
 // Tutte le righe degli indirizzi, anche vuote: così il messaggio dice il numero giusto della riga senza indirizzo.
 // Vita residua: vuoto = nessun limite (null); un testo che non è un numero arriva come NaN e lo rifiuta normalizeCustomer con il suo messaggio.
-const inputOf = (d: Draft): CustomerInput => ({ ...d, minResidualPercent: d.minResidualPercent.trim() ? Number(d.minResidualPercent.trim()) : null, addresses: d.addresses.map(a => ({ ...(a.id ? { id: a.id } : {}), label: a.label, address: a.address })) });
+const inputOf = (d: Draft): CustomerInput => ({ ...d, priceList: d.priceList ? Number(d.priceList) : null, minResidualPercent: d.minResidualPercent.trim() ? Number(d.minResidualPercent.trim()) : null, addresses: d.addresses.map(a => ({ ...(a.id ? { id: a.id } : {}), label: a.label, address: a.address })) });
 function Field({ label, hint, wide, children }: { label: string; hint?: string; wide?: boolean; children: ReactNode }) { return <label className={'field ' + (wide ? 'span-2' : '')}><span>{label}</span>{children}{hint && <small>{hint}</small>}</label>; }
 const legal = (c: Customer) => [c.legalAddress, [c.legalCap, c.legalCity, c.legalProvince && `(${c.legalProvince})`].filter(Boolean).join(' ')].filter(Boolean).join(', ');
 
@@ -58,7 +60,7 @@ export default function CustomersPanel({ state, canEdit, busy, disabled, saveErr
   // la scheda riparte da lì, quindi né «modifiche non salvate» né «cambiato da un'altra postazione».
   const savedEqualsDraft = useMemo(() => {
     if (!dialog || dialog.mode === 'new' || !selected) return false;
-    try { return customerChanges(normalizeCustomer(selected), normalizeCustomer(inputOf(draft))).length === 0; } catch { return false; }
+    try { return customerChanges(normalizeCustomer(selected), normalizeCustomer({ ...inputOf(draft), discounts: selected.discounts })).length === 0; } catch { return false; }
   }, [dialog, selected, draft]);
   useEffect(() => {
     if (!savedEqualsDraft || !selected) return;
@@ -140,7 +142,7 @@ export default function CustomersPanel({ state, canEdit, busy, disabled, saveErr
         <td data-label="Ragione sociale"><button type="button" className="text-button customer-name" onClick={() => open(canEdit ? 'edit' : 'view', c)}>{c.name}</button>{c.gdo && <span className="chip blue plain customer-gdo" title="Cliente della grande distribuzione">GDO</span>}{!c.active && <small>Disattivato</small>}{/* Giro 2 (punto 17): un solo segno con quello che manca, staccato dal nome. */}{(customerMissing(c).length > 0 || customerNoContact(c)) && <span className="row-flag warn customer-incomplete">Da completare: {[...customerMissing(c).map(x => x === 'partita IVA' ? 'P.IVA' : x), ...(customerNoContact(c) ? ['recapito'] : [])].join(', ')}</span>}</td>
         <td className="mono" data-label="P.IVA / Cod. fiscale">{c.vatNumber || '—'}{c.taxCode && c.taxCode !== c.vatNumber && <small>{c.taxCode}</small>}</td>
         <td data-label="Sede legale">{legal(c) || '—'}</td>
-        <td data-label="Consegna">{c.delivery ? DELIVERY_NAMES[c.delivery] : 'Non indicata'}</td>
+        <td data-label="Consegna">{c.delivery ? DELIVERY_NAMES[c.delivery] : 'Non indicata'}{canEdit && <small>Listino {c.priceList ?? `predefinito (${defaultPriceList(state)})`}{c.discounts?.length ? ` · sconti ${c.discounts.map(d => `${d.toLocaleString('it-IT')}%`).join(' + ')}` : ''}</small>}</td>
         <td data-label="Indirizzi di consegna">{c.addresses.length ? c.addresses.map(a => <small key={a.id}>{addressText(a)}</small>) : '—'}</td>
         <td><button type="button" className="button ghost small" onClick={() => open(canEdit ? 'edit' : 'view', c)} aria-label={`${canEdit ? 'Modifica' : 'Apri'} il cliente ${c.code}`}>{canEdit ? <><Pencil size={15}/>Modifica</> : 'Apri'}</button></td>
       </tr>)}
@@ -188,6 +190,10 @@ export default function CustomersPanel({ state, canEdit, busy, disabled, saveErr
             <Field label="Vita residua minima alla consegna (%)" hint="Es. 70: alla consegna deve restare almeno il 70 % della durata. Vuoto = nessun limite. Per ora è solo un avviso sulla scheda di carico."><div className="unit-input"><input type="number" inputMode="numeric" min="1" max="100" step="1" value={draft.minResidualPercent} onChange={e => change('minResidualPercent', e.target.value)}/><span>%</span></div></Field>
             <Field label="Orario di consegna" hint="Serve a mettere in ordine il giro."><input value={draft.deliveryWindow} maxLength={60} onChange={e => change('deliveryWindow', e.target.value)} placeholder="06:00-08:00"/></Field>
           </div></section>
+          {canEdit && <section className="form-section"><div className="form-section-head"><h3>Listino</h3><p>Come in TeamSystem. Senza listino vale il predefinito; il prezzo si fissa nell’ordine quando arriva.</p></div><div className="form-section-body form-grid">
+            <Field label="Listino" hint={draft.priceList ? undefined : `Vuoto: listino predefinito ${defaultPriceList(state)} · ${priceListName(state, defaultPriceList(state))}.`}><select data-campo="priceList" value={draft.priceList} onChange={e => change('priceList', e.target.value)}><option value="">Predefinito ({defaultPriceList(state)} · {priceListName(state, defaultPriceList(state))})</option>{PRICE_LISTS.map(k => <option key={k} value={k}>{k} · {priceListName(state, Number(k))}</option>)}</select></Field>
+            <div className="field"><span>Sconti di TeamSystem</span><p className="form-help">{selected?.discounts?.length ? `${selected.discounts.map(d => `${d.toLocaleString('it-IT')}%`).join(' + ')}, a cascata. ` : 'Nessuno. '}Si copiano con «Importa listino» del catalogo e li applica TeamSystem: gli importi del gestionale sono di listino.</p></div>
+          </div></section>}
           <section className="form-section"><div className="form-section-head"><h3>Note</h3></div><div className="form-section-body"><Field label="Note" wide><textarea rows={2} value={draft.note} maxLength={300} onChange={e => change('note', e.target.value)}/></Field></div></section>
         </fieldset>
         <footer>{dirty && <span className="chip amber customer-dirty" role="status">Modifiche non salvate</span>}{dialog.mode === 'edit' && selected && <button type="button" className="button secondary" disabled={lock || dirty} title={dirty ? 'Prima salva o chiudi le modifiche' : undefined} onClick={() => toggleActive(selected)}>{selected.active ? 'Disattiva cliente' : 'Riattiva cliente'}</button>}<button type="button" className="button secondary" onClick={close} disabled={busy}>Chiudi</button>{dialog.mode !== 'view' && <button type="submit" className="button primary" disabled={lock}>{busy ? 'Salvataggio…' : dialog.mode === 'new' ? 'Aggiungi cliente' : 'Salva modifiche'}</button>}</footer>
