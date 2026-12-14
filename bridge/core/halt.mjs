@@ -52,7 +52,7 @@ function italian(iso) {
 export class LabelHalt {
   /**
    * host: funzioni di printer.mjs (la coda è sua): enqueue(command, stopId, front), dropCommand(stopId), hasCommand(stopId),
-   * dropLabels(sessionId), jobPending(jobId), jobFailed(jobId), lastJobSent(sessionId), skewMs().
+   * dropLabels(sessionId), labelsQueued(sessionId, exceptJobId), jobQueued(jobId), jobPending(jobId), jobFailed(jobId), lastJobSent(sessionId), skewMs().
    */
   constructor({ config, store, log, now, mono, host }) {
     this.enabled = config.lastLabelStop === true;
@@ -69,7 +69,9 @@ export class LabelHalt {
     if (!h) return;
     // Comando interrotto dalla chiusura del ponte: l'esito non si conosce (come labelInFlight per le etichette).
     if (h.inFlight === 'Pausa') {
-      this.#set({ state: 'incerta', mark: true, inFlight: null, pausedSince: this.#serverIso() }, 'ALLARME', `«Ultima etichetta» ${h.stopId}: comando di pausa interrotto dalla chiusura del ponte, esito non verificato.`);
+      // Un Annulla già letto mentre il ~PP era in invio aspettava l'esito: cancelSeen torna falso, così la prima lettura con lo
+      // stop annullato lo applica (regola 6, «incerta» vale come «in-pausa»).
+      this.#set({ state: 'incerta', mark: true, inFlight: null, cancelSeen: false, pausedSince: this.#serverIso() }, 'ALLARME', `«Ultima etichetta» ${h.stopId}: comando di pausa interrotto dalla chiusura del ponte, esito non verificato.`);
     } else if (h.inFlight === 'Ripresa') {
       this.#set({ state: 'ripresa-mancata', cause: 'ripresa-non-riuscita', mark: false, inFlight: null }, 'ALLARME', `«Ultima etichetta» ${h.stopId}: comando di ripresa interrotto dalla chiusura del ponte, esito non verificato. La ripresa la fa una persona: guardare la spia PAUSE della Zebra.`);
     }
@@ -136,7 +138,8 @@ export class LabelHalt {
 
   /**
    * Esito di un'etichetta (printer.#print): 'inviata', 'retry' (rifiutata prima del lavoro o errore prima dell'invio: la
-   * stampa si riprova alla lettura seguente) o 'failed' (non si riprova: esito incerto, non stampata, scaduta).
+   * stampa si riprova alla lettura seguente), 'failed' (non si riprova: esito incerto, non stampata, scaduta) o 'superata'
+   * (non mandata: un invio più recente, la lavorazione chiusa o la stampa spenta mentre aspettava nella coda).
    */
   onLabelResult(sessionId, jobId, outcome) {
     if (outcome === 'inviata' && sessionId && !this.sent.includes(sessionId)) {
@@ -146,6 +149,9 @@ export class LabelHalt {
     if (outcome === 'failed') this.failedJobs.add(jobId);
     const h = this.h;
     if (!this.enabled || !h) return;
+    // Etichetta superata (invio più recente, lavorazione chiusa o stampa spenta) mentre aspettava nella coda: non è un esito
+    // della Zebra. Conta solo se era l'invio atteso dopo Annulla (waitFor): lo decide #evaluate.
+    if (outcome === 'superata') { this.#evaluate(jobId); return; }
     if (h.mark && MARKED.includes(h.state) && !h.owed && !h.inFlight) {
       const target = h.waitFor ? sessionId === h.waitFor : sessionId !== h.sessionId;
       if (!target) return;
@@ -190,6 +196,16 @@ export class LabelHalt {
     return true;
   }
 
+  /**
+   * Comando non partito per un errore del ponte dopo il ricontrollo (per esempio lo stato non salvato): nessun byte è uscito.
+   * Senza questa uscita lo stato resterebbe «in invio» in memoria e la pausa non avrebbe più uscite.
+   */
+  commandNotSent(command, stopId, why) {
+    const h = this.h;
+    if (!h || h.stopId !== stopId || h.inFlight !== command) return;
+    this.afterCommand(command, stopId, 'non-partito', `errore del ponte prima dell'invio: ${String(why ?? '')}`);
+  }
+
   /** Esito di un comando (commandOutcome), dopo l'invio. */
   afterCommand(command, stopId, outcome, message) {
     const h = this.h;
@@ -197,8 +213,8 @@ export class LabelHalt {
     const why = String(message ?? '').slice(0, 120);
     if (command === 'Ripresa') {
       if (outcome === 'inviata') {
-        if (h.cancelSeen) this.#set({ state: 'annullata', cause: 'ripresa-inviata', mark: false, inFlight: null, waitFor: null }, 'INFO', `«Ultima etichetta» ${stopId} annullata: comando di ripresa (~PS) uscito dalla coda di Windows.`);
-        else this.#set({ state: 'ripresa', cause: null, mark: false, inFlight: null, waitFor: null }, 'INFO', `«Ultima etichetta» ${stopId}: comando di ripresa (~PS) uscito dalla coda di Windows dopo l'etichetta del prodotto dopo.`);
+        if (h.cancelSeen) this.#set({ state: 'annullata', cause: 'ripresa-inviata', mark: false, inFlight: null, waitFor: null, waitJob: null }, 'INFO', `«Ultima etichetta» ${stopId} annullata: comando di ripresa (~PS) uscito dalla coda di Windows.`);
+        else this.#set({ state: 'ripresa', cause: null, mark: false, inFlight: null, waitFor: null, waitJob: null }, 'INFO', `«Ultima etichetta» ${stopId}: comando di ripresa (~PS) uscito dalla coda di Windows dopo l'etichetta del prodotto dopo.`);
       } else this.#missed('ripresa-non-riuscita', `comando di ripresa non riuscito: ${why}`);
       return;
     }
@@ -213,7 +229,7 @@ export class LabelHalt {
 
   /** Scelta per uno stop nuovo (regola 3): annullato, superato, scaduto o da eseguire. */
   #decide(stop, session, automatic) {
-    const base = { stopId: stop.id, sessionId: stop.sessionId, cause: null, mark: false, cancelSeen: Boolean(stop.cancelled), waitFor: null, owed: null, inFlight: null };
+    const base = { stopId: stop.id, sessionId: stop.sessionId, cause: null, mark: false, cancelSeen: Boolean(stop.cancelled), waitFor: null, waitJob: null, owed: null, inFlight: null };
     const other = session && session.id !== stop.sessionId ? session : null;
     this.tryingSince = null;
     // Decisione 3: annullato prima che il ponte lo leggesse. Registrato come annullata, senza comandi.
@@ -248,17 +264,36 @@ export class LabelHalt {
     }
     if (!h.mark || !MARKED.includes(h.state) || h.owed || h.inFlight || h.waitFor) return;
     const job = session?.label?.job;
-    if (session && job && typeof job.id === 'string' && this.host.jobPending(job.id)) {
+    if (session && this.#jobToSend(job)) {
       // Invio da fare nella stessa lettura (l'etichetta con il nuovo IDENT. creata da Annulla): prima l'invio, ~PS dopo «inviata».
-      this.#set({ waitFor: session.id }, 'INFO', `«Ultima etichetta» ${h.stopId} annullata: comando di ripresa dopo l'etichetta ${job.id}.`, { keepMessage: true });
+      this.#set({ waitFor: session.id, waitJob: job.id }, 'INFO', `«Ultima etichetta» ${h.stopId} annullata: comando di ripresa dopo l'etichetta ${job.id}.`, { keepMessage: true });
       return;
     }
-    this.#set({ owed: 'Ripresa' }, 'INFO', `«Ultima etichetta» ${h.stopId} annullata: comando di ripresa (~PS) in coda.`, { keepMessage: true });
-    this.host.enqueue('Ripresa', h.stopId, false);
+    this.#resumeAfterCancel();
   }
 
-  /** Dopo ogni lettura e ogni esito del ~PP: lavorazione dopo senza invio (regola 7) ed etichetta dopo già fallita. */
-  #evaluate() {
+  /** Annulla senza un invio da fare: ~PS senza etichetta nuova (regola 6, «altrimenti ~PS»). */
+  #resumeAfterCancel() {
+    this.tryingSince = null;
+    this.#set({ owed: 'Ripresa', waitFor: null, waitJob: null }, 'INFO', `«Ultima etichetta» ${this.h.stopId} annullata: comando di ripresa (~PS) in coda.`, { keepMessage: true });
+    this.host.enqueue('Ripresa', this.h.stopId, false);
+  }
+
+  /**
+   * Invio ancora da fare: non già fatto (o in coda, o in invio) e, se non è ancora nella coda, non scaduto sull'ora del server.
+   * Il gestionale rimanda l'ultimo invio anche scaduto (Annulla senza cambio di IDENT.): quello non parte più.
+   */
+  #jobToSend(job) {
+    if (!job || typeof job.id !== 'string') return false;
+    if (this.host.jobQueued(job.id)) return true; // la scadenza la ricontrolla printer.mjs subito prima dell'invio
+    return this.host.jobPending(job.id) && Date.parse(job.notAfter) > this.#serverMs();
+  }
+
+  /**
+   * Dopo ogni lettura, ogni esito del ~PP e ogni etichetta superata (doneJobId, già tolta dalla coda): lavorazione dopo senza
+   * invio (regola 7), etichetta dopo già fallita, invio atteso dopo Annulla che non c'è più.
+   */
+  #evaluate(doneJobId = null) {
     const h = this.h;
     if (!h || h.owed || h.inFlight) return;
     const marked = h.mark && MARKED.includes(h.state);
@@ -275,13 +310,20 @@ export class LabelHalt {
     if (!marked) return;
     const target = h.waitFor ? (session?.id === h.waitFor ? session : null) : other;
     const job = target?.label?.job;
-    if (job && typeof job.id === 'string' && (this.failedJobs.has(job.id) || this.host.jobFailed(job.id))) this.#missed('etichetta-non-partita', `etichetta ${job.id} già non partita o con esito incerto`);
+    if (job && typeof job.id === 'string' && (this.failedJobs.has(job.id) || this.host.jobFailed(job.id))) return this.#missed('etichetta-non-partita', `etichetta ${job.id} già non partita o con esito incerto`);
+    if (!h.waitFor) return;
+    // Dopo Annulla si aspetta l'invio della stessa lavorazione (waitFor). Se non c'è più niente da mandare per lei (etichetta
+    // superata, stampa spenta, ponte riavviato durante l'invio), la pausa non deve restare senza uscita.
+    if ((job?.id !== doneJobId && this.#jobToSend(job)) || this.host.labelsQueued(h.waitFor, doneJobId)) return;
+    if (target) return this.#resumeAfterCancel(); // la stessa lavorazione è attiva e non ha invii: ~PS senza etichetta nuova
+    // La lavorazione non è più attiva e la sua etichetta non è partita: la ripresa la fa una persona (E2).
+    this.#missed('etichetta-non-partita', `etichetta ${h.waitJob ?? 'attesa dopo Annulla'} non partita: lavorazione ${h.waitFor} non più attiva`);
   }
 
   #missed(cause, why) {
     const h = this.h;
     this.tryingSince = null;
-    this.#set({ state: 'ripresa-mancata', cause, mark: false, owed: null, inFlight: null, waitFor: null }, 'ALLARME', `«Ultima etichetta» ${h.stopId}: ${why}. Nessun comando di ripresa: la Zebra può essere ancora in pausa, la ripresa la fa una persona (spia PAUSE).`);
+    this.#set({ state: 'ripresa-mancata', cause, mark: false, owed: null, inFlight: null, waitFor: null, waitJob: null }, 'ALLARME', `«Ultima etichetta» ${h.stopId}: ${why}. Nessun comando di ripresa: la Zebra può essere ancora in pausa, la ripresa la fa una persona (spia PAUSE).`);
   }
 
   #markSeen(id) {
@@ -298,7 +340,8 @@ export class LabelHalt {
   #set(patch, level, text, { keepMessage = false } = {}) {
     const prev = this.h ?? {};
     const next = { ...prev, ...patch };
-    const changed = next.state !== prev.state;
+    // Anche uno stop nuovo che parte nello stesso stato del precedente (annullata → annullata) ha la sua ora.
+    const changed = next.state !== prev.state || next.stopId !== prev.stopId;
     next.at = changed || !prev.at ? this.#serverIso() : prev.at;
     // pausedSince: ora dell'esito del ~PP, solo negli stati con il segno; null negli altri, compreso in-corso.
     next.pausedSince = MARKED.includes(next.state) ? (patch.pausedSince ?? prev.pausedSince ?? null) : null;

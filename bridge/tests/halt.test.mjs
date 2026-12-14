@@ -31,7 +31,8 @@ function memoryStore() {
 
 /**
  * Banco di prova: printer con la chiave accesa (salvo key), invio finto che registra «Invia S:n» e «Comando Pausa/Ripresa».
- * reply(call) decide la risposta; hold(name) rende la prossima risposta di quel tipo pendente finché non si chiama release.
+ * reply(call) decide la risposta; hold(name) rende la prossima risposta di quel tipo (Invia, Comando o Stato) pendente
+ * finché non si chiama release.
  */
 function bench(t, { key = true, mode = 'automatica', store = memoryStore(), dir } = {}) {
   // key 'assente' = chiave non scritta nel blocco printer.
@@ -44,7 +45,7 @@ function bench(t, { key = true, mode = 'automatica', store = memoryStore(), dir 
   const calls = []; const logs = [];
   const replies = { Invia: [], Comando: [] }; const holds = {};
   const sender = async ({ action, file, command }) => {
-    if (action === 'Stato') return { ok: true, message: 'PRONTA' };
+    if (action === 'Stato') { const held = holds.Stato; if (held) { delete holds.Stato; return held.promise; } return { ok: true, message: 'PRONTA' }; }
     const name = action === 'Invia' ? `Invia ${basename(file, '.zpl').replace('_', ':')}` : `Comando ${command}`;
     calls.push(name);
     const held = holds[action];
@@ -423,4 +424,108 @@ test('un errore della pausa non ferma l’invio dell’etichetta (e non lancia n
   assert.deepEqual(b.calls, ['Invia B:1']);
   assert.match(b.logs.join('\n'), /ERRORE «Ultima etichetta»: disco PROVA pieno/);
   assert.doesNotThrow(() => b.p.tick());
+});
+
+test('riavvio con il ~PP in invio e Annulla già letto: alla prima lettura ~PS e annullata (l’annullamento non si perde)', async t => {
+  const b = bench(t);
+  b.hold('Comando');
+  b.p.offer(session('A', null), iso(T0), stopOf('A'));
+  await b.calledTimes(1);
+  b.p.offer(session('A', null), iso(T0), stopOf('A', { cancelled: true }));
+  assert.deepEqual([b.store.getState('labelHalt').inFlight, b.store.getState('labelHalt').cancelSeen], ['Pausa', true]);
+  b.restart();
+  assert.deepEqual([b.halt().state, b.store.getState('labelHalt').mark], ['incerta', true]);
+  b.clock.t += 10_000;
+  await b.read(session('A', null), stopOf('A', { cancelled: true }));
+  assert.deepEqual(b.calls, ['Comando Pausa', 'Comando Ripresa']);
+  assert.deepEqual([b.halt().state, b.halt().cause], ['annullata', 'ripresa-inviata']);
+});
+
+test('Annulla con l’invio «ident» superato prima di partire: la pausa ha sempre un’uscita', async t => {
+  const cancelled = stopOf('A', { cancelled: true });
+  const nextB = { ...cancelled, next: { sessionId: 'B', source: 'device' } };
+  // 1. A:2 in coda dietro un controllo di stato lento, poi CHIUDI di A e avvio di B: A:2 superata, E2 (la ripresa la fa una
+  //    persona), mai in-pausa per sempre e mai ~PS dopo.
+  const b = bench(t);
+  await b.read(session('A', job('A', 1)), null);
+  await b.read(session('A', null), stopOf('A'));
+  const releaseStato = b.hold('Stato');
+  b.p.lastStatusAt = -Infinity; b.p.tick();
+  assert.ok(b.p.checking);
+  b.clock.t += 5_000; b.p.offer(session('A', job('A', 2, '2/A')), iso(b.clock.t), cancelled);
+  assert.equal(b.store.getState('labelHalt').waitFor, 'A');
+  b.clock.t += 10_000; b.p.offer(null, iso(b.clock.t), cancelled);
+  b.clock.t += 10_000; b.p.offer(session('B', job('B', 1)), iso(b.clock.t), nextB);
+  releaseStato({ ok: true, message: 'PRONTA' });
+  await b.settle();
+  assert.deepEqual(b.calls, ['Invia A:1', 'Comando Pausa', 'Invia B:1']);
+  assert.deepEqual([b.halt().state, b.halt().cause, b.store.getState('labelHalt').mark], ['ripresa-mancata', 'etichetta-non-partita', false]);
+  for (let i = 0; i < 6; i++) { b.clock.t += 10_000; b.clock.m += 10_000; b.p.tick(); await b.read(session('B', job('B', 1)), nextB); }
+  assert.deepEqual(b.calls, ['Invia A:1', 'Comando Pausa', 'Invia B:1'], 'nessun ~PS dopo E2');
+  // 2. Stampa spenta con A ancora attiva (la GET non ha più l'invio): A:2 superata, A senza invii = ~PS senza etichetta nuova.
+  const c = bench(t);
+  await c.read(session('A', null), stopOf('A'));
+  const release2 = c.hold('Stato');
+  c.p.lastStatusAt = -Infinity; c.p.tick();
+  c.p.offer(session('A', job('A', 2, '2/A')), iso(c.clock.t), cancelled);
+  c.clock.t += 10_000; c.p.offer(session('A', null), iso(c.clock.t), cancelled);
+  release2({ ok: true, message: 'PRONTA' });
+  await c.settle();
+  assert.deepEqual(c.calls, ['Comando Pausa', 'Comando Ripresa']);
+  assert.deepEqual([c.halt().state, c.halt().cause], ['annullata', 'ripresa-inviata']);
+  // 3. Ponte riavviato durante l'invio di A:2 e A già chiusa alla prima lettura: E2, nessun ~PS.
+  const d = bench(t);
+  await d.read(session('A', null), stopOf('A'));
+  d.hold('Invia');
+  d.p.offer(session('A', job('A', 2, '2/A')), iso(d.clock.t), cancelled);
+  await d.calledTimes(2);
+  d.restart();
+  d.clock.t += 70_000;
+  await d.read(session('B', job('B', 1)), nextB);
+  assert.deepEqual(d.calls, ['Comando Pausa', 'Invia A:2', 'Invia B:1']);
+  assert.deepEqual([d.halt().state, d.halt().cause], ['ripresa-mancata', 'etichetta-non-partita']);
+  // 4. Senza Annulla una B:1 superata da B:2 (nuovo IDENT.) non cambia niente: ~PS dopo B:2.
+  const e = bench(t);
+  await e.read(session('A', null), stopOf('A'));
+  const release4 = e.hold('Stato');
+  e.p.lastStatusAt = -Infinity; e.p.tick();
+  e.p.offer(session('B', job('B', 1)), iso(e.clock.t), stopOf('A', { next: { sessionId: 'B', source: 'device' } }));
+  e.clock.t += 10_000; e.p.offer(session('B', job('B', 2, '2/B')), iso(e.clock.t), stopOf('A', { next: { sessionId: 'B', source: 'device' } }));
+  release4({ ok: true, message: 'PRONTA' });
+  await e.settle();
+  assert.deepEqual(e.calls, ['Comando Pausa', 'Invia B:2', 'Comando Ripresa']);
+  assert.equal(e.halt().state, 'ripresa');
+});
+
+test('Annulla senza cambio di IDENT. con l’ultimo invio di A mai partito e ormai scaduto: ~PS senza etichetta nuova', async t => {
+  const b = bench(t);
+  b.replies.Invia.push(RIFIUTATA);
+  await b.read(session('A', job('A', 1)), null);
+  await b.read(session('A', null), stopOf('A', { notAfter: iso(T0 + 3_600_000) }));
+  b.clock.t += 11 * 60_000;
+  await b.read(session('A', job('A', 1)), stopOf('A', { notAfter: iso(T0 + 3_600_000), cancelled: true }));
+  assert.deepEqual(b.calls, ['Invia A:1', 'Comando Pausa', 'Comando Ripresa']);
+  assert.deepEqual([b.halt().state, b.halt().cause], ['annullata', 'ripresa-inviata']);
+});
+
+test('uno stop nuovo nello stesso stato del precedente ha la sua ora (at)', async t => {
+  const b = bench(t);
+  await b.read(session('A', null), stopOf('A', { cancelled: true }));
+  assert.equal(b.halt().at, iso(T0));
+  b.clock.t += 3_600_000;
+  await b.read(session('C', null), { id: 'C:u1', sessionId: 'C', at: iso(b.clock.t), notAfter: iso(b.clock.t + 120_000), cancelled: true, next: null });
+  assert.deepEqual([b.halt().stopId, b.halt().state, b.halt().at], ['C:u1', 'annullata', iso(T0 + 3_600_000)]);
+});
+
+test('errore della pausa nel ricontrollo prima del ~PP: nessun comando, l’etichetta di B parte subito, stato non appeso', async t => {
+  const store = memoryStore();
+  const original = store.setState; let armed = true;
+  store.setState = (k, v) => { if (armed && k === 'labelHalt' && v?.inFlight === 'Pausa') { armed = false; throw new Error('disco PROVA pieno'); } return original(k, v); };
+  const b = bench(t, { store });
+  await b.read(session('B', job('B', 1)), stopOf('A'));
+  assert.deepEqual(b.calls, ['Invia B:1'], 'nessun ~PP, e B parte nello stesso giro senza aspettare un controllo di stato');
+  assert.deepEqual(b.p.queue, []);
+  assert.match(b.logs.join('\n'), /ERRORE «Ultima etichetta»: disco PROVA pieno/);
+  // Il ~PP non è partito (non-eseguita), poi l'etichetta di B è uscita senza pausa del ponte: ferma-a-mano, mai in-corso.
+  assert.deepEqual([b.halt().state, b.halt().cause, b.store.getState('labelHalt').mark], ['ferma-a-mano', 'etichetta-partita', false]);
 });

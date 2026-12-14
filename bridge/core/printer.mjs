@@ -118,6 +118,10 @@ export class LabelPrinter {
         this.queue = kept;
       },
       jobPending: id => !this.done.has(id) || this.current === id || this.queue.some(q => q.job?.id === id),
+      jobQueued: id => this.current === id || this.queue.some(q => q.job?.id === id),
+      // Etichette della lavorazione in coda o in invio, salvo exceptJobId (quella appena superata, ancora «current» qui).
+      labelsQueued: (sessionId, exceptJobId = null) => this.queue.some(q => !q.command && q.sessionId === sessionId && q.job?.id !== exceptJobId)
+        || (typeof this.current === 'string' && this.current !== exceptJobId && this.current.startsWith(`${sessionId}:`)),
       jobFailed: id => this.done.has(id) && this.current !== id && this.lastJob?.id === id && this.lastJob.result !== 'inviata',
       lastJobSent: sessionId => this.lastJob?.result === 'inviata' && typeof this.lastJob.id === 'string' && this.lastJob.id.startsWith(`${sessionId}:`),
       skewMs: () => this.skewMs,
@@ -263,7 +267,7 @@ export class LabelPrinter {
       // Scadenza ricontrollata subito prima dell'invio (un invio lento davanti può averla fatta passare).
       if (!(Date.parse(job.notAfter) > this.serverNow())) { this.#markDone(job.id); this.#record(job, label, 'scaduta', this.#expiredMessage(job, 'Invio scaduto prima di partire: non stampato.')); this.log('AVVISO', `Etichetta ${job.id} non stampata: scaduta prima dell'invio.`); this.#haltLabel(sessionId, job.id, 'failed'); return; }
       // Superato da un invio più recente (nuovo IDENT., lavorazione chiusa o stampa spenta) mentre aspettava qui: non si stampa.
-      if (this.latestJobId !== undefined && job.id !== this.latestJobId) { this.#markDone(job.id); this.#record(job, label, 'scaduta', 'Superata da un invio più recente o lavorazione chiusa: non stampata.'); this.log('AVVISO', `Etichetta ${job.id} non stampata: superata da un invio più recente.`); return; }
+      if (this.latestJobId !== undefined && job.id !== this.latestJobId) { this.#markDone(job.id); this.#record(job, label, 'scaduta', 'Superata da un invio più recente o lavorazione chiusa: non stampata.'); this.log('AVVISO', `Etichetta ${job.id} non stampata: superata da un invio più recente.`); this.#haltLabel(sessionId, job.id, 'superata'); return; }
       // Segnato fatto prima dell'invio: da qui in poi un esito incerto non si ripete (niente doppie etichette).
       this.#markDone(job.id); sent = true;
       this.store.setState('labelInFlight', { id: job.id, lotText: label.lotText ?? null, ident: job.ident ?? null });
@@ -342,7 +346,15 @@ export class LabelPrinter {
    * (halt.beforeCommand), stesse attese e stesse risposte dell'invio (azione Comando di stampa-raw.ps1).
    */
   async #command({ command, stopId }) {
-    if (this.stopped || !this.halt.beforeCommand(command, stopId)) return;
+    if (this.stopped) return;
+    // Un errore della pausa (per esempio lo stato non salvato) non ferma la coda: il comando non parte, le etichette sì.
+    let go = false;
+    try { go = this.halt.beforeCommand(command, stopId); }
+    catch (error) {
+      this.log('ERRORE', `«Ultima etichetta»: ${error.message}`);
+      try { this.halt.commandNotSent(command, stopId, error.message); } catch (again) { this.log('ERRORE', `«Ultima etichetta»: ${again.message}`); }
+    }
+    if (!go) return;
     let result;
     try { result = await this.#send({ action: 'Comando', command, queue: this.config.queue, waitMs: this.config.queueWaitMs, timeoutMs: sendTimeout(this.config) }); }
     catch (error) { result = { ok: false, message: `ESITO INCERTO: ${error.message}` }; }
