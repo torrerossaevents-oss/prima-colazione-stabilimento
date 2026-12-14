@@ -50,6 +50,7 @@ import { orderLoadDay, stopKeyOf } from '../lib/day-loads';
 import { CustomerRefFields, DocFixFields, EpalFields, FailedFields, SwapLotFields, TsIssueFields } from './order-fix';
 import { FixLotFields } from './order-fix-lot';
 import { PalletsFixFields } from './order-pallets-fix';
+import { NotLeftHost } from './order-not-left';
 import { dispatchAction, dispatchMessage, fixAction, FIX_KINDS, type FixKind } from '../lib/dispatch-input';
 type View = 'overview' | 'inventory' | 'production' | 'orders' | 'calendar' | 'loads' | 'customers' | 'history' | 'settings';
 /** «DDT 305 (2026)»: il documento di un gruppo di resi (returnDoc 'DDT|305|2026'). */
@@ -1070,6 +1071,7 @@ export default function StabilimentoApp() {
  <CommandPalette onRecall={() => setRecallOpen(true)} open={palette} onClose={() => setPalette(false)} state={state} canAct={!disabled} allowed={a => can(({ receive: 'lot.receive', return: 'lot.return', order: 'order.create', start: 'production.start', product: 'product.add' } as const)[a])} onNavigate={paletteNavigate} onAction={paletteAction} onProduct={code => { go('inventory'); setTab('catalog'); setCatalogFocus({ code, nonce: Date.now() }); }} onLot={code => { go('inventory'); setTab('lots'); setSearch(code); }} onOrder={customer => { go('orders'); setOrderFilter('all'); setSearch(customer); }} trial={Boolean(trial)} onTrial={trial ? exitTrial : startTrial} navHidden={navHidden} onToggleNav={toggleNav}/>
  {toast && <div role="status" aria-live="polite" className="toast"><CheckCircle2 size={19}/>{toast}</div>}
  <ReturnSignPrint job={signJob} onDone={signDone}/>
+ {isAdmin && <NotLeftHost state={state} today={today} trial={Boolean(trial)} busy={busy} disabled={disabled} error={error} onAction={act} onClearError={() => setError('')}/>}
  {tsOpen && <TsDialog state={state} today={today} trial={Boolean(trial)} isAdmin={isAdmin} request={tsOpen} busy={busy} disabled={disabled} error={error} onAction={act} onClose={() => { setTsOpen(null); setError(''); }} onOpenOrder={orderId => { setTsOpen(null); setError(''); go('orders'); setOrderFilter('all'); setSearch(orderId.slice(0, 8)); }} onFix={dove => { setTsOpen(null); openFix(dove); }} canFix={canFix}/>}
  {modal && <div className="modal-backdrop" onClick={e => { if (e.target === e.currentTarget && !busy)
             setModal(null); }}><section ref={dialog} className={'modal' + (modal.type === 'dispatch' ? ' modal-wide' : '')} role="dialog" aria-modal="true" aria-labelledby="modal-title" onKeyDown={e => { if (e.key === 'Escape' && !busy)
