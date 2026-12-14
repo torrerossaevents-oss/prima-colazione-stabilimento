@@ -53,6 +53,10 @@ Dal 28/11/2026 `activeSession` può contenere `label`. Sono solo campi in più: 
   - gli `id` non si ripetono mai nella stessa lavorazione.
 - **Cosa non può fare il ponte.** Non avvia lavorazioni e non le modifica: il cambio di IDENT. lo fa una persona nel gestionale o nella pagina Linea.
 
+### Ultima etichetta (ponte 1.4.6.4, G4-3, 14/12/2026, di prova)
+
+La `GET` può contenere `labelStop`, **fuori** da `activeSession` (forma e regole in `docs/CONTRATTO-PONTE-SERVER.md`, «G4: labelStop e printer.halt»). Il ponte 1.4.6 lo ignora. Il ponte 1.4.6.4 lo legge sempre (`cleanLabelStop` in `bridge/core/transmitter.mjs`: fuori forma vale `null`) ma lo usa solo con la chiave `printer.lastLabelStop` accesa, la modalità `automatica` e la coda configurata; altrimenti si comporta come il 1.4.6. Lo stop si tratta nella stessa lettura, prima dell'etichetta offerta da `activeSession`. Il ponte manda alla Zebra solo `~PP` (pausa) e `~PS` (ripresa), solo dall'azione `Comando` di `stampa-raw.ps1` (vedi `docs/ETICHETTE-ZEBRA.md`, «Ultima etichetta»). Non può avviare, chiudere o modificare lavorazioni per questo.
+
 ## POST /api/devices/production
 
 Corpo JSON, massimo 16 kB. Ogni evento ha un `eventId` stabile (`[A-Za-z0-9_-]{8,128}`) generato e salvato dal ponte **prima** del primo invio; i ritentativi riusano lo stesso `eventId`.
@@ -101,6 +105,8 @@ Dal ponte 1.4.6:
 - `lateWarning` dura sempre 30 minuti: un'etichetta uscita dalla coda dopo l'avviso non lo toglie più (la riga a parte della pagina Linea resta i suoi 30 minuti). `state` = `errore` e `message` lo dicono solo finché l'avviso è più nuovo dell'ultima etichetta uscita (`lastSentAt`): il riquadro «Etichettatrice» torna `pronta` alla prima etichetta uscita, come nella 1.4.5.
 - `lastJob.result` = `scaduta` dopo un errore prima dell'invio dello stesso invio (modello diverso, file mancante, coda occupata…): `message` tiene anche la causa («Ultimo errore: …»), entro 200 caratteri.
 - Nelle risposte di `stampa-raw.ps1` dopo un invio non completo la causa è l'eccezione di Windows (senza il testo di PowerShell sulla chiamata), in fondo e accorciata: entro 200 caratteri restano «ESITO INCERTO», «CODA BLOCCATA» e «Zebra spenta», anche con il nome della coda più lungo (64 caratteri).
+
+Dal ponte 1.4.6.4 (di prova, G4-3): con la chiave `printer.lastLabelStop` accesa, la modalità `automatica` e la coda configurata il heartbeat dichiara `capabilities: ["labelStop"]` e `printer` contiene `halt` (`null` finché il ponte non ha visto uno stop): `{ stopId, sessionId, state, cause, at, pausedSince, message }`, con `state` e `cause` negli elenchi chiusi del contratto, `at` e `pausedSince` in ora del server, `message` entro 200 caratteri. Con la chiave spenta niente capability e `halt` `null`: il server rifiuta «Ultima etichetta». Gli stati sono nella tabella di `docs/ETICHETTE-ZEBRA.md`, «Ultima etichetta».
 
 Il heartbeat **non** crea ricevute permanenti né versioni dello stato: il server aggiorna una sola riga per dispositivo (`device_status`). Il heartbeat non modifica lo stato operativo: aggiorna soltanto la riga di stato del dispositivo (ultimo contatto, PLC raggiungibile, coda, parziale in corso). Il sito mostra «dato non aggiornato» se l'ultimo contatto supera 90 secondi.
 

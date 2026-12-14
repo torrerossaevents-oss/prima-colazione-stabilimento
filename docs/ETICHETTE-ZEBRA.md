@@ -29,6 +29,37 @@ Nato come bozza il 28/11/2026, poi aggiornato a ogni PR: i pezzi E2–E4 sono fa
 - **Modello riconosciuto da file e impronta**, non dall'id della voce: un modello diviso in voci «-2» resta stampabile dopo un nuovo import. Lo storico dell'import dice per quali lavorazioni in corso la stampa automatica si ferma.
 - **Regole più severe sui dati salvati.** `validateState` ricontrolla catalogo ed etichette delle lavorazioni a ogni lettura e salvataggio, anche alla chiusura dal ponte. Una stretta futura delle regole va accompagnata da una migrazione dei dati salvati, altrimenti si fermano la GET del ponte e le chiusure.
 
+## Ultima etichetta (ponte di prova 1.4.6.4, G4-3, 14/12/2026)
+
+**Stato: bozza, provata solo in simulazione.** Il ponte 1.4.6.4 non si installa sul PC del reparto senza un OK nuovo di Teo; la Zebra vera e l'azione `Comando` di `stampa-raw.ps1` non sono mai state provate (in questo ambiente non c'è PowerShell). Il contratto è in `docs/CONTRATTO-PONTE-SERVER.md`, «G4: labelStop e printer.halt»; la pagina Linea in `docs/APP-LINEA-IPAD.md`, «Ultima etichetta».
+
+**Cosa fa.** Con il pulsante «Ultima etichetta» della Linea il ponte mette in pausa la Zebra (`~PP`) dopo l'ultima etichetta del prodotto A già uscita, così l'applicatore non ristampa l'etichetta di A sui cartoni del prodotto dopo (B). La fa ripartire (`~PS`) solo quando l'etichetta di B è uscita dalla coda di Windows («inviata»). Le etichette di A ancora in attesa nel ponte non partono più. Il conteggio, la chiusura e il carico non cambiano: un problema della pausa non ferma e non rallenta mai il conteggio.
+
+**Eccezione alla regola «nessun comando ~».** Il ponte non manda mai comandi `~` nei file delle etichette e la riga di `stampa-raw.ps1` che rifiuta i «~» nei file resta com'è. L'unica eccezione è **solo `~PP` e `~PS`, solo dall'azione `Comando`** di `stampa-raw.ps1` (`-Azione Comando -Comando Pausa|Ripresa`): due nomi ammessi, byte scritti nello script e mai letti da un file, nessun `-File`. Nessun altro comando (`~HS`, `~JR`, `^JUS`…) passa da lì. L'azione `Invia` è rimasta identica. I comandi usano la stessa coda e lo stesso nome di documento delle etichette: l'azione `Stato` toglie anche un comando rimasto fermo nella coda. Il ponte manda etichette e comandi uno alla volta, nello stesso ordine: un'etichetta e un comando non si incrociano mai.
+
+**Chiave `printer.lastLabelStop`** (in `ponte.config.json`, blocco `printer`):
+- non scritta o `false`: spenta, il ponte fa esattamente come il 1.4.6 (nessun comando, nessuna capability, `printer.halt` `null`). Un valore che non è `true` o `false` la lascia spenta con un AVVISO in `ponte.log`; la stampa delle etichette non cambia;
+- `true`: la capability `labelStop` va nel heartbeat **solo** con modalità `automatica` e coda configurata. In `spenta` e `anteprima` non parte nessun comando (uno stop letto in `anteprima` diventa `non-eseguita`);
+- `imposta-etichettatrice.mjs` la conserva quando cambia la modalità. All'avvio `ponte.log` dice se è accesa.
+
+**Segno di pausa.** È la memoria del ponte «la Zebra può essere in pausa per un comando mio»: si mette subito prima di mandare `~PP` e solo con il segno può partire `~PS`. Si cancella con `~PS` uscito, con `ripresa-mancata` e con `ferma-a-mano`. Stato e segno si salvano subito (`ponte.sqlite`) e restano dopo un riavvio: un comando interrotto dal riavvio conta incerto (`~PP` → `incerta`; `~PS` → `ripresa-mancata`) e, con il segno, `ponte.log` scrive un ALLARME «Zebra in pausa dal … per "Ultima etichetta"». La finestra di 60 s per riprovare l'etichetta di B riparte da zero dopo un riavvio.
+
+**Tabella degli stati del ponte** (`printer.halt.state`, elenco chiuso del contratto):
+
+| Stato | Quando | Segno di pausa | Cosa fa dopo il ponte |
+|---|---|---|---|
+| `in-corso` | stop letto, `~PP` in coda o in invio | messo prima dell'invio | esito del `~PP`: INVIATA → `in-pausa`; NON RAGGIUNGIBILE o RIFIUTATA → `non-eseguita`; ESITO INCERTO, CODA BLOCCATA o riavvio → `incerta`; annullato prima → `annullata`; B già inviata → `superata` |
+| `in-pausa` | `~PP` uscito dalla coda di Windows | sì | prima etichetta «inviata» di un'altra lavorazione, poi `~PS`: INVIATA → `ripresa`, altrimenti `ripresa-mancata`; etichetta di B non partita (errore, scaduta, o rifiutata per oltre 60 s) → `ripresa-mancata`; lavorazione dopo senza invio → `ferma-a-mano` |
+| `incerta` | `~PP` forse arrivato | sì | come `in-pausa` |
+| `non-eseguita` | nessun `~PP` partito (stop scaduto, ponte non in `automatica`, `~PP` non riuscito) | no | prima «inviata» di un'altra lavorazione → `ferma-a-mano` (`etichetta-partita`); lavorazione dopo senza invio → `ferma-a-mano` (`senza-invio`); Annulla → `annullata` (`senza-comando`) |
+| `ripresa` | `~PS` uscito dalla coda | cancellato | finale |
+| `annullata` | Annulla: `~PS` uscito (`ripresa-inviata`) o nessun comando partito (`senza-comando`) | cancellato | finale |
+| `ripresa-mancata` | etichetta di B (`etichetta-non-partita`) o `~PS` (`ripresa-non-riuscita`) non riusciti | cancellato | finale: la Zebra va fatta ripartire a mano (tasto PAUSE) |
+| `ferma-a-mano` | la lavorazione dopo è manuale o senza invio (`senza-invio`), oppure è partita un'etichetta senza pausa (`etichetta-partita`) | cancellato | finale |
+| `superata` | l'etichetta di B era già partita quando il ponte ha visto lo stop | mai messo | finale, nessun comando |
+
+Il ponte non legge la Zebra: «in pausa» vuol dire solo «il comando di pausa è uscito dalla coda di Windows». `STATO-PONTE.cmd` mostra lo stato della pausa e `stato.json` lo tiene in `etichettatrice.pausaUltimaEtichetta`.
+
 ## Come si cambia e si riavvia il ponte sul PC del reparto
 
 Rivisto il 29/11/2026 con il ricontrollo del PC reparto.
