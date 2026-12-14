@@ -4,15 +4,10 @@
  * li dà TeamSystem: qui non ci sono. Calcolo puro: nessuna libreria, niente orologio.
  */
 import type { BollaDraft, BollaRow } from './bolla.ts';
+import { TS_SCHEDA } from './ts-scheda-ordine.ts';
 
 /** Voci della scheda. */
 export type VoceKey = 'tipo' | 'codiceCliente' | 'ragioneSociale' | 'partitaIva' | 'codiceFiscale' | 'sede' | 'destinazione' | 'causale' | 'porto' | 'trasporto' | 'vettore' | 'dataTrasporto' | 'aspetto' | 'colli' | 'epal' | 'oda' | 'annotazioni';
-
-/**
- * Ordine delle voci nella scheda e in «Copia tutto». PROVVISORIO: si sistema con le schermate della maschera DDT di
- * TeamSystem che manderà Teo. Per cambiare l'ordine basta spostare le voci qui.
- */
-export const TS_VOCI_ORDINE: VoceKey[] = ['tipo', 'codiceCliente', 'ragioneSociale', 'partitaIva', 'codiceFiscale', 'sede', 'destinazione', 'causale', 'porto', 'trasporto', 'vettore', 'dataTrasporto', 'aspetto', 'colli', 'epal', 'oda', 'annotazioni'];
 
 export const TS_VOCI_NOMI: Record<VoceKey, string> = {
   tipo: 'Tipo di documento', codiceCliente: 'Codice cliente', ragioneSociale: 'Ragione sociale', partitaIva: 'Partita IVA', codiceFiscale: 'Codice fiscale',
@@ -21,11 +16,19 @@ export const TS_VOCI_NOMI: Record<VoceKey, string> = {
   oda: 'Rif. ordine del cliente (OdA)', annotazioni: 'Annotazioni',
 };
 
+/**
+ * Ordine delle voci in «Copia tutto»: quello dell'elenco unico TS_SCHEDA (lib/ts-scheda-ordine.ts), come la maschera
+ * FATTRA di TeamSystem. Per cambiare l'ordine si sposta la riga là, non qui.
+ */
+export const TS_VOCI_ORDINE: VoceKey[] = TS_SCHEDA.map(c => c.voce).filter((v): v is VoceKey => v in TS_VOCI_NOMI);
+
 /** Porto: da confermare con l'amministrazione (come lo scrive oggi sui DDT fatti a mano). */
 export const TS_PORTO: Record<BollaDraft['delivery'], string> = { noi: 'Franco', ritira: 'Franco partenza' };
 
-/** Colonne delle righe nella scheda e in «Copia tutto». */
-export const TS_RIGHE_COLONNE = ['Codice articolo', 'Descrizione', 'Quantità', 'Lotto', 'TMC'] as const;
+/** Voci delle righe da copiare, nell'ordine di TS_SCHEDA. */
+const TS_RIGHE_VOCI = TS_SCHEDA.filter(c => c.sezione === 'righe' && c.fonte === 'copia');
+/** Colonne delle righe nella scheda e in «Copia tutto» (le scritte di TS_SCHEDA). */
+export const TS_RIGHE_COLONNE: readonly string[] = TS_RIGHE_VOCI.map(c => c.campo);
 
 export type VoceScheda = { key: VoceKey; label: string; value: string };
 
@@ -36,9 +39,20 @@ const nf = (v: number) => new Intl.NumberFormat('it-IT', { maximumFractionDigits
 export function rowQuantity(r: BollaRow): string {
   return r.unit === 'CRT' ? `${nf(r.quantity)} CRT` : `${nf(r.quantity)} ${r.unit} (${nf(r.cartons)} CRT)`;
 }
+/** Valore di una voce delle righe; '' per le voci che il gestionale non conosce (prezzo, IVA). */
+export function rowValue(r: BollaRow, voce: string): string {
+  switch (voce) {
+    case 'codiceArticolo': return r.code;
+    case 'descrizione': return r.description;
+    case 'quantita': return rowQuantity(r);
+    case 'lotto': return r.lot;
+    case 'tmc': return dmy(r.expiry);
+    default: return '';
+  }
+}
 /** I valori di una riga nell'ordine di TS_RIGHE_COLONNE. */
 export function rowValues(r: BollaRow): string[] {
-  return [r.code, r.description, rowQuantity(r), r.lot, dmy(r.expiry)];
+  return TS_RIGHE_VOCI.map(c => rowValue(r, c.voce));
 }
 
 /** Voci della scheda di una bozza, nell'ordine di TS_VOCI_ORDINE; valore vuoto = non c'è (niente da copiare). */
