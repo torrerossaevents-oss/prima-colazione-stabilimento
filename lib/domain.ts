@@ -899,10 +899,32 @@ function date(value:unknown,name:string,allowEmpty=false):string{
 }
 function array(value:unknown,name:string,max:number):asserts value is unknown[]{if(!Array.isArray(value)||!value.length||value.length>max)fail(`${name}: inserisci da 1 a ${max} righe.`);}
 export function activeOrder(order:Order){return order.status!=='cancelled'&&order.status!=='dispatched';}
-/** One pass over open orders: reserved (= requested − shipped) per lot. */
+/**
+ * Cartoni rotti non ancora scartati di un ordine (F1, R7 v4, correzioni v4.1 punto 4): del pronto in corso e delle uscite
+ * già partite, dalla prima registrazione di ogni uscita (quella che lot.scrap con brokenOf aggiorna). decide = «da decidere».
+ */
+export type OpenBroken={n:number;lotId:string;quantity:number;decide:boolean};
+export function openBroken(o:Order):OpenBroken[]{
+ const out:OpenBroken[]=[];const seen=new Set<number>();
+ for(const p of [...(o.documents??[]).map(d=>d.prepared),...(o.status==='prepared'?[o.prepared]:[])]){
+  if(!p||seen.has(p.n))continue;
+  seen.add(p.n);
+  for(const b of p.broken??[])if(!b.scrapped)out.push({n:p.n,lotId:b.lotId,quantity:b.quantity,decide:b.decide===true});
+ }
+ return out;
+}
+/**
+ * One pass over open orders: reserved (= requested − shipped) per lot. Più i cartoni rotti decisi e non ancora scartati
+ * (collaudo F1, difetto 1): la conferma li ha tolti dalla riga, ma restano nel lotto fuori dalla merce libera finché
+ * lo scarto con brokenOf non li toglie, così nessun evento dopo li dà a un altro ordine. Quelli «da decidere» stanno
+ * ancora nella riga dell'ordine e non si contano due volte.
+ */
 export function reservationIndex(state:State):Map<string,number>{
  const index=new Map<string,number>();
- for(const order of state.orders){if(!activeOrder(order))continue;for(const line of order.lines){const open=line.quantity-line.shipped;if(open)index.set(line.lotId,(index.get(line.lotId)??0)+open);}}
+ for(const order of state.orders){
+  if(activeOrder(order))for(const line of order.lines){const open=line.quantity-line.shipped;if(open)index.set(line.lotId,(index.get(line.lotId)??0)+open);}
+  if(order.prepared?.broken||order.documents?.some(d=>d.prepared?.broken))for(const b of openBroken(order))if(!b.decide)index.set(b.lotId,(index.get(b.lotId)??0)+b.quantity);
+ }
  return index;
 }
 /**
@@ -1517,7 +1539,19 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
    if(pending)pendingNotes.push({order:o,entry,index:assigned.length});
    assigned.push(`tornati «da produrre» ${take} ${unitOf(lot.productId)} di ${lotName(lot)} nell’ordine ${o.customer}${pending?' (scelta del cliente da fare)':''}`);
   }
-  if(left>0){const ready=holders.find(x=>x.o.status==='prepared')!.o;fail(`Il lotto ${lot.code} è prenotato dall’ordine ${ready.customer}, che è pronto: registra prima la partenza oppure «Annulla pronto».`);}
+  if(left>0)heldFail(lot,holders);
+ };
+ /**
+  * Merce del lotto che non si può togliere (B5 e collaudo F1): di un ordine pronto, oppure il cartone rotto tenuto per lo
+  * scarto con brokenOf (reservationIndex), che nessun rilascio e nessuno spostamento toccano.
+  */
+ /** Cartoni rotti decisi e non ancora scartati del lotto (contati da reservationIndex). */
+ const heldOf=(lot:Lot)=>state.orders.flatMap(o=>openBroken(o)).filter(b=>b.lotId===lot.id&&!b.decide).reduce((t,b)=>t+b.quantity,0);
+ const heldFail=(lot:Lot,holders:{o:Order}[]):never=>{
+  const ready=holders.find(x=>x.o.status==='prepared')?.o;
+  if(ready)fail(`Il lotto ${lot.code} è prenotato dall’ordine ${ready.customer}, che è pronto: registra prima la partenza oppure «Annulla pronto».`);
+  const held=heldOf(lot);
+  return fail(held===1?`Nel lotto ${lot.code} c’è 1 ${productOf(lot).unit} del cartone rotto con lo scarto da registrare: registra prima lo scarto dal carico.`:`Nel lotto ${lot.code} ci sono ${held} ${productOf(lot).unit} di cartoni rotti con lo scarto da registrare: registra prima lo scarto dal carico.`);
  };
  /**
   * Spostamento di merce prenotata (revisione del 06/12/2026): la prenotazione va con la merce. Le righe degli ordini
@@ -1537,13 +1571,17 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
    logOrder(o,from,-take);logOrder(o,to,take);left-=take;
    assigned.push(`prenotazione spostata con la merce: ${take} ${unitOf(from.productId)} di ${lotName(from)} dell’ordine ${o.customer} da ${from.area} a ${to.area}`);
   }
-  if(left>0){const ready=holders.find(x=>x.o.status==='prepared')!.o;fail(`Il lotto ${from.code} è prenotato dall’ordine ${ready.customer}, che è pronto: registra prima la partenza oppure «Annulla pronto».`);}
+  if(left>0)heldFail(from,holders);
  };
  /**
   * Scarto del cartone rotto di una conferma (F1, lot.scrap con brokenOf): trova la voce, risponde al «da decidere»
   * chiudendo la quantità sulla riga dell'ordine (con il Sì torna «da produrre») e pretende merce libera: lo scarto
   * non chiama release, quindi nessun altro ordine cambia. Restituisce il testo per lo storico.
   */
+ /** Cartoni rotti da scartare, per i messaggi: «00123 lotto 261204 × 1». */
+ const brokenList=(list:OpenBroken[])=>list.map(b=>{const lot=lotById(b.lotId);return `${productOf(lot).code} lotto ${lot.code} × ${b.quantity}`;}).join(', ');
+ /** Pronto in corso con cartoni rotti da scartare: «Annulla pronto» e la perdita del pronto si rifiutano (collaudo F1). */
+ const preparedBrokenOpen=(o:Order)=>o.status==='prepared'?openBroken(o).filter(b=>b.n===o.prepared?.n):[];
  const scrapBroken=(lot:Lot,quantity:number,raw:unknown,fromBlocked:unknown):string=>{
   const bo=raw as {orderId?:unknown;n?:unknown;later?:unknown}|null;
   if(!bo||typeof bo!=='object'||typeof bo.orderId!=='string'||typeof bo.n!=='number'||!Number.isSafeInteger(bo.n))fail('Cartone rotto: ordine o uscita non validi.');
@@ -1568,8 +1606,9 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
    }
    entry.later=later;delete entry.decide;answer=` Il cliente ${later?'lo vuole dopo':'non lo vuole'}.`;
   }
-  if(quantity>free(lot))fail(`Lo scarto del cartone rotto prende solo merce libera: nel lotto ${lot.code} ne restano ${Math.max(0,free(lot))} ${unit} libere.`);
+  // Il cartone deciso è tenuto fuori dalla merce libera (reservationIndex): segnato scartato, torna libero per questo scarto.
   entry.scrapped=true;
+  if(quantity>free(lot))fail(`Lo scarto del cartone rotto prende solo merce libera: nel lotto ${lot.code} ne restano ${Math.max(0,free(lot))} ${unit} libere.`);
   return ` Cartone rotto dell’ordine ${o.customer}, uscita ${n}.${answer}`;
  };
  /** Merce prenotata del lotto (righe aperte degli ordini attivi). */
@@ -1578,8 +1617,6 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
  /** Voce di «Da correggere in TeamSystem» (giro 1): resta finché l'amministrazione non la chiude (ts.fixDone). */
  /** Un reso è rientrato in cella libero (giro 2): gli ordini in attesa lo prendono come ogni merce valida che entra. */
  let assignAfterTransfer=false;
- /** Cartoni rotti chiusi nella conferma (F1): restano fuori dall'assegnazione automatica dello stesso evento, così lo scarto li trova liberi. */
- const held:{lot:Lot;quantity:number}[]=[];
  /** Voci di «Da correggere in TeamSystem» uscite per il tetto (giro 2): si scrivono nello storico dell'evento. */
  const fixesDropped:string[]=[];
  const addFix=(kind:TsFixKind,text:string,order?:Order,doc?:string)=>{
@@ -1961,10 +1998,10 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
     const to=notReturn(lotById(sw.toLotId));
     if(to.productId!==from.productId)fail(`Il lotto ${to.code} è di un altro articolo: il lotto preso deve essere dello stesso articolo.`);
     if(to.expiry&&to.expiry<today)fail(`Il lotto ${to.code} è scaduto: non può partire.`);
-    if(to.quantity-to.blocked<residual(to.id)+d(to.id)+quantity){
+    if(to.quantity-to.blocked-heldOf(to)<residual(to.id)+d(to.id)+quantity){
      // Catena del freddo (fascicolo:207): si carica solo merce di lavorazioni chiuse, nessuna eccezione.
      if(state.sessions.some(x=>x.status==='active'&&x.productId===to.productId&&x.lotCode===to.code))fail(`Il lotto ${to.code} è ancora in produzione: si carica solo merce di lavorazioni chiuse. Chiudi la lavorazione, falli partire dopo oppure segna da chiarire.`,'lot-in-production');
-     fail(`Nel gestionale il lotto ${to.code} ha solo ${to.quantity-to.blocked} ${unit} non bloccati: controlla il lotto preso.`);
+     fail(`Nel gestionale il lotto ${to.code} ha solo ${to.quantity-to.blocked-heldOf(to)} ${unit} non bloccati: controlla il lotto preso.`);
     }
     delta.set(from.id,d(from.id)-quantity);delta.set(to.id,d(to.id)+quantity);
     checked.push({from,to,quantity,reason:optionalText(sw.reason,'Motivo del lotto diverso',300),note:optionalText(sw.note,'Nota del lotto diverso',300)});
@@ -1975,12 +2012,13 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
     const unitOfTake=(id:string)=>productOf(lotById(takes.find(t=>t.orderId===id)!.lotId)).unit;
     fail(`Questa conferma toglie merce ad altri ordini: ${losers.map(l=>`${l.customer} (${l.quantity} ${unitOfTake(l.orderId)}${l.ready?', già pronto: il pronto si annulla':''})`).join(', ')}. Per salvare conferma che quella merce passa a questo ordine.`,'losers');
    }
-   // Un ordine pronto che perde merce torna prenotato, con il motivo (come «Annulla pronto»).
+   // Un ordine pronto che perde merce torna prenotato, con il motivo (come «Annulla pronto»), ma non con un cartone rotto
+   // da scartare: la voce del cartone sparirebbe con il pronto (collaudo F1, difetto 1).
+   for(const l of losers.filter(x=>x.ready)){const open=preparedBrokenOpen(orderById(l.orderId));if(open.length)fail(`L’ordine ${l.customer} è pronto e ha un cartone rotto con lo scarto da registrare (${brokenList(open)}): registra prima lo scarto, poi conferma questo carico.`);}
    for(const l of losers.filter(x=>x.ready)){
     const o=orderById(l.orderId);const pn=o.prepared?.n??nextShipmentNumber(o);
-    const open=(o.prepared?.broken??[]).filter(b=>!b.scrapped).map(b=>`${name(b.lotId)} × ${b.quantity}`);
     o.status=o.lines.some(x=>x.shipped>0)?'partial':'reserved';delete o.prepared;
-    others.push(`Ordine ${o.customer}: pronto dell’uscita ${pn} annullato. Motivo: merce presa dall’ordine ${order.customer} al carico.${open.length?` Scarto non registrato del cartone rotto: ${open.join(', ')}.`:''}${o.ts?.number?` ${docWords(o.ts.kind).Il} ${tsDocName(o.ts)} resta ${docWords(o.ts.kind).emesso} in TeamSystem: se la merce non parte, annull${docWords(o.ts.kind).lo} lì.`:''}`);
+    others.push(`Ordine ${o.customer}: pronto dell’uscita ${pn} annullato. Motivo: merce presa dall’ordine ${order.customer} al carico.${o.ts?.number?` ${docWords(o.ts.kind).Il} ${tsDocName(o.ts)} resta ${docWords(o.ts.kind).emesso} in TeamSystem: se la merce non parte, annull${docWords(o.ts.kind).lo} lì.`:''}`);
    }
    // La merce presa torna «da produrre» negli ordini che la perdono (D2b), nello stesso ordine dell'anteprima.
    for(const t of takes){
@@ -2055,14 +2093,14 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
    if(!decide&&!decided)fail(`${label}: cartone rotto, scegli se il cliente lo vuole dopo.`);
    const lot=lotById(b.lotId);
    if(decided){
-    // La quantità rotta si chiude sulla riga: la prenotazione si libera e lo scarto prende merce libera, senza toccare altri.
+    // La quantità rotta si chiude sulla riga e resta tenuta fuori dalla merce libera (reservationIndex) fino allo scarto
+    // con brokenOf: nessun altro ordine la prende, né in questo evento né dopo (collaudo F1, difetto 1).
     const line=order.lines.find(l=>l.lotId===lot.id)!;line.quantity-=quantity;if(!line.quantity)order.lines=order.lines.filter(l=>l!==line);
     row!.open-=quantity;if(row!.quantity===row!.open){delete row!.reason;delete row!.note;}
     if(!row!.open)lines=lines.filter(l=>l!==row);
     logOrder(order,lot,-quantity);if(b.later)addToProduce(order,lot.productId,quantity);
     // «Lo vuole dopo» è già la scelta del cliente: parte subito quello che c'è (se la scelta non era in sospeso da prima).
     if(b.later&&order.waitAll===undefined&&!choiceBefore)order.waitAll=false;
-    held.push({lot,quantity});
     broken.push({lotId:lot.id,quantity,later:b.later,scrapped:false});
     notes.push(`cartone rotto: ${label} × ${quantity}, il cliente ${b.later?'lo vuole dopo':'non lo vuole'}. Scarto da registrare`);
    }else{
@@ -2113,12 +2151,18 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
  case 'order.unprepare':{
   const order=orderById(action.orderId);if(order.status!=='prepared')fail('L’ordine non è pronto: non c’è un pronto da annullare.');
   const reason=text(action.reason,'Motivo dell’annullamento del pronto',300);const n=order.prepared?.n??nextShipmentNumber(order);
+  // Collaudo F1 (difetti 1 e 2): con un cartone rotto da scartare, anche «da decidere», il pronto non si annulla; prima lo
+  // scarto con brokenOf (la risposta dell'amministrazione), così il cartone non torna merce buona e non va ad altri.
+  const open=preparedBrokenOpen(order);
+  if(open.length)fail(`Nel pronto c’è un cartone rotto con lo scarto da registrare (${brokenList(open)}): registra prima lo scarto, poi annulla il pronto.`);
   const was=order.prepared;order.status=order.lines.some(l=>l.shipped>0)?'partial':'reserved';delete order.prepared;
-  const open=(was?.broken??[]).filter(b=>!b.scrapped).map(b=>{const lot=lotById(b.lotId);return `${productOf(lot).code} lotto ${lot.code} × ${b.quantity}`;});
-  detail=`Ordine ${order.customer}: pronto dell’uscita ${n} annullato. Motivo: ${reason}.${was?.confirm?' Conferma del carico annullata.':''}${open.length?` Scarto non registrato del cartone rotto: ${open.join(', ')}.`:''} La merce della pedana torna al suo posto in cella. Giacenza fisica invariata.${order.ts?.number?` ${docWords(order.ts.kind).Il} ${tsDocName(order.ts)} resta ${docWords(order.ts.kind).emesso} in TeamSystem: se la merce non parte, annull${docWords(order.ts.kind).lo} lì.`:''}`;break;
+  detail=`Ordine ${order.customer}: pronto dell’uscita ${n} annullato. Motivo: ${reason}.${was?.confirm?' Conferma del carico annullata.':''} La merce della pedana torna al suo posto in cella. Giacenza fisica invariata.${order.ts?.number?` ${docWords(order.ts.kind).Il} ${tsDocName(order.ts)} resta ${docWords(order.ts.kind).emesso} in TeamSystem: se la merce non parte, annull${docWords(order.ts.kind).lo} lì.`:''}`;break;
  }
  case 'order.dispatch':{
   const order=orderById(action.orderId);if(order.status!=='prepared')fail('Prepara l’ordine e segna pronto prima della partenza, anche per il residuo. Un ordine chiuso non può partire di nuovo.');
+  // Correzioni v4.1 punto 4 (collaudo F1, difetto 2): il «da decidere» resta finché l'amministrazione risponde Sì o No.
+  const undecided=preparedBrokenOpen(order).filter(b=>b.decide);
+  if(undecided.length)fail(`Cartone rotto da decidere (${brokenList(undecided)}): prima l’amministrazione risponde se il cliente lo vuole dopo e registra lo scarto, poi si registra la partenza.`);
   // Documento (flusso di Teo dell'11/12/2026): uscita nuova = il documento emesso in TeamSystem (order.ts), mai senza numero;
   // correzione = quello dell'uscita corretta; solo documentRef (pagine e prove di prima) = il riferimento libero, come prima.
   const docRes=dispatchDocument(state,order,action,nextShipmentNumber(order),context.legacyDispatch===true);const reference=docRes.reference;
@@ -2188,6 +2232,8 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
  }
  case 'order.cancel':{
   const order=orderById(action.orderId);if(!activeOrder(order))fail('Questo ordine è già chiuso.');const reason=optionalText(action.reason,'Motivo dell’annullamento',300);
+  const brokenLeft=openBroken(order);
+  if(brokenLeft.length)fail(`Nell’ordine c’è un cartone rotto con lo scarto da registrare (${brokenList(brokenLeft)}): registra prima lo scarto, poi annulla l’ordine.`);
   const pallet=order.status==='prepared'?` Annullata anche la pedana pronta (uscita ${order.prepared?.n??nextShipmentNumber(order)}): va rimessa a posto in cella.`:'';
   // B6: l'annullamento toglie anche il «da produrre» (resta scritto nell'ordine annullato, i conti lo mostrano annullato).
   const produce=orderToProduceTotal(order)?` Annullato anche il da produrre: ${toProduceText(order)}.`:'';
@@ -2648,11 +2694,8 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
  default:fail('Operazione non riconosciuta.');
  }
  // D2: dopo ogni operazione che può liberare o portare merce valida, gli ordini in attesa la prendono da soli.
- if(ASSIGN_AFTER.has(action.type)||assignAfterTransfer){
-  for(const h of held)h.lot.blocked+=h.quantity;
-  assignWaiting();
-  for(const h of held)h.lot.blocked-=h.quantity;
- }
+ // I cartoni rotti decisi nella conferma restano fuori da sé: reservationIndex li conta finché non c'è lo scarto.
+ if(ASSIGN_AFTER.has(action.type)||assignAfterTransfer)assignWaiting();
  for(const t of fixesDropped)detail+=`\nLista «Da correggere in TeamSystem» piena (${TS_FIXES_MAX} voci): è uscita la voce più vecchia, ancora aperta: «${t}». Controllala in TeamSystem.`;
  // Riassegnato tutto nello stesso evento: nessuna scelta da fare, né nel registro né nello storico.
  for(const n of pendingNotes)if(!orderChoicePending(n.order)){delete n.entry.choicePending;assigned[n.index]=assigned[n.index].replace(' (scelta del cliente da fare)','');}

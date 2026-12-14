@@ -92,17 +92,19 @@ test('caso 23b: «da decidere» del laboratorio → «Scarto da registrare dall�
   const L = lotId(s, '261204');
   assert.deepEqual(tsMancanze(s, [a]), [{ key: `scarto:${a}:1:${L}`, testo: 'Scarto da registrare dall’amministrazione: 00123 lotto 261204 × 1 (cartone rotto)', dove: { kind: 'scarto', orderId: a, n: 1, lotId: L } }]);
   assert.deepEqual(tsMancanze(scrap(s, { orderId: a, n: 1, later: true }), [a]), []);
-  // Dopo la partenza la voce resta sull'uscita partita; il No la chiude.
-  const gone = issueAndGo(s, a);
-  assert.equal(tsMancanze(gone, [a]).filter(m => m.key.startsWith('scarto:')).length, 1);
-  const no = scrap(gone, { orderId: a, n: 1, later: false });
-  assert.equal(order(no, a).status, 'dispatched');
+  // Il No la chiude anche lui; la partenza aspetta la risposta (collaudo F1, difetto 2).
+  assert.throws(() => issueAndGo(s, a), /Cartone rotto da decidere \(00123 lotto 261204 × 1\)/);
+  const no = scrap(s, { orderId: a, n: 1, later: false });
   assert.deepEqual(tsMancanze(no, [a]).filter(m => m.key.startsWith('scarto:')), []);
+  assert.equal(order(issueAndGo(no, a), a).status, 'dispatched');
 });
 
-test('pronto annullato con lo scarto non registrato: la voce non resta su un pronto che non c’è più', () => {
+test('scarto non registrato: «Annulla pronto» si rifiuta e la voce resta; dopo lo scarto il pronto si annulla senza voci', () => {
   const { s: s0, a } = setup();
   let s = P(s0, a, { lines: reduced(s0), broken: [{ lotId: lotId(s0, '261204'), quantity: 1, later: false }] });
+  assert.throws(() => act(s, { type: 'order.unprepare', orderId: a, reason: 'Prova annullamento' } as Action, NOW), /registra prima lo scarto, poi annulla il pronto/);
+  assert.equal(tsMancanze(s, [a]).filter(m => m.key.startsWith('scarto:')).length, 1);
+  s = scrap(s, { orderId: a, n: 1 });
   s = act(s, { type: 'order.unprepare', orderId: a, reason: 'Prova annullamento' } as Action, NOW);
   assert.deepEqual(tsMancanze(s, [a]).filter(m => m.key.startsWith('scarto:') || m.key.startsWith('conferma:')), []);
 });

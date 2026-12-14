@@ -110,12 +110,24 @@ test('[sqlite] API con l’accesso del laboratorio: 403 per swapLot, cartoni in 
     const after = await read();
     assert.equal(after.version, before.version, 'nessun salvataggio');
     assert.deepEqual(after.state.orders, before.state.orders, 'stato invariato');
-    // Caso 23b: «da decidere» passa; caso 16: il pronto semplice passa (qui dopo «Annulla pronto»).
-    const decide = await post(lab, { type: 'order.prepare', orderId: o1, lines: [{ lotId: l1, quantity: 9, reason: 'altro', note: 'cartone rotto' }], broken: [{ lotId: l1, quantity: 1, decide: true }] });
-    assert.equal(decide.status, 200, decide.error);
-    assert.equal((await post(lab, { type: 'order.unprepare', orderId: o1, reason: 'Prova' })).status, 200);
+    // Caso 16: il pronto semplice passa, e senza cartoni rotti anche «Annulla pronto».
     const simple = await post(lab, { type: 'order.prepare', orderId: o1 });
     assert.equal(simple.status, 200, simple.error);
+    assert.equal((await post(lab, { type: 'order.unprepare', orderId: o1, reason: 'Prova' })).status, 200);
+    // Caso 23b: «da decidere» passa e resta finché l'amministrazione risponde (collaudo F1, difetto 2): «Annulla pronto»
+    // del laboratorio si rifiuta, così il cartone rotto non riparte come merce buona con un pronto semplice.
+    const decide = await post(lab, { type: 'order.prepare', orderId: o1, lines: [{ lotId: l1, quantity: 9, reason: 'altro', note: 'cartone rotto' }], broken: [{ lotId: l1, quantity: 1, decide: true }] });
+    assert.equal(decide.status, 200, decide.error);
+    assert.deepEqual(await post(lab, { type: 'order.unprepare', orderId: o1, reason: 'Prova' }).then(r => [r.status, r.error]), [422, 'Nel pronto c’è un cartone rotto con lo scarto da registrare (A1 lotto 261201 × 1): registra prima lo scarto, poi annulla il pronto.']);
+    // L'amministrazione risponde Sì con lo scarto; poi «Annulla pronto» passa: il cartone rotto è uscito dal lotto (99) e
+    // quello che il cliente vuole dopo torna da merce buona libera, con l'assegnazione da sola (riga di nuovo 10).
+    const yes = await post('ufficio@esempio.it', { type: 'lot.scrap', lotId: l1, quantity: 1, fromBlocked: false, reason: 'Cartone rotto (prova)', responsible: 'Ufficio PROVA', brokenOf: { orderId: o1, n: 1, later: true } });
+    assert.equal(yes.status, 200, yes.error);
+    assert.equal((await post(lab, { type: 'order.unprepare', orderId: o1, reason: 'Prova' })).status, 200);
+    const end = (await read()).state;
+    assert.equal(end.lots.find(l => l.id === l1)!.quantity, 99);
+    assert.deepEqual(end.orders.find(o => o.id === o1)!.lines.map(l => l.quantity), [10]);
+    assert.equal(end.orders.find(o => o.id === o1)!.toProduce, undefined);
     // L'amministrazione può tutto quello che il laboratorio non può.
     assert.equal((await post('ufficio@esempio.it', { type: 'order.swapLot', orderId: o2, fromLotId: l1, toLotId: l2, quantity: 5, reason: 'Pila davanti (prova)' })).status, 200);
   } finally { globalThis.fetch = original; await t.close(); }

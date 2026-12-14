@@ -262,12 +262,13 @@ test('cartoni in più con una parte da produrre dello stesso articolo: il da pro
   check(s);
 });
 
-test('«lo vuole dopo» = parte subito quello che c’è; «Annulla pronto» ricorda lo scarto non registrato', () => {
+test('«lo vuole dopo» = parte subito quello che c’è; «Annulla pronto» aspetta lo scarto del cartone rotto (collaudo F1)', () => {
   const { s: s0, a } = rotto();
   const s = P(s0, a, { lines: reduced(s0), broken: [{ lotId: lotId(s0, '261204'), quantity: 1, later: true }] });
   assert.equal(order(s, a).waitAll, false);
-  const u = act(s, { type: 'order.unprepare', orderId: a, reason: 'Prova' });
-  assert.match(u.audit.at(-1)!.detail, /Conferma del carico annullata\. Scarto non registrato del cartone rotto: 00123 lotto 261204 × 1\./);
+  rejects(() => act(s, { type: 'order.unprepare', orderId: a, reason: 'Prova' }), 'Nel pronto c’è un cartone rotto con lo scarto da registrare (00123 lotto 261204 × 1): registra prima lo scarto, poi annulla il pronto.');
+  const u = act(scrap(s, '261204', 1, { orderId: a, n: 1 }), { type: 'order.unprepare', orderId: a, reason: 'Prova' });
+  assert.match(u.audit.at(-1)!.detail, /Conferma del carico annullata\. La merce della pedana torna/);
   check(u);
 });
 
@@ -290,12 +291,11 @@ test('caso 23b: «da decidere» (laboratorio) non chiude la riga né fa lo scart
   assert.equal(lot(yes, '261204').quantity, 199);
   assert.deepEqual(others(yes, a), before, 'nessun altro ordine cambia');
   check(yes);
-  // Dopo la partenza: A è parziale con il cartone in sospeso; il No lo chiude e A risulta partito.
+  // La partenza aspetta la risposta (collaudo F1, difetto 2); con il No A parte completo.
   let d = send(s, [a]);
   d = act(d, { type: 'ts.issue', entries: [{ ref: order(d, a).ts!.ref, number: '812', date: '2026-12-11' }], source: 'mano' });
-  d = dispatch(d, a);
-  assert.equal(order(d, a).status, 'partial');
-  const no = scrap(d, '261204', 1, { orderId: a, n: 1, later: false });
+  rejects(() => dispatch(d, a), 'Cartone rotto da decidere (00123 lotto 261204 × 1): prima l’amministrazione risponde se il cliente lo vuole dopo e registra lo scarto, poi si registra la partenza.');
+  const no = dispatch(scrap(d, '261204', 1, { orderId: a, n: 1, later: false }), a);
   assert.equal(order(no, a).status, 'dispatched');
   assert.deepEqual(order(no, a).documents.at(-1)!.prepared!.broken, [{ lotId: L, quantity: 1, later: false, scrapped: true }]);
   check(no);

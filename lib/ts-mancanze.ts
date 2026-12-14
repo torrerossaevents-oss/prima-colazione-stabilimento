@@ -3,7 +3,7 @@
  * 14/12/2026: «ogni passo dice cosa manca e porta con un clic dove si sistema»). È un'etichetta calcolata al momento:
  * non blocca niente, non disattiva mai «Copia», non è uno stato nuovo. Calcolo puro.
  */
-import { customerMissing, openOrderLines, type Order, type State } from './domain.ts';
+import { customerMissing, openBroken, openOrderLines, type Order, type State } from './domain.ts';
 import { orderPalletsInfo } from './pallet-config.ts';
 
 /** Dove si sistema: la schermata e il campo su cui mettere il cursore. */
@@ -27,20 +27,6 @@ const SEDE: Record<string, string> = { 'indirizzo della sede legale': 'indirizzo
 function lotIdsOf(o: Order): string[] {
   if (o.status === 'prepared' && o.prepared) return o.prepared.lines.filter(l => l.quantity > 0).map(l => l.lotId);
   return openOrderLines(o).map(l => l.lotId);
-}
-
-/**
- * Cartoni rotti non ancora scartati (R7 v4, correzioni v4.1 punto 4): del pronto in corso e delle uscite già partite,
- * dalla prima registrazione di ogni uscita (quella che lot.scrap con brokenOf aggiorna).
- */
-function openBroken(o: Order): { n: number; lotId: string; quantity: number; decide: boolean }[] {
-  const out: { n: number; lotId: string; quantity: number; decide: boolean }[] = []; const seen = new Set<number>();
-  for (const p of [...o.documents.map(d => d.prepared), ...(o.status === 'prepared' ? [o.prepared] : [])]) {
-    if (!p || seen.has(p.n)) continue;
-    seen.add(p.n);
-    for (const b of p.broken ?? []) if (!b.scrapped) out.push({ n: p.n, lotId: b.lotId, quantity: b.quantity, decide: b.decide === true });
-  }
-  return out;
 }
 
 /** Mancanze degli ordini dati, senza doppioni (stesso cliente, stesso lotto, stesso articolo una volta sola). */
