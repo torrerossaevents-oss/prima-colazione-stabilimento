@@ -124,6 +124,24 @@ try {
   await draft.locator('[data-sezione="piede"]').screenshot({ path: `${out}/c3-piede.png` });
   log('scheda: titolo con «Vs. ordine», quantità copiata come numero, niente Copia sui campi fissi, piede con le parole della guida');
 
+  // 4a. Revisione del reparto (S2): con la riga ancora «ha preso un altro lotto» il numero è rifiutato con il messaggio che
+  // porta a «Lotto preso diverso»; registrato il lotto preso davvero, il numero si salva.
+  {
+    const box = draft.locator('.ts-save');
+    await box.getByLabel('Numero di TeamSystem').fill('8999');
+    await box.getByRole('button', { name: 'Salva il numero' }).click();
+    await box.getByRole('button', { name: 'Sì, salva il numero' }).click();
+    await box.locator('.ts-save-error').filter({ hasText: /è segnata «Il magazziniere ha preso un altro lotto»: prima registra il lotto preso davvero con «Lotto preso diverso»/ }).waitFor();
+    await tsDialog().getByRole('button', { name: 'Chiudi la finestra TeamSystem' }).click(); await tsDialog().waitFor({ state: 'detached' });
+    if (!(await card.getByText(/Manca il lotto preso davvero/).first().isVisible())) await card.getByText(/Manca qualcosa/).first().click();
+    await card.getByText(/Manca il lotto preso davvero/).first().click(); await swap.waitFor();
+    await swap.locator('input[name="quantity"]').fill(await swap.locator('input[name="quantity"]').getAttribute('max'));
+    await swap.locator('textarea[name="reason"]').fill('Preso il lotto davanti (prova)');
+    await swap.getByRole('button', { name: 'Registra il lotto preso' }).click(); await swap.waitFor({ state: 'detached' });
+    await card.getByRole('button', { name: 'Apri la scheda TeamSystem' }).click(); await tsDialog().waitFor(); await draft.waitFor();
+    log('S2: con la riga «ha preso un altro lotto» «Salva il numero» è rifiutato e porta a «Lotto preso diverso»; registrato il lotto, si va avanti');
+  }
+
   // 4. «Salva il numero» con un numero lontano e la data di ieri: avviso nel riepilogo, poi salvataggio.
   const save = draft.locator('.ts-save');
   await save.getByLabel('Numero di TeamSystem').fill('9000');

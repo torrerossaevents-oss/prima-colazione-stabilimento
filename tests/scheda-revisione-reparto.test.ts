@@ -185,3 +185,18 @@ test('S1: un reso con il DDT tolto da un’uscita dice dov’era, non «ordine a
   rejects(() => act(s, { type: 'lot.return', lot: { productId: p, code: '261204', expiry: '2027-12-04', area: 'Cella PROVA', quantity: 1 }, reason: 'Cartoni schiacciati (prova)', reference: 'DDT 128' }),
     'Il DDT 128 non è più su nessuna uscita: era sull’uscita 1 di Market PROVA Bianchi, corretta l’11/12/2026 in «DDT 127 del 11/12/2026». Scrivi il documento con cui è partita la merce.');
 });
+
+test('S1: la casella «Sì, … è di questo ordine: usalo qui» arriva al dominio solo se spuntata', async () => {
+  const { fixAction } = await import('../lib/dispatch-input.ts');
+  const { docReuseText } = await import('../lib/domain.ts');
+  const { s, y } = swapped();
+  const fields = (o: Record<string, string>) => ({ get: (k: string) => o[k] ?? null });
+  const on = fixAction('tsissue', fields({ kind: 'DDT', number: '128', date: TODAY, reuse: 'si' }), y, s);
+  const off = fixAction('tsissue', fields({ kind: 'DDT', number: '128', date: TODAY }), y, s);
+  assert.ok('action' in on && 'action' in off);
+  assert.equal((on.action as { entries: { reuse?: boolean }[] }).entries[0].reuse, true);
+  assert.equal('reuse' in (off.action as { entries: object[] }).entries[0], false);
+  check(act(s, on.action));
+  assert.equal(docReuseText('DDT', '128'), 'Sì, il DDT 128 è di questo ordine: usalo qui');
+  assert.equal(docReuseText('FA', '45'), 'Sì, la fattura accompagnatoria 45 è di questo ordine: usala qui');
+});

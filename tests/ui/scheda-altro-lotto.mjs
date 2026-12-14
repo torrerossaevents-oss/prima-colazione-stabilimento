@@ -180,7 +180,9 @@ try {
   let d = await issueFrom(three, '8803', false); await d.waitFor({ state: 'detached' });
   assert.deepEqual([...(await trialState()).docIndex['F|' + romeToday.slice(0, 4)]].filter(x => x.startsWith('880')).sort(), ['8801', '8802', '8803'], 'senza la casella l’8801 resta usato');
   d = await issueFrom(two, '8801', false);
-  await d.getByRole('alert').filter({ hasText: /8801 del \d{4} è già registrata/ }).waitFor();
+  // Revisione del reparto (S1): il rifiuto dice dov'era l'8801; la conferma «Sì, … usala qui» c'è ma non è spuntata.
+  await d.getByRole('alert').filter({ hasText: /8801 del \d{4} è fra i numeri già usati: era di / }).waitFor();
+  await d.getByLabel('Sì, la fattura accompagnatoria 8801 è di questo ordine: usala qui').waitFor();
   await d.screenshot({ path: `${out}/a4-doppione-rifiutato.png` });
   await d.getByRole('button', { name: 'Indietro' }).click(); await d.waitFor({ state: 'detached' });
   d = await issueFrom(three, '8804', true); await d.waitFor({ state: 'detached' });
