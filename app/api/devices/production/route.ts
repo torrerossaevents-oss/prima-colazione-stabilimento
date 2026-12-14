@@ -13,12 +13,27 @@ import { commit, domainStatus, readState, REQUEST_ID, sha256 } from '../../../..
 import { json, readLimited, serverError, requireDb } from '../../../../lib/server/http.ts';
 export const dynamic = 'force-dynamic';
 /**
- * Bridge endpoint (docs/CONTRATTO-PONTE.md). Authenticated only by a dedicated
+ * Bridge endpoint (docs/CONTRATTO-PONTE.md; server changes already valid with the bridge 1.4.6 are in
+ * docs/CONTRATTO-PONTE-SERVER.md until the next bridge package). Authenticated only by a dedicated
  * device token; it can read the active session of its line and close it once.
  */
+type Device = { id: string; line: string };
+/**
+ * 401 only for a missing, malformed, wrong or revoked token. An archive error while checking the token is 503:
+ * the bridge 1.4.6 retries a 5xx by itself, while a 401 stops it until the service restarts (G1-1, 11/12/2026).
+ */
+async function deviceOrError(request: Request): Promise<Device | Response> {
+ let device: Device | null;
+ try { device = await authenticateDevice(requireDb(env.DB), request); }
+ catch (error) {
+  console.error('Device authentication unavailable:', error instanceof Error ? error.message : 'unknown');
+  return json({ error: 'Archivio non disponibile: il controllo della credenziale non è riuscito. Ritenta.' }, 503);
+ }
+ return device ?? json({ error: 'Credenziale dispositivo non valida o revocata.' }, 401);
+}
 export async function GET(request: Request) {
- const device = await authenticateDevice(requireDb(env.DB), request).catch(() => null);
- if (!device) return json({ error: 'Credenziale dispositivo non valida o revocata.' }, 401);
+ const device = await deviceOrError(request);
+ if (device instanceof Response) return device;
  try {
   const state = await readState(requireDb(env.DB)); const session = activeSession(state);
   const active = session && session.source === 'device' && (session.line ?? 'linea-1') === device.line ? session : null;
@@ -26,8 +41,8 @@ export async function GET(request: Request) {
  } catch (error) { return serverError(error, 'Archivio non disponibile.'); }
 }
 export async function POST(request: Request) {
- const device = await authenticateDevice(requireDb(env.DB), request).catch(() => null);
- if (!device) return json({ error: 'Credenziale dispositivo non valida o revocata.' }, 401);
+ const device = await deviceOrError(request);
+ if (device instanceof Response) return device;
  const raw = await readLimited(request, 16_000); if (raw === null) return json({ error: 'Richiesta troppo grande.' }, 413);
  let body: Record<string, unknown>; try { body = JSON.parse(raw); } catch { return json({ error: 'Richiesta non valida.' }, 400); }
  if (!body || typeof body !== 'object' || typeof body.eventId !== 'string' || !REQUEST_ID.test(body.eventId)) return json({ error: 'Identificativo evento mancante o non valido.' }, 400);

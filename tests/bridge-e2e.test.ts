@@ -67,6 +67,93 @@ test('bridge transmitter ↔ /api/devices/production: close once, lost response 
   }
 });
 
+test('G1-1: il ponte 1.4.6 contro un archivio che non risponde per 5 minuti (503): nessun «token rifiutato», niente perso né «da verificare», ripresa da sola', async () => {
+  const t = await sqliteDb();
+  // Solo la lettura del dispositivo fallisce (errore D1 durante il controllo del token); il resto usa il database di prova.
+  let down = false;
+  const flaky = {
+    prepare: (query: string) => down && /FROM devices WHERE token_hash/.test(query) ? { bind: () => ({ first: () => Promise.reject(new Error('D1_ERROR: injected failure')) }) } : t.db.prepare(query),
+    batch: (statements: D1PreparedStatement[]) => t.db.batch(statements),
+  } as unknown as D1Database;
+  setEnv(flaky);
+  const workspace = await loadRoute<Route>('app/api/workspace/route.ts');
+  const devices = await loadRoute<Route>('app/api/devices/route.ts');
+  const production = await loadRoute<Route>('app/api/devices/production/route.ts');
+  const server = createServer(async (req, res) => {
+    const chunks: Buffer[] = []; for await (const c of req) chunks.push(c as Buffer);
+    const request = new Request('http://127.0.0.1' + req.url, { method: req.method, headers: req.headers as Record<string, string>, ...(req.method === 'POST' ? { body: Buffer.concat(chunks) } : {}) });
+    const response = req.url === '/api/devices/production' ? await (req.method === 'GET' ? production.GET : production.POST)(request) : new Response('not found', { status: 404 });
+    res.writeHead(response.status, { 'content-type': 'application/json' }); res.end(await response.text());
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const dir = await mkdtemp(join(tmpdir(), 'ponte 503 '));
+  let version = 0;
+  const post = async (action: Action) => { const res = await workspace.POST(new Request(origin + '/api/workspace', { method: 'POST', headers: { ...owner, origin }, body: JSON.stringify({ action, expectedVersion: version, requestId: 'req-' + crypto.randomUUID() }) })); const body = await res.json() as { state: State; version: number; error?: string }; assert.equal(res.status, 200, body.error); version = body.version; return body.state; };
+  const read = async () => (await (await workspace.GET(new Request(origin + '/api/workspace', { headers: owner }))).json() as { state: State }).state;
+  const store = new BridgeStore(join(dir, 'ponte.sqlite'), { mode: 'simulazione', line: 'linea-1' });
+  const quiet = console.error; console.error = () => {};
+  try {
+    await post({ type: 'product.add', product: { code: '00123', name: 'Articolo PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
+    await post({ type: 'settings.update', settings: { productionArea: 'Cella' } });
+    const created = await (await devices.POST(new Request(origin + '/api/devices', { method: 'POST', headers: { ...owner, origin }, body: '{"op":"create","name":"PC prova"}' }))).json() as { token: string };
+    await post({ type: 'production.start', ident: 'P1', code: '00123', operator: 'Operatore prova', lotCode: '261101', expiry: '2099-12-31', counting: 'device' });
+    // Orologio finto del ponte; i tempi sono quelli predefiniti del ponte 1.4.6 (config.mjs): GET ogni 10 s, heartbeat ogni 30 s, attesa da 5 s a 5 min.
+    const syncMs = 10_000, heartbeatMs = 30_000, retry = { baseMs: 5_000, maxMs: 300_000 };
+    let clock = Date.now();
+    const statuses: number[] = [];
+    const fetchImpl: typeof fetch = async (input, init) => { const res = await fetch(input, init); statuses.push(res.status); return res; };
+    const tx = new Transmitter({ store, baseUrl: origin, token: created.token, timeoutMs: 5000, retry, now: () => clock, fetchImpl });
+    const active = await tx.getActiveSession();
+    assert.equal(active.ok, true);
+    store.followSession(active.activeSession, { baseline: 5000, at: new Date(clock).toISOString(), counterState: { value: 5000 } });
+    let hb = 0;
+    // Un passo di un secondo del ciclo del ponte: GET ogni syncMs, heartbeat ogni heartbeatMs, coda a ogni passo.
+    const step = async (second: number) => {
+      clock += 1000;
+      const sync = second % (syncMs / 1000) === 0 ? await tx.getActiveSession() : null;
+      if (second % (heartbeatMs / 1000) === 0) {
+        store.setHeartbeat({ eventId: 'hb_' + String(++hb).padStart(7, '0'), type: 'heartbeat', at: new Date(clock).toISOString(), bridgeVersion: '1.4.6', plc: { reachable: true, lastReadAt: new Date(clock).toISOString() }, queueLength: store.counts()['in-coda'], session: null }, new Date(clock).toISOString());
+        await tx.sendHeartbeat();
+      }
+      await tx.flush();
+      return sync;
+    };
+
+    // L'archivio non risponde per 5 minuti, mentre in coda c'è una chiusura da 200 cartoni.
+    down = true; statuses.length = 0;
+    store.closeSession({ sessionId: active.activeSession.id, closeRequestId: 'linea-1-1-5200', requestValue: 1, counterStart: 5000, counterEnd: 5200, cartons: 200, closedAt: new Date(clock).toISOString(), anomalies: [], modulo: 4294967296, newCounterState: { value: 5200 } });
+    for (let second = 1; second <= 300; second++) {
+      const sync = await step(second);
+      if (sync) { assert.equal(sync.ok, false); assert.equal(sync.reason, 'risposta'); assert.equal(sync.status, 503); }
+      assert.equal(tx.authPaused, false, `nessun «token rifiutato» al secondo ${second}`);
+    }
+    assert.equal(statuses.includes(401), false, 'nessun 401 durante il guasto');
+    assert.ok(statuses.length > 0 && statuses.every(s => s === 503), 'durante il guasto il ponte riceve solo 503');
+    assert.deepEqual(store.counts(), { 'in-coda': 1, confermato: 0, 'da-verificare': 0 }, 'la chiusura resta in coda: né persa né «da verificare»');
+    assert.ok(store.events()[0].attempts >= 3, 'il ponte ha ritentato da solo');
+    assert.equal((await read()).sessions[0].status, 'active', 'niente registrato mentre il token non si può controllare');
+
+    // L'archivio torna: il ponte riprende da solo, senza riavvio, entro l'attesa massima (5 minuti).
+    down = false;
+    let syncBackAt: number | null = null, confirmedAt: number | null = null;
+    for (let second = 301; second <= 300 + retry.maxMs / 1000 + 10 && confirmedAt === null; second++) {
+      const sync = await step(second);
+      if (sync?.ok && syncBackAt === null) syncBackAt = second;
+      if (store.counts().confermato === 1) confirmedAt = second;
+    }
+    assert.ok(syncBackAt !== null && syncBackAt - 300 <= syncMs / 1000, 'la lettura della lavorazione riprende al ciclo successivo');
+    assert.ok(confirmedAt !== null, 'la chiusura viene confermata senza riavviare il ponte');
+    assert.equal(tx.authPaused, false);
+    assert.deepEqual(store.counts(), { 'in-coda': 0, confermato: 1, 'da-verificare': 0 });
+    const state = await read();
+    assert.equal(state.sessions[0].status, 'closed'); assert.equal(state.sessions[0].cartons, 200);
+    assert.equal(state.lots.length, 1); assert.equal(state.lots[0].quantity, 200, 'caricati una sola volta');
+  } finally {
+    console.error = quiet; store.close(); server.close(); await t.close(); await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('etichette di punta a punta: catalogo e stampa nel gestionale vero → GET del ponte → composizione e invio (finto)', async () => {
   const { LabelPrinter } = await import('../bridge/core/printer.mjs');
   const { createHash } = await import('node:crypto');

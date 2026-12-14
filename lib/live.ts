@@ -4,7 +4,21 @@
  */
 /** Stato dell'etichettatrice dal ponte (dal ponte 1.4.0). */
 export type LivePrinter = { mode: string | null; state: string | null; message: string | null; templates: number | null; lastSentAt?: string | null; queueSuspect?: { at: string | null } | null; lateWarning?: { at: string | null } | null; lastJob: { id: string | null; at: string | null; result: string | null; message: string | null; lotText: string | null; ident: string | null } | null };
-export type Live = { lastSeenAt: string; at: string | null; plcReachable: boolean; sessionId: string | null; cartons: number | null; queueLength?: number | null; bridgeVersion?: string | null; printer?: LivePrinter | null };
+/** Contratto 1.2 (docs/CONTRATTO-PONTE-SERVER.md, G1-2): campi facoltativi del ponte nuovo; assente = non noto. */
+export type LiveClosePending = { requestValue: number | null; since: string | null; sessionId: string | null; sensors: { a: boolean | null; b: boolean | null } | null };
+export type LiveSensors = { a: { covered: boolean | null; since: string | null } | null; b: { covered: boolean | null; since: string | null } | null };
+export type LiveUnattributed = { count: number | null; firstAt: string | null; lastAt: string | null };
+export type LiveAnom = { total: number | null; atFollow: number | null };
+export type LiveLastClose = { sessionId: string | null; anomDelta: number | null; waitedMs: number | null };
+export type LiveBridgeFields = {
+  /** Ora del server del primo heartbeat salvato con la lavorazione attuale (anche con il ponte 1.4.6). */
+  hookedAt?: string | null;
+  /** Ora del server dell'ultimo cambio del numero o della lavorazione (anche con il ponte 1.4.6). */
+  cartonsChangedAt?: string | null;
+  capabilities?: string[] | null; closePending?: LiveClosePending | null; sensors?: LiveSensors | null; total?: number | null;
+  unattributed?: LiveUnattributed | null; anom?: LiveAnom | null; lastClose?: LiveLastClose | null; clockSkewMs?: number | null; bridgeStartedAt?: string | null;
+};
+export type Live = { lastSeenAt: string; at: string | null; plcReachable: boolean; sessionId: string | null; cartons: number | null; queueLength?: number | null; bridgeVersion?: string | null; printer?: LivePrinter | null } & LiveBridgeFields;
 /** Intervallo di lettura dal gestionale; il ponte invia un heartbeat ogni ~6 s se configurato così. */
 export const LIVE_POLL_MS = 6_000;
 /**
@@ -51,6 +65,9 @@ export function startWarningReady(input: { openedAt: number | null; receivedAt: 
 
 export type LiveView = { state: 'loading' | 'unknown' | 'stale' | 'waiting' | 'live'; cartons: number | null; ageS: number | null; plcReachable: boolean };
 
+/** Ponte non ancora agganciato: la stessa frase nella riga del conteggio e nell'avviso d'aggancio (lib/line-alerts.ts). */
+export const HOOK_WAIT_TEXT = 'Ponte non ancora agganciato a questa lavorazione: non avviare la linea.';
+
 /** Stato da mostrare per una lavorazione: età calcolata sull'orologio del server, nessuna stima. */
 export function liveView(live: Live | null | undefined, serverTime: string | null | undefined, sessionId: string): LiveView {
   if (!serverTime) return { state: 'loading', cartons: null, ageS: null, plcReachable: false };
@@ -67,7 +84,7 @@ export function liveMessage(view: LiveView): string {
   if (view.state === 'loading') return 'Lettura del conteggio dal vivo…';
   if (view.state === 'unknown') return 'Nessun dato dal ponte del contapezzi: controlla che il PC di linea sia acceso e il ponte avviato.';
   if (view.state === 'stale') return `Il ponte non si aggiorna da ${view.ageS ?? '?'} s: controlla il PC di linea (finestra del ponte aperta, nessun clic dentro).`;
-  if (view.state === 'waiting') return 'Ponte non ancora agganciato a questa lavorazione: non avviare la linea.';
+  if (view.state === 'waiting') return HOOK_WAIT_TEXT;
   return `Ponte agganciato · aggiornato ${view.ageS} s fa${view.plcReachable ? '' : ' · LOGO! non raggiungibile'}. Il numero entra in magazzino alla chiusura.`;
 }
 
