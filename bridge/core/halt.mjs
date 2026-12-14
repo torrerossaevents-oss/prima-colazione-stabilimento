@@ -213,8 +213,9 @@ export class LabelHalt {
     const why = String(message ?? '').slice(0, 120);
     if (command === 'Ripresa') {
       if (outcome === 'inviata') {
-        if (h.cancelSeen) this.#set({ state: 'annullata', cause: 'ripresa-inviata', mark: false, inFlight: null, waitFor: null, waitJob: null }, 'INFO', `«Ultima etichetta» ${stopId} annullata: comando di ripresa (~PS) uscito dalla coda di Windows.`);
-        else this.#set({ state: 'ripresa', cause: null, mark: false, inFlight: null, waitFor: null, waitJob: null }, 'INFO', `«Ultima etichetta» ${stopId}: comando di ripresa (~PS) uscito dalla coda di Windows dopo l'etichetta del prodotto dopo.`);
+        // annullata solo se il ~PS è quello di Annulla (regola 6 applicata con A attiva); dopo B è la ripresa normale.
+        if (h.cancelResume) this.#set({ state: 'annullata', cause: 'ripresa-inviata', mark: false, inFlight: null, waitFor: null, waitJob: null, cancelResume: false }, 'INFO', `«Ultima etichetta» ${stopId} annullata: comando di ripresa (~PS) uscito dalla coda di Windows.`);
+        else this.#set({ state: 'ripresa', cause: null, mark: false, inFlight: null, waitFor: null, waitJob: null, cancelResume: false }, 'INFO', `«Ultima etichetta» ${stopId}: comando di ripresa (~PS) uscito dalla coda di Windows dopo l'etichetta del prodotto dopo.`);
       } else this.#missed('ripresa-non-riuscita', `comando di ripresa non riuscito: ${why}`);
       return;
     }
@@ -229,7 +230,7 @@ export class LabelHalt {
 
   /** Scelta per uno stop nuovo (regola 3): annullato, superato, scaduto o da eseguire. */
   #decide(stop, session, automatic) {
-    const base = { stopId: stop.id, sessionId: stop.sessionId, cause: null, mark: false, cancelSeen: Boolean(stop.cancelled), waitFor: null, waitJob: null, owed: null, inFlight: null };
+    const base = { stopId: stop.id, sessionId: stop.sessionId, cause: null, mark: false, cancelSeen: Boolean(stop.cancelled), cancelResume: false, waitFor: null, waitJob: null, owed: null, inFlight: null };
     const other = session && session.id !== stop.sessionId ? session : null;
     this.tryingSince = null;
     // Decisione 3: annullato prima che il ponte lo leggesse. Registrato come annullata, senza comandi.
@@ -256,17 +257,29 @@ export class LabelHalt {
     this.#applyCancel(session);
   }
 
+  /**
+   * Annulla da applicare (letto con il ~PP già uscito, oppure all'esito del ~PP che si aspettava). session = lavorazione
+   * attiva nell'ultima lettura. Con il segno la regola 6 vale solo se è ancora la lavorazione dello stop (A): con A già
+   * chiusa (Annulla, CHIUDI e avvio di B nello stesso intervallo di lettura, oppure con la rete giù) si segue la regola
+   * normale di ripresa (regole 5 e 7): ~PS solo dopo la prima «inviata» di un'altra lavorazione, ferma-a-mano se la
+   * lavorazione dopo non ha invio, in pausa finché non parte. Mai un ~PS mentre i cartoni di B non hanno l'etichetta di B.
+   */
   #applyCancel(session) {
     const h = this.h;
     if (h.state === 'non-eseguita') {
+      // Nessun comando partito dal ponte: annullata con qualunque lavorazione attiva (tabella degli stati).
       this.#set({ state: 'annullata', cause: 'senza-comando', mark: false }, 'INFO', `«Ultima etichetta» ${h.stopId} annullata: nessun comando mandato dal ponte (se la Zebra è in pausa l'ha messa una persona).`);
       return;
     }
     if (!h.mark || !MARKED.includes(h.state) || h.owed || h.inFlight || h.waitFor) return;
+    if (session?.id !== h.sessionId) {
+      this.log('INFO', `«Ultima etichetta» ${h.stopId}: Annulla letto con la lavorazione ${h.sessionId} già chiusa. Vale la ripresa normale: comando di ripresa solo dopo l'etichetta del prodotto dopo.`);
+      return;
+    }
     const job = session?.label?.job;
     if (session && this.#jobToSend(job)) {
       // Invio da fare nella stessa lettura (l'etichetta con il nuovo IDENT. creata da Annulla): prima l'invio, ~PS dopo «inviata».
-      this.#set({ waitFor: session.id, waitJob: job.id }, 'INFO', `«Ultima etichetta» ${h.stopId} annullata: comando di ripresa dopo l'etichetta ${job.id}.`, { keepMessage: true });
+      this.#set({ waitFor: session.id, waitJob: job.id, cancelResume: true }, 'INFO', `«Ultima etichetta» ${h.stopId} annullata: comando di ripresa dopo l'etichetta ${job.id}.`, { keepMessage: true });
       return;
     }
     this.#resumeAfterCancel();
@@ -275,7 +288,7 @@ export class LabelHalt {
   /** Annulla senza un invio da fare: ~PS senza etichetta nuova (regola 6, «altrimenti ~PS»). */
   #resumeAfterCancel() {
     this.tryingSince = null;
-    this.#set({ owed: 'Ripresa', waitFor: null, waitJob: null }, 'INFO', `«Ultima etichetta» ${this.h.stopId} annullata: comando di ripresa (~PS) in coda.`, { keepMessage: true });
+    this.#set({ owed: 'Ripresa', waitFor: null, waitJob: null, cancelResume: true }, 'INFO', `«Ultima etichetta» ${this.h.stopId} annullata: comando di ripresa (~PS) in coda.`, { keepMessage: true });
     this.host.enqueue('Ripresa', this.h.stopId, false);
   }
 
@@ -323,7 +336,7 @@ export class LabelHalt {
   #missed(cause, why) {
     const h = this.h;
     this.tryingSince = null;
-    this.#set({ state: 'ripresa-mancata', cause, mark: false, owed: null, inFlight: null, waitFor: null, waitJob: null }, 'ALLARME', `«Ultima etichetta» ${h.stopId}: ${why}. Nessun comando di ripresa: la Zebra può essere ancora in pausa, la ripresa la fa una persona (spia PAUSE).`);
+    this.#set({ state: 'ripresa-mancata', cause, mark: false, owed: null, inFlight: null, waitFor: null, waitJob: null, cancelResume: false }, 'ALLARME', `«Ultima etichetta» ${h.stopId}: ${why}. Nessun comando di ripresa: la Zebra può essere ancora in pausa, la ripresa la fa una persona (spia PAUSE).`);
   }
 
   #markSeen(id) {
