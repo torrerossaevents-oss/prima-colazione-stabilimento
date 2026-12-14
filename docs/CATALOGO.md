@@ -92,7 +92,7 @@ Magazzino → Prodotti → «Importa listino» (solo amministrazione). Codice in
 
 ## Portabilità e riservatezza
 
-**Prezzi e laboratorio** (architetto v4 R3; correzioni v4.1, punto 5): il server passa ogni risposta per il profilo laboratorio a `stripPrices` (`lib/price-privacy.ts`): lettura e salvataggio di `/api/workspace` (anche doppione e conflitto), archivio, storico e richiamo del lotto. Il laboratorio non riceve listini, IVA, prezzi degli ordini e dei riporti, listino e sconti dei clienti, nomi dei listini, colonne del file e l'elenco «da sistemare»; un profilo sconosciuto è trattato come il laboratorio. Prove: `tests/price-privacy.test.ts` (seme 20261214, 400 casi, e le rotte con l'accesso del laboratorio).
+**Prezzi e laboratorio** (architetto v4 R3; correzioni v4.1, punto 5): il server passa ogni risposta per il profilo laboratorio a `stripPrices` (`lib/price-privacy.ts`): lettura e salvataggio di `/api/workspace` (anche doppione e conflitto), archivio, storico, richiamo del lotto e ricerca per articolo (`/api/workspace/recall?productId=…`). Il laboratorio non riceve listini, IVA, prezzi degli ordini e dei riporti, listino e sconti dei clienti, nomi dei listini, colonne del file e l'elenco «da sistemare»; un profilo sconosciuto è trattato come il laboratorio. Prove: `tests/price-privacy.test.ts` (seme 20261214, 400 casi, e le rotte con l'accesso del laboratorio).
 
 Implementazione: `components/catalog-panel.tsx`, `lib/catalog-io.ts`, `lib/domain.ts`; regole e parser verificati con i test del progetto. L'API conserva autenticazione, controllo dell'origine, versione e ricevute permanenti. Il limite per una richiesta è 500 kB, quello dello stato 2 MB.
 

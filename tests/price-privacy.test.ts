@@ -2,7 +2,8 @@
  * Riservatezza dei prezzi (architetto v4 R3, caso 35; correzioni v4.1, punto 5): il laboratorio non riceve nessun
  * prezzo, né listini, né prezzi degli ordini, né sconti dei clienti, in nessuna risposta dell'API; l'amministrazione sì.
  * Funzione pura stripPrices con una prova a caso (seme fisso, 400 casi) e prove delle rotte con l'accesso del
- * laboratorio (lettura, salvataggio, doppione, conflitto, archivio, storico, richiamo). Solo dati inventati, con «PROVA».
+ * laboratorio (lettura, salvataggio, doppione, conflitto, archivio, storico, richiamo, ricerca per articolo). Solo dati
+ * inventati, con «PROVA».
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -92,7 +93,7 @@ async function accessKeys() {
   return { jwk, sign };
 }
 
-test('API: il laboratorio riceve 0 chiavi di prezzo da lettura, salvataggio, doppione, conflitto, archivio, storico e richiamo; l’amministrazione le riceve', async () => {
+test('API: il laboratorio riceve 0 chiavi di prezzo da lettura, salvataggio, doppione, conflitto, archivio, storico, richiamo e ricerca per articolo; l’amministrazione le riceve', async () => {
   resetAccessKeyCache();
   const { jwk, sign } = await accessKeys();
   const t: TestDb = await sqliteDb(); setEnv(t.db);
@@ -130,11 +131,14 @@ test('API: il laboratorio riceve 0 chiavi di prezzo da lettura, salvataggio, dop
     const stale = await post(LAB, move, 1, 'req-prezzi-2');
     assert.equal(stale.status, 409); assert.deepEqual(priceKeysIn(stale.body), [], 'risposta del conflitto');
     // Le altre letture.
-    for (const [route, path] of [[archive, '/api/workspace/archive?kind=order'], [history, '/api/workspace/history'], [recall, '/api/workspace/recall?lot=261201']] as const) {
+    const productPath = `/api/workspace/recall?productId=${encodeURIComponent(s.products[0].id)}`;
+    for (const [route, path] of [[archive, '/api/workspace/archive?kind=order'], [history, '/api/workspace/history'], [recall, '/api/workspace/recall?lot=261201'], [recall, productPath]] as const) {
       const lab = await get(route, path, LAB);
       assert.equal(lab.status, 200, path); assert.deepEqual(priceKeysIn(lab.body), [], path);
     }
     // Il richiamo per l'amministrazione resta com'era (stessa forma, nessun campo tolto).
     assert.equal((await get(recall, '/api/workspace/recall?lot=261201', ADMIN)).status, 200);
+    const adminProduct = await get(recall, productPath, ADMIN);
+    assert.equal(adminProduct.status, 200); assert.equal(adminProduct.body.kind, 'product', 'ricerca per articolo (F9) anche per l’amministrazione');
   } finally { globalThis.fetch = original; await t.close(); }
 });
