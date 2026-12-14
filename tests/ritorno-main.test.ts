@@ -1,7 +1,10 @@
 /**
- * Collaudo giro 2, punto 1, e giro 3: lo stato scritto da questo ramo si legge ancora con il codice di main (regola per
- * tornare indietro di STATO.md). Il codice di main si prende con `git archive origin/main lib`; senza origin/main (copia senza
- * storia, per esempio in CI) la prova si salta. Solo dati «PROVA».
+ * Collaudo giro 2, punto 1, e giro 3: lo stato scritto da questo codice si legge ancora con il codice a cui si torna
+ * (regola per tornare indietro di STATO.md, procedura «Tornare a main»). Il codice a cui si torna è la versione pubblicata
+ * prima dei carichi (#63): `RITORNO`, preso con `git archive`. Fino al 14/12/2026 era `origin/main`, ma dopo l'unione della #63
+ * main contiene già questo codice e la prova confrontava il codice con sé stesso (run 49290370035: prova fallita, niente
+ * pubblicato). Si aggiorna `RITORNO` quando cambia la versione a cui si torna. Senza quel commit (copia senza storia, per
+ * esempio nella pubblicazione) la prova si salta; in «Controlli» (fetch-depth 0) gira sempre. Solo dati «PROVA».
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -15,16 +18,19 @@ import { act, base, dispatch, emitted, lastOrder, newOrder, vehicleId } from './
 
 type MainDomain = { validateState: (s: State) => void; upgradeState?: (s: State) => State };
 
+/** Versione pubblicata prima dei carichi (appVersion d1b9739e2221): il punto di ritorno della procedura «Tornare a main». */
+const RITORNO = 'd1b9739e22212fb372a3054c72a66ce178d73745';
+
 function mainLib(): { dir: string; domain: string } | undefined {
-  try { execFileSync('git', ['rev-parse', '--verify', '--quiet', 'origin/main'], { stdio: 'ignore' }); } catch { return undefined; }
-  const tar = execFileSync('git', ['archive', '--format=tar', 'origin/main', 'lib'], { maxBuffer: 64 * 1024 * 1024 });
+  try { execFileSync('git', ['cat-file', '-e', `${RITORNO}^{commit}`], { stdio: 'ignore' }); } catch { return undefined; }
+  const tar = execFileSync('git', ['archive', '--format=tar', RITORNO, 'lib'], { maxBuffer: 64 * 1024 * 1024 });
   const dir = mkdtempSync(join(tmpdir(), 'main-lib-'));
   const out = spawnSync('tar', ['-x', '-C', dir], { input: tar });
   if (out.status !== 0) { rmSync(dir, { recursive: true, force: true }); return undefined; }
   return { dir, domain: join(dir, 'lib', 'domain.ts') };
 }
 const lib = mainLib();
-const skip = lib ? false : 'origin/main non disponibile in questa copia';
+const skip = lib ? false : `versione di ritorno ${RITORNO.slice(0, 7)} non disponibile in questa copia`;
 const readsWith = (main: MainDomain, s: State) => { const copy = structuredClone(s); main.validateState(main.upgradeState ? main.upgradeState(copy) : copy); };
 
 /**
