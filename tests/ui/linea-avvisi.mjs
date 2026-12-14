@@ -44,7 +44,7 @@ try {
   let shape = () => ({}); let shift = 0; const reads = [];
   // blockLive: letture dal vivo bloccate (rete che non risponde): nessuna lettura servita. liveGate: letture trattenute
   // (non perse) finché il gate non si apre; poi ricevono il dato di quel momento.
-  let blockLive = false; let liveGate = null;
+  let blockLive = false; let liveGate = null; const liveTries = [];
   const readAt = async (pred, ms) => { const end = Date.now() + ms; for (;;) { const r = reads.find(pred); if (r) return r.at; assert.ok(Date.now() < end, 'lettura dal vivo attesa'); await new Promise(ok => setTimeout(ok, 50)); } };
   const liveOf = () => { const now = Date.now() + shift; return { serverTime: iso(now), live: { lastSeenAt: iso(now - 1_000), at: iso(now - 1_000), plcReachable: true, sessionId: run.id, cartons: 12, queueLength: 0, bridgeVersion: '1.4.6', printer: null, hookedAt: iso(now - 5 * 60_000), cartonsChangedAt: iso(now - 30_000), ...shape(now) } }; };
   // clock: orologio finto di Playwright nella pagina (Date.now() si può spostare, performance.now() no). block: letture
@@ -53,7 +53,7 @@ try {
     const page = await (await browser.newContext({ viewport, hasTouch: true })).newPage();
     const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
     let blocked = false;
-    await page.route('**/api/workspace/live', async r => { if (liveGate) await liveGate; if (blockLive || blocked) return r.abort('failed'); const json = liveOf(); reads.push({ at: Date.now(), sessionId: json.live.sessionId }); return r.fulfill({ json }); });
+    await page.route('**/api/workspace/live', async r => { liveTries.push(Date.now()); if (liveGate) await liveGate; if (blockLive || blocked) return r.abort('failed'); const json = liveOf(); reads.push({ at: Date.now(), sessionId: json.live.sessionId }); return r.fulfill({ json }); });
     if (clock) await page.clock.install();
     await page.goto(base + '/linea'); await page.locator(ready).waitFor();
     return { page, errors, block: v => { blocked = v; } };
@@ -448,9 +448,13 @@ try {
   // lettura nuova non fa ripartire l'attesa; con la lettura nuova sparisce.
   assert.equal(await silentStart.count(), 0, 'ponte fresco: nessun avviso all’avvio');
   blockLive = true; await page.waitForTimeout(500);
+  const triedFrom = Date.now();
   assert.equal(await comeBack(), false);
   await silentStart.waitFor({ timeout: 20_000 });
   const phase1 = await silentSeen();
+  // Durante l'assenza, a riposo, i tentativi falliti si ripetono ogni 3 s, non ogni 10 (richiesta del 14/12).
+  const tries = liveTries.filter(t => t >= triedFrom), gaps = tries.slice(1).map((t, i) => t - tries[i]);
+  assert.ok(tries.length >= 3 && gaps.every(g => g <= 4_500), `ritorno a riposo con le letture che falliscono: un tentativo ogni 3 s (${gaps.join(', ')} ms)`);
   assert.ok(phase1[1]?.on && phase1[1].t >= 9_000 && phase1[1].t <= 16_000 && phase1.length === 2, `ritorno con il ponte fresco: nessun lampo, compare fra 10 e 15 s senza lettura (${fmt(phase1)})`);
   await page.screenshot({ path: `${out}/avvisi-avvio-ritorno-senza-letture.png` });
   assert.equal(await comeBack(), true);

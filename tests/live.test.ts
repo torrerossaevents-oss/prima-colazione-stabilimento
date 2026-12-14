@@ -138,6 +138,11 @@ test('linePollMs: 1 s fino all’aggancio (al massimo 60 s), 3 s con una lavoraz
   // 1. Nessuna lavorazione da fotocellule (regola di G1-3).
   assert.equal(linePollMs({ run: null, alertsFast: false, serverNow: start, live: null }), 10_000);
   assert.equal(linePollMs({ run: null, alertsFast: true, serverNow: start, live: null }), 3_000, 'a riposo 3 s solo con un avviso acceso');
+  // Ritorno sulla pagina senza lettura nuova: al massimo 3 s, anche a riposo e dopo 5 minuti fermi; 1 s resta 1 s.
+  assert.equal(linePollMs({ run: null, alertsFast: false, serverNow: null, live: null, returning: true }), 3_000, 'ritorno a riposo: 3 s');
+  assert.equal(linePollMs({ run, alertsFast: false, serverNow: start + 600_000, live: { sessionId: 'S1', cartonsChangedAt: at(0) }, returning: true }), 3_000, 'ritorno dopo 5 minuti fermi: 3 s');
+  assert.equal(linePollMs({ run, alertsFast: false, serverNow: start + 10_000, live: other, returning: true }), 1_000, 'ritorno nella finestra d’aggancio: 1 s');
+  assert.equal(linePollMs({ run: null, alertsFast: false, serverNow: start, live: null, returning: false }), 10_000);
   // 2. Avviata, non agganciata: 1 s per i primi 60 s (anche con l'avviso d'aggancio acceso).
   assert.equal(poll(start + 10_000, other), 1_000);
   assert.equal(poll(start + 59_000, other), 1_000);

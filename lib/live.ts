@@ -78,6 +78,8 @@ export type LinePollInput = {
   live?: { sessionId: string | null; cartonsChangedAt?: string | null } | null;
   /** Ripiego senza cartonsChangedAt: ora del server in cui la pagina ha visto cambiare lavorazione seguita o cartoni (liveChangeMark). */
   seenChangeAt?: number | null;
+  /** Ritorno sulla pagina senza ancora una lettura nuova (absent di LineApp): al massimo 3 s fra un tentativo e l'altro. */
+  returning?: boolean;
 };
 
 /**
@@ -87,9 +89,15 @@ export type LinePollInput = {
  * 3. avviso acceso: 3 s, anche dopo 5 minuti senza cambi;
  * 4. 5 minuti senza cambi dall'avvio o dall'ultimo cambio (lavorazione seguita o cartoni, mai le altre ore): 10 s;
  * 5. altrimenti 3 s.
+ * Dopo un ritorno sulla pagina, finché non arriva una lettura nuova, mai più di 3 s (anche a riposo): se la prima lettura
+ * dopo lo standby fallisce, la successiva parte dopo 3 s e non dopo 10 (richiesta del PC reparto del 14/12).
  * Solo ore del server: l'orologio del dispositivo non conta.
  */
 export function linePollMs(input: LinePollInput): number {
+  const ms = linePollRule(input);
+  return input.returning ? Math.min(ms, LINE_LIVE_POLL_MS) : ms;
+}
+function linePollRule(input: LinePollInput): number {
   const run = input.run;
   if (!run) return input.alertsFast ? LINE_LIVE_POLL_MS : LINE_IDLE_POLL_MS;
   const now = typeof input.serverNow === 'number' && Number.isFinite(input.serverNow) ? input.serverNow : null;
