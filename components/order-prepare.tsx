@@ -19,7 +19,10 @@ const REASONS: PreparedReason[] = ['mancano', 'mezzo', 'cliente', 'altro', 'dopo
 const timeText = (iso: string) => new Intl.DateTimeFormat('it-IT', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Rome' }).format(new Date(iso)).replace(', ', ' alle ');
 
 export function PrepareForm({ order, exitN, lot, product, diff, onDiff, onAll, onAllOtherLot, onSheet, busy }: { order: Order; exitN: number; lot: (id: string) => Lot | undefined; product: (id: string) => Product | undefined; diff: boolean; onDiff: () => void; onAll: () => void;
-  /** «Il magazziniere ha preso un altro lotto»: pronto come da foglio, poi subito «Lotto preso diverso» (simulazioni, 14/12). */
+  /**
+   * «Il magazziniere ha preso un altro lotto»: con una riga sola, pronto come da foglio e subito «Lotto preso diverso»
+   * (simulazioni, 14/12); con più righe si va alle differenze, dove si spuntano le righe giuste (collaudo, 14/12).
+   */
   onAllOtherLot?: () => void;
   onSheet: (lines: { lotId: string; quantity: number; reason?: PreparedReason }[]) => void; busy: boolean }) {
   const open = openOrderLines(order);
@@ -53,6 +56,9 @@ export function PrepareForm({ order, exitN, lot, product, diff, onDiff, onAll, o
   // Cartoni da togliere dalla pedana: righe ridotte con «non sta sul mezzo», «il cliente ne vuole meno» o «altro».
   const offPallet = open.map(l => { const r = rowOf(l.lotId); const q = Number(r?.q); const residual = l.quantity - l.shipped; return { lotId: l.lotId, less: Number.isFinite(q) && q >= 0 && q < residual ? residual - q : 0, reason: r?.reason }; })
     .filter(x => x.less > 0 && (x.reason === 'mezzo' || x.reason === 'cliente' || x.reason === 'altro'));
+  // Più righe: quale lotto è cambiato lo dice la casella di ogni riga, nelle differenze.
+  const [altHint, setAltHint] = useState(false);
+  const otherLot = () => { if (open.length > 1) { setAltHint(true); startDiff(); } else onAllOtherLot?.(); };
   const startDiff = () => { if (check?.status === 'after') setRows(Object.fromEntries(sheetLines.map(l => [l.lotId, { q: String(l.quantity), reason: l.reason ?? '' }]))); onDiff(); };
   if (!diff) return <>
     {changedNotice}
@@ -66,13 +72,14 @@ export function PrepareForm({ order, exitN, lot, product, diff, onDiff, onAll, o
       <button type="button" className="button secondary prepare-big" disabled={busy || !(ready || check?.status === 'after')} onClick={startDiff}><PenLine size={20}/>Ci sono differenze<small>scrivo le quantità</small></button>
     </div>
     {onAllOtherLot && check?.status !== 'after' && <div className="prepare-otherlot">
-      <button type="button" className="button ghost" disabled={busy || !ready} onClick={onAllOtherLot}><Repeat size={18} aria-hidden="true"/>Quantità come da foglio, ma il magazziniere ha preso un altro lotto</button>
-      <p className="form-help">Segna pronto e apre subito «Lotto preso diverso»: nel documento va il lotto caricato davvero.</p>
+      <button type="button" className="button ghost" disabled={busy || !ready} onClick={otherLot}><Repeat size={18} aria-hidden="true"/>Quantità come da foglio, ma il magazziniere ha preso un altro lotto</button>
+      <p className="form-help">{open.length > 1 ? 'Poi spunti le righe con l’altro lotto: dopo il pronto si apre «Lotto preso diverso» per ognuna.' : 'Segna pronto e apre subito «Lotto preso diverso»: nel documento va il lotto caricato davvero.'}</p>
     </div>}
   </>;
   return <>
     {changedNotice}
     <div className="notice"><div><p>Controlla che il foglio dica USCITA {exitN}. Cambia solo le righe diverse dal foglio; su ogni riga ridotta scegli il motivo.</p></div></div>
+    {altHint && <div className="notice amber" role="status"><div><p>Spunta «Il magazziniere ha preso un altro lotto» sulle righe dove l’ha preso: dopo il pronto si apre «Lotto preso diverso» per ognuna, una dopo l’altra.</p></div></div>}
     {produceNotice}
     <div className="prepare-rows">{open.map(l => {
       const t = label(l.lotId); const residual = l.quantity - l.shipped; const r = rowOf(l.lotId); const q = Number(r.q); const reduced = r.q !== '' && Number.isFinite(q) && q < residual;

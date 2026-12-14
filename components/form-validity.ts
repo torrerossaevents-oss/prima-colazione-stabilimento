@@ -5,6 +5,7 @@
  */
 import type { SyntheticEvent } from 'react';
 
+const dmy = (day: string) => day.split('-').reverse().join('/');
 type Field = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
 const isField = (t: EventTarget | null): t is Field => t instanceof HTMLInputElement || t instanceof HTMLSelectElement || t instanceof HTMLTextAreaElement;
 
@@ -18,6 +19,8 @@ export function italianMessage(el: Field): string {
     return 'Compila questo campo.';
   }
   if (el instanceof HTMLInputElement) {
+    // Date in italiano: «La data non può essere dopo il 14/12/2026» (non «Il valore più grande è 2026-12-14»).
+    if (el.type === 'date' && (v.rangeUnderflow || v.rangeOverflow)) return v.rangeOverflow ? `La data non può essere dopo il ${dmy(el.max)}.` : `La data non può essere prima del ${dmy(el.min)}.`;
     if (v.rangeUnderflow) return `Il valore più piccolo è ${el.min}.`;
     if (v.rangeOverflow) return `Il valore più grande è ${el.max}.`;
     if (v.stepMismatch) return 'Scrivi un numero intero.';
@@ -40,8 +43,10 @@ function clear(t: EventTarget | null) {
 export const ITALIAN_VALIDITY = {
   onInvalidCapture: (e: SyntheticEvent<HTMLFormElement>) => {
     const t = e.target; if (!isField(t)) return;
+    // Un messaggio messo apposta dalla pagina (per esempio il formato del numero di TeamSystem) resta, se il browser non ne ha uno suo.
+    const own = t.validity.customError ? t.validationMessage : '';
     t.setCustomValidity('');
-    const text = italianMessage(t); if (text) t.setCustomValidity(text);
+    const text = italianMessage(t) || own; if (text) t.setCustomValidity(text);
   },
   onInputCapture: (e: SyntheticEvent<HTMLFormElement>) => clear(e.target),
   onChangeCapture: (e: SyntheticEvent<HTMLFormElement>) => clear(e.target),

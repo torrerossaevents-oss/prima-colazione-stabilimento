@@ -16,14 +16,16 @@
  */
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { Check, CircleAlert, Download, FileText, X } from 'lucide-react';
-import { DOC_KIND_NAMES, docReference, type Action, type DocKind, type Order, type State, type TsFix } from '../lib/domain';
+import { DOC_KIND_NAMES, docReference, normalizeDocNumber, type Action, type DocKind, type Order, type State, type TsFix } from '../lib/domain';
 import { bollaDrafts, type BollaDraft } from '../lib/bolla';
 import { eveningCheck, EVENING_LISTS, farNumberText, tsState } from '../lib/ts-flow';
 import { BOLSEQ_FORMATO, bolseqBytes, bolseqFile } from '../lib/teamsystem-bolseq';
 import { BOLSEQ_LAST_KEY, bolseqAgainQuestion, bolseqLastText, copiaTutto, ddtCsv, exportFileName, TS_IMPASCII_PROMEMORIA } from '../lib/teamsystem-export';
 import { tsMancanze, type Dove, type Mancanza } from '../lib/ts-mancanze';
 import { CopyButton, MancanzeList, SchedaView } from './ts-scheda-view';
+import { WrongPrevious } from './order-fix';
 import { downloadBytes } from '../lib/catalog-io';
+import { ITALIAN_VALIDITY } from './form-validity';
 
 type Tab = 'passare' | 'sistema' | 'sera' | 'correggere';
 export type TsRequest = { orderIds?: string[]; tab?: 'correggere' };
@@ -74,6 +76,17 @@ function warningsNotInMancanze(draft: BollaDraft, mancanze: Mancanza[], fileText
 
 export type SavedNumber = { text: string; orderId: string };
 
+/** Numero scritto che TeamSystem non dà mai («abc», «0», «-5», «12 a»): si dice subito, prima del riepilogo (collaudo finale, 14/12). */
+export const TS_NUMBER_FORMAT_TEXT = 'Scrivi il numero di TeamSystem, per esempio 128 oppure 128/A.';
+/** Messaggio del campo numero: vuoto se il formato va bene (lo stesso controllo del server, normalizeDocNumber). */
+const numberMessage = (raw: string) => raw.trim() && !normalizeDocNumber(raw) ? TS_NUMBER_FORMAT_TEXT : '';
+/** Prima di andare avanti: il messaggio sul campo, in italiano, come gli altri del modulo. */
+function numberOk(input: HTMLInputElement | null, raw: string): boolean {
+  const text = numberMessage(raw); if (!input) return !text;
+  input.setCustomValidity(text); if (text) { input.reportValidity(); return false; }
+  return true;
+}
+
 /** «Vs. ordine ODA-502 · ordine 90B910BE»: distingue i blocchi dello stesso cliente (simulazione breve, 14/12). */
 export function blockRef(customerRef: { number: string } | undefined, orderIds: string[]): string {
   return [customerRef ? `Vs. ordine ${customerRef.number}` : '', `ordine ${orderIds.map(short).join(', ')}`].filter(Boolean).join(' · ');
@@ -95,7 +108,8 @@ function SaveNumber({ draft, kind, today, docIndex, lock, resend, error, onActio
   const input = useRef<HTMLInputElement>(null);
   const id = `ts-save-${draft.id.replace(/[^A-Za-z0-9-]/g, '')}`;
   const n = number.trim();
-  const summary = `${DOC_KIND_NAMES[kind]} n. ${n} del ${dmy(day)} · ${draft.customer.name} · ${blockRef(draft.customerRef, draft.orderIds)}`;
+  const shownNumber = normalizeDocNumber(n) ?? n;
+  const summary = `${DOC_KIND_NAMES[kind]} n. ${shownNumber} del ${dmy(day)} · ${draft.customer.name} · ${blockRef(draft.customerRef, draft.orderIds)}`;
   const far = n && day ? farNumberText(docIndex, kind, day, n) : '';
   // Decisione di Teo: fattura accompagnatoria per chi ritira, DDT per chi riceve la consegna.
   const proposed: DocKind = draft.delivery === 'ritira' ? 'FA' : 'DDT';
@@ -131,7 +145,7 @@ function SaveNumber({ draft, kind, today, docIndex, lock, resend, error, onActio
     {errorBox}
     <div className="ts-number-actions"><button type="button" className="button primary small" disabled={lock} onClick={() => { void run({ type: 'ts.send', groups: [{ orderIds: draft.orderIds, kind }], manual: true }, `Passaggio rifatto per ${draft.customer.name}: salva il numero nella scheda «In TeamSystem»`); }}>Rifai il passaggio</button></div>
   </div>;
-  return <form className="ts-save" aria-labelledby={id} onSubmit={e => { e.preventDefault(); if (asking) void save(); else if (n && day) setAsking(true); }}>
+  return <form className="ts-save" aria-labelledby={id} {...ITALIAN_VALIDITY} onSubmit={e => { e.preventDefault(); if (asking) void save(); else if (n && day && numberOk(input.current, n)) setAsking(true); }}>
     <div className="ts-save-head">
       <div className="ts-save-title">{heading}<button type="button" className="link-button ts-save-change" disabled={lock} onClick={changeKind}>cambia</button></div>
       <p className="ts-save-kind">{kindNote}</p>
@@ -184,11 +198,14 @@ function WaitingCard({ group, draft, mancanze, today, docIndex, isAdmin, lock, o
   const [number, setNumber] = useState(ts.number ?? '');
   const [day, setDay] = useState(ts.date ?? today);
   const [reason, setReason] = useState('');
+  const [wrong, setWrong] = useState(false);
   const issued = ts.number && ts.date ? docReference({ kind: ts.kind, number: ts.number, date: ts.date }) : '';
+  // Numero diverso da quello salvato: lo sostituisce; il vecchio torna libero solo con «era sbagliato» (collaudo finale, 14/12).
+  const replaces = Boolean(issued && normalizeDocNumber(number) && normalizeDocNumber(number) !== ts.number);
   const id = `ts-wait-${ts.ref.replace(/[^A-Za-z0-9]/g, '')}`;
   async function issue() {
     if (!number.trim() || !day) return;
-    await onAction({ type: 'ts.issue', entries: [{ ref: ts.ref, kind, number: number.trim(), date: day }], source: 'mano' }, `Numero registrato: ${DOC_KIND_NAMES[kind]} ${number.trim()} del ${dmy(day)}`, { keepOpen: true });
+    await onAction({ type: 'ts.issue', entries: [{ ref: ts.ref, kind, number: number.trim(), date: day, ...(replaces && wrong ? { wrongPrevious: true } : {}) }], source: 'mano' }, `Numero registrato: ${DOC_KIND_NAMES[kind]} ${number.trim()} del ${dmy(day)}`, { keepOpen: true });
   }
   async function cancel() {
     if (issued && !reason.trim()) return;
@@ -206,14 +223,15 @@ function WaitingCard({ group, draft, mancanze, today, docIndex, isAdmin, lock, o
       {isAdmin && <button type="button" className="button ghost small" disabled={lock} onClick={() => setMode('annulla')}>Annulla il passaggio</button>}
     </div>}
     {draft && review && <div id={`${id}-scheda`} className="ts-wait-scheda"><MancanzeList items={mancanze} onFix={onFix} canFix={canFix}/><SchedaView draft={draft} idPrefix={`${id}-scheda`} mancanze={mancanze} onFix={onFix} canFix={canFix}/></div>}
-    {mode === 'numero' && <form className="ts-number" onSubmit={e => { e.preventDefault(); void issue(); }}>
+    {mode === 'numero' && <form className="ts-number" {...ITALIAN_VALIDITY} onSubmit={e => { e.preventDefault(); if (numberOk(e.currentTarget.querySelector<HTMLInputElement>('input[name="number"]'), number)) void issue(); }}>
       <div className="segmented two" role="radiogroup" aria-label="Tipo di documento">{(['DDT', 'FA'] as const).map(k => <label key={k} className={kind === k ? 'active' : ''}><input type="radio" name={`${id}-kind`} checked={kind === k} disabled={lock} onChange={() => setKind(k)}/>{DOC_KIND_NAMES[k]}</label>)}</div>
-      <label className="field"><span>Numero di TeamSystem</span><input value={number} onChange={e => setNumber(e.target.value)} required maxLength={20} inputMode="text" autoFocus placeholder="es. 128" disabled={lock}/></label>
+      <label className="field"><span>Numero di TeamSystem</span><input name="number" value={number} onChange={e => setNumber(e.target.value)} required maxLength={20} inputMode="text" autoFocus placeholder="es. 128" disabled={lock}/></label>
       <label className="field"><span>Data del documento</span><input type="date" value={day} max={today} onChange={e => setDay(e.target.value)} required disabled={lock}/></label>
       {number.trim() && day && farNumberText(docIndex, kind, day, number.trim()) && <p className="notice amber ts-save-far" role="status">{farNumberText(docIndex, kind, day, number.trim())}</p>}
+      {replaces && <WrongPrevious previous={issued} checked={wrong} onChange={setWrong}/>}
       <div className="ts-number-actions"><button type="button" className="button ghost small" disabled={lock} onClick={() => setMode('')}>Indietro</button><button type="submit" className="button primary small" disabled={lock || !number.trim() || !day}>{lock ? 'Salvataggio…' : 'Registra il numero'}</button></div>
     </form>}
-    {mode === 'annulla' && <form className="ts-number" onSubmit={e => { e.preventDefault(); void cancel(); }}>
+    {mode === 'annulla' && <form className="ts-number" {...ITALIAN_VALIDITY} onSubmit={e => { e.preventDefault(); void cancel(); }}>
       <label className="field ts-reason"><span>Motivo{issued ? '' : ' (facoltativo)'}</span><textarea rows={2} value={reason} maxLength={300} required={Boolean(issued)} onChange={e => setReason(e.target.value)} disabled={lock}/></label>
       {issued && <p className="form-help">Il {issued} resta in TeamSystem: annullalo lì.</p>}
       <div className="ts-number-actions"><button type="button" className="button ghost small" disabled={lock} onClick={() => setMode('')}>Indietro</button><button type="submit" className="button secondary small" disabled={lock || Boolean(issued && !reason.trim())}>Annulla il passaggio</button></div>

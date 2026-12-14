@@ -44,7 +44,7 @@ import LoadsPanel from './loads-panel';
 import { cachedDayLoads, loadsHeading, openStopsCount } from '../lib/loads-view';
 import { DispatchForm } from './order-dispatch';
 import { FLOW_STEPS, orderFlow, type OrderFlow } from '../lib/order-flow';
-import { tsMancanzeDiOrdine, type Dove } from '../lib/ts-mancanze';
+import { altPending, tsMancanzeDiOrdine, type Dove } from '../lib/ts-mancanze';
 import { ITALIAN_VALIDITY } from './form-validity';
 import { orderLoadDay, stopKeyOf } from '../lib/day-loads';
 import { CustomerRefFields, DocFixFields, EpalFields, FailedFields, FixShippedFields, SwapLotFields, TsIssueFields } from './order-fix';
@@ -666,7 +666,9 @@ export default function StabilimentoApp() {
         if ((FIX_KINDS as readonly string[]).includes(modal.type)) {
             const built = fixAction(modal.type as FixKind, fd, id, state);
             if ('error' in built) { setError(built.error); return; }
-            await act(built.action, built.message);
+            const ok = await act(built.action, built.message);
+            // Più righe spuntate «ha preso un altro lotto»: registrato un cambio, si apre quello della riga dopo (collaudo 14/12).
+            if (ok && built.action.type === 'order.swapLot') { const from = built.action.fromLotId; const next = altPending(state.orders.find(o => o.id === id)).find(l => l.lotId !== from); if (next) openSwap(id, next.lotId); }
             return;
         }
         let action: Action;
@@ -750,9 +752,10 @@ export default function StabilimentoApp() {
                 const order = state.orders.find(o => o.id === id)!;
                 const reason = (lotId: string) => { const r = str('pr-' + lotId); return PREPARED_REASONS.includes(r as PreparedReason) ? r as PreparedReason : undefined; };
                 // Sempre righe esplicite: se l'ordine è cambiato nel frattempo, il server lo dice e niente si salva.
-                const lines = openOrderLines(order).map(l => ({ lotId: l.lotId, quantity: num('pq-' + l.lotId), ...(reason(l.lotId) ? { reason: reason(l.lotId) } : {}), ...(str('pn-' + l.lotId) ? { note: str('pn-' + l.lotId) } : {}) }));
-                // «Il magazziniere ha preso un altro lotto» su una riga pronta: dopo il pronto si apre «Lotto preso diverso».
-                const alt = lines.find(l => l.quantity > 0 && fd.get('alt-' + l.lotId) === 'on');
+                // «Il magazziniere ha preso un altro lotto» (casella per riga): la riga resta «Manca il lotto preso davvero» finché
+                // il suo cambio non è registrato; dopo il pronto si apre «Lotto preso diverso» per la prima, poi per le altre (collaudo 14/12).
+                const lines = openOrderLines(order).map(l => ({ lotId: l.lotId, quantity: num('pq-' + l.lotId), ...(reason(l.lotId) ? { reason: reason(l.lotId) } : {}), ...(str('pn-' + l.lotId) ? { note: str('pn-' + l.lotId) } : {}), ...(fd.get('alt-' + l.lotId) === 'on' ? { altLot: true } : {}) }));
+                const alt = lines.find(l => l.quantity > 0 && l.altLot);
                 if (await sendPrepare(order, lines) && alt) openSwap(order.id, alt.lotId);
                 return;
             }
@@ -809,7 +812,7 @@ export default function StabilimentoApp() {
      * Pronto (sempre con righe esplicite). E1: su un ordine «Aspetta tutto» un pronto che lascia qualcosa (da produrre o
      * righe ridotte) chiede conferma; con il sì il server lo segna «Parte subito quello che c'è».
      */
-    async function sendPrepare(order: State['orders'][number], lines: { lotId: string; quantity: number; reason?: PreparedReason; note?: string }[]) {
+    async function sendPrepare(order: State['orders'][number], lines: { lotId: string; quantity: number; reason?: PreparedReason; note?: string; altLot?: boolean }[]) {
         const open = new Map(openOrderLines(order).map(l => [l.lotId, l.quantity - l.shipped]));
         const partial = orderToProduceTotal(order) > 0 || lines.some(l => l.quantity < (open.get(l.lotId) ?? 0));
         let confirmPartial = false;
@@ -873,11 +876,12 @@ export default function StabilimentoApp() {
             case 'lotto': go('inventory'); setTab('lots'); setStockView('lot'); setLotFilter('all'); setAreaFilter(''); setSearch(dove.lotCode); return;
             // ATP del mezzo (simulazione lunga, 14/12): Configurazione, sul pulsante «Modifica» di quel mezzo.
             case 'atp': go('settings'); setFieldFocus({ view: 'settings', nonce, find: () => [...document.querySelectorAll<HTMLButtonElement>('.veh-actions button')].find(x => x.getAttribute('aria-label') === `Modifica ${dove.vehicleName}`) ?? null }); return;
+            case 'lottoPreso': openSwap(dove.orderId, dove.lotId); return;
             case 'impostazioni': go('settings'); setFieldFocus({ view: 'settings', nonce, find: () => [...document.querySelectorAll<HTMLInputElement>('input[role="switch"]')].find(x => x.closest('label')?.textContent?.includes('Codici dei clienti uguali a TeamSystem')) ?? null }); return;
         }
     }
     /** Chi può andare a sistemare: il laboratorio non apre anagrafica, catalogo e Configurazione (sola lettura della mancanza). */
-    const canFix = (dove: Dove) => dove.kind === 'pedane' ? can('order.pallets') : dove.kind === 'mezzo' ? can('load.plan') : dove.kind === 'lotto' ? true : dove.kind === 'cliente' ? can('customer.add') : dove.kind === 'articolo' ? can('product.add') : isAdmin;
+    const canFix = (dove: Dove) => dove.kind === 'pedane' ? can('order.pallets') : dove.kind === 'mezzo' ? can('load.plan') : dove.kind === 'lotto' ? true : dove.kind === 'lottoPreso' ? can('order.swapLot') : dove.kind === 'cliente' ? can('customer.add') : dove.kind === 'articolo' ? can('product.add') : isAdmin;
     // Il campo compare dopo il cambio di schermata: si cerca per qualche fotogramma, poi si lascia stare (niente errori).
     useEffect(() => {
         if (!fieldFocus || view !== fieldFocus.view) return;
@@ -1050,13 +1054,13 @@ export default function StabilimentoApp() {
  {modal.type === 'returndoc' && modal.id && <ReturnDocFields lots={state.lots.filter(l => l.returnRef && l.returnDoc === modal.id && l.blocked > 0)} product={product} areas={knownAreas(state)}/>}
  {modal.type === 'transfer' && !selectedLot?.returnRef && <div className="form-grid"><Field label="Quantità da spostare"><input name="quantity" type="number" min="1" step="1" required/></Field><Field label="Area di destinazione"><input name="area" list="areas" required/></Field><p className="form-help span-2">Sposta solo quantità non bloccate. Se sposti merce prenotata, la prenotazione va con la merce nella nuova area: resta allo stesso ordine. La prenotazione di un ordine pronto non si sposta: con un ordine pronto lo spostamento della sua merce è rifiutato. Il totale dello stabilimento rimane invariato.</p></div>}
  {modal.type === 'adjust' && <div className="form-grid"><Field label="Variazione di quantità" hint="Numero negativo per ridurre, positivo per aggiungere."><input name="delta" type="number" step="1" required/></Field><Field label="Responsabile della verifica"><input name="responsible" required/></Field><Field label="Motivo della rettifica" wide><textarea name="reason" required placeholder="Spiega il risultato del riconteggio o il motivo del movimento."/></Field><p className="form-help span-2">Se la rettifica toglie merce prenotata, i cartoni mancanti tornano «da produrre» negli ordini non pronti; con un ordine pronto è rifiutata.</p><label className="check-label span-2"><input type="checkbox" required/>Ho verificato la quantità reale e sono autorizzato alla rettifica.</label></div>}
- {modal.type === 'prepare' && selectedOrder && <PrepareForm key={selectedOrder.id} order={selectedOrder} exitN={exitOf(selectedOrder)} lot={id => lotsById.get(id)} product={product} diff={prepareDiff} onDiff={() => setPrepareDiff(true)} busy={busy} onAll={() => { void sendPrepare(selectedOrder, openOrderLines(selectedOrder).map(l => ({ lotId: l.lotId, quantity: l.quantity - l.shipped }))); }} onAllOtherLot={can('order.swapLot') ? () => { const o = selectedOrder; void sendPrepare(o, openOrderLines(o).map(l => ({ lotId: l.lotId, quantity: l.quantity - l.shipped }))).then(ok => { if (ok) openSwap(o.id); }); } : undefined} onSheet={lines => { void sendPrepare(selectedOrder, lines); }}/>}
+ {modal.type === 'prepare' && selectedOrder && <PrepareForm key={selectedOrder.id} order={selectedOrder} exitN={exitOf(selectedOrder)} lot={id => lotsById.get(id)} product={product} diff={prepareDiff} onDiff={() => setPrepareDiff(true)} busy={busy} onAll={() => { void sendPrepare(selectedOrder, openOrderLines(selectedOrder).map(l => ({ lotId: l.lotId, quantity: l.quantity - l.shipped }))); }} onAllOtherLot={can('order.swapLot') ? () => { const o = selectedOrder; const rows = openOrderLines(o); void sendPrepare(o, rows.map(l => ({ lotId: l.lotId, quantity: l.quantity - l.shipped, ...(rows.length === 1 ? { altLot: true } : {}) }))).then(ok => { if (ok) openSwap(o.id, rows[0]?.lotId); }); } : undefined} onSheet={lines => { void sendPrepare(selectedOrder, lines); }}/>}
  {modal.type === 'unprepare' && <><p>La merce della pedana torna al suo posto in cella. L’ordine di <b>{selectedOrder?.customer}</b> torna da preparare; il foglio dell’uscita {selectedOrder ? exitOf(selectedOrder) : ''} resta valido.{selectedOrder && orderToProduceTotal(selectedOrder) > 0 ? ' L’ordine può ricevere merce nuova: se cambia, ristampa il foglio.' : ''}</p>{selectedOrder?.ts?.number && <p className="notice amber">Se il documento è già emesso in TeamSystem e la merce non parte, annullalo lì (non cancellarlo).</p>}<Field label="Motivo"><textarea name="reason" required maxLength={300}/></Field></>}
  {modal.type === 'dispatch' && selectedOrder && <DispatchForm key={selectedOrder.id} order={selectedOrder} state={state} today={today} product={product} lots={id => lotsById.get(id)} isAdmin={isAdmin} startCorrection={modal.mode === 'correzione'} onBlocked={setDispatchBlocked} onIssue={can('ts.issue') ? () => open('tsissue', selectedOrder.id) : undefined}/>}
  {modal.type === 'tsissue' && selectedOrder && <TsIssueFields key={selectedOrder.id} order={selectedOrder} state={state} today={today}/>}
  {modal.type === 'docfix' && selectedOrder && <DocFixFields key={selectedOrder.id} order={selectedOrder} today={today}/>}
  {modal.type === 'failed' && selectedOrder && <FailedFields key={selectedOrder.id} order={selectedOrder}/>}
- {modal.type === 'swaplot' && selectedOrder && <SwapLotFields key={selectedOrder.id} order={selectedOrder} state={state} today={today} product={product} initialFrom={swapFrom}/>}
+ {modal.type === 'swaplot' && selectedOrder && <SwapLotFields key={selectedOrder.id + swapFrom} order={selectedOrder} state={state} today={today} product={product} initialFrom={swapFrom}/>}
  {modal.type === 'fixlot' && selectedOrder && <FixShippedFields key={selectedOrder.id} order={selectedOrder} state={state} product={product}/>}
  {modal.type === 'custref' && selectedOrder && <CustomerRefFields key={selectedOrder.id} order={selectedOrder} today={today}/>}
  {(modal.type === 'epalrese' || modal.type === 'epaladjust') && selectedCustomer && <EpalFields key={selectedCustomer.id + modal.type} kind={modal.type === 'epalrese' ? 'rese' : 'rettifica'} name={selectedCustomer.name} balance={state.epal?.[selectedCustomer.id]}/>}

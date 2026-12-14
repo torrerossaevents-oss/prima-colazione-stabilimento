@@ -3,7 +3,7 @@
  * 14/12/2026: «ogni passo dice cosa manca e porta con un clic dove si sistema»). È un'etichetta calcolata al momento:
  * non blocca niente, non disattiva mai «Copia», non è uno stato nuovo. Calcolo puro.
  */
-import { atpExpiryDay, atpStatus, customerMissing, openOrderLines, type Order, type State } from './domain.ts';
+import { atpExpiryDay, atpStatus, customerMissing, openOrderLines, type Order, type PreparedLine, type State } from './domain.ts';
 import { orderLoadDay, orderVehicle } from './day-loads.ts';
 import { orderPalletsInfo } from './pallet-config.ts';
 
@@ -15,6 +15,8 @@ export type Dove =
   | { kind: 'mezzo'; orderId: string }
   | { kind: 'atp'; vehicleName: string }
   | { kind: 'lotto'; lotCode: string }
+  /** Riga del pronto spuntata «ha preso un altro lotto» senza il cambio registrato: apre «Lotto preso diverso» su quella riga. */
+  | { kind: 'lottoPreso'; orderId: string; lotId: string }
   | { kind: 'impostazioni'; campo: 'tsCustomerCode' };
 
 export type Mancanza = { key: string; testo: string; dove: Dove };
@@ -28,6 +30,14 @@ function lotIdsOf(o: Order): string[] {
 }
 
 const dmy = (day: string) => day.split('-').reverse().join('/');
+
+/**
+ * Righe del pronto spuntate «il magazziniere ha preso un altro lotto» e non ancora cambiate con «Lotto preso diverso»
+ * (collaudo 14/12): finché ce n'è una, lotti e quantità non sono quelli confermati dal magazzino.
+ */
+export function altPending(o: Order | undefined): PreparedLine[] {
+  return o?.status === 'prepared' ? (o.prepared?.lines ?? []).filter(l => l.altLot === true && l.quantity > 0) : [];
+}
 
 type Ctx = { state: State; customers: Map<string, NonNullable<State['customers']>[number]>; lots: Map<string, State['lots'][number]>; products: Map<string, State['products'][number]>; today?: string };
 const ctxOf = (state: State, today?: string): Ctx => ({ state, today, customers: new Map((state.customers ?? []).map(c => [c.id, c])), lots: new Map(state.lots.map(l => [l.id, l])), products: new Map(state.products.map(p => [p.id, p])) });
@@ -60,6 +70,11 @@ function orderMancanze({ state, customers, lots, products, today }: Ctx, o: Orde
     const p = products.get(lot.productId);
     if (p && !p.code.trim()) add({ key: `articolo:${p.id}`, testo: `Manca il codice dell’articolo ${p.name}`, dove: { kind: 'articolo', itemId: p.id, campo: 'code' } });
     if (!lot.expiry) add({ key: `lotto:${lot.code}`, testo: `Manca il TMC del lotto ${lot.code}`, dove: { kind: 'lotto', lotCode: lot.code } });
+  }
+  // Collaudo 14/12: finché il cambio non è registrato, nel documento andrebbe il lotto proposto e non quello caricato.
+  for (const l of altPending(o)) {
+    const lot = lots.get(l.lotId); const p = lot ? products.get(lot.productId) : undefined;
+    add({ key: `lotto-preso:${o.id}:${l.lotId}`, testo: `Manca il lotto preso davvero al posto del lotto ${lot?.code ?? '?'}${p?.code ? ` (${p.code})` : ''}`, dove: { kind: 'lottoPreso', orderId: o.id, lotId: l.lotId } });
   }
 }
 

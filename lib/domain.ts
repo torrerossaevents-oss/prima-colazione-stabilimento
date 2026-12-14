@@ -75,7 +75,8 @@ export type OrderLine = { lotId:string; quantity:number; shipped:number };
 export type PreparedReason='mancano'|'mezzo'|'cliente'|'altro'|'correzione'|'dopo';
 export const PREPARED_REASONS:readonly PreparedReason[]=['mancano','mezzo','cliente','altro','correzione','dopo'];
 export const PREPARED_REASON_NAMES:Record<PreparedReason,string>={mancano:'Mancano in cella',mezzo:'Non sta sul mezzo',cliente:'Il cliente ne vuole meno adesso',altro:'Altro',correzione:'Correzione di una partenza già registrata',dopo:'Arrivata dopo la stampa: parte la prossima volta'};
-export type PreparedLine={lotId:string;quantity:number;open:number;reason?:PreparedReason;note?:string};
+/** altLot: «il magazziniere ha preso un altro lotto», da registrare con order.swapLot (facoltativo, solo true; collaudo 14/12). */
+export type PreparedLine={lotId:string;quantity:number;open:number;reason?:PreparedReason;note?:string;altLot?:true};
 /** Pronto di un'uscita: n è provvisorio (si decide alla partenza, con il riferimento del documento). */
 export type OrderPrepared={n:number;at:string;lines:PreparedLine[];
  /** Pedane contate al pronto (carichi, dal 11/12/2026): resta anche nella copia del pronto del documento. */
@@ -421,7 +422,7 @@ export type Action =
  | {type:'customer.active';customerId:string;active:boolean}
  | {type:'customer.import';file:string;rows:CustomerRowInput[]}
  | {type:'order.create';order:{customer?:string;customerId?:string;delivery?:DeliveryMode;deliveryAddress?:string;deliveryAddressId?:string;destination?:string;date?:string;waitAll?:boolean;customerRef?:{number:string;date?:string};lines:({lotId:string;quantity:number}|{productId:string;quantity:number})[];pallets?:{items:{productId?:string;code?:string;cartons:number}[]}[]}}
- | {type:'order.prepare';orderId:string;lines?:{lotId:string;quantity:number;reason?:PreparedReason;note?:string}[];confirmPartial?:boolean;pallets?:number}
+ | {type:'order.prepare';orderId:string;lines?:{lotId:string;quantity:number;reason?:PreparedReason;note?:string;altLot?:boolean}[];confirmPartial?:boolean;pallets?:number}
  | {type:'order.waitAll';orderId:string;waitAll:boolean}
  | {type:'order.unprepare';orderId:string;reason:string}
  | {type:'order.cancel';orderId:string;reason?:string}
@@ -443,7 +444,7 @@ export type Action =
  | {type:'epal.return';customerId:string;quantity:number;note?:string}
  | {type:'epal.adjust';customerId:string;delta:number;kind:'iniziale'|'rettifica';reason:string;responsible:string}
  | {type:'ts.send';groups:{orderIds:string[];kind:DocKind}[];manual?:boolean}
- | {type:'ts.issue';entries:{ref?:string;orderIds?:string[];kind?:DocKind;number:string;date:string}[];source:'xml'|'mano'}
+ | {type:'ts.issue';entries:{ref?:string;orderIds?:string[];kind?:DocKind;number:string;date:string;wrongPrevious?:boolean}[];source:'xml'|'mano'}
  | {type:'ts.cancel';orderIds:string[];reason?:string}
  | {type:'ts.fixDone';fixId:string;reason:string}
  | {type:'order.failedDelivery';orderId:string;n:number;reason:string;epalBack?:boolean}
@@ -1001,6 +1002,7 @@ function checkPrepared(order:Order,p:OrderPrepared,live:boolean){
   if(l.quantity<l.open&&!PREPARED_REASONS.includes(l.reason as PreparedReason))bad('motivo');
   if(l.reason!==undefined&&!PREPARED_REASONS.includes(l.reason))bad('motivo');
   if(l.note!==undefined&&(typeof l.note!=='string'||l.note.length>300))bad('nota');
+  if(l.altLot!==undefined&&l.altLot!==true)bad('lotto preso');
  }
  if(!p.lines.some(l=>l.quantity>0))bad('vuoto');
  if(live){
@@ -1816,7 +1818,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   let lines:PreparedLine[];
   if(action.lines===undefined)lines=openLines.map(l=>({lotId:l.lotId,quantity:l.quantity-l.shipped,open:l.quantity-l.shipped}));
   else{
-   if(!Array.isArray(action.lines)||action.lines.some(l=>!l||typeof l!=='object'||typeof l.lotId!=='string'))fail('Righe del pronto non valide.');
+   if(!Array.isArray(action.lines)||action.lines.some(l=>!l||typeof l!=='object'||typeof l.lotId!=='string'||(l.altLot!==undefined&&typeof l.altLot!=='boolean')))fail('Righe del pronto non valide.');
    if(new Set(action.lines.map(l=>l.lotId)).size!==action.lines.length)fail('Il pronto contiene lotti duplicati.');
    const openIds=new Set(openLines.map(l=>l.lotId));
    for(const l of action.lines)if(!order.lines.some(row=>row.lotId===l.lotId))fail('Il lotto non appartiene all’ordine.');
@@ -1832,6 +1834,8 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
      if(line.reason==='altro'&&!note)fail(`${name(row.lotId)}: con «Altro» scrivi il motivo.`);
      if(note)line.note=note;
     }
+    // Riga spuntata «ha preso un altro lotto»: resta da cambiare finché order.swapLot non la registra (collaudo 14/12).
+    if(input.altLot===true&&quantity>0)line.altLot=true;
     return line;
    });
    if(!lines.some(l=>l.quantity>0))fail('Nel pronto serve almeno una riga con quantità.');
@@ -2047,10 +2051,10 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   // Documento emesso in TeamSystem: numero e data scritti a mano (source 'xml': ritorno da file, non ancora costruito). Doppioni solo con
   // docIndex e con gli ordini caldi, mai con letture dell'archivio (piano gratuito).
   const invalid='Documenti emessi non validi.';const entries=action.entries as unknown;
-  if(!Array.isArray(entries)||!entries.length||entries.length>200||entries.some(e=>!e||typeof e!=='object'))fail(invalid);
+  if(!Array.isArray(entries)||!entries.length||entries.length>200||entries.some(e=>!e||typeof e!=='object'||((e as {wrongPrevious?:unknown}).wrongPrevious!==undefined&&typeof (e as {wrongPrevious?:unknown}).wrongPrevious!=='boolean')))fail(invalid);
   if(action.source!=='xml'&&action.source!=='mano')fail(invalid);
   const seen=new Set<string>();const lines:string[]=[];
-  for(const e of entries as {ref?:unknown;orderIds?:unknown;kind?:unknown;number?:unknown;date?:unknown}[]){
+  for(const e of entries as {ref?:unknown;orderIds?:unknown;kind?:unknown;number?:unknown;date?:unknown;wrongPrevious?:boolean}[]){
    let orders:Order[]=[];
    if(typeof e.ref==='string'&&e.ref){
     const ref=e.ref;orders=state.orders.filter(o=>activeOrder(o)&&o.ts?.ref===ref);
@@ -2083,10 +2087,12 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
    checkDocNumber(state,kind,day,number,{skipOrders:departed,skipRef:ts.ref,skipIndex:confirm});
    for(const o of orders)o.ts={...o.ts!,kind,number,date:day,issuedAt:now,source:action.source,sig:orderTsSig(o)};
    addDocIndex(state,kind,day,number,today);
-   // Osservatore 14/12: il numero sostituito (di solito scritto male, 1280 invece di 128) torna libero come con ts.cancel e
-   // order.docFix, se nessun altro documento lo usa; altrimenti il numero vero, mesi dopo, sarebbe rifiutato come doppione.
-   if(previous&&!confirm)dropDocIndex(state,previous.kind,previous.date,previous.number);
-   const replaced=previous&&!confirm?` · sostituisce ${docReference(previous)}, che torna libero`:'';
+   // Il numero sostituito torna libero solo se chi scrive conferma «il numero era sbagliato, in TeamSystem non esiste»
+   // (1280 invece di 128; osservatore 14/12) e nessun altro documento lo usa. Altrimenti era un documento vero e resta fra
+   // i numeri usati, così il doppione è rifiutato (collaudo finale 14/12).
+   const wrong=Boolean(previous&&!confirm&&e.wrongPrevious===true);
+   if(wrong)dropDocIndex(state,previous!.kind,previous!.date,previous!.number);
+   const replaced=previous&&!confirm?` · sostituisce ${docReference(previous)}, ${wrong?'scritto sbagliato: torna libero':'che resta fra i numeri usati'}`:'';
    lines.push(`Documento emesso in TeamSystem: ${docReference({kind,number,date:day})} per ${orders[0].customer} (ordini ${orders.map(o=>shortOrderId(o.id)).join(', ')}) · ${action.source==='xml'?'dal file di TeamSystem':'scritto a mano'}${confirm?' · confermato dopo la correzione':''}${replaced}.`);
   }
   detail=lines.join(' ');break;
@@ -2208,7 +2214,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   release(to,quantity-Math.max(0,free(to)));
   const fromLine=order.lines.find(l=>l.lotId===from.id)!;fromLine.quantity-=quantity;if(!fromLine.quantity)order.lines=order.lines.filter(l=>l!==fromLine);
   if(mine)mine.quantity+=quantity;else order.lines.push({lotId:to.id,quantity,shipped:0});
-  ready.quantity-=quantity;ready.open-=quantity;if(!ready.open)p.lines=p.lines.filter(l=>l!==ready);
+  ready.quantity-=quantity;ready.open-=quantity;delete ready.altLot;if(!ready.open)p.lines=p.lines.filter(l=>l!==ready);
   const toReady=p.lines.find(l=>l.lotId===to.id);if(toReady){toReady.quantity+=quantity;toReady.open+=quantity;}else p.lines.push({lotId:to.id,quantity,open:quantity});
   logOrder(order,from,-quantity);logOrder(order,to,quantity);
   detail=`Ordine ${order.customer}: lotto preso diverso nel pronto dell’uscita ${p.n}: ${productOf(to).code} lotto ${to.code} × ${quantity} al posto del lotto ${from.code}. Motivo: ${reason}. Giacenza fisica invariata.${order.ts?.number?' Il documento in TeamSystem va corretto: avvisa l’amministrazione.':''}`;break;

@@ -90,23 +90,30 @@ function CampoRow({ c, prefix, proposta, fix }: { c: SchedaCampo; prefix: string
 /** Nome del campo dentro una frase: minuscolo, ma le sigle restano maiuscole («TMC», «IVA»). */
 const labelOf = (campo: string) => campo === campo.toUpperCase() ? campo : campo.toLowerCase();
 
-function RigheTable({ s }: { s: SchedaSezione }) {
+/** Testo sotto le righe quando il pronto è confermato: solo allora lotti e quantità sono quelli caricati. */
+export const TS_RIGHE_CONFERMATE = 'Lotti e quantità sono quelli confermati dal magazzino con «Segna pronto».';
+/** Al posto di TS_RIGHE_CONFERMATE finché una riga spuntata «ha preso un altro lotto» non ha il cambio registrato (collaudo 14/12). */
+export const TS_RIGHE_LOTTO_DA_CAMBIARE = 'Manca il lotto preso davvero: nelle righe segnate c’è ancora il lotto proposto, non quello caricato. Prima registra «Lotto preso diverso», poi copia.';
+
+/** Righe: tabella sopra i 600 px, una piccola scheda per riga sotto (ogni cella porta il nome della colonna). */
+function RigheTable({ s, daCambiare }: { s: SchedaSezione; daCambiare: Set<string> }) {
   const helps = s.campi.filter(c => c.fonte === 'teamsystem' && c.aiuto);
   const cols = s.campi.map((c, k) => [c, k] as const).filter(([c]) => c.fonte === 'copia').map(([, k]) => k);
   return <>
     <div className="table-scroll"><table className="data-table ts-rows">
       <thead><tr><th className="num">N.</th>{s.campi.map(c => <th key={c.voce} className={c.voce === 'quantita' ? 'num' : undefined}>{c.campo}</th>)}<th><span className="sr-only">Copia la riga</span></th></tr></thead>
-      <tbody>{(s.righe ?? []).map((r, i) => <tr key={r.lotId}>
-        <td className="num">{i + 1}</td>
-        {s.campi.map((c, k) => { const v = r.valori[k]; return <td key={c.voce} className={`ts-col-${c.voce}${c.voce === 'quantita' ? ' num' : ''}`}>
+      <tbody>{(s.righe ?? []).map((r, i) => <tr key={r.lotId} className={daCambiare.has(r.lotId) ? 'ts-row-dacambiare' : undefined}>
+        <td className="num ts-col-n" data-label="Riga">{i + 1}</td>
+        {s.campi.map((c, k) => { const v = r.valori[k]; return <td key={c.voce} className={`ts-col-${c.voce}${c.voce === 'quantita' ? ' num' : ''}`} data-label={c.campo}>
           {c.fonte === 'teamsystem'
             ? <span className="ts-auto-cell">da TeamSystem</span>
-            : <span className="ts-cell">{v || '—'}{c.voce !== 'descrizione' && r.copie[k] ? <CopyButton text={r.copie[k]} label={`${labelOf(c.campo)}, riga ${i + 1}`} className="ts-copy-icon" iconOnly/> : null}</span>}
+            : <span className="ts-cell">{v || '—'}{c.voce !== 'descrizione' && r.copie[k] ? <CopyButton text={r.copie[k]} label={`${labelOf(c.campo)}, riga ${i + 1}`} className="ts-copy-icon" iconOnly/> : null}{c.voce === 'lotto' && daCambiare.has(r.lotId) ? <span className="ts-tag ts-tag-warn">da cambiare</span> : null}</span>}
         </td>; })}
-        <td><CopyButton text={cols.map(k => r.copie[k]).join('\t')} label={`riga ${i + 1}`}>Copia la riga</CopyButton></td>
+        <td className="ts-col-copia"><CopyButton text={cols.map(k => r.copie[k]).join('\t')} label={`riga ${i + 1}`}>Copia la riga</CopyButton></td>
       </tr>)}</tbody>
     </table></div>
-    <p className="ts-row-help ts-rows-help">Lotti e quantità sono quelli confermati dal magazzino con «Segna pronto». Quantità: «Copia» prende solo il numero, nell’unità dell’articolo (CRT, pz, kg): in TeamSystem controlla che l’unità della riga sia la stessa.{helps.length > 0 ? ' ' + helps.map(c => `${c.campo}: ${c.aiuto}.`).join(' ') : ''}</p>
+    {daCambiare.size > 0 && <p className="notice amber ts-rows-dacambiare" role="status"><CircleAlert size={17} aria-hidden="true"/>{TS_RIGHE_LOTTO_DA_CAMBIARE}</p>}
+    <p className="ts-row-help ts-rows-help">{daCambiare.size > 0 ? '' : TS_RIGHE_CONFERMATE + ' '}Quantità: «Copia» prende solo il numero, nell’unità dell’articolo (CRT, pz, kg): in TeamSystem controlla che l’unità della riga sia la stessa.{helps.length > 0 ? ' ' + helps.map(c => `${c.campo}: ${c.aiuto}.`).join(' ') : ''}</p>
   </>;
 }
 
@@ -123,6 +130,7 @@ function RowsList({ campi, s, prefix, fix }: { campi: SchedaCampo[]; s: SchedaSe
 export function SchedaView({ draft, idPrefix, mancanze = [], onFix, canFix }: { draft: BollaDraft; idPrefix: string } & Partial<Fix>) {
   const sezioni = schedaSezioni(draft);
   const fix: Fix = { mancanze, onFix, canFix };
+  const daCambiare = new Set(mancanze.flatMap(m => m.dove.kind === 'lottoPreso' ? [m.dove.lotId] : []));
   return <div className="ts-scheda">{sezioni.map(s => {
     const titleId = `${idPrefix}-${s.sezione}`;
     const auto = s.campi.filter(c => c.fonte === 'teamsystem' && c.aiuto === TS_PROPONE);
@@ -142,7 +150,7 @@ export function SchedaView({ draft, idPrefix, mancanze = [], onFix, canFix }: { 
       </header>
       {auto.length > 0 && <p className="ts-auto">Li riempie TeamSystem dal codice cliente, dai solo un’occhiata: {auto.map(c => c.campo).join(' · ')}</p>}
       {s.sezione === 'righe'
-        ? <RigheTable s={s}/>
+        ? <RigheTable s={s} daCambiare={daCambiare}/>
         : destra.length && sinistra.length
           ? <div className="ts-cols"><RowsList campi={sinistra} s={s} prefix={idPrefix} fix={fix}/><RowsList campi={destra} s={s} prefix={idPrefix} fix={fix}/></div>
           : <RowsList campi={shown} s={s} prefix={idPrefix} fix={fix}/>}

@@ -122,12 +122,12 @@ test('ts.issue: stesso numero sullo stesso riferimento = conferma con l’impron
   assert.deepEqual(s.docIndex!['D|2026'], ['128']);
   s = issue(s, a, '131');
   assert.equal(order(s, a).ts!.number, '131');
-  assert.match(s.audit.at(-1)!.detail, / · sostituisce DDT 128 del 11\/12\/2026, che torna libero\.$/);
-  assert.deepEqual(s.docIndex!['D|2026'], ['131'], 'il numero sostituito (di solito scritto male) torna libero');
-  // Il numero tornato libero si registra su un altro ordine (il vero DDT 128, mesi dopo).
+  assert.match(s.audit.at(-1)!.detail, / · sostituisce DDT 128 del 11\/12\/2026, che resta fra i numeri usati\.$/);
+  assert.deepEqual(s.docIndex!['D|2026'], ['128', '131'], 'senza la conferma «il numero era sbagliato» il 128 era un documento vero');
+  // Il 128 resta usato: su un altro ordine è un doppione (collaudo finale, 14/12). Il caso «scritto sbagliato» che torna
+  // libero è in tests/ts-numero-sostituito.test.ts.
   s = newOrder(s, '8101', [['261204', 2]]); const b = lastOrder(s);
-  s = emitted(s, [b], '128');
-  assert.equal(order(s, b).ts!.number, '128');
+  rejects(() => emitted(s, [b], '128'), /^Il DDT 128 del 2026 è già registrato/);
   check(s);
 });
 

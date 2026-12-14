@@ -13,6 +13,7 @@ import { useState, type ReactNode } from 'react';
 import { availableForLot, DOC_KIND_NAMES, docReference, normalizeDocNumber, orderShipments, type DocKind, type EpalBalance, type Order, type Product, type State } from '../lib/domain';
 import { sameDocumentOrders, tsIssueKind } from '../lib/dispatch-input';
 import { shipmentViews } from '../lib/shipments';
+import { altPending } from '../lib/ts-mancanze';
 
 const n = (v: number) => new Intl.NumberFormat('it-IT').format(v);
 const dmy = (d: string) => d.split('-').reverse().join('/');
@@ -36,6 +37,17 @@ function willBe(kind: DocKind, number: string, date: string): string {
 
 const lotText = (state: State, lotId: string, product: (id: string) => Product | undefined) => { const lot = state.lots.find(l => l.id === lotId); const p = product(lot?.productId ?? ''); return `${p?.code ?? '—'} · lotto ${lot?.code ?? '—'}`; };
 
+/**
+ * Un numero diverso sostituisce quello salvato. Il vecchio torna libero solo con questa casella (collaudo finale, 14/12):
+ * senza, era un documento vero e resta fra i numeri usati.
+ */
+export function WrongPrevious({ previous, checked, onChange }: { previous: string; checked?: boolean; onChange?: (v: boolean) => void }) {
+  return <div className="wrong-previous">
+    <label className="check-label"><input type="checkbox" name="wrongPrevious" value="si" {...(onChange ? { checked: Boolean(checked), onChange: e => onChange(e.target.checked) } : {})}/>Il numero era sbagliato, in TeamSystem non esiste</label>
+    <p className="form-help">Spunta solo se {previous} non esiste in TeamSystem: allora torna libero. Altrimenti resta fra i numeri usati e nessun altro ordine può prenderlo.</p>
+  </div>;
+}
+
 export function TsIssueFields({ order, state, today }: { order: Order; state: State; today: string }) {
   const ts = order.ts;
   const [kind, setKind] = useState<DocKind>(() => tsIssueKind(state, order));
@@ -51,6 +63,7 @@ export function TsIssueFields({ order, state, today }: { order: Order; state: St
       <Field label="Data"><input name="date" type="date" required max={today} value={date} onChange={e => setDate(e.target.value)}/></Field>
     </div>
     <p className="fix-preview" aria-live="polite">{willBe(kind, number, date)}</p>
+    {ts?.number && ts.date && normalizeDocNumber(number) && normalizeDocNumber(number) !== ts.number && <WrongPrevious previous={docReference({ kind: ts.kind, number: ts.number, date: ts.date })}/>}
     {others.length > 0 && <p className="form-help">Vale anche per {others.map(o => `${o.customer} (ordine ${o.id.slice(0, 8).toUpperCase()})`).join(', ')}: stesso documento.</p>}
     <p className="form-help">Scrivilo solo dopo averlo emesso in TeamSystem: è la riserva quando il file non si usa.</p>
   </>;
@@ -87,8 +100,12 @@ export function SwapLotFields({ order, state, today, product, initialFrom }: { o
   const choices = state.lots.filter(l => fromLot && l.productId === fromLot.productId && l.id !== from && !(l.expiry && l.expiry < today) && l.quantity - l.blocked > 0)
     .sort((a, b) => (a.expiry || '9999').localeCompare(b.expiry || '9999') || a.code.localeCompare(b.code));
   const max = ready.find(l => l.lotId === from)?.quantity ?? 0;
+  // Righe spuntate «ha preso un altro lotto» ancora da cambiare: si dice quante restano (collaudo 14/12).
+  const pending = altPending(order);
+  const others = pending.filter(l => l.lotId !== from).length;
   return <>
     <p className="fix-head">{order.customer} · pronto dell’uscita {order.prepared?.n ?? '—'}</p>
+    {pending.length > 0 && <p className="notice amber dispatch-note swap-pending" role="status">{others === 0 ? 'Ultima riga spuntata «ha preso un altro lotto».' : `Dopo questa restano ${n(others)} ${others === 1 ? 'riga spuntata' : 'righe spuntate'} «ha preso un altro lotto»: si aprono una dopo l’altra.`} Finché non le registri, la scheda per TeamSystem dice «Manca il lotto preso davvero».</p>}
     <div className="form-grid">
       <Field label="Lotto scritto nel pronto" wide><select name="fromLotId" required value={from} onChange={e => setFrom(e.target.value)}>{ready.map(l => <option key={l.lotId} value={l.lotId}>{lotText(state, l.lotId, product)} · {n(l.quantity)} {product(state.lots.find(x => x.id === l.lotId)?.productId ?? '')?.unit}</option>)}</select></Field>
       <Field label="Lotto preso davvero" wide>{choices.length ? <select name="toLotId" required key={from}>{choices.map(l => <option key={l.id} value={l.id}>L {l.code} · TMC {l.expiry ? dmy(l.expiry) : '—'} · {l.area} · {n(Math.max(0, availableForLot(state, l.id, today)))} liberi</option>)}</select> : <p className="form-help">Nessun altro lotto valido di questo articolo in magazzino.</p>}</Field>
