@@ -17,17 +17,20 @@
  * Mai i sistemi veri (C11): la guardia (bridge/tests/helpers/guardia.mjs) ferma e segna ogni avvio di powershell.exe e ogni
  * collegamento a una porta 9100; l'ultima prova del file fallisce se ce n'è stato anche uno solo.
  */
-import test, { after } from 'node:test';
+import test, { after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { connect } from 'node:net';
 import { installaGuardia } from '../bridge/tests/helpers/guardia.mjs';
-import { montaCatena, scenarioCompleto, testoSenzaOre, VUOTO, LOTTO_PROVA, SCADENZA_PROVA, OPERATORE_PROVA, type Catena } from './helpers/catena-ultima.ts';
+import { montaCatena, scenarioCompleto, testoSenzaOre, raccoltaRapporto, VUOTO, LOTTO_PROVA, SCADENZA_PROVA, OPERATORE_PROVA, type Catena } from './helpers/catena-ultima.ts';
 import { RISPOSTE } from '../bridge/tests/helpers/zebra-finta.mjs';
 import type { Action, Session } from '../lib/domain.ts';
 import { LAST_LABEL_TEXTS } from '../lib/last-label.ts';
+import { righe, eseguiRiga, nomeRiga, LATENZE_MS } from './helpers/varianti-ultima.ts';
 
 const guardia = installaGuardia();
+// Nome della prova in corso per la raccolta del rapporto (npm run sim:ultima-etichetta); in npm test la raccolta è spenta.
+beforeEach(t => { raccoltaRapporto.nome = (t as unknown as { fullName?: string }).fullName ?? t.name; });
 after(() => {
   assert.deepEqual(guardia.violazioni.map(v => v.cosa), [], 'C11: nessun powershell.exe e nessun collegamento a una porta 9100');
   guardia.rimuovi();
@@ -49,7 +52,7 @@ test('i file della simulazione (Zebra finta, applicatore finto, guardia, registr
   assert.ok(block, 'elenco FILES trovato');
   const files = [...block[1].matchAll(/"([^"]+)"/g)].map(m => m[1]);
   assert.ok(files.length > 40 && files.includes('bridge/core/sim-harness.mjs') && files.includes('bridge/core/halt.mjs'), 'elenco letto davvero');
-  const mine = ['bridge/tests/helpers/zebra-finta.mjs', 'bridge/tests/helpers/applicatore-finto.mjs', 'bridge/tests/helpers/guardia.mjs', 'bridge/tests/helpers/registro-sim.mjs', 'bridge/tests/zebra-finta.test.mjs', 'tests/helpers/catena-ultima.ts', 'tests/ultima-etichetta-sim.test.ts'];
+  const mine = ['bridge/tests/helpers/zebra-finta.mjs', 'bridge/tests/helpers/applicatore-finto.mjs', 'bridge/tests/helpers/guardia.mjs', 'bridge/tests/helpers/registro-sim.mjs', 'bridge/tests/zebra-finta.test.mjs', 'tests/helpers/catena-ultima.ts', 'tests/helpers/varianti-ultima.ts', 'tests/ultima-etichetta-sim.test.ts', 'scripts/sim-ultima-etichetta.ts'];
   for (const f of mine) {
     await readFile(new URL(`../${f}`, import.meta.url)); // il file esiste
     assert.equal(files.includes(f), false, `${f} fuori da FILES`);
@@ -58,7 +61,7 @@ test('i file della simulazione (Zebra finta, applicatore finto, guardia, registr
   // Nessun file del pacchetto carica o cita i file della simulazione: il servizio vero non li può caricare.
   for (const f of files) {
     const text = await readFile(new URL(`../${f}`, import.meta.url), 'latin1');
-    assert.doesNotMatch(text, /zebra-finta|applicatore-finto|guardia\.mjs|registro-sim|catena-ultima|tests\/helpers/, `${f} non cita i file della simulazione`);
+    assert.doesNotMatch(text, /zebra-finta|applicatore-finto|guardia\.mjs|registro-sim|catena-ultima|varianti-ultima|sim-ultima-etichetta|tests\/helpers/, `${f} non cita i file della simulazione`);
   }
 });
 
@@ -886,6 +889,52 @@ test('Zebra spenta e riaccesa durante la pausa (N8): niente pausa né memoria; B
   c.cartoni(3, 'PROVA-B');
   await c.tick();
   assert.deepEqual(c.applicatore.totali()['PROVA-B'], { cartoni: 3, nessuna: 0, conEtichetta: { 'PROVA-B': 3 } });
+});
+
+test('C12: conteggio identico con e senza la funzione (stessi cartoni simulati, stessi numeri nel gestionale)', async t => {
+  const conteggi: Record<string, number>[] = [];
+  for (const chiave of [true, false]) {
+    const c = await montaCatena({ chiave });
+    t.after(() => c.close());
+    const { toccata } = await scenarioCompleto(c);
+    assert.equal(toccata.status === 200, chiave, chiave ? 'tocco accettato' : 'tocco rifiutato senza la funzione');
+    await c.chiudi();
+    conteggi.push(Object.fromEntries((await c.stato()).sessions.map(s => [s.productCode, s.cartons])));
+  }
+  assert.deepEqual(conteggi[0], { 'PROVA-A': 13, 'PROVA-B': 5 });
+  assert.deepEqual(conteggi[1], conteggi[0]);
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// TABELLA DELLE VARIANTI (brief, parte 3): tutte le righe, in npm test (circa 6 s). Ogni riga controlla l'esito ATTESO scritto
+// in tests/helpers/varianti-ultima.ts, non la riuscita: le righe che falliscono restano e si contano nel rapporto.
+// ---------------------------------------------------------------------------------------------------------------------
+test('tabella delle varianti: ristampaInPausa × applicatore × tocco × latenza 1/5/14 s, più le righe in più; esito = atteso', async t => {
+  const tutte = righe();
+  assert.equal(tutte.filter(r => r.gruppo === 'varianti').length, 2 * 2 * 2 * LATENZE_MS.length, '24 combinazioni');
+  assert.ok(tutte.every(r => r.atteso && r.atteso !== '?'), 'un esito atteso per ogni riga');
+  for (const r of tutte) {
+    await t.test(`${r.id} · ${nomeRiga(r)}`, async () => {
+      const x = await eseguiRiga(r);
+      assert.equal(x.esito, r.atteso);
+      assert.deepEqual(x.vietati, [], 'C4: nessun comando vietato in nessuna riga');
+      const cartoniA = x.cartoni.filter(k => k.prodotto === 'PROVA-A' || k.prodotto.startsWith('vuoto')).length;
+      assert.equal(x.contati['PROVA-A'], cartoniA, 'C12: il gestionale ha i cartoni passati dalle fotocellule durante A');
+      assert.equal(x.ppDopoS === null || x.ppDopoS === r.latenzaMs / 1000, true, '~PP alla latenza della riga');
+      if (r.id === 'P1' || r.id === 'P2') assert.match(x.esito, /^FALLISCE: Zebra ferma, E2 /);
+      if (r.id === 'P2') assert.match(x.esito, / 6\d s dopo l'avvio/, 'E2 dopo 60 s di RIFIUTATA');
+      if (r.id === 'P6') {
+        assert.equal(x.paginaDopoB.kind, 'S4');
+        assert.match(x.paginaDopoB.testo ?? '', /controlla che la spia PAUSE sia spenta/);
+        assert.equal(x.testiPagina.some(testo => /ripartit/i.test(testo)), false, 'mai «ripartita»');
+      }
+      if (r.id === 'P7') {
+        assert.equal(x.categoria === 'ETICHETTA SBAGLIATA', false, 'mai ETICHETTA SBAGLIATA');
+        assert.ok(x.cartoni.some(k => k.prodotto === 'PROVA-B' && !k.etichetta), 'ETICHETTA MANCANTE sui cartoni di B');
+        assert.equal(x.ppDopoS, null, '~PP mai arrivato');
+      }
+    });
+  }
 });
 
 test.todo('«Rimanda etichetta» rifiutata durante lo stop («Prima annulla «Ultima etichetta»»): G3-3 non è su questo ramo (decisione 10), si aggiunge al ribasamento');

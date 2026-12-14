@@ -81,6 +81,13 @@ export type StatoPagina = { alert: LastLabelAlert | null; pulsante: boolean; sta
 /** Testo della pagina senza le ore vere (S2, S3, S4 le contengono): il rapporto resta riproducibile. */
 export const testoSenzaOre = (text: string) => text.replace(/\b\d{2}:\d{2}\b/g, 'hh:mm').replace(/\b\d{2}\/\d{2}\b/g, 'gg/mm');
 
+/**
+ * Raccolta per il rapporto (npm run sim:ultima-etichetta): lo script la accende e fa girare il file di prova nello stesso
+ * processo; ogni catena montata resta qui con il nome della prova che la monta (registro, Zebra finta, applicatore), così il
+ * rapporto mostra la tabella di ogni caso difficile senza rifarlo. Spenta in npm test.
+ */
+export const raccoltaRapporto: { attiva: boolean; nome: string; catene: { nome: string; catena: Catena }[] } = { attiva: false, nome: '', catene: [] };
+
 export async function montaCatena(opzioni: OpzioniCatena = {}) {
   const { valori = {}, ritardoMs = 0, chiave = true, heartbeatMs = 1000, prodotti = ['PROVA-A', 'PROVA-B', 'PROVA-C'], letturaMs = 1000 } = opzioni;
   const t: TestDb = await sqliteDb(); setEnv(t.db);
@@ -255,7 +262,9 @@ export async function montaCatena(opzioni: OpzioniCatena = {}) {
     nonArrivato: zebra.nonArrivato.map(n => `${n.cosa}: ${n.perche}`), ristampe: { ...zebra.ristampe },
     serviceRequired: zebra.serviceRequired.length, totali: app.totali(), passi: [...passi],
   });
-  return { t, sim, zebra, applicatore: app, registro, rete, origin, token: created.token, line: created.device.line, passi, post, postRaw, postOk, read, scadi, logPonte, stato, live, pagina, guardaPagina, avvia, tocco, chiudi, tick, cicli, cartoni, settle, halt, riassunto, close };
+  const catena = { t, sim, zebra, applicatore: app, registro, rete, origin, token: created.token, line: created.device.line, passi, post, postRaw, postOk, read, scadi, logPonte, stato, live, pagina, guardaPagina, avvia, tocco, chiudi, tick, cicli, cartoni, settle, halt, riassunto, close };
+  if (raccoltaRapporto.attiva) raccoltaRapporto.catene.push({ nome: raccoltaRapporto.nome, catena });
+  return catena;
 }
 export type Catena = Awaited<ReturnType<typeof montaCatena>>;
 
@@ -276,6 +285,27 @@ export type OpzioniScenario = {
    * cartone di A è passato dalle fotocellule ma non è ancora all'applicatore (serve ritardoMs > 0 nella catena).
    */
   tocco?: 'dopo' | 'mentre-arriva';
+  /**
+   * Cartoni «vuoti» a orario fisso dopo il tocco (tabella delle varianti): passano dalle fotocellule a tocco + k × vuotiOgniMs
+   * (k = 1…vuoti), qualunque sia la latenza; il ponte legge a tocco + latenzaMs. Così è la latenza a decidere quanti cartoni
+   * arrivano all'applicatore prima del ~PP. Senza questa opzione: vuotiDuranteLatenza, poi gli altri dopo S2 (scenario di base).
+   */
+  vuotiOgniMs?: number;
+  /** Momenti in cui una riga della tabella delle varianti cambia qualcosa (Zebra, ponte, coda), sulla stessa catena. */
+  primaDelTocco?: (c: Catena, a: Session) => Promise<void> | void;
+  /** Subito dopo la lettura del ponte che porta lo stop (prima del ciclo dopo): per esempio il riavvio a metà del ~PP. */
+  allaLettura?: (c: Catena) => Promise<void> | void;
+  /** Dopo S2 (Zebra in pausa): per esempio lo spegnimento della Zebra (N8). */
+  inPausa?: (c: Catena) => Promise<void> | void;
+  /** Prima dell'avvio di B (per esempio una risposta preparata della Zebra finta per l'etichetta di B). */
+  primaDiB?: (c: Catena) => Promise<void> | void;
+  /** Subito dopo l'avvio di B, prima dei cicli del ponte. */
+  dopoAvvioB?: (c: Catena, b: Session) => Promise<void> | void;
+  /**
+   * Dopo l'avvio di B il ponte gira finché «Ultima etichetta» non ha un esito (ripresa, ripresa-mancata…), al massimo
+   * questo tempo simulato: serve alle righe con i 60 s di tentativi della ripresa (N13).
+   */
+  attesaRipresaMaxMs?: number;
 };
 
 /**
@@ -286,8 +316,11 @@ export type OpzioniScenario = {
  * 9. 5 cartoni di B. Restituisce una fotografia per passo; le verifiche le fa chi chiama (prova o rapporto).
  */
 export async function scenarioCompleto(c: Catena, o: OpzioniScenario = {}) {
-  const { cartoniA = 10, vuoti = 3, cartoniB = 5, latenzaMs = 1_000, vuotiDuranteLatenza = 0, intervalloMs = 2_000, tocco = 'dopo' } = o;
+  const { cartoniA = 10, vuoti = 3, cartoniB = 5, latenzaMs = 1_000, vuotiDuranteLatenza = 0, intervalloMs = 2_000, tocco = 'dopo', vuotiOgniMs, attesaRipresaMaxMs = 75_000 } = o;
   if (latenzaMs < 1_000) throw new Error('scenario: latenza almeno 1 s (una lettura del ponte simulato)');
+  if (!(vuotiDuranteLatenza >= 0 && vuotiDuranteLatenza <= vuoti)) throw new Error('scenario: vuotiDuranteLatenza fra 0 e vuoti');
+  if (vuotiOgniMs === undefined && vuotiDuranteLatenza * intervalloMs >= latenzaMs) throw new Error('scenario: i cartoni durante la latenza devono passare prima della lettura del ponte');
+  if (vuotiOgniMs !== undefined && !(vuotiOgniMs > 0)) throw new Error('scenario: vuotiOgniMs maggiore di zero');
   // Dopo un gruppo di cartoni si aspetta che arrivino tutti all'applicatore (ritardo fotocellule → applicatore).
   const pausa = 1_000 + c.applicatore.ritardoMs;
   const fasi: Record<string, Fase> = {};
@@ -297,31 +330,63 @@ export async function scenarioCompleto(c: Catena, o: OpzioniScenario = {}) {
     return p;
   };
   // 1. Ponte nuovo acceso: prima lettura del PLC e primo heartbeat con la capability.
-  c.registro.passo(`Ponte nuovo acceso: stampa automatica, chiave printer.lastLabelStop accesa, pulsante acceso in Configurazione; ritardo fotocellule → applicatore ${c.applicatore.ritardoMs / 1000} s, tocco «${tocco}», latenza ${latenzaMs / 1000} s`);
+  c.registro.passo(`Ponte nuovo acceso: stampa automatica, chiave printer.lastLabelStop accesa, pulsante acceso in Configurazione; ritardo fotocellule → applicatore ${String(c.applicatore.ritardoMs / 1000).replace('.', ',')} s, tocco «${tocco}», latenza ${latenzaMs / 1000} s`);
   await c.cicli(2);
   await fase('pronto', 'nessuna lavorazione aperta');
   // 2. Avvio di A: l'etichetta di A va alla Zebra finta, poi 10 cartoni.
   const a = await c.avvia('PROVA-A', '1/A');
   await c.cicli(2);
-  c.cartoni(cartoniA, 'PROVA-A');
   if (tocco === 'dopo') {
+    c.cartoni(cartoniA, 'PROVA-A');
     await c.tick(pausa);
+    await o.primaDelTocco?.(c, a);
     await fase('A', 'lavorazione di PROVA-A, ultimo cartone etichettato');
   } else {
+    // L'ultimo cartone di A passa dalle fotocellule e il tocco arriva subito, prima che il cartone sia all'applicatore.
     if (!(c.applicatore.ritardoMs > 0)) throw new Error('scenario: «mentre-arriva» vuole un ritardo fotocellule → applicatore');
+    c.cartoni(cartoniA - 1, 'PROVA-A');
+    await c.tick(pausa);
+    await o.primaDelTocco?.(c, a);
+    c.cartoni(1, 'PROVA-A');
     await fase('A', 'lavorazione di PROVA-A, ultimo cartone tra fotocellule e applicatore');
   }
   // 3. «Ultima etichetta» dopo l'ultimo cartone, con conferma.
   const toccata = await c.tocco(a.id);
   await fase('S1', 'subito dopo il tocco');
-  // 4. Latenza, poi la lettura del ponte: ~PP.
   const start = c.sim.clock.t;
-  for (let i = 0; i < vuotiDuranteLatenza; i++) { c.sim.advance(intervalloMs); c.cartoni(1, VUOTO); }
-  await c.tick(Math.max(0, start + latenzaMs - c.sim.clock.t));
-  await c.tick();
-  await fase('S2', 'lavorazione di PROVA-A dopo la lettura del ponte');
-  // 5. Cartoni «vuoti» (ritardo o cartone dimenticato): nessuno deve ricevere l'etichetta di A.
-  c.cartoni(vuoti - vuotiDuranteLatenza, VUOTO);
+  if (vuotiOgniMs === undefined) {
+    // 4. Latenza, poi la lettura del ponte: ~PP.
+    for (let i = 0; i < vuotiDuranteLatenza; i++) { c.sim.advance(intervalloMs); c.cartoni(1, VUOTO); }
+    await c.tick(Math.max(0, start + latenzaMs - c.sim.clock.t));
+    await o.allaLettura?.(c);
+    await c.tick();
+    await fase('S2', 'lavorazione di PROVA-A dopo la lettura del ponte');
+    await o.inPausa?.(c);
+    // 5. Cartoni «vuoti» (ritardo o cartone dimenticato): nessuno deve ricevere l'etichetta di A.
+    c.cartoni(vuoti - vuotiDuranteLatenza, VUOTO);
+  } else {
+    // 4-5. Cartoni vuoti a orario fisso dopo il tocco e lettura del ponte a tocco + latenza: prima della lettura il ponte non
+    // gira (è la latenza: lettura ogni 10 s, PowerShell, coda), dopo gira come sempre. A parità di ora passa prima il cartone.
+    const eventi = [
+      ...Array.from({ length: vuoti }, (_, k) => ({ at: start + (k + 1) * vuotiOgniMs, lettura: false })),
+      { at: start + latenzaMs, lettura: true },
+    ].sort((x, y) => x.at - y.at || Number(x.lettura) - Number(y.lettura));
+    let letto = false;
+    for (const e of eventi) {
+      const dt = Math.max(0, e.at - c.sim.clock.t);
+      if (!e.lettura) {
+        if (letto) await c.tick(dt); else c.sim.advance(dt);
+        c.cartoni(1, VUOTO);
+        continue;
+      }
+      await c.tick(dt);
+      letto = true;
+      await o.allaLettura?.(c);
+      await c.tick();
+      await fase('S2', 'lavorazione di PROVA-A dopo la lettura del ponte');
+      await o.inPausa?.(c);
+    }
+  }
   await c.tick(pausa);
   await fase('vuoti', 'dopo i cartoni vuoti');
   // 6. CHIUDI dal pulsante del LOGO! simulato.
@@ -330,9 +395,13 @@ export async function scenarioCompleto(c: Catena, o: OpzioniScenario = {}) {
   await c.tick();
   await fase('S3', 'schermata di avvio');
   // 8. Avvio di B: etichetta di B alla Zebra in pausa, poi ~PS.
+  await o.primaDiB?.(c);
   const b = await c.avvia('PROVA-B', '2/B');
+  await o.dopoAvvioB?.(c, b);
   await c.tick();
   await c.tick();
+  // Ripresa con i tentativi (fino a 60 s di RIFIUTATA): il ponte gira finché lo stop non ha un esito.
+  for (let atteso = 0; atteso < attesaRipresaMaxMs && ['in-corso', 'in-pausa', 'incerta'].includes(c.halt()?.state ?? '') && !c.zebra.trattenuta; atteso += 1_000) await c.tick();
   await fase('S4', 'lavorazione di PROVA-B');
   // 9. Cartoni di B.
   c.cartoni(cartoniB, 'PROVA-B');
