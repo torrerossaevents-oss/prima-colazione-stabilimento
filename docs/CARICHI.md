@@ -138,6 +138,7 @@ Per sapere in pochi minuti chi ha ricevuto il lotto X. Sola lettura: non cambia 
 - **Simulazione:** scegliendo «Simulazione» la stampa porta la fascia «SIMULAZIONE – NON È UN RICHIAMO · inizio 16:30 · fine 16:42» (inizio = apertura del richiamo, fine = stampa). Una volta all'anno: simulazione con il cronometro, dalla domanda alla stampa al massimo 5 minuti.
 - **CSV:** «Scarica CSV» (punto e virgola, per Excel): una riga per voce con la sezione, nome `prima-colazione-richiamo-<lotto>-<AAAA-MM-GG>.csv`. In «Simulazione» il nome diventa `prima-colazione-richiamo-SIMULAZIONE-<lotto>-<AAAA-MM-GG>.csv` e la prima riga è «SIMULAZIONE – NON È UN RICHIAMO · inizio … · fine …» (fine = scaricamento). Contiene dati dei clienti: resta sul PC dell'ufficio.
 - **Chi:** amministrazione e laboratorio.
+- **Ricerca per articolo (server, dal 14/12/2026; la schermata arriva dopo):** senza lotto e con l'articolo, la stessa lettura dà le vendite di un periodo (di base 3 mesi fino a oggi, al massimo un anno), con la data del documento e il numero sempre con l'anno e la data («DDT 812/2026 del 14/12/2026»), cliente, quantità, cartoni e mezzo; più lavorazioni, entrate, resi e il riepilogo «a chi e quanto». Si può filtrare per cliente. Legge anche gli ordini archiviati, ma solo quelli del periodo: un ordine chiuso più di 62 giorni dopo la fine del periodo non c'è, e per quelle uscite si controlla TeamSystem. Mostra le ultime 500 righe; i totali contano tutto (`tests/trace-search.test.ts`, `tests/trace-api.test.ts`).
 
 ### 6. Stampe del carico
 
