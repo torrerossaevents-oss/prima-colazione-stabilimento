@@ -8,11 +8,20 @@
  * collegamenti ESM già importati (per esempio `import { execFile } from 'node:child_process'` di core/printer.mjs): la prova
  * di controllo chiama powershellSender e deve trovare la guardia. I collegamenti di rete passano tutti da
  * net.Socket.prototype.connect (anche fetch e http).
+ *
+ * Si guarda la riga intera, programma più argomenti: così si ferma anche PowerShell avviato da una shell
+ * (spawn('powershell.exe …', { shell: true })) o da un altro programma (execFile('cmd.exe', ['/c', 'powershell.exe', …])).
+ *
+ * UNA SOLA guardia per processo (su globalThis): lo script del rapporto e il file di prova che importa ricevono la stessa,
+ * con lo stesso elenco `violazioni`. Due guardie una sopra l'altra non andrebbero: quella installata per ultima ferma per prima
+ * e l'altra non vedrebbe mai niente. rimuovi() toglie la guardia solo quando l'ha rimossa ognuno di quelli che l'hanno chiesta.
  */
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 
 const require = createRequire(import.meta.url);
-const POWERSHELL = /(^|[\\/])(powershell|pwsh)(\.exe)?$/i;
+/** PowerShell come parola di una riga di comando (anche con percorso o fra virgolette). */
+const POWERSHELL_IN_RIGA = /(^|[\s\\/"'=&|;(])(powershell|pwsh)(\.exe)?(?=$|[\s"'&|;)])/i;
+const CHIAVE = Symbol.for('prima-colazione.g4-4.guardia');
 const PORTA_ZEBRA = 9100;
 
 /** Porta di una chiamata a Socket.prototype.connect: (port, host), (options) o ([options, cb]) normalizzati da node:net. */
@@ -23,7 +32,15 @@ function portOf(args) {
   return Number(first);
 }
 
+/** Riga intera di una chiamata a node:child_process: programma più argomenti (se il secondo argomento è un elenco). */
+function rigaDi(command, rest) {
+  const args = Array.isArray(rest[0]) ? rest[0] : [];
+  return [command, ...args].map(a => String(a ?? '').trim()).join(' ');
+}
+
 export function installaGuardia() {
+  const gia = globalThis[CHIAVE];
+  if (gia) { gia.utenti++; return gia.api; }
   const cp = require('node:child_process');
   const net = require('node:net');
   const violazioni = [];
@@ -33,10 +50,9 @@ export function installaGuardia() {
     const orig = cp[name];
     originali[name] = orig;
     cp[name] = function guarded(command, ...rest) {
-      const line = String(command ?? '').trim();
-      // execFile, spawn, fork: il primo argomento è il programma; exec ed execSync: una riga di comando intera.
-      const shell = name === 'exec' || name === 'execSync';
-      if (POWERSHELL.test(line) || (shell && /(^|[\s\\/"'])(powershell|pwsh)(\.exe)?(\s|"|'|$)/i.test(line))) ferma(`${name}('${line}')`);
+      // execFile, spawn, fork: programma ed elenco di argomenti; exec ed execSync: una riga di comando intera. Si guarda tutto.
+      const line = rigaDi(command, rest);
+      if (POWERSHELL_IN_RIGA.test(line)) ferma(POWERSHELL_IN_RIGA.test(String(command ?? '')) ? `${name}('${String(command).trim()}')` : `${name}('${line}')`);
       return orig.call(this, command, ...rest);
     };
   }
@@ -46,14 +62,21 @@ export function installaGuardia() {
     return connect.apply(this, args);
   };
   syncBuiltinESMExports();
-  return {
+  const stato = { utenti: 1, api: null };
+  stato.api = {
     violazioni,
     /** Toglie dall'elenco le violazioni provocate apposta da una prova di controllo (le ultime n). */
     dimentica(n) { violazioni.splice(violazioni.length - n, n); },
+    /** Toglie la guardia quando l'ultimo che l'ha installata la rimuove (l'elenco `violazioni` resta leggibile). */
     rimuovi() {
+      if (stato.utenti === 0) return;
+      if (--stato.utenti > 0) return;
       for (const [name, fn] of Object.entries(originali)) cp[name] = fn;
       net.Socket.prototype.connect = connect;
       syncBuiltinESMExports();
+      delete globalThis[CHIAVE];
     },
   };
+  globalThis[CHIAVE] = stato;
+  return stato.api;
 }

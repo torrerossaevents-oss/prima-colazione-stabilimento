@@ -192,7 +192,7 @@ async function dopoBC(c: Catena) {
 
 /** Esiti attesi delle righe in più (stessa frase di esitoDi). */
 const ATTESI_IN_PIU: Record<string, string> = {
-  P1: "FALLISCE: Zebra ferma, E2 (etichetta-non-partita) 1 s dopo l'avvio di PROVA-B (ETICHETTA MANCANTE su tutti i 5 cartoni di PROVA-B)",
+  P1: "FALLISCE: Zebra ferma, E2 (etichetta-non-partita) 16 s dopo l'avvio di PROVA-B (ETICHETTA MANCANTE su tutti i 5 cartoni di PROVA-B)",
   P2: "FALLISCE: Zebra ferma, E2 (etichetta-non-partita) 61 s dopo l'avvio di PROVA-B (ETICHETTA MANCANTE su tutti i 5 cartoni di PROVA-B)",
   P3: "RIUSCITA",
   P4: "RIUSCITA",

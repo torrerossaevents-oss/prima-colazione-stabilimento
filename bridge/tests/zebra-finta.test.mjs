@@ -142,8 +142,11 @@ test('codaVersoZebraInPausa = resta (N6): etichetta e ~PS verso la Zebra in paus
   const b = banco({ valori: { codaVersoZebraInPausa: 'resta' } });
   try {
     await b.invia('PROVA-A'); await b.comando('Pausa');
+    const t0 = b.clock.t;
     assert.deepEqual(await b.invia('PROVA-B'), RISPOSTE.NON_RAGGIUNGIBILE);
-    assert.deepEqual(await b.comando('Ripresa'), RISPOSTE.NON_RAGGIUNGIBILE);
+    assert.equal(b.clock.t - t0, 15_000, 'la risposta arriva dopo l\'attesa nella coda (waitMs = 15 s simulati)');
+    assert.deepEqual(await b.sender({ action: 'Comando', command: 'Ripresa', waitMs: 20_000 }), { ok: false, message: RISPOSTE.NON_RAGGIUNGIBILE.message.replace('per 15 s', 'per 20 s') });
+    assert.equal(b.clock.t - t0, 35_000, 'con waitMs = 20 s l\'attesa è di 20 s');
     assert.equal(b.zebra.inPausa, true);
     assert.deepEqual(b.zebra.sequenza(), ['etichetta PROVA-A', '~PP']);
     assert.deepEqual(b.zebra.nonArrivato.map(n => n.cosa), ['etichetta PROVA-B lotto 261214 IDENT. 1/B', '~PS']);

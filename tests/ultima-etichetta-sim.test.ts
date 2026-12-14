@@ -21,6 +21,7 @@ import test, { after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { connect } from 'node:net';
+import { spawn, execFile, execFileSync } from 'node:child_process';
 import { installaGuardia } from '../bridge/tests/helpers/guardia.mjs';
 import { montaCatena, scenarioCompleto, testoSenzaOre, raccoltaRapporto, VUOTO, LOTTO_PROVA, SCADENZA_PROVA, OPERATORE_PROVA, type Catena } from './helpers/catena-ultima.ts';
 import { RISPOSTE } from '../bridge/tests/helpers/zebra-finta.mjs';
@@ -42,8 +43,18 @@ test('guardia (C11): powershellSender del ponte e un collegamento alla porta 910
   await assert.rejects(powershellSender({ action: 'Stato', queue: 'TERMICO PROVA', file: undefined, waitMs: undefined, timeoutMs: 1_000, readOnly: true, command: undefined, onChild: undefined }), /GUARDIA G4-4: execFile\('powershell\.exe'\)/);
   assert.throws(() => connect(9100, '127.0.0.1'), /GUARDIA G4-4: collegamento alla porta 9100/);
   await assert.rejects(fetch('http://127.0.0.1:9100/'));
-  assert.equal(guardia.violazioni.length - before, 3, 'tutti e tre segnati');
-  guardia.dimentica(3);
+  // PowerShell avviato da una shell o da un altro programma: la guardia guarda la riga intera, non solo il programma.
+  assert.throws(() => spawn('powershell.exe -NoProfile -Command 1', { shell: true }), /GUARDIA G4-4: spawn\('powershell\.exe -NoProfile -Command 1'\)/);
+  assert.throws(() => execFile('cmd.exe', ['/c', 'powershell.exe', '-Command', '1']), /GUARDIA G4-4: execFile\('cmd\.exe \/c powershell\.exe -Command 1'\)/);
+  assert.throws(() => execFileSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\PowerShell.EXE', ['-Command', '1']), /GUARDIA G4-4: execFileSync/);
+  assert.equal(guardia.violazioni.length - before, 6, 'tutti e sei segnati');
+  // Una sola guardia per processo: chi la installa di nuovo (lo script del rapporto, poi questo file) riceve la stessa.
+  const altra = installaGuardia();
+  assert.equal(altra, guardia, 'stessa guardia, stesso elenco di violazioni');
+  altra.rimuovi();
+  assert.throws(() => connect(9100, '127.0.0.1'), /GUARDIA G4-4/, 'dopo il rimuovi() di un secondo utente la guardia resta accesa');
+  assert.equal(guardia.violazioni.length - before, 7);
+  guardia.dimentica(7);
 });
 
 test('i file della simulazione (Zebra finta, applicatore finto, guardia, registro, catena) NON sono nel pacchetto del ponte', async () => {
@@ -909,6 +920,17 @@ test('C12: conteggio identico con e senza la funzione (stessi cartoni simulati, 
 // TABELLA DELLE VARIANTI (brief, parte 3): tutte le righe, in npm test (circa 6 s). Ogni riga controlla l'esito ATTESO scritto
 // in tests/helpers/varianti-ultima.ts, non la riuscita: le righe che falliscono restano e si contano nel rapporto.
 // ---------------------------------------------------------------------------------------------------------------------
+/** Sequenza attesa alla Zebra finta: ~PP prima dell'etichetta di B, ~PS dopo; le righe in più che cambiano la sequenza. */
+const SEQUENZA_BASE = ['etichetta PROVA-A', '~PP', 'etichetta PROVA-B', '~PS'];
+const SEQUENZA_ATTESA: Record<string, string[]> = {
+  P1: ['etichetta PROVA-A', '~PP'], // etichetta di B rimasta nella coda di Windows: nessun ~PS
+  P2: ['etichetta PROVA-A', '~PP'], // etichetta di B RIFIUTATA: nessun ~PS
+  P7: ['etichetta PROVA-A', 'etichetta PROVA-B', '~PS'], // ~PP perso nel riavvio
+  P8: ['etichetta PROVA-A', 'etichetta PROVA-B', '~PS'],
+  P9: ['etichetta PROVA-A', 'etichetta PROVA-A', '~PP', 'etichetta PROVA-B', '~PS'], // nuovo IDENT. di A prima del tocco
+  P10: ['etichetta PROVA-A', '~PP', 'etichetta PROVA-B', '~PS', 'etichetta PROVA-C'],
+};
+
 test('tabella delle varianti: ristampaInPausa × applicatore × tocco × latenza 1/5/14 s, più le righe in più; esito = atteso', async t => {
   const tutte = righe();
   assert.equal(tutte.filter(r => r.gruppo === 'varianti').length, 2 * 2 * 2 * LATENZE_MS.length, '24 combinazioni');
@@ -920,10 +942,16 @@ test('tabella delle varianti: ristampaInPausa × applicatore × tocco × latenza
       assert.deepEqual(x.vietati, [], 'C4: nessun comando vietato in nessuna riga');
       const cartoniA = x.cartoni.filter(k => k.prodotto === 'PROVA-A' || k.prodotto.startsWith('vuoto')).length;
       assert.equal(x.contati['PROVA-A'], cartoniA, 'C12: il gestionale ha i cartoni passati dalle fotocellule durante A');
-      assert.equal(x.ppDopoS === null || x.ppDopoS === r.latenzaMs / 1000, true, '~PP alla latenza della riga');
+      // Il ~PP deve arrivare alla Zebra finta alla latenza della riga, e la sequenza intera deve essere quella del fermo: senza
+      // queste due righe metà della tabella darebbe lo stesso esito anche con il ponte che non manda mai ~PP né ~PS.
+      if (r.id === 'P7' || r.id === 'P8') assert.equal(x.ppDopoS, null, '~PP mai arrivato (stop «incerta»)');
+      else assert.equal(x.ppDopoS, r.latenzaMs / 1000, '~PP alla latenza della riga');
+      assert.deepEqual(x.sequenza, SEQUENZA_ATTESA[r.id] ?? SEQUENZA_BASE, 'C4: sequenza ricevuta dalla Zebra finta');
+      assert.equal(x.halt, r.id === 'P1' || r.id === 'P2' ? 'ripresa-mancata (etichetta-non-partita)' : 'ripresa', 'stato finale di «Ultima etichetta» nel ponte');
       if (r.gruppo === 'varianti') assert.deepEqual(x.arriviVuotiS, [3.7, 5.7, 7.7], 'cartoni vuoti all\'applicatore come scritto nel rapporto e nei perché');
       if (r.id === 'P1' || r.id === 'P2') assert.match(x.esito, /^FALLISCE: Zebra ferma, E2 /);
       if (r.id === 'P2') assert.match(x.esito, / 6\d s dopo l'avvio/, 'E2 dopo 60 s di RIFIUTATA');
+      if (r.id === 'P1') assert.match(x.esito, / 16 s dopo l'avvio/, 'E2 dopo i 15 s di attesa nella coda di Windows');
       if (r.id === 'P6') {
         assert.equal(x.paginaDopoB.kind, 'S4');
         assert.match(x.paginaDopoB.testo ?? '', /controlla che la spia PAUSE sia spenta/);

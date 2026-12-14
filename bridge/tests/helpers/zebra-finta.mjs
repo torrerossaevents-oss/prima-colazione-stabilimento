@@ -293,7 +293,9 @@ export class ZebraFinta {
  * Sender finto da passare al ponte (labelSender / sender): stessa forma di powershellSender, risposte di stampa-raw.ps1.
  * prima() si chiama all'inizio di ogni invio (l'applicatore finto fa arrivare i cartoni già dovuti, così l'ordine nel tempo
  * simulato resta giusto). La consegna è nello stesso istante simulato: la latenza tra il tocco e il ~PP si simula prima della
- * lettura del ponte (la prova fa passare il tempo e i cartoni senza far girare il ponte).
+ * lettura del ponte (la prova fa passare il tempo e i cartoni senza far girare il ponte). Unica eccezione: con
+ * codaVersoZebraInPausa = resta la risposta NON RAGGIUNGIBILE arriva dopo l'attesa nella coda (waitMs, 15 s se manca), che passa
+ * sull'orologio simulato.
  */
 /**
  * @param {ZebraFinta} zebra
@@ -301,7 +303,7 @@ export class ZebraFinta {
  * @returns {(args: { action: string, file?: string, command?: string, queue?: string, waitMs?: number, timeoutMs?: number, readOnly?: boolean, onChild?: Function }) => Promise<{ ok: boolean, message: string }>}
  */
 export function creaSenderFinto(zebra, { prima = () => {} } = {}) {
-  return async function senderFinto({ action, file, command }) {
+  return async function senderFinto({ action, file, command, waitMs }) {
     prima(); zebra.prima();
     const call = { t: zebra.clock.t, action, ...(command ? { command } : {}), esito: null };
     zebra.chiamate.push(call);
@@ -332,8 +334,17 @@ export function creaSenderFinto(zebra, { prima = () => {} } = {}) {
     }
     // N13: Windows dice «non Normal» per la Zebra in pausa: lo script rifiuta prima di creare il lavoro.
     if (zebra.inPausa && zebra.sw.statoWindowsInPausa === 'non-Normal') { zebra.nonArrivati(text, 'RIFIUTATA, stato di Windows non Normal (N13)'); return reply(RISPOSTE.RIFIUTATA); }
-    // N6: la coda di Windows non lascia uscire il lavoro verso la Zebra in pausa: dopo l'attesa lo script lo toglie.
-    if (zebra.inPausa && zebra.sw.codaVersoZebraInPausa === 'resta') { zebra.nonArrivati(text, 'rimasto nella coda di Windows e tolto (N6)'); return reply(RISPOSTE.NON_RAGGIUNGIBILE); }
+    // N6: la coda di Windows non lascia uscire il lavoro verso la Zebra in pausa: lo script aspetta waitMs (queueWaitMs del
+    // ponte, -AttesaSecondi di stampa-raw.ps1; 15 s se manca), poi lo toglie e risponde NON RAGGIUNGIBILE. L'attesa passa
+    // sull'orologio simulato, come su Windows: i cartoni che arrivano all'applicatore in quel tempo arrivano prima della risposta.
+    if (zebra.inPausa && zebra.sw.codaVersoZebraInPausa === 'resta') {
+      const attesaMs = waitMs ?? 15_000;
+      zebra.clock.t += attesaMs;
+      prima(); zebra.prima();
+      zebra.nonArrivati(text, 'rimasto nella coda di Windows e tolto (N6)');
+      const s = Math.round(attesaMs / 1000);
+      return reply(s === 15 ? RISPOSTE.NON_RAGGIUNGIBILE : { ok: false, message: RISPOSTE.NON_RAGGIUNGIBILE.message.replace('per 15 s', `per ${s} s`) });
+    }
     zebra.ricevi(text);
     return reply(RISPOSTE.INVIATA);
   };

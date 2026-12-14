@@ -747,8 +747,8 @@ Giorno simulato: 13/11/2026.
 | 08:00:07.7 | CHIUDI premuto (pulsante del LOGO! simulato) |  | sì |  |
 | 08:00:09.4 | Lavorazione di PROVA-A chiusa dal ponte: 3 cartoni contati dalle fotocellule |  | sì |  |
 | 08:00:09.4 | Avvio di PROVA-B (IDENT. 2/B, stampa automatica) |  | sì |  |
-| 08:00:10.4 |  | (non arrivato: rimasto nella coda di Windows e tolto (N6)) etichetta PROVA-B lotto 261214 IDENT. 2/B | sì |  |
-| 08:00:10.4 | Ponte: «Ultima etichetta» ripresa-mancata (etichetta-non-partita) |  | sì |  |
+| 08:00:25.4 |  | (non arrivato: rimasto nella coda di Windows e tolto (N6)) etichetta PROVA-B lotto 261214 IDENT. 2/B | sì |  |
+| 08:00:25.4 | Ponte: «Ultima etichetta» ripresa-mancata (etichetta-non-partita) |  | sì |  |
 
 </details>
 
@@ -769,8 +769,8 @@ Giorno simulato: 13/11/2026.
 | 08:00:06.7 |  | `~PP` | sì |  |
 | 08:00:06.7 | Zebra finta: in pausa (`~PP`); SERVICE REQUIRED attivo, solo registrato (N4) |  | sì |  |
 | 08:00:06.7 | Ponte: «Ultima etichetta» in-pausa |  | sì |  |
-| 08:00:08.7 |  | (non arrivato: rimasto nella coda di Windows e tolto (N6)) `~PS` | sì |  |
-| 08:00:08.7 | Ponte: «Ultima etichetta» ripresa-mancata (ripresa-non-riuscita) |  | sì |  |
+| 08:00:23.7 |  | (non arrivato: rimasto nella coda di Windows e tolto (N6)) `~PS` | sì |  |
+| 08:00:23.7 | Ponte: «Ultima etichetta» ripresa-mancata (ripresa-non-riuscita) |  | sì |  |
 
 </details>
 
