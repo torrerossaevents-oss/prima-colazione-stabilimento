@@ -863,11 +863,15 @@ export default function StabilimentoApp() {
                 return;
             }
             case 'lotto': go('inventory'); setTab('lots'); setStockView('lot'); setLotFilter('all'); setAreaFilter(''); setSearch(dove.lotCode); return;
+            // «Da chiarire» su un ordine non ancora pronto: si apre la finestra del pronto (la conferma del carico).
+            case 'conferma': { const o = state.orders.find(x => x.id === dove.orderId); if (o && o.status !== 'prepared') open('prepare', o.id); return; }
+            // Lo scarto già compilato con brokenOf lo apre la «Conferma del carico» (F3): finché non c'è, la voce si legge e basta.
+            case 'scarto': return;
             case 'impostazioni': go('settings'); setFieldFocus({ view: 'settings', nonce, find: () => [...document.querySelectorAll<HTMLInputElement>('input[role="switch"]')].find(x => x.closest('label')?.textContent?.includes('Codici dei clienti uguali a TeamSystem')) ?? null }); return;
         }
     }
     /** Chi può andare a sistemare: il laboratorio non apre anagrafica, catalogo e Configurazione (sola lettura della mancanza). */
-    const canFix = (dove: Dove) => dove.kind === 'pedane' ? can('order.pallets') : dove.kind === 'mezzo' ? can('load.plan') : dove.kind === 'lotto' ? true : dove.kind === 'cliente' ? can('customer.add') : dove.kind === 'articolo' ? can('product.add') : isAdmin;
+    const canFix = (dove: Dove) => dove.kind === 'scarto' ? false : dove.kind === 'conferma' ? can('order.prepare') && state.orders.some(o => o.id === dove.orderId && o.status !== 'prepared') : dove.kind === 'pedane' ? can('order.pallets') : dove.kind === 'mezzo' ? can('load.plan') : dove.kind === 'lotto' ? true : dove.kind === 'cliente' ? can('customer.add') : dove.kind === 'articolo' ? can('product.add') : isAdmin;
     // Il campo compare dopo il cambio di schermata: si cerca per qualche fotogramma, poi si lascia stare (niente errori).
     useEffect(() => {
         if (!fieldFocus || view !== fieldFocus.view) return;

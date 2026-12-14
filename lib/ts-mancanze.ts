@@ -13,6 +13,10 @@ export type Dove =
   | { kind: 'pedane'; orderId: string }
   | { kind: 'mezzo'; orderId: string }
   | { kind: 'lotto'; lotCode: string }
+  /** Conferma del carico dell'ordine (flusso completo, F1b): pronto senza conferma o «da chiarire». */
+  | { kind: 'conferma'; orderId: string }
+  /** Scarto del cartone rotto (lot.scrap con brokenOf {orderId, n}) del lotto lotId. */
+  | { kind: 'scarto'; orderId: string; n: number; lotId: string }
   | { kind: 'impostazioni'; campo: 'tsCustomerCode' };
 
 export type Mancanza = { key: string; testo: string; dove: Dove };
@@ -23,6 +27,20 @@ const SEDE: Record<string, string> = { 'indirizzo della sede legale': 'indirizzo
 function lotIdsOf(o: Order): string[] {
   if (o.status === 'prepared' && o.prepared) return o.prepared.lines.filter(l => l.quantity > 0).map(l => l.lotId);
   return openOrderLines(o).map(l => l.lotId);
+}
+
+/**
+ * Cartoni rotti non ancora scartati (R7 v4, correzioni v4.1 punto 4): del pronto in corso e delle uscite già partite,
+ * dalla prima registrazione di ogni uscita (quella che lot.scrap con brokenOf aggiorna).
+ */
+function openBroken(o: Order): { n: number; lotId: string; quantity: number; decide: boolean }[] {
+  const out: { n: number; lotId: string; quantity: number; decide: boolean }[] = []; const seen = new Set<number>();
+  for (const p of [...o.documents.map(d => d.prepared), ...(o.status === 'prepared' ? [o.prepared] : [])]) {
+    if (!p || seen.has(p.n)) continue;
+    seen.add(p.n);
+    for (const b of p.broken ?? []) if (!b.scrapped) out.push({ n: p.n, lotId: b.lotId, quantity: b.quantity, decide: b.decide === true });
+  }
+  return out;
 }
 
 /** Mancanze degli ordini dati, senza doppioni (stesso cliente, stesso lotto, stesso articolo una volta sola). */
@@ -47,6 +65,14 @@ export function tsMancanze(state: State, orderIds: string[]): Mancanza[] {
     if (o.delivery === 'noi') {
       if (!o.deliveryAddress?.trim()) add({ key: `indirizzo:${o.id}`, testo: `Manca l’indirizzo di consegna di ${o.customer}`, dove: { kind: 'cliente', ...(c ? { customerId: c.id } : {}), campo: 'addresses' } });
       if (!o.plan?.vehicleId) add({ key: `mezzo:${o.id}`, testo: `Manca il mezzo nel piano di carico di ${o.customer}`, dove: { kind: 'mezzo', orderId: o.id } });
+    }
+    // Conferma del carico (F1b): i pronti salvati da questa versione l'hanno sempre; quelli di prima no.
+    if (o.status === 'prepared' && !o.prepared?.confirm) add({ key: `conferma:${o.id}`, testo: `Manca la conferma del carico di ${o.customer}`, dove: { kind: 'conferma', orderId: o.id } });
+    if (o.unclear) add({ key: `chiarire:${o.id}`, testo: `Da chiarire: ${o.unclear.row !== undefined ? `riga R${o.unclear.row} di` : 'ordine di'} ${o.customer} (${o.unclear.note})`, dove: { kind: 'conferma', orderId: o.id } });
+    for (const b of openBroken(o)) {
+      const lot = lots.get(b.lotId); const p = lot ? products.get(lot.productId) : undefined;
+      const label = `${p ? `${p.code} ` : ''}lotto ${lot?.code ?? '—'} × ${b.quantity} (cartone rotto)`;
+      add({ key: `scarto:${o.id}:${b.n}:${b.lotId}`, testo: b.decide ? `Scarto da registrare dall’amministrazione: ${label}` : `Scarto non registrato: ${label}`, dove: { kind: 'scarto', orderId: o.id, n: b.n, lotId: b.lotId } });
     }
     if (orderPalletsInfo(state, o).stale) add({ key: `pedane:${o.id}`, testo: `Da rifare: le pedane di ${o.customer}`, dove: { kind: 'pedane', orderId: o.id } });
     for (const lotId of lotIdsOf(o)) {
