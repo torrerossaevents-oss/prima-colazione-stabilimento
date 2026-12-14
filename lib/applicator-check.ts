@@ -225,12 +225,14 @@ export function applicatorStep(memory: ApplicatorMemory, reading: ApplicatorRead
   if (first && mode === 'reload' && !(first.job.id === one && own?.id === one && own.result === 'inviata')) first = null;
 
   // Caso 3. Solo con le fotocellule e la stampa automatica della lavorazione, e se l'ultimo invio visto è «inviata». A una
-  // lettura con lastSeenAt più nuovo della lettura prima: (a) quella vedeva il ponte senza risposta da almeno 40 s, oppure
-  // (b) le due letture sono continue e lastSeenAt è avanzato di almeno 40 s. Non compare e non conta mentre è visibile la
-  // prima etichetta; al massimo uno ogni 15 minuti, contati dall'ultimo mostrato.
+  // lettura con lastSeenAt più nuovo della lettura prima, solo se le due letture sono continue: (a) quella vedeva il ponte
+  // senza risposta da almeno 40 s, oppure (b) lastSeenAt è avanzato di almeno 40 s. Dopo un buco delle letture (iPad
+  // addormentato, rete della pagina giù) la durata comprenderebbe anche il buco e sarebbe più lunga del vero: niente
+  // riquadro (correzione del PC reparto, 14/12). Non compare e non conta mentre è visibile la prima etichetta; al massimo
+  // uno ogni 15 minuti, contati dall'ultimo mostrato.
   let back = base.back;
   if (prev && prev.lastSeenAt !== null && seen !== null && seen > prev.lastSeenAt && session.source === 'device' && session.label?.auto === true && job?.result === 'inviata') {
-    const silentBefore = prev.serverTime - prev.lastSeenAt >= APPLICATOR_SILENCE_MS;
+    const silentBefore = continuous && prev.serverTime - prev.lastSeenAt >= APPLICATOR_SILENCE_MS;
     const longStep = continuous && seen - prev.lastSeenAt >= APPLICATOR_SILENCE_MS;
     const firstVisible = first !== null && server < first.until;
     const spaced = back === null || seen - back.to >= APPLICATOR_RETURN_EVERY_MS;

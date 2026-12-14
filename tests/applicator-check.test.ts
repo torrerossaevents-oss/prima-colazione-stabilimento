@@ -414,11 +414,11 @@ test('Prova 9: ritorno del ponte alla cadenza del Passo 0 e ogni 3 s', () => {
   assert.deepEqual(backs(returns([[1250, 1369]])).map(e => e.boxes[0].title), [BACK_SECONDS(115, '07:42')]);
   assert.deepEqual(backs(returns([[1250, 1370]])).map(e => e.boxes[0].title), [BACK_MINUTES(2, '07:40', '07:42')]);
   assert.deepEqual(backs(returns([[1210, 1252]])).map(e => e.boxes[0].title), [BACK_SECONDS(40, '07:40')], '42 s → 40');
-  // Regola (a) anche dopo un buco della pagina (come la scrive il brief, senza letture continue): l'ultima lettura prima del
-  // buco vedeva il ponte muto da 45 s; il ponte torna a 1260 s (07:41:00), la pagina solo a 1500 s. Il riquadro compare, ma
-  // d va dal segnale vecchio al più nuovo visto: 5 minuti invece di 1, «alle 07:45» invece di 07:41 (limite noto).
+  // Dopo un buco della pagina la regola (a) non vale (correzione del PC reparto, 14/12): l'ultima lettura prima del buco
+  // vedeva il ponte muto da 45 s; il ponte torna a 1260 s (07:41:00), la pagina solo a 1500 s. Con le due letture non
+  // continue la durata sarebbe dal segnale vecchio al più nuovo visto (5 minuti invece di 1): niente riquadro.
   const gap = returns([[1200, 1260]], 3, { hidden: [[1246, 1500]] });
-  assert.deepEqual(backs(gap).map(e => [e.boxes[0].title, e.boxes[0].until]), [[BACK_MINUTES(5, '07:40', '07:45'), sec(1680)]]);
+  assert.deepEqual(backs(gap), [], 'dopo un buco delle letture nessun ritorno con una durata più lunga del vero');
 });
 
 test('Prova 9: ritorno a cavallo della mezzanotte: il numero viene dalle due ore troncate al minuto', () => {
