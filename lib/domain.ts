@@ -1020,9 +1020,9 @@ export function productReferenced(state:Pick<State,'lots'|'sessions'|'orders'>,p
 function assertProductUpdateAllowed(state:State,previous:Product,next:ProductInput):void{
  const reason=productLockReason(state,previous);
  if(!reason||!(['code','unit','unitsPerBox','kind'] as const).some(key=>previous[key]!==next[key]))return;
- if(reason==='storico')fail(`L’articolo ${previous.code} è già stato usato (lotti, lavorazioni o un «da produrre» registrato prima di questa versione): codice, tipo, unità e confezionamento non possono essere modificati. Puoi aggiornare descrizione, categoria, listini, scorta minima e pedana.`);
+ if(reason==='storico')fail(`L’articolo ${previous.code} è già stato usato (lotti, lavorazioni o un «da produrre» registrato prima di questa versione): codice, tipo, unità e confezionamento non possono essere modificati. Puoi aggiornare descrizione, categoria, scorta minima e pedana.`);
  const order=state.orders.find(o=>activeOrder(o)&&(o.toProduce??[]).some(x=>x.productId===previous.id))!;
- fail(`L’articolo ${previous.code} è da produrre nell’ordine aperto di ${order.customer}: codice, tipo, unità e confezionamento restano bloccati finché l’ordine non è annullato; quando la merce viene prodotta restano bloccati per sempre. Puoi aggiornare descrizione, categoria, listini, scorta minima e pedana.`);
+ fail(`L’articolo ${previous.code} è da produrre nell’ordine aperto di ${order.customer}: codice, tipo, unità e confezionamento restano bloccati finché l’ordine non è annullato; quando la merce viene prodotta restano bloccati per sempre. Puoi aggiornare descrizione, categoria, scorta minima e pedana.`);
 }
 function date(value:unknown,name:string,allowEmpty=false):string{
  if(allowEmpty&&value==='')return '';

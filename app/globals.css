@@ -2525,11 +2525,14 @@ body:has(.loads-draftbar) .toast { bottom: 120px; }
 .listino-preview .catalog-table { min-width: 820px; }
 .listino-preview td { vertical-align: top; }
 .listino-preview td small { display: block; font-size: 13px; }
+.listino-preview td.listino-note { min-width: 240px; }
 .listino-changes, .listino-notes { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: 13px; font-variant-numeric: tabular-nums; }
 .listino-changes li { white-space: nowrap; }
 .listino-changes li.big { padding: 0 6px; border-radius: 4px; background: var(--warn-soft); }
 .listino-notes .row-flag { align-items: flex-start; white-space: normal; line-height: 1.4; }
 .listino-notes .row-flag::before { flex-shrink: 0; margin-top: 5px; }
+/* «.stop» è anche la classe delle fermate dei carichi (bordo e sfondo): qui resta solo il pallino rosso. */
+.listino-notes .row-flag.stop { position: static; padding: 0; border: 0; background: none; }
 .listino-none { font-size: 13px; }
 .listino-empty { padding: 12px 14px; border: 1px dashed var(--line-strong); border-radius: var(--radius-m); }
 .listino-check { width: 20px; height: 20px; accent-color: var(--primary); }
@@ -2539,7 +2542,10 @@ body:has(.loads-draftbar) .toast { bottom: 120px; }
 .listino-second b { display: block; font-size: 15px; }
 .listino-prices { display: flex; flex-direction: column; gap: 4px; }
 .listino-prices-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; font-size: 14px; }
-.listino-prices .catalog-detail-prices { margin: 8px 0 4px; }
+.catalog-modal > .listino-prices { margin-left: 22px; margin-right: 22px; }
+.listino-prices .catalog-detail-prices { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 4px; overflow: visible; border: 0; background: none; }
+.listino-prices .catalog-detail-prices > div { flex: 0 1 180px; min-width: 140px; border: 1px solid var(--line); border-radius: var(--radius-m); }
+.listino-prices .catalog-section-hint { margin-left: 0; margin-right: 0; }
 .catalog-price .row-flag { display: flex; justify-content: flex-end; margin-top: 2px; font-size: 12px; }
 @media (max-width: 760px) {
   .listino-body { padding: 14px 14px 16px; }
@@ -2547,5 +2553,19 @@ body:has(.loads-draftbar) .toast { bottom: 120px; }
   .listino-columns-grid { grid-template-columns: 1fr 1fr; }
   .listino-second .button { flex: 1 1 100%; }
   .listino-date { max-width: none; }
+}
+/* Telefono e tablet stretto: ogni riga dell'anteprima diventa una scheda, con il nome della colonna sopra il valore. */
+@media (max-width: 760px) {
+  .listino-preview { max-height: none; overflow: visible; border: 0; }
+  .listino-preview .catalog-table { min-width: 0; }
+  .listino-preview .catalog-table thead { display: none; }
+  .listino-preview .catalog-table, .listino-preview .catalog-table tbody { display: block; }
+  .listino-preview .catalog-table tbody { display: grid; gap: 10px; }
+  .listino-preview .catalog-table tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 12px; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-m); background: #fff; }
+  .listino-preview .catalog-table td { display: block; width: auto; min-width: 0; padding: 0; border: 0; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+  .listino-preview .catalog-table td.listino-wide { grid-column: 1 / -1; }
+  .listino-preview .catalog-table td.listino-note { min-width: 0; padding-top: 8px; border-top: 1px solid var(--line); }
+  .listino-preview .catalog-table td[data-label]::before { content: attr(data-label); display: block; margin-bottom: 2px; font-size: 12px; }
+  .listino-changes li { white-space: normal; }
 }
 @media (max-width: 420px) { .listino-columns-grid { grid-template-columns: 1fr; } .listino-count { min-height: 56px; padding: 8px 10px; } }

@@ -33,6 +33,8 @@ export default function ListinoImport({ state, busy, disabled, onAction, onClose
   const [updatedAt, setUpdatedAt] = useState(() => todayRome());
   const [confirming, setConfirming] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [remember, setRemember] = useState<{ map: Record<string, string>; message: string } | null>(null);
+  const remembering = useRef(false);
   const dialogRef = useRef<HTMLElement>(null);
   const sequence = useRef(0);
   const lock = busy || saving || reading;
@@ -84,6 +86,7 @@ export default function ListinoImport({ state, busy, disabled, onAction, onClose
     const needsSecond = kind === 'articoli' && articlePlan!.second.needed;
     if (needsSecond && !confirming) { setConfirming(true); return; }
     setSaving(true); setError('');
+    let handedOff = false;
     try {
       const action = kind === 'articoli' ? articleAction! : customerAction!;
       const message = kind === 'articoli'
@@ -91,12 +94,19 @@ export default function ListinoImport({ state, busy, disabled, onAction, onClose
         : `Listini dei clienti aggiornati: ${plural(action.type === 'customer.prices' ? action.rows.length : 0, 'cliente', 'clienti')}`;
       const ok = await onAction(action, message);
       if (!ok) { setError('L’importazione non è stata confermata dal server. Il file e le scelte sono ancora qui: controlla e riprova.'); setConfirming(false); return; }
-      // Colonne ricordate per la prossima volta (impostazioni condivise fra le postazioni).
+      // Colonne ricordate per la prossima volta (impostazioni condivise fra le postazioni). Si salvano con un'azione a parte
+      // dopo che la pagina ha ricevuto la versione nuova (effetto qui sotto): la stessa funzione chiamata due volte di fila
+      // userebbe ancora la versione di prima e il server la rifiuterebbe.
       const map = mappingForSettings(kind, table.headers, mapping, state.carichi?.priceImportMap);
-      if (!sameMapping(state.carichi?.priceImportMap, map)) await onAction({ type: 'carichi.update', settings: { priceImportMap: map } }, 'Colonne del file ricordate per la prossima importazione');
+      if (!sameMapping(state.carichi?.priceImportMap, map)) { handedOff = true; setRemember({ map, message: message + ', colonne del file ricordate' }); return; }
       onClose();
-    } finally { setSaving(false); }
+    } finally { if (!handedOff) setSaving(false); }
   }
+  useEffect(() => {
+    if (!remember || busy || remembering.current) return;
+    remembering.current = true;
+    void onAction({ type: 'carichi.update', settings: { priceImportMap: remember.map } }, remember.message).finally(() => onClose());
+  }, [remember, busy, onAction, onClose]);
 
   const fields = fieldsOf(kind);
   return <div className="modal-backdrop catalog-modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) close(); }}>
@@ -156,12 +166,12 @@ function ArticlePreview({ plan, state, group, onGroup, newCodes, onNew, lock }: 
     {plan.warnings.length > 0 && <div className="catalog-import-warnings"><b>Da sapere</b><ul>{plan.warnings.map((w, i) => <li key={i}>{w}</li>)}</ul></div>}
     <Counts active={group} onPick={g => onGroup(g as ArticleGroup)} items={[['cambiato', 'Cambiati', c.cambiati], ['nuovo', 'Nuovi', c.nuovi], ['uguale', 'Uguali', c.uguali], ['controllare', 'Da controllare', c.daControllare], ['da-sistemare', 'Da sistemare', c.daSistemare], ['spariti', 'Non nel file', c.spariti]]}/>
     {group === 'nuovo' && creatable.length > 0 && <p className="form-help">Gli articoli nuovi si creano solo con la spunta, a cartoni e con il prezzo del file. Prima controlla che non siano già nel catalogo con un altro codice.</p>}
-    {group === 'spariti' ? <Preview title={titles.spariti} shown={Math.min(SHOW, plan.spariti.length)} total={plan.spariti.length}><table className="catalog-table"><thead><tr><th>Codice</th><th>Articolo</th><th>Cosa succede</th></tr></thead><tbody>{plan.spariti.slice(0, SHOW).map(p => <tr key={p.code}><td className="mono">{p.code}</td><td>{p.name}</td><td>I prezzi restano quelli di prima e risultano «non aggiornati».</td></tr>)}</tbody></table></Preview>
+    {group === 'spariti' ? <Preview title={titles.spariti} shown={Math.min(SHOW, plan.spariti.length)} total={plan.spariti.length}><table className="catalog-table"><thead><tr><th>Codice</th><th>Articolo</th><th>Cosa succede</th></tr></thead><tbody>{plan.spariti.slice(0, SHOW).map(p => <tr key={p.code}><td className="mono" data-label="Codice">{p.code}</td><td data-label="Articolo">{p.name}</td><td className="listino-wide" data-label="Cosa succede">I prezzi restano quelli di prima e risultano «non aggiornati».</td></tr>)}</tbody></table></Preview>
       : <Preview title={titles[group]} shown={Math.min(SHOW, rows.length)} total={rows.length}><table className="catalog-table"><thead><tr>{group === 'nuovo' && <th>Crea</th>}<th>Riga</th><th>Codice</th><th>Descrizione</th><th>UM</th><th>Prezzi</th><th>Note</th></tr></thead><tbody>{rows.slice(0, SHOW).map((r, i) => <tr key={r.row + '-' + i}>
-        {group === 'nuovo' && <td>{r.create ? <input type="checkbox" className="listino-check" checked={newCodes.has(r.code)} disabled={lock} aria-label={`Crea l’articolo ${r.code}`} onChange={e => { const next = new Set(newCodes); if (e.target.checked) next.add(r.code); else next.delete(r.code); onNew(next); }}/> : <span className="listino-none" title={r.createProblem}>—</span>}</td>}
-        <td className="num">{r.row}</td><td className="mono">{r.code || '—'}</td><td>{r.name || state.products.find(p => p.id === r.productId)?.name || '—'}</td><td>{r.unit || '—'}</td>
-        <td>{r.changes.length ? <ul className="listino-changes">{r.changes.map((ch, k) => <li key={k} className={ch.big ? 'big' : ''}>{ch.what}: {ch.before} → {ch.after}</li>)}</ul> : r.status === 'nuovo' ? <ul className="listino-changes">{Object.entries(r.prices).filter(([, v]) => v !== null && v !== undefined).map(([k, v]) => <li key={k}>{priceListName(state, Number(k))}: {Number(v).toLocaleString('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 3 })}</li>)}</ul> : <span className="listino-none">Nessun cambio</span>}</td>
-        <td><Notes problems={r.problems} checks={r.checks} differs={r.differs}/>{r.createProblem && <span className="row-flag">{r.createProblem}</span>}</td>
+        {group === 'nuovo' && <td data-label="Crea">{r.create ? <input type="checkbox" className="listino-check" checked={newCodes.has(r.code)} disabled={lock} aria-label={`Crea l’articolo ${r.code}`} onChange={e => { const next = new Set(newCodes); if (e.target.checked) next.add(r.code); else next.delete(r.code); onNew(next); }}/> : <span className="listino-none" title={r.createProblem}>—</span>}</td>}
+        <td className="num" data-label="Riga">{r.row}</td><td className="mono" data-label="Codice">{r.code || '—'}</td><td data-label="Descrizione">{r.name || state.products.find(p => p.id === r.productId)?.name || '—'}</td><td data-label="UM">{r.unit || '—'}</td>
+        <td className="listino-wide" data-label="Prezzi">{r.changes.length ? <ul className="listino-changes">{r.changes.map((ch, k) => <li key={k} className={ch.big ? 'big' : ''}>{ch.before === '—' ? `${ch.what}: ${ch.after} (prima non c’era)` : `${ch.what}: ${ch.before} → ${ch.after}`}</li>)}</ul> : r.status === 'nuovo' ? <ul className="listino-changes">{Object.entries(r.prices).filter(([, v]) => v !== null && v !== undefined).map(([k, v]) => <li key={k}>{priceListName(state, Number(k))}: {Number(v).toLocaleString('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 3 })}</li>)}</ul> : <span className="listino-none">Nessun cambio</span>}</td>
+        <td className="listino-wide listino-note" data-label="Note"><Notes problems={r.problems} checks={r.checks} differs={r.differs}/>{r.createProblem && <span className="row-flag">{r.createProblem}</span>}</td>
       </tr>)}</tbody></table></Preview>}
     <p className="catalog-section-hint">Prezzi in euro per l’unità di misura di TeamSystem, IVA esclusa. Un’unità di misura diversa da quella dell’articolo blocca la riga: un prezzo al pezzo non è un prezzo al cartone.</p>
   </section>;
@@ -179,11 +189,11 @@ function CustomerPreview({ plan, state, group, onGroup }: { plan: CustomerPlan; 
     <Counts active={group} onPick={g => onGroup(g as CustomerGroup)} items={[['cambiato', 'Cambiati', c.cambiati], ['uguale', 'Uguali', c.uguali], ['controllare', 'Da controllare', c.daControllare], ['da-sistemare', 'Da sistemare', c.daSistemare], ['non-in-anagrafica', 'Non in anagrafica', c.nonInAnagrafica]]}/>
     {c.diversi > 0 && <p className="form-help">{plural(c.diversi, 'cliente ha', 'clienti hanno')} «Listino articolo» e «Listino generale» diversi: si usa il listino articolo. Sono fra quelli da controllare.</p>}
     <Preview title={titles[group]} shown={Math.min(SHOW, rows.length)} total={rows.length}><table className="catalog-table"><thead><tr><th>Codice</th><th>Cliente</th><th>Nel file</th><th>Listino</th><th>Sconti di TeamSystem</th><th>Note</th></tr></thead><tbody>{rows.slice(0, SHOW).map((r, i) => <tr key={r.row + '-' + i}>
-      <td className="mono">{r.code || '—'}</td><td>{r.name || '—'}</td>
-      <td><small>Listino articolo: {r.articolo || '—'}</small><small>Listino generale: {r.generale || '—'}</small></td>
-      <td>{r.customerId ? <>{r.before.priceList ? `${r.before.priceList}` : 'nessuno'} → {listText(r.priceList)}</> : '—'}</td>
-      <td>{r.customerId && r.discounts !== undefined ? <>{discountText(r.before.discounts)} → {discountText(r.discounts)}</> : '—'}</td>
-      <td><Notes problems={r.problems} checks={r.checks}/></td>
+      <td className="mono" data-label="Codice">{r.code || '—'}</td><td data-label="Cliente">{r.name || '—'}</td>
+      <td data-label="Nel file"><small>Listino articolo: {r.articolo || '—'}</small><small>Listino generale: {r.generale || '—'}</small></td>
+      <td data-label="Listino">{r.customerId ? <>{r.before.priceList ? `${r.before.priceList}` : 'nessuno'} → {listText(r.priceList)}</> : '—'}</td>
+      <td data-label="Sconti di TeamSystem">{r.customerId && r.discounts !== undefined ? <>{discountText(r.before.discounts)} → {discountText(r.discounts)}</> : '—'}</td>
+      <td className="listino-wide listino-note" data-label="Note"><Notes problems={r.problems} checks={r.checks}/></td>
     </tr>)}</tbody></table></Preview>
     <p className="catalog-section-hint">Si aggiornano solo i clienti già in anagrafica. Gli sconti si copiano per mostrarli: li applica TeamSystem. Un listino senza prezzi nel catalogo (per esempio l’1) fa usare il predefinito e segna gli ordini «da controllare».</p>
   </section>;

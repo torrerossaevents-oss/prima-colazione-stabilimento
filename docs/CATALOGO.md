@@ -77,6 +77,18 @@ Regole verificate da `tests/listino.test.ts` (dominio in `lib/domain.ts`, conti 
 - L'ordine congela il prezzo per articolo quando nasce, con la data del listino più vecchia fra gli articoli; una nuova importazione o un cambio di listino del cliente non lo toccano. Cliente scritto a mano o articolo senza prezzo: l'ordine si salva con l'avviso «prezzo mancante». A mano si cambia solo il prezzo di un ordine (`order.price`, amministrazione, con motivo), mai dopo il passaggio a TeamSystem.
 - Lo storico non contiene importi. Il prezzo verso TeamSystem (`tsPriceEnabled`) nasce spento.
 
+### Importa listino da TeamSystem (pezzo G2)
+
+Magazzino → Prodotti → «Importa listino» (solo amministrazione). Codice in `lib/listino-import.ts` e `components/listino-import.tsx`; regole verificate da `tests/listino-import.test.ts` (file inventati `tests/fixtures/listino-PROVA.csv`, `listino-PROVA.xlsx`, `clienti-PROVA.gam`) e a video da `tests/ui/listino.mjs`. Nei test e nel repository solo file PROVA: i file veri esportati da TeamSystem restano sul PC dell'ufficio.
+
+- **File degli articoli**: la griglia salvata in Excel (.xlsx) o CSV, con «Prezzo vendita(1)»…«(8)». Le colonne si riconoscono dal nome (le colonne «ivato» sono escluse) e si possono correggere in «Colonne del file»; le colonne scelte si ricordano nelle impostazioni (`priceImportMap`) per la volta dopo (prova «il file inventato con la forma di TeamSystem»).
+- **Anteprima, niente salvato prima di «Conferma»** (caso 33): nuovi, cambiati, uguali, da controllare, da sistemare, nel catalogo ma non nel file. Una cella vuota toglie il prezzo di quel listino (`null`, diverso da 0). Più di 3 decimali: arrotondato e da controllare. Una riga con unità di misura diversa da quella dell'articolo è «da sistemare» e non si importa (caso 32); le altre righe sì (prova «anteprima degli articoli»).
+- **Seconda conferma** quando cambia più del 30% delle righe già nel catalogo o un prezzo varia più del 20% (anche un prezzo tolto) (prova «seconda conferma»).
+- **Articoli nuovi**: si creano solo con la spunta, a cartoni (unità CRT o pezzi per cartone nel file) e con il prezzo del file; il catalogo resta di massimo 350 articoli.
+- **Aggiornato al**: la data del listino (di base oggi, mai dopo oggi) va su ogni articolo importato. Nella scheda: «Da TeamSystem, aggiornato al …»; un articolo che non era nel file è «Prezzo non aggiornato»; dopo 30 giorni «Listino vecchio di N giorni».
+- **Listino dei clienti** (file .gam di TeamSystem, tab, ISO-8859-1, oppure CSV/Excel): si aggiornano solo listino e sconti dei clienti già in anagrafica (`customer.prices`, tutto o niente, solo amministrazione). Il listino viene da «Listino articolo» (nome → numero con i «Nomi dei listini» scritti nella stessa finestra; un nome sconosciuto è segnalato) e, se manca, da «Listino generale» quando è fra 1 e 8. Listino 1 e listini fuori da 1-8 sono da controllare; «Listino articolo» diverso da «Listino generale» è segnalato. Gli sconti (fino a 3 percentuali) si copiano solo per mostrarli: li applica TeamSystem (prova «listino dei clienti dal .gam»).
+- **Prova a caso**: seme 20261214, 300 file casuali: l'anteprima non cambia niente e il server accetta tutto quello che manda (prova «prova a caso»).
+
 ## Portabilità e riservatezza
 
 Implementazione: `components/catalog-panel.tsx`, `lib/catalog-io.ts`, `lib/domain.ts`; regole e parser verificati con i test del progetto. L'API conserva autenticazione, controllo dell'origine, versione e ricevute permanenti. Il limite per una richiesta è 500 kB, quello dello stato 2 MB.
