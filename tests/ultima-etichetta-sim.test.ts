@@ -428,7 +428,7 @@ test('C7: CHIUDI e «Avvia» di B entro 10 s con lo stop già scaduto: niente co
   assert.deepEqual(c.zebra.sequenza(), ['etichetta PROVA-A', 'etichetta PROVA-B'], 'nessun comando');
 });
 
-test('B parte con il ~PP ancora in coda (il ponte sta mandando un\'etichetta di A): al suo turno il ricontrollo vede B; ~PP, etichetta di B, ~PS', async t => {
+test('B parte con il ~PP ancora in coda (il ponte sta mandando un\'etichetta di A): al suo turno il ricontrollo vede B; ~PP, etichetta di B, ~PS (OSSERVAZIONE: l\'etichetta di A in invio finisce sul primo cartone di B)', async t => {
   const c = await montaCatena();
   t.after(() => c.close());
   const a = await conA(c);
@@ -450,13 +450,36 @@ test('B parte con il ~PP ancora in coda (il ponte sta mandando un\'etichetta di 
   assert.deepEqual(c.zebra.sequenza(), ['etichetta PROVA-A', 'etichetta PROVA-A', '~PP', 'etichetta PROVA-B', '~PS']);
   assert.deepEqual(c.zebra.ricevuto.filter(r => r.tipo === 'etichetta').map(r => r.ident), ['1/A', '3/A', '2/B']);
   assert.equal(c.halt()?.state, 'ripresa');
-  // OSSERVAZIONE (non un difetto del ponte): l'etichetta di A con l'IDENT. 3/A era già in invio prima del tocco, quindi è
-  // uscita (modo Strappo) ed è rimasta sul tampone: la prende il primo cartone che arriva, qui il primo di B. Il ponte non
-  // può richiamare un'etichetta già partita; il brief scarta solo le etichette di A ancora in attesa (regola 4).
+  // OSSERVAZIONE (il ponte segue il brief, ma l'esito va contro l'obiettivo della sezione 1): l'etichetta di A con l'IDENT. 3/A
+  // era già in invio prima del tocco, quindi è uscita (modo Strappo) ed è rimasta sul tampone: la prende il primo cartone che
+  // arriva, qui il primo di B. Il ponte non può richiamare un'etichetta già partita; il brief scarta solo le etichette di A
+  // ancora in attesa (regola 4). Succede anche senza la coda: vedi la prova «OSSERVAZIONE: etichetta di A stampata…» sotto.
   c.cartoni(3, 'PROVA-B');
   await c.tick();
   const dopo = c.applicatore.cartoni.filter(x => x.prodotto === 'PROVA-B').map(x => `${x.etichetta?.prodotto} ${x.etichetta?.ident}`);
   assert.deepEqual(dopo, ['PROVA-A 3/A', 'PROVA-B 2/B', 'PROVA-B 2/B']);
+});
+
+test('OSSERVAZIONE: etichetta di A stampata e non ancora presa da un cartone al tocco (IDENT. cambiato subito prima) = sul primo cartone di B', async t => {
+  // Il ponte fa quello che chiede il brief (~PP, etichetta di B, ~PS) ma il primo cartone di B riceve l'etichetta di A con
+  // il nuovo IDENT.: in modo Strappo l'etichetta del cambio di IDENT. esce subito e resta sul tampone finché un cartone non
+  // la prende. La regola della conferma («Premi quando l'ultimo cartone di questo prodotto ha già l'etichetta») non la copre.
+  // Va nella tabella delle varianti (passo 3) e la decide chi coordina con Teo: qui l'esito è scritto com'è.
+  const c = await montaCatena();
+  t.after(() => c.close());
+  const a = await conA(c);
+  await c.postOk(nuovoIdent(a.id, '3/A'));
+  await c.cicli(2);
+  assert.deepEqual(c.zebra.ricevuto.map(r => r.ident), ['1/A', '3/A'], 'etichetta col nuovo IDENT. INVIATA e stampata');
+  assert.equal(c.zebra.etichettaPresentata?.ident, '3/A', 'sul tampone, nessun cartone di A l\'ha ancora presa');
+  await inPausa(c, a);
+  await c.chiudi();
+  await c.avvia('PROVA-B', '2/B');
+  await c.cicli(2);
+  assert.deepEqual(c.zebra.sequenza(), ['etichetta PROVA-A', 'etichetta PROVA-A', '~PP', 'etichetta PROVA-B', '~PS'], 'comandi come nel brief');
+  c.cartoni(3, 'PROVA-B');
+  await c.tick();
+  assert.deepEqual(c.applicatore.totali()['PROVA-B'], { cartoni: 3, nessuna: 0, conEtichetta: { 'PROVA-A': 1, 'PROVA-B': 2 } }, 'ETICHETTA SBAGLIATA sul primo cartone di B');
 });
 
 test('C8: lavorazione dopo senza stampa automatica, e lavorazione dopo manuale: nessun ~PS, ferma-a-mano, E3; «Fatto» toglie l\'avviso; nessun ~PS più tardi', async t => {
@@ -620,7 +643,7 @@ test('C10 (c): rete della pagina giù (dato non aggiornato): niente pulsante, ni
   t.after(() => c.close());
   const a = await conA(c);
   const prima = await c.pagina({ noRead: true });
-  assert.deepEqual([prima.pulsante, (await c.pagina()).pulsante], [false, true], 'con il dato non aggiornato il pulsante non c\'è');
+  assert.deepEqual([prima.pulsante, (await c.pagina({ dopoMs: 5 * 60_000 })).pulsante, (await c.pagina()).pulsante], [false, false, true], 'con il dato non aggiornato (rete della pagina giù o dato vecchio) il pulsante non c\'è');
   await inPausa(c, a);
   const ultimo = /^Ultimo stato noto: Zebra in pausa dalle hh:mm del gg\/mm\. Il PC del reparto non risponde\.$/;
   const suA = await avviso(c, { noRead: true });
@@ -632,6 +655,10 @@ test('C10 (c): rete della pagina giù (dato non aggiornato): niente pulsante, ni
   assert.equal(suAvvio?.kind, 'ultimo-noto', 'sulla schermata di avvio al posto di S3');
   assert.match(suAvvio!.testo, ultimo);
   assert.equal((await avviso(c))?.kind, 'S3', 'con la rete della pagina su: S3');
+  // Dato vecchio anche senza noRead: la stessa pagina 5 minuti dopo l'ultimo segnale del ponte (oltre i 90 s).
+  const vecchio = await c.pagina({ dopoMs: 5 * 60_000 });
+  assert.equal(vecchio.alert?.kind, 'ultimo-noto');
+  assert.match(testoSenzaOre(vecchio.alert!.text), ultimo);
 });
 
 test('IDENT. cambiato dopo lo stop, poi Annulla: invio \'ident\', la Zebra riceve l\'etichetta col nuovo IDENT. e solo dopo ~PS; variante con l\'invio non riuscito = E2', async t => {
