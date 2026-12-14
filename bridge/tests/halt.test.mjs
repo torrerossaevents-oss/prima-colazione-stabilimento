@@ -796,6 +796,7 @@ test('etichetta di A col nuovo IDENT. (Annulla) inviata quando A è già chiusa:
     assert.deepEqual(b.calls, calls, 'mai ~PS con A:2 nella Zebra in pausa e A chiusa');
     assert.deepEqual([b.halt().state, b.halt().cause, raw(b).mark, raw(b).owed, raw(b).waitFor, raw(b).waitJob, raw(b).cancelResume], ['ripresa-mancata', 'ripresa-non-riuscita', false, null, null, null, false]);
     assert.equal(held(b).length, 1, 'un ALLARME nel registro');
+    assert.match(b.halt().message, /nella Zebra in pausa, lavorazione già chiusa: alla ripresa esce per prima/);
   };
   // R1. Lettura con B attiva e B:1 mentre A:2 è in invio; A:2 risulta inviata: niente ~PS, B:1 parte (nella Zebra in pausa).
   {
@@ -850,6 +851,26 @@ test('etichetta di A col nuovo IDENT. (Annulla) inviata quando A è già chiusa:
       continue;
     }
     missedNoResume(b, s ? ['Comando Pausa', 'Invia B:1'] : ['Comando Pausa']);
+  }
+  // D2 nel ricontrollo prima del ~PS: dopo il riavvio la prima lettura ha A attiva e il ~PS torna in coda, fermo dietro un
+  //     controllo di stato lento; poi una lettura con B: il ~PS non parte, ripresa-mancata (con nomi lunghi come i veri id).
+  {
+    const b = bench(t);
+    const id = 'a0b1c2d3-e4f5-4a6b-8c7d-9e0f1a2b3c4d';
+    const longStop = stopOf(id, { id: 'f9e8d7c6-b5a4-4392-8170-6f5e4d3c2b1a' });
+    await b.read(session(id, null), longStop);
+    b.store.setState('labelHalt', { ...raw(b), cancelSeen: true, cancelResume: true, waitFor: id, waitJob: `${id}:2`, owed: 'Ripresa' });
+    b.restart();
+    const release = b.hold('Stato');
+    b.p.lastStatusAt = -Infinity; b.p.tick();
+    assert.ok(b.p.checking);
+    const cancelledLong = { ...longStop, cancelled: true };
+    b.p.offer(session(id, null), iso(b.clock.t), cancelledLong);
+    assert.deepEqual(b.p.queue.map(q => q.command), ['Ripresa']);
+    b.clock.t += 10_000; b.p.offer(session('B', job('B', 1)), iso(b.clock.t), { ...cancelledLong, next: { sessionId: 'B', source: 'device' } });
+    release({ ok: true, message: 'PRONTA' });
+    await b.settle(); await b.calledTimes(2); await b.settle();
+    missedNoResume(b, ['Comando Pausa', 'Invia B:1']);
   }
   // R6 (regressione). A:2 in invio e una lettura con A ancora attiva: Pausa, A:2, Ripresa, annullata.
   {

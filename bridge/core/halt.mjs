@@ -382,7 +382,7 @@ export class LabelHalt {
    * ZebraDesigner un'etichetta che invece è già nella Zebra).
    */
   #missedHeld(jobId) {
-    this.#missed('ripresa-non-riuscita', `etichetta ${jobId ?? 'di Annulla'} nella Zebra in pausa con ${this.h.sessionId} già chiusa: alla ripresa esce per prima`);
+    this.#missed('ripresa-non-riuscita', `etichetta ${jobId ?? ''} di Annulla nella Zebra in pausa, lavorazione già chiusa: alla ripresa esce per prima`);
   }
 
   #markSeen(id) {
