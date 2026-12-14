@@ -5,18 +5,19 @@
  * Due strade: «Tutto come da foglio» (un clic, un salvataggio) oppure «Ci sono differenze», con le righe del foglio da
  * cambiare solo dove la carta dice altro: cartoni presi, lotto diverso, «parte al prossimo giro», «non si legge», cartoni
  * in più con «cliente d'accordo», cartone rotto con «il cliente lo vuole dopo?». La bozza vive nella pagina (resta dopo un
- * conflitto di salvataggio, 409); l'azione la costruisce lib/load-confirm.ts e le regole le controlla il dominio.
+ * conflitto di salvataggio, 409) e nel browser (ripresa dopo una ricarica se l'ordine è lo stesso, collaudo A+B); l'azione
+ * la costruisce lib/load-confirm.ts e le regole le controlla il dominio.
  * Il laboratorio non vede lotto diverso, cartoni in più, «il cliente non vuole il resto» e la domanda sul cartone rotto:
  * il server li rifiuta comunque (permissions.ts, canRecordAction).
  * Il «Codice del foglio» (B7, R6) passa da checkSheetCode: un foglio vecchio spegne il salvataggio e offre «Ristampa».
  * Pedane e mezzo (F5): sotto le righe, la proposta delle pedane e il mezzo proposto, già scelti (LoadPallets); le somme
  * sbagliate o il mezzo mancante spengono il salvataggio, con il messaggio.
  */
-import { useState, type Dispatch, type SetStateAction } from 'react';
+import { useEffect, useState, type Dispatch, type SetStateAction } from 'react';
 import { ClipboardCheck, PenLine, Printer, Repeat2, Truck, CircleHelp, X } from 'lucide-react';
-import { openOrderLines, PREPARED_REASON_NAMES, SHEET_REPRINT_TEXT, stockIndex, toProduceShown, type Lot, type OpenBroken, type Order, type PreparedReason, type Product, type State } from '../lib/domain';
+import { openOrderLines, orderSheetCode, PREPARED_REASON_NAMES, SHEET_REPRINT_TEXT, stockIndex, toProduceShown, type Lot, type OpenBroken, type Order, type PreparedReason, type Product, type State } from '../lib/domain';
 import { sheetRows } from '../lib/pick-list';
-import { allOpenLines, brokenScrapReason, buildConfirm, buildLoad, fillDraft, loadedOf, lotChoices, noteSaysBroken, rowBroken, sheetStatus, type ConfirmDraft, type ConfirmProblem, type LoadDraft, type RowDraft } from '../lib/load-confirm';
+import { allOpenLines, browserDraftStorage, brokenScrapReason, buildConfirm, buildLoad, clearStoredDraft, draftIsEmpty, emptyDraft, fillDraft, readStoredDraft, storeDraft, loadedOf, lotChoices, noteSaysBroken, otherRowsTaken, rowBroken, sheetStatus, type ConfirmDraft, type ConfirmProblem, type LoadDraft, type RowDraft } from '../lib/load-confirm';
 import { LoadPallets } from './load-confirm-pallets';
 
 const n = (v: number) => new Intl.NumberFormat('it-IT').format(v);
@@ -45,6 +46,13 @@ export function PrepareForm({ order, state, today, admin, exitN, lot, product, d
   const signature = open.map(l => `${l.lotId}:${l.quantity - l.shipped}`).join('|');
   const [startSignature] = useState(signature);
   const changed = signature !== startSignature;
+  // Bozza nel browser (collaudo A+B, F3): ripresa dopo una ricarica se l'ordine è lo stesso; salvata a ogni modifica.
+  const draftSig = orderSheetCode(order);
+  const [resumed, setResumed] = useState(() => draftIsEmpty(draft) ? readStoredDraft(browserDraftStorage(), order.id, draftSig, Date.now()) : undefined);
+  useEffect(() => { if (resumed) { setDraft(resumed.draft); if (resumed.diff) onDiff(); } }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { storeDraft(browserDraftStorage(), order.id, draftSig, draft, diff, Date.now()); }, [draft, diff, order.id, draftSig]);
+  const restart = () => { clearStoredDraft(browserDraftStorage(), order.id); setResumed(undefined); setDraft(diff ? fillDraft(emptyDraft(), order) : emptyDraft()); };
+  const resumedNotice = resumed ? <div className="notice" role="status"><div><p>Bozza ripresa: quello che avevi scritto prima della ricarica è tornato. Controllalo con il foglio.</p><div className="page-actions"><button type="button" className="button secondary small" onClick={restart}>Ricomincia da capo</button></div></div></div> : null;
   // Righe del foglio con il loro numero; una riga aperta che il foglio non ha (non dovrebbe succedere) va in fondo.
   const sheet = sheetRows(state, order, today);
   const rowNo = new Map(sheet.map(r => [r.lotId, r.r]));
@@ -87,6 +95,7 @@ export function PrepareForm({ order, state, today, admin, exitN, lot, product, d
     const load = allLoad.load;
     return <div className="confirm">
     {changedNotice}
+    {resumedNotice}
     <div className="notice"><div><p>Prendi il foglio firmato dal magazziniere. Controlla che il foglio dica USCITA {exitN}.</p></div></div>
     {produceNotice}
     {codeField}
@@ -103,7 +112,7 @@ export function PrepareForm({ order, state, today, admin, exitN, lot, product, d
   // Righe senza le pedane (le pedane si controllano a parte, sotto, su quello che parte).
   const { built, problems } = buildConfirm(state, order, { ...draft, load: undefined }, admin ? 'amministrazione' : 'laboratorio', today, rowLabel);
   const rowsLoad = built ? buildLoad(state, order, loadDraft, loadedOf(built.action), today) : undefined;
-  const rowProblems = (lotId: string) => problems.filter(p => p.lotId === lotId && (draft.tried || p.code === 'extra-not-free' || p.code === 'lot-in-production' || p.code === 'admin-only'));
+  const rowProblems = (lotId: string) => problems.filter(p => p.lotId === lotId && (draft.tried || p.code === 'extra-not-free' || p.code === 'lot-in-production' || p.code === 'admin-only' || p.code === 'not-enough'));
   const setRow = (lotId: string, patch: Partial<RowDraft>) => setDraft(d => ({ ...d, rows: { ...d.rows, [lotId]: { ...(d.rows[lotId] ?? { q: '', reason: '', note: '' }), ...patch } } }));
   const reduced = rowIds.some(id => { const r = draft.rows[id]; const q = int(r?.q ?? ''); const other = r?.other ? Math.min(int(r.other.q) || 0, residual(id)) : 0; return Number.isFinite(q) && q < residual(id) - other; });
   const loserProblem = problems.find(p => p.code === 'losers');
@@ -113,11 +122,12 @@ export function PrepareForm({ order, state, today, admin, exitN, lot, product, d
     .filter(x => x.less > 0 && (x.reason === 'mezzo' || x.reason === 'cliente' || x.reason === 'altro'));
   return <div className="confirm">
     {changedNotice}
+    {resumedNotice}
     <div className="notice"><div><p>Foglio dell’USCITA {exitN}. Le righe sono nello stesso ordine del foglio: cambia solo quelle con qualcosa scritto a penna.</p></div></div>
     {produceNotice}
     {sheetCode && <p className="form-help">Codice del foglio: {sheetCode}</p>}
     <div className="prepare-rows">{rowIds.map(id => <ConfirmRow key={id} r={rowLabel(id)} lotId={id} open={residual(id)} row={draft.rows[id] ?? { q: '', reason: '', note: '' }} t={label(id)} admin={admin}
-      state={state} today={today} problems={rowProblems(id)} setRow={patch => setRow(id, patch)} onUnclear={onUnclear}/>)}</div>
+      state={state} today={today} taken={otherRowsTaken(draft, id)} problems={rowProblems(id)} setRow={patch => setRow(id, patch)} onUnclear={onUnclear}/>)}</div>
     {losers.length > 0 && <div className="notice amber" role="alert"><div>
       <p>Il lotto preso era prenotato per altri ordini. Salvando, la merce passa a questo ordine e loro la riprendono da altri lotti o la aspettano «da produrre»:</p>
       <ul>{losers.map(l => <li key={l.orderId}>{l.customer}: {n(l.quantity)} cartoni{l.ready ? ', già pronto: il suo pronto si annulla' : ''}</li>)}</ul>
@@ -152,10 +162,10 @@ function Summary({ built, label, closeRest }: { built: { lines?: { lotId: string
 
 type RowProps = {
   r: string; lotId: string; open: number; row: RowDraft; t: { code: string; name: string; lot: string; expiry: string; unit: string }; admin: boolean;
-  state: State; today: string; problems: ConfirmProblem[]; setRow: (patch: Partial<RowDraft>) => void; onUnclear: (note: string, row?: number) => void;
+  state: State; today: string; taken: ReadonlyMap<string, number>; problems: ConfirmProblem[]; setRow: (patch: Partial<RowDraft>) => void; onUnclear: (note: string, row?: number) => void;
 };
 /** Una riga del foglio: cartoni presi, lotto diverso, motivo, cartone rotto, «non si legge». */
-function ConfirmRow({ r, lotId, open, row, t, admin, state, today, problems, setRow, onUnclear }: RowProps) {
+function ConfirmRow({ r, lotId, open, row, t, admin, state, today, taken, problems, setRow, onUnclear }: RowProps) {
   const [unclear, setUnclear] = useState<string | null>(null);
   const rowNumber = Number(r.slice(1)) || undefined;
   const other = row.other ? Math.min(int(row.other.q) || 0, open) : 0;
@@ -165,7 +175,7 @@ function ConfirmRow({ r, lotId, open, row, t, admin, state, today, problems, set
   const extraHere = Number.isFinite(q) && q > rest ? q - rest : 0;
   const extraOther = row.other && int(row.other.q) > open ? int(row.other.q) - open : 0;
   const broken = rowBroken(row);
-  const choices = row.other ? lotChoices(state, lotId, today) : [];
+  const choices = row.other ? lotChoices(state, lotId, today, taken) : [];
   const stock = stockIndex(state, today);
   const id = (k: string) => `${k}-${lotId}`;
   const r4 = problems.find(p => p.code === 'extra-not-free' || p.code === 'lot-in-production');

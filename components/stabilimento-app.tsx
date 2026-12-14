@@ -13,7 +13,7 @@ import PickPrint from './pick-sheet';
 import CarichiPrint, { jobOrderIds, jobPlans, rememberPlans, sheetsCount, type CarichiJob } from './carichi-print';
 import { asksCustomer, pickBatch, pickExitNumber, pickPrintedCurrent, pickSheetSuperseded, sheetRows, type PickPrinted } from '../lib/pick-list';
 import { BrokenScrapForm, PrepareForm } from './order-prepare';
-import { brokenScrapAction, brokenToScrap, buildConfirm, emptyDraft, loadBlockers, needsPartialConfirm, seedDraft, sheetStatus, withLoad, type ConfirmDraft } from '../lib/load-confirm';
+import { brokenScrapAction, brokenToScrap, browserDraftStorage, buildConfirm, clearStoredDraft, emptyDraft, loadBlockers, needsPartialConfirm, seedDraft, sheetStatus, withLoad, type ConfirmDraft } from '../lib/load-confirm';
 import { canRecord, canUse, roleNames, type Role } from '../lib/permissions';
 import { initialState, applyAction, nextShipmentNumber, openOrderLines, orderChoicePending, orderShipments, orderSheetCode, orderWaitsProduction, orderToProduceTotal, orderDateText, orderDeliveryText, allocateFefo, productByScan, productionLot, productionLotDay, PRODUCTION_LOT_FORMAT, productionExpiry, todayLotFor, previousLotFor, labelsFor, LABEL_PRINTABLE, productionArea, DEFAULT_SHELF_LIFE_MONTHS, activeSession, stockIndex, expiringLots, todayRome, addDays, isAuditContinuation, safeSlice, type State, type Action, type Audit } from '../lib/domain';
 import { useLiveCount } from './live-count';
@@ -848,7 +848,10 @@ export default function StabilimentoApp() {
         const ask = needsPartialConfirm(order, partial);
         if (ask === 'scelta') { if (!confirm('Il cliente non ha ancora scelto se aspettare tutto: parte subito quello che c’è?')) return false; confirmPartial = true; }
         else if (ask === 'tutto') { if (!confirm('Il cliente aveva chiesto tutto insieme: parte lo stesso?')) return false; confirmPartial = true; }
-        return act({ type: 'order.prepare', orderId: order.id, ...payload, ...(confirmPartial ? { confirmPartial: true } : {}) }, `Carico confermato · Pronto per l’uscita ${exitOf(order)}`);
+        const ok = await act({ type: 'order.prepare', orderId: order.id, ...payload, ...(confirmPartial ? { confirmPartial: true } : {}) }, `Carico confermato · Pronto per l’uscita ${exitOf(order)}`);
+        // Collaudo A+B (F3): la bozza salvata nel browser non serve più.
+        if (ok) clearStoredDraft(browserDraftStorage(), order.id);
+        return ok;
     }
     /** Numero della riga del foglio (R1…) per i messaggi della conferma. */
     const rowLabelOf = (order: State['orders'][number]) => { const rows = new Map(sheetRows(state, order, today).map(r => [r.lotId, r.r])); return (lotId: string) => rows.get(lotId) ?? 'Riga senza numero'; };
