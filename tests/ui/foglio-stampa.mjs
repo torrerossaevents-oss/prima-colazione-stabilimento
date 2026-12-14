@@ -180,6 +180,12 @@ async function closePrint(pg) {
   await pg.locator('.pick-print').waitFor({ state: 'detached' });
 }
 const A4 = { width: 794, height: 1123 };
+/** Righe per pagina della COPIA CELLA, ordine per ordine (stessi dati di prova di sopra). */
+const CELL_PAGES = {
+  [`Cliente ${BIG} righe PROVA`]: [13, 13, 4], 'Cliente 8 righe PROVA': [8], 'Cliente 1 righe PROVA': [1], 'Cliente 2 righe PROVA': [2],
+  'Cliente 3 righe PROVA': [3], 'Cliente 5 righe PROVA': [5], 'Cliente 6 righe PROVA': [6], 'Cliente 14 righe PROVA': [13, 1],
+  'Cliente 16 righe PROVA': [13, 3], 'Cliente da produrre PROVA': [10, 1], 'Cliente uscita 2 da produrre PROVA': [6, 0], 'Cliente residuo PROVA': [12, 4],
+};
 async function sheet(font, name, size, shots, extra = []) {
   await openPrint(page, name, 'Foglio di preparazione', '.pick-print .pick-page', A4);
   await measure(page, `${font.label}, ordine di ${size} righe`, font.slackMm, font.family);
@@ -192,8 +198,13 @@ async function sheet(font, name, size, shots, extra = []) {
   // COPIA CELLA da confermare a penna (flusso di Teo del 14/12/2026): righe R1… con OK, «SE DIVERSO, SCRIVI» lotto preso
   // e cartoni, pedana; in fondo, solo sull'ultima pagina, pedane «intera / resto / mista», totali, note e firma.
   // «pag.» solo con più pagine; niente controllo finale della copia dell'ufficio; nessun prezzo, nessun «altro camion».
-  // Al massimo 13 righe per pagina e da 6 a 8 sull'ultima; il riquadro «da produrre» può prendere una pagina sua.
-  if (cellPages > Math.ceil(size / 6) + 1) failures.push(`ordine di ${size} righe: ${cellPages} pagine nella copia della cella`);
+  // Righe per pagina con un valore preciso (cellRowsPerPage in lib/pick-list.ts): 13 sulle pagine piene, 8 sull'ultima
+  // con 2 righe di pedane, una riga in meno per ogni riga in più della testa; il riquadro «da produrre» non si divide e
+  // può prendere una pagina sua (0 righe). Uguali con ogni carattere: le altezze sono in mm.
+  const perPage = await page.locator('.pick-print .cell-page').evaluateAll(ps => ps.map(p => p.querySelectorAll('.cell-row:not(.cell-th)').length));
+  const want = CELL_PAGES[name];
+  if (!want) failures.push(`${name}: manca il valore atteso delle pagine della cella`);
+  else if (JSON.stringify(perPage) !== JSON.stringify(want)) failures.push(`${name}: righe per pagina nella copia della cella ${JSON.stringify(perPage)}, attese ${JSON.stringify(want)}`);
   const cellRows = await page.locator('.pick-print .cell-page .cell-row:not(.cell-th)').count();
   for (const t of ['COPIA CELLA', 'USCITA ', 'Giorno previsto:', 'Prendi i lotti scritti. Lotto e cartoni giusti: spunta OK.', 'SE DIVERSO, SCRIVI', 'LOTTO PRESO', 'PEDANA', 'R1', `R${cellRows}`, 'Totale: ', 'PEDANE: spunta intera / resto / mista', 'Proposta: ', 'Pedane in tutto', 'Colli in tutto', 'Note:', 'Firma del magazziniere', ...(cellPages > 1 ? [`pag. 1 di ${cellPages}`] : [])]) if (!cell.includes(t)) failures.push(`ordine di ${size} righe, cella: manca «${t}»`);
   if (cell.split('Firma del magazziniere').length !== 2) failures.push(`ordine di ${size} righe, cella: la firma non è una sola, in fondo`);
