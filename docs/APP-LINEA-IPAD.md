@@ -125,6 +125,12 @@ Sull'iPad e sul PC del reparto, sotto la barra in alto, compare una fascia fissa
   - Al ritorno sulla pagina (standby dell'iPad, finestra coperta del tutto o ridotta a icona) l'ultima lettura non vale più finché non ne arriva una nuova, come all'apertura: niente avvisi calcolati sul dato vecchio e nessun numero vecchio mostrato come attuale (il conteggio dice «Lettura del conteggio dal vivo…»).
   - Sulla schermata di avvio, in quell'attesa, «Il ponte non risponde» resta com'era al ritorno, acceso o spento: niente lampi sopra «Avvia produzione». Se la lettura nuova non arriva, l'avviso compare dopo 10–15 s (`START_WARNING_GRACE_MS`, 10 s, come nella finestra di avvio dell'ufficio; la pagina controlla ogni 5 s). Un altro ritorno senza una lettura nuova non fa ripartire l'attesa.
   - Con una lavorazione aperta vale lo stesso ripiego (correzione chiesta dal PC reparto il 14/12, «le funzionalità di prima non si devono rompere»): se dopo il ritorno la lettura nuova non arriva entro 10–15 s, l'ultima lettura torna a valere, invecchiata anche del tempo dello standby (orologio della pagina), e compare «Ponte non risponde da N s» come prima della G1-3. Il conteggio dice «Il ponte non si aggiorna da N s», mai «agganciato»; gli avvisi della linea restano spenti fino alla lettura nuova.
+  - Durante il ripiego (revisione del 14/12) le fotocellule dell'ultima lettura non si mostrano accanto a «Ponte non risponde»; con un ponte che non ha mai mandato niente il conteggio resta «Nessun dato dal ponte…», senza età.
+  - Limiti del ripiego (note del PC reparto del 14/12):
+    - due ritorni di fila senza una lettura in mezzo: l'attesa di 10–15 s non riparte dal secondo ritorno, e «Ponte non risponde» può comparire subito e lampeggiare finché arriva la lettura (non peggio di prima della G1-3);
+    - il numero N usa anche l'orologio della pagina, per contare lo standby: se l'orologio del PC o dell'iPad salta in avanti, N risulta più grande del vero;
+    - N può essere sotto 30 s: il ripiego parte dopo 10–15 s senza letture della pagina, non dopo i 30 s di silenzio del ponte;
+    - anche la schermata di avvio, nello «Stato del ponte», mostra «Ponte non risponde» dopo il ripiego.
   - Un'ora di un altro giorno porta anche la data, per esempio «18:05 del 10/12».
 - **Nessun avviso nuovo** con il ponte che non risponde (resta «Ponte non risponde»), con il LOGO! non raggiungibile (niente numero fermo, fotocellule o CHIUDI) o senza contapezzi.
 - Nessun suono. Le frasi dicono solo dove guardare o la procedura di sempre.

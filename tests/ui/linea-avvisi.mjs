@@ -324,6 +324,20 @@ try {
   await panel.locator('.line-status-grid > div', { hasText: 'Fotocellula A' }).getByText('Coperta').waitFor();
   await panel.locator('.line-status-grid > div', { hasText: 'Fotocellula B' }).getByText('Libera').waitFor();
   log('ponte nuovo: CHIUDI in attesa rosso, cartoni senza lavorazione rossi, riquadro fotocellule, riga di stato completa');
+  // Ritorno sulla pagina senza letture nuove (revisione del 14/12): con «Ponte non risponde» del ripiego le fotocellule
+  // dell'ultima lettura non si mostrano come attuali; tornano con la lettura nuova.
+  blockLive = true; await page.waitForTimeout(500);
+  await page.evaluate(() => {
+    for (const v of ['hidden', 'visible']) { Object.defineProperty(document, 'visibilityState', { value: v, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); }
+    delete document.visibilityState;
+  });
+  await page.locator('.line-silent', { hasText: 'Ponte non risponde da' }).waitFor({ timeout: 17_000 });
+  assert.equal(await panel.locator('.line-status-grid > div', { hasText: 'Fotocellula' }).count(), 0, 'ritorno senza letture: nessuna fotocellula vecchia accanto a «Ponte non risponde»');
+  blockLive = false;
+  await page.locator('.line-silent').waitFor({ state: 'detached', timeout: 8_000 });
+  await panel.locator('.line-status-grid > div', { hasText: 'Fotocellula A' }).getByText('Coperta').waitFor({ timeout: 8_000 });
+  await alert('red').filter({ hasText: 'CHIUDI premuto alle' }).waitFor({ timeout: 8_000 });
+  log('ritorno senza letture con le fotocellule: con «Ponte non risponde» nessuna fotocellula vecchia; tornano con la lettura nuova');
 
   // Tipografia (nero o bianco, peso 400), pulsanti di almeno 44 px, nessuna scritta sovrapposta: iPad, PC del reparto, verticale.
   const layout = async (p, label) => {
