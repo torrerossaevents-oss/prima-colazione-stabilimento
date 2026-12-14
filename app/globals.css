@@ -1376,6 +1376,11 @@ fieldset.field > span { margin-bottom: 2px; }
 .stock-lot-code { display: inline-flex; align-items: center; gap: 8px; min-width: 160px; font-size: 15px; }
 @media (pointer: coarse) { .stock-toggle { min-height: 44px; } }
 .stock-note { margin: 0 0 10px; color: #000; }
+/* F8c: «in cella, già venduta, parte il…» sotto l'articolo. Resta ferma e larga quanto il riquadro anche quando la
+   tabella scorre di lato (390 px): si legge per intero senza scorrere. */
+.table-wrap:has(> .stock-table) { container-type: inline-size; }
+.stock-late .stock-lot-list { position: sticky; left: 0; box-sizing: border-box; width: 100cqi; }
+@media (max-width: 700px) { .stock-late .stock-lot-list { padding-left: 14px; } }
 
 /* Ordini e disponibilità (pagina Produzione): righe come la giacenza per prodotto, testo nero 400. */
 .order-demand { margin-top: 24px; }
