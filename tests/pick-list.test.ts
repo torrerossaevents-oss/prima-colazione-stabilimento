@@ -346,9 +346,10 @@ test('«Stampa fogli di oggi, domani e senza data»: da preparare fino a domani 
   assert.deepEqual(pickBatch(orders, '2026-12-03').map(o => o.id), ['late', 'today', 'tomorrow', 'nodate'], 'prima con la data (dalla più vicina), poi senza data');
 });
 
-// COPIA CELLA semplice (richiesta di Teo del 03/12/2026).
-test('copia della cella: pagine da 14 righe, di solito una sola', () => {
-  assert.deepEqual([1, 14, 16, 30].map(n => cellPages(n).map(p => p.length)), [[1], [14], [14, 2], [14, 14, 2]]);
+// COPIA CELLA da confermare a penna (flusso di Teo del 14/12/2026): righe da 16 mm, 13 per pagina, l'ultima con
+// pedane e firma (8 righe con due righe di pedane). Prova completa in tests/pick-rows.test.ts.
+test('copia della cella: pagine da 13 righe, l’ultima con il fondo delle pedane e della firma', () => {
+  assert.deepEqual([1, 14, 16, 30].map(n => cellPages(n).map(p => p.length)), [[1], [13, 1], [13, 3], [13, 13, 4]]);
 });
 
 test('copia della cella: cartoni e sciolti, aree, data, consegna, totale', () => {
@@ -381,7 +382,7 @@ test('copia della cella: lotto scaduto fuori dal totale; testo intero sotto quan
   assert.equal(cellRowLayout(r).codeSub, 'Ciambella PROVA', 'codice che entra: sotto il nome (o il titolo)');
   const wide = cellRowLayout({ ...r, code: 'CODICE-PROVA-MOLTO-LUNGO-X', lot: 'LOTTO-PROVA-MOLTO-LUNGO' });
   assert.deepEqual([wide.code.fits, wide.codeSub, wide.lot.fits, wide.lotSub], [false, 'CODICE-PROVA-MOLTO-LUNGO-X', false, 'LOTTO-PROVA-MOLTO-LUNGO']);
-  assert.equal(cellRowLayout(r).lotSub, '');
+  assert.equal(cellRowLayout(r).lotSub, 'scade 01/01/2027', 'lotto che entra: sotto la scadenza (copia da confermare, 14/12/2026)');
 });
 
 test('giro 1, punto 13: nome del cliente lungo (oltre 28 caratteri) su due righe e più piccolo, mai tagliato', () => {
