@@ -1,6 +1,6 @@
 # «Ultima etichetta»: prova in simulazione (G4-4)
 
-1. **Prove automatiche: 76 su 76 passate, 1 da fare.** Tabella delle varianti: 2 combinazioni riuscite su 24, più 5 righe in più riuscite su 13; 37 righe su 37 hanno l'esito che ci aspettavamo, anche quando l'esito è un fallimento.
+1. **Prove automatiche: 76 su 76 passate, 1 da fare.** Tabella delle varianti: 2 combinazioni riuscite su 24, più 5 righe in più riuscite su 13; 37 righe su 37 hanno l'esito che ci aspettavamo, anche quando l'esito è un fallimento. Attenzione: il numero delle combinazioni dipende da un'ipotesi scelta per la prova, non da un dato vero: nella tabella i cartoni vuoti continuano ad arrivare all'applicatore ogni 2 s dopo il tocco (il caso peggiore), quindi conta quanto tarda la pausa. Con i cartoni vuoti che arrivano dopo la pausa, come nello scenario del brief, la prova riesce anche con 5 e 14 s (righe P12 e P13).
 2. **Cosa vuol dire:** il programma fa quello che abbiamo deciso, ma il risultato dipende dalla Zebra, dall'applicatore e da quando si preme. Le righe riuscite (V01, V10, P3-P5, P12-P13) hanno in comune la Zebra che in pausa non ristampa e non tiene a memoria le ristampe, e nessun cartone all'applicatore fra il tocco e la spia PAUSE gialla. In più si preme dopo che l'ultimo cartone di A ha la sua etichetta (regola della conferma): premendo mentre arriva, l'etichetta manca sull'ultimo cartone di PROVA-A anche con la pausa in tempo (V04); V10 riesce lo stesso solo perché l'applicatore aveva già la copia pronta. Non è una garanzia: anche così la Zebra può restare ferma o un cartone avere l'etichetta sbagliata per altri motivi (coda di Windows, Zebra spenta, IDENT. cambiato prima del tocco: righe in più). Righe che non riescono: etichetta sbagliata V02-V03, V05-V09, V11-V24, P8-P11; etichetta mancante V04; fallisce P1-P2, P6-P7; fra le righe in più l'etichetta sbagliata arriva con E1 ignorato dopo un riavvio a metà del comando di pausa (P8), con l'IDENT. di A cambiato subito prima del tocco (P9), con B più corta del suo invio e C avviata subito (P10), con le ristampe chieste in pausa tenute in memoria dalla Zebra (P11).
 3. **Da provare sulla Zebra vera (G4-1, con Teo, a linea ferma, etichette PROVA):** se in pausa la ristampa è bloccata (N1, passo 3) e se resta in memoria (N2, passo 5), se l'applicatore prepara la copia in anticipo (N3, passo 1), quanto passa fra il tocco e la spia PAUSE gialla (N10, passo 8), se Windows lascia passare l'etichetta verso la Zebra in pausa (N6 e N13, passo 4) e il comando di pausa vero (N12, passo 8).
 
@@ -223,26 +223,27 @@ La simulazione mostra che il programma fa quello che abbiamo deciso, con la Zebr
 
 Cartella `prove/g4-ultima-etichetta/schermate/`. Le produce `tests/ui/linea-ultima.mjs` sul gestionale locale con i dati PROVA (gli stati sono quelli di questa simulazione), non questo script. Nella cartella c’è la misura 1180×820 (iPad orizzontale); la stessa prova fa anche 820×1180 (iPad verticale) e 1600×900 (PC del reparto), che restano fuori dal repository per non appesantirlo. Elenco:
 
-- pulsante «Ultima etichetta»
-- conferma
-- S1
-- S2 con «Ora puoi premere CHIUDI»
-- E1 sulla lavorazione di A
-- E1 sulla schermata di avvio
-- E1 sulla lavorazione di B
-- S3 sulla schermata di avvio
-- S4
-- testo dopo Annulla, con comando
-- testo dopo Annulla, senza comando
-- E2 «etichetta non partita» con «Fatto»
-- E2 «ripresa non riuscita» con «Fatto»
-- E3 «senza invio» con «Fatto»
-- E3 «etichetta partita» con «Fatto»
-- E3 sulla lavorazione dopo (dopo CHIUDI)
-- S3 «Zebra in pausa da …» in ambra
-- S3 «Zebra in pausa da …» in rosso
-- dato non aggiornato con «Ultimo stato noto»
-- pagina con il ponte 1.4.6, senza pulsante
+- [pulsante «Ultima etichetta»](schermate/ultima-pulsante-1180x820.png)
+- [conferma](schermate/ultima-conferma-1180x820.png)
+- [S1](schermate/ultima-s1-1180x820.png)
+- [S2 con «Ora puoi premere CHIUDI»](schermate/ultima-s2-1180x820.png)
+- [E1 sulla lavorazione di A](schermate/ultima-e1-lavorazione-a-1180x820.png)
+- [E1 sulla schermata di avvio](schermate/ultima-e1-avvio-1180x820.png)
+- [E1 sulla lavorazione di B](schermate/ultima-e1-lavorazione-b-1180x820.png)
+- [S3 «Zebra in pausa da …» in ambra, sulla schermata di avvio](schermate/ultima-s3-ambra-1180x820.png)
+- [S3 «Zebra in pausa da …» in rosso](schermate/ultima-s3-rossa-1180x820.png)
+- [S4](schermate/ultima-s4-1180x820.png)
+- [conferma di Annulla](schermate/ultima-annulla-conferma-1180x820.png)
+- [testo dopo Annulla, con comando](schermate/ultima-annulla-con-comando-1180x820.png)
+- [testo dopo Annulla, senza comando](schermate/ultima-annulla-senza-comando-1180x820.png)
+- [E2 «etichetta non partita» con «Fatto»](schermate/ultima-e2-etichetta-non-partita-1180x820.png)
+- [E2 «ripresa non riuscita» con «Fatto»](schermate/ultima-e2-ripresa-non-riuscita-1180x820.png)
+- [E3 «senza invio» con «Fatto»](schermate/ultima-e3-senza-invio-1180x820.png)
+- [E3 «etichetta partita» con «Fatto»](schermate/ultima-e3-etichetta-partita-1180x820.png)
+- [E3 sulla lavorazione dopo (dopo CHIUDI)](schermate/ultima-e3-dopo-chiudi-1180x820.png)
+- [E3 in rosso, il giorno dopo](schermate/ultima-e3-rossa-1180x820.png)
+- [dato non aggiornato con «Ultimo stato noto»](schermate/ultima-ultimo-noto-1180x820.png)
+- [pagina con il ponte 1.4.6, senza pulsante](schermate/ultima-ponte-146-1180x820.png)
 
 ## Come rifare la prova
 

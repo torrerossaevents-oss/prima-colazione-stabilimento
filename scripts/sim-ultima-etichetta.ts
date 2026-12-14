@@ -159,12 +159,15 @@ const LIMITI_NOTI = [
   'La Zebra finta non ha il tasto PAUSE a mano: nei casi E1, E2 ed E3 la prova guarda i comandi e la pagina, non quello che farebbe una persona.',
 ];
 
-const SCHERMATE = [
-  'pulsante «Ultima etichetta»', 'conferma', 'S1', 'S2 con «Ora puoi premere CHIUDI»',
-  'E1 sulla lavorazione di A', 'E1 sulla schermata di avvio', 'E1 sulla lavorazione di B', 'S3 sulla schermata di avvio', 'S4',
-  'testo dopo Annulla, con comando', 'testo dopo Annulla, senza comando', 'E2 «etichetta non partita» con «Fatto»', 'E2 «ripresa non riuscita» con «Fatto»',
-  'E3 «senza invio» con «Fatto»', 'E3 «etichetta partita» con «Fatto»', 'E3 sulla lavorazione dopo (dopo CHIUDI)',
-  'S3 «Zebra in pausa da …» in ambra', 'S3 «Zebra in pausa da …» in rosso', 'dato non aggiornato con «Ultimo stato noto»', 'pagina con il ponte 1.4.6, senza pulsante',
+const SCHERMATE: [string, string][] = [
+  ['pulsante', 'pulsante «Ultima etichetta»'], ['conferma', 'conferma'], ['s1', 'S1'], ['s2', 'S2 con «Ora puoi premere CHIUDI»'],
+  ['e1-lavorazione-a', 'E1 sulla lavorazione di A'], ['e1-avvio', 'E1 sulla schermata di avvio'], ['e1-lavorazione-b', 'E1 sulla lavorazione di B'],
+  ['s3-ambra', 'S3 «Zebra in pausa da …» in ambra, sulla schermata di avvio'], ['s3-rossa', 'S3 «Zebra in pausa da …» in rosso'], ['s4', 'S4'],
+  ['annulla-conferma', 'conferma di Annulla'], ['annulla-con-comando', 'testo dopo Annulla, con comando'], ['annulla-senza-comando', 'testo dopo Annulla, senza comando'],
+  ['e2-etichetta-non-partita', 'E2 «etichetta non partita» con «Fatto»'], ['e2-ripresa-non-riuscita', 'E2 «ripresa non riuscita» con «Fatto»'],
+  ['e3-senza-invio', 'E3 «senza invio» con «Fatto»'], ['e3-etichetta-partita', 'E3 «etichetta partita» con «Fatto»'],
+  ['e3-dopo-chiudi', 'E3 sulla lavorazione dopo (dopo CHIUDI)'], ['e3-rossa', 'E3 in rosso, il giorno dopo'],
+  ['ultimo-noto', 'dato non aggiornato con «Ultimo stato noto»'], ['ponte-146', 'pagina con il ponte 1.4.6, senza pulsante'],
 ];
 
 function cerca(radice: Esito[], inizio: string) { return radice.find(e => e.nome.startsWith(inizio)); }
@@ -202,7 +205,7 @@ function scrivi({ radice, violazioni }: Awaited<ReturnType<typeof faiGirareLePro
   const p = (...s: string[]) => L.push(...s);
 
   p('# «Ultima etichetta»: prova in simulazione (G4-4)', '');
-  p(`1. **Prove automatiche: ${passate} su ${passate + nonPassate} passate${daFare ? `, ${daFare} da fare` : ''}.** Tabella delle varianti: ${rGriglia.filter(x => x.categoria === 'RIUSCITA').length} combinazioni riuscite su ${griglia.length}, più ${rInPiu.filter(x => x.categoria === 'RIUSCITA').length} righe in più riuscite su ${inPiu.length}; ${uguali} righe su ${definite.length} hanno l'esito che ci aspettavamo, anche quando l'esito è un fallimento.`);
+  p(`1. **Prove automatiche: ${passate} su ${passate + nonPassate} passate${daFare ? `, ${daFare} da fare` : ''}.** Tabella delle varianti: ${rGriglia.filter(x => x.categoria === 'RIUSCITA').length} combinazioni riuscite su ${griglia.length}, più ${rInPiu.filter(x => x.categoria === 'RIUSCITA').length} righe in più riuscite su ${inPiu.length}; ${uguali} righe su ${definite.length} hanno l'esito che ci aspettavamo, anche quando l'esito è un fallimento. Attenzione: il numero delle combinazioni dipende da un'ipotesi scelta per la prova, non da un dato vero: nella tabella i cartoni vuoti continuano ad arrivare all'applicatore ogni 2 s dopo il tocco (il caso peggiore), quindi conta quanto tarda la pausa. Con i cartoni vuoti che arrivano dopo la pausa, come nello scenario del brief, la prova riesce anche con 5 e 14 s (righe P12 e P13).`);
   // Riga 2: tutte le righe che non riescono, per esito, prese dai risultati (non scritte a mano).
   const nonRiuscite = (k: Categoria) => definite.filter(r => ris(r)?.categoria === k).map(r => r.id);
   const riuscite = nonRiuscite('RIUSCITA');
@@ -307,7 +310,7 @@ function scrivi({ radice, violazioni }: Awaited<ReturnType<typeof faiGirareLePro
 
   p('## Schermate della Linea', '');
   p('Cartella `prove/g4-ultima-etichetta/schermate/`. Le produce `tests/ui/linea-ultima.mjs` sul gestionale locale con i dati PROVA (gli stati sono quelli di questa simulazione), non questo script. Nella cartella c’è la misura 1180×820 (iPad orizzontale); la stessa prova fa anche 820×1180 (iPad verticale) e 1600×900 (PC del reparto), che restano fuori dal repository per non appesantirlo. Elenco:', '');
-  for (const s of SCHERMATE) p(`- ${s}`);
+  for (const [f, d] of SCHERMATE) p(`- [${d}](schermate/ultima-${f}-1180x820.png)`);
   p('');
   p('## Come rifare la prova', '');
   p('`npm run sim:ultima-etichetta` (rigenera questo file) oppure `node --experimental-strip-types --test tests/ultima-etichetta-sim.test.ts` (le stesse prove, senza rapporto). Le prove girano anche in `npm test`.', '');
