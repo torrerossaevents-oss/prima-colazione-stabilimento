@@ -77,8 +77,14 @@ test('le 17 voci di sempre compaiono una volta sola; nessuna voce ripetuta nell�
 });
 
 test('«Copia tutto», le colonne delle righe e rowValues seguono lo stesso elenco', () => {
-  assert.deepEqual(TS_VOCI_ORDINE, TS_SCHEDA.map(c => c.voce).filter(v => v in TS_VOCI_NOMI));
-  assert.deepEqual([...TS_RIGHE_COLONNE], TS_SCHEDA.filter(c => c.sezione === 'righe' && c.fonte === 'copia').map(c => c.campo));
+  // Elenchi scritti a mano (revisione del PC reparto, TEST-2: prima la prova confrontava TS_SCHEDA con sé stesso).
+  // Ordine della maschera FATTRA: testata (tipo, cliente e anagrafica, destinazione), Dati aggiuntivi (Vs. ordine, note),
+  // Riferimenti e note anagrafica (porto), poi il piede «da confermare» (fascicolo del 14/12, righe 24-35 e 62-66).
+  assert.deepEqual(TS_VOCI_ORDINE, ['tipo', 'codiceCliente', 'ragioneSociale', 'partitaIva', 'codiceFiscale', 'sede', 'destinazione', 'oda', 'annotazioni', 'porto', 'trasporto', 'aspetto', 'vettore', 'causale', 'dataTrasporto', 'colli', 'epal']);
+  assert.deepEqual([...TS_RIGHE_COLONNE], ['Codice articolo', 'Descrizione', 'Quantità', 'Lotto', 'TMC']);
+  // E le due cose dette dall'elenco unico coincidono con quelle scritte a mano.
+  assert.deepEqual(TS_SCHEDA.map(c => c.voce).filter(v => v in TS_VOCI_NOMI), TS_VOCI_ORDINE);
+  assert.deepEqual(TS_SCHEDA.filter(c => c.sezione === 'righe' && c.fonte === 'copia').map(c => c.campo), [...TS_RIGHE_COLONNE]);
   const [d] = scenario();
   const righe = schedaSezioni(d).find(s => s.sezione === 'righe')!;
   const copiabili = righe.campi.map((c, i) => [c, i] as const).filter(([c]) => c.fonte === 'copia').map(([, i]) => i);

@@ -62,7 +62,7 @@ test('order.docFix: nuovo numero sull’uscita, indice aggiornato, doppioni e «
   rejects(() => fix({ doc: { kind: 'DDT', number: '131', date: '2026-12-12' } }), 'La data del documento non può essere dopo oggi.');
   rejects(() => fix({ doc: { kind: 'DDT', number: '128', date: TODAY } }), 'Il documento è già questo: niente da correggere.');
   rejects(() => fix({ doc: { kind: 'DDT', number: '130', date: TODAY } }), `Il DDT 130 del 2026 è già registrato: Bar PROVA Rossi, ordine ${b.slice(0, 8).toUpperCase()}, 11/12/2026. Controlla il numero su TeamSystem.`);
-  rejects(() => act({ ...s, docIndex: { 'D|2026': ['128', '130', '131'] } }, { type: 'order.docFix', orderId: a, n: 1, doc: { kind: 'DDT', number: '131', date: TODAY }, reason: 'Prova', responsible: 'Ufficio PROVA' }), 'Il DDT 131 del 2026 è già registrato su un ordine archiviato. Controlla il numero su TeamSystem.');
+  rejects(() => act({ ...s, docIndex: { 'D|2026': ['128', '130', '131'] } }, { type: 'order.docFix', orderId: a, n: 1, doc: { kind: 'DDT', number: '131', date: TODAY }, reason: 'Prova', responsible: 'Ufficio PROVA' }), 'Il DDT 131 del 2026 è già registrato: non è su nessun ordine a portata di mano, quindi è di un ordine archiviato o di un documento sostituito prima. Controlla il numero su TeamSystem.');
   rejects(() => fix({ reason: '' }), /^Motivo della correzione/);
   const load = structuredClone(order(s, a).documents.at(-1)!.load);
   // Senza la casella il 128 era un documento vero e resta fra i numeri usati (collaudo 3, prova tests/scheda-collaudo3.test.ts).

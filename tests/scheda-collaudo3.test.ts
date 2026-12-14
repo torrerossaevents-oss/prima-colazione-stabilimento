@@ -38,7 +38,8 @@ test('R5: fattura 9101 corretta in DDT 9101 con «era sbagliato»: la fattura 91
   // Senza casella: la fattura 9101 era vera, resta usata.
   const kept = issueOn(s, a, 'DDT', '9101');
   assert.deepEqual(kept.docIndex, { 'F|2026': ['9101'], 'D|2026': ['9101'] });
-  rejects(() => issueOn(kept, b, 'FA', '9101'), /^La fattura accompagnatoria 9101 del 2026 è già registrata/);
+  // Revisione del reparto (S1): il rifiuto dice dove era la fattura e chiede la conferma esplicita.
+  rejects(() => issueOn(kept, b, 'FA', '9101'), /^La fattura accompagnatoria 9101 del 2026 è fra i numeri già usati: era di Forno PROVA Verdi \(ordine [0-9A-F]{8}\), sostituita l’11\/12\/2026 con «DDT 9101 del 11\/12\/2026»\. Nessun documento del gestionale lo usa adesso\. Se è davvero di questo ordine, conferma «Sì, la fattura accompagnatoria 9101 è di questo ordine: usala qui»\.$/);
   // Con la casella: torna libera e la vera fattura 9101 si registra sull'altro ordine.
   s = issueOn(s, a, 'DDT', '9101', true);
   assert.deepEqual(s.docIndex, { 'D|2026': ['9101'] });
@@ -92,7 +93,7 @@ test('order.docFix: il numero di prima resta usato; torna libero solo con «Il n
   const kept = fix({});
   assert.deepEqual(kept.docIndex, { 'D|2026': ['128', '131'] }, 'il 128 resta fra i numeri usati');
   assert.match(kept.audit.at(-1)!.detail, /a «DDT 131 del 11\/12\/2026»; «DDT 128 del 11\/12\/2026» resta fra i numeri usati\. Motivo/);
-  rejects(() => issueOn(kept, b, 'DDT', '128'), /^Il DDT 128 del 2026 è già registrato/);
+  rejects(() => issueOn(kept, b, 'DDT', '128'), /^Il DDT 128 del 2026 è fra i numeri già usati: era sull’uscita 1 di Market PROVA Bianchi, corretta l’11\/12\/2026 in «DDT 131 del 11\/12\/2026»\./);
   const freed = fix({ wrongPrevious: true });
   assert.deepEqual(freed.docIndex, { 'D|2026': ['131'] }, 'il 128 sbagliato torna libero');
   assert.match(freed.audit.at(-1)!.detail, /a «DDT 131 del 11\/12\/2026»; «DDT 128 del 11\/12\/2026» era scritto sbagliato: torna libero\. Motivo/);
