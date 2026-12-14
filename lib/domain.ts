@@ -15,6 +15,13 @@ export type ProductInput = Omit<Product,'id'>;
 /** Riga di catalog.prices: listini (null toglie, assente = invariato), IVA e unità di misura di TeamSystem (obbligatoria). */
 export type CatalogPriceRow={productId:string;lists:PriceLists;vatRate?:number|null;tsUnit:string};
 /**
+ * Riga del file del listino che non si è potuta importare (correzioni v4.1, punto 7): resta nell'elenco «da sistemare»
+ * del catalogo fino alla prossima importazione, che lo sostituisce. row = riga del file; text = perché.
+ */
+export type PriceToFix={row:number;code:string;name?:string;text:string};
+/** Elenco «da sistemare» al massimo (come le righe di catalog.prices); testi corti per il peso dello stato. */
+export const PRICE_TO_FIX_MAX=350;
+/**
  * Listini (PR G, 14/12/2026, fascicolo «Elenco dei listini»): 8 posti numerati come ORS-LISTINO di TeamSystem. I nomi
  * stanno solo nei dati (carichi.priceListNames), mai nel codice né nei test.
  */
@@ -482,6 +489,8 @@ export type State = {products:Product[];lots:Lot[];orders:Order[];sessions:Sessi
   * codice delle righe, mezzo e fermata) mandati in stampa, per tutti i browser. Solo promemoria: niente cambia nel fisico.
   */
  loadPrints?:LoadPrints;
+ /** Listino (PR G, correzioni v4.1 punto 7): righe dell'ultima importazione rimaste fuori («da sistemare»), con la data. */
+ priceListToFix?:{at:string;rows:PriceToFix[]};
  /** Listino (PR G): data «aggiornato al» dell'ultima importazione dei prezzi (catalog.prices). */
  priceListUpdatedAt?:string};
 export type PrintedSheet={at:string;n:number;docs:number;code:string;plan:string};
@@ -495,7 +504,7 @@ export type Action =
  | {type:'product.update';productId:string;product:Omit<Product,'id'>}
  | {type:'product.import';products:Omit<Product,'id'>[];mode:'skip'|'update'}
  /** Listino (PR G): prezzi importati dopo l'anteprima; nome, codice e pezzi per cartone non si cambiano da qui. */
- | {type:'catalog.prices';updatedAt:string;rows:CatalogPriceRow[];create?:ProductInput[]}
+ | {type:'catalog.prices';updatedAt:string;rows:CatalogPriceRow[];create?:ProductInput[];toFix?:PriceToFix[]}
  /** Prezzo di un articolo dell'ordine cambiato a mano, con motivo (solo amministrazione). */
  | {type:'order.price';orderId:string;productId:string;unit:number;reason:string}
  | {type:'lot.receive';lot:Omit<Lot,'id'|'blocked'>}
@@ -918,8 +927,17 @@ const OLD_PRICE_PAGE='Pagina non aggiornata: ricarica la pagina (F5). I prezzi o
 /** R9 del giudice listino: a mano si cambia solo il prezzo nell'ordine, quelli del catalogo arrivano dall'importazione. */
 const PRICES_BY_IMPORT='I prezzi, l’IVA e l’unità di misura di TeamSystem si cambiano solo importando il listino, non dalla scheda dell’articolo.';
 /** Stesse unità scritte in modi diversi nei file di TeamSystem (fascicolo 14/12, ore 13:30: «pz»/«PZ», «l»/«lt», CR/CT/CRT). */
-const UNIT_SAME:Record<string,string>={crt:'crt',cr:'crt',ct:'crt',cartone:'crt',cartoni:'crt',pz:'pz',pezzo:'pz',pezzi:'pz',l:'lt',lt:'lt',litro:'lt',litri:'lt',kg:'kg'};
+const UNIT_SAME:Record<string,string>={crt:'crt',cr:'crt',ct:'crt',cartone:'crt',cartoni:'crt',pz:'pz',pezzo:'pz',pezzi:'pz',nr:'pz',numero:'pz',l:'lt',lt:'lt',litro:'lt',litri:'lt',kg:'kg'};
 /** Unità di misura di TeamSystem come si salva: minuscola, senza punti e spazi ai lati, «l» → «lt». */
+/** Elenco «da sistemare»: forma e limiti (righe del file, codice, descrizione e motivo corti). */
+function priceToFixRows(value:unknown):PriceToFix[]{
+ if(!Array.isArray(value)||value.length>PRICE_TO_FIX_MAX)fail(`Elenco «da sistemare» del listino: al massimo ${PRICE_TO_FIX_MAX} righe.`);
+ const str=(v:unknown,max:number,empty=false)=>typeof v==='string'&&v.length<=max&&(empty||v.trim().length>0);
+ return (value as PriceToFix[]).map(r=>{
+  if(!r||typeof r!=='object'||!Number.isSafeInteger(r.row)||r.row<1||!str(r.code,80,true)||(r.name!==undefined&&!str(r.name,160,true))||!str(r.text,400))fail('Elenco «da sistemare» del listino: riga non valida.');
+  return {row:r.row,code:r.code,...(r.name?{name:r.name}:{}),text:r.text};
+ });
+}
 export function tsUnitText(unit:string):string{const t=unit.trim().toLowerCase().replace(/\.+$/,'');return t==='l'?'lt':t;}
 /** Vero se due unità sono la stessa (CR e CRT, KG e kg, l e lt); un'unità sconosciuta è uguale solo a sé stessa. */
 export function sameUnit(a:string,b:string):boolean{const key=(u:string)=>{const t=tsUnitText(u);return UNIT_SAME[t]??t;};return key(a)===key(b);}
@@ -1204,6 +1222,7 @@ export function validateState(state:State):void{
   if(product.pricesAt!==undefined)date(product.pricesAt,'Data del listino di un articolo');
  }
  if(state.priceListUpdatedAt!==undefined)date(state.priceListUpdatedAt,'Data del listino');
+ if(state.priceListToFix!==undefined){const t=state.priceListToFix;if(!t||typeof t!=='object')fail('Archivio non valido: elenco «da sistemare» del listino.');date(t.at,'Data dell’elenco «da sistemare»');priceToFixRows(t.rows);}
  if(state.sessions.filter(s=>s.status==='active').length>1)fail('Può esserci una sola lavorazione attiva.');
  if(knownAreas(state).length>3)fail('Sono previste al massimo 3 aree.');
  const productIds=new Set(state.products.map(p=>p.id));const lotIds=new Set(state.lots.map(l=>l.id));const reservations=reservationIndex(state);
@@ -1767,6 +1786,9 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
    }catch(e){if(e instanceof DomainError&&!e.message.startsWith('Articolo '))fail(`Articolo nuovo ${index+1}: ${e.message}`);throw e;}
   }
   state.priceListUpdatedAt=updatedAt;
+  // Righe rimaste fuori (UM diversa, codice mancante o doppio, prezzo non leggibile): l'elenco nuovo sostituisce il vecchio.
+  const toFix=priceToFixRows(action.toFix??[]);
+  if(toFix.length)state.priceListToFix={at:updatedAt,rows:toFix};else delete state.priceListToFix;
   // Storico senza importi (lo legge anche il laboratorio): solo quanti e quali articoli.
   const codes=[...touched,...created];
   detail=`Listino aggiornato al ${updatedAt.split('-').reverse().join('/')}: ${touched.length===1?'1 articolo':`${touched.length} articoli`} con prezzi aggiornati${created.length?`, ${created.length===1?'1 articolo nuovo':`${created.length} articoli nuovi`}`:''}. Nome, codice e pezzi per cartone non cambiano. Articoli: ${codes.slice(0,30).join(', ')}${codes.length>30?` e altri ${codes.length-30}`:''}.`;break;

@@ -110,7 +110,20 @@ assert.deepEqual(product('A007').priceLists, { 5: 13 }, 'cella vuota = prezzo to
 assert.ok(product('B100'), 'articolo nuovo creato con la spunta');
 assert.equal(product('B101'), undefined, 'senza spunta non si crea');
 assert.equal(s.carichi?.priceImportMap?.aList5, 'Prezzo vendita(5)', 'colonne ricordate nelle impostazioni');
+assert.deepEqual(s.priceListToFix?.rows.map(r => r.code), ['A003', 'B102', 'B103', 'B103', 'B104'], 'correzioni v4.1 punto 7: righe da sistemare salvate');
 log('articoli: anteprima, seconda conferma, prezzi salvati, colonne ricordate');
+
+// 2b. Dopo «Conferma» le righe da sistemare restano nel catalogo (A003: pz nel file, kg nel gestionale).
+const toFix = page.locator('.listino-tofix');
+await toFix.getByText('Da sistemare nel listino: 5 righe').waitFor();
+await toFix.locator('summary').click();
+await toFix.getByText(/Unità di misura diversa: pz nel file, kg nel gestionale/).waitFor();
+await typography('.listino-tofix', 'da sistemare nel catalogo 1440');
+await page.screenshot({ path: `${out}/listino-da-sistemare-catalogo-1440.png` });
+await page.getByRole('button', { name: 'Scheda A003', exact: true }).click();
+await page.getByText(/Da sistemare nel listino del \d\d\/\d\d\/\d{4}: Unità di misura diversa/).waitFor();
+await page.keyboard.press('Escape');
+log('da sistemare: elenco nel catalogo e segno nella scheda di A003 dopo l’importazione');
 
 // 3. Scheda dell'articolo: «aggiornato al» e «non aggiornato» (A004 non era nel file).
 await page.getByRole('button', { name: 'Scheda A004', exact: true }).click();

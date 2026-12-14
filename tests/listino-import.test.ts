@@ -6,11 +6,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { applyAction, initialState, planCustomerImport, productPriceLists, validateState, type Action, type Context, type State } from '../lib/domain.ts';
+import { applyAction, initialState, planCustomerImport, productPriceLists, sameUnit, validateState, PRICE_TO_FIX_MAX, type Action, type Context, type State } from '../lib/domain.ts';
 import { canRecord } from '../lib/permissions.ts';
 import {
   customerPricesAction, diffCustomerLists, diffPriceList, guessMapping, mappingForSettings, missingFields, parsePrice,
-  priceAction, priceFreshness, readTable, tableFromRows, type ImportTable,
+  priceAction, priceFreshness, readTable, tableFromRows, unitPairText, type ImportTable,
 } from '../lib/listino-import.ts';
 import { parseCustomerRows } from '../lib/customer-io.ts';
 
@@ -121,6 +121,58 @@ test('caso 33: l’anteprima non salva niente; «Conferma» manda una sola azion
   assert.doesNotMatch(after.audit.at(-1)!.detail, /€|\d+,\d/);
   // Senza spunta l'articolo nuovo non si crea.
   assert.equal(priceAction(plan, new Set(), '2026-12-14')!.create, undefined);
+});
+
+test('correzioni v4.1 punto 7: le righe da sistemare restano nel catalogo dopo «Conferma», fino alla prossima importazione', async () => {
+  const state = catalog();
+  const table = await readTable(fileOf('listino-PROVA.csv'), 'articoli');
+  const plan = diffPriceList(state, table, guessMapping('articoli', table.headers));
+  const action = priceAction(plan, new Set(), '2026-12-14')!;
+  // Da sistemare: A003 (pz contro kg), B102 senza unità, B103 due volte, B104 prezzo «tre euro».
+  assert.deepEqual(action.toFix!.map(r => r.code), ['A003', 'B102', 'B103', 'B103', 'B104']);
+  const after = act(state, action);
+  assert.equal(after.priceListToFix?.at, '2026-12-14');
+  const a003 = after.priceListToFix!.rows.find(r => r.code === 'A003')!;
+  assert.equal(a003.row, 4); assert.equal(a003.name, 'Farina PROVA 25 kg');
+  assert.match(a003.text, /Unità di misura diversa: pz nel file, kg nel gestionale/);
+  assert.doesNotThrow(() => validateState(after));
+  assert.deepEqual(JSON.parse(JSON.stringify(after.priceListToFix)), after.priceListToFix, 'si salva e si rilegge uguale');
+  // Spiegazione per coppia di unità, prima della conferma (in «Da sapere»).
+  assert.ok(plan.warnings.includes(unitPairText('pz', 'kg', 1)), plan.warnings.join(' | '));
+  // La prossima importazione senza problemi svuota l'elenco; una con problemi lo sostituisce.
+  const clean = tableFromRows([['Codice articolo', 'UM', 'Prezzo vendita(5)'], ['A001', 'CR', '3,5']], 'PROVA.csv', 'articoli');
+  const next = act(after, priceAction(diffPriceList(after, clean, guessMapping('articoli', clean.headers)), new Set(), '2026-12-14')!);
+  assert.equal(next.priceListToFix, undefined);
+  const other = tableFromRows([['Codice articolo', 'UM', 'Prezzo vendita(5)'], ['A001', 'CR', '3,5'], ['A006', 'cn', '1']], 'PROVA.csv', 'articoli');
+  const third = act(after, priceAction(diffPriceList(after, other, guessMapping('articoli', other.headers)), new Set(), '2026-12-14')!);
+  assert.deepEqual(third.priceListToFix?.rows.map(r => r.code), ['A006']);
+});
+
+test('elenco «da sistemare»: forma e limiti controllati dal server e nel ripristino', () => {
+  const state = catalog(); const id = state.products[0].id;
+  const send = (toFix: unknown) => act(state, { type: 'catalog.prices', updatedAt: '2026-12-14', rows: [{ productId: id, lists: { '5': 3 }, tsUnit: 'cr' }], toFix } as Action);
+  for (const bad of [[{ row: 0, code: 'X', text: 'perché' }], [{ row: 1, code: 'X', text: '' }], [{ row: 1, code: 'X'.repeat(81), text: 'perché' }], [{ row: 1, code: 'X', text: 'x'.repeat(401) }], 'testo', Array.from({ length: PRICE_TO_FIX_MAX + 1 }, (_, i) => ({ row: i + 1, code: 'X', text: 'perché' }))])
+    assert.throws(() => send(bad), /da sistemare/);
+  assert.equal(send([]).priceListToFix, undefined);
+  const broken = structuredClone(send([{ row: 2, code: '', text: 'Manca il codice dell’articolo.' }]));
+  assert.doesNotThrow(() => validateState(broken), 'una riga senza codice si salva (il motivo lo dice)');
+  (broken.priceListToFix as { rows: unknown[] }).rows.push({ row: 'due', code: 'X', text: 'perché' });
+  assert.throws(() => validateState(broken), /da sistemare/);
+});
+
+test('UM vere di TeamSystem (scheda delle 13:30): «nr» vale pezzi; cn e CA non si indovinano e vengono spiegate', () => {
+  assert.equal(sameUnit('nr', 'PZ'), true); assert.equal(sameUnit('NR', 'pz'), true); assert.equal(sameUnit('nr.', 'PZ'), true);
+  assert.equal(sameUnit('nr', 'CRT'), false); assert.equal(sameUnit('nr', 'KG'), false);
+  for (const unit of ['cn', 'CA', 'po', 'hg']) for (const ours of ['CRT', 'PZ', 'KG']) assert.equal(sameUnit(unit, ours), false, `${unit} contro ${ours}`);
+  let s = initialState();
+  for (const [code, unit] of [['PZ1', 'PZ'], ['P01', 'CRT'], ['P02', 'CRT']] as const) s = act(s, { type: 'product.add', product: { code, name: `Articolo ${code} PROVA`, kind: 'finished', unit, unitsPerBox: unit === 'CRT' ? 1 : 10, minStock: 0 } });
+  const table = tableFromRows([['Codice articolo', 'UM', 'Prezzo vendita(5)'], ['PZ1', 'nr', '1'], ['P01', 'CA', '2'], ['P02', 'cn', '3']], 'PROVA.csv', 'articoli');
+  const plan = diffPriceList(s, table, guessMapping('articoli', table.headers));
+  assert.deepEqual(plan.rows.map(r => r.status), ['cambiato', 'da-sistemare', 'da-sistemare']);
+  assert.ok(plan.warnings.includes(unitPairText('CA', 'CRT', 1)) && plan.warnings.includes(unitPairText('cn', 'CRT', 1)), plan.warnings.join(' | '));
+  const after = act(s, priceAction(plan, new Set(), '2026-12-14')!);
+  assert.deepEqual(productPriceLists(after.products[0]), { '5': 1 }); assert.equal(after.products[0].tsUnit, 'nr');
+  assert.deepEqual(after.priceListToFix?.rows.map(r => r.code), ['P01', 'P02']);
 });
 
 test('seconda conferma: sotto le soglie non serve, sopra sì (30% delle righe, prezzo oltre il 20%)', () => {

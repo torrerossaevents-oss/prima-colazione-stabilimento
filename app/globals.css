@@ -2569,3 +2569,8 @@ body:has(.loads-draftbar) .toast { bottom: 120px; }
   .listino-changes li { white-space: normal; }
 }
 @media (max-width: 420px) { .listino-columns-grid { grid-template-columns: 1fr; } .listino-count { min-height: 56px; padding: 8px 10px; } }
+/* Elenco «da sistemare» dell'ultimo listino (correzioni v4.1, punto 7): resta nel catalogo dopo l'importazione. */
+.listino-tofix { margin-bottom: 14px; border-left: 4px solid var(--stop); }
+.listino-tofix > .form-help { margin: 12px 14px 8px; }
+.listino-tofix > .listino-preview { max-height: 360px; margin: 0 14px 14px; overflow: auto; }
+.listino-tofix-flag { white-space: normal; line-height: 1.4; }

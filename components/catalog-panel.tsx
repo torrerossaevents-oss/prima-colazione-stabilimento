@@ -40,12 +40,24 @@ const optionalNumber = (v:string) => v.trim() === '' ? null : Number(v);
 /** Pedana (carichi, 11/12/2026): «8 × 5 = 40 cartoni»; un campo vuoto vale la regola di base 9 × 6. */
 function palletText(perLayer:number|null|undefined,layers:number|null|undefined):string { const a=perLayer??DEFAULT_CARTONS_PER_LAYER,b=layers??DEFAULT_LAYERS_PER_PALLET;return `${a} × ${b} = ${count(a*b)} cartoni`; }
 function Field({label,hint,wide,children}:{label:string;hint?:string;wide?:boolean;children:ReactNode}) { return <label className={'field '+(wide?'span-2':'')}><span>{label}</span>{children}{hint&&<small>{hint}</small>}</label>; }
+/**
+ * Righe dell'ultimo listino rimaste fuori (correzioni v4.1, punto 7): restano visibili dopo «Conferma» finché la
+ * prossima importazione non le sostituisce. Solo per l'amministrazione (il laboratorio non riceve l'elenco).
+ */
+function ToFixBox({state}:{state:State}) {
+  const t=state.priceListToFix;if(!t?.rows.length)return null;
+  return <details className="listino-columns listino-tofix"><summary><b>Da sistemare nel listino: {t.rows.length===1?'1 riga':`${count(t.rows.length)} righe`}</b><span>importazione del {dayText(t.at)}</span></summary>
+    <p className="form-help">Queste righe del file non sono entrate: il loro prezzo nel gestionale è quello di prima (o manca). Sistema l’articolo o il file e importa di nuovo il listino: l’elenco si aggiorna da solo.</p>
+    <div className="catalog-import-preview listino-preview"><table className="catalog-table"><thead><tr><th>Riga</th><th>Codice</th><th>Descrizione</th><th>Perché</th></tr></thead><tbody>{t.rows.map((r,i)=><tr key={r.row+'-'+i}><td className="num" data-label="Riga">{r.row}</td><td className="mono" data-label="Codice">{r.code||'—'}</td><td data-label="Descrizione">{r.name||state.products.find(p=>p.code.toUpperCase()===r.code.toUpperCase())?.name||'—'}</td><td className="listino-wide listino-note" data-label="Perché">{r.text}</td></tr>)}</tbody></table></div>
+  </details>;
+}
 /** Listini (PR G, pezzo G2): i prezzi arrivano solo da «Importa listino»; qui si mostrano, con la data dell'importazione. */
 function listsOf(p:Product){return productPriceLists(p);}
 const dayText=(d:string)=>d.split('-').reverse().join('/');
 function PricesBlock({state,product,unit}:{state:State;product:Product;unit:string}) {
   const lists=listsOf(product);const keys=PRICE_LISTS.filter(k=>lists[k]!==undefined);const fresh=priceFreshness(state,product,todayRome());
-  return <div className="listino-prices"><p className="listino-prices-head">{fresh.at?<>Da TeamSystem, aggiornato al {dayText(fresh.at)}</>:keys.length?<>Prezzi inseriti prima dell’importazione da TeamSystem</>:<>Nessun prezzo: arriva con «Importa listino»</>}{fresh.stale&&<span className="row-flag warn">Prezzo non aggiornato: l’articolo non era nell’ultimo listino importato</span>}{fresh.old&&<span className="row-flag warn">Listino vecchio di {fresh.days} giorni: importalo di nuovo</span>}</p>
+  const toFix=state.priceListToFix?.rows.find(r=>r.code.toUpperCase()===product.code.toUpperCase());
+  return <div className="listino-prices">{toFix&&<p className="row-flag stop listino-tofix-flag">Da sistemare nel listino del {dayText(state.priceListToFix!.at)}: {toFix.text}</p>}<p className="listino-prices-head">{fresh.at?<>Da TeamSystem, aggiornato al {dayText(fresh.at)}</>:keys.length?<>Prezzi inseriti prima dell’importazione da TeamSystem</>:<>Nessun prezzo: arriva con «Importa listino»</>}{fresh.stale&&<span className="row-flag warn">Prezzo non aggiornato: l’articolo non era nell’ultimo listino importato</span>}{fresh.old&&<span className="row-flag warn">Listino vecchio di {fresh.days} giorni: importalo di nuovo</span>}</p>
     {keys.length>0&&<div className="catalog-detail-prices">{keys.map(k=><div key={k}><span>{priceListName(state,Number(k))}</span><b>{price(lists[k])}</b><small>per {unit}</small></div>)}</div>}
     {(product.vatRate!=null||product.tsUnit)&&<p className="catalog-section-hint">{product.vatRate!=null?`IVA ${String(product.vatRate).replace('.',',')}%`:''}{product.vatRate!=null&&product.tsUnit?' · ':''}{product.tsUnit?`unità in TeamSystem ${product.tsUnit}`:''}. Prezzi IVA esclusa, sconti dei clienti esclusi.</p>}
   </div>;
@@ -154,6 +166,7 @@ export default function CatalogPanel({state,busy,disabled,onAction,onReceive,cre
       <div className="catalog-actions">{canEdit&&<button className="button secondary" onClick={()=>{onClearError?.();setListinoOpen(true);}} disabled={disabled||lock}><FileSpreadsheet size={17}/>Importa listino</button>}{canEdit&&<button className="button secondary" onClick={()=>open('import')} disabled={disabled||lock}><Upload size={17}/>Importa</button>}<button className="button secondary" onClick={()=>download('catalog')} disabled={disabled||lock||!state.products.length}><Download size={17}/>{filtered?`Esporta ${matches.length} filtrati`:'Esporta Excel'}</button>{canEdit&&<button className="button primary" onClick={()=>open('new')} disabled={disabled||lock}><Plus size={18}/>Nuovo prodotto</button>}</div>
     </div>
     {!dialog&&error&&<div className="catalog-error" role="alert"><CircleAlert size={19}/><span>{error}</span></div>}
+    {canEdit&&<ToFixBox state={state}/>}
     <div className="catalog-searchbar">
       <div className="catalog-search-area" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node))setSuggestionsOpen(false);}}>
         <div className="catalog-search-input"><Search size={21}/><input ref={searchRef} value={query} onChange={e=>{setQuery(e.target.value);setSuggestionsOpen(true);setActiveSuggestion(-1);}} onFocus={()=>setSuggestionsOpen(true)} placeholder="Cerca per codice, descrizione o lotto…" aria-label="Cerca prodotti per codice, descrizione o lotto" role="combobox" aria-expanded={!!query&&suggestionsOpen&&suggestions.length>0} aria-controls="catalog-suggestions" aria-autocomplete="list" aria-activedescendant={suggestionsOpen&&activeSuggestion>=0?`catalog-suggestion-${activeSuggestion}`:undefined} onKeyDown={e=>{if(e.key==='Escape'){setSuggestionsOpen(false);setActiveSuggestion(-1);}if(e.key==='ArrowDown'&&suggestions.length){e.preventDefault();setSuggestionsOpen(true);setActiveSuggestion(i=>(i+1)%suggestions.length);}if(e.key==='ArrowUp'&&suggestions.length){e.preventDefault();setSuggestionsOpen(true);setActiveSuggestion(i=>(i-1+suggestions.length)%suggestions.length);}if(e.key==='Enter'&&suggestionsOpen&&activeSuggestion>=0&&suggestions[activeSuggestion]){e.preventDefault();showProduct(suggestions[activeSuggestion]);}}}/>{query&&<button className="icon-button" onClick={()=>{setQuery('');setActiveSuggestion(-1);searchRef.current?.focus();}} aria-label="Cancella ricerca"><X size={17}/></button>}</div>

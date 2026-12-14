@@ -13,7 +13,7 @@
  */
 import { checkXlsxArchive, csvTable, decodeCsv, isEmpty, MAX_FILE_BYTES, newWorkbook, simpleExcelValue } from './catalog-io.ts';
 import {
-  CUSTOMER_DISCOUNTS_MAX, PRICE_LISTS, defaultPriceList, productPriceLists, sameUnit, tsUnitText,
+  CUSTOMER_DISCOUNTS_MAX, PRICE_LISTS, PRICE_TO_FIX_MAX, defaultPriceList, productPriceLists, sameUnit, tsUnitText,
   type Action, type CatalogPriceRow, type CustomerPriceRow, type PriceListKey, type PriceLists, type ProductInput, type State,
 } from './domain.ts';
 import { tsCustomerPriceList, type TsListSource } from './order-price.ts';
@@ -278,6 +278,8 @@ export function diffPriceList(state: State, table: ImportTable, mapping: Mapping
   const codeOf = (cells: unknown[]) => cellText(col(cells, 'code')).text.toUpperCase();
   for (const { cells } of table.rows) { const code = codeOf(cells); if (code) codeCount.set(code, (codeCount.get(code) ?? 0) + 1); }
   const rows: ArticleRow[] = []; let numericCodes = 0;
+  // Unità diverse, per coppia «nel file / nel gestionale»: si spiegano una volta in «Da sapere» (scheda delle 13:30: cn, CA…).
+  const unitPairs = new Map<string, { file: string; ours: string; n: number }>();
   for (const { n, cells } of table.rows) {
     const codeCell = cellText(col(cells, 'code'));
     if (codeCell.numeric) numericCodes++;
@@ -305,7 +307,10 @@ export function diffPriceList(state: State, table: ImportTable, mapping: Mapping
     if (product) {
       r.productId = product.id;
       const ours = product.tsUnit ?? product.unit;
-      if (unitText && !sameUnit(ours, unitText)) r.problems.push(`Unità di misura diversa: ${unitText} nel file, ${ours} nel gestionale. Il prezzo non si importa: sistema l’articolo.`);
+      if (unitText && !sameUnit(ours, unitText)) {
+        r.problems.push(`Unità di misura diversa: ${unitText} nel file, ${ours} nel gestionale. Il prezzo non si importa: sistema l’articolo.`);
+        const key = `${tsUnitText(unitText)}|${tsUnitText(ours)}`; const pair = unitPairs.get(key) ?? { file: unitText, ours, n: 0 }; pair.n++; unitPairs.set(key, pair);
+      }
       if (name && name.toLocaleLowerCase('it').replace(/\s+/g, ' ') !== product.name.toLocaleLowerCase('it').replace(/\s+/g, ' ')) r.differs.push(`descrizione «${name}»`);
       const upb = parsePercent(col(cells, 'unitsPerBox')).value;
       if (upb !== null && Number.isSafeInteger(upb) && upb > 0 && upb !== product.unitsPerBox && !sameUnit(ours, 'crt')) r.differs.push(`pezzi per cartone ${upb} (nel gestionale ${product.unitsPerBox})`);
@@ -352,6 +357,7 @@ export function diffPriceList(state: State, table: ImportTable, mapping: Mapping
   const warnings = [...table.warnings];
   if (numericCodes) warnings.push(`${numericCodes} ${numericCodes === 1 ? 'codice scritto' : 'codici scritti'} come numero: se in TeamSystem hanno zeri iniziali, Excel li ha tolti e quegli articoli risultano «nuovi».`);
   if (!mappedLists.length) warnings.push('Nessuna colonna di prezzo scelta: si aggiornano solo IVA e unità di misura.');
+  for (const { file, ours, n } of [...unitPairs.values()].sort((a, b) => b.n - a.n)) warnings.push(unitPairText(file, ours, n));
   return {
     rows, spariti, mappedLists, warnings,
     counts: { nuovi: count('nuovo'), cambiati, uguali, daSistemare: count('da-sistemare'), daControllare: rows.filter(r => r.status !== 'da-sistemare' && r.checks.length > 0).length, spariti: spariti.length },
@@ -359,13 +365,27 @@ export function diffPriceList(state: State, table: ImportTable, mapping: Mapping
   };
 }
 
-/** Azione da mandare con «Conferma»: righe cambiate e uguali, più gli articoli nuovi scelti con la spunta. */
+/**
+ * Spiegazione di una coppia di unità diverse (UM vere di TeamSystem: pz, kg, CR, cn, nr, CA…). Il gestionale riconosce
+ * da solo solo le scritte sicure della stessa unità (sameUnit in lib/domain.ts); le altre le decide Teo.
+ */
+export function unitPairText(file: string, ours: string, n: number): string {
+  return `Unità «${file}» nel file e «${ours}» nel gestionale: ${n === 1 ? '1 articolo resta' : `${n} articoli restano`} da sistemare. Il gestionale non sa se sono la stessa cosa: correggi l’unità in TeamSystem o nella scheda dell’articolo, oppure chiedi di trattarle come uguali.`;
+}
+
+/**
+ * Azione da mandare con «Conferma»: righe cambiate e uguali, più gli articoli nuovi scelti con la spunta. Le righe da
+ * sistemare vanno nell'elenco «da sistemare» del catalogo (toFix), che resta visibile dopo l'importazione.
+ */
 export function priceAction(plan: ArticlePlan, newCodes: ReadonlySet<string>, updatedAt: string): Extract<Action, { type: 'catalog.prices' }> | null {
   const rows = plan.rows.filter(r => r.send && (r.status === 'cambiato' || r.status === 'uguale')).map(r => r.send!);
   const create = plan.rows.filter(r => r.status === 'nuovo' && r.create && newCodes.has(r.code)).map(r => r.create!);
   if (!rows.length && !create.length) return null;
-  return { type: 'catalog.prices', updatedAt, rows, ...(create.length ? { create } : {}) };
+  const toFix = plan.rows.filter(r => r.status === 'da-sistemare').slice(0, PRICE_TO_FIX_MAX)
+    .map(r => ({ row: r.row, code: r.code.slice(0, 80), ...(r.name ? { name: r.name.slice(0, 160) } : {}), text: cut(r.problems.join(' '), 400) }));
+  return { type: 'catalog.prices', updatedAt, rows, ...(create.length ? { create } : {}), ...(toFix.length ? { toFix } : {}) };
 }
+const cut = (text: string, max: number) => text.length <= max ? text : text.slice(0, max - 1) + '…';
 
 export type CustomerStatus = 'cambiato' | 'uguale' | 'non-in-anagrafica' | 'da-sistemare';
 export type CustomerRow = {
