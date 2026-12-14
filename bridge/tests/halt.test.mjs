@@ -446,8 +446,8 @@ test('riavvio con il ~PP in invio e Annulla già letto: alla prima lettura ~PS e
 test('Annulla con l’invio «ident» superato prima di partire: la pausa ha sempre un’uscita', async t => {
   const cancelled = stopOf('A', { cancelled: true });
   const nextB = { ...cancelled, next: { sessionId: 'B', source: 'device' } };
-  // 1. A:2 in coda dietro un controllo di stato lento, poi CHIUDI di A e avvio di B: A:2 superata, E2 (la ripresa la fa una
-  //    persona), mai in-pausa per sempre e mai ~PS dopo.
+  // 1. A:2 in coda dietro un controllo di stato lento, poi CHIUDI di A e avvio di B: A:2 superata senza uscire dal ponte,
+  //    quindi nella Zebra in pausa non c'è un'etichetta di A. Vale la regola normale: B:1, poi ~PS (ripresa), un solo ~PS.
   const b = bench(t);
   await b.read(session('A', job('A', 1)), null);
   await b.read(session('A', null), stopOf('A'));
@@ -460,10 +460,31 @@ test('Annulla con l’invio «ident» superato prima di partire: la pausa ha sem
   b.clock.t += 10_000; b.p.offer(session('B', job('B', 1)), iso(b.clock.t), nextB);
   releaseStato({ ok: true, message: 'PRONTA' });
   await b.settle();
-  assert.deepEqual(b.calls, ['Invia A:1', 'Comando Pausa', 'Invia B:1']);
-  assert.deepEqual([b.halt().state, b.halt().cause, b.store.getState('labelHalt').mark], ['ripresa-mancata', 'etichetta-non-partita', false]);
+  assert.deepEqual(b.calls, ['Invia A:1', 'Comando Pausa', 'Invia B:1', 'Comando Ripresa']);
+  assert.deepEqual([b.halt().state, b.halt().cause, b.store.getState('labelHalt').mark], ['ripresa', null, false]);
+  assert.ok(b.logs.some(l => l.startsWith('INFO') && l.includes('etichetta A:2 non mandata') && l.includes('Vale la ripresa normale')));
   for (let i = 0; i < 6; i++) { b.clock.t += 10_000; b.clock.m += 10_000; b.p.tick(); await b.read(session('B', job('B', 1)), nextB); }
-  assert.deepEqual(b.calls, ['Invia A:1', 'Comando Pausa', 'Invia B:1'], 'nessun ~PS dopo E2');
+  assert.deepEqual(b.calls, ['Invia A:1', 'Comando Pausa', 'Invia B:1', 'Comando Ripresa'], 'un solo ~PS');
+  // 1b. Come 1, ma dopo CHIUDI nessuna lavorazione: in pausa (senza E2) finché non parte B; poi B:1 e ~PS. Con B manuale:
+  //     ferma-a-mano (senza-invio), nessun ~PS.
+  for (const manual of [false, true]) {
+    const f = bench(t);
+    await f.read(session('A', null), stopOf('A'));
+    const rel = f.hold('Stato');
+    f.p.lastStatusAt = -Infinity; f.p.tick();
+    f.p.offer(session('A', job('A', 2, '2/A')), iso(f.clock.t), cancelled);
+    f.clock.t += 10_000; f.p.offer(null, iso(f.clock.t), manual ? { ...cancelled, next: { sessionId: 'M', source: 'manual' } } : cancelled);
+    rel({ ok: true, message: 'PRONTA' });
+    await f.settle();
+    assert.deepEqual(f.calls, ['Comando Pausa']);
+    if (manual) { assert.deepEqual([f.halt().state, f.halt().cause, f.store.getState('labelHalt').mark], ['ferma-a-mano', 'senza-invio', false]); continue; }
+    assert.deepEqual([f.halt().state, f.store.getState('labelHalt').mark, f.store.getState('labelHalt').waitFor], ['in-pausa', true, null]);
+    for (let i = 0; i < 7; i++) { f.clock.t += 10_000; f.clock.m += 10_000; f.p.tick(); await f.read(null, cancelled); }
+    assert.deepEqual([f.calls, f.halt().state], [['Comando Pausa'], 'in-pausa']);
+    await f.read(session('B', job('B', 1)), nextB);
+    assert.deepEqual(f.calls, ['Comando Pausa', 'Invia B:1', 'Comando Ripresa']);
+    assert.deepEqual([f.halt().state, f.halt().cause], ['ripresa', null]);
+  }
   // 2. Stampa spenta con A ancora attiva (la GET non ha più l'invio): A:2 superata, A senza invii = ~PS senza etichetta nuova.
   const c = bench(t);
   await c.read(session('A', null), stopOf('A'));
@@ -475,7 +496,8 @@ test('Annulla con l’invio «ident» superato prima di partire: la pausa ha sem
   await c.settle();
   assert.deepEqual(c.calls, ['Comando Pausa', 'Comando Ripresa']);
   assert.deepEqual([c.halt().state, c.halt().cause], ['annullata', 'ripresa-inviata']);
-  // 3. Ponte riavviato durante l'invio di A:2 e A già chiusa alla prima lettura: E2, nessun ~PS.
+  // 3. Ponte riavviato durante l'invio di A:2 (forse nella Zebra in pausa) e A già chiusa alla prima lettura: E2, nessun ~PS:
+  //    un ~PS dopo B:1 potrebbe far uscire A:2 su un cartone di B.
   const d = bench(t);
   await d.read(session('A', null), stopOf('A'));
   d.hold('Invia');
@@ -657,5 +679,99 @@ test('Annulla con A già chiusa anche dopo l’attesa del ~PP, dopo un riavvio, 
     await d.read(s, stop);
     assert.ok(!d.calls.includes('Comando Ripresa'));
     assert.deepEqual([d.halt().state, d.halt().cause], ['annullata', 'senza-comando']);
+  }
+});
+
+test('~PS di Annulla non ancora partito e una lettura con A chiusa: non parte, vale la regola normale (anche dopo un riavvio)', async t => {
+  const cancelled = stopOf('A', { cancelled: true });
+  const viaB = stopOf('A', { cancelled: true, next: { sessionId: 'B', source: 'device' } });
+  const viaM = stopOf('A', { cancelled: true, next: { sessionId: 'M', source: 'manual' } });
+  const raw = b => b.store.getState('labelHalt');
+  const dropped = b => b.logs.some(l => l.startsWith('INFO') && l.includes('comando di ripresa di Annulla non mandato'));
+  /** ~PP uscito, poi Annulla letto con A attiva mentre un controllo di stato lento tiene ferma la coda: ~PS di Annulla in coda. */
+  const pausedThenCancelled = async () => {
+    const b = bench(t);
+    await b.read(session('A', null), stopOf('A'));
+    const release = b.hold('Stato');
+    b.p.lastStatusAt = -Infinity; b.p.tick();
+    assert.ok(b.p.checking);
+    b.p.offer(session('A', null), iso(b.clock.t), cancelled);
+    assert.deepEqual([raw(b).owed, raw(b).cancelResume, b.p.queue.map(q => q.command)], ['Ripresa', true, ['Ripresa']]);
+    return { b, release };
+  };
+  // Q1. Prima che il ~PS parta, una lettura mostra A chiusa e B con B:1: il ~PS di Annulla non parte; B:1, poi ~PS (ripresa).
+  {
+    const { b, release } = await pausedThenCancelled();
+    b.clock.t += 10_000; b.p.offer(session('B', job('B', 1)), iso(b.clock.t), viaB);
+    release({ ok: true, message: 'PRONTA' });
+    await b.settle(); await b.calledTimes(3); await b.settle();
+    assert.deepEqual(b.calls, ['Comando Pausa', 'Invia B:1', 'Comando Ripresa'], 'mai ~PS prima dell’etichetta di B');
+    assert.deepEqual([b.halt().state, b.halt().cause, raw(b).mark, raw(b).cancelResume, raw(b).owed], ['ripresa', null, false, false, null]);
+    assert.ok(dropped(b));
+    await b.read(session('B', job('B', 2, '2/B')), viaB);
+    assert.deepEqual(b.calls, ['Comando Pausa', 'Invia B:1', 'Comando Ripresa', 'Invia B:2'], 'un solo ~PS');
+  }
+  // Q1 con B manuale o senza invio: ferma-a-mano (senza-invio), nessun ~PS; con nessuna lavorazione: in pausa, poi B e ~PS.
+  for (const [s, stop, end] of [[null, viaM, 'ferma-a-mano'], [session('B', null), viaB, 'ferma-a-mano'], [null, cancelled, 'in-pausa']]) {
+    const { b, release } = await pausedThenCancelled();
+    b.clock.t += 10_000; b.p.offer(s, iso(b.clock.t), stop);
+    release({ ok: true, message: 'PRONTA' });
+    await b.settle();
+    assert.deepEqual(b.calls, ['Comando Pausa'], 'nessun ~PS');
+    assert.ok(dropped(b));
+    assert.deepEqual([b.halt().state, raw(b).owed, raw(b).cancelResume], [end, null, false]);
+    if (end === 'ferma-a-mano') { assert.deepEqual([b.halt().cause, raw(b).mark], ['senza-invio', false]); continue; }
+    assert.equal(raw(b).mark, true);
+    await b.read(session('B', job('B', 1)), viaB);
+    assert.deepEqual(b.calls, ['Comando Pausa', 'Invia B:1', 'Comando Ripresa']);
+    assert.deepEqual([b.halt().state, b.halt().cause], ['ripresa', null]);
+  }
+  // Regola 6 invariata: con A ancora attiva nell'ultima lettura il ~PS di Annulla parte (annullata, ripresa-inviata).
+  {
+    const { b, release } = await pausedThenCancelled();
+    b.clock.t += 10_000; b.p.offer(session('A', null), iso(b.clock.t), cancelled);
+    release({ ok: true, message: 'PRONTA' });
+    await b.settle();
+    assert.deepEqual(b.calls, ['Comando Pausa', 'Comando Ripresa']);
+    assert.deepEqual([b.halt().state, b.halt().cause, raw(b).mark], ['annullata', 'ripresa-inviata', false]);
+    assert.ok(!dropped(b));
+  }
+  // Q2. ~PS di Annulla dovuto e salvato, riavvio, prima lettura con B e B:1: il ~PS non torna in testa; B:1, poi ~PS.
+  {
+    const { b } = await pausedThenCancelled();
+    b.restart();
+    assert.deepEqual([b.halt().state, raw(b).owed, raw(b).cancelResume], ['in-pausa', 'Ripresa', true]);
+    b.clock.t += 10_000;
+    await b.read(session('B', job('B', 1)), viaB);
+    await b.calledTimes(3); await b.settle();
+    assert.deepEqual(b.calls, ['Comando Pausa', 'Invia B:1', 'Comando Ripresa']);
+    assert.deepEqual([b.halt().state, b.halt().cause, raw(b).mark], ['ripresa', null, false]);
+    assert.ok(dropped(b));
+  }
+  // Q2b. Come Q2, ma la prima lettura dopo il riavvio non ha lavorazioni: nessun ~PS, resta in pausa con il segno (anche dopo
+  //      un secondo riavvio); poi B con il suo invio: B:1 e ~PS (ripresa).
+  {
+    const { b } = await pausedThenCancelled();
+    b.restart();
+    b.clock.t += 10_000;
+    await b.read(null, cancelled);
+    assert.deepEqual(b.calls, ['Comando Pausa'], 'nessun ~PS senza la lavorazione dopo');
+    assert.deepEqual([b.halt().state, raw(b).mark, raw(b).owed, raw(b).cancelResume], ['in-pausa', true, null, false]);
+    assert.ok(dropped(b));
+    b.restart();
+    b.clock.t += 10_000;
+    await b.read(null, cancelled);
+    assert.deepEqual([b.calls, b.halt().state], [['Comando Pausa'], 'in-pausa']);
+    await b.read(session('B', job('B', 1)), viaB);
+    assert.deepEqual(b.calls, ['Comando Pausa', 'Invia B:1', 'Comando Ripresa']);
+    assert.deepEqual([b.halt().state, b.halt().cause], ['ripresa', null]);
+  }
+  // Q2 con A ancora attiva alla prima lettura dopo il riavvio: il ~PS di Annulla torna in coda e parte (annullata).
+  {
+    const { b } = await pausedThenCancelled();
+    b.restart();
+    await b.read(session('A', null), cancelled);
+    assert.deepEqual(b.calls, ['Comando Pausa', 'Comando Ripresa']);
+    assert.deepEqual([b.halt().state, b.halt().cause], ['annullata', 'ripresa-inviata']);
   }
 });

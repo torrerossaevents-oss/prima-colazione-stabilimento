@@ -104,9 +104,12 @@ export class LabelHalt {
     this.lastRead = { session: session ?? null, labelStop: labelStop ?? null };
     const h = this.h; const stop = labelStop ?? null;
     if (h?.owed === 'Ripresa' && !this.host.hasCommand(h.stopId)) {
-      // Ripresa dovuta rimasta senza coda (ponte riavviato o fermato prima di mandarla): di nuovo in testa.
-      this.log('INFO', `«Ultima etichetta» ${h.stopId}: comando di ripresa dovuto da prima, di nuovo in coda.`);
-      this.host.enqueue('Ripresa', h.stopId, true);
+      // Ripresa dovuta rimasta senza coda (ponte riavviato o fermato prima di mandarla): di nuovo in testa, salvo il ~PS di
+      // Annulla con A non più attiva in questa lettura (regola normale, vedi #dropCancelResume).
+      if (!this.#dropCancelResume(session)) {
+        this.log('INFO', `«Ultima etichetta» ${h.stopId}: comando di ripresa dovuto da prima, di nuovo in coda.`);
+        this.host.enqueue('Ripresa', h.stopId, true);
+      }
     }
     if (h?.owed === 'Pausa' && !this.host.hasCommand(h.stopId)) {
       // Pausa in coda persa con un riavvio: si rifà la scelta sulla lettura nuova; senza lo stop nella lettura non si manda.
@@ -176,6 +179,9 @@ export class LabelHalt {
     if (!this.enabled || !h || h.stopId !== stopId) return false;
     if (command === 'Ripresa') {
       if (h.owed !== 'Ripresa' || !h.mark) { if (h.owed === 'Ripresa') this.#set({ owed: null }, null, null, { keepMessage: true }); return false; }
+      // ~PS di Annulla rimasto in coda (dietro un controllo di stato o un invio) mentre una lettura mostra A chiusa: non parte,
+      // decide la regola normale (l'#evaluate di quella lettura si è fermato sul ~PS dovuto).
+      if (this.lastRead && this.#dropCancelResume(this.lastRead.session)) { this.#evaluate(); return false; }
       this.#set({ owed: null, inFlight: 'Ripresa' }, 'INFO', `«Ultima etichetta» ${stopId}: comando di ripresa (~PS) in invio.`, { keepMessage: true });
       return true;
     }
@@ -285,6 +291,21 @@ export class LabelHalt {
     this.#resumeAfterCancel();
   }
 
+  /**
+   * ~PS di Annulla (cancelResume) ancora da mandare, con una lettura in cui la lavorazione dello stop (A) non è più attiva
+   * (B attiva, B manuale o nessuna lavorazione) e senza un invio di A atteso (waitFor): il ~PS si toglie, non si manda niente
+   * e vale la regola normale di ripresa, come per l'Annulla letto con A già chiusa (#applyCancel): ~PS solo dopo la prima
+   * «inviata» di B, ferma-a-mano se la lavorazione dopo non ha invio, in pausa senza nessuna lavorazione. Un ~PS mandato
+   * prima dell'etichetta di B farebbe uscire l'etichetta di A sui cartoni di B. true = ~PS tolto.
+   */
+  #dropCancelResume(session) {
+    const h = this.h;
+    if (!h?.cancelResume || h.waitFor || h.owed !== 'Ripresa' || session?.id === h.sessionId) return false;
+    this.tryingSince = null;
+    this.#set({ owed: null, cancelResume: false }, 'INFO', `«Ultima etichetta» ${h.stopId}: comando di ripresa di Annulla non mandato, la lavorazione ${h.sessionId} non è più attiva. Vale la ripresa normale: comando di ripresa solo dopo l'etichetta del prodotto dopo.`, { keepMessage: true });
+    return true;
+  }
+
   /** Annulla senza un invio da fare: ~PS senza etichetta nuova (regola 6, «altrimenti ~PS»). */
   #resumeAfterCancel() {
     this.tryingSince = null;
@@ -329,7 +350,15 @@ export class LabelHalt {
     // superata, stampa spenta, ponte riavviato durante l'invio), la pausa non deve restare senza uscita.
     if ((job?.id !== doneJobId && this.#jobToSend(job)) || this.host.labelsQueued(h.waitFor, doneJobId)) return;
     if (target) return this.#resumeAfterCancel(); // la stessa lavorazione è attiva e non ha invii: ~PS senza etichetta nuova
-    // La lavorazione non è più attiva e la sua etichetta non è partita: la ripresa la fa una persona (E2).
+    if (doneJobId && doneJobId === h.waitJob) {
+      // L'etichetta attesa dopo Annulla è stata superata nella coda (lavorazione chiusa o invio più recente) senza che ne
+      // uscisse un byte, e la lavorazione non è più attiva: la Zebra in pausa non ha etichette di A da stampare. Vale la
+      // regola normale di ripresa, come per l'Annulla letto con A già chiusa.
+      this.#set({ waitFor: null, waitJob: null, cancelResume: false }, 'INFO', `«Ultima etichetta» ${h.stopId}: etichetta ${doneJobId} non mandata, la lavorazione ${h.sessionId} non è più attiva. Vale la ripresa normale: comando di ripresa solo dopo l'etichetta del prodotto dopo.`, { keepMessage: true });
+      return this.#evaluate();
+    }
+    // La lavorazione non è più attiva e la sua etichetta non è partita (o ha un esito incerto, o il ponte si è riavviato
+    // durante l'invio: può essere nella Zebra in pausa): la ripresa la fa una persona (E2).
     this.#missed('etichetta-non-partita', `etichetta ${h.waitJob ?? 'attesa dopo Annulla'} non partita: lavorazione ${h.waitFor} non più attiva`);
   }
 
