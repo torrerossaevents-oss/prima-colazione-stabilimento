@@ -24,7 +24,8 @@ const products = [
   ['MP-ZUC', 'Zucchero semolato PROVA 25 kg', 'Materie prime', 'raw', 'sacchi', 1, 8, null, null, null],
   ['IM-CRT40', 'Cartone ondulato PROVA 40x30', 'Imballaggi', 'packaging', 'pezzi', 1, 500, null, null, null],
   ['IM-FLOW', 'Film flowpack PROVA bobina', 'Imballaggi', 'packaging', 'bobine', 1, 6, null, null, null],
-].map(([code, name, category, kind, unit, unitsPerBox, minStock, a, b, c]) => ({ code, name, category, kind, unit, unitsPerBox, minStock, priceGelCor: a, priceGelitria: b, priceDistribution: c }));
+// Prezzi PROVA sui listini 3, 7 e 5 (PR G: listini numerati 1-8).
+].map(([code, name, category, kind, unit, unitsPerBox, minStock, a, b, c]) => ({ code, name, category, kind, unit, unitsPerBox, minStock, priceLists: { '3': a, '7': b, '5': c } }));
 let state = await act({ type: 'product.import', mode: 'skip', products });
 const id = code => state.products.find(p => p.code === code).id;
 const receive = (code, lot, expiry, area, quantity) => act({ type: 'lot.receive', lot: { productId: id(code), code: lot, expiry, area, quantity } });

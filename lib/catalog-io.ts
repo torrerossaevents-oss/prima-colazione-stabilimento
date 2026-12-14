@@ -1,12 +1,15 @@
 import { trialFileName } from './trial.ts';
-import { normalizeProduct, todayRome, type Product, type ProductInput } from './domain.ts';
+import { normalizeProduct, productPriceLists, todayRome, PRICE_LISTS, type PriceListKey, type PriceLists, type Product, type ProductInput } from './domain.ts';
 import type { Workbook, Worksheet, CellValue } from 'exceljs';
 
 export type CatalogImport = { products: ProductInput[]; warnings: string[] };
 /** `all` = the complete catalog; `filtered` = only the rows currently shown by search/category filters. */
 export type ExportScope = 'all' | 'filtered';
 export type ExportOptions = { scope?: ExportScope; format?: 'xlsx' | 'csv' };
-type Field = 'category' | 'code' | 'name' | 'unit' | 'priceGelCor' | 'priceGelitria' | 'priceDistribution' | 'kind' | 'unitsPerBox' | 'minStock' | 'cartonsPerLayer' | 'layersPerPallet';
+/** Listini 1-8 (PR G, 14/12/2026): colonne «Listino 1»…«Listino 8»; i nomi dei listini stanno nelle impostazioni, non qui. */
+type ListField = `list${PriceListKey}`;
+type Field = 'category' | 'code' | 'name' | 'unit' | ListField | 'kind' | 'unitsPerBox' | 'minStock' | 'cartonsPerLayer' | 'layersPerPallet';
+const listFields = PRICE_LISTS.map(n => ({ field: `list${n}` as ListField, list: n }));
 export const MAX_FILE_BYTES = 5 * 1024 * 1024;
 const MAX_ROWS = 350;
 const MAX_SHEET_ROWS = 1000;
@@ -16,9 +19,7 @@ const headers: { field: Field; title: string; width: number }[] = [
   { field: 'code', title: 'Cod.', width: 18 },
   { field: 'name', title: 'Descrizione', width: 64 },
   { field: 'unit', title: 'U.m.', width: 12 },
-  { field: 'priceGelCor', title: 'Listino 3 - Gel.Cor.', width: 23 },
-  { field: 'priceGelitria', title: 'GELITRIA SRL', width: 21 },
-  { field: 'priceDistribution', title: 'Distribuzione', width: 21 },
+  ...listFields.map(({ field, list }) => ({ field, title: `Listino ${list}`, width: 12 })),
   { field: 'kind', title: 'Tipologia', width: 23 },
   { field: 'unitsPerBox', title: 'Unità per cartone', width: 21 },
   { field: 'minStock', title: 'Scorta minima', width: 19 },
@@ -31,9 +32,7 @@ const aliases: Record<string, Field> = {
   cod: 'code', codice: 'code', codicearticolo: 'code', codarticolo: 'code', code: 'code',
   descrizione: 'name', articolo: 'name', nome: 'name', nomearticolo: 'name', name: 'name',
   um: 'unit', unitadimisura: 'unit', unita: 'unit', unit: 'unit',
-  listino3gelcor: 'priceGelCor', listinogelcor: 'priceGelCor', gelcor: 'priceGelCor', pricegelcor: 'priceGelCor',
-  gelitriasrl: 'priceGelitria', listinogelitriasrl: 'priceGelitria', listinogelitria: 'priceGelitria', gelitria: 'priceGelitria', pricegelitria: 'priceGelitria',
-  distribuzione: 'priceDistribution', listinodistribuzione: 'priceDistribution', pricedistribution: 'priceDistribution',
+  ...Object.fromEntries(listFields.flatMap(({ field, list }) => [`listino${list}`, `prezzolistino${list}`, `list${list}`].map(alias => [alias, field]))),
   tipologia: 'kind', tipo: 'kind', tipooperativo: 'kind', kind: 'kind',
   unitapercartone: 'unitsPerBox', unitsperbox: 'unitsPerBox',
   scortaminima: 'minStock', minstock: 'minStock',
@@ -42,6 +41,16 @@ const aliases: Record<string, Field> = {
 };
 function normalizedHeader(value: unknown): string {
   return typeof value === 'string' ? value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '') : '';
+}
+/**
+ * Colonna di un'intestazione: nome o alias; «Listino 3 - qualcosa» (il nome dopo il numero, come nei file di prima) è
+ * il listino 3. Le altre colonne con un nome di listino senza numero non si riconoscono: si ignorano con l'avviso.
+ */
+function fieldOf(value: unknown): Field | undefined {
+  const key = normalizedHeader(value);
+  if (Object.hasOwn(aliases, key)) return aliases[key];
+  const list = /^listino([1-8])(?![0-9])/.exec(key);
+  return list ? `list${list[1] as PriceListKey}` : undefined;
 }
 export function isEmpty(value: unknown): boolean { return value === null || value === undefined || (typeof value === 'string' && !value.trim()); }
 /** Text that a spreadsheet could read as a formula or control sequence (OWASP CSV injection). */
@@ -94,7 +103,7 @@ function kind(value: unknown, row: number): ProductInput['kind'] {
 type Mapping = Partial<Record<Field, number[]>>;
 function mapHeader(row: unknown[]): Mapping {
   const result: Mapping = {};
-  row.forEach((value, column) => { const key = normalizedHeader(value); const field = Object.hasOwn(aliases, key) ? aliases[key] : undefined; if (field) (result[field] ??= []).push(column); });
+  row.forEach((value, column) => { const field = fieldOf(value); if (field) (result[field] ??= []).push(column); });
   return result;
 }
 const HEADER_SCAN_ROWS = 20;
@@ -128,7 +137,7 @@ export function parseCatalogRows(rows: unknown[][]): CatalogImport {
     if (indexes!.length > 1 && field !== 'category') throw new Error(`La colonna ${titleOf(field as Field)} compare più volte.`);
   }
   const products: ProductInput[] = [], warnings: string[] = [], issues: string[] = [];
-  const unknown = rows[header.index].filter(cell => !isEmpty(cell) && !Object.hasOwn(aliases, normalizedHeader(cell))).map(cell => `«${String(cell).trim()}»`);
+  const unknown = rows[header.index].filter(cell => !isEmpty(cell) && !fieldOf(cell)).map(cell => `«${String(cell).trim()}»`);
   if (unknown.length) warnings.push(`Colonne non riconosciute e ignorate: ${unknown.join(', ')}.`);
   const seen = new Map<string, number>();
   const dataRows = rows.map((row, index) => ({ row, number: index + 1 })).slice(header.index + 1).filter(({ row }) => row.some(value => !isEmpty(value)));
@@ -155,20 +164,22 @@ export function parseCatalogRows(rows: unknown[][]): CatalogImport {
       if (!unit) throw new Error(`Riga ${rowNumber}: manca l’unità di misura.`);
       const unitsValue = value('unitsPerBox');
       if (isEmpty(unitsValue) && unit.toUpperCase() !== 'CRT') throw new Error(`Riga ${rowNumber}: specifica Unità per cartone per l’unità ${unit}. Il valore 1 è automatico solo per CRT.`);
+      // Listini: solo le colonne presenti; una cella vuota toglie il prezzo (null), una colonna assente lo lascia com'è.
+      const lists: PriceLists = {};
+      for (const { field, list } of listFields) if (header.mapping[field]) lists[list] = price(value(field), `Listino ${list}`, rowNumber);
       const product = normalizeProduct({
         code, name: textCell(value('name'), 'Descrizione', rowNumber), category: textCell(value('category'), 'Categoria', rowNumber),
         unit, kind: kind(value('kind'), rowNumber), unitsPerBox: integer(unitsValue, 'Unità per cartone', rowNumber, unit.toUpperCase() === 'CRT' ? 1 : undefined),
         minStock: integer(value('minStock'), 'Scorta minima', rowNumber, 0),
-        priceGelCor: price(value('priceGelCor'), 'Listino 3 - Gel.Cor.', rowNumber),
-        priceGelitria: price(value('priceGelitria'), 'GELITRIA SRL', rowNumber),
-        priceDistribution: price(value('priceDistribution'), 'Distribuzione', rowNumber),
+        priceLists: lists,
         cartonsPerLayer: palletCell(value('cartonsPerLayer'), 'Cartoni per strato', rowNumber),
         layersPerPallet: palletCell(value('layersPerPallet'), 'Strati per pedana', rowNumber),
-      });
+      }, undefined, { prices: true });
+      if (Object.keys(lists).length) product.priceLists = lists; else delete product.priceLists;
       // Pedana: una cella vuota in una colonna presente arriva al server come null (regola di base).
       for (const field of ['cartonsPerLayer', 'layersPerPallet'] as const) if (header.mapping[field] && product[field] === undefined) product[field] = null;
       // An absent column is not a request to erase an existing optional value.
-      for (const field of ['category', 'priceGelCor', 'priceGelitria', 'priceDistribution', 'kind', 'minStock', 'cartonsPerLayer', 'layersPerPallet'] as const) if (!header.mapping[field]) delete (product as Partial<ProductInput>)[field];
+      for (const field of ['category', 'kind', 'minStock', 'cartonsPerLayer', 'layersPerPallet'] as const) if (!header.mapping[field]) delete (product as Partial<ProductInput>)[field];
       seen.set(code, rowNumber);
       products.push(product);
     } catch (error) { const message = error instanceof Error ? error.message : 'Dati non validi.'; issues.push(message.startsWith('Riga ') ? message : `Riga ${rowNumber}: ${message}`); }
@@ -176,7 +187,7 @@ export function parseCatalogRows(rows: unknown[][]): CatalogImport {
   if (issues.length) throw new Error(`Importazione non eseguita. ${issues.slice(0, 8).join('\n')}${issues.length > 8 ? `\nAltre ${issues.length - 8} righe da correggere.` : ''}`);
   if (products.length > MAX_ROWS) throw new Error(`Il file contiene ${products.length} prodotti: il catalogo pilota accetta al massimo ${MAX_ROWS} prodotti per file.`);
   if (!products.length) throw new Error('Il file non contiene prodotti da importare. Compila almeno una riga del modello.');
-  const missingPrices = products.filter(p => p.priceGelCor == null && p.priceGelitria == null && p.priceDistribution == null).length;
+  const missingPrices = products.filter(p => !Object.values(p.priceLists ?? {}).some(v => typeof v === 'number')).length;
   if (missingPrices) warnings.push(`${missingPrices} ${missingPrices === 1 ? 'prodotto senza prezzi indicati nel file' : 'prodotti senza prezzi indicati nel file'}.`);
   if (!header.mapping.kind) warnings.push('Tipologia non presente nel file: i nuovi articoli sono Prodotti finiti, quelli esistenti mantengono la loro tipologia.');
   if (!header.mapping.minStock) warnings.push('Scorta minima non presente nel file: 0 per i nuovi articoli, invariata per quelli esistenti.');
@@ -331,7 +342,8 @@ export function exportFileName(scope: ExportScope, format: 'xlsx' | 'csv', now: 
   return `Catalogo_Prima_Colazione_${scopeNames[scope]}_${todayRome(now)}.${format}`;
 }
 function exportRow(product: Product): Record<Field, string | number | null> {
-  return { category: product.category ?? '', code: product.code, name: product.name, unit: product.unit, kind: kindNames[product.kind], unitsPerBox: product.unitsPerBox, minStock: product.minStock, priceGelCor: product.priceGelCor ?? null, priceGelitria: product.priceGelitria ?? null, priceDistribution: product.priceDistribution ?? null, cartonsPerLayer: product.cartonsPerLayer ?? null, layersPerPallet: product.layersPerPallet ?? null };
+  const lists = productPriceLists(product);
+  return { category: product.category ?? '', code: product.code, name: product.name, unit: product.unit, kind: kindNames[product.kind], unitsPerBox: product.unitsPerBox, minStock: product.minStock, ...Object.fromEntries(listFields.map(({ field, list }) => [field, lists[list] ?? null])) as Record<ListField, number | null>, cartonsPerLayer: product.cartonsPerLayer ?? null, layersPerPallet: product.layersPerPallet ?? null };
 }
 /** CSV for Excel in Italian locale: UTF-8 BOM, «;» separator, decimal comma, CRLF. Formula-like text gets a leading apostrophe. */
 export function catalogCsv(products: Product[]): string {
@@ -352,7 +364,7 @@ export async function catalogWorkbook(products: Product[], scope: ExportScope | 
   const sheet = workbook.addWorksheet('Prodotti', { views: [{ state: 'frozen', ySplit: 1 }] });
   sheet.columns = headers.map(column => ({ header: column.title, key: column.field, width: column.width }));
   sheet.getColumn('code').numFmt = '@';
-  for (const field of ['priceGelCor', 'priceGelitria', 'priceDistribution']) sheet.getColumn(field).numFmt = '#,##0.00# "€"';
+  for (const { field } of listFields) sheet.getColumn(field).numFmt = '#,##0.00# "€"';
   for (const product of products) sheet.addRow(exportRow(product));
   const header = sheet.getRow(1); header.height = 30;
   header.eachCell(cell => { cell.font = { name: 'Calibri', bold: true, color: { argb: 'FFFFFFFF' }, size: 12 }; cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF007D75' } }; cell.alignment = { vertical: 'middle', wrapText: true }; });
@@ -366,7 +378,7 @@ export async function catalogWorkbook(products: Product[], scope: ExportScope | 
       ['Cod.', 'Obbligatorio e univoco. Mantieni le celle come Testo per conservare gli zeri iniziali.'],
       ['Descrizione e U.m.', 'Obbligatorie. CRT indica cartoni.'],
       ['Categoria', 'Categoria commerciale libera, distinta dalla tipologia operativa.'],
-      ['Tre listini', 'Prezzi facoltativi, massimo 3 decimali, virgola per i decimali (1,5 o 1.234,567). Vuoto = prezzo non indicato; 0 = prezzo zero. Nessuna aliquota IVA viene dedotta.'],
+      ['Listini da 1 a 8', 'Prezzi facoltativi, uno per listino come in TeamSystem, massimo 3 decimali, virgola per i decimali (1,5 o 1.234,567). Vuoto = prezzo non indicato; 0 = prezzo zero. I nomi dei listini si scrivono nelle impostazioni. Nessuna aliquota IVA viene dedotta.'],
       ['Tipologia', 'Prodotto finito, Materia prima o Imballaggio. Se vuoto: Prodotto finito.'],
       ['Unità per cartone', 'Per CRT inserisci 1 o lascia vuoto. Per altre unità specifica quante unità sono contenute in un cartone.'],
       ['Scorta minima', 'Intero da 0 in su. Vuoto = 0.'],

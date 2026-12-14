@@ -8,7 +8,7 @@ Stato di avanzamento, decisioni e domande aperte: [STATO.md](STATO.md).
 
 ## Cosa comprende
 
-- Catalogo con codice univoco, descrizione, categoria, unità, confezionamento e tre listini; inserimento e modifica manuali, importazione Excel/CSV con anteprima ed esportazione Excel.
+- Catalogo con codice univoco, descrizione, categoria, unità, confezionamento e otto listini numerati (prezzo congelato negli ordini); inserimento e modifica manuali, importazione Excel/CSV con anteprima ed esportazione Excel.
 - Lotti, scadenze, fino a tre aree, ricezioni, quantità bloccate, trasferimenti, rettifiche motivate, scarti, consumi interni e resi da controllare: ogni variazione del fisico è un movimento esplicito nello storico.
 - Ordini con prenotazione, preparazione, partenza anche parziale (con motivo della differenza) e annullamento del residuo.
 - Associazione del riferimento documento senza un secondo scarico della merce.
