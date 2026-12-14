@@ -203,7 +203,8 @@ export const FIX_KINDS: readonly FixKind[] = ['tsissue', 'docfix', 'swaplot', 'f
 
 /**
  * Finestre della scheda dell'ordine → azione. id = ordine (cliente per le EPAL). Nomi dei campi:
- * docfix: exit, kind, number, date, reason, responsible; swaplot: fromLotId, toLotId, quantity, reason;
+ * docfix: exit, kind, number, date, reason, responsible, wrongPrevious ('si': il numero di prima torna libero);
+ * swaplot: fromLotId, toLotId, quantity, reason, restSame ('si': il resto della riga spuntata è davvero del lotto scritto);
  * fixlot: exit, fromLotId, toLotId, quantity, reason, responsible; custref: refNumber, refDate;
  * epalrese: quantity, note; epaladjust: epalKind ('iniziale' | 'rettifica'), direction ('piu' | 'meno'), quantity, reason, responsible;
  * failed (consegna non riuscita, giro 1): exit, reason, epalBack ('si').
@@ -219,10 +220,10 @@ export function fixAction(kind: FixKind, fd: Fields, id: string, state: State): 
     }
     case 'docfix': {
       const docKind: DocKind = str(fd, 'kind') === 'FA' ? 'FA' : 'DDT';
-      return { action: { type: 'order.docFix', orderId: o!.id, n: Number(str(fd, 'exit')), doc: { kind: docKind, number: str(fd, 'number'), date: str(fd, 'date') }, reason: str(fd, 'reason'), responsible: str(fd, 'responsible') }, message: 'Documento corretto' };
+      return { action: { type: 'order.docFix', orderId: o!.id, n: Number(str(fd, 'exit')), doc: { kind: docKind, number: str(fd, 'number'), date: str(fd, 'date') }, reason: str(fd, 'reason'), responsible: str(fd, 'responsible'), ...(str(fd, 'wrongPrevious') === 'si' ? { wrongPrevious: true } : {}) }, message: 'Documento corretto' };
     }
     case 'swaplot': {
-      return { action: { type: 'order.swapLot', orderId: o!.id, fromLotId: str(fd, 'fromLotId'), toLotId: str(fd, 'toLotId'), quantity: Number(str(fd, 'quantity')), reason: str(fd, 'reason') }, message: 'Lotto preso diverso registrato nel pronto' };
+      return { action: { type: 'order.swapLot', orderId: o!.id, fromLotId: str(fd, 'fromLotId'), toLotId: str(fd, 'toLotId'), quantity: Number(str(fd, 'quantity')), reason: str(fd, 'reason'), ...(str(fd, 'restSame') === 'si' ? { restSame: true } : {}) }, message: 'Lotto preso diverso registrato nel pronto' };
     }
     case 'fixlot': {
       return { action: { type: 'order.fixShippedLot', orderId: o!.id, n: Number(str(fd, 'exit')), fromLotId: str(fd, 'fromLotId'), toLotId: str(fd, 'toLotId'), quantity: Number(str(fd, 'quantity')), reason: str(fd, 'reason'), responsible: str(fd, 'responsible') }, message: 'Lotto partito corretto' };

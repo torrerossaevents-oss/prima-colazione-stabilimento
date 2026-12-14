@@ -16,7 +16,7 @@
  */
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { Check, CircleAlert, Download, FileText, X } from 'lucide-react';
-import { DOC_KIND_NAMES, docReference, normalizeDocNumber, type Action, type DocKind, type Order, type State, type TsFix } from '../lib/domain';
+import { DOC_KIND_NAMES, docReference, docReplaces, normalizeDocNumber, type Action, type DocKind, type Order, type State, type TsFix } from '../lib/domain';
 import { bollaDrafts, type BollaDraft } from '../lib/bolla';
 import { eveningCheck, EVENING_LISTS, farNumberText, tsState } from '../lib/ts-flow';
 import { BOLSEQ_FORMATO, bolseqBytes, bolseqFile } from '../lib/teamsystem-bolseq';
@@ -200,8 +200,9 @@ function WaitingCard({ group, draft, mancanze, today, docIndex, isAdmin, lock, o
   const [reason, setReason] = useState('');
   const [wrong, setWrong] = useState(false);
   const issued = ts.number && ts.date ? docReference({ kind: ts.kind, number: ts.number, date: ts.date }) : '';
-  // Numero diverso da quello salvato: lo sostituisce; il vecchio torna libero solo con «era sbagliato» (collaudo finale, 14/12).
-  const replaces = Boolean(issued && normalizeDocNumber(number) && normalizeDocNumber(number) !== ts.number);
+  // Numero, tipo o anno diverso da quello salvato: lo sostituisce (docReplaces, la regola di ts.issue); il vecchio torna
+  // libero solo con «era sbagliato» (collaudo finale e collaudo 3, 14/12: anche fattura 9101 → DDT 9101).
+  const replaces = Boolean(issued && docReplaces({ kind: ts.kind, number: ts.number!, date: ts.date! }, kind, number, day));
   const id = `ts-wait-${ts.ref.replace(/[^A-Za-z0-9]/g, '')}`;
   async function issue() {
     if (!number.trim() || !day) return;

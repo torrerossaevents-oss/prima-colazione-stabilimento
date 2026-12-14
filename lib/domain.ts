@@ -438,8 +438,8 @@ export type Action =
  /** Giro 4 (punto 9): piani e schede dei carichi mandati in stampa, nello stato invece che nel solo browser. */
  | {type:'load.printed';plans:{key:string;code:string}[];sheets:({orderId:string}&Omit<PrintedSheet,'at'>)[]}
  | {type:'load.plan';day:string;entries:{orderId:string;vehicleId?:string;stop?:number;doc?:{kind:DocKind;number:string;date:string}}[];clear?:string[]}
- | {type:'order.docFix';orderId:string;n:number;doc:{kind:DocKind;number:string;date:string};reason:string;responsible:string}
- | {type:'order.swapLot';orderId:string;fromLotId:string;toLotId:string;quantity:number;reason:string}
+ | {type:'order.docFix';orderId:string;n:number;doc:{kind:DocKind;number:string;date:string};reason:string;responsible:string;wrongPrevious?:boolean}
+ | {type:'order.swapLot';orderId:string;fromLotId:string;toLotId:string;quantity:number;reason:string;restSame?:boolean}
  | {type:'order.fixShippedLot';orderId:string;n:number;fromLotId:string;toLotId:string;quantity:number;reason:string;responsible:string}
  | {type:'epal.return';customerId:string;quantity:number;note?:string}
  | {type:'epal.adjust';customerId:string;delta:number;kind:'iniziale'|'rettifica';reason:string;responsible:string}
@@ -2179,6 +2179,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const order=orderById(action.orderId);const n=action.n;
   const exit=exitDocuments(order,n);if(!exit.length)fail(`Uscita ${String(n)} non trovata in questo ordine.`);
   const raw=(action.doc??{}) as {kind?:unknown;number?:unknown;date?:unknown};
+  if(action.wrongPrevious!==undefined&&typeof action.wrongPrevious!=='boolean')fail('Correzione del documento non valida.');
   const kind=docKindInput(raw.kind);
   if(raw.number===undefined||raw.number===null||String(raw.number).trim()==='')fail('Scrivi il numero che ti ha dato TeamSystem.');
   const number=normalizeDocNumber(raw.number)??fail(DOC_NUMBER_TEXT);
@@ -2190,16 +2191,21 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const oldDoc=exit.find(d=>d.doc)?.doc;
   for(const d of exit){d.reference=reference;d.doc={...doc,...(d.doc?.shared?{shared:true as const}:{})};}
   if(order.documentRef===old)order.documentRef=reference;
-  if(oldDoc?.number)dropDocIndex(state,oldDoc.kind,oldDoc.date,oldDoc.number);
+  // Come ts.issue (collaudo 3, 14/12): il numero di prima torna libero solo con «Il numero era sbagliato, in TeamSystem non
+  // esiste»; senza, era un documento vero e resta fra i numeri usati.
+  const before=oldDoc?.number?{kind:oldDoc.kind,number:oldDoc.number,date:oldDoc.date}:undefined;
+  const replaced=docReplaces(before,kind,number,day);const wrong=replaced&&action.wrongPrevious===true;
+  if(wrong)dropDocIndex(state,before!.kind,before!.date,before!.number);
   addDocIndex(state,kind,day,number,today);
   if(state.docsPending){state.docsPending=state.docsPending.filter(p=>!(p.orderId===order.id&&p.n===n));if(!state.docsPending.length)delete state.docsPending;}
-  detail=`Ordine ${order.customer}, uscita ${n}: documento corretto da «${old}» a «${reference}». Motivo: ${reason}. Responsabile: ${responsible}. Pedane, EPAL e mezzo invariati.`;break;
+  detail=`Ordine ${order.customer}, uscita ${n}: documento corretto da «${old}» a «${reference}»${replaced?`; «${docReference(before!)}» ${wrong?'era scritto sbagliato: torna libero':'resta fra i numeri usati'}`:''}. Motivo: ${reason}. Responsabile: ${responsible}. Pedane, EPAL e mezzo invariati.`;break;
  }
  case 'order.swapLot':{
   // Lotto preso diverso prima della partenza (anche il laboratorio): cambia pronto e prenotazioni, non la giacenza.
   const order=orderById(action.orderId);
   const p=(order.status==='prepared'?order.prepared:undefined)??fail('Il lotto preso diverso si registra sull’ordine pronto, prima della partenza. Dopo la partenza lo corregge l’amministrazione.');
   if(action.fromLotId===action.toLotId)fail('Scegli un lotto diverso da quello scritto.');
+  if(action.restSame!==undefined&&typeof action.restSame!=='boolean')fail('Lotto preso diverso non valido.');
   const from=lotById(action.fromLotId);const unit=productOf(from).unit;
   const ready=p.lines.find(l=>l.lotId===from.id&&l.quantity>0)??fail(`Il lotto ${from.code} non è nel pronto di questo ordine.`);
   const quantity=number(action.quantity,'Quantità',1);
@@ -2214,10 +2220,14 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   release(to,quantity-Math.max(0,free(to)));
   const fromLine=order.lines.find(l=>l.lotId===from.id)!;fromLine.quantity-=quantity;if(!fromLine.quantity)order.lines=order.lines.filter(l=>l!==fromLine);
   if(mine)mine.quantity+=quantity;else order.lines.push({lotId:to.id,quantity,shipped:0});
-  ready.quantity-=quantity;ready.open-=quantity;delete ready.altLot;if(!ready.open)p.lines=p.lines.filter(l=>l!==ready);
+  // Riga spuntata «ha preso un altro lotto» cambiata solo in parte: il segno resta finché non si dice che il resto è davvero
+  // del lotto scritto (restSame) o non si cambia anche il resto (collaudo 3, 14/12).
+  const wasMarked=ready.altLot===true;
+  ready.quantity-=quantity;ready.open-=quantity;if(!ready.quantity||action.restSame===true)delete ready.altLot;if(!ready.open)p.lines=p.lines.filter(l=>l!==ready);
+  const rest=wasMarked&&ready.quantity>0?(ready.altLot?` Il resto del lotto ${from.code} (${ready.quantity} ${unit}) resta da confermare: registra anche quello.`:` Il resto (${ready.quantity} ${unit}) è davvero del lotto ${from.code}.`):'';
   const toReady=p.lines.find(l=>l.lotId===to.id);if(toReady){toReady.quantity+=quantity;toReady.open+=quantity;}else p.lines.push({lotId:to.id,quantity,open:quantity});
   logOrder(order,from,-quantity);logOrder(order,to,quantity);
-  detail=`Ordine ${order.customer}: lotto preso diverso nel pronto dell’uscita ${p.n}: ${productOf(to).code} lotto ${to.code} × ${quantity} al posto del lotto ${from.code}. Motivo: ${reason}. Giacenza fisica invariata.${order.ts?.number?' Il documento in TeamSystem va corretto: avvisa l’amministrazione.':''}`;break;
+  detail=`Ordine ${order.customer}: lotto preso diverso nel pronto dell’uscita ${p.n}: ${productOf(to).code} lotto ${to.code} × ${quantity} al posto del lotto ${from.code}. Motivo: ${reason}. Giacenza fisica invariata.${order.ts?.number?' Il documento in TeamSystem va corretto: avvisa l’amministrazione.':''}${rest}`;break;
  }
  case 'order.fixShippedLot':{
   // Lotto partito diverso, dopo la partenza (solo amministrazione): due movimenti 'dispatch', così il richiamo dice il lotto vero.
@@ -2676,6 +2686,15 @@ export function normalizeDocNumber(raw:unknown):string|null{
 }
 /** Serie e anno dei doppioni: 'D|2026' per i DDT, 'F|2026' per le fatture accompagnatorie. */
 export function docSeriesKey(kind:DocKind,day:string):string{return `${kind==='DDT'?'D':'F'}|${day.slice(0,4)}`;}
+/**
+ * Il documento scritto (tipo, numero, data) sostituisce quello salvato? Sì se cambia il numero, il tipo o l'anno: è la
+ * stessa regola di ts.issue (un altro giorno dello stesso anno è una conferma). Data vuota: contano numero e tipo. Serve per
+ * mostrare «Il numero era sbagliato, in TeamSystem non esiste» anche quando cambia solo il tipo (collaudo 3, 14/12).
+ */
+export function docReplaces(previous:{kind:DocKind;number:string;date:string}|undefined,kind:DocKind,number:string,day:string):boolean{
+ const num=normalizeDocNumber(number);if(!previous||!num)return false;
+ return num!==previous.number||(Boolean(day)&&docSeriesKey(kind,day)!==docSeriesKey(previous.kind,previous.date))||(!day&&kind!==previous.kind);
+}
 /** «DDT 128 del 11/12/2026», «Fattura accompagnatoria 45 del 11/12/2026». */
 export function docReference(doc:{kind:DocKind;number:string;date:string}):string{return `${DOC_KIND_NAMES[doc.kind]} ${doc.number} del ${doc.date.split('-').reverse().join('/')}`;}
 /** Riferimento unico di un'uscita senza numero: «DDT da numerare · ordine 90B910BE · uscita 2». */

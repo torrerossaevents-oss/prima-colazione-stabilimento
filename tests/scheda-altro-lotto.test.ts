@@ -2,7 +2,8 @@
  * «Il magazziniere ha preso un altro lotto» su più righe del pronto (collaudo finale della scheda TeamSystem, 14/12/2026).
  * Ogni riga spuntata resta «Manca il lotto preso davvero» finché il suo «Lotto preso diverso» non è registrato: così la
  * scheda non dice mai «confermati dal magazzino» con il lotto proposto. Il segno sta nella riga del pronto (altLot,
- * facoltativo): lo toglie order.swapLot su quella riga, e «Annulla pronto» toglie tutto il pronto. Solo dati «PROVA».
+ * facoltativo): lo toglie order.swapLot su tutta la riga, o su una parte con «il resto è davvero del lotto scritto»
+ * (restSame, collaudo 3), e «Annulla pronto» toglie tutto il pronto. Solo dati «PROVA».
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -36,9 +37,12 @@ test('il cambio registrato toglie solo la sua riga; l’altra resta finché non 
   assert.deepEqual(pending(s, id).map(m => m.testo), ['Manca il lotto preso davvero al posto del lotto 261206 (00124)']);
   assert.equal(order(s, id).prepared!.lines.find(l => l.lotId === lotId(s, '261205'))!.altLot, undefined, 'la riga del lotto preso non è da cambiare');
   check(s);
-  // Anche un cambio di una parte della riga vale come registrato: il resto è davvero del lotto scritto.
+  // Cambio di una parte della riga: il segno resta finché non si dice che il resto è davvero del lotto scritto (restSame,
+  // collaudo 3 del 14/12; prima il cambio parziale toglieva il segno senza chiedere).
   let t = twoRows([false, true]); t.s = act(t.s, { type: 'lot.receive', lot: { productId: t.s.lots.find(l => l.code === '261206')!.productId, code: '261208', expiry: '2027-12-08', area: 'Cella PROVA', quantity: 10 } });
-  t.s = swap(t.s, t.id, '261206', '261208', 1);
+  const part = swap(t.s, t.id, '261206', '261208', 1);
+  assert.deepEqual(pending(part, t.id).map(m => m.testo), ['Manca il lotto preso davvero al posto del lotto 261206 (00124)']);
+  t.s = act(t.s, { type: 'order.swapLot', orderId: t.id, fromLotId: lotId(t.s, '261206'), toLotId: lotId(t.s, '261208'), quantity: 1, reason: 'Preso il lotto davanti (prova)', restSame: true });
   assert.deepEqual(pending(t.s, t.id), []);
   check(t.s);
 });

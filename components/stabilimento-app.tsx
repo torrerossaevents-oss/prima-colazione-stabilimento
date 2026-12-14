@@ -668,7 +668,8 @@ export default function StabilimentoApp() {
             if ('error' in built) { setError(built.error); return; }
             const ok = await act(built.action, built.message);
             // Più righe spuntate «ha preso un altro lotto»: registrato un cambio, si apre quello della riga dopo (collaudo 14/12).
-            if (ok && built.action.type === 'order.swapLot') { const from = built.action.fromLotId; const next = altPending(state.orders.find(o => o.id === id)).find(l => l.lotId !== from); if (next) openSwap(id, next.lotId); }
+            // Riga cambiata solo in parte senza «il resto è del lotto scritto»: si riapre la stessa, per il resto (collaudo 3).
+            if (ok && built.action.type === 'order.swapLot') { const a = built.action; const marked = altPending(state.orders.find(o => o.id === id)); const same = marked.find(l => l.lotId === a.fromLotId && l.quantity > a.quantity && a.restSame !== true); const next = same ?? marked.find(l => l.lotId !== a.fromLotId); if (next) openSwap(id, next.lotId); }
             return;
         }
         let action: Action;
