@@ -845,6 +845,11 @@ fieldset.field > span { margin-bottom: 2px; }
   .catalog-table-scroll > .catalog-table td[data-label]::before { content: attr(data-label); display: block; font-size: 13px; }
   .catalog-table-scroll > .catalog-table td:nth-child(6) .qty { justify-content: flex-start; }
   .catalog-table-scroll > .catalog-table .catalog-product-name { max-width: none; min-width: 0; }
+  /* Catalogo a schede: azioni in alto a destra, disponibilità accanto al listino (o su tutta la riga senza listino). */
+  .catalog-table-scroll > .catalog-table td.catalog-actions { grid-column: 3; grid-row: 1; justify-self: end; }
+  .catalog-table-scroll > .catalog-table td.catalog-stock { grid-column: 2 / -1; }
+  .catalog-table-scroll > .catalog-table td.catalog-stock:nth-child(3) { grid-column: 1 / -1; }
+  .catalog-table-scroll > .catalog-table td.catalog-stock .qty { justify-content: flex-start; }
 }
 @media (max-width: 700px) {
   .catalog-table-scroll > .catalog-table tbody { grid-template-columns: minmax(0, 1fr); padding: 10px 12px 14px; }
@@ -2524,12 +2529,15 @@ body:has(.loads-draftbar) .toast { bottom: 120px; }
 .ts-rows-help { flex-basis: auto; padding: 0 2px; }
 /* Righe: la tabella scorre dentro la scheda se è più larga, mai fuori. */
 .ts-scheda .table-scroll { position: relative; max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; }
-.ts-rows th, .ts-rows td { padding: 8px 10px; }
+.ts-rows th, .ts-rows td { padding: 8px; }
 .ts-rows .ts-cell { white-space: nowrap; }
-.ts-rows .ts-col-descrizione .ts-cell { min-width: 150px; white-space: normal; }
+/* A 1440 px «Copia la riga» deve stare nella finestra (rifiniture del 15/12): la descrizione va a capo fra le parole prima. */
+.ts-rows .ts-col-descrizione .ts-cell { min-width: 7rem; white-space: normal; }
 .ts-rows .ts-col-prezzo .ts-cell { flex-direction: column; align-items: flex-start; gap: 0; }
-.ts-price-part { white-space: nowrap; }
-.ts-rows .ts-col-prezzo .ts-price-check { min-width: 24ch; max-width: 32ch; margin: 2px 0 4px; white-space: normal; }
+/* Cella Prezzo a parti (rowPriceParts): una parte va a capo solo prima degli sconti, che restano interi («10 + 5 %»). */
+.ts-price-part { white-space: normal; }
+.ts-price-unit, .ts-price-sconti { white-space: nowrap; }
+.ts-rows .ts-col-prezzo .ts-price-check { min-width: 18ch; max-width: 32ch; margin: 2px 0 4px; white-space: normal; }
 /* Campi che propone TeamSystem (Data, Peso): solo l'aiuto, niente da scrivere qui. */
 .ts-row-teamsystem .ts-row-help { flex: 1 1 220px; }
 /* Mancanze: ognuna porta dove si sistema; nessuna ferma la copia. */

@@ -53,7 +53,7 @@ const seeded = version;
 log(`dati PROVA inseriti (versione ${seeded})`);
 
 const browser = await chromium.launch();
-const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+const page = await browser.newPage({ locale: 'it-IT', timezoneId: 'Europe/Rome', viewport: { width: 1440, height: 900 } });
 const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
 const requests = []; page.on('request', r => requests.push({ method: r.method(), url: r.url() }));
 const dialog = () => page.getByRole('dialog', { name: 'Richiamo di un lotto' });

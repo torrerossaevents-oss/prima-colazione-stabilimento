@@ -44,7 +44,7 @@ for (const [code, name, priceList] of [['9001', 'Bar Listino PROVA', 3], ['9002'
   await post({ type: 'customer.add', customer: { code, name, ...(priceList ? { priceList } : {}) } });
 
 const browser = await chromium.launch();
-const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+const page = await browser.newPage({ locale: 'it-IT', timezoneId: 'Europe/Rome', viewport: { width: 1440, height: 900 } });
 const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error' && !/Failed to load resource|net::/.test(m.text())) errors.push(m.text()); });
 
 /** Testo nero sulle superfici chiare e bianco su quelle scure, peso 400; niente scorrimento orizzontale. */
