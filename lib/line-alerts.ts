@@ -139,6 +139,21 @@ export function serverNowOf(read: { serverTime: string | null | undefined; recei
   return server + (Number.isFinite(since) ? Math.max(0, since) : 0);
 }
 
+/**
+ * Ripiego dopo un ritorno sulla pagina senza letture nuove per START_WARNING_GRACE_MS (la pagina controlla ogni 5 s:
+ * fra 10 e 15 s): l'ultima lettura torna a valere, invecchiata del tempo passato da allora, come prima della G1-3. Il
+ * tempo è il più lungo fra quello monotono (performance.now(), che durante lo standby può fermarsi) e quello
+ * dell'orologio della pagina (wallNow, Date.now() dell'ultimo giro), che comprende lo standby. null = nessuna lettura.
+ */
+export function serverNowAfterAbsence(read: { serverTime: string | null | undefined; receivedAt: number | null | undefined }, mark: { at: number; mono: number } | null, monoNow: number, wallNow: number): number | null {
+  if (read.receivedAt == null) return null;
+  const server = read.serverTime ? Date.parse(read.serverTime) : NaN;
+  if (!Number.isFinite(server)) return null;
+  const mono = mark && mark.at === read.receivedAt ? monoNow - mark.mono : 0;
+  const wall = wallNow - read.receivedAt;
+  return server + Math.max(0, Number.isFinite(mono) ? mono : 0, Number.isFinite(wall) ? wall : 0);
+}
+
 export function lineAlerts(input: AlertInput): AlertsView {
   if (input.trial || !input.devicesEnabled) return { alerts: [], armed: [], status: '', fastPoll: false };
   const live = input.live ?? null;

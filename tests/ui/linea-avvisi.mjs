@@ -207,6 +207,7 @@ try {
   await banner.getByRole('button', { name: 'Perché?' }).click();
   await banner.locator('.line-alert-why').filter({ hasText: 'In una pausa è normale.' }).waitFor();
   blockLive = true; await page.waitForTimeout(500);
+  const backAt = Date.now();
   await page.evaluate(() => {
     for (const v of ['hidden', 'visible']) { Object.defineProperty(document, 'visibilityState', { value: v, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); }
     delete document.visibilityState;
@@ -221,11 +222,20 @@ try {
   await page.waitForTimeout(6_500);
   assert.equal(await banner.count(), 0, 'letture ancora bloccate: nessun avviso');
   assert.equal(await countN.textContent(), '—', 'letture ancora bloccate: nessun numero');
+  // Ripiego come prima della G1-3 (e come la schermata di avvio): senza una lettura nuova entro 10-15 s dal ritorno
+  // compare «Ponte non risponde da N s», il conteggio dice che non si aggiorna, gli avvisi restano spenti.
+  await page.locator('.line-silent', { hasText: 'Ponte non risponde da' }).waitFor({ timeout: 12_000 });
+  const silentAt = Date.now() - backAt;
+  assert.ok(silentAt >= 9_000 && silentAt <= 16_500, `ritorno senza letture: «Ponte non risponde» fra 10 e 15 s (${silentAt} ms)`);
+  await liveRow.filter({ hasText: 'Il ponte non si aggiorna da' }).waitFor({ timeout: 1_000 });
+  assert.equal(await banner.count(), 0, 'ritorno senza letture: gli avvisi restano spenti');
+  const silentText = (await page.locator('.line-silent').textContent()).replace(/\s+/g, ' ').slice(0, 40);
   blockLive = false;
+  await page.locator('.line-silent').waitFor({ state: 'detached', timeout: 8_000 });
   await banner.locator('.line-alert.amber').filter({ hasText: 'Il numero non sale da 10 min.' }).waitFor({ timeout: 8_000 });
   await countN.filter({ hasText: /^12$/ }).waitFor({ timeout: 1_000 });
   assert.equal(await banner.locator('.line-alert-why').filter({ hasText: 'In una pausa è normale.' }).isVisible(), true, 'dopo il ritorno sulla pagina «Perché?» resta aperto');
-  log(`ritorno sulla pagina con le letture bloccate: nessun avviso, conteggio «—» con «Lettura del conteggio dal vivo…», riquadro del ponte «${panelNow}», riga di stato uguale; con una lettura nuova tornano avviso e numero, «Perché?» ancora aperto`);
+  log(`ritorno sulla pagina con le letture bloccate: nessun avviso, conteggio «—» con «Lettura del conteggio dal vivo…», riquadro del ponte «${panelNow}», riga di stato uguale; senza lettura nuova «${silentText}…» dopo ${(silentAt / 1000).toFixed(1)} s, come prima della G1-3; con una lettura nuova sparisce e tornano avviso e numero, «Perché?» ancora aperto`);
   // Orologio della pagina (punto 2, prova facoltativa con page.clock di Playwright: l'orologio del PC non si tocca).
   // Pagina nuova; letture dal vivo bloccate solo lì; Date.now() della pagina salta di +1 h e poi di −1 h, performance.now()
   // no. Stesso avviso con gli stessi minuti, conteggio aggiornato da pochi secondi, nessun «Ponte non risponde» finto.
