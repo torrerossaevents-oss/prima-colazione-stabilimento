@@ -444,7 +444,8 @@ export type CustomerRef={number:string;date?:string};
 /** Piano di carico dell'ordine: giorno, mezzo, fermata nel giro di consegna, documento già numerato da TeamSystem. */
 export type OrderPlan={day:string;vehicleId?:string;stop?:number;doc?:{kind:DocKind;number:string;date:string};at:string};
 export type OrderPallet={items:{productId:string;cartons:number}[]};
-export type OrderTs={n:number;ref:string;kind:DocKind;orders?:string[];sentAt?:string;number?:string;date?:string;issuedAt?:string;source?:'xml'|'mano';sig?:string};
+/** via 'ordseq': passato con il file ORDSEQ (pezzo F12); assente = file BOLSEQ o copiato a mano. */
+export type OrderTs={n:number;ref:string;kind:DocKind;orders?:string[];sentAt?:string;number?:string;date?:string;issuedAt?:string;source?:'xml'|'mano';sig?:string;via?:'ordseq'};
 /** Documento della partenza: number assente = «da numerare»; shared = stesso documento di un altro ordine. */
 export type DocInfo={kind:DocKind;number?:string;date:string;shared?:true};
 /** Carico della partenza, solo sulla prima registrazione del documento: una copia, non cambia con l'anagrafica. */
@@ -481,10 +482,12 @@ export type CarichiSettings={hotOrderDays?:number;requireColdChecks?:true;requir
   */
  tsPriceEnabled?:true;priceListNames?:Partial<Record<PriceListKey,string>>;defaultPriceList?:number;priceImportMap?:Record<string,string>;
  /** Riporto al prossimo ordine (PR F): spento finché le prove finali non sono positive. */
- carryEnabled?:true};
+ carryEnabled?:true;
+ /** File ORDSEQ per TeamSystem (ordini, pezzo F12): spento finché il Test in TeamSystem con Teo non è riuscito. */
+ ordseqEnabled?:true};
 /** Solo le chiavi presenti cambiano; null o '' toglie, false spegne. */
 export type CarichiSettingsInput={hotOrderDays?:number|null;requireColdChecks?:boolean|null;requireDocNumber?:boolean|null;epalValueCents?:number|null;fullTraceSince?:string|null;bolseqEnabled?:boolean|null;tsCustomerCode?:boolean|null;transportReason?:string|null;footNotes?:string|null;pickupKind?:DocKind|''|null;
- tsPriceEnabled?:boolean|null;priceListNames?:Partial<Record<PriceListKey,string>>|null;defaultPriceList?:number|null;priceImportMap?:Record<string,string>|null;carryEnabled?:boolean|null};
+ tsPriceEnabled?:boolean|null;priceListNames?:Partial<Record<PriceListKey,string>>|null;defaultPriceList?:number|null;priceImportMap?:Record<string,string>|null;carryEnabled?:boolean|null;ordseqEnabled?:boolean|null};
 export const VEHICLES_MAX=20;
 export const ORDER_PALLETS_MAX=99;
 export const PALLET_ITEMS_MAX=30;
@@ -584,7 +587,7 @@ export type Action =
  | {type:'order.fixShippedLot';orderId:string;n:number;fromLotId:string;toLotId:string;quantity:number;reason:string;responsible:string}
  | {type:'epal.return';customerId:string;quantity:number;note?:string}
  | {type:'epal.adjust';customerId:string;delta:number;kind:'iniziale'|'rettifica';reason:string;responsible:string}
- | {type:'ts.send';groups:{orderIds:string[];kind:DocKind}[];manual?:boolean}
+ | {type:'ts.send';groups:{orderIds:string[];kind:DocKind}[];manual?:boolean;via?:'ordseq'}
  | {type:'ts.issue';entries:{ref?:string;orderIds?:string[];kind?:DocKind;number:string;date:string;wrongPrevious?:boolean}[];source:'xml'|'mano'}
  | {type:'ts.cancel';orderIds:string[];reason?:string}
  | {type:'ts.fixDone';fixId:string;reason:string}
@@ -2532,15 +2535,25 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const invalid='Passaggio a TeamSystem non valido.';const groups=action.groups as unknown;
   if(!Array.isArray(groups)||!groups.length||groups.length>50||groups.some(g=>!g||typeof g!=='object'||!Array.isArray(g.orderIds)||!g.orderIds.length||g.orderIds.length>20||g.orderIds.some((x:unknown)=>typeof x!=='string')))fail(invalid);
   const all=(groups as {orderIds:string[]}[]).flatMap(g=>g.orderIds);if(new Set(all).size!==all.length)fail(invalid);
+  // File ORDSEQ (pezzo F12): solo con l'interruttore acceso e solo con il carico confermato dal magazzino, senza «da chiarire».
+  const via=action.via as unknown;if(via!==undefined&&(via!=='ordseq'||action.manual!==undefined))fail(invalid);
+  if(via==='ordseq'&&state.carichi?.ordseqEnabled!==true)fail('Il file ORDSEQ per TeamSystem è spento: si accende in Configurazione solo dopo il Test in TeamSystem con Teo.');
   const lines:string[]=[];
   for(const g of groups as {orderIds:string[];kind:unknown}[]){
    const orders=g.orderIds.map(orderById);
    for(const o of orders)if(o.status!=='prepared')fail(tsNotReadyText(o));
+   // Conferma e «da chiarire» nascono con F1 (ramo A): letti senza tipo, così la porta vale prima e dopo l'unione.
+   if(via==='ordseq')for(const o of orders){
+    if(!(o.prepared as {confirm?:unknown}|undefined)?.confirm)fail(`Per l’ordine di ${o.customer} manca la conferma del carico: nel file ORDSEQ vanno solo lotti e quantità confermati dal magazzino.`);
+    const unclear=(o as {unclear?:{note?:string}}).unclear;
+    if(unclear)fail(`L’ordine di ${o.customer} è da chiarire${unclear.note?` (${unclear.note})`:''}: prima si chiarisce, poi si passa a TeamSystem.`);
+   }
    if(new Set(orders.map(o=>tsDocKey(o))).size>1)fail(TS_ONE_DOCUMENT);
    const kind=docKindInput(g.kind);
    for(const o of orders)if(o.ts?.number)fail(`Per l’ordine di ${o.customer} ${docWords(o.ts.kind).il} ${tsDocName(o.ts)} è già ${docWords(o.ts.kind).emesso}: per rifarlo usa prima «Annulla il passaggio».`);
    const {ref,ids,dropped}=tsAssign(state,orders,kind,now);
-   lines.push(`Passato a TeamSystem: ${DOC_KIND_NAMES[kind]} per ${orders[0].customer} (ordini ${ids.map(shortOrderId).join(', ')}), rif. ${ref} · ${action.manual===true?'copiato a mano':'file per TeamSystem'}.${dropped.length?` Passaggio di prima annullato per ${dropped.map(o=>o.customer).join(', ')}.`:''}`);
+   if(via==='ordseq')for(const o of orders)o.ts!.via='ordseq';
+   lines.push(`Passato a TeamSystem: ${DOC_KIND_NAMES[kind]} per ${orders[0].customer} (ordini ${ids.map(shortOrderId).join(', ')}), rif. ${ref} · ${action.manual===true?'copiato a mano':via==='ordseq'?'file ORDSEQ per TeamSystem':'file per TeamSystem'}.${dropped.length?` Passaggio di prima annullato per ${dropped.map(o=>o.customer).join(', ')}.`:''}`);
   }
   detail=lines.join(' ');break;
  }
@@ -3000,7 +3013,7 @@ function vehicleChanges(before:Vehicle,after:Omit<Vehicle,'id'|'active'>):string
 /** Impostazioni dei carichi: solo le chiavi presenti; null o '' toglie; false spegne gli interruttori. */
 function carichiSettingsUpdate(current:CarichiSettings|undefined,input:CarichiSettingsInput,today:string):{next:CarichiSettings;changes:string[]}{
  if(!input||typeof input!=='object'||Array.isArray(input))fail('Impostazione non valida.');
- const known=['hotOrderDays','requireColdChecks','requireDocNumber','epalValueCents','fullTraceSince','bolseqEnabled','tsCustomerCode','transportReason','footNotes','pickupKind','tsPriceEnabled','priceListNames','defaultPriceList','priceImportMap','carryEnabled'] as const;
+ const known=['hotOrderDays','requireColdChecks','requireDocNumber','epalValueCents','fullTraceSince','bolseqEnabled','tsCustomerCode','transportReason','footNotes','pickupKind','tsPriceEnabled','priceListNames','defaultPriceList','priceImportMap','carryEnabled','ordseqEnabled'] as const;
  const keys=Object.keys(input).filter(k=>(input as Record<string,unknown>)[k]!==undefined);
  if(keys.some(k=>!(known as readonly string[]).includes(k)))fail('Impostazione non valida.');
  if(!keys.length)fail('Nessuna impostazione da salvare.');
@@ -3012,7 +3025,7 @@ function carichiSettingsUpdate(current:CarichiSettings|undefined,input:CarichiSe
   else{const d=input.hotOrderDays;if(typeof d!=='number'||!Number.isSafeInteger(d)||d<HOT_ORDER_DAYS_MIN||d>HOT_ORDER_DAYS_MAX)fail('Ordini chiusi a portata di mano: da 7 a 30 giorni.');next.hotOrderDays=d as number;}
   changes.push(`ordini chiusi a portata di mano ${next.hotOrderDays??HOT_ORDER_DAYS_DEFAULT} giorni`);
  }
- const toggle=(key:'requireColdChecks'|'requireDocNumber'|'bolseqEnabled'|'tsCustomerCode'|'tsPriceEnabled'|'carryEnabled',name:string)=>{
+ const toggle=(key:'requireColdChecks'|'requireDocNumber'|'bolseqEnabled'|'tsCustomerCode'|'tsPriceEnabled'|'carryEnabled'|'ordseqEnabled',name:string)=>{
   const v=input[key];if(v===undefined)return;
   if(!empty(v)&&typeof v!=='boolean')fail('Impostazione non valida.');
   if(v===true)next[key]=true;else delete next[key];
@@ -3024,6 +3037,8 @@ function carichiSettingsUpdate(current:CarichiSettings|undefined,input:CarichiSe
  toggle('tsPriceEnabled','prezzo del gestionale verso TeamSystem');
  // Riporti (PR F): spenti fino alle prove finali positive.
  toggle('carryEnabled','riporto al prossimo ordine');
+ // File ORDSEQ (pezzo F12): spento fino al Test in TeamSystem con Teo.
+ toggle('ordseqEnabled','file ORDSEQ per TeamSystem (ordini)');
  if(input.epalValueCents!==undefined){
   if(empty(input.epalValueCents))delete next.epalValueCents;
   else{const c=input.epalValueCents;if(typeof c!=='number'||!Number.isSafeInteger(c)||c<0||c>100_000)fail('Valore di un’EPAL: da 0 a 1.000 euro.');next.epalValueCents=c as number;}
@@ -3301,7 +3316,7 @@ function checkCarichiData(state:State):void{
  }
  if(state.carichi!==undefined){
   const c=state.carichi as unknown;
-  if(!obj(c)||!optInt(c.hotOrderDays,1)||!optBool(c.requireColdChecks)||!optBool(c.requireDocNumber)||!optBool(c.bolseqEnabled)||!optBool(c.tsCustomerCode)||!optInt(c.epalValueCents,0)||!optStr(c.fullTraceSince)||!optStr(c.transportReason)||!optStr(c.footNotes)||(c.pickupKind!==undefined&&!kind(c.pickupKind)))bad('impostazioni dei carichi');
+  if(!obj(c)||!optInt(c.hotOrderDays,1)||!optBool(c.requireColdChecks)||!optBool(c.requireDocNumber)||!optBool(c.bolseqEnabled)||!optBool(c.ordseqEnabled)||!optBool(c.tsCustomerCode)||!optInt(c.epalValueCents,0)||!optStr(c.fullTraceSince)||!optStr(c.transportReason)||!optStr(c.footNotes)||(c.pickupKind!==undefined&&!kind(c.pickupKind)))bad('impostazioni dei carichi');
  }
  const checkLoad=(l:unknown)=>{
   if(!obj(l))return false;
@@ -3321,7 +3336,7 @@ function checkCarichiData(state:State):void{
   }
   if(o.createdAt!==undefined&&!str(o.createdAt))bad('data di arrivo di un ordine');
   // Documento in TeamSystem (regole dei carichi, 11/12/2026): solo la forma.
-  if(o.ts!==undefined){const t=o.ts;if(!obj(t)||!int(t.n,1)||!str(t.ref)||!kind(t.kind)||![t.sentAt,t.number,t.date,t.issuedAt,t.sig].every(optStr)||(t.source!==undefined&&t.source!=='xml'&&t.source!=='mano')||(t.orders!==undefined&&(!Array.isArray(t.orders)||!t.orders.every(str))))bad('documento in TeamSystem di un ordine');}
+  if(o.ts!==undefined){const t=o.ts;if(!obj(t)||!int(t.n,1)||!str(t.ref)||!kind(t.kind)||![t.sentAt,t.number,t.date,t.issuedAt,t.sig].every(optStr)||(t.source!==undefined&&t.source!=='xml'&&t.source!=='mano')||(t.via!==undefined&&t.via!=='ordseq')||(t.orders!==undefined&&(!Array.isArray(t.orders)||!t.orders.every(str))))bad('documento in TeamSystem di un ordine');}
   if(o.plan!==undefined){
    const p=o.plan;
    if(!obj(p)||!str(p.day)||!str(p.at)||!optStr(p.vehicleId)||!optInt(p.stop,1))bad('piano di carico di un ordine');

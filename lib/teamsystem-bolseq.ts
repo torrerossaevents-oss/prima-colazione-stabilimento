@@ -208,13 +208,14 @@ export type BolseqOpzioni = {
 export const BOLSEQ_PREZZO_GIORNI = 30;
 const euroText = (milli: number) => `${new Intl.NumberFormat('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 3 }).format(milli / 1000)} €`;
 const numText = (v: number) => new Intl.NumberFormat('it-IT').format(v);
-type Tratto = { quantity: number; milli: number; list?: number };
+export type Tratto = { quantity: number; milli: number; list?: number };
 /**
  * Parti della riga con il prezzo da mandare, raggruppate per prezzo nell'ordine in cui compaiono. Prezzo in millesimi di
  * euro, netto degli sconti di listino; 0 quando manca, quando il listino del cliente è da controllare o quando il listino
- * è più vecchio di 30 giorni rispetto al giorno del documento (il prezzo scritto a mano vale sempre).
+ * è più vecchio di 30 giorni rispetto al giorno del documento (il prezzo scritto a mano vale sempre). La usa anche ORDSEQ
+ * (pezzo F12), con la stessa regola.
  */
-function tratti(parts: PrezzoParte[] | undefined, r: BollaRow, day: string, where: string, warn: string[]): Tratto[] {
+export function tratti(parts: PrezzoParte[] | undefined, r: Pick<BollaRow, 'quantity' | 'unit'>, day: string, where: string, warn: string[]): Tratto[] {
   const total = (parts ?? []).reduce((t, x) => t + x.quantity, 0);
   if (!parts?.length || total !== r.quantity) {
     warn.push(`${where}: prezzo non calcolato. Nel file c’è 0: TeamSystem mette il prezzo del suo listino.`);

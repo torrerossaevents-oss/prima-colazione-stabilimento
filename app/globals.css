@@ -2515,6 +2515,9 @@ body:has(.loads-draftbar) .toast { bottom: 120px; }
 .ts-file-how > summary { display: inline-flex; align-items: center; min-height: 34px; font-size: 14px; text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; cursor: pointer; }
 .ts-file-how > summary:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: var(--radius-s); }
 .ts-file-how[open] { display: flex; flex-direction: column; gap: 6px; }
+.ts-file-ordseq { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.ts-file-ordseq .button { align-self: flex-start; }
+.ts-ordseq-out { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.45; }
 @media (max-width: 700px) {
   .ts-row { grid-template-columns: minmax(0, 1fr) auto; padding: 8px 6px; }
   .ts-row-name { grid-column: 1 / -1; }

@@ -4,13 +4,18 @@
  * «ORDSEQ – Ordini clienti e fornitori» › Tracciato «ORDSEQ-TUTTO». Record di 1013 caratteri, una riga per record con CRLF:
  * una TESTA per ordine e uscita, seguita dai suoi CORPO, uno per lotto confermato (le righe non hanno chiave).
  * Flusso di Teo (fascicolo del 14/12, passi 5-6): nel file vanno solo lotti e quantità CONFERMATI dal magazzino, mai i
- * proposti. Il numero dell'ordine lo dà TeamSystem (ORS-NUMORD 0), il prezzo qui è sempre 0 (il prezzo del listino lo
- * aggiunge F12, dietro un interruttore spento). Nessuna nota sull'origine delle righe: il file porta solo quello che parte.
- * Pezzo F11 del flusso completo: solo motore e generatore, nessun pulsante e nessun interruttore (arrivano con F12).
+ * proposti. Il numero dell'ordine lo dà TeamSystem (ORS-NUMORD 0). Nessuna nota sull'origine delle righe: il file porta
+ * solo quello che parte (mai «riport» né «Rif. ns», tests/ordseq-server.test.ts).
+ * Pezzo F11 del flusso completo: motore e generatore. Pezzo F12: interruttore «File ORDSEQ» (carichi.ordseqEnabled, spento
+ * fino al Test in TeamSystem con Teo; spento = nessun file), pulsante nella finestra TeamSystem (ts.send con via 'ordseq',
+ * solo con il carico confermato) e prezzo: ORS-PREZZO e ORS-LISTINO solo con «Prezzo a TeamSystem» acceso, con la stessa
+ * regola del BOLSEQ (tratti); spento = zeri alle posizioni 148-161 e file uguale byte per byte a F11.
  * Calcolo puro: nessuna libreria, niente orologio (oggi da fuori), niente stato modificato.
  */
 import { vatNumberValid, type CustomerRef, type DocKind, type Order, type State } from './domain.ts';
-import { BOLSEQ_NOTA_BASE, bolseqAscii, bolseqBytes } from './teamsystem-bolseq.ts';
+import { BOLSEQ_NOTA_BASE, bolseqAscii, bolseqBytes, tratti, type Tratto } from './teamsystem-bolseq.ts';
+import { draftPrices, type PrezzoParte } from './teamsystem-export.ts';
+import type { BollaDraft } from './bolla.ts';
 import { componiRecord, dataFissa, leggiFile, lunghezzaCampo, numeroFisso, type Campo, type ModoSegno, type RecordLetto } from './tracciato-fisso.ts';
 import { cartonsOf } from './pallet-plan.ts';
 import { orderLoadDay } from './day-loads.ts';
@@ -176,11 +181,14 @@ export type OrdseqBozza = {
  */
 type CampiF1 = { prepared?: { confirm?: { at: string } }; unclear?: { at: string; note: string; row?: string } };
 
+/** Documento di un ordine nella finestra TeamSystem: riferimento e tipo come li scriverà ts.send (pezzo F12). */
+export type OrdseqDocumento = { ref: string; kind: DocKind };
 /**
  * Bozze ORDSEQ: una per ordine, per l'uscita in corso (un ordine per uscita). Righe solo dal pronto CONFERMATO
  * (prepared.lines con quantità, una per lotto), in ordine di codice, scadenza e lotto come il foglio.
+ * documenti (per id dell'ordine): riferimento e tipo del documento scelti nella finestra; senza, quelli dell'ordine.
  */
-export function ordseqBozze(state: State, orderIds: string[], oggi: string, codici: OrdseqCodici = {}): OrdseqBozza[] {
+export function ordseqBozze(state: State, orderIds: string[], oggi: string, codici: OrdseqCodici = {}, documenti: Record<string, OrdseqDocumento> = {}): OrdseqBozza[] {
   const products = new Map(state.products.map(p => [p.id, p])); const lots = new Map(state.lots.map(l => [l.id, l]));
   const customers = new Map((state.customers ?? []).map(c => [c.id, c])); const byId = new Map(state.orders.map(o => [o.id, o]));
   const bozze: OrdseqBozza[] = [];
@@ -202,12 +210,13 @@ export function ordseqBozze(state: State, orderIds: string[], oggi: string, codi
     }
     rows.sort((a, b) => a.code.localeCompare(b.code) || (a.expiry || '9999').localeCompare(b.expiry || '9999') || a.lot.localeCompare(b.lot));
     const c = o.customerId ? customers.get(o.customerId) : undefined;
+    const doc = documenti[o.id];
     const codiceCliente = c ? codici.clienti?.[c.id] ?? (state.carichi?.tsCustomerCode && /^\d{1,5}$/.test(c.code) ? c.code : undefined) : undefined;
     const delivery = o.delivery === 'ritira' ? 'ritira' : 'noi';
     const destinationCode = delivery === 'noi' && o.deliveryAddressId ? codici.destinazioni?.[o.deliveryAddressId] : undefined;
     const destination = delivery === 'noi' ? o.deliveryAddress ?? o.destination : undefined;
     bozze.push({
-      id: `${o.id}-U${n}`, orderId: o.id, n, ref: o.ts && o.ts.n === n ? o.ts.ref : tsRef([o.id], n), kind: o.ts?.kind ?? defaultKind(state, o),
+      id: `${o.id}-U${n}`, orderId: o.id, n, ref: doc?.ref ?? (o.ts && o.ts.n === n ? o.ts.ref : tsRef([o.id], n)), kind: doc?.kind ?? o.ts?.kind ?? defaultKind(state, o),
       customer: c
         ? { name: c.name, ...(codiceCliente ? { code: codiceCliente } : {}), ...(c.vatNumber ? { vatNumber: c.vatNumber } : {}), ...(c.taxCode ? { taxCode: c.taxCode } : {}), ...(c.legalAddress ? { address: c.legalAddress } : {}), ...(c.legalCap ? { cap: c.legalCap } : {}), ...(c.legalCity ? { city: c.legalCity } : {}), ...(c.legalProvince ? { province: c.legalProvince } : {}) }
         : { name: o.customer },
@@ -224,6 +233,14 @@ export type OrdseqOpzioni = {
   /** Nota del file (ORS-NOTE), da Configurazione › Carichi; assente = la stessa nota di BOLSEQ. */
   nota?: string;
   formato?: OrdseqFormato;
+  /**
+   * Interruttore «Prezzo a TeamSystem» (carichi.tsPriceEnabled, pezzo F12): si passa SOLO acceso, con le parti di ogni riga
+   * per bozza (ordseqPrezzi). Assente = ORS-PREZZO a zero, come F11 (byte per byte, tests/ordseq-server.test.ts). Acceso:
+   * ORS-PREZZO con 3 decimali virtuali (netto degli sconti di listino), ORS-LISTINO se tutti i prezzi mandati sono dello
+   * stesso listino, una riga del file per prezzo diverso; 0 con l'avviso se il prezzo manca, il listino del cliente è da
+   * controllare, il listino ha più di 30 giorni (correzioni v4.1, punto 9) o la riga non è in cartoni. ORS-IMPORTO resta 0.
+   */
+  prezzi?: Record<string, PrezzoParte[][]>;
 };
 export type OrdseqEsito = {
   /** Il file: righe di 1013 caratteri con CRLF anche dopo l'ultima; vuoto se nessuna bozza entra. */
@@ -280,6 +297,8 @@ export function ordseqFile(bozze: OrdseqBozza[], opzioni: OrdseqOpzioni): Ordseq
     if (!entra(() => dataFissa(d.deliveryDay, campo('CORPO', 'ORS-DATACONS')))) refuse.push(`Giorno del trasporto non valido (${d.deliveryDay}): controlla il piano di carico o la data dell’ordine.`);
     if (d.customerRef?.date && !entra(() => dataFissa(d.customerRef!.date!, campo('TESTA', 'ORS-DATAVSORD')))) refuse.push(`Data dell’ordine del cliente non valida (${d.customerRef.date}): correggila nell’ordine.`);
     const corpo: string[] = [];
+    // Con il prezzo acceso: i listini dei prezzi mandati (ORS-LISTINO solo se è uno solo).
+    const liste = new Set<number | undefined>();
     const lottoMax = f.lotto === 'secondo' ? lunghezzaCampo(campo('CORPO', 'ORS-COD-LOTTO-2')) : lunghezzaCampo(campo('CORPO', 'ORS-COD-LOTTO'));
     d.rows.forEach((r, i) => {
       const where = `Riga ${i + 1} (${r.code}${r.lot ? ` lotto ${r.lot}` : ''})`;
@@ -293,14 +312,25 @@ export function ordseqFile(bozze: OrdseqBozza[], opzioni: OrdseqOpzioni): Ordseq
       else if (!entra(() => { num('CORPO', 'ORS-QTAORD', r.cartons); num('CORPO', 'ORS-COLLI', r.cartons); })) refuse.push(`${where}: ${r.cartons} cartoni non entrano nel file.`);
       if (refuse.length) return;
       const lot = bolseqAscii(r.lot);
-      corpo.push(componiRecord(ORDSEQ_CAMPI, ORDSEQ_LUNGHEZZA, 'CORPO', {
-        'ORS-CODART': code, 'ORS-DESCRIZ': txt('CORPO', 'ORS-DESCRIZ', r.description, ` nella riga ${i + 1}`), 'ORS-UM': f.um,
-        'ORS-QTAORD': num('CORPO', 'ORS-QTAORD', r.cartons), 'ORS-PREZZO': num('CORPO', 'ORS-PREZZO', 0), 'ORS-IMPORTO': num('CORPO', 'ORS-IMPORTO', 0),
-        'ORS-DATACONS': dataFissa(d.deliveryDay, campo('CORPO', 'ORS-DATACONS')), 'ORS-COLLI': num('CORPO', 'ORS-COLLI', r.cartons),
-        'ORS-DEPDET': String(f.deposito),
-        ...(f.lotto !== 'secondo' ? { 'ORS-COD-LOTTO': lot } : {}), ...(f.lotto !== 'primo' ? { 'ORS-COD-LOTTO-2': lot } : {}),
-        'ORS-DATASCAD': dataFissa(r.expiry, campo('CORPO', 'ORS-DATASCAD')),
-      }));
+      const descriz = txt('CORPO', 'ORS-DESCRIZ', r.description, ` nella riga ${i + 1}`);
+      // Spento (nessun prezzo passato): un record per riga con il prezzo a zero, come F11. Acceso: un record per prezzo.
+      let parti: Tratto[] = [{ quantity: r.cartons, milli: 0 }];
+      if (opzioni.prezzi) {
+        if (r.quantity !== r.cartons) warn.push(`${where}: quantità in ${r.unit}, nel file in cartoni. Nel file c’è 0: TeamSystem mette il prezzo del suo listino.`);
+        else parti = tratti(opzioni.prezzi[d.id]?.[i], r, d.deliveryDay, where, warn);
+      }
+      for (const t of parti) {
+        if (t.milli) liste.add(t.list);
+        const q = parti.length === 1 ? r.cartons : t.quantity;
+        corpo.push(componiRecord(ORDSEQ_CAMPI, ORDSEQ_LUNGHEZZA, 'CORPO', {
+          'ORS-CODART': code, 'ORS-DESCRIZ': descriz, 'ORS-UM': f.um,
+          'ORS-QTAORD': num('CORPO', 'ORS-QTAORD', q), 'ORS-PREZZO': num('CORPO', 'ORS-PREZZO', t.milli / 1000), 'ORS-IMPORTO': num('CORPO', 'ORS-IMPORTO', 0),
+          'ORS-DATACONS': dataFissa(d.deliveryDay, campo('CORPO', 'ORS-DATACONS')), 'ORS-COLLI': num('CORPO', 'ORS-COLLI', q),
+          'ORS-DEPDET': String(f.deposito),
+          ...(f.lotto !== 'secondo' ? { 'ORS-COD-LOTTO': lot } : {}), ...(f.lotto !== 'primo' ? { 'ORS-COD-LOTTO-2': lot } : {}),
+          'ORS-DATASCAD': dataFissa(r.expiry, campo('CORPO', 'ORS-DATASCAD')),
+        }));
+      }
     });
     if (!d.rows.length) refuse.push('L’ordine non ha righe da passare.');
     const totale = d.rows.reduce((t, r) => t + r.cartons, 0);
@@ -332,7 +362,9 @@ export function ordseqFile(bozze: OrdseqBozza[], opzioni: OrdseqOpzioni): Ordseq
       'ORS-NOTE': txt('TESTA', 'ORS-NOTE', opzioni.nota ?? BOLSEQ_NOTA_BASE, '', true),
       'ORS-SPESEINC': f.speseIncasso, 'ORS-SPESEBOLLI': f.speseBolli,
       ...(destOk ? { 'ORS-CODDEST': String(Number(d.destinationCode)) } : {}),
+      ...(liste.size === 1 && [...liste][0] ? { 'ORS-LISTINO': String([...liste][0]) } : {}),
     });
+    if (opzioni.prezzi && liste.size) warn.push('Nel file c’è il prezzo del gestionale, con gli sconti di listino. Gli sconti del cliente li mette TeamSystem: controllali nell’ordine.');
     lines.push(testa, ...corpo); inclusi.push(d.id);
     if (warn.length) avvisi[d.id] = warn;
   }
@@ -344,3 +376,55 @@ export const ordseqBytes = (testo: string): Uint8Array => bolseqBytes(testo);
 
 /** Rilegge un file ORDSEQ con la stessa tabella (per le prove e per il controllo prima del Test). */
 export const leggiOrdseq = (testo: string): RecordLetto[] => leggiFile(ORDSEQ_CAMPI, ORDSEQ_LUNGHEZZA, testo);
+
+/**
+ * Prezzi delle righe delle bozze (pezzo F12): per ogni bozza le parti di ogni riga, con la stessa regola della scheda e del
+ * BOLSEQ (draftPrices: la merce dell'uscita copre per prima i riporti, al prezzo dell'ordine di origine). Calcolo puro.
+ */
+export function ordseqPrezzi(state: Pick<State, 'orders' | 'lots'>, bozze: OrdseqBozza[]): Record<string, PrezzoParte[][]> {
+  return Object.fromEntries(bozze.map(b => [b.id, draftPrices(state, { orderIds: [b.orderId], rows: b.rows })]));
+}
+
+export const ORDSEQ_SPENTO_TEXT = 'Il file ORDSEQ è spento: si accende in Configurazione solo dopo il Test in TeamSystem con Teo (IMPASCII con «Test» = Sì).';
+export const ORDSEQ_PROVA_TEXT = 'In prova il file ORDSEQ non si scarica: importato per errore, in TeamSystem creerebbe ordini veri.';
+/** Promemoria per l'importazione, come quello del BOLSEQ. Da confermare con il Test di TS. */
+export const ORDSEQ_IMPASCII_PROMEMORIA = 'In TeamSystem: IMPASCII › Importazione ORDSEQ (ordini clienti) › Tracciato ORDSEQ-TUTTO. La prima volta Test = Sì. Ricalcolo se prezzo a zero. Anagrafiche e articoli: non aggiornare. Poi «Evasione ordini clienti» fa DDT e fatture accompagnatorie.';
+export const ORDSEQ_LAST_KEY = 'prima-colazione-ordseq-ultimo';
+
+export type OrdseqDocumenti = {
+  /** Il file dei documenti che entrano per intero; vuoto se spento, in prova o se nessuno entra. */
+  testo: string;
+  /** Documenti (id della bozza del documento) nel file. */
+  inclusi: string[];
+  /** Per documento: perché non entra (basta un ordine rifiutato per tenerlo fuori tutto). */
+  rifiuti: Record<string, string[]>;
+  avvisi: Record<string, string[]>;
+  /** Perché non si scarica nessun file: spento o in prova; '' se si può. */
+  blocco: string;
+};
+/**
+ * File ORDSEQ dei documenti della finestra TeamSystem (pezzo F12). Interruttore spento = nessun file (testo vuoto e il
+ * motivo); in prova nessun file. Un documento entra solo se tutti i suoi ordini entrano. Il prezzo va solo se chi guarda
+ * può vedere i prezzi (prezzi: true, l'amministrazione) E l'interruttore «Prezzo a TeamSystem» è acceso.
+ */
+export function ordseqDocumenti(state: State, drafts: Pick<BollaDraft, 'id' | 'orderIds' | 'ref' | 'kind'>[], oggi: string, opzioni: { trial: boolean; prezzi?: boolean }): OrdseqDocumenti {
+  const vuoto = (blocco: string): OrdseqDocumenti => ({ testo: '', inclusi: [], rifiuti: {}, avvisi: {}, blocco });
+  if (state.carichi?.ordseqEnabled !== true) return vuoto(ORDSEQ_SPENTO_TEXT);
+  if (opzioni.trial) return vuoto(ORDSEQ_PROVA_TEXT);
+  const documenti: Record<string, OrdseqDocumento> = {};
+  for (const d of drafts) for (const id of d.orderIds) documenti[id] = { ref: d.ref, kind: d.kind };
+  const perDoc = drafts.map(d => ({ d, bozze: ordseqBozze(state, d.orderIds, oggi, {}, documenti) }));
+  const tutte = perDoc.flatMap(x => x.bozze);
+  const prezzi = opzioni.prezzi === true && state.carichi?.tsPriceEnabled === true ? ordseqPrezzi(state, tutte) : undefined;
+  const base = { oggi, ...(state.carichi?.footNotes ? { nota: state.carichi.footNotes } : {}), ...(prezzi ? { prezzi } : {}) };
+  const prima = ordseqFile(tutte, base);
+  const rifiuti: Record<string, string[]> = {}; const avvisi: Record<string, string[]> = {}; const dentro: OrdseqBozza[] = []; const inclusi: string[] = [];
+  for (const { d, bozze } of perDoc) {
+    const motivi = bozze.flatMap(b => prima.rifiuti[b.id] ?? []); const note = bozze.flatMap(b => prima.avvisi[b.id] ?? []);
+    if (!bozze.length) motivi.push('Nessun ordine da passare.');
+    if (note.length) avvisi[d.id] = note;
+    if (motivi.length) { rifiuti[d.id] = motivi; continue; }
+    dentro.push(...bozze); inclusi.push(d.id);
+  }
+  return { testo: dentro.length ? ordseqFile(dentro, base).testo : '', inclusi, rifiuti, avvisi, blocco: '' };
+}

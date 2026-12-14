@@ -8,7 +8,10 @@
  *   Il file BOLSEQ per IMPASCII resta spento finché il Test in TeamSystem non va bene, e sempre in prova; un solo ts.send
  *   per gruppo di documenti, e il file si scarica solo dopo che il passaggio è registrato. Prezzo (PR H, G4): solo per
  *   l'amministrazione, nella colonna Prezzo il prezzo atteso del gestionale (draftPrices) e, per le parti riportate,
- *   l'avviso interno fuori da ogni «Copia»; nel file il prezzo va solo con l'interruttore «Prezzo a TeamSystem» acceso;
+ *   l'avviso interno fuori da ogni «Copia»; nel file il prezzo va solo con l'interruttore «Prezzo a TeamSystem» acceso.
+ *   File ORDSEQ (F12): solo per l'amministrazione e solo con «File degli ordini per TeamSystem» acceso (spento = nessun
+ *   pulsante e nessun file; in prova nessun file); dentro solo i documenti con tutti gli ordini confermati dal magazzino;
+ *   prima ts.send con via 'ordseq', poi il file;
  * - «In TeamSystem»: i documenti passati senza numero, con il numero scritto a mano (ts.issue), «Rivedi i dati» (la
  *   stessa scheda) o «Annulla il passaggio»;
  * - «Fine giornata»: i cinque elenchi del controllo di fine giornata;
@@ -22,6 +25,7 @@ import { DOC_KIND_NAMES, docReference, docReplaces, normalizeDocNumber, type Act
 import { bollaDrafts, type BollaDraft } from '../lib/bolla';
 import { eveningCheck, EVENING_LISTS, farNumberText, tsState } from '../lib/ts-flow';
 import { BOLSEQ_FORMATO, bolseqBytes, bolseqFile } from '../lib/teamsystem-bolseq';
+import { ORDSEQ_FORMATO, ORDSEQ_IMPASCII_PROMEMORIA, ORDSEQ_LAST_KEY, ordseqBytes, ordseqDocumenti } from '../lib/teamsystem-ordseq';
 import { BOLSEQ_LAST_KEY, bolseqAgainQuestion, bolseqLastText, carryPriceNotes, copiaTutto, ddtCsv, draftPrices, exportFileName, TS_IMPASCII_PROMEMORIA, type PrezzoParte } from '../lib/teamsystem-export';
 import { tsMancanze, type Dove, type Mancanza } from '../lib/ts-mancanze';
 import { CopyButton, MancanzeList, SchedaView } from './ts-scheda-view';
@@ -284,6 +288,12 @@ export function TsDialog({ state, today, trial, isAdmin, request, busy, disabled
   const fileOn = state.carichi?.bolseqEnabled === true;
   const inFile = picked.filter(d => check.inclusi.includes(d.id));
   const fileBlock = trial ? TS_FILE_TRIAL_TEXT : !fileOn ? TS_FILE_OFF_TEXT : !inFile.length ? 'Nessuna bozza scelta può andare nel file: usa «Copia».' : '';
+  // File ORDSEQ (F12): il pulsante c'è solo per l'amministrazione con l'interruttore acceso; il prezzo con le stesse regole del BOLSEQ.
+  const ordseqOn = isAdmin && state.carichi?.ordseqEnabled === true;
+  const ordseq = ordseqOn ? ordseqDocumenti(state, picked, today, { trial, prezzi: isAdmin }) : null;
+  const ordseqIn = ordseq ? picked.filter(d => ordseq.inclusi.includes(d.id)) : [];
+  const ordseqBlock = !ordseq ? '' : ordseq.blocco || (!ordseqIn.length ? 'Nessun documento scelto può andare nel file degli ordini: servono il carico confermato dal magazzino e i dati del cliente. Usa «Copia».' : '');
+  const [lastOrdseq, setLastOrdseq] = useState<string | null>(() => { try { return localStorage.getItem(ORDSEQ_LAST_KEY); } catch { return null; } });
   const eveningCount = EVENING_LISTS.reduce((t, l) => t + evening[l.key].length, 0);
   // Mancanze per scheda; la conferma dei codici di TeamSystem riguarda tutti i clienti e si dice una volta sola, in alto.
   const mancanzeOf = (ids: string[]) => tsMancanze(state, ids, today).filter(m => m.dove.kind !== 'impostazioni');
@@ -318,6 +328,23 @@ export function TsDialog({ state, today, trial, isAdmin, request, busy, disabled
         downloadBytes(BOLSEQ_FORMATO.nomeFile, bytes, 'text/plain');
         const at = new Date().toISOString(); setLastFile(at);
         try { localStorage.setItem(BOLSEQ_LAST_KEY, at); } catch { /* segno solo in memoria */ }
+      }
+      catch { setFileFailed(TS_FILE_NOT_SAVED_TEXT); }
+    } finally { sending.current = false; }
+  }
+  /** Come sendFile: prima ts.send con via 'ordseq' (il server controlla interruttore e conferma), poi il file. */
+  async function sendOrdseq() {
+    if (!ordseq || ordseqBlock || lock || sending.current) return;
+    if (lastOrdseq && bolseqLastText(lastOrdseq) && !confirm(bolseqAgainQuestion(lastOrdseq, ORDSEQ_FORMATO.nomeFile))) return;
+    sending.current = true; setFileFailed('');
+    try {
+      const bytes = ordseqBytes(ordseq.testo);
+      const ok = await onAction({ type: 'ts.send', groups: ordseqIn.map(d => ({ orderIds: d.orderIds, kind: d.kind })), via: 'ordseq' }, `File degli ordini per TeamSystem scaricato: ${ordseqIn.length} ${ordseqIn.length === 1 ? 'documento passato' : 'documenti passati'}`, { keepOpen: true });
+      if (!ok) { setFileFailed(TS_FILE_NOT_SENT_TEXT); return; }
+      try {
+        downloadBytes(ORDSEQ_FORMATO.nomeFile, bytes, 'text/plain');
+        const at = new Date().toISOString(); setLastOrdseq(at);
+        try { localStorage.setItem(ORDSEQ_LAST_KEY, at); } catch { /* segno solo in memoria */ }
       }
       catch { setFileFailed(TS_FILE_NOT_SAVED_TEXT); }
     } finally { sending.current = false; }
@@ -378,6 +405,13 @@ export function TsDialog({ state, today, trial, isAdmin, request, busy, disabled
           {fileOn && <p id="ts-file-note" className="ts-file-note">{fileBlock || `${inFile.length} ${inFile.length === 1 ? 'documento' : 'documenti'} nel file ${BOLSEQ_FORMATO.nomeFile}.`}</p>}
           {fileOn && !trial && bolseqLastText(lastFile) && <p className="ts-file-note ts-file-last">{bolseqLastText(lastFile)}</p>}
           <details className="ts-file-how"><summary>Come si importa il file</summary>{!fileOn && <p className="ts-file-note">{fileBlock}</p>}<p className="ts-file-note">{TS_IMPASCII_PROMEMORIA}</p></details>
+          {ordseq && <div className="ts-file-ordseq">
+            <button type="button" className="button secondary" disabled={lock || Boolean(ordseqBlock)} aria-describedby="ts-ordseq-note" onClick={() => { void sendOrdseq(); }}><Download size={16} aria-hidden="true"/>Scarica il file degli ordini (ORDSEQ)</button>
+            <p id="ts-ordseq-note" className="ts-file-note">{ordseqBlock || `${ordseqIn.length} ${ordseqIn.length === 1 ? 'documento' : 'documenti'} nel file ${ORDSEQ_FORMATO.nomeFile}.`}</p>
+            {!trial && bolseqLastText(lastOrdseq) && <p className="ts-file-note ts-file-last">{bolseqLastText(lastOrdseq, ORDSEQ_FORMATO.nomeFile)}</p>}
+            {picked.some(d => ordseq.rifiuti[d.id]) && <details className="ts-file-how"><summary>Fuori dal file degli ordini</summary><ul className="ts-ordseq-out">{picked.filter(d => ordseq.rifiuti[d.id]).map(d => <li key={d.id}>{d.customer.name}: {ordseq.rifiuti[d.id].join(' ')}</li>)}</ul></details>}
+            <details className="ts-file-how"><summary>Come si importa il file degli ordini</summary><p className="ts-file-note">{ORDSEQ_IMPASCII_PROMEMORIA}</p></details>
+          </div>}
           {fileFailed && <div className="notice amber ts-file-failed" role="status"><CircleAlert size={19} aria-hidden="true"/><div><p>{fileFailed}</p></div></div>}
         </div>
         <div className="ts-foot-actions">
