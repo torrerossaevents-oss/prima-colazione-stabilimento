@@ -45,6 +45,13 @@ const nf = (v: number) => new Intl.NumberFormat('it-IT').format(v);
 const dm = (day: string) => day.slice(8, 10) + '/' + day.slice(5, 7);
 const short = (id: string) => id.slice(0, 8).toUpperCase();
 const WHERE_TEXT: Record<NotLeftWhere, string> = { cella: 'In cella', camion: 'Sul camion' };
+/** Telefono o schermo stretto: pulsanti, scelte e campi di almeno 44 px (come le finestre di F5b, .fx-window). */
+const NL_CSS = `
+.not-left-exit ul { margin: 4px 0 0; padding-left: 20px; }
+@media (max-width: 560px), (pointer: coarse) {
+  .not-left-modal .button, .not-left-modal .segmented label, .not-left-modal .field input, .not-left-modal .field select, .not-left-modal .field textarea { min-height: 44px; }
+  .not-left-modal .modal-close { min-width: 44px; min-height: 44px; }
+}`;
 
 function OrderNotLeftDialog({ state, order, today, trial, busy, disabled, error, onAction, onClose }: HostProps & { order: Order; onClose: () => void }) {
   const exits = useMemo(() => notLeftExits(order), [order]);
@@ -100,6 +107,7 @@ function OrderNotLeftDialog({ state, order, today, trial, busy, disabled, error,
   const title = `Merce non partita – ${order.customer}`;
   return <div className="modal-backdrop" onClick={e => { if (e.target === e.currentTarget && !busy) onClose(); }}>
     <section ref={ref} className="modal not-left-modal" role="dialog" aria-modal="true" aria-labelledby="not-left-title" onKeyDown={trap}>
+      <style>{NL_CSS}</style>
       <header><div><h2 id="not-left-title">{title}</h2><p>Ordine {short(order.id)}{exit ? ` · uscita ${exit.n} · ${exit.docText}` : ''}</p></div><button type="button" className="modal-close" aria-label="Chiudi la finestra Merce non partita" disabled={busy} onClick={onClose}><X size={20}/></button></header>
       {!exit ? <>
         <div className="panel-body stack"><p>Nessuna uscita di quest’ordine può avere «Merce non partita»: per le uscite con la consegna non riuscita, un reso o «Non parte più» già registrato la merce è partita oppure è già tornata.</p></div>

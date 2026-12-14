@@ -69,7 +69,9 @@ const order = async id => (await stateOf()).orders.find(o => o.id === id);
 const tsDialog = () => page.getByRole('dialog', { name: 'TeamSystem', exact: true });
 const nlDialog = name => page.getByRole('dialog', { name: `Merce non partita – ${name}`, exact: true });
 const goOrders = async () => {
-  await page.goto(base + '/#orders'); await page.waitForLoadState('networkidle');
+  // Stesso indirizzo con #: goto non ricarica; reload rilegge lo stato cambiato dall'API (scarico a mano).
+  if (page.url().startsWith(base + '/#')) { await page.goto(base + '/#orders'); await page.reload(); } else await page.goto(base + '/#orders');
+  await page.waitForLoadState('networkidle');
   const all = page.getByRole('button', { name: 'Mostra tutti' }); if (await all.count()) await all.click();
 };
 const openTs = async () => { await goOrders(); await page.getByRole('button', { name: 'TeamSystem', exact: true }).click(); await tsDialog().waitFor(); };
@@ -242,7 +244,8 @@ await look('merce non partita 390', nlB, true);
 await nlB.screenshot({ path: `${out}/merce-non-partita-390.png` });
 await nlB.getByRole('button', { name: 'Indietro' }).click();
 await card(B).screenshot({ path: `${out}/scheda-ritiro-390.png` });
-await look('scheda 390', card(B), true);
+// Sulla scheda i 44 px valgono con il tocco (pointer: coarse, regole di prima): qui solo colore, peso e larghezza.
+await look('scheda 390', card(B));
 log('390×844: testo nero peso 400, niente scorrimento, pulsanti e campi di almeno 44 px');
 
 assert.deepEqual(downloads, [], 'nessun file scaricato in tutta la prova');

@@ -14,16 +14,17 @@ const stamp = (iso: string) => new Intl.DateTimeFormat('it-IT', { day: '2-digit'
 
 /**
  * Misure in mm/pt per la pagina .pick-sign (273 × 186 mm, A4 orizzontale con 12 mm di margine): «VENDUTA» a 136 pt
- * (circa 48 mm di altezza delle lettere), il giorno a 84 pt, il cliente a 44 pt su due righe al massimo.
+ * (circa 48 mm di altezza delle lettere), «PARTE IL gg/mm» a 84 pt su una riga con il giorno della settimana sotto, il cliente a
+ * 44 pt su due righe al massimo.
  */
 const SOLD_CSS = `
 .sold-sign { gap: 3mm; }
 .pick-print .sold-sign-title { font-size: 136pt; line-height: 0.95; letter-spacing: 0.03em; text-align: center; }
 .pick-print .sold-sign-customer { font-size: 44pt; line-height: 1.08; text-align: center; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .pick-print .sold-sign-doc { font-size: 30pt; line-height: 1.1; text-align: center; }
-.pick-print .sold-sign-when { display: flex; align-items: baseline; justify-content: center; gap: 8mm; border-top: 0.8mm solid #000; border-bottom: 0.8mm solid #000; padding: 2mm 0; }
-.pick-print .sold-sign-day { font-size: 84pt; line-height: 1; }
-.pick-print .sold-sign-weekday { font-size: 22pt; }
+.pick-print .sold-sign-when { display: flex; flex-direction: column; align-items: center; gap: 1mm; border-top: 0.8mm solid #000; border-bottom: 0.8mm solid #000; padding: 2mm 0; text-align: center; }
+.pick-print .sold-sign-day { font-size: 84pt; line-height: 1; white-space: nowrap; }
+.pick-print .sold-sign-weekday { font-size: 22pt; line-height: 1.1; }
 .pick-print .sold-sign-foot { display: flex; justify-content: space-between; gap: 6mm; font-size: 12pt; line-height: 1.25; }
 .pick-print .sold-sign-lots { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .pick-print .sold-sign-trial { border: 0.6mm dashed #000; padding: 1mm 2mm; text-align: center; font-size: 14pt; }
