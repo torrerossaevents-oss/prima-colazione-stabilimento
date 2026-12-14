@@ -13,7 +13,7 @@ import { parseState } from '../lib/server/workspace.ts';
 
 const TODAY = '2026-12-07';
 let seq = 0;
-const act = (s: State, a: Action, extra: Partial<Context> = {}) => applyAction(s, a, { now: `${TODAY}T09:00:00.000Z`, id: () => `id-${++seq}`, ...extra });
+const act = (s: State, a: Action, extra: Partial<Context> = {}) => applyAction(s, a, { now: `${TODAY}T09:00:00.000Z`, id: () => `id-${++seq}`, legacyDispatch: true, ...extra });
 /** Come il server tra un'operazione e l'altra: stato operativo dopo l'archiviazione, poi caricamento (upgradeState + validateState). */
 const roundTrip = (s: State) => parseState(JSON.stringify(partition(s, TODAY).hot));
 const product = (code: string) => ({ code, name: `Articolo ${code}`, kind: 'finished' as const, unit: 'CRT', unitsPerBox: 1, minStock: 0 });

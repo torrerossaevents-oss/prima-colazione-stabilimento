@@ -1,6 +1,6 @@
 # Stato di avanzamento
 
-Ultimo aggiornamento: 30 novembre 2026 (ponte 1.4.6, gestionale dal main 3b221e3 o successivo; prova finale E5: parte 1 fatta il 30/11/2026, passo 9 a Zebra accesa fallito; il resto con la 1.4.8, data da decidere con Teo). Prima stesura: 13 novembre 2026 · branch `claude/ottimizzazione-stabilimento-20261113` · base `main` 31ecaf5.
+Ultimo aggiornamento: 13 dicembre 2026 (carichi: gruppo «Carichi» nel ramo `ufficio/carichi-pedane-ddt`, collaudo giro 4, ricontrollo, giri 6 e 7 corretti: piano dopo un conflitto, testi allineati ai resi; non pubblicato; ponte 1.4.6, gestionale dal main 3b221e3 o successivo; prova finale E5: parte 1 fatta il 30/11/2026, passo 9 a Zebra accesa fallito; il resto con la 1.4.8, data da decidere con Teo). Prima stesura: 13 novembre 2026 · branch `claude/ottimizzazione-stabilimento-20261113` · base `main` 31ecaf5.
 Riprendere da «Prossimo passo». Documento operativo: decisioni, comandi, risultati, problemi aperti.
 
 ## Baseline registrata prima delle modifiche (31ecaf5, Linux, Node 22.23.4, npm 10.9.9)
@@ -756,6 +756,59 @@ Pubblicazione solo dopo il primo giorno di produzione con d2c993d (mercoledì 09
 - **Il ponte non cambia:** resta la 1.4.6. Nessuna migrazione, nessuna modifica a `lib/domain.ts`.
 - **Prove:** `tests/applicator-check.test.ts`, `tests/label-line.test.ts` (`waitUntil`), `tests/ui/linea-applicatore.mjs` (schermate a 1180×820, 820×1180 e 1600×900), `tests/ui/linea-avvisi.mjs` (fascia trovata come regione). Guida: `docs/APP-LINEA-IPAD.md`, «Avvisi».
 
+## Carichi: dall'ordine alla bolla (11/12/2026)
+
+Richiesta di Teo del 10/12/2026 (fascicolo «ordini, magazzino, pedane, DDT»), decisioni D1–D11; «fai tutto tu» per il resto. Unione e pubblicazione solo con l'OK di Teo, chiesto prima di ogni onda. Pubblicazione in 3 onde, a linea ferma, dopo backup e accordo con il PC reparto.
+
+### 1. Base dei dati (pezzo base-dati)
+Decisioni di Teo del 10/12/2026 (D1 pedane per articolo, D8 surgelati, D9 EPAL a rendere, D10 mezzi propri, D11 GDO) e «fai tutto tu» della squadra.
+- **Dominio:** campi facoltativi nuovi (pedana dell'articolo; telefono, email, GDO, vita residua e orario del cliente; OdA e piano dell'ordine; pedane del pronto; documento e carico della partenza; mezzi; saldi EPAL; indice dei numeri; documenti da numerare; impostazioni dei carichi); comandi vehicle.add/update/active, carichi.update, order.customerRef; controlli di sola forma in validateState.
+- **Calcoli:** lib/pallet-plan.ts, lib/shipments.ts.
+- **Peso:** stateBytes nella lettura; valvola manuale (giorni degli ordini chiusi) e valvola di emergenza a 1,8 MB nel salvataggio; tabella del bench nella PR.
+- **Stato di prima:** stati, archivi e backup di prima validi; nessuna migrazione.
+- **Regola per tornare indietro:** il codice di prima ignora le chiavi nuove; mentre gira non modificare né importare clienti (cancellerebbe telefono, email, GDO, vita residua e orario); prima di tornare indietro rimettere a 30 i giorni degli ordini chiusi.
+- **Prove:** carichi-base, pallet-plan, shipments, carichi-peso, carichi-api.
+- **Rifiniture (richiesta del PC reparto):** misura del peso e valvole non rifiutano mai un salvataggio: misurano o archiviano prima, e il solo rifiuto resta quello di sempre sopra 2 MB. Prova in carichi-api, sui due motori: con uno stato da 1,3–1,5 MB la chiusura dal ponte riesce, anche ripetuta, e la lettura riporta il peso; vicino a 1,8 MB la valvola archivia e la chiusura riesce.
+- **Valvola nello storico:** quando la valvola di emergenza manda in archivio degli ordini chiusi, lo storico lo scrive nella scheda «Ordini» (operazione `order.archiveEmergency`). La voce dice il peso, quanti ordini, perché e dove ritrovarli, con l'elenco dei clienti e dei documenti. Non serve nessuna colonna nuova.
+- **Pedane per articolo:** palletPlan somma le voci dello stesso articolo (productId) prima di calcolare. Così A 30 + A 30 dà 1 pedana intera + 1 da 6, e lo stesso lotto compare in una riga sola.
+- **Laboratorio (403):** la prova gira sui due motori, sqlite e d1.
+- **Rifinitura 2 (PC reparto e capo-squadra, 11/12/2026):**
+  - validateState controlla solo la forma dei campi dei carichi, mai il numero di voci, le lunghezze o i massimi; i limiti stanno nelle azioni.
+  - La valvola di emergenza non gira mai nelle chiusure del ponte (parte al primo salvataggio dall'ufficio) e non fa mai fallire un salvataggio.
+  - Temperatura a riposo (Teo: «la temperatura da inserire la puoi togliere»): i campi restano facoltativi e nessuna regola li chiede.
+  - Tempi misurati in Node e su D1 locale (tabelle nella PR; `node --experimental-strip-types scripts/bench-workspace.ts`).
+  - **Rischio per il capo-squadra (da decidere con Teo):** con stati da 1,3–1,8 MB, sul PC, la partition normale supera già 5 ms (6–8,9 ms) e l'applyAction della chiusura dal ponte costa circa 110 ms, cioè 10 volte i 10 ms di CPU del piano gratuito di Cloudflare (in un altro giro 47–60 ms, cioè 5 volte). Il Worker vero è più lento del PC. Strade: piano Cloudflare a pagamento oppure stato più leggero (meno giorni caldi); la validazione non va resa più severa.
+  - Prove: carichi-base (11 serie, 401 saldi), carichi-api (ponte 200 oltre i limiti e oltre la soglia; valvola al salvataggio dell'ufficio).
+
+### 2. Regole dei carichi
+In costruzione.
+
+### 3. Articoli, clienti e nuovo ordine (pezzo anagrafiche)
+- **Articolo:** «Cartoni per strato» e «Strati per pedana» nella scheda e nel file del catalogo (colonne in fondo; vuoto = 9 × 6), modificabili anche per gli articoli usati.
+- **Cliente:** telefono ed email (per il richiamo), GDO, vita residua minima (solo avviso), orario di consegna; colonne in fondo al file dei clienti; cella vuota = resta il valore salvato.
+- **Nuovo ordine:** rif. ordine del cliente (OdA) e «Copia le righe dell'ultimo ordine».
+- **Prove:** catalog-io, customers, order-head-carichi, ui/carichi-anagrafiche.
+
+### 4. Mezzi, impostazioni dei carichi e spazio dei dati
+In costruzione.
+
+### 5. Richiamo di un lotto
+In costruzione.
+
+### 6. Stampe del carico
+In costruzione.
+
+### 7. Registra la partenza
+In costruzione.
+
+### 8. File per TeamSystem
+In costruzione.
+
+### 9. Schermata Carichi
+In costruzione.
+
+**Regola per tornare indietro (tutti i pezzi):** nessun valore nuovo in campi vecchi, quindi il codice di prima legge lo stato; ma non aggiorna saldo EPAL, indice dei numeri e documenti da numerare, usa 30 giorni caldi e cancella telefono, email, GDO, vita residua e orario se si modifica o importa un cliente. Prima di tornare indietro: giorni degli ordini chiusi a 30 e spazio sotto 1,4 MB; mentre gira il codice di prima niente modifiche ai clienti; dopo la ripubblicazione «Rettifica EPAL» e «Correggi documento» per le uscite registrate nel frattempo. Il ripristino del backup serve solo come ultima strada e perde tutto ciò che è stato registrato dopo.
+
 ## Prossimo passo
 
 1. **Prova finale E5, il resto.** Sul PC del reparto è installato il ponte 1.4.6, ZIP SHA-256 `FBB071E3E1D5D33EE1D8F236779B72907CEF77435BA3968E17A2075B943F2B55` (verificato dal PC il 29/11/2026 sul main 91c1f12 e 067eb2f e online). La parte 1 di E5 è fatta il 30/11/2026 (vedi «Prova finale E5, parte 1»): il passo 9 a Zebra accesa è FALLITO, e la stampa automatica è accesa in produzione per scelta di Teo. Il resto di E5 si fa con il ponte 1.4.8 (C1 se Teo lo approva, regola degli stati F13 rifatta), con la data da decidere con Teo: prove della coda del passo 2, passo 6 (con PROVA8, PROVA9 e IDENT. lungo su 245 e 243), passi 7 e 7a, passo 9 a Zebra accesa (con cambio di IDENT. e conteggio a mano). Fino ad allora vale lo ZIP 1.4.6 qui sopra, o una versione successiva verificata dal PC; si segue `docs/ETICHETTE-ZEBRA.md`, «Prova finale (E5)», con Teo presente e le sue decisioni scritte prima dei passi indicati. **Dal passo 2 «da produrre»:** i cartoni di una lavorazione di prova chiusa con il carico automatico vanno da soli agli ordini in attesa: prima di chiudere una prova con cartoni spegnere il carico automatico (Configurazione) o controllare «Ordini e disponibilità»; «Correggi cartoni» rimette i cartoni prenotati «da produrre» ed è rifiutato se un ordine è pronto (la guida del pacchetto si aggiorna con la 1.4.8). Non più la 1.4.5 (`E10CB225…`, sostituita dalla 1.4.6); mai la 1.4.4 (`056E612F…`), gli altri ZIP 1.4.5 della PR 36 (`3DC19FE6…`), lo ZIP 1.4.6 della testa d13bbcf (`CB6D7358…`) o quello della testa b4a9cbc (`0173B278…`).
@@ -764,3 +817,163 @@ Pubblicazione solo dopo il primo giorno di produzione con d2c993d (mercoledì 09
    - L'impronta dello ZIP si scrive solo qui: un file dello ZIP non può contenere quella dello ZIP. Una versione nuova, verificata dal PC, cambia l'impronta qui.
 2. Poi, se Teo lo conferma, solo ciò che è ancora aperto (F12): indirizzi del LOGO! e dell'etichettatrice prenotati nel router; catalogo dall'Excel del gestionale contabile.
 3. Nuove pubblicazioni: Actions → «Pubblica su Cloudflare» → Run workflow dal `main`, dopo «Controlli» verde sullo stesso commit e dopo un backup. **Subito dopo la pubblicazione, ricaricare tutte le pagine aperte (PC ufficio, iPad linea, telefoni).** Dalla versione con il controllo della versione (PR 51) una pagina non ricaricata mostra «Pagina non aggiornata: ricarica (F5)» e non salva; le pagine aperte prima di quella pubblicazione non hanno ancora il controllo, quindi la prima volta vanno ricaricate a mano. Finché l'ambiente «cloudflare» in GitHub non ammette solo `main` (F19), il limite al ramo sta solo nel file del flusso del ramo scelto.
+4. Carichi (ramo `ufficio/carichi-pedane-ddt`, onde 1-3 e collaudo giri 1-4). Dal giro 3 i resi stanno nelle aree che ci sono e main **legge** sempre lo stato del ramo (`tests/ritorno-main.test.ts`). Per **lavorare** con main dopo un ritorno serve la procedura «Tornare a main» (sezione «Carichi · collaudo giro 4»): main non ha la valvola e regge circa 15-20 ordini al giorno. Oltre circa 15-20 ordini al giorno serve una patch minima di main con la valvola: da decidere con Teo. Cancelli prima di pubblicare, in quest'ordine:
+   1. PR (a gruppi, come deciso da Teo l'11/12/2026) con la revisione del PC del reparto; «Controlli» verde, smoke e linea sullo stesso commit.
+   2. CPU vera del Worker e «Rows read» nella dashboard di Cloudflare (piano gratuito: 10 ms di CPU), dopo una lettura e un salvataggio con lo stato di prova più pesante.
+   3. Backup completo scaricato e verificato.
+   4. Linea ferma, concordata con il reparto (il ponte non si tocca).
+   5. Avviso alla sessione cloud «Advisor fable» (stessi file).
+   6. OK di Teo sulla strada presentata, poi «Pubblica su Cloudflare» dal `main`.
+   7. F5 su PC del reparto, iPad della linea e PC dell'ufficio; prova di aggancio e chiusura della linea.
+   Prima della prova vera: prova del righello sulla stampante dell'ufficio, saldi EPAL iniziali firmati, mezzi con l'ATP, domande all'amministrazione (docs/CARICHI.md).
+
+## Carichi 3b: configuratore delle pedane (11/12/2026)
+
+### 3b. Configuratore delle pedane (pezzo configuratore-pedane)
+Decisione di Teo dell'11/12/2026: «metti il configuratore di pedane quando fai l'ordine. per esempio se è un misto metti quali prodotti metti o solo il codice che lo trova».
+- **Nuovo ordine › Pedane:** proposta automatica; pedane miste scegliendo i prodotti o scrivendo il codice; disegno di lato; controlli dal vivo; un solo salvataggio.
+- **Scheda dell'ordine › Pedane:** si cambiano o si torna all'automatico (order.pallets, anche il laboratorio).
+- **Dominio:** Order.pallets (per articolo, senza lotto) e Order.createdAt. Controlli di capienza, base e cartoni mancanti. Le pedane scelte valgono finché i cartoni non cambiano.
+- **Calcoli:** lib/pallet-config.ts (lo usano scheda, cartelli, partenza e calendario); components/pallet-figure.tsx.
+- **Prove:** carichi-pedane-ordine, pallet-config, ui/carichi-configuratore.
+- **Piccole correzioni (revisore delle anagrafiche):** «Copia le righe dell'ultimo ordine» salta gli ordini con soli articoli tolti dal catalogo; la scheda articolo manda la pedana vuota per i tipi diversi dal prodotto finito; avviso per i telefoni letti come numero da un file .xlsx (lo 0 iniziale è perso).
+
+## Carichi 4/9 · Mezzi, impostazioni e spazio dei dati (11/12/2026)
+
+### 4. Mezzi, impostazioni e spazio dei dati (pezzo mezzi-impostazioni)
+- **Configurazione › Carichi e documenti:** mezzi (targa, posti, ATP con scadenza mese/anno), impostazioni (documento per chi ritira, causale, note in bolla, valore EPAL, da quando tutte le uscite passano dal gestionale), interruttori spenti di base (file per TeamSystem BOLSEQ, codici cliente verificati), spazio dei dati con la valvola dei giorni.
+- **Da fare adesso:** ATP a 60 e 30 giorni o scaduto; dati oltre 1,2 MB.
+- **Prove:** vehicles-view, ui/carichi-mezzi.
+
+## Carichi 5/9: richiamo di un lotto (11/12/2026)
+
+### 5. Richiamo di un lotto (pezzo richiamo)
+- **Lettura nuova:** GET /api/workspace/recall (sola lettura, una transazione su stato, archivio e storico), per amministrazione e laboratorio; in prova calcolata nel browser.
+- **Schermata e stampa:** Ctrl K › «Richiamo di un lotto»; chi l'ha ricevuto (con telefono), giacenza, ordini aperti, lavorazioni, altri movimenti, conto del lotto, conta in cella, simulazione con ora di inizio e fine; CSV.
+- **Prove:** lot-recall, recall-api, ui/carichi-richiamo (tempi nel testo della PR).
+- **Misure (anno finto di 7.300 ordini archiviati, motore d1 di prova):** circa 66.000 righe lette per ricerca (ordini archiviati circa 36.700, storico circa 29.600: si scorre tutto l'archivio con json_each, senza indice), oltre la soglia di circa 50.000 della NOTA V2 e in crescita con gli anni; CPU del Worker da circa 2 a 9 ms su questo PC (9 ms con tutti i test in corsa), vicina al limite di 10 ms del piano gratuito, con uno stato caldo di prova quasi vuoto. Proposta, come lavoro a parte: filtro per data o tabella indice lotto → ordine (migrazione additiva).
+
+## Carichi 2/9 · Regole dei carichi (11/12/2026)
+
+### 2. Regole dei carichi (pezzo regole-carichi)
+Decisioni di Teo dell'11/12/2026: «la temperatura da inserire la puoi togliere»; «il DDT deve passare tutti i dati a teamsystem… l'amministratore fa come revisore e la manda. da li si scarica il magazzino e segna la partenza».
+- **Flusso TeamSystem:**
+  - pronto → «Passa a TeamSystem» (ts.send) → emissione in TeamSystem → numero e data nel gestionale (ts.issue, scritti a mano: TeamSystem Azienda Cloud non rimanda i documenti emessi) → partenza: solo allora lo scarico.
+  - Se il pronto cambia dopo l'emissione, la partenza è bloccata finché l'amministrazione non conferma.
+  - Con il documento emesso il riferimento libero (documentRef) non scavalca queste regole; «Annulla il passaggio» libera il numero, che si può registrare di nuovo.
+  - Nessuna partenza «da numerare».
+- **Dominio:**
+  - load.plan (giorno, mezzo, fermata); pronto con le pedane; partenza con il documento emesso.
+  - Doppioni bloccati per serie + anno + numero, con l'indice nello stato e mai con letture dell'archivio.
+  - Pedane, EPAL e mezzo una volta per documento; saldo EPAL; ATP.
+  - Azioni: order.docFix, order.swapLot, order.fixShippedLot, epal.return, epal.adjust, ts.send, ts.issue, ts.cancel.
+- **Calcoli:** lib/day-loads.ts, lib/bolla.ts, lib/ts-flow.ts (stato del documento e controllo di fine giornata).
+- **Regola per tornare indietro:** il codice di prima accetta gli stati nuovi ma ignora order.ts: nel frattempo le uscite si registrano con il riferimento libero; dopo la ripubblicazione si usa «Correggi documento» per quelle uscite.
+- **Prove:** carichi-teamsystem, carichi-partenza, carichi-piano, carichi-epal-lotti, ts-flow, day-loads, bolla, carichi-archivio-api.
+
+## Carichi 10 · Calendario degli ordini (11/12/2026)
+
+### 10. Calendario (pezzo calendario)
+Decisione di Teo dell'11/12/2026: «creami un bel calendario dove si possono vedere gli ordini per quando sono e quando consegneremo».
+- **Vista nuova «Calendario»** dopo «Ordini», anche da Ctrl K: mese, settimana, elenco sul telefono. Per ogni giorno: arrivati e consegne, stati a parole, totali CRT · pedane · mezzi, barretta dei posti, filtri, pannello del giorno.
+- **Sposta consegna** (order.reschedule, anche il laboratorio): niente giorni passati né ordini partiti; avvisi su posti, ATP, feste e lotti; scritto nello storico.
+- **Piano gratuito:** nessuna lettura nuova, nessun aggiornamento periodico.
+- **Prove:** carichi-reschedule, calendar, ui/carichi-calendario.
+- **Dopo l'unione con le regole dei carichi:** nel calendario il pronto si divide in «Pronto», «In TeamSystem» e «Documento emesso»; «Sposta consegna» con il documento già emesso lo dice nello storico e chiede di avvisare l'amministrazione per la data del trasporto.
+
+## Carichi 6 · Stampe del carico (11/12/2026)
+
+### 6. Stampe del carico (pezzo stampe-carico)
+- **Documenti A4:** scheda di carico per cliente e giorno in ordine di carico (CARICO n DI m, FOGLIO di ogni ordine, colonne «SE DIVERSO, SCRIVI», NON CARICARE, «SURGELATO · CONSERVARE A −18 °C», documento di TeamSystem, EPAL, firme; nessuna temperatura da scrivere); foglio del mezzo (codice del piano, cassone pulito, ATP, pedana da ricontare); cartelli «PEDANA N DI M» due per A4, dalle pedane scelte nel configuratore; riepilogo per la bolla («NON È UN DDT»); elenco «Documenti da fare in TeamSystem».
+- **Meccanismo:** pickJob con il tipo 'carichi'; promemoria di stampa per ogni ordine e per ogni piano. Accessi: Ordini › «Stampa il carico di oggi» e «Stampa i cartelli delle pedane di oggi». Riepilogo per la bolla, elenco per l’amministrazione e stampe per mezzo o per fermata: si aprono dalla schermata «Carichi del giorno» (pezzo schermata-carichi); fino ad allora solo nel programma e nelle prove.
+- **Prove:** load-sheet, ui/carichi-stampe (misure, PDF in bianco e nero fuori dal repository).
+
+## Carichi 7/9 · Partenza, correzioni ed EPAL (11/12/2026)
+
+### 7. Partenza, correzioni ed EPAL (pezzo partenza)
+- **Registra la partenza:**
+  - solo con il documento emesso in TeamSystem, che nella finestra è in sola lettura;
+  - pedane, EPAL, mezzo con ATP, autista o targa del cliente;
+  - correzione di un'uscita;
+  - niente temperatura, niente «da numerare».
+- **Scheda dell'ordine › Altro:** documento emesso in TeamSystem (a mano, riserva dell'amministrazione), lotto preso diverso, correggi documento, lotto partito diverso, rif. ordine cliente, EPAL rese, rettifica EPAL.
+- **Prove:** dispatch-input, carichi-partenza-api, ui/carichi-partenza, smoke (passo della partenza).
+
+## Carichi 8 · TeamSystem (11/12/2026)
+
+### 8. TeamSystem (pezzo file-teamsystem)
+Decisione di Teo dell'11/12/2026: «il DDT deve passare tutti i dati a teamsystem… l'amministratore fa come revisore e la manda».
+- **Ordini › «TeamSystem»:**
+  - «Da passare»: i dati con «Copia» e «Copia tutto»; il CSV; il file BOLSEQ-TUTTO per IMPASCII, spento finché il Test in TeamSystem non va bene.
+  - «In TeamSystem»: il numero si scrive a mano.
+  - «Fine giornata», cinque elenchi: documenti emessi non partiti, partenze senza documento, documenti passati senza numero, partenze diverse, riferimento libero con un documento emesso.
+- **Da confermare con il Test:** tutto quello che sta in BOLSEQ_FORMATO (lib/teamsystem-bolseq.ts).
+- **Prove:** teamsystem-bolseq, teamsystem-export, ts-flow, ui/carichi-teamsystem.
+
+## Carichi 9/9 · Schermata «Carichi» (11/12/2026)
+
+### 9. Schermata «Carichi» (pezzo schermata-carichi)
+- **Vista nuova «Carichi»** dopo «Ordini» (anche Ctrl K): giorno, 5 numeri, da controllare, senza giorno e in ritardo, banchina con i mezzi disegnati, fermate con pedane disegnate, un solo pulsante principale, menu Altro, stato del documento di TeamSystem e pulsante «TeamSystem», stampa del carico, schede «EPAL dei clienti» e «Richiamo di un lotto»; piano in bozza salvato con una sola operazione.
+- **Prove:** loads-view, ui/carichi-schermata, smoke e overlap con le viste nuove.
+- Aggiornati la riga 3 e «Prossimo passo».
+- Nel menu «Carichi» sta subito dopo «Calendario», che a sua volta sta subito dopo «Ordini». Dettagli in docs/CARICHI.md (sezione 9) e docs/INTERFACCIA.md («Carichi (11/12/2026)»).
+
+## Carichi · collaudo giro 1 (11/12/2026, ramo ufficio/carichi-pedane-ddt)
+- **Sicurezza della partenza:** mezzo e ATP valido obbligatori per le consegne con i nostri mezzi (anche ATP non scritto); `load.day` sempre; ora vera di partenza facoltativa.
+- **Resi:** bloccati, con il riferimento; mai insieme alla merce buona dello stesso lotto; «NON CARICARE» con quantità e riferimento. (L'area dei resi è stata tolta nel giro 3.)
+- **Da correggere in TeamSystem:** elenco che resta (`tsFixes`, `ts.fixDone`), scheda nella finestra TeamSystem e voce in «Da fare adesso»; «Consegna non riuscita» (`order.failedDelivery`).
+- **Peso e letture:** rilettura dei 15 s senza i conteggi dell'archivio (`?leggero=1`), sospesa in prova; ordini chiusi di base 14 giorni; valvola 7 → 3 → 1; ufficio fermo oltre 1,9 MB, ponte fino a 2 MB.
+- **Schermate:** «Non parte» / «Troppo pieno: N pedane fuori»; Calendario con gli stessi numeri di Carichi, «di cui N da produrre», posti solo dei mezzi con ATP valido; testata di Carichi con i numeri della bozza; «Recapito da completare»; «Senza recapito: N clienti» sul richiamo; segno dell'ultimo file BOLSEQ e pulsante nascosto se il file è spento; nomi lunghi su due righe nelle stampe; modalità prova senza date chiuse anche per l'ordine partito.
+- **Regola per tornare indietro:** sostituita nel giro 3 (vedi «Carichi · collaudo giro 3»): niente più area dei resi. Dal giro 4 vale la procedura «Tornare a main» (vedi «Carichi · collaudo giro 4»). Oltre circa 15-20 ordini al giorno serve una patch minima di main con la valvola: da decidere con Teo.
+- Dettagli in docs/CARICHI.md («Collaudo giro 1»).
+
+## Carichi · collaudo giro 2 (12/12/2026, ramo ufficio/carichi-pedane-ddt)
+- **Resi (BRC/IFS):** (l'area fissa dei resi del giro 2 è stata tolta nel giro 3) un record di reso non si unisce mai a merce buona; il blocco del reso non scende: l'esito «rientro» era «Sposta» con motivo e responsabile (dal giro 4 è «Esito del reso», solo l'amministrazione), l'esito «scarto» è «Scarto»; il FEFO e l'assegnazione automatica non prendono mai dalla quarantena. In «Da fare adesso»: «Reso da controllare» con «Esito del reso».
+- **Consegna non riuscita:** non sembra più una consegna fatta: scheda «Consegna non riuscita» in rosso, Carichi «Non consegnato · DDT n · merce in quarantena», fuori da cassone, ordine di carico, EPAL al rientro e posti del Calendario; nel richiamo la riga resta con la nota. Saldo EPAL riportato a prima della partenza (−consegnate +rese); rifiutata sui ritiri; voce del menu nascosta quando non serve.
+- **Partenza:** «consegniamo noi» senza il carico è rifiutata anche dall'API (`vehicle-missing`); un ordine nuovo mai passato a TeamSystem non parte con il solo riferimento libero (`ts-missing`). Il riferimento libero resta per gli ordini di prima (senza consegna o ritiro). Le prove scritte prima usano `legacyDispatch`, che il server e la prova non passano mai.
+- **ATP:** avvisi indipendenti (troppo pieno e ATP), riga rossa «Questo mezzo non parte» in testa al mezzo e conferma quando gli si assegna una fermata; avviso in «mezzo aggiunto»; sulla carta «NON PARTE · ATP SCADUTO (mm/aaaa)» o «NON PARTE · ATP DA SCRIVERE» su fondo nero.
+- **Da correggere in TeamSystem:** voci anche per reso con FT, DDT138, D.D.T., bolla, fattura; per «Annulla il passaggio» dopo l'emissione; per l'ordine annullato dopo il passaggio senza numero; una sola voce «spostato» per ordine; avviso da 200 voci; al tetto (300) la voce che esce è scritta nello storico.
+- **Stampe:** NON CARICARE corto e a capo (altezza calcolata da `ncRowMm`), frase fissa su due righe, nome lungo del cliente su due righe a 18 pt, nome lungo del foglio a 14 pt.
+- **Schermate:** NON CARICARE solo sulle fermate da caricare e una frase per articolo; «Troppo pieno» solo sulle fermate le cui pedane restano fuori; ora vera di partenza in Carichi, nella scheda e nel richiamo; Calendario con «+ N CRT in attesa di produzione» e posti solo dei mezzi con ATP valido (a parte quelli su mezzo non valido e da assegnare); «Senza recapito: N clienti, elenco nel CSV» una volta in cima al richiamo; un solo segno «Da completare: …» per cliente; chip con la data del documento emesso.
+- **Letture:** risposte 409 e duplicate senza i conteggi dell'archivio; la stessa riga non si riconvalida a ogni lettura (cache per database e versione nell'isolato). Il valore vero di CPU del Worker non è misurato: va letto nella dashboard di Cloudflare prima di pubblicare.
+- **Smoke a volte rosso (punto 11):** la causa era nel campo «Cliente» del nuovo ordine: uscendo dal campo partiva un timer di 150 ms che chiudeva l'elenco; rientrando e premendo Invio dopo quel tempo l'elenco era già chiuso e l'Invio non sceglieva il cliente (riprodotto 10 volte su 10). Ora il timer si annulla quando il fuoco torna nel campo; smoke prova proprio questa sequenza.
+- **Prove:** carichi-giro2, carichi-giro2-viste, ritorno-main e le prove vecchie aggiornate; le prove dell'interfaccia fanno partire gli ordini nuovi con il documento emesso e il mezzo (`tests/ui/partenza-prova.mjs`).
+
+## Carichi · collaudo giro 3 (12/12/2026, ramo ufficio/carichi-pedane-ddt)
+Decisione del capo-squadra dopo il giro 3 (fascicolo `2026-12-10-ordini-magazzino-pedane-ddt.md`, «Collaudo finito e decisioni del capo-squadra»): la quarantena dei resi NON è una quarta area.
+- **Resi senza area speciale:** `RETURN_AREA` e `isReturnArea` non ci sono più; il limite delle 3 aree è di nuovo quello di main (`ensureArea`, `validateState`). Ogni reso (`lot.return` e `order.failedDelivery`) è un record di lotto separato con `returnRef` e `blocked = quantity`, nell'area scelta fra quelle che ci sono; di base quella del lotto di partenza. Mai fuso con un altro record. FEFO, prenotazioni, righe d'ordine per lotto, «lotto preso diverso», «lotto partito diverso», entrata, inventario, carico della produzione e trasferimenti verso un record buono lo escludono. Nel giro 3 si usciva solo con «Sposta» (reso buono → merce buona, anche nella stessa area, con motivo e responsabile) o «Scarto». Dal giro 4 il reso buono esce solo con «Esito del reso», solo per l'amministrazione; «Sposta» non lo libera più.
+- **Niente doppio conteggio con lo stesso DDT:** consegna non riuscita rifiutata se per quel documento c'è già un reso («Per il DDT … c'è già un reso di N CRT: registra il resto con «Reso».»); reso rifiutato se c'è già la consegna non riuscita; più resi parziali permessi, ma per ogni lotto non oltre i cartoni partiti con quel documento. Dal giro 4 la consegna non riuscita dopo resi parziali è accettata e mette in quarantena solo il resto (vedi «Carichi · collaudo giro 4»).
+- **Niente rettifica sui resi:** `lot.adjust` (e `lot.consume`) su un record con `returnRef` è rifiutato. Dal giro 4 il messaggio è «È un reso in quarantena: se è buono serve «Esito del reso» (amministrazione), se no «Scarto».» (`RETURN_LOCKED`, `lib/domain.ts`).
+- **Tornare a main:** `tests/ritorno-main.test.ts` è una prova vera e verde: il codice di `origin/main` legge lo stato del ramo con 3 aree, resi in quarantena, consegne non riuscite e voci «Da correggere». Con main i record di reso vanno lasciati stare (main non conosce `returnRef`: «Blocco» e «Rettifica» li tratterebbero come merce normale) e la lista «Da correggere» non si vede; i dati restano nella riga. Giro 4: leggere sì, lavorare a lungo no (vedi «Carichi · collaudo giro 4», «Tornare a main»).
+- **Perché 14 file di prove vecchie usano `legacyDispatch`** (calendar, carichi-base, carichi-reschedule, carichi-teamsystem, domain, domain-movements, lot-recall, minori-dopo-da-produrre, order-demand, orders-da-produrre, orders-shipments, pallet-config, pick-list, recall-api; cambiati in f8fb257): è un cambio voluto. Dal giro 2 la partenza vuole mezzo e documento (`vehicle-missing`, `ts-missing`, `lib/domain.ts`, `order.dispatch`); quelle prove provano altro (conteggi, calendario, richiamo, pedane) e partivano con il solo riferimento libero. `legacyDispatch` è un campo del contesto che solo le prove passano: il server non lo passa mai (`git grep legacyDispatch -- lib app`: solo `lib/domain.ts`). Le regole nuove della partenza si provano senza (`tests/carichi-giro2.test.ts`, `tests/carichi-partenza-api.test.ts`). Il ponte non usa `order.dispatch`: un dispositivo può registrare solo `production.deviceClose` (`lib/domain.ts`, «Il dispositivo può registrare soltanto la chiusura della lavorazione.»), e `bridge/` non nomina `order.dispatch`.
+- **Piccole correzioni:** `RETURN_DOC_REF` riconosce anche «DDT-140», «ddt nr 5», «FA/12», «Fatt. 12»; «Stampa il carico di oggi» alto 44 px al tocco; sulla scheda di carico i nomi lunghi degli articoli vanno a capo su 2 righe; guida rapida e foglio dell'amministrazione parlano di TeamSystem Azienda Cloud e del numero scritto a mano.
+- **Prove:** `tests/carichi-giro3.test.ts`, `tests/ritorno-main.test.ts` e le prove vecchie dei resi aggiornate.
+
+## Carichi · collaudo giro 4 (12/12/2026, ramo ufficio/carichi-pedane-ddt)
+- **Resi contati sull'uscita:** i cartoni già rientrati per ogni lotto stanno sul documento dell'uscita (`OrderDocument.returned`), con l'ordine: il record vuoto del reso può andare in archivio senza che la merce si conti due volte. La consegna non riuscita dopo resi parziali mette in quarantena solo quello che manca per ogni lotto e segna sempre l'uscita, le EPAL e la voce per l'amministrazione; un reso dopo la consegna non riuscita è rifiutato solo per i lotti di quell'uscita. Prove con `partition` dopo ogni passo (`tests/carichi-giro4.test.ts`).
+- **Rilascio del reso solo all'amministrazione** (BRC/IFS: persona autorizzata): «Esito del reso» è `lot.returnRelease` (una riga) o `lot.returnOutcome` (tutte le righe dello stesso documento, merce buona o scarto), fuori da `LAB_ACTIONS`. «Sposta» non libera più un reso; «Metti da parte» (`lot.transfer` con `keepReturn`) lo porta in un'altra area e lo lascia in quarantena.
+- **Reso riconoscibile sullo scaffale:** cartello A4 «RESO – NON USARE» (niente Zebra): dalla finestra Reso esce solo dopo che il server ha accettato il reso (casella «Stampa il cartello RESO appena il reso è registrato», scelta di partenza), dalla riga del reso quando serve; il NON CARICARE dice «pedana con il cartello RESO, area X»; negli avvisi del giorno una riga per articolo e lotto, con i clienti.
+- **Documenti del reso:** un DDT o una fattura mai emessi sono rifiutati («Il DDT 320 non risulta: controlla il numero»); lettere attaccate alle cifre («DDT 3O2») rifiutate; un documento di un ordine archiviato riporta l'ordine (`archiveNeeds.orderSearch`, letta solo in quel caso) e il limite vale; stesso numero in due anni senza data: chiede la data. «fa» e «ft» in minuscolo valgono con un separatore («fa/12», «ft. 3») oppure subito dopo «reso», «rientro» o «rif.» («reso fa 152»; «reso fa 2 CRT» no). Più resi parziali sullo stesso documento sono permessi finché per ogni lotto non superano i cartoni partiti; gli stessi cartoni non si contano mai due volte con «reso» e «consegna non riuscita» (dopo resi parziali la consegna non riuscita mette in quarantena solo il resto; dopo la consegna non riuscita un reso con quel documento è rifiutato). Una sola voce «Da correggere in TeamSystem» per documento, aggiornata con il totale.
+- **Carta di carico:** la fermata partita o non riuscita non ha numero, non occupa posti e non entra nei totali né nella cella del Calendario; sulla scheda un numero solo, uguale al foglio del mezzo («CARICA 2° DI 3»), e «Dopo questa: X»; se le pedane non stanno sul mezzo, riquadro nero «NON STA SUL MEZZO: N PEDANE FUORI — chiedi all'ufficio». Nome dell'articolo sotto PEDANA e CODICE (53 mm utili a 14 pt) fino a 3 righe; nomi dei clienti a capo, mai «…», su cartelli, foglio del mezzo, elenco per l'amministrazione e richiamo; nel richiamo l'area dice «Cella PROVA · reso DDT 130».
+- **Piano di carico e stampe:** con il piano cambiato da un'altra postazione la barra elenca i clienti che l'altra postazione ha spostato (non quelli solo scivolati di numero) e «Salva il piano» salva solo i clienti spostati da te: gli altri restano dove li ha messi l'altra postazione, al massimo con un numero di fermata diverso per fare posto ai tuoi (ricontrollo del 13/12); la scheda stampata ricorda mezzo e fermata (se cambiano, «superata»); il segno «stampato» dei carichi sta nello stato (`load.printed`, `loadPrints`, anche per il laboratorio).
+- **Tornare a main (procedura):**
+  1. Chiudere tutti i resi aperti («Esito del reso»): in main «Entrata» e «Blocco 0» su un lotto con un reso aperto metterebbero merce nel record del reso. Se succede, al ritorno sul ramo `upgradeState` sposta la parte libera su un record buono dello stesso lotto.
+  2. In Configurazione › Carichi mettere «Ordini chiusi a portata di mano» a 7 giorni (il minimo) e fare un salvataggio qualsiasi: gli ordini chiusi da più di 7 giorni vanno in archivio.
+  3. Guardare «Spazio dei dati»: tornare a main solo sotto circa 0,7 MB. Sopra, con main si legge ma dopo pochi giorni non si salva più (413), e il 413 ferma anche le chiusure del ponte.
+  4. Main non ha la valvola e tiene caldi 30 giorni di ordini chiusi. Con ordini da 15 righe (2,6-3,8 KB l'uno con main: `tests/ritorno-main.test.ts` e simulazione lunga del giro 4) e circa 0,5 MB di anagrafiche e lotti, main regge in modo stabile **circa 15-20 ordini al giorno**; nella simulazione lunga, partendo senza procedura, si è fermato dopo 6 giorni a 20 ordini al giorno, 4 giorni a 50, la prima mattina a 80. Oltre circa 15-20 ordini al giorno serve una patch minima di main con la valvola: da decidere con Teo.
+- **Schermo:** «Completati» non conta le consegne non riuscite (si vedono in «Mostra tutti»); al telefono «Stampa il carico», «Oggi», «Domani», «Dettagli» e «Altro» alti 44 px; schede di TeamSystem su una fila; un solo avviso per la partita IVA mancante; mezzo con ATP scaduto «Attivo, ma non parte» (ambra); «Disattiva» va a capo invece di tagliarsi; nel configuratore il colore dell'articolo è un pallino pieno; nel mese «Documento emesso» con meno margini.
+- **Prove:** `tests/carichi-giro4.test.ts`, `tests/ritorno-main.test.ts` (stato da 1,5 MB, procedura, 100 ordini con il codice di main) e le prove vecchie dei resi e della scheda aggiornate.
+- **Ricontrollo del giro 4 (13/12/2026):**
+  - «Salva il piano» dopo un conflitto (409): sono «tuoi» solo i clienti su cui hai agito (frecce, «Metti su un altro mezzo», «Metti in questo giorno») e che risultano davvero spostati: mezzo o colonna diversi, oppure un ordine diverso rispetto a un altro cliente rimasto sullo stesso mezzo. Chi è solo scivolato di numero non è tuo. Il piano salvato è quello di adesso con sopra i tuoi spostamenti (`rebaseDraft`, `lib/loads-view.ts`); un cliente spostato da tutte e due le postazioni resta come l'ha messo l'altra e la barra lo dice («l’avevi spostato anche tu: resta così»). Prima il programma rimetteva sul Furgone 1 un cliente che l'altra postazione aveva spostato sul Furgone 2.
+  - La barra del conflitto elenca solo i clienti spostati dall'altra postazione (`planChanges`), non quelli scivolati.
+  - Cartello RESO stampato solo dopo che il reso è registrato; «reso fa 152» riconosciuto come documento; «1 articolo, 1 area» al singolare in Magazzino; «Stampato il» del cartello a 12 pt; un nome dell'articolo più lungo di 3 righe finisce con «…» sulla scheda (CSS `line-clamp`).
+  - Prove: `tests/carichi-ricontrollo4.test.ts`; `tests/ui/carichi-schermata.mjs` (passo 6: l'altra postazione sposta il Bar, io sposto Forno e Market, «Salva il piano» manda solo Forno e Market e il Bar resta sul Furgone 2); `tests/ui/carichi-stampe.mjs` (nome lungo, «1 area», cartello RESO).
+- **Giro 6 (13/12/2026):**
+  - Piano dopo un conflitto: sullo stesso mezzo l'altra postazione ha spostato solo i clienti fuori dalla sequenza più lunga rimasta in ordine (`planChanges`, `lib/loads-view.ts`); a parità, in uno scambio fra due vicini, è spostato quello che è salito. Se l'altra porta il Bar in fondo, la barra elenca solo il Bar, e l'Hotel che intanto hai messo sul Furgone 2 si salva sul Furgone 2 (prima risultavano spostati anche Hotel e Bistrot e il tuo cambio si perdeva). «L’avevi spostato anche tu» vale solo se l'altra ha davvero spostato quel cliente con la stessa regola. Per i tuoi clienti resta la regola del ricontrollo (toccati da te e con l'ordine cambiato rispetto a un altro cliente del mezzo).
+  - Dopo un conflitto, se non resta niente di tuo da salvare, «Salva il piano» non manda niente (nemmeno i numeri di fermata rifatti sui mezzi dell'altra postazione) e lo dice: «Niente da salvare: le tue modifiche coincidono con il piano di adesso.»
+  - «reso, fa 152», «reso: fa 152» (anche «;» e «-») valgono come «reso fa 152»; «reso, fa 2 CRT» resta una frase. Il cartello RESO cerca il reso appena salvato per articolo, codice lotto e riferimento. Storico del rientro: «Esito del reso: rientro in cella.»
+  - Prove: `tests/carichi-ricontrollo4.test.ts` (prove del collaudo R1, R2, R4, R6, R8, scambio, «both», punteggiatura); `tests/ui/carichi-schermata.mjs` passo 6c (stesso cambio sulle due postazioni: barra con il solo Market, «Niente da salvare», nessuna POST).
+- **Giro 7 (13/12/2026):** chi resta nella stessa colonna alla stessa fermata non è mai spostato, né dall'altra postazione né da te; fra le sequenze più lunghe rimaste in ordine vale quella con più clienti fermi (`planChanges`, `lib/loads-view.ts`). Caso N13: l'altra scambia Forno e Pasticceria, l'Hotel resta alla fermata 3; la barra elenca Forno e Pasticceria e l'Hotel messo sul Furgone 2 si salva lì (prima la barra diceva «Hotel: fermata 3 → fermata 3» e il cambio si perdeva). «Niente da salvare» ha due testi: «coincidono» solo se il piano di adesso tiene i tuoi clienti dove li avevi messi, altrimenti «li ha già cambiati l’altra postazione» (`placedAsMine`). «reso – fa 152», «reso — fa 152», «reso. fa 152» e «reso (fa 152)» nominano la fattura 152. Prove: `tests/carichi-ricontrollo4.test.ts` (N1b, N8, N10, N11, N13, punteggiatura) e `tests/carichi-piano-regola.test.ts` (400 casi con seme fisso: chi resta fermo non è spostato, i tuoi dove li hai messi, gli altri come l'altra, nessuno perso o doppio).
+- **Giro 8 (13/12/2026):** piano dopo un conflitto, regola dei tuoi spostamenti: un cliente che hai toccato è tuo spostamento se cambia giorno o colonna, oppure se sul mezzo cambia ordine rispetto ad almeno un altro cliente presente su quel mezzo sia nel piano di partenza sia nella tua bozza; restare alla stessa fermata non basta più per escluderlo (`movedAgainstAny`, `lib/loads-view.ts`). Per l'altra postazione resta la regola del giro 7. Caso C1: sul Furgone 1 con A B C D porti B giù e poi A sul Furgone 2, l'altra porta D sul Furgone 2: dopo «Salva il piano» il Furgone 1 è C1 B2 (prima B1 C2, scambio perso in silenzio); C2 è lo stesso errore con un cliente che entra nel mezzo. I tuoi clienti vanno nella colonna della tua bozza e nell'ordine della tua bozza rispetto ai clienti che l'altra non ha spostato (`rebaseDraft`). Terzo avviso: «Niente da salvare: non avevi spostato nessun cliente.» se nessun cliente toccato era davvero tuo spostamento, per esempio rimesso com'era (`nothingToSaveText`). «reso fa 3 giorni», «reso (fa 10 minuti)», «reso fa 2 ore» e le altre parole di tempo dopo il numero restano frasi; «reso fa 152» resta la fattura 152. Prove: `tests/carichi-ricontrollo4.test.ts` (C1, C2, C11, avvisi, parole di tempo), `tests/carichi-piano-regola.test.ts` (800 casi con seme fisso, anche «freccia e poi un altro cliente su un altro mezzo» e «l'altra toglie o aggiunge un cliente nella stessa colonna», con la regola (e): i tuoi nell'ordine della tua bozza), `tests/ui/carichi-schermata.mjs` passo 6e (caso C1 a video).
+- **Giro 9 (13/12/2026):** piano dopo un conflitto, un cliente con più ordini conta come un'unità sola: se l'altra postazione aggiunge un ordine nuovo alla fermata di un cliente che hai spostato tu, l'ordine nuovo segue il tuo cliente (stessa colonna, stessa fermata) e non rende «spostato» il cliente (`followersOf` e `rebaseDraft`, `lib/loads-view.ts`). Caso D7: Furgone 1 con A B C D, l'altra aggiunge un secondo ordine di C, tu porti C in testa e D sul Furgone 2: prima il tuo C finiva alla fermata 3 con il nuovo ordine (spostamento perso), adesso il Furgone 1 è «C1 c1 A2 B3» e D va sul Furgone 2; D7b (porti solo C in testa): prima «li ha già cambiati l’altra postazione» senza salvare, adesso C si salva in testa con il nuovo ordine. Se nella fermata c'è anche un ordine che c'era già e che l'altra ha spostato lì, la fermata resta come l'ha messa lei. Tolto il terzo avviso «Niente da salvare: non avevi spostato nessun cliente.», che non compariva mai: restano «coincidono» e «li ha già cambiati l’altra postazione»; senza tuoi spostamenti veri contano i clienti che hai toccato (`nothingToSaveText`, caso C11: «li ha già cambiati»). Riferimenti dei resi (`casualDocWord`, `lib/domain.ts`): «ora» non è più una parola di tempo («reso fa 152 ora in cella» e «reso fa 1 ora» nominano la fattura), «ore» sì; «h» è tempo solo attaccata al numero o come ultima parola; «reso fa 3gg», «reso fa 2h», «reso fa 10min», «reso fa 3giorni» restano frasi senza l'avviso di errore di battitura (`docRefTypo`). Prove: `tests/carichi-ricontrollo4.test.ts` (D7, D7b, D7c, D7d, C9, C10, C11, «ora», parole attaccate), `tests/carichi-piano-regola.test.ts` (1100 casi con seme fisso: gli 800 del giro 8 più 300 con «l'altra aggiunge un ordine a un cliente già presente»).
+- **Giro 10 (13/12/2026):** provato ad aggiungere «g» e «sett» alle parole di tempo dei resi e la «h» seguita dalla punteggiatura (commit 23e8903); il collaudo ha trovato 20 frasi che prima nominavano la fattura e poi non più («reso fa 152 g. Rossi», «reso fa 152 sett. B», «reso fa 152 h, Mario»): un reso così passava senza il controllo della fattura. Modifica annullata: resta la regola del giro 9. Principio: nel dubbio una frase con «fa/ft» e un numero è un documento, perché un documento in più dà un avviso visibile, uno in meno passa in silenzio. Le 20 frasi sono ora una prova (`tests/carichi-ricontrollo4.test.ts`, «giro 10»).

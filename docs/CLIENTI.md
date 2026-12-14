@@ -70,8 +70,10 @@ Con «Scarica il modello Excel» si scarica il modello: tutte le colonne sono Te
 ### Colonne
 
 ```
-codice;cod_secondario;ragione_sociale;partita_iva;codice_fiscale;sede_legale_indirizzo;sede_legale_cap;sede_legale_comune;sede_legale_prov;consegna;indirizzo_consegna;note
+codice;cod_secondario;ragione_sociale;partita_iva;codice_fiscale;sede_legale_indirizzo;sede_legale_cap;sede_legale_comune;sede_legale_prov;consegna;indirizzo_consegna;note;telefono;email;gdo;vita_residua_min;orario_consegna
 ```
+
+Le ultime cinque colonne ci sono dal 11/12/2026 (vedi «Contatti, GDO e consegna»).
 
 - Le colonne `codice` e `ragione_sociale` devono esserci sempre. La cella `ragione_sociale` è obbligatoria per un cliente nuovo; per un cliente già presente una cella vuota tiene il nome salvato. Le altre colonne possono mancare.
 - Nel `codice` si può scrivere anche «1234/56»: il gestionale lo divide da solo in codice 1234 e codice secondario 56.
@@ -108,6 +110,15 @@ Per togliere un dato o un indirizzo si usa la scheda del cliente.
 - dati mancanti («da completare»: partita IVA, codice fiscale, sede legale; con consegna abituale «noi», un indirizzo di consegna);
 - la stessa partita IVA di un altro cliente.
 
+## Contatti, GDO e consegna (dal 11/12/2026)
+
+Telefono ed email servono per il richiamo di un lotto. «Cliente GDO» e «Vita residua minima (%)» danno un avviso sulla scheda di carico quando il TMC è troppo vicino (non cambiano la scelta dei lotti). «Orario di consegna» (es. 06:00-08:00) mette in ordine il giro in «Carichi». Colonne del file in fondo: telefono, email, gdo, vita_residua_min, orario_consegna; una cella vuota tiene il valore salvato. Il saldo EPAL non è nella scheda: sta in «Carichi › EPAL dei clienti».
+
+- Nella scheda del cliente: sezioni «Contatti per il richiamo» (Telefono, Email) e «Grande distribuzione e consegna» (casella «Cliente della grande distribuzione (GDO)», «Vita residua minima alla consegna (%)», «Orario di consegna»). Nell'elenco dei clienti il segno «GDO» accanto al nome.
+- Controlli (gli stessi per scheda, file e server, `normalizeCustomer`): telefono con sole cifre, spazi e + ( ) . / -, almeno 6 cifre; email come nome@dominio.it; vita residua intera da 1 a 100.
+- Nel file: `gdo` vale «sì», «si», «x» o «gdo» (sì) oppure «no»; altro testo è un errore della riga. `vita_residua_min` accetta 70, «70%» e «70 %»; 0,7 (una cella Excel in formato percentuale) è un errore: «scrivi 70 per il 70 per cento». Intestazioni accettate anche «tel», «cellulare», «mail», «cliente gdo», «grande distribuzione», «vita residua», «vita residua minima», «orario di consegna», «fascia oraria». L'anteprima dell'import ha la colonna «Contatti e GDO».
+- **Regola per tornare indietro:** il codice di prima di questa versione, alla prima modifica o import di un cliente, cancella questi cinque campi: mentre gira il codice di prima non si modificano né si importano clienti.
+
 ## Nuovo ordine: consegna o ritiro
 
 Decisioni di Teo del 02/12/2026: «per il ritira lui o consegnamo noi mettimi la scelta ogni volta che creiamo l'ordine» e «il ritira o consegnamo noi deve uscire al momento in cui si genera l ordine».
@@ -126,6 +137,8 @@ Decisioni di Teo del 02/12/2026: «per il ritira lui o consegnamo noi mettimi la
 - L'ordine tiene id, codice e nome del cliente com'erano al momento dell'ordine: si legge anche se poi il cliente cambia o viene disattivato.
 - Sulla scheda dell'ordine, nella ricerca degli ordini, nella ricerca rapida (Ctrl K) e nell'archivio compaiono codice cliente, consegna o ritiro e indirizzo.
 - Gli ordini di prima hanno solo il testo «Destinazione»: si leggono come «Destinazione (scritta a mano): …».
+- **Rif. ordine del cliente (dal 11/12/2026)**: dopo consegna e indirizzo, «Rif. ordine del cliente (facoltativo)» (fino a 40 caratteri, per esempio il numero d'ordine d'acquisto della GDO) e «Data dell'ordine del cliente» (non dopo oggi). Va in bolla e nel file per TeamSystem. Senza numero la data non si salva. «Cambia cliente» toglie anche il riferimento.
+- **«Copia le righe dell'ultimo ordine» (dal 11/12/2026)**: con un cliente dell'anagrafica che ha già ordini, il pulsante «Copia le righe dell'ultimo ordine (12/12, 5 righe)» riempie le righe con articoli e quantità dell'ultimo ordine non annullato del cliente (le righe per lotto sommate per articolo, compresa la parte da produrre; la data è la data consigliata di quell'ordine, se c'era). I lotti si riassegnano da capo, prima quelli che scadono prima. Se ci sono già righe scritte chiede «Sostituire le righe scritte con quelle dell'ultimo ordine?».
 - **Data consigliata, facoltativa** (decisione di Teo del 02/12/2026: «Nessuna data al momento poi piu avanti quanto è tutto in lienea capiamo cosa fare . sicuramente potremmo mettere una data consigliata che ne pensi ?», poi sulla proposta «Sì, va bene»). Il campo si chiama «Data consigliata (facoltativa)»: il giorno vero lo decide il magazziniere.
   - Senza data i lotti assegnati sono quelli validi oggi, come prima.
   - Con la data si assegnano solo lotti che scadono quel giorno o dopo, o senza scadenza: un lotto che scade il giorno prima è escluso, uno che scade quel giorno è incluso. Il messaggio «disponibili solo …» dice anche quante unità scadono prima della data consigliata, e l'anteprima dei lotti nella finestra segue la stessa regola.

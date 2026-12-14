@@ -14,7 +14,7 @@ import { sqliteDb, setEnv } from './helpers/d1.ts';
 let seq = 0;
 const TODAY = '2026-12-05';
 const at = (time = '09:00') => `${TODAY}T${time}:00.000Z`;
-const act = (s: State, a: Action, extra: Partial<Context> = {}) => applyAction(s, a, { now: at(), id: () => `id-${++seq}`, ...extra });
+const act = (s: State, a: Action, extra: Partial<Context> = {}) => applyAction(s, a, { now: at(), id: () => `id-${++seq}`, legacyDispatch: true, ...extra });
 const order = (s: State, id: string) => s.orders.find(o => o.id === id)!;
 const lotByCode = (s: State, code: string) => s.lots.find(l => l.code === code)!;
 const lines = (s: State, o: Order) => o.lines.map(l => [s.lots.find(x => x.id === l.lotId)!.code, l.quantity, l.shipped]);

@@ -119,18 +119,38 @@ await dialog().getByRole('button', { name: 'Conferma e salva' }).click(); await 
 s = await api(); assert.equal(s.state.orders[0].status, 'reserved'); assert.equal(s.state.orders[0].prepared, undefined); assert.equal(s.state.lots[0].quantity, 150);
 await page.getByRole('button', { name: 'Segna pronto' }).click();
 await dialog().getByRole('button', { name: /Tutto come da foglio/ }).click(); await dialog().waitFor({ state: 'detached' });
-await page.getByRole('button', { name: 'Registra partenza' }).click();
-await dialog().getByText('Registra quando la merce è uscita davvero').waitFor();
-await dialog().locator(`input[name="qty-${lotId}"]`).fill('20'); await dialog().getByLabel('Riferimento DDT / documento di partenza').fill('DDT fittizio 1');
-await dialog().getByRole('checkbox').check();
-await dialog().getByRole('button', { name: 'Conferma e salva' }).click();
+// Carichi 7/9: la partenza solo con il documento emesso in TeamSystem. Senza, la scheda non offre «Registra la partenza»;
+// l'amministrazione registra numero e data da «Altro › Documento emesso in TeamSystem» (riserva a mano), poi si parte.
+const todayIt = new Intl.DateTimeFormat('it-IT', { timeZone: 'Europe/Rome', day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date());
+const docRef = `DDT 1 del ${todayIt}`;
+assert.equal(await page.getByRole('button', { name: 'Registra la partenza' }).count(), 0, 'senza documento di TeamSystem niente partenza');
+// Le schede si cercano sempre per numero dell'ordine, mai per nome del cliente (gli ordini di esempio cambiano).
+await page.locator('article.oc', { hasText: `Ordine ${s.state.orders[0].id.slice(0, 8).toUpperCase()}` }).locator('summary', { hasText: 'Altro' }).click();
+await page.getByRole('button', { name: 'Documento emesso in TeamSystem' }).click();
+await dialog().getByLabel('Numero', { exact: true }).fill('1');
+await dialog().getByRole('button', { name: 'Registra il documento' }).click(); await dialog().waitFor({ state: 'detached' });
+// Collaudo giro 1: con i nostri mezzi si parte solo scegliendo il mezzo, con l'ATP valido. Il mezzo PROVA arriva dall'API
+// e la pagina lo rilegge (evento «online»).
+{
+  const { version } = await api();
+  const res = await fetch(base + '/api/workspace', { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ action: { type: 'vehicle.add', vehicle: { name: 'Furgone PROVA 1', plate: 'PROVA01', slots: 8, atpClass: 'FRC', atpExpiry: '2099-12' } }, expectedVersion: version, requestId: 'smoke-mezzo-' + crypto.randomUUID() }) });
+  assert.equal(res.status, 200, await res.text());
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+}
+await page.getByRole('button', { name: 'Registra la partenza' }).click();
+await dialog().locator('.dispatch-doc', { hasText: docRef }).waitFor();
+await dialog().locator('select[name="vehicleId"] option', { hasText: 'Furgone PROVA 1 · PROVA01' }).waitFor({ state: 'attached' });
+await dialog().locator('select[name="vehicleId"]').selectOption({ label: 'Furgone PROVA 1 · PROVA01' });
+await dialog().locator(`input[name="qty-${lotId}"]`).fill('20');
+await dialog().getByLabel('Confermo la partenza effettiva della merce indicata.').check();
+await dialog().getByRole('button', { name: 'Registra la partenza' }).click();
 await dialog().getByRole('alert').filter({ hasText: /motivo/i }).waitFor();
-assert.equal(await dialog().getByLabel('Riferimento DDT / documento di partenza').inputValue(), 'DDT fittizio 1', 'form data kept after a validation error');
+assert.equal(await dialog().locator(`input[name="qty-${lotId}"]`).inputValue(), '20', 'form data kept after a validation error');
 log('consegna parziale senza motivo rifiutata dal server, dati del modulo conservati');
 await dialog().getByLabel('Motivo della differenza').fill('Residuo al prossimo giro');
-await dialog().getByRole('button', { name: 'Conferma e salva' }).click(); await dialog().waitFor({ state: 'detached' });
+await dialog().getByRole('button', { name: 'Registra la partenza' }).click(); await dialog().waitFor({ state: 'detached' });
 s = await api(); assert.equal(s.state.lots[0].quantity, 130);
-assert.deepEqual(s.state.orders[0].documents.map(d => [d.n, d.reference]), [[1, 'DDT fittizio 1']]);
+assert.deepEqual(s.state.orders[0].documents.map(d => [d.n, d.reference]), [[1, docRef]]);
 await page.getByText('Partiti 20 su 30 pronti').waitFor(); await page.getByText('Motivo: Residuo al prossimo giro').waitFor(); // sulla scheda il motivo scritto e il partito contro il pronto
 // Residuo: niente partenza diretta, si stampa il foglio dell'uscita 2 (con «RESIDUO») e si segna pronto.
 await page.getByText('Prossimo passo').first().waitFor();
@@ -139,11 +159,11 @@ await page.getByRole('button', { name: 'Segna pronto' }).waitFor();
 await page.getByRole('button', { name: 'Foglio di preparazione' }).click();
 await page.waitForFunction(() => window.__prints === 3);
 const residualText = await page.locator('.pick-print').textContent();
-for (const t of ['USCITA 2', 'RESIDUO – già partiti 20 CRT: uscita 1 del', '(DDT fittizio 1)', '10 CRT'])
+for (const t of ['USCITA 2', 'RESIDUO – già partiti 20 CRT: uscita 1 del', `(${docRef})`, '10 CRT'])
   assert.ok(residualText.includes(t), `foglio del residuo: «${t}»`);
 const residualCell = await page.locator('.pick-print .cell-page').innerText();
 for (const t of ['USCITA 2', 'RESIDUO – già partiti 20 CRT (uscita 1 del ']) assert.ok(residualCell.includes(t), `copia della cella del residuo: «${t}»`);
-assert.ok(!residualCell.includes('MANCAVANO') && !residualCell.includes('DDT fittizio 1'), 'nella copia della cella niente documento né note lunghe');
+assert.ok(!residualCell.includes('MANCAVANO') && !residualCell.includes(docRef), 'nella copia della cella niente documento né note lunghe');
 await page.emulateMedia({ media: 'print' });
 assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.pick-print .pick-page, .pick-print .pick-row')].filter(el => el.scrollHeight > el.clientHeight).map(el => el.className)), [], 'foglio del residuo: ogni pagina e ogni riga stanno nella loro altezza');
 await page.emulateMedia({ media: 'screen' });
@@ -318,7 +338,9 @@ log('inventario iniziale da Excel: modello scaricato, anteprima con errore e lot
   assert.deepEqual([a.legalCap, b.secondaryCode, b.delivery, b.active], ['00184', '7', 'ritira', true]);
   await page.goto(base + '/#customers'); await page.getByRole('button', { name: 'Secondo cliente PROVA' }).waitFor();
   // Da completare (decisione di Teo del 02/12/2026): etichetta sulla riga e filtro con il numero; ai due manca qualcosa.
-  await page.locator('tr', { hasText: 'Secondo cliente PROVA' }).getByText('Da completare', { exact: true }).waitFor();
+  // Giro 2 (punto 17): un solo segno per riga che dice cosa manca («Da completare: …, recapito»).
+  await page.locator('tr', { hasText: 'Secondo cliente PROVA' }).locator('.customer-incomplete', { hasText: /^Da completare: / }).waitFor();
+  assert.equal(await page.locator('tr', { hasText: 'Secondo cliente PROVA' }).locator('.customer-incomplete').count(), 1, 'un solo segno «Da completare» per cliente');
   await page.getByRole('button', { name: /^Da completare\s*2$/ }).click();
   assert.equal(await page.locator('.customers-table tbody tr').count(), 2, 'il filtro mostra i due clienti da completare');
   await page.getByRole('button', { name: 'Modifica il cliente 9102' }).click();
@@ -389,6 +411,7 @@ log('anagrafica clienti: nuovo cliente con errore corretto senza perdere i dati,
   assert.equal(await d.getByLabel('Data consigliata (facoltativa)').inputValue(), '', 'data consigliata facoltativa, vuota (Teo, 02/12/2026)');
   await d.locator('.order-row select').first().selectOption({ index: 1 }); await d.getByLabel('Quantità da prenotare').fill('1');
   const before = (await trialState()).orders.length;
+  const idsBefore = new Set((await trialState()).orders.map(o => o.id));
   await d.getByRole('button', { name: 'Conferma e prenota' }).click(); await page.waitForTimeout(300);
   assert.equal(await d.count(), 1, 'senza consegna o ritiro la finestra resta aperta');
   assert.equal((await trialState()).orders.length, before, 'senza consegna o ritiro nessun ordine');
@@ -402,7 +425,10 @@ log('anagrafica clienti: nuovo cliente con errore corretto senza perdere i dati,
   assert.equal(await d.getByLabel('Indirizzo scritto a mano').count(), 0, 'indirizzo del cliente scelto: niente campo a mano');
   await d.getByRole('button', { name: 'Conferma e prenota' }).click(); await d.waitFor({ state: 'detached' });
   await page.getByText('Ordine prenotato · la consegniamo noi · 9001/1 · Bar Centrale PROVA').first().waitFor();
-  const orderCard = page.locator('article.oc').filter({ hasText: '9001 · Bar Centrale PROVA' }).filter({ hasText: 'Segna pronto' });
+  // Anche l'ordine di esempio della prova (PROVA-C3) è di 9001 con consegna a Via Roma 1: si cerca la scheda per numero.
+  const newOrder = (await trialState()).orders.find(o => !idsBefore.has(o.id));
+  assert.ok(newOrder, 'ordine nuovo nello stato di prova');
+  const orderCard = page.locator('article.oc').filter({ hasText: `Ordine ${newOrder.id.slice(0, 8).toUpperCase()}` }).filter({ hasText: 'Segna pronto' });
   await orderCard.getByText('La consegniamo noi: Via Roma 1 (prova)').waitFor();
   await orderCard.getByText('Senza data').first().waitFor();
   assert.ok((await trialState()).orders.some(o => o.customerCode === '9001' && o.customer === 'Bar Centrale PROVA' && o.delivery === 'noi' && o.deliveryAddress === 'Via Roma 1 (prova)' && o.status === 'reserved'), 'ordine di prova salvato con cliente, consegna e indirizzo');
@@ -411,7 +437,11 @@ log('anagrafica clienti: nuovo cliente con errore corretto senza perdere i dati,
   await page.getByRole('button', { name: 'Nuovo ordine' }).first().click();
   assert.equal(await d.getByRole('radio', { name: 'La consegniamo noi' }).count(), 0, 'consegna o ritiro solo dopo il cliente');
   await d.locator('.order-row select').first().selectOption({ index: 1 }); await d.getByLabel('Quantità da prenotare').fill('1');
-  await combo.fill('9001'); await combo.press('Enter');
+  // Giro 2, punto 11 (smoke a volte rosso): fuori dal campo e dentro di nuovo prima dei 150 ms della chiusura dell'elenco,
+  // poi Invio dopo quei 150 ms. Prima il timer chiudeva l'elenco e l'Invio non sceglieva il cliente; ora si annulla.
+  await combo.focus(); await d.getByLabel('Quantità da prenotare').focus(); await page.waitForTimeout(50);
+  await combo.fill('9001'); await page.waitForTimeout(200); await combo.press('Enter');
+  await d.locator('.customer-picked').getByText('9001/1 · Bar Centrale PROVA').waitFor({ timeout: 2000 });
   await d.getByRole('radio', { name: 'La consegniamo noi' }).check({ force: true });
   await d.getByRole('radio', { name: 'Bancone: Via Roma 1 (prova)' }).check({ force: true });
   const ordersBefore = (await trialState()).orders.length;
@@ -462,7 +492,8 @@ log('nuovo ordine (prova): elenco a tendina dei clienti (codice/secondario, nome
   await page.route('**/api/workspace', async r => {
     if (r.request().method() !== 'GET') return r.continue();
     const res = await r.fetch(); const body = await res.json();
-    await r.fulfill({ response: res, json: { ...body, appVersion: 'versione-nuova-prova' } });
+    // La ricarica subito dopo il goto può interrompere la lettura della pagina di prima: quella richiesta non conta.
+    await r.fulfill({ response: res, json: { ...body, appVersion: 'versione-nuova-prova' } }).catch(e => { if (!/already handled/.test(String(e))) throw e; });
   });
   await page.goto(base + '/#orders'); await page.reload();
   await page.getByRole('alert').filter({ hasText: 'Pagina non aggiornata: ricarica (F5)' }).waitFor();
@@ -1146,7 +1177,7 @@ log('pulsante della linea: lavorazione chiusa dal contapezzi, carico automatico,
   let o = (await api()).state.orders.find(x => x.customer === 'Bar da produrre PROVA');
   assert.deepEqual([o.lines.length, o.toProduce[0].quantity, o.waitAll], [0, 4, true]);
   await page.locator('.orders-stages').getByRole('button', { name: /In attesa di produzione/ }).click();
-  const card = page.locator('article.oc', { hasText: 'Bar da produrre PROVA' });
+  const card = page.locator('article.oc', { hasText: `Ordine ${o.id.slice(0, 8).toUpperCase()}` });
   await card.locator('.chip', { hasText: 'In attesa di produzione' }).waitFor();
   await card.getByText('Il cliente aspetta tutto.').waitFor();
   await card.locator('.oc-counts', { hasText: 'da produrre 4' }).waitFor();
@@ -1161,7 +1192,7 @@ log('pulsante della linea: lavorazione chiusa dal contapezzi, carico automatico,
   o = (await api()).state.orders.find(x => x.id === o.id);
   assert.equal(o.toProduce, undefined); assert.equal(o.lines[0].quantity, 4); assert.equal(o.log[0].cause, 'lot.receive');
   await page.goto(base + '/#orders'); await page.reload(); await page.getByText('Archivio connesso').first().waitFor();
-  const card2 = page.locator('article.oc', { hasText: 'Bar da produrre PROVA' });
+  const card2 = page.locator('article.oc', { hasText: `Ordine ${o.id.slice(0, 8).toUpperCase()}` });
   await card2.getByText(/Registro dell’ordine/).click();
   await card2.getByText(/assegnati 4 CRT DP001 lotto 261206 \(Area A\) · entrata/).waitFor();
   await card2.getByRole('button', { name: 'Segna pronto' }).waitFor();
@@ -1190,7 +1221,7 @@ log('pulsante della linea: lavorazione chiusa dal contapezzi, carico automatico,
   assert.deepEqual([o.lines.map(l => l.quantity), o.toProduce[0].quantity, o.waitAll], [[18], 12, false]);
   await page.goto(base + '/#orders'); await page.reload(); await page.getByText('Archivio connesso').first().waitFor();
   await page.locator('.orders-stages').getByRole('button', { name: /Da completare/ }).click();
-  const card = page.locator('article.oc', { hasText: 'Bar foglio PROVA' });
+  const card = page.locator('article.oc', { hasText: `Ordine ${o.id.slice(0, 8).toUpperCase()}` });
   await page.evaluate(() => { window.__afterPrints = 0; window.print = () => { window.__afterPrints++; }; });
   await card.getByRole('button', { name: 'Foglio di preparazione' }).click();
   await page.waitForFunction(() => window.__afterPrints === 1);
@@ -1282,8 +1313,11 @@ if (mode === 'prova') {
 }
 for (const [label, viewport] of Object.entries(sizes)) {
   await page.setViewportSize(viewport);
-  for (const view of ['overview', 'inventory', 'production', 'orders', 'history', 'settings']) {
+  for (const view of ['overview', 'inventory', 'production', 'orders', 'calendar', 'loads', 'customers', 'history', 'settings']) {
     await page.goto(base + '/#' + view); await page.waitForTimeout(250);
+    // Le transizioni CSS finite prima di misurare: a metà del passaggio di colore di una voce del menu (140 ms) il fondo è
+    // semitrasparente e il controllo lo leggeva come chiaro («Produzione» e «Magazzino» bianchi su chiaro, falso allarme).
+    await page.waitForFunction(() => document.getAnimations().every(a => !(a instanceof CSSTransition) || a.playState !== 'running'));
     const report = await page.evaluate(() => {
       const bad = []; const overflow = document.documentElement.scrollWidth > window.innerWidth + 1;
       const isDark = c => { const m = c.match(/\d+(\.\d+)?/g); if (!m) return false; const [r, g, b, a = 1] = m.map(Number); return a > 0.5 && (0.299 * r + 0.587 * g + 0.114 * b) < 128; };
