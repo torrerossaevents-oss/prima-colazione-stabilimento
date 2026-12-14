@@ -191,6 +191,8 @@ test('fixAction: le correzioni della scheda passano dal dominio con i permessi g
   const c = customer(s, '8101');
   s = newOrder(s, '8101', [['261204', 20]]); const a = lastOrder(s);
   s = prepare(s, a);
+  // Pronto «vecchio», senza la conferma del carico (F4b, caso 5): solo lì si registra ancora il lotto preso diverso.
+  delete order(s, a).prepared!.confirm;
   // Lotto preso diverso sul pronto (dal 14/12/2026 solo l'amministrazione: permissions-flusso.test.ts).
   const swap = fixAction('swaplot', fields({ fromLotId: lotId(s, '261204'), toLotId: lotId(s, '261205'), quantity: 5, reason: 'Preso dalla pedana accanto (prova)' }), a, s);
   assert.ok('action' in swap); s = act(s, swap.action);

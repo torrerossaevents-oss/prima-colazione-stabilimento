@@ -138,8 +138,9 @@ export function archiveNeeds(action: Action, state: State): ArchiveNeeds {
       if (typeof a.orderId === 'string' && !state.orders.some(o => o.id === a.orderId)) needs.order.push(a.orderId);
       // Lotto preso diverso su un ordine partito: tutti e due i lotti possono essere righe vuote archiviate.
       if (action.type === 'order.fixShippedLot') { addLot(a.fromLotId); addLot(a.toLotId); }
-      // Pedane corrette (F4): i lotti scritti sulle pedane, per i nomi nello storico (al massimo 99 pedane × 50 lotti).
-      if (action.type === 'order.palletsFix') {
+      // Pedane corrette (F4; F4b anche con la correzione del lotto): i lotti scritti sulle pedane, per i nomi nello storico
+      // (al massimo 99 pedane × 50 lotti).
+      if (action.type === 'order.palletsFix' || action.type === 'order.fixShippedLot') {
         const pallets = (a.load as { pallets?: unknown } | undefined)?.pallets;
         if (Array.isArray(pallets)) for (const p of pallets.slice(0, 99)) { const r = (p as { r?: unknown } | null)?.r; if (Array.isArray(r)) for (const row of r.slice(0, 50)) if (Array.isArray(row)) addLot(row[0]); }
       }

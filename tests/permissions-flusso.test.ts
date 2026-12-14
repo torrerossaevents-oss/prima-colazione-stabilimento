@@ -61,6 +61,8 @@ function stato(): State {
   s = act(s, { type: 'order.create', order: { customer: 'Bar PROVA', delivery: 'ritira', lines: [{ lotId: s.lots[0].id, quantity: 10 }] } });
   s = act(s, { type: 'order.create', order: { customer: 'Forno PROVA', delivery: 'ritira', lines: [{ lotId: s.lots[0].id, quantity: 10 }] } });
   s = act(s, { type: 'order.prepare', orderId: s.orders[1].id });
+  // Pronto «vecchio», senza la conferma del carico (F4b, caso 5): solo lì si registra ancora il lotto preso diverso.
+  delete s.orders[1].prepared!.confirm;
   validateState(s);
   return { ...s, audit: [] };
 }
