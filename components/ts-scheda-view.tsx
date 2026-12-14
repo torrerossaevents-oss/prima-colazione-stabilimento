@@ -4,8 +4,10 @@
  * cosi quando lo compilo ina tutto correttamente»). Sezioni e campi vengono solo da schedaSezioni (lib/ts-scheda.ts),
  * cioè dall'elenco unico TS_SCHEDA: per cambiare l'ordine a schermo si sposta la riga là.
  * - 'copia': il valore del gestionale con «Copia»;
- * - 'controlla': sfondo grigio, la parola «controlla» e il nostro valore per confronto (TeamSystem lo riempie dal codice cliente);
- * - 'teamsystem': casella vuota con l'aiuto (pagamento, listino, prezzo, IVA: mai un valore del gestionale);
+ * - 'controlla': sfondo grigio e il nostro valore per confronto (TeamSystem lo riempie dal codice cliente), spiegato una
+ *   volta sola nel titolo della sezione;
+ * - 'fisso': il valore che TeamSystem mette già (Sez. 0, C.t. 1), con «Copia»;
+ * - 'teamsystem': solo l'aiuto, mai un valore del gestionale; pagamento, banca, listino… in una riga sola;
  * - 'lascia': in breve, sotto «Non serve toccarli».
  * Le mancanze (lib/ts-mancanze.ts) sono pulsanti che portano dove si sistemano; nessuna disattiva «Copia».
  */
@@ -14,6 +16,7 @@ import { ArrowRight, Check, CircleAlert, ClipboardCopy } from 'lucide-react';
 import type { BollaDraft, BollaRow } from '../lib/bolla';
 import { copiaSezione, schedaSezioni, type SchedaCampo, type SchedaSezione } from '../lib/ts-scheda';
 import type { Dove, Mancanza } from '../lib/ts-mancanze';
+import { TS_PROPONE } from '../lib/ts-scheda-ordine';
 
 async function copyText(text: string): Promise<boolean> {
   try { await navigator.clipboard.writeText(text); return true; }
@@ -46,26 +49,39 @@ export function MancanzeList({ items, onFix, canFix, lead = 'Da sistemare. Intan
   </div>;
 }
 
-/** Una riga della scheda (testata, dati aggiuntivi, riferimenti, piede). */
-function CampoRow({ c, prefix, proposta }: { c: SchedaCampo; prefix: string; proposta: boolean }) {
+/** La mancanza che spiega un valore vuoto della scheda (codice cliente, partita IVA, sede, destinazione), se c'è. */
+function mancanzaDi(voce: string, mancanze: Mancanza[]): Mancanza | undefined {
+  const campo = ({ codiceCliente: 'code', ragioneSociale: 'code', partitaIva: 'vatNumber', codiceFiscale: 'vatNumber', sede: 'legalAddress', destinazione: 'addresses' } as Record<string, string>)[voce];
+  return campo ? mancanze.find(m => m.dove.kind === 'cliente' && m.dove.campo === campo) : undefined;
+}
+
+type Fix = { mancanze: Mancanza[]; onFix?: (dove: Dove) => void; canFix?: (dove: Dove) => boolean };
+
+/**
+ * Una riga della scheda (testata, dati aggiuntivi, riferimenti, piede). Nessun bollino ripetuto: lo sfondo grigio dice
+ * «lo riempie TeamSystem», spiegato una volta nel titolo della sezione. Il giallo solo dove manca davvero qualcosa.
+ */
+function CampoRow({ c, prefix, proposta, fix }: { c: SchedaCampo; prefix: string; proposta: boolean; fix: Fix }) {
   const helpId = c.aiuto ? `${prefix}-${c.voce}-aiuto` : undefined;
   const key = c.voce === 'codiceCliente';
+  const manca = c.valore ? undefined : mancanzaDi(c.voce, fix.mancanze);
+  const canGo = manca && fix.onFix && (fix.canFix?.(manca.dove) ?? true);
+  const copy = c.fonte !== 'teamsystem' && c.valore;
   return <div className={`ts-row ts-row-${c.fonte}${key ? ' ts-row-key' : ''}`}>
     <div className="ts-row-name">
       <span className="ts-row-campo">{c.campo}</span>
       {c.parola !== c.campo && <span className="ts-row-parola">{c.parola}</span>}
     </div>
     <div className="ts-row-value">
-      {c.fonte === 'teamsystem'
-        ? <><span className="ts-blank" aria-hidden="true"/><span className="sr-only">Vuoto nel gestionale.</span></>
-        : <>
-          {c.fonte === 'controlla' && <span className="ts-tag">controlla</span>}
-          {proposta && <span className="ts-tag">proposta</span>}
-          {c.valore ? <span className="ts-val">{c.valore}</span> : <span className="ts-val ts-none">non c’è</span>}
-        </>}
+      {c.fonte !== 'teamsystem' && <>
+        {c.valore ? <span className="ts-val">{c.valore}</span>
+          : canGo ? <button type="button" className="ts-tag ts-tag-warn ts-tag-fix" aria-label={`${manca.testo}: vai a sistemare`} onClick={() => fix.onFix!(manca.dove)}>non c’è · sistema<ArrowRight size={13} aria-hidden="true"/></button>
+          : <span className={manca ? 'ts-tag ts-tag-warn' : 'ts-val ts-none'}>non c’è</span>}
+        {proposta && <span className="ts-tag">proposta</span>}
+      </>}
       {c.aiuto && <p id={helpId} className="ts-row-help">{c.aiuto}</p>}
     </div>
-    <div className="ts-row-act">{c.fonte !== 'teamsystem' && c.valore ? <CopyButton text={c.valore} label={c.campo} className={key ? 'button secondary small ts-copy' : undefined}/> : null}</div>
+    <div className="ts-row-act">{copy ? <CopyButton text={c.valore} label={c.campo} className={key ? 'button secondary small ts-copy' : undefined}/> : null}</div>
   </div>;
 }
 
@@ -73,6 +89,9 @@ function CampoRow({ c, prefix, proposta }: { c: SchedaCampo; prefix: string; pro
 function cellCopy(r: BollaRow, voce: string, value: string): string {
   return voce === 'quantita' ? String(r.unit === 'CRT' ? r.quantity : r.cartons) : value;
 }
+
+/** Nome del campo dentro una frase: minuscolo, ma le sigle restano maiuscole («TMC», «IVA»). */
+const labelOf = (campo: string) => campo === campo.toUpperCase() ? campo : campo.toLowerCase();
 
 function RigheTable({ s, rows }: { s: SchedaSezione; rows: BollaRow[] }) {
   const helps = s.campi.filter(c => c.fonte === 'teamsystem' && c.aiuto);
@@ -86,8 +105,8 @@ function RigheTable({ s, rows }: { s: SchedaSezione; rows: BollaRow[] }) {
           <td className="num">{i + 1}</td>
           {s.campi.map((c, k) => { const v = r.valori[k]; return <td key={c.voce} className={`ts-col-${c.voce}${c.voce === 'quantita' ? ' num' : ''}`}>
             {c.fonte === 'teamsystem'
-              ? <><span className="ts-blank ts-blank-cell" aria-hidden="true"/><span className="sr-only">Lo propone TeamSystem</span></>
-              : <span className="ts-cell">{v || '—'}{c.voce !== 'descrizione' && v && row ? <CopyButton text={cellCopy(row, c.voce, v)} label={`${c.campo.toLowerCase()}, riga ${i + 1}`} className="ts-copy-icon" iconOnly/> : null}</span>}
+              ? <span className="ts-auto-cell">da TeamSystem</span>
+              : <span className="ts-cell">{v || '—'}{c.voce !== 'descrizione' && v && row ? <CopyButton text={cellCopy(row, c.voce, v)} label={`${labelOf(c.campo)}, riga ${i + 1}`} className="ts-copy-icon" iconOnly/> : null}</span>}
           </td>; })}
           <td><CopyButton text={copy.join('\t')} label={`riga ${i + 1}`}>Copia la riga</CopyButton></td>
         </tr>;
@@ -97,23 +116,41 @@ function RigheTable({ s, rows }: { s: SchedaSezione; rows: BollaRow[] }) {
   </>;
 }
 
-/** Tutte le sezioni della scheda di una bozza, nell'ordine di TS_SCHEDA. */
-export function SchedaView({ draft, idPrefix }: { draft: BollaDraft; idPrefix: string }) {
+/** Le righe di una parte della sezione: i campi uno sotto l'altro. */
+function RowsList({ campi, s, prefix, fix }: { campi: SchedaCampo[]; s: SchedaSezione; prefix: string; fix: Fix }) {
+  return <div className="ts-rows-list">{campi.map(c => <CampoRow key={c.voce} c={c} prefix={prefix} proposta={!s.daConfermare && c.posto === 'ipotesi'} fix={fix}/>)}</div>;
+}
+
+/**
+ * Tutte le sezioni della scheda di una bozza, nell'ordine di TS_SCHEDA. Come nella maschera: la testata ha due riquadri
+ * (a sinistra Cli e anagrafica, a destra data e numerazione; una colonna sotto i 900 px). I campi che TeamSystem riempie
+ * dal codice cliente (pagamento, banca, listino…) stanno in una riga sola, da guardare e basta.
+ */
+export function SchedaView({ draft, idPrefix, mancanze = [], onFix, canFix }: { draft: BollaDraft; idPrefix: string } & Partial<Fix>) {
   const sezioni = schedaSezioni(draft);
+  const fix: Fix = { mancanze, onFix, canFix };
   return <div className="ts-scheda">{sezioni.map(s => {
     const titleId = `${idPrefix}-${s.sezione}`;
-    const shown = s.campi.filter(c => c.fonte !== 'lascia');
+    const auto = s.campi.filter(c => c.fonte === 'teamsystem' && c.aiuto === TS_PROPONE);
+    const shown = s.campi.filter(c => c.fonte !== 'lascia' && !auto.includes(c));
     const lascia = s.campi.filter(c => c.fonte === 'lascia');
+    const sinistra = shown.filter(c => !c.destra); const destra = shown.filter(c => c.destra);
+    const grigi = shown.some(c => c.fonte === 'controlla');
+    const fissi = shown.filter(c => c.fonte === 'fisso').map(c => c.campo).join(', ').replace(/, ([^,]*)$/, ' e $1');
     const all = copiaSezione(s);
     return <section key={s.sezione} className="ts-sez" aria-labelledby={titleId} data-sezione={s.sezione}>
       <header className="ts-sez-head">
         <h3 id={titleId}>{s.titolo}</h3>
         {s.daConfermare && <span className="ts-sez-note">{TS_DA_CONFERMARE_TEXT}</span>}
         {all && <CopyButton text={all} label={`la sezione ${s.titolo}`} className="button ghost small ts-sez-copy">Copia la sezione</CopyButton>}
+        {(grigi || fissi) && <p className="ts-sez-hint">{[grigi && 'Le righe grigie le riempie TeamSystem dal codice cliente: controlla che corrispondano.', fissi && `${fissi} TeamSystem li mette già così.`].filter(Boolean).join(' ')}</p>}
       </header>
+      {auto.length > 0 && <p className="ts-auto">Li riempie TeamSystem dal codice cliente, dai solo un’occhiata: {auto.map(c => c.campo).join(' · ')}</p>}
       {s.sezione === 'righe'
         ? <RigheTable s={s} rows={draft.rows}/>
-        : <div className="ts-rows-list">{shown.map(c => <CampoRow key={c.voce} c={c} prefix={idPrefix} proposta={!s.daConfermare && c.posto === 'ipotesi'}/>)}</div>}
+        : destra.length && sinistra.length
+          ? <div className="ts-cols"><RowsList campi={sinistra} s={s} prefix={idPrefix} fix={fix}/><RowsList campi={destra} s={s} prefix={idPrefix} fix={fix}/></div>
+          : <RowsList campi={shown} s={s} prefix={idPrefix} fix={fix}/>}
       {lascia.length > 0 && <p className="ts-lascia"><span>Non serve toccarli:</span> {lascia.map(c => c.campo).join(' · ')}</p>}
     </section>;
   })}</div>;

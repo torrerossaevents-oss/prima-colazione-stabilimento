@@ -61,7 +61,7 @@ test('pagamento, banca, Tipo IVA, listino, prezzo e IVA non hanno mai un valore 
       const c = campi.find(x => x.voce === voce);
       assert.ok(c, voce); assert.equal(c.valore, '', voce); assert.equal(c.fonte, 'teamsystem', voce);
     }
-    for (const c of campi) if (c.fonte !== 'copia' && c.fonte !== 'controlla') assert.equal(c.valore, '', c.voce);
+    for (const c of campi) if (c.fonte !== 'copia' && c.fonte !== 'controlla') assert.equal(c.valore, c.fonte === 'fisso' ? TS_SCHEDA.find(x => x.voce === c.voce)!.fisso : '', c.voce);
     const righe = sezioni.find(s => s.sezione === 'righe')!;
     const col = (voce: string) => righe.campi.findIndex(c => c.voce === voce);
     for (const r of righe.righe!) { assert.equal(r.valori[col('prezzo')], ''); assert.equal(r.valori[col('iva')], ''); }
@@ -107,6 +107,26 @@ test('ogni campo ha la sua parola; i campi che propone TeamSystem hanno l’aiut
   }
   const cli = TS_SCHEDA.find(c => c.voce === 'codiceCliente')!;
   assert.equal(cli.campo, 'Cli'); assert.equal(cli.fonte, 'copia');
+});
+
+test('Sez., Num., Dep., C.t.: il valore scritto che TeamSystem mette già (0, 0, 0, 1), dalla tabella; a destra nella testata', () => {
+  const [d] = scenario();
+  const testata = schedaSezioni(d)[0].campi;
+  const val = Object.fromEntries(testata.map(c => [c.campo, c.valore]));
+  assert.deepEqual([val['Sez.'], val['Num.'], val['Dep.'], val['C.t.']], ['0', '0', '0', '1']);
+  assert.match(testata.find(c => c.campo === 'C.t.')!.aiuto!, /^1 = Vendita/);
+  // Riquadro di destra della maschera: Data e numerazione; a sinistra Cli e anagrafica. Nell'elenco i due blocchi sono di fila.
+  const destra = testata.filter(c => c.destra).map(c => c.campo);
+  assert.deepEqual(destra, ['Data', 'Sez.', 'Num.', 'Rag.', 'Dep.', 'C.t.', 'Dep.c.']);
+  const first = testata.findIndex(c => c.destra);
+  assert.ok(testata.slice(first).every(c => c.destra), 'il riquadro di destra viene dopo quello di sinistra');
+  assert.equal(copiaSezione(schedaSezioni(d)[0]), 'Cli: 8101', '«Copia la sezione» resta solo per i valori del gestionale');
+});
+
+test('Pedane EPAL: nella casella solo il numero, la spiegazione nell’aiuto', () => {
+  const [d] = scenario();
+  const epal = schedaSezioni(d).flatMap(s => s.campi).find(c => c.voce === 'epal')!;
+  assert.equal(epal.valore, String(d.pallets)); assert.match(epal.aiuto!, /da consegnare.*rese si contano alla consegna/i);
 });
 
 test('«Ordine da confermare» solo su righe e piede (non ancora visti nelle foto)', () => {

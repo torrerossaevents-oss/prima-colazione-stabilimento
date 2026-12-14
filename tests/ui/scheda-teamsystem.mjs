@@ -8,7 +8,11 @@
  * - ogni «Manca…» porta il cursore sul campo giusto (cliente, sede legale, articolo, Configurazione), anche dalla
  *   finestra TeamSystem, e nessuna mancanza disattiva «Copia»;
  * - numero già usato: rifiutato, errore dentro il riquadro, numero non cancellato;
- * - telefono 390 × 844: «Passo n di 6», testo nero peso 400, niente scorrimento orizzontale.
+ * - telefono 390 × 844: «Passo n di 6», testo nero peso 400, niente scorrimento orizzontale, nemmeno dentro la finestra
+ *   TeamSystem; tasti «Copia» da almeno 44 px; articoli dell'ordine come schede;
+ * - correzioni del direttore artistico (14/12/2026): testata su due colonne, niente caselle vuote né bollini «controlla»
+ *   ripetuti, pagamento e listino in una riga sola, Sez./Num./Dep./C.t. con il valore, file spento = niente pulsante del
+ *   file, «Annulla pronto» e «Annulla tutto» in «Altro», tipo del documento come intestazione con «cambia».
  * Le mancanze di cliente e articolo non esistono nei dati di prova: si creano togliendo nella copia di prova del browser
  * (localStorage) partita IVA e CAP di un cliente e il codice di un articolo. L'archivio vero non si tocca.
  * Usage: dev server (anche con archivio vuoto), then: node tests/ui/scheda-teamsystem.mjs http://127.0.0.1:5193 [outDir]
@@ -31,6 +35,7 @@ const RIF = '4500099001'; // rif. ordine del cliente: rende riconoscibile l'ordi
 
 const browser = await chromium.launch();
 const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'it-IT' });
+await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base });
 const page = await context.newPage();
 const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
 const writes = []; page.on('request', r => { if (r.url().includes('/api/') && r.method() !== 'GET') writes.push(`${r.method()} ${new URL(r.url()).pathname}`); });
@@ -139,6 +144,13 @@ f = await flowOf(card);
 assert.deepEqual(f.steps, ['done', 'done', 'done', 'current', 'todo', 'todo']);
 assert.deepEqual(f.primary, ['Apri la scheda TeamSystem']);
 assert.equal(await card.getByRole('button', { name: 'Registra la partenza' }).count(), 0, 'niente partenza senza documento');
+// In fila il principale e i secondari di tutti i giorni; annullamenti e cartello in «Altro», lontani dal principale.
+const row = await card.locator('.oc-actions > button').allInnerTexts();
+assert.deepEqual(row.map(t => t.trim()), ['Apri la scheda TeamSystem', 'Foglio di preparazione', 'Pedane'], `pulsanti in fila: ${row.join(' | ')}`);
+await card.locator('.oc-more > summary').click();
+const altro = (await card.locator('.oc-more[open] button').allInnerTexts()).map(t => t.trim());
+for (const t of ['Stampa cartello ordine', 'Annulla pronto', 'Annulla tutto']) assert.ok(altro.includes(t), `«${t}» in Altro: ${altro.join(' | ')}`);
+await card.locator('.oc-more > summary').click();
 await card.screenshot({ path: `${out}/p5-ordine-passo4-1280.png` });
 let q = await queueOf(RITIRA);
 const toCopy = q.filter(x => x.title === `Da copiare in TeamSystem: ${RITIRA}`);
@@ -150,6 +162,32 @@ await openTs();
 assert.match(await tsDialog().getByRole('tab', { name: /^Da passare/ }).getAttribute('aria-selected'), /true/);
 const draft = tsDialog().locator('.ts-draft').filter({ hasText: `Ordine ${shortId}` });
 await draft.waitFor();
+// Scheda (direttore artistico 14/12): nessuna casella vuota, nessun bollino «controlla» ripetuto, una riga per i campi
+// che riempie TeamSystem, Sez./Num./Dep./C.t. con il valore e «Copia», testata su due colonne (sinistra Cli, destra Data).
+assert.equal(await draft.locator('.ts-blank').count(), 0, 'niente caselle vuote da riempire');
+assert.ok((await draft.locator('.ts-tag').allInnerTexts()).every(t => t === 'proposta'), 'solo i bollini «proposta» (Ns. ordine, Note): niente «controlla» ripetuto');
+assert.match(await draft.locator('[data-sezione="dati-aggiuntivi"] .ts-auto').innerText(), /^Li riempie TeamSystem dal codice cliente, dai solo un’occhiata: Cond\. Pagam\. · Spese incasso · Banca · Agente · Tipo IVA · Listino · Lettera di intento$/);
+for (const [campo, v] of [['Sez.', '0'], ['Num.', '0'], ['Dep.', '0'], ['C.t.', '1']]) {
+  const r = draft.locator('[data-sezione="testata"] .ts-row').filter({ has: page.locator('.ts-row-campo', { hasText: new RegExp(`^${campo.replace('.', '\\.')}$`) }) });
+  assert.equal(await r.locator('.ts-val').innerText(), v, campo); assert.equal(await r.getByRole('button', { name: `Copia ${campo}` }).count(), 1, `Copia ${campo}`);
+}
+const cols = await draft.locator('[data-sezione="testata"] .ts-cols > .ts-rows-list').evaluateAll(xs => xs.map(x => ({ x: Math.round(x.getBoundingClientRect().left), text: x.innerText })));
+assert.equal(cols.length, 2); assert.ok(cols[1].x > cols[0].x + 200, 'a 1280 px la testata ha due colonne');
+assert.match(cols[0].text, /^Procedura[\s\S]*Cli[\s\S]*Destinazione/); assert.match(cols[1].text, /^Data[\s\S]*Sez\.[\s\S]*Num\.[\s\S]*Dep\.[\s\S]*C\.t\./);
+assert.match(await draft.locator('.ts-row', { hasText: 'Pedane EPAL' }).locator('.ts-val').innerText(), /^\d+$/, 'Pedane EPAL: solo il numero');
+// Piede della finestra con il file spento: niente pulsante del file, istruzioni chiuse, due pulsanti secondari.
+assert.equal(await tsDialog().getByRole('button', { name: 'Scarica il file per TeamSystem' }).count(), 0);
+assert.equal(await tsDialog().locator('.ts-file-how').evaluate(d => d.open), false, '«Come si importa il file» chiuso');
+assert.equal(await tsDialog().locator('.ts-foot .button.primary').count(), 0, 'nel piede nessun pulsante principale');
+await draft.locator('[data-sezione="testata"]').screenshot({ path: `${out}/fix1-testata-1280.png` });
+await draft.locator('[data-sezione="dati-aggiuntivi"]').screenshot({ path: `${out}/fix1-dati-aggiuntivi-1280.png` });
+await tsDialog().locator('.ts-foot').screenshot({ path: `${out}/fix1-piede-finestra-1280.png` });
+// «Copiato» torna «Copia» dopo due secondi.
+await draft.getByRole('button', { name: 'Copia Cli' }).click();
+await draft.getByRole('button', { name: 'Cli: copiato' }).waitFor();
+await page.waitForTimeout(2300);
+assert.equal(await draft.getByRole('button', { name: 'Copia Cli' }).count(), 1, '«Copiato» torna «Copia»');
+assert.equal(await draft.getByRole('button', { name: 'Copia TMC, riga 1' }).count(), 1, 'le sigle restano maiuscole');
 assert.equal(await tsDialog().locator('.ts-wait').filter({ hasText: shortId }).count(), 0);
 await closeTs();
 log('Passo 4 di 6 · TeamSystem uguale in Ordini, «Da fare adesso» e nella finestra (Da passare)');
@@ -173,6 +211,8 @@ await wait.getByRole('button', { name: 'Rivedi i dati' }).click();
 const manca = await wait.locator('.ts-manca li').allInnerTexts();
 assert.deepEqual(manca, ['Manca la partita IVA o il codice fiscale di Pasticceria Sole PROVA', 'Manca nella sede legale di Pasticceria Sole PROVA: CAP', 'Manca il codice dell’articolo Cornetto albicocca PROVA 50 x 80 g']);
 assert.equal(await tsDialog().locator('button.ts-copy:disabled, .ts-row button:disabled, .ts-sez-copy:disabled').count(), 0, 'nessuna mancanza disattiva «Copia»');
+// La partita IVA vuota è gialla nella riga, con il clic che porta al campo (il codice fiscale manca anche lui).
+assert.equal(await wait.locator('.ts-row', { hasText: 'Partita IVA' }).getByRole('button', { name: 'Manca la partita IVA o il codice fiscale di Pasticceria Sole PROVA: vai a sistemare' }).count(), 1);
 await page.screenshot({ path: `${out}/p5-ts-mancanze-1280.png` });
 await wait.locator('.ts-manca-item', { hasText: 'partita IVA' }).click();
 await tsDialog().waitFor({ state: 'detached' });
@@ -198,7 +238,7 @@ for (const [text, hash, campo] of [['sede legale', '#customers', 'legalCap'], ['
   await page.waitForFunction(c => document.activeElement?.getAttribute('data-campo') === c, campo);
   a = await active();
   assert.equal(a.hash, hash, text);
-  if (campo === 'code') { assert.equal(a.value, '', 'il codice dell’articolo è proprio quello vuoto'); await page.screenshot({ path: `${out}/p5-manca-codice-articolo-1280.png` }); }
+  if (campo === 'code') { assert.equal(a.value, '', 'il codice dell’articolo è proprio quello vuoto'); await page.waitForFunction(() => document.getAnimations().every(x => x.playState !== 'running')); await page.waitForTimeout(400); await page.screenshot({ path: `${out}/p5-manca-codice-articolo-1280.png` }); }
   await page.keyboard.press('Escape');
 }
 log('dalla scheda dell’ordine: «Manca nella sede legale» → campo CAP; «Manca il codice dell’articolo» → Catalogo, campo codice');
@@ -208,9 +248,14 @@ await nav('Ordini');
 await card.getByRole('button', { name: 'Apri la scheda TeamSystem' }).click();
 await tsDialog().waitFor();
 await draft.waitFor();
-assert.match(await draft.locator('.ts-save-kind').innerText(), /^Tipo: Fattura accompagnatoria \(proposto perché ritira il cliente/);
+assert.match(await draft.locator('.ts-save h3').innerText(), new RegExp(`^Fattura accompagnatoria n\\. ___[\\s\\S]*del ${dmy(romeToday).replace(/\//g, '\\/')}$`));
+assert.equal(await draft.locator('.ts-save-kind').innerText(), 'Proposto perché ritira il cliente.');
+await draft.locator('.ts-save').getByRole('button', { name: 'cambia' }).click();
+assert.equal(await page.evaluate(() => document.activeElement?.closest('.ts-kind') !== null && document.activeElement.checked), true, '«cambia» porta alla scelta del tipo');
 await typography('.ts-modal', 'scheda 1280');
 await draft.locator('.ts-save').getByLabel('Numero di TeamSystem').fill('77');
+assert.equal(await draft.locator('.ts-save h3').innerText(), `Fattura accompagnatoria n. 77 del ${dmy(romeToday)}`);
+await draft.locator('.ts-save').screenshot({ path: `${out}/fix1-numero-1280.png` });
 await draft.locator('.ts-save').getByRole('button', { name: 'Salva il numero' }).click();
 await draft.locator('.ts-save').getByText(`«Fattura accompagnatoria n. 77 del ${dmy(romeToday)} · ${RITIRA}» Confermi?`).waitFor();
 await draft.locator('.ts-save').evaluate(el => el.scrollIntoView({ block: 'center' }));
@@ -275,12 +320,23 @@ await sole.locator('.oc-head').evaluate(el => el.scrollIntoView({ block: 'start'
 assert.equal(await sole.locator('.oc-flow-now').isVisible(), true);
 assert.equal(await sole.locator('.oc-flow-now p').innerText(), 'Passo 5 di 6 · Numero');
 assert.equal(await sole.locator('.button.primary').count(), 1);
+// Articoli dell'ordine come schede: niente tabella che scorre, «Partito» si legge.
+const lines = await sole.locator('.oc-lines').evaluate(t => ({ sw: t.scrollWidth, cw: t.parentElement.clientWidth, head: getComputedStyle(t.querySelector('thead')).display, label: getComputedStyle(t.querySelector('td[data-label="Partito"]'), '::before').content }));
+assert.equal(lines.head, 'none'); assert.equal(lines.label, '"Partito"'); assert.ok(lines.sw <= lines.cw + 1, `articoli dentro la scheda: ${lines.sw} su ${lines.cw}`);
 await typography('main', 'Ordini 390');
 await page.screenshot({ path: `${out}/p5-ordini-390.png` });
 await page.getByRole('button', { name: 'TeamSystem', exact: true }).click(); await tsDialog().waitFor();
 await tsDialog().locator('.ts-draft').first().locator('.ts-row-key').scrollIntoViewIfNeeded();
 await typography('body', 'scheda 390');
+// Collaudo 14/12: la finestra non scorre di lato (le scritte nascoste della tabella uscivano dal riquadro).
+const modal = await page.evaluate(() => [...document.querySelectorAll('[role="dialog"]')].map(d => { d.scrollLeft = 400; return { sw: d.scrollWidth, cw: d.clientWidth, left: d.scrollLeft }; }));
+for (const m of modal) { assert.ok(m.sw <= m.cw + 1, `finestra larga ${m.sw} su ${m.cw}`); assert.equal(m.left, 0, 'niente scorrimento di lato'); }
+const small = await tsDialog().locator('.ts-copy-icon, .ts-row .ts-copy').evaluateAll(bs => bs.filter(b => b.getClientRects().length).map(b => b.getBoundingClientRect()).filter(r => r.width < 44 || r.height < 44).length);
+assert.equal(small, 0, 'al telefono i tasti «Copia» sono di almeno 44 px');
+assert.equal(await tsDialog().locator('.ts-row-parola').first().isVisible(), false, 'al telefono la spiegazione lunga del codice si toglie');
 await page.screenshot({ path: `${out}/p5-scheda-390.png` });
+await tsDialog().locator('.ts-draft').first().locator('[data-sezione="righe"]').scrollIntoViewIfNeeded();
+await page.screenshot({ path: `${out}/fix1-righe-390.png` });
 await closeTs();
 log('390 × 844: «Passo 5 di 6 · Numero», un pulsante principale, testo nero 400, niente scorrimento orizzontale');
 

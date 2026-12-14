@@ -7,7 +7,7 @@
  * «In attesa di produzione», la scelta «Aspetta tutto» e il registro delle assegnazioni e dei rilasci.
  */
 import type { ReactNode } from 'react';
-import { Ban, CalendarDays, ChevronRight, Layers3, Check, CircleCheck, ClipboardList, Factory, FileText, MapPin, MoreHorizontal, PackageCheck, Plus, Printer, Search, StickyNote, TriangleAlert, Truck } from 'lucide-react';
+import { Ban, CalendarDays, ChevronRight, Layers3, Check, CircleCheck, ClipboardList, Factory, FileText, MapPin, MoreHorizontal, PackageCheck, Plus, Printer, Search, TriangleAlert, Truck } from 'lucide-react';
 import { addDays, docReference, nextShipmentNumber, openOrderLines, ORDER_LOG_CAUSES, orderChoicePending, orderDeliveryText, orderSearchText, orderShipments, orderToProduceTotal, orderWaitsProduction, preparedOffPallet, toProduceShown, preparedReasonText, customerRefText, type Action, type Lot, type Order, type Product } from '../lib/domain';
 import { compareClosed, compareOrders } from '../lib/order-head';
 import type { FixKind } from '../lib/dispatch-input';
@@ -104,10 +104,14 @@ function FlowStrip({ flow, label }: { flow: OrderFlow; label: string }) {
 
 /** «Manca qualcosa (n)»: chiuso di base; ogni riga porta con un clic dove si sistema. Non blocca niente. */
 function MissingList({ items, onFix, canFix }: { items: Mancanza[]; onFix?: (dove: Dove) => void; canFix?: (dove: Dove) => boolean }) {
+  const go = (m: Mancanza) => Boolean(onFix) && (canFix?.(m.dove) ?? true);
+  // Collaudo 14/12: «Un clic porta…» solo se almeno una riga porta davvero da qualche parte (il laboratorio legge e basta).
+  const some = items.filter(go).length;
+  const hint = some === items.length ? 'Non blocca niente. Un clic porta dove si sistema.' : some ? 'Non blocca niente. Le righe con la freccia portano dove si sistema.' : 'Non blocca niente. Lo sistema l’amministrazione.';
   return <details className="oc-missing">
-    <summary><span className="chip amber">Manca qualcosa ({items.length})</span><span className="oc-missing-hint">Non blocca niente. Un clic porta dove si sistema.</span></summary>
-    <ul>{items.map(m => <li key={m.key}>{onFix && (canFix?.(m.dove) ?? true)
-      ? <button type="button" className="oc-missing-fix" onClick={() => onFix(m.dove)}><span>{m.testo}</span><ChevronRight size={16} aria-hidden="true"/></button>
+    <summary><span className="chip amber">Manca qualcosa ({items.length})</span><span className="oc-missing-hint">{hint}</span></summary>
+    <ul>{items.map(m => <li key={m.key}>{go(m)
+      ? <button type="button" className="oc-missing-fix" onClick={() => onFix?.(m.dove)}><span>{m.testo}</span><ChevronRight size={16} aria-hidden="true"/></button>
       : <span className="oc-missing-text">{m.testo}</span>}</li>)}</ul>
   </details>;
 }
@@ -170,7 +174,10 @@ export function OrderCard({ order: o, lots, today, product, can, disabled, onPre
     return anyShipped ? 'Residuo annullato: le quantità partite restano nello storico.' : 'Ordine annullato: la merce prenotata è tornata disponibile.';
   })();
   // Carichi 7/9: «Altro» della scheda, solo le voci permesse a chi guarda.
-  const more: [FixKind, string, string][] = [];
+  const more: [FixKind | 'sign' | 'unprepare' | 'cancel', string, string][] = [];
+  // Direttore artistico 14/12: in fila solo il pulsante principale e i secondari di tutti i giorni (foglio, pedane).
+  // Le azioni che tornano indietro o che si usano poco stanno in «Altro», lontane dal pulsante principale.
+  if (isOpen && !nothingToPrepare && onSign) more.push(['sign', 'Stampa cartello ordine', o.id]);
   // Con «Salva il numero» come pulsante principale la stessa voce in «Altro» sarebbe un doppione.
   if (o.status === 'prepared' && can('ts.issue') && flow.primary !== 'tsNumber') more.push(['tsissue', 'Documento emesso in TeamSystem', o.id]);
   if (o.status === 'prepared' && can('order.swapLot')) more.push(['swaplot', 'Lotto preso diverso', o.id]);
@@ -181,6 +188,8 @@ export function OrderCard({ order: o, lots, today, product, can, disabled, onPre
   if (o.status !== 'cancelled' && can('order.customerRef')) more.push(['custref', 'Rif. ordine cliente', o.id]);
   if (o.customerId && can('epal.return')) more.push(['epalrese', 'EPAL rese', o.customerId]);
   if (o.customerId && can('epal.adjust')) more.push(['epaladjust', 'Rettifica EPAL', o.customerId]);
+  if (o.status === 'prepared' && can('order.unprepare')) more.push(['unprepare', 'Annulla pronto', o.id]);
+  if (isOpen && can('order.cancel')) more.push(['cancel', o.status === 'prepared' ? 'Annulla tutto' : anyShipped ? 'Annulla il residuo' : 'Annulla l’ordine', o.id]);
   return <article className={'oc state-' + o.status} aria-label={`Ordine ${o.customer}`}>
     <header className="oc-head">
       <div className="oc-title"><h3>{o.customerCode ? `${o.customerCode} · ` : ''}{o.customer}</h3>{!o.customerId && o.delivery && <p className="oc-free">Cliente non in anagrafica</p>}<p className="oc-delivery"><MapPin size={14} aria-hidden="true"/>{orderDeliveryText(o)}<span className="oc-id">Ordine {o.id.slice(0, 8).toUpperCase()}</span></p></div>
@@ -194,17 +203,17 @@ export function OrderCard({ order: o, lots, today, product, can, disabled, onPre
       <thead><tr><th>Articolo</th><th>Lotto</th><th className="num">Richiesto</th><th className="num">Partito</th><th className="num">Da consegnare</th></tr></thead>
       <tbody>{o.lines.map(l => { const lot = lots(l.lotId); const p = product(lot?.productId ?? ''); const rest = isOpen ? l.quantity - l.shipped : 0; return <tr key={l.lotId}>
         <td>{p ? <>{p.name}<span className="cell-sub">{p.code}</span></> : 'Articolo non disponibile'}</td>
-        <td className="nowrap">{lot?.code ?? '—'}<span className="cell-sub">{lot?.expiry ? 'scad. ' + lot.expiry.split('-').reverse().join('/') : lot ? 'senza scadenza' : ''}</span></td>
-        <td className="num nowrap">{n(l.quantity)} {p?.unit}</td>
-        <td className="num nowrap">{l.shipped ? `${n(l.shipped)} ${p?.unit ?? ''}` : '—'}</td>
-        <td className="num nowrap">{rest > 0 ? <span className="oc-rest">{n(rest)} {p?.unit}</span> : isOpen ? <CircleCheck size={16} aria-label="completo"/> : '—'}</td>
+        <td className="nowrap" data-label="Lotto">{lot?.code ?? '—'}<span className="cell-sub">{lot?.expiry ? 'scad. ' + lot.expiry.split('-').reverse().join('/') : lot ? 'senza scadenza' : ''}</span></td>
+        <td className="num nowrap" data-label="Richiesto">{n(l.quantity)} {p?.unit}</td>
+        <td className="num nowrap" data-label="Partito">{l.shipped ? `${n(l.shipped)} ${p?.unit ?? ''}` : '—'}</td>
+        <td className="num nowrap" data-label="Da consegnare">{rest > 0 ? <span className="oc-rest">{n(rest)} {p?.unit}</span> : isOpen ? <CircleCheck size={16} aria-label="completo"/> : '—'}</td>
       </tr>; })}
       {(o.toProduce ?? []).map(x => { const p = product(x.productId); const s = toProduceShown(o, x, p); return <tr key={'tp' + x.productId} className="oc-produce">
         <td>{p ? <>{p.name}<span className="cell-sub">{s.code}</span></> : 'Articolo non disponibile'}</td>
-        <td className="nowrap">da produrre<span className="cell-sub">senza lotto, non prenotato</span></td>
-        <td className="num nowrap">{n(x.quantity)} {s.unit}</td>
-        <td className="num nowrap">—</td>
-        <td className="num nowrap">{isOpen ? <span className="oc-rest">{n(x.quantity)} {s.unit}</span> : '—'}</td>
+        <td className="nowrap" data-label="Lotto">da produrre<span className="cell-sub">senza lotto, non prenotato</span></td>
+        <td className="num nowrap" data-label="Richiesto">{n(x.quantity)} {s.unit}</td>
+        <td className="num nowrap" data-label="Partito">—</td>
+        <td className="num nowrap" data-label="Da consegnare">{isOpen ? <span className="oc-rest">{n(x.quantity)} {s.unit}</span> : '—'}</td>
       </tr>; })}</tbody>
     </table></div>
     <p className="oc-counts">Richiesti {n(requested)} · partiti {n(shipped)} · pronti {n(ready)} · da preparare {n(isOpen ? residual - ready : 0)}{isOpen && toProduce ? ` · da produrre ${n(toProduce)}` : ''}{o.status === 'cancelled' && residual + toProduce ? ` · annullati ${n(residual + toProduce)}${toProduce ? ` (di cui ${n(toProduce)} da produrre)` : ''}` : ''}{o.cancelNote ? ` (${o.cancelNote})` : ''}</p>
@@ -236,14 +245,11 @@ export function OrderCard({ order: o, lots, today, product, can, disabled, onPre
       <div className="oc-actions">
         {primaryButton}
         {prepareAnyway}
-        {o.status === 'prepared' && can('order.unprepare') && <button className="button secondary" disabled={disabled} onClick={() => onOpen('unprepare', o.id)}>Annulla pronto</button>}
         {isOpen && !nothingToPrepare && onPickSheet && <button className="button secondary" onClick={() => onPickSheet(o.id)}><Printer size={16}/>Foglio di preparazione</button>}
         {isOpen && onPallets && can('order.pallets') && flow.primary !== 'pallets' && <button className="button secondary" disabled={disabled} onClick={() => onPallets(o.id)}><Layers3 size={16}/>Pedane</button>}
-        {isOpen && !nothingToPrepare && onSign && <button className="button secondary" onClick={() => onSign(o.id)}><StickyNote size={16}/>Stampa cartello ordine</button>}
         {anyShipped && can('order.document') && <button className="button secondary" disabled={disabled} onClick={() => onOpen('document', o.id)}><FileText size={16}/>Collega documento</button>}
         {o.status === 'prepared' && ts !== 'emesso' && shipments.length > 0 && can('order.dispatch') && <button className="button secondary" disabled={disabled} onClick={() => onOpen('dispatch', o.id, 'correzione')}><Truck size={16}/>Correggi un’uscita</button>}
-        {isOpen && can('order.cancel') && <button className="button ghost" disabled={disabled} onClick={() => onOpen('cancel', o.id)}>{o.status === 'prepared' ? 'Annulla tutto' : anyShipped ? 'Annulla il residuo' : 'Annulla l’ordine'}</button>}
-        {more.length > 0 && <details className="row-menu oc-more"><summary className="button ghost" aria-label={`Altre operazioni sull’ordine di ${o.customer}`}><MoreHorizontal size={16}/>Altro</summary><div>{more.map(([kind, label, id]) => <button key={kind} type="button" disabled={disabled} onClick={e => { (e.currentTarget.closest('details') as HTMLDetailsElement).open = false; onOpen(kind, id); }}>{label}</button>)}</div></details>}
+        {more.length > 0 && <details className="row-menu oc-more"><summary className="button ghost" aria-label={`Altre operazioni sull’ordine di ${o.customer}`}><MoreHorizontal size={16}/>Altro</summary><div>{more.map(([kind, label, id]) => <button key={kind} type="button" disabled={disabled && kind !== 'sign'} onClick={e => { (e.currentTarget.closest('details') as HTMLDetailsElement).open = false; if (kind === 'sign') onSign?.(id); else onOpen(kind, id); }}>{label}</button>)}</div></details>}
       </div>
     </footer>
   </article>;

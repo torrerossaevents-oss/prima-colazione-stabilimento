@@ -14,10 +14,12 @@ export type TsSezione = 'testata' | 'dati-aggiuntivi' | 'riferimenti' | 'righe' 
  * Da dove viene il valore:
  * - 'copia': lo dà il gestionale, si copia in TeamSystem;
  * - 'controlla': TeamSystem lo riempie da solo dal codice cliente; il gestionale mostra il suo valore per confronto;
+ * - 'fisso': TeamSystem lo mette già; la scheda mostra il valore che deve avere (Sez. 0, Num. 0, Dep. 0, C.t. 1), preso
+ *   da questa tabella e mai dal gestionale;
  * - 'teamsystem': lo propone TeamSystem; il gestionale non ha mai un valore (pagamento, listino, prezzo, IVA…);
  * - 'lascia': non serve toccarlo; si elenca in breve, senza valore.
  */
-export type TsFonte = 'copia' | 'controlla' | 'teamsystem' | 'lascia';
+export type TsFonte = 'copia' | 'controlla' | 'fisso' | 'teamsystem' | 'lascia';
 
 export type TsCampo = {
   sezione: TsSezione;
@@ -31,9 +33,15 @@ export type TsCampo = {
   /** 'foto': posto visto nelle foto della maschera; 'ipotesi': da confermare. */
   posto: 'foto' | 'ipotesi';
   aiuto?: string;
+  /** Solo per fonte 'fisso': il valore che il campo deve avere in TeamSystem. */
+  fisso?: string;
+  /** Nella testata: il campo sta nel riquadro di destra della maschera (Data, Sez., Num., Dep., C.t.). */
+  destra?: true;
 };
 
-const PROPONE = 'Lo propone TeamSystem dal codice cliente: controlla';
+/** Aiuto dei campi che TeamSystem riempie dal codice cliente: la scheda li raccoglie in una riga sola. */
+export const TS_PROPONE = 'Lo propone TeamSystem dal codice cliente: controlla';
+const PROPONE = TS_PROPONE;
 const LASCIA = 'Non serve toccarlo';
 
 export const TS_SEZIONI_TITOLI: Record<TsSezione, string> = {
@@ -44,18 +52,18 @@ export const TS_SCHEDA: readonly TsCampo[] = [
   // Testata (foto): a sinistra «Cli» e l'anagrafica che TeamSystem riempie da solo, a destra data e numerazione.
   { sezione: 'testata', campo: 'Procedura', parola: 'Tipo di documento', voce: 'tipo', fonte: 'controlla', posto: 'foto', aiuto: 'Apri in TeamSystem la procedura di questo tipo di documento' },
   { sezione: 'testata', campo: 'Cli', parola: 'Codice cliente TeamSystem', voce: 'codiceCliente', fonte: 'copia', posto: 'foto', aiuto: 'Scrivilo in «Cli»: TeamSystem riempie da solo anagrafica, pagamento, spese di incasso e listino' },
-  { sezione: 'testata', campo: 'Ragione sociale', parola: 'Nome del cliente', voce: 'ragioneSociale', fonte: 'controlla', posto: 'foto', aiuto: 'La riempie TeamSystem dal codice cliente: controlla che sia questa' },
-  { sezione: 'testata', campo: 'Partita IVA', parola: 'Partita IVA', voce: 'partitaIva', fonte: 'controlla', posto: 'foto', aiuto: 'La riempie TeamSystem dal codice cliente: controlla che sia questa' },
-  { sezione: 'testata', campo: 'Codice fiscale', parola: 'Codice fiscale', voce: 'codiceFiscale', fonte: 'controlla', posto: 'foto', aiuto: 'Lo riempie TeamSystem dal codice cliente: controlla che sia questo' },
-  { sezione: 'testata', campo: 'Sede', parola: 'Indirizzo della sede legale', voce: 'sede', fonte: 'controlla', posto: 'foto', aiuto: 'La riempie TeamSystem dal codice cliente: controlla che sia questa' },
+  { sezione: 'testata', campo: 'Ragione sociale', parola: 'Nome del cliente', voce: 'ragioneSociale', fonte: 'controlla', posto: 'foto' },
+  { sezione: 'testata', campo: 'Partita IVA', parola: 'Partita IVA', voce: 'partitaIva', fonte: 'controlla', posto: 'foto' },
+  { sezione: 'testata', campo: 'Codice fiscale', parola: 'Codice fiscale', voce: 'codiceFiscale', fonte: 'controlla', posto: 'foto' },
+  { sezione: 'testata', campo: 'Sede', parola: 'Indirizzo della sede legale', voce: 'sede', fonte: 'controlla', posto: 'foto' },
   { sezione: 'testata', campo: 'Destinazione', parola: 'Dove va la merce', voce: 'destinazione', fonte: 'controlla', posto: 'foto', aiuto: 'Se è diversa dalla sede, scegli in TeamSystem la destinazione giusta' },
-  { sezione: 'testata', campo: 'Data', parola: 'Data del documento', voce: 'dataDocumento', fonte: 'teamsystem', posto: 'foto', aiuto: 'La propone TeamSystem: controlla che sia il giorno giusto' },
-  { sezione: 'testata', campo: 'Sez.', parola: 'Sezionale (serie dei numeri)', voce: 'sezionale', fonte: 'teamsystem', posto: 'foto', aiuto: 'Di solito 0' },
-  { sezione: 'testata', campo: 'Num.', parola: 'Numero del documento', voce: 'numero', fonte: 'teamsystem', posto: 'foto', aiuto: 'Lascia 0: il numero lo dà TeamSystem. Poi salvalo qui nel gestionale' },
-  { sezione: 'testata', campo: 'Rag.', parola: LASCIA, voce: 'raggruppamento', fonte: 'lascia', posto: 'foto' },
-  { sezione: 'testata', campo: 'Dep.', parola: 'Deposito', voce: 'deposito', fonte: 'teamsystem', posto: 'foto', aiuto: 'Di solito 0' },
-  { sezione: 'testata', campo: 'C.t.', parola: 'Causale del documento', voce: 'causaleTipo', fonte: 'teamsystem', posto: 'foto', aiuto: 'Di solito 1 «Vendita»' },
-  { sezione: 'testata', campo: 'Dep.c.', parola: LASCIA, voce: 'depositoCollegato', fonte: 'lascia', posto: 'foto' },
+  { sezione: 'testata', campo: 'Data', parola: 'Data del documento', voce: 'dataDocumento', fonte: 'teamsystem', posto: 'foto', destra: true, aiuto: 'La propone TeamSystem: controlla che sia il giorno giusto' },
+  { sezione: 'testata', campo: 'Sez.', parola: 'Sezionale (serie dei numeri)', voce: 'sezionale', fonte: 'fisso', fisso: '0', posto: 'foto', destra: true },
+  { sezione: 'testata', campo: 'Num.', parola: 'Numero del documento', voce: 'numero', fonte: 'fisso', fisso: '0', posto: 'foto', destra: true, aiuto: 'Lascia 0: il numero lo dà TeamSystem. Poi salvalo qui nel gestionale' },
+  { sezione: 'testata', campo: 'Rag.', parola: LASCIA, voce: 'raggruppamento', fonte: 'lascia', posto: 'foto', destra: true },
+  { sezione: 'testata', campo: 'Dep.', parola: 'Deposito', voce: 'deposito', fonte: 'fisso', fisso: '0', posto: 'foto', destra: true },
+  { sezione: 'testata', campo: 'C.t.', parola: 'Causale del documento', voce: 'causaleTipo', fonte: 'fisso', fisso: '1', posto: 'foto', destra: true, aiuto: '1 = Vendita' },
+  { sezione: 'testata', campo: 'Dep.c.', parola: LASCIA, voce: 'depositoCollegato', fonte: 'lascia', posto: 'foto', destra: true },
 
   // Dati aggiuntivi (foto): pagamento, banca e listino li propone TeamSystem dal codice cliente.
   { sezione: 'dati-aggiuntivi', campo: 'Cond. Pagam.', parola: 'Condizioni di pagamento', voce: 'condPagamento', fonte: 'teamsystem', posto: 'foto', aiuto: PROPONE },
@@ -104,7 +112,7 @@ export const TS_SCHEDA: readonly TsCampo[] = [
 
   // Piede (da confermare): trasporto, colli e pedane.
   { sezione: 'piede', campo: 'Causale del trasporto', parola: 'Perché viaggia la merce', voce: 'causale', fonte: 'copia', posto: 'ipotesi' },
-  { sezione: 'piede', campo: 'Trasporto a cura del', parola: 'Chi porta la merce', voce: 'trasporto', fonte: 'copia', posto: 'ipotesi' },
+  { sezione: 'piede', campo: 'Trasporto a cura di', parola: 'Chi porta la merce: mittente o destinatario', voce: 'trasporto', fonte: 'copia', posto: 'ipotesi' },
   { sezione: 'piede', campo: 'Vettore', parola: 'Mezzo, targa e autista', voce: 'vettore', fonte: 'copia', posto: 'ipotesi' },
   { sezione: 'piede', campo: 'Data del trasporto', parola: 'Giorno del carico', voce: 'dataTrasporto', fonte: 'copia', posto: 'ipotesi' },
   { sezione: 'piede', campo: 'Aspetto dei beni', parola: 'Come è imballata la merce', voce: 'aspetto', fonte: 'copia', posto: 'ipotesi' },

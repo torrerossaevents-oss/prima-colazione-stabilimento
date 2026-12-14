@@ -14,7 +14,7 @@
  *   «Fatto» e il motivo (solo amministrazione, ts.fixDone).
  * Nessuna lettura del server e nessun aggiornamento periodico: usa lo stato della pagina. Questa finestra non stampa.
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { Check, CircleAlert, Download, FileText, X } from 'lucide-react';
 import { DOC_KIND_NAMES, docReference, type Action, type DocKind, type Order, type State, type TsFix } from '../lib/domain';
 import { bollaDrafts, type BollaDraft } from '../lib/bolla';
@@ -93,8 +93,14 @@ function SaveNumber({ draft, kind, today, lock, resend, error, onAction, onSaved
   // Decisione di Teo: fattura accompagnatoria per chi ritira, DDT per chi riceve la consegna.
   const proposed: DocKind = draft.delivery === 'ritira' ? 'FA' : 'DDT';
   const kindNote = kind === proposed
-    ? `proposto perché ${draft.delivery === 'ritira' ? 'ritira il cliente' : 'consegniamo noi'}; si cambia in alto nella scheda`
-    : `scelto a mano: per chi ${draft.delivery === 'ritira' ? 'ritira' : 'riceve la consegna'} si propone ${proposed === 'FA' ? 'la fattura accompagnatoria' : 'il DDT'}`;
+    ? `Proposto perché ${draft.delivery === 'ritira' ? 'ritira il cliente' : 'consegniamo noi'}.`
+    : `Scelto a mano: per chi ${draft.delivery === 'ritira' ? 'ritira' : 'riceve la consegna'} si propone ${proposed === 'FA' ? 'la fattura accompagnatoria' : 'il DDT'}.`;
+  // «cambia»: porta alla scelta DDT / fattura accompagnatoria in cima alla scheda.
+  const changeKind = (e: MouseEvent<HTMLButtonElement>) => {
+    const radio = e.currentTarget.closest('.ts-draft')?.querySelector<HTMLInputElement>('.ts-kind input:checked');
+    radio?.scrollIntoView({ block: 'center' }); radio?.focus();
+  };
+  const heading = <h3 id={id}>{DOC_KIND_NAMES[kind]} n. {n || <><span className="ts-save-blank" aria-hidden="true">___</span><span className="sr-only">da scrivere</span></>} del {dmy(day)}</h3>;
   const errorBox = error ? <div role="alert" className="alert-error ts-save-error"><CircleAlert size={19} aria-hidden="true"/><span>Numero non salvato. {error} Numero e data che hai scritto sono ancora qui.</span></div> : null;
   const back = () => { setAsking(false); requestAnimationFrame(() => input.current?.focus()); };
   async function run(action: Action, message: string): Promise<boolean> {
@@ -120,10 +126,10 @@ function SaveNumber({ draft, kind, today, lock, resend, error, onAction, onSaved
   </div>;
   return <form className="ts-save" aria-labelledby={id} onSubmit={e => { e.preventDefault(); if (asking) void save(); else if (n && day) setAsking(true); }}>
     <div className="ts-save-head">
-      <h3 id={id}>Numero del documento</h3>
+      <div className="ts-save-title">{heading}<button type="button" className="link-button ts-save-change" disabled={lock} onClick={changeKind}>cambia</button></div>
+      <p className="ts-save-kind">{kindNote}</p>
       <p>Quando TeamSystem ha emesso il documento, scrivi qui numero e data. Dopo la merce può partire.</p>
     </div>
-    <p className="ts-save-kind">Tipo: {DOC_KIND_NAMES[kind]} <span>({kindNote})</span></p>
     {errorBox}
     {!asking ? <div className="ts-save-fields">
       <label className="field"><span>Numero di TeamSystem</span><input ref={input} value={number} onChange={e => setNumber(e.target.value)} required maxLength={20} inputMode="text" autoComplete="off" placeholder="es. 128" disabled={lock}/></label>
@@ -139,8 +145,8 @@ function SaveNumber({ draft, kind, today, lock, resend, error, onAction, onSaved
   </form>;
 }
 
-function DraftCard({ draft, chosen, onChoose, kind, onKind, refusals, notes, mancanze, isAdmin, trial, today, lock, resend, error, onAction, onFix, canFix, onSaved, onFailed }: { draft: BollaDraft; chosen: boolean; onChoose: (v: boolean) => void; kind: DocKind; onKind: (k: DocKind) => void; refusals: string[]; notes: string[]; mancanze: Mancanza[]; isAdmin: boolean; trial: boolean; today: string; lock: boolean; resend: boolean; error: string; onAction: Props['onAction']; onFix?: (dove: Dove) => void; canFix?: (dove: Dove) => boolean; onSaved: (s: SavedNumber) => void; onFailed: (failed: boolean) => void }) {
-  const warnings = warningsNotInMancanze(draft, mancanze, [...refusals, ...notes]);
+function DraftCard({ draft, chosen, onChoose, kind, onKind, refusals, notes, fileOn, mancanze, isAdmin, trial, today, lock, resend, error, onAction, onFix, canFix, onSaved, onFailed }: { draft: BollaDraft; chosen: boolean; fileOn: boolean; onChoose: (v: boolean) => void; kind: DocKind; onKind: (k: DocKind) => void; refusals: string[]; notes: string[]; mancanze: Mancanza[]; isAdmin: boolean; trial: boolean; today: string; lock: boolean; resend: boolean; error: string; onAction: Props['onAction']; onFix?: (dove: Dove) => void; canFix?: (dove: Dove) => boolean; onSaved: (s: SavedNumber) => void; onFailed: (failed: boolean) => void }) {
+  const warnings = warningsNotInMancanze(draft, mancanze, fileOn ? [...refusals, ...notes] : []);
   const titleId = `ts-draft-${draft.id.replace(/[^A-Za-z0-9-]/g, '')}`;
   return <article className="ts-draft" aria-labelledby={titleId}>
     <header className="ts-draft-head">
@@ -150,9 +156,10 @@ function DraftCard({ draft, chosen, onChoose, kind, onKind, refusals, notes, man
     </header>
     <MancanzeList items={mancanze} onFix={onFix} canFix={canFix}/>
     {warnings.length > 0 && <div className="notice amber"><CircleAlert size={19} aria-hidden="true"/><div>{warnings.map(w => <p key={w}>{w}</p>)}</div></div>}
-    {refusals.length > 0 && <div className="notice amber ts-refusal"><CircleAlert size={19} aria-hidden="true"/><div><p>Non va nel file per TeamSystem:</p>{refusals.map(w => <p key={w}>{w}</p>)}</div></div>}
-    {notes.length > 0 && <div className="notice amber"><CircleAlert size={19} aria-hidden="true"/><div><p>Nel file per TeamSystem:</p>{notes.map(w => <p key={w}>{w}</p>)}</div></div>}
-    <SchedaView draft={draft} idPrefix={titleId}/>
+    {/* Gli avvisi sul file servono solo con il file acceso: chi copia a mano non li legge (direttore artistico, 14/12). */}
+    {fileOn && refusals.length > 0 && <div className="notice amber ts-refusal"><CircleAlert size={19} aria-hidden="true"/><div><p>Non va nel file per TeamSystem:</p>{refusals.map(w => <p key={w}>{w}</p>)}</div></div>}
+    {fileOn && notes.length > 0 && <div className="notice amber"><CircleAlert size={19} aria-hidden="true"/><div><p>Nel file per TeamSystem:</p>{notes.map(w => <p key={w}>{w}</p>)}</div></div>}
+    <SchedaView draft={draft} idPrefix={titleId} mancanze={mancanze} onFix={onFix} canFix={canFix}/>
     <div className="ts-draft-actions">
       <CopyButton text={copiaTutto({ ...draft, kind, kindName: DOC_KIND_NAMES[kind] })} label={`tutto per ${draft.customer.name}`} className="button secondary small">Copia tutto</CopyButton>
       <button type="button" className="button ghost small" onClick={() => download(exportFileName({ draft }, trial), ddtCsv([{ ...draft, kind, kindName: DOC_KIND_NAMES[kind] }]))}><Download size={15} aria-hidden="true"/>CSV di quest’uscita</button>
@@ -190,7 +197,7 @@ function WaitingCard({ group, draft, mancanze, today, isAdmin, lock, onAction, o
       {draft && <button type="button" className="button ghost small" aria-expanded={review} aria-controls={`${id}-scheda`} onClick={() => setReview(v => !v)}>{review ? 'Nascondi i dati' : 'Rivedi i dati'}</button>}
       {isAdmin && <button type="button" className="button ghost small" disabled={lock} onClick={() => setMode('annulla')}>Annulla il passaggio</button>}
     </div>}
-    {draft && review && <div id={`${id}-scheda`} className="ts-wait-scheda"><MancanzeList items={mancanze} onFix={onFix} canFix={canFix}/><SchedaView draft={draft} idPrefix={`${id}-scheda`}/></div>}
+    {draft && review && <div id={`${id}-scheda`} className="ts-wait-scheda"><MancanzeList items={mancanze} onFix={onFix} canFix={canFix}/><SchedaView draft={draft} idPrefix={`${id}-scheda`} mancanze={mancanze} onFix={onFix} canFix={canFix}/></div>}
     {mode === 'numero' && <form className="ts-number" onSubmit={e => { e.preventDefault(); void issue(); }}>
       <div className="segmented two" role="radiogroup" aria-label="Tipo di documento">{(['DDT', 'FA'] as const).map(k => <label key={k} className={kind === k ? 'active' : ''}><input type="radio" name={`${id}-kind`} checked={kind === k} disabled={lock} onChange={() => setKind(k)}/>{DOC_KIND_NAMES[k]}</label>)}</div>
       <label className="field"><span>Numero di TeamSystem</span><input value={number} onChange={e => setNumber(e.target.value)} required maxLength={20} inputMode="text" autoFocus placeholder="es. 128" disabled={lock}/></label>
@@ -299,7 +306,7 @@ export function TsDialog({ state, today, trial, isAdmin, request, busy, disabled
             <p className="ts-lead">{isAdmin
               ? 'Apri in TeamSystem la procedura del documento e copia i campi nell’ordine della scheda. Quando TeamSystem ha emesso il documento, salva qui il numero.'
               : 'I dati da copiare in TeamSystem, nell’ordine della maschera. Il numero lo salva l’amministrazione quando il documento è emesso.'}</p>
-            {shown.map(d => <DraftCard key={d.id} draft={d} chosen={chosen[d.id] ?? true} onChoose={v => setChosen(c => ({ ...c, [d.id]: v }))} kind={d.kind} onKind={k => setKinds(m => ({ ...m, [d.id]: k }))} refusals={check.rifiuti[d.id] ?? []} notes={check.avvisi[d.id] ?? []} mancanze={mancanzeOf(d.orderIds)} isAdmin={isAdmin} trial={trial} today={today} lock={lock} resend={resendOf(d)} error={saveFailed === d.id ? inlineError : ''} onAction={onAction} onFix={onFix} canFix={canFix} onSaved={v => { setSaved(v); setSaveFailed(''); }} onFailed={f => { setSaveFailed(f ? d.id : ''); if (!f) setSaved(null); }}/>)}
+            {shown.map(d => <DraftCard key={d.id} draft={d} chosen={chosen[d.id] ?? true} onChoose={v => setChosen(c => ({ ...c, [d.id]: v }))} kind={d.kind} onKind={k => setKinds(m => ({ ...m, [d.id]: k }))} refusals={check.rifiuti[d.id] ?? []} notes={check.avvisi[d.id] ?? []} fileOn={fileOn} mancanze={mancanzeOf(d.orderIds)} isAdmin={isAdmin} trial={trial} today={today} lock={lock} resend={resendOf(d)} error={saveFailed === d.id ? inlineError : ''} onAction={onAction} onFix={onFix} canFix={canFix} onSaved={v => { setSaved(v); setSaveFailed(''); }} onFailed={f => { setSaveFailed(f ? d.id : ''); if (!f) setSaved(null); }}/>)}
           </>}
         </div>}
 
@@ -328,11 +335,12 @@ export function TsDialog({ state, today, trial, isAdmin, request, busy, disabled
       </div>
       {tab === 'passare' && drafts.length > 0 && <footer className="ts-foot">
         <div className="ts-file">
-          {/* Collaudo giro 1: con il file spento in Configurazione il pulsante non si vede, resta solo la frase che spiega perché. */}
-          {(fileOn || trial) && <button type="button" className="button primary" disabled={lock || Boolean(fileBlock)} aria-describedby="ts-file-note" onClick={() => { void sendFile(); }}><Download size={16} aria-hidden="true"/>Scarica il file per TeamSystem</button>}
-          <p id="ts-file-note" className="ts-file-note">{fileBlock || `${inFile.length} ${inFile.length === 1 ? 'documento' : 'documenti'} nel file ${BOLSEQ_FORMATO.nomeFile}.`}</p>
+          {/* Con il file spento in Configurazione il pulsante non si vede (collaudo giro 1) e le istruzioni stanno in un
+              riquadro chiuso: chi copia a mano vede solo i due pulsanti che gli servono (direttore artistico, 14/12). */}
+          {fileOn && <button type="button" className="button primary" disabled={lock || Boolean(fileBlock)} aria-describedby="ts-file-note" onClick={() => { void sendFile(); }}><Download size={16} aria-hidden="true"/>Scarica il file per TeamSystem</button>}
+          {fileOn && <p id="ts-file-note" className="ts-file-note">{fileBlock || `${inFile.length} ${inFile.length === 1 ? 'documento' : 'documenti'} nel file ${BOLSEQ_FORMATO.nomeFile}.`}</p>}
           {fileOn && !trial && bolseqLastText(lastFile) && <p className="ts-file-note ts-file-last">{bolseqLastText(lastFile)}</p>}
-          <p className="ts-file-note">{TS_IMPASCII_PROMEMORIA}</p>
+          <details className="ts-file-how"><summary>Come si importa il file</summary>{!fileOn && <p className="ts-file-note">{fileBlock}</p>}<p className="ts-file-note">{TS_IMPASCII_PROMEMORIA}</p></details>
           {fileFailed && <div className="notice amber ts-file-failed" role="status"><CircleAlert size={19} aria-hidden="true"/><div><p>{fileFailed}</p></div></div>}
         </div>
         <div className="ts-foot-actions">

@@ -1177,6 +1177,17 @@ fieldset.field > span { margin-bottom: 2px; }
 .oc-missing-text { display: block; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius-s); background: var(--paper-2); font-size: 14px; color: #000; }
 @media (pointer: coarse) { .oc-missing > summary, .oc-missing-fix { min-height: 44px; } }
 @media (prefers-reduced-motion: reduce) { .oc-missing > summary .chip, .oc-missing-fix { transition: none; } }
+/* Telefono: gli articoli dell'ordine come piccole schede (articolo, poi lotto e quantità), senza tabella che scorre. */
+@media (max-width: 480px) {
+  .oc .table-scroll:has(> .oc-lines) { overflow: visible; }
+  .oc-lines thead { display: none; }
+  .oc-lines, .oc-lines tbody { display: block; width: 100%; }
+  .oc-lines tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .oc-lines td { display: flex; flex-direction: column; gap: 1px; padding: 0; border: 0; text-align: left; white-space: normal; }
+  .oc-lines td:first-child { grid-column: 1 / -1; font-size: 15px; }
+  .oc-lines td[data-label]::before { content: attr(data-label); font-size: 13px; color: #000; }
+  .oc-lines td.num { text-align: left; }
+}
 /* flusso-ordini: fine */
 /* Casella alta 40 px: il campo dentro resta di almeno 38 px (AGENTS.md, campi leggibili). */
 .orders .toolbar .search-field { flex: 1 1 360px; max-width: 520px; height: 40px; }
@@ -2340,14 +2351,24 @@ body:has(.loads-draftbar) .toast { bottom: 120px; }
 /* --- calendario fine --- */
 /* scheda-ts: inizio */
 /* Scheda per TeamSystem a sezioni (components/ts-scheda-view.tsx): l'ordine della maschera FATTRA, «Copia» su ogni campo,
-   sfondo grigio sui campi che TeamSystem riempie da solo, casella vuota tratteggiata su quelli che propone TeamSystem.
-   Testo sempre nero 400: la gerarchia la fanno dimensioni, spazi e sfondi. */
-.ts-scheda { display: flex; flex-direction: column; gap: 18px; }
+   sfondo grigio sui campi che TeamSystem riempie da solo (spiegato una volta nel titolo), una riga sola per quelli che
+   propone TeamSystem. Testo sempre nero 400: la gerarchia la fanno dimensioni, spazi e sfondi. */
+.ts-scheda { display: flex; flex-direction: column; gap: 18px; container-type: inline-size; }
 .ts-sez { display: flex; flex-direction: column; gap: 6px; padding-top: 14px; border-top: 1px solid var(--line); }
 .ts-sez-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-height: 34px; }
 .ts-sez-head h3 { margin: 0; font-size: 17px; line-height: 1.3; }
 .ts-sez-note { display: inline-flex; align-items: center; min-height: 24px; padding: 1px 9px; border: 1px solid #f3d9a0; border-radius: 999px; background: var(--warn-soft); font-size: 13px; line-height: 1.3; }
 .ts-sez-copy { margin-left: auto; }
+.ts-sez-hint { flex-basis: 100%; margin: 0; font-size: 14px; line-height: 1.4; }
+/* Testata come la maschera: a sinistra Cli e anagrafica, a destra data e numerazione (una colonna se la scheda è stretta). */
+.ts-cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 24px; }
+@container (min-width: 760px) {
+  .ts-cols { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); align-items: start; }
+  .ts-cols > .ts-rows-list + .ts-rows-list .ts-row { grid-template-columns: minmax(84px, 120px) minmax(0, 1fr) auto; }
+  .ts-cols > .ts-rows-list + .ts-rows-list .ts-row-act { min-width: 0; }
+}
+/* Pagamento, banca, listino…: li riempie TeamSystem, si guardano e basta. Una riga sola, senza caselle da riempire. */
+.ts-auto { margin: 0; padding: 8px 10px; border-radius: var(--radius-s); background: #eef2f1; font-size: 14px; line-height: 1.45; }
 .ts-rows-list { display: flex; flex-direction: column; }
 .ts-row { display: grid; grid-template-columns: minmax(150px, 220px) minmax(0, 1fr) auto; gap: 4px 16px; align-items: center; min-height: 48px; padding: 7px 10px; border-bottom: 1px solid var(--line); }
 .ts-row:last-child { border-bottom: 0; }
@@ -2361,8 +2382,13 @@ body:has(.loads-draftbar) .toast { bottom: 120px; }
 .ts-row-act { display: flex; justify-content: flex-end; min-width: 84px; }
 .ts-row-controlla { background: #eef2f1; }
 .ts-tag { display: inline-flex; align-items: center; min-height: 20px; padding: 0 6px; border: 1px solid var(--line-strong); border-radius: 4px; background: #fff; font-size: 12px; line-height: 1.2; }
-.ts-blank { display: inline-block; flex: none; width: 96px; height: 28px; border: 1px dashed var(--line-strong); border-radius: 4px; background: #fff; }
-.ts-blank-cell { width: 56px; height: 22px; vertical-align: middle; }
+/* Il giallo solo dove manca davvero un dato: un clic porta dove si sistema. */
+.ts-tag-warn { gap: 4px; min-height: 26px; padding: 2px 8px; border-color: #e6c46e; background: var(--warn-soft); color: #000; font-size: 13px; }
+.ts-tag-fix { font: inherit; font-size: 13px; font-weight: 400; cursor: pointer; transition: border-color 150ms ease, background-color 150ms ease; }
+.ts-tag-fix svg { flex: none; color: #9a6a00; }
+.ts-tag-fix:hover { border-color: var(--warn); background: #fffaf0; }
+.ts-tag-fix:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.ts-auto-cell { font-size: 13px; white-space: nowrap; }
 /* Il codice cliente TeamSystem («Cli»): il primo dato da scrivere, da lì TeamSystem riempie anagrafica, pagamento e listino. */
 .ts-row-key { margin: 2px 0 6px; padding: 12px 14px; border: 1px solid #bfe0d6; border-radius: var(--radius-s); background: var(--primary-soft); }
 .ts-row-key:last-child { border-bottom: 1px solid #bfe0d6; }
@@ -2373,11 +2399,11 @@ body:has(.loads-draftbar) .toast { bottom: 120px; }
 .ts-sez > * { flex-shrink: 0; }
 .ts-rows-help { flex-basis: auto; padding: 0 2px; }
 /* Righe: la tabella scorre dentro la scheda se è più larga, mai fuori. */
-.ts-scheda .table-scroll { max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; }
+.ts-scheda .table-scroll { position: relative; max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; }
 .ts-rows th, .ts-rows td { padding: 8px 10px; }
 .ts-rows .ts-cell { white-space: nowrap; }
 .ts-rows .ts-col-descrizione .ts-cell { min-width: 150px; white-space: normal; }
-/* Campi che propone TeamSystem: la casella vuota e l'aiuto sulla stessa riga. */
+/* Campi che propone TeamSystem (Data, Peso): solo l'aiuto, niente da scrivere qui. */
 .ts-row-teamsystem .ts-row-help { flex: 1 1 220px; }
 /* Mancanze: ognuna porta dove si sistema; nessuna ferma la copia. */
 .ts-manca { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid #f0d79f; border-radius: var(--radius-s); background: var(--warn-soft); }
@@ -2393,7 +2419,10 @@ body:has(.loads-draftbar) .toast { bottom: 120px; }
 /* «Numero del documento» in fondo alla scheda (solo amministrazione). */
 .ts-save { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border: 1px solid var(--line-strong); border-radius: var(--radius-m); background: var(--paper-2); }
 .ts-save-head { display: flex; flex-direction: column; gap: 2px; }
-.ts-save-head h3 { margin: 0; font-size: 17px; line-height: 1.3; }
+.ts-save-head h3 { margin: 0; font-size: 20px; line-height: 1.3; font-variant-numeric: tabular-nums; }
+.ts-save-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.ts-save-change { font-size: 14px; }
+.ts-save-blank { letter-spacing: 0.08em; }
 .ts-save-head p, .ts-save-kind { margin: 0; font-size: 14px; line-height: 1.45; }
 .ts-save-fields { display: grid; grid-template-columns: minmax(160px, 1fr) minmax(150px, 1fr) auto; gap: 12px; align-items: end; }
 .ts-save-fields .button { min-height: 40px; }
@@ -2406,6 +2435,10 @@ body:has(.loads-draftbar) .toast { bottom: 120px; }
 .ts-saved { margin: 0; }
 .ts-saved-actions { margin-top: 8px; justify-content: flex-start; }
 .ts-wait-scheda { display: flex; flex-direction: column; gap: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+/* Piede della finestra: le istruzioni del file in un riquadro chiuso. */
+.ts-file-how > summary { display: inline-flex; align-items: center; min-height: 34px; font-size: 14px; text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; cursor: pointer; }
+.ts-file-how > summary:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: var(--radius-s); }
+.ts-file-how[open] { display: flex; flex-direction: column; gap: 6px; }
 @media (max-width: 700px) {
   .ts-row { grid-template-columns: minmax(0, 1fr) auto; padding: 8px 6px; }
   .ts-row-name { grid-column: 1 / -1; }
@@ -2421,11 +2454,25 @@ body:has(.loads-draftbar) .toast { bottom: 120px; }
   .ts-save .button { width: 100%; }
   .ts-save-confirm .ts-number-actions { flex-direction: column-reverse; align-items: stretch; }
 }
-@media (pointer: coarse) {
-  .ts-manca-item, .ts-save .button, .ts-sez-copy { min-height: 44px; }
+@media (max-width: 480px) {
+  /* Telefono: nome, poi il valore grande con «Copia» accanto; la spiegazione lunga del codice si toglie. */
+  .ts-row { gap: 2px 10px; }
+  .ts-row-parola { display: none; }
+  .ts-row-key .ts-row-parola { display: inline; }
+  .ts-val { font-size: 17px; }
+  .ts-row-help { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .ts-row-act { align-self: center; }
+}
+@media (max-width: 700px) {
+  /* Il messaggio a comparsa non copre i tasti «Copia» in fondo allo schermo: con la finestra TeamSystem aperta va in alto. */
+  body:has(.ts-modal) .toast { top: 12px; bottom: auto; }
+}
+@media (pointer: coarse), (max-width: 480px) {
+  .ts-manca-item, .ts-save .button, .button.ts-sez-copy, .button.ts-copy, .ts-tag-fix, .ts-file-how > summary { min-height: 44px; }
+  .ts-copy-icon { min-width: 44px; min-height: 44px; justify-content: center; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .ts-manca-item, .ts-manca-item svg { transition: none; }
+  .ts-manca-item, .ts-manca-item svg, .ts-tag-fix { transition: none; }
   .ts-manca-item:hover svg { transform: none; }
 }
 /* scheda-ts: fine */
