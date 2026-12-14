@@ -50,13 +50,17 @@ export class ApplicatoreFinto {
 
   #arriva(c) {
     let etichetta;
-    if (this.modo === 'su-richiesta') {
-      if (!this.zebra.etichettaPresentata) this.zebra.richiestaRistampa();
-      etichetta = this.zebra.prendiEtichetta();
-    } else {
-      etichetta = this.zebra.prendiEtichetta();
-      this.zebra.richiestaRistampa();
-    }
+    // Quello che il cartone fa fare alla Zebra (ristampa, ristampa bloccata) succede all'ora del suo arrivo.
+    this.zebra.oraEvento = c.at;
+    try {
+      if (this.modo === 'su-richiesta') {
+        if (!this.zebra.etichettaPresentata) this.zebra.richiestaRistampa();
+        etichetta = this.zebra.prendiEtichetta();
+      } else {
+        etichetta = this.zebra.prendiEtichetta();
+        this.zebra.richiestaRistampa();
+      }
+    } finally { this.zebra.oraEvento = null; }
     const row = { n: c.n, prodotto: c.prodotto, tFotocellule: c.tFotocellule, t: c.at, etichetta };
     this.cartoni.push(row);
     this.registro?.riga({ t: c.at, cartone: { n: c.n, prodotto: c.prodotto, etichetta } });

@@ -161,35 +161,45 @@ export class ZebraFinta {
     this.trattenuta = null;      // invio trattenuto (sender in attesa)
     /** @type {{ t: number, action: string, command?: string, esito: string|null }[]} */
     this.chiamate = [];          // ogni chiamata del sender
+    /** @type {number | null} */
+    this.oraEvento = null;
+    /** Da chiamare prima di ogni cambio fatto dalla prova o dal sender: l'applicatore finto fa arrivare i cartoni già dovuti. */
+    this.prima = () => {};
   }
+
+  /**
+   * Ora simulata di quello che succede adesso: quella dell'orologio, salvo l'arrivo di un cartone all'applicatore elaborato
+   * più tardi (ritardo fotocellule → applicatore), che porta la sua ora (oraEvento).
+   */
+  get ora() { return this.oraEvento ?? this.clock.t; }
 
   get etichettaPresentata() { return this.uscite[0] ?? null; }
 
   /** Cambia un interruttore durante la prova (la sequenza resta nel registro). */
-  imposta(nome, valore) { this.sw = interruttori({ ...this.sw, [nome]: valore }); this.#evento(`interruttore ${nome} = ${valore}`); }
+  imposta(nome, valore) { this.prima(); this.sw = interruttori({ ...this.sw, [nome]: valore }); this.#evento(`interruttore ${nome} = ${valore}`); }
 
   #evento(cosa, { riga = true } = {}) {
-    this.eventi.push({ t: this.clock.t, cosa });
-    if (riga) this.registro?.riga({ cosa: `Zebra finta: ${cosa}` });
+    this.eventi.push({ t: this.ora, cosa });
+    if (riga) this.registro?.riga({ cosa: `Zebra finta: ${cosa}`, t: this.ora });
   }
 
   #vietato(testo, motivo) {
-    this.vietati.push({ t: this.clock.t, testo, motivo });
-    this.registro?.riga({ zebra: `COMANDO VIETATO RICEVUTO: ${testo} (${motivo})` });
+    this.vietati.push({ t: this.ora, testo, motivo });
+    this.registro?.riga({ zebra: `COMANDO VIETATO RICEVUTO: ${testo} (${motivo})`, t: this.ora });
   }
 
   /** Byte arrivati alla Zebra (dal sender finto). */
   ricevi(text) {
     for (const item of dividiByte(text)) {
       if (item.tipo === 'etichetta') {
-        this.ricevuto.push({ t: this.clock.t, tipo: 'etichetta', prodotto: item.prodotto, lotto: item.lotto, ident: item.ident, scadenza: item.scadenza, testo: item.testo });
+        this.ricevuto.push({ t: this.ora, tipo: 'etichetta', prodotto: item.prodotto, lotto: item.lotto, ident: item.ident, scadenza: item.scadenza, testo: item.testo });
         const row = this.registro?.riga({ zebra: `etichetta ${inBreve(item)}` });
         for (const v of item.vietati) this.#vietato(v, 'dentro un\'etichetta');
         if (this.inPausa) { this.tenuti.push(item); this.#evento(`etichetta ${item.prodotto} tenuta (in pausa, spia DATA)`); }
         else this.#stampa(item, false);
         if (row) row.inPausa = this.inPausa;
       } else if (item.tipo === 'comando') {
-        this.ricevuto.push({ t: this.clock.t, tipo: 'comando', cmd: item.cmd, testo: item.cmd });
+        this.ricevuto.push({ t: this.ora, tipo: 'comando', cmd: item.cmd, testo: item.cmd });
         // La colonna «in pausa» della riga del comando dice lo stato DOPO il comando.
         const row = this.registro?.riga({ zebra: item.cmd });
         if (item.cmd === '~PP') this.#pausa('~PP');
@@ -198,7 +208,7 @@ export class ZebraFinta {
         else this.#evento('~PS con la Zebra non in pausa: nessun effetto');
         if (row) row.inPausa = this.inPausa;
       } else {
-        this.ricevuto.push({ t: this.clock.t, tipo: 'vietato', testo: item.testo });
+        this.ricevuto.push({ t: this.ora, tipo: 'vietato', testo: item.testo });
         this.#vietato(item.testo, item.motivo);
       }
     }
@@ -207,20 +217,20 @@ export class ZebraFinta {
   #stampa(formato, copia) {
     const etichetta = { prodotto: formato.prodotto, lotto: formato.lotto, ident: formato.ident, scadenza: formato.scadenza, copia };
     this.uscite.push(etichetta);
-    this.stampate.push({ t: this.clock.t, etichetta, copia });
+    this.stampate.push({ t: this.ora, etichetta, copia });
     if (!copia) { this.memoria = formato; this.#evento(`stampa ${inBreve(formato)}`); }
-    else this.eventi.push({ t: this.clock.t, cosa: `ristampa ${inBreve(formato)}` });
+    else this.eventi.push({ t: this.ora, cosa: `ristampa ${inBreve(formato)}` });
   }
 
   #pausa(perche) {
     this.inPausa = true;
-    this.serviceRequired.push({ da: this.clock.t, a: null });
+    this.serviceRequired.push({ da: this.ora, a: null });
     this.#evento(`in pausa (${perche}); SERVICE REQUIRED attivo, solo registrato (N4)`);
   }
 
   #ripresa() {
     this.inPausa = false;
-    const sr = this.serviceRequired.at(-1); if (sr && sr.a === null) sr.a = this.clock.t;
+    const sr = this.serviceRequired.at(-1); if (sr && sr.a === null) sr.a = this.ora;
     this.#evento('fuori dalla pausa (~PS)');
     // N2: le ristampe chieste in pausa e ricordate escono per prime, prima dei formati tenuti.
     for (; this.ristampeRicordate > 0; this.ristampeRicordate--) if (this.memoria) { this.#stampa(this.memoria, true); this.#evento(`ristampa ricordata in pausa uscita alla ripresa: ${inBreve(this.memoria)} (N2)`); }
@@ -248,8 +258,9 @@ export class ZebraFinta {
 
   /** Zebra spenta e riaccesa (N8): via pausa, formati tenuti e memoria della ristampa. */
   spegnimento() {
+    this.prima();
     this.inPausa = false; this.tenuti = []; this.memoria = null; this.ristampeRicordate = 0;
-    const sr = this.serviceRequired.at(-1); if (sr && sr.a === null) sr.a = this.clock.t;
+    const sr = this.serviceRequired.at(-1); if (sr && sr.a === null) sr.a = this.ora;
     this.#evento('spenta e riaccesa: niente pausa, niente formati tenuti, niente memoria della ristampa (N8)');
   }
 
@@ -264,7 +275,7 @@ export class ZebraFinta {
   nonArrivati(text, perche) {
     for (const item of dividiByte(text)) {
       const cosa = item.tipo === 'etichetta' ? `etichetta ${inBreve(item)}` : item.tipo === 'comando' ? item.cmd : item.testo;
-      this.nonArrivato.push({ t: this.clock.t, cosa, perche });
+      this.nonArrivato.push({ t: this.ora, cosa, perche });
       this.registro?.riga({ zebra: `(non arrivato: ${perche}) ${cosa}` });
     }
   }
@@ -287,7 +298,7 @@ export class ZebraFinta {
  */
 export function creaSenderFinto(zebra, { prima = () => {} } = {}) {
   return async function senderFinto({ action, file, command }) {
-    prima();
+    prima(); zebra.prima();
     const call = { t: zebra.clock.t, action, ...(command ? { command } : {}), esito: null };
     zebra.chiamate.push(call);
     const reply = r => { call.esito = r.message; return r; };

@@ -53,9 +53,12 @@ export class RegistroSimulazione {
   /** Passo della prova (avvio, tocco, CHIUDI, stato della pagina…). @param {string} cosa */
   passo(cosa) { return this.riga({ cosa }); }
 
+  /** Righe in ordine di ora simulata (a parità di ora, nell'ordine in cui sono state scritte). */
+  ordinate() { return this.righe.map((r, i) => ({ r, i })).sort((x, y) => x.r.t - y.r.t || x.i - y.i).map(x => x.r); }
+
   /** Righe pronte per la tabella del rapporto: [ora, cosa, zebra, pausa, cartone]. @returns {string[][]} */
   tabella() {
-    return this.righe.map(r => [
+    return this.ordinate().map(r => [
       oraSimulata(r.t),
       r.cosa ?? '',
       r.zebra ?? '',

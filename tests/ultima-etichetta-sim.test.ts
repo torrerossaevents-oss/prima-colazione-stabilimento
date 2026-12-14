@@ -153,6 +153,24 @@ test('scenario completo, passo per passo, sulla catena intera (route vere, ponte
   assert.ok(r.righe.some(row => row[2] === '~PP' && row[3] === 'sì'));
 });
 
+test('catena con ritardo fotocellule → applicatore di 1,5 s (N11), tocco dopo l\'ultimo cartone: stesso esito, registro in ordine di ora', async t => {
+  const c = await montaCatena({ ritardoMs: 1_500 });
+  t.after(() => c.close());
+  const { fasi } = await scenarioCompleto(c);
+  assert.equal(fasi.B.cartoni, 18, 'tutti i cartoni arrivati all\'applicatore');
+  assert.deepEqual(c.zebra.sequenza(), ['etichetta PROVA-A', '~PP', 'etichetta PROVA-B', '~PS']);
+  assert.deepEqual(c.applicatore.totali(), {
+    'PROVA-A': { cartoni: 10, nessuna: 0, conEtichetta: { 'PROVA-A': 10 } },
+    [VUOTO]: { cartoni: 3, nessuna: 3, conEtichetta: {} },
+    'PROVA-B': { cartoni: 5, nessuna: 0, conEtichetta: { 'PROVA-B': 5 } },
+  });
+  assert.ok(c.applicatore.cartoni.every(x => x.t - x.tFotocellule === 1_500));
+  const times = c.registro.righe.map(r => r.t);
+  assert.deepEqual(times, [...times].sort((x, y) => x - y), 'righe scritte in ordine di ora simulata, anche con il ritardo');
+  const bloccate = c.zebra.eventi.filter(e => /ristampa chiesta in pausa: bloccata/.test(e.cosa)).map(e => e.t);
+  assert.deepEqual(bloccate, c.applicatore.cartoni.filter(x => x.prodotto === VUOTO).map(x => x.t), 'la ristampa bloccata ha l\'ora dell\'arrivo del cartone');
+});
+
 test('guardia (C11): nessun powershell.exe e nessuna porta 9100 in tutto il file', () => {
   assert.deepEqual(guardia.violazioni.map(v => v.cosa), []);
 });
