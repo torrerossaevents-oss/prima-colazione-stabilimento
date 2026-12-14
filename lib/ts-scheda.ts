@@ -63,7 +63,8 @@ function aiutoDi(c: TsCampo, d: BollaDraft, prezzi?: PrezzoParte[][]): string | 
 /**
  * Le sezioni della scheda nell'ordine in cui compaiono in `tabella` (di base TS_SCHEDA): una sezione nasce alla sua
  * prima riga. `tabella` si passa solo nelle prove, per dimostrare che l'ordine a schermo segue l'elenco.
- * `prezzi` (draftPrices, solo per l'amministrazione): il prezzo atteso di ogni riga; senza, la cella resta vuota.
+ * `prezzi` (draftPrices, solo per l'amministrazione): il prezzo atteso di ogni riga; senza, la cella resta vuota. Un prezzo
+ * da controllare o di un listino di oltre 30 giorni al giorno del trasporto lo dice nella cella (rowPriceText).
  */
 export function schedaSezioni(d: BollaDraft, tabella: readonly TsCampo[] = TS_SCHEDA, prezzi?: PrezzoParte[][]): SchedaSezione[] {
   const values = headValues(d);
@@ -80,7 +81,7 @@ export function schedaSezioni(d: BollaDraft, tabella: readonly TsCampo[] = TS_SC
     s.daConfermare = s.campi.every(c => c.posto === 'ipotesi');
     if (s.sezione === 'righe') s.righe = d.rows.map((r, i) => ({
       lotId: r.lotId,
-      valori: s.campi.map(c => c.fonte === 'copia' ? rowValue(r, c.voce) : c.fonte === 'controlla' && c.voce === 'prezzo' ? rowPriceText(prezzi?.[i] ?? [], r.unit) : ''),
+      valori: s.campi.map(c => c.fonte === 'copia' ? rowValue(r, c.voce) : c.fonte === 'controlla' && c.voce === 'prezzo' ? rowPriceText(prezzi?.[i] ?? [], r.unit, d.transportDay) : ''),
       copie: s.campi.map(c => c.fonte !== 'copia' ? '' : c.voce === 'quantita' ? rowQuantityNumber(r) : rowValue(r, c.voce)),
     }));
   }
