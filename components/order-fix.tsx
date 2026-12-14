@@ -85,13 +85,15 @@ export function TsIssueFields({ order, state, today }: { order: Order; state: St
   </>;
 }
 
-export function DocFixFields({ order, today }: { order: Order; today: string }) {
+export function DocFixFields({ order, state, today }: { order: Order; state: State; today: string }) {
   const exits = shipmentViews(order);
   const [exit, setExit] = useState(() => String(exits.at(-1)?.n ?? ''));
   const current = exits.find(x => String(x.n) === exit);
   const [kind, setKind] = useState<DocKind>(current?.doc?.kind ?? 'DDT');
   const [number, setNumber] = useState('');
   const [date, setDate] = useState(current?.doc?.date ?? today);
+  // Collaudo 7: numero tolto da un'altra uscita senza casella (numeri scambiati): si riprende con la conferma, come in ts.issue.
+  const where = docUsedOnlyInIndex(state, kind, date, number);
   return <>
     <Field label="Uscita"><select name="exit" value={exit} onChange={e => setExit(e.target.value)}>{exits.map(x => <option key={x.n} value={String(x.n)}>Uscita {x.n} · {x.reference}</option>)}</select></Field>
     <KindChoice value={kind} onChange={setKind}/>
@@ -101,6 +103,7 @@ export function DocFixFields({ order, today }: { order: Order; today: string }) 
     </div>
     <p className="fix-preview" aria-live="polite">{willBe(kind, number, date)}</p>
     {current?.doc?.number && docReplaces({ kind: current.doc.kind, number: current.doc.number, date: current.doc.date }, kind, number, date) && <WrongPrevious key={exit} previous={docReference({ kind: current.doc.kind, number: current.doc.number, date: current.doc.date })}/>}
+    {where && <ReuseNumber key={`${exit}|${kind}|${number}|${date}`} kind={kind} number={normalizeDocNumber(number)!} where={where}/>}
     <div className="form-grid">
       <Field label="Motivo della correzione" wide><textarea name="reason" required maxLength={300}/></Field>
       <Field label="Responsabile"><input name="responsible" required maxLength={100}/></Field>

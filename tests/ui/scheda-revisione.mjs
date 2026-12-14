@@ -9,6 +9,7 @@
  * - UI-4: con «Documento per chi ritira» = DDT in Configurazione la scheda dice «Proposto … (scelta di Configurazione)»;
  * - S1: numeri scambiati fra due uscite: il rifiuto dice dov’era il DDT e «Sì, il DDT … è di questo ordine: usalo qui» lo
  *   registra (storico con autore e ora); in «Correggi il documento» la casella dice «Il numero di prima non è di questo ordine…»;
+ * - collaudo 7: «Correggi documento» riprende un numero tolto senza casella solo con la conferma «usalo qui»;
  * - UI-3: dopo un numero rifiutato, un errore di «Segna come passati» compare in alto, non come «Numero non salvato…»;
  * - UI-2: «Manca la partita IVA…» apre la scheda del cliente una volta sola; rientrando in Clienti non si riapre; lo
  *   stesso per l’interruttore di Configurazione;
@@ -172,8 +173,33 @@ try {
   await dialog().getByText('Il numero di prima non è di questo ordine (era sbagliato o è di un’altra uscita)').waitFor();
   assert.equal(await dialog().getByText(/in TeamSystem non esiste/).count(), 0, 'testo vecchio sparito');
   await dialog().screenshot({ path: `${out}/rev-s1-casella.png` });
-  await dialog().getByRole('button', { name: 'Indietro' }).click(); await settle();
   log('S1: in «Correggi il documento» la casella dice «Il numero di prima non è di questo ordine (era sbagliato o è di un’altra uscita)»');
+  // Collaudo 7: X va al 126 senza casella (il 127 resta usato), poi torna al 127: serve la conferma «usalo qui».
+  await dialog().locator('textarea[name="reason"]').fill('Numeri scambiati (prova)');
+  await dialog().locator('input[name="responsible"]').fill('Ufficio PROVA');
+  await dialog().getByRole('button', { name: 'Correggi il documento' }).click(); await dialog().waitFor({ state: 'detached' }); await settle();
+  assert.equal((await state()).orders.find(o => o.id === X).documents[0].doc.number, '126', 'collaudo 7: X al 126');
+  await cx.locator('summary', { hasText: 'Altro' }).click(); await settle();
+  await cx.getByRole('button', { name: 'Correggi documento' }).click();
+  await dialog().locator('input[name="number"]').fill('127');
+  await dialog().locator('textarea[name="reason"]').fill('Torna al suo numero (prova)');
+  await dialog().locator('input[name="responsible"]').fill('Ufficio PROVA');
+  const reuseBox = dialog().getByLabel('Sì, il DDT 127 è di questo ordine: usalo qui');
+  await reuseBox.waitFor();
+  await dialog().getByText('è fra i numeri già usati: era sull’uscita 1 di Forno PROVA Verdi').waitFor();
+  // Senza la conferma il server rifiuta e il messaggio la offre; quello che è scritto resta.
+  await dialog().getByRole('button', { name: 'Correggi il documento' }).click(); await settle();
+  await dialog().locator('.alert-error').filter({ hasText: 'Se è davvero di questo ordine, conferma «Sì, il DDT 127 è di questo ordine: usalo qui».' }).waitFor();
+  assert.equal(await dialog().locator('input[name="number"]').inputValue(), '127', 'dopo il rifiuto il numero resta scritto');
+  assert.equal((await state()).orders.find(o => o.id === X).documents[0].doc.number, '126', 'collaudo 7: senza conferma niente cambia');
+  await dialog().screenshot({ path: `${out}/rev-c7-docfix-conferma.png` });
+  await reuseBox.check();
+  await dialog().getByRole('button', { name: 'Correggi il documento' }).click(); await dialog().waitFor({ state: 'detached' }); await settle();
+  assert.equal((await state()).orders.find(o => o.id === X).documents[0].doc.number, '127', 'collaudo 7: X di nuovo al 127');
+  const fixEv = (await history()).find(a => a.action === 'order.docFix');
+  assert.match(fixEv.detail, /«DDT 127 del \d\d\/\d\d\/\d{4}» era fra i numeri già usati \(era sull’uscita 1 di Forno PROVA Verdi, corretta .* in «DDT 126 del \d\d\/\d\d\/\d{4}»\): confermato che è di questa uscita\./);
+  assert.ok(fixEv.at && fixEv.actor, 'collaudo 7: storico con autore e ora');
+  log('collaudo 7: «Correggi documento» riporta X al 127 solo con «Sì, il DDT 127 è di questo ordine: usalo qui»; senza, il rifiuto la offre');
 
   // ---- UI-2: «Manca la partita IVA…» apre il cliente una volta sola.
   await post({ type: 'order.create', order: { customerId: cid, delivery: 'ritira', customerRef: { number: '7700004' }, lines: [{ lotId: L('261205'), quantity: 2 }] } });
