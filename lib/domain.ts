@@ -151,7 +151,8 @@ export type OrderLine = { lotId:string; quantity:number; shipped:number };
 export type PreparedReason='mancano'|'mezzo'|'cliente'|'altro'|'correzione'|'dopo';
 export const PREPARED_REASONS:readonly PreparedReason[]=['mancano','mezzo','cliente','altro','correzione','dopo'];
 export const PREPARED_REASON_NAMES:Record<PreparedReason,string>={mancano:'Mancano in cella',mezzo:'Non sta sul mezzo',cliente:'Il cliente ne vuole meno adesso',altro:'Altro',correzione:'Correzione di una partenza già registrata',dopo:'Arrivata dopo la stampa: parte la prossima volta'};
-export type PreparedLine={lotId:string;quantity:number;open:number;reason?:PreparedReason;note?:string};
+/** altLot: «il magazziniere ha preso un altro lotto», da registrare con order.swapLot (facoltativo, solo true; collaudo 14/12). */
+export type PreparedLine={lotId:string;quantity:number;open:number;reason?:PreparedReason;note?:string;altLot?:true};
 /** Pronto di un'uscita: n è provvisorio (si decide alla partenza, con il riferimento del documento). */
 export type OrderPrepared={n:number;at:string;lines:PreparedLine[];
  /** Pedane contate al pronto (carichi, dal 11/12/2026): resta anche nella copia del pronto del documento. */
@@ -562,7 +563,7 @@ export type Action =
  | {type:'order.carry';orderId:string;productId:string;quantity:number}
  /** Riporto in attesa annullato, con motivo (solo amministrazione). */
  | {type:'carryover.cancel';carryoverId:string;reason:string}
- | {type:'order.prepare';orderId:string;lines?:{lotId:string;quantity:number;reason?:PreparedReason;note?:string}[];confirmPartial?:boolean;pallets?:number}
+ | {type:'order.prepare';orderId:string;lines?:{lotId:string;quantity:number;reason?:PreparedReason;note?:string;altLot?:boolean}[];confirmPartial?:boolean;pallets?:number}
  | {type:'order.waitAll';orderId:string;waitAll:boolean}
  | {type:'order.unprepare';orderId:string;reason:string}
  | {type:'order.cancel';orderId:string;reason?:string}
@@ -578,13 +579,13 @@ export type Action =
  /** Giro 4 (punto 9): piani e schede dei carichi mandati in stampa, nello stato invece che nel solo browser. */
  | {type:'load.printed';plans:{key:string;code:string}[];sheets:({orderId:string}&Omit<PrintedSheet,'at'>)[]}
  | {type:'load.plan';day:string;entries:{orderId:string;vehicleId?:string;stop?:number;doc?:{kind:DocKind;number:string;date:string}}[];clear?:string[]}
- | {type:'order.docFix';orderId:string;n:number;doc:{kind:DocKind;number:string;date:string};reason:string;responsible:string}
- | {type:'order.swapLot';orderId:string;fromLotId:string;toLotId:string;quantity:number;reason:string}
+ | {type:'order.docFix';orderId:string;n:number;doc:{kind:DocKind;number:string;date:string};reason:string;responsible:string;wrongPrevious?:boolean}
+ | {type:'order.swapLot';orderId:string;fromLotId:string;toLotId:string;quantity:number;reason:string;restSame?:boolean}
  | {type:'order.fixShippedLot';orderId:string;n:number;fromLotId:string;toLotId:string;quantity:number;reason:string;responsible:string}
  | {type:'epal.return';customerId:string;quantity:number;note?:string}
  | {type:'epal.adjust';customerId:string;delta:number;kind:'iniziale'|'rettifica';reason:string;responsible:string}
  | {type:'ts.send';groups:{orderIds:string[];kind:DocKind}[];manual?:boolean}
- | {type:'ts.issue';entries:{ref?:string;orderIds?:string[];kind?:DocKind;number:string;date:string}[];source:'xml'|'mano'}
+ | {type:'ts.issue';entries:{ref?:string;orderIds?:string[];kind?:DocKind;number:string;date:string;wrongPrevious?:boolean}[];source:'xml'|'mano'}
  | {type:'ts.cancel';orderIds:string[];reason?:string}
  | {type:'ts.fixDone';fixId:string;reason:string}
  | {type:'order.failedDelivery';orderId:string;n:number;reason:string;epalBack?:boolean}
@@ -1213,6 +1214,7 @@ function checkPrepared(order:Order,p:OrderPrepared,live:boolean){
   if(l.quantity<l.open&&!PREPARED_REASONS.includes(l.reason as PreparedReason))bad('motivo');
   if(l.reason!==undefined&&!PREPARED_REASONS.includes(l.reason))bad('motivo');
   if(l.note!==undefined&&(typeof l.note!=='string'||l.note.length>300))bad('nota');
+  if(l.altLot!==undefined&&l.altLot!==true)bad('lotto preso');
  }
  if(!p.lines.some(l=>l.quantity>0))bad('vuoto');
  if(live){
@@ -2294,7 +2296,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   let lines:PreparedLine[];
   if(action.lines===undefined)lines=openLines.map(l=>({lotId:l.lotId,quantity:l.quantity-l.shipped,open:l.quantity-l.shipped}));
   else{
-   if(!Array.isArray(action.lines)||action.lines.some(l=>!l||typeof l!=='object'||typeof l.lotId!=='string'))fail('Righe del pronto non valide.');
+   if(!Array.isArray(action.lines)||action.lines.some(l=>!l||typeof l!=='object'||typeof l.lotId!=='string'||(l.altLot!==undefined&&typeof l.altLot!=='boolean')))fail('Righe del pronto non valide.');
    if(new Set(action.lines.map(l=>l.lotId)).size!==action.lines.length)fail('Il pronto contiene lotti duplicati.');
    const openIds=new Set(openLines.map(l=>l.lotId));
    for(const l of action.lines)if(!order.lines.some(row=>row.lotId===l.lotId))fail('Il lotto non appartiene all’ordine.');
@@ -2310,6 +2312,8 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
      if(line.reason==='altro'&&!note)fail(`${name(row.lotId)}: con «Altro» scrivi il motivo.`);
      if(note)line.note=note;
     }
+    // Riga spuntata «ha preso un altro lotto»: resta da cambiare finché order.swapLot non la registra (collaudo 14/12).
+    if(input.altLot===true&&quantity>0)line.altLot=true;
     return line;
    });
    if(!lines.some(l=>l.quantity>0))fail('Nel pronto serve almeno una riga con quantità.');
@@ -2335,6 +2339,8 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const order=orderById(action.orderId);if(order.status!=='prepared')fail('L’ordine non è pronto: non c’è un pronto da annullare.');
   const reason=text(action.reason,'Motivo dell’annullamento del pronto',300);const n=order.prepared?.n??nextShipmentNumber(order);
   order.status=order.lines.some(l=>l.shipped>0)?'partial':'reserved';delete order.prepared;
+  // Osservatore 14/12: con il documento già emesso resta una voce in «Da correggere», come per «Annulla tutto».
+  if(order.ts?.number&&order.ts.date)addFix('annullato',`Pronto annullato dopo l’emissione: ${docWords(order.ts.kind).il} ${tsDocName(order.ts)} è in TeamSystem per merce non partita. Se la merce non parte, annull${docWords(order.ts.kind).lo} lì; se rifate il pronto uguale, conferma il numero e chiudi questa voce.`,order);
   detail=`Ordine ${order.customer}: pronto dell’uscita ${n} annullato. Motivo: ${reason}. La merce della pedana torna al suo posto in cella. Giacenza fisica invariata.${order.ts?.number?` ${docWords(order.ts.kind).Il} ${tsDocName(order.ts)} resta ${docWords(order.ts.kind).emesso} in TeamSystem: se la merce non parte, annull${docWords(order.ts.kind).lo} lì.`:''}`;break;
  }
  case 'order.dispatch':{
@@ -2542,10 +2548,10 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   // Documento emesso in TeamSystem: numero e data scritti a mano (source 'xml': ritorno da file, non ancora costruito). Doppioni solo con
   // docIndex e con gli ordini caldi, mai con letture dell'archivio (piano gratuito).
   const invalid='Documenti emessi non validi.';const entries=action.entries as unknown;
-  if(!Array.isArray(entries)||!entries.length||entries.length>200||entries.some(e=>!e||typeof e!=='object'))fail(invalid);
+  if(!Array.isArray(entries)||!entries.length||entries.length>200||entries.some(e=>!e||typeof e!=='object'||((e as {wrongPrevious?:unknown}).wrongPrevious!==undefined&&typeof (e as {wrongPrevious?:unknown}).wrongPrevious!=='boolean')))fail(invalid);
   if(action.source!=='xml'&&action.source!=='mano')fail(invalid);
   const seen=new Set<string>();const lines:string[]=[];
-  for(const e of entries as {ref?:unknown;orderIds?:unknown;kind?:unknown;number?:unknown;date?:unknown}[]){
+  for(const e of entries as {ref?:unknown;orderIds?:unknown;kind?:unknown;number?:unknown;date?:unknown;wrongPrevious?:boolean}[]){
    let orders:Order[]=[];
    if(typeof e.ref==='string'&&e.ref){
     const ref=e.ref;orders=state.orders.filter(o=>activeOrder(o)&&o.ts?.ref===ref);
@@ -2578,7 +2584,12 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
    checkDocNumber(state,kind,day,number,{skipOrders:departed,skipRef:ts.ref,skipIndex:confirm});
    for(const o of orders)o.ts={...o.ts!,kind,number,date:day,issuedAt:now,source:action.source,sig:orderTsSig(o)};
    addDocIndex(state,kind,day,number,today);
-   const replaced=previous&&!confirm?` · sostituisce ${docReference(previous)}, che resta fra i numeri usati`:'';
+   // Il numero sostituito torna libero solo se chi scrive conferma «il numero era sbagliato, in TeamSystem non esiste»
+   // (1280 invece di 128; osservatore 14/12) e nessun altro documento lo usa. Altrimenti era un documento vero e resta fra
+   // i numeri usati, così il doppione è rifiutato (collaudo finale 14/12).
+   const wrong=Boolean(previous&&!confirm&&e.wrongPrevious===true);
+   if(wrong)dropDocIndex(state,previous!.kind,previous!.date,previous!.number);
+   const replaced=previous&&!confirm?` · sostituisce ${docReference(previous)}, ${wrong?'scritto sbagliato: torna libero':'che resta fra i numeri usati'}`:'';
    lines.push(`Documento emesso in TeamSystem: ${docReference({kind,number,date:day})} per ${orders[0].customer} (ordini ${orders.map(o=>shortOrderId(o.id)).join(', ')}) · ${action.source==='xml'?'dal file di TeamSystem':'scritto a mano'}${confirm?' · confermato dopo la correzione':''}${replaced}.`);
   }
   detail=lines.join(' ');break;
@@ -2665,6 +2676,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const order=orderById(action.orderId);const n=action.n;
   const exit=exitDocuments(order,n);if(!exit.length)fail(`Uscita ${String(n)} non trovata in questo ordine.`);
   const raw=(action.doc??{}) as {kind?:unknown;number?:unknown;date?:unknown};
+  if(action.wrongPrevious!==undefined&&typeof action.wrongPrevious!=='boolean')fail('Correzione del documento non valida.');
   const kind=docKindInput(raw.kind);
   if(raw.number===undefined||raw.number===null||String(raw.number).trim()==='')fail('Scrivi il numero che ti ha dato TeamSystem.');
   const number=normalizeDocNumber(raw.number)??fail(DOC_NUMBER_TEXT);
@@ -2676,16 +2688,21 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const oldDoc=exit.find(d=>d.doc)?.doc;
   for(const d of exit){d.reference=reference;d.doc={...doc,...(d.doc?.shared?{shared:true as const}:{})};}
   if(order.documentRef===old)order.documentRef=reference;
-  if(oldDoc?.number)dropDocIndex(state,oldDoc.kind,oldDoc.date,oldDoc.number);
+  // Come ts.issue (collaudo 3, 14/12): il numero di prima torna libero solo con «Il numero era sbagliato, in TeamSystem non
+  // esiste»; senza, era un documento vero e resta fra i numeri usati.
+  const before=oldDoc?.number?{kind:oldDoc.kind,number:oldDoc.number,date:oldDoc.date}:undefined;
+  const replaced=docReplaces(before,kind,number,day);const wrong=replaced&&action.wrongPrevious===true;
+  if(wrong)dropDocIndex(state,before!.kind,before!.date,before!.number);
   addDocIndex(state,kind,day,number,today);
   if(state.docsPending){state.docsPending=state.docsPending.filter(p=>!(p.orderId===order.id&&p.n===n));if(!state.docsPending.length)delete state.docsPending;}
-  detail=`Ordine ${order.customer}, uscita ${n}: documento corretto da «${old}» a «${reference}». Motivo: ${reason}. Responsabile: ${responsible}. Pedane, EPAL e mezzo invariati.`;break;
+  detail=`Ordine ${order.customer}, uscita ${n}: documento corretto da «${old}» a «${reference}»${replaced?`; «${docReference(before!)}» ${wrong?'era scritto sbagliato: torna libero':'resta fra i numeri usati'}`:''}. Motivo: ${reason}. Responsabile: ${responsible}. Pedane, EPAL e mezzo invariati.`;break;
  }
  case 'order.swapLot':{
   // Lotto preso diverso prima della partenza (anche il laboratorio): cambia pronto e prenotazioni, non la giacenza.
   const order=orderById(action.orderId);
   const p=(order.status==='prepared'?order.prepared:undefined)??fail('Il lotto preso diverso si registra sull’ordine pronto, prima della partenza. Dopo la partenza lo corregge l’amministrazione.');
   if(action.fromLotId===action.toLotId)fail('Scegli un lotto diverso da quello scritto.');
+  if(action.restSame!==undefined&&typeof action.restSame!=='boolean')fail('Lotto preso diverso non valido.');
   const from=lotById(action.fromLotId);const unit=productOf(from).unit;
   const ready=p.lines.find(l=>l.lotId===from.id&&l.quantity>0)??fail(`Il lotto ${from.code} non è nel pronto di questo ordine.`);
   const quantity=number(action.quantity,'Quantità',1);
@@ -2700,10 +2717,14 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   release(to,quantity-Math.max(0,free(to)));
   const fromLine=order.lines.find(l=>l.lotId===from.id)!;fromLine.quantity-=quantity;if(!fromLine.quantity)order.lines=order.lines.filter(l=>l!==fromLine);
   if(mine)mine.quantity+=quantity;else order.lines.push({lotId:to.id,quantity,shipped:0});
-  ready.quantity-=quantity;ready.open-=quantity;if(!ready.open)p.lines=p.lines.filter(l=>l!==ready);
+  // Riga spuntata «ha preso un altro lotto» cambiata solo in parte: il segno resta finché non si dice che il resto è davvero
+  // del lotto scritto (restSame) o non si cambia anche il resto (collaudo 3, 14/12).
+  const wasMarked=ready.altLot===true;
+  ready.quantity-=quantity;ready.open-=quantity;if(!ready.quantity||action.restSame===true)delete ready.altLot;if(!ready.open)p.lines=p.lines.filter(l=>l!==ready);
+  const rest=wasMarked&&ready.quantity>0?(ready.altLot?` Il resto del lotto ${from.code} (${ready.quantity} ${unit}) resta da confermare: registra anche quello.`:` Il resto (${ready.quantity} ${unit}) è davvero del lotto ${from.code}.`):'';
   const toReady=p.lines.find(l=>l.lotId===to.id);if(toReady){toReady.quantity+=quantity;toReady.open+=quantity;}else p.lines.push({lotId:to.id,quantity,open:quantity});
   logOrder(order,from,-quantity);logOrder(order,to,quantity);
-  detail=`Ordine ${order.customer}: lotto preso diverso nel pronto dell’uscita ${p.n}: ${productOf(to).code} lotto ${to.code} × ${quantity} al posto del lotto ${from.code}. Motivo: ${reason}. Giacenza fisica invariata.${order.ts?.number?' Il documento in TeamSystem va corretto: avvisa l’amministrazione.':''}`;break;
+  detail=`Ordine ${order.customer}: lotto preso diverso nel pronto dell’uscita ${p.n}: ${productOf(to).code} lotto ${to.code} × ${quantity} al posto del lotto ${from.code}. Motivo: ${reason}. Giacenza fisica invariata.${order.ts?.number?' Il documento in TeamSystem va corretto: avvisa l’amministrazione.':''}${rest}`;break;
  }
  case 'order.fixShippedLot':{
   // Lotto partito diverso, dopo la partenza (solo amministrazione): due movimenti 'dispatch', così il richiamo dice il lotto vero.
@@ -3192,6 +3213,15 @@ export function normalizeDocNumber(raw:unknown):string|null{
 }
 /** Serie e anno dei doppioni: 'D|2026' per i DDT, 'F|2026' per le fatture accompagnatorie. */
 export function docSeriesKey(kind:DocKind,day:string):string{return `${kind==='DDT'?'D':'F'}|${day.slice(0,4)}`;}
+/**
+ * Il documento scritto (tipo, numero, data) sostituisce quello salvato? Sì se cambia il numero, il tipo o l'anno: è la
+ * stessa regola di ts.issue (un altro giorno dello stesso anno è una conferma). Data vuota: contano numero e tipo. Serve per
+ * mostrare «Il numero era sbagliato, in TeamSystem non esiste» anche quando cambia solo il tipo (collaudo 3, 14/12).
+ */
+export function docReplaces(previous:{kind:DocKind;number:string;date:string}|undefined,kind:DocKind,number:string,day:string):boolean{
+ const num=normalizeDocNumber(number);if(!previous||!num)return false;
+ return num!==previous.number||(Boolean(day)&&docSeriesKey(kind,day)!==docSeriesKey(previous.kind,previous.date))||(!day&&kind!==previous.kind);
+}
 /** «DDT 128 del 11/12/2026», «Fattura accompagnatoria 45 del 11/12/2026». */
 export function docReference(doc:{kind:DocKind;number:string;date:string}):string{return `${DOC_KIND_NAMES[doc.kind]} ${doc.number} del ${doc.date.split('-').reverse().join('/')}`;}
 /** Riferimento unico di un'uscita senza numero: «DDT da numerare · ordine 90B910BE · uscita 2». */

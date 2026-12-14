@@ -6,14 +6,14 @@
  * - 'copia': il valore del gestionale con «Copia»;
  * - 'controlla': sfondo grigio e il nostro valore per confronto (TeamSystem lo riempie dal codice cliente), spiegato una
  *   volta sola nel titolo della sezione;
- * - 'fisso': il valore che TeamSystem mette già (Sez. 0, C.t. 1), con «Copia»;
+ * - 'fisso': il valore che TeamSystem mette già (Sez. 0, Num. 0, Dep. 0, C.t. 1), da guardare e basta, senza «Copia»;
  * - 'teamsystem': solo l'aiuto, mai un valore del gestionale; pagamento, banca, listino… in una riga sola;
  * - 'lascia': in breve, sotto «Non serve toccarli».
  * Le mancanze (lib/ts-mancanze.ts) sono pulsanti che portano dove si sistemano; nessuna disattiva «Copia».
  */
 import { useEffect, useState } from 'react';
 import { ArrowRight, Check, CircleAlert, ClipboardCopy } from 'lucide-react';
-import type { BollaDraft, BollaRow } from '../lib/bolla';
+import type { BollaDraft } from '../lib/bolla';
 import { copiaSezione, schedaSezioni, type SchedaCampo, type SchedaSezione } from '../lib/ts-scheda';
 import type { Dove, Mancanza } from '../lib/ts-mancanze';
 import { TS_PROPONE } from '../lib/ts-scheda-ordine';
@@ -66,7 +66,9 @@ function CampoRow({ c, prefix, proposta, fix }: { c: SchedaCampo; prefix: string
   const key = c.voce === 'codiceCliente';
   const manca = c.valore ? undefined : mancanzaDi(c.voce, fix.mancanze);
   const canGo = manca && fix.onFix && (fix.canFix?.(manca.dove) ?? true);
-  const copy = c.fonte !== 'teamsystem' && c.valore;
+  // «Copia» solo sui valori del gestionale: i campi che TeamSystem riempie o ha già (anagrafica, Sez., Num., Dep., C.t.)
+  // si guardano e basta (osservatore, 14/12).
+  const copy = c.fonte === 'copia' && c.valore;
   return <div className={`ts-row ts-row-${c.fonte}${key ? ' ts-row-key' : ''}`}>
     <div className="ts-row-name">
       <span className="ts-row-campo">{c.campo}</span>
@@ -85,34 +87,33 @@ function CampoRow({ c, prefix, proposta, fix }: { c: SchedaCampo; prefix: string
   </div>;
 }
 
-/** Valore da copiare di una cella delle righe: per la quantità solo il numero (in TeamSystem l'unità c'è già). */
-function cellCopy(r: BollaRow, voce: string, value: string): string {
-  return voce === 'quantita' ? String(r.unit === 'CRT' ? r.quantity : r.cartons) : value;
-}
-
 /** Nome del campo dentro una frase: minuscolo, ma le sigle restano maiuscole («TMC», «IVA»). */
 const labelOf = (campo: string) => campo === campo.toUpperCase() ? campo : campo.toLowerCase();
 
-function RigheTable({ s, rows }: { s: SchedaSezione; rows: BollaRow[] }) {
+/** Testo sotto le righe quando il pronto è confermato: solo allora lotti e quantità sono quelli caricati. */
+export const TS_RIGHE_CONFERMATE = 'Lotti e quantità sono quelli confermati dal magazzino con «Segna pronto».';
+/** Al posto di TS_RIGHE_CONFERMATE finché una riga spuntata «ha preso un altro lotto» non ha il cambio registrato (collaudo 14/12). */
+export const TS_RIGHE_LOTTO_DA_CAMBIARE = 'Manca il lotto preso davvero: nelle righe segnate c’è ancora il lotto proposto, non quello caricato. Prima registra «Lotto preso diverso», poi copia.';
+
+/** Righe: tabella sopra i 600 px, una piccola scheda per riga sotto (ogni cella porta il nome della colonna). */
+function RigheTable({ s, daCambiare }: { s: SchedaSezione; daCambiare: Set<string> }) {
   const helps = s.campi.filter(c => c.fonte === 'teamsystem' && c.aiuto);
+  const cols = s.campi.map((c, k) => [c, k] as const).filter(([c]) => c.fonte === 'copia').map(([, k]) => k);
   return <>
     <div className="table-scroll"><table className="data-table ts-rows">
       <thead><tr><th className="num">N.</th>{s.campi.map(c => <th key={c.voce} className={c.voce === 'quantita' ? 'num' : undefined}>{c.campo}</th>)}<th><span className="sr-only">Copia la riga</span></th></tr></thead>
-      <tbody>{(s.righe ?? []).map((r, i) => {
-        const row = rows.find(x => x.lotId === r.lotId)!;
-        const copy = s.campi.flatMap((c, k) => c.fonte === 'copia' ? [r.valori[k]] : []);
-        return <tr key={r.lotId}>
-          <td className="num">{i + 1}</td>
-          {s.campi.map((c, k) => { const v = r.valori[k]; return <td key={c.voce} className={`ts-col-${c.voce}${c.voce === 'quantita' ? ' num' : ''}`}>
-            {c.fonte === 'teamsystem'
-              ? <span className="ts-auto-cell">da TeamSystem</span>
-              : <span className="ts-cell">{v || '—'}{c.voce !== 'descrizione' && v && row ? <CopyButton text={cellCopy(row, c.voce, v)} label={`${labelOf(c.campo)}, riga ${i + 1}`} className="ts-copy-icon" iconOnly/> : null}</span>}
-          </td>; })}
-          <td><CopyButton text={copy.join('\t')} label={`riga ${i + 1}`}>Copia la riga</CopyButton></td>
-        </tr>;
-      })}</tbody>
+      <tbody>{(s.righe ?? []).map((r, i) => <tr key={r.lotId} className={daCambiare.has(r.lotId) ? 'ts-row-dacambiare' : undefined}>
+        <td className="num ts-col-n" data-label="Riga">{i + 1}</td>
+        {s.campi.map((c, k) => { const v = r.valori[k]; return <td key={c.voce} className={`ts-col-${c.voce}${c.voce === 'quantita' ? ' num' : ''}`} data-label={c.campo}>
+          {c.fonte === 'teamsystem'
+            ? <span className="ts-auto-cell">da TeamSystem</span>
+            : <span className="ts-cell">{v || '—'}{c.voce !== 'descrizione' && r.copie[k] ? <CopyButton text={r.copie[k]} label={`${labelOf(c.campo)}, riga ${i + 1}`} className="ts-copy-icon" iconOnly/> : null}{c.voce === 'lotto' && daCambiare.has(r.lotId) ? <span className="ts-tag ts-tag-warn">da cambiare</span> : null}</span>}
+        </td>; })}
+        <td className="ts-col-copia"><CopyButton text={cols.map(k => r.copie[k]).join('\t')} label={`riga ${i + 1}`}>Copia la riga</CopyButton></td>
+      </tr>)}</tbody>
     </table></div>
-    {helps.length > 0 && <p className="ts-row-help ts-rows-help">{helps.map(c => `${c.campo}: ${c.aiuto}.`).join(' ')}</p>}
+    {daCambiare.size > 0 && <p className="notice amber ts-rows-dacambiare" role="status"><CircleAlert size={17} aria-hidden="true"/>{TS_RIGHE_LOTTO_DA_CAMBIARE}</p>}
+    <p className="ts-row-help ts-rows-help">{daCambiare.size > 0 ? '' : TS_RIGHE_CONFERMATE + ' '}Quantità: «Copia» prende solo il numero, nell’unità dell’articolo (CRT, pz, kg): in TeamSystem controlla che l’unità della riga sia la stessa.{helps.length > 0 ? ' ' + helps.map(c => `${c.campo}: ${c.aiuto}.`).join(' ') : ''}</p>
   </>;
 }
 
@@ -129,6 +130,7 @@ function RowsList({ campi, s, prefix, fix }: { campi: SchedaCampo[]; s: SchedaSe
 export function SchedaView({ draft, idPrefix, mancanze = [], onFix, canFix }: { draft: BollaDraft; idPrefix: string } & Partial<Fix>) {
   const sezioni = schedaSezioni(draft);
   const fix: Fix = { mancanze, onFix, canFix };
+  const daCambiare = new Set(mancanze.flatMap(m => m.dove.kind === 'lottoPreso' ? [m.dove.lotId] : []));
   return <div className="ts-scheda">{sezioni.map(s => {
     const titleId = `${idPrefix}-${s.sezione}`;
     const auto = s.campi.filter(c => c.fonte === 'teamsystem' && c.aiuto === TS_PROPONE);
@@ -142,12 +144,13 @@ export function SchedaView({ draft, idPrefix, mancanze = [], onFix, canFix }: { 
       <header className="ts-sez-head">
         <h3 id={titleId}>{s.titolo}</h3>
         {s.daConfermare && <span className="ts-sez-note">{TS_DA_CONFERMARE_TEXT}</span>}
-        {all && <CopyButton text={all} label={`la sezione ${s.titolo}`} className="button ghost small ts-sez-copy">Copia la sezione</CopyButton>}
+        {/* Solo le righe si copiano tutte insieme (una riga per lotto, colonne separate da Tab): gli altri campi hanno il loro «Copia». */}
+        {s.sezione === 'righe' && all && <CopyButton text={all} label="tutte le righe" className="button ghost small ts-sez-copy">Copia tutte le righe</CopyButton>}
         {(grigi || fissi) && <p className="ts-sez-hint">{[grigi && 'Le righe grigie le riempie TeamSystem dal codice cliente: controlla che corrispondano.', fissi && `${fissi} TeamSystem li mette già così.`].filter(Boolean).join(' ')}</p>}
       </header>
       {auto.length > 0 && <p className="ts-auto">Li riempie TeamSystem dal codice cliente, dai solo un’occhiata: {auto.map(c => c.campo).join(' · ')}</p>}
       {s.sezione === 'righe'
-        ? <RigheTable s={s} rows={draft.rows}/>
+        ? <RigheTable s={s} daCambiare={daCambiare}/>
         : destra.length && sinistra.length
           ? <div className="ts-cols"><RowsList campi={sinistra} s={s} prefix={idPrefix} fix={fix}/><RowsList campi={destra} s={s} prefix={idPrefix} fix={fix}/></div>
           : <RowsList campi={shown} s={s} prefix={idPrefix} fix={fix}/>}

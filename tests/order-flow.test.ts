@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import type { State } from '../lib/domain.ts';
 import { FLOW_STEPS, orderFlow } from '../lib/order-flow.ts';
 import { tsMancanze } from '../lib/ts-mancanze.ts';
+import { farNumberText } from '../lib/ts-flow.ts';
 import { trialVat } from '../lib/trial.ts';
 import { act, base, customer, dispatch, emitted, lastOrder, lotId, newOrder, order, prepare, send, TODAY, vehicleId } from './helpers/carichi-prova.ts';
 
@@ -153,4 +154,30 @@ test('mancanze: senza «codici dei clienti uguali a TeamSystem» lo dice una vol
   const imp = m.filter(x => x.dove.kind === 'impostazioni');
   assert.deepEqual(imp, [{ key: 'impostazioni:tsCustomerCode', testo: 'Manca la conferma che i codici dei clienti sono quelli di TeamSystem', dove: { kind: 'impostazioni', campo: 'tsCustomerCode' } }]);
   assert.equal(new Set(keys(m)).size, m.length, 'nessun doppione');
+});
+
+test('mezzo: con un solo mezzo attivo si propone da solo e non manca; ATP scaduto o senza scadenza è una mancanza (14/12)', () => {
+  let s = complete(base()); s = newOrder(s, '8101', [['261204', 20]]); const a = lastOrder(s);
+  assert.ok(keys(tsMancanze(s, [a])).includes(`mezzo:${a}`), 'con due mezzi attivi e senza piano manca');
+  s = act(s, { type: 'vehicle.active', vehicleId: vehicleId(s, 'Furgone PROVA 2'), active: false });
+  assert.ok(!keys(tsMancanze(s, [a], TODAY)).some(k => k.startsWith('mezzo:') || k.startsWith('atp:')), 'un solo mezzo, ATP valido: niente');
+  // Lo stesso mezzo con l'ATP scaduto (dati di prova scritti nello stato): la mancanza porta al mezzo in Configurazione.
+  const t = structuredClone(s); t.vehicles!.find(v => v.name === 'Furgone PROVA 1')!.atpExpiry = '2026-11';
+  const atp = tsMancanze(t, [a], TODAY).find(x => x.key.startsWith('atp:'))!;
+  assert.equal(atp.testo, 'Manca l’ATP valido del mezzo Furgone PROVA 1: scaduto il 30/11/2026, così non parte');
+  assert.deepEqual(atp.dove, { kind: 'atp', vehicleName: 'Furgone PROVA 1' });
+  delete t.vehicles!.find(v => v.name === 'Furgone PROVA 1')!.atpExpiry;
+  assert.match(tsMancanze(t, [a], TODAY).find(x => x.key.startsWith('atp:'))!.testo, /^Manca la scadenza dell’ATP del mezzo Furgone PROVA 1/);
+  assert.ok(!keys(tsMancanze(t, [a])).some(k => k.startsWith('atp:')), 'senza il giorno di oggi l’ATP non si controlla');
+});
+
+test('numero lontano dall’ultimo dello stesso tipo e anno: avviso oltre 50, niente con il primo numero o per un altro anno', () => {
+  const index = { 'D|2026': ['126', '128'], 'F|2026': ['40'] };
+  assert.equal(farNumberText(index, 'DDT', '2026-12-14', '1280'), 'Attenzione: l’ultimo DDT salvato del 2026 è il 128. Controlla che 1280 sia giusto.');
+  assert.equal(farNumberText(index, 'DDT', '2026-12-14', '129'), '');
+  assert.equal(farNumberText(index, 'DDT', '2026-12-14', '178'), '', '50 di distanza va ancora bene');
+  assert.equal(farNumberText(index, 'FA', '2026-12-14', '9999'), 'Attenzione: l’ultimo numero di fattura salvato del 2026 è il 40. Controlla che 9999 sia giusto.');
+  assert.equal(farNumberText(index, 'DDT', '2027-01-02', '1'), '', 'anno nuovo: si riparte');
+  assert.equal(farNumberText(undefined, 'DDT', '2026-12-14', '500'), '');
+  assert.equal(farNumberText(index, 'DDT', '2026-12-14', 'A/12'), '', 'numeri con lettere: niente confronto');
 });

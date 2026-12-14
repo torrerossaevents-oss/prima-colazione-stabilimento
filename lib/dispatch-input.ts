@@ -11,6 +11,7 @@ import { atpStatus, customerRefText, DOC_KIND_NAMES, docReference, docSeriesKey,
 import { defaultKind, tsState, type TsState } from './ts-flow.ts';
 import { itemsOfOrder, shipmentPalletPlan } from './pallet-config.ts';
 import { palletSummaryText } from './pallet-plan.ts';
+import { orderVehicle } from './day-loads.ts';
 
 /** Il FormData della finestra (o un suo sostituto nelle prove). */
 export type Fields = { get(name: string): unknown };
@@ -99,7 +100,8 @@ export function dispatchPrefill(state: State, order: Order, today: string): Disp
   const count = order.prepared?.pallets ?? pallets.count;
   const counted = order.prepared?.pallets;
   const palletCountText = counted !== undefined && counted !== pallets.count ? `al pronto ne avete ${counted === 1 ? 'contata' : 'contate'} ${n(counted)}` : undefined;
-  const vehicle = order.delivery !== 'ritira' && order.plan?.vehicleId ? (state.vehicles ?? []).find(v => v.id === order.plan!.vehicleId && v.active) : undefined;
+  // Il mezzo del piano; senza piano, l'unico mezzo attivo (Teo, 14/12/2026: un solo camion).
+  const vehicle = orderVehicle(state, order);
   // Fermata: posizione nel giro di quel mezzo quel giorno (fermate diverse degli ordini aperti).
   let stopText = '';
   if (vehicle && order.plan?.stop !== undefined) {
@@ -184,13 +186,16 @@ export function sameDocumentOrders(state: State, order: Order): string[] {
 /** Tipo di documento della finestra «Documento emesso in TeamSystem»: quello già passato, altrimenti quello di base. */
 export function tsIssueKind(state: State, order: Order): DocKind { return order.ts?.kind ?? defaultKind(state, order); }
 
-/** «Documento emesso in TeamSystem» scritto a mano (amministrazione). Campi: kind, number, date. */
+/**
+ * «Documento emesso in TeamSystem» scritto a mano (amministrazione). Campi: kind, number, date e, se sostituisce un numero
+ * già salvato, wrongPrevious = 'si' («Il numero era sbagliato, in TeamSystem non esiste»: solo allora il vecchio torna libero).
+ */
 export function tsIssueAction(fd: Fields, order: Order, state: State): { action: Extract<Action, { type: 'ts.issue' }> } | { error: string } {
   const kind = str(fd, 'kind') === 'FA' ? 'FA' : str(fd, 'kind') === 'DDT' ? 'DDT' : tsIssueKind(state, order);
   const number = str(fd, 'number'); const date = str(fd, 'date');
   if (!number) return { error: 'Scrivi il numero che ti ha dato TeamSystem.' };
   if (!date) return { error: 'Scrivi la data del documento.' };
-  return { action: { type: 'ts.issue', entries: [{ orderIds: sameDocumentOrders(state, order), kind, number, date }], source: 'mano' } };
+  return { action: { type: 'ts.issue', entries: [{ orderIds: sameDocumentOrders(state, order), kind, number, date, ...(str(fd, 'wrongPrevious') === 'si' ? { wrongPrevious: true } : {}) }], source: 'mano' } };
 }
 
 export type FixKind = 'tsissue' | 'docfix' | 'swaplot' | 'fixlot' | 'custref' | 'epalrese' | 'epaladjust' | 'failed';
@@ -198,7 +203,8 @@ export const FIX_KINDS: readonly FixKind[] = ['tsissue', 'docfix', 'swaplot', 'f
 
 /**
  * Finestre della scheda dell'ordine → azione. id = ordine (cliente per le EPAL). Nomi dei campi:
- * docfix: exit, kind, number, date, reason, responsible; swaplot: fromLotId, toLotId, quantity, reason;
+ * docfix: exit, kind, number, date, reason, responsible, wrongPrevious ('si': il numero di prima torna libero);
+ * swaplot: fromLotId, toLotId, quantity, reason, restSame ('si': il resto della riga spuntata è davvero del lotto scritto);
  * fixlot: exit, fromLotId, toLotId, quantity, reason, responsible; custref: refNumber, refDate;
  * epalrese: quantity, note; epaladjust: epalKind ('iniziale' | 'rettifica'), direction ('piu' | 'meno'), quantity, reason, responsible;
  * failed (consegna non riuscita, giro 1): exit, reason, epalBack ('si').
@@ -214,10 +220,10 @@ export function fixAction(kind: FixKind, fd: Fields, id: string, state: State): 
     }
     case 'docfix': {
       const docKind: DocKind = str(fd, 'kind') === 'FA' ? 'FA' : 'DDT';
-      return { action: { type: 'order.docFix', orderId: o!.id, n: Number(str(fd, 'exit')), doc: { kind: docKind, number: str(fd, 'number'), date: str(fd, 'date') }, reason: str(fd, 'reason'), responsible: str(fd, 'responsible') }, message: 'Documento corretto' };
+      return { action: { type: 'order.docFix', orderId: o!.id, n: Number(str(fd, 'exit')), doc: { kind: docKind, number: str(fd, 'number'), date: str(fd, 'date') }, reason: str(fd, 'reason'), responsible: str(fd, 'responsible'), ...(str(fd, 'wrongPrevious') === 'si' ? { wrongPrevious: true } : {}) }, message: 'Documento corretto' };
     }
     case 'swaplot': {
-      return { action: { type: 'order.swapLot', orderId: o!.id, fromLotId: str(fd, 'fromLotId'), toLotId: str(fd, 'toLotId'), quantity: Number(str(fd, 'quantity')), reason: str(fd, 'reason') }, message: 'Lotto preso diverso registrato nel pronto' };
+      return { action: { type: 'order.swapLot', orderId: o!.id, fromLotId: str(fd, 'fromLotId'), toLotId: str(fd, 'toLotId'), quantity: Number(str(fd, 'quantity')), reason: str(fd, 'reason'), ...(str(fd, 'restSame') === 'si' ? { restSame: true } : {}) }, message: 'Lotto preso diverso registrato nel pronto' };
     }
     case 'fixlot': {
       return { action: { type: 'order.fixShippedLot', orderId: o!.id, n: Number(str(fd, 'exit')), fromLotId: str(fd, 'fromLotId'), toLotId: str(fd, 'toLotId'), quantity: Number(str(fd, 'quantity')), reason: str(fd, 'reason'), responsible: str(fd, 'responsible') }, message: 'Lotto partito corretto' };
