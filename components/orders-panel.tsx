@@ -7,12 +7,14 @@
  * «In attesa di produzione», la scelta «Aspetta tutto» e il registro delle assegnazioni e dei rilasci.
  */
 import type { ReactNode } from 'react';
-import { Ban, CalendarDays, Layers3, Check, CircleCheck, ClipboardList, Factory, FileText, MapPin, MoreHorizontal, PackageCheck, Plus, Printer, Search, StickyNote, Truck } from 'lucide-react';
+import { Ban, CalendarDays, ChevronRight, Layers3, Check, CircleCheck, ClipboardList, Factory, FileText, MapPin, MoreHorizontal, PackageCheck, Plus, Printer, Search, StickyNote, TriangleAlert, Truck } from 'lucide-react';
 import { addDays, docReference, nextShipmentNumber, openOrderLines, ORDER_LOG_CAUSES, orderChoicePending, orderDeliveryText, orderSearchText, orderShipments, orderToProduceTotal, orderWaitsProduction, preparedOffPallet, toProduceShown, preparedReasonText, customerRefText, type Action, type Lot, type Order, type Product } from '../lib/domain';
 import { compareClosed, compareOrders } from '../lib/order-head';
 import type { FixKind } from '../lib/dispatch-input';
 import { exitsNotFailed, orderFailed, shipmentViews } from '../lib/shipments';
 import { tsState } from '../lib/ts-flow';
+import { FLOW_STEPS, type FlowStep, type OrderFlow } from '../lib/order-flow';
+import type { Dove, Mancanza } from '../lib/ts-mancanze';
 
 export type OrderFilter = 'open' | 'reserved' | 'prepared' | 'partial' | 'waiting' | 'closed' | 'all';
 /**
@@ -28,7 +30,14 @@ type Common = { today: string; product: (id: string) => Product | undefined; can
   onPallets?: (orderId: string) => void;
   palletsInfo?: (order: Order) => { text: string; count: number; source: 'scelte' | 'automatiche'; stale: boolean };
   /** Finestra «TeamSystem» (solo amministrazione): senza ordini apre tutto, con un ordine lo sceglie in «Da passare». */
-  onTs?: (orderIds?: string[]) => void };
+  onTs?: (orderIds?: string[]) => void;
+  /** Percorso in 6 passi con il prossimo passo (lib/order-flow.ts, calcolato da tsState): striscia e pulsante principale. */
+  flowOf: (order: Order) => OrderFlow;
+  /** Cosa manca per compilare bene il documento in TeamSystem (lib/ts-mancanze.ts): etichetta, non blocca niente. */
+  mancanze?: (order: Order) => Mancanza[];
+  /** Porta dove si sistema la mancanza, con il cursore sul campo; canFix dice se chi guarda può andarci. */
+  onFix?: (dove: Dove) => void;
+  canFix?: (dove: Dove) => boolean };
 const printedText = (iso: string) => new Intl.DateTimeFormat('it-IT', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Rome' }).format(new Date(iso)).replace(', ', ' alle ');
 
 const n = (v: number) => new Intl.NumberFormat('it-IT').format(v);
@@ -48,7 +57,8 @@ function loadText(l: NonNullable<Order['documents'][number]['load']>): string {
 }
 const shortDate = (d: string) => new Intl.DateTimeFormat('it-IT', { weekday: 'short', day: '2-digit', month: 'short', timeZone: 'Europe/Rome' }).format(new Date(d + 'T12:00:00Z'));
 const active = (o: Order) => o.status === 'reserved' || o.status === 'prepared' || o.status === 'partial';
-const stepNames = ['Prenotato', 'Pronto', 'Partito', 'Documento'];
+/** Per chi legge con lo screen reader: lo stato di ogni passo della striscia. */
+const STEP_STATE: Record<FlowStep, string> = { done: 'fatto', current: 'adesso', todo: 'da fare', warn: 'da rifare', stopped: 'fermo' };
 const dayText = (iso: string) => new Intl.DateTimeFormat('it-IT', { day: '2-digit', month: '2-digit', timeZone: 'Europe/Rome' }).format(new Date(iso));
 const timeText = (iso: string) => new Intl.DateTimeFormat('it-IT', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Rome' }).format(new Date(iso));
 
@@ -77,21 +87,33 @@ function due(o: Order, today: string): { label: string; tone: string } {
   return { label: 'Data consigliata ' + shortDate(o.date), tone: 'gray' };
 }
 
-/** Which step is done, current or still to do; the invoice step is optional. */
-function steps(o: Order): ('done' | 'current' | 'todo' | 'stopped')[] {
-  const invoice = o.documents.some(d => !d.quantities?.length);
-  switch (o.status) {
-    case 'reserved': return ['done', 'current', 'todo', 'todo'];
-    case 'prepared': return ['done', 'done', 'current', 'todo'];
-    // Residuo: l'uscita in corso riparte dal pronto (foglio e pronto per l'uscita successiva).
-    case 'partial': return ['done', 'current', 'todo', invoice ? 'done' : 'todo'];
-    case 'dispatched': return ['done', 'done', 'done', invoice ? 'done' : 'current'];
-    default: return ['done', o.lines.some(l => l.shipped > 0) ? 'done' : 'stopped', o.lines.some(l => l.shipped > 0) ? 'done' : 'stopped', 'stopped'];
-  }
+/**
+ * Striscia dei 6 passi (Teo, 14/12/2026: «tutto collegato e bene dirigibile»): Ordine → Pedane → Pronto → TeamSystem →
+ * Numero → Partito. Sotto 600 px diventa «Passo 4 di 6 · TeamSystem» con una barra a 6 tacche (stessi dati).
+ */
+function FlowStrip({ flow, label }: { flow: OrderFlow; label: string }) {
+  const warn = flow.steps.some(s => s === 'warn');
+  const now = flow.current >= 0 ? `Passo ${flow.current + 1} di ${FLOW_STEPS.length} · ${FLOW_STEPS[flow.current]}${warn ? ' · pedane da rifare' : ''}` : flow.label;
+  return <div className="oc-flow">
+    <ol className="oc-steps oc-flow-steps" aria-label={label}>{FLOW_STEPS.map((name, i) => { const s = flow.steps[i]; return <li key={name} className={s} aria-current={s === 'current' ? 'step' : undefined}>
+      <span className="oc-step-dot" aria-hidden="true">{s === 'done' ? <Check size={13}/> : s === 'stopped' ? <Ban size={12}/> : s === 'warn' ? <TriangleAlert size={12}/> : i + 1}</span>
+      <span>{name}<span className="sr-only">: {STEP_STATE[s]}</span></span></li>; })}</ol>
+    <div className="oc-flow-now"><p>{now}</p><span className="oc-flow-bar" aria-hidden="true">{flow.steps.map((s, i) => <span key={i} className={s}/>)}</span></div>
+  </div>;
 }
 
-export function OrderCard({ order: o, lots, today, product, can, disabled, onPrepare, onOpen, onPickSheet, onSign, printed, superseded, onWaitAll, onPallets, palletsInfo, onTs }: Common & { order: Order; lots: (id: string) => Lot | undefined }) {
-  const d = due(o, today); const state = steps(o); const ts = tsState(o); const chip = tsChip(o);
+/** «Manca qualcosa (n)»: chiuso di base; ogni riga porta con un clic dove si sistema. Non blocca niente. */
+function MissingList({ items, onFix, canFix }: { items: Mancanza[]; onFix?: (dove: Dove) => void; canFix?: (dove: Dove) => boolean }) {
+  return <details className="oc-missing">
+    <summary><span className="chip amber">Manca qualcosa ({items.length})</span><span className="oc-missing-hint">Non blocca niente. Un clic porta dove si sistema.</span></summary>
+    <ul>{items.map(m => <li key={m.key}>{onFix && (canFix?.(m.dove) ?? true)
+      ? <button type="button" className="oc-missing-fix" onClick={() => onFix(m.dove)}><span>{m.testo}</span><ChevronRight size={16} aria-hidden="true"/></button>
+      : <span className="oc-missing-text">{m.testo}</span>}</li>)}</ul>
+  </details>;
+}
+
+export function OrderCard({ order: o, lots, today, product, can, disabled, onPrepare, onOpen, onPickSheet, onSign, printed, superseded, onWaitAll, onPallets, palletsInfo, onTs, flowOf, mancanze, onFix, canFix }: Common & { order: Order; lots: (id: string) => Lot | undefined }) {
+  const d = due(o, today); const flow = flowOf(o); const ts = tsState(o); const chip = tsChip(o);
   // Passo 2: richiesti = righe con lotto + «da produrre» (senza lotto, non prenotato).
   const toProduce = orderToProduceTotal(o); const waiting = orderWaitsProduction(o);
   const requested = o.lines.reduce((t, l) => t + l.quantity, 0) + toProduce; const shipped = o.lines.reduce((t, l) => t + l.shipped, 0);
@@ -112,24 +134,45 @@ export function OrderCard({ order: o, lots, today, product, can, disabled, onPre
   const sheet = printed?.(o.id);
   const pallets = isOpen ? palletsInfo?.(o) : undefined;
   const nothingToPrepare = !openOrderLines(o).length;
-  const prepareButton = can('order.prepare') && !nothingToPrepare ? <button className="button primary" disabled={disabled} onClick={() => onPrepare(o.id)}><Check size={16}/>Segna pronto</button> : undefined;
-  const next: { text: string; action?: ReactNode } = (() => {
-    if (waiting) return { text: `In attesa di produzione: la merce valida che entra (lavorazione chiusa, entrata, inventario, sblocco) va a questo ordine da sola, prima agli ordini con la data consigliata più vicina.${o.waitAll ? ' Il cliente aspetta tutto: il foglio si stampa quando c’è tutto.' : ''}`, action: o.waitAll && !nothingToPrepare ? prepareButton : undefined };
-    if (o.status === 'reserved') return { text: 'Prepara la merce del foglio e segna pronto con le quantità vere. La giacenza fisica non cambia.', action: prepareButton };
+  const missing = isOpen ? mancanze?.(o) ?? [] : [];
+  // Un solo pulsante principale per scheda (Teo, 14/12/2026): azione ed etichetta da orderFlow, gli altri sono secondari.
+  const primaryButton: ReactNode = (() => {
+    const button = (icon: ReactNode, run: () => void) => <button className="button primary" disabled={disabled} onClick={run}>{icon}{flow.label}</button>;
+    switch (flow.primary) {
+      case 'prepare': return can('order.prepare') && !nothingToPrepare ? button(<Check size={16}/>, () => onPrepare(o.id)) : undefined;
+      case 'pallets': return onPallets && can('order.pallets') ? button(<Layers3 size={16}/>, () => onPallets(o.id)) : undefined;
+      case 'ts': return onTs ? button(<FileText size={16}/>, () => onTs([o.id])) : undefined;
+      // Numero scritto a mano: stessa finestra «Documento emesso in TeamSystem» di «Altro» (tipo proposto: FA per chi ritira, DDT per la consegna).
+      case 'tsNumber': return can('ts.issue') ? button(<FileText size={16}/>, () => onOpen('tsissue', o.id)) : undefined;
+      // Carichi 7/9: la partenza solo con il documento emesso in TeamSystem (le correzioni di un'uscita restano possibili).
+      case 'dispatch': return can('order.dispatch') ? button(<Truck size={16}/>, () => onOpen('dispatch', o.id)) : undefined;
+      default: return undefined;
+    }
+  })();
+  // «Aspetta tutto» con una parte già pronta da preparare: si può segnare pronto lo stesso (pulsante secondario).
+  const prepareAnyway = waiting && o.waitAll && !nothingToPrepare && can('order.prepare') ? <button className="button secondary" disabled={disabled} onClick={() => onPrepare(o.id)}><Check size={16}/>Segna pronto</button> : undefined;
+  const invoiced = o.documents.some(doc => !doc.quantities?.length);
+  const next: string = (() => {
+    if (waiting) return `In attesa di produzione: la merce valida che entra (lavorazione chiusa, entrata, inventario, sblocco) va a questo ordine da sola, prima agli ordini con la data consigliata più vicina.${o.waitAll ? ' Il cliente aspetta tutto: il foglio si stampa quando c’è tutto.' : ''}`;
+    if (flow.primary === 'pallets') return 'Le pedane scelte non valgono più: rifalle, poi segna pronto. La giacenza fisica non cambia.';
+    if (o.status === 'reserved') return 'Prepara la merce del foglio e segna pronto con le quantità vere. La giacenza fisica non cambia.';
     if (o.status === 'prepared') {
       const held = toProduce ? ' Ordine pronto: finché non parte, la merce che arriva non va a questo ordine. Dopo la partenza il residuo prende la merce libera.' : '';
-      // Carichi 7/9: la partenza solo con il documento emesso in TeamSystem (le correzioni di un'uscita restano possibili).
-      if (ts === 'emesso') return { text: `Quando la merce è uscita davvero, registra la partenza: il documento è già scritto, scarica il magazzino.${held}`, action: can('order.dispatch') ? <button className="button primary" disabled={disabled} onClick={() => onOpen('dispatch', o.id)}><Truck size={16}/>Registra la partenza</button> : undefined };
-      return { text: `${ts === 'da-rifare' ? 'Il pronto è cambiato dopo il documento: l’amministrazione lo corregge in TeamSystem e lo conferma, poi si registra la partenza.' : 'In attesa del documento di TeamSystem: l’amministrazione lo emette e ne registra numero e data, poi si registra la partenza.'}${held}` };
+      if (ts === 'emesso') return `Quando la merce è uscita davvero, registra la partenza: il documento è già scritto, scarica il magazzino.${held}`;
+      // Chi non è dell'amministrazione non ha il pulsante: il testo dice chi fa cosa, senza ordini che non può eseguire.
+      if (!primaryButton) return `${ts === 'da-rifare' ? 'Il pronto è cambiato dopo il documento: l’amministrazione lo corregge in TeamSystem e lo conferma.' : 'In attesa del documento di TeamSystem: l’amministrazione lo emette e ne registra numero e data.'} Poi si registra la partenza.${held}`;
+      if (flow.primary === 'tsNumber') return `${ts === 'da-rifare' ? 'Il pronto è cambiato dopo il documento: correggilo in TeamSystem e conferma qui tipo, numero e data.' : 'Il documento è in TeamSystem: salva qui tipo, numero e data che ti dà TeamSystem.'} Poi si registra la partenza.${held}`;
+      return `${ts === 'da-rifare' ? 'Il pronto è cambiato dopo il passaggio a TeamSystem: apri la scheda e ricopia i dati.' : 'In attesa del documento di TeamSystem: apri la scheda, copia i dati nel DDT o nella fattura accompagnatoria, poi salva qui il numero.'} Solo dopo la merce parte.${held}`;
     }
-    if (o.status === 'partial') return { text: `Partiti ${n(shipped)} su ${n(requested)}. Stampa il foglio del residuo (USCITA ${exitN}), poi segna pronto.`, action: prepareButton };
-    if (o.status === 'dispatched' && orderFailed(o)) return { text: 'Consegna non riuscita: la merce è tornata in quarantena, bloccata. L’amministrazione fa la nota di credito o annulla il documento in TeamSystem.' };
-    if (o.status === 'dispatched') return { text: state[3] === 'done' ? 'Ordine completato e documentato.' : 'Ordine consegnato. Se vuoi, collega la fattura: non scarica di nuovo la merce.' };
-    return { text: anyShipped ? 'Residuo annullato: le quantità partite restano nello storico.' : 'Ordine annullato: la merce prenotata è tornata disponibile.' };
+    if (o.status === 'partial') return `Partiti ${n(shipped)} su ${n(requested)}. Stampa il foglio del residuo (USCITA ${exitN}), poi segna pronto.`;
+    if (o.status === 'dispatched' && orderFailed(o)) return 'Consegna non riuscita: la merce è tornata in quarantena, bloccata. L’amministrazione fa la nota di credito o annulla il documento in TeamSystem.';
+    if (o.status === 'dispatched') return invoiced ? 'Ordine completato e documentato.' : 'Ordine consegnato. Se vuoi, collega la fattura: non scarica di nuovo la merce.';
+    return anyShipped ? 'Residuo annullato: le quantità partite restano nello storico.' : 'Ordine annullato: la merce prenotata è tornata disponibile.';
   })();
   // Carichi 7/9: «Altro» della scheda, solo le voci permesse a chi guarda.
   const more: [FixKind, string, string][] = [];
-  if (o.status === 'prepared' && can('ts.issue')) more.push(['tsissue', 'Documento emesso in TeamSystem', o.id]);
+  // Con «Salva il numero» come pulsante principale la stessa voce in «Altro» sarebbe un doppione.
+  if (o.status === 'prepared' && can('ts.issue') && flow.primary !== 'tsNumber') more.push(['tsissue', 'Documento emesso in TeamSystem', o.id]);
   if (o.status === 'prepared' && can('order.swapLot')) more.push(['swaplot', 'Lotto preso diverso', o.id]);
   if (shipments.length && can('order.docFix')) more.push(['docfix', 'Correggi documento', o.id]);
   if (shipments.length && can('order.fixShippedLot')) more.push(['fixlot', 'Lotto partito diverso', o.id]);
@@ -145,7 +188,8 @@ export function OrderCard({ order: o, lots, today, product, can, disabled, onPre
     </header>
     {exitN > 1 && isOpen && <p className="oc-exit">Uscita {exitN}</p>}
     {(chip || o.customerRef) && <p className="oc-ts">{chip && <span className={'chip ' + chip.tone}>{chip.text}</span>}{o.customerRef && <span>Rif. vs. ordine {customerRefText(o.customerRef)}</span>}</p>}
-    <ol className="oc-steps" aria-label={exitN > 1 && isOpen ? `Passaggi dell’uscita ${exitN}` : 'Passaggi dell’ordine'}>{stepNames.map((name, i) => <li key={name} className={state[i]} aria-current={state[i] === 'current' ? 'step' : undefined}><span className="oc-step-dot" aria-hidden="true">{state[i] === 'done' ? <Check size={13}/> : state[i] === 'stopped' ? <Ban size={12}/> : i + 1}</span><span>{name}{i === 3 ? <small> (fattura, facoltativo)</small> : null}</span></li>)}</ol>
+    <FlowStrip flow={flow} label={exitN > 1 && isOpen ? `Passaggi dell’uscita ${exitN}` : 'Passaggi dell’ordine'}/>
+    {missing.length > 0 && <MissingList items={missing} onFix={onFix} canFix={canFix}/>}
     <div className="table-scroll"><table className="data-table oc-lines">
       <thead><tr><th>Articolo</th><th>Lotto</th><th className="num">Richiesto</th><th className="num">Partito</th><th className="num">Da consegnare</th></tr></thead>
       <tbody>{o.lines.map(l => { const lot = lots(l.lotId); const p = product(lot?.productId ?? ''); const rest = isOpen ? l.quantity - l.shipped : 0; return <tr key={l.lotId}>
@@ -188,13 +232,13 @@ export function OrderCard({ order: o, lots, today, product, can, disabled, onPre
     <footer className="oc-foot">
       {isOpen && sheet && sheet.n === exitN && <p className="oc-printed">Foglio USCITA {sheet.n} mandato in stampa il {printedText(sheet.at)}</p>}
       {isOpen && o.status !== 'prepared' && superseded?.(o.id) && <p className="oc-printed oc-superseded">Foglio superato: ristampa. Le righe sono cambiate dopo la stampa (merce assegnata o tornata da produrre).</p>}
-      <p className="oc-next"><span className="oc-next-label">Prossimo passo</span>{next.text}{!next.action && isOpen && !waiting && <span className="oc-wait"> In attesa dell’amministrazione.</span>}</p>
+      <p className="oc-next"><span className="oc-next-label">Prossimo passo</span>{next}{!primaryButton && isOpen && flow.primary !== 'none' && <span className="oc-wait"> In attesa dell’amministrazione.</span>}</p>
       <div className="oc-actions">
-        {next.action}
-        {o.status === 'prepared' && onTs && (tsState(o) === 'nessuno' || (tsState(o) === 'da-rifare' && !o.ts?.number)) && <button className="button secondary" disabled={disabled} onClick={() => onTs([o.id])}><FileText size={16}/>Passa a TeamSystem</button>}
+        {primaryButton}
+        {prepareAnyway}
         {o.status === 'prepared' && can('order.unprepare') && <button className="button secondary" disabled={disabled} onClick={() => onOpen('unprepare', o.id)}>Annulla pronto</button>}
         {isOpen && !nothingToPrepare && onPickSheet && <button className="button secondary" onClick={() => onPickSheet(o.id)}><Printer size={16}/>Foglio di preparazione</button>}
-        {isOpen && onPallets && can('order.pallets') && <button className="button secondary" disabled={disabled} onClick={() => onPallets(o.id)}><Layers3 size={16}/>Pedane</button>}
+        {isOpen && onPallets && can('order.pallets') && flow.primary !== 'pallets' && <button className="button secondary" disabled={disabled} onClick={() => onPallets(o.id)}><Layers3 size={16}/>Pedane</button>}
         {isOpen && !nothingToPrepare && onSign && <button className="button secondary" onClick={() => onSign(o.id)}><StickyNote size={16}/>Stampa cartello ordine</button>}
         {anyShipped && can('order.document') && <button className="button secondary" disabled={disabled} onClick={() => onOpen('document', o.id)}><FileText size={16}/>Collega documento</button>}
         {o.status === 'prepared' && ts !== 'emesso' && shipments.length > 0 && can('order.dispatch') && <button className="button secondary" disabled={disabled} onClick={() => onOpen('dispatch', o.id, 'correzione')}><Truck size={16}/>Correggi un’uscita</button>}
@@ -241,7 +285,7 @@ export default function OrdersPanel(props: Common & { orders: Order[]; lots: (id
       <div className="order-list">{list.map(card)}</div>
     </section>) : <section className="panel"><div className="empty-state"><div className="empty-icon"><Truck size={27}/></div><h3>{orders.length ? 'Nessun ordine in questa fase' : onNew ? 'Registra il primo ordine' : 'Nessun ordine da preparare'}</h3><p>{orders.length ? (words ? 'Nessun ordine corrisponde alla ricerca.' : 'Scegli un’altra fase qui sopra.') : onNew ? 'Prenota la merce per un cliente, preparala e registra la partenza con il DDT. Puoi gestire anche consegne parziali.' : 'Gli ordini inseriti dall’amministrazione compariranno qui, pronti da preparare e far partire.'}</p>{!orders.length && onNew && <button className="button primary" disabled={props.disabled} onClick={onNew}><Plus size={17}/>Nuovo ordine</button>}</div></section>}
     {archived}
-    <div className="notice blue" style={{ marginTop: 16 }}><FileText size={20}/><div><b>Come funziona</b><p>1. La prenotazione tiene da parte la merce: il magazzino non cambia. 2. «Segna pronto» quando è preparata. 3. La partenza con il documento (FT o DDT) scarica il magazzino. 4. Collegare la fattura non scarica di nuovo. Ogni uscita ha il suo foglio e il suo pronto; se il cliente non vuole il resto, prima la partenza e poi «Annulla il residuo». La parte che manca resta «da produrre»: la merce valida che entra va agli ordini da sola, mai a quelli pronti.</p></div></div>
+    <div className="notice blue" style={{ marginTop: 16 }}><FileText size={20}/><div><b>Come funziona</b><p>Ogni ordine fa sei passi: ordine, pedane, pronto, scheda TeamSystem, numero del documento, partenza. La prenotazione tiene da parte la merce: il magazzino non cambia. «Segna pronto» quando è preparata. Con la scheda si copiano i dati in TeamSystem; la merce parte e il magazzino scende solo dopo aver salvato il numero del documento (DDT o fattura accompagnatoria). Collegare la fattura dopo non scarica di nuovo. Ogni uscita ha il suo foglio e il suo pronto; se il cliente non vuole il resto, prima la partenza e poi «Annulla il residuo». La parte che manca resta «da produrre»: la merce valida che entra va agli ordini da sola, mai a quelli pronti.</p></div></div>
   </div>;
 }
 
