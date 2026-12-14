@@ -6,8 +6,11 @@
  */
 import { PRICE_LISTS, type LinePrice, type Lot, type Order, type PriceListKey, type State } from './domain.ts';
 
-/** Riga con prezzo: una per riga di lotto, più una per ogni «da produrre» (lotId null). price null = prezzo mancante. */
-export type PricedRow = { productId: string; lotId: string | null; quantity: number; price: LinePrice | null };
+/**
+ * Riga con prezzo: una per riga di lotto, più una per ogni «da produrre» (lotId null). price null = prezzo mancante.
+ * carryId: la riga (o la sua parte) è coperta da un riporto entrato nell'ordine e ne prende il prezzo di origine (PR F).
+ */
+export type PricedRow = { productId: string; lotId: string | null; quantity: number; price: LinePrice | null; carryId?: string };
 /** Articolo di un lotto: lo stato (lots) oppure una funzione, per i lotti che non sono più nello stato (archivio). */
 export type LotProducts = Pick<State, 'lots'> | ((lotId: string) => string | undefined);
 
@@ -17,12 +20,29 @@ function productOfLot(lots: LotProducts): (lotId: string) => string | undefined 
   return lotId => index.get(lotId);
 }
 
-/** Righe dell'ordine con il prezzo del loro articolo, nell'ordine delle righe e poi del «da produrre». */
-export function linePrices(order: Pick<Order, 'lines' | 'toProduce' | 'prices'>, lots: LotProducts): PricedRow[] {
+/**
+ * Righe dell'ordine con il prezzo del loro articolo, nell'ordine delle righe e poi del «da produrre».
+ * Riporti (PR F, F15): la quantità riportata in questo ordine (order.carried, nell'ordine delle voci) copre per prima le
+ * quantità dello stesso articolo, al prezzo dell'ordine di origine (carried.price; senza, quello dell'ordine). Una riga
+ * coperta in parte si divide in due: la parte riportata e il resto al prezzo dell'ordine.
+ */
+export function linePrices(order: Pick<Order, 'lines' | 'toProduce' | 'prices'> & Partial<Pick<Order, 'carried'>>, lots: LotProducts): PricedRow[] {
   const productOf = productOfLot(lots);
   const priceOf = (productId: string | undefined) => (productId ? order.prices?.[productId] ?? null : null);
-  const rows: PricedRow[] = order.lines.map(line => { const productId = productOf(line.lotId); return { productId: productId ?? '', lotId: line.lotId, quantity: line.quantity, price: priceOf(productId) }; });
-  for (const part of order.toProduce ?? []) rows.push({ productId: part.productId, lotId: null, quantity: part.quantity, price: priceOf(part.productId) });
+  const budget = (order.carried ?? []).map(c => ({ ...c, left: c.quantity }));
+  const rows: PricedRow[] = [];
+  const push = (productId: string, lotId: string | null, quantity: number) => {
+    let rest = quantity;
+    for (const c of budget) {
+      if (rest <= 0) break;
+      if (c.productId !== productId || c.left <= 0) continue;
+      const q = Math.min(rest, c.left); c.left -= q; rest -= q;
+      rows.push({ productId, lotId, quantity: q, price: c.price ?? priceOf(productId), carryId: c.carryId });
+    }
+    if (rest > 0 || quantity === 0) rows.push({ productId, lotId, quantity: rest, price: priceOf(productId) });
+  };
+  for (const line of order.lines) push(productOf(line.lotId) ?? '', line.lotId, line.quantity);
+  for (const part of order.toProduce ?? []) push(part.productId, null, part.quantity);
   return rows;
 }
 
@@ -35,7 +55,7 @@ export function netUnit(price: LinePrice): number {
  * Importo di listino dell'ordine in euro, arrotondato al centesimo alla fine (i prezzi hanno 3 decimali), e gli articoli
  * senza prezzo. Sconti particolari del cliente esclusi.
  */
-export function orderAmount(order: Pick<Order, 'lines' | 'toProduce' | 'prices'>, lots: LotProducts): { amount: number; missing: string[] } {
+export function orderAmount(order: Pick<Order, 'lines' | 'toProduce' | 'prices'> & Partial<Pick<Order, 'carried'>>, lots: LotProducts): { amount: number; missing: string[] } {
   let milli = 0; const missing: string[] = [];
   for (const row of linePrices(order, lots)) {
     if (!row.price) { if (row.productId && !missing.includes(row.productId)) missing.push(row.productId); continue; }

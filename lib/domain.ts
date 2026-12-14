@@ -194,7 +194,26 @@ export type Order = { id:string; customer:string; destination:string; customerId
  /** Pedane scelte nel configuratore (Teo, 11/12/2026): per articolo e senza lotto, i lotti li mette il FEFO quando si stampa. Assente = proposta automatica. createdAt: quando è arrivato l'ordine (calendario). */
  customerRef?:CustomerRef;plan?:OrderPlan;pallets?:OrderPallet[];createdAt?:string;
  /** Listino (PR G, 14/12/2026): prezzo congelato per articolo (productId) e data del listino usato, il più vecchio. */
- prices?:Record<string,LinePrice>;priceDate?:string };
+ prices?:Record<string,LinePrice>;priceDate?:string;
+ /**
+  * Riporto al prossimo ordine (PR F, F15): carried = riporti entrati in questo ordine, una voce per riporto (l'origine non
+  * sta sulle righe, che si uniscono e si dividono); carriedOut = parte da produrre tolta da questo ordine e messa da parte.
+  * Solo interni: non vanno mai sul documento.
+  */
+ carried?:OrderCarried[];carriedOut?:OrderCarriedOut[] };
+/**
+ * Riporto in attesa (PR F, F15; fatti fissi di Teo del 14/12): parte da produrre tolta dall'ordine di origine e messa da
+ * parte per il cliente, finché non entra da sola nel suo prossimo ordine. Non è domanda alla produzione finché aspetta.
+ * price: prezzo e sconti di listino dell'ordine di origine, con la data del listino (una nuova importazione non lo cambia).
+ * times: quante volte è stato riportato (1 = la prima). note: per esempio «tornato dall'ordine … annullato».
+ */
+export type Carryover={id:string;customerId:string;productId:string;quantity:number;fromOrderId:string;fromCustomerOrderNo?:string;fromDate:string;times:number;price?:LinePrice;at:string;by?:string;note?:string};
+/** Riporto entrato in un ordine: copia della voce del deposito (carryId = id del riporto). */
+export type OrderCarried={carryId:string;fromOrderId:string;fromCustomerOrderNo?:string;fromDate:string;productId:string;quantity:number;times:number;price?:LinePrice};
+/** Parte tolta dall'ordine e messa da parte (carryId = id del riporto nel deposito). */
+export type OrderCarriedOut={carryId:string;productId:string;quantity:number;at:string;by?:string};
+/** Riporti in attesa al massimo (rifiuto in order.carry; il ritorno da un ordine annullato non si rifiuta mai). */
+export const CARRYOVERS_MAX=500;
 /** Parte di un ordine da produrre: articolo e quantità, senza lotto. */
 /** code e unit: copia di codice e unità dell'articolo, salvata quando l'ordine si chiude con la parte ancora da produrre (annullamento). */
 export type OrderToProduce={productId:string;quantity:number;code?:string;unit?:string};
@@ -438,10 +457,12 @@ export type CarichiSettings={hotOrderDays?:number;requireColdChecks?:true;requir
   * Listino (PR G, 14/12/2026): prezzo verso TeamSystem (spento fino al Test), nomi dei listini 1-8 (dati, mai nel codice),
   * listino dei clienti senza listino (assente = 5), colonne del file del listino ricordate per la prossima importazione.
   */
- tsPriceEnabled?:true;priceListNames?:Partial<Record<PriceListKey,string>>;defaultPriceList?:number;priceImportMap?:Record<string,string>};
+ tsPriceEnabled?:true;priceListNames?:Partial<Record<PriceListKey,string>>;defaultPriceList?:number;priceImportMap?:Record<string,string>;
+ /** Riporto al prossimo ordine (PR F): spento finché le prove finali non sono positive. */
+ carryEnabled?:true};
 /** Solo le chiavi presenti cambiano; null o '' toglie, false spegne. */
 export type CarichiSettingsInput={hotOrderDays?:number|null;requireColdChecks?:boolean|null;requireDocNumber?:boolean|null;epalValueCents?:number|null;fullTraceSince?:string|null;bolseqEnabled?:boolean|null;tsCustomerCode?:boolean|null;transportReason?:string|null;footNotes?:string|null;pickupKind?:DocKind|''|null;
- tsPriceEnabled?:boolean|null;priceListNames?:Partial<Record<PriceListKey,string>>|null;defaultPriceList?:number|null;priceImportMap?:Record<string,string>|null};
+ tsPriceEnabled?:boolean|null;priceListNames?:Partial<Record<PriceListKey,string>>|null;defaultPriceList?:number|null;priceImportMap?:Record<string,string>|null;carryEnabled?:boolean|null};
 export const VEHICLES_MAX=20;
 export const ORDER_PALLETS_MAX=99;
 export const PALLET_ITEMS_MAX=30;
@@ -472,7 +493,9 @@ export type State = {products:Product[];lots:Lot[];orders:Order[];sessions:Sessi
   */
  loadPrints?:LoadPrints;
  /** Listino (PR G): data «aggiornato al» dell'ultima importazione dei prezzi (catalog.prices). */
- priceListUpdatedAt?:string};
+ priceListUpdatedAt?:string;
+ /** Riporti in attesa per cliente (PR F, F15): assente = nessuno. */
+ carryovers?:Carryover[]};
 export type PrintedSheet={at:string;n:number;docs:number;code:string;plan:string};
 export type LoadPrints={plans:Record<string,{code:string;at:string}>;sheets:Record<string,PrintedSheet>};
 /** Promemoria delle stampe nello stato: al massimo 100 piani e 300 schede, i più recenti. */
@@ -507,7 +530,13 @@ export type Action =
  | {type:'customer.update';customerId:string;customer:CustomerInput}
  | {type:'customer.active';customerId:string;active:boolean}
  | {type:'customer.import';file:string;rows:CustomerRowInput[]}
- | {type:'order.create';order:{customer?:string;customerId?:string;delivery?:DeliveryMode;deliveryAddress?:string;deliveryAddressId?:string;destination?:string;date?:string;waitAll?:boolean;customerRef?:{number:string;date?:string};lines:({lotId:string;quantity:number}|{productId:string;quantity:number})[];pallets?:{items:{productId?:string;code?:string;cartons:number}[]}[]}}
+ | {type:'order.create';order:{customer?:string;customerId?:string;delivery?:DeliveryMode;deliveryAddress?:string;deliveryAddressId?:string;destination?:string;date?:string;waitAll?:boolean;customerRef?:{number:string;date?:string};lines:({lotId:string;quantity:number}|{productId:string;quantity:number})[];pallets?:{items:{productId?:string;code?:string;cartons:number}[]}[];
+  /** Riporti (PR F): carryRest = «Parte subito e riporta il resto»; carry = cosa fare di TUTTI i riporti in attesa del cliente. */
+  carryRest?:boolean;carry?:{take:string[];keep:string[];cancel:{id:string;reason:string}[]}}}
+ /** Riporto al prossimo ordine (PR F): parte da produrre messa da parte per il cliente (solo amministrazione). */
+ | {type:'order.carry';orderId:string;productId:string;quantity:number}
+ /** Riporto in attesa annullato, con motivo (solo amministrazione). */
+ | {type:'carryover.cancel';carryoverId:string;reason:string}
  | {type:'order.prepare';orderId:string;lines?:{lotId:string;quantity:number;reason?:PreparedReason;note?:string}[];confirmPartial?:boolean;pallets?:number}
  | {type:'order.waitAll';orderId:string;waitAll:boolean}
  | {type:'order.unprepare';orderId:string;reason:string}
@@ -863,7 +892,7 @@ export function planInventoryImport(state:State,input:unknown,today=todayRome())
 /** History filters: days are Rome calendar days, both ends included. */
 export type AuditGroup='corrections'|'production'|'inventory'|'orders'|'catalog';
 /** Operation prefixes per history tab. «Correzioni» = carton corrections and stock adjustments (also listed in their own tab). */
-export const AUDIT_GROUP_PREFIX:Record<AuditGroup,string[]>={corrections:['production.adjust','lot.adjust','epal.adjust','order.docFix','order.fixShippedLot'],production:['production.'],inventory:['lot.','inventory.'],orders:['order.','customer.','load.','epal.','ts.'],catalog:['product.','settings.','vehicle.','carichi.','catalog.']};
+export const AUDIT_GROUP_PREFIX:Record<AuditGroup,string[]>={corrections:['production.adjust','lot.adjust','epal.adjust','order.docFix','order.fixShippedLot'],production:['production.'],inventory:['lot.','inventory.'],orders:['order.','customer.','load.','epal.','ts.','carryover.'],catalog:['product.','settings.','vehicle.','carichi.','catalog.']};
 export type AuditFilter={from?:string;to?:string;q?:string;group?:AuditGroup};
 export function auditGroupOf(action:string):AuditGroup|undefined{
  return (Object.keys(AUDIT_GROUP_PREFIX) as AuditGroup[]).find(g=>AUDIT_GROUP_PREFIX[g].some(prefix=>action.startsWith(prefix)));
@@ -901,6 +930,11 @@ function price(value:unknown,name:string):number|null{
  return Math.round(scaled)/1000;
 }
 /** Pagina di prima del listino (criterio 7 del giudice listino): manda i tre prezzi con i nomi di prima. */
+/** Riporti (PR F, F15): pagina senza la scelta dei riporti, riporti cambiati nel frattempo, interruttore spento. */
+const CARRY_OLD_PAGE='Pagina non aggiornata: ricarica la pagina (F5). Il cliente ha dei riporti in attesa da sistemare in questo ordine.';
+const CARRY_CHANGED='I riporti del cliente sono cambiati: ricarica la pagina (F5) e scegli di nuovo.';
+const CARRY_OFF='Il riporto al prossimo ordine è spento (Configurazione → Carichi).';
+const CARRY_HAND='Il riporto si fa solo per i clienti dell’anagrafica.';
 const OLD_PRICE_PAGE='Pagina non aggiornata: ricarica la pagina (F5). I prezzi ora stanno nei listini da 1 a 8.';
 /** R9 del giudice listino: a mano si cambia solo il prezzo nell'ordine, quelli del catalogo arrivano dall'importazione. */
 const PRICES_BY_IMPORT='I prezzi, l’IVA e l’unità di misura di TeamSystem si cambiano solo importando il listino, non dalla scheda dell’articolo.';
@@ -998,18 +1032,20 @@ function labelFields(input:ProductInput,previous?:Product):Partial<ProductInput>
  *   un ordine non parte del tutto finché ha un «da produrre», e la merce che lo copre è un lotto ('storico').
  *   Il «da produrre» non accende più inUse.
  */
-export function productLockReason(state:Pick<State,'lots'|'sessions'|'orders'>,product:Pick<Product,'id'|'inUse'>):'storico'|'ordine'|null{
+export function productLockReason(state:Pick<State,'lots'|'sessions'|'orders'>&Partial<Pick<State,'carryovers'>>,product:Pick<Product,'id'|'inUse'>):'storico'|'ordine'|null{
  if(product.inUse||state.lots.some(lot=>lot.productId===product.id)||state.sessions.some(session=>session.productId===product.id))return 'storico';
  // Le righe degli ordini aperti puntano a lotti dello stato operativo: le copre già il controllo dei lotti qui sopra.
- return state.orders.some(order=>activeOrder(order)&&Array.isArray(order.toProduce)&&order.toProduce.some(x=>x?.productId===product.id))?'ordine':null;
+ // Un riporto in attesa (PR F) è un da produrre messo da parte: blocca come quello di un ordine aperto.
+ return state.orders.some(order=>activeOrder(order)&&Array.isArray(order.toProduce)&&order.toProduce.some(x=>x?.productId===product.id))||(Array.isArray(state.carryovers)&&state.carryovers.some(c=>c?.productId===product.id))?'ordine':null;
 }
 export function productReferenced(state:Pick<State,'lots'|'sessions'|'orders'>,product:Pick<Product,'id'|'inUse'>):boolean{return productLockReason(state,product)!==null;}
 function assertProductUpdateAllowed(state:State,previous:Product,next:ProductInput):void{
  const reason=productLockReason(state,previous);
  if(!reason||!(['code','unit','unitsPerBox','kind'] as const).some(key=>previous[key]!==next[key]))return;
  if(reason==='storico')fail(`L’articolo ${previous.code} è già stato usato (lotti, lavorazioni o un «da produrre» registrato prima di questa versione): codice, tipo, unità e confezionamento non possono essere modificati. Puoi aggiornare descrizione, categoria, listini, scorta minima e pedana.`);
- const order=state.orders.find(o=>activeOrder(o)&&(o.toProduce??[]).some(x=>x.productId===previous.id))!;
- fail(`L’articolo ${previous.code} è da produrre nell’ordine aperto di ${order.customer}: codice, tipo, unità e confezionamento restano bloccati finché l’ordine non è annullato; quando la merce viene prodotta restano bloccati per sempre. Puoi aggiornare descrizione, categoria, listini, scorta minima e pedana.`);
+ const order=state.orders.find(o=>activeOrder(o)&&(o.toProduce??[]).some(x=>x.productId===previous.id));
+ if(!order)fail(`L’articolo ${previous.code} è in un riporto in attesa: codice, tipo, unità e confezionamento restano bloccati finché il riporto non entra in un ordine o non viene annullato. Puoi aggiornare descrizione, categoria, listini, scorta minima e pedana.`);
+ fail(`L’articolo ${previous.code} è da produrre nell’ordine aperto di ${order!.customer}: codice, tipo, unità e confezionamento restano bloccati finché l’ordine non è annullato; quando la merce viene prodotta restano bloccati per sempre. Puoi aggiornare descrizione, categoria, listini, scorta minima e pedana.`);
 }
 function date(value:unknown,name:string,allowEmpty=false):string{
  if(allowEmpty&&value==='')return '';
@@ -1165,6 +1201,33 @@ export function checkLinePrice(value:unknown):void{
  for(const key of ['by','reason','at'] as const)if(lp[key]!==undefined&&(typeof lp[key]!=='string'||lp[key]!.length>300))bad();
  if(lp.check!==undefined&&lp.check!==true)bad();
 }
+/** Riporti (PR F, F15): deposito e voci degli ordini, tutti facoltativi; il prezzo con le regole di checkLinePrice. */
+function checkCarryovers(state:State,productIds:Set<string>):void{
+ const bad=()=>fail('Archivio non valido: riporto in attesa.');
+ const day=(d:unknown)=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d);
+ const str=(v:unknown,max=300)=>typeof v==='string'&&v.length>0&&v.length<=max;
+ const opt=(v:unknown,max=300)=>v===undefined||(typeof v==='string'&&v.length<=max);
+ const qty=(v:unknown)=>Number.isSafeInteger(v)&&(v as number)>=1&&(v as number)<=1_000_000_000;
+ const price=(v:unknown)=>{if(v!==undefined)checkLinePrice(v);};
+ if(state.carryovers!==undefined){
+  if(!Array.isArray(state.carryovers)||state.carryovers.length>CARRYOVERS_MAX*2)bad();
+  const ids=new Set<string>();
+  for(const c of state.carryovers){
+   if(!c||typeof c!=='object'||!str(c.id,80)||ids.has(c.id)||!str(c.customerId,80)||!productIds.has(c.productId)||!qty(c.quantity)||!str(c.fromOrderId,80)||!opt(c.fromCustomerOrderNo,80)||!day(c.fromDate)||!qty(c.times)||!str(c.at,40)||!opt(c.by,100)||!opt(c.note))bad();
+   ids.add(c.id);price(c.price);
+  }
+ }
+ for(const order of state.orders){
+  if(order.carried!==undefined){
+   if(!Array.isArray(order.carried)||order.carried.length>350)fail('Archivio non valido: riporti di un ordine.');
+   for(const c of order.carried){if(!c||typeof c!=='object'||!str(c.carryId,80)||!str(c.fromOrderId,80)||!opt(c.fromCustomerOrderNo,80)||!day(c.fromDate)||!str(c.productId,80)||!qty(c.quantity)||!qty(c.times))fail('Archivio non valido: riporti di un ordine.');price(c.price);}
+  }
+  if(order.carriedOut!==undefined){
+   if(!Array.isArray(order.carriedOut)||order.carriedOut.length>350)fail('Archivio non valido: riporti di un ordine.');
+   for(const c of order.carriedOut)if(!c||typeof c!=='object'||!str(c.carryId,80)||!str(c.productId,80)||!qty(c.quantity)||!str(c.at,40)||!opt(c.by,100))fail('Archivio non valido: riporti di un ordine.');
+  }
+ }
+}
 function checkOrderPrices(order:Order):void{
  if(order.priceDate!==undefined&&(typeof order.priceDate!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(order.priceDate)))fail('Archivio non valido: data del listino di un ordine.');
  if(order.prices===undefined)return;
@@ -1225,6 +1288,7 @@ export function validateState(state:State):void{
   }
  }
  checkCarichiData(state);
+ if(state.carryovers!==undefined||state.orders.some(o=>o.carried!==undefined||o.carriedOut!==undefined))checkCarryovers(state,productIds);
  for(const order of state.orders)for(const line of order.lines){if(!lotIds.has(line.lotId))fail('Lotto ordine inesistente.');number(line.quantity,'Quantità richiesta',1);number(line.shipped,'Quantità spedita');if(line.shipped>line.quantity)fail('La quantità spedita supera quella richiesta.');}
  for(const session of state.sessions){number(session.cartons,'Cartoni');if(session.scrapCartons!==undefined&&(number(session.scrapCartons,'Scarti')>session.cartons))fail('Gli scarti superano i cartoni letti.');}
 }
@@ -1629,6 +1693,48 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
  /** Merce prenotata del lotto (righe aperte degli ordini attivi). */
  const reservedOf=(lot:Lot)=>reservations().get(lot.id)??0;
  const toProduceText=(o:Order,withUnit=true)=>orderToProduceText(state.products,o,withUnit);
+ /*
+  * ===== Riporto al prossimo ordine (PR F, F15; fatti fissi di Teo del 14/12/2026) =====
+  * Si riporta solo la parte da produrre (senza lotto né prenotazione) di un ordine senza pronto e senza documenti. Il prezzo
+  * segue la regola di linePrices (lib/order-price.ts): i riporti entrati nell'ordine coprono per primi le sue quantità,
+  * quindi la parte tolta (la coda del da produrre) ha prima il prezzo dell'ordine e poi quello dei riporti entrati.
+  */
+ const carryQtyText=(items:{productId:string;quantity:number}[])=>items.map(x=>{const p=state.products.find(y=>y.id===x.productId);return `${p?.code??'articolo'} ${x.quantity} ${p?.unit??''}`.trim();}).join(', ');
+ const carryDay=(day:string)=>day.split('-').slice(1).reverse().join('/');
+ const carryOut=(order:Order,productId:string,quantity:number):OrderCarriedOut[]=>{
+  const own=order.prices?.[productId];
+  const productLines=order.lines.filter(l=>state.lots.find(x=>x.id===l.lotId)?.productId===productId).reduce((t,l)=>t+l.quantity,0);
+  const part=(order.toProduce??[]).find(x=>x.productId===productId)!;
+  const total=productLines+part.quantity;const from=total-quantity;
+  // Porzioni: [inizio, fine) delle quantità dell'articolo nell'ordine, coperte dai riporti entrati (in ordine).
+  const portions:{quantity:number;price?:LinePrice;times:number}[]=[];let start=0;let covered=0;
+  for(const c of (order.carried??[]).filter(x=>x.productId===productId)){
+   const end=Math.min(start+c.quantity,total);const overlap=Math.max(0,end-Math.max(start,from));
+   if(overlap>0){portions.push({quantity:overlap,price:c.price??own,times:c.times+1});covered+=overlap;}
+   start=end;
+  }
+  if(quantity>covered)portions.unshift({quantity:quantity-covered,price:own,times:1});
+  const merged:typeof portions=[];
+  for(const x of portions){const same=merged.find(y=>y.times===x.times&&JSON.stringify(y.price)===JSON.stringify(x.price));if(same)same.quantity+=x.quantity;else merged.push({...x});}
+  const out:OrderCarriedOut[]=[];const list=state.carryovers??=[];
+  for(const x of merged){
+   const listDate=x.price?.listDate??order.priceDate;
+   const priceOut:LinePrice|undefined=x.price?{...x.price,...(listDate?{listDate}:{}),source:'riporto'}:undefined;
+   const entry:Carryover={id:id(),customerId:order.customerId!,productId,quantity:x.quantity,fromOrderId:order.id,...(order.customerRef?.number?{fromCustomerOrderNo:order.customerRef.number}:{}),fromDate:todayRome(order.createdAt??now),times:x.times,...(priceOut?{price:priceOut}:{}),at:now,...(context.actor?{by:context.actor}:{})};
+   list.push(entry);out.push({carryId:entry.id,productId,quantity:x.quantity,at:now,...(context.actor?{by:context.actor}:{})});
+  }
+  part.quantity-=quantity;
+  if(!part.quantity)order.toProduce=order.toProduce!.filter(x=>x!==part);
+  if(!order.toProduce!.length){delete order.toProduce;delete order.waitAll;}
+  (order.carriedOut??=[]).push(...out);
+  return out;
+ };
+ /** Pedane scelte a mano che dopo il riporto non tornano più: tolte, di nuovo automatiche (lib/pallet-plan.ts). */
+ const palletsAfterCarry=(order:Order):string=>{
+  if(!order.pallets)return '';
+  if(!orderPalletProblems(state,orderPalletNeed(state,order),order.pallets,false).problems.length)return '';
+  delete order.pallets;return ' Pedane da rifare: quelle scelte a mano non tornano più, di nuovo in automatico.';
+ };
  /** Voce di «Da correggere in TeamSystem» (giro 1): resta finché l'amministrazione non la chiude (ts.fixDone). */
  /** Un reso è rientrato in cella libero (giro 2): gli ordini in attesa lo prendono come ogni merce valida che entra. */
  let assignAfterTransfer=false;
@@ -1961,12 +2067,33 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   // Product lines are turned into lot lines by FEFO; explicit lot lines are kept as they are.
   const byProduct=input.lines.filter((l):l is {productId:string;quantity:number}=>'productId' in l&&typeof l.productId==='string');
   if(new Set(byProduct.map(l=>l.productId)).size!==byProduct.length)fail('Ogni prodotto può comparire una sola volta nell’ordine: indica la quantità totale.');
+  // Riporti (PR F, F15): con riporti in attesa del cliente la pagina dice cosa fare di TUTTI (prendi, lascia, annulla);
+  // una pagina di prima non lo dice e si rifiuta, così il riporto non si perde. Quello che si prende si somma prima del FEFO.
+  const waiting=typeof input.customerId==='string'?(state.carryovers??[]).filter(c=>c.customerId===input.customerId):[];
+  const carryIn=input.carry as unknown;let taken:Carryover[]=[];let kept:Carryover[]=[];const dropped:{entry:Carryover;reason:string}[]=[];
+  if(carryIn===undefined||carryIn===null){if(waiting.length)fail(CARRY_OLD_PAGE);}
+  else{
+   const c=carryIn as {take?:unknown;keep?:unknown;cancel?:unknown};
+   if(typeof c!=='object'||!Array.isArray(c.take)||!Array.isArray(c.keep)||!Array.isArray(c.cancel)||(c.cancel as unknown[]).some(x=>!x||typeof x!=='object'))fail(CARRY_CHANGED);
+   const cancel=c.cancel as {id?:unknown;reason?:unknown}[];const ids=[...(c.take as unknown[]),...(c.keep as unknown[]),...cancel.map(x=>x.id)];
+   if(ids.some(x=>typeof x!=='string')||new Set(ids).size!==ids.length||ids.length!==waiting.length||!waiting.every(w=>ids.includes(w.id)))fail(CARRY_CHANGED);
+   const byId=(x:unknown)=>waiting.find(w=>w.id===x)!;
+   taken=(c.take as string[]).map(byId);kept=(c.keep as string[]).map(byId);
+   for(const x of cancel)dropped.push({entry:byId(x.id),reason:text(x.reason,'Motivo dell’annullamento del riporto',300)});
+  }
+  const takenQty=new Map<string,number>();
+  for(const t of taken){state.products.find(p=>p.id===t.productId)??fail('Articolo di un riporto non trovato.');takenQty.set(t.productId,(takenQty.get(t.productId)??0)+t.quantity);}
+  const carryRest=input.carryRest===true;
+  if(carryRest&&input.waitAll===true)fail('Scegli una sola strada: «Aspetta tutto» oppure «Parte subito e riporta il resto».');
+  if(carryRest&&!state.carichi?.carryEnabled)fail(CARRY_OFF);
+  const synthetic=new Set<object>();
+  const linesIn=[...input.lines,...[...takenQty.keys()].filter(p=>!byProduct.some(l=>l.productId===p)).map(productId=>{const line={productId,quantity:0};synthetic.add(line);return line;})];
   // Data consigliata, facoltativa (Teo, 02/12/2026): con la data, i lotti assegnati scadono quel giorno o dopo.
   const suggested=input.date===undefined||input.date===''?undefined:date(input.date,'Data consigliata');
   const fefo:string[]=[];const expanded:{lotId:string;quantity:number}[]=[];const toProduce:OrderToProduce[]=[];const missingText:string[]=[];
-  for(const line of input.lines){
+  for(const line of linesIn){
    if('productId' in line&&typeof line.productId==='string'){
-    const p=state.products.find(x=>x.id===line.productId)??fail('Articolo dell’ordine non trovato.');const quantity=number(line.quantity,'Quantità richiesta',1);
+    const p=state.products.find(x=>x.id===line.productId)??fail('Articolo dell’ordine non trovato.');const quantity=(synthetic.has(line)?0:number(line.quantity,'Quantità richiesta',1))+(takenQty.get(p.id)??0);
     // Passo 2 (D1, Teo 02/12/2026): la parte che manca non blocca l'ordine, diventa «da produrre» senza lotto.
     const plan=allocateFefo(state,p.id,quantity,today,undefined,suggested);
     if(plan.missing){toProduce.push({productId:p.id,quantity:plan.missing});missingText.push(`${p.code} ${plan.missing} ${p.unit}${plan.excludedByDate?` (altri ${plan.excludedByDate} ${p.unit} scadono prima della data consigliata ${suggested!.split('-').reverse().join('/')})`:''}`);}
@@ -1975,11 +2102,11 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   }
   if(new Set(expanded.map(l=>l.lotId)).size!==expanded.length)fail('Ogni lotto può comparire una sola volta nell’ordine.');
   // E1 (Teo, 03/12/2026): con una parte da produrre la scelta è obbligatoria, senza valore proposto.
-  if(toProduce.length&&typeof input.waitAll!=='boolean')fail('Una parte dell’ordine è da produrre: scegli «Parte subito quello che c’è» oppure «Aspetta tutto».');
+  if(toProduce.length&&!carryRest&&typeof input.waitAll!=='boolean')fail('Una parte dell’ordine è da produrre: scegli «Parte subito quello che c’è» oppure «Aspetta tutto».');
   const index=reservations();
   const lines=expanded.map(line=>{const lot=notReturn(lotById(line.lotId));const quantity=number(line.quantity,'Quantità richiesta',1);if(lot.expiry&&lot.expiry<today)fail(`Il lotto ${lot.code} è scaduto.`);if(suggested&&lot.expiry&&lot.expiry<suggested)fail(`Il lotto ${lot.code} scade prima della data consigliata ${suggested.split('-').reverse().join('/')}.`);if(quantity>lotAvailable(lot,index.get(lot.id)??0,today))fail(`Disponibilità insufficiente per il lotto ${lot.code}.`);return {lotId:lot.id,quantity,shipped:0};});
   // Pedane scelte nel configuratore (Teo, 11/12/2026): facoltative, controllate sulle righe nuove e sul da produrre.
-  const pallets=input.pallets===undefined||input.pallets===null?undefined:checkOrderPallets(state,orderPalletNeed(state,{lines,toProduce}),input.pallets);
+  const pallets=input.pallets===undefined||input.pallets===null?undefined:checkOrderPallets(state,orderPalletNeed(state,{lines,toProduce:carryRest?[]:toProduce}),input.pallets);
   // Consegna o ritiro (obbligatorio per gli ordini nuovi). Con «noi» serve l'indirizzo: uno del cliente o scritto a mano.
   // Una pagina di prima della consegna o ritiro manda {customer, destination, date, lines} senza delivery: si rifiuta
   // dicendo di ricaricare (quella finestra non ha i pulsanti). Con delivery «noi», destination vale ancora come
@@ -1994,6 +2121,9 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
    if(!linked.active)fail(`Il cliente ${linked.code} · ${linked.name} è disattivato: riattivalo nella pagina Clienti prima di fare un ordine.`);
   }
   const customerName=linked?linked.name:text(input.customer,'Cliente');
+  if(carryRest&&!linked)fail(CARRY_HAND);
+  if(carryRest&&toProduce.length&&!lines.length)fail('L’ordine resterebbe vuoto: non c’è niente in cella. Scegli «Aspetta tutto».');
+  if(carryRest&&toProduce.length&&(state.carryovers?.length??0)>=CARRYOVERS_MAX)fail(`Al massimo ${CARRYOVERS_MAX} riporti in attesa: annulla quelli che non servono più.`);
   let deliveryAddress:string|undefined;let deliveryAddressId:string|undefined;
   if(delivery==='noi'){
    if(input.deliveryAddressId!==undefined){
@@ -2010,13 +2140,17 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   // Listino (PR G): prezzo congelato per articolo; una nuova importazione non lo cambia più.
   const productIds=[...new Set([...lines.map(l=>lotById(l.lotId).productId),...toProduce.map(t=>t.productId)])];
   const frozen=freezeOrderPrices(state,linked,productIds);
-  const order:Order={id:id(),...head,destination:delivery==='noi'?deliveryAddress!:DELIVERY_NAMES.ritira,...(suggested?{date:suggested}:{}),status:'reserved',lines,documents:[],...(toProduce.length?{toProduce,waitAll:input.waitAll}:{}),...(customerRef?{customerRef}:{}),...(pallets?{pallets}:{}),createdAt:now,...(frozen.prices?{prices:frozen.prices}:{}),...(frozen.priceDate?{priceDate:frozen.priceDate}:{})};state.orders.push(order);
+  const order:Order={id:id(),...head,destination:delivery==='noi'?deliveryAddress!:DELIVERY_NAMES.ritira,...(suggested?{date:suggested}:{}),status:'reserved',lines,documents:[],...(toProduce.length?{toProduce,...(carryRest?{}:{waitAll:input.waitAll})}:{}),...(taken.length?{carried:taken.map(t=>({carryId:t.id,fromOrderId:t.fromOrderId,...(t.fromCustomerOrderNo?{fromCustomerOrderNo:t.fromCustomerOrderNo}:{}),fromDate:t.fromDate,productId:t.productId,quantity:t.quantity,times:t.times,...(t.price?{price:t.price}:{})}))}:{}),...(customerRef?{customerRef}:{}),...(pallets?{pallets}:{}),createdAt:now,...(frozen.prices?{prices:frozen.prices}:{}),...(frozen.priceDate?{priceDate:frozen.priceDate}:{})};state.orders.push(order);
+  // Riporti presi o annullati escono dal deposito; «Parte subito e riporta il resto» mette da parte il da produrre, nello stesso evento.
+  if(taken.length||dropped.length){const gone=new Set([...taken,...dropped.map(x=>x.entry)].map(x=>x.id));state.carryovers=state.carryovers!.filter(c=>!gone.has(c.id));if(!state.carryovers.length)delete state.carryovers;}
+  const carriedOut=carryRest&&order.toProduce?[...order.toProduce].flatMap(x=>carryOut(order,x.productId,x.quantity)):[];
+  const carryText=`${taken.length?` Aggiunti dai riporti: ${taken.map(t=>`${carryQtyText([t])} (dall’ordine del ${carryDay(t.fromDate)})`).join('; ')}.`:''}${kept.length?` Riporti lasciati in attesa: ${carryQtyText(kept)}.`:''}${dropped.length?` Riporti annullati: ${dropped.map(x=>`${carryQtyText([x.entry])} (motivo: ${x.reason})`).join('; ')}.`:''}${carriedOut.length?` Parte subito quello che c’è; messi da parte per il prossimo ordine del cliente: ${carryQtyText(carriedOut)}.`:''}`;
   // Storico senza importi: solo dove manca il prezzo o il listino è da controllare; con il catalogo ancora senza
   // nessun prezzo (listino mai importato) niente avviso, che sarebbe su ogni ordine.
   const catalogPriced=state.products.some(p=>Object.keys(productPriceLists(p)).length>0);
   const priceText=!catalogPriced?'':!linked?' Prezzo mancante: cliente non in anagrafica.':`${frozen.missing.length?` Prezzo mancante per: ${frozen.missing.join(', ')}.`:''}${frozen.check?' Listino del cliente senza prezzi: usato il listino predefinito, da controllare.':''}`;
   const who=linked?`${linked.code} · ${linked.name}`:`${customerName} (cliente non in anagrafica)`;
-  detail=`Ordine ${who} · ${orderDeliveryText(order)} · ${orderDateText(order)}: merce prenotata, giacenza fisica invariata.${fefo.length?` Lotti assegnati per scadenza più vicina: ${fefo.join('; ')}.`:''}${missingText.length?` Da produrre (senza lotto, non prenotato): ${missingText.join('; ')}. ${input.waitAll?'Il cliente aspetta tutto.':'Parte subito quello che c’è.'}`:''}${customerRef?` Rif. ordine del cliente ${customerRefText(customerRef)}.`:''}${pallets?` Pedane scelte: ${orderPalletsText(state,pallets)}.`:''}${priceText}`;break;
+  detail=`Ordine ${who} · ${orderDeliveryText(order)} · ${orderDateText(order)}: merce prenotata, giacenza fisica invariata.${fefo.length?` Lotti assegnati per scadenza più vicina: ${fefo.join('; ')}.`:''}${missingText.length&&!carriedOut.length?` Da produrre (senza lotto, non prenotato): ${missingText.join('; ')}. ${input.waitAll?'Il cliente aspetta tutto.':'Parte subito quello che c’è.'}`:''}${carryText}${customerRef?` Rif. ordine del cliente ${customerRefText(customerRef)}.`:''}${pallets?` Pedane scelte: ${orderPalletsText(state,pallets)}.`:''}${priceText}`;break;
  }
  case 'order.price':{
   // Listino (PR G, R9): a mano si cambia solo il prezzo di un ordine, con motivo, autore e ora. Mai dopo il passaggio a
@@ -2034,6 +2168,35 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const vat=before?.vat??(typeof product.vatRate==='number'?product.vatRate:undefined);
   (order.prices??={})[product.id]={unit,...(before?.list!==undefined?{list:before.list}:{}),...(vat!==undefined?{vat}:{}),source:'manuale',...(context.actor?{by:context.actor}:{}),at:now,reason};
   detail=`Prezzo dell’articolo ${product.code} cambiato a mano nell’ordine di ${order.customer}. Motivo: ${reason}.`;break;
+ }
+ case 'order.carry':{
+  // Riporto al prossimo ordine (PR F, F15; fatti fissi di Teo del 14/12): solo la parte da produrre di un ordine senza pronto
+  // e senza documenti, cliente dell'anagrafica, interruttore acceso; l'ordine non resta vuoto. Solo amministrazione.
+  const order=orderById(action.orderId);
+  if(!activeOrder(order))fail('L’ordine è chiuso: niente da riportare.');
+  if(!state.carichi?.carryEnabled)fail(CARRY_OFF);
+  if(order.status==='prepared')fail('È già pronto: il riporto si sceglie quando arriva l’ordine, prima del pronto.');
+  if(order.documents.length)fail('Una parte è già partita: il resto parte con un’altra uscita, non si riporta.');
+  if(order.ts)fail('Già passato a TeamSystem: il riporto si sceglie prima del passaggio.');
+  if(!order.customerId)fail(CARRY_HAND);
+  const customer=(state.customers??[]).find(c=>c.id===order.customerId)??fail(CARRY_HAND);
+  if(!customer.active)fail(`Il cliente ${customer.code} · ${customer.name} è disattivato: riattivalo prima di riportare.`);
+  const product=state.products.find(p=>p.id===action.productId)??fail('Articolo non trovato.');
+  const part=(order.toProduce??[]).find(x=>x.productId===product.id)??fail(`Si riporta solo la parte da produrre: ${product.code} in questo ordine non ha merce da produrre.`);
+  const quantity=number(action.quantity,'Quantità da riportare',1);
+  if(quantity>part.quantity)fail(`Puoi riportare al massimo ${part.quantity} ${product.unit} di ${product.code}: il resto ha già il lotto.`);
+  if(!openOrderLines(order).length&&orderToProduceTotal(order)===quantity)fail('L’ordine resterebbe vuoto: se il cliente non vuole niente adesso, annulla l’ordine.');
+  if((state.carryovers?.length??0)>=CARRYOVERS_MAX)fail(`Al massimo ${CARRYOVERS_MAX} riporti in attesa: annulla quelli che non servono più.`);
+  const out=carryOut(order,product.id,quantity);
+  detail=`Ordine ${customer.code} · ${customer.name}: messi da parte per il prossimo ordine del cliente: ${carryQtyText(out)}. Escono da questo ordine e dal suo documento.${palletsAfterCarry(order)}`;break;
+ }
+ case 'carryover.cancel':{
+  const list=state.carryovers??[];
+  const entry=list.find(c=>c.id===action.carryoverId)??fail('Riporto non trovato: forse è già entrato in un ordine. Ricarica la pagina.');
+  const reason=text(action.reason,'Motivo dell’annullamento del riporto',300);
+  state.carryovers=list.filter(c=>c!==entry);if(!state.carryovers.length)delete state.carryovers;
+  const customer=(state.customers??[]).find(c=>c.id===entry.customerId);
+  detail=`Riporto annullato: ${customer?`${customer.code} · ${customer.name}`:'cliente'} · ${carryQtyText([entry])} (dall’ordine del ${carryDay(entry.fromDate)}). Motivo: ${reason}.`;break;
  }
  case 'order.pallets':{
   // Configuratore delle pedane (Teo, 11/12/2026): null = di nuovo automatiche. Nessun movimento, prenotazioni e foglio invariati.
@@ -2184,8 +2347,26 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   // Giro 2 (punto 6): passato ma senza numero, l'amministrazione può aver già fatto il documento.
   else if(order.ts)addFix('annullato',`Ordine annullato dopo il passaggio a TeamSystem (rif. ${order.ts.ref}), numero non registrato: controlla se il documento è già fatto in TeamSystem e, se c’è, annullalo.`,order);
   delete order.ts;
+  // Riporti (PR F, F15): quelli entrati in questo ordine e non partiti tornano in attesa, con la nota; times e prezzo restano.
+  // La merce partita copre per prima i riporti (come in linePrices); torna al massimo quello che resta aperto.
+  const back:Carryover[]=[];
+  if(order.carried?.length&&order.customerId){
+   const label=`${order.customerRef?.number?`n. ${order.customerRef.number} `:''}del ${carryDay(todayRome(order.createdAt??now))}`;
+   const used=new Set((state.carryovers??[]).map(x=>x.id));
+   for(const productId of new Set(order.carried.map(c=>c.productId))){
+    const own=order.lines.filter(l=>state.lots.find(x=>x.id===l.lotId)?.productId===productId);
+    let shipped=own.reduce((t,l)=>t+l.shipped,0);
+    let open=own.reduce((t,l)=>t+l.quantity-l.shipped,0)+(order.toProduce??[]).filter(x=>x.productId===productId).reduce((t,x)=>t+x.quantity,0);
+    for(const c of order.carried.filter(x=>x.productId===productId)){
+     const gone=Math.min(c.quantity,shipped);shipped-=gone;const quantity=Math.min(c.quantity-gone,open);open-=quantity;
+     if(quantity<=0)continue;
+     back.push({id:used.has(c.carryId)?id():c.carryId,customerId:order.customerId,productId,quantity,fromOrderId:c.fromOrderId,...(c.fromCustomerOrderNo?{fromCustomerOrderNo:c.fromCustomerOrderNo}:{}),fromDate:c.fromDate,times:c.times,...(c.price?{price:c.price}:{}),at:now,...(context.actor?{by:context.actor}:{}),note:`tornato dall’ordine ${label} annullato`});
+    }
+   }
+   if(back.length)(state.carryovers??=[]).push(...back);
+  }
   order.status='cancelled';order.closedAt=now;delete order.prepared;if(reason)order.cancelNote=reason;
-  detail=`Ordine ${order.customer}: ${order.lines.some(l=>l.shipped>0)?'residuo annullato':'ordine annullato'}, prenotazioni liberate.${produce}${reason?` Motivo: ${reason}.`:''}${pallet} Le uscite già registrate rimangono nello storico.${tsNote}`;break;
+  detail=`Ordine ${order.customer}: ${order.lines.some(l=>l.shipped>0)?'residuo annullato':'ordine annullato'}, prenotazioni liberate.${produce}${reason?` Motivo: ${reason}.`:''}${pallet} Le uscite già registrate rimangono nello storico.${tsNote}${back.length?` I riporti tornano in attesa per il prossimo ordine: ${carryQtyText(back)}.`:''}`;break;
  }
  case 'order.waitAll':{
   // E1 (Teo, 03/12/2026): la scelta si cambia dalla scheda, solo amministrazione (lib/permissions.ts), nello storico.
@@ -2725,7 +2906,7 @@ function vehicleChanges(before:Vehicle,after:Omit<Vehicle,'id'|'active'>):string
 /** Impostazioni dei carichi: solo le chiavi presenti; null o '' toglie; false spegne gli interruttori. */
 function carichiSettingsUpdate(current:CarichiSettings|undefined,input:CarichiSettingsInput,today:string):{next:CarichiSettings;changes:string[]}{
  if(!input||typeof input!=='object'||Array.isArray(input))fail('Impostazione non valida.');
- const known=['hotOrderDays','requireColdChecks','requireDocNumber','epalValueCents','fullTraceSince','bolseqEnabled','tsCustomerCode','transportReason','footNotes','pickupKind','tsPriceEnabled','priceListNames','defaultPriceList','priceImportMap'] as const;
+ const known=['hotOrderDays','requireColdChecks','requireDocNumber','epalValueCents','fullTraceSince','bolseqEnabled','tsCustomerCode','transportReason','footNotes','pickupKind','tsPriceEnabled','priceListNames','defaultPriceList','priceImportMap','carryEnabled'] as const;
  const keys=Object.keys(input).filter(k=>(input as Record<string,unknown>)[k]!==undefined);
  if(keys.some(k=>!(known as readonly string[]).includes(k)))fail('Impostazione non valida.');
  if(!keys.length)fail('Nessuna impostazione da salvare.');
@@ -2737,7 +2918,7 @@ function carichiSettingsUpdate(current:CarichiSettings|undefined,input:CarichiSe
   else{const d=input.hotOrderDays;if(typeof d!=='number'||!Number.isSafeInteger(d)||d<HOT_ORDER_DAYS_MIN||d>HOT_ORDER_DAYS_MAX)fail('Ordini chiusi a portata di mano: da 7 a 30 giorni.');next.hotOrderDays=d as number;}
   changes.push(`ordini chiusi a portata di mano ${next.hotOrderDays??HOT_ORDER_DAYS_DEFAULT} giorni`);
  }
- const toggle=(key:'requireColdChecks'|'requireDocNumber'|'bolseqEnabled'|'tsCustomerCode'|'tsPriceEnabled',name:string)=>{
+ const toggle=(key:'requireColdChecks'|'requireDocNumber'|'bolseqEnabled'|'tsCustomerCode'|'tsPriceEnabled'|'carryEnabled',name:string)=>{
   const v=input[key];if(v===undefined)return;
   if(!empty(v)&&typeof v!=='boolean')fail('Impostazione non valida.');
   if(v===true)next[key]=true;else delete next[key];
@@ -2747,6 +2928,8 @@ function carichiSettingsUpdate(current:CarichiSettings|undefined,input:CarichiSe
  toggle('bolseqEnabled','file per TeamSystem (BOLSEQ)');toggle('tsCustomerCode','codici dei clienti uguali a TeamSystem');
  // Listino (PR G): il prezzo verso TeamSystem resta spento fino al Test con Teo.
  toggle('tsPriceEnabled','prezzo del gestionale verso TeamSystem');
+ // Riporti (PR F): spenti fino alle prove finali positive.
+ toggle('carryEnabled','riporto al prossimo ordine');
  if(input.epalValueCents!==undefined){
   if(empty(input.epalValueCents))delete next.epalValueCents;
   else{const c=input.epalValueCents;if(typeof c!=='number'||!Number.isSafeInteger(c)||c<0||c>100_000)fail('Valore di un’EPAL: da 0 a 1.000 euro.');next.epalValueCents=c as number;}

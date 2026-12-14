@@ -275,3 +275,17 @@ Riassunto di quello che vale oggi per resi e piano di carico. Dettagli e procedu
 - **Scheda di carico:** il nome dell'articolo va su 1, 2 o 3 righe; uno più lungo di 3 righe finisce con «…» visibile.
 - **Tornare a main:** main legge lo stato del ramo; per lavorarci serve la procedura in `STATO.md`. Oltre circa 15-20 ordini al giorno serve una patch minima di main con la valvola: da decidere con Teo.
 - **Prove:** `tests/carichi-giro4.test.ts`, `tests/carichi-ricontrollo4.test.ts`, `tests/ritorno-main.test.ts`; nell'interfaccia `tests/ui/carichi-schermata.mjs` (conflitto e salvataggio) e `tests/ui/carichi-stampe.mjs` (nome lungo, cartello RESO).
+
+## Riporto al prossimo ordine (PR F, pezzo F15, dal 14/12/2026)
+
+Fatti fissi di Teo del 14/12/2026: sceglie l'amministrazione quando arriva l'ordine; la merce riportata esce dall'ordine e dal suo documento; entra da sola nel prossimo ordine del cliente con prezzo e sconto di origine; nessuna nota sul documento. Prove in `tests/carryover.test.ts`.
+
+- **Interruttore** `carryEnabled` (Configurazione › Carichi), **spento di base**: si accende dopo le prove finali positive. Spento, `order.carry` e «Parte subito e riporta il resto» sono rifiutati; i riporti già in attesa continuano a entrare nei nuovi ordini.
+- **Cosa si riporta:** solo la parte da produrre (senza lotto né prenotazione) di un ordine di un cliente dell'anagrafica, senza pronto, senza partenze e non passato a TeamSystem; l'ordine non resta vuoto. Azione `order.carry`, oppure «Parte subito e riporta il resto» (`carryRest`) nell'inserimento, nello stesso evento. Solo amministrazione (non è in `LAB_ACTIONS`: 403 dall'API al laboratorio).
+- **Deposito** `state.carryovers`: cliente, articolo, quantità, ordine e data di origine, «riportato N volte» (`times`), prezzo di origine con la data del listino (una nuova importazione non lo cambia). L'ordine di origine tiene `carriedOut`.
+- **Nuovo ordine dello stesso cliente:** se ha riporti in attesa, `order.create` vuole `carry: {take, keep, cancel}` con tutti gli id. Senza: «Pagina non aggiornata: ricarica la pagina (F5)…»; id diversi: «I riporti del cliente sono cambiati: ricarica…». Quello che si prende si somma alla quantità dello stesso articolo prima del FEFO; l'ordine tiene l'origine in `carried`, una voce per riporto.
+- **Prezzo:** `linePrices` (`lib/order-price.ts`) dà alla quantità riportata il prezzo di origine e al resto quello dell'ordine. Un riporto riportato di nuovo tiene il prezzo di origine e `times` + 1.
+- **Annullamenti:** `carryover.cancel` con motivo; un ordine annullato rimette in attesa i riporti presi e non partiti, con la nota «tornato dall'ordine … annullato»; un ordine di origine annullato non tocca il deposito.
+- **Pedane scelte a mano** che dopo il riporto non tornano: tolte, di nuovo automatiche, con «Pedane da rifare» nello storico.
+- **Mai sul documento:** scheda TeamSystem e BOLSEQ hanno solo le righe dell'ordine; nessuna parola del riporto (prova del caso 24 e della prova sulla carta).
+- **Da fare in altri pezzi:** pagine ed elenco «Riporti in attesa» (F16), ricerca (F17), produzione (F18); i prezzi dei riporti vanno tolti al laboratorio insieme agli altri (`stripPrices`, PR G). Tornare alla versione di prima: spegnere `carryEnabled` e annullare i riporti in attesa (prova in F13).
