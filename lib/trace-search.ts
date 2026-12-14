@@ -11,12 +11,14 @@
  * - Produzione: lavorazioni del periodo ed entrate manuali (movimenti 'receive').
  * - Resi: movimenti 'return' sui lotti dell'articolo, con il cliente del documento a cui il reso si riferisce.
  * - Filtro del cliente: id, codice oppure una parte del nome.
- * Il periodo dei movimenti usa l'ora dell'evento a Roma; la data del documento sui movimenti (Move.day) arriva con F10.
+ * - F10: pedana dell'uscita (come il richiamo, exitTrace), «Merce non partita», voce aperta in TeamSystem, giorno di
+ *   produzione del lotto. Un'uscita «non parte più» resta in elenco ma, come una consegna non riuscita, non conta nel venduto.
+ * Il periodo dei movimenti usa la data del documento (Move.day) quando c'è, altrimenti l'ora dell'evento a Roma (F10).
  */
 import { addDays, DOC_KIND_NAMES, refDoc, todayRome, type DocKind, type Lot, type Order, type Session, type State } from './domain.ts';
 import { cartonsOf } from './pallet-plan.ts';
 import { shipmentViews, type ShipmentView } from './shipments.ts';
-import { dayText, type RecallMove } from './lot-recall.ts';
+import { dayText, exitTrace, producedDays, type ExitTrace, type RecallMove } from './lot-recall.ts';
 
 /** Periodo di base: 3 mesi fino a oggi (giudice, criterio 5). */
 export const TRACE_DEFAULT_MONTHS = 3;
@@ -52,7 +54,9 @@ export type TraceSale = {
   corrected: boolean;
   /** Consegna non riuscita: la riga resta, ma non conta nel venduto. */
   failed?: true;
-};
+  /** F10: giorno di produzione del lotto (lavorazioni lette, altrimenti il codice AAMMGG). */
+  produced?: string;
+} & ExitTrace;
 export type TraceProduction = { kind: 'lavorazione' | 'entrata'; day: string; lot: string; cartons: number; scrapCartons: number; ident?: string; operator?: string; status?: Session['status']; detail?: string };
 export type TraceReturn = { at: string; day: string; lot: string; quantity: number; reference?: string; document?: string; customer?: string; detail: string; actor?: string };
 export type TraceTotals = { sold: number; soldCartons: number; customers: number; producedCartons: number; entered: number; returned: number };
@@ -150,9 +154,9 @@ function customerMatches(o: Order, code: string | undefined, q: string): boolean
  * riferimento = stessa uscita), ora, documento e carico della prima registrazione, quantità sommate SOLO sui lotti
  * dell'articolo, lotti corretti. Collaudo fase 1 (F9): shipmentViews su ogni ordine letto era la parte più cara di CPU.
  */
-type Exit = Pick<ShipmentView, 'n' | 'reference' | 'at' | 'doc' | 'load' | 'swaps'> & { sums: Map<string, number> };
+type Exit = Pick<ShipmentView, 'n' | 'reference' | 'at' | 'doc' | 'load' | 'swaps'> & { sums: Map<string, number>; notLeft: boolean };
 /** Riga di vendita leggera: l'oggetto completo (TraceSale) si costruisce solo per le righe che vanno nella risposta. */
-type SaleRow = { date: string; o: Order; view: Exit; lotId: string; lot: Lot; quantity: number; failed: boolean };
+type SaleRow = { date: string; o: Order; view: Exit; lotId: string; lot: Lot; quantity: number; failed: boolean; notLeft: boolean };
 /** Uscite dell'ordine con quantità sui lotti dati, in ordine di n (uguali a shipmentViews su quei lotti: prova in tests/trace-search.test.ts). */
 export function productExits(o: Pick<Order, 'documents'>, lots: { has(lotId: string): boolean }): Exit[] {
   const byRef = new Map<string, number>(); const byN = new Map<number, Exit>(); let hit = false;
@@ -160,7 +164,7 @@ export function productExits(o: Pick<Order, 'documents'>, lots: { has(lotId: str
     const qs = d.quantities; if (!qs?.length) continue;
     const seen = byRef.get(d.reference); const n = seen ?? d.n ?? byRef.size + 1; if (seen === undefined) byRef.set(d.reference, n);
     let ex = byN.get(n);
-    if (!ex) { ex = { n, reference: d.reference, at: d.at, doc: d.doc, load: d.load, swaps: [], sums: new Map() }; byN.set(n, ex); }
+    if (!ex) { ex = { n, reference: d.reference, at: d.at, doc: d.doc, load: d.load, swaps: [], sums: new Map(), notLeft: Boolean(d.notLeft) }; byN.set(n, ex); }
     for (const x of qs) if (lots.has(x.lotId)) { ex.sums.set(x.lotId, (ex.sums.get(x.lotId) ?? 0) + x.quantity); hit = true; }
     if (d.swaps?.length) ex.swaps.push(...d.swaps);
   }
@@ -204,17 +208,17 @@ export function productHistory(input: TraceInput): TraceResult {
       for (const [lotId, quantity] of view.sums) {
         if (quantity <= 0) continue;
         failed ??= o.documents.some(d => d.reference === view.reference && d.quantities?.length && d.failed);
-        rows.push({ date, o, view, lotId, lot: lots.get(lotId)!, quantity, failed });
+        rows.push({ date, o, view, lotId, lot: lots.get(lotId)!, quantity, failed, notLeft: view.notLeft });
       }
     }
   }
   rows.sort((a, b) => cmp(a.date, b.date) || cmp(a.view.reference, b.view.reference) || cmp(a.lot.code, b.lot.code) || a.view.n - b.view.n);
 
-  // 2. Totali e «a chi e quanto» su tutte le righe; consegne non riuscite escluse.
+  // 2. Totali e «a chi e quanto» su tutte le righe; consegne non riuscite e merce non partita escluse.
   const byCustomer = new Map<string, TraceCustomer & { exits: Set<Exit> }>();
   let sold = 0; let soldCartons = 0;
   for (const r of rows) {
-    if (r.failed) continue;
+    if (r.failed || r.notLeft) continue;
     const cartons = cartonsOf(box, r.quantity).cartons;
     sold += r.quantity; soldCartons += cartons;
     const key = r.o.customerId ?? r.o.customer;
@@ -226,6 +230,9 @@ export function productHistory(input: TraceInput): TraceResult {
   // 3. Righe complete solo per le più recenti.
   // Documento e testo una volta per uscita (più lotti della stessa uscita lo condividono).
   const heads = new Map<Exit, ReturnType<typeof docOf> & { text: string }>();
+  const sessionDays = new Map<string, string[]>();
+  for (const s of sessions) { const list = sessionDays.get(s.lotCode); if (list) list.push(s.day); else sessionDays.set(s.lotCode, [s.day]); }
+  const producedOf = (code: string) => producedDays(code, sessionDays.get(code) ?? []).produced[0];
   const sales = rows.slice(-TRACE_MAX_ROWS).map((r): TraceSale => {
     let head = heads.get(r.view);
     if (!head) { const h = docOf(r.view, r.date); head = { ...h, text: traceDocumentText(h) }; heads.set(r.view, head); }
@@ -239,13 +246,16 @@ export function productHistory(input: TraceInput): TraceResult {
       lot: r.lot.code, lotId: r.lotId, expiry: r.lot.expiry || undefined, quantity: r.quantity, cartons: cartonsOf(box, r.quantity).cartons,
       vehicle: load?.vehicleName || undefined, plate: load?.plate || undefined, orderId: r.o.id, n: r.view.n,
       corrected: r.view.swaps.some(s => s.fromLotId === r.lotId || s.toLotId === r.lotId), failed: r.failed ? true : undefined,
+      produced: producedOf(r.lot.code), ...exitTrace(state.tsFixes, r.o, r.view.n, new Set([r.lotId])),
     };
   });
 
-  const moves = (input.moves ?? []).filter(m => lots.has(m.lotId) && inPeriod(day(m.at)));
+  // F10: il giorno di un movimento è la data del documento (Move.day) quando c'è, altrimenti il giorno della registrazione.
+  const moveDay = (m: RecallMove) => m.day ?? day(m.at);
+  const moves = (input.moves ?? []).filter(m => lots.has(m.lotId) && inPeriod(moveDay(m)));
   const production: TraceProduction[] = [
     ...sessions.filter(s => inPeriod(s.day)).map((s): TraceProduction => ({ kind: 'lavorazione', day: s.day, lot: s.lotCode, cartons: s.cartons, scrapCartons: s.scrapCartons ?? 0, ...(s.ident ? { ident: s.ident } : {}), operator: s.operator, status: s.status })),
-    ...moves.filter(m => m.kind === 'receive').map((m): TraceProduction => ({ kind: 'entrata', day: day(m.at), lot: lots.get(m.lotId)!.code, cartons: cartonsOf(box, m.delta).cartons, scrapCartons: 0, ...(m.actor ? { operator: m.actor } : {}), detail: m.detail })),
+    ...moves.filter(m => m.kind === 'receive').map((m): TraceProduction => ({ kind: 'entrata', day: moveDay(m), lot: lots.get(m.lotId)!.code, cartons: cartonsOf(box, m.delta).cartons, scrapCartons: 0, ...(m.actor ? { operator: m.actor } : {}), detail: m.detail })),
   ].sort((a, b) => cmp(a.day, b.day) || cmp(a.lot, b.lot));
 
   // Resi: il cliente è quello dell'uscita col documento del reso (lot.returnDoc «DDT|812|2026»), cercata fra gli ordini letti.
@@ -262,7 +272,7 @@ export function productHistory(input: TraceInput): TraceResult {
     const l = lots.get(m.lotId)!;
     const sold = l.returnDoc ? byDoc.get(l.returnDoc) : undefined;
     if (q && !(sold && customerMatches(sold.order, codeOf(sold.order), q))) continue;
-    returns.push({ at: m.at, day: day(m.at), lot: l.code, quantity: m.delta, ...(l.returnRef ? { reference: l.returnRef } : {}), ...(sold ? { document: sold.document, customer: sold.order.customer } : {}), detail: m.detail, ...(m.actor ? { actor: m.actor } : {}) });
+    returns.push({ at: m.at, day: moveDay(m), lot: l.code, quantity: m.delta, ...(l.returnRef ? { reference: l.returnRef } : {}), ...(sold ? { document: sold.document, customer: sold.order.customer } : {}), detail: m.detail, ...(m.actor ? { actor: m.actor } : {}) });
   }
   returns.sort((a, b) => cmp(a.at, b.at));
 

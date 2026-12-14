@@ -18,7 +18,8 @@ export type RecallRead = {
   archivedLots: Lot[]; archivedOrders: Order[]; archivedSessions: Session[]; moves: RecallMove[]; truncated: boolean;
 };
 
-type MoveRow = { id: string; at: string; action: string; detail: string; actor: string | null; lot_id: string; delta: number; kind: RecallMove['kind'] };
+/** day (F10): data del documento del movimento (Move.day), null se non c'è. */
+type MoveRow = { id: string; at: string; action: string; detail: string; actor: string | null; lot_id: string; delta: number; kind: RecallMove['kind']; day: string | null };
 const rows = <T>(r: D1Result<unknown>) => (r.results ?? []) as T[];
 
 /**
@@ -26,10 +27,10 @@ const rows = <T>(r: D1Result<unknown>) => (r.results ?? []) as T[];
  * anche loro, senza doppioni. keep sceglie quali voci dello stato tenere (la ricerca per articolo tiene solo il periodo).
  */
 function withStateMoves(moveRows: MoveRow[], seen: Set<string>, audit: ReturnType<typeof parseState>['audit'], keep: (m: RecallMove) => boolean = () => true): RecallMove[] {
-  const moves: RecallMove[] = moveRows.map(m => ({ at: m.at, action: m.action, detail: m.detail, ...(m.actor ? { actor: m.actor } : {}), lotId: m.lot_id, delta: Number(m.delta), kind: m.kind }));
+  const moves: RecallMove[] = moveRows.map(m => ({ at: m.at, action: m.action, detail: m.detail, ...(m.actor ? { actor: m.actor } : {}), lotId: m.lot_id, delta: Number(m.delta), kind: m.kind, ...(m.day ? { day: m.day } : {}) }));
   if (!audit.length) return moves;
   for (const a of audit) if (!seen.has(a.id)) for (const m of a.moves ?? []) {
-    const move: RecallMove = { at: a.at, action: a.action, detail: a.detail, ...(a.actor ? { actor: a.actor } : {}), lotId: m.lotId, delta: m.delta, kind: m.kind };
+    const move: RecallMove = { at: a.at, action: a.action, detail: a.detail, ...(a.actor ? { actor: a.actor } : {}), lotId: m.lotId, delta: m.delta, kind: m.kind, ...(m.day ? { day: m.day } : {}) };
     if (keep(move)) moves.push(move);
   }
   return moves.sort((x, y) => x.at.localeCompare(y.at));
@@ -53,7 +54,7 @@ export async function readRecall(db: D1Database, query: { lot: string; productId
       .bind(WORKSPACE_ID, ...idBinds, RECALL_MAX_ORDERS + 1),
     db.prepare(`SELECT payload FROM workspace_archive WHERE workspace_id = ? AND kind = 'session' AND json_extract(payload, '$.lotCode') = ?${productId ? ' AND ref = ?' : ''} ORDER BY day DESC, id DESC LIMIT ?`)
       .bind(WORKSPACE_ID, lot, ...(productId ? [productId] : []), RECALL_MAX_SESSIONS + 1),
-    db.prepare(`SELECT a.id, a.at, a.action, a.detail, a.actor, json_extract(m.value, '$.lotId') AS lot_id, json_extract(m.value, '$.delta') AS delta, json_extract(m.value, '$.kind') AS kind FROM workspace_audit a, json_each(a.moves) m WHERE a.workspace_id = ? AND a.moves IS NOT NULL AND json_extract(m.value, '$.lotId') IN (${ids}) ORDER BY a.at, a.id LIMIT ?`)
+    db.prepare(`SELECT a.id, a.at, a.action, a.detail, a.actor, json_extract(m.value, '$.lotId') AS lot_id, json_extract(m.value, '$.delta') AS delta, json_extract(m.value, '$.kind') AS kind, json_extract(m.value, '$.day') AS day FROM workspace_audit a, json_each(a.moves) m WHERE a.workspace_id = ? AND a.moves IS NOT NULL AND json_extract(m.value, '$.lotId') IN (${ids}) ORDER BY a.at, a.id LIMIT ?`)
       .bind(WORKSPACE_ID, ...idBinds, RECALL_MAX_MOVES + 1),
   ]);
   const stateRow = rows<{ version: number; payload: string }>(stateRes)[0];
@@ -84,8 +85,9 @@ export type ProductHistoryRead = Omit<RecallRead, 'version'>;
  *   datato dopo la registrazione) a TRACE_LATE_DAYS dopo la fine, con almeno un'uscita registrata nello stesso intervallo
  *   su un lotto dell'articolo; al massimo TRACE_MAX_ORDERS, poi «tagliato»;
  * - lavorazioni d'archivio dell'articolo nel periodo;
- * - storico: indice workspace_audit_time sull'ora dell'evento nel periodo (giorni di Roma), solo entrate e resi; il filtro
- *   per Move.day lo aggiunge F10.
+ * - storico: indice workspace_audit_time, solo entrate e resi. F10: un movimento con la data del documento (Move.day) conta
+ *   in quel giorno, anche se registrato dopo (fino a TRACE_LATE_DAYS) o prima (fino a TRACE_EARLY_DAYS); senza, conta
+ *   l'ora dell'evento nel periodo (giorni di Roma).
  */
 const TRACE_EARLY_DAYS = 7;
 /**
@@ -95,7 +97,11 @@ const TRACE_EARLY_DAYS = 7;
  * oggetto vuoto toglie i null: collaudo fase 1, meno JSON da leggere).
  */
 const docField = (name: string) => `'${name}', json(json_extract(d.value, '$.${name}'))`;
-const SLIM_ORDER = `json_patch('{}', json_object('id', json_extract(a.payload, '$.id'), 'customer', json_extract(a.payload, '$.customer'), 'customerId', json_extract(a.payload, '$.customerId'), 'customerCode', json_extract(a.payload, '$.customerCode'), 'delivery', json_extract(a.payload, '$.delivery'), 'deliveryAddress', json_extract(a.payload, '$.deliveryAddress'), 'destination', json_extract(a.payload, '$.destination'), 'documents', json((SELECT json_group_array(json(x)) FROM (SELECT json_patch('{}', json_object('reference', json_extract(d.value, '$.reference'), 'at', json_extract(d.value, '$.at'), 'n', json_extract(d.value, '$.n'), ${docField('quantities')}, ${docField('doc')}, 'load', json_object('vehicleName', json_extract(d.value, '$.load.vehicleName'), 'plate', json_extract(d.value, '$.load.plate')), ${docField('swaps')}, ${docField('failed')})) AS x FROM json_each(a.payload, '$.documents') d ORDER BY d.key)))))`;
+/**
+ * F10: anche late, notLeft e le pedane confermate (solo prepared.loads: v1 e ultime 4, per pedana, «da ricontrollare» e
+ * «proposta in automatico»).
+ */
+const SLIM_ORDER = `json_patch('{}', json_object('id', json_extract(a.payload, '$.id'), 'customer', json_extract(a.payload, '$.customer'), 'customerId', json_extract(a.payload, '$.customerId'), 'customerCode', json_extract(a.payload, '$.customerCode'), 'delivery', json_extract(a.payload, '$.delivery'), 'deliveryAddress', json_extract(a.payload, '$.deliveryAddress'), 'destination', json_extract(a.payload, '$.destination'), 'documents', json((SELECT json_group_array(json(x)) FROM (SELECT json_patch('{}', json_object('reference', json_extract(d.value, '$.reference'), 'at', json_extract(d.value, '$.at'), 'n', json_extract(d.value, '$.n'), ${docField('quantities')}, ${docField('doc')}, 'load', json_object('vehicleName', json_extract(d.value, '$.load.vehicleName'), 'plate', json_extract(d.value, '$.load.plate')), ${docField('swaps')}, ${docField('failed')}, ${docField('late')}, ${docField('notLeft')}, 'prepared', json_object('loads', json(json_extract(d.value, '$.prepared.loads'))))) AS x FROM json_each(a.payload, '$.documents') d ORDER BY d.key)))))`;
 export async function readProductHistory(db: D1Database, query: { productId: string; from: string; to: string }): Promise<ProductHistoryRead> {
   const { productId, from, to } = query;
   const refFrom = `${productId}|`; const refTo = `${productId}}`;
@@ -111,14 +117,14 @@ export async function readProductHistory(db: D1Database, query: { productId: str
       .bind(WORKSPACE_ID, dayFrom, dayTo, atFrom, atTo, ...idBinds, TRACE_MAX_ORDERS + 1),
     db.prepare("SELECT payload FROM workspace_archive WHERE workspace_id = ? AND kind = 'session' AND ref = ? AND day >= ? AND day <= ? ORDER BY day DESC, id DESC LIMIT ?")
       .bind(WORKSPACE_ID, productId, from, to, TRACE_MAX_SESSIONS + 1),
-    db.prepare(`SELECT a.id, a.at, a.action, a.detail, a.actor, json_extract(m.value, '$.lotId') AS lot_id, json_extract(m.value, '$.delta') AS delta, json_extract(m.value, '$.kind') AS kind FROM workspace_audit a, json_each(a.moves) m WHERE a.workspace_id = ? AND a.at >= ? AND a.at < ? AND a.moves IS NOT NULL AND json_extract(m.value, '$.kind') IN ('receive', 'return') AND json_extract(m.value, '$.lotId') IN (${ids}) ORDER BY a.at, a.id LIMIT ?`)
-      .bind(WORKSPACE_ID, atStart, atEnd, ...idBinds, TRACE_MAX_MOVES + 1),
+    db.prepare(`SELECT a.id, a.at, a.action, a.detail, a.actor, json_extract(m.value, '$.lotId') AS lot_id, json_extract(m.value, '$.delta') AS delta, json_extract(m.value, '$.kind') AS kind, json_extract(m.value, '$.day') AS day FROM workspace_audit a, json_each(a.moves) m WHERE a.workspace_id = ? AND a.at >= ? AND a.at < ? AND a.moves IS NOT NULL AND json_extract(m.value, '$.kind') IN ('receive', 'return') AND CASE WHEN json_extract(m.value, '$.day') IS NULL THEN a.at >= ? AND a.at < ? ELSE json_extract(m.value, '$.day') BETWEEN ? AND ? END AND json_extract(m.value, '$.lotId') IN (${ids}) ORDER BY a.at, a.id LIMIT ?`)
+      .bind(WORKSPACE_ID, atFrom, atTo, atStart, atEnd, from, to, ...idBinds, TRACE_MAX_MOVES + 1),
   ]);
   const state = parseState(rows<{ payload: string }>(stateRes)[0]?.payload ?? null);
   const orderRows = rows<{ payload: string }>(ordersRes);
   const sessionRows = rows<{ payload: string }>(sessionsRes);
   const moveRows = rows<MoveRow>(movesRes);
-  const moves = withStateMoves(moveRows.slice(0, TRACE_MAX_MOVES), new Set(moveRows.map(m => m.id)), state.audit, m => m.at >= atStart && m.at < atEnd);
+  const moves = withStateMoves(moveRows.slice(0, TRACE_MAX_MOVES), new Set(moveRows.map(m => m.id)), state.audit, m => m.day ? m.day >= from && m.day <= to : m.at >= atStart && m.at < atEnd);
   return {
     state,
     archivedLots: rows<{ payload: string }>(lotsRes).map(r => JSON.parse(r.payload) as Lot),

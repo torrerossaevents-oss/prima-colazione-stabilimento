@@ -8,6 +8,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { addDays, applyAction, initialState, todayRome, type Action, type State } from '../lib/domain.ts';
 import { traceDefaultFrom, type TraceResult } from '../lib/trace-search.ts';
+import { type RecallResult } from '../lib/lot-recall.ts';
 import { loadRoute, miniflareDb, setEnv, sqliteDb, type TestDb } from './helpers/d1.ts';
 
 type Route = { GET: (r: Request) => Promise<Response>; POST: (r: Request) => Promise<Response> };
@@ -114,6 +115,60 @@ for (const engine of ['sqlite', 'd1'] as const) {
       await bad('productId=a%20b', 'Articolo non valido.');
       await bad('', 'Scrivi il lotto da cercare, per esempio 261204.');
       assert.equal((await t.raw('SELECT version FROM workspaces'))[0].version, 21, 'la ricerca non scrive niente');
+    } finally { setEnv(t.db); await t.close(); }
+  });
+
+  test(`[${engine}] F10: pedana, merce non partita, «da correggere in TeamSystem» e Move.day anche dall'archivio`, async () => {
+    const t = await open(); setEnv(t.db);
+    const recall = await loadRoute<Route>('app/api/workspace/recall/route.ts');
+    const get = async (query: string) => { const res = await recall.GET(new Request(`${origin}/api/workspace/recall?${query}`, { headers: owner })); return { status: res.status, body: await res.json() as TraceBody & RecallResult & { error?: string } }; };
+    try {
+      const today = todayRome(); const d = addDays(today, -40); const at = (day: string, h: number) => `${day}T${String(h).padStart(2, '0')}:00:00.000Z`;
+      // Stato caldo: l'articolo e la voce «partito-diverso» ancora aperta per l'ordine A (archiviato).
+      const state: State = { ...initialState(), products: [{ id: 'p-prova', code: '00123', name: 'Cornetto PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0, inUse: true }],
+        tsFixes: [{ id: 'fix-prova', at: at(d, 12), kind: 'partito-diverso', text: 'Lotto partito diverso nell’uscita 1 (DDT 812 PROVA): correggi il documento in TeamSystem.', orderId: 'ord-a' }] };
+      await seed(t, state, 1);
+      const lot = (id: string, code: string) => ({ kind: 'lot', id, day: d, ref: `p-prova|${code}`, search: code, payload: JSON.stringify({ id, productId: 'p-prova', code, expiry: addDays(d, 365), area: 'Cella PROVA', quantity: 0, blocked: 0 }) });
+      const doc = (number: string, quantities: [string, number][], extra: Record<string, unknown>) => ({ reference: `DDT ${number} del ${d.split('-').reverse().join('/')}`, at: at(d, 9), n: 1, quantities: quantities.map(([lotId, quantity]) => ({ lotId, quantity })), doc: { kind: 'DDT', number, date: d }, load: { pallets: 1, epalOut: 0, epalIn: 0, vehicleName: 'Furgone PROVA 1', plate: 'AB123CD' }, ...extra });
+      const loads = (rows: [string, number][]) => ({ prepared: { n: 1, at: at(d, 8), lines: [], loads: [{ v: 1, at: at(d, 8), pallets: [{ k: 'mista', r: rows }] }] } });
+      const order = (id: string, customer: string, document: Record<string, unknown>) => ({ kind: 'order', id, day: d, ref: '', search: customer.toLowerCase(), payload: JSON.stringify({ id, customer, destination: 'Via PROVA', delivery: 'noi', deliveryAddress: 'Via PROVA', status: 'dispatched', closedAt: at(d, 9), lines: [], documents: [document] }) });
+      const rows = [
+        lot('lot-a', '261204'), lot('lot-b', '261205'),
+        // A: P1 con 261204 × 30 e 261205 × 10, voce aperta. B: non partita (prima «più tardi»). C: pedane che non tornano (5 su 6).
+        order('ord-a', 'Market PROVA', doc('812', [['lot-a', 30], ['lot-b', 10]], loads([['lot-a', 30], ['lot-b', 10]]))),
+        order('ord-b', 'Bar PROVA', doc('813', [['lot-a', 6]], { ...loads([['lot-a', 6]]), late: { at: at(d, 10), day: addDays(d, 1), where: 'cella', reason: 'Camion guasto (prova)' }, notLeft: { at: at(d, 11), reason: 'Non la vuole più (prova)' } })),
+        order('ord-c', 'Forno PROVA', doc('814', [['lot-a', 6]], loads([['lot-a', 5]]))),
+      ];
+      await t.db.prepare("INSERT INTO workspace_archive (workspace_id, kind, id, day, ref, search, payload, archived_version) SELECT 'prima-colazione', json_extract(value, '$.kind'), json_extract(value, '$.id'), json_extract(value, '$.day'), json_extract(value, '$.ref'), json_extract(value, '$.search'), json_extract(value, '$.payload'), 1 FROM json_each(?)").bind(JSON.stringify(rows)).run();
+      // Storico: entrata con la data del documento (d) registrata 2 giorni dopo; entrata senza data 2 giorni dopo; entrata
+      // registrata il giorno d con il documento di 5 giorni dopo.
+      const audit = [
+        { id: 'aud-1', at: at(addDays(d, 2), 9), action: 'lot.receive', detail: 'Entrata PROVA con documento', moves: JSON.stringify([{ lotId: 'lot-a', delta: 12, kind: 'receive', day: d }]) },
+        { id: 'aud-2', at: at(addDays(d, 2), 10), action: 'lot.receive', detail: 'Entrata PROVA senza documento', moves: JSON.stringify([{ lotId: 'lot-a', delta: 5, kind: 'receive' }]) },
+        { id: 'aud-3', at: at(d, 7), action: 'lot.receive', detail: 'Entrata PROVA documento dopo', moves: JSON.stringify([{ lotId: 'lot-a', delta: 7, kind: 'receive', day: addDays(d, 5) }]) },
+      ];
+      await t.db.prepare("INSERT INTO workspace_audit (id, workspace_id, at, action, detail, actor, moves, version, continuation) SELECT json_extract(value, '$.id'), 'prima-colazione', json_extract(value, '$.at'), json_extract(value, '$.action'), json_extract(value, '$.detail'), 'Ufficio PROVA', json_extract(value, '$.moves'), 1, 0 FROM json_each(?)").bind(JSON.stringify(audit)).run();
+
+      // Ricerca per articolo nel periodo che finisce il giorno d: le tre uscite, con pedana e note; l'entrata con la data del documento.
+      const h = await get(`productId=p-prova&from=${addDays(d, -10)}&to=${d}`);
+      assert.equal(h.status, 200, h.body.error);
+      const byDoc = new Map(h.body.sales.map(x => [`${x.docNumber}|${x.lot}`, x]));
+      assert.deepEqual([byDoc.get('812|261204')!.pallets, byDoc.get('812|261204')!.tsFix, byDoc.get('812|261205')!.pallets], ['P1 (30)', true, 'P1 (10)']);
+      assert.deepEqual([byDoc.get('813|261204')!.notLeft, byDoc.get('813|261204')!.late], [true, { day: addDays(d, 1), where: 'cella' }]);
+      assert.deepEqual([byDoc.get('814|261204')!.palletsCheck, byDoc.get('814|261204')!.pallets], [true, undefined]);
+      assert.equal(byDoc.get('812|261204')!.produced, '2026-12-04', 'giorno di produzione dal codice del lotto');
+      assert.equal(h.body.totals.sold, 30 + 10 + 6, 'la merce non partita non conta');
+      assert.deepEqual(h.body.production.map(x => [x.day, x.cartons]), [[d, 12]], 'conta la data del documento, non la registrazione');
+      const later = await get(`productId=p-prova&from=${addDays(d, 1)}&to=${addDays(d, 10)}`);
+      assert.deepEqual(later.body.production.map(x => [x.day, x.cartons]), [[addDays(d, 2), 5], [addDays(d, 5), 7]]);
+
+      // Richiamo per lotto: la stessa pedana, le note e «Altri movimenti» con la data del documento.
+      const r = await get('lot=261204&productId=p-prova');
+      assert.equal(r.status, 200, r.body.error);
+      const rec = new Map(r.body.items[0].received.map(x => [x.orderId, x]));
+      assert.deepEqual([rec.get('ord-a')!.pallets, rec.get('ord-a')!.tsFix, rec.get('ord-b')!.notLeft, rec.get('ord-c')!.palletsCheck], ['P1 (30)', true, true, true]);
+      assert.deepEqual(r.body.items[0].otherMoves.map(m => [m.detail, m.day ?? null]), [['Entrata PROVA documento dopo', addDays(d, 5)], ['Entrata PROVA con documento', d], ['Entrata PROVA senza documento', null]]);
+      assert.equal((await t.raw('SELECT version FROM workspaces'))[0].version, 1, 'la ricerca non scrive niente');
     } finally { setEnv(t.db); await t.close(); }
   });
 
