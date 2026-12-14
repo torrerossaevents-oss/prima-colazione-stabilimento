@@ -5,10 +5,10 @@
  */
 import { useEffect, useRef } from 'react';
 import { Command } from 'cmdk';
-import { ArrowDownToLine, Box, ClipboardList, Download, Factory, FlaskConical, History, LayoutDashboard, Package, PanelLeft, Plus, ScanLine, Settings2, Truck, Undo2, Users } from 'lucide-react';
+import { ArrowDownToLine, Box, CalendarDays, ClipboardList, Download, Factory, FlaskConical, History, LayoutDashboard, Package, PanelLeft, Plus, ScanLine, Search, Settings2, Truck, Undo2, Users } from 'lucide-react';
 import { orderDeliveryText, orderSearchText, type State } from '../lib/domain';
 
-export type PaletteView = 'overview' | 'inventory' | 'production' | 'orders' | 'customers' | 'history' | 'settings';
+export type PaletteView = 'overview' | 'inventory' | 'production' | 'orders' | 'calendar' | 'loads' | 'customers' | 'history' | 'settings';
 export type PaletteAction = 'receive' | 'return' | 'order' | 'start' | 'product';
 type Props = {
   open: boolean;
@@ -27,18 +27,20 @@ type Props = {
   onTrial?: () => void;
   navHidden?: boolean;
   onToggleNav?: () => void;
+  /** Richiamo di un lotto (carichi 5/9): apre la finestra del richiamo. */
+  onRecall?: () => void;
 };
 
 const views: [PaletteView, string, typeof Box][] = [
   ['overview', 'Panoramica', LayoutDashboard], ['inventory', 'Magazzino', Package], ['production', 'Produzione', Factory],
-  ['orders', 'Ordini', ClipboardList], ['customers', 'Clienti', Users], ['history', 'Storico attività', History], ['settings', 'Configurazione', Settings2],
+  ['orders', 'Ordini', ClipboardList], ['calendar', 'Calendario', CalendarDays], ['loads', 'Carichi', Truck], ['customers', 'Clienti', Users], ['history', 'Storico attività', History], ['settings', 'Configurazione', Settings2],
 ];
 const actions: [PaletteAction, string, typeof Box][] = [
   ['receive', 'Registra un’entrata', ArrowDownToLine], ['start', 'Nuova lavorazione', ScanLine], ['order', 'Nuovo ordine', Plus],
   ['return', 'Registra un reso da controllare', Undo2], ['product', 'Nuovo prodotto', Plus],
 ];
 
-export default function CommandPalette({ open, onClose, state, canAct, allowed = () => true, onNavigate, onAction, onProduct, onLot, onOrder, trial = false, onTrial, navHidden = false, onToggleNav }: Props) {
+export default function CommandPalette({ open, onClose, state, canAct, allowed = () => true, onNavigate, onAction, onProduct, onLot, onOrder, trial = false, onTrial, navHidden = false, onToggleNav, onRecall }: Props) {
   const panel = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -63,6 +65,7 @@ export default function CommandPalette({ open, onClose, state, canAct, allowed =
           </Command.Group>}
           <Command.Group heading="Vai a">
             {views.map(([id, label, Icon]) => <Command.Item key={id} value={'vai ' + label} onSelect={() => run(() => onNavigate(id))}><Icon aria-hidden="true"/><span>{label}</span></Command.Item>)}
+            {onRecall && <Command.Item value="richiamo di un lotto rintracciabilità ritiro clienti" onSelect={() => run(onRecall)}><Search aria-hidden="true"/><span>Richiamo di un lotto</span></Command.Item>}
             {onTrial && <Command.Item value={trial ? 'esci modalità prova' : 'modalità prova simulazione'} onSelect={() => run(onTrial)}><FlaskConical aria-hidden="true"/><span>{trial ? 'Esci dalla modalità prova' : 'Attiva la modalità prova'}</span></Command.Item>}
             {onToggleNav && <Command.Item value="menu laterale mostra nascondi" onSelect={() => run(onToggleNav)}><PanelLeft aria-hidden="true"/><span>{navHidden ? 'Mostra il menu laterale' : 'Nascondi il menu laterale'}</span></Command.Item>}
             {!trial && <Command.Item value="backup completo scarica" onSelect={() => run(() => { const link = document.createElement('a'); link.href = '/api/workspace/backup'; link.download = ''; link.click(); })}><Download aria-hidden="true"/><span>Scarica backup completo</span></Command.Item>}

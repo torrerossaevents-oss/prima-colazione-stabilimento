@@ -1,5 +1,5 @@
 /** Cliente e consegna del «Nuovo ordine» come li tiene il modulo, e i dati che ne escono per order.create. */
-import { customerMatches, customerMissing, type Action, type Customer, type DeliveryMode, type Order } from './domain.ts';
+import { customerMatches, customerMissing, type Action, type Customer, type DeliveryMode, type Order, type State } from './domain.ts';
 
 /** Valore di addressId per l'indirizzo scritto a mano. */
 export const MANUAL_ADDRESS = 'manual';
@@ -22,10 +22,13 @@ export type OrderHead = {
   /** Indirizzo del cliente scelto: il suo id, 'manual' = scritto a mano, '' = non ancora scelto (niente è proposto). */
   addressId: string;
   manualAddress: string;
+  /** Rif. ordine del cliente (OdA, carichi dal 11/12/2026): numero e data facoltativi; vuoto = nessun riferimento. */
+  refNumber: string;
+  refDate: string;
 };
 
 export function emptyOrderHead(customers: Customer[]): OrderHead {
-  return { who: customers.some(c => c.active) ? 'registry' : 'free', customerId: '', newCode: '', newName: '', freeName: '', delivery: '', addressId: '', manualAddress: '' };
+  return { who: customers.some(c => c.active) ? 'registry' : 'free', customerId: '', newCode: '', newName: '', freeName: '', delivery: '', addressId: '', manualAddress: '', refNumber: '', refDate: '' };
 }
 
 /**
@@ -33,7 +36,7 @@ export function emptyOrderHead(customers: Customer[]): OrderHead {
  * dall'elenco l'ordine non si registra (mai per il cliente di prima, che la finestra non mostra più).
  */
 export function changeCustomer(head: OrderHead): OrderHead {
-  return { ...head, who: 'registry', customerId: '', delivery: '', addressId: '', manualAddress: '' };
+  return { ...head, who: 'registry', customerId: '', delivery: '', addressId: '', manualAddress: '', refNumber: '', refDate: '' };
 }
 /** Scheda «Nuovo cliente» dal testo cercato: un codice (cifre, eventualmente /secondario) va nel codice, il resto nel nome. */
 export function newCustomerDraft(text: string): { newCode: string; newName: string } {
@@ -91,8 +94,33 @@ type OrderInput = Extract<Action, { type: 'order.create' }>['order'];
 /** Parte dell'ordine che riguarda cliente e consegna, come la vuole order.create. */
 export function orderHeadInput(head: OrderHead): Omit<OrderInput, 'date' | 'lines'> {
   const who = head.who === 'registry' ? { customerId: head.customerId } : head.who === 'free' ? { customer: head.freeName } : {};
-  if (head.delivery !== 'noi') return { ...who, ...(head.delivery ? { delivery: head.delivery } : {}) };
-  return { ...who, delivery: 'noi', ...(head.who === 'registry' && head.addressId && head.addressId !== MANUAL_ADDRESS ? { deliveryAddressId: head.addressId } : { deliveryAddress: head.manualAddress }) };
+  // Rif. ordine del cliente solo con il numero (la data da sola non dice niente); il server controlla lunghezza e data.
+  const number = (head.refNumber ?? '').trim();
+  const ref = number ? { customerRef: { number, ...(head.refDate ? { date: head.refDate } : {}) } } : {};
+  if (head.delivery !== 'noi') return { ...who, ...(head.delivery ? { delivery: head.delivery } : {}), ...ref };
+  return { ...who, delivery: 'noi', ...(head.who === 'registry' && head.addressId && head.addressId !== MANUAL_ADDRESS ? { deliveryAddressId: head.addressId } : { deliveryAddress: head.manualAddress }), ...ref };
+}
+
+/**
+ * «Copia le righe dell'ultimo ordine» (carichi, 11/12/2026): righe dell'ultimo ordine non annullato del cliente, nell'ordine
+ * di creazione degli ordini; le righe per lotto si sommano per articolo, con la parte da produrre. Restano solo gli articoli
+ * ancora in catalogo: un ordine che ne resta senza si salta. at = data consigliata di quell'ordine, se c'è (l'ordine non salva il giorno di creazione).
+ */
+export function lastOrderRows(state: Pick<State, 'orders' | 'lots' | 'products'>, customerId: string): { at?: string; rows: { productId: string; quantity: number }[] } | undefined {
+  if (!customerId) return undefined;
+  const lotProduct = new Map(state.lots.map(l => [l.id, l.productId]));
+  const known = new Set(state.products.map(p => p.id));
+  // Dal più recente: un ordine con soli articoli tolti dal catalogo si salta e si passa a quello valido di prima.
+  for (let i = state.orders.length - 1; i >= 0; i--) {
+    const order = state.orders[i];
+    if (order.customerId !== customerId || order.status === 'cancelled') continue;
+    const sums = new Map<string, number>();
+    const add = (productId: string | undefined, quantity: number) => { if (productId && known.has(productId) && quantity > 0) sums.set(productId, (sums.get(productId) ?? 0) + quantity); };
+    for (const line of order.lines) add(lotProduct.get(line.lotId), line.quantity);
+    for (const part of order.toProduce ?? []) add(part.productId, part.quantity);
+    if (sums.size) return { ...(order.date ? { at: order.date } : {}), rows: [...sums].map(([productId, quantity]) => ({ productId, quantity })) };
+  }
+  return undefined;
 }
 
 /**
