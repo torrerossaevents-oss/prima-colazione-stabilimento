@@ -9,22 +9,27 @@
  * - Sempre possibile il cliente scritto a mano («cliente non in anagrafica»).
  * - Poi, nella stessa finestra, la scelta obbligatoria «Ritira il cliente / La consegniamo noi», con niente proposto;
  *   con «noi» gli indirizzi del cliente oppure «Scrivi un indirizzo».
+ * - Carichi (dal 11/12/2026): «Rif. ordine del cliente» (OdA, facoltativo, per la GDO) e «Copia le righe dell'ultimo ordine».
  * Le stesse regole le controlla il server (order.create in lib/domain.ts).
  */
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { customerMissingText, DELIVERY_NAMES, ORDER_ADDRESS_MAX, type Customer } from '../lib/domain';
-import { changeCustomer, customerOptionLabel, customerPickList, MANUAL_ADDRESS, newCustomerDraft, pickedCustomer, pickedMissing, type OrderHead } from '../lib/order-head';
-export { emptyOrderHead, orderHeadInput, orderHeadName, orderHeadProblem, type OrderHead } from '../lib/order-head';
+import { customerMissingText, todayRome, DELIVERY_NAMES, ORDER_ADDRESS_MAX, type Customer, type State } from '../lib/domain';
+import { changeCustomer, customerOptionLabel, customerPickList, MANUAL_ADDRESS, newCustomerDraft, pickedCustomer, pickedMissing, lastOrderRows, type OrderHead } from '../lib/order-head';
+export { emptyOrderHead, lastOrderRows, orderHeadInput, orderHeadName, orderHeadProblem, type OrderHead } from '../lib/order-head';
 
 function Field({ label, hint, wide, children }: { label: string; hint?: string; wide?: boolean; children: ReactNode }) { return <label className={'field ' + (wide ? 'span-2' : '')}><span>{label}</span>{children}{hint && <small>{hint}</small>}</label>; }
 
 type Option = { key: string; text: string; customer?: Customer; add?: boolean; disabled?: boolean };
 
-export default function OrderCustomer({ customers, head, onChange, onAddCustomer, busy = false }: {
+export default function OrderCustomer({ customers, head, onChange, onAddCustomer, busy = false, orderHistory, onCopyRows }: {
   customers: Customer[]; head: OrderHead; onChange: (next: OrderHead) => void;
   /** Salva il cliente nuovo (customer.add) senza chiudere la finestra; assente = non permesso a questo profilo. */
   onAddCustomer?: (code: string, name: string) => Promise<boolean>;
   busy?: boolean;
+  /** Ordini, lotti e articoli per «Copia le righe dell'ultimo ordine» (lastOrderRows sul cliente scelto). */
+  orderHistory?: Pick<State, 'orders' | 'lots' | 'products'>;
+  /** Mette le righe dell'ultimo ordine nel modulo (chiede prima se ci sono righe già scritte). */
+  onCopyRows?: (rows: { productId: string; quantity: number }[]) => void;
 }) {
   const uid = useId();
   const listId = uid + '-list';
@@ -33,6 +38,11 @@ export default function OrderCustomer({ customers, head, onChange, onAddCustomer
   const [active, setActive] = useState(0);
   const [waitingCode, setWaitingCode] = useState('');
   const input = useRef<HTMLInputElement>(null);
+  // Chiusura dell'elenco 150 ms dopo l'uscita dal campo (per lasciare il clic sulla voce). Si annulla quando il fuoco
+  // torna nel campo: altrimenti, rientrando e premendo Invio entro quel tempo, l'elenco si chiudeva dopo e l'Invio
+  // non sceglieva il cliente (collaudo giro 2, punto 11).
+  const blurTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(blurTimer.current), []);
   const changeButton = useRef<HTMLButtonElement>(null);
   const freeInput = useRef<HTMLInputElement>(null);
   const newCodeInput = useRef<HTMLInputElement>(null);
@@ -73,6 +83,7 @@ export default function OrderCustomer({ customers, head, onChange, onAddCustomer
     if (await onAddCustomer(head.newCode, head.newName)) setWaitingCode(code);
   };
   const missing = pickedMissing(chosen);
+  const lastRows = useMemo(() => chosen && orderHistory ? lastOrderRows(orderHistory, chosen.id) : undefined, [chosen, orderHistory]);
   // Consegna o ritiro solo dopo il cliente: scegliendo il cliente la scelta riparte da capo, quindi prima non serve.
   const deliveryShown = head.who === 'free' || Boolean(chosen);
   // Invio nei campi del cliente nuovo salva il cliente, non manda l'ordine.
@@ -91,8 +102,8 @@ export default function OrderCustomer({ customers, head, onChange, onAddCustomer
       </div> : <div className="combo">
         <input id={uid + '-input'} ref={input} role="combobox" aria-expanded={open} aria-controls={listId} aria-autocomplete="list"
           aria-activedescendant={open ? `${uid}-opt-${activeIndex}` : undefined} autoComplete="off" value={query} placeholder="Codice, nome o comune del cliente"
-          onFocus={() => setOpen(true)} onChange={e => { setQuery(e.target.value); setOpen(true); setActive(0); }}
-          onBlur={() => setTimeout(() => setOpen(false), 150)}
+          onFocus={() => { clearTimeout(blurTimer.current); setOpen(true); }} onChange={e => { setQuery(e.target.value); setOpen(true); setActive(0); }}
+          onBlur={() => { clearTimeout(blurTimer.current); blurTimer.current = setTimeout(() => setOpen(false), 150); }}
           onKeyDown={e => {
             if (e.key === 'ArrowDown') { e.preventDefault(); if (!open) setOpen(true); else move(1); }
             else if (e.key === 'ArrowUp') { e.preventDefault(); move(-1); }
@@ -144,5 +155,13 @@ export default function OrderCustomer({ customers, head, onChange, onAddCustomer
       {(head.addressId === MANUAL_ADDRESS || !addresses.length) && <Field label={addresses.length ? 'Indirizzo scritto a mano' : 'Indirizzo di consegna'} hint={chosen && !addresses.length ? 'Il cliente non ha indirizzi di consegna in anagrafica: scrivilo qui.' : undefined} wide><input required maxLength={ORDER_ADDRESS_MAX} value={head.manualAddress} onChange={e => set({ manualAddress: e.target.value })}/></Field>}
     </div>}
     {deliveryShown && head.delivery === 'ritira' && <p className="form-help">Ritira il cliente, a suo carico: l’ordine non ha un indirizzo di consegna.</p>}
+    {deliveryShown && <div className="form-grid order-customer-ref">
+      <Field label="Rif. ordine del cliente (facoltativo)" hint="Per la GDO: va in bolla e nel file per TeamSystem."><input value={head.refNumber} maxLength={40} autoComplete="off" spellCheck={false} onChange={e => set({ refNumber: e.target.value })}/></Field>
+      <Field label="Data dell’ordine del cliente"><input type="date" value={head.refDate} max={todayRome()} onChange={e => set({ refDate: e.target.value })}/></Field>
+    </div>}
+    {chosen && lastRows && onCopyRows && <div className="order-copy-last">
+      <button type="button" className="button secondary small" disabled={busy} onClick={() => onCopyRows(lastRows.rows)}>Copia le righe dell’ultimo ordine ({lastRows.at ? `${lastRows.at.slice(8, 10)}/${lastRows.at.slice(5, 7)}, ` : ''}{lastRows.rows.length} {lastRows.rows.length === 1 ? 'riga' : 'righe'})</button>
+      <small>Stessi articoli e quantità; i lotti si assegnano di nuovo, prima quelli che scadono prima.</small>
+    </div>}
   </div>;
 }

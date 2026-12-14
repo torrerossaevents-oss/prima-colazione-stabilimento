@@ -31,7 +31,7 @@ export default function StockByProduct({ lots, areaLots, filtered = false, produ
         <td className="nowrap" data-label="Prossima scadenza">{r.next ? itDate(r.next) : '—'}</td>
       </tr>
       {isOpen && <tr className="stock-lots"><td colSpan={6}><ol className="stock-lot-list" aria-label={`Lotti di ${r.p?.code}, prima quelli che scadono prima`}>{r.sorted.map(l => { const info = lotInfo(l.id); const expired = !!l.expiry && l.expiry < today; return <li key={l.id} className={r.firstListed && l.id === r.first?.id ? 'first' : expired ? 'expired' : ''}>
-        <span className="stock-lot-code">Lotto {l.code}{r.firstListed && l.id === r.first?.id && <span className="chip green">esce per primo</span>}{expired && <span className="chip red">scaduto</span>}{!expired && l.expiry && l.expiry <= soon && <span className="chip amber">in scadenza</span>}</span>
+        <span className="stock-lot-code">Lotto {l.code}{r.firstListed && l.id === r.first?.id && <span className="chip green">esce per primo</span>}{expired && <span className="chip red">scaduto</span>}{!expired && l.expiry && l.expiry <= soon && <span className="chip amber">in scadenza</span>}{l.returnRef && <span className="chip amber">reso in quarantena · {l.returnRef}</span>}</span>
         <span>Scadenza {itDate(l.expiry)}</span><span>{l.area}</span>
         <span>Presenti {n(l.quantity)} {u}</span><span>Prenotati {n(info.reserved)}</span>{l.blocked > 0 && <span>Bloccati {n(l.blocked)}</span>}<span>Disponibili {n(info.available)} {u}</span>
       </li>; })}</ol></td></tr>}

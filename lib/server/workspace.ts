@@ -3,11 +3,22 @@
  * hot state + durable receipt + audit rows + archive moves, all conditioned on the
  * same compare-and-swap result, so either everything is stored or nothing is.
  */
-import { applyAction, auditBounds, orderLotIds, auditFilter, AUDIT_CONTINUATION_PREFIX, AUDIT_GROUP_PREFIX, DomainError, initialState, isAuditContinuation, todayRome, upgradeState, validateState, type Action, type Audit, type AuditGroup, type State } from '../domain.ts';
-import { archiveNeeds, partition, rehydrate, type ArchiveKind, type ArchiveRow } from '../archive.ts';
+import { applyAction, auditBounds, orderLotIds, auditFilter, AUDIT_CONTINUATION_PREFIX, AUDIT_GROUP_PREFIX, DomainError, hotOrderDaysOf, initialState, isAuditContinuation, todayRome, upgradeState, validateState, type Action, type Audit, type AuditGroup, type State } from '../domain.ts';
+import { archiveNeeds, emergencyArchiveAudit, partition, rehydrate, type ArchiveKind, type ArchiveRow } from '../archive.ts';
 
 export const WORKSPACE_ID = 'prima-colazione';
 export const MAX_STATE_BYTES = 2_000_000;
+/**
+ * Valvola di emergenza (carichi, 11/12/2026): sopra questo peso il salvataggio tiene solo 7 giorni di ordini chiusi;
+ * se non basta 3, poi 1 (collaudo giro 1).
+ */
+export const EMERGENCY_STATE_BYTES = 1_800_000;
+export const EMERGENCY_STEPS = [7, 3, 1] as const;
+/**
+ * Collaudo giro 1: i salvataggi dall'ufficio si fermano sopra 1,9 MB; le chiusure della linea (ponte) arrivano fino a
+ * 2 MB, così una giornata piena non resta mai senza spazio per chiudere le lavorazioni.
+ */
+export const OFFICE_STATE_BYTES = 1_900_000;
 export const MAX_REQUEST_BYTES = 500_000;
 /** Max bytes of JSON bound to a single statement (D1 limit per value is 2 MB). */
 const CHUNK_BYTES = 800_000;
@@ -23,6 +34,12 @@ export type CommitResult =
   | { ok: true; state: State; version: number; duplicate?: boolean; recentAudit: Audit[] }
   | { ok: false; status: number; error: string; code?: string; state?: State; version?: number; recentAudit?: Audit[] };
 
+/**
+ * Pezzi della valvola di emergenza, in un oggetto: commit li chiama sempre da qui, così una prova può sostituirli per
+ * simulare una valvola che fallisce (tests/carichi-api.test.ts). Il codice non li cambia mai.
+ */
+export const emergencyValve = { partition, audit: emergencyArchiveAudit };
+
 const encoder = new TextEncoder();
 const bytes = (value: string) => encoder.encode(value).length;
 export const REQUEST_ID = /^[a-zA-Z0-9_-]{8,128}$/;
@@ -37,6 +54,22 @@ async function readRow(db: D1Database): Promise<Row | null> {
 }
 async function readReceipt(db: D1Database, id: string) {
   return db.prepare('SELECT id, digest, version FROM workspace_requests WHERE id = ? AND workspace_id = ?').bind(id, WORKSPACE_ID).first<Receipt>();
+}
+/**
+ * Collaudo giro 2 (punto 13): la stessa riga (versione, ora e ultima richiesta uguali) si legge, si aggiorna e si
+ * controlla una volta sola per isolato del Worker; le letture dopo riusano il risultato. Solo per le risposte di sola
+ * lettura (readWorkspace): commit rilegge e ricontrolla sempre la riga. Nessuno modifica lo stato restituito.
+ */
+const parsedCache = new WeakMap<D1Database, { key: string; payload: string; state: State }>();
+function parsedOnce(db: D1Database, row: Row | null): State {
+  if (!row) return parseState(null);
+  const key = `${row.version}|${row.updated_at ?? ''}|${row.last_request_id ?? ''}`;
+  const hit = parsedCache.get(db);
+  // Stessa chiave e stesso testo (il confronto di due stringhe uguali costa molto meno di parse + upgrade + validate).
+  if (hit && hit.key === key && hit.payload === row.payload) return hit.state;
+  const state = parseState(row.payload);
+  parsedCache.set(db, { key, payload: row.payload, state });
+  return state;
 }
 /** Parses, upgrades (idempotent, no balance change) and validates a stored state. */
 export function parseState(payload: string | null): State {
@@ -120,12 +153,15 @@ export async function abandonRequest(db: D1Database, id: string): Promise<{ comm
   return { committed: Boolean(row && row.digest !== ABANDONED) };
 }
 
-/** Snapshot for the interface: hot state, version, recent activity and archive sizes. */
-export async function readWorkspace(db: D1Database) {
+/**
+ * Snapshot for the interface: hot state, version, recent activity and archive sizes. With counts: false (the page's
+ * 15 s re-read, collaudo giro 1) the archive is not counted: one GROUP BY less on every poll; the page keeps the last counts.
+ */
+export async function readWorkspace(db: D1Database, options: { counts?: boolean } = {}) {
   const row = await readRow(db);
-  const state = parseState(row?.payload ?? null);
+  const state = parsedOnce(db, row);
   const recent = await auditPage(db, { limit: RECENT_AUDIT, legacy: state.audit, heads: true });
-  return { state: { ...state, audit: [] }, version: row?.version ?? 0, recentAudit: recent.items, archive: await archiveCounts(db) };
+  return { state: { ...state, audit: [] }, version: row?.version ?? 0, recentAudit: recent.items, ...(options.counts === false ? {} : { archive: await archiveCounts(db) }), stateBytes: bytes(row?.payload ?? ''), stateMaxBytes: MAX_STATE_BYTES };
 }
 
 function chunks<T>(items: T[]): T[][] {
@@ -136,6 +172,19 @@ function chunks<T>(items: T[]): T[][] {
     current.push(item); size += n;
   }
   if (current.length) out.push(current);
+  return out;
+}
+
+/**
+ * Ordini archiviati che nominano un documento (giro 4, reso di un DDT oltre i giorni caldi): al massimo 5 per modello, i più
+ * recenti. Solo quando un reso nomina un documento che non è fra gli ordini caldi: nessuna lettura periodica.
+ */
+async function loadArchivedSearch(db: D1Database, patterns: string[]) {
+  const out: { kind: ArchiveKind; id: string; payload: string }[] = [];
+  for (const pattern of [...new Set(patterns)].slice(0, 2)) {
+    const { results } = await db.prepare("SELECT kind, id, payload FROM workspace_archive WHERE workspace_id = ? AND kind = 'order' AND search LIKE ? ORDER BY day DESC LIMIT 5").bind(WORKSPACE_ID, pattern).all<{ kind: ArchiveKind; id: string; payload: string }>();
+    out.push(...results);
+  }
   return out;
 }
 
@@ -151,7 +200,7 @@ export async function commit(db: D1Database, input: CommitInput): Promise<Commit
   for (let attempt = 0; attempt < (input.expectedVersion === null ? 3 : 1); attempt++) {
     const repeated = await readReceipt(db, input.requestId);
     if (repeated) {
-      if (repeated.digest === digest) return { ok: true, duplicate: true, ...(await readWorkspace(db)) };
+      if (repeated.digest === digest) return { ok: true, duplicate: true, ...(await readWorkspace(db, { counts: false })) };
       if (repeated.digest === ABANDONED) return { ok: false, status: 409, code: 'request-abandoned', error: 'Questa operazione era stata scartata: non è stata registrata. Inseriscila di nuovo se serve.' };
       return { ok: false, status: 409, code: 'event-id-reused', error: 'Identificativo operazione già utilizzato. Ricarica e riprova.' };
     }
@@ -161,7 +210,7 @@ export async function commit(db: D1Database, input: CommitInput): Promise<Commit
     const fresh = !stored_row;
     const row: Row = stored_row ?? { payload: JSON.stringify(initialState()), version: 0, last_request_id: null };
     if (input.expectedVersion !== null && row.version !== input.expectedVersion) {
-      return { ok: false, status: 409, error: 'Un altro dispositivo ha aggiornato i dati. Sono stati ricaricati: controlla e ripeti l’operazione.', ...(await readWorkspace(db)) };
+      return { ok: false, status: 409, error: 'Un altro dispositivo ha aggiornato i dati. Sono stati ricaricati: controlla e ripeti l’operazione.', ...(await readWorkspace(db, { counts: false })) };
     }
     // Strictly after the previous commit: operations saved within the same millisecond keep their order in the log.
     const previous = Date.parse(row.updated_at ?? '');
@@ -174,6 +223,7 @@ export async function commit(db: D1Database, input: CommitInput): Promise<Commit
       ...(await loadArchived(db, 'session', 'id', needs.session)),
       ...(await loadArchived(db, 'lot', 'id', needs.lot)),
       ...(await loadArchived(db, 'lot', 'ref', needs.lotRef)),
+      ...(await loadArchivedSearch(db, needs.orderSearch)),
     ];
     let working = rehydrate(stored, loaded);
     const orderLots = loaded.filter(r => r.kind === 'order').flatMap(r => orderLotIds(JSON.parse(r.payload) as State['orders'][number])).filter(id => !working.lots.some(l => l.id === id));
@@ -183,9 +233,34 @@ export async function commit(db: D1Database, input: CommitInput): Promise<Commit
     if (sessionLots.length) { const more = await loadArchived(db, 'lot', 'id', sessionLots); loaded.push(...more); working = rehydrate(working, more); }
 
     const next = applyAction(working, input.action, { now, actor: input.actor, device: input.device, devicesEnabled: input.devicesEnabled });
-    const { hot, rows, audit } = partition(next, todayRome(now));
-    const payload = JSON.stringify(hot);
+    let { hot, rows, audit } = partition(next, todayRome(now));
+    let payload = JSON.stringify(hot);
+    // Valvola di emergenza (carichi, 11/12/2026): vicino al limite gli ordini chiusi da più di 7 giorni vanno in archivio.
+    // Archivia e basta: non rifiuta mai un salvataggio. Se sposta ordini in più lo scrive nello storico, così l'ufficio sa perché.
+    // Il ponte (1.4.6) aspetta al massimo 10 s (httpTimeoutMs, bridge/core/config.mjs:19) e sul piano gratuito il Worker ha 10 ms di CPU:
+    // la valvola non gira mai in una chiusura del ponte; parte al primo salvataggio dall'ufficio.
+    const weight = bytes(payload);
+    if (!input.device && weight > EMERGENCY_STATE_BYTES) {
+      try {
+        const usual = new Set(rows.filter(r => r.kind === 'order').map(r => r.id));
+        // A scalini: 7 giorni; se lo stato resta sopra la soglia, 3; poi 1. Una sola voce nello storico, con i giorni usati.
+        let valve = emergencyValve.partition(next, todayRome(now), { orderDays: EMERGENCY_STEPS[0] }); let days: number = EMERGENCY_STEPS[0];
+        let valvePayload = JSON.stringify(valve.hot);
+        for (const step of EMERGENCY_STEPS.slice(1)) {
+          if (bytes(valvePayload) <= EMERGENCY_STATE_BYTES) break;
+          valve = emergencyValve.partition(next, todayRome(now), { orderDays: step }); days = step; valvePayload = JSON.stringify(valve.hot);
+        }
+        const kept = new Set(valve.hot.orders.map(o => o.id));
+        const moved = next.orders.filter(o => !kept.has(o.id) && !usual.has(o.id));
+        const valveAudit = moved.length ? [...valve.audit, emergencyValve.audit(moved, weight, hotOrderDaysOf(next), days, now, crypto.randomUUID())] : valve.audit;
+        ({ hot, rows } = valve); audit = valveAudit; payload = valvePayload;
+      } catch (error) {
+        // Si tiene il risultato della prima partition: il salvataggio va avanti.
+        console.warn('valvola di emergenza non riuscita', String(error));
+      }
+    }
     if (bytes(payload) > MAX_STATE_BYTES) return { ok: false, status: 413, error: 'Archivio operativo al limite anche dopo l’archiviazione dello storico. Esporta un backup e contatta l’assistenza prima di continuare.' };
+    if (!input.device && bytes(payload) > OFFICE_STATE_BYTES) return { ok: false, status: 413, error: 'Dati operativi oltre 1,9 MB anche dopo l’archiviazione: i salvataggi dall’ufficio sono fermi per lasciare spazio alle chiusure della linea. Esporta un backup e contatta l’assistenza.' };
     const version = row.version + 1;
     const hotIds = new Set([...hot.orders.map(o => 'order:' + o.id), ...hot.sessions.map(s => 'session:' + s.id), ...hot.lots.map(l => 'lot:' + l.id)]);
     const restored = [...new Set(loaded.map(r => `${r.kind}:${r.id}`))].filter(key => hotIds.has(key));
@@ -210,9 +285,9 @@ export async function commit(db: D1Database, input: CommitInput): Promise<Commit
     const results = await db.batch(statements);
     if (results[0].meta.changes !== 1) {
       const completed = await readReceipt(db, input.requestId);
-      if (completed) return completed.digest === digest ? { ok: true, duplicate: true, ...(await readWorkspace(db)) } : { ok: false, status: 409, code: 'event-id-reused', error: 'Identificativo operazione già utilizzato.' };
+      if (completed) return completed.digest === digest ? { ok: true, duplicate: true, ...(await readWorkspace(db, { counts: false })) } : { ok: false, status: 409, code: 'event-id-reused', error: 'Identificativo operazione già utilizzato.' };
       if (input.expectedVersion === null) continue;
-      return { ok: false, status: 409, error: 'Dati aggiornati da un altro dispositivo. Controlla le quantità e riprova.', ...(await readWorkspace(db)) };
+      return { ok: false, status: 409, error: 'Dati aggiornati da un altro dispositivo. Controlla le quantità e riprova.', ...(await readWorkspace(db, { counts: false })) };
     }
     if (results[1].meta.changes !== 1) throw new Error('Durable receipt was not committed');
     const recent = await auditPage(db, { limit: RECENT_AUDIT, heads: true });

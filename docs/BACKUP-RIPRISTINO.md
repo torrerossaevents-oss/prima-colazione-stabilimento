@@ -33,6 +33,8 @@ Il ripristino via web è consentito **solo in un archivio vuoto** (nessuna opera
 
 Le ricevute delle richieste vengono ripristinate: un vecchio invio ripetuto dopo il ripristino resta riconosciuto come duplicato (provato nei test).
 
+I dati dei carichi (mezzi, saldi EPAL, numeri dei documenti, documenti da numerare, impostazioni) stanno nello stato operativo: il backup li comprende senza modifiche al formato.
+
 ## Recupero dopo un aggiornamento
 
 - Prima di pubblicare una versione con nuove migrazioni: scarica un backup completo.
