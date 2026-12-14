@@ -16,7 +16,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { type Action, type LoadPallet, type State } from '../lib/domain.ts';
 import { movesFromAudit, producedText, recallCsv, recallLot, recallNoContactText, receivedThirdText, type RecallMove } from '../lib/lot-recall.ts';
-import { productHistory } from '../lib/trace-search.ts';
+import { productHistory, traceCsv, traceCsvName, tracePeriodText, traceTotalsText } from '../lib/trace-search.ts';
 import { act, base, check, lastOrder, lotId, newOrder, order, prepare, dispatch, send, TODAY, vehicleId } from './helpers/carichi-prova.ts';
 
 const M1 = 'Furgone PROVA 1';
@@ -193,4 +193,22 @@ test('Move.day: documento del 31/12 registrato il 2/1 nel periodo che finisce il
   const r = recallLot({ state: s, lot: '261204', productId: product(s, '00123'), moves, archiveIncluded: false, today: '2027-01-02' });
   assert.deepEqual(r.items[0].otherMoves.map(m => m.day), ['2026-12-31', undefined]);
   assert.match(recallCsv(r), /Entrata PROVA con documento del 31\/12 · documento del 31\/12\/2026/);
+});
+
+test('testi e CSV della ricerca per articolo: totali, periodo, una riga per vendita con pedana e note', () => {
+  const made = departed([['261204', 54], ['261206', 10]], s => [pal(s, 'intera', ['261204', 54]), pal(s, 'strati', ['261206', 10])]); const { a } = made; let { s } = made;
+  let h = history(s, '00123');
+  assert.equal(tracePeriodText(h), 'Dal 01/12/2026 al 31/12/2026');
+  assert.equal(traceTotalsText(h), 'Venduti 54 CRT a 1 cliente in 1 uscita · entrati 300 CRT');
+  s = act(s, { type: 'order.notLeft', orderId: a, n: 1, mode: 'never', reason: 'Il cliente non la vuole più (prova)' } as Action);
+  h = history(s, '00123');
+  assert.equal(traceTotalsText(h), 'Nessuna vendita nel periodo · entrati 300 CRT');
+  const csv = traceCsv(h);
+  assert.ok(csv.startsWith('\ufeff"Sezione";"Codice articolo"'));
+  const lines = csv.trim().split('\r\n');
+  assert.equal(lines.length, 5, 'intestazione, una vendita, due entrate, limiti');
+  for (const line of lines) assert.equal(line.split('";"').length, 17, 'stesse colonne in ogni riga');
+  assert.match(lines[1], /"Vendita";"00123";"Cornetto vuoto PROVA";"11\/12\/2026";"DDT 812\/2026 del 11\/12\/2026";"Market PROVA Bianchi"/);
+  assert.match(lines[1], /"04\/12\/2026";"54";"CRT";"54";"Furgone PROVA 1 · AB123CD";"pedana P1 \(54\)";"ordine [0-9A-F]{8} uscita 1 · non partita: non conta come consegnata"/);
+  assert.equal(traceCsvName(h), 'prima-colazione-storico-00123-2026-12-01-2026-12-31.csv');
 });

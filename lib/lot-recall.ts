@@ -309,7 +309,7 @@ export function simulationText(startedAt: string, endedAt: string): string {
 
 /* ---------- CSV ---------- */
 
-const csvCell = (v: unknown) => '"' + String(v ?? '').replaceAll('"', '""').replace(/^[=+\-@\t\r]/, "'$&") + '"';
+export const csvCell = (v: unknown) => '"' + String(v ?? '').replaceAll('"', '""').replace(/^[=+\-@\t\r]/, "'$&") + '"';
 /** Nome del file: in simulazione porta «SIMULAZIONE», così non si confonde con un richiamo vero. */
 export function recallCsvName(r: Pick<RecallResult, 'lot' | 'generatedAt'>, opts: { simulation?: boolean } = {}): string {
   const day = /^\d{4}-\d{2}-\d{2}$/.test(r.generatedAt) ? r.generatedAt : todayRome(r.generatedAt);

@@ -18,7 +18,7 @@
 import { addDays, DOC_KIND_NAMES, refDoc, todayRome, type DocKind, type Lot, type Order, type Session, type State } from './domain.ts';
 import { cartonsOf } from './pallet-plan.ts';
 import { shipmentViews, type ShipmentView } from './shipments.ts';
-import { dayText, exitTrace, producedDays, type ExitTrace, type RecallMove } from './lot-recall.ts';
+import { csvCell, dayText, exitNotes, exitTrace, palletsText, producedDays, stampText, type ExitTrace, type RecallMove } from './lot-recall.ts';
 
 /** Periodo di base: 3 mesi fino a oggi (giudice, criterio 5). */
 export const TRACE_DEFAULT_MONTHS = 3;
@@ -298,4 +298,42 @@ export const TRACE_LATE_TEXT = `Un ordine rimasto aperto più di ${TRACE_LATE_DA
 export function traceLimitsText(r: Pick<TraceResult, 'truncated' | 'archiveIncluded'>): string {
   if (r.truncated) return TRACE_TRUNCATED_TEXT;
   return r.archiveIncluded ? `Cercato nello stato operativo, negli ordini e nelle lavorazioni archiviati e nello storico dei movimenti. ${TRACE_LATE_TEXT}` : 'In prova l’archivio non si legge: solo i dati di questo browser.';
+}
+
+/* ---------- Testi e CSV della ricerca per articolo (F10) ---------- */
+
+const nf = (v: number) => new Intl.NumberFormat('it-IT').format(v);
+export const traceTitle = (r: Pick<TraceResult, 'code' | 'name'>) => `STORICO DELL’ARTICOLO ${r.code} · ${r.name}`;
+export const tracePeriodText = (r: Pick<TraceResult, 'from' | 'to' | 'customer'>) => `Dal ${dayText(r.from)} al ${dayText(r.to)}${r.customer ? ` · cliente: ${r.customer}` : ''}`;
+/** «Venduti 60 CRT a 2 clienti in 3 uscite · prodotti 540 cartoni · resi 10 CRT». */
+export function traceTotalsText(r: Pick<TraceResult, 'totals' | 'unit' | 'byCustomer'>): string {
+  const u = r.unit ? ' ' + r.unit : '';
+  const exits = r.byCustomer.reduce((t, c) => t + c.documents, 0);
+  const parts = [r.totals.customers
+    ? `Venduti ${nf(r.totals.sold)}${u} a ${r.totals.customers === 1 ? '1 cliente' : `${nf(r.totals.customers)} clienti`} in ${exits === 1 ? '1 uscita' : `${nf(exits)} uscite`}`
+    : 'Nessuna vendita nel periodo'];
+  if (r.totals.producedCartons) parts.push(`prodotti ${nf(r.totals.producedCartons)} cartoni`);
+  if (r.totals.entered) parts.push(`entrati ${nf(r.totals.entered)}${u}`);
+  if (r.totals.returned) parts.push(`resi ${nf(r.totals.returned)}${u}`);
+  return parts.join(' · ');
+}
+/** Con più di TRACE_MAX_ROWS uscite la tabella mostra le più recenti; i totali le contano tutte. */
+export const traceRowsText = (r: Pick<TraceResult, 'sales' | 'salesTotal'>) => r.salesTotal > r.sales.length ? `In tabella le ${nf(r.sales.length)} righe più recenti su ${nf(r.salesTotal)}: i totali le contano tutte. Il CSV ha le stesse righe della tabella.` : '';
+/** Note di una riga di vendita: non partita, più tardi, da correggere, consegna non riuscita, lotto corretto. */
+export const traceSaleNotes = (x: TraceSale) => [...exitNotes(x), x.failed ? 'consegna non riuscita, merce rientrata' : '', x.corrected ? 'lotto corretto dopo la partenza' : ''].filter(Boolean);
+
+export function traceCsvName(r: Pick<TraceResult, 'code' | 'from' | 'to'>): string {
+  return `prima-colazione-storico-${r.code.replace(/[^A-Za-z0-9_-]/g, '_')}-${r.from}-${r.to}.csv`;
+}
+/** CSV della ricerca per articolo: come quello del richiamo (; come separatore, CRLF, BOM), una riga per voce con la sezione. */
+export function traceCsv(r: TraceResult): string {
+  const head = ['Sezione', 'Codice articolo', 'Articolo', 'Data', 'Documento', 'Cliente', 'Codice cliente', 'Destinazione', 'Lotto', 'TMC', 'Prodotto il', 'Quantità', 'Unità', 'Cartoni', 'Mezzo', 'Pedana', 'Note'];
+  const base = (section: string) => [section, r.code, r.name];
+  const rows: unknown[][] = [];
+  for (const x of r.sales) rows.push([...base('Vendita'), dayText(x.date), x.document, x.customer, x.customerCode ?? '', x.destination, x.lot, dayText(x.expiry ?? ''), dayText(x.produced ?? ''), x.quantity, r.unit, x.cartons, [x.vehicle, x.plate].filter(Boolean).join(' · '), palletsText(x), [`ordine ${x.orderId.slice(0, 8).toUpperCase()} uscita ${x.n}`, ...traceSaleNotes(x)].join(' · ')]);
+  for (const c of r.byCustomer) rows.push([...base('A chi e quanto'), dayText(c.lastDate), '', c.customer, c.customerCode ?? '', '', '', '', '', c.quantity, r.unit, c.cartons, '', '', `${c.documents} ${c.documents === 1 ? 'uscita' : 'uscite'}, l’ultima il ${dayText(c.lastDate)}`]);
+  for (const p of r.production) rows.push([...base(p.kind === 'lavorazione' ? 'Lavorazione' : 'Entrata'), dayText(p.day), '', '', '', '', p.lot, '', '', '', 'cartoni', p.cartons, '', '', [p.ident ? `IDENT. ${p.ident}` : '', p.scrapCartons ? `scarti ${p.scrapCartons}` : '', p.operator ? `operatore ${p.operator}` : '', p.detail ?? ''].filter(Boolean).join(' · ')]);
+  for (const x of r.returns) rows.push([...base('Reso'), dayText(x.day), x.document ?? x.reference ?? '', x.customer ?? '', '', '', x.lot, '', '', x.quantity, r.unit, '', '', '', x.detail]);
+  rows.push([...base('Limiti'), stampText(r.generatedAt), '', '', '', '', '', '', '', '', '', '', '', '', `${tracePeriodText(r)}. ${traceTotalsText(r)}. ${traceRowsText(r)} ${traceLimitsText(r)}`.replace(/\s+/g, ' ').trim()]);
+  return '\ufeff' + [head, ...rows].map(row => row.map(csvCell).join(';')).join('\r\n') + '\r\n';
 }
