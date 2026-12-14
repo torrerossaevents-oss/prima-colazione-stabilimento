@@ -47,7 +47,7 @@ export function ProductTraceResult({ result, onCsv }: { result: TraceResult; onC
           <td>{x.document}<small className="recall-sub">ordine {orderCode(x.orderId)} · uscita {x.n}</small><SaleFlags x={x}/></td>
           <td>{x.customer}{x.customerCode ? ` (${x.customerCode})` : ''}<small className="recall-sub">{x.destination || '—'}</small></td>
           <td>{x.lot}<small className="recall-sub">{[x.produced ? `prodotto il ${dayText(x.produced)}` : '', x.expiry ? `TMC ${dayText(x.expiry)}` : ''].filter(Boolean).join(' · ') || '—'}</small></td>
-          <td className="num">{nf(x.quantity)} {u}<small className="recall-sub">{nf(x.cartons)} CRT</small></td>
+          <td className="num">{nf(x.quantity)} {u}{(u !== 'CRT' || x.cartons !== x.quantity) && <small className="recall-sub">{nf(x.cartons)} CRT</small>}</td>
           <td>{[x.vehicle, x.plate].filter(Boolean).join(' · ') || '—'}{palletsText(x) && <small className="recall-sub">{palletsText(x)}</small>}</td>
         </tr>)}</tbody>
       </table></div> : <p className="recall-empty">Nessuna uscita nel periodo{r.customer ? ' per questo cliente' : ''}.</p>}
