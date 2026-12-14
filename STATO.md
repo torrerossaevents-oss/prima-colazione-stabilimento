@@ -943,3 +943,9 @@ Richiesta di Teo del 14/12/2026: tutti i dati per il DDT o la fattura in TeamSys
 - **Invariati:** `lib/domain.ts`, `lib/teamsystem-bolseq.ts`, il server, il ponte, lo stato salvato (nessun campo nuovo).
 - **Aperti:** ordine di righe e piede da confermare con le foto di FATTRA; codice del Porto da chiedere all'amministrazione; nelle fermate di Carichi il pulsante dice ancora «Passa a TeamSystem» (`components/loads-panel.tsx`), mentre scheda e coda dicono «Apri la scheda TeamSystem».
 - **Prove:** `npm test`, `npm run check`, `npm run build`, `scripts/check-logo-package.py`, `git diff --check`; a video `tests/ui/smoke.mjs`, `carichi-schermata.mjs`, `carichi-stampe.mjs`, `scheda-teamsystem.mjs` su archivio vuoto.
+
+## Flusso completo, pezzo F1: conferma del carico nel dominio (14/12/2026)
+Ramo `ufficio/flusso-A-conferma` da 0840fbb; non pubblicato. Dettagli in `docs/CARICHI.md`, «Flusso completo: conferma del carico».
+- **Fatto:** `order.prepare` con lotto diverso (`swaps`, `accept`, `swapLosers`), cartoni in più (`extra`), resto chiuso (`closeRest`), codice del foglio (`sheet`, `prepared.confirm`, `prepared.proposed`), cartone rotto (`broken`, con «da decidere» del laboratorio); `order.unclear`; `lot.scrap` con `brokenOf`; `canRecordAction` sul server. Il laboratorio non ha più «Lotto preso diverso» (`order.swapLot`).
+- **Stato salvato:** campi nuovi facoltativi (`prepared.confirm`, `prepared.proposed`, `prepared.broken`, `order.unclear`), controllati solo se ci sono.
+- **Prove:** `tests/load-confirm.test.ts` (con una prova a caso da 400 casi, seme fisso), `tests/permissions-flusso.test.ts` (anche dall'API); aggiornate `carichi-base`, `dispatch-input`, `carichi-archivio-api` per il permesso tolto.
