@@ -1028,6 +1028,12 @@ Ramo `ufficio/flusso-C-merce`, sopra F7; non pubblicato. Dettagli in `docs/CARIC
 - **Fuori dai file del pezzo:** 2 righe nuove in `components/stabilimento-app.tsx` (import e `<NotLeftHost …/>`), nessuna riga esistente cambiata: serve un punto dove montare la finestra.
 - **Prove:** `tests/merce-non-partita.test.ts` (9 prove; prova a caso da 400 con seme 20261221: la finestra dà un'azione se e solo se il dominio la accetta; prova a caso da 400 con seme 20261222: «si scarica adesso» è quello che fa `ts.issue`); a video `tests/ui/scarico.mjs` (1440 e 390×844).
 
+## Flusso completo, pezzo F8c: giacenze «in cella, già venduta, parte il…» (14/12/2026)
+Ramo `ufficio/flusso-C-giacenze`, sopra F7; non pubblicato. Dettagli in `docs/CARICHI.md`, «Giacenze: in cella, già venduta».
+- **Cambia per chi usa il gestionale:** in Magazzino › Giacenze e lotti › Per prodotto, sotto l'articolo, una riga per ogni lotto di un'uscita con «Parte più tardi» in cella: giorno, cliente, documento, cartoni e lotto, «fuori dai presenti». La giacenza non cambia: la merce è già scaricata. La riga sparisce con «Non parte più» e dal giorno dopo la partenza.
+- **Codice:** `lib/late-stock.ts` (`lateInCell`, `lateText`, calcolati, niente nello stato), `components/stock-by-product.tsx` (righe sotto l'articolo), una riga in `components/stabilimento-app.tsx` (passa le righe) e tre regole in `app/globals.css` (la riga resta larga quanto il riquadro a 390 px).
+- **Prove:** `tests/late-stock.test.ts` (8 prove: caso 20, due articoli, «Non parte più», camion e giorno passato, consegna non riuscita e reso, due uscite, riferimento libero; prova a caso da 320 con seme 20261221) e `tests/ui/giacenze.mjs` (1440 e 390 px, «Non parte più» che toglie la riga).
+
 ## Flusso completo, pezzo F10: ricerca nello storico con pedana, camion, produzione e data del documento (14/12/2026)
 Ramo `ufficio/flusso-D` (F9 con la sua correzione, più il ramo C unito: F3-F7); non pubblicato. Dettagli in `docs/CARICHI.md`, «Richiamo di un lotto».
 - **Schermata:** nella finestra «Richiamo di un lotto» tre ricerche, come le ha chieste Teo: articolo + lotto, solo lotto, solo articolo (lotto vuoto) con «Dal», «Al» e «Cliente (facoltativo)». Una frase sotto il modulo dice cosa si cerca. La ricerca per articolo mostra totali, «a chi e quanto», vendite (dalla più recente), produzione ed entrate, resi e «Scarica CSV» (`components/product-trace.tsx`).
