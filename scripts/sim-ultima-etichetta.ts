@@ -35,8 +35,6 @@ async function faiGirareLeProve() {
   raccoltaRapporto.attiva = true;
   const radice: Esito[] = [];
   let inAttesa: Esito[] = [];
-  // Errori fuori da una prova (per esempio l'after() del file che trova una violazione della guardia).
-  const errori: string[] = [];
   const stream = run({ files: [FILE_PROVA], isolation: 'none' } as Parameters<typeof run>[0]);
   type Dati = { name: string; nesting: number; todo?: string | boolean; skip?: string | boolean; details?: { error?: { message?: string; cause?: { message?: string } } } };
   const segna = (d: Dati, ok: boolean) => {
@@ -48,11 +46,10 @@ async function faiGirareLeProve() {
   };
   stream.on('test:pass', d => segna(d as Dati, true));
   stream.on('test:fail', d => segna(d as Dati, false));
-  stream.on('test:diagnostic', d => { const m = String((d as { message?: string }).message ?? ''); if (/GUARDIA|C11|after|hook/i.test(m)) errori.push(m.split('\n')[0]); });
   for await (const evento of stream) void evento;
   raccoltaRapporto.attiva = false;
   guardia.rimuovi();
-  return { radice, violazioni: guardia.violazioni.map(v => v.cosa), errori };
+  return { radice, violazioni: guardia.violazioni.map(v => v.cosa) };
 }
 
 // ----------------------------------------------------------------------------------------------------------------------
@@ -182,7 +179,7 @@ const stato = (e: Esito | undefined) => !e ? 'non trovata' : e.todo ? 'da fare (
 /** Nome dell'ultima prova del file: la guardia vista da node:test. */
 const NOME_GUARDIA_FINALE = 'guardia (C11): nessun powershell.exe e nessuna porta 9100 in tutto il file';
 
-function scrivi({ radice, violazioni, errori }: Awaited<ReturnType<typeof faiGirareLeProve>>) {
+function scrivi({ radice, violazioni }: Awaited<ReturnType<typeof faiGirareLeProve>>) {
   const tutte = radice.flatMap(e => [e, ...e.sotto]);
   const passate = tutte.filter(e => e.ok && !e.todo).length;
   const nonPassate = tutte.filter(e => !e.ok).length;
@@ -216,15 +213,17 @@ function scrivi({ radice, violazioni, errori }: Awaited<ReturnType<typeof faiGir
   p('3. **Da provare sulla Zebra vera (G4-1, con Teo, a linea ferma, etichette PROVA):** se in pausa la ristampa è bloccata (N1, passo 3) e se resta in memoria (N2, passo 5), se l\'applicatore prepara la copia in anticipo (N3, passo 1), quanto passa fra il tocco e la spia PAUSE gialla (N10, passo 8), se Windows lascia passare l\'etichetta verso la Zebra in pausa (N6 e N13, passo 4) e il comando di pausa vero (N12, passo 8).', '');
   p('> Rapporto generato da `npm run sim:ultima-etichetta` con la Zebra finta e l\'applicatore finto: nessuna stampante, nessuna porta 9100, nessuna coda di Windows, nessun PowerShell. Ore e date sono quelle simulate (il giorno simulato è il 13/11/2026), non quelle dell\'esecuzione: due esecuzioni danno lo stesso file. Solo dati PROVA.', '');
   // C11 da due fonti che devono dire la stessa cosa: l'elenco della guardia (una sola per processo) e l'esito delle prove della
-  // guardia nel file (la prova di controllo, l'ultima prova del file, l'after() del file). Basta una delle due per dire NO.
+  // guardia nel file (la prova di controllo, l'ultima prova del file e l'after() del file, che node:test segnala come prova
+  // con il nome del file). Basta una delle due per dire NO.
   const provaFinale = cerca(radice, NOME_GUARDIA_FINALE);
   const provaControllo = cerca(radice, 'guardia (C11): powershellSender');
-  const c11Ok = !violazioni.length && !errori.length && provaFinale?.ok === true && provaControllo?.ok === true;
+  const fileKo = radice.some(e => e.nome === FILE_PROVA && !e.ok);
+  const c11Ok = !violazioni.length && !fileKo && provaFinale?.ok === true && provaControllo?.ok === true;
   const c11Ko = [
     violazioni.length ? `${violazioni.length} tentativi verso i sistemi veri: ${violazioni.join(', ')}` : '',
     provaFinale?.ok === true ? '' : `prova «${NOME_GUARDIA_FINALE}»: ${stato(provaFinale)}`,
     provaControllo?.ok === true ? '' : `prova di controllo della guardia: ${stato(provaControllo)}`,
-    ...errori.map(e => `errore fuori dalle prove: ${e}`),
+    fileKo ? `after() del file di prova: ${stato(radice.find(e => e.nome === FILE_PROVA))}` : '',
   ].filter(Boolean);
   p(c11Ok ? 'Guardia (C11): nessun avvio di powershell.exe e nessun collegamento alla porta 9100 in tutte le prove (stessa guardia del file di prova, la sua prova finale è passata).' : `**GUARDIA (C11) NON RIUSCITA: ${c11Ko.join('; ')}.**`, '');
 

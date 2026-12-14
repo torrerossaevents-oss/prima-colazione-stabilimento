@@ -47,14 +47,15 @@ test('guardia (C11): powershellSender del ponte e un collegamento alla porta 910
   assert.throws(() => spawn('powershell.exe -NoProfile -Command 1', { shell: true }), /GUARDIA G4-4: spawn\('powershell\.exe -NoProfile -Command 1'\)/);
   assert.throws(() => execFile('cmd.exe', ['/c', 'powershell.exe', '-Command', '1']), /GUARDIA G4-4: execFile\('cmd\.exe \/c powershell\.exe -Command 1'\)/);
   assert.throws(() => execFileSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\PowerShell.EXE', ['-Command', '1']), /GUARDIA G4-4: execFileSync/);
-  assert.equal(guardia.violazioni.length - before, 6, 'tutti e sei segnati');
+  assert.throws(() => spawn('Get-Date', { shell: 'pwsh' }), /GUARDIA G4-4: spawn\('pwsh Get-Date'\)/, 'shell scelta per nome nelle opzioni');
+  assert.equal(guardia.violazioni.length - before, 7, 'tutti e sette segnati');
   // Una sola guardia per processo: chi la installa di nuovo (lo script del rapporto, poi questo file) riceve la stessa.
   const altra = installaGuardia();
   assert.equal(altra, guardia, 'stessa guardia, stesso elenco di violazioni');
   altra.rimuovi();
   assert.throws(() => connect(9100, '127.0.0.1'), /GUARDIA G4-4/, 'dopo il rimuovi() di un secondo utente la guardia resta accesa');
-  assert.equal(guardia.violazioni.length - before, 7);
-  guardia.dimentica(7);
+  assert.equal(guardia.violazioni.length - before, 8);
+  guardia.dimentica(8);
 });
 
 test('i file della simulazione (Zebra finta, applicatore finto, guardia, registro, catena) NON sono nel pacchetto del ponte', async () => {

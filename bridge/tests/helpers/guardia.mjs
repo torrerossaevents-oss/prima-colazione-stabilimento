@@ -35,7 +35,10 @@ function portOf(args) {
 /** Riga intera di una chiamata a node:child_process: programma più argomenti (se il secondo argomento è un elenco). */
 function rigaDi(command, rest) {
   const args = Array.isArray(rest[0]) ? rest[0] : [];
-  return [command, ...args].map(a => String(a ?? '').trim()).join(' ');
+  // Shell scelta per nome nelle opzioni ({ shell: 'powershell.exe' }): fa parte della riga anche lei.
+  const opzioni = rest.find(r => r && typeof r === 'object' && !Array.isArray(r));
+  const shell = typeof opzioni?.shell === 'string' ? [opzioni.shell] : [];
+  return [...shell, command, ...args].map(a => String(a ?? '').trim()).join(' ');
 }
 
 /**
