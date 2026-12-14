@@ -209,7 +209,7 @@ export default function LineApp() {
     const live = polled.live, serverTime = polled.serverTime;
     queueMicrotask(() => setChangeMark(m => liveChangeMark(m, live, serverTime)));
   }, [polled.receivedAt, polled.live, polled.serverTime]);
-  const wantPollMs = linePollMs({ run: deviceRun && current ? { id: current.id, startedAt: current.startedAt } : null, alertsFast: alertView.fastPoll, serverNow: alertServerNow, live: absent ? null : liveData.live, seenChangeAt: changeMark?.at ?? null, returning: absent !== null });
+  const wantPollMs = linePollMs({ run: deviceRun && current ? { id: current.id, startedAt: current.startedAt } : null, alertsFast: alertView.fastPoll, serverNow: alertServerNow, live: absent ? null : liveData.live, seenChangeAt: changeMark?.at ?? null, returning: absent !== null && !noRead });
   useEffect(() => { if (wantPollMs !== pollMs) queueMicrotask(() => setPollMs(wantPollMs)); }, [wantPollMs, pollMs]);
   // «Ho visto»: l'avviso resta, ridotto a una riga, finché il suo valore non cambia (seenKey) e finché resta nel banner. Si
   // tengono solo le chiavi degli avvisi presenti, perché la pagina resta aperta per giorni: un avviso che sparisce con un
