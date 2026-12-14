@@ -193,8 +193,9 @@ export function lastLabelAlert(input: LastLabelInput): LastLabelAlert | null {
   const first = fromStop();
   if (first) return first;
   // S3: dipende solo da printer.halt (in-pausa), anche senza stop o oltre i 7 giorni. Ambra lo stesso giorno, rosso dal dopo.
-  // Una pausa di uno stop già annullato aspetta solo la risposta del ponte all'annullamento: niente S3 nel frattempo.
-  const paused = halt?.state === 'in-pausa' && !(stop?.cancelled && halt.stopId === stop.id) ? ms(halt.pausedSince) : null;
+  // Una pausa di uno stop già annullato, con il ponte che risponde, aspetta solo la sua risposta all'annullamento: niente
+  // S3 nel frattempo. Con il dato non aggiornato resta «Ultimo stato noto»: la Zebra può essere ancora in pausa.
+  const paused = halt?.state === 'in-pausa' && !(fresh && stop?.cancelled && halt.stopId === stop.id) ? ms(halt.pausedSince) : null;
   if (paused === null) return null;
   const red = laterDay(paused, now);
   if (fresh) return make('S3', red ? 'red' : 'amber', LAST_LABEL_TEXTS.S3(codeOf(halt!.sessionId), ddmm(paused), hhmm(paused)), { sessionId: halt!.sessionId, code: codeOf(halt!.sessionId), key: `S3:${halt!.stopId}:${red ? 'red' : 'amber'}` });

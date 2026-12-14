@@ -7,7 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { activeSession, applyAction, BRIDGE_LABEL_STOP_MAX_AGE_MS, initialState, labelJobDue, labelStopOpen, labelStopSession, LABEL_STOP_TTL_MS, LABEL_STOP_WINDOW_MS, lineLabelStop, type Action, type BridgeLabelContext, type Context, type LabelHalt, type LabelTemplate, type State } from '../lib/domain.ts';
 import { canRecord, LAB_ACTIONS } from '../lib/permissions.ts';
-import { LAST_LABEL_STOP_LINE, labelProgress } from '../lib/label-line.ts';
+import { LAST_LABEL_STOP_LINE, LAST_LABEL_STOP_NO_MANUAL, labelProgress } from '../lib/label-line.ts';
 import type { LivePrinter } from '../lib/live.ts';
 import { loadRoute, setEnv, sqliteDb } from './helpers/d1.ts';
 
@@ -123,10 +123,13 @@ test('riga dell’etichetta nella lavorazione dopo lo stop: niente «stamparla d
   const stopped = last(base, a.id, at(30));
   // Etichetta di avvio non ancora uscita quando arriva lo stop: nessuna istruzione di stampa a mano.
   assert.deepEqual(line(stopped, printer(null)), { text: `${LAST_LABEL_STOP_LINE} (IDENT. 1/A).`, tone: 'info' });
-  // Esiti negativi già noti dell'ultimo invio: restano quelli di sempre, lo stop non li nasconde.
-  const refused = line(stopped, printer({ id: job.id, result: 'errore', message: 'RIFIUTATA: coda occupata' }));
-  assert.equal(refused.tone, 'bad'); assert.match(refused.text, /^etichetta NON stampata/);
-  assert.equal(line(stopped, printer({ id: job.id, result: 'incerta' })).text, 'esito incerto: guardare se l’etichetta è uscita prima di ristamparla da ZebraDesigner.');
+  // Esiti negativi o incerti dell'ultimo invio: si vedono (colore di sempre), ma senza «stampala da ZebraDesigner»: con la
+  // Zebra in pausa l'etichetta stampata a mano uscirebbe sul primo cartone del prodotto dopo.
+  const noManual = { text: `${LAST_LABEL_STOP_LINE} (IDENT. 1/A). ${LAST_LABEL_STOP_NO_MANUAL}` };
+  assert.deepEqual(line(stopped, printer({ id: job.id, result: 'errore', message: 'NON RIPROVA: modello mancante' })), { ...noManual, tone: 'bad' });
+  assert.deepEqual(line(stopped, printer({ id: job.id, result: 'incerta' })), { ...noManual, tone: 'amber' });
+  // Senza lo stop la stessa riga dice di stampare a mano, come sempre.
+  assert.match(line(base, printer({ id: job.id, result: 'incerta' })).text, /ZebraDesigner/);
   // Etichetta di avvio già inviata: resta la riga dell'invio, che non chiede di stampare.
   const sent = line(stopped, printer({ id: job.id, result: 'inviata' }));
   assert.equal(sent.tone, 'info'); assert.doesNotMatch(sent.text, /ZebraDesigner/);
