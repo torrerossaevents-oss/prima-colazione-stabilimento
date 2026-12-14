@@ -40,7 +40,7 @@ test('sostituito con «il numero di prima non è di questo ordine»: il 128 torn
   let { s, a, b } = twoOrders();
   s = issueOn(s, a, { number: '131', wrongPrevious: true });
   assert.deepEqual(s.docIndex!['D|2026'], ['131'], 'il numero sbagliato torna libero');
-  assert.match(s.audit.at(-1)!.detail, / · sostituisce DDT 128 del 11\/12\/2026, scritto sbagliato: torna libero\.$/);
+  assert.match(s.audit.at(-1)!.detail, / · sostituisce DDT 128 del 11\/12\/2026, non è di questo ordine: torna libero\.$/);
   s = issueOn(s, b, { number: '128' });
   assert.equal(order(s, b).ts!.number, '128', 'il vero DDT 128, dopo, si registra');
   check(s);

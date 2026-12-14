@@ -61,7 +61,7 @@ test('order.docFix: nuovo numero sull’uscita, indice aggiornato, doppioni e «
   rejects(() => fix({ doc: { kind: 'DDT', number: '', date: TODAY } }), 'Scrivi il numero che ti ha dato TeamSystem.');
   rejects(() => fix({ doc: { kind: 'DDT', number: '131', date: '2026-12-12' } }), 'La data del documento non può essere dopo oggi.');
   rejects(() => fix({ doc: { kind: 'DDT', number: '128', date: TODAY } }), 'Il documento è già questo: niente da correggere.');
-  rejects(() => fix({ doc: { kind: 'DDT', number: '130', date: TODAY } }), `Il DDT 130 del 2026 è già registrato: Bar PROVA Rossi, ordine ${b.slice(0, 8).toUpperCase()}, 11/12/2026. Controlla il numero su TeamSystem. Se i numeri di due uscite sono scambiati, metti prima qui un numero di appoggio che in TeamSystem non c’è, spuntando «Il numero di prima non è di questa uscita»; poi correggi l’altra uscita e infine torna qui con il numero giusto.`);
+  rejects(() => fix({ doc: { kind: 'DDT', number: '130', date: TODAY } }), `Il DDT 130 del 2026 è già registrato: Bar PROVA Rossi, ordine ${b.slice(0, 8).toUpperCase()}, 11/12/2026. Controlla il numero su TeamSystem. Se i numeri di due uscite sono scambiati, metti prima qui un numero di appoggio che in TeamSystem non c’è, spuntando «Il numero di prima non è di questa uscita»; poi correggi l’altra uscita e infine torna qui con il numero giusto, spuntando di nuovo la casella: così il numero di appoggio torna libero.`);
   rejects(() => act({ ...s, docIndex: { 'D|2026': ['128', '130', '131'] } }, { type: 'order.docFix', orderId: a, n: 1, doc: { kind: 'DDT', number: '131', date: TODAY }, reason: 'Prova', responsible: 'Ufficio PROVA' }), 'Il DDT 131 del 2026 è già registrato: non è su nessun ordine aperto o chiuso da poco, quindi è di un ordine annullato, di un ordine archiviato o di un documento sostituito prima. Controlla il numero su TeamSystem.');
   rejects(() => fix({ reason: '' }), /^Motivo della correzione/);
   const load = structuredClone(order(s, a).documents.at(-1)!.load);
@@ -73,7 +73,7 @@ test('order.docFix: nuovo numero sull’uscita, indice aggiornato, doppioni e «
   assert.equal(order(s, a).documentRef, 'DDT 131 del 11/12/2026');
   assert.deepEqual(doc.load, load, 'carico invariato');
   assert.deepEqual(s.docIndex, { 'D|2026': ['130', '131'] }, 'il numero sbagliato esce dall’indice');
-  assert.equal(s.audit.at(-1)!.detail, 'Ordine Market PROVA Bianchi, uscita 1: documento corretto da «DDT 128 del 11/12/2026» a «DDT 131 del 11/12/2026»; «DDT 128 del 11/12/2026» era scritto sbagliato: torna libero. Motivo: Numero battuto male (prova). Responsabile: Ufficio PROVA. Pedane, EPAL e mezzo invariati.');
+  assert.equal(s.audit.at(-1)!.detail, 'Ordine Market PROVA Bianchi, uscita 1: documento corretto da «DDT 128 del 11/12/2026» a «DDT 131 del 11/12/2026»; «DDT 128 del 11/12/2026» non è di questa uscita: torna libero. Motivo: Numero battuto male (prova). Responsabile: Ufficio PROVA. Pedane, EPAL e mezzo invariati.');
   assert.equal(s.audit.at(-1)!.moves, undefined);
   check(s);
 });

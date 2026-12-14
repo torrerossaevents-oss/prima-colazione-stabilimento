@@ -88,19 +88,25 @@ function branchStateScheda(): State {
   // Numero corretto senza casella: il 141 resta fra i numeri usati e sa dov'era (docWhere).
   const b = s.orders.find(o => o.documents.some(x => x.doc?.number === '141'))!.id;
   s = act(s, { type: 'order.docFix', orderId: b, n: 1, doc: { kind: 'DDT', number: '142', date: '2026-12-11' }, reason: 'Numeri scambiati (prova)', responsible: 'Ufficio PROVA' });
+  // Collaudo 8, giro 2: documento unico di due ordini, uno già partito: il passaggio dell'altro ricorda l'uscita (ts.departed).
+  s = newOrder(s, '8101', [['261205', 1]]); const f = lastOrder(s);
+  s = newOrder(s, '8101', [['261205', 1]]); const g = lastOrder(s);
+  s = emitted(s, [f, g], '160');
+  s = dispatch(s, g);
   // Il pronto con il cambio parziale (segno ancora sulla riga) resta nello stato: si rimette l'ordine com'era.
   s.orders = s.orders.map(o => o.id === d ? partial.orders.find(x => x.id === d)! : o);
   return s;
 }
 
 for (const [name, which, skipIt] of [['d1b9739 (prima dei carichi)', () => lib, skip], ['da4c386 (carichi e linea, #67)', () => libCarichi, skipCarichi]] as const) {
-  test(`stato della scheda TeamSystem letto da ${name}: cambio parziale, nessun cambio, annullato dopo l’emissione, docWhere`, { skip: skipIt }, async () => {
+  test(`stato della scheda TeamSystem letto da ${name}: cambio parziale, nessun cambio, annullato dopo l’emissione, docWhere, documento unico in parte partito`, { skip: skipIt }, async () => {
     const main = await import(pathToFileURL(which()!.domain).href) as MainDomain;
     const s = branchStateScheda();
     assert.ok(s.orders.some(o => o.prepared?.lines.some(l => l.altLot === true && l.quantity === 4)), 'riga segnata cambiata in parte');
     assert.ok(s.docWhere && Object.keys(s.docWhere).some(k => k === 'D|2026|141'), 'numero corretto con la sua traccia');
     assert.deepEqual([...new Set(s.tsFixes?.map(f => f.kind))].sort(), ['annullato', 'non-riuscita', 'partito-diverso', 'reso']);
     assert.ok(s.audit.some(a => a.action === 'order.keepLot'), 'nessun cambio nello storico');
+    assert.ok(s.orders.some(o => o.ts?.departed?.length === 1), 'passaggio con l’uscita già partita dell’altro ordine');
     assert.doesNotThrow(() => readsWith(main, s));
   });
 }

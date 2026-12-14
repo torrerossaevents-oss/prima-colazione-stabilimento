@@ -78,7 +78,7 @@ test('Correggi documento su un documento unico: si corregge su tutti e due gli o
   assert.equal(order(s, b).documents[0].reference, 'DDT 127 del 11/12/2026');
   assert.equal(order(s, b).documents[0].doc!.shared, true, 'B resta registrato come documento condiviso');
   assert.deepEqual(s.docIndex!['D|2026'], ['127']);
-  assert.match(s.audit.at(-1)!.detail, /«DDT 128 del 11\/12\/2026» era scritto sbagliato: torna libero; stesso documento corretto anche per Market PROVA Bianchi \(ordine [0-9A-F]{8}, uscita 1\)\./);
+  assert.match(s.audit.at(-1)!.detail, /«DDT 128 del 11\/12\/2026» non è di questa uscita: torna libero; stesso documento corretto anche per Market PROVA Bianchi \(ordine [0-9A-F]{8}, uscita 1\)\./);
   rejects(() => docFix(s, b, '127'), 'Il documento è già questo: niente da correggere.');
   check(s);
 });
@@ -120,7 +120,7 @@ function swapped(): { s: State; p: string; q: string } {
 
 test('numeri scambiati fra due uscite partite: il rifiuto dice come fare', () => {
   const { s, p } = swapped();
-  const hint = /^Il DDT 161 del 2026 è già registrato: Bar PROVA Rossi, ordine [0-9A-F]{8}, 11\/12\/2026\. Controlla il numero su TeamSystem\. Se i numeri di due uscite sono scambiati, metti prima qui un numero di appoggio che in TeamSystem non c’è, spuntando «Il numero di prima non è di questa uscita»; poi correggi l’altra uscita e infine torna qui con il numero giusto\.$/;
+  const hint = /^Il DDT 161 del 2026 è già registrato: Bar PROVA Rossi, ordine [0-9A-F]{8}, 11\/12\/2026\. Controlla il numero su TeamSystem\. Se i numeri di due uscite sono scambiati, metti prima qui un numero di appoggio che in TeamSystem non c’è, spuntando «Il numero di prima non è di questa uscita»; poi correggi l’altra uscita e infine torna qui con il numero giusto, spuntando di nuovo la casella: così il numero di appoggio torna libero\.$/;
   rejects(() => docFix(s, p, '161'), hint);
   rejects(() => docFix(s, p, '161', { reuse: true }), hint);
   rejects(() => docFix(s, p, '161', { wrongPrevious: true }), hint);
@@ -282,7 +282,7 @@ test('300 sequenze a caso sui numeri dei documenti (seme 20261218): nessun doppi
       for (const k of Object.keys(where)) { const n = k.split('|')[2]; if (!index.has(n) || held.has(n)) bad(`traccia ${k} fuori posto`); }
       const voci = (s.tsFixes ?? []).filter(f => f.kind === 'annullato').map(f => `${f.orderId}|${f.text.match(/DDT \d+/)?.[0]}`);
       if (new Set(voci).size !== voci.length) bad(`due voci «annullato» per lo stesso documento: ${(s.tsFixes ?? []).filter(f => f.kind === 'annullato').map(f => `${f.orderId?.slice(0, 8)} ${f.text.slice(0, 90)}`).join(' / ')}`);
-      for (const m of s.audit.at(-1)!.detail.matchAll(/DDT (\d+) del [0-9/]+»?,? (?:era )?scritto sbagliato: torna libero/g)) if (index.has(m[1])) bad(`«torna libero» ma il DDT ${m[1]} resta fra i numeri usati`);
+      for (const m of s.audit.at(-1)!.detail.matchAll(/DDT (\d+) del [0-9/]+»?,? non è di quest[oa] (?:ordine|uscita): torna libero/g)) if (index.has(m[1])) bad(`«torna libero» ma il DDT ${m[1]} resta fra i numeri usati`);
       if (step % 10 === 9) { try { check(s); } catch (e) { bad((e as Error).message); } }
     }
   }
