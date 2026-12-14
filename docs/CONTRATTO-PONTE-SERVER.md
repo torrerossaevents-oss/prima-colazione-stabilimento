@@ -185,7 +185,7 @@ può mandare `~PS`.
 | `non-eseguita` | nessun `~PP` partito (scaduto o non riuscito) | no | E1 | ponte: prima «inviata» di un'altra lavorazione → `ferma-a-mano` (`etichetta-partita`); lavorazione dopo senza invio → `ferma-a-mano` (`senza-invio`); Annulla → `annullata` (`senza-comando`) |
 | `ripresa` | `~PS` uscito dalla coda | cancellato | S4 per 3 minuti | finale |
 | `annullata` | Annulla eseguito (anche uno stop annullato prima che il ponte lo leggesse: `senza-comando`) | cancellato | testo di Annulla per 3 minuti | finale |
-| `ripresa-mancata` | etichetta di B o `~PS` non riusciti (`cause`) | cancellato | E2 | finale per il ponte; sulla Linea finisce SOLO con «Fatto», anche dopo CHIUDI e sulle lavorazioni successive |
+| `ripresa-mancata` | etichetta di B o `~PS` non riusciti (`cause`) | cancellato | E2 | finale per il ponte; sulla Linea finisce SOLO con «Fatto», anche dopo CHIUDI e sulle lavorazioni successive, al massimo 7 giorni dalla richiesta (dopo, lo stop non conta più) |
 | `ferma-a-mano` | la ripresa la fa una persona (`cause`) | cancellato | E3 | come `ripresa-mancata` |
 | `superata` | l'etichetta di B era già partita senza che il ponte vedesse lo stop | mai messo | solo storico | finale |
 
@@ -202,11 +202,18 @@ Windows». I testi della Linea non dicono di più.
   `ripresa-mancata` o `ferma-a-mano` con «Fatto». Non va mai in `label.jobs`.
 - `production.labelLastCancel { sessionId, operator }`: solo con la stessa lavorazione attiva e uno stop non annullato.
   Con l'IDENT. cambiato dopo lo stop crea, nello stesso commit, un invio normale `ident` (il ponte manda `~PS` solo dopo che
-  quell'invio risulta «inviata»).
+  quell'invio risulta «inviata»). La regola è quella di `labelJobDue`: l'invio si crea quando, tolto lo stop, nessun invio
+  vale più, anche con l'IDENT. cambiato e poi rimesso (A → B → A; la Zebra riceve di nuovo l'etichetta di A).
 - `production.labelLastDone { sessionId, stopId, operator }`: il tocco «Fatto» sotto E2 ed E3. Segna `doneAt`, non manda
   niente alla Zebra; vale anche con la lavorazione chiusa.
 - Con uno stop non annullato `labelJobDue` dà `null` (nessun invio vecchio di A dopo lo stop) e `production.ident` salva
   l'IDENT. senza preparare l'invio.
+
+**Limiti di G4-2 (storico).** Il brief chiede anche una riga di storico per `superata` e per ogni rifiuto rilevante.
+Non ci sono: il heartbeat del ponte non scrive lo stato operativo (`superata` si vede solo in `printer.halt`), e un rifiuto
+di `production.labelLast` (`label-stop-open`, `label-stop-unavailable`, «già richiesta») è un errore che non salva niente,
+come ogni altra azione rifiutata. Da decidere con G4-3 e con Teo se servono davvero; il rifiuto resta visibile
+all'operatore nel messaggio della pagina.
 
 **Prove:** `tests/label-last.test.ts` (dominio e route), `tests/api.test.ts` (GET con `labelStop`, pulizia di
 `printer.halt`), `tests/bridge-e2e.test.ts` (trasmettitore 1.4.6 vero: `labelStop` ignorato, nessun invio in più).

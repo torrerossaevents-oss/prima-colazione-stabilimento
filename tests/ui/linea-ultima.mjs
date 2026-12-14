@@ -248,7 +248,7 @@ try {
   // E2 ed E3 restano dopo CHIUDI e con il ponte muto; finiscono solo con «Fatto».
   await closeRun(runB, 2); cur.hook = null; await reload(); await page.locator('.ipad-start').waitFor({ timeout: 10_000 });
   const e3 = await alertIs('E3', 'amber', e3text);
-  cur.stale = true; await page.locator('.line-silent').waitFor({ timeout: 10_000 });
+  cur.stale = true; await page.locator('.line-silent').waitFor({ timeout: 15_000 }); // schermata di avvio con E3: lettura ogni 10 s
   await alertIs('E3', 'amber', e3text); cur.stale = false;
   await shots('e3-dopo-chiudi');
   // Sull'avvio il nome viene dal riquadro (se l'avviso era già aperto su B) o si chiede prima di registrare «Fatto».

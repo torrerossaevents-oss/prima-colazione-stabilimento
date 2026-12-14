@@ -122,6 +122,25 @@ test('E1 dal ponte (incerta, non-eseguita) su avvio, A e B: solo E1, mai S3; su 
   assert.equal(kindTone(alertOf({ state: withB, noRead: true }, STOP + 140_000, nonEseguita)), 'E1:red', 'E1 resta con il dato non aggiornato');
 });
 
+test('dall’ora, senza printer.halt per lo stop: niente E1 quando la lavorazione dopo quella dello stop è già chiusa', () => {
+  const st = withStop({}, closedA, [B({ status: 'closed', closedAt: iso(T('17:30:00')) })]);
+  for (const h of [null, undefined, halt({ stopId: 'sess-x:u9', sessionId: 'sess-x', state: 'ripresa', at: iso(T('16:00:00')) })])
+    assert.equal(alertOf({ state: st }, T('18:00:00'), h), null, `halt ${h === undefined ? 'assente (ponte 1.4.6)' : h === null ? 'null' : 'di un altro stop'}`);
+  const withC = withStop({}, closedA, [B({ status: 'closed', closedAt: iso(T('17:30:00')) }), session('sess-c', 'PROVA-C', T('17:40:00'))]);
+  assert.equal(alertOf({ state: withC }, T('18:00:00'), null), null, 'su C, dopo B chiusa');
+  assert.equal(kindTone(alertOf({ state: withStop({}, closedA) }, T('18:00:00'), null)), 'E1:red', 'nessuna lavorazione dopo: E1 resta');
+});
+
+test('dopo Annulla, prima della risposta del ponte: niente E1 né S2 da un printer.halt di prima', () => {
+  const st = withStop({ cancelledAt: iso(STOP + 30_000), cancelledBy: 'Operatore PROVA' });
+  const before = [halt({ state: 'non-eseguita', at: iso(STOP + 10_000) }), halt({ state: 'incerta', at: iso(STOP + 10_000), pausedSince: iso(STOP + 10_000) }), halt({ state: 'in-pausa', at: iso(STOP + 10_000), pausedSince: iso(STOP + 10_000) }), halt({ state: 'in-corso', at: iso(STOP + 5_000) })];
+  for (const h of before) for (const noRead of [false, true])
+    assert.equal(alertOf({ state: st, noRead }, STOP + 40_000, h), null, `${h.state}${noRead ? ' con il dato non aggiornato' : ''}`);
+  // Senza Annulla gli stessi stati danno E1 o S2.
+  assert.equal(kindTone(alertOf({ state: withStop() }, STOP + 40_000, before[0])), 'E1:red');
+  assert.equal(kindTone(alertOf({ state: withStop() }, STOP + 40_000, before[2])), 'S2:blue');
+});
+
 test('in-pausa: S2 azzurro sulla lavorazione di A, S3 dopo CHIUDI (ambra lo stesso giorno, rosso dal giorno dopo)', () => {
   const paused = halt({ state: 'in-pausa', at: iso(STOP + 12_000), pausedSince: iso(STOP + 12_000) });
   const s2 = alertOf({ state: withStop() }, STOP + 20_000, paused)!;
@@ -134,8 +153,8 @@ test('in-pausa: S2 azzurro sulla lavorazione di A, S3 dopo CHIUDI (ambra lo stes
   // S3 dipende solo da printer.halt: anche senza lo stop nel gestionale o oltre i 7 giorni, e senza codice.
   assert.equal(alertOf({ state: stateOf([]) }, STOP + 60_000, paused)!.text, 'Zebra in pausa da "Ultima etichetta" del 14/12 alle 17:00. Riparte da sola con l\'etichetta del prossimo prodotto con la stampa automatica.');
   assert.equal(kindTone(alertOf({ state: withStop({}, closedA) }, T('17:00:00', '22'), paused)), 'S3:red', 'oltre i 7 giorni: lo stop non conta, S3 sì');
-  // Stop annullato e ponte ancora in pausa: niente Annulla (già fatto), S2 finché il ponte non legge.
-  assert.equal(alertOf({ state: withStop({ cancelledAt: iso(STOP + 15_000) }) }, STOP + 20_000, paused)!.canCancel, false);
+  // Stop annullato e ponte ancora in pausa: niente S2 («Ora puoi premere CHIUDI») né S3 finché il ponte non risponde.
+  assert.equal(alertOf({ state: withStop({ cancelledAt: iso(STOP + 15_000) }) }, STOP + 20_000, paused), null);
 });
 
 test('S4 verde per 3 minuti, con il codice di B, mai «ripartita»', () => {
@@ -165,6 +184,12 @@ test('E2 rosso con i due testi e «Fatto»; ripiego della cause; resta dopo CHIU
   const notSent = alertOf({ state: st }, T('17:10:00'), halt({ state: 'ripresa-mancata', cause: 'etichetta-non-partita', at: iso(T('17:04:00')) }), {}, sentJob('sess-b', 'esito-incerto'))!;
   assert.equal(kindTone(notSent), 'E2:red'); assert.equal(notSent.text, LAST_LABEL_TEXTS.E2labelNotSent('PROVA-B'));
   assert.deepEqual(notSent.done, { sessionId: 'sess-a', stopId: 'sess-a:u1' }); assert.equal(notSent.canCancel, false);
+  // Con l'avviso ancora aperto parte C (dopo B): il testo resta su B, la lavorazione dopo quella dello stop.
+  const withC = withStop({}, closedA, [B({ status: 'closed', closedAt: iso(T('17:20:00')) }), session('sess-c', 'PROVA-C', T('17:30:00'))]);
+  const onC = alertOf({ state: withC }, T('17:35:00'), halt({ state: 'ripresa-mancata', cause: 'etichetta-non-partita', at: iso(T('17:04:00')) }), {}, sentJob('sess-c'))!;
+  assert.equal(onC.text, LAST_LABEL_TEXTS.E2labelNotSent('PROVA-B'), 'E2 su C: ancora B');
+  const e3OnC = alertOf({ state: withC }, T('17:35:00'), halt({ state: 'ferma-a-mano', cause: 'etichetta-partita', at: iso(T('17:04:00')) }), {}, sentJob('sess-c'))!;
+  assert.equal(e3OnC.text, LAST_LABEL_TEXTS.E3labelSent('PROVA-B'), 'E3 su C: ancora B');
   // Annulla con il nuovo IDENT. non partito: l'etichetta è di A, nessuna lavorazione dopo.
   assert.equal(alertOf({ state: withStop({ cancelledAt: iso(STOP + 30_000) }) }, T('17:10:00'), halt({ state: 'ripresa-mancata', cause: 'etichetta-non-partita', at: iso(T('17:04:00')) }))!.text, LAST_LABEL_TEXTS.E2labelNotSent('PROVA-A'));
   for (const cause of ['ripresa-non-riuscita', null, 'sconosciuta'] as const) {

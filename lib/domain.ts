@@ -2410,7 +2410,8 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const operator=text(action.operator,'Operatore',100);
   stop.cancelledAt=now;stop.cancelledBy=operator;
   let queued=false;
-  if(label&&label.ident!==label.jobs.at(-1)?.ident&&labelCanSend(state,session)){label.jobs=[...label.jobs,labelJob(session,'ident',now,label.ident)].slice(-LABEL_JOBS_KEPT);queued=true;}
+  // Stessa regola di labelJobDue: anche con l'IDENT. cambiato e poi rimesso (A → B → A) l'ultimo invio non vale più.
+  if(label&&labelCanSend(state,session)&&!labelJobDue(state,label,session)){label.jobs=[...label.jobs,labelJob(session,'ident',now,label.ident)].slice(-LABEL_JOBS_KEPT);queued=true;}
   detail=`Annullata «Ultima etichetta»${queued?': etichetta con il nuovo IDENT. preparata':''} (${session.productCode} · lotto ${session.lotCode}${queued?`, IDENT. ${label!.ident}`:''}, da ${operator}).`;break;
  }
  case 'production.labelLastDone':{

@@ -121,9 +121,12 @@ test('riga dell’etichetta nella lavorazione dopo lo stop: niente «stamparla d
   const printer = (lastJob: Partial<NonNullable<LivePrinter['lastJob']>> | null): LivePrinter => ({ mode: 'automatica', state: 'pronta', message: null, templates: 3, lastSentAt: null, queueSuspect: null, lastJob: lastJob ? { id: null, at: at(5), result: null, message: null, lotText: null, ident: '1/A', ...lastJob } : null });
   const line = (s: State, p: LivePrinter) => { const run = activeSession(s)!; return labelProgress(run.label!, run, s, p, at(60), true); };
   const stopped = last(base, a.id, at(30));
-  // Etichetta di avvio non ancora uscita (o rifiutata) quando arriva lo stop: nessuna istruzione di stampa a mano.
-  for (const p of [printer(null), printer({ id: job.id, result: 'errore', message: 'RIFIUTATA: coda occupata' })])
-    assert.deepEqual(line(stopped, p), { text: `${LAST_LABEL_STOP_LINE} (IDENT. 1/A).`, tone: 'info' });
+  // Etichetta di avvio non ancora uscita quando arriva lo stop: nessuna istruzione di stampa a mano.
+  assert.deepEqual(line(stopped, printer(null)), { text: `${LAST_LABEL_STOP_LINE} (IDENT. 1/A).`, tone: 'info' });
+  // Esiti negativi già noti dell'ultimo invio: restano quelli di sempre, lo stop non li nasconde.
+  const refused = line(stopped, printer({ id: job.id, result: 'errore', message: 'RIFIUTATA: coda occupata' }));
+  assert.equal(refused.tone, 'bad'); assert.match(refused.text, /^etichetta NON stampata/);
+  assert.equal(line(stopped, printer({ id: job.id, result: 'incerta' })).text, 'esito incerto: guardare se l’etichetta è uscita prima di ristamparla da ZebraDesigner.');
   // Etichetta di avvio già inviata: resta la riga dell'invio, che non chiede di stampare.
   const sent = line(stopped, printer({ id: job.id, result: 'inviata' }));
   assert.equal(sent.tone, 'info'); assert.doesNotMatch(sent.text, /ZebraDesigner/);
@@ -134,6 +137,20 @@ test('riga dell’etichetta nella lavorazione dopo lo stop: niente «stamparla d
   const undone = cancel(stopped, a.id, at(50));
   assert.doesNotMatch(line(undone, printer(null)).text, /Ultima etichetta/);
   assert.equal(line(undone, printer(null)).text, `etichetta in attesa del ponte (IDENT. 1/A).`);
+});
+
+test('Annulla con l’IDENT. cambiato e poi rimesso (A → B → A): l’invio parte lo stesso, niente stampa a mano', () => {
+  const base = running(); const a = activeSession(base)!; const jobs = a.label!.jobs.length;
+  let s = last(base, a.id, at(30));
+  s = act(s, { type: 'production.ident', sessionId: a.id, ident: '1/B' }, at(40));
+  s = act(s, { type: 'production.ident', sessionId: a.id, ident: '1/A' }, at(45));
+  assert.equal(activeSession(s)!.label!.jobs.length, jobs, 'nessun invio durante lo stop');
+  const undone = cancel(s, a.id, at(50)); const back = activeSession(undone)!;
+  assert.equal(back.label!.jobs.length, jobs + 1, 'l’invio di prima vale meno dell’ultimo cambio di IDENT.');
+  const job = back.label!.jobs.at(-1)!;
+  assert.equal(job.kind, 'ident'); assert.equal(job.ident, '1/A'); assert.equal(job.at, at(50));
+  assert.deepEqual(labelJobDue(undone, back.label), job, 'labelJobDue torna a dare un invio');
+  assert.match(undone.audit.at(-1)!.detail, /^Annullata «Ultima etichetta»: etichetta con il nuovo IDENT\. preparata/);
 });
 
 test('Annulla senza cambio di IDENT.: nessun invio; poi un nuovo stop nella stessa lavorazione sostituisce quello annullato', () => {

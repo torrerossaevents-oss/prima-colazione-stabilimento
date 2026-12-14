@@ -251,10 +251,11 @@ export function labelProgress(label: SessionLabel, session: Session, state: Stat
   }
   const manual = q({ text: `etichetta attuale (IDENT. ${label.ident}) non inviata: stamparla da ZebraDesigner.`, tone: 'amber' });
   // «Ultima etichetta» (G4): con uno stop non annullato il gestionale non dà più invii di questa lavorazione (labelJobDue
-  // null), apposta: niente «stamparla da ZebraDesigner» con la Zebra ferma per lo stop. Resta solo l'etichetta già inviata.
-  if (label.stop && !label.stop.cancelledAt && !(expected && current && last?.id === expected.id && last.result === 'inviata'))
-    return q({ text: `${LAST_LABEL_STOP_LINE} (IDENT. ${label.ident}).`, tone: 'info' });
-  if (!expected || !current) return manual;
+  // null), apposta. Dove prima si direbbe «stamparla da ZebraDesigner» perché non c'è un invio da aspettare, la riga dice
+  // lo stop; gli esiti già noti dell'ultimo invio (inviata, incerta, errore, forse in ritardo…) restano quelli di sempre.
+  const stopped = Boolean(label.stop && !label.stop.cancelledAt);
+  const stopLine = q({ text: `${LAST_LABEL_STOP_LINE} (IDENT. ${label.ident}).`, tone: 'info' });
+  if (!expected || !current) return stopped ? stopLine : manual;
   const due = labelJobDue(state, label, session);
   const until = hhmm(expected.notAfter);
   // Finché l'invio vale (notAfter) un ponte muto può ancora tornare e stamparlo: niente stampa a mano prima, o si avrebbero due etichette.
@@ -297,7 +298,7 @@ export function labelProgress(label: SessionLabel, session: Session, state: Stat
     return q({ text: 'etichetta NON stampata: stampare da ZebraDesigner.', tone: 'bad' });
   }
   // Modello reso non stampabile o tolto dal catalogo dopo l'avvio: il ponte non riceve l'invio.
-  if (!due) return manual;
+  if (!due) return stopped ? stopLine : manual;
   // Ponte che non risponde: prima di notAfter si aspetta, dopo si stampa a mano.
   if (silent && beforeDeadline) return otherMode ? waitOther : waitSilent;
   if (silent) return q({ text: `ponte non risponde e invio scaduto: stampare da ZebraDesigner (IDENT. ${expected.ident}).`, tone: 'amber' });

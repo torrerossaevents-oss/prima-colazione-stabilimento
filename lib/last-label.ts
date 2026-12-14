@@ -116,12 +116,16 @@ export function lastLabelButtonVisible(input: LastLabelInput & { session: Sessio
   return !(stop && labelStopOpen({ id: stop.id, doneAt: own?.doneAt }, liveHalt(live)));
 }
 
-/** Codice della lavorazione partita dopo lo stop: quella dell'ultimo invio del ponte se non è A, altrimenti la successiva. */
+/**
+ * Codice della lavorazione partita dopo lo stop: prima stop.next (la prima lavorazione della linea avviata dopo quella
+ * dello stop, anche manuale), così un avviso ancora aperto non cambia prodotto quando ne parte un terzo. Senza next,
+ * quella dell'ultimo invio del ponte se non è la lavorazione dello stop.
+ */
 function afterCode(state: State, live: Live | null | undefined, stop: LineLabelStop): string | null {
+  if (stop.next) return state.sessions.find(s => s.id === stop.next!.sessionId)?.productCode ?? null;
   const job = live?.printer?.lastJob?.id;
   const sent = typeof job === 'string' && job.includes(':') ? state.sessions.find(s => s.id === job.slice(0, job.lastIndexOf(':'))) : undefined;
-  if (sent && sent.id !== stop.sessionId) return sent.productCode;
-  return stop.next ? state.sessions.find(s => s.id === stop.next!.sessionId)?.productCode ?? null : null;
+  return sent && sent.id !== stop.sessionId ? sent.productCode : null;
 }
 
 /** L'avviso di «Ultima etichetta» da mostrare adesso, oppure null. */
@@ -145,13 +149,16 @@ export function lastLabelAlert(input: LastLabelInput): LastLabelAlert | null {
     const h = halt && halt.stopId === stop.id ? halt : null;
     const at = ms(h?.at);
     // E1 sulla lavorazione di B (un'altra lavorazione aperta sulla linea): solo finché l'etichetta di B non risulta inviata.
-    const e1 = (): LastLabelAlert | null => {
+    // Dall'ora, senza printer.halt per questo stop (ponte muto o tornato a 1.4.6): mai più E1 quando la lavorazione dopo
+    // quella dello stop (stop.next) è già chiusa, altrimenti l'avviso resterebbe 7 giorni su ogni schermata senza «Fatto».
+    const e1 = (fromTime = false): LastLabelAlert | null => {
       const open = state.sessions.find(s => s.status === 'active' && (s.line ?? PRODUCTION_LINE) === line);
       const job = live?.printer?.lastJob;
       if (open && open.id !== stop.sessionId && typeof job?.id === 'string' && job.id.startsWith(`${open.id}:`) && job.result === 'inviata') return null;
+      if (fromTime && stop.next && state.sessions.find(s => s.id === stop.next!.sessionId)?.status !== 'active') return null;
       return make('E1', 'red', LAST_LABEL_TEXTS.E1, { canCancel: cancellable });
     };
-    const byTime = () => stop.cancelled ? null : now < (ms(stop.notAfter) ?? 0) ? make('S1', 'amber', LAST_LABEL_TEXTS.S1, { canCancel: cancellable }) : e1();
+    const byTime = () => stop.cancelled ? null : now < (ms(stop.notAfter) ?? 0) ? make('S1', 'amber', LAST_LABEL_TEXTS.S1, { canCancel: cancellable }) : e1(true);
     const state_ = h?.state ?? null;
     // Nessuna risposta del ponte per questo stop (o comando ancora in coda): dal gestionale, S1 fino a notAfter, poi E1.
     if (!h || state_ === null) return byTime();
@@ -164,6 +171,9 @@ export function lastLabelAlert(input: LastLabelInput): LastLabelAlert | null {
       const text = (h.cause === 'senza-invio' ? LAST_LABEL_TEXTS.E3noSend : LAST_LABEL_TEXTS.E3labelSent(afterCode(state, live, stop))) + (red ? LAST_LABEL_TEXTS.since(ddmm(at), hhmm(at)) : '');
       return make('E3', red ? 'red' : 'amber', text, { done });
     }
+    // Dopo «Annulla» contano solo gli stati che il ponte raggiunge dopo l'annullamento (annullata, ripresa-mancata, e
+    // ferma-a-mano già sopra): niente E1 né S2 da un printer.halt di prima, come dall'ora (byTime) con lo stop annullato.
+    if (stop.cancelled && state_ !== 'annullata') return null;
     // E1 dal ponte: solo E1, mai S3 (nota N4). Anche con il dato non aggiornato: è l'ultimo stato noto e chiede di guardare.
     if (state_ === 'incerta' || state_ === 'non-eseguita') return e1();
     // Con il dato non aggiornato niente S2, S3, S4 né testo dopo Annulla: la pagina non sa cosa fa il ponte adesso.
@@ -176,12 +186,15 @@ export function lastLabelAlert(input: LastLabelInput): LastLabelAlert | null {
     if (state_ === 'ripresa') return at !== null && now - at < LAST_LABEL_SHORT_MS ? make('S4', 'green', LAST_LABEL_TEXTS.S4(hhmm(at), afterCode(state, live, stop))) : null;
     if (state_ === 'annullata') return at !== null && now - at < LAST_LABEL_SHORT_MS
       ? (h.cause === 'ripresa-inviata' ? make('annullata', 'green', LAST_LABEL_TEXTS.cancelResumed(hhmm(at))) : make('annullata', 'amber', LAST_LABEL_TEXTS.cancelNoCommand)) : null;
-    return null; // superata: solo storico
+    // superata: niente sulla pagina. La riga di storico chiesta dal brief non la scrive G4-2 (il heartbeat non tocca lo
+    // stato operativo): limite scritto nel contratto, da decidere con G4-3.
+    return null;
   };
   const first = fromStop();
   if (first) return first;
   // S3: dipende solo da printer.halt (in-pausa), anche senza stop o oltre i 7 giorni. Ambra lo stesso giorno, rosso dal dopo.
-  const paused = halt?.state === 'in-pausa' ? ms(halt.pausedSince) : null;
+  // Una pausa di uno stop già annullato aspetta solo la risposta del ponte all'annullamento: niente S3 nel frattempo.
+  const paused = halt?.state === 'in-pausa' && !(stop?.cancelled && halt.stopId === stop.id) ? ms(halt.pausedSince) : null;
   if (paused === null) return null;
   const red = laterDay(paused, now);
   if (fresh) return make('S3', red ? 'red' : 'amber', LAST_LABEL_TEXTS.S3(codeOf(halt!.sessionId), ddmm(paused), hhmm(paused)), { sessionId: halt!.sessionId, code: codeOf(halt!.sessionId), key: `S3:${halt!.stopId}:${red ? 'red' : 'amber'}` });
