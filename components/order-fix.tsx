@@ -5,7 +5,7 @@
  * server quello che è scritto resta.
  * - TsIssueFields: documento emesso in TeamSystem scritto a mano (amministrazione, riserva quando il file non si usa);
  * - DocFixFields: correggi il documento di un'uscita; SwapLotFields: lotto preso diverso sul pronto;
- * - FixShippedFields: lotto partito diverso dopo la partenza; CustomerRefFields: rif. ordine del cliente;
+ * - lotto partito diverso dopo la partenza: components/order-fix-lot.tsx (F5b, con le pedane); CustomerRefFields: rif. ordine del cliente;
  * - EpalFields: EPAL rese oppure saldo iniziale e rettifiche;
  * - FailedFields: consegna non riuscita (giro 1): reso in quarantena, EPAL rientrate, promemoria per TeamSystem.
  */
@@ -96,29 +96,6 @@ export function SwapLotFields({ order, state, today, product }: { order: Order; 
       <Field label="Motivo" wide><textarea name="reason" required maxLength={300} placeholder="es. il lotto scritto era dietro, preso quello davanti"/></Field>
     </div>
     <p className="form-help">Il pronto cambia lotto, la giacenza no. Il lotto scritto torna libero.</p>
-  </>;
-}
-
-export function FixShippedFields({ order, state, product }: { order: Order; state: State; product: (id: string) => Product | undefined }) {
-  const exits = shipmentViews(order);
-  const [exit, setExit] = useState(() => String(exits.at(-1)?.n ?? ''));
-  const sent = (exits.find(x => String(x.n) === exit)?.quantities ?? []).filter(q => q.quantity > 0);
-  const [from, setFrom] = useState(sent[0]?.lotId ?? '');
-  const fromId = sent.some(q => q.lotId === from) ? from : sent[0]?.lotId ?? '';
-  const fromLot = state.lots.find(l => l.id === fromId);
-  const unit = product(fromLot?.productId ?? '')?.unit ?? '';
-  const choices = state.lots.filter(l => fromLot && l.productId === fromLot.productId && l.id !== fromId && l.quantity - l.blocked > 0).sort((a, b) => (a.expiry || '9999').localeCompare(b.expiry || '9999'));
-  const max = sent.find(q => q.lotId === fromId)?.quantity ?? 0;
-  return <>
-    <div className="form-grid">
-      <Field label="Uscita" wide><select name="exit" value={exit} onChange={e => setExit(e.target.value)}>{exits.map(x => <option key={x.n} value={String(x.n)}>Uscita {x.n} · {x.reference}</option>)}</select></Field>
-      <Field label="Lotto scritto nel documento" wide><select name="fromLotId" required value={fromId} onChange={e => setFrom(e.target.value)}>{sent.map(q => <option key={q.lotId} value={q.lotId}>{lotText(state, q.lotId, product)} · partiti {n(q.quantity)} {product(state.lots.find(x => x.id === q.lotId)?.productId ?? '')?.unit}</option>)}</select></Field>
-      <Field label="Lotto partito davvero" wide>{choices.length ? <select name="toLotId" required key={fromId}>{choices.map(l => <option key={l.id} value={l.id}>L {l.code} · TMC {l.expiry ? dmy(l.expiry) : '—'} · {l.area} · {n(l.quantity - l.blocked)} in magazzino</option>)}</select> : <p className="form-help">Nessun altro lotto di questo articolo in magazzino.</p>}</Field>
-      <Field label="Quantità" hint={`Al massimo ${n(max)} ${unit}.`}><span className="unit-input"><input name="quantity" type="number" min="1" max={max} step="1" required inputMode="numeric"/><span>{unit}</span></span></Field>
-      <Field label="Responsabile"><input name="responsible" required maxLength={100}/></Field>
-      <Field label="Motivo" wide><textarea name="reason" required maxLength={300}/></Field>
-    </div>
-    <p className="form-help">Il lotto scritto torna in magazzino, quello partito davvero esce: serve per il richiamo.</p>
   </>;
 }
 

@@ -137,6 +137,8 @@ test('dispatchAction: correzione di un’uscita senza documento né carico; riti
   assert.equal(order(s, a).documents.length, 2);
   // Ritiro: la targa del cliente al posto del mezzo, il mezzo scritto si ignora.
   s = newOrder(s, '8103', [['261207', 5]]); const r = lastOrder(s);
+  // F6: la finestra della partenza a mano serve con lo scarico automatico spento (piano B).
+  s = act(s, { type: 'carichi.update', settings: { manualUnload: true } });
   s = prepare(s, r); s = send(s, [r], 'FA'); s = issue(s, r, '45');
   const pick = dispatchAction(fields({ [`qty-${lotId(s, '261207')}`]: 5, pallets: 1, epalOut: 0, plate: 'xy 123 zz', vehicleId: vehicleId(s, 'Furgone PROVA 1') }), order(s, r), s, TODAY);
   assert.ok('action' in pick);
@@ -191,7 +193,9 @@ test('fixAction: le correzioni della scheda passano dal dominio con i permessi g
   const c = customer(s, '8101');
   s = newOrder(s, '8101', [['261204', 20]]); const a = lastOrder(s);
   s = prepare(s, a);
-  // Lotto preso diverso sul pronto (anche il laboratorio).
+  // Pronto «vecchio», senza la conferma del carico (F4b, caso 5): solo lì si registra ancora il lotto preso diverso.
+  delete order(s, a).prepared!.confirm;
+  // Lotto preso diverso sul pronto (dal 14/12/2026 solo l'amministrazione: permissions-flusso.test.ts).
   const swap = fixAction('swaplot', fields({ fromLotId: lotId(s, '261204'), toLotId: lotId(s, '261205'), quantity: 5, reason: 'Preso dalla pedana accanto (prova)' }), a, s);
   assert.ok('action' in swap); s = act(s, swap.action);
   assert.deepEqual(order(s, a).prepared!.lines.map(l => [l.lotId, l.quantity]), [[lotId(s, '261204'), 15], [lotId(s, '261205'), 5]]);
@@ -216,10 +220,10 @@ test('fixAction: le correzioni della scheda passano dal dominio con i permessi g
   assert.ok('action' in minus); assert.equal((minus.action as Extract<Action, { type: 'epal.adjust' }>).delta, -1); s = act(s, minus.action);
   assert.equal(s.epal![c.id].balance, 2 + 4 - 3 - 1);
   assert.deepEqual(fixAction('docfix', fields({}), 'nessuno', s), { error: 'Ordine non trovato: ricarica la pagina.' });
-  // Permessi: il laboratorio fa partenza, EPAL rese e lotto preso diverso; il resto solo l'amministrazione.
-  const lab = ['order.dispatch', 'order.swapLot', 'epal.return'].filter(t => canRecord('laboratorio', t));
-  const admin = ['ts.issue', 'order.docFix', 'order.fixShippedLot', 'order.customerRef', 'epal.adjust'].filter(t => !canRecord('laboratorio', t) && canRecord('amministrazione', t));
-  assert.deepEqual([lab.length, admin.length], [3, 5]);
+  // Permessi: il laboratorio fa partenza ed EPAL rese; lotto preso diverso (dal 14/12/2026) e il resto solo l'amministrazione.
+  const lab = ['order.dispatch', 'epal.return'].filter(t => canRecord('laboratorio', t));
+  const admin = ['order.swapLot', 'ts.issue', 'order.docFix', 'order.fixShippedLot', 'order.customerRef', 'epal.adjust'].filter(t => !canRecord('laboratorio', t) && canRecord('amministrazione', t));
+  assert.deepEqual([lab.length, admin.length], [2, 6]);
   check(s);
 });
 

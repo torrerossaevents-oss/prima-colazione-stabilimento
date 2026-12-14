@@ -5,6 +5,8 @@
  * Decisione di Teo: «è importante che gli diamo da cercare il lotto che scade prima».
  */
 import { activeOrder, labelExpiryText, labelsFor, lastExitPrepared, nextShipmentNumber, openOrderLines, orderDateText, orderSheetCode, orderShipments, orderWaitsProduction, planMark, stockIndex, toProduceShown, type Lot, type Order, type Session, type State } from './domain.ts';
+import { itemsOfOrder, shipmentPalletPlan } from './pallet-config.ts';
+import { palletSummaryText, type Pallet, type PalletPlan } from './pallet-plan.ts';
 
 export type PickRow = {
   lotId: string;
@@ -241,7 +243,8 @@ export function pickList(state: State, order: Order, today: string): PickList {
     });
   }
   const iso = (gma: string) => gma ? gma.split('/').reverse().join('-') : '9999-12-31';
-  rows.sort((a, b) => cmp(a.code, b.code) || iso(a.expiry).localeCompare(iso(b.expiry)) || cmp(a.area, b.area) || cmp(a.lot, b.lot));
+  // Ultimo spareggio sull'id del lotto: i numeri R1, R2… (sheetRows) non dipendono dall'ordine delle righe nell'ordine.
+  rows.sort((a, b) => cmp(a.code, b.code) || iso(a.expiry).localeCompare(iso(b.expiry)) || cmp(a.area, b.area) || cmp(a.lot, b.lot) || (a.lotId < b.lotId ? -1 : a.lotId > b.lotId ? 1 : 0));
   // «SCADE PRIMA»: la prima riga dell'articolo con una scadenza ancora valida (mai su «senza scadenza» o su un lotto scaduto).
   const firstRow = new Map<string, number>();
   rows.forEach((r, i) => { const key = r.productId || r.lotId; if (r.expiry && !r.expired && !firstRow.has(key)) firstRow.set(key, i); });
@@ -277,6 +280,18 @@ export function pickList(state: State, order: Order, today: string): PickList {
   return { rows: done, totalRows: toPrepare.length, totalCartons: toPrepare.reduce((t, r) => t + r.cartons, 0), loose: byUnit(loose), expiredRows: done.length - toPrepare.length, expired: byUnit(expired), olderUnassigned, exit: { n: nextShipmentNumber(order), previous },
     toProduce, partOnly: toProduce.length > 0 && order.waitAll === false, sheetCode: orderSheetCode(order) };
 }
+
+/**
+ * Righe del foglio con il loro numero (R1, R2…), nell'ordine in cui si stampano nelle due copie: la pagina «Conferma
+ * del carico» le mostra nello stesso ordine, così l'ufficio riporta il foglio riga per riga (flusso di Teo, passo 5).
+ * Anche le righe dei lotti scaduti hanno il loro numero (si stampano con «NON PREPARARE»). Niente prezzi.
+ */
+export type SheetRow = { r: string; lotId: string; productId: string; code: string; lot: string; expiry: string; quantity: number; unit: string; cartons: number; loose: number; expired: boolean };
+export const sheetRowLabel = (index: number) => `R${index + 1}`;
+export function sheetRowsOf(list: Pick<PickList, 'rows'>): SheetRow[] {
+  return list.rows.map((x, i) => ({ r: sheetRowLabel(i), lotId: x.lotId, productId: x.productId, code: x.code, lot: x.lot, expiry: x.expiry, quantity: x.quantity, unit: x.unit, cartons: x.cartons, loose: x.loose, expired: x.expired }));
+}
+export function sheetRows(state: State, order: Order, today: string): SheetRow[] { return sheetRowsOf(pickList(state, order, today)); }
 
 /** Righe per pagina del foglio (A4 verticale, righe ad altezza fissa) e righe sull'ultima pagina, che ha il controllo finale. */
 export const PICK_ROWS_PER_PAGE = 4;
@@ -443,21 +458,49 @@ export function pickRowLayout(row: PickRow, office: boolean): RowLayout {
 }
 
 /*
- * COPIA CELLA semplice (richiesta di Teo del 03/12/2026: «il magazziniere ha solo bisogno di avere l'ordine con i
- * lotti da mettere in pedana ed eventualmente deve organizzare il ritiro dei clienti o la consegna»). Una riga per
- * lotto, pochi elementi e grandi, nessun modulo da compilare. La COPIA UFFICIO e il cartello restano come prima.
+ * COPIA CELLA: il foglio che il magazziniere conferma a penna (flusso di Teo del 14/12/2026, passo 4: «su questo foglio
+ * cartaceo il magazziniere conferma i prodotti, i lotti e così via»; in cella solo carta). Sostituisce la copia senza
+ * moduli del 03/12/2026. Una riga per lotto, numerata R1, R2… nello stesso ordine della pagina «Conferma del carico»
+ * (`sheetRows`): a sinistra quello che il gestionale propone (codice, lotto con la scadenza, cartoni), a destra le
+ * caselle da scrivere: OK, «SE DIVERSO, SCRIVI» lotto preso e cartoni, e la pedana. In fondo le pedane (intera / resto /
+ * mista), quante pedane e quanti colli in tutto, le note e la firma. Nessun prezzo. La COPIA UFFICIO e il cartello
+ * restano come prima, con il numero R anche nella copia dell'ufficio.
  */
-/** Altezza di una riga della copia della cella (mm) e righe per pagina: di solito tutto l'ordine in una pagina. */
-export const CELL_ROW_MM = 14.5;
-export const CELL_ROWS_PER_PAGE = 14;
+/** Altezza di una riga della copia della cella (mm): codice e lotto a 22 pt e caselle alte 9 mm per la penna. */
+export const CELL_ROW_MM = 16;
+/** Spazio della pagina (277 mm) per le righe: meno la testa, la frase fissa, l'intestazione delle colonne e 5 mm liberi. */
+export const CELL_TOP_MM = 60;
+export const CELL_ROWS_MM = 277 - CELL_TOP_MM - 5;
+/** Ogni riga in più della testa («PARTE SOLO QUESTO», «RESIDUO») toglie 7 mm alle righe. */
+export const CELL_HEAD_EXTRA_MM = 7;
+/** Righe per pagina senza righe in più nella testa: 13. */
+export const CELL_ROWS_PER_PAGE = Math.floor(CELL_ROWS_MM / CELL_ROW_MM);
+/** Righe delle pedane in fondo: al massimo 5 proposte più una vuota. */
+export const CELL_PALLET_LINES_MAX = 6;
+export const CELL_PALLET_LINE_MM = 10;
+/** Fondo dell'ultima pagina (mm): totale, titolo delle pedane, una riga per pedana, «in tutto», note e firma. */
+export const cellFootMm = (palletLines: number) => 56 + palletLines * CELL_PALLET_LINE_MM;
 /** Larghezza del testo (mm) delle colonne grandi: codice, lotto, cartoni (22 pt, il carattere scende se serve). */
-export const CELL_COL = { code: 54, lot: 40, qty: 30 } as const;
+export const CELL_COL = { code: 35, lot: 32, qty: 21 } as const;
+/** Colonne della riga (mm), 190 in tutto: R · CODICE · LOTTO · CARTONI | OK · LOTTO PRESO · CARTONI · PEDANA. */
+export const CELL_GRID = { r: 11, code: 38, lot: 35, qty: 24, ok: 12, lotTaken: 37, cartonsTaken: 18, pallet: 15 } as const;
 export const CELL_BIG_PT = 22;
-export const CELL_FIXED_LINE = 'Prendi i lotti scritti qui. Se manca qualcosa, avvisa l’ufficio.';
+/** Caselle del lotto preso: 6, come il lotto AAMMGG. */
+export const CELL_LOT_DIGITS = 6;
+export const CELL_FIXED_LINE = 'Prendi i lotti scritti. Lotto e cartoni giusti: spunta OK. Diversi: scrivi a destra il lotto e i cartoni che hai preso. Su ogni riga scrivi il numero della pedana.';
 export const CELL_EXPIRED_TEXT = 'LOTTO SCADUTO – NON PREPARARE';
+export const CELL_DIFF_TITLE = 'SE DIVERSO, SCRIVI';
 
-/** Pagine della copia della cella: tutte con lo stesso numero di righe; il totale e le note sull'ultima. */
-export const cellPages = (count: number) => pickPages(count, CELL_ROWS_PER_PAGE, CELL_ROWS_PER_PAGE);
+/** Righe per pagina della copia della cella: sulle pagine piene e sull'ultima, che ha il fondo con pedane e firma. */
+export function cellRowsPerPage(extraHeadLines: number, palletLines: number): { perPage: number; lastPage: number } {
+  const room = CELL_ROWS_MM - extraHeadLines * CELL_HEAD_EXTRA_MM;
+  return { perPage: Math.floor(room / CELL_ROW_MM), lastPage: Math.max(1, Math.floor((room - cellFootMm(palletLines)) / CELL_ROW_MM)) };
+}
+/** Pagine della copia della cella (indici delle righe); il fondo con pedane e firma è sull'ultima. */
+export function cellPages(count: number, extraHeadLines = 0, palletLines = 2): number[][] {
+  const { perPage, lastPage } = cellRowsPerPage(extraHeadLines, palletLines);
+  return pickPages(count, perPage, lastPage);
+}
 
 /** «RITIRA IL CLIENTE», «CONSEGNIAMO NOI – indirizzo», o la destinazione di un ordine di prima della scelta. */
 export function cellDeliveryText(order: Order): string {
@@ -480,23 +523,61 @@ export const cellShowArea = (list: PickList) => new Set(list.rows.map(r => r.are
 export function cellTotalText(list: PickList): string {
   return `Totale: ${pickCartonsText(list)}${list.expired.length ? ` (lotti scaduti, da non preparare: ${looseText(list.expired)})` : ''}`;
 }
+/** Scadenza sotto il lotto: «scade 15/09/2027» oppure «senza scadenza». */
+export const cellExpiryText = (row: Pick<PickRow, 'expiry'>) => row.expiry ? `scade ${row.expiry}` : 'senza scadenza';
 
 export type CellRowLayout = {
   code: { pt: number; fits: boolean }; lot: { pt: number; fits: boolean }; cartons: string; cartonsFit: { pt: number; fits: boolean };
-  /** Riga piccola sotto il codice: il codice intero se non entra, altrimenti il titolo dell'etichetta o il nome. */
+  /** Riga piccola sotto il codice: il codice intero se non entra; altrimenti l'area (se le aree sono più di una) e il titolo dell'etichetta o il nome. */
   codeSub: string;
-  /** Riga piccola sotto il lotto: il lotto intero se non entra. */
+  /** Riga piccola sotto il lotto: la scadenza; il lotto intero se non entra (allora la scadenza va sotto il codice). */
   lotSub: string;
   /** Riga piccola sotto i cartoni: i cartoni interi se non entrano. */
   cartonsSub: string;
+  /** Carattere (pt) delle righe piccole: 11, oppure meno (fino a 8) quando portano un codice o un lotto intero troppo lungo. */
+  codeSubPt: number; lotSubPt: number;
 };
+/** Righe piccole della copia della cella: 11 pt; un testo intero lungo scende fino a 8 pt per stare nella colonna. */
+export const CELL_SMALL_PT = 11;
+export function cellSmallPt(text: string, widthMm: number): number {
+  return Math.max(8, Math.min(CELL_SMALL_PT, Math.floor(widthMm / (Math.max(0.5, smallEm(text)) * MM_PER_PT))));
+}
 /** Cosa va in una riga della copia della cella. Con «…» nella colonna grande il testo intero è sulla riga piccola sotto. */
-export function cellRowLayout(row: PickRow): CellRowLayout {
+export function cellRowLayout(row: PickRow, showArea = false): CellRowLayout {
   const code = fitText(row.code, CELL_COL.code, CELL_BIG_PT);
   const lot = fitText(row.lot, CELL_COL.lot, CELL_BIG_PT);
   const cartons = cellCartonsText(row);
   const cartonsFit = fitText(cartons, CELL_COL.qty, CELL_BIG_PT);
-  return { code, lot, cartons, cartonsFit, codeSub: code.fits ? (row.title ?? row.name) : row.code, lotSub: lot.fits ? '' : row.lot, cartonsSub: cartonsFit.fits ? '' : cartons };
+  const name = [showArea ? row.area : '', row.title ?? row.name].filter(Boolean).join(' · ');
+  const codeSub = !code.fits ? row.code : lot.fits ? name : cellExpiryText(row);
+  const lotSub = lot.fits ? cellExpiryText(row) : row.lot;
+  return { code, lot, cartons, cartonsFit, codeSub, lotSub, cartonsSub: cartonsFit.fits ? '' : cartons,
+    codeSubPt: code.fits ? CELL_SMALL_PT : cellSmallPt(codeSub, CELL_COL.code), lotSubPt: lot.fits ? CELL_SMALL_PT : cellSmallPt(lotSub, CELL_COL.lot) };
+}
+
+/** Parole delle pedane sul foglio e a video (architetto v3): nei dati resta 'strati', sulla carta «resto». */
+export const PALLET_WORDS: Record<Pallet['kind'], string> = { intera: 'intera', strati: 'resto', mista: 'mista' };
+export const PALLET_KINDS_TEXT = 'intera / resto / mista';
+export type CellPalletLine = { n?: number; text: string };
+/**
+ * Pedane proposte per la copia della cella: le scelte nel configuratore se valgono ancora, altrimenti le automatiche
+ * (shipmentPalletPlan, come la scheda di carico), solo con i lotti da caricare (niente «da produrre», niente lotti
+ * scaduti). Una riga per pedana proposta (al massimo 5) e una vuota per una pedana in più.
+ */
+export function cellPallets(state: State, order: Order, today: string): { summary: string; lines: CellPalletLine[]; more: number } {
+  const lots = new Map(state.lots.map(l => [l.id, l]));
+  const items = itemsOfOrder(state, order, 'aperte')
+    .map(i => ({ ...i, lots: i.lots.filter(l => l.lotId && !(lots.get(l.lotId)?.expiry && lots.get(l.lotId)!.expiry < today)) }))
+    .filter(i => i.lots.length);
+  const { plan } = shipmentPalletPlan(state, order, items);
+  return cellPalletLines(plan);
+}
+export function cellPalletLines(plan: Pick<PalletPlan, 'pallets' | 'count' | 'full'>): { summary: string; lines: CellPalletLine[]; more: number } {
+  const shown = plan.pallets.slice(0, CELL_PALLET_LINES_MAX - 1);
+  const lines: CellPalletLine[] = shown.map(p => ({ n: p.index, text: `${PALLET_WORDS[p.kind]} · ${count(p.cartons)} ${p.cartons === 1 ? 'cartone' : 'cartoni'} · ${[...new Set(p.rows.map(r => r.code))].sort(cmp).join(', ')}` }));
+  lines.push({ text: '' });
+  if (lines.length < 2) lines.push({ text: '' });
+  return { summary: `Proposta: ${palletSummaryText(plan)}`, lines, more: plan.pallets.length - shown.length };
 }
 
 /**

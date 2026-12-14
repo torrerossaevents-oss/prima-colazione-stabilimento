@@ -164,6 +164,8 @@ test('documento emesso: il documentRef libero non scavalca le regole di TeamSyst
 
 test('mezzo: ATP scaduto rifiutato (atp-expired); chi ritira non usa i nostri mezzi; targa del cliente normalizzata', () => {
   let s = base();
+  // F6: regole della partenza a mano, con lo scarico automatico spento (piano B, Configurazione).
+  s = act(s, { type: 'carichi.update', settings: { manualUnload: true } });
   s = newOrder(s, '8101', [['261204', 20]]); const a = lastOrder(s);
   s = newOrder(s, '8103', [['261206', 10]]); const r = lastOrder(s);
   s = emitted(s, [a], '128'); s = emitted(s, [r], '129');
@@ -227,7 +229,7 @@ test('giro 1, punto 1: con «consegniamo noi» il mezzo è obbligatorio e l’AT
   // Chi ritira non sceglie un nostro mezzo: nessun obbligo.
   s = newOrder(s, '8103', [['261205', 5]]); const b = lastOrder(s);
   s = act(s, { type: 'order.prepare', orderId: b }); s = act(s, { type: 'ts.send', groups: [{ orderIds: [b], kind: 'FA' }] }); s = issue(s, b, '7');
-  s = dispatch(s, b, { load: { pallets: 1, epalOut: 0 } });
+  // F6: parte da solo al numero del documento.
   assert.equal(order(s, b).status, 'dispatched');
   check(s);
 });

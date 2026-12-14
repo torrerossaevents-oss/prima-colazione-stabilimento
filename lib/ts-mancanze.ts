@@ -3,7 +3,7 @@
  * 14/12/2026: «ogni passo dice cosa manca e porta con un clic dove si sistema»). È un'etichetta calcolata al momento:
  * non blocca niente, non disattiva mai «Copia», non è uno stato nuovo. Calcolo puro.
  */
-import { customerMissing, openOrderLines, type Order, type State } from './domain.ts';
+import { customerMissing, openBroken, openOrderLines, type Order, type State } from './domain.ts';
 import { orderPalletsInfo } from './pallet-config.ts';
 
 /** Dove si sistema: la schermata e il campo su cui mettere il cursore. */
@@ -13,6 +13,10 @@ export type Dove =
   | { kind: 'pedane'; orderId: string }
   | { kind: 'mezzo'; orderId: string }
   | { kind: 'lotto'; lotCode: string }
+  /** Conferma del carico dell'ordine (flusso completo, F1b): pronto senza conferma o «da chiarire». */
+  | { kind: 'conferma'; orderId: string }
+  /** Scarto del cartone rotto (lot.scrap con brokenOf {orderId, n}) del lotto lotId. */
+  | { kind: 'scarto'; orderId: string; n: number; lotId: string }
   | { kind: 'impostazioni'; campo: 'tsCustomerCode' };
 
 export type Mancanza = { key: string; testo: string; dove: Dove };
@@ -46,7 +50,16 @@ export function tsMancanze(state: State, orderIds: string[]): Mancanza[] {
     }
     if (o.delivery === 'noi') {
       if (!o.deliveryAddress?.trim()) add({ key: `indirizzo:${o.id}`, testo: `Manca l’indirizzo di consegna di ${o.customer}`, dove: { kind: 'cliente', ...(c ? { customerId: c.id } : {}), campo: 'addresses' } });
-      if (!o.plan?.vehicleId) add({ key: `mezzo:${o.id}`, testo: `Manca il mezzo nel piano di carico di ${o.customer}`, dove: { kind: 'mezzo', orderId: o.id } });
+      // F6: il mezzo vale anche se viene dalle pedane confermate (ultima versione), non solo dal piano di carico.
+      if (!(o.prepared?.loads?.at(-1)?.vehicleId ?? o.plan?.vehicleId)) add({ key: `mezzo:${o.id}`, testo: `Manca il mezzo nel piano di carico di ${o.customer}`, dove: { kind: 'mezzo', orderId: o.id } });
+    }
+    // Conferma del carico (F1b): i pronti salvati da questa versione l'hanno sempre; quelli di prima no.
+    if (o.status === 'prepared' && !o.prepared?.confirm) add({ key: `conferma:${o.id}`, testo: `Manca la conferma del carico di ${o.customer}`, dove: { kind: 'conferma', orderId: o.id } });
+    if (o.unclear) add({ key: `chiarire:${o.id}`, testo: `Da chiarire: ${o.unclear.row !== undefined ? `riga R${o.unclear.row} di` : 'ordine di'} ${o.customer} (${o.unclear.note})`, dove: { kind: 'conferma', orderId: o.id } });
+    for (const b of openBroken(o)) {
+      const lot = lots.get(b.lotId); const p = lot ? products.get(lot.productId) : undefined;
+      const label = `${p ? `${p.code} ` : ''}lotto ${lot?.code ?? '—'} × ${b.quantity} (cartone rotto)`;
+      add({ key: `scarto:${o.id}:${b.n}:${b.lotId}`, testo: b.decide ? `Scarto da registrare dall’amministrazione: ${label}` : `Scarto non registrato: ${label}`, dove: { kind: 'scarto', orderId: o.id, n: b.n, lotId: b.lotId } });
     }
     if (orderPalletsInfo(state, o).stale) add({ key: `pedane:${o.id}`, testo: `Da rifare: le pedane di ${o.customer}`, dove: { kind: 'pedane', orderId: o.id } });
     for (const lotId of lotIdsOf(o)) {

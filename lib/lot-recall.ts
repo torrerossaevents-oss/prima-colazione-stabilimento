@@ -13,7 +13,8 @@ import { shipmentViews } from './shipments.ts';
 import { bigWidthMm } from './pick-list.ts';
 
 /** Movimento dello storico su un lotto, come lo legge il server da workspace_audit (json_each dei moves). */
-export type RecallMove = { at: string; action: string; detail: string; actor?: string; lotId: string; delta: number; kind: Move['kind'] };
+/** day (F6): data del documento dello scarico al numero, se diversa dal giorno dell'evento (Move.day). */
+export type RecallMove = { at: string; action: string; detail: string; actor?: string; lotId: string; delta: number; kind: Move['kind']; day?: string };
 export type RecallInput = {
   state: State; lot: string; productId?: string;
   archivedOrders?: Order[]; archivedLots?: Lot[]; archivedSessions?: Session[]; moves?: RecallMove[];
@@ -71,7 +72,7 @@ export const ORDER_STATUS_NAMES: Record<Order['status'], string> = { reserved: '
 /** Audit dello stato (prova, voci vecchie rimaste nello stato) → movimenti sui lotti. */
 export function movesFromAudit(audit: State['audit']): RecallMove[] {
   const out: RecallMove[] = [];
-  for (const a of audit) for (const m of a.moves ?? []) out.push({ at: a.at, action: a.action, detail: a.detail, ...(a.actor ? { actor: a.actor } : {}), lotId: m.lotId, delta: m.delta, kind: m.kind });
+  for (const a of audit) for (const m of a.moves ?? []) out.push({ at: a.at, action: a.action, detail: a.detail, ...(a.actor ? { actor: a.actor } : {}), lotId: m.lotId, delta: m.delta, kind: m.kind, ...(m.day ? { day: m.day } : {}) });
   return out;
 }
 

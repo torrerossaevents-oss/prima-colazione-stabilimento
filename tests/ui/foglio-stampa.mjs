@@ -18,6 +18,9 @@
  *   PREPARARE» in fondo (posti riga interi, mai diviso fra due pagine), «PARTE SOLO QUESTO» in testa e «Codice foglio».
  * - uscita 2 di un ordine «Parte subito» con da produrre: «PARTE SOLO QUESTO» e «RESIDUO» su due righe della testa
  *   (una riga in meno per pagina nelle due copie).
+ * - COPIA CELLA da confermare a penna (flusso di Teo del 14/12/2026): righe R1… con OK, «SE DIVERSO, SCRIVI» lotto preso
+ *   (6 caselle) e cartoni, pedana; in fondo pedane «intera / resto / mista», pedane e colli in tutto, note e firma, una
+ *   volta sola sull'ultima pagina; «R1 di N» nella copia dell'ufficio; nessun «€» e nessun «altro camion».
  * Uso: npm run dev (altro terminale, database locale nuovo), poi: node tests/ui/foglio-stampa.mjs http://localhost:5173 [cartella]
  * Non fa parte di `npm test`. Gli esempi in docs/esempi/ vengono da qui (carattere del sito). Esce con errore se
  * qualcosa non sta nella pagina.
@@ -144,9 +147,13 @@ async function measure(pg, label, slackMm, family = '') {
       // Troppo largo: ammesso solo con «…» visibile e il testo intero ripetuto nella riga.
       const row = el.closest('.pick-row'); const shown = getComputedStyle(el).textOverflow === 'ellipsis' && row && row.textContent.split(el.textContent).length > 2;
       if (!shown) bad.push(`«${el.textContent}» esce dalla colonna senza testo intero: ${el.scrollWidth} > ${el.clientWidth}`); });
-    // COPIA CELLA semplice: ogni riga nella sua altezza; codice, lotto e cartoni nella colonna, oppure «…» con il testo
+    // COPIA CELLA: ogni riga nella sua altezza; codice, lotto e cartoni nella colonna, oppure «…» con il testo
     // intero sulla riga piccola sotto.
     document.querySelectorAll('.pick-print .cell-row').forEach((el, i) => { if (el.scrollHeight > el.clientHeight) bad.push(`cella, riga ${i}: ${el.scrollHeight} > ${el.clientHeight}`); });
+    // Fondo della copia della cella (pedane, totali, firma) e righe delle pedane: dentro la loro altezza.
+    document.querySelectorAll('.pick-print .cell-foot, .pick-print .cf-pallet').forEach((el, i) => { if (el.scrollHeight > el.clientHeight) bad.push(`cella, fondo ${i}: ${el.scrollHeight} > ${el.clientHeight}`); });
+    // Le colonne da scrivere a penna non escono dalla riga: caselle del lotto, cartoni e pedana dentro la pagina.
+    document.querySelectorAll('.pick-print .cell-row:not(.cell-th)').forEach((el, i) => { if (el.scrollWidth > el.clientWidth) bad.push(`cella, riga ${i}: larga ${el.scrollWidth} > ${el.clientWidth}`); });
     document.querySelectorAll('.pick-print .cell-big').forEach(el => { if (el.scrollWidth <= el.clientWidth) return;
       const small = el.parentElement.querySelector('.cell-small');
       if (!(getComputedStyle(el).textOverflow === 'ellipsis' && small && small.textContent === el.textContent && small.scrollWidth <= small.clientWidth)) bad.push(`cella: «${el.textContent}» esce dalla colonna senza testo intero sotto`); });
@@ -182,10 +189,18 @@ async function sheet(font, name, size, shots, extra = []) {
   // Consegna o ritiro (PR 51); l'ordine di 1 riga è senza data; T10 con due titoli nella copia dell'ufficio.
   const expect = { [BIG]: ['CONSEGNIAMO NOI', 'Via dell’Esempio 10', 'titolo non certo: '], 2: ['RITIRA IL CLIENTE'], 1: ['Senza data'], 13: ['DA PRODURRE – NON PREPARARE', 'PARTE SOLO QUESTO: il resto è da produrre', 'T13 · Treccia da produrre PROVA: 12 CRT', 'T14/PROVA', 'Codice foglio '] }[size] ?? [];
   for (const t of expect) if (!text.includes(t)) failures.push(`ordine di ${size} righe: manca «${t}»`);
-  // COPIA CELLA semplice: 14 righe per pagina, «pag.» solo con più pagine, niente controllo finale né frasi lunghe.
-  if (cellPages !== Math.ceil(size / 14)) failures.push(`ordine di ${size} righe: ${cellPages} pagine nella copia della cella`);
-  for (const t of ['COPIA CELLA', 'Giorno previsto:', 'Prendi i lotti scritti qui. Se manca qualcosa, avvisa l’ufficio.', 'Totale: ', 'Note:', ...(cellPages > 1 ? [`pag. 1 di ${cellPages}`] : [])]) if (!cell.includes(t)) failures.push(`ordine di ${size} righe, cella: manca «${t}»`);
-  for (const t of ['Controllo finale', 'SCADE PRIMA', 'PRESO', 'CONTROLLO', 'SE DIVERSO', 'lotto più vecchio', 'CERCA IL LOTTO', ...(cellPages > 1 ? [] : ['pag. '])]) if (cell.includes(t)) failures.push(`ordine di ${size} righe, cella: c'è ancora «${t}»`);
+  // COPIA CELLA da confermare a penna (flusso di Teo del 14/12/2026): righe R1… con OK, «SE DIVERSO, SCRIVI» lotto preso
+  // e cartoni, pedana; in fondo, solo sull'ultima pagina, pedane «intera / resto / mista», totali, note e firma.
+  // «pag.» solo con più pagine; niente controllo finale della copia dell'ufficio; nessun prezzo, nessun «altro camion».
+  // Al massimo 13 righe per pagina e da 6 a 8 sull'ultima; il riquadro «da produrre» può prendere una pagina sua.
+  if (cellPages > Math.ceil(size / 6) + 1) failures.push(`ordine di ${size} righe: ${cellPages} pagine nella copia della cella`);
+  const cellRows = await page.locator('.pick-print .cell-page .cell-row:not(.cell-th)').count();
+  for (const t of ['COPIA CELLA', 'USCITA ', 'Giorno previsto:', 'Prendi i lotti scritti. Lotto e cartoni giusti: spunta OK.', 'SE DIVERSO, SCRIVI', 'LOTTO PRESO', 'PEDANA', 'R1', `R${cellRows}`, 'Totale: ', 'PEDANE: spunta intera / resto / mista', 'Proposta: ', 'Pedane in tutto', 'Colli in tutto', 'Note:', 'Firma del magazziniere', ...(cellPages > 1 ? [`pag. 1 di ${cellPages}`] : [])]) if (!cell.includes(t)) failures.push(`ordine di ${size} righe, cella: manca «${t}»`);
+  if (cell.split('Firma del magazziniere').length !== 2) failures.push(`ordine di ${size} righe, cella: la firma non è una sola, in fondo`);
+  for (const t of ['Controllo finale', 'SCADE PRIMA', 'CONTROLLO', 'lotto più vecchio', 'CERCA IL LOTTO', ...(cellPages > 1 ? [] : ['pag. '])]) if (cell.includes(t)) failures.push(`ordine di ${size} righe, cella: c'è ancora «${t}»`);
+  // Nessun prezzo e nessuna casella «altro camion» (un solo camion, fascicolo 14/12) in tutte e due le copie.
+  if (text.includes('€') || /prezz/i.test(text) || /altro camion/i.test(text)) failures.push(`ordine di ${size} righe: prezzo o «altro camion» sul foglio`);
+  if (!new RegExp(`R1\\s+di ${cellRows}\\b`).test(text)) failures.push(`ordine di ${size} righe, ufficio: manca «R1 di ${cellRows}»`);
   for (const t of extra) if (!cell.includes(t)) failures.push(`${name}, cella: manca «${t}»`);
   if (size === BIG) for (const t of ['CONSEGNIAMO NOI – Via dell’Esempio 10', 'Cella 1 PROVA', 'Cella 3 PROVA', '6 KG', '6 PZ']) if (!cell.includes(t)) failures.push(`ordine di ${size} righe, cella: manca «${t}»`);
   if (shots) {

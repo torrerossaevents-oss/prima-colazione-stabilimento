@@ -4,7 +4,7 @@ import { commit, domainStatus, MAX_REQUEST_BYTES, readWorkspace, REQUEST_ID } fr
 import { activeDeviceCount } from '../../../lib/server/devices.ts';
 import { json, readLimited, sameOrigin, serverError } from '../../../lib/server/http.ts';
 import { identify } from '../../../lib/server/auth.ts';
-import { canRecord } from '../../../lib/permissions.ts';
+import { canRecordAction } from '../../../lib/permissions.ts';
 import { APP_VERSION, pageOutdated, PAGE_OUTDATED_TEXT } from '../../../lib/app-version.ts';
 export const dynamic = 'force-dynamic';
 function database() { if (!env.DB) throw new Error('Archivio non disponibile.'); return env.DB; }
@@ -29,8 +29,8 @@ export async function POST(request: Request) {
   // Anche una pagina ferma, che non ha riletto i dati dopo la pubblicazione, lo scopre al primo invio. Senza versione
   // (pagine di prima del controllo, prove dell'API) si salva come prima.
   if (pageOutdated(APP_VERSION, typeof input.appVersion === 'string' && input.appVersion ? input.appVersion : APP_VERSION)) return json({ error: PAGE_OUTDATED_TEXT, code: 'page-outdated', appVersion: APP_VERSION }, 409);
-  // The profile decides which operations can be recorded (lib/permissions.ts).
-  if (!canRecord(who.role, String((input.action as { type?: unknown }).type))) return json({ error: 'Operazione riservata all’amministrazione: con l’accesso del laboratorio non si può registrare.', code: 'forbidden' }, 403);
+  // The profile decides which operations can be recorded, also by their fields (lib/permissions.ts, canRecordAction).
+  if (!canRecordAction(who.role, input.action)) return json({ error: 'Operazione riservata all’amministrazione: con l’accesso del laboratorio non si può registrare.', code: 'forbidden' }, 403);
   const db = database();
   const result = await commit(db, { action: input.action, expectedVersion: input.expectedVersion, requestId: input.requestId, actor: who.id, devicesEnabled: (await activeDeviceCount(db)) > 0 });
   // Ogni risposta dice la versione del programma: una pagina vecchia lo vede e chiede di ricaricare (lib/app-version.ts).
