@@ -3,7 +3,8 @@
  *
  * Fa girare tests/ultima-etichetta-sim.test.ts nello stesso processo (node:test, isolation 'none') con la raccolta accesa:
  * scenario completo, casi difficili e tabella delle varianti sono le STESSE prove di npm test, e ogni catena lascia qui il suo
- * registro (ore simulate). Poi scrive prove/g4-ultima-etichetta/RAPPORTO.md.
+ * registro (ore simulate). Poi scrive prove/g4-ultima-etichetta/RAPPORTO.md e, accanto, CASI-DIFFICILI.md con la tabella di ogni
+ * caso difficile (il rapporto resta sotto il limite di 65 536 caratteri della descrizione di una PR, dove va incollato).
  *
  * Riproducibile: solo ore e date simulate (l'orologio del ponte simulato parte il 13/11/2026 alle 08:00), nessuna data vera,
  * nessuna durata, nessun identificativo, nessuna porta o cartella temporanea. Due esecuzioni danno lo stesso file.
@@ -55,6 +56,8 @@ async function faiGirareLeProve() {
 // ----------------------------------------------------------------------------------------------------------------------
 /** Cella di tabella: niente «|» né a capo; ~PP e ~PS fra apici inversi (altrimenti GitHub li legge come barrato). */
 const cella = (s: string) => s.replace(/\r?\n/g, ' ').replace(/\|/g, '\\|').replace(/~P[PS]/g, m => `\`${m}\``);
+/** Testo dentro un tag HTML (<summary>): niente markdown, ~PP e ~PS in <code>. */
+const html = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/~P[PS]/g, m => `<code>${m}</code>`);
 const testo = (s: string) => s.replace(/~P[PS]/g, m => `\`${m}\``);
 const tabella = (intestazione: string[], righeTab: string[][]) => [
   `| ${intestazione.map(cella).join(' | ')} |`,
@@ -115,11 +118,12 @@ const SBAGLIATA_BREVE: Record<string, string> = {
   P8: 'con E1 ignorato dopo un riavvio a metà del comando di pausa',
   P9: 'con l\'IDENT. di A cambiato subito prima del tocco',
   P10: 'con B più corta del suo invio e C avviata subito',
+  P11: 'con le ristampe chieste in pausa tenute in memoria dalla Zebra',
 };
 
 const NON_DIMOSTRA: [string, string, string][] = [
   ['N1', 'Se la Zebra in pausa esegue lo stesso la ristampa chiesta dall\'applicatore. Se la esegue, il fermo non funziona (righe V13-V24) e nessuna strada software dentro le regole di oggi lo copre: si torna da Teo.', 'passo 3'],
-  ['N2', 'Se una ristampa chiesta durante la pausa resta in memoria ed esce alla ripresa, prima dell\'etichetta nuova.', 'passo 5'],
+  ['N2', 'Se una ristampa chiesta durante la pausa resta in memoria ed esce alla ripresa, prima dell\'etichetta nuova. Se succede, i primi cartoni di B ricevono l\'etichetta di A (riga P11).', 'passo 5'],
   ['N3', 'Se l\'applicatore prepara in anticipo la copia per il cartone dopo (copia già sul tampone: righe con «pre-stampa»).', 'passo 1'],
   ['N4', 'Cosa fa l\'applicatore con SERVICE REQUIRED, che la Zebra accende in pausa (allarme, nastro fermo, niente). La Zebra finta lo segna soltanto.', 'passo 2'],
   ['N5', 'Se ~PP e ~PS tengono o cancellano l\'ultima etichetta tenuta per la ristampa.', 'passo 5'],
@@ -127,7 +131,7 @@ const NON_DIMOSTRA: [string, string, string][] = [
   ['N7', 'Se ~PS su una Zebra non in pausa non fa niente (il tasto PAUSE invece commuta: righe P4, P6, P7).', 'passo 10'],
   ['N8', 'Se spegnere la Zebra toglie la pausa e la memoria della ristampa (oggi è solo una deduzione: righe P5, P6).', 'passo 7'],
   ['N9', 'Se ^PQ1,1,0,N in modo Strappo mette in pausa dopo l\'unica etichetta. Vale solo per la riserva (UE-B), che qui non c\'è.', 'solo se si passa alla riserva'],
-  ['N10', 'I tempi veri fra il tocco e la pausa: lettura del ponte ogni 10 s, avvio di PowerShell, attesa nella coda di Windows. Qui sono 1, 5 e 14 s per ipotesi.', 'passo 8, con l\'ora segnata al tocco e all\'accensione della spia PAUSE'],
+  ['N10', 'I tempi veri fra il tocco e la pausa: lettura del ponte ogni 10 s, avvio di PowerShell, attesa nella coda di Windows. Qui sono 1, 5 e 14 s per ipotesi: con un cartone che arriva all\'applicatore prima della pausa il cartone riceve l\'etichetta di A (righe V02, V03…), senza cartoni in quel tempo anche 14 s vanno bene (righe P12, P13).', 'passo 8, con l\'ora segnata al tocco e all\'accensione della spia PAUSE'],
   ['N11', 'La posizione vera dell\'applicatore e quanti cartoni ci sono fra le fotocellule e l\'applicatore. Qui 0 s nello scenario completo e 1,5 s nelle varianti, per ipotesi.', 'passo 0'],
   ['N12', 'L\'azione Comando di stampa-raw.ps1: la simulazione usa un sender finto e non la esegue mai.', 'passo 8, primo uso vero, solo con l\'OK di Teo'],
   ['N13', 'Lo stato che Windows dà alla stampante quando la Zebra è in pausa. Se non è «Normal», stampa-raw.ps1 rifiuta l\'etichetta di B a ogni cambio prodotto (riga P2).', 'passo 4'],
@@ -193,8 +197,8 @@ function scrivi({ radice, violazioni }: Awaited<ReturnType<typeof faiGirareLePro
 
   p('# «Ultima etichetta»: prova in simulazione (G4-4)', '');
   p(`1. **Prove automatiche: ${passate} su ${passate + nonPassate} passate${daFare ? `, ${daFare} da fare` : ''}.** Tabella delle varianti: ${rGriglia.filter(x => x.categoria === 'RIUSCITA').length} combinazioni riuscite su ${griglia.length}, più ${rInPiu.filter(x => x.categoria === 'RIUSCITA').length} righe in più riuscite su ${inPiu.length}; ${uguali} righe su ${definite.length} hanno l'esito che ci aspettavamo, anche quando l'esito è un fallimento.`);
-  p(`2. **Cosa vuol dire:** il programma fa quello che abbiamo deciso. Se la Zebra vera si comporta come pensiamo (in pausa non ristampa, l'applicatore chiede l'etichetta solo quando arriva il cartone) e il tasto si preme dopo che l'ultimo cartone ha l'etichetta, nessun cartone dopo riceve l'etichetta di A e B riparte da sola con la sua. Se invece un cartone arriva prima che la Zebra si fermi (5 o 14 s), se la Zebra ristampa anche in pausa, o se l'applicatore tiene una copia già pronta, un cartone riceve un'etichetta sbagliata: righe ${intervalli(sbagliate.filter(id => id.startsWith('V')))} della tabella delle varianti (riescono solo ${rGriglia.filter(x => x.categoria === 'RIUSCITA').map(x => x.id).join(' e ')} su ${griglia.length})${sbagliate.some(id => !id.startsWith('V')) ? `, e poi ${sbagliate.filter(id => !id.startsWith('V')).map(id => `${SBAGLIATA_BREVE[id] ?? 'un altro caso'} (${id})`).join(', ')}` : ''}.`);
-  p('3. **Da provare sulla Zebra vera (G4-1, con Teo, a linea ferma, etichette PROVA):** se in pausa la ristampa è bloccata (N1, passo 3), se l\'applicatore prepara la copia in anticipo (N3, passo 1), quanto passa fra il tocco e la spia PAUSE gialla (N10, passo 8), se Windows lascia passare l\'etichetta verso la Zebra in pausa (N6 e N13, passo 4) e il comando di pausa vero (N12, passo 8).', '');
+  p(`2. **Cosa vuol dire:** il programma fa quello che abbiamo deciso. Funziona se la Zebra in pausa non ristampa e non tiene a memoria le ristampe, se l'applicatore chiede l'etichetta solo quando arriva il cartone, e se nessun cartone arriva all'applicatore fra il tocco e la spia PAUSE gialla: allora nessun cartone dopo l'ultimo riceve l'etichetta di A e B riparte da sola con la sua. Se una di queste condizioni manca, un cartone riceve un'etichetta sbagliata: righe ${intervalli(sbagliate.filter(id => id.startsWith('V')))} della tabella delle varianti (con i cartoni che continuano ad arrivare ogni ${secondi(VUOTI_OGNI_MS)} riescono solo ${rGriglia.filter(x => x.categoria === 'RIUSCITA').map(x => x.id).join(' e ')} su ${griglia.length})${sbagliate.some(id => !id.startsWith('V')) ? `, e poi ${sbagliate.filter(id => !id.startsWith('V')).map(id => `${SBAGLIATA_BREVE[id] ?? 'un altro caso'} (${id})`).join(', ')}` : ''}.`);
+  p('3. **Da provare sulla Zebra vera (G4-1, con Teo, a linea ferma, etichette PROVA):** se in pausa la ristampa è bloccata (N1, passo 3) e se resta in memoria (N2, passo 5), se l\'applicatore prepara la copia in anticipo (N3, passo 1), quanto passa fra il tocco e la spia PAUSE gialla (N10, passo 8), se Windows lascia passare l\'etichetta verso la Zebra in pausa (N6 e N13, passo 4) e il comando di pausa vero (N12, passo 8).', '');
   p('> Rapporto generato da `npm run sim:ultima-etichetta` con la Zebra finta e l\'applicatore finto: nessuna stampante, nessuna porta 9100, nessuna coda di Windows, nessun PowerShell. Ore e date sono quelle simulate (il giorno simulato è il 13/11/2026), non quelle dell\'esecuzione: due esecuzioni danno lo stesso file. Solo dati PROVA.', '');
   p(violazioni.length ? `**GUARDIA: ${violazioni.length} tentativi verso i sistemi veri: ${violazioni.join(', ')}.**` : 'Guardia (C11): nessun avvio di powershell.exe e nessun collegamento alla porta 9100 in tutte le prove.', '');
 
@@ -226,8 +230,10 @@ function scrivi({ radice, violazioni }: Awaited<ReturnType<typeof faiGirareLePro
     ['C12', `conteggio identico con e senza la funzione: prova ${stato(cerca(radice, 'C12'))}; counter.mjs e il calcolo dei cartoni non sono toccati`],
   ]), '');
 
+  const v01 = risultati.get('V01')?.arriviVuotiS ?? [];
+  const arrivi = v01.length ? `${v01.slice(0, -1).map(x => String(x).replace('.', ',')).join(', ')} e ${String(v01.at(-1)).replace('.', ',')} s` : '—';
   p('## Tabella delle varianti', '');
-  p(`Lo scenario completo, con ogni combinazione di: ristampa in pausa (N1), applicatore (N3), momento del tocco e latenza fra il tocco e il \`~PP\` (N10: 1, 5 o 14 s). Ipotesi uguali per tutte le righe, perché i valori veri non si conoscono: l'applicatore è ${secondi(RITARDO_VARIANTI_MS)} dopo le fotocellule (N11) e, dopo l'ultimo cartone di A, passano 3 cartoni vuoti, uno ogni ${secondi(VUOTI_OGNI_MS)} dal tocco (la linea non si è ancora fermata: è il caso peggiore). Arrivano all'applicatore 3,5 s, 5,5 s e 7,5 s dopo il tocco. «Mentre arriva» vuol dire che l'ultimo cartone di A è passato dalle fotocellule ma non è ancora all'applicatore quando si preme.`, '');
+  p(`Lo scenario completo, con ogni combinazione di: ristampa in pausa (N1), applicatore (N3), momento del tocco e latenza fra il tocco e il \`~PP\` (N10: 1, 5 o 14 s). Ipotesi uguali per tutte le righe, perché i valori veri non si conoscono: l'applicatore è ${secondi(RITARDO_VARIANTI_MS)} dopo le fotocellule (N11) e, dopo l'ultimo cartone di A, passano 3 cartoni vuoti, uno ogni ${secondi(VUOTI_OGNI_MS)} dal tocco (la linea non si è ancora fermata: è il caso peggiore). Arrivano all'applicatore ${arrivi} dopo il tocco. Le righe P12 e P13 usano invece l'orario dello scenario del brief (cartoni vuoti dopo la pausa). «Mentre arriva» vuol dire che l'ultimo cartone di A è passato dalle fotocellule ma non è ancora all'applicatore quando si preme.`, '');
   p(tabella(['Riga', 'Ristampa in pausa (N1)', 'Applicatore (N3)', 'Tocco', 'Latenza tocco → ~PP', 'Ultimo cartone di A', 'Cartoni vuoti con l\'etichetta di A', 'Cartoni di B con l\'etichetta di A', 'Cartoni di A o B senza etichetta', 'Esito', 'Perché'],
     griglia.map(r => {
       const x = ris(r);
@@ -235,7 +241,7 @@ function scrivi({ radice, violazioni }: Awaited<ReturnType<typeof faiGirareLePro
       return [r.id, r.valori.ristampaInPausa, r.valori.applicatore, parolaTocco(r), `${r.latenzaMs / 1000} s`, x.ultimoA, String(x.dopoConA), String(x.bConA), String(x.senzaEtichetta), x.esito === r.atteso ? x.esito : `${x.esito} (ATTESO: ${r.atteso})`, PERCHE[r.id] ?? ''];
     })), '');
   p(`Conteggio delle ${griglia.length} combinazioni: ${conteggioEsiti(rGriglia)}.`, '');
-  p('### Righe in più (sulla variante di base: ristampa bloccata, su richiesta, tocco dopo l\'ultimo cartone, latenza 1 s)', '');
+  p('### Righe in più (sulla variante di base: ristampa bloccata, su richiesta, tocco dopo l\'ultimo cartone, latenza 1 s, salvo dove è scritto)', '');
   p(tabella(['Riga', 'Cosa cambia', 'Cartoni vuoti con l\'etichetta di A', 'Cartoni di B con l\'etichetta di A', 'Cartoni senza etichetta (A, B, C)', 'Esito misurato', 'Esito atteso (brief o fonte)', 'Uguale all\'atteso scritto nella prova'],
     inPiu.map(r => {
       const x = ris(r);
@@ -247,22 +253,24 @@ function scrivi({ radice, violazioni }: Awaited<ReturnType<typeof faiGirareLePro
   if (p6) p(`Riga P6: la Linea dopo l'avvio di B mostra ${p6.paginaDopoB.kind} «${testo(p6.paginaDopoB.testo ?? '')}»; nessun testo della pagina dice «ripartita»: ${p6.testiPagina.some(t => /ripartit/i.test(t)) ? 'NO' : 'sì'}.`, '');
 
   p('## Casi difficili', '');
-  p('Ogni caso è una prova a sé sulla catena intera (tests/ultima-etichetta-sim.test.ts). Aprire un caso per vedere la sua tabella (ore simulate).', '');
+  p('Ogni caso è una prova a sé sulla catena intera (tests/ultima-etichetta-sim.test.ts). La tabella di ogni caso (ore simulate) è in [CASI-DIFFICILI.md](CASI-DIFFICILI.md), per stare nel limite di lunghezza della descrizione di una PR.', '');
   const casi = radice.filter(e => !e.nome.startsWith(NOME_SCENARIO) && !e.nome.startsWith(NOME_VARIANTI));
   for (const e of casi) {
     p(`- **${testo(e.nome)}**: ${stato(e)}${e.sotto.length ? ` (${e.sotto.filter(s => s.ok).length} su ${e.sotto.length} parti passate)` : ''}`);
   }
   p('');
+  const C: string[] = [];
+  C.push('# «Ultima etichetta»: tabelle dei casi difficili (G4-4)', '', 'Compagno di [RAPPORTO.md](RAPPORTO.md), generato da `npm run sim:ultima-etichetta` nella stessa esecuzione. Ore simulate; solo dati PROVA. Aprire un caso per vedere la sua tabella.', '');
   for (const e of casi) {
     const catene = raccoltaRapporto.catene.filter(x => x.nome === e.nome || x.nome.startsWith(`${e.nome} > `));
     if (!catene.length) continue;
-    p('<details>', `<summary>${testo(e.nome).replace(/</g, '&lt;')}: ${stato(e)}</summary>`, '');
+    C.push('<details>', `<summary>${html(e.nome)}: ${html(stato(e))}</summary>`, '');
     for (const [i, { nome, catena }] of catene.entries()) {
-      if (nome !== e.nome) p(`**${testo(nome.slice(e.nome.length + 3))}**`, '');
-      else if (catene.length > 1) p(`**Catena ${i + 1} di ${catene.length}**`, '');
-      p(tabellaRegistro(catena), '');
+      if (nome !== e.nome) C.push(`**${testo(nome.slice(e.nome.length + 3))}**`, '');
+      else if (catene.length > 1) C.push(`**Catena ${i + 1} di ${catene.length}**`, '');
+      C.push(tabellaRegistro(catena), '');
     }
-    p('</details>', '');
+    C.push('</details>', '');
   }
 
   p('## Cosa questa prova NON dimostra', '');
@@ -278,12 +286,13 @@ function scrivi({ radice, violazioni }: Awaited<ReturnType<typeof faiGirareLePro
   p('');
   p('## Come rifare la prova', '');
   p('`npm run sim:ultima-etichetta` (rigenera questo file) oppure `node --experimental-strip-types --test tests/ultima-etichetta-sim.test.ts` (le stesse prove, senza rapporto). Le prove girano anche in `npm test`.', '');
-  return { md: L.join('\n'), ok: nonPassate === 0 && !violazioni.length && uguali === definite.length };
+  return { md: L.join('\n'), casi: C.join('\n'), ok: nonPassate === 0 && !violazioni.length && uguali === definite.length };
 }
 
 const esito = await faiGirareLeProve();
-const { md, ok } = scrivi(esito);
+const { md, casi, ok } = scrivi(esito);
 await mkdir(CARTELLA, { recursive: true });
 await writeFile(new URL('RAPPORTO.md', CARTELLA), md, 'utf8');
-console.log(`prove/g4-ultima-etichetta/RAPPORTO.md scritto${ok ? '' : ': ATTENZIONE, una prova non è passata o una riga ha un esito diverso da quello atteso'}.`);
+await writeFile(new URL('CASI-DIFFICILI.md', CARTELLA), casi, 'utf8');
+console.log(`prove/g4-ultima-etichetta/RAPPORTO.md e CASI-DIFFICILI.md scritti${ok ? '' : ': ATTENZIONE, una prova non è passata o una riga ha un esito diverso da quello atteso'}.`);
 process.exitCode = ok ? 0 : 1;

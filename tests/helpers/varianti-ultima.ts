@@ -7,8 +7,9 @@
  * - ristampaInPausa (N1) × applicatore (N3) × momento del tocco × latenza tocco → ~PP di 1, 5 o 14 s (N10): 24 righe;
  * - righe in più sulla variante di base, con l'esito atteso del brief scritto accanto.
  * Ipotesi fisse, scritte anche nel rapporto: ritardo fotocellule → applicatore di 1,5 s (N11: la posizione vera non si conosce)
- * e 3 cartoni vuoti dopo l'ultimo di A, uno ogni 2 s dal tocco (la linea non è ancora ferma: caso peggiore). Così è la
- * latenza a decidere quanti cartoni arrivano all'applicatore prima della pausa.
+ * e 3 cartoni vuoti dopo l'ultimo di A, uno ogni 2 s dal tocco (la linea non è ancora ferma: caso peggiore; all'applicatore a
+ * circa 3,7, 5,7 e 7,7 s dal tocco). Così è la latenza a decidere quanti cartoni arrivano all'applicatore prima della pausa.
+ * Due righe in più (P12, P13) usano invece l'orario dello scenario del brief: i cartoni vuoti passano dopo la pausa.
  *
  * Esito di una riga (in quest'ordine): FALLISCE se la Zebra finta ha ricevuto un comando vietato (C4); ETICHETTA SBAGLIATA se
  * un cartone ha l'etichetta di un altro prodotto (anche un cartone vuoto con un'etichetta); FALLISCE se alla fine la Zebra è
@@ -48,6 +49,8 @@ export type Risultato = {
   cartoni: Cartone[];
   sequenza: string[];
   vietati: string[];
+  /** Secondi simulati tra il tocco e l'arrivo all'applicatore dei cartoni vuoti. */
+  arriviVuotiS: number[];
   /** Secondi simulati tra il tocco e l'arrivo del ~PP alla Zebra finta (null: mai arrivato). */
   ppDopoS: number | null;
   zebraFermaAllaFine: boolean;
@@ -86,7 +89,7 @@ function griglia(): Riga[] {
 
 /**
  * Esiti attesi della griglia, ragionati sul modello della Zebra finta e poi confermati dalla catena (riga per riga nel
- * rapporto, con il perché). Vuoti all'applicatore a tocco + 3,5 s, + 5,5 s e + 7,5 s; ~PP a tocco + latenza.
+ * rapporto, con il perché). Vuoti all'applicatore a tocco + 3,7 s, + 5,7 s e + 7,7 s; ~PP a tocco + latenza.
  */
 const ATTESI: Record<string, string> = {
   V01: "RIUSCITA",
@@ -118,10 +121,10 @@ const ATTESI: Record<string, string> = {
 /** Perché di ogni esito atteso della griglia (nel rapporto, accanto all'esito). */
 export const PERCHE: Record<string, string> = {
   V01: "i cartoni vuoti arrivano all'applicatore dopo la pausa: la ristampa è bloccata",
-  V02: "il primo cartone vuoto arriva (3,5 s) prima della pausa (5 s)",
+  V02: "il primo cartone vuoto arriva (3,7 s) prima della pausa (5 s)",
   V03: "tutti e 3 i cartoni vuoti arrivano prima della pausa (14 s)",
   V04: "l'ultimo cartone di A arriva (1,5 s) quando la Zebra è già in pausa (1 s): niente ristampa",
-  V05: "l'ultimo di A arriva prima della pausa; il primo vuoto (3,5 s) anche",
+  V05: "l'ultimo di A arriva prima della pausa; il primo vuoto (3,7 s) anche",
   V06: "tutto arriva prima della pausa (14 s)",
   V07: "la copia di A già pronta sul tampone (pre-stampa) va al primo cartone vuoto",
   V08: "la copia pronta più una ristampa fatta prima della pausa (5 s)",
@@ -157,6 +160,9 @@ function inPiu(): Riga[] {
     { ...base, id: 'P8', valori: { psSenzaPausa: 'commuta' }, descrizione: 'come P7, ma con i 3 cartoni vuoti dopo l\'ultimo di A', attesoFonte: 'non nel brief: con E1 ignorato la Zebra non è ferma, quindi i cartoni vuoti ricevono l\'etichetta di A (è il motivo di E1)', atteso: '', scenario: () => incerta },
     { ...base, id: 'P9', valori: {}, descrizione: 'IDENT. di A cambiato subito prima del tocco: l\'etichetta nuova di A è stampata e aspetta sul tampone; nessun cartone vuoto', attesoFonte: 'osservazione del passo 2 (prova «OSSERVAZIONE: etichetta di A stampata e non ancora presa…»): finisce sul primo cartone di B', atteso: '', scenario: () => ({ vuoti: 0, primaDelTocco: async (c: Catena, a: Session) => { await c.postOk(nuovoIdent(a.id, '3/A')); await c.cicli(2); } }) },
     { ...base, id: 'P10', valori: {}, descrizione: 'B più corta del suo invio: l\'etichetta di B è ancora in invio quando B si chiude (0 cartoni) e parte PROVA-C (IDENT. 3/C); poi 5 cartoni di C', attesoFonte: 'limite scritto in #71 (regola 5 alla lettera): ~PS al primo «inviata» di B anche con C già attiva; l\'etichetta di B può finire sul primo cartone di C, come succederebbe anche senza pausa', atteso: '', scenario: () => ({ cartoniB: 0, primaDiB: c => c.zebra.prossima('Invia', { trattieni: true }), dopoAvvioB: dopoBC }) },
+    { ...base, id: 'P11', valori: { ristampaRicordataInPausa: 'sì' }, descrizione: 'ristampaRicordataInPausa = sì (N2): le ristampe chieste in pausa restano in memoria ed escono alla ripresa, prima dell\'etichetta di B', attesoFonte: 'non nel brief (interruttore N2): le 3 ristampe chieste dai cartoni vuoti escono al ~PS prima dell\'etichetta di B', atteso: '' },
+    { ...base, id: 'P12', latenzaMs: 5_000, valori: {}, descrizione: 'cartoni vuoti dopo la pausa (orario dello scenario del brief), latenza 5 s', attesoFonte: 'scenario del brief: nessun cartone arriva fra il tocco e la pausa', atteso: '', scenario: () => ({ vuotiOgniMs: undefined }) },
+    { ...base, id: 'P13', latenzaMs: 14_000, valori: {}, descrizione: 'cartoni vuoti dopo la pausa (orario dello scenario del brief), latenza 14 s', attesoFonte: 'scenario del brief: nessun cartone arriva fra il tocco e la pausa', atteso: '', scenario: () => ({ vuotiOgniMs: undefined }) },
   ];
 }
 
@@ -196,6 +202,9 @@ const ATTESI_IN_PIU: Record<string, string> = {
   P8: "ETICHETTA SBAGLIATA su 3 cartoni vuoti dopo l'ultimo di PROVA-A (etichetta di PROVA-A); ETICHETTA MANCANTE sui 4 cartoni di PROVA-B dopo il primo",
   P9: "ETICHETTA SBAGLIATA sul primo cartone di PROVA-B (etichetta di PROVA-A)",
   P10: "ETICHETTA SBAGLIATA sul primo cartone di PROVA-C (etichetta di PROVA-B)",
+  P11: "ETICHETTA SBAGLIATA sui primi 3 cartoni di PROVA-B (etichetta di PROVA-A)",
+  P12: "RIUSCITA",
+  P13: "RIUSCITA",
 };
 
 export function righe(): Riga[] {
@@ -227,7 +236,8 @@ export function esitoDi(f: { cartoni: Cartone[]; vietati: string[]; zebraFermaAl
     const altre = lista.filter(x => x.etichetta && x.etichetta !== p);
     for (const e of [...new Set(altre.map(x => x.etichetta))]) {
       const quali = lista.map((x, i) => x.etichetta === e ? i : -1).filter(i => i >= 0);
-      sbagliate.push(quali.length === 1 && quali[0] === 0 ? `sul primo cartone di ${p} (etichetta di ${e})` : `su ${plurale(quali.length, 'cartone', 'cartoni')} di ${p} (etichetta di ${e})`);
+      const primi = quali.every((q, i) => q === i);
+      sbagliate.push(primi && quali.length === 1 ? `sul primo cartone di ${p} (etichetta di ${e})` : primi ? `sui primi ${quali.length} cartoni di ${p} (etichetta di ${e})` : `su ${plurale(quali.length, 'cartone', 'cartoni')} di ${p} (etichetta di ${e})`);
     }
     const senza = lista.map((x, i) => x.etichetta ? -1 : i).filter(i => i >= 0);
     if (!senza.length) continue;
@@ -274,6 +284,7 @@ export async function eseguiRiga(r: Riga): Promise<Risultato> {
     const out: Risultato = {
       id: r.id, cartoni, sequenza: c.zebra.sequenza(), vietati,
       ppDopoS: pp ? Math.round((pp.t - tTocco) / 100) / 10 : null,
+      arriviVuotiS: c.applicatore.cartoni.filter(x => x.prodotto === VUOTO).map(x => Math.round((x.t - tTocco) / 100) / 10),
       zebraFermaAllaFine, halt, paginaDopoB: { kind: fasi.S4.pagina.kind, testo: fasi.S4.pagina.testo },
       testiPagina: c.passi.map(p => p.testo ?? '').filter(Boolean), contati,
       ultimoA: ultimo ? (ultimo.etichetta ? `${ultimo.etichetta} ${ultimo.ident}` : 'nessuna') : '—',

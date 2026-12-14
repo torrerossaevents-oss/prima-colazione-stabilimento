@@ -921,6 +921,7 @@ test('tabella delle varianti: ristampaInPausa × applicatore × tocco × latenza
       const cartoniA = x.cartoni.filter(k => k.prodotto === 'PROVA-A' || k.prodotto.startsWith('vuoto')).length;
       assert.equal(x.contati['PROVA-A'], cartoniA, 'C12: il gestionale ha i cartoni passati dalle fotocellule durante A');
       assert.equal(x.ppDopoS === null || x.ppDopoS === r.latenzaMs / 1000, true, '~PP alla latenza della riga');
+      if (r.gruppo === 'varianti') assert.deepEqual(x.arriviVuotiS, [3.7, 5.7, 7.7], 'cartoni vuoti all\'applicatore come scritto nel rapporto e nei perché');
       if (r.id === 'P1' || r.id === 'P2') assert.match(x.esito, /^FALLISCE: Zebra ferma, E2 /);
       if (r.id === 'P2') assert.match(x.esito, / 6\d s dopo l'avvio/, 'E2 dopo 60 s di RIFIUTATA');
       if (r.id === 'P6') {
