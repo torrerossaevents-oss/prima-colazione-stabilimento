@@ -677,6 +677,14 @@ Pubblicazione solo dopo il primo giorno di produzione con d2c993d (mercoledì 09
 - **Interfaccia:** in «Ordini e disponibilità» un ordine in attesa di produzione ha lo stato «In attesa di produzione» (UI-2); le 6 fasi degli ordini stanno su 6 colonne, 3 sotto i 1200 px di larghezza (UI-3); «Nuovo ordine»: «l'ordine li riceve da solo quando entra merce valida» (UI-4).
 - **Prove:** `tests/minori-dopo-da-produrre.test.ts` (i due giri di A56-1 con caricamento del server fra un passo e l'altro, copia di codice e unità all'annullamento anche dopo caricamento e archivio, A56-2, A56-3, F3, P1 con un caso misto fissato a valori scritti a mano, uguale al codice di prima, UI-2), `tests/da-produrre-correzioni.test.ts` aggiornato, `tests/api.test.ts` (fattura su un ordine di prima archiviato: 200).
 
+## Linea G1-1: 503 invece di 401 se l'archivio non risponde (11/12/2026, PR 58, non ancora pubblicata)
+
+- **Cosa cambia:** un errore dell'archivio (D1) mentre il server controlla il token del ponte dà 503, non più 401. Vale per `GET` e `POST /api/devices/production`. Il 401 resta per token mancante, fuori formato, sconosciuto o revocato; con un token valido la risposta è quella di prima.
+- **Perché:** con un 401 il ponte 1.4.6 si ferma con «token rifiutato» fino al riavvio del servizio; un 503 lo ritenta da solo.
+- **Il ponte non cambia:** resta la 1.4.6, nessuna reinstallazione.
+- **Contratto:** le righe 401/503 sono in `docs/CONTRATTO-PONTE-SERVER.md`, perché `docs/CONTRATTO-PONTE.md` è nel pacchetto del ponte. **Con il pacchetto 1.4.8 vanno riportate in `CONTRATTO-PONTE.md`**, e `CONTRATTO-PONTE-SERVER.md` si svuota.
+- **Prove:** `tests/api.test.ts` e `tests/bridge-e2e.test.ts`, «G1-1» (trasmettitore vero del ponte 1.4.6 con 5 minuti di archivio non disponibile su un orologio finto).
+
 ## Carichi: dall'ordine alla bolla (11/12/2026)
 
 Richiesta di Teo del 10/12/2026 (fascicolo «ordini, magazzino, pedane, DDT»), decisioni D1–D11; «fai tutto tu» per il resto. Unione e pubblicazione solo con l'OK di Teo, chiesto prima di ogni onda. Pubblicazione in 3 onde, a linea ferma, dopo backup e accordo con il PC reparto.
