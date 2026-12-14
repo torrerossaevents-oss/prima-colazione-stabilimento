@@ -22,6 +22,8 @@ const romeToday = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome', ye
 const year = romeToday.slice(0, 4);
 const KEY = 'prima-colazione-prova-v1';
 const WRONG = 'Il numero di prima non è di questo ordine (era sbagliato o è di un’altra uscita)';
+/** In «Correggi documento» la casella parla dell'uscita (collaudo 8). */
+const WRONG_EXIT = 'Il numero di prima non è di questa uscita (era sbagliato o è di un’altra uscita)';
 
 const browser = await chromium.launch();
 const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'it-IT' });
@@ -146,7 +148,7 @@ try {
   const fix = page.getByRole('dialog').last(); await fix.locator('input[name="responsible"]').waitFor();
   await fix.locator('label', { hasText: /^Fattura/ }).first().click();
   await fix.locator('input[name="number"]').fill('9102');
-  await fix.getByLabel(WRONG).waitFor();
+  await fix.getByLabel(WRONG_EXIT).waitFor();
   await fix.screenshot({ path: `${out}/r6-correggi-documento.png` });
   await fix.locator('textarea[name="reason"]').fill('Numero battuto male (prova)');
   await fix.locator('input[name="responsible"]').fill('Ufficio PROVA');

@@ -54,7 +54,7 @@ test('docFix: la conferma non scavalca un documento vero né un numero archiviat
   const { s, p, q } = twoExits();
   rejects(() => docFix(s, q, '162', { reuse: true }), /^Il DDT 162 del 2026 è già registrato: Market PROVA Bianchi/);
   const archived = { ...s, docIndex: { 'D|2026': [...s.docIndex!['D|2026'], '170'] } };
-  rejects(() => docFix(archived, q, '170', { reuse: true }), /^Il DDT 170 del 2026 è già registrato: non è su nessun ordine a portata di mano/);
+  rejects(() => docFix(archived, q, '170', { reuse: true }), /^Il DDT 170 del 2026 è già registrato: non è su nessun ordine aperto o chiuso da poco/);
   rejects(() => docFix(s, p, '163', { reuse: 'si' }), 'Correzione del documento non valida.');
 });
 

@@ -2519,6 +2519,8 @@ body:has(.loads-draftbar) .toast { bottom: 120px; }
 /* «Il numero era sbagliato, in TeamSystem non esiste»: solo quando un numero diverso sostituisce quello salvato. */
 .wrong-previous { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; flex-basis: 100%; }
 .wrong-previous .form-help { margin: 0; }
+/* In una colonna (finestre con .stack) la base 100% è l'altezza: la casella lasciava un vuoto sotto di sé (collaudo 8). */
+.stack > .wrong-previous { flex-basis: auto; }
 /* Sotto i 600 px ogni riga è una piccola scheda: nome della colonna a sinistra, valore e «Copia» a destra (collaudo 14/12). */
 @container (max-width: 599px) {
   .ts-scheda .table-scroll { overflow-x: visible; }

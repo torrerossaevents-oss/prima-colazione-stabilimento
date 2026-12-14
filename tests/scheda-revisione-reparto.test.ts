@@ -86,7 +86,7 @@ test('S1: numero nell’indice senza traccia di una correzione (ordine archiviat
   s = newOrder(s, '8102', [['261205', 5]]); const y = lastOrder(s);
   s = act(s, { type: 'order.prepare', orderId: y });
   s = { ...s, docIndex: { 'D|2026': ['128'] } };
-  const ARCHIVED = 'Il DDT 128 del 2026 è già registrato: non è su nessun ordine a portata di mano, quindi è di un ordine archiviato o di un documento sostituito prima. Controlla il numero su TeamSystem.';
+  const ARCHIVED = 'Il DDT 128 del 2026 è già registrato: non è su nessun ordine aperto o chiuso da poco, quindi è di un ordine annullato, di un ordine archiviato o di un documento sostituito prima. Controlla il numero su TeamSystem.';
   rejects(() => issueOn(s, y, '128'), ARCHIVED);
   rejects(() => issueOn(s, y, '128', { reuse: true }), ARCHIVED);
   assert.equal(docUsedOnlyInIndex(s, 'DDT', TODAY, '128'), undefined, 'nessuna conferma da offrire');
@@ -152,7 +152,7 @@ test('S2: la partenza non si blocca, ma con la riga ancora segnata lascia una vo
   assert.equal(s.tsFixes!.length, fixesBefore + 1);
   assert.equal(fix.kind, 'partito-diverso');
   assert.equal(fix.orderId, id);
-  assert.match(fix.text, /^Partito con il lotto da confermare: nel pronto dell’uscita 1 la riga del lotto 261204 \(00123\) era segnata «Il magazziniere ha preso un altro lotto» e il lotto preso davvero non è stato registrato\. È uscito dal magazzino il lotto 261204: controlla con il magazzino; se è partito un altro lotto usa «Lotto partito diverso» e correggi il documento in TeamSystem\.$/);
+  assert.match(fix.text, /^Partito con il lotto da confermare: nel pronto dell’uscita 1 la riga del lotto 261204 \(00123\) era segnata «Il magazziniere ha preso un altro lotto» e il lotto preso davvero non è stato registrato\. Il gestionale ha scaricato il lotto 261204: controlla con il magazzino quale lotto è partito davvero; se è partito un altro lotto usa «Lotto partito diverso» e correggi il documento in TeamSystem\.$/);
   assert.match(s.audit.at(-1)!.detail, /Lotto da confermare: 261204/);
   check(s);
 });
