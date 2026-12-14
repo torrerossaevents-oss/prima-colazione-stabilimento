@@ -39,6 +39,17 @@ export function altPending(o: Order | undefined): PreparedLine[] {
   return o?.status === 'prepared' ? (o.prepared?.lines ?? []).filter(l => l.altLot === true && l.quantity > 0) : [];
 }
 
+/**
+ * Riga spuntata «ha preso un altro lotto» già cambiata in parte in questo pronto (cambio dal suo lotto registrato dopo il
+ * pronto) e riaperta per il resto (collaudo 4, 14/12): lì si offre «I rimanenti … sono del lotto …: nessun cambio»
+ * (order.keepLot). Si ricava dal registro dell'ordine: nessun campo nuovo nello stato.
+ */
+export function swapReopened(o: Order | undefined, lotId: string): boolean {
+  const p = o?.status === 'prepared' ? o.prepared : undefined;
+  if (!p?.lines.some(l => l.lotId === lotId && l.altLot === true && l.quantity > 0)) return false;
+  return (o!.log ?? []).some(e => e.cause === 'order.swapLot' && e.lotId === lotId && e.delta < 0 && e.at >= p.at);
+}
+
 type Ctx = { state: State; customers: Map<string, NonNullable<State['customers']>[number]>; lots: Map<string, State['lots'][number]>; products: Map<string, State['products'][number]>; today?: string };
 const ctxOf = (state: State, today?: string): Ctx => ({ state, today, customers: new Map((state.customers ?? []).map(c => [c.id, c])), lots: new Map(state.lots.map(l => [l.id, l])), products: new Map(state.products.map(p => [p.id, p])) });
 

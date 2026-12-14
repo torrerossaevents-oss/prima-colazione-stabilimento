@@ -1061,7 +1061,7 @@ export default function StabilimentoApp() {
  {modal.type === 'tsissue' && selectedOrder && <TsIssueFields key={selectedOrder.id} order={selectedOrder} state={state} today={today}/>}
  {modal.type === 'docfix' && selectedOrder && <DocFixFields key={selectedOrder.id} order={selectedOrder} today={today}/>}
  {modal.type === 'failed' && selectedOrder && <FailedFields key={selectedOrder.id} order={selectedOrder}/>}
- {modal.type === 'swaplot' && selectedOrder && <SwapLotFields key={selectedOrder.id + swapFrom} order={selectedOrder} state={state} today={today} product={product} initialFrom={swapFrom}/>}
+ {modal.type === 'swaplot' && selectedOrder && <SwapLotFields key={selectedOrder.id + swapFrom} order={selectedOrder} state={state} today={today} product={product} initialFrom={swapFrom} busy={busy} onKeep={can('order.keepLot') ? lotId => { const o = selectedOrder; void act({ type: 'order.keepLot', orderId: o.id, lotId }, 'Lotto confermato: nessun cambio').then(ok => { const next = ok ? altPending(o).find(l => l.lotId !== lotId) : undefined; if (next) openSwap(o.id, next.lotId); }); } : undefined}/>}
  {modal.type === 'fixlot' && selectedOrder && <FixShippedFields key={selectedOrder.id} order={selectedOrder} state={state} product={product}/>}
  {modal.type === 'custref' && selectedOrder && <CustomerRefFields key={selectedOrder.id} order={selectedOrder} today={today}/>}
  {(modal.type === 'epalrese' || modal.type === 'epaladjust') && selectedCustomer && <EpalFields key={selectedCustomer.id + modal.type} kind={modal.type === 'epalrese' ? 'rese' : 'rettifica'} name={selectedCustomer.name} balance={state.epal?.[selectedCustomer.id]}/>}

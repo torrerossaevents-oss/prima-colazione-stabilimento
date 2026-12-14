@@ -13,7 +13,7 @@ import { useState, type ReactNode } from 'react';
 import { availableForLot, DOC_KIND_NAMES, docReference, docReplaces, normalizeDocNumber, orderShipments, type DocKind, type EpalBalance, type Order, type Product, type State } from '../lib/domain';
 import { sameDocumentOrders, tsIssueKind } from '../lib/dispatch-input';
 import { shipmentViews } from '../lib/shipments';
-import { altPending } from '../lib/ts-mancanze';
+import { altPending, swapReopened } from '../lib/ts-mancanze';
 
 const n = (v: number) => new Intl.NumberFormat('it-IT').format(v);
 const dmy = (d: string) => d.split('-').reverse().join('/');
@@ -93,7 +93,7 @@ export function DocFixFields({ order, today }: { order: Order; today: string }) 
   </>;
 }
 
-export function SwapLotFields({ order, state, today, product, initialFrom }: { order: Order; state: State; today: string; product: (id: string) => Product | undefined; initialFrom?: string }) {
+export function SwapLotFields({ order, state, today, product, initialFrom, busy, onKeep }: { order: Order; state: State; today: string; product: (id: string) => Product | undefined; initialFrom?: string; busy?: boolean; onKeep?: (lotId: string) => void }) {
   const ready = (order.prepared?.lines ?? []).filter(l => l.quantity > 0);
   const [from, setFrom] = useState(ready.find(l => l.lotId === initialFrom)?.lotId ?? ready[0]?.lotId ?? '');
   const fromLot = state.lots.find(l => l.id === from);
@@ -108,9 +108,15 @@ export function SwapLotFields({ order, state, today, product, initialFrom }: { o
   // Righe spuntate «ha preso un altro lotto» ancora da cambiare: si dice quante restano (collaudo 14/12).
   const pending = altPending(order);
   const others = pending.filter(l => l.lotId !== from).length;
+  // Riga riaperta per il resto (collaudo 4, 14/12): se il resto è davvero del lotto scritto si dice senza registrare un cambio.
+  const reopened = Boolean(onKeep) && swapReopened(order, from);
   return <>
     <p className="fix-head">{order.customer} · pronto dell’uscita {order.prepared?.n ?? '—'}</p>
-    {pending.length > 0 && <p className="notice amber dispatch-note swap-pending" role="status">{others === 0 ? 'Ultima riga spuntata «ha preso un altro lotto».' : others === 1 ? 'Dopo questa resta 1 riga spuntata «ha preso un altro lotto»: si apre subito dopo.' : `Dopo questa restano ${n(others)} righe spuntate «ha preso un altro lotto»: si aprono una dopo l’altra.`} Finché non le registri, la scheda per TeamSystem dice «Manca il lotto preso davvero».</p>}
+    {pending.length > 0 && <p className="notice amber dispatch-note swap-pending" role="status">{others === 0 ? 'Ultima riga spuntata «ha preso un altro lotto».' : others === 1 ? 'Dopo questa resta 1 riga spuntata «ha preso un altro lotto»: si apre subito dopo.' : `Dopo questa restano ${n(others)} righe spuntate «ha preso un altro lotto»: si aprono una dopo l’altra.`} {pending.length === 1 ? 'Finché non la registri' : 'Finché non le registri'}, la scheda per TeamSystem dice «Manca il lotto preso davvero».</p>}
+    {reopened && fromLine && <div className="swap-keep">
+      <p className="form-help">Una parte di questa riga è già cambiata. Se per i rimanenti il magazziniere ha preso proprio il lotto scritto, confermalo qui: non si registra nessun cambio.</p>
+      <button type="button" className="button secondary" disabled={busy} onClick={() => onKeep!(from)}>I rimanenti {n(fromLine.quantity)} {unit} sono del lotto {fromLot?.code}: nessun cambio</button>
+    </div>}
     <div className="form-grid">
       <Field label="Lotto scritto nel pronto" wide><select name="fromLotId" required value={from} onChange={e => { setFrom(e.target.value); setQty(''); }}>{ready.map(l => <option key={l.lotId} value={l.lotId}>{lotText(state, l.lotId, product)} · {n(l.quantity)} {product(state.lots.find(x => x.id === l.lotId)?.productId ?? '')?.unit}</option>)}</select></Field>
       <Field label="Lotto preso davvero" wide>{choices.length ? <select name="toLotId" required key={from}>{choices.map(l => <option key={l.id} value={l.id}>L {l.code} · TMC {l.expiry ? dmy(l.expiry) : '—'} · {l.area} · {n(Math.max(0, availableForLot(state, l.id, today)))} liberi</option>)}</select> : <p className="form-help">Nessun altro lotto valido di questo articolo in magazzino.</p>}</Field>

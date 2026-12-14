@@ -19,10 +19,13 @@ export type IssuedDoc = { kind: DocKind; number: string; date: string };
 
 /** Testo del server (lib/domain.ts, codice 'ts-missing'): la prova dispatch-input controlla che restino uguali. */
 export const TS_MISSING_TEXT = 'Manca il documento di TeamSystem: prima l’amministrazione lo emette e registra numero e data (scheda dell’ordine › Altro › Documento emesso in TeamSystem, oppure «TeamSystem»).';
+/** «del DDT 128 del 11/12/2026», «della fattura accompagnatoria 45 del 11/12/2026»: l'articolo giusto per tipo (collaudo 4). */
+export function issuedOfText(doc: IssuedDoc): string {
+  return `${doc.kind === 'DDT' ? 'del DDT' : 'della fattura accompagnatoria'} ${doc.number} del ${doc.date.split('-').reverse().join('/')}`;
+}
 /** Testo del server (codice 'ts-changed'). */
 export function tsChangedText(doc: IssuedDoc): string {
-  const dmy = doc.date.split('-').reverse().join('/');
-  return `Il pronto è cambiato dopo l’emissione ${doc.kind === 'DDT' ? 'del DDT' : 'della fattura accompagnatoria'} ${doc.number} del ${dmy}: l’amministrazione deve correggere il documento in TeamSystem e confermarlo di nuovo.`;
+  return `Il pronto è cambiato dopo l’emissione ${issuedOfText(doc)}: l’amministrazione deve correggere il documento in TeamSystem e confermarlo di nuovo.`;
 }
 
 const n = (v: number) => new Intl.NumberFormat('it-IT').format(v);

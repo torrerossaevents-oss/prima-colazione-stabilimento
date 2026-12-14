@@ -24,6 +24,7 @@ import { BOLSEQ_LAST_KEY, bolseqAgainQuestion, bolseqLastText, copiaTutto, ddtCs
 import { tsMancanze, type Dove, type Mancanza } from '../lib/ts-mancanze';
 import { CopyButton, MancanzeList, SchedaView } from './ts-scheda-view';
 import { WrongPrevious } from './order-fix';
+import { issuedOfText } from '../lib/dispatch-input';
 import { downloadBytes } from '../lib/catalog-io';
 import { ITALIAN_VALIDITY } from './form-validity';
 
@@ -203,6 +204,8 @@ function WaitingCard({ group, draft, mancanze, today, docIndex, isAdmin, lock, o
   // Numero, tipo o anno diverso da quello salvato: lo sostituisce (docReplaces, la regola di ts.issue); il vecchio torna
   // libero solo con «era sbagliato» (collaudo finale e collaudo 3, 14/12: anche fattura 9101 → DDT 9101).
   const replaces = Boolean(issued && docReplaces({ kind: ts.kind, number: ts.number!, date: ts.date! }, kind, number, day));
+  // Come nelle altre due finestre (collaudo 4): quando la casella sparisce, ricompare vuota.
+  if (!replaces && wrong) setWrong(false);
   const id = `ts-wait-${ts.ref.replace(/[^A-Za-z0-9]/g, '')}`;
   async function issue() {
     if (!number.trim() || !day) return;
@@ -217,7 +220,7 @@ function WaitingCard({ group, draft, mancanze, today, docIndex, isAdmin, lock, o
       <div><h4 id={id}>{group.orders[0].customer}{group.orders.find(o => o.customerRef) ? ` · Vs. ordine ${group.orders.find(o => o.customerRef)!.customerRef!.number}` : ''}</h4><p>{DOC_KIND_NAMES[ts.kind]} · rif. {ts.ref} · ordine {group.orders.map(o => short(o.id)).join(', ')}{ts.sentAt ? ` · passato il ${timeText(ts.sentAt)}` : ''}</p></div>
       <span className={'chip ' + (group.confirm ? 'amber' : 'blue')}>{group.confirm ? 'Da confermare' : 'In TeamSystem'}</span>
     </div>
-    {group.confirm && <div className="notice amber"><CircleAlert size={19} aria-hidden="true"/><div><p>Il pronto è cambiato dopo l’emissione {issued ? `del ${issued}` : ''}: correggi il documento in TeamSystem, poi conferma il numero.</p></div></div>}
+    {group.confirm && <div className="notice amber"><CircleAlert size={19} aria-hidden="true"/><div><p>Il pronto è cambiato dopo l’emissione{ts.number && ts.date ? ` ${issuedOfText({ kind: ts.kind, number: ts.number, date: ts.date })}` : ''}: correggi il documento in TeamSystem, poi conferma il numero.</p></div></div>}
     {!mode && <div className="ts-wait-actions">
       {isAdmin && <button type="button" className="button secondary small" disabled={lock} onClick={() => setMode('numero')}>{group.confirm ? 'Conferma il numero' : 'Scrivi il numero a mano'}</button>}
       {draft && <button type="button" className="button ghost small" aria-expanded={review} aria-controls={`${id}-scheda`} onClick={() => setReview(v => !v)}>{review ? 'Nascondi i dati' : 'Rivedi i dati'}</button>}

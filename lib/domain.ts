@@ -440,6 +440,7 @@ export type Action =
  | {type:'load.plan';day:string;entries:{orderId:string;vehicleId?:string;stop?:number;doc?:{kind:DocKind;number:string;date:string}}[];clear?:string[]}
  | {type:'order.docFix';orderId:string;n:number;doc:{kind:DocKind;number:string;date:string};reason:string;responsible:string;wrongPrevious?:boolean}
  | {type:'order.swapLot';orderId:string;fromLotId:string;toLotId:string;quantity:number;reason:string;restSame?:boolean}
+ | {type:'order.keepLot';orderId:string;lotId:string}
  | {type:'order.fixShippedLot';orderId:string;n:number;fromLotId:string;toLotId:string;quantity:number;reason:string;responsible:string}
  | {type:'epal.return';customerId:string;quantity:number;note?:string}
  | {type:'epal.adjust';customerId:string;delta:number;kind:'iniziale'|'rettifica';reason:string;responsible:string}
@@ -2228,6 +2229,19 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const toReady=p.lines.find(l=>l.lotId===to.id);if(toReady){toReady.quantity+=quantity;toReady.open+=quantity;}else p.lines.push({lotId:to.id,quantity,open:quantity});
   logOrder(order,from,-quantity);logOrder(order,to,quantity);
   detail=`Ordine ${order.customer}: lotto preso diverso nel pronto dell’uscita ${p.n}: ${productOf(to).code} lotto ${to.code} × ${quantity} al posto del lotto ${from.code}. Motivo: ${reason}. Giacenza fisica invariata.${order.ts?.number?' Il documento in TeamSystem va corretto: avvisa l’amministrazione.':''}${rest}`;break;
+ }
+ case 'order.keepLot':{
+  // Collaudo 4 (14/12): riga spuntata «ha preso un altro lotto» cambiata solo in parte, senza «gli altri N … sono davvero del
+  // lotto»: «I rimanenti N … sono del lotto X: nessun cambio» toglie il segno senza registrare un lotto mai preso.
+  // Pronto, prenotazioni e giacenza invariati; nello storico con autore e ora. Solo per righe segnate.
+  const order=orderById(action.orderId);
+  const p=(order.status==='prepared'?order.prepared:undefined)??fail('Il lotto rimasto si conferma sull’ordine pronto, prima della partenza.');
+  if(typeof action.lotId!=='string')fail('Lotto rimasto non valido.');
+  const lot=lotById(action.lotId);const unit=productOf(lot).unit;
+  const ready=p.lines.find(l=>l.lotId===lot.id&&l.quantity>0)??fail(`Il lotto ${lot.code} non è nel pronto di questo ordine.`);
+  if(ready.altLot!==true)fail(`La riga del lotto ${lot.code} non è segnata «ha preso un altro lotto»: niente da confermare.`);
+  delete ready.altLot;
+  detail=`Ordine ${order.customer}: nel pronto dell’uscita ${p.n} i rimanenti ${ready.quantity} ${unit} sono davvero del lotto ${lot.code} (${productOf(lot).code}): nessun cambio. Pronto, prenotazioni e giacenza invariati.`;break;
  }
  case 'order.fixShippedLot':{
   // Lotto partito diverso, dopo la partenza (solo amministrazione): due movimenti 'dispatch', così il richiamo dice il lotto vero.

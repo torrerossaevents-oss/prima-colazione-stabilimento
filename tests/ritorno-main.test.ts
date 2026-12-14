@@ -35,7 +35,8 @@ const readsWith = (main: MainDomain, s: State) => { const copy = structuredClone
 
 /**
  * Uno stato del ramo con carichi veri: mezzo, partenza con il carico, consegna non riuscita, reso con un DDT, voci
- * «Da correggere in TeamSystem» e, se date, altre aree (fino a 3 in tutto). Dal giro 3 i resi sono record di lotto
+ * «Da correggere in TeamSystem», un pronto con una riga «ha preso un altro lotto» (altLot) e, se date, altre aree (fino a 3
+ * in tutto). Dal giro 3 i resi sono record di lotto
  * con returnRef nelle aree che ci sono: nessuna quarta area.
  */
 function branchState(extraAreas: string[]): State {
@@ -50,6 +51,9 @@ function branchState(extraAreas: string[]): State {
   s = emitted(s, [b], '141');
   s = dispatch(s, b, { load: { pallets: 1, epalOut: 0, vehicleId: vehicleId(s, 'Furgone PROVA 1'), time: '05:50' } });
   s = act(s, { type: 'lot.return', lot: { productId: p, code: '261205', expiry: '2027-12-05', area: extraAreas.at(-1) ?? '', quantity: 4 }, reason: 'Cartoni schiacciati (prova)', reference: 'DDT 141' });
+  // Collaudo 4 (nota del verificatore): una riga del pronto segnata «il magazziniere ha preso un altro lotto» (altLot).
+  s = newOrder(s, '8103', [['261206', 2]]); const c = lastOrder(s);
+  s = act(s, { type: 'order.prepare', orderId: c, lines: [{ lotId: s.lots.find(l => l.code === '261206')!.id, quantity: 2, altLot: true }] });
   return s;
 }
 
@@ -58,6 +62,7 @@ test('stato del ramo letto da main: una sola area, resi in quarantena e consegna
   const s = branchState([]);
   assert.equal(s.lots.filter(l => l.returnRef).length, 2);
   assert.deepEqual(s.tsFixes?.map(f => f.kind), ['non-riuscita', 'reso']);
+  assert.equal(s.orders.at(-1)!.prepared!.lines[0].altLot, true, 'riga del pronto con altLot');
   assert.doesNotThrow(() => readsWith(main, s));
 });
 
