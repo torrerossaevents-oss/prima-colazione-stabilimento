@@ -100,7 +100,8 @@ await openTs();
 await dialog().getByRole('tab', { name: 'Da passare (2)' }).waitFor();
 await shot('ts-da-passare-alto-1440');
 const card = dialog().locator('.ts-draft').filter({ hasText: 'Market Bianchi PROVA' });
-assert.match(await card.innerText(), /Partita IVA\s*\n?\s*\d{11}[\s\S]*Rif\. ordine del cliente \(OdA\)\s*\n?\s*4500012345/);
+// Scheda a sezioni (14/12/2026): partita IVA «controlla» in testata, poi «Vs. ordine» (OdA) nei dati aggiuntivi.
+assert.match(await card.innerText(), /Partita IVA\s+controlla\s+\d{11}[\s\S]*Vs\. ordine\s+Ordine del cliente \(OdA\)\s+4500012345/);
 await card.getByRole('button', { name: 'Copia Ragione sociale' }).click();
 await card.getByRole('button', { name: 'Ragione sociale: copiato' }).waitFor();
 assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'Market Bianchi PROVA');

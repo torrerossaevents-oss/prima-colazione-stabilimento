@@ -1,0 +1,120 @@
+'use client';
+/**
+ * Scheda per TeamSystem a sezioni (richiesta di Teo del 14/12/2026: «mi metti tutti i dati che li servono a teamsystem…
+ * cosi quando lo compilo ina tutto correttamente»). Sezioni e campi vengono solo da schedaSezioni (lib/ts-scheda.ts),
+ * cioè dall'elenco unico TS_SCHEDA: per cambiare l'ordine a schermo si sposta la riga là.
+ * - 'copia': il valore del gestionale con «Copia»;
+ * - 'controlla': sfondo grigio, la parola «controlla» e il nostro valore per confronto (TeamSystem lo riempie dal codice cliente);
+ * - 'teamsystem': casella vuota con l'aiuto (pagamento, listino, prezzo, IVA: mai un valore del gestionale);
+ * - 'lascia': in breve, sotto «Non serve toccarli».
+ * Le mancanze (lib/ts-mancanze.ts) sono pulsanti che portano dove si sistemano; nessuna disattiva «Copia».
+ */
+import { useEffect, useState } from 'react';
+import { ArrowRight, Check, CircleAlert, ClipboardCopy } from 'lucide-react';
+import type { BollaDraft, BollaRow } from '../lib/bolla';
+import { copiaSezione, schedaSezioni, type SchedaCampo, type SchedaSezione } from '../lib/ts-scheda';
+import type { Dove, Mancanza } from '../lib/ts-mancanze';
+
+async function copyText(text: string): Promise<boolean> {
+  try { await navigator.clipboard.writeText(text); return true; }
+  catch {
+    const area = document.createElement('textarea'); area.value = text; area.setAttribute('readonly', ''); area.style.position = 'fixed'; area.style.opacity = '0';
+    document.body.appendChild(area); area.select(); const ok = document.execCommand('copy'); area.remove(); return ok;
+  }
+}
+
+/** Pulsante «Copia»: «Copiato» per due secondi dopo il clic. */
+export function CopyButton({ text, label, children = 'Copia', className = 'button ghost small ts-copy', iconOnly = false }: { text: string; label: string; children?: string; className?: string; iconOnly?: boolean }) {
+  const [done, setDone] = useState(false);
+  useEffect(() => { if (!done) return; const t = setTimeout(() => setDone(false), 2000); return () => clearTimeout(t); }, [done]);
+  return <button type="button" className={className} aria-label={done ? `${label}: copiato` : `Copia ${label}`} disabled={!text} onClick={() => { void copyText(text).then(ok => setDone(ok)); }}>
+    {done ? <Check size={15} aria-hidden="true"/> : <ClipboardCopy size={15} aria-hidden="true"/>}{done ? 'Copiato' : iconOnly ? null : children}
+  </button>;
+}
+
+/** Testo della scritta «Ordine dei campi da confermare»: righe e piede non sono ancora stati visti nelle foto di TeamSystem. */
+export const TS_DA_CONFERMARE_TEXT = 'Ordine dei campi da confermare';
+
+/** Le mancanze: pulsanti che portano dove si sistemano (se la pagina sa aprirli), altrimenti un elenco. */
+export function MancanzeList({ items, onFix, lead = 'Da sistemare. Intanto puoi copiare lo stesso.' }: { items: Mancanza[]; onFix?: (dove: Dove) => void; lead?: string }) {
+  if (!items.length) return null;
+  return <div className="ts-manca">
+    <p className="ts-manca-lead"><CircleAlert size={17} aria-hidden="true"/>{lead}</p>
+    <ul>{items.map(m => <li key={m.key}>{onFix
+      ? <button type="button" className="ts-manca-item" onClick={() => onFix(m.dove)}><span>{m.testo}</span><ArrowRight size={15} aria-hidden="true"/></button>
+      : <span className="ts-manca-text">{m.testo}</span>}</li>)}</ul>
+  </div>;
+}
+
+/** Una riga della scheda (testata, dati aggiuntivi, riferimenti, piede). */
+function CampoRow({ c, prefix, proposta }: { c: SchedaCampo; prefix: string; proposta: boolean }) {
+  const helpId = c.aiuto ? `${prefix}-${c.voce}-aiuto` : undefined;
+  const key = c.voce === 'codiceCliente';
+  return <div className={`ts-row ts-row-${c.fonte}${key ? ' ts-row-key' : ''}`}>
+    <div className="ts-row-name">
+      <span className="ts-row-campo">{c.campo}</span>
+      {c.parola !== c.campo && <span className="ts-row-parola">{c.parola}</span>}
+    </div>
+    <div className="ts-row-value">
+      {c.fonte === 'teamsystem'
+        ? <><span className="ts-blank" aria-hidden="true"/><span className="sr-only">Vuoto nel gestionale.</span></>
+        : <>
+          {c.fonte === 'controlla' && <span className="ts-tag">controlla</span>}
+          {proposta && <span className="ts-tag">proposta</span>}
+          {c.valore ? <span className="ts-val">{c.valore}</span> : <span className="ts-val ts-none">non c’è</span>}
+        </>}
+      {c.aiuto && <p id={helpId} className="ts-row-help">{c.aiuto}</p>}
+    </div>
+    <div className="ts-row-act">{c.fonte !== 'teamsystem' && c.valore ? <CopyButton text={c.valore} label={c.campo} className={key ? 'button secondary small ts-copy' : undefined}/> : null}</div>
+  </div>;
+}
+
+/** Valore da copiare di una cella delle righe: per la quantità solo il numero (in TeamSystem l'unità c'è già). */
+function cellCopy(r: BollaRow, voce: string, value: string): string {
+  return voce === 'quantita' ? String(r.unit === 'CRT' ? r.quantity : r.cartons) : value;
+}
+
+function RigheTable({ s, rows }: { s: SchedaSezione; rows: BollaRow[] }) {
+  const helps = s.campi.filter(c => c.fonte === 'teamsystem' && c.aiuto);
+  return <>
+    <div className="table-scroll"><table className="data-table ts-rows">
+      <thead><tr><th className="num">N.</th>{s.campi.map(c => <th key={c.voce} className={c.voce === 'quantita' ? 'num' : undefined}>{c.campo}</th>)}<th><span className="sr-only">Copia la riga</span></th></tr></thead>
+      <tbody>{(s.righe ?? []).map((r, i) => {
+        const row = rows.find(x => x.lotId === r.lotId)!;
+        const copy = s.campi.flatMap((c, k) => c.fonte === 'copia' ? [r.valori[k]] : []);
+        return <tr key={r.lotId}>
+          <td className="num">{i + 1}</td>
+          {s.campi.map((c, k) => { const v = r.valori[k]; return <td key={c.voce} className={`ts-col-${c.voce}${c.voce === 'quantita' ? ' num' : ''}`}>
+            {c.fonte === 'teamsystem'
+              ? <><span className="ts-blank ts-blank-cell" aria-hidden="true"/><span className="sr-only">Lo propone TeamSystem</span></>
+              : <span className="ts-cell">{v || '—'}{c.voce !== 'descrizione' && v && row ? <CopyButton text={cellCopy(row, c.voce, v)} label={`${c.campo.toLowerCase()}, riga ${i + 1}`} className="ts-copy-icon" iconOnly/> : null}</span>}
+          </td>; })}
+          <td><CopyButton text={copy.join('\t')} label={`riga ${i + 1}`}>Copia la riga</CopyButton></td>
+        </tr>;
+      })}</tbody>
+    </table></div>
+    {helps.length > 0 && <p className="ts-row-help ts-rows-help">{helps.map(c => `${c.campo}: ${c.aiuto}.`).join(' ')}</p>}
+  </>;
+}
+
+/** Tutte le sezioni della scheda di una bozza, nell'ordine di TS_SCHEDA. */
+export function SchedaView({ draft, idPrefix }: { draft: BollaDraft; idPrefix: string }) {
+  const sezioni = schedaSezioni(draft);
+  return <div className="ts-scheda">{sezioni.map(s => {
+    const titleId = `${idPrefix}-${s.sezione}`;
+    const shown = s.campi.filter(c => c.fonte !== 'lascia');
+    const lascia = s.campi.filter(c => c.fonte === 'lascia');
+    const all = copiaSezione(s);
+    return <section key={s.sezione} className="ts-sez" aria-labelledby={titleId} data-sezione={s.sezione}>
+      <header className="ts-sez-head">
+        <h3 id={titleId}>{s.titolo}</h3>
+        {s.daConfermare && <span className="ts-sez-note">{TS_DA_CONFERMARE_TEXT}</span>}
+        {all && <CopyButton text={all} label={`la sezione ${s.titolo}`} className="button ghost small ts-sez-copy">Copia la sezione</CopyButton>}
+      </header>
+      {s.sezione === 'righe'
+        ? <RigheTable s={s} rows={draft.rows}/>
+        : <div className="ts-rows-list">{shown.map(c => <CampoRow key={c.voce} c={c} prefix={idPrefix} proposta={!s.daConfermare && c.posto === 'ipotesi'}/>)}</div>}
+      {lascia.length > 0 && <p className="ts-lascia"><span>Non serve toccarli:</span> {lascia.map(c => c.campo).join(' · ')}</p>}
+    </section>;
+  })}</div>;
+}

@@ -2316,3 +2316,94 @@ body:has(.loads-draftbar) .toast { bottom: 120px; }
 }
 @media print { .cal { display: none; } }
 /* --- calendario fine --- */
+/* scheda-ts: inizio */
+/* Scheda per TeamSystem a sezioni (components/ts-scheda-view.tsx): l'ordine della maschera FATTRA, «Copia» su ogni campo,
+   sfondo grigio sui campi che TeamSystem riempie da solo, casella vuota tratteggiata su quelli che propone TeamSystem.
+   Testo sempre nero 400: la gerarchia la fanno dimensioni, spazi e sfondi. */
+.ts-scheda { display: flex; flex-direction: column; gap: 18px; }
+.ts-sez { display: flex; flex-direction: column; gap: 6px; padding-top: 14px; border-top: 1px solid var(--line); }
+.ts-sez-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-height: 34px; }
+.ts-sez-head h3 { margin: 0; font-size: 17px; line-height: 1.3; }
+.ts-sez-note { display: inline-flex; align-items: center; min-height: 24px; padding: 1px 9px; border: 1px solid #f3d9a0; border-radius: 999px; background: var(--warn-soft); font-size: 13px; line-height: 1.3; }
+.ts-sez-copy { margin-left: auto; }
+.ts-rows-list { display: flex; flex-direction: column; }
+.ts-row { display: grid; grid-template-columns: minmax(150px, 220px) minmax(0, 1fr) auto; gap: 4px 16px; align-items: center; min-height: 48px; padding: 7px 10px; border-bottom: 1px solid var(--line); }
+.ts-row:last-child { border-bottom: 0; }
+.ts-row-name { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.ts-row-campo { font-size: 15px; line-height: 1.3; }
+.ts-row-parola { font-size: 13px; line-height: 1.35; }
+.ts-row-value { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.ts-val { min-width: 0; font-size: 15px; line-height: 1.4; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.ts-none { font-size: 14px; }
+.ts-row-help { flex-basis: 100%; margin: 0; font-size: 13px; line-height: 1.4; }
+.ts-row-act { display: flex; justify-content: flex-end; min-width: 84px; }
+.ts-row-controlla { background: #eef2f1; }
+.ts-tag { display: inline-flex; align-items: center; min-height: 20px; padding: 0 6px; border: 1px solid var(--line-strong); border-radius: 4px; background: #fff; font-size: 12px; line-height: 1.2; }
+.ts-blank { display: inline-block; flex: none; width: 96px; height: 28px; border: 1px dashed var(--line-strong); border-radius: 4px; background: #fff; }
+.ts-blank-cell { width: 56px; height: 22px; vertical-align: middle; }
+/* Il codice cliente TeamSystem («Cli»): il primo dato da scrivere, da lì TeamSystem riempie anagrafica, pagamento e listino. */
+.ts-row-key { margin: 2px 0 6px; padding: 12px 14px; border: 1px solid #bfe0d6; border-radius: var(--radius-s); background: var(--primary-soft); }
+.ts-row-key:last-child { border-bottom: 1px solid #bfe0d6; }
+.ts-row-key .ts-row-campo { font-size: 17px; }
+.ts-row-key .ts-val { font-size: 24px; line-height: 1.2; letter-spacing: 0.03em; }
+.ts-lascia { margin: 2px 0 0; padding: 0 10px; font-size: 13px; line-height: 1.45; }
+.ts-lascia span { margin-right: 2px; }
+.ts-sez > * { flex-shrink: 0; }
+.ts-rows-help { flex-basis: auto; padding: 0 2px; }
+/* Righe: la tabella scorre dentro la scheda se è più larga, mai fuori. */
+.ts-scheda .table-scroll { max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; }
+.ts-rows th, .ts-rows td { padding: 8px 10px; }
+.ts-rows .ts-cell { white-space: nowrap; }
+.ts-rows .ts-col-descrizione .ts-cell { min-width: 150px; white-space: normal; }
+/* Campi che propone TeamSystem: la casella vuota e l'aiuto sulla stessa riga. */
+.ts-row-teamsystem .ts-row-help { flex: 1 1 220px; }
+/* Mancanze: ognuna porta dove si sistema; nessuna ferma la copia. */
+.ts-manca { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid #f0d79f; border-radius: var(--radius-s); background: var(--warn-soft); }
+.ts-manca-lead { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; line-height: 1.4; }
+.ts-manca-lead svg { flex: none; color: #9a6a00; }
+.ts-manca ul { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.ts-manca-item { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 5px 10px; border: 1px solid #e6c46e; border-radius: var(--radius-s); background: #fff; color: #000; font: inherit; font-size: 14px; line-height: 1.3; text-align: left; cursor: pointer; transition: border-color 150ms ease, background-color 150ms ease; }
+.ts-manca-item svg { flex: none; color: #9a6a00; transition: transform 150ms ease; }
+.ts-manca-item:hover { border-color: var(--warn); background: #fffaf0; }
+.ts-manca-item:hover svg { transform: translateX(2px); }
+.ts-manca-item:active { background: var(--warn-soft); }
+.ts-manca-text { display: inline-block; padding: 4px 0; font-size: 14px; line-height: 1.35; }
+/* «Numero del documento» in fondo alla scheda (solo amministrazione). */
+.ts-save { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border: 1px solid var(--line-strong); border-radius: var(--radius-m); background: var(--paper-2); }
+.ts-save-head { display: flex; flex-direction: column; gap: 2px; }
+.ts-save-head h3 { margin: 0; font-size: 17px; line-height: 1.3; }
+.ts-save-head p, .ts-save-kind { margin: 0; font-size: 14px; line-height: 1.45; }
+.ts-save-fields { display: grid; grid-template-columns: minmax(160px, 1fr) minmax(150px, 1fr) auto; gap: 12px; align-items: end; }
+.ts-save-fields .button { min-height: 40px; }
+.ts-save-confirm { display: flex; flex-direction: column; gap: 10px; }
+.ts-save-confirm p { margin: 0; font-size: 15px; line-height: 1.45; }
+.ts-save-summary { font-size: 18px; font-variant-numeric: tabular-nums; }
+.ts-save-confirm .ts-number-actions { justify-content: flex-start; }
+.ts-save-error { flex-wrap: nowrap; margin: 0; }
+.ts-save-error > span { flex: 1; min-width: 0; }
+.ts-saved { margin: 0; }
+.ts-saved-actions { margin-top: 8px; justify-content: flex-start; }
+.ts-wait-scheda { display: flex; flex-direction: column; gap: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+@media (max-width: 700px) {
+  .ts-row { grid-template-columns: minmax(0, 1fr) auto; padding: 8px 6px; }
+  .ts-row-name { grid-column: 1 / -1; }
+  .ts-row-value { grid-column: 1; }
+  .ts-row-act { grid-column: 2; min-width: 0; }
+  .ts-row-key { padding: 10px; }
+  .ts-row-key .ts-val { font-size: 22px; }
+  .ts-sez-copy { margin-left: 0; }
+  .ts-manca-item { width: 100%; justify-content: space-between; }
+  .ts-manca ul { flex-direction: column; }
+  .ts-save { padding: 12px; }
+  .ts-save-fields { grid-template-columns: minmax(0, 1fr); }
+  .ts-save .button { width: 100%; }
+  .ts-save-confirm .ts-number-actions { flex-direction: column-reverse; align-items: stretch; }
+}
+@media (pointer: coarse) {
+  .ts-manca-item, .ts-save .button, .ts-sez-copy { min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ts-manca-item, .ts-manca-item svg { transition: none; }
+  .ts-manca-item:hover svg { transform: none; }
+}
+/* scheda-ts: fine */
