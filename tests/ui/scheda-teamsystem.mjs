@@ -261,7 +261,8 @@ await draft.locator('.ts-save').getByText(`«Fattura accompagnatoria n. 77 del $
 await draft.locator('.ts-save').evaluate(el => el.scrollIntoView({ block: 'center' }));
 await page.screenshot({ path: `${out}/p5-conferma-numero-1280.png` });
 await draft.locator('.ts-save').getByRole('button', { name: 'Sì, salva il numero' }).click();
-await tsDialog().locator('.ts-saved').getByText(`Fattura accompagnatoria 77 del ${dmy(romeToday)} salvata per ${RITIRA}. Ora la merce può partire: registra la partenza dall’ordine.`).waitFor();
+// Dal pezzo F6 il numero scarica da solo l'uscita con il carico confermato: la scheda lo dice (unione finale, 14/12/2026).
+await tsDialog().locator('.ts-saved').getByText(`Fattura accompagnatoria 77 del ${dmy(romeToday)} salvata per ${RITIRA}. Il magazzino è sceso da solo con il numero: l’ordine risulta partito.`).waitFor();
 assert.equal(await tsDialog().locator('.ts-draft').filter({ hasText: `Ordine ${shortId}` }).count(), 0, 'la scheda esce da «Da passare»');
 await page.screenshot({ path: `${out}/p5-numero-salvato-1280.png` });
 log('«Salva il numero»: fattura accompagnatoria 77 salvata, la scheda esce da «Da passare»');
@@ -280,28 +281,16 @@ await other.locator('.ts-save').evaluate(el => el.scrollIntoView({ block: 'cente
 await page.screenshot({ path: `${out}/p5-doppione-1280.png` });
 log('doppione: fattura 77 rifiutata per l’altro cliente, numero non cancellato');
 
-// 8. Dopo il numero: Passo 6 di 6 · Partito, «Registra la partenza» uguale ovunque; non più nelle liste di TeamSystem.
+// 8. Dopo il numero (pezzo F6): il magazzino è sceso da solo, l'ordine è partito con tutti i passi fatti; non resta
+//    nelle liste di TeamSystem né in «Da fare adesso». La partenza a mano con il documento in sola lettura è provata in
+//    tests/ui/carichi-partenza.mjs.
 await tsDialog().getByRole('tab', { name: /^In TeamSystem/ }).click();
 assert.equal(await tsDialog().locator('.ts-wait').filter({ hasText: shortId }).count(), 0, 'non resta «In TeamSystem»');
 await closeTs();
-await nav('Ordini');
-f = await flowOf(card);
-assert.deepEqual(f.steps, ['done', 'done', 'done', 'done', 'done', 'current']);
-assert.equal(f.now, 'Passo 6 di 6 · Partito'); assert.deepEqual(f.primary, ['Registra la partenza']);
 q = await queueOf(RITIRA);
-const go = q.filter(x => x.title === `Pronto per il ritiro: ${RITIRA}`);
-assert.equal(go.length, 1); assert.match(go[0].detail, /^Passo 6 di 6 · Partito · /); assert.equal(go[0].action, 'Registra la partenza');
-log('Passo 6 di 6 · Partito uguale in Ordini e «Da fare adesso»; fuori dalle liste di TeamSystem');
-
-// 9. Registra la partenza: documento in sola lettura, poi l'ordine è partito (tutti i passi fatti).
+assert.equal(q.filter(x => x.title === `Pronto per il ritiro: ${RITIRA}`).length, 0, 'in «Da fare adesso» niente partenza da registrare');
 await nav('Ordini');
-await card.getByRole('button', { name: 'Registra la partenza' }).click();
-const dispatch = page.getByRole('dialog').last();
-await dispatch.getByText(`Fattura accompagnatoria 77 del ${dmy(romeToday)} · emessa in TeamSystem`).waitFor();
-await dispatch.getByLabel('Confermo la partenza effettiva della merce indicata.').check();
-await dispatch.getByRole('button', { name: 'Registra la partenza' }).click();
-await dispatch.waitFor({ state: 'detached' });
-await page.getByRole('button', { name: 'Mostra tutti' }).click();
+{ const all = page.getByRole('button', { name: 'Mostra tutti' }); if (await all.count()) await all.click(); }
 await card.locator('.oc-flow-steps').waitFor();
 f = await flowOf(card);
 assert.deepEqual(f.steps, ['done', 'done', 'done', 'done', 'done', 'done']); assert.deepEqual(f.primary, []);
@@ -311,7 +300,7 @@ assert.equal(mine.status, 'dispatched');
 const doc = mine.documents.find(d => d.quantities?.length)?.doc;
 assert.equal(doc?.kind, 'FA'); assert.equal(doc?.number, '77'); assert.equal(doc?.date, romeToday);
 await card.screenshot({ path: `${out}/p5-ordine-partito-1280.png` });
-log('partenza registrata: ordine partito con la fattura accompagnatoria 77, sei passi fatti');
+log('dopo il numero: magazzino sceso da solo, ordine partito con la fattura accompagnatoria 77, sei passi fatti, fuori dalle liste di TeamSystem e dalla coda');
 
 // 10. Telefono 390 × 844: «Passo n di 6» al posto della striscia, scheda TeamSystem leggibile.
 await page.setViewportSize({ width: 390, height: 844 }); // si resta in Ordini: al telefono il menu è chiuso

@@ -117,6 +117,9 @@ if (!confirmed) {
   log('acceso, carico non confermato: pulsante spento, motivo «Manca la conferma del carico»');
 } else {
   assert.equal(note, '1 documento nel file ORDSEQ.TXT.');
+  // Foto e tipografia prima del file: passato l'ordine, la scheda esce da «Da passare» e il riquadro si chiude (unione finale).
+  await tsDialog().locator('.ts-file-ordseq').screenshot({ path: `${out}/f12-1440-finestra.png` });
+  await typography('.ts-modal', 'finestra TeamSystem 1440');
   const [download] = await Promise.all([page.waitForEvent('download'), ordseqButton().click()]);
   assert.equal(download.suggestedFilename(), 'ORDSEQ.TXT');
   const text = readFileSync(await download.path(), 'latin1');
@@ -125,9 +128,14 @@ if (!confirmed) {
   assert.doesNotMatch(text, /riport|Rif\.\s*ns/i);
   assert.equal((await stateOf()).orders.find(o => o.id === A.id).ts?.via, 'ordseq');
   log('acceso, carico confermato: ORDSEQ.TXT scaricato, record di 1013 caratteri, ordine passato con il file ORDSEQ');
+  // Un secondo ordine pronto, così al telefono la finestra ha di nuovo una scheda con il pulsante.
+  await post({ type: 'order.create', order: { customerId: s.customers[0].id, delivery: 'ritira', lines: [{ productId: px.id, quantity: 10 }], waitAll: true } });
+  await post({ type: 'order.prepare', orderId: (await stateOf()).orders.at(-1).id });
 }
-await tsDialog().locator('.ts-file-ordseq').screenshot({ path: `${out}/f12-1440-finestra.png` });
-await typography('.ts-modal', 'finestra TeamSystem 1440');
+if (!confirmed) {
+  await tsDialog().locator('.ts-file-ordseq').screenshot({ path: `${out}/f12-1440-finestra.png` });
+  await typography('.ts-modal', 'finestra TeamSystem 1440');
+}
 
 // ---------- 4. Telefono (tocco: i pulsanti diventano alti 44 px con «pointer: coarse»).
 await page.close();
@@ -137,7 +145,7 @@ page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if 
 await page.goto(base + '/#settings');
 await page.getByRole('switch', { name: 'File degli ordini per TeamSystem (ORDSEQ), in prova' }).scrollIntoViewIfNeeded();
 await typography('.carichi-settings', 'Configurazione 390');
-if (!confirmed) {
+{
   await openTs();
   await ordseqButton().scrollIntoViewIfNeeded();
   const box = await ordseqButton().boundingBox();
