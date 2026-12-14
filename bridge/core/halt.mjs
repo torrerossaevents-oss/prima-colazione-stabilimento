@@ -159,6 +159,9 @@ export class LabelHalt {
       const target = h.waitFor ? sessionId === h.waitFor : sessionId !== h.sessionId;
       if (!target) return;
       if (outcome === 'inviata') {
+        // Etichetta di A attesa dopo Annulla (waitFor) uscita quando l'ultima lettura non ha più A attiva: è nella Zebra in
+        // pausa e un ~PS la farebbe uscire sul primo cartone del prodotto dopo. Nessun ~PS: la ripresa la fa una persona.
+        if (h.waitFor && this.lastRead?.session?.id !== h.waitFor) return this.#missedHeld(jobId);
         // Prima «inviata» dopo la pausa: ~PS subito dopo, in testa alla coda. Il segno si cancella all'esito del ~PS.
         this.tryingSince = null;
         this.#set({ owed: 'Ripresa' }, 'INFO', `«Ultima etichetta» ${h.stopId}: etichetta ${jobId} inviata, comando di ripresa (~PS) in coda.`, { keepMessage: true });
@@ -293,14 +296,18 @@ export class LabelHalt {
 
   /**
    * ~PS di Annulla (cancelResume) ancora da mandare, con una lettura in cui la lavorazione dello stop (A) non è più attiva
-   * (B attiva, B manuale o nessuna lavorazione) e senza un invio di A atteso (waitFor): il ~PS si toglie, non si manda niente
-   * e vale la regola normale di ripresa, come per l'Annulla letto con A già chiusa (#applyCancel): ~PS solo dopo la prima
-   * «inviata» di B, ferma-a-mano se la lavorazione dopo non ha invio, in pausa senza nessuna lavorazione. Un ~PS mandato
-   * prima dell'etichetta di B farebbe uscire l'etichetta di A sui cartoni di B. true = ~PS tolto.
+   * (B attiva, B manuale o nessuna lavorazione): il ~PS si toglie e non si manda niente. Un ~PS mandato prima dell'etichetta
+   * di B farebbe uscire l'etichetta di A sui cartoni di B. true = ~PS tolto.
+   * - Senza un invio di A atteso (waitFor): vale la regola normale di ripresa, come per l'Annulla letto con A già chiusa
+   *   (#applyCancel): ~PS solo dopo la prima «inviata» di B, ferma-a-mano se la lavorazione dopo non ha invio, in pausa senza
+   *   nessuna lavorazione.
+   * - Con waitFor: il ~PS dovuto insieme a waitFor nasce solo da onLabelResult (#resumeAfterCancel azzera waitFor), quindi
+   *   l'etichetta di A attesa (waitJob) è già «inviata» ed è nella Zebra in pausa: ripresa-mancata, come in onLabelResult.
    */
   #dropCancelResume(session) {
     const h = this.h;
-    if (!h?.cancelResume || h.waitFor || h.owed !== 'Ripresa' || session?.id === h.sessionId) return false;
+    if (!h?.cancelResume || h.owed !== 'Ripresa' || session?.id === h.sessionId) return false;
+    if (h.waitFor) { this.#missedHeld(h.waitJob); return true; }
     this.tryingSince = null;
     this.#set({ owed: null, cancelResume: false }, 'INFO', `«Ultima etichetta» ${h.stopId}: comando di ripresa di Annulla non mandato, la lavorazione ${h.sessionId} non è più attiva. Vale la ripresa normale: comando di ripresa solo dopo l'etichetta del prodotto dopo.`, { keepMessage: true });
     return true;
@@ -366,6 +373,16 @@ export class LabelHalt {
     const h = this.h;
     this.tryingSince = null;
     this.#set({ state: 'ripresa-mancata', cause, mark: false, owed: null, inFlight: null, waitFor: null, waitJob: null, cancelResume: false }, 'ALLARME', `«Ultima etichetta» ${h.stopId}: ${why}. Nessun comando di ripresa: la Zebra può essere ancora in pausa, la ripresa la fa una persona (spia PAUSE).`);
+  }
+
+  /**
+   * L'etichetta di A attesa dopo Annulla (jobId) è uscita con A già chiusa (B attiva, B manuale o nessuna lavorazione): è
+   * nella Zebra in pausa. Nessun ~PS, come per il riavvio durante quell'invio; cause ripresa-non-riuscita perché l'etichetta
+   * è partita e a mancare è il comando di ripresa (con etichetta-non-partita la Linea chiederebbe di ristampare da
+   * ZebraDesigner un'etichetta che invece è già nella Zebra).
+   */
+  #missedHeld(jobId) {
+    this.#missed('ripresa-non-riuscita', `etichetta ${jobId ?? 'di Annulla'} nella Zebra in pausa con ${this.h.sessionId} già chiusa: alla ripresa esce per prima`);
   }
 
   #markSeen(id) {
