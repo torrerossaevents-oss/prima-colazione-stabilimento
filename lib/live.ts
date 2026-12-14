@@ -1,9 +1,13 @@
+import type { LabelHalt } from './domain.ts';
 /**
  * Conteggio dal vivo del ponte (ultimo heartbeat). È un conteggio in corso, non un carico di magazzino:
  * i cartoni entrano in magazzino solo alla chiusura della lavorazione.
  */
 /** Stato dell'etichettatrice dal ponte (dal ponte 1.4.0). */
-export type LivePrinter = { mode: string | null; state: string | null; message: string | null; templates: number | null; lastSentAt?: string | null; queueSuspect?: { at: string | null } | null; lateWarning?: { at: string | null } | null; lastJob: { id: string | null; at: string | null; result: string | null; message: string | null; lotText: string | null; ident: string | null } | null };
+export type LivePrinter = { mode: string | null; state: string | null; message: string | null; templates: number | null; lastSentAt?: string | null; queueSuspect?: { at: string | null } | null; lateWarning?: { at: string | null } | null;
+  /** Stop di «Ultima etichetta» nel ponte (G4, capability labelStop): assente = non noto (ponte 1.4.6). */
+  halt?: LabelHalt | null;
+  lastJob: { id: string | null; at: string | null; result: string | null; message: string | null; lotText: string | null; ident: string | null } | null };
 /** Contratto 1.2 (docs/CONTRATTO-PONTE-SERVER.md, G1-2): campi facoltativi del ponte nuovo; assente = non noto. */
 export type LiveClosePending = { requestValue: number | null; since: string | null; sessionId: string | null; sensors: { a: boolean | null; b: boolean | null } | null };
 export type LiveSensors = { a: { covered: boolean | null; since: string | null } | null; b: { covered: boolean | null; since: string | null } | null };

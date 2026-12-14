@@ -211,7 +211,9 @@ export type SessionCorrection = {id:string;at:string;delta:number;before:number;
 export type Move = {lotId:string;delta:number;kind:'receive'|'return'|'dispatch'|'transfer'|'adjust'|'scrap'|'consume'|'produce'|'production-adjust'};
 export type Audit = {id:string;at:string;action:string;detail:string;actor?:string;moves?:Move[]};
 /** Impostazioni di produzione ed etichetta. autoLoad: carico automatico alla chiusura (predefinito sì). */
-export type Settings = {productionArea?:string;autoLoad?:boolean;labelProducer?:string;labelPrint?:'automatica'};
+export type Settings = {productionArea?:string;autoLoad?:boolean;labelProducer?:string;labelPrint?:'automatica';
+ /** Pulsante «Ultima etichetta» sulla Linea (G4): spento se non vale espressamente true. Solo amministrazione. */
+ lastLabelButton?:boolean};
 /**
  * Etichette Zebra (decisioni di Teo del 28/11/2026, docs/ETICHETTE-ZEBRA.md). Il catalogo contiene solo riferimenti
  * ai modelli che stanno sul PC del reparto (nomi, impronte, stato), mai il testo ZPL. La stampa automatica è spenta
@@ -228,7 +230,34 @@ export type LabelJob={id:string;kind:'avvio'|'ident';at:string;notAfter:string;i
 export const LABEL_JOB_TTL_MS=10*60_000;
 export const LABEL_JOBS_KEPT=20;
 /** Etichetta fissata nella lavorazione all'avvio: non cambia se il catalogo cambia dopo. */
-export type SessionLabel={templateId:string;folder:string;name:string;status:LabelStatus;zplFile?:string;zplSha256?:string;lotText:string;expiryText:string;ident:string;auto:boolean;jobs:LabelJob[];jobSeq?:number;fileMismatch?:true};
+export type SessionLabel={templateId:string;folder:string;name:string;status:LabelStatus;zplFile?:string;zplSha256?:string;lotText:string;expiryText:string;ident:string;auto:boolean;jobs:LabelJob[];jobSeq?:number;fileMismatch?:true;stop?:LabelStop;stopSeq?:number};
+/**
+ * «Ultima etichetta» (G4, Teo 10/12 e 14/12/2026; contratto in docs/CONTRATTO-PONTE-SERVER.md, «G4: labelStop e printer.halt»):
+ * richiesta al ponte di mettere in pausa la Zebra (~PP) dopo l'etichetta in corso; il ponte la fa ripartire (~PS) dopo
+ * l'etichetta del prodotto dopo. id = `<sessionId>:u<n>` (contatore stopSeq, non jobSeq); notAfter = at + LABEL_STOP_TTL_MS.
+ * doneAt/doneBy: il tocco «Fatto» sotto E2 o E3. Non è mai un invio di label.jobs: il ponte 1.4.6 stamperebbe ogni id nuovo.
+ */
+export type LabelStop={id:string;at:string;notAfter:string;operator:string;cancelledAt?:string;cancelledBy?:string;doneAt?:string;doneBy?:string};
+export const LABEL_STOP_TTL_MS=2*60_000;
+/** Uno stop più vecchio di 7 giorni non conta più per lineLabelStop (null). */
+export const LABEL_STOP_WINDOW_MS=7*24*60*60_000;
+/**
+ * Età massima dell'ultimo heartbeat con la capability labelStop per accettare production.labelLast. Il ponte manda un
+ * heartbeat ogni 30 s: 75 s coprono un heartbeat perso e restano sotto i 90 s di «dato non aggiornato».
+ */
+export const BRIDGE_LABEL_STOP_MAX_AGE_MS=75_000;
+/** L'ultimo stop della linea, come lo legge il ponte nella GET (campo labelStop). */
+export type LineLabelStop={id:string;sessionId:string;at:string;notAfter:string;cancelled:boolean};
+/** Stati dello stop nel ponte (printer.halt.state): tabella degli stati del contratto G4. */
+export const LABEL_HALT_STATES=['in-corso','in-pausa','non-eseguita','incerta','ripresa','annullata','ripresa-mancata','ferma-a-mano','superata'] as const;
+export type LabelHaltState=typeof LABEL_HALT_STATES[number];
+/** printer.halt.cause: sceglie il testo della pagina (E2, E3, dopo Annulla). null = testo prudente. */
+export const LABEL_HALT_CAUSES=['etichetta-non-partita','ripresa-non-riuscita','senza-invio','etichetta-partita','ripresa-inviata','senza-comando'] as const;
+export type LabelHaltCause=typeof LABEL_HALT_CAUSES[number];
+/** Blocco printer.halt del heartbeat, già pulito dal server (lib/server/devices.ts). Ore in ora del server. */
+export type LabelHalt={stopId:string|null;sessionId:string|null;state:LabelHaltState|null;cause:LabelHaltCause|null;at:string|null;pausedSince:string|null;message:string|null};
+/** Riga del ponte della linea passata dalla route a production.labelLast: ultimo segnale, capability, printer.halt. */
+export type BridgeLabelContext={lastSeenAt:string|null;capabilities:readonly string[]|null;halt:LabelHalt|null};
 /**
  * Inventario iniziale da Excel (richiesta del PC reparto con l'ok di Teo, 01/12/2026): una riga del file
  * come la legge lib/inventory-io.ts. Scadenza AAAA-MM-GG se il file aveva una data valida, altrimenti il testo scritto; quantità
@@ -450,6 +479,9 @@ export type Action =
  | {type:'production.start';code:string;operator:string;ident?:string;lotCode?:string;expiry?:string;continueLot?:boolean;labelId?:string;labelFileSha256?:string;counting?:'manual'|'device'}
  | {type:'labels.import';labels:LabelTemplate[]}
  | {type:'production.ident';sessionId:string;ident:string}
+ | {type:'production.labelLast';sessionId:string;operator:string}
+ | {type:'production.labelLastCancel';sessionId:string;operator:string}
+ | {type:'production.labelLastDone';sessionId:string;stopId:string;operator:string}
  | {type:'production.adjust';sessionId:string;delta:number;reason:string;responsible:string}
  | {type:'settings.update';settings:Omit<Settings,'labelPrint'>&{labelPrint?:'automatica'|'spenta'}}
  | {type:'production.count';sessionId:string;cartons:number}
@@ -457,6 +489,8 @@ export type Action =
  | {type:'production.deviceClose';sessionId:string;eventId:string;cartons:number;counterStart:number;counterEnd:number;counterModulo?:number;closedAt:string;anomalies?:string[]};
 /** device: richiesta autenticata da credenziale di dispositivo; devicesEnabled: esiste almeno un dispositivo attivo per la linea. */
 export type Context = {now?:string;id?:()=>string;actor?:string;device?:{id:string;line?:string};devicesEnabled?:boolean;
+ /** Solo per production.labelLast: riga del ponte della linea letta dalla route (G4). */
+ bridge?:BridgeLabelContext;
  /**
   * Solo per le prove scritte prima del giro 2 (punto 8): partenza «consegniamo noi» senza il carico e riferimento libero su
   * un ordine nuovo mai passato a TeamSystem. Il server (commit) e la modalità prova non lo passano mai: lì vale la regola.
