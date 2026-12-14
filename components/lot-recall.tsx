@@ -12,7 +12,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { CircleAlert, Download, Printer, Search, X } from 'lucide-react';
 import { todayRome, type State } from '../lib/domain';
 import {
-  balanceText, dayText, exitNotes, fullTraceText, MOVE_KIND_NAMES, movesFromAudit, normalizeLotQuery, NOT_LEFT_TEXT, ORDER_STATUS_NAMES, palletsText, producedText, recallCsv, recallCsvName, recallItemLine,
+  balanceText, dayText, exitNotes, fullTraceText, lotFormatNote, MOVE_KIND_NAMES, movesFromAudit, normalizeLotQuery, NOT_LEFT_TEXT, ORDER_STATUS_NAMES, palletsText, producedText, recallCsv, recallCsvName, recallItemLine,
   recallLimitsText, recallNoContactText, recallLot, recallPages, recallReceivedName, recallSearchLine, recallTempText, recallTitle, receivedThirdLine, receivedThirdText, RECALL_FAILED_TEXT, RECALL_SECTIONS, RECALL_TRIAL_TEXT,
   simulationText, stampText, timeText, vehicleText, type RecallBlock, type RecallItem, type RecallResult,
 } from '../lib/lot-recall';
@@ -138,6 +138,12 @@ export function LotRecallPanel({ state, today, trial, onPrint }: { state: State;
   const lotQuery = normalizeLotQuery(lot);
   const chosen = products.find(p => p.id === productId);
   const byProduct = !lotQuery && Boolean(chosen);
+  // Collaudo C+D (F10): il risultato vale solo per i campi con cui si è cercato; se cambiano, sparisce (e non si stampa)
+  // finché non si preme di nuovo «Cerca». Tornando ai campi di prima, ricompare.
+  const searchKey = JSON.stringify(byProduct ? ['articolo', productId, from, to, customer.trim()] : ['lotto', lotQuery, productId]);
+  const [searchedKey, setSearchedKey] = useState('');
+  const stale = Boolean(result || trace) && searchedKey !== searchKey;
+  const formatNote = lotFormatNote(lotQuery);
 
   async function searchProduct(run: number) {
     const period = tracePeriod({ from, to }, today);
@@ -168,7 +174,7 @@ export function LotRecallPanel({ state, today, trial, onPrint }: { state: State;
     if (!q && !productId) { setError('Scrivi il lotto oppure scegli l’articolo, per esempio 261204 o 00123.'); return; }
     if (q.length > 80) { setError('Scrivi il lotto da cercare, per esempio 261204.'); return; }
     const run = ++sequence.current;
-    setError(''); setResult(null); setTrace(null); setCounted({});
+    setError(''); setResult(null); setTrace(null); setCounted({}); setSearchedKey(searchKey);
     if (!q) { await searchProduct(run); return; }
     if (trial) {
       // In prova nessuna chiamata al server: lo stesso calcolo, nel browser, con i dati di prova.
@@ -209,13 +215,15 @@ export function LotRecallPanel({ state, today, trial, onPrint }: { state: State;
       <button type="submit" className="button primary recall-go" disabled={loading}><Search size={17} aria-hidden="true"/>Cerca</button>
     </form>
     <p id="recall-hint" className="recall-hint">{searchHint(lotQuery, chosen)}</p>
+    {formatNote && <p className="recall-note" role="note">{formatNote}</p>}
+    {stale && <p className="recall-note" role="status">Hai cambiato la ricerca: premi «Cerca» per vedere il risultato nuovo. Quello di prima non si stampa.</p>}
     {trial && <p className="recall-note" role="note">{RECALL_TRIAL_TEXT}</p>}
     {simulation && !byProduct && <p className="recall-note sim" role="note">Simulazione iniziata alle {timeText(openedAt)}: la stampa scrive «SIMULAZIONE – NON È UN RICHIAMO» con l’ora di inizio e quella di fine. Fai la prova con il cronometro: dalla domanda alla stampa al massimo 5 minuti.</p>}
     {loading && <p className="recall-wait" role="status">Cerco anche negli ordini archiviati…</p>}
     {outdated && <div className="catalog-error recall-error" role="alert"><CircleAlert size={19} aria-hidden="true"/><span>{PAGE_OUTDATED_TEXT}</span></div>}
     {error && <div className="catalog-error recall-error" role="alert"><CircleAlert size={19} aria-hidden="true"/><span>{error}</span></div>}
-    {trace && <ProductTraceResult result={trace} onCsv={download}/>}
-    {result && <div className="recall-result" aria-live="polite">
+    {trace && !stale && <ProductTraceResult result={trace} onCsv={download}/>}
+    {result && !stale && <div className="recall-result" aria-live="polite">
       <div className="recall-summary">
         <h3>{recallTitle(result.lot)}</h3>
         <p>{result.items.length ? `${result.items.length === 1 ? '1 articolo' : `${result.items.length} articoli`} · ${customers === 1 ? '1 cliente l’ha ricevuto' : `${customers} clienti l’hanno ricevuto`}` : `Il lotto ${result.lot} non è nel gestionale${result.archiveIncluded ? ', nemmeno nell’archivio' : ''}: controlla i DDT in TeamSystem.`}</p>

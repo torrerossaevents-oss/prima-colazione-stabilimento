@@ -257,6 +257,17 @@ export function timeText(iso: string): string {
 export function recallTempText(v: number): string { return (v < 0 ? '−' : '') + Math.abs(v).toFixed(1).replace('.', ',') + ' °C'; }
 
 export function recallTitle(lot: string): string { return `RICHIAMO DEL LOTTO L ${lot}`; }
+/**
+ * Avviso sul lotto scritto (collaudo C+D, F10): i lotti della produzione sono una data di 6 cifre AAMMGG. Un'altra forma
+ * («2612», «abc!») non si rifiuta, perché i lotti ricevuti (materie prime, imballi) possono essere scritti diversamente,
+ * ma si dice prima della ricerca e accanto a «non è nel gestionale». Vuoto = lotto AAMMGG con una data vera.
+ */
+export function lotFormatNote(q: string): string {
+  if (!q) return '';
+  const m = /^(\d{2})(\d{2})(\d{2})$/.exec(q);
+  if (m) { const y = 2000 + Number(m[1]); const mo = Number(m[2]); const d = Number(m[3]); const dt = new Date(Date.UTC(y, mo - 1, d)); if (dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d) return ''; }
+  return `«${q}» non è un lotto della produzione: quelli sono una data di 6 cifre AAMMGG, per esempio 261204. Si cerca lo stesso fra i lotti scritti così (materie prime, imballi).`;
+}
 export function recallItemLine(item: Pick<RecallItem, 'code' | 'name' | 'expiries'>): string {
   return [item.code, item.name, item.expiries.length ? 'TMC ' + item.expiries.map(dayText).join(', ') : ''].filter(Boolean).join(' · ');
 }
