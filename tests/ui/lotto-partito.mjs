@@ -51,6 +51,9 @@ const departed = async (id, number, prepare) => {
   await post({ type: 'ts.send', groups: [{ orderIds: [id], kind: 'DDT' }] });
   const o = (await stateOf()).orders.find(x => x.id === id);
   await post({ type: 'ts.issue', entries: [{ ref: o.ts.ref, number, date: new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Rome' }) }], source: 'mano' });
+  // Dal pezzo F6 il numero scarica da solo l'uscita con il carico confermato (mezzo proposto: l'unico attivo con l'ATP
+  // valido): la partenza a mano serve solo se l'ordine è ancora pronto (unione finale, 14/12/2026).
+  if ((await stateOf()).orders.find(x => x.id === id).status !== 'prepared') return;
   const pallets = prepare.load?.pallets.length ?? prepare.pallets;
   await post({ type: 'order.dispatch', orderId: id, load: { pallets, epalOut: pallets, vehicleId: M1 } });
 };

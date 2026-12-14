@@ -123,8 +123,15 @@ await dialog().locator(`input[name="pq-${lotId}"]`).fill('25');
 await dialog().locator(`select[name="pr-${lotId}"]`).waitFor();
 await dialog().getByRole('button', { name: 'Indietro' }).click(); await dialog().waitFor({ state: 'detached' });
 assert.equal((await api()).state.orders[0].status, 'reserved', 'chiusa la finestra: ordine ancora da preparare');
+// La bozza resta nel browser anche dopo «Indietro» (collaudo A+B, F3: tests/load-confirm-draft.test.ts): riaprendo torna
+// quello che era scritto (25), con «Bozza ripresa»; «Ricomincia da capo» riparte dalle righe del foglio (30).
 await page.getByRole('button', { name: 'Segna pronto' }).click();
-await dialog().getByRole('button', { name: /Tutto come da foglio/ }).click(); await dialog().waitFor({ state: 'detached' });
+await dialog().getByText(/^Bozza ripresa/).waitFor();
+assert.equal(await dialog().locator(`input[name="pq-${lotId}"]`).inputValue(), '25', 'la bozza ripresa ha il 25 scritto prima');
+await dialog().getByRole('button', { name: 'Ricomincia da capo' }).click();
+assert.equal(await dialog().getByText(/^Bozza ripresa/).count(), 0, 'dopo «Ricomincia da capo» niente bozza');
+assert.equal(await dialog().locator(`input[name="pq-${lotId}"]`).inputValue(), '30', 'di nuovo le righe del foglio');
+await dialog().getByRole('button', { name: 'Salva la conferma' }).click(); await dialog().waitFor({ state: 'detached' });
 await page.getByText('Pronto per l’uscita 1').first().waitFor();
 s = await api(); assert.equal(s.state.orders[0].status, 'prepared'); assert.deepEqual(s.state.orders[0].prepared.lines.map(l => [l.quantity, l.open]), [[30, 30]]);
 assert.equal(s.state.lots[0].quantity, 150, 'il pronto non scarica');
@@ -134,6 +141,16 @@ await dialog().getByRole('button', { name: 'Conferma e salva' }).click(); await 
 s = await api(); assert.equal(s.state.orders[0].status, 'reserved'); assert.equal(s.state.orders[0].prepared, undefined); assert.equal(s.state.lots[0].quantity, 150);
 await page.getByRole('button', { name: 'Segna pronto' }).click();
 await dialog().getByRole('button', { name: /Tutto come da foglio/ }).click(); await dialog().waitFor({ state: 'detached' });
+// Dal pezzo F6 il numero del documento scarica da solo l'uscita con il carico confermato (tests/ui/scarico.mjs). Qui si
+// prova la partenza a mano, parziale, con il residuo: «scarico a mano» acceso fino alla fine delle uscite parziali.
+/** «Scarico a mano» (manualUnload) acceso o spento dall'API; la pagina rilegge con l'evento «online». */
+const manualUnload = async on => {
+  const { version } = await api();
+  const res = await fetch(base + '/api/workspace', { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ action: { type: 'carichi.update', settings: { manualUnload: on } }, expectedVersion: version, requestId: 'smoke-scarico-' + crypto.randomUUID() }) });
+  assert.equal(res.status, 200, await res.text());
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+};
+await manualUnload(true);
 // Carichi 7/9: la partenza solo con il documento emesso in TeamSystem. Senza, la scheda non offre «Registra la partenza»;
 // l'amministrazione registra numero e data da «Altro › Documento emesso in TeamSystem» (riserva a mano), poi si parte.
 const todayIt = new Intl.DateTimeFormat('it-IT', { timeZone: 'Europe/Rome', day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date());
@@ -178,6 +195,7 @@ await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
 await page.locator('.pick-print').waitFor({ state: 'detached' });
 await page.getByText(/Foglio USCITA 2 mandato in stampa il/).waitFor();
 log('uscite parziali: pronto dalla finestra, annulla pronto, foglio USCITA 2 con il residuo, nessuna partenza senza pronto');
+await manualUnload(false);
 await orderMore('Annulla il residuo');
 await dialog().getByRole('button', { name: 'Conferma e salva' }).click();
 assert.equal(await dialog().locator('select[name="cancelReason"]').evaluate(el => el.validity.valueMissing), true, 'motivo dell’annullamento obbligatorio');
