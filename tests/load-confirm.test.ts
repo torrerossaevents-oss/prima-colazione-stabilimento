@@ -82,7 +82,7 @@ test('perdente PRONTO: solo con accept; torna prenotato con il motivo, poi perde
 });
 
 test('lotto diverso non valido: altro articolo, scaduto, reso, uguale, fuori dall’ordine, oltre il residuo, senza giacenza', () => {
-  let { s, a } = carta();
+  const c = carta(); const a = c.a; let s = c.s;
   const x = s.products.find(p => p.code === '00210')!.id;
   const sw = (from: string, to: string, quantity = 5) => P(s, a, { swaps: [{ fromLotId: lotId(s, from), toLotId: lotId(s, to), quantity }] });
   rejects(() => sw('261208', '261204'), 'Il lotto 261204 è di un altro articolo: il lotto preso deve essere dello stesso articolo.');
@@ -190,7 +190,7 @@ function rotto() { let s = base(); s = newOrder(s, '8101', [['261204', 40]]); co
 const reduced = (s: State) => [{ lotId: lotId(s, '261204'), quantity: 39, reason: 'altro', note: 'cartone rotto' }];
 
 test('caso 21: cartone rotto, «lo vuole dopo» = Sì → riga −1, A da produrre +1, scarto su merce libera, B invariato', () => {
-  const { s: s0, a, b } = rotto();
+  const { s: s0, a } = rotto();
   let s = P(s0, a, { lines: reduced(s0), broken: [{ lotId: lotId(s0, '261204'), quantity: 1, later: true }] });
   const A = order(s, a);
   assert.deepEqual(lines(s, A), [['261204', 39]]);
@@ -273,7 +273,7 @@ test('«lo vuole dopo» = parte subito quello che c’è; «Annulla pronto» ric
 
 test('caso 23b: «da decidere» (laboratorio) non chiude la riga né fa lo scarto; l’amministrazione risponde Sì con lo scarto', () => {
   const { s: s0, a } = rotto(); const L = lotId(s0, '261204');
-  let s = P(s0, a, { lines: reduced(s0), broken: [{ lotId: L, quantity: 1, decide: true }] });
+  const s = P(s0, a, { lines: reduced(s0), broken: [{ lotId: L, quantity: 1, decide: true }] });
   const A = order(s, a);
   assert.deepEqual(lines(s, A), [['261204', 40]], 'riga non chiusa');
   assert.deepEqual(ready(s, A), [['261204', 39, 40]]);
