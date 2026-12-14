@@ -2,7 +2,8 @@
  * Correzioni dopo simulazioni e osservatore (14/12/2026), in MODALITÀ PROVA: solo dati «PROVA» costruiti nel browser,
  * nessuna scrittura sul server. Controlla a video quello che le prove del dominio non vedono:
  * - «Segna pronto»: «Quantità come da foglio, ma il magazziniere ha preso un altro lotto» segna pronto e apre subito
- *   «Lotto preso diverso»; i messaggi dei moduli sono in italiano;
+ *   «Lotto preso diverso»; chiuso con «Indietro», la riga resta «Manca il lotto preso davvero»; i messaggi dei moduli
+ *   sono in italiano (più righe spuntate: tests/ui/scheda-altro-lotto.mjs);
  * - scheda: «Copia» della quantità = solo il numero; niente «Copia» su anagrafica e Sez./Num./Dep./C.t.; piede con le
  *   parole della guida; titolo del blocco con «Vs. ordine»;
  * - «Salva il numero»: avviso se il numero è lontano dall'ultimo dello stesso tipo e anno;
@@ -96,7 +97,9 @@ try {
   assert.ok(msg.every(m => /^(Compila questo campo\.|Scegli|Il valore)/.test(m)), `messaggi in italiano: ${msg.join(' | ')}`);
   await swap.screenshot({ path: `${out}/c2-lotto-preso-diverso.png` });
   await swap.getByRole('button', { name: 'Indietro' }).click(); await swap.waitFor({ state: 'detached' });
-  log(`pronto con «un altro lotto»: ordine ${shortId} pronto e «Lotto preso diverso» aperto subito; messaggi in italiano (${msg[0]})`);
+  // Chiuso senza registrare: il lotto preso davvero manca (collaudo finale, 14/12).
+  assert.match(await card.locator('.oc-missing').textContent(), /Manca il lotto preso davvero al posto del lotto \d{6} \(00131\)/);
+  log(`pronto con «un altro lotto»: ordine ${shortId} pronto e «Lotto preso diverso» aperto subito; chiuso con «Indietro» resta «Manca il lotto preso davvero»; messaggi in italiano (${msg[0]})`);
 
   // 3. Scheda: copie, piede, titolo.
   await card.getByRole('button', { name: 'Apri la scheda TeamSystem' }).click();
@@ -109,7 +112,10 @@ try {
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), '6', 'la quantità si copia solo come numero');
   await draft.getByRole('button', { name: 'Copia riga 1' }).click();
   assert.match(await page.evaluate(() => navigator.clipboard.readText()), /^00131\t[^\t]+\t6\t\d{6}\t\d{2}\/\d{2}\/\d{4}$/, 'la riga: colonne con Tab, quantità senza unità');
-  assert.match(await draft.locator('.ts-rows-help').innerText(), /confermati dal magazzino[\s\S]*solo il numero, nell’unità dell’articolo/);
+  // Il cambio non è registrato: niente «confermati dal magazzino», l'avviso al suo posto; l'aiuto della quantità resta.
+  assert.match(await draft.locator('.ts-rows-dacambiare').innerText(), /^Manca il lotto preso davvero/);
+  assert.doesNotMatch(await draft.locator('.ts-rows-help').innerText(), /confermati dal magazzino/);
+  assert.match(await draft.locator('.ts-rows-help').innerText(), /solo il numero, nell’unità dell’articolo/);
   const piede = await draft.locator('[data-sezione="piede"] .ts-row-campo').allInnerTexts();
   assert.deepEqual(piede.slice(0, 3), ['Spedizione', 'Aspetto beni', '1^ Vettore']);
   assert.match(await draft.locator('[data-sezione="piede"] .ts-row', { hasText: 'Spedizione' }).innerText(), /Mezzo destinatario/);

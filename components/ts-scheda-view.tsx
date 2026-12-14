@@ -6,7 +6,7 @@
  * - 'copia': il valore del gestionale con «Copia»;
  * - 'controlla': sfondo grigio e il nostro valore per confronto (TeamSystem lo riempie dal codice cliente), spiegato una
  *   volta sola nel titolo della sezione;
- * - 'fisso': il valore che TeamSystem mette già (Sez. 0, C.t. 1), con «Copia»;
+ * - 'fisso': il valore che TeamSystem mette già (Sez. 0, Num. 0, Dep. 0, C.t. 1), da guardare e basta, senza «Copia»;
  * - 'teamsystem': solo l'aiuto, mai un valore del gestionale; pagamento, banca, listino… in una riga sola;
  * - 'lascia': in breve, sotto «Non serve toccarli».
  * Le mancanze (lib/ts-mancanze.ts) sono pulsanti che portano dove si sistemano; nessuna disattiva «Copia».
