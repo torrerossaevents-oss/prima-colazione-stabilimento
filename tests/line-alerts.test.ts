@@ -5,7 +5,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ALERT_LIMITS, MANUAL_CLOSE_TEXT, alertStatus, lastCloseDetails, lineAlerts, manualCloseOf, sensorCells, serverNowOf, type AlertInput } from '../lib/line-alerts.ts';
+import { ALERT_LIMITS, MANUAL_CLOSE_TEXT, alertStatus, lastCloseDetails, lineAlerts, manualCloseOf, sensorCells, serverNowAfterAbsence, serverNowOf, type AlertInput } from '../lib/line-alerts.ts';
 import { bridgeStatus, HOOK_WAIT_TEXT, liveMessage, liveView, type Live } from '../lib/live.ts';
 
 const T = (rome: string) => Date.parse(`2026-12-05T${rome}+01:00`); // ora di Roma del 05/12 (inverno: UTC+1)
@@ -349,6 +349,20 @@ test('orologio della pagina spostato di +1 h o −1 h fra due letture: stessi av
   assert.equal(serverNowOf({ serverTime: iso(start), receivedAt: 5 }, { at: 5, mono: 9_000 }, null, 8_000), start);
   assert.equal(serverNowOf({ serverTime: 'non valida', receivedAt: 5 }, null, null, 8_000), null);
   assert.equal(serverNowOf({ serverTime: iso(start), receivedAt: null }, null, null, 8_000), null);
+});
+
+test('ripiego dopo il ritorno senza letture nuove: l’ultima lettura invecchia del tempo più lungo fra monotono e orologio della pagina', () => {
+  const server = Date.parse('2026-12-14T10:00:00.000Z'), read = { serverTime: '2026-12-14T10:00:00.000Z', receivedAt: 1_000_000 };
+  // Standby di 10 minuti: performance.now() fermo (solo 12 s monotoni), l'orologio della pagina 612 s dopo la lettura.
+  assert.equal(serverNowAfterAbsence(read, { at: 1_000_000, mono: 50_000 }, 62_000, 1_612_000), server + 612_000);
+  // Senza standby vale il monotono quando l'orologio della pagina è indietro.
+  assert.equal(serverNowAfterAbsence(read, { at: 1_000_000, mono: 50_000 }, 65_000, 990_000), server + 15_000);
+  // Mai meno della lettura; nessuna lettura o ora non valida: null.
+  assert.equal(serverNowAfterAbsence(read, null, 0, 0), server);
+  assert.equal(serverNowAfterAbsence({ serverTime: 'non valida', receivedAt: 5 }, null, 0, 10), null);
+  assert.equal(serverNowAfterAbsence({ serverTime: read.serverTime, receivedAt: null }, null, 0, 10), null);
+  // Con il dato invecchiato il ponte risulta «non risponde» dopo lo standby.
+  assert.equal(bridgeStatus({ lastSeenAt: '2026-12-14T09:59:59.000Z', at: null, plcReachable: true, sessionId: null, cartons: null, queueLength: 0 } as unknown as Live, new Date(server + 612_000).toISOString()).silent, true);
 });
 
 test('ritorno sulla pagina (standby dell’iPad): l’ultima lettura non vale più finché non ne arriva una nuova, come all’apertura', () => {
