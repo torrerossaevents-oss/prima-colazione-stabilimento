@@ -846,7 +846,7 @@ fieldset.field > span { margin-bottom: 2px; }
   .catalog-table-scroll > .catalog-table td:nth-child(6) .qty { justify-content: flex-start; }
   .catalog-table-scroll > .catalog-table .catalog-product-name { max-width: none; min-width: 0; }
   /* Catalogo a schede: azioni in alto a destra, disponibilità accanto al listino (o su tutta la riga senza listino). */
-  .catalog-table-scroll > .catalog-table td.catalog-actions { grid-column: 3; grid-row: 1; justify-self: end; }
+  .catalog-table-scroll > .catalog-table td.catalog-actions-cell { grid-column: 3; grid-row: 1; justify-self: end; }
   .catalog-table-scroll > .catalog-table td.catalog-stock { grid-column: 2 / -1; }
   .catalog-table-scroll > .catalog-table td.catalog-stock:nth-child(3) { grid-column: 1 / -1; }
   .catalog-table-scroll > .catalog-table td.catalog-stock .qty { justify-content: flex-start; }
