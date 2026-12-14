@@ -157,10 +157,6 @@ export function orderToProduceText(products:Pick<Product,'id'|'code'|'unit'>[],o
  return (o.toProduce??[]).map(x=>{const s=toProduceShown(o,x,products.find(y=>y.id===x.productId));return `${s.code??'articolo'} ${x.quantity}${withUnit&&s.unit?` ${s.unit}`:''}`;}).join(', ');
 }
 /**
- * Fase «In attesa di produzione» (B11 ed E1): ordine aperto non pronto con «da produrre» e senza righe da preparare,
- * oppure con «Aspetta tutto». Niente voce in «Da fare adesso», niente foglio nella stampa di oggi e domani.
- */
-/**
  * Riga spuntata «ha preso un altro lotto» già cambiata in parte in questo pronto (cambio dal suo lotto registrato dopo il
  * pronto) e riaperta per il resto (collaudo 4, 14/12): solo lì vale «I rimanenti … sono del lotto …: nessun cambio»
  * (order.keepLot). La usano la finestra (pulsante) e il server (collaudo 5). Si ricava dal registro dell'ordine.
@@ -170,6 +166,10 @@ export function swapReopened(o:Order|undefined,lotId:string):boolean{
  if(!p?.lines.some(l=>l.lotId===lotId&&l.altLot===true&&l.quantity>0))return false;
  return (o!.log??[]).some(e=>e.cause==='order.swapLot'&&e.lotId===lotId&&e.delta<0&&e.at>=p.at);
 }
+/**
+ * Fase «In attesa di produzione» (B11 ed E1): ordine aperto non pronto con «da produrre» e senza righe da preparare,
+ * oppure con «Aspetta tutto». Niente voce in «Da fare adesso», niente foglio nella stampa di oggi e domani.
+ */
 export function orderWaitsProduction(o:Order):boolean{return (o.status==='reserved'||o.status==='partial')&&orderToProduceTotal(o)>0&&(o.waitAll===true||!openOrderLines(o).length);}
 /** Operazioni dopo le quali gli ordini in attesa prendono la merce valida libera (D2 e B4). */
 const ASSIGN_AFTER:ReadonlySet<string>=new Set(['lot.receive','lot.return','inventory.import','lot.block','lot.adjust','lot.scrap','lot.consume','production.close','production.deviceClose','production.adjust','order.cancel','order.unprepare','order.dispatch']);
