@@ -104,7 +104,7 @@ L'orologio del PC del reparto è tornato indietro più volte. Un'ora presa così
   - Si pubblicano solo con il ponte nuovo.
 - **Fuori dal contratto 1.2:**
   - `restart {at, clean}`;
-  - `labelStop` e `printer.halt` (aspettano Teo).
+  - `labelStop` e `printer.halt`: definiti sotto, in «G4: labelStop e printer.halt» (14/12/2026).
 
 ### Con il ponte 1.4.6
 Il heartbeat del ponte 1.4.6 dà la stessa riga di stato di prima, più `hookedAt` e `cartonsChangedAt`, senza richieste a Cloudflare in più. Il server da solo non aggiunge avvisi: con G1-3 la pagina Linea li usa per l'aggancio e il numero fermo.
@@ -114,3 +114,94 @@ Il heartbeat del ponte 1.4.6 dà la stessa riga di stato di prima, più `hookedA
 - una sola lettura D1 in più per heartbeat;
 - `hookedAt` e `cartonsChangedAt`: aggancio, numero fermo, numero cambiato, lavorazione cambiata, heartbeat non salvato entro 5 s, riga salvata prima della pubblicazione, lavorazione chiusa e ancora chiusa, riga salvata illeggibile;
 - campi del ponte nuovo: pulizia, valori fuori formato (anche ore senza fuso, solo data o 31 febbraio), capability sconosciute, `closePending: null` e `closePending` fuori formato (non scritto), campi assenti, 413.
+
+## G4: labelStop e printer.halt (14/12/2026, pulsante «Ultima etichetta»)
+
+Scritto prima del codice. Vale solo con un ponte che dichiara la capability `labelStop` (ponte di prova G4-3, mai installato
+senza un OK nuovo di Teo). Il ponte 1.4.6 ignora `labelStop` nella `GET` e non manda `printer.halt`: con lui il pulsante non
+compare e il server rifiuta l'azione.
+
+**Cosa fa.** «Ultima etichetta» chiede al ponte di mettere in pausa la Zebra dopo l'etichetta in corso (`~PP`), così
+l'applicatore non ristampa l'etichetta del prodotto A sui cartoni che vengono dopo. Il ponte la fa ripartire (`~PS`) solo
+dopo che l'etichetta del prodotto dopo (B) è uscita dalla coda di Windows. Il gestionale non manda mai byte né comandi:
+manda solo la richiesta. I byte `~PP` e `~PS` sono costanti nel ponte (elenco chiuso di 2 comandi).
+
+### Nella GET (`GET /api/devices/production`)
+
+Campo nuovo in cima alla risposta, **fuori** da `activeSession`:
+
+| Campo | Tipo | Significato |
+| --- | --- | --- |
+| `labelStop` | `null`, oppure `{ id: stringa, sessionId: stringa, at: ora del server, notAfter: ora del server, cancelled: sì/no }` | L'ultimo stop della linea in ordine di tempo (`lineLabelStop` in `lib/domain.ts`), cercato fra TUTTE le lavorazioni da contapezzi della linea, aperte o chiuse. `null` se non c'è o se è più vecchio di 7 giorni |
+
+Regole:
+- resta nella `GET` anche dopo CHIUDI (`activeSession` `null`) e anche con la lavorazione dopo (B) già attiva: se CHIUDI e
+  «Avvia» di B arrivano fra due letture del ponte (ogni 10 s, con la rete giù anche minuti), lo stop di A non si perde;
+- uno stop annullato si restituisce con `cancelled: true` se è l'ultimo: il ponte ne ha bisogno per Annulla. Sulla linea
+  c'è al massimo uno stop aperto alla volta (vedi `production.labelLast`), quindi uno stop annullato non nasconde mai uno
+  stop più vecchio ancora aperto;
+- `id` = `<sessionId>:u<n>`, con un contatore proprio della lavorazione; `notAfter` = `at` + 2 minuti.
+
+**Regola «stop di A e lavorazione B attiva nella stessa lettura».** Se nella stessa `GET` il ponte trova uno stop non
+annullato e non ancora eseguito di A e `activeSession` è un'altra lavorazione (B):
+- etichetta di B non ancora «inviata» e stop non scaduto: mette in coda, in quest'ordine, `~PP`, l'etichetta di B, `~PS`;
+- etichetta di B già «inviata»: stato `superata`, nessun comando (questo controllo viene prima di quello della scadenza);
+- stop scaduto (e B non ancora inviata): stato `non-eseguita`, nessun comando.
+
+### Nel heartbeat: `printer.halt` e la capability `labelStop`
+
+- `capabilities` accetta in più `labelStop` (elenco chiuso `BRIDGE_CAPABILITIES`, `lib/server/devices.ts`). Il ponte la
+  dichiara solo con la chiave `printer.lastLabelStop` accesa, la modalità `automatica` e la coda configurata.
+- `printer.halt`: `null` (nessuno stop visto), oppure:
+
+| Campo | Tipo e limiti | Significato |
+| --- | --- | --- |
+| `stopId` | stringa ≤ 80 | Lo stop a cui si riferisce |
+| `sessionId` | stringa ≤ 80 | La lavorazione dello stop (A) |
+| `state` | elenco chiuso, vedi la tabella; fuori elenco → `null` | Stato dello stop nel ponte |
+| `cause` | elenco chiuso, oppure `null`: `etichetta-non-partita`, `ripresa-non-riuscita` (per `ripresa-mancata`), `senza-invio`, `etichetta-partita` (per `ferma-a-mano`), `ripresa-inviata`, `senza-comando` (per `annullata`); fuori elenco → `null` | Sceglie il testo della pagina. Con `null` la pagina usa il testo prudente, con la condizione sulla spia PAUSE |
+| `at` | ora del server | Ultimo cambio di stato |
+| `pausedSince` | ora del server, oppure `null` | Ora dell'esito del `~PP` (INVIATA o incerto); `null` negli altri stati, compreso `in-corso` |
+| `message` | stringa ≤ 200 | Testo per il registro, non per la pagina |
+
+`at` e `pausedSince` sono in ora del server: ora del PC più lo scarto misurato sul `serverTime` dell'ultima `GET` (regola
+«Orologio» sopra), anche senza la capability `clockSkew`.
+
+### Tabella degli stati del ponte
+
+Il «segno di pausa» è la memoria del ponte «la Zebra può essere in pausa per un comando mio». Solo con il segno il ponte
+può mandare `~PS`.
+
+| Stato | Cosa vuol dire | Segno di pausa | Linea | Uscita: chi la decide, quando |
+|---|---|---|---|---|
+| `in-corso` | `~PP` in coda o in invio | messo prima dell'invio | S1 | ponte, all'esito del `~PP`: INVIATA → `in-pausa`; NON RAGGIUNGIBILE o RIFIUTATA → `non-eseguita` (segno cancellato); ESITO INCERTO o chiusura del ponte → `incerta`; annullato prima → `annullata`; B già inviata → `superata` |
+| `in-pausa` | `~PP` uscito dalla coda | sì | S2 (lavorazione A), S3 (avvio o B in invio) | ponte: prima «inviata» di un'altra lavorazione + `~PS` INVIATA → `ripresa`; Annulla + `~PS` INVIATA → `annullata`; etichetta di B o `~PS` non riusciti → `ripresa-mancata`; lavorazione dopo senza invio → `ferma-a-mano` |
+| `incerta` | `~PP` forse arrivato | sì | E1 | come `in-pausa` |
+| `non-eseguita` | nessun `~PP` partito (scaduto o non riuscito) | no | E1 | ponte: prima «inviata» di un'altra lavorazione → `ferma-a-mano` (`etichetta-partita`); lavorazione dopo senza invio → `ferma-a-mano` (`senza-invio`); Annulla → `annullata` (`senza-comando`) |
+| `ripresa` | `~PS` uscito dalla coda | cancellato | S4 per 3 minuti | finale |
+| `annullata` | Annulla eseguito (anche uno stop annullato prima che il ponte lo leggesse: `senza-comando`) | cancellato | testo di Annulla per 3 minuti | finale |
+| `ripresa-mancata` | etichetta di B o `~PS` non riusciti (`cause`) | cancellato | E2 | finale per il ponte; sulla Linea finisce SOLO con «Fatto», anche dopo CHIUDI e sulle lavorazioni successive |
+| `ferma-a-mano` | la ripresa la fa una persona (`cause`) | cancellato | E3 | come `ripresa-mancata` |
+| `superata` | l'etichetta di B era già partita senza che il ponte vedesse lo stop | mai messo | solo storico | finale |
+
+Il ponte non legge la Zebra (`~HS` non si usa): «in pausa» vuol dire solo «il comando di pausa è uscito dalla coda di
+Windows». I testi della Linea non dicono di più.
+
+### Azioni del gestionale (`POST /api/workspace`)
+
+- `production.labelLast { sessionId, operator }`: ammessa solo con lavorazione attiva da contapezzi, stampa automatica
+  possibile adesso, impostazione `lastLabelButton` accesa, nessuno stop non annullato nella lavorazione, nessuno stop ancora
+  aperto sulla linea e capability `labelStop` nell'ultimo heartbeat della linea arrivato al massimo 75 s prima. Per questa
+  sola azione la route legge la riga del dispositivo e la passa al dominio (ultimo segnale, capability, `printer.halt`).
+  L'ultimo stop della linea è chiuso se: annullato e il heartbeat dice `annullata`; oppure `ripresa` o `superata`; oppure
+  `ripresa-mancata` o `ferma-a-mano` con «Fatto». Non va mai in `label.jobs`.
+- `production.labelLastCancel { sessionId, operator }`: solo con la stessa lavorazione attiva e uno stop non annullato.
+  Con l'IDENT. cambiato dopo lo stop crea, nello stesso commit, un invio normale `ident` (il ponte manda `~PS` solo dopo che
+  quell'invio risulta «inviata»).
+- `production.labelLastDone { sessionId, stopId, operator }`: il tocco «Fatto» sotto E2 ed E3. Segna `doneAt`, non manda
+  niente alla Zebra; vale anche con la lavorazione chiusa.
+- Con uno stop non annullato `labelJobDue` dà `null` (nessun invio vecchio di A dopo lo stop) e `production.ident` salva
+  l'IDENT. senza preparare l'invio.
+
+**Prove:** `tests/label-last.test.ts` (dominio e route), `tests/api.test.ts` (GET con `labelStop`, pulizia di
+`printer.halt`), `tests/bridge-e2e.test.ts` (trasmettitore 1.4.6 vero: `labelStop` ignorato, nessun invio in più).
