@@ -22,7 +22,7 @@
  */
 import { createServer, type Server } from 'node:http';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Action, Session, State } from '../../lib/domain.ts';
@@ -69,6 +69,11 @@ export type OpzioniCatena = {
   heartbeatMs?: number;
   /** Prodotti PROVA da creare, con il loro modello. */
   prodotti?: string[];
+  /**
+   * Lettura del gestionale del ponte in ms simulati (intervals.syncMs; 1 s di base). Con 10 s (come sul PC del reparto) si
+   * prova «prima della lettura del ponte»: tocco, CHIUDI e «Avvia» di B tra due letture.
+   */
+  letturaMs?: number;
 };
 
 export type StatoPagina = { alert: LastLabelAlert | null; pulsante: boolean; state: State; live: Live | null; serverNow: number };
@@ -77,7 +82,7 @@ export type StatoPagina = { alert: LastLabelAlert | null; pulsante: boolean; sta
 export const testoSenzaOre = (text: string) => text.replace(/\b\d{2}:\d{2}\b/g, 'hh:mm').replace(/\b\d{2}\/\d{2}\b/g, 'gg/mm');
 
 export async function montaCatena(opzioni: OpzioniCatena = {}) {
-  const { valori = {}, ritardoMs = 0, chiave = true, heartbeatMs = 1000, prodotti = ['PROVA-A', 'PROVA-B', 'PROVA-C'] } = opzioni;
+  const { valori = {}, ritardoMs = 0, chiave = true, heartbeatMs = 1000, prodotti = ['PROVA-A', 'PROVA-B', 'PROVA-C'], letturaMs = 1000 } = opzioni;
   const t: TestDb = await sqliteDb(); setEnv(t.db);
   const workspace = await loadRoute<Route>('app/api/workspace/route.ts');
   const liveRoute = await loadRoute<{ GET: Route['GET'] }>('app/api/workspace/live/route.ts');
@@ -96,12 +101,13 @@ export async function montaCatena(opzioni: OpzioniCatena = {}) {
   await mkdir(templatesDir, { recursive: true });
 
   const read = async () => (await (await workspace.GET(new Request(origin + '/api/workspace', { headers: owner }))).json()) as { state: State; version: number };
-  /** Azione del gestionale come la manda la pagina (versione letta subito prima). */
-  const post = async (action: Action) => {
-    const { version } = await read();
-    const res = await workspace.POST(new Request(origin + '/api/workspace', { method: 'POST', headers: { ...owner, origin }, body: JSON.stringify({ action, expectedVersion: version, requestId: 'req-' + randomUUID() }) }));
-    return { status: res.status, body: await res.json() as { state?: State; error?: string; code?: string } };
+  /** Richiesta già pronta (stessa versione e stesso requestId: un doppio tocco o un nuovo tentativo della pagina). */
+  const postRaw = async (body: { action: Action; expectedVersion: number; requestId: string }) => {
+    const res = await workspace.POST(new Request(origin + '/api/workspace', { method: 'POST', headers: { ...owner, origin }, body: JSON.stringify(body) }));
+    return { status: res.status, body: await res.json() as { state?: State; error?: string; code?: string; duplicate?: boolean } };
   };
+  /** Azione del gestionale come la manda la pagina (versione letta subito prima). */
+  const post = async (action: Action) => postRaw({ action, expectedVersion: (await read()).version, requestId: 'req-' + randomUUID() });
   const postOk = async (action: Action) => {
     const r = await post(action);
     if (r.status !== 200 || !r.body.state) throw new Error(`${action.type} rifiutata: ${r.status} ${r.body.error ?? ''}`);
@@ -140,7 +146,7 @@ export async function montaCatena(opzioni: OpzioniCatena = {}) {
   const sender = creaSenderFinto(zebra);
   const sim = await createSimulation({
     dataDir: join(dir, 'ponte'), labelSender: sender, serverUrl: origin, fetchImpl, token: created.token, line: created.device.line,
-    patch: (c: { intervals: Record<string, number> }) => ({ ...c, intervals: { ...c.intervals, heartbeatMs }, printer: { mode: 'automatica', templatesDir, queue: 'TERMICO PROVA', lastLabelStop: chiave } }),
+    patch: (c: { intervals: Record<string, number> }) => ({ ...c, intervals: { ...c.intervals, heartbeatMs, syncMs: letturaMs }, printer: { mode: 'automatica', templatesDir, queue: 'TERMICO PROVA', lastLabelStop: chiave } }),
   });
   // Lo stesso oggetto orologio del ponte (sim.clock) per tutti.
   Object.defineProperty(clockRef, 't', { get: () => sim.clock.t, set: v => { sim.clock.t = v; } });
@@ -178,17 +184,21 @@ export async function montaCatena(opzioni: OpzioniCatena = {}) {
   const stato = async () => (await read()).state;
   const live = async () => (await (await liveRoute.GET(new Request(origin + '/api/workspace/live', { headers: owner }))).json()) as { serverTime: string; live: Live | null };
   const attiva = (st: State): Session | undefined => st.sessions.find(s => s.status === 'active');
-  /** Pagina Linea come la calcola la pagina: avviso di «Ultima etichetta» e pulsante sulla lavorazione aperta. */
-  const pagina = async (): Promise<StatoPagina> => {
+  /**
+   * Pagina Linea come la calcola la pagina: avviso di «Ultima etichetta» e pulsante sulla lavorazione aperta.
+   * noRead = la rete della pagina è giù (nessuna lettura nuova dopo un ritorno: dato del ponte non aggiornato);
+   * dopoMs = la stessa pagina guardata più tardi (per esempio il giorno dopo), con lo stesso dato.
+   */
+  const pagina = async ({ noRead = false, dopoMs = 0 }: { noRead?: boolean; dopoMs?: number } = {}): Promise<StatoPagina> => {
     const st = await stato(); const lv = await live();
-    const serverNow = Date.parse(lv.serverTime);
+    const serverNow = Date.parse(lv.serverTime) + dopoMs;
     const session = attiva(st);
-    return { alert: lastLabelAlert({ state: st, live: lv.live, serverNow }), pulsante: session ? lastLabelButtonVisible({ state: st, session, live: lv.live, serverNow }) : false, state: st, live: lv.live, serverNow };
+    return { alert: lastLabelAlert({ state: st, live: lv.live, serverNow, noRead }), pulsante: session ? lastLabelButtonVisible({ state: st, session, live: lv.live, serverNow, noRead }) : false, state: st, live: lv.live, serverNow };
   };
   /** Pagina segnata nel registro: «Pagina Linea: S2 · …» (ore vere tolte). */
   const passi: { t: number; kind: string | null; testo: string | null; pulsante: boolean }[] = [];
-  const guardaPagina = async (dove: string) => {
-    const p = await pagina();
+  const guardaPagina = async (dove: string, opzioniPagina: { noRead?: boolean; dopoMs?: number } = {}) => {
+    const p = await pagina(opzioniPagina);
     passi.push({ t: sim.clock.t, kind: p.alert?.kind ?? null, testo: p.alert ? testoSenzaOre(p.alert.text) : null, pulsante: p.pulsante });
     registro.passo(`Pagina Linea (${dove}): ${p.alert ? `${p.alert.kind} «${testoSenzaOre(p.alert.text)}»` : 'nessun avviso'}${p.pulsante ? ', pulsante «Ultima etichetta» visibile' : ''}`);
     return p;
@@ -222,15 +232,30 @@ export async function montaCatena(opzioni: OpzioniCatena = {}) {
     await t.close();
     await rm(dir, { recursive: true, force: true });
   };
+  /**
+   * Decisione 11: le route non accettano un orologio finto, quindi «scaduto» si prova scrivendo nei dati PROVA un notAfter già
+   * passato per lo stop di questa lavorazione (la riga dell'archivio di prova, come la leggono la GET del ponte e la pagina).
+   */
+  const scadi = async (sessionId: string) => {
+    const row = await t.db.prepare('SELECT payload FROM workspaces WHERE id = ?').bind('prima-colazione').first<{ payload: string }>();
+    const st = JSON.parse(row!.payload) as State;
+    const session = st.sessions.find(s => s.id === sessionId);
+    if (!session?.label?.stop) throw new Error('scadi: nessuna «Ultima etichetta» in questa lavorazione');
+    session.label.stop.notAfter = new Date(Date.now() - 1_000).toISOString();
+    await t.db.prepare('UPDATE workspaces SET payload = ? WHERE id = ?').bind(JSON.stringify(st), 'prima-colazione').run();
+    registro.passo(`Richiesta di ${session.productCode} scaduta (notAfter già passato nei dati PROVA)`);
+  };
+  /** Righe di ponte.log del ponte simulato (cartella dei dati della simulazione). */
+  const logPonte = async () => (await readFile(join(dir, 'ponte', 'log', 'ponte.log'), 'utf8')).split('\n').filter(Boolean);
   /** Stato di «Ultima etichetta» nel ponte (printer.halt), o null. */
-  const halt = () => sim.service.printer.status().halt as { state: string; cause: string | null; stopId: string } | null;
+  const halt = () => sim.service.printer.status().halt as { state: string; cause: string | null; stopId: string; at: string; pausedSince: string | null } | null;
   /** Tutto quello che serve al rapporto, in ora simulata e senza identificativi del gestionale. */
   const riassunto = () => ({
     righe: registro.tabella(), sequenza: zebra.sequenza(), vietati: zebra.vietati.map(v => `${v.testo} (${v.motivo})`),
     nonArrivato: zebra.nonArrivato.map(n => `${n.cosa}: ${n.perche}`), ristampe: { ...zebra.ristampe },
     serviceRequired: zebra.serviceRequired.length, totali: app.totali(), passi: [...passi],
   });
-  return { t, sim, zebra, applicatore: app, registro, rete, origin, token: created.token, line: created.device.line, passi, post, postOk, stato, live, pagina, guardaPagina, avvia, tocco, chiudi, tick, cicli, cartoni, settle, halt, riassunto, close };
+  return { t, sim, zebra, applicatore: app, registro, rete, origin, token: created.token, line: created.device.line, passi, post, postRaw, postOk, read, scadi, logPonte, stato, live, pagina, guardaPagina, avvia, tocco, chiudi, tick, cicli, cartoni, settle, halt, riassunto, close };
 }
 export type Catena = Awaited<ReturnType<typeof montaCatena>>;
 

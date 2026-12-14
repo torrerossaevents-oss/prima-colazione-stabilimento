@@ -269,6 +269,10 @@ export class ZebraFinta {
    * risposta (es. RISPOSTE.INCERTO), consegna (i byte arrivano alla Zebra: sì di base), trattieni (il sender resta in attesa
    * finché la prova non chiama zebra.trattenuta.rilascia(): per il riavvio a metà di un invio).
    */
+  /**
+   * @param {string} action
+   * @param {{ risposta?: { ok: boolean, message: string }, consegna?: boolean, trattieni?: boolean }} [opzioni]
+   */
   prossima(action, { risposta = RISPOSTE.INVIATA, consegna = true, trattieni = false } = {}) { this.preparate.push({ action, risposta, consegna, trattieni }); }
 
   /** Un invio fermato prima della Zebra (dal sender): resta nel registro, mai in ricevuto. */
