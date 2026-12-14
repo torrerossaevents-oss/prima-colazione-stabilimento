@@ -19,6 +19,7 @@ import { openOrderLines, orderSheetCode, PREPARED_REASON_NAMES, SHEET_REPRINT_TE
 import { sheetRows } from '../lib/pick-list';
 import { allOpenLines, browserDraftStorage, brokenScrapReason, buildConfirm, buildLoad, clearStoredDraft, draftIsEmpty, emptyDraft, fillDraft, readStoredDraft, storeDraft, loadedOf, lotChoices, noteSaysBroken, otherRowsTaken, rowBroken, sheetStatus, type ConfirmDraft, type ConfirmProblem, type LoadDraft, type RowDraft } from '../lib/load-confirm';
 import { LoadPallets } from './load-confirm-pallets';
+import { AMOUNT_NOTE, exitAmountView } from '../lib/order-amount-view';
 
 const n = (v: number) => new Intl.NumberFormat('it-IT').format(v);
 /** Motivi che si scelgono nella finestra (la correzione di una partenza è a parte, in fondo). */
@@ -100,6 +101,7 @@ export function PrepareForm({ order, state, today, admin, exitN, lot, product, d
     {produceNotice}
     {codeField}
     <LoadPallets built={allLoad} draft={loadDraft} setLoad={setLoad} lot={lot} product={product}/>
+    {admin && <ExitAmount order={order} lines={check?.status === 'after' ? sheetLines : allOpenLines(order)} lot={lot} product={product}/>}
     <div className="prepare-choice">
       {check?.status === 'after'
         ? <button type="button" className="button primary prepare-big" disabled={busy || reprint || !sheetLines.some(l => l.quantity > 0) || !load} onClick={() => load && onSheet(sheetLines, sheetCode, load)}><ClipboardCheck size={20}/>Pronto come da foglio stampato<small>le righe arrivate dopo restano fuori</small></button>
@@ -136,6 +138,7 @@ export function PrepareForm({ order, state, today, admin, exitN, lot, product, d
     {admin && (reduced || (order.toProduce ?? []).length > 0) && <label className="check-label"><input type="checkbox" name="closeRest" checked={draft.closeRest} onChange={e => setDraft(d => ({ ...d, closeRest: e.target.checked }))}/>Il cliente non vuole il resto: chiudi quello che non parte</label>}
     {offPallet.length > 0 && <div className="notice amber"><div><p>Togli dalla pedana e rimetti al loro posto:</p><ul>{offPallet.map(x => { const t = label(x.lotId); return <li key={x.lotId}>{n(x.less)} {t.unit} di {t.code} lotto {t.lot}</li>; })}</ul><label className="check-label"><input type="checkbox" name="offPallet" required/>Fatto: sulla pedana c’è solo il pronto</label></div></div>}
     {built && <Summary built={built.action} label={label} closeRest={draft.closeRest}/>}
+    {built && admin && <ExitAmount order={order} lines={[...loadedOf(built.action)].map(([lotId, quantity]) => ({ lotId, quantity }))} lot={lot} product={product}/>}
     <LoadPallets built={rowsLoad} draft={loadDraft} setLoad={setLoad} lot={lot} product={product}/>
     {draft.tried && problems.filter(p => !p.lotId).map((p, i) => <p key={i} className="confirm-error" role="alert">{p.text}</p>)}
   </div>;
@@ -144,6 +147,20 @@ export function PrepareForm({ order, state, today, admin, exitN, lot, product, d
 /** Anteprima degli ordini che perdono merce anche prima della spunta (stessa funzione del dominio). */
 function lostPreview(state: State, order: Order, draft: ConfirmDraft, today: string) {
   return buildConfirm(state, order, { ...draft, accept: true }, 'amministrazione', today).built?.losers ?? [];
+}
+
+/**
+ * Importo indicativo dell'uscita (pezzo G3): quello che parte adesso, al prezzo congelato nell'ordine. Solo per
+ * l'amministrazione (prop admin); senza nessun prezzo (cliente scritto a mano, listino non importato) non c'è.
+ */
+function ExitAmount({ order, lines, lot, product }: { order: Order; lines: { lotId: string; quantity: number }[]; lot: (id: string) => Lot | undefined; product: (id: string) => Product | undefined }) {
+  const v = exitAmountView(order, lines, id => lot(id)?.productId);
+  if (!v) return null;
+  const missing = v.missing.map(id => product(id)?.code ?? 'articolo').join(', ');
+  return <div className="confirm-summary confirm-amount" aria-live="polite">
+    <p>Importo indicativo di questa uscita: <span className="nowrap">{v.euro}</span>{missing ? ` senza ${missing} (prezzo mancante)` : ''}</p>
+    <p className="form-help">{AMOUNT_NOTE.charAt(0).toUpperCase() + AMOUNT_NOTE.slice(1)}. Non va sul foglio di carico.</p>
+  </div>;
 }
 
 /** Riepilogo di quello che si salva: lotti e cartoni, come andranno sul documento. */

@@ -17,6 +17,7 @@ import { FLOW_STEPS, type FlowStep, type OrderFlow } from '../lib/order-flow';
 import type { Dove, Mancanza } from '../lib/ts-mancanze';
 import { notLeftExits } from '../lib/not-left-view';
 import { openNotLeft } from './order-not-left';
+import { AMOUNT_NOTE, orderAmountView } from '../lib/order-amount-view';
 
 export type OrderFilter = 'open' | 'reserved' | 'prepared' | 'partial' | 'waiting' | 'closed' | 'all';
 /**
@@ -159,7 +160,12 @@ export function OrderCard({ order: o, lots, today, product, can, disabled, onPre
   const sheet = printed?.(o.id);
   const pallets = isOpen ? palletsInfo?.(o) : undefined;
   const nothingToPrepare = !openOrderLines(o).length;
-  const missing = isOpen ? mancanze?.(o) ?? [] : [];
+  // Importo indicativo (pezzo G3): solo per chi può cambiare i prezzi, cioè l'amministrazione. Il laboratorio non riceve
+  // i prezzi dal server; il controllo del profilo vale anche quando i prezzi ci sono (modalità prova, pagina vecchia).
+  const amount = can('order.price') && o.status !== 'cancelled' ? orderAmountView(o, id => lots(id)?.productId) : null;
+  const missingPrice = amount?.missing.map(id => product(id)?.code ?? 'articolo').join(', ') ?? '';
+  // «Prezzo mancante» è una mancanza solo per l'amministrazione: il laboratorio non la vede e non la sistemerebbe.
+  const missing = isOpen ? (mancanze?.(o) ?? []).filter(m => can('order.price') || !m.key.startsWith('prezzo:')) : [];
   // Un solo pulsante principale per scheda (Teo, 14/12/2026): azione ed etichetta da orderFlow, gli altri sono secondari.
   const primaryButton: ReactNode = (() => {
     const button = (icon: ReactNode, run: () => void) => <button className="button primary" disabled={disabled} onClick={run}>{icon}{flow.label}</button>;
@@ -251,6 +257,7 @@ export function OrderCard({ order: o, lots, today, product, can, disabled, onPre
       </tr>; })}</tbody>
     </table></div>
     <p className="oc-counts">Richiesti {n(requested)} · partiti {n(shipped)} · pronti {n(ready)} · da preparare {n(isOpen ? residual - ready : 0)}{isOpen && toProduce ? ` · da produrre ${n(toProduce)}` : ''}{o.status === 'cancelled' && residual + toProduce ? ` · annullati ${n(residual + toProduce)}${toProduce ? ` (di cui ${n(toProduce)} da produrre)` : ''}` : ''}{o.cancelNote ? ` (${o.cancelNote})` : ''}</p>
+    {amount && <p className="oc-counts oc-amount">Importo indicativo <span className="nowrap">{amount.euro}</span>{missingPrice ? ` senza ${missingPrice} (prezzo mancante)` : ''} · {AMOUNT_NOTE}</p>}
     {carryInfo && (o.carried?.length || o.carriedOut?.length) ? <ul className="oc-carry" aria-label="Riporti di quest’ordine">
       {(o.carried ?? []).map(c => { const p = product(c.productId); return <li key={'in' + c.carryId}><CornerDownRight size={14} aria-hidden="true"/><span>Di cui {n(c.quantity)} {p?.unit ?? ''} di {p?.code ?? 'articolo'} riportati dall’ordine {c.fromCustomerOrderNo ? `n. ${c.fromCustomerOrderNo} ` : ''}del {c.fromDate.split('-').slice(1).reverse().join('/')}{c.times > 1 ? ` (riportati ${n(c.times)} volte)` : ''}. Solo interno, non va sul documento.</span></li>; })}
       {(o.carriedOut ?? []).map(c => { const p = product(c.productId); return <li key={'out' + c.carryId}><CornerDownRight size={14} aria-hidden="true"/><span>Messi da parte per il prossimo ordine del cliente: {n(c.quantity)} {p?.unit ?? ''} di {p?.code ?? 'articolo'}. Non sono di quest’ordine e non vanno sul suo documento.</span></li>; })}

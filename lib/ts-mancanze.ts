@@ -3,8 +3,9 @@
  * 14/12/2026: «ogni passo dice cosa manca e porta con un clic dove si sistema»). È un'etichetta calcolata al momento:
  * non blocca niente, non disattiva mai «Copia», non è uno stato nuovo. Calcolo puro.
  */
-import { atpExpiryDay, atpStatus, customerMissing, openBroken, openOrderLines, type Order, type PreparedLine, type State } from './domain.ts';
+import { atpExpiryDay, atpStatus, customerMissing, openBroken, openOrderLines, productPriceLists, type Order, type PreparedLine, type State } from './domain.ts';
 import { orderLoadDay, orderVehicle } from './day-loads.ts';
+import { orderAmount } from './order-price.ts';
 import { orderPalletsInfo } from './pallet-config.ts';
 
 /** Dove si sistema: la schermata e il campo su cui mettere il cursore. */
@@ -46,11 +47,16 @@ export function altPending(o: Order | undefined): PreparedLine[] {
 /** Riga riaperta per il resto: la regola sta nel dominio, così pulsante e server dicono lo stesso (collaudo 5). */
 export { swapReopened } from './domain.ts';
 
-type Ctx = { state: State; customers: Map<string, NonNullable<State['customers']>[number]>; lots: Map<string, State['lots'][number]>; products: Map<string, State['products'][number]>; today?: string };
-const ctxOf = (state: State, today?: string): Ctx => ({ state, today, customers: new Map((state.customers ?? []).map(c => [c.id, c])), lots: new Map(state.lots.map(l => [l.id, l])), products: new Map(state.products.map(p => [p.id, p])) });
+type Ctx = { state: State; customers: Map<string, NonNullable<State['customers']>[number]>; lots: Map<string, State['lots'][number]>; products: Map<string, State['products'][number]>; today?: string; priced: boolean };
+/**
+ * priced: il catalogo ha almeno un prezzo (listino importato). Senza, «prezzo mancante» sarebbe su ogni ordine: niente
+ * avviso, come nello storico di order.create. Il laboratorio riceve lo stato senza prezzi (lib/price-privacy.ts), quindi
+ * per lui priced è sempre falso e l'avviso non c'è.
+ */
+const ctxOf = (state: State, today?: string): Ctx => ({ state, today, customers: new Map((state.customers ?? []).map(c => [c.id, c])), lots: new Map(state.lots.map(l => [l.id, l])), products: new Map(state.products.map(p => [p.id, p])), priced: state.products.some(p => Object.keys(productPriceLists(p)).length > 0) });
 
 /** Mancanze di un ordine (senza quella delle impostazioni, che vale per tutti). */
-function orderMancanze({ state, customers, lots, products, today }: Ctx, o: Order, add: (m: Mancanza) => void): void {
+function orderMancanze({ state, customers, lots, products, today, priced }: Ctx, o: Order, add: (m: Mancanza) => void): void {
   const c = o.customerId ? customers.get(o.customerId) : undefined;
   if (!c) add({ key: `cliente-nuovo:${o.customer.toLocaleLowerCase('it').trim()}`, testo: `Manca ${o.customer} in anagrafica`, dove: { kind: 'cliente', campo: 'code' } });
   else {
@@ -87,6 +93,16 @@ function orderMancanze({ state, customers, lots, products, today }: Ctx, o: Orde
     const p = products.get(lot.productId);
     if (p && !p.code.trim()) add({ key: `articolo:${p.id}`, testo: `Manca il codice dell’articolo ${p.name}`, dove: { kind: 'articolo', itemId: p.id, campo: 'code' } });
     if (!lot.expiry) add({ key: `lotto:${lot.code}`, testo: `Manca il TMC del lotto ${lot.code}`, dove: { kind: 'lotto', lotCode: lot.code } });
+  }
+  // Prezzo mancante (pezzo G3, caso 37): un articolo dell'ordine senza prezzo congelato. Non blocca niente: nel documento
+  // il prezzo lo propone TeamSystem; qui l'importo indicativo resta senza quella riga.
+  if (priced) {
+    const { missing } = orderAmount(o, id => lots.get(id)?.productId);
+    if (missing.length && !c) add({ key: `prezzo:${o.id}`, testo: `Manca il prezzo: ${o.customer} non è in anagrafica, l’ordine è senza listino (prezzo mancante, non blocca)`, dove: { kind: 'cliente', campo: 'code' } });
+    else for (const productId of missing) {
+      const p = products.get(productId);
+      add({ key: `prezzo:${o.id}:${productId}`, testo: `Manca il prezzo di ${p?.code ?? 'un articolo'} per ${o.customer} (prezzo mancante, non blocca)`, dove: { kind: 'articolo', itemId: productId, campo: 'listini' } });
+    }
   }
   // Collaudo 14/12: finché il cambio non è registrato, nel documento andrebbe il lotto proposto e non quello caricato.
   for (const l of altPending(o)) {
