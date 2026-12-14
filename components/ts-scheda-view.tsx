@@ -13,7 +13,7 @@
  */
 import { useEffect, useState } from 'react';
 import { ArrowRight, Check, CircleAlert, ClipboardCopy } from 'lucide-react';
-import type { BollaDraft, BollaRow } from '../lib/bolla';
+import type { BollaDraft } from '../lib/bolla';
 import { copiaSezione, schedaSezioni, type SchedaCampo, type SchedaSezione } from '../lib/ts-scheda';
 import type { Dove, Mancanza } from '../lib/ts-mancanze';
 import { TS_PROPONE } from '../lib/ts-scheda-ordine';
@@ -66,7 +66,9 @@ function CampoRow({ c, prefix, proposta, fix }: { c: SchedaCampo; prefix: string
   const key = c.voce === 'codiceCliente';
   const manca = c.valore ? undefined : mancanzaDi(c.voce, fix.mancanze);
   const canGo = manca && fix.onFix && (fix.canFix?.(manca.dove) ?? true);
-  const copy = c.fonte !== 'teamsystem' && c.valore;
+  // «Copia» solo sui valori del gestionale: i campi che TeamSystem riempie o ha già (anagrafica, Sez., Num., Dep., C.t.)
+  // si guardano e basta (osservatore, 14/12).
+  const copy = c.fonte === 'copia' && c.valore;
   return <div className={`ts-row ts-row-${c.fonte}${key ? ' ts-row-key' : ''}`}>
     <div className="ts-row-name">
       <span className="ts-row-campo">{c.campo}</span>
@@ -85,34 +87,26 @@ function CampoRow({ c, prefix, proposta, fix }: { c: SchedaCampo; prefix: string
   </div>;
 }
 
-/** Valore da copiare di una cella delle righe: per la quantità solo il numero (in TeamSystem l'unità c'è già). */
-function cellCopy(r: BollaRow, voce: string, value: string): string {
-  return voce === 'quantita' ? String(r.unit === 'CRT' ? r.quantity : r.cartons) : value;
-}
-
 /** Nome del campo dentro una frase: minuscolo, ma le sigle restano maiuscole («TMC», «IVA»). */
 const labelOf = (campo: string) => campo === campo.toUpperCase() ? campo : campo.toLowerCase();
 
-function RigheTable({ s, rows }: { s: SchedaSezione; rows: BollaRow[] }) {
+function RigheTable({ s }: { s: SchedaSezione }) {
   const helps = s.campi.filter(c => c.fonte === 'teamsystem' && c.aiuto);
+  const cols = s.campi.map((c, k) => [c, k] as const).filter(([c]) => c.fonte === 'copia').map(([, k]) => k);
   return <>
     <div className="table-scroll"><table className="data-table ts-rows">
       <thead><tr><th className="num">N.</th>{s.campi.map(c => <th key={c.voce} className={c.voce === 'quantita' ? 'num' : undefined}>{c.campo}</th>)}<th><span className="sr-only">Copia la riga</span></th></tr></thead>
-      <tbody>{(s.righe ?? []).map((r, i) => {
-        const row = rows.find(x => x.lotId === r.lotId)!;
-        const copy = s.campi.flatMap((c, k) => c.fonte === 'copia' ? [r.valori[k]] : []);
-        return <tr key={r.lotId}>
-          <td className="num">{i + 1}</td>
-          {s.campi.map((c, k) => { const v = r.valori[k]; return <td key={c.voce} className={`ts-col-${c.voce}${c.voce === 'quantita' ? ' num' : ''}`}>
-            {c.fonte === 'teamsystem'
-              ? <span className="ts-auto-cell">da TeamSystem</span>
-              : <span className="ts-cell">{v || '—'}{c.voce !== 'descrizione' && v && row ? <CopyButton text={cellCopy(row, c.voce, v)} label={`${labelOf(c.campo)}, riga ${i + 1}`} className="ts-copy-icon" iconOnly/> : null}</span>}
-          </td>; })}
-          <td><CopyButton text={copy.join('\t')} label={`riga ${i + 1}`}>Copia la riga</CopyButton></td>
-        </tr>;
-      })}</tbody>
+      <tbody>{(s.righe ?? []).map((r, i) => <tr key={r.lotId}>
+        <td className="num">{i + 1}</td>
+        {s.campi.map((c, k) => { const v = r.valori[k]; return <td key={c.voce} className={`ts-col-${c.voce}${c.voce === 'quantita' ? ' num' : ''}`}>
+          {c.fonte === 'teamsystem'
+            ? <span className="ts-auto-cell">da TeamSystem</span>
+            : <span className="ts-cell">{v || '—'}{c.voce !== 'descrizione' && r.copie[k] ? <CopyButton text={r.copie[k]} label={`${labelOf(c.campo)}, riga ${i + 1}`} className="ts-copy-icon" iconOnly/> : null}</span>}
+        </td>; })}
+        <td><CopyButton text={cols.map(k => r.copie[k]).join('\t')} label={`riga ${i + 1}`}>Copia la riga</CopyButton></td>
+      </tr>)}</tbody>
     </table></div>
-    {helps.length > 0 && <p className="ts-row-help ts-rows-help">{helps.map(c => `${c.campo}: ${c.aiuto}.`).join(' ')}</p>}
+    <p className="ts-row-help ts-rows-help">Lotti e quantità sono quelli confermati dal magazzino con «Segna pronto». Quantità: «Copia» prende solo il numero, nell’unità dell’articolo (CRT, pz, kg): in TeamSystem controlla che l’unità della riga sia la stessa.{helps.length > 0 ? ' ' + helps.map(c => `${c.campo}: ${c.aiuto}.`).join(' ') : ''}</p>
   </>;
 }
 
@@ -142,12 +136,13 @@ export function SchedaView({ draft, idPrefix, mancanze = [], onFix, canFix }: { 
       <header className="ts-sez-head">
         <h3 id={titleId}>{s.titolo}</h3>
         {s.daConfermare && <span className="ts-sez-note">{TS_DA_CONFERMARE_TEXT}</span>}
-        {all && <CopyButton text={all} label={`la sezione ${s.titolo}`} className="button ghost small ts-sez-copy">Copia la sezione</CopyButton>}
+        {/* Solo le righe si copiano tutte insieme (una riga per lotto, colonne separate da Tab): gli altri campi hanno il loro «Copia». */}
+        {s.sezione === 'righe' && all && <CopyButton text={all} label="tutte le righe" className="button ghost small ts-sez-copy">Copia tutte le righe</CopyButton>}
         {(grigi || fissi) && <p className="ts-sez-hint">{[grigi && 'Le righe grigie le riempie TeamSystem dal codice cliente: controlla che corrispondano.', fissi && `${fissi} TeamSystem li mette già così.`].filter(Boolean).join(' ')}</p>}
       </header>
       {auto.length > 0 && <p className="ts-auto">Li riempie TeamSystem dal codice cliente, dai solo un’occhiata: {auto.map(c => c.campo).join(' · ')}</p>}
       {s.sezione === 'righe'
-        ? <RigheTable s={s} rows={draft.rows}/>
+        ? <RigheTable s={s}/>
         : destra.length && sinistra.length
           ? <div className="ts-cols"><RowsList campi={sinistra} s={s} prefix={idPrefix} fix={fix}/><RowsList campi={destra} s={s} prefix={idPrefix} fix={fix}/></div>
           : <RowsList campi={shown} s={s} prefix={idPrefix} fix={fix}/>}

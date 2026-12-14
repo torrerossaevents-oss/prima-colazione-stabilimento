@@ -39,6 +39,13 @@ const nf = (v: number) => new Intl.NumberFormat('it-IT', { maximumFractionDigits
 export function rowQuantity(r: BollaRow): string {
   return r.unit === 'CRT' ? `${nf(r.quantity)} CRT` : `${nf(r.quantity)} ${r.unit} (${nf(r.cartons)} CRT)`;
 }
+/**
+ * Quantità da incollare in TeamSystem: solo il numero, nell'unità dell'articolo (CRT, pz, kg…), con la virgola dei
+ * decimali e senza il punto delle migliaia («1200», «12,5»). Mai i cartoni al posto dei pezzi o dei kg (osservatore, 14/12).
+ */
+export function rowQuantityNumber(r: Pick<BollaRow, 'quantity'>): string {
+  return String(r.quantity).replace('.', ',');
+}
 /** Valore di una voce delle righe; '' per le voci che il gestionale non conosce (prezzo, IVA). */
 export function rowValue(r: BollaRow, voce: string): string {
   switch (voce) {

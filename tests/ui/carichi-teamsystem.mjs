@@ -103,9 +103,11 @@ const card = dialog().locator('.ts-draft').filter({ hasText: 'Market Bianchi PRO
 // Scheda a sezioni (14/12/2026): partita IVA su fondo grigio in testata (niente bollino ripetuto), poi «Vs. ordine» (OdA).
 assert.match(await card.innerText(), /Partita IVA\s+\d{11}[\s\S]*Vs\. ordine\s+Ordine del cliente \(OdA\)\s+4500012345/);
 assert.equal(await card.locator('.ts-row-controlla').filter({ hasText: 'Partita IVA' }).count(), 1, 'la partita IVA è sul fondo grigio «controlla»');
-await card.getByRole('button', { name: 'Copia Ragione sociale' }).click();
-await card.getByRole('button', { name: 'Ragione sociale: copiato' }).waitFor();
-assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'Market Bianchi PROVA');
+// «Copia» solo sui valori del gestionale (osservatore 14/12): la ragione sociale la riempie TeamSystem dal codice cliente.
+assert.equal(await card.getByRole('button', { name: 'Copia Ragione sociale' }).count(), 0, 'niente Copia sull’anagrafica');
+await card.getByRole('button', { name: 'Copia Cli' }).click();
+await card.getByRole('button', { name: 'Cli: copiato' }).waitFor();
+assert.equal(await page.evaluate(() => navigator.clipboard.readText()), '9101');
 await card.getByRole('button', { name: 'Copia tutto per Market Bianchi PROVA' }).click();
 const all = (await page.evaluate(() => navigator.clipboard.readText())).replace(/\r\n/g, '\n'); // Windows mette CRLF negli appunti
 assert.match(all, /^Tipo di documento: DDT\nCodice cliente: 9101\nRagione sociale: Market Bianchi PROVA\n/);

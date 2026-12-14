@@ -1188,6 +1188,12 @@ fieldset.field > span { margin-bottom: 2px; }
   .oc-lines td[data-label]::before { content: attr(data-label); font-size: 13px; color: #000; }
   .oc-lines td.num { text-align: left; }
 }
+/* Pronto: «preso un altro lotto» e il resto che parte dopo (simulazioni del 14/12). */
+.prepare-otherlot { margin-top: 12px; display: grid; gap: 4px; }
+.prepare-otherlot .button { justify-self: start; white-space: normal; text-align: left; min-height: 40px; }
+.prepare-alt { margin-top: 6px; }
+.prepare-rest { margin-top: 12px; }
+.dispatch-docdate { margin: 8px 0 0; }
 /* flusso-ordini: fine */
 /* Casella alta 40 px: il campo dentro resta di almeno 38 px (AGENTS.md, campi leggibili). */
 .orders .toolbar .search-field { flex: 1 1 360px; max-width: 520px; height: 40px; }
@@ -2475,4 +2481,6 @@ body:has(.loads-draftbar) .toast { bottom: 120px; }
   .ts-manca-item, .ts-manca-item svg, .ts-tag-fix { transition: none; }
   .ts-manca-item:hover svg { transform: none; }
 }
+/* Numero lontano dall'ultimo della serie: solo un avviso (osservatore, 14/12). */
+.ts-save-far { margin: 8px 0 0; padding: 8px 12px; }
 /* scheda-ts: fine */

@@ -5,11 +5,15 @@
  * un valore del gestionale; quelli 'fisso' hanno solo il valore scritto nella tabella (Sez. 0, C.t. 1). Calcolo puro.
  */
 import type { BollaDraft } from './bolla.ts';
-import { rowValue, schedaVoci } from './teamsystem-export.ts';
+import { rowQuantityNumber, rowValue, schedaVoci } from './teamsystem-export.ts';
 import { TS_SCHEDA, TS_SEZIONI_TITOLI, type TsCampo, type TsFonte, type TsSezione } from './ts-scheda-ordine.ts';
 
 export type SchedaCampo = { voce: string; campo: string; parola: string; fonte: TsFonte; posto: 'foto' | 'ipotesi'; aiuto?: string; destra?: true; valore: string };
-export type SchedaRiga = { lotId: string; valori: string[] };
+/**
+ * Una riga per lotto: `valori` da leggere (la quantità con l'unità, «120 pz (2 CRT)»), `copie` da incollare in TeamSystem
+ * (la quantità solo come numero, nell'unità dell'articolo: osservatore, 14/12). '' per le colonne che non si copiano.
+ */
+export type SchedaRiga = { lotId: string; valori: string[]; copie: string[] };
 export type SchedaSezione = {
   sezione: TsSezione; titolo: string;
   /** Sezione non ancora vista nelle foto della maschera (tutti i campi con posto 'ipotesi'): «Ordine da confermare». */
@@ -19,18 +23,36 @@ export type SchedaSezione = {
   righe?: SchedaRiga[];
 };
 
+const dmy = (day: string) => day.split('-').reverse().join('/');
+
+/** La frase «Vs. ordine n. …» che la bozza aggiunge alle note: nella scheda c'è già «Vs. ordine», non si ripete. */
+function refNote(d: BollaDraft): string {
+  return d.customerRef ? ` Vs. ordine n. ${d.customerRef.number}${d.customerRef.date ? ` del ${dmy(d.customerRef.date)}` : ''}.` : '';
+}
+
 /** Valori della testata e del piede di una bozza, per voce. */
 function headValues(d: BollaDraft): Record<string, string> {
   const out: Record<string, string> = Object.fromEntries(schedaVoci(d).map(v => [v.key, v.value]));
   out.nsOrdine = d.ref;
   // Pedane EPAL: nella casella di TeamSystem va solo il numero; la spiegazione sta nell'aiuto (direttore artistico, 14/12).
   out.epal = String(d.epalOut ?? d.pallets);
+  // Parole della guida di TeamSystem (piede, «Spedizione»): mezzo mittente o mezzo destinatario.
+  out.trasporto = d.carrier === 'Mittente' ? 'Mezzo mittente' : 'Mezzo destinatario';
+  const ref = refNote(d);
+  out.annotazioni = (ref ? d.footNotes.replace(ref, '') : d.footNotes).trim();
   return out;
 }
 
 /** Aiuti che dipendono dalla bozza. */
 function aiutoDi(c: TsCampo, d: BollaDraft): string | undefined {
   if (c.voce === 'epal') return d.epalOut !== undefined ? 'Pedane EPAL consegnate alla partenza' : 'Pedane EPAL da consegnare. Le rese si contano alla consegna';
+  if (c.voce === 'vettore') {
+    if (d.delivery === 'ritira') return `Ritira il cliente con il suo mezzo: lascialo vuoto${d.plate ? ` (targa ${d.plate})` : ''}`;
+    const mezzo = [d.vehicleName, d.plate ? `targa ${d.plate}` : ''].filter(Boolean).join(' · ');
+    return `Con il nostro mezzo lascialo vuoto: basta «Spedizione» = mezzo mittente${mezzo ? `. Mezzo: ${mezzo}` : ''}`;
+  }
+  if (c.voce === 'destinatario') return d.delivery === 'ritira' ? 'Ritira il cliente: di solito resta vuoto'
+    : `TeamSystem la riprende dalla destinazione della testata: controlla che sia ${d.destination ? `«${d.destination}»` : 'quella giusta'}`;
   return c.aiuto;
 }
 
@@ -51,19 +73,23 @@ export function schedaSezioni(d: BollaDraft, tabella: readonly TsCampo[] = TS_SC
   const sezioni = [...byKey.values()];
   for (const s of sezioni) {
     s.daConfermare = s.campi.every(c => c.posto === 'ipotesi');
-    if (s.sezione === 'righe') s.righe = d.rows.map(r => ({ lotId: r.lotId, valori: s.campi.map(c => c.fonte === 'copia' ? rowValue(r, c.voce) : '') }));
+    if (s.sezione === 'righe') s.righe = d.rows.map(r => ({
+      lotId: r.lotId,
+      valori: s.campi.map(c => c.fonte === 'copia' ? rowValue(r, c.voce) : ''),
+      copie: s.campi.map(c => c.fonte !== 'copia' ? '' : c.voce === 'quantita' ? rowQuantityNumber(r) : rowValue(r, c.voce)),
+    }));
   }
   return sezioni;
 }
 
 /**
- * «Copia la sezione»: i campi da copiare con un valore, «Campo: valore», uno per riga. Per le righe una riga per lotto,
- * con le colonne da copiare («1. Codice articolo 00123 · Descrizione … · TMC 04/12/2027»).
+ * «Copia la sezione»: solo i valori, senza le scritte dei campi (incollati in TeamSystem non devono portare «Cli:»), uno per
+ * riga. Per le righe una riga per lotto con le colonne da copiare separate dal tasto Tab e la quantità solo come numero.
  */
 export function copiaSezione(s: SchedaSezione): string {
   if (s.sezione === 'righe') {
-    const cols = s.campi.map((c, i) => [c, i] as const).filter(([c]) => c.fonte === 'copia');
-    return (s.righe ?? []).map((r, n) => `${n + 1}. ${cols.map(([c, i]) => `${c.campo} ${r.valori[i] || '—'}`).join(' · ')}`).join('\n');
+    const cols = s.campi.map((c, i) => [c, i] as const).filter(([c]) => c.fonte === 'copia').map(([, i]) => i);
+    return (s.righe ?? []).map(r => cols.map(i => r.copie[i]).join('\t')).join('\n');
   }
-  return s.campi.filter(c => c.fonte === 'copia' && c.valore).map(c => `${c.campo}: ${c.valore}`).join('\n');
+  return s.campi.filter(c => c.fonte === 'copia' && c.valore).map(c => c.valore).join('\n');
 }

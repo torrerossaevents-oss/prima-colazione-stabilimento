@@ -79,9 +79,9 @@ export function DocFixFields({ order, today }: { order: Order; today: string }) 
   </>;
 }
 
-export function SwapLotFields({ order, state, today, product }: { order: Order; state: State; today: string; product: (id: string) => Product | undefined }) {
+export function SwapLotFields({ order, state, today, product, initialFrom }: { order: Order; state: State; today: string; product: (id: string) => Product | undefined; initialFrom?: string }) {
   const ready = (order.prepared?.lines ?? []).filter(l => l.quantity > 0);
-  const [from, setFrom] = useState(ready[0]?.lotId ?? '');
+  const [from, setFrom] = useState(ready.find(l => l.lotId === initialFrom)?.lotId ?? ready[0]?.lotId ?? '');
   const fromLot = state.lots.find(l => l.id === from);
   const unit = product(fromLot?.productId ?? '')?.unit ?? '';
   const choices = state.lots.filter(l => fromLot && l.productId === fromLot.productId && l.id !== from && !(l.expiry && l.expiry < today) && l.quantity - l.blocked > 0)

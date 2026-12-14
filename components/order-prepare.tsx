@@ -10,7 +10,7 @@
  * rilasciato merce, serve il «Codice del foglio» (B7): la strada la sceglie il gestionale (checkSheetCode).
  */
 import { useState } from 'react';
-import { ClipboardCheck, PenLine } from 'lucide-react';
+import { ClipboardCheck, PenLine, Repeat } from 'lucide-react';
 import { checkSheetCode, openOrderLines, orderShipments, PREPARED_REASON_NAMES, toProduceShown, type Lot, type Order, type PreparedReason, type Product } from '../lib/domain';
 
 const n = (v: number) => new Intl.NumberFormat('it-IT').format(v);
@@ -18,7 +18,10 @@ const n = (v: number) => new Intl.NumberFormat('it-IT').format(v);
 const REASONS: PreparedReason[] = ['mancano', 'mezzo', 'cliente', 'altro', 'dopo', 'correzione'];
 const timeText = (iso: string) => new Intl.DateTimeFormat('it-IT', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Rome' }).format(new Date(iso)).replace(', ', ' alle ');
 
-export function PrepareForm({ order, exitN, lot, product, diff, onDiff, onAll, onSheet, busy }: { order: Order; exitN: number; lot: (id: string) => Lot | undefined; product: (id: string) => Product | undefined; diff: boolean; onDiff: () => void; onAll: () => void; onSheet: (lines: { lotId: string; quantity: number; reason?: PreparedReason }[]) => void; busy: boolean }) {
+export function PrepareForm({ order, exitN, lot, product, diff, onDiff, onAll, onAllOtherLot, onSheet, busy }: { order: Order; exitN: number; lot: (id: string) => Lot | undefined; product: (id: string) => Product | undefined; diff: boolean; onDiff: () => void; onAll: () => void;
+  /** «Il magazziniere ha preso un altro lotto»: pronto come da foglio, poi subito «Lotto preso diverso» (simulazioni, 14/12). */
+  onAllOtherLot?: () => void;
+  onSheet: (lines: { lotId: string; quantity: number; reason?: PreparedReason }[]) => void; busy: boolean }) {
   const open = openOrderLines(order);
   const [rows, setRows] = useState<Record<string, { q: string; reason: string }>>(() => Object.fromEntries(open.map(l => [l.lotId, { q: String(l.quantity - l.shipped), reason: '' }])));
   // Righe aperte all'apertura della finestra: se cambiano, si avvisa.
@@ -62,6 +65,10 @@ export function PrepareForm({ order, exitN, lot, product, diff, onDiff, onAll, o
         : <button type="button" className="button primary prepare-big" disabled={busy || !ready} onClick={onAll}><ClipboardCheck size={20}/>Tutto come da foglio<small>nessuna differenza</small></button>}
       <button type="button" className="button secondary prepare-big" disabled={busy || !(ready || check?.status === 'after')} onClick={startDiff}><PenLine size={20}/>Ci sono differenze<small>scrivo le quantità</small></button>
     </div>
+    {onAllOtherLot && check?.status !== 'after' && <div className="prepare-otherlot">
+      <button type="button" className="button ghost" disabled={busy || !ready} onClick={onAllOtherLot}><Repeat size={18} aria-hidden="true"/>Quantità come da foglio, ma il magazziniere ha preso un altro lotto</button>
+      <p className="form-help">Segna pronto e apre subito «Lotto preso diverso»: nel documento va il lotto caricato davvero.</p>
+    </div>}
   </>;
   return <>
     {changedNotice}
@@ -74,8 +81,14 @@ export function PrepareForm({ order, exitN, lot, product, diff, onDiff, onAll, o
         <label className="field"><span>Quantità pronta (residuo {n(residual)} {t.unit})</span><input name={'pq-' + l.lotId} type="number" min="0" max={residual} step="1" required value={r.q} onChange={e => setRow(l.lotId, { q: e.target.value })}/></label>
         {reduced && <label className="field"><span>Motivo</span><select name={'pr-' + l.lotId} required value={r.reason} onChange={e => setRow(l.lotId, { reason: e.target.value })}><option value="">Scegli il motivo</option>{REASONS.map(x => <option key={x} value={x}>{PREPARED_REASON_NAMES[x]}</option>)}</select></label>}
         {reduced && r.reason === 'altro' && <label className="field"><span>Scrivi il motivo</span><input name={'pn-' + l.lotId} required maxLength={300}/></label>}
+        {onAllOtherLot && <label className="check-label prepare-alt"><input type="checkbox" name={'alt-' + l.lotId}/>Il magazziniere ha preso un altro lotto: dopo il pronto scelgo quale</label>}
       </fieldset>;
     })}</div>
+    {(() => {
+      // Il resto delle righe ridotte non sparisce: resta nell'ordine per un'uscita successiva (osservatore, 14/12).
+      const rest = open.map(l => { const q = Number(rowOf(l.lotId).q); const residual = l.quantity - l.shipped; return rowOf(l.lotId).q !== '' && Number.isFinite(q) && q < residual ? { lotId: l.lotId, less: residual - q } : undefined; }).filter(Boolean) as { lotId: string; less: number }[];
+      return rest.length > 0 && <div className="notice prepare-rest"><div><p>Il resto ({rest.map(x => `${n(x.less)} ${label(x.lotId).unit} di ${label(x.lotId).code}`).join(', ')}) resta nell’ordine e parte con l’uscita {exitN + 1}. Se il cliente non lo vuole più, dopo la partenza usa «Annulla il residuo» sull’ordine.</p></div></div>;
+    })()}
     {offPallet.length > 0 && <div className="notice amber"><div><p>Togli dalla pedana e rimetti al loro posto:</p><ul>{offPallet.map(x => { const t = label(x.lotId); return <li key={x.lotId}>{n(x.less)} {t.unit} di {t.code} lotto {t.lot}</li>; })}</ul><label className="check-label"><input type="checkbox" name="offPallet" required/>Fatto: sulla pedana c’è solo il pronto</label></div></div>}
   </>;
 }

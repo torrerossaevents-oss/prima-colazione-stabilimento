@@ -43,6 +43,8 @@ export type TsCampo = {
 export const TS_PROPONE = 'Lo propone TeamSystem dal codice cliente: controlla';
 const PROPONE = TS_PROPONE;
 const LASCIA = 'Non serve toccarlo';
+/** Campi che in TeamSystem sono codici con la lente (Porto, Spedizione, Aspetto beni): la scheda dà la parola. */
+const CODICE = 'In TeamSystem è un codice: con la lente scegli quello di questa parola';
 
 export const TS_SEZIONI_TITOLI: Record<TsSezione, string> = {
   testata: 'Testata', 'dati-aggiuntivi': 'Dati aggiuntivi', riferimenti: 'Riferimenti e note anagrafica', righe: 'Righe', piede: 'Piede',
@@ -94,7 +96,7 @@ export const TS_SCHEDA: readonly TsCampo[] = [
   { sezione: 'riferimenti', campo: 'Contropartite', parola: LASCIA, voce: 'contropartite', fonte: 'lascia', posto: 'foto' },
   { sezione: 'riferimenti', campo: 'V.d.s.', parola: LASCIA, voce: 'vds', fonte: 'lascia', posto: 'foto' },
   { sezione: 'riferimenti', campo: 'Segno', parola: LASCIA, voce: 'segno', fonte: 'lascia', posto: 'foto' },
-  { sezione: 'riferimenti', campo: 'Porto', parola: 'Chi paga il trasporto', voce: 'porto', fonte: 'copia', posto: 'foto', aiuto: 'Con la lente scegli il codice che corrisponde a questa parola' },
+  { sezione: 'riferimenti', campo: 'Porto', parola: 'Chi paga il trasporto', voce: 'porto', fonte: 'copia', posto: 'foto', aiuto: CODICE },
   { sezione: 'riferimenti', campo: 'Operatore', parola: LASCIA, voce: 'operatore', fonte: 'lascia', posto: 'foto' },
   { sezione: 'riferimenti', campo: 'Moneta stampa', parola: LASCIA, voce: 'monetaStampa', fonte: 'lascia', posto: 'foto' },
   { sezione: 'riferimenti', campo: 'Moneta doc.', parola: LASCIA, voce: 'monetaDoc', fonte: 'lascia', posto: 'foto' },
@@ -110,12 +112,18 @@ export const TS_SCHEDA: readonly TsCampo[] = [
   { sezione: 'righe', campo: 'Prezzo', parola: 'Prezzo', voce: 'prezzo', fonte: 'teamsystem', posto: 'ipotesi', aiuto: 'Lo propone TeamSystem dal listino: controlla' },
   { sezione: 'righe', campo: 'IVA', parola: 'Aliquota IVA', voce: 'iva', fonte: 'teamsystem', posto: 'ipotesi', aiuto: 'La propone TeamSystem dall’articolo: controlla' },
 
-  // Piede (da confermare): trasporto, colli e pedane.
+  // Piede (da confermare in FATTRA): prima i «Dati accompagnamento merce» con le parole della guida ufficiale di TeamSystem
+  // (mini guida degli ordini clienti, «Dati del piede»: Spedizione, Imballo, Aspetto beni, 1^ Vettore, 2^ Vettore,
+  // Destinatario; il Porto sta nei Riferimenti, come nella foto di FATTRA); poi causale, data, colli, peso ed EPAL.
+  // In TeamSystem sono codici con la lente: la scheda dà la parola, il codice lo sceglie chi compila.
+  { sezione: 'piede', campo: 'Spedizione', parola: 'Chi porta la merce: mezzo mittente o destinatario', voce: 'trasporto', fonte: 'copia', posto: 'ipotesi', aiuto: CODICE },
+  { sezione: 'piede', campo: 'Imballo', parola: LASCIA, voce: 'imballo', fonte: 'lascia', posto: 'ipotesi' },
+  { sezione: 'piede', campo: 'Aspetto beni', parola: 'Come è imballata la merce', voce: 'aspetto', fonte: 'copia', posto: 'ipotesi', aiuto: CODICE },
+  { sezione: 'piede', campo: '1^ Vettore', parola: 'Trasportatore esterno', voce: 'vettore', fonte: 'teamsystem', posto: 'ipotesi', aiuto: 'Con il nostro mezzo o con il ritiro del cliente resta vuoto' },
+  { sezione: 'piede', campo: '2^ Vettore', parola: LASCIA, voce: 'vettore2', fonte: 'lascia', posto: 'ipotesi' },
+  { sezione: 'piede', campo: 'Destinatario', parola: 'Dove va la merce', voce: 'destinatario', fonte: 'teamsystem', posto: 'ipotesi', aiuto: 'TeamSystem la riprende dalla destinazione della testata: controlla il codice' },
   { sezione: 'piede', campo: 'Causale del trasporto', parola: 'Perché viaggia la merce', voce: 'causale', fonte: 'copia', posto: 'ipotesi' },
-  { sezione: 'piede', campo: 'Trasporto a cura di', parola: 'Chi porta la merce: mittente o destinatario', voce: 'trasporto', fonte: 'copia', posto: 'ipotesi' },
-  { sezione: 'piede', campo: 'Vettore', parola: 'Mezzo, targa e autista', voce: 'vettore', fonte: 'copia', posto: 'ipotesi' },
   { sezione: 'piede', campo: 'Data del trasporto', parola: 'Giorno del carico', voce: 'dataTrasporto', fonte: 'copia', posto: 'ipotesi' },
-  { sezione: 'piede', campo: 'Aspetto dei beni', parola: 'Come è imballata la merce', voce: 'aspetto', fonte: 'copia', posto: 'ipotesi' },
   { sezione: 'piede', campo: 'Colli', parola: 'Numero di cartoni', voce: 'colli', fonte: 'copia', posto: 'ipotesi' },
   { sezione: 'piede', campo: 'Peso', parola: 'Peso lordo', voce: 'peso', fonte: 'teamsystem', posto: 'ipotesi', aiuto: 'Il gestionale non conosce il peso: lo scrivi in TeamSystem se serve' },
   { sezione: 'piede', campo: 'Pedane EPAL', parola: 'Pedane consegnate', voce: 'epal', fonte: 'copia', posto: 'ipotesi' },

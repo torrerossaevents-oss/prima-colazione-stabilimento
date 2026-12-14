@@ -11,6 +11,7 @@ import { atpStatus, customerRefText, DOC_KIND_NAMES, docReference, docSeriesKey,
 import { defaultKind, tsState, type TsState } from './ts-flow.ts';
 import { itemsOfOrder, shipmentPalletPlan } from './pallet-config.ts';
 import { palletSummaryText } from './pallet-plan.ts';
+import { orderVehicle } from './day-loads.ts';
 
 /** Il FormData della finestra (o un suo sostituto nelle prove). */
 export type Fields = { get(name: string): unknown };
@@ -99,7 +100,8 @@ export function dispatchPrefill(state: State, order: Order, today: string): Disp
   const count = order.prepared?.pallets ?? pallets.count;
   const counted = order.prepared?.pallets;
   const palletCountText = counted !== undefined && counted !== pallets.count ? `al pronto ne avete ${counted === 1 ? 'contata' : 'contate'} ${n(counted)}` : undefined;
-  const vehicle = order.delivery !== 'ritira' && order.plan?.vehicleId ? (state.vehicles ?? []).find(v => v.id === order.plan!.vehicleId && v.active) : undefined;
+  // Il mezzo del piano; senza piano, l'unico mezzo attivo (Teo, 14/12/2026: un solo camion).
+  const vehicle = orderVehicle(state, order);
   // Fermata: posizione nel giro di quel mezzo quel giorno (fermate diverse degli ordini aperti).
   let stopText = '';
   if (vehicle && order.plan?.stop !== undefined) {
