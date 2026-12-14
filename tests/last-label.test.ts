@@ -134,7 +134,7 @@ test('dall’ora, senza printer.halt per lo stop: niente E1 quando la lavorazion
 test('dopo Annulla, prima della risposta del ponte: niente E1 né S2 da un printer.halt di prima', () => {
   const st = withStop({ cancelledAt: iso(STOP + 30_000), cancelledBy: 'Operatore PROVA' });
   const before = [halt({ state: 'non-eseguita', at: iso(STOP + 10_000) }), halt({ state: 'incerta', at: iso(STOP + 10_000), pausedSince: iso(STOP + 10_000) }), halt({ state: 'in-pausa', at: iso(STOP + 10_000), pausedSince: iso(STOP + 10_000) }), halt({ state: 'in-corso', at: iso(STOP + 5_000) })];
-  for (const h of before) assert.equal(alertOf({ state: st }, STOP + 40_000, h), null, h.state);
+  for (const h of before) assert.equal(alertOf({ state: st }, STOP + 40_000, h), null, String(h.state));
   // Con il dato non aggiornato: niente E1 né S2, ma l'ultima pausa nota resta («Ultimo stato noto»).
   for (const h of before) assert.equal(kindTone(alertOf({ state: st, noRead: true }, STOP + 40_000, h)), h.state === 'in-pausa' ? 'ultimo-noto:amber' : null, `${h.state} con il dato non aggiornato`);
   // Senza Annulla gli stessi stati danno E1 o S2.
