@@ -101,7 +101,7 @@ L'orologio del PC del reparto è tornato indietro più volte. Un'ora presa così
   - `labelStop` e `printer.halt` (aspettano Teo).
 
 ### Con il ponte 1.4.6
-Il heartbeat del ponte 1.4.6 dà la stessa riga di stato di prima, più `hookedAt` e `cartonsChangedAt`. Nessun avviso nuovo e nessuna richiesta a Cloudflare in più.
+Il heartbeat del ponte 1.4.6 dà la stessa riga di stato di prima, più `hookedAt` e `cartonsChangedAt`, senza richieste a Cloudflare in più. Il server da solo non aggiunge avvisi: con G1-3 la pagina Linea li usa per l'aggancio e il numero fermo.
 
 **Prove:** `tests/contratto-ponte-12.test.ts`, tutte sia con SQLite sia con D1 locale:
 - heartbeat uguale a quello del ponte 1.4.6: stessa riga di prima più i due campi, dato dal vivo senza campi nuovi e senza identificativo né nome del dispositivo;

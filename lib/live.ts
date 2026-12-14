@@ -65,6 +65,9 @@ export function startWarningReady(input: { openedAt: number | null; receivedAt: 
 
 export type LiveView = { state: 'loading' | 'unknown' | 'stale' | 'waiting' | 'live'; cartons: number | null; ageS: number | null; plcReachable: boolean };
 
+/** Ponte non ancora agganciato: la stessa frase nella riga del conteggio e nell'avviso d'aggancio (lib/line-alerts.ts). */
+export const HOOK_WAIT_TEXT = 'Ponte non ancora agganciato a questa lavorazione: non avviare la linea.';
+
 /** Stato da mostrare per una lavorazione: età calcolata sull'orologio del server, nessuna stima. */
 export function liveView(live: Live | null | undefined, serverTime: string | null | undefined, sessionId: string): LiveView {
   if (!serverTime) return { state: 'loading', cartons: null, ageS: null, plcReachable: false };
@@ -81,7 +84,7 @@ export function liveMessage(view: LiveView): string {
   if (view.state === 'loading') return 'Lettura del conteggio dal vivo…';
   if (view.state === 'unknown') return 'Nessun dato dal ponte del contapezzi: controlla che il PC di linea sia acceso e il ponte avviato.';
   if (view.state === 'stale') return `Il ponte non si aggiorna da ${view.ageS ?? '?'} s: controlla il PC di linea (finestra del ponte aperta, nessun clic dentro).`;
-  if (view.state === 'waiting') return 'Ponte non ancora agganciato a questa lavorazione: non avviare la linea.';
+  if (view.state === 'waiting') return HOOK_WAIT_TEXT;
   return `Ponte agganciato · aggiornato ${view.ageS} s fa${view.plcReachable ? '' : ' · LOGO! non raggiungibile'}. Il numero entra in magazzino alla chiusura.`;
 }
 
