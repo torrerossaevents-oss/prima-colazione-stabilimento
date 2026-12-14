@@ -309,7 +309,7 @@ function scrivi({ radice, violazioni }: Awaited<ReturnType<typeof faiGirareLePro
   p('- «Rimanda etichetta» rifiutata durante lo stop: non provata, perché «Rimanda» (G3-3) non è su questo ramo; si aggiunge al ribasamento.', '');
 
   p('## Schermate della Linea', '');
-  p('Cartella `prove/g4-ultima-etichetta/schermate/`. Le produce `tests/ui/linea-ultima.mjs` sul gestionale locale con i dati PROVA (gli stati sono quelli di questa simulazione), non questo script. Nella cartella c’è la misura 1180×820 (iPad orizzontale); la stessa prova fa anche 820×1180 (iPad verticale) e 1600×900 (PC del reparto), che restano fuori dal repository per non appesantirlo. Elenco:', '');
+  p('Cartella `prove/g4-ultima-etichetta/schermate/`. Le produce `tests/ui/linea-ultima.mjs` sul gestionale locale con i dati PROVA (gli stati sono quelli di questa simulazione), non questo script. Ogni schermata c’è in tre misure: 1180×820 (iPad orizzontale, il link qui sotto), 820×1180 (iPad verticale) e 1600×900 (PC del reparto), con lo stesso nome e la misura in fondo; la pagina con il ponte 1.4.6 solo a 1180×820. Elenco:', '');
   for (const [f, d] of SCHERMATE) p(`- [${d}](schermate/ultima-${f}-1180x820.png)`);
   p('');
   p('## Come rifare la prova', '');

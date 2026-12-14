@@ -221,7 +221,7 @@ La simulazione mostra che il programma fa quello che abbiamo deciso, con la Zebr
 
 ## Schermate della Linea
 
-Cartella `prove/g4-ultima-etichetta/schermate/`. Le produce `tests/ui/linea-ultima.mjs` sul gestionale locale con i dati PROVA (gli stati sono quelli di questa simulazione), non questo script. Nella cartella c’è la misura 1180×820 (iPad orizzontale); la stessa prova fa anche 820×1180 (iPad verticale) e 1600×900 (PC del reparto), che restano fuori dal repository per non appesantirlo. Elenco:
+Cartella `prove/g4-ultima-etichetta/schermate/`. Le produce `tests/ui/linea-ultima.mjs` sul gestionale locale con i dati PROVA (gli stati sono quelli di questa simulazione), non questo script. Ogni schermata c’è in tre misure: 1180×820 (iPad orizzontale, il link qui sotto), 820×1180 (iPad verticale) e 1600×900 (PC del reparto), con lo stesso nome e la misura in fondo; la pagina con il ponte 1.4.6 solo a 1180×820. Elenco:
 
 - [pulsante «Ultima etichetta»](schermate/ultima-pulsante-1180x820.png)
 - [conferma](schermate/ultima-conferma-1180x820.png)
