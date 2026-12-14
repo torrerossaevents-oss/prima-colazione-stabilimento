@@ -12,7 +12,7 @@
 import { vatNumberValid } from './domain.ts';
 import type { BollaDraft, BollaRow } from './bolla.ts';
 import { netUnit } from './order-price.ts';
-import type { PrezzoParte } from './teamsystem-export.ts';
+import { PREZZO_VECCHIO_GIORNI, prezzoDubbio, type PrezzoParte } from './teamsystem-export.ts';
 
 export type BolseqRecord = 'TESTA' | 'CORPO';
 export type BolseqCampo = { rec: BolseqRecord; nome: string; da: number; a: number; tipo: 'A' | 'N' | 'D'; obbligo: 'O' | 'F' };
@@ -204,8 +204,9 @@ export type BolseqOpzioni = {
   prezzi?: Record<string, PrezzoParte[][]>;
 };
 
-/** Oltre questi giorni il listino è vecchio: nel file va 0 e TeamSystem mette il suo (correzioni v4.1, punto 9). */
-export const BOLSEQ_PREZZO_GIORNI = 30;
+/** Oltre questi giorni il listino è vecchio: nel file va 0 e TeamSystem mette il suo (correzioni v4.1, punto 9). La regola è
+ * prezzoDubbio (teamsystem-export.ts), la stessa che segna la cella «Prezzo» della scheda. */
+export const BOLSEQ_PREZZO_GIORNI = PREZZO_VECCHIO_GIORNI;
 const euroText = (milli: number) => `${new Intl.NumberFormat('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 3 }).format(milli / 1000)} €`;
 const numText = (v: number) => new Intl.NumberFormat('it-IT').format(v);
 export type Tratto = { quantity: number; milli: number; list?: number };
@@ -226,9 +227,9 @@ export function tratti(parts: PrezzoParte[] | undefined, r: Pick<BollaRow, 'quan
   for (const x of parts) {
     const p = x.price; let milli = 0;
     if (!p) say(`${where}: manca il prezzo nel gestionale. Nel file c’è 0: TeamSystem mette il prezzo del suo listino.`);
-    else if (p.source !== 'manuale' && p.check) say(`${where}: il listino del cliente è da controllare. Nel file c’è 0: TeamSystem mette il prezzo del suo listino.`);
-    else if (p.source !== 'manuale' && x.listDate && (Date.parse(day + 'T12:00:00Z') - Date.parse(x.listDate + 'T12:00:00Z')) / 86_400_000 > BOLSEQ_PREZZO_GIORNI) {
-      say(`${where}: prezzo del listino del ${dmy(x.listDate).slice(0, 5)}, più vecchio di ${BOLSEQ_PREZZO_GIORNI} giorni. Nel file c’è 0: TeamSystem mette il prezzo del suo listino. Controllalo.`);
+    else if (prezzoDubbio(x, day) === 'listino-cliente') say(`${where}: il listino del cliente è da controllare. Nel file c’è 0: TeamSystem mette il prezzo del suo listino.`);
+    else if (prezzoDubbio(x, day) === 'vecchio') {
+      say(`${where}: prezzo del listino del ${dmy(x.listDate!).slice(0, 5)}, più vecchio di ${BOLSEQ_PREZZO_GIORNI} giorni. Nel file c’è 0: TeamSystem mette il prezzo del suo listino. Controllalo.`);
       if (x.riporto) say(`${where}: per i ${numText(x.quantity)} ${r.unit} arrivati da un ordine di prima vale il prezzo di allora, ${euroText(Math.round(netUnit(p) * 1000))}: se serve, correggilo in TeamSystem.`);
     } else milli = Math.round(netUnit(p) * 1000);
     const list = milli && typeof p?.list === 'number' ? p.list : undefined;

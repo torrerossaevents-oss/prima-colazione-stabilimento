@@ -149,17 +149,50 @@ export function prezzoText(p: LinePrice): string {
 /** Due prezzi uguali per il documento: stesso unitario e stessi sconti di listino. */
 export const priceKey = (p: LinePrice | null) => p ? `${p.unit}|${(p.discounts ?? []).join('+')}` : '';
 
+/** Oltre questi giorni il listino di un prezzo è vecchio (correzioni v4.1, punto 9): vale per la scheda e per il file BOLSEQ. */
+export const PREZZO_VECCHIO_GIORNI = 30;
+/**
+ * Perché il prezzo di una parte non è sicuro alla data del documento (`day`, giorno del trasporto): 'listino-cliente' se
+ * il listino del cliente non ha prezzi ed è stato preso il predefinito (LinePrice.check); 'vecchio' se il listino ha più di
+ * 30 giorni. Il prezzo scritto a mano vale sempre. È la regola per cui il file BOLSEQ acceso manda 0 (teamsystem-bolseq.ts).
+ */
+export function prezzoDubbio(x: Pick<PrezzoParte, 'price' | 'listDate'>, day: string): 'listino-cliente' | 'vecchio' | undefined {
+  const p = x.price;
+  if (!p || p.source === 'manuale') return undefined;
+  if (p.check) return 'listino-cliente';
+  if (x.listDate && (Date.parse(day + 'T12:00:00Z') - Date.parse(x.listDate + 'T12:00:00Z')) / 86_400_000 > PREZZO_VECCHIO_GIORNI) return 'vecchio';
+  return undefined;
+}
+/**
+ * Segno da mettere accanto al prezzo nella cella (collaudo H, 14/12): l'amministrazione non deve confrontare il prezzo di
+ * TeamSystem con un numero sbagliato. Il riporto con il listino vecchio non si segna: vale il prezzo dell'ordine di origine
+ * (fatto fisso 3), che la nota del riporto ripete.
+ */
+function prezzoSegno(x: PrezzoParte, day: string | undefined): string {
+  if (!day) return '';
+  const dubbio = prezzoDubbio(x, day);
+  if (dubbio === 'listino-cliente') return ' (da controllare: il listino del cliente non ha prezzi, è quello predefinito)';
+  if (dubbio === 'vecchio' && !x.riporto) return ` (da controllare: listino del ${x.listDate!.split('-').slice(1).reverse().join('/')}, più vecchio di ${PREZZO_VECCHIO_GIORNI} giorni)`;
+  return '';
+}
+
 /**
  * Prezzo atteso di una riga, da leggere accanto a quello che propone TeamSystem: «3,20 €» se tutta la riga ha lo stesso
  * prezzo; «40 CRT a 3,20 € + 50 CRT a 3,40 €» se ne ha più d'uno (in TeamSystem la riga va divisa); '' se nessuna parte
- * ha un prezzo (resta «da TeamSystem»).
+ * ha un prezzo (resta «da TeamSystem»). Con `day` (giorno del documento) un prezzo da controllare o di un listino di
+ * oltre 30 giorni porta il suo segno: «3,20 € (da controllare: listino del 01/10, più vecchio di 30 giorni)».
  */
-export function rowPriceText(parts: PrezzoParte[], unit: string): string {
+export function rowPriceText(parts: PrezzoParte[], unit: string, day?: string): string {
   if (!parts.some(p => p.price)) return '';
-  const groups: { key: string; price: LinePrice | null; quantity: number }[] = [];
-  for (const p of parts) { const key = priceKey(p.price); const g = groups.find(x => x.key === key); if (g) g.quantity += p.quantity; else groups.push({ key, price: p.price, quantity: p.quantity }); }
-  if (groups.length === 1) return prezzoText(groups[0].price!);
-  return groups.map(g => `${nf(g.quantity)} ${unit} ${g.price ? `a ${prezzoText(g.price)}` : 'senza prezzo'}`).join(' + ');
+  const groups: { key: string; price: LinePrice | null; quantity: number; segno: string }[] = [];
+  for (const p of parts) {
+    const segno = p.price ? prezzoSegno(p, day) : '';
+    const key = `${priceKey(p.price)}|${segno}`;
+    const g = groups.find(x => x.key === key);
+    if (g) g.quantity += p.quantity; else groups.push({ key, price: p.price, quantity: p.quantity, segno });
+  }
+  if (groups.length === 1) return prezzoText(groups[0].price!) + groups[0].segno;
+  return groups.map(g => `${nf(g.quantity)} ${unit} ${g.price ? `a ${prezzoText(g.price)}${g.segno}` : 'senza prezzo'}`).join(' + ');
 }
 
 /**

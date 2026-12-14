@@ -233,3 +233,62 @@ test('acceso, listino più vecchio di 30 giorni: prezzo 0 (TeamSystem mette il s
   const rip = bolseqFile([d], { prezzi: { [d.id]: [[{ quantity: 60, price: { unit: 3.2, list: 2 }, listDate: '2026-11-01', riporto: { fromOrderId: 'o1', fromDate: '2026-11-02' } }]] } });
   assert.ok(rip.avvisi[d.id].some(w => /arrivati da un ordine di prima vale il prezzo di allora, 3,20 €: se serve, correggilo in TeamSystem\./.test(w)), JSON.stringify(rip.avvisi));
 });
+
+/* ---------- Cella «Prezzo» da controllare (collaudo H, 14/12: stessa regola del file BOLSEQ) ---------- */
+
+test('scheda: un prezzo da controllare (listino del cliente senza prezzi) o di un listino di oltre 30 giorni lo dice nella cella', () => {
+  const day = '2026-12-14';
+  const fresco: PrezzoParte = { quantity: 10, price: { unit: 3.2, list: 5 }, listDate: '2026-12-01' };
+  // Già deciso: il prezzo fresco resta com'era (tests/ui/prezzo-ts.mjs), anche con il giorno del documento.
+  assert.equal(rowPriceText([fresco], 'CRT', day), '3,20 €');
+  // Cliente sul listino 1 (senza prezzi): il prezzo è del predefinito, il BOLSEQ acceso manda 0.
+  assert.equal(rowPriceText([{ ...fresco, price: { unit: 3.2, list: 5, check: true } }], 'CRT', day), '3,20 € (da controllare: il listino del cliente non ha prezzi, è quello predefinito)');
+  // Listino del 01/10 e documento del 14/12: più di 30 giorni. 30 giorni esatti vanno ancora bene (come il BOLSEQ).
+  assert.equal(rowPriceText([{ ...fresco, listDate: '2026-10-01' }], 'CRT', day), '3,20 € (da controllare: listino del 01/10, più vecchio di 30 giorni)');
+  assert.equal(rowPriceText([{ ...fresco, listDate: '2026-11-14' }], 'CRT', day), '3,20 €');
+  // Il prezzo scritto a mano vale sempre; il riporto vecchio ha il prezzo dell'ordine di origine (fatto fisso 3), che non si segna.
+  assert.equal(rowPriceText([{ ...fresco, price: { unit: 3, source: 'manuale', check: true }, listDate: '2026-10-01' }], 'CRT', day), '3,00 €');
+  assert.equal(rowPriceText([{ ...fresco, listDate: '2026-10-01', riporto: { fromOrderId: 'o1', fromDate: '2026-10-02' } }], 'CRT', day), '3,20 €');
+  // Riga divisa: il segno sta sulla parte che lo ha; stesso prezzo ma una parte vecchia = due parti.
+  assert.equal(rowPriceText([{ ...fresco, quantity: 40, listDate: '2026-10-01' }, { ...fresco, quantity: 50 }], 'CRT', day), '40 CRT a 3,20 € (da controllare: listino del 01/10, più vecchio di 30 giorni) + 50 CRT a 3,20 €');
+  // Senza giorno (chiamate di prima): nessun segno.
+  assert.equal(rowPriceText([{ ...fresco, listDate: '2026-10-01' }], 'CRT'), '3,20 €');
+});
+
+test('scheda e BOLSEQ dicono la stessa cosa: segno nella cella se e solo se il file acceso manda 0 per un prezzo che c’è (300 casi, seme fisso)', () => {
+  let segni = 0, puliti = 0;
+  for (const c of casi()) for (const d of c.drafts) {
+    const prezzi = c.prezzi[d.id] as PrezzoParte[][];
+    const righe = schedaSezioni(d, TS_SCHEDA, prezzi).find(s => s.sezione === 'righe')!;
+    const k = righe.campi.findIndex(x => x.voce === 'prezzo');
+    d.rows.forEach((r, i) => {
+      const cella = righe.righe![i].valori[k];
+      const zeroConPrezzo = prezzi[i].some(x => x.price && !x.riporto && atteso(x, d.transportDay) === 0) || prezzi[i].some(x => x.price?.check && x.price.source !== 'manuale');
+      assert.equal(/da controllare/.test(cella), zeroConPrezzo, `${d.id} riga ${i + 1}: «${cella}»`);
+      if (zeroConPrezzo) segni++; else puliti++;
+      assert.equal(righe.righe![i].copie[k], '', 'il prezzo non entra nei «Copia»');
+    });
+    assert.doesNotMatch(copiaSezione(righe), /da controllare|€/);
+  }
+  assert.ok(segni > 50 && puliti > 200, `${segni} ${puliti}`);
+});
+
+test('cliente sul listino 1 e listino del 01/10: la cella della scheda lo dice (prove del collaudo H)', () => {
+  for (const [lista, aggiornato, segno] of [[1, '2026-12-01', /da controllare: il listino del cliente non ha prezzi/], [5, '2026-10-01', /da controllare: listino del 01\/10, più vecchio di 30 giorni/], [5, '2026-12-01', null]] as const) {
+    let s = act(initialState(), { type: 'product.add', product: { code: 'X01', name: 'Cornetto PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } }, '2026-12-14T08:00:00.000Z');
+    const p = s.products[0].id;
+    s = act(s, { type: 'catalog.prices', updatedAt: aggiornato, rows: [{ productId: p, lists: { '5': 3.2, '3': 2.9, '7': 3.1 }, vatRate: 10, tsUnit: 'CR' }] }, '2026-12-14T08:00:00.000Z');
+    s = act(s, { type: 'lot.receive', lot: { productId: p, code: '261201', expiry: '2027-12-01', area: 'Cella PROVA', quantity: 100 } }, '2026-12-14T08:00:00.000Z');
+    s = act(s, { type: 'customer.add', customer: { code: '9101', name: 'Bar PROVA', priceList: lista, delivery: 'ritira', vatNumber: trialVat('9000000077'), legalAddress: 'Via Legale 3 (prova)', legalCap: '00100', legalCity: 'Città di Prova', legalProvince: 'RM' } }, '2026-12-14T08:00:00.000Z');
+    s = act(s, { type: 'order.create', order: { customerId: s.customers![0].id, delivery: 'ritira', lines: [{ productId: p, quantity: 10 }], waitAll: false } } as Action, '2026-12-14T08:00:00.000Z');
+    s = act(s, { type: 'order.prepare', orderId: s.orders.at(-1)!.id }, '2026-12-14T08:00:00.000Z');
+    const d = ddt(bollaDrafts(s, [s.orders.at(-1)!.id], '2026-12-14')[0]); const prezzi = draftPrices(s, d);
+    const righe = schedaSezioni(d, TS_SCHEDA, prezzi).find(x => x.sezione === 'righe')!;
+    const cella = righe.righe![0].valori[righe.campi.findIndex(c => c.voce === 'prezzo')];
+    assert.match(cella, /^3,20 €/);
+    if (segno) assert.match(cella, segno); else assert.equal(cella, '3,20 €');
+    // Il file acceso manda 0 proprio quando la cella lo segna.
+    const corpo = parseBolseq(bolseqFile([d], { prezzi: { [d.id]: prezzi } }).testo).find(r => r.rec === 'CORPO')!;
+    assert.equal(Number(corpo.campi['BS-PREZZO']), segno ? 0 : 3200);
+  }
+});
