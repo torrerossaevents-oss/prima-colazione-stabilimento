@@ -156,6 +156,19 @@ test('stop di A e B attiva nella stessa lettura: ~PP, etichetta di B, ~PS; un se
   assert.deepEqual(b.calls.slice(4), ['Invia B:2'], 'segno cancellato: nessun altro ~PS');
 });
 
+test('stop visto per la prima volta dopo CHIUDI (activeSession null): ~PP subito, poi etichetta di B e ~PS', async t => {
+  const b = bench(t);
+  await b.read(session('A', job('A', 1)), null);
+  await b.read(null, stopOf('A'));
+  assert.deepEqual(b.calls, ['Invia A:1', 'Comando Pausa']);
+  assert.equal(b.halt().state, 'in-pausa');
+  await b.read(null, stopOf('A'));
+  assert.deepEqual(b.calls, ['Invia A:1', 'Comando Pausa'], 'nessun secondo ~PP alla lettura dopo');
+  await b.read(session('B', job('B', 1)), stopOf('A', { next: { sessionId: 'B', source: 'device' } }));
+  assert.deepEqual(b.calls, ['Invia A:1', 'Comando Pausa', 'Invia B:1', 'Comando Ripresa']);
+  assert.equal(b.halt().state, 'ripresa');
+});
+
 test('etichetta di B già «inviata» (stato del ponte costruito): superata, nessun comando; viene prima della scadenza', async t => {
   for (const expired of [false, true]) {
     const store = memoryStore();

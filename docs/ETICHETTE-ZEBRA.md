@@ -31,7 +31,7 @@ Nato come bozza il 28/11/2026, poi aggiornato a ogni PR: i pezzi E2–E4 sono fa
 
 ## Ultima etichetta (ponte di prova 1.4.6.4, G4-3, 14/12/2026)
 
-**Stato: bozza, provata solo in simulazione.** Il ponte 1.4.6.4 non si installa sul PC del reparto senza un OK nuovo di Teo; la Zebra vera e l'azione `Comando` di `stampa-raw.ps1` non sono mai state provate (in questo ambiente non c'è PowerShell). Il contratto è in `docs/CONTRATTO-PONTE-SERVER.md`, «G4: labelStop e printer.halt»; la pagina Linea in `docs/APP-LINEA-IPAD.md`, «Ultima etichetta».
+**Stato: bozza, provata solo in simulazione.** Il ponte 1.4.6.4 non si installa sul PC del reparto senza un OK nuovo di Teo; la Zebra vera e l'azione `Comando` di `stampa-raw.ps1` non sono mai state provate (in questo ambiente non c'è PowerShell). Per la prova finale E5 qui sotto vale ancora il ponte 1.4.6 (o 1.4.5) verificato dal PC, non il 1.4.6.4. Il contratto è in `docs/CONTRATTO-PONTE-SERVER.md`, «G4: labelStop e printer.halt»; la pagina Linea in `docs/APP-LINEA-IPAD.md`, «Ultima etichetta».
 
 **Cosa fa.** Con il pulsante «Ultima etichetta» della Linea il ponte mette in pausa la Zebra (`~PP`) dopo l'ultima etichetta del prodotto A già uscita, così l'applicatore non ristampa l'etichetta di A sui cartoni del prodotto dopo (B). La fa ripartire (`~PS`) solo quando l'etichetta di B è uscita dalla coda di Windows («inviata»). Le etichette di A ancora in attesa nel ponte non partono più. Il conteggio, la chiusura e il carico non cambiano: un problema della pausa non ferma e non rallenta mai il conteggio.
 
