@@ -12,6 +12,13 @@
  */
 import { checkSheetCode, openBroken, openOrderLines, orderShipments, orderChoicePending, orderToProduceTotal, PREPARED_REASONS, stockIndex, swapLosers, type Action, type Lot, type Order, type OrderPrepared, type PreparedReason, type State } from './domain.ts';
 
+/**
+ * Mezzo proposto (F4, R2 della v4 e correzioni v4.1 punto 1): la funzione sta nel dominio, perché il server la usa quando
+ * `load.vehicleId` manca; qui si riesporta per la pagina. Solo con «consegniamo noi»: mezzo del piano se attivo, altrimenti
+ * l'unico mezzo attivo; ATP scaduto o senza scadenza = nessuna proposta e l'avviso (`vehicleProposal(...).warning`).
+ */
+export { proposedVehicle, vehicleProposal, type VehicleProposal } from './domain.ts';
+
 export type ConfirmRole = 'amministrazione' | 'laboratorio';
 export type RowDraft = {
   q: string;

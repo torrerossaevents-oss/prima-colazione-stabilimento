@@ -968,3 +968,9 @@ Ramo `ufficio/flusso-B` (da `ufficio/flusso-A-conferma` con il foglio F2 unito);
 - **Fatto:** la finestra del pronto diventa «Conferma del carico – Uscita n» con le righe R1… del foglio, lotto diverso, «Parte al prossimo giro», «Non si legge», cartoni in più con «cliente d'accordo», cartone rotto con la domanda e lo scarto compilato, codice del foglio con «Ristampa», «Correggi la conferma». La bozza diventa l'azione in `lib/load-confirm.ts` (puro). Il laboratorio non vede i campi dell'amministrazione.
 - **Stato salvato e dominio:** invariati (usa i campi di F1).
 - **Prove:** `tests/load-confirm-draft.test.ts` (13 casi, prova a caso da 400 bozze con seme 20261214); a video `tests/ui/conferma-carico.mjs` su archivio vuoto, a 1440 e 390×844.
+
+## Flusso completo, pezzo F4: pedane confermate a versioni, mezzo proposto (14/12/2026)
+Ramo `ufficio/flusso-B`, sopra F3; non pubblicato. Dettagli in `docs/CARICHI.md`, «Pedane confermate a versioni e mezzo proposto».
+- **Dominio:** `order.prepare` con `load` crea la versione 1 delle pedane (`prepared.loads`, somme per lotto = cartoni pronti); nuova azione `order.palletsFix` (solo amministrazione) che aggiunge v+1 prima o dopo la partenza; nello stato v1 e ultime 4, la v21 si rifiuta. Mezzo proposto con `proposedVehicle` (solo «consegniamo noi», piano attivo o unico mezzo attivo, ATP valido).
+- **Interfaccia:** nessuna in questo pezzo (la fa F5). Le pagine di prima non mandano `load` e funzionano come prima.
+- **Prove:** `tests/pallets-confirm.test.ts` (casi 7, 8, 11, 11b, 11c, 12, C2 con v6 e v21, permessi, archivio, forma; prova a caso da 360 pronti con seme 20261214: 212 accettati e 148 rifiutati, con catene di correzioni fino alla v21).

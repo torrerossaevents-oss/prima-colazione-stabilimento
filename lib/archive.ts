@@ -134,10 +134,15 @@ export function archiveNeeds(action: Action, state: State): ArchiveNeeds {
       break;
     }
     case 'order.prepare': case 'order.unprepare': case 'order.cancel': case 'order.dispatch': case 'order.document': case 'order.waitAll': case 'order.customerRef': case 'order.pallets':
-    case 'order.docFix': case 'order.fixShippedLot': case 'order.failedDelivery':
+    case 'order.docFix': case 'order.fixShippedLot': case 'order.failedDelivery': case 'order.palletsFix':
       if (typeof a.orderId === 'string' && !state.orders.some(o => o.id === a.orderId)) needs.order.push(a.orderId);
       // Lotto preso diverso su un ordine partito: tutti e due i lotti possono essere righe vuote archiviate.
       if (action.type === 'order.fixShippedLot') { addLot(a.fromLotId); addLot(a.toLotId); }
+      // Pedane corrette (F4): i lotti scritti sulle pedane, per i nomi nello storico (al massimo 99 pedane × 50 lotti).
+      if (action.type === 'order.palletsFix') {
+        const pallets = (a.load as { pallets?: unknown } | undefined)?.pallets;
+        if (Array.isArray(pallets)) for (const p of pallets.slice(0, 99)) { const r = (p as { r?: unknown } | null)?.r; if (Array.isArray(r)) for (const row of r.slice(0, 50)) if (Array.isArray(row)) addLot(row[0]); }
+      }
       break;
     case 'production.count': case 'production.close': case 'production.deviceClose': {
       if (typeof a.sessionId !== 'string') break;

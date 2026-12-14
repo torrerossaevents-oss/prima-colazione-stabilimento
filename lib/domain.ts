@@ -88,7 +88,26 @@ export type OrderPrepared={n:number;at:string;lines:PreparedLine[];
  /** Pedane contate al pronto (carichi, dal 11/12/2026): resta anche nella copia del pronto del documento. */
  pallets?:number;
  /** Conferma del carico; proposed: le righe del foglio (lotto, residuo) quando la conferma le ha cambiate; broken: cartoni rotti. */
- confirm?:PreparedConfirm;proposed?:{lotId:string;quantity:number}[];broken?:PreparedBroken[]};
+ confirm?:PreparedConfirm;proposed?:{lotId:string;quantity:number}[];broken?:PreparedBroken[];
+ /** Pedane confermate a versioni (F4): v1 al pronto, poi order.palletsFix; nello stato la v1 e le ultime 4. */
+ loads?:LoadConfirm[]};
+/**
+ * Pedane confermate (flusso completo, F4, 14/12/2026): com'è davvero il camion, riportato dal foglio firmato.
+ * k: 'intera' | 'strati' (a video «resto», come pallet-plan.ts) | 'mista'; r: [lotId, cartoni] per pedana.
+ * Ogni versione si aggiunge e non si riscrive; tutte restano intere nel dettaglio dello storico (workspace_audit).
+ */
+export type LoadPalletKind='intera'|'strati'|'mista';
+export const LOAD_PALLET_KINDS:readonly LoadPalletKind[]=['intera','strati','mista'];
+export const LOAD_PALLET_KIND_NAMES:Record<LoadPalletKind,string>={intera:'intera',strati:'resto',mista:'mista'};
+export type LoadPallet={k:LoadPalletKind;r:[string,number][]};
+export type LoadConfirm={v:number;at:string;by?:string;sheet?:string;reason?:string;pallets:LoadPallet[];vehicleId?:string;epalOut?:number;driver?:string};
+/** Pedane mandate dalla pagina (order.prepare load, order.palletsFix load). Campi assenti nella correzione = quelli della versione prima. */
+export type LoadInput={pallets:LoadPallet[];vehicleId?:string|null;epalOut?:number|null;driver?:string|null};
+/** Versioni delle pedane: nello stato la v1 e le ultime 4; dalla v6 l'avviso; la v21 della stessa uscita si rifiuta. */
+export const LOADS_KEPT=5;
+export const LOAD_VERSION_MAX=20;
+export const LOADS_WARN_TEXT='Troppe correzioni: controlla il foglio.';
+export const LOADS_TOO_MANY_TEXT='Troppe correzioni per questa uscita: parlane con Teo.';
 /** Lotto diverso, cartoni in più e cartone rotto nella conferma del carico (order.prepare, F1). */
 export type PrepareSwap={fromLotId:string;toLotId:string;quantity:number;reason?:string;note?:string};
 export type PrepareExtra={lotId:string;quantity:number;agreed:true;note?:string};
@@ -442,7 +461,11 @@ export type Action =
  | {type:'order.create';order:{customer?:string;customerId?:string;delivery?:DeliveryMode;deliveryAddress?:string;deliveryAddressId?:string;destination?:string;date?:string;waitAll?:boolean;customerRef?:{number:string;date?:string};lines:({lotId:string;quantity:number}|{productId:string;quantity:number})[];pallets?:{items:{productId?:string;code?:string;cartons:number}[]}[]}}
  | {type:'order.prepare';orderId:string;lines?:{lotId:string;quantity:number;reason?:PreparedReason;note?:string}[];confirmPartial?:boolean;pallets?:number;
   /** Conferma del carico (F1): lotto diverso, ordini che perdono merce accettati, cartoni in più, resto chiuso, foglio, cartoni rotti. */
-  swaps?:PrepareSwap[];accept?:string[];extra?:PrepareExtra[];closeRest?:boolean;sheet?:string;broken?:PrepareBroken[]}
+  swaps?:PrepareSwap[];accept?:string[];extra?:PrepareExtra[];closeRest?:boolean;sheet?:string;broken?:PrepareBroken[];
+  /** Pedane confermate e mezzo (F4): versione 1. */
+  load?:LoadInput}
+ /** Correzione delle pedane (F4), solo amministrazione: n assente = il pronto in corso, altrimenti l'uscita partita n. */
+ | {type:'order.palletsFix';orderId:string;n?:number;load:LoadInput;reason:string}
  | {type:'order.unclear';orderId:string;note:string;row?:number}
  | {type:'order.waitAll';orderId:string;waitAll:boolean}
  | {type:'order.unprepare';orderId:string;reason:string}
@@ -1094,6 +1117,24 @@ function prepareInput(action:Extract<Action,{type:'order.prepare'}>){
  }
  return {swaps,extra,broken,accept:accept as string[],closeRest:action.closeRest===true,sheet};
 }
+/** Forma delle pedane confermate (F4): solo la forma; i limiti (somme, numero di versioni) stanno nelle azioni. */
+function checkLoads(loads:unknown,bad:(what:string)=>never):void{
+ if(!Array.isArray(loads)||!loads.length||loads.length>LOADS_KEPT)bad('pedane');
+ const opt=(v:unknown,max:number)=>v===undefined||(typeof v==='string'&&v.length<=max);
+ let last=0;
+ for(const l of loads as unknown[]){
+  const x=l as Record<string,unknown>;
+  if(!x||typeof x!=='object'||!Number.isSafeInteger(x.v)||(x.v as number)<=last||typeof x.at!=='string'||!Array.isArray(x.pallets)||x.pallets.length<1||x.pallets.length>99)bad('pedane');
+  last=x.v as number;
+  if(!opt(x.by,100)||!opt(x.sheet,8)||!opt(x.reason,300)||!opt(x.vehicleId,100)||!opt(x.driver,60))bad('pedane');
+  if(x.epalOut!==undefined&&(!Number.isSafeInteger(x.epalOut)||(x.epalOut as number)<0||(x.epalOut as number)>999))bad('pedane');
+  for(const p of x.pallets as unknown[]){
+   const y=p as Record<string,unknown>;
+   if(!y||typeof y!=='object'||!LOAD_PALLET_KINDS.includes(y.k as LoadPalletKind)||!Array.isArray(y.r)||y.r.length<1||y.r.length>50)bad('pedane');
+   for(const r of y.r as unknown[])if(!Array.isArray(r)||r.length!==2||typeof r[0]!=='string'||!Number.isSafeInteger(r[1])||r[1]<1)bad('pedane');
+  }
+ }
+}
 /** Whole-workspace invariants. Linear in the number of rows (indexes, no nested scans). */
 /** Controlli del pronto salvato. live: il pronto in corso deve coprire esattamente le righe aperte dell'ordine. */
 function checkPrepared(order:Order,p:OrderPrepared,live:boolean){
@@ -1112,6 +1153,7 @@ function checkPrepared(order:Order,p:OrderPrepared,live:boolean){
  // Conferma del carico (F1): campi facoltativi, controllati solo se ci sono.
  if(p.confirm!==undefined){const c=p.confirm as unknown as Record<string,unknown>;if(!c||typeof c!=='object'||typeof c.at!=='string'||(c.sheet!==undefined&&(typeof c.sheet!=='string'||c.sheet.length>8))||(c.after!==undefined&&c.after!==true))bad('conferma');}
  if(p.proposed!==undefined&&(!Array.isArray(p.proposed)||p.proposed.length>350||p.proposed.some(x=>!x||typeof x.lotId!=='string'||!Number.isSafeInteger(x.quantity)||x.quantity<1)))bad('righe del foglio');
+ if(p.loads!==undefined)checkLoads(p.loads,bad);
  if(p.broken!==undefined&&(!Array.isArray(p.broken)||p.broken.length>50||p.broken.some(b=>!b||typeof b.lotId!=='string'||!Number.isSafeInteger(b.quantity)||b.quantity<1||typeof b.scrapped!=='boolean'||(b.later!==undefined&&typeof b.later!=='boolean')||(b.decide!==undefined&&b.decide!==true)||(b.decide===true)===(b.later!==undefined))))bad('cartoni rotti');
  if(live){
   const open=openOrderLines(order);
@@ -2130,15 +2172,25 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
    if(action.confirmPartial!==true)fail('Il cliente aveva chiesto tutto insieme: parte lo stesso? Conferma nella finestra del pronto.');
    order.waitAll=false;waitAllNote=' Il cliente aveva chiesto tutto insieme: confermato che parte lo stesso, ora «Parte subito quello che c’è».';
   }
+  // 6. Pedane confermate (F4): versione 1, somme per lotto = righe pronte; il numero delle pedane viene da qui.
+  let loads:LoadConfirm[]|undefined;let loadDetail='';
+  if(action.load!==undefined&&action.load!==null){
+   const want=new Map<string,number>();for(const l of lines)if(l.quantity>0)want.set(l.lotId,l.quantity);
+   const res=confirmLoad(state,order,action.load,{want,departed:false,n,today});
+   if(pallets!==undefined&&pallets!==res.load.pallets.length)fail(`Pedane: il numero scritto (${pallets}) non torna con le pedane confermate (${res.load.pallets.length}).`);
+   const v1:LoadConfirm={v:1,at:now,...(context.actor?{by:context.actor}:{}),...(confirm.sheet?{sheet:confirm.sheet}:{}),...res.load};
+   loads=[v1];loadDetail=` ${loadText(state,v1,res.proposed)}${res.warnings.length?` Attenzione: ${res.warnings.join(' ')}`:''}`;
+  }
+  const palletCount=loads?loads[0].pallets.length:pallets;
   const open=new Map(lines.map(l=>[l.lotId,l.open]));
   const changed=proposed.length!==open.size||proposed.some(p=>open.get(p.lotId)!==p.quantity);
-  order.prepared={n,at:now,lines,...(pallets!==undefined?{pallets}:{}),confirm,...(changed?{proposed}:{}),...(broken.length?{broken}:{})};order.status='prepared';
+  order.prepared={n,at:now,lines,...(palletCount!==undefined?{pallets:palletCount}:{}),confirm,...(changed?{proposed}:{}),...(broken.length?{broken}:{}),...(loads?{loads}:{})};order.status='prepared';
   delete order.unclear;
   const total=lines.reduce((t,l)=>t+l.quantity,0);const all=lines.reduce((t,l)=>t+l.open,0);
   const reduced=lines.filter(l=>l.quantity<l.open).map(l=>`${name(l.lotId)}: ${l.quantity} su ${l.open}, ${preparedReasonText(l)}.`);
   const still=orderToProduceTotal(order);
   const confirmText=notes.length||confirm.sheet?` Conferma del carico${confirm.sheet?` (foglio ${confirm.sheet}${confirm.after?', con righe arrivate dopo la stampa':''})`:''}${notes.length?`: ${notes.join('; ')}`:''}.${changed?` Proposto sul foglio: ${proposed.map(p=>`${name(p.lotId)} × ${p.quantity}`).join(', ')}.`:''}`:'';
-  detail=`Ordine ${order.customer}: pronto per l’uscita ${n}, ${total} su ${all}${pallets!==undefined?`, su ${pallets} ${pallets===1?'pedana':'pedane'}`:''}.${reduced.length?` ${reduced.join(' ')}`:''}${confirmText}${still?` Restano da produrre ${toProduceText(order)}.`:''}${waitAllNote} Giacenza fisica invariata.${order.ts&&orderTsSig(order)!==order.ts.sig?' Il pronto è cambiato dopo il passaggio a TeamSystem: l’amministrazione deve rifare o confermare il documento.':''}${others.length?` ${others.join(' ')}`:''}`;break;
+  detail=`Ordine ${order.customer}: pronto per l’uscita ${n}, ${total} su ${all}${palletCount!==undefined?`, su ${palletCount} ${palletCount===1?'pedana':'pedane'}`:''}.${reduced.length?` ${reduced.join(' ')}`:''}${confirmText}${loadDetail}${still?` Restano da produrre ${toProduceText(order)}.`:''}${waitAllNote} Giacenza fisica invariata.${order.ts&&orderTsSig(order)!==order.ts.sig?' Il pronto è cambiato dopo il passaggio a TeamSystem: l’amministrazione deve rifare o confermare il documento.':''}${others.length?` ${others.join(' ')}`:''}`;break;
  }
  case 'order.unclear':{
   const order=orderById(action.orderId);
@@ -2157,6 +2209,42 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   if(open.length)fail(`Nel pronto c’è un cartone rotto con lo scarto da registrare (${brokenList(open)}): registra prima lo scarto, poi annulla il pronto.`);
   const was=order.prepared;order.status=order.lines.some(l=>l.shipped>0)?'partial':'reserved';delete order.prepared;
   detail=`Ordine ${order.customer}: pronto dell’uscita ${n} annullato. Motivo: ${reason}.${was?.confirm?' Conferma del carico annullata.':''} La merce della pedana torna al suo posto in cella. Giacenza fisica invariata.${order.ts?.number?` ${docWords(order.ts.kind).Il} ${tsDocName(order.ts)} resta ${docWords(order.ts.kind).emesso} in TeamSystem: se la merce non parte, annull${docWords(order.ts.kind).lo} lì.`:''}`;break;
+ }
+ case 'order.palletsFix':{
+  // Pedane confermate a versioni (F4): si aggiunge la versione v+1 con il motivo, mai si riscrive. Prima della partenza
+  // le somme tornano con le righe pronte; dopo, con le quantità di tutti i documenti dell'uscita (correzioni comprese).
+  const order=orderById(action.orderId);
+  const live=action.n===undefined||action.n===null||(order.status==='prepared'&&order.prepared!==undefined&&action.n===order.prepared.n);
+  let target:OrderPrepared|undefined;let first:OrderDocument|undefined;let n:number;const want=new Map<string,number>();
+  if(live){
+   const current=order.status==='prepared'?order.prepared:undefined;
+   if(!current)fail('L’ordine non è pronto: scegli l’uscita partita da correggere.');
+   target=current;n=current!.n;for(const l of current!.lines)if(l.quantity>0)want.set(l.lotId,l.quantity);
+  }else{
+   n=number(action.n,'Uscita',1);const docs=exitDocuments(order,n);if(!docs.length)fail(`Uscita ${n} non trovata in questo ordine.`);
+   first=docs[0];target=first.prepared;
+   for(const d of docs)for(const q of d.quantities)want.set(q.lotId,(want.get(q.lotId)??0)+q.quantity);
+  }
+  const loads=target?.loads;
+  if(!target||!loads?.length)fail(`L’uscita ${n} non ha pedane confermate: annulla il pronto e conferma il carico con le pedane.`);
+  const previous=loads!.at(-1)!;const v=previous.v+1;
+  if(v>LOAD_VERSION_MAX)fail(LOADS_TOO_MANY_TEXT);
+  const reason=text(action.reason,'Motivo della correzione delle pedane',300);
+  const res=confirmLoad(state,order,action.load,{want,departed:!live,previous,n,today});
+  const version:LoadConfirm={v,at:now,...(context.actor?{by:context.actor}:{}),reason,...res.load};
+  // Nello stato la v1 e le ultime 4; le versioni di mezzo restano intere nello storico (il dettaglio di ogni evento).
+  const all=[...loads!,version];const trimmed=all.length>LOADS_KEPT;
+  target!.loads=trimmed?[all[0],...all.slice(-(LOADS_KEPT-1))]:all;
+  const before=previous.pallets.length;const after=version.pallets.length;let tail='';
+  if(live){
+   const sig=order.ts?orderTsSig(order):undefined;target!.pallets=after;
+   if(order.ts&&sig===order.ts.sig&&orderTsSig(order)!==order.ts.sig)tail=' Il numero delle pedane è cambiato dopo il passaggio a TeamSystem: l’amministrazione deve rifare o confermare il documento.';
+  }else if(before!==after&&first?.doc?.number){
+   const docName=tsDocName(first.doc);
+   addFix('partito-diverso',`Pedane dell’uscita ${n} cambiate dopo la partenza (${docName}): ${before} → ${after}. Correggi il documento in TeamSystem.`,order);
+   tail=` Pedane da ${before} a ${after}: correggi il documento ${docName} in TeamSystem.`;
+  }
+  detail=`Ordine ${order.customer}: pedane dell’uscita ${n} corrette${live?'':' dopo la partenza'}. Motivo: ${reason}. ${loadText(state,version)}${res.warnings.length?` Attenzione: ${res.warnings.join(' ')}`:''}${trimmed?' Versioni intermedie nello storico.':''}${v>=6?` ${LOADS_WARN_TEXT}`:''}${tail} Giacenza fisica invariata.`;break;
  }
  case 'order.dispatch':{
   const order=orderById(action.orderId);if(order.status!=='prepared')fail('Prepara l’ordine e segna pronto prima della partenza, anche per il residuo. Un ordine chiuso non può partire di nuovo.');
@@ -3339,6 +3427,101 @@ function dispatchLoad(state:State,order:Order,input:unknown,docRes:DispatchDoc,c
  // Giorno sempre scritto (giro 1, punto 7): quello del piano, altrimenti oggi; la partenza resta nei Carichi del giorno.
  load.day=order.plan?.day??today;if(order.plan?.stop!==undefined)load.stop=order.plan.stop;
  return load;
+}
+/**
+ * Mezzo proposto per la conferma del carico (F4, R2 della v4 e correzioni v4.1 punto 1): solo con «consegniamo noi»; il mezzo
+ * del piano se è attivo, altrimenti l'unico mezzo attivo, se ce n'è uno solo; mai dal carico di un'uscita passata. Un mezzo
+ * con l'ATP scaduto o senza scadenza non si propone: torna l'avviso da mostrare (caso 11c). Pura; day = oggi a Roma.
+ */
+export type VehicleProposal={vehicleId?:string;warning?:string};
+export function vehicleProposal(state:Pick<State,'vehicles'>,order:Pick<Order,'delivery'|'plan'>,day:string=todayRome()):VehicleProposal{
+ if(order.delivery!=='noi')return {};
+ const active=(state.vehicles??[]).filter(v=>v.active);
+ const planned=order.plan?.vehicleId?active.find(v=>v.id===order.plan!.vehicleId):undefined;
+ const pick=planned??(active.length===1?active[0]:undefined);
+ if(!pick)return {};
+ const atp=atpStatus(pick,day);
+ if(atp==='expired')return {warning:`ATP del ${pick.name} scaduto il ${dmy(atpExpiryDay(pick.atpExpiry!))}: nessun mezzo proposto.`};
+ if(atp==='missing')return {warning:`Manca la scadenza dell’ATP del ${pick.name}: nessun mezzo proposto.`};
+ return {vehicleId:pick.id};
+}
+/** Id del mezzo proposto (vehicleProposal), oppure undefined. La stessa funzione la usa il server quando load.vehicleId manca. */
+export function proposedVehicle(state:Pick<State,'vehicles'>,order:Pick<Order,'delivery'|'plan'>,day:string=todayRome()):string|undefined{return vehicleProposal(state,order,day).vehicleId;}
+/**
+ * Pedane confermate (F4): controlla l'input e restituisce la versione senza v/at, più gli avvisi e il testo per lo storico.
+ * want: cartoni per lotto che devono tornare (righe pronte; dopo la partenza, le quantità dell'uscita). previous: la
+ * versione prima (correzione): i campi assenti si prendono da lì. departed: uscita già partita (il mezzo non cambia, nessuna proposta).
+ */
+function confirmLoad(state:State,order:Order,input:unknown,ctx:{want:Map<string,number>;departed:boolean;previous?:LoadConfirm;n:number;today:string}):{load:Omit<LoadConfirm,'v'|'at'>;warnings:string[];proposed:boolean}{
+ if(!input||typeof input!=='object'||Array.isArray(input))fail('Pedane confermate non valide.');
+ const x=input as Record<string,unknown>;const prev=ctx.previous;
+ const has=(v:unknown)=>v!==undefined&&v!==null&&v!=='';
+ if(!Array.isArray(x.pallets)||x.pallets.length<1||x.pallets.length>99)fail('Pedane: da 1 a 99.');
+ const pallets:LoadPallet[]=[];
+ (x.pallets as unknown[]).forEach((raw,i)=>{
+  const where=`Pedana ${i+1}`;
+  if(!raw||typeof raw!=='object'||Array.isArray(raw))fail(`${where}: dati non validi.`);
+  const p=raw as Record<string,unknown>;
+  if(!LOAD_PALLET_KINDS.includes(p.k as LoadPalletKind))fail(`${where}: tipo non valido (intera, resto o mista).`);
+  if(!Array.isArray(p.r)||p.r.length<1)fail(`${where}: scrivi almeno un lotto.`);
+  if((p.r as unknown[]).length>50)fail(`${where}: al massimo 50 lotti.`);
+  const seen=new Set<string>();const rows:[string,number][]=[];
+  for(const row of p.r as unknown[]){
+   if(!Array.isArray(row)||row.length!==2||typeof row[0]!=='string')fail(`${where}: riga non valida.`);
+   const [lotId,q]=row as [string,unknown];
+   if(typeof q!=='number'||!Number.isSafeInteger(q)||q<1||q>99_999)fail(`${where}: cartoni, un numero intero da 1 a 99999.`);
+   if(seen.has(lotId))fail(`${where}: lotto ripetuto, scrivilo una volta sola.`);seen.add(lotId);
+   if(!ctx.want.has(lotId)&&!state.lots.some(l=>l.id===lotId))fail(`${where}: lotto non trovato.`);
+   rows.push([lotId,q as number]);
+  }
+  pallets.push({k:p.k as LoadPalletKind,r:rows});
+ });
+ // Somme per lotto: devono tornare esattamente con il carico (prima della partenza) o con l'uscita (dopo).
+ const got=new Map<string,number>();for(const p of pallets)for(const [lotId,q] of p.r)got.set(lotId,(got.get(lotId)??0)+q);
+ const code=(lotId:string)=>state.lots.find(l=>l.id===lotId)?.code??'(lotto archiviato)';
+ const diffs=[...new Set([...ctx.want.keys(),...got.keys()])].filter(id=>(got.get(id)??0)!==(ctx.want.get(id)??0)).map(id=>`${code(id)} ${got.get(id)??0} invece di ${ctx.want.get(id)??0}`);
+ if(diffs.length)fail(`Le pedane non tornano con ${ctx.departed?'i lotti partiti':'il carico confermato'}: ${diffs.join('; ')}.`);
+ // Intera: solo un avviso se i cartoni non sono quelli della regola dell'articolo (di base 9 × 6 = 54).
+ const warnings:string[]=[];
+ pallets.forEach((p,i)=>{
+  if(p.k!=='intera')return;
+  const products=[...new Set(p.r.map(([lotId])=>state.lots.find(l=>l.id===lotId)?.productId))];
+  if(products.length>1){warnings.push(`P${i+1} intera con più articoli: controlla il foglio.`);return;}
+  const product=state.products.find(y=>y.id===products[0]);if(!product)return;
+  const rule=palletRuleOf(product);const per=rule.perLayer*rule.layers;const total=p.r.reduce((t,[,q])=>t+q,0);
+  if(total!==per)warnings.push(`P${i+1} intera con ${total} cartoni, la pedana di ${product.code} è di ${per}.`);
+ });
+ const load:Omit<LoadConfirm,'v'|'at'>={pallets};
+ // Mezzo: con «ritira» mai un nostro mezzo; con «noi» obbligatorio, proposto dal server se manca (vehicleProposal).
+ let proposed=false;
+ if(order.delivery==='ritira'){
+  if(has(x.vehicleId))fail('Ritira il cliente: non scegliere un nostro mezzo.');
+ }else{
+  let vehicleId:unknown=has(x.vehicleId)?x.vehicleId:x.vehicleId===undefined?prev?.vehicleId:undefined;
+  if(vehicleId!==undefined&&typeof vehicleId!=='string')fail('Mezzo non trovato o disattivato.');
+  let warning='';
+  if(vehicleId===undefined&&!ctx.departed&&!prev){const prop=vehicleProposal(state,order,ctx.today);vehicleId=prop.vehicleId;proposed=vehicleId!==undefined;if(prop.warning)warning=`${prop.warning} `;}
+  if(vehicleId===undefined&&order.delivery==='noi')fail(`${warning}Scegli il mezzo che parte.`,'vehicle-missing');
+  if(vehicleId!==undefined&&vehicleId!==prev?.vehicleId){
+   if(ctx.departed)fail(`Il mezzo dell’uscita ${ctx.n} è già partito: con le pedane non si cambia.`);
+   const v=(state.vehicles??[]).find(m=>m.id===vehicleId&&m.active)??fail('Mezzo non trovato o disattivato.');
+   const atp=atpStatus(v,ctx.today);
+   if(atp==='expired')fail(`ATP del ${v.name} scaduto il ${dmy(atpExpiryDay(v.atpExpiry!))}: con questo mezzo i surgelati non partono. Scegli un altro mezzo.`,'atp-expired');
+   if(atp==='missing')fail('Scrivi la scadenza dell’ATP di questo mezzo in Configurazione prima di caricare surgelati.','atp-missing');
+  }
+  if(vehicleId!==undefined)load.vehicleId=vehicleId as string;
+ }
+ const epal:unknown=has(x.epalOut)?x.epalOut:x.epalOut===undefined?prev?.epalOut:undefined;
+ if(epal!==undefined){if(typeof epal!=='number'||!Number.isSafeInteger(epal)||epal<0||epal>999)fail('EPAL consegnate: un numero intero da 0 a 999.');load.epalOut=epal as number;}
+ const driver=has(x.driver)?optionalText(x.driver,'Autista',60):x.driver===undefined?prev?.driver:undefined;if(driver)load.driver=driver;
+ return {load,warnings,proposed};
+}
+/** Una versione delle pedane, intera, per il dettaglio dello storico (F4): «Pedane v2 (2): P1 intera 00123 lotto 261204 × 54; …». */
+function loadText(state:State,l:LoadConfirm,proposed=false):string{
+ const lotName=(lotId:string)=>{const lot=state.lots.find(x=>x.id===lotId);const p=lot&&state.products.find(y=>y.id===lot.productId);return lot?`${p?.code??'articolo'} lotto ${lot.code}`:'lotto archiviato';};
+ const pallets=l.pallets.map((p,i)=>`P${i+1} ${LOAD_PALLET_KIND_NAMES[p.k]} ${p.r.map(([lotId,q])=>`${lotName(lotId)} × ${q}`).join(', ')}`).join('; ');
+ const v=l.vehicleId?(state.vehicles??[]).find(m=>m.id===l.vehicleId):undefined;
+ return `Pedane v${l.v} (${l.pallets.length}): ${pallets}.${v?` Mezzo ${vehicleSummary(v)}${proposed?' (proposto)':''}.`:''}${l.epalOut!==undefined?` EPAL consegnate ${l.epalOut}.`:''}${l.driver?` Autista ${l.driver}.`:''}`;
 }
 /** Effetti della partenza nello stesso evento: indice dei numeri, saldo EPAL, piano e documento in TeamSystem consumati. Frasi del dettaglio. */
 function dispatchEffects(state:State,order:Order,docRes:DispatchDoc,load:DispatchLoad|undefined,quantities:{lotId:string;quantity:number}[],today:string):string{
