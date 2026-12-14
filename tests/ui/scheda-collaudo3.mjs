@@ -4,7 +4,7 @@
  * - R3: «Lotto preso diverso» per 1 cartone su 3 di una riga spuntata: compare «Gli altri 2 … sono davvero del lotto …»;
  *   senza la casella la stessa riga si riapre per il resto, con la casella il segno sparisce;
  * - R5: fattura accompagnatoria 9101 corretta in DDT 9101 da «Altro › Documento emesso in TeamSystem»: compare «Il numero
- *   era sbagliato, in TeamSystem non esiste»; spuntata, la fattura 9101 torna libera e un altro ordine la registra;
+ *   era sbagliato, in TeamSystem non esiste», dal 14/12 sera «Il numero di prima non è di questo ordine (era sbagliato o è di un’altra uscita)»; spuntata, la fattura 9101 torna libera e un altro ordine la registra;
  * - «Correggi documento» dopo la partenza: la stessa casella compare e libera il numero di prima solo se spuntata.
  * Usage: dev server, then: node tests/ui/scheda-collaudo3.mjs http://127.0.0.1:5193 [outDir] (outDir fuori dal repository).
  */
@@ -21,7 +21,7 @@ const log = (...a) => console.log('✓', ...a);
 const romeToday = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 const year = romeToday.slice(0, 4);
 const KEY = 'prima-colazione-prova-v1';
-const WRONG = 'Il numero era sbagliato, in TeamSystem non esiste';
+const WRONG = 'Il numero di prima non è di questo ordine (era sbagliato o è di un’altra uscita)';
 
 const browser = await chromium.launch();
 const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'it-IT' });

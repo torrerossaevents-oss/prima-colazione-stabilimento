@@ -1,7 +1,7 @@
 /**
  * Collaudo 3 della scheda TeamSystem (14/12/2026). Solo dati «PROVA».
  * 1. Documento sostituito anche quando cambia solo il tipo o l'anno (FA 9101 → DDT 9101): la casella «Il numero era
- *    sbagliato, in TeamSystem non esiste» compare (docReplaces, la stessa regola di ts.issue) e libera il numero di prima.
+ *    sbagliato, in TeamSystem non esiste», dal 14/12 sera «Il numero di prima non è di questo ordine…») compare (docReplaces, la stessa regola di ts.issue) e libera il numero di prima.
  * 2. «Lotto preso diverso» per una parte della riga spuntata: il segno resta finché non si dice che il resto è davvero del
  *    lotto scritto (restSame) o non si cambia anche il resto.
  * 3. «Correggi documento» dopo la partenza: il numero di prima torna libero solo con la stessa casella (wrongPrevious).
@@ -83,7 +83,7 @@ test('R3: cambio di 1 su 3 con «il resto è davvero del lotto scritto»: il seg
   check(s);
 });
 
-test('order.docFix: il numero di prima resta usato; torna libero solo con «Il numero era sbagliato»', () => {
+test('order.docFix: il numero di prima resta usato; torna libero solo con «Il numero di prima non è di questo ordine»', () => {
   let s = base();
   s = newOrder(s, '8101', [['261204', 20]]); const a = lastOrder(s);
   s = newOrder(s, '8102', [['261207', 5]]); const b = lastOrder(s);

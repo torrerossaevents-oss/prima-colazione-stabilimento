@@ -178,3 +178,10 @@ test('S3: «Annulla pronto» ripetuto dopo l’emissione lascia una sola voce «
   assert.equal((s.tsFixes ?? []).filter(f => f.kind === 'annullato' && f.orderId === id).length, 1);
   check(s);
 });
+
+test('S1: un reso con il DDT tolto da un’uscita dice dov’era, non «ordine archiviato»', () => {
+  const { s } = swapped();
+  const p = s.products.find(x => x.code === '00123')!.id;
+  rejects(() => act(s, { type: 'lot.return', lot: { productId: p, code: '261204', expiry: '2027-12-04', area: 'Cella PROVA', quantity: 1 }, reason: 'Cartoni schiacciati (prova)', reference: 'DDT 128' }),
+    'Il DDT 128 non è più su nessuna uscita: era sull’uscita 1 di Market PROVA Bianchi, corretta l’11/12/2026 in «DDT 127 del 11/12/2026». Scrivi il documento con cui è partita la merce.');
+});

@@ -5,7 +5,7 @@
  *   ognuna, una dopo l'altra; chiudendo con «Indietro» a metà, scheda dell'ordine e scheda TeamSystem dicono «Manca il
  *   lotto preso davvero» (e non «confermati dal magazzino») finché il cambio non è registrato; la mancanza porta al cambio;
  * - «Salva il numero»: data futura e numero come «abc» fermati prima del riepilogo, con messaggi in italiano;
- * - numero sostituito: torna libero solo con «Il numero era sbagliato, in TeamSystem non esiste»;
+ * - numero sostituito: torna libero solo con «Il numero di prima non è di questo ordine (era sbagliato o è di un’altra uscita)» (revisione del reparto, S1);
  * - a 390 px le righe della scheda sono in verticale, senza scorrere di lato.
  * Usage: dev server, then: node tests/ui/scheda-altro-lotto.mjs http://127.0.0.1:5193 [outDir] (outDir fuori dal repository).
  */
@@ -171,7 +171,7 @@ try {
     await card.getByRole('button', { name: 'Documento emesso in TeamSystem', exact: true }).click();
     const d = page.getByRole('dialog', { name: 'Documento emesso in TeamSystem' }); await d.waitFor();
     await d.locator('input[name="number"]').fill(number);
-    const box = d.getByLabel('Il numero era sbagliato, in TeamSystem non esiste');
+    const box = d.getByLabel('Il numero di prima non è di questo ordine (era sbagliato o è di un’altra uscita)');
     await box.waitFor();
     if (wrong) await box.check();
     await d.getByRole('button', { name: 'Registra il documento' }).click();
@@ -187,7 +187,7 @@ try {
   d = await issueFrom(two, '8803', false); await d.waitFor({ state: 'detached' });
   const s = await trialState();
   assert.equal(s.orders.find(o => o.customerRef?.number === '4500077002').ts.number, '8803', 'l’8803 sbagliato è tornato libero');
-  log('numero sostituito: senza «era sbagliato» il vecchio resta usato (doppione rifiutato), con la casella torna libero');
+  log('numero sostituito: senza «non è di questo ordine» il vecchio resta usato (doppione rifiutato), con la casella torna libero');
 
   // 5. A 390 px le righe della scheda sono in verticale.
   await page.setViewportSize({ width: 390, height: 844 }); await page.waitForTimeout(300);

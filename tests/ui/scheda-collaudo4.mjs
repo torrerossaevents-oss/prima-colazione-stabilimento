@@ -7,7 +7,7 @@
  *   prenotazioni restano uguali e lo storico scrive «nessun cambio»; 390 px senza scorrimento di lato;
  * - avviso al singolare quando resta una riga: «Finché non la registri»;
  * - finestra TeamSystem › In TeamSystem › «Conferma il numero»: «dopo l’emissione della fattura accompagnatoria …» e la
- *   casella «Il numero era sbagliato…» torna vuota quando sparisce e ricompare.
+ *   casella «Il numero di prima non è di questo ordine…» torna vuota quando sparisce e ricompare.
  * Usage: dev server, then: node tests/ui/scheda-collaudo4.mjs http://127.0.0.1:5193 [outDir] (outDir fuori dal repository).
  */
 import { createRequire } from 'node:module';
@@ -23,7 +23,7 @@ const log = (...a) => console.log('✓', ...a);
 const romeToday = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 const dmy = d => d.split('-').reverse().join('/');
 const KEY = 'prima-colazione-prova-v1';
-const WRONG = 'Il numero era sbagliato, in TeamSystem non esiste';
+const WRONG = 'Il numero di prima non è di questo ordine (era sbagliato o è di un’altra uscita)';
 
 const browser = await chromium.launch();
 const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'it-IT' });

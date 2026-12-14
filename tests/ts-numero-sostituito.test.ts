@@ -1,6 +1,6 @@
 /**
  * Numero del documento sostituito con «ts.issue» (collaudo finale della scheda TeamSystem, 14/12/2026). Il numero di prima
- * torna libero solo se chi scrive conferma «Il numero era sbagliato, in TeamSystem non esiste» (wrongPrevious sull'entrata,
+ * torna libero solo se chi scrive conferma «Il numero di prima non è di questo ordine (era sbagliato o è di un’altra uscita)» (wrongPrevious sull'entrata,
  * nessun campo nuovo nello stato); altrimenti era un documento vero e resta fra i numeri usati, così il doppione è
  * rifiutato. Prove: le porte una per una, poi 300 sequenze a caso con seme fisso confrontate con un modello. Solo «PROVA».
  */
@@ -36,7 +36,7 @@ test('sostituito senza conferma: il 128 era vero, resta usato e il doppione è r
   check(s);
 });
 
-test('sostituito con «il numero era sbagliato, in TeamSystem non esiste»: il 128 torna libero', () => {
+test('sostituito con «il numero di prima non è di questo ordine»: il 128 torna libero', () => {
   let { s, a, b } = twoOrders();
   s = issueOn(s, a, { number: '131', wrongPrevious: true });
   assert.deepEqual(s.docIndex!['D|2026'], ['131'], 'il numero sbagliato torna libero');

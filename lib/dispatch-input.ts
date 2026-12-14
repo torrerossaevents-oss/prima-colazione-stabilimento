@@ -191,14 +191,15 @@ export function tsIssueKind(state: State, order: Order): DocKind { return order.
 
 /**
  * «Documento emesso in TeamSystem» scritto a mano (amministrazione). Campi: kind, number, date e, se sostituisce un numero
- * già salvato, wrongPrevious = 'si' («Il numero era sbagliato, in TeamSystem non esiste»: solo allora il vecchio torna libero).
+ * già salvato, wrongPrevious = 'si' («Il numero di prima non è di questo ordine»: solo allora il vecchio torna libero); reuse =
+ * 'si' («Sì, il DDT … è di questo ordine: usalo qui», revisione del reparto S1: numero rimasto solo fra i numeri usati).
  */
 export function tsIssueAction(fd: Fields, order: Order, state: State): { action: Extract<Action, { type: 'ts.issue' }> } | { error: string } {
   const kind = str(fd, 'kind') === 'FA' ? 'FA' : str(fd, 'kind') === 'DDT' ? 'DDT' : tsIssueKind(state, order);
   const number = str(fd, 'number'); const date = str(fd, 'date');
   if (!number) return { error: 'Scrivi il numero che ti ha dato TeamSystem.' };
   if (!date) return { error: 'Scrivi la data del documento.' };
-  return { action: { type: 'ts.issue', entries: [{ orderIds: sameDocumentOrders(state, order), kind, number, date, ...(str(fd, 'wrongPrevious') === 'si' ? { wrongPrevious: true } : {}) }], source: 'mano' } };
+  return { action: { type: 'ts.issue', entries: [{ orderIds: sameDocumentOrders(state, order), kind, number, date, ...(str(fd, 'wrongPrevious') === 'si' ? { wrongPrevious: true } : {}), ...(str(fd, 'reuse') === 'si' ? { reuse: true } : {}) }], source: 'mano' } };
 }
 
 export type FixKind = 'tsissue' | 'docfix' | 'swaplot' | 'fixlot' | 'custref' | 'epalrese' | 'epaladjust' | 'failed';

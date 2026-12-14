@@ -10,7 +10,7 @@
  * - FailedFields: consegna non riuscita (giro 1): reso in quarantena, EPAL rientrate, promemoria per TeamSystem.
  */
 import { useState, type ReactNode } from 'react';
-import { availableForLot, DOC_KIND_NAMES, docReference, docReplaces, normalizeDocNumber, orderShipments, type DocKind, type EpalBalance, type Order, type Product, type State } from '../lib/domain';
+import { availableForLot, DOC_KIND_NAMES, docReference, docReplaces, docReuseText, docUsedOnlyInIndex, normalizeDocNumber, orderShipments, type DocKind, type EpalBalance, type Order, type Product, type State } from '../lib/domain';
 import { sameDocumentOrders, tsIssueKind } from '../lib/dispatch-input';
 import { shipmentViews } from '../lib/shipments';
 import { altPending, swapReopened } from '../lib/ts-mancanze';
@@ -39,12 +39,25 @@ const lotText = (state: State, lotId: string, product: (id: string) => Product |
 
 /**
  * Un numero, un tipo o un anno diverso sostituisce il documento salvato (docReplaces). Il vecchio torna libero solo con
- * questa casella (collaudo finale e collaudo 3, 14/12): senza, era un documento vero e resta fra i numeri usati.
+ * questa casella (collaudo finale e collaudo 3, 14/12): senza, resta fra i numeri usati. Revisione del reparto (S1): vale
+ * anche per i numeri scambiati fra due uscite, non solo per quelli battuti male.
  */
+export const WRONG_PREVIOUS_LABEL = 'Il numero di prima non è di questo ordine (era sbagliato o è di un’altra uscita)';
 export function WrongPrevious({ previous, checked, onChange }: { previous: string; checked?: boolean; onChange?: (v: boolean) => void }) {
   return <div className="wrong-previous">
-    <label className="check-label"><input type="checkbox" name="wrongPrevious" value="si" {...(onChange ? { checked: Boolean(checked), onChange: e => onChange(e.target.checked) } : {})}/>Il numero era sbagliato, in TeamSystem non esiste</label>
-    <p className="form-help">Spunta solo se {previous} non esiste in TeamSystem: allora torna libero. Altrimenti resta fra i numeri usati e nessun altro ordine può prenderlo.</p>
+    <label className="check-label"><input type="checkbox" name="wrongPrevious" value="si" {...(onChange ? { checked: Boolean(checked), onChange: e => onChange(e.target.checked) } : {})}/>{WRONG_PREVIOUS_LABEL}</label>
+    <p className="form-help">Spunta se {previous} non è di questo ordine: torna libero e l’ordine giusto potrà prenderlo. Se non la spunti resta fra i numeri usati: un altro ordine lo prende solo confermando che è suo.</p>
+  </div>;
+}
+
+/**
+ * Numero rimasto solo fra i numeri usati dopo una correzione (S1, revisione del reparto): la conferma esplicita «Sì, il DDT
+ * … è di questo ordine: usalo qui» (reuse), con dove era. Senza la casella il server rifiuta.
+ */
+export function ReuseNumber({ kind, number, where }: { kind: DocKind; number: string; where: string }) {
+  return <div className="wrong-previous reuse-number">
+    <p className="form-help">{DOC_KIND_NAMES[kind]} {number} è fra i numeri già usati: {where}. Nessun documento del gestionale lo usa adesso.</p>
+    <label className="check-label"><input type="checkbox" name="reuse" value="si"/>{docReuseText(kind, number)}</label>
   </div>;
 }
 
@@ -54,6 +67,8 @@ export function TsIssueFields({ order, state, today }: { order: Order; state: St
   const [number, setNumber] = useState(ts?.number ?? '');
   const [date, setDate] = useState(ts?.date ?? today);
   const others = sameDocumentOrders(state, order).slice(1).map(id => state.orders.find(o => o.id === id)!);
+  // S1: il numero scritto è rimasto solo fra i numeri usati dopo una correzione (non è di questo ordine già).
+  const where = docUsedOnlyInIndex(state, kind, date, number);
   return <>
     <p className="fix-head">{order.customer} · ordine {order.id.slice(0, 8).toUpperCase()} · uscita {order.prepared?.n ?? '—'}{ts ? ` · rif. ${ts.ref}` : ''}</p>
     {ts?.number && ts.date && <p className="notice amber dispatch-note">Già registrato: {docReference({ kind: ts.kind, number: ts.number, date: ts.date })}. Lo stesso numero lo conferma dopo una correzione del pronto; un numero o un tipo diverso lo sostituisce.</p>}
@@ -64,6 +79,7 @@ export function TsIssueFields({ order, state, today }: { order: Order; state: St
     </div>
     <p className="fix-preview" aria-live="polite">{willBe(kind, number, date)}</p>
     {ts?.number && ts.date && docReplaces({ kind: ts.kind, number: ts.number, date: ts.date }, kind, number, date) && <WrongPrevious previous={docReference({ kind: ts.kind, number: ts.number, date: ts.date })}/>}
+    {where && <ReuseNumber key={`${kind}|${number}|${date}`} kind={kind} number={normalizeDocNumber(number)!} where={where}/>}
     {others.length > 0 && <p className="form-help">Vale anche per {others.map(o => `${o.customer} (ordine ${o.id.slice(0, 8).toUpperCase()})`).join(', ')}: stesso documento.</p>}
     <p className="form-help">Scrivilo solo dopo averlo emesso in TeamSystem: è la riserva quando il file non si usa.</p>
   </>;

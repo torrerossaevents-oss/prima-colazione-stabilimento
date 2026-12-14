@@ -2130,7 +2130,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
    for(const o of orders)o.ts={...o.ts!,kind,number,date:day,issuedAt:now,source:action.source,sig:orderTsSig(o)};
    addDocIndex(state,kind,day,number,today);
    if(reused)dropDocWhere(state,docSeriesKey(kind,day),number);
-   // Il numero sostituito torna libero solo se chi scrive conferma «il numero era sbagliato, in TeamSystem non esiste»
+   // Il numero sostituito torna libero solo se chi scrive conferma «il numero di prima non è di questo ordine» (era sbagliato o è di un'altra uscita)
    // (1280 invece di 128; osservatore 14/12) e nessun altro documento lo usa. Altrimenti era un documento vero e resta fra
    // i numeri usati, così il doppione è rifiutato (collaudo finale 14/12).
    const wrong=Boolean(previous&&!confirm&&e.wrongPrevious===true);
@@ -2236,8 +2236,8 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const oldDoc=exit.find(d=>d.doc)?.doc;
   for(const d of exit){d.reference=reference;d.doc={...doc,...(d.doc?.shared?{shared:true as const}:{})};}
   if(order.documentRef===old)order.documentRef=reference;
-  // Come ts.issue (collaudo 3, 14/12): il numero di prima torna libero solo con «Il numero era sbagliato, in TeamSystem non
-  // esiste»; senza, era un documento vero e resta fra i numeri usati.
+  // Come ts.issue (collaudo 3, 14/12): il numero di prima torna libero solo con «Il numero di prima non è di questo ordine»;
+  // senza, resta fra i numeri usati e docWhere dice dov'era (revisione del reparto, S1).
   const before=oldDoc?.number?{kind:oldDoc.kind,number:oldDoc.number,date:oldDoc.date}:undefined;
   const replaced=docReplaces(before,kind,number,day);const wrong=replaced&&action.wrongPrevious===true;
   if(wrong)dropDocIndex(state,before!.kind,before!.date,before!.number);
@@ -2751,7 +2751,7 @@ export function docSeriesKey(kind:DocKind,day:string):string{return `${kind==='D
 /**
  * Il documento scritto (tipo, numero, data) sostituisce quello salvato? Sì se cambia il numero, il tipo o l'anno: è la
  * stessa regola di ts.issue (un altro giorno dello stesso anno è una conferma). Data vuota: contano numero e tipo. Serve per
- * mostrare «Il numero era sbagliato, in TeamSystem non esiste» anche quando cambia solo il tipo (collaudo 3, 14/12).
+ * mostrare «Il numero di prima non è di questo ordine» anche quando cambia solo il tipo (collaudo 3, 14/12).
  */
 export function docReplaces(previous:{kind:DocKind;number:string;date:string}|undefined,kind:DocKind,number:string,day:string):boolean{
  const num=normalizeDocNumber(number);if(!previous||!num)return false;
@@ -2974,6 +2974,8 @@ export function docUsedOnlyInIndex(state:Pick<State,'orders'|'docIndex'|'docWher
  if(!state.docIndex?.[key]?.includes(num)||docHeld(state,key,num))return undefined;
  return state.docWhere?.[`${key}|${num}`];
 }
+/** «Sì, il DDT 128 è di questo ordine: usalo qui» (S1): la conferma, uguale nel messaggio del server e sul pulsante. */
+export function docReuseText(kind:DocKind,number:string):string{const w=docWords(kind);return `Sì, ${w.il} ${w.name} ${number} è di questo ordine: us${w.lo} qui`;}
 /** «il 14/12/2026», «l’11/12/2026»: l'articolo davanti alla data. */
 const onDay=(day:string)=>`${['01','08','11'].includes(day.slice(8,10))?'l’':'il '}${dmy(day)}`;
 /** Dove resta un numero sostituito senza «non è di questo ordine» (S1): per il messaggio di rifiuto. Le più vecchie escono. */
@@ -3011,7 +3013,7 @@ function checkDocNumber(state:State,kind:DocKind,day:string,number:string,opts:{
  const where=state.docWhere?.[`${key}|${number}`];
  if(!where)fail(`${label} è già ${w.registrato}: non è su nessun ordine a portata di mano, quindi è di un ordine archiviato o di un documento sostituito prima. Controlla il numero su TeamSystem.`);
  if(opts.reuse)return where;
- fail(`${label} è fra i numeri già usati: ${where}. Nessun documento del gestionale lo usa adesso.${opts.offerReuse?` Se è davvero di questo ordine, conferma «Sì, ${w.il} ${w.name} ${number} è di questo ordine: us${w.lo} qui».`:' Controlla il numero su TeamSystem.'}`);
+ fail(`${label} è fra i numeri già usati: ${where}. Nessun documento del gestionale lo usa adesso.${opts.offerReuse?` Se è davvero di questo ordine, conferma «${docReuseText(kind,number)}».`:' Controlla il numero su TeamSystem.'}`);
 }
 /** Numero nell'indice dei doppioni (aggiunta idempotente); le chiavi più vecchie dell'anno scorso si tolgono. */
 function addDocIndex(state:State,kind:DocKind,day:string,number:string,today:string):void{
