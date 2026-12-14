@@ -2462,6 +2462,7 @@ body:has(.loads-draftbar) .toast { bottom: 120px; }
 .ts-tag-fix:hover { border-color: var(--warn); background: #fffaf0; }
 .ts-tag-fix:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .ts-auto-cell { font-size: 13px; white-space: nowrap; }
+.ts-cell-controlla { padding: 2px 6px; border-radius: var(--radius-s); background: #eef2f1; color: #000; }
 /* Il codice cliente TeamSystem («Cli»): il primo dato da scrivere, da lì TeamSystem riempie anagrafica, pagamento e listino. */
 .ts-row-key { margin: 2px 0 6px; padding: 12px 14px; border: 1px solid #bfe0d6; border-radius: var(--radius-s); background: var(--primary-soft); }
 .ts-row-key:last-child { border-bottom: 1px solid #bfe0d6; }
@@ -2476,6 +2477,7 @@ body:has(.loads-draftbar) .toast { bottom: 120px; }
 .ts-rows th, .ts-rows td { padding: 8px 10px; }
 .ts-rows .ts-cell { white-space: nowrap; }
 .ts-rows .ts-col-descrizione .ts-cell { min-width: 150px; white-space: normal; }
+.ts-rows .ts-col-prezzo .ts-cell { min-width: 90px; white-space: normal; }
 /* Campi che propone TeamSystem (Data, Peso): solo l'aiuto, niente da scrivere qui. */
 .ts-row-teamsystem .ts-row-help { flex: 1 1 220px; }
 /* Mancanze: ognuna porta dove si sistema; nessuna ferma la copia. */

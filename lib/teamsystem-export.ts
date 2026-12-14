@@ -3,7 +3,10 @@
  * generico per l'amministrazione (uno per uscita e uno per giorno) e i nomi dei file. Il numero e la data del documento
  * li dà TeamSystem: qui non ci sono. Calcolo puro: nessuna libreria, niente orologio.
  */
-import type { BollaDraft, BollaRow } from './bolla.ts';
+import { orderRows, type BollaDraft, type BollaRow } from './bolla.ts';
+import { activeOrder, type LinePrice, type State } from './domain.ts';
+import { carriedOnExits } from './lot-recall.ts';
+import { shipmentViews, type ShipmentView } from './shipments.ts';
 import { TS_SCHEDA } from './ts-scheda-ordine.ts';
 
 /** Voci della scheda. */
@@ -84,6 +87,101 @@ export function copiaTutto(d: BollaDraft): string {
   const head = schedaVoci(d).filter(v => v.value).map(v => `${v.label}: ${v.value}`);
   const rows = d.rows.map((r, i) => `${i + 1}. ${TS_RIGHE_COLONNE.map((col, k) => `${col} ${rowValues(r)[k] || '—'}`).join(' · ')}`);
   return [...head, `Righe (${d.rows.length}):`, ...rows].join('\n');
+}
+
+/* ---------- Prezzo atteso (PR H, pezzo G4, 14/12/2026) ---------- */
+
+/** Da dove viene una parte riportata: solo per l'avviso interno, mai sul documento (fatto fisso 4). */
+export type PrezzoRiporto = { fromOrderId: string; fromCustomerOrderNo?: string; fromDate: string };
+/**
+ * Parte di una riga della bozza con il suo prezzo congelato (price null = prezzo mancante: cliente scritto a mano, articolo
+ * senza prezzo, oppure prezzi tolti al laboratorio). listDate: data del listino da cui viene il prezzo.
+ */
+export type PrezzoParte = { quantity: number; price: LinePrice | null; listDate?: string; riporto?: PrezzoRiporto };
+
+/** Uscita «di adesso» nel conto dei riporti: dopo tutte quelle già registrate. */
+const NOW_EXIT = Number.MAX_SAFE_INTEGER;
+
+/**
+ * Prezzi delle righe di una bozza, una lista di parti per riga (stesso ordine di d.rows). Per ogni ordine della bozza
+ * conta le righe di quest'uscita (le stesse di bollaDrafts) e applica la regola dei riporti (carriedOnExits, come
+ * order.cancel, linePrices e la ricerca): la merce partita copre per prima i riporti, uscita dopo uscita; la parte
+ * riportata ha il prezzo dell'ordine di origine (carried.price), il resto il prezzo dell'ordine. Calcolo puro.
+ */
+export function draftPrices(state: Pick<State, 'orders' | 'lots'>, d: Pick<BollaDraft, 'orderIds' | 'rows'>): PrezzoParte[][] {
+  const lotProduct = new Map(state.lots.map(l => [l.id, l.productId]));
+  const productOf = (lotId: string) => lotProduct.get(lotId);
+  const byLot = new Map<string, PrezzoParte[]>();
+  for (const id of d.orderIds) {
+    const o = state.orders.find(x => x.id === id); if (!o) continue;
+    const sums = new Map<string, number>();
+    for (const l of orderRows(o).lines) if (l.quantity > 0) sums.set(l.lotId, (sums.get(l.lotId) ?? 0) + l.quantity);
+    const views = shipmentViews(o);
+    // Ordine partito: la bozza è la sua ultima uscita, che non va contata due volte.
+    const last = Math.max(0, ...views.map(v => v.n));
+    const before = activeOrder(o) ? views : views.filter(v => v.n !== last);
+    const current: ShipmentView = { n: NOW_EXIT, reference: '', at: '', quantities: [...sums].map(([lotId, quantity]) => ({ lotId, quantity })), corrections: 0, swaps: [] };
+    const carried = carriedOnExits(o, productOf, [...before, current]);
+    for (const [lotId, quantity] of sums) {
+      const productId = productOf(lotId);
+      const own = productId ? o.prices?.[productId] ?? null : null;
+      const ownDate = own ? own.listDate ?? o.priceDate : undefined;
+      const list = byLot.get(lotId) ?? []; byLot.set(lotId, list);
+      let rest = quantity;
+      for (const c of carried.get(`${NOW_EXIT}|${lotId}`) ?? []) {
+        const entry = (o.carried ?? []).find(x => x.carryId === c.carryId);
+        const price = entry?.price ?? own;
+        const listDate = entry?.price ? entry.price.listDate : ownDate;
+        list.push({ quantity: c.quantity, price, ...(price && listDate ? { listDate } : {}), riporto: { fromOrderId: c.fromOrderId, ...(c.fromCustomerOrderNo ? { fromCustomerOrderNo: c.fromCustomerOrderNo } : {}), fromDate: c.fromDate } });
+        rest -= c.quantity;
+      }
+      if (rest > 0) list.push({ quantity: rest, price: own, ...(own && ownDate ? { listDate: ownDate } : {}) });
+    }
+  }
+  return d.rows.map(r => byLot.get(r.lotId) ?? []);
+}
+
+const euro = (v: number) => `${new Intl.NumberFormat('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 3 }).format(v)} €`;
+/** «3,20 €» oppure «4,00 €, sconti di listino 10 + 5 %». Sconti del cliente esclusi: li applica TeamSystem. */
+export function prezzoText(p: LinePrice): string {
+  return `${euro(p.unit)}${p.discounts?.length ? `, sconti di listino ${p.discounts.map(nf).join(' + ')} %` : ''}`;
+}
+/** Due prezzi uguali per il documento: stesso unitario e stessi sconti di listino. */
+export const priceKey = (p: LinePrice | null) => p ? `${p.unit}|${(p.discounts ?? []).join('+')}` : '';
+
+/**
+ * Prezzo atteso di una riga, da leggere accanto a quello che propone TeamSystem: «3,20 €» se tutta la riga ha lo stesso
+ * prezzo; «40 CRT a 3,20 € + 50 CRT a 3,40 €» se ne ha più d'uno (in TeamSystem la riga va divisa); '' se nessuna parte
+ * ha un prezzo (resta «da TeamSystem»).
+ */
+export function rowPriceText(parts: PrezzoParte[], unit: string): string {
+  if (!parts.some(p => p.price)) return '';
+  const groups: { key: string; price: LinePrice | null; quantity: number }[] = [];
+  for (const p of parts) { const key = priceKey(p.price); const g = groups.find(x => x.key === key); if (g) g.quantity += p.quantity; else groups.push({ key, price: p.price, quantity: p.quantity }); }
+  if (groups.length === 1) return prezzoText(groups[0].price!);
+  return groups.map(g => `${nf(g.quantity)} ${unit} ${g.price ? `a ${prezzoText(g.price)}` : 'senza prezzo'}`).join(' + ');
+}
+
+/**
+ * Avviso interno per l'amministrazione, una voce per riporto e articolo di quest'uscita: «Riporto dall'ordine n. 4512
+ * del 14/12: X01 40 CRT, prezzo di origine 3,20 €; verifica lo sconto del cliente in TeamSystem.» Solo a schermo, fuori da
+ * ogni «Copia», dal CSV e dal file: sul documento va solo quello che parte (fatto fisso 4).
+ */
+export function carryPriceNotes(d: Pick<BollaDraft, 'rows'>, prezzi: PrezzoParte[][]): string[] {
+  const merged = new Map<string, { r: BollaRow; part: PrezzoParte; quantity: number }>();
+  d.rows.forEach((r, i) => {
+    for (const part of prezzi[i] ?? []) {
+      if (!part.riporto) continue;
+      const key = `${part.riporto.fromOrderId}|${r.productId}|${priceKey(part.price)}`;
+      const seen = merged.get(key);
+      if (seen) seen.quantity += part.quantity; else merged.set(key, { r, part, quantity: part.quantity });
+    }
+  });
+  return [...merged.values()].map(({ r, part, quantity }) => {
+    const from = part.riporto!;
+    const origin = `dall’ordine ${from.fromCustomerOrderNo ? `n. ${from.fromCustomerOrderNo} ` : ''}del ${from.fromDate.split('-').slice(1).reverse().join('/')}`;
+    return `Riporto ${origin}: ${r.code} ${nf(quantity)} ${r.unit}, ${part.price ? `prezzo di origine ${prezzoText(part.price)}` : 'prezzo di origine non registrato'}; verifica lo sconto del cliente in TeamSystem.`;
+  });
 }
 
 /** Riferimento dell'uscita per il CSV: «ORDINE 90B910BE · USCITA 1 · FOGLIO 7KQ3». */
