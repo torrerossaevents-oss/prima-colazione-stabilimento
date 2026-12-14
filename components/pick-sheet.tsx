@@ -161,25 +161,26 @@ const CELL_CSS = `
 .pick-print .cf-ok .pick-box { width: 8mm; height: 8mm; }
 .pick-print .cell-foot { margin-top: 2mm; gap: 1.5mm; overflow: hidden; }
 .pick-print .cf-pallets { border: 0.8mm solid #000; padding: 1mm 2mm; }
-.pick-print .cf-pallets-title { margin: 0; font-size: 12pt; line-height: 1.2; display: flex; flex-wrap: wrap; gap: 0 4mm; }
-.pick-print .cf-pallet { display: grid; grid-template-columns: 30mm minmax(0, 1fr) auto 40mm; align-items: center; gap: 2mm; border-top: 0.4mm solid #000; font-size: 13pt; }
+.pick-print .cf-pallets-title { margin: 0 0 0.5mm; font-size: 12pt; line-height: 1.2; display: flex; flex-wrap: wrap; gap: 0 4mm; }
+.pick-print .cf-pallet { display: grid; grid-template-columns: 24mm minmax(0, 1fr) auto 34mm; align-items: center; gap: 3mm; border-top: 0.4mm solid #000; font-size: 13pt; }
 .pick-print .cf-pallet-n { display: flex; align-items: flex-end; white-space: nowrap; }
 .pick-print .cf-pallet-n .pick-line { min-width: 8mm; margin: 0 0 0 2mm; }
 .pick-print .cf-pallet-text { font-size: 11pt; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.pick-print .cf-kinds { display: flex; gap: 3mm; }
+.pick-print .cf-kinds { display: flex; gap: 2.5mm; }
 .pick-print .cf-kinds .pick-check { gap: 1mm; font-size: 13pt; }
 .pick-print .cf-pallet-rows { display: flex; align-items: flex-end; }
 .pick-print .cf-line { margin: 0; font-size: 14pt; display: flex; align-items: center; gap: 2mm; }
 .pick-print .cf-line .cf-box { width: 26mm; height: 10mm; margin-right: 6mm; }
 .pick-print .cf-line .pick-line { align-self: flex-end; margin-bottom: 1.5mm; }
+.pick-print .pick-r { display: block; }
 `;
 
 function CellRow({ row, index, showArea }: { row: PickRow; index: number; showArea: boolean }) {
   const l = cellRowLayout(row, showArea);
   return <div className={'cell-row' + (row.expired ? ' expired' : '')} style={{ height: `${CELL_ROW_MM}mm` }}>
     <span className="cf-r">{sheetRowLabel(index)}</span>
-    <span className="cell-cell"><span className="cell-big cell-code" style={{ fontSize: `${l.code.pt}pt` }}>{row.code}</span><span className="cell-small">{l.codeSub}</span></span>
-    <span className="cell-cell"><span className="cell-big cell-lot" style={{ fontSize: `${l.lot.pt}pt` }}>{row.lot}</span><span className="cell-small">{l.lotSub}</span></span>
+    <span className="cell-cell"><span className="cell-big cell-code" style={{ fontSize: `${l.code.pt}pt` }}>{row.code}</span><span className="cell-small" style={{ fontSize: `${l.codeSubPt}pt` }}>{l.codeSub}</span></span>
+    <span className="cell-cell"><span className="cell-big cell-lot" style={{ fontSize: `${l.lot.pt}pt` }}>{row.lot}</span><span className="cell-small" style={{ fontSize: `${l.lotSubPt}pt` }}>{l.lotSub}</span></span>
     {row.expired
       ? <span className="cell-expired">{CELL_EXPIRED_TEXT}</span>
       : <>

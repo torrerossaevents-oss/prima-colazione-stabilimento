@@ -84,10 +84,10 @@ test('pagine della COPIA CELLA: righe da 16 mm, il fondo con pedane e firma sta 
   assert.equal(CELL_ROW_MM, 16);
   assert.deepEqual(cellRowsPerPage(0, 2), { perPage: 13, lastPage: 8 });
   assert.deepEqual(cellRowsPerPage(0, CELL_PALLET_LINES_MAX), { perPage: 13, lastPage: 6 });
-  assert.deepEqual(cellRowsPerPage(2, 2), { perPage: 12, lastPage: 8 });
+  assert.deepEqual(cellRowsPerPage(2, 2), { perPage: 12, lastPage: 7 });
   for (const extra of [0, 1, 2]) for (let lines = 2; lines <= CELL_PALLET_LINES_MAX; lines++) {
     const { perPage, lastPage } = cellRowsPerPage(extra, lines);
-    const room = CELL_ROWS_MM - extra * 6;
+    const room = CELL_ROWS_MM - extra * 7;
     assert.ok(perPage * CELL_ROW_MM <= room && lastPage * CELL_ROW_MM + cellFootMm(lines) <= room, `${extra} righe in testa, ${lines} pedane`);
   }
   assert.deepEqual([1, 8, 9, 13, 30].map(n => cellPages(n).map(p => p.length)), [[1], [8], [8, 1], [12, 1], [13, 13, 4]]);

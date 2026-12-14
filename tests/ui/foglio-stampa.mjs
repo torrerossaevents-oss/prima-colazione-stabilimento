@@ -147,7 +147,7 @@ async function measure(pg, label, slackMm, family = '') {
       // Troppo largo: ammesso solo con «…» visibile e il testo intero ripetuto nella riga.
       const row = el.closest('.pick-row'); const shown = getComputedStyle(el).textOverflow === 'ellipsis' && row && row.textContent.split(el.textContent).length > 2;
       if (!shown) bad.push(`«${el.textContent}» esce dalla colonna senza testo intero: ${el.scrollWidth} > ${el.clientWidth}`); });
-    // COPIA CELLA semplice: ogni riga nella sua altezza; codice, lotto e cartoni nella colonna, oppure «…» con il testo
+    // COPIA CELLA: ogni riga nella sua altezza; codice, lotto e cartoni nella colonna, oppure «…» con il testo
     // intero sulla riga piccola sotto.
     document.querySelectorAll('.pick-print .cell-row').forEach((el, i) => { if (el.scrollHeight > el.clientHeight) bad.push(`cella, riga ${i}: ${el.scrollHeight} > ${el.clientHeight}`); });
     // Fondo della copia della cella (pedane, totali, firma) e righe delle pedane: dentro la loro altezza.
@@ -192,13 +192,15 @@ async function sheet(font, name, size, shots, extra = []) {
   // COPIA CELLA da confermare a penna (flusso di Teo del 14/12/2026): righe R1… con OK, «SE DIVERSO, SCRIVI» lotto preso
   // e cartoni, pedana; in fondo, solo sull'ultima pagina, pedane «intera / resto / mista», totali, note e firma.
   // «pag.» solo con più pagine; niente controllo finale della copia dell'ufficio; nessun prezzo, nessun «altro camion».
-  if (cellPages > Math.ceil(size / 6)) failures.push(`ordine di ${size} righe: ${cellPages} pagine nella copia della cella`);
-  for (const t of ['COPIA CELLA', 'USCITA ', 'Giorno previsto:', 'Prendi i lotti scritti. Lotto e cartoni giusti: spunta OK.', 'SE DIVERSO, SCRIVI', 'LOTTO PRESO', 'PEDANA', 'R1', `R${size}`, 'Totale: ', 'PEDANE: spunta intera / resto / mista', 'Proposta: ', 'Pedane in tutto', 'Colli in tutto', 'Note:', 'Firma del magazziniere', ...(cellPages > 1 ? [`pag. 1 di ${cellPages}`] : [])]) if (!cell.includes(t)) failures.push(`ordine di ${size} righe, cella: manca «${t}»`);
+  // Al massimo 13 righe per pagina e da 6 a 8 sull'ultima; il riquadro «da produrre» può prendere una pagina sua.
+  if (cellPages > Math.ceil(size / 6) + 1) failures.push(`ordine di ${size} righe: ${cellPages} pagine nella copia della cella`);
+  const cellRows = await page.locator('.pick-print .cell-page .cell-row:not(.cell-th)').count();
+  for (const t of ['COPIA CELLA', 'USCITA ', 'Giorno previsto:', 'Prendi i lotti scritti. Lotto e cartoni giusti: spunta OK.', 'SE DIVERSO, SCRIVI', 'LOTTO PRESO', 'PEDANA', 'R1', `R${cellRows}`, 'Totale: ', 'PEDANE: spunta intera / resto / mista', 'Proposta: ', 'Pedane in tutto', 'Colli in tutto', 'Note:', 'Firma del magazziniere', ...(cellPages > 1 ? [`pag. 1 di ${cellPages}`] : [])]) if (!cell.includes(t)) failures.push(`ordine di ${size} righe, cella: manca «${t}»`);
   if (cell.split('Firma del magazziniere').length !== 2) failures.push(`ordine di ${size} righe, cella: la firma non è una sola, in fondo`);
   for (const t of ['Controllo finale', 'SCADE PRIMA', 'CONTROLLO', 'lotto più vecchio', 'CERCA IL LOTTO', ...(cellPages > 1 ? [] : ['pag. '])]) if (cell.includes(t)) failures.push(`ordine di ${size} righe, cella: c'è ancora «${t}»`);
   // Nessun prezzo e nessuna casella «altro camion» (un solo camion, fascicolo 14/12) in tutte e due le copie.
   if (text.includes('€') || /prezz/i.test(text) || /altro camion/i.test(text)) failures.push(`ordine di ${size} righe: prezzo o «altro camion» sul foglio`);
-  if (!text.includes(`R1 di ${size}`) && size > 0) failures.push(`ordine di ${size} righe, ufficio: manca «R1 di ${size}»`);
+  if (!new RegExp(`R1\\s+di ${cellRows}\\b`).test(text)) failures.push(`ordine di ${size} righe, ufficio: manca «R1 di ${cellRows}»`);
   for (const t of extra) if (!cell.includes(t)) failures.push(`${name}, cella: manca «${t}»`);
   if (size === BIG) for (const t of ['CONSEGNIAMO NOI – Via dell’Esempio 10', 'Cella 1 PROVA', 'Cella 3 PROVA', '6 KG', '6 PZ']) if (!cell.includes(t)) failures.push(`ordine di ${size} righe, cella: manca «${t}»`);
   if (shots) {

@@ -469,10 +469,10 @@ export function pickRowLayout(row: PickRow, office: boolean): RowLayout {
 /** Altezza di una riga della copia della cella (mm): codice e lotto a 22 pt e caselle alte 9 mm per la penna. */
 export const CELL_ROW_MM = 16;
 /** Spazio della pagina (277 mm) per le righe: meno la testa, la frase fissa, l'intestazione delle colonne e 5 mm liberi. */
-export const CELL_TOP_MM = 53;
+export const CELL_TOP_MM = 60;
 export const CELL_ROWS_MM = 277 - CELL_TOP_MM - 5;
-/** Ogni riga in più della testa («PARTE SOLO QUESTO», «RESIDUO») toglie 6 mm alle righe. */
-export const CELL_HEAD_EXTRA_MM = 6;
+/** Ogni riga in più della testa («PARTE SOLO QUESTO», «RESIDUO») toglie 7 mm alle righe. */
+export const CELL_HEAD_EXTRA_MM = 7;
 /** Righe per pagina senza righe in più nella testa: 13. */
 export const CELL_ROWS_PER_PAGE = Math.floor(CELL_ROWS_MM / CELL_ROW_MM);
 /** Righe delle pedane in fondo: al massimo 5 proposte più una vuota. */
@@ -534,7 +534,14 @@ export type CellRowLayout = {
   lotSub: string;
   /** Riga piccola sotto i cartoni: i cartoni interi se non entrano. */
   cartonsSub: string;
+  /** Carattere (pt) delle righe piccole: 11, oppure meno (fino a 8) quando portano un codice o un lotto intero troppo lungo. */
+  codeSubPt: number; lotSubPt: number;
 };
+/** Righe piccole della copia della cella: 11 pt; un testo intero lungo scende fino a 8 pt per stare nella colonna. */
+export const CELL_SMALL_PT = 11;
+export function cellSmallPt(text: string, widthMm: number): number {
+  return Math.max(8, Math.min(CELL_SMALL_PT, Math.floor(widthMm / (Math.max(0.5, smallEm(text)) * MM_PER_PT))));
+}
 /** Cosa va in una riga della copia della cella. Con «…» nella colonna grande il testo intero è sulla riga piccola sotto. */
 export function cellRowLayout(row: PickRow, showArea = false): CellRowLayout {
   const code = fitText(row.code, CELL_COL.code, CELL_BIG_PT);
@@ -543,7 +550,9 @@ export function cellRowLayout(row: PickRow, showArea = false): CellRowLayout {
   const cartonsFit = fitText(cartons, CELL_COL.qty, CELL_BIG_PT);
   const name = [showArea ? row.area : '', row.title ?? row.name].filter(Boolean).join(' · ');
   const codeSub = !code.fits ? row.code : lot.fits ? name : cellExpiryText(row);
-  return { code, lot, cartons, cartonsFit, codeSub, lotSub: lot.fits ? cellExpiryText(row) : row.lot, cartonsSub: cartonsFit.fits ? '' : cartons };
+  const lotSub = lot.fits ? cellExpiryText(row) : row.lot;
+  return { code, lot, cartons, cartonsFit, codeSub, lotSub, cartonsSub: cartonsFit.fits ? '' : cartons,
+    codeSubPt: code.fits ? CELL_SMALL_PT : cellSmallPt(codeSub, CELL_COL.code), lotSubPt: lot.fits ? CELL_SMALL_PT : cellSmallPt(lotSub, CELL_COL.lot) };
 }
 
 /** Parole delle pedane sul foglio e a video (architetto v3): nei dati resta 'strati', sulla carta «resto». */
