@@ -181,7 +181,7 @@ Decisione di Teo dell'11/12/2026: «il DDT deve passare tutti i dati a teamsyste
 - **Fine giornata:** cinque elenchi (`EVENING_LISTS` in `lib/ts-flow.ts`): documenti emessi non partiti, partenze senza documento, passati senza numero, partenze diverse dal documento, partenze col riferimento libero mentre c'era un documento emesso.
 - **Correzione:** `ts.issue` per riferimento controlla che tutti gli ordini del documento siano ancora pronti, come `ts.send`.
 - **CSV** (`lib/teamsystem-export.ts`): «;», CRLF, UTF-8 con BOM; colonne della mappa 05 (la seconda si chiama `rif_uscita`), poi porto, vettore, data del trasporto, ordine del cliente e `rif_gestionale` per ultima. Numero e data vuoti: li dà TeamSystem.
-- **Prove:** `tests/teamsystem-bolseq.test.ts`, `tests/ts-price.test.ts` (prezzo, G4), `tests/teamsystem-export.test.ts`, `tests/ts-flow.test.ts`, `tests/carichi-teamsystem.test.ts`, `tests/ui/carichi-teamsystem.mjs`.
+- **Prove:** `tests/teamsystem-bolseq.test.ts`, `tests/ts-price.test.ts` e `tests/ui/prezzo-ts.mjs` (prezzo, G4), `tests/teamsystem-export.test.ts`, `tests/ts-flow.test.ts`, `tests/carichi-teamsystem.test.ts`, `tests/ui/carichi-teamsystem.mjs`.
 
 ### 9. Schermata Carichi
 Il posto dove l'ufficio prepara il giro di domani e il magazzino vede cosa caricare oggi.
