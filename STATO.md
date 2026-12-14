@@ -979,7 +979,7 @@ Ramo `ufficio/flusso-B` (da `ufficio/flusso-A-conferma` con il foglio F2 unito);
 
 ## Flusso completo, pezzo F4: pedane confermate a versioni, mezzo proposto (14/12/2026)
 Ramo `ufficio/flusso-B`, sopra F3; non pubblicato. Dettagli in `docs/CARICHI.md`, «Pedane confermate a versioni e mezzo proposto».
-- **Dominio:** `order.prepare` con `load` crea la versione 1 delle pedane (`prepared.loads`, somme per lotto = cartoni pronti); nuova azione `order.palletsFix` (solo amministrazione) che aggiunge v+1 prima o dopo la partenza; nello stato v1 e ultime 4, la v21 si rifiuta. Mezzo proposto con `proposedVehicle` (solo «consegniamo noi», piano attivo o unico mezzo attivo, ATP valido).
+- **Dominio:** `order.prepare` con `load` crea la versione 1 delle pedane (`prepared.loads`, somme per lotto = cartoni pronti); nuova azione `order.palletsFix` (solo amministrazione) che aggiunge v+1 prima o dopo la partenza; nello stato v1 e ultime 4, la v21 si rifiuta. Mezzo proposto con `proposedVehicle` (solo «consegniamo noi», piano attivo o unico mezzo attivo con l'ATP valido; collaudo A+B: un vecchio mezzo attivo con l'ATP scaduto non toglie la proposta, prova in `tests/pallets-confirm.test.ts`). La finestra di partenza propone pedane, EPAL, mezzo e autista confermati al carico e avvisa se diversi (`confirmedLoadWarning`, `tests/dispatch-input.test.ts`).
 - **Interfaccia:** nessuna in questo pezzo (la fa F5). Le pagine di prima non mandano `load` e funzionano come prima.
 - **Prove:** `tests/pallets-confirm.test.ts` (casi 7, 8, 11, 11b, 11c, 12, C2 con v6 e v21, permessi, archivio, forma; prova a caso da 360 pronti con seme 20261214: 212 accettati e 148 rifiutati, con catene di correzioni fino alla v21).
 

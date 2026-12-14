@@ -9,12 +9,14 @@
  *   pedane» (flusso completo, F5b): proposta prima del salvataggio e somme controllate con le parole del dominio.
  * Le regole restano nel dominio: qui si raccolgono i campi e si danno gli stessi testi del server.
  */
-import { atpStatus, customerRefText, DOC_KIND_NAMES, docReference, docSeriesKey, LOAD_PALLET_KINDS, LOAD_VERSION_MAX, nextShipmentNumber, openOrderLines, orderShipments, type Action, type DocKind, type LoadConfirm, type LoadPallet, type Order, type OrderDocument, type State } from './domain.ts';
+import { atpStatus, customerRefText, DOC_KIND_NAMES, LOAD_PALLET_KIND_NAMES, vehicleProposal, docReference, docSeriesKey, LOAD_PALLET_KINDS, LOAD_VERSION_MAX, nextShipmentNumber, openOrderLines, orderShipments, type Action, type DocKind, type LoadConfirm, type LoadPallet, type Order, type OrderDocument, type State } from './domain.ts';
 import { defaultKind, tsState, type TsState } from './ts-flow.ts';
 import { itemsOfOrder, shipmentPalletPlan } from './pallet-config.ts';
 import { palletSummaryText } from './pallet-plan.ts';
 import { palletSums, swapInPallets } from './pallet-swap.ts';
 import type { LoadPalletDraft, LoadSum } from './load-confirm.ts';
+/** Avviso «pedane o mezzo diversi da quelli confermati al carico»: lo stesso testo del server (collaudo A+B, difetto 1). */
+export { confirmedLoadWarning } from './domain.ts';
 
 /** Il FormData della finestra (o un suo sostituto nelle prove). */
 export type Fields = { get(name: string): unknown };
@@ -55,6 +57,11 @@ export type DispatchPrefill = {
   epalOut: number;
   vehicleId?: string;
   driver?: string;
+  /**
+   * Pedane e mezzo confermati al carico (ultima versione di prepared.loads, collaudo A+B difetto 1): la finestra li propone
+   * e avvisa se si scrivono diversi. Assente = pronto senza pedane confermate (pagine di prima).
+   */
+  confirmed?: { pallets: number; vehicleId?: string; v: number };
   /** «fermata 1 di 3», vuoto senza fermata. */
   stopText: string;
   /** «Market Bianchi · consegniamo noi · Furgone 1 · fermata 1 di 3». */
@@ -88,8 +95,16 @@ export function knownDrivers(state: State): string[] {
   return [...new Set(seen.sort((a, b) => b.at.localeCompare(a.at)).map(x => x.driver))].slice(0, 30);
 }
 
+/** «2 pedane (1 intera + 1 mista) · confermate al carico (v1)». */
+function confirmedPalletsText(load: LoadConfirm): string {
+  const kinds = new Map<string, number>(); for (const p of load.pallets) kinds.set(LOAD_PALLET_KIND_NAMES[p.k], (kinds.get(LOAD_PALLET_KIND_NAMES[p.k]) ?? 0) + 1);
+  const plural: Record<string, string> = { intera: 'intere', resto: 'resti', mista: 'miste' };
+  const parts = [...kinds].map(([k, c]) => `${c} ${c === 1 ? k : plural[k] ?? k}`).join(' + ');
+  const c = load.pallets.length;
+  return `${n(c)} ${c === 1 ? 'pedana' : 'pedane'} (${parts}) · confermate al carico (v${load.v})`;
+}
+
 export function dispatchPrefill(state: State, order: Order, today: string): DispatchPrefill {
-  void today;
   const ts = order.ts; const st = tsState(order);
   const nextN = nextShipmentNumber(order);
   let doc: IssuedDoc | undefined; let blocked: DispatchPrefill['blocked'];
@@ -99,14 +114,19 @@ export function dispatchPrefill(state: State, order: Order, today: string): Disp
   // Stesso documento già partito con un altro ordine (stesso riferimento PC): pedane, EPAL e mezzo sono lì.
   const key = doc ? docSeriesKey(doc.kind, doc.date) : '';
   const sharedWith = doc ? (ts!.orders ?? []).find(id => state.orders.some(o => o.id === id && o.documents.some(d => d.doc?.number === doc!.number && docSeriesKey(d.doc.kind, d.doc.date) === key))) : undefined;
-  const pallets = exitPallets(state, order);
-  const count = order.prepared?.pallets ?? pallets.count;
-  const counted = order.prepared?.pallets;
+  // Pedane e mezzo confermati al carico (ultima versione): valgono loro, prima del piano e del configuratore.
+  const last = order.prepared?.loads?.at(-1);
+  const confirmed = last ? { pallets: last.pallets.length, ...(last.vehicleId ? { vehicleId: last.vehicleId } : {}), v: last.v } : undefined;
+  const pallets = last ? { count: last.pallets.length, text: confirmedPalletsText(last) } : exitPallets(state, order);
+  const count = last ? last.pallets.length : order.prepared?.pallets ?? pallets.count;
+  const counted = last ? undefined : order.prepared?.pallets;
   const palletCountText = counted !== undefined && counted !== pallets.count ? `al pronto ne avete ${counted === 1 ? 'contata' : 'contate'} ${n(counted)}` : undefined;
-  const vehicle = order.delivery !== 'ritira' && order.plan?.vehicleId ? (state.vehicles ?? []).find(v => v.id === order.plan!.vehicleId && v.active) : undefined;
+  // Mezzo: quello confermato al carico, poi quello del piano, poi la proposta (un solo camion con l'ATP valido).
+  const activeVehicle = (id: string | undefined) => id ? (state.vehicles ?? []).find(v => v.id === id && v.active) : undefined;
+  const vehicle = order.delivery === 'ritira' ? undefined : activeVehicle(last?.vehicleId) ?? activeVehicle(order.plan?.vehicleId) ?? activeVehicle(vehicleProposal(state, order, today).vehicleId);
   // Fermata: posizione nel giro di quel mezzo quel giorno (fermate diverse degli ordini aperti).
   let stopText = '';
-  if (vehicle && order.plan?.stop !== undefined) {
+  if (vehicle && vehicle.id === order.plan?.vehicleId && order.plan?.stop !== undefined) {
     const stops = new Set(state.orders.filter(o => o.status !== 'cancelled' && o.status !== 'dispatched' && o.plan?.day === order.plan!.day && o.plan.vehicleId === vehicle.id && o.plan.stop !== undefined).map(o => o.plan!.stop));
     stopText = `fermata ${order.plan.stop} di ${Math.max(stops.size, order.plan.stop)}`;
   }
@@ -115,8 +135,9 @@ export function dispatchPrefill(state: State, order: Order, today: string): Disp
   const exits = [...new Map(orderShipments(order).map(sh => [sh.n, { n: sh.n, reference: sh.reference }])).values()];
   return {
     ...(doc ? { doc, reference: docReference(doc) } : {}), tsState: st, ...(blocked ? { blocked } : {}), ...(sharedWith ? { sharedWith } : {}),
-    pallets: count, palletText: pallets.text, ...(palletCountText ? { palletCountText } : {}), epalOut: count,
-    ...(vehicle ? { vehicleId: vehicle.id } : {}), ...(vehicle && lastDriver(state, vehicle.id) ? { driver: lastDriver(state, vehicle.id) } : {}),
+    pallets: count, palletText: pallets.text, ...(palletCountText ? { palletCountText } : {}), epalOut: last?.epalOut ?? count,
+    ...(vehicle ? { vehicleId: vehicle.id } : {}), ...(last?.driver ? { driver: last.driver } : vehicle && lastDriver(state, vehicle.id) ? { driver: lastDriver(state, vehicle.id) } : {}),
+    ...(confirmed ? { confirmed } : {}),
     stopText, headText: [order.customer, how, ...where].join(' · '), exits, nextN,
     correctionFirst: exits.length > 0 && Boolean(order.prepared?.lines.some(l => l.reason === 'correzione')),
   };

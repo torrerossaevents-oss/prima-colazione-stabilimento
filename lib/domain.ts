@@ -1766,6 +1766,9 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const loadIn=auto?(docRes.sharedWith?undefined:auto.load):action.load;const noLoad=loadIn===undefined||loadIn===null;
   if(noLoad&&!legacy&&order.delivery==='noi'&&!same&&!docRes.sharedWith)fail('Scegli il mezzo che parte.','vehicle-missing');
   const load=!noLoad?dispatchLoad(state,order,loadIn,docRes,same?n:undefined,today):undefined;
+  // Collaudo A+B (difetto 1): partenza a mano con pedane o mezzo diversi da quelli confermati al carico = avviso nello storico.
+  const confirmedLoad=prepared?.loads?.at(-1);
+  const loadWarn=!auto&&load&&confirmedLoad?confirmedLoadWarning(state,{pallets:confirmedLoad.pallets.length,...(confirmedLoad.vehicleId?{vehicleId:confirmedLoad.vehicleId}:{})},load.pallets,load.vehicleId):'';
   order.status=partial?'partial':'dispatched';if(!partial)order.closedAt=now;order.documentRef=reference;
   order.documents.push({reference,at:now,quantities,...(note?{note}:{}),...(autoNote&&note?{autoNote:true}:{}),n,...(prepared?{prepared:{...prepared,n}}:{}),...(docRes.doc?{doc:docRes.doc}:{}),...(load?{load}:{}),...(docRes.ts?{tsRef:docRes.ts.ref}:{})});delete order.prepared;
   const carichi=dispatchEffects(state,order,docRes,load,quantities,today);
@@ -1780,7 +1783,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
     if(diff.length)addFix('partito-diverso',`Partito diverso ${docRes.doc.kind==='DDT'?'dal':'dalla'} ${docName} (${diff.join('; ')}): correggi il documento in TeamSystem.`,order);
    }
   }
-  return `Ordine ${order.customer}: uscita ${n}${same?` (correzione dell’uscita ${n})`:''} ${partial?'parziale':'completa'}, documento ${reference}. Giacenza aggiornata una sola volta.${note?` Motivo: ${note}.`:''}${carichi}`;
+  return `Ordine ${order.customer}: uscita ${n}${same?` (correzione dell’uscita ${n})`:''} ${partial?'parziale':'completa'}, documento ${reference}. Giacenza aggiornata una sola volta.${note?` Motivo: ${note}.`:''}${carichi}${loadWarn?` ${loadWarn}`:''}`;
  };
  if(action.type==='production.deviceClose'&&!context.device)fail('Chiusura da dispositivo consentita solo al ponte autenticato.');
  if(context.device&&action.type!=='production.deviceClose')fail('Il dispositivo può registrare soltanto la chiusura della lavorazione.');
@@ -3617,6 +3620,17 @@ function unloadLoad(o:Order):DispatchLoadInput|undefined{
  return {pallets:last.pallets.length,epalOut:last.epalOut??0,epalIn:0,...(last.vehicleId?{vehicleId:last.vehicleId}:{}),...(last.driver?{driver:last.driver}:{})};
 }
 /**
+ * Partenza a mano con pedane o mezzo diversi da quelli confermati al carico (collaudo A+B, difetto 1): non si rifiuta (il
+ * foglio vince), ma lo storico e la finestra lo dicono con lo stesso testo. Vuoto = uguali o niente di confermato.
+ */
+export function confirmedLoadWarning(state:Pick<State,'vehicles'>,confirmed:{pallets:number;vehicleId?:string}|undefined,pallets:number|null|undefined,vehicleId:string|undefined):string{
+ if(!confirmed)return '';
+ const parts:string[]=[];const it=(v:number)=>new Intl.NumberFormat('it-IT').format(v);
+ if(pallets!==null&&pallets!==undefined&&pallets!==confirmed.pallets)parts.push(`partono ${it(pallets)} ${pallets===1?'pedana':'pedane'}, al carico ne sono state confermate ${it(confirmed.pallets)}`);
+ if(confirmed.vehicleId&&vehicleId&&vehicleId!==confirmed.vehicleId){const name=(id:string)=>(state.vehicles??[]).find(v=>v.id===id)?.name??'un altro mezzo';parts.push(`parte il ${name(vehicleId)}, al carico era confermato il ${name(confirmed.vehicleId)}`);}
+ return parts.length?`Attenzione: ${parts.join('; ')}. Se il foglio dice così, correggi le pedane (Altro › Correggi le pedane).`:'';
+}
+/**
  * Carico della partenza (pedane, EPAL, mezzo, autista), solo sulla prima registrazione del documento. Le chiavi della
  * temperatura si ignorano (Teo, 11/12/2026: «la temperatura da inserire la puoi togliere»). ATP scaduto con «consegniamo
  * noi»: rifiutata. Giorno e fermata dal piano di carico.
@@ -3650,20 +3664,23 @@ function dispatchLoad(state:State,order:Order,input:unknown,docRes:DispatchDoc,c
 }
 /**
  * Mezzo proposto per la conferma del carico (F4, R2 della v4 e correzioni v4.1 punto 1): solo con «consegniamo noi»; il mezzo
- * del piano se è attivo, altrimenti l'unico mezzo attivo, se ce n'è uno solo; mai dal carico di un'uscita passata. Un mezzo
- * con l'ATP scaduto o senza scadenza non si propone: torna l'avviso da mostrare (caso 11c). Pura; day = oggi a Roma.
+ * del piano se è attivo, altrimenti l'unico mezzo attivo con l'ATP valido, se ce n'è uno solo (fatto fisso «un solo camion»:
+ * un vecchio mezzo lasciato attivo con l'ATP scaduto non toglie la proposta, collaudo A+B prova 9); mai dal carico di
+ * un'uscita passata. Un mezzo con l'ATP scaduto o senza scadenza non si propone: torna l'avviso da mostrare (caso 11c).
+ * why: 'piano' = dal piano di carico, 'unico' = l'unico utilizzabile. Pura; day = oggi a Roma.
  */
-export type VehicleProposal={vehicleId?:string;warning?:string};
+export type VehicleProposal={vehicleId?:string;warning?:string;why?:'piano'|'unico'};
 export function vehicleProposal(state:Pick<State,'vehicles'>,order:Pick<Order,'delivery'|'plan'>,day:string=todayRome()):VehicleProposal{
  if(order.delivery!=='noi')return {};
  const active=(state.vehicles??[]).filter(v=>v.active);
+ const atpWarning=(v:Vehicle):string|undefined=>{const atp=atpStatus(v,day);return atp==='expired'?`ATP del ${v.name} scaduto il ${dmy(atpExpiryDay(v.atpExpiry!))}: nessun mezzo proposto.`:atp==='missing'?`Manca la scadenza dell’ATP del ${v.name}: nessun mezzo proposto.`:undefined;};
  const planned=order.plan?.vehicleId?active.find(v=>v.id===order.plan!.vehicleId):undefined;
- const pick=planned??(active.length===1?active[0]:undefined);
- if(!pick)return {};
- const atp=atpStatus(pick,day);
- if(atp==='expired')return {warning:`ATP del ${pick.name} scaduto il ${dmy(atpExpiryDay(pick.atpExpiry!))}: nessun mezzo proposto.`};
- if(atp==='missing')return {warning:`Manca la scadenza dell’ATP del ${pick.name}: nessun mezzo proposto.`};
- return {vehicleId:pick.id};
+ if(planned){const warning=atpWarning(planned);return warning?{warning}:{vehicleId:planned.id,why:'piano'};}
+ const usable=active.filter(v=>!atpWarning(v));
+ if(usable.length===1)return {vehicleId:usable[0].id,why:'unico'};
+ if(usable.length)return {};
+ if(active.length===1)return {warning:atpWarning(active[0])!};
+ return active.length?{warning:'Nessun mezzo attivo ha l’ATP valido: nessun mezzo proposto.'}:{};
 }
 /** Id del mezzo proposto (vehicleProposal), oppure undefined. La stessa funzione la usa il server quando load.vehicleId manca. */
 export function proposedVehicle(state:Pick<State,'vehicles'>,order:Pick<Order,'delivery'|'plan'>,day:string=todayRome()):string|undefined{return vehicleProposal(state,order,day).vehicleId;}
