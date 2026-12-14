@@ -132,7 +132,7 @@ Campo nuovo in cima alla risposta, **fuori** da `activeSession`:
 
 | Campo | Tipo | Significato |
 | --- | --- | --- |
-| `labelStop` | `null`, oppure `{ id: stringa, sessionId: stringa, at: ora del server, notAfter: ora del server, cancelled: sì/no }` | L'ultimo stop della linea in ordine di tempo (`lineLabelStop` in `lib/domain.ts`), cercato fra TUTTE le lavorazioni da contapezzi della linea, aperte o chiuse. `null` se non c'è o se è più vecchio di 7 giorni |
+| `labelStop` | `null`, oppure `{ id: stringa, sessionId: stringa, at: ora del server, notAfter: ora del server, cancelled: sì/no, next: null oppure { sessionId: stringa, source: 'manual' o 'device' } }` | L'ultimo stop della linea in ordine di tempo (`lineLabelStop` in `lib/domain.ts`), cercato fra TUTTE le lavorazioni da contapezzi della linea, aperte o chiuse. `null` se non c'è o se è più vecchio di 7 giorni |
 
 Regole:
 - resta nella `GET` anche dopo CHIUDI (`activeSession` `null`) e anche con la lavorazione dopo (B) già attiva: se CHIUDI e
@@ -141,6 +141,11 @@ Regole:
   c'è al massimo uno stop aperto alla volta (vedi `production.labelLast`), quindi uno stop annullato non nasconde mai uno
   stop più vecchio ancora aperto;
 - `id` = `<sessionId>:u<n>`, con un contatore proprio della lavorazione; `notAfter` = `at` + 2 minuti.
+- `next` = la prima lavorazione della linea avviata dopo quella dello stop, con il suo conteggio. Serve per le lavorazioni
+  manuali, che la `GET` non mette in `activeSession`: con `next.source` `manual` il ponte porta lo stop a `ferma-a-mano`
+  (`senza-invio`), senza `~PS`. Una lavorazione dopo da contapezzi il ponte la vede già in `activeSession`: se la sua
+  etichetta non ha un invio (`label.job` `null`: stampa automatica spenta o modello non stampabile) lo stop va
+  `ferma-a-mano` (`senza-invio`) alla prima lettura.
 
 **Regola «stop di A e lavorazione B attiva nella stessa lettura».** Se nella stessa `GET` il ponte trova uno stop non
 annullato e non ancora eseguito di A e `activeSession` è un'altra lavorazione (B):

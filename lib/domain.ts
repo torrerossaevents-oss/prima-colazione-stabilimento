@@ -247,7 +247,11 @@ export const LABEL_STOP_WINDOW_MS=7*24*60*60_000;
  */
 export const BRIDGE_LABEL_STOP_MAX_AGE_MS=75_000;
 /** L'ultimo stop della linea, come lo legge il ponte nella GET (campo labelStop). */
-export type LineLabelStop={id:string;sessionId:string;at:string;notAfter:string;cancelled:boolean};
+/**
+ * next: la prima lavorazione della linea avviata dopo quella dello stop (qualunque conteggio), oppure null. Serve al ponte per
+ * le lavorazioni manuali, che la GET non mostra in activeSession: con next.source 'manual' lo stop va «ferma-a-mano».
+ */
+export type LineLabelStop={id:string;sessionId:string;at:string;notAfter:string;cancelled:boolean;next:{sessionId:string;source:'manual'|'device'}|null};
 /** Stati dello stop nel ponte (printer.halt.state): tabella degli stati del contratto G4. */
 export const LABEL_HALT_STATES=['in-corso','in-pausa','non-eseguita','incerta','ripresa','annullata','ripresa-mancata','ferma-a-mano','superata'] as const;
 export type LabelHaltState=typeof LABEL_HALT_STATES[number];
