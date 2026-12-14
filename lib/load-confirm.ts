@@ -33,6 +33,8 @@ export type ConfirmDraft = {
   closeRest: boolean;
   /** Casella «la merce passa a questo ordine» per gli ordini che la perdono. */
   accept: boolean;
+  /** Solo per la pagina: dopo il primo «Salva» si mostrano tutti i problemi. */
+  tried?: boolean;
 };
 export const emptyDraft = (): ConfirmDraft => ({ rows: {}, sheet: '', closeRest: false, accept: false });
 

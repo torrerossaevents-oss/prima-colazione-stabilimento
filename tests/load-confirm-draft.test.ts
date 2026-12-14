@@ -76,7 +76,7 @@ test('lotto diverso per tutta la riga: lo scambio passa dal dominio; chi perde m
 });
 
 test('lotto diverso per una parte: 6 del lotto scritto e 4 di un altro', () => {
-  let { s, a } = scene(); const id4 = lotId(s, '261204'); const id5 = lotId(s, '261205');
+  const sc = scene(); const a = sc.a; let s = sc.s; const id4 = lotId(s, '261204'); const id5 = lotId(s, '261205');
   s = act(s, { type: 'lot.receive', lot: { productId: s.products[0].id, code: '261210', expiry: '2027-12-10', area: 'Cella PROVA', quantity: 40 } });
   const id10 = lotId(s, '261210');
   const d = draftOf({ [id4]: { q: '26', other: { lotId: id10, q: '4' } }, [id5]: { q: '20' } });
@@ -165,7 +165,7 @@ test('«Il cliente non vuole il resto»: le righe ridotte senza motivo prendono 
 });
 
 test('R6: il codice del foglio vecchio spegne il salvataggio (ristampa); quello giusto va nell’azione', () => {
-  let { s, a, b } = scene(); const sheetB = orderSheetCode(order(s, b));
+  const sc = scene(); const a = sc.a; let { s, b } = sc; const sheetB = orderSheetCode(order(s, b));
   assert.deepEqual(sheetStatus(order(s, b), ''), { need: false, blocked: undefined });
   // B perde merce dopo la stampa (rettifica del lotto oltre la merce libera, dall'ordine con la data più lontana).
   const sheetA = orderSheetCode(order(s, a));
