@@ -5,7 +5,7 @@
  * Nessuna lettura dal server e nessun aggiornamento periodico: tutto si calcola dallo stato della pagina (lib/calendar.ts)
  * e cambia con la rilettura che la pagina fa già. Mese e vista scelti stanno nello stato della pagina, mai nell'indirizzo.
  */
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight, Circle, CircleCheck, FileCheck, FileClock, Hourglass, Inbox, Search, TriangleAlert, Truck, X, type LucideIcon } from 'lucide-react';
 import { addDays, applyAction, type Action, type Order, type State } from '../lib/domain';
 import {
@@ -57,11 +57,13 @@ function StatusChip({ status, count }: { status: CalendarStatus; count?: number 
 }
 /** Righe in ordine di urgenza (in ritardo prima, partiti in fondo), poi per cliente. */
 const byUrgency = (list: CalendarEntry[]) => [...list].sort((a, b) => URGENCY.indexOf(a.status) - URGENCY.indexOf(b.status) || a.order.customer.localeCompare(b.order.customer, 'it'));
-/** Barra a segmenti: un tratto per stato, lungo quanto i suoi ordini. Solo disegno: i numeri sono nel testo e nell'aria-label. */
-function StatusBar({ counts }: { counts: CalendarDay['counts'] }) {
+/** Barra a segmenti: un tratto per stato, lungo quanto i suoi ordini. Collaudo del 15/12: la barra è lunga quanto il carico del giorno
+ * (consegne / giorno più pieno fra quelli visibili) su un binario grigio, così si vede subito quali giorni sono pieni.
+ * Solo disegno: i numeri sono nel testo e nell'aria-label. */
+function StatusBar({ counts, load }: { counts: CalendarDay['counts']; load: number }) {
   const parts = URGENCY.filter(s => counts[s] > 0);
   if (!parts.length) return null;
-  return <span className="cal-sbar" aria-hidden="true">{parts.map(s => <span key={s} className={'s-' + s} style={{ flexGrow: counts[s] }}/>)}</span>;
+  return <span className="cal-track" aria-hidden="true"><span className="cal-sbar" style={{ '--carico': Math.min(1, Math.max(0.08, load)).toFixed(3) } as CSSProperties}>{parts.map(s => <span key={s} className={'s-' + s} style={{ flexGrow: counts[s] }}/>)}</span></span>;
 }
 
 /** Posti usati sui posti dei mezzi con l'ATP valido; accanto i mezzi che quel giorno non partono (giro 1, punto 8). */
@@ -107,8 +109,10 @@ export default function CalendarPanel({ state, today, can, disabled, busy, error
   // Al massimo 42 giorni, calcolati solo quando cambiano stato, giorni visibili o filtri.
   const days = useMemo(() => calendarDays(state, from, to, today, filters), [state, from, to, today, filters]);
   const byDay = useMemo(() => new Map(days.map(d => [d.day, d])), [days]);
+  const maxLoad = useMemo(() => Math.max(1, ...days.map(d => d.deliveries.length)), [days]);
+  const load = (d: CalendarDay) => d.deliveries.length / maxLoad;
   const noDate = useMemo(() => undated(state, filters, today), [state, filters, today]);
-  const [undatedOpen, setUndatedOpen] = useState(true);
+  const [undatedOpen, setUndatedOpen] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [focusDay, setFocusDay] = useState(today);
   const [moving, setMoving] = useState<string | null>(null);
@@ -139,22 +143,21 @@ export default function CalendarPanel({ state, today, can, disabled, busy, error
   const rowProps = (entry: CalendarEntry) => ({ entry, canMove, disabled, onOpen: () => onOpenOrder(entry.order.customer), onMove: () => startMove(entry.order.id) });
 
   const monthView = () => <div className="cal-month-wrap" key={'m' + month}>
-    <div ref={gridRef} className="cal-month" style={{ gridTemplateRows: `auto repeat(${grid.length}, minmax(0, 1fr))` }} role="grid" aria-label={`Consegne di ${monthText(month).toLowerCase()}`} onKeyDown={onGridKey}>
+    <div ref={gridRef} className="cal-month" role="grid" aria-label={`Consegne di ${monthText(month).toLowerCase()}`} onKeyDown={onGridKey}>
       <div className="cal-row-head" role="row">{WEEK_HEAD.map((h, i) => <span key={h} role="columnheader" className="cal-head" aria-label={WEEK_HEAD_LONG[i]}>{h}</span>)}</div>
-      {grid.map(w => <div key={w[0].day} className="cal-week-row" role="row">{w.map(({ day, inMonth }) => {
+      {grid.map(w => <div key={w[0].day} className={'cal-week-row' + (w[6].day < today && w.every(({ day }) => !byDay.get(day)!.deliveries.length) ? ' past-empty' : '')} role="row">{w.map(({ day, inMonth }) => {
         const d = byDay.get(day)!;
         const quiet = !inMonth || d.sunday || Boolean(d.holiday);
         const weekday = weekdayIndex(day); const past = day < today;
         const rows = byUrgency(d.deliveries); const shown = rows.length > 4 ? 3 : rows.length; const more = rows.length - shown;
         return <div key={day} role="gridcell" aria-selected={selected === day} className={'cal-cell' + (quiet ? ' quiet' : '') + (inMonth ? '' : ' out') + (past ? ' past' : '') + (weekday === 0 || weekday === 6 ? ' weekend' : '') + (day === today ? ' is-today' : '') + (d.late.length ? ' late' : '') + (selected === day ? ' selected' : '')}>
           <button type="button" data-day={day} tabIndex={day === focus ? 0 : -1} aria-label={dayAria(d)} aria-current={day === today ? 'date' : undefined} onClick={() => openDay(day)} onFocus={() => setFocusDay(day)}>
-            <span className="cal-top"><span className={'cal-day-num' + (day === today ? ' today' : '')}>{Number(day.slice(8))}</span>{d.holiday && <span className="cal-holiday">{d.holiday}</span>}{d.late.length > 0 && <span className="cal-late"><TriangleAlert aria-hidden="true"/><span>{n(d.late.length)} in ritardo</span></span>}</span>
-            <StatusBar counts={d.counts}/>
+            <span className="cal-top"><span className={'cal-day-num' + (day === today ? ' today' : '')}>{Number(day.slice(8))}</span>{day === today && <span className="cal-today-tag">Oggi</span>}{d.holiday && <span className="cal-holiday">{d.holiday}</span>}{d.late.length > 0 && <span className="cal-late" title={`${n(d.late.length)} in ritardo`}><TriangleAlert aria-hidden="true"/><span>{n(d.late.length)} in ritardo</span></span>}</span>
+            <StatusBar counts={d.counts} load={load(d)}/>
             {rows.length > 0 && <span className="cal-count"><span className="cal-count-n">{n(rows.length)}</span><span>{rows.length === 1 ? 'consegna' : 'consegne'}</span></span>}
             {rows.length > 0 && <span className="cal-totals">{totalsText(d.totals.crt, d.totals.pallets, undefined, d.totals.toProduce, d.totals.waitingCrt)}</span>}
             {rows.length > 0 && <span className="cal-names">{rows.slice(0, shown).map((e, i) => <span key={e.order.id + e.kind + i} className={'cal-name s-' + e.status}><StatusIcon status={e.status}/><span>{e.order.customer}</span></span>)}{more > 0 && <span className="cal-more">+{n(more)} {more === 1 ? 'altro' : 'altri'}</span>}</span>}
-            {d.received.length > 0 && <span className="cal-line"><Inbox aria-hidden="true"/>Arrivati {n(d.received.length)}</span>}
-            <SlotsBar totals={d.totals}/>
+            {d.totals.slotsUnassigned > 0 && <span className="cal-assign">{n(d.totals.slotsUnassigned)} da assegnare</span>}
             {rows.length > 0 && <span className="cal-compact" aria-hidden="true">{n(rows.length)}</span>}
           </button>
         </div>;
@@ -167,16 +170,16 @@ export default function CalendarPanel({ state, today, can, disabled, busy, error
     const d = byDay.get(day)!; const weekday = weekdayIndex(day);
     return <section key={day} className={'cal-wday' + (d.sunday || d.holiday ? ' quiet' : '') + (day < today ? ' past' : '') + (weekday === 6 ? ' weekend' : '') + (day === today ? ' is-today' : '') + (selected === day ? ' selected' : '')} aria-label={dayAria(d)}>
       <button type="button" className="cal-wday-head" onClick={() => openDay(day)}>
-        <span className="cal-wday-name">{WEEK_HEAD[(weekday + 6) % 7]}</span><span className={'cal-day-num' + (day === today ? ' today' : '')}>{Number(day.slice(8))}</span>{d.holiday && <span className="cal-holiday">{d.holiday}</span>}
+        <span className="cal-wday-name">{WEEK_HEAD[(weekday + 6) % 7]}</span><span className={'cal-day-num' + (day === today ? ' today' : '')}>{Number(day.slice(8))}</span>{day === today && <span className="cal-today-tag">Oggi</span>}{d.holiday && <span className="cal-holiday">{d.holiday}</span>}
         <span className="cal-wday-sum">{d.deliveries.length ? `${plural(d.deliveries.length, 'consegna', 'consegne')} · ${plural(d.totals.pallets, 'pedana', 'pedane')}` : 'Nessuna consegna'}</span>
-        <StatusBar counts={d.counts}/>
+        <StatusBar counts={d.counts} load={load(d)}/>
       </button>
       {d.late.length > 0 && <span className="cal-late"><TriangleAlert aria-hidden="true"/><span>{n(d.late.length)} in ritardo</span></span>}
       {d.received.length > 0 && <p className="cal-arrivals" title={d.received.map(o => o.customer).join(', ')}><Inbox aria-hidden="true"/>Arrivati {n(d.received.length)}</p>}
       {byUrgency(d.deliveries).map((e, i) => <button type="button" key={e.order.id + e.kind + i} className={'cal-card s-' + e.status} onClick={() => openDay(day)}>
-        <span className="cal-card-name"><StatusIcon status={e.status}/><span>{e.order.customer}</span></span>
+        <span className="cal-card-name"><StatusIcon status={e.status}/><span className="cal-card-cust">{e.order.customer}</span><span className={'cal-card-chip s-' + e.status}>{STATUS_NAMES[e.status]}</span></span>
         <span>{totalsText(e.crt, e.pallets)}</span>
-        <span>{STATUS_NAMES[e.status]}{e.vehicleName ? ` · ${e.vehicleName}` : e.order.delivery === 'ritira' ? ' · ritira il cliente' : ''}</span>
+        {(e.vehicleName || e.order.delivery === 'ritira') && <span>{e.vehicleName || 'ritira il cliente'}</span>}
       </button>)}
       {d.deliveries.length > 0 && <SlotsBar totals={d.totals}/>}
     </section>;
@@ -184,16 +187,12 @@ export default function CalendarPanel({ state, today, can, disabled, busy, error
 
   const listView = () => { const listDays = days.filter(d => d.deliveries.length > 0); return <div className="cal-list" key={'l' + month}>
     {listDays.length ? listDays.map(d => <section key={d.day} className="cal-list-day panel" aria-label={dayLongText(d.day)}>
-      <header className="cal-list-head"><StatusBar counts={d.counts}/><h3>{dayLongText(d.day)} · {plural(d.deliveries.length, 'consegna', 'consegne')} · {totalsText(d.totals.crt, d.totals.pallets, undefined, d.totals.toProduce, d.totals.waitingCrt)}</h3>{d.holiday && <span className="cal-holiday">{d.holiday}</span>}<SlotsBar totals={d.totals}/></header>
+      <header className="cal-list-head"><StatusBar counts={d.counts} load={load(d)}/><h3>{dayLongText(d.day)} · {plural(d.deliveries.length, 'consegna', 'consegne')} · {totalsText(d.totals.crt, d.totals.pallets, undefined, d.totals.toProduce, d.totals.waitingCrt)}</h3>{d.holiday && <span className="cal-holiday">{d.holiday}</span>}<SlotsBar totals={d.totals}/></header>
       <ul className="cal-rows">{byUrgency(d.deliveries).map((e, i) => <OrderRow key={e.order.id + e.kind + i} {...rowProps(e)}/>)}</ul>
     </section>) : <p className="cal-empty">Nessuna consegna a {monthText(month).toLowerCase()}{Object.keys(filters).length ? ' con questi filtri' : ''}.</p>}
   </div>; };
 
   return <div className="cal">
-    {noDate.length > 0 && <section className="panel cal-undated">
-      <button type="button" className="cal-undated-head" aria-expanded={undatedOpen} onClick={() => setUndatedOpen(v => !v)}><ChevronDown aria-hidden="true" className={undatedOpen ? '' : 'closed'}/>Senza data ({n(noDate.length)})</button>
-      {undatedOpen && <ul className="cal-rows">{noDate.map(o => <OrderRow key={o.id} {...rowProps(orderEntry(state, o, today))}/>)}</ul>}
-    </section>}
 
     <div className="cal-toolbar">
     <div className="cal-bar">
@@ -213,6 +212,11 @@ export default function CalendarPanel({ state, today, can, disabled, busy, error
     </div>
     {legend}
     </div>
+
+    {noDate.length > 0 && <section className="panel cal-undated">
+      <button type="button" className="cal-undated-head" aria-expanded={undatedOpen} onClick={() => setUndatedOpen(v => !v)}><ChevronDown aria-hidden="true" className={undatedOpen ? '' : 'closed'}/>Senza data ({n(noDate.length)})</button>
+      {undatedOpen && <ul className="cal-rows">{noDate.map(o => <OrderRow key={o.id} {...rowProps(orderEntry(state, o, today))}/>)}</ul>}
+    </section>}
 
     <div className={'cal-layout mode-' + mode + (selectedDay ? ' with-day' : '')}>
       <div className="cal-main">{mode === 'month' ? monthView() : mode === 'week' ? weekView() : listView()}</div>

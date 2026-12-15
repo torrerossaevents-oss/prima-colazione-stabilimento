@@ -119,8 +119,20 @@ assert.equal(await todayCell.locator('.cal-count-n').innerText(), '2');
 assert.deepEqual(await todayCell.locator('.cal-name').evaluateAll(els => els.map(e => [e.className, e.textContent, Boolean(e.querySelector('svg'))])), [['cal-name s-pronto', 'Bar Rossi PROVA', true], ['cal-name s-partito', 'Hotel Blu PROVA', true]]);
 assert.equal(await page.locator('.cal-legend li').count(), 7);
 assert.equal(await page.locator('.cal-legend li svg').count(), 7, 'ogni stato ha anche la sua icona');
-const rowHeights = await page.locator('.cal-week-row').evaluateAll(els => els.map(e => Math.round(e.getBoundingClientRect().height)));
-assert.ok(Math.max(...rowHeights) - Math.min(...rowHeights) <= 1, `righe del mese alte uguali: ${rowHeights}`);
+// Collaudo del 15/12: righe alte quanto il contenuto (almeno 112 px), settimane passate e vuote basse (64 px), oggi nello schermo a 1440×900.
+const rowHeights = await page.locator('.cal-week-row:not(.past-empty)').evaluateAll(els => els.map(e => Math.round(e.getBoundingClientRect().height)));
+assert.ok(Math.min(...rowHeights) >= 112, `righe del mese almeno 112 px: ${rowHeights}`);
+const pastEmpty = await page.locator('.cal-week-row.past-empty').evaluateAll(els => els.map(e => Math.round(e.getBoundingClientRect().height)));
+assert.ok(pastEmpty.every(h => h <= 66), `settimane passate e vuote basse: ${pastEmpty}`);
+await page.evaluate(() => window.scrollTo(0, 0));
+const todayBox = await todayCell.boundingBox();
+assert.ok(todayBox.y + 60 < 900, `a 1440×900 la casella di oggi si vede senza scorrere: y=${todayBox.y}`);
+assert.equal(await page.locator('.cal-cell.is-today .cal-today-tag').innerText(), 'Oggi');
+assert.equal(await todayCell.locator('.cal-slots, .cal-line').count(), 0, 'posti e arrivati nel pannello del giorno, non nella casella');
+// La barra è lunga quanto il carico: consegne del giorno / giorno più pieno fra quelli visibili.
+const loads = await page.locator('.cal-cell button[data-day]').evaluateAll(els => els.filter(e => e.querySelector('.cal-track')).map(e => [Number(e.querySelector('.cal-count-n').textContent), e.querySelector('.cal-sbar').getBoundingClientRect().width / e.querySelector('.cal-track').getBoundingClientRect().width]));
+const maxCount = Math.max(...loads.map(([c]) => c));
+assert.ok(loads.length > 1 && loads.every(([c, r]) => Math.abs(r - Math.max(0.08, c / maxCount)) < 0.03), `barra proporzionale al carico: ${JSON.stringify(loads)}`);
 const cellWidths = await page.locator('.cal-cell').evaluateAll(els => [...new Set(els.map(e => Math.round(e.getBoundingClientRect().width)))]);
 assert.ok(Math.max(...cellWidths) - Math.min(...cellWidths) <= 1, `celle larghe uguali: ${cellWidths}`);
 assert.equal(await page.locator('.cal-cell.is-today').count(), 1, 'un solo oggi');
@@ -129,11 +141,16 @@ const past = await page.locator('.cal-cell.past').count(); const pastExpected = 
 assert.equal(past, pastExpected, 'giorni passati attenuati');
 const todayNum = await page.locator('.cal-day-num.today').evaluate(e => [getComputedStyle(e).backgroundColor, getComputedStyle(e).color]);
 assert.deepEqual(todayNum, ['rgb(0, 128, 111)', 'rgb(255, 255, 255)'], 'oggi: numero su cerchio pieno');
+// Senza data: sotto la barra dei filtri, chiuso di serie (collaudo del 15/12).
+assert.doesNotMatch(await page.locator('.cal-undated').innerText(), /Pasticceria Neri PROVA/);
+assert.ok(await page.locator('.cal-toolbar ~ .cal-undated').count(), 'Senza data sotto la barra dei filtri');
+await page.locator('.cal-undated-head').click();
 assert.match(await page.locator('.cal-undated').innerText(), /Senza data \(1\)[\s\S]*Pasticceria Neri PROVA/);
+await page.locator('.cal-undated-head').click();
 await page.locator('.cal-foot').getByText('Arrivati: contati dagli ordini fatti dal giorno della pubblicazione.').waitFor();
 await typography('.cal', 'mese 1440');
 await shot('calendario-mese-1440');
-log('vista mese: barra degli stati, numero grande, clienti per urgenza, righe uguali, oggi, fine settimana e passati, senza data');
+log('vista mese: barra degli stati, numero grande, clienti per urgenza, righe alte quanto il contenuto e oggi nello schermo, barra lunga quanto il carico, oggi, fine settimana e passati, senza data');
 
 // Tastiera: frecce fra i giorni, Invio apre il pannello del giorno.
 await todayCell.focus();
@@ -161,7 +178,7 @@ log('pannello del giorno: consegne e arrivati');
 // 4. Settimana ed elenco.
 await page.locator('.cal-modes label', { hasText: 'Settimana' }).click();
 await page.locator('.cal-week').waitFor();
-assert.match(await page.locator('.cal-week').innerText(), /Bar Rossi PROVA[\s\S]*54 CRT · 1 pedana[\s\S]*Pronto/);
+assert.match(await page.locator('.cal-week').innerText(), /Bar Rossi PROVA[\s\S]*Pronto[\s\S]*54 CRT · 1 pedana/);
 await typography('.cal', 'settimana 1440');
 await shot('calendario-settimana-1440');
 await page.locator('.cal-modes label', { hasText: 'Elenco' }).click();
@@ -269,6 +286,7 @@ await page.getByRole('navigation').getByRole('button', { name: 'Calendario' }).c
 await page.getByRole('heading', { level: 1, name: 'Calendario' }).waitFor();
 await page.locator('.cal-modes label', { hasText: 'Mese' }).click();
 await page.getByRole('button', { name: 'Mese successivo' }).click(); await page.getByRole('button', { name: 'Oggi', exact: true }).click();
+if (await page.locator('.cal-undated-head[aria-expanded="false"]').count()) await page.locator('.cal-undated-head').click();
 const undatedRow = page.locator('.cal-undated .cal-row').first();
 await undatedRow.getByRole('button', { name: 'Metti in un giorno' }).click();
 const trialDialog = page.getByRole('dialog', { name: /Sposta consegna/ });
