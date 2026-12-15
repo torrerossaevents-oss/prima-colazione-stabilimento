@@ -388,3 +388,26 @@ test('prova a caso, seme 20261217, 360 casi: ts.issue non fallisce, scarica se e
   }
   assert.ok(unloaded > 150, `scaricati ${unloaded}`); assert.ok(blocked > 40, `fermati ${blocked}`);
 });
+
+test('collaudo finale 15/12: pronto parziale 25 di 40 (stesso lotto, «mezzo») con il mezzo parte da solo; senza pedane il motivo è nello storico', () => {
+  // Con le pedane e il mezzo confermati (come la pagina): parte 25, restano 15 da preparare.
+  let s = base();
+  s = newOrder(s, '8101', [['261205', 40]]); const a = lastOrder(s);
+  s = P(s, a, { lines: [{ lotId: lotId(s, '261205'), quantity: 25, reason: 'mezzo' }], load: { pallets: [pal(s, 'strati', ['261205', 25])], vehicleId: vehicleId(s, M1) } });
+  s = send(s, [a]); s = ISSUE(s, a, '833');
+  let o = order(s, a);
+  assert.equal(o.status, 'partial');
+  assert.deepEqual(o.lines.map(l => [l.quantity, l.shipped]), [[40, 25]]);
+  assert.equal(qty(s, '261205'), 75);
+  check(s);
+  // Pronto parziale dall'API senza pedane né mezzo (come percorso.mjs): numero registrato, scarico no, motivo scritto.
+  let t = base();
+  t = newOrder(t, '8101', [['261205', 40]]); const b = lastOrder(t);
+  t = P(t, b, { lines: [{ lotId: lotId(t, '261205'), quantity: 25, reason: 'mezzo' }] });
+  t = send(t, [b]); t = ISSUE(t, b, '834');
+  o = order(t, b);
+  assert.equal(o.status, 'prepared');
+  assert.deepEqual(o.lines.map(l => [l.quantity, l.shipped]), [[40, 0]]);
+  assert.match(t.audit.at(-1)!.detail, /Scarico non fatto per Market PROVA Bianchi: Manca il mezzo nelle pedane confermate/);
+  check(t);
+});
