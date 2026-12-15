@@ -158,7 +158,8 @@ for (const engine of ['sqlite', 'd1'] as const) test(`[${engine}] contratto 1.2:
     assert.deepEqual(p.lastClose, { sessionId: 'sess-0', anomDelta: 2, waitedMs: 420000 });
     assert.equal(p.clockSkewMs, -1500); assert.equal(p.bridgeStartedAt, '2026-12-11T06:00:00.000Z');
     for (const key of ['restart', 'labelStop']) assert.equal(key in p, false, `${key} non fa parte del contratto 1.2`);
-    assert.equal('halt' in (p.printer as Record<string, unknown>), false, 'printer.halt aspetta Teo');
+    // G4 (14/12/2026): printer.halt è nel contratto; un valore non oggetto diventa null (pulizia in tests/api.test.ts).
+    assert.equal((p.printer as Record<string, unknown>).halt, null, 'printer.halt non oggetto → null');
     const l = ((await (await live.GET(new Request(origin + '/api/workspace/live', { headers: admin }))).json()) as { live: Record<string, unknown> }).live;
     assert.deepEqual(l.sensors, { a: { covered: true, since: at }, b: { covered: false, since: null } });
     assert.equal(l.total, 5414); assert.deepEqual(l.closePending, p.closePending); assert.deepEqual(l.unattributed, p.unattributed);

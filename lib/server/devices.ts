@@ -2,7 +2,7 @@
  * Device credentials for the local LOGO! bridge. Tokens are random, shown once and
  * stored only as SHA-256. A revoked device is refused immediately.
  */
-import { PRODUCTION_LINE } from '../domain.ts';
+import { LABEL_HALT_CAUSES, LABEL_HALT_STATES, PRODUCTION_LINE, type LabelHalt } from '../domain.ts';
 import { sha256, WORKSPACE_ID } from './workspace.ts';
 
 export type DeviceRecord = { id: string; name: string; line: string; createdAt: string; revokedAt: string | null; lastSeenAt: string | null; status: Record<string, unknown> | null };
@@ -63,14 +63,26 @@ function cleanPrinter(value: unknown): PrinterStatus | null {
     // uscita; state e message lo dicono solo finché l'avviso è più nuovo dell'ultima etichetta uscita (il riquadro torna «Pronta»).
     lateWarning: v.lateWarning && typeof v.lateWarning === 'object' ? { at: when((v.lateWarning as Record<string, unknown>).at) } : null,
     lastJob: job ? { id: str(job.id, 100), at: when(job.at), result: oneOf(job.result, ['inviata', 'anteprima', 'errore', 'scaduta', 'incerta']), message: str(job.message, 200), lotText: str(job.lotText, 10), ident: str(job.ident, 30) } : null,
+    // «Ultima etichetta» (G4): solo se il ponte lo manda; il ponte 1.4.6 non lo manda e la riga resta quella di prima.
+    ...(has(v, 'halt') ? { halt: cleanHalt(v.halt) } : {}),
   };
+}
+/**
+ * printer.halt (G4, docs/CONTRATTO-PONTE-SERVER.md): null, oppure un oggetto con campi brevi; stato e causa in elenco
+ * chiuso (altro → null); at e pausedSince con la regola delle ore del contratto 1.2. Un valore non oggetto → null.
+ */
+function cleanHalt(x: unknown): LabelHalt | null {
+  const v = record(x); if (!v) return null;
+  const pick = <T extends string>(y: unknown, values: readonly T[]) => typeof y === 'string' && (values as readonly string[]).includes(y) ? y as T : null;
+  return { stopId: text(v.stopId, 80), sessionId: text(v.sessionId, 80), state: pick(v.state, LABEL_HALT_STATES), cause: pick(v.cause, LABEL_HALT_CAUSES), at: when(v.at), pausedSince: when(v.pausedSince), message: text(v.message, 200) };
 }
 /**
  * Contratto 1.2 (docs/CONTRATTO-PONTE-SERVER.md, G1-2). Every new field is optional: an absent field is «not known»
  * and is not written. A value out of format becomes null, strings are cut, capabilities outside the list are dropped.
  * closePending is the exception: null means «no CHIUDI pending», so a value out of format is not written (not known).
  */
-export const BRIDGE_CAPABILITIES = ['closePending', 'sensors', 'unattributed', 'total', 'anom', 'lastClose', 'clockSkew', 'bridgeStartedAt'] as const;
+// labelStop (G4): il ponte può fermare e far ripartire la Zebra per «Ultima etichetta» (chiave printer.lastLabelStop accesa).
+export const BRIDGE_CAPABILITIES = ['closePending', 'sensors', 'unattributed', 'total', 'anom', 'lastClose', 'clockSkew', 'bridgeStartedAt', 'labelStop'] as const;
 const has = (o: Record<string, unknown> | null | undefined, key: string) => Boolean(o) && Object.prototype.hasOwnProperty.call(o, key);
 const record = (x: unknown) => x && typeof x === 'object' && !Array.isArray(x) ? x as Record<string, unknown> : null;
 // Times of contratto 1.2: complete ISO 8601 with date, time and zone (what toISOString() gives), and a real date.
