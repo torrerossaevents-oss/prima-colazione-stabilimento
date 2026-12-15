@@ -62,8 +62,10 @@ function orderMancanze({ state, customers, lots, products, today }: Ctx, o: Orde
   }
   if (o.delivery === 'noi') {
     if (!o.deliveryAddress?.trim()) add({ key: `indirizzo:${o.id}`, testo: `Manca l’indirizzo di consegna di ${o.customer}`, dove: { kind: 'cliente', ...(c ? { customerId: c.id } : {}), campo: 'addresses' } });
-    // Il mezzo si propone da solo se ce n'è uno solo attivo (Teo, 14/12/2026): allora non manca.
-    const v = orderVehicle(state, o);
+    // F6: il mezzo vale anche se viene dalle pedane confermate (ultima versione), non solo dal piano di carico.
+    // Altrimenti quello proposto: il mezzo si propone da solo se ce n'è uno solo attivo (Teo, 14/12/2026).
+    const loadVehicleId = o.prepared?.loads?.at(-1)?.vehicleId;
+    const v = (loadVehicleId ? (state.vehicles ?? []).find(x => x.id === loadVehicleId) : undefined) ?? orderVehicle(state, o);
     if (!v) add({ key: `mezzo:${o.id}`, testo: `Manca il mezzo nel piano di carico di ${o.customer}`, dove: { kind: 'mezzo', orderId: o.id } });
     else if (today) {
       const loadDay = orderLoadDay(o); const day = loadDay && loadDay > today ? loadDay : today; const atp = atpStatus(v, day);
