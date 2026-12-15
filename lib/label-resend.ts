@@ -43,8 +43,11 @@ export function resendConfirmText(session: Session, offer: ResendOffer): string 
     + '\n\n' + RESEND_ONE_WAY;
 }
 
-/** La riga dell'etichetta può dire di stampare da ZebraDesigner: si sceglie un solo rimedio, per non avere due etichette. */
-export const RESEND_ONE_WAY = 'Usa un solo rimedio: o la rimandi da qui o la stampi da ZebraDesigner, non tutti e due.';
+/**
+ * Un solo rimedio, per non avere due etichette: rimandarla o stamparla a mano dal PC del reparto (parole di Teo del 15/12,
+ * frase A; la riga dell'etichetta lo chiama ancora «ZebraDesigner», che è sul PC del reparto).
+ */
+export const RESEND_ONE_WAY = 'Usa un solo rimedio: o premi «Sì, rimanda» o la stampi a mano dal PC del reparto, non tutti e due.';
 /** L'invio id di questa lavorazione è un «Rimanda etichetta» (per il riquadro «Guarda l'applicatore», che non nomina il pulsante). */
 export function resentJob(session: Session, id: string): boolean {
   return session.label?.jobs.find(job => job.id === id)?.kind === 'rimanda';
@@ -52,5 +55,5 @@ export function resentJob(session: Session, id: string): boolean {
 
 export const RESEND_BUTTON = 'Rimanda etichetta';
 export const RESEND_DONE = 'Etichetta rimandata al ponte';
-/** Conferma chiusa da sola perché il ponte ha cambiato esito o l'invio è cambiato. */
-export const RESEND_CLOSED = 'Conferma chiusa: il ponte ha cambiato esito. Guarda la riga dell’etichetta.';
+/** Conferma chiusa da sola: esito del ponte, invio, lettura o impostazioni cambiati, o ritorno sulla pagina. Vale in ogni caso. */
+export const RESEND_CLOSED = 'Conferma chiusa: guarda di nuovo la riga dell’etichetta prima di rimandarla.';

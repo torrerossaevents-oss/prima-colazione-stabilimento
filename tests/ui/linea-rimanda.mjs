@@ -98,7 +98,7 @@ try {
   await button.scrollIntoViewIfNeeded(); await page.screenshot({ path: `${out}/rimanda-pulsante-820x1180.png` });
   await page.setViewportSize({ width: 1180, height: 820 }); await sleep(300);
   await button.click(); await ask.waitFor({ timeout: 5_000 });
-  const expected = [`Rimandare l’etichetta di ${P.code} · Lotto ${run.label.lotText} · Scadenza ${run.label.expiryText} · IDENT. 79/1?`, 'Prima guarda l’applicatore.', 'Usa un solo rimedio: o la rimandi da qui o la stampi da ZebraDesigner, non tutti e due.'];
+  const expected = [`Rimandare l’etichetta di ${P.code} · Lotto ${run.label.lotText} · Scadenza ${run.label.expiryText} · IDENT. 79/1?`, 'Prima guarda l’applicatore.', 'Usa un solo rimedio: o premi «Sì, rimanda» o la stampi a mano dal PC del reparto, non tutti e due.'];
   assert.deepEqual(await ask.locator('p').allInnerTexts(), expected, 'conferma con i dati della lavorazione');
   assert.equal(await button.count(), 0, 'con la conferma aperta il pulsante non si ripete');
   for (const b of [yes, ask.getByRole('button', { name: 'Annulla', exact: true })]) { const box = await b.boundingBox(); assert.ok(box.height >= 44, `pulsante della conferma alto almeno 44 px (${box.height})`); }
@@ -115,7 +115,7 @@ try {
   printer = { lastJob: { id: job1.id, at: iso(Date.now()), result: 'errore', message: 'RIFIUTATA: coda occupata', lotText: run.label.lotText, ident: '79/1' } };
   await ask.waitFor({ state: 'detached', timeout: 15_000 });
   assert.equal(await button.count(), 0, 'il ponte riprova: niente pulsante né conferma');
-  assert.equal(await page.locator('p[role=status]', { hasText: 'Conferma chiusa: il ponte ha cambiato esito. Guarda la riga dell’etichetta.' }).count(), 1, 'riga che dice perché la conferma è sparita');
+  assert.equal(await page.locator('p[role=status]', { hasText: 'Conferma chiusa: guarda di nuovo la riga dell’etichetta prima di rimandarla.' }).count(), 1, 'riga che dice perché la conferma è sparita');
   // Torna ESATTAMENTE lo stesso esito di prima (stesso oggetto, stessa ora): la conferma non si riapre da sola.
   printer = { lastJob: sentJob };
   await button.waitFor({ timeout: 15_000 });

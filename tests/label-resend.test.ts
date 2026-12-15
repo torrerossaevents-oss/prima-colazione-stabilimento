@@ -150,8 +150,8 @@ test('dopo «Rimanda»: la riga dice «rimandata, in attesa del ponte» e il pul
   assert.deepEqual(resendOffer(r, rr, printer({}, { id: newId, result: 'inviata' }), BEFORE, false), { lastJobId: newId, uncertain: false });
   // Conferma: i dati fissati nella lavorazione, e con l'esito incerto prima l'applicatore.
   const run = activeSession(s)!;
-  assert.equal(resendConfirmText(run, { lastJobId: id!, uncertain: false }), `Rimandare l’etichetta di C1 · Lotto ${run.label!.lotText} · Scadenza ${run.label!.expiryText} · IDENT. 63/1?\n\nPrima guarda l’applicatore.\n\nUsa un solo rimedio: o la rimandi da qui o la stampi da ZebraDesigner, non tutti e due.`);
-  assert.match(resendConfirmText(run, { lastJobId: id!, uncertain: true }), /\n\nL’ultima ha un esito incerto e potrebbe essere già uscita: prima guarda l’applicatore\.\n\nUsa un solo rimedio: o la rimandi da qui o la stampi da ZebraDesigner, non tutti e due\.$/);
+  assert.equal(resendConfirmText(run, { lastJobId: id!, uncertain: false }), `Rimandare l’etichetta di C1 · Lotto ${run.label!.lotText} · Scadenza ${run.label!.expiryText} · IDENT. 63/1?\n\nPrima guarda l’applicatore.\n\nUsa un solo rimedio: o premi «Sì, rimanda» o la stampi a mano dal PC del reparto, non tutti e due.`);
+  assert.match(resendConfirmText(run, { lastJobId: id!, uncertain: true }), /\n\nL’ultima ha un esito incerto e potrebbe essere già uscita: prima guarda l’applicatore\.\n\nUsa un solo rimedio: o premi «Sì, rimanda» o la stampi a mano dal PC del reparto, non tutti e due\.$/);
   // Il riquadro «Guarda l'applicatore» riconosce l'invio rimandato (titolo «mandata di nuovo», non «aggiornata»).
   assert.equal(resentJob(rr, newId), true); assert.equal(resentJob(rr, id!), false);
 });

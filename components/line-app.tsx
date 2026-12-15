@@ -509,7 +509,7 @@ function RunView({ state, sessionId, busy, can, send, now, serverNow, liveData, 
   const [resendAsk, setResendAsk] = useState<string | null>(null);
   const [resendClosedAt, setResendClosedAt] = useState<number | null>(null);
   // Chiusura automatica durante il disegno (non con un effetto): la conferma non si riapre mai da sola, nemmeno se torna
-  // la stessa offerta; una riga dice per qualche secondo perché è sparita.
+  // la stessa offerta; una riga dice per qualche secondo di riguardare la riga dell'etichetta.
   if (resendAsk !== null && resendAsk !== resendKey) { setResendAsk(null); setResendClosedAt(now); }
   const resendAsking = resendKey !== null && resendAsk === resendKey;
   const resendClosedNote = resendClosedAt !== null && now - resendClosedAt < 10_000 && !resendAsking;
