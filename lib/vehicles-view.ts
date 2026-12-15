@@ -62,10 +62,11 @@ export function euroText(cents: number): string {
 const euroField = (cents: number | undefined) => cents === undefined ? '' : (cents / 100).toLocaleString('it-IT', { minimumFractionDigits: cents % 100 ? 2 : 0, maximumFractionDigits: 2, useGrouping: false });
 
 /** Campi della finestra del mezzo, come testo. */
-export type VehicleDraft = { name: string; plate: string; slots: string; atpClass: string; atpNumber: string; atpExpiry: string; note: string };
-export const EMPTY_VEHICLE: VehicleDraft = { name: '', plate: '', slots: '', atpClass: 'FRC', atpNumber: '', atpExpiry: '', note: '' };
+/** across: pedane affiancate ('2' = come prima, '3'); lift: sponda idraulica (P10a). */
+export type VehicleDraft = { name: string; plate: string; slots: string; atpClass: string; atpNumber: string; atpExpiry: string; note: string; across?: '2' | '3'; lift?: boolean };
+export const EMPTY_VEHICLE: VehicleDraft = { name: '', plate: '', slots: '', atpClass: 'FRC', atpNumber: '', atpExpiry: '', note: '', across: '2', lift: false };
 export function vehicleDraftOf(v: Vehicle): VehicleDraft {
-  return { name: v.name, plate: v.plate, slots: String(v.slots), atpClass: v.atpClass ?? '', atpNumber: v.atpNumber ?? '', atpExpiry: v.atpExpiry ?? '', note: v.note ?? '' };
+  return { name: v.name, plate: v.plate, slots: String(v.slots), atpClass: v.atpClass ?? '', atpNumber: v.atpNumber ?? '', atpExpiry: v.atpExpiry ?? '', note: v.note ?? '', across: v.across === 3 ? '3' : '2', lift: v.lift === true };
 }
 /** Dalla finestra al comando: targa normalizzata (se non valida resta com'è, e risponde il dominio), posti numero, vuoti tolti. */
 export function vehicleInputFromDraft(d: VehicleDraft): VehicleInput {
@@ -76,6 +77,9 @@ export function vehicleInputFromDraft(d: VehicleDraft): VehicleInput {
   const atpNumber = d.atpNumber.trim(); if (atpNumber) out.atpNumber = atpNumber;
   const atpExpiry = d.atpExpiry.trim(); if (atpExpiry) out.atpExpiry = atpExpiry;
   const note = d.note.trim(); if (note) out.note = note;
+  // P10a: si mandano solo i valori diversi dal camion di prima (3 affiancate, sponda presente).
+  if (d.across === '3') out.across = 3;
+  if (d.lift) out.lift = true;
   return out;
 }
 

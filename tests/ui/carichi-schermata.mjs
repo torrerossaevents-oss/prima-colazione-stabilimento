@@ -190,7 +190,7 @@ await page.locator('.loads-print summary').click();
 const printMenu = page.locator('.loads-print > div');
 await printMenu.getByRole('button', { name: /^Elenco per/ }).waitFor();
 const menu = await printMenu.innerText();
-assert.match(menu, /Schede di carico e fogli dei mezzi · \d+ fogli[\s\S]*Cartelli delle pedane · \d+ fogli A4[\s\S]*Riepilogo per la bolla · 6 clienti[\s\S]*Elenco per l’amministrazione · 1 foglio/);
+assert.match(menu, /Schede di carico e Fogli del camion · \d+ fogli[\s\S]*Cartelli delle pedane · \d+ fogli A4[\s\S]*Riepilogo per la bolla · 6 clienti[\s\S]*Elenco per l’amministrazione · 1 foglio/);
 // Il menu non è tagliato dal riquadro: l'ultima voce è proprio quella sotto il dito.
 assert.ok(await printMenu.getByRole('button', { name: /^Elenco per/ }).evaluate(b => { b.scrollIntoView({ block: 'center' }); const r = b.getBoundingClientRect(); return b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); }), 'menu di stampa intero');
 await shot('carichi-menu-stampa-1440');
@@ -384,7 +384,7 @@ const full = truck('Furgone PROVA 1');
 await full.locator('.truck-over').waitFor();
 assert.equal(await full.locator('.truck-over .truck-slot.over').count(), 2, '10 pedane su 8 posti: 2 fuori');
 assert.equal(await full.locator('.truck-slot.over').first().evaluate(e => getComputedStyle(e).borderTopColor), 'rgb(214, 59, 59)', 'bordo rosso');
-assert.match(await full.locator('.truck-count').innerText(), /^10 di 8 posti · 2 pedane fuori: non ci stanno$/);
+assert.match(await full.locator('.truck-count').innerText(), /^10 di 8 posti · 2 pedane non entrano: fermata 1$/);
 assert.match(await full.locator('.stop', { hasText: 'Market Bianchi PROVA' }).innerText(), /Troppo pieno: 2 pedane fuori/);
 await shot('carichi-troppo-pieno-1440');
 const moving = full.locator('.stop', { hasText: 'Bar Rossi PROVA' });

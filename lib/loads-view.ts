@@ -5,6 +5,7 @@
  * Calcolo puro: today da fuori, nessuna lettura del server, nessun orologio, nessuno stato modificato.
  * Mai il numero del documento nel piano (lo registra «TeamSystem»); niente temperature.
  */
+import { truckPlan, truckSpots, type TruckAcross, type TruckPlan } from './truck-plan.ts';
 import { activeOrder, docReference, type Order, type OrderDocument, type State } from './domain.ts';
 import { isFailed } from './shipments.ts';
 import { dayLoads, stopKeyOf, type DayLoads, type Stop, type StopStatus, type VehicleLoad } from './day-loads.ts';
@@ -377,19 +378,20 @@ export function applyDraft(state: State, draft: PlanDraft, base: PlanDraft): Sta
 
 /* ----- Cassone ----- */
 
-export type Slot = { index: number; row: 0 | 1; col: number; stop?: number; customer?: string };
-export type Cassone = { slots: Slot[]; over: { stop: number; customer: string }[]; used: number; total: number; cols: number };
+export type Slot = { index: number; row: number; col: number; n: number; stop?: number; customer?: string };
+export type Cassone = { slots: Slot[]; over: { stop: number; customer: string }[]; used: number; total: number; cols: number; across: TruckAcross; outText?: string; plan: TruckPlan };
 
 /**
- * Cassone visto dall'alto: posti su 2 file dalla cabina alle porte, riempiti dalla cabina con le pedane in ordine di
- * carico (prima l'ultima consegna); in ogni posto il numero della fermata; le pedane oltre i posti restano fuori.
+ * Cassone visto dall'alto: posti su 2 o 3 file (pedane affiancate del mezzo) dalla cabina alle porte, riempiti dalla
+ * cabina con le pedane in ordine di carico (prima l'ultima consegna); in ogni posto il numero della fermata e il numero
+ * sul camion (n); le pedane oltre i posti restano fuori. Stesso calcolo del Foglio del camion (truckPlan, P10a).
+ * col = fila dalla cabina, row = posizione nella fila (come prima, quando le pedane affiancate erano sempre 2).
  */
 export function cassone(v: Pick<VehicleLoad, 'vehicle' | 'loadOrder'>): Cassone {
-  const total = Math.max(0, v.vehicle.slots);
-  // Giro 4 (punto 4): nel cassone solo quello che resta da caricare, come i posti del mezzo e il foglio del mezzo.
-  const queue = v.loadOrder.filter(s => s.status !== 'partito').flatMap(s => Array.from({ length: s.loadPallets ?? s.counted ?? s.pallets }, () => ({ stop: s.index, customer: s.customer })));
-  const slots: Slot[] = Array.from({ length: total }, (_, i) => ({ index: i, row: (i % 2) as 0 | 1, col: Math.floor(i / 2), ...(queue[i] ?? {}) }));
-  return { slots, over: queue.slice(total), used: queue.length, total, cols: Math.ceil(total / 2) };
+  // Giro 4 (punto 4): nel cassone solo quello che resta da caricare, come i posti del mezzo e il Foglio del camion.
+  const plan = truckPlan(v);
+  const slots: Slot[] = truckSpots(plan).map(s => ({ index: s.n - 1, row: s.side, col: s.row, n: s.n, ...(s.stop !== undefined ? { stop: s.stop, customer: s.customer } : {}) }));
+  return { slots, over: plan.over, used: plan.used, total: plan.total, cols: plan.rows.length, across: plan.across, ...(plan.outText ? { outText: plan.outText } : {}), plan };
 }
 
 /** Colore del bordo della fermata (sempre con lo stato scritto a parole). */

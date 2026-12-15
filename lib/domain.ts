@@ -525,8 +525,9 @@ export type DispatchLoadInput={pallets:number;epalOut:number;epalIn?:number;time
 /** Lotto partito diverso, corretto dopo la partenza (solo amministrazione). */
 export type DocSwap={at:string;fromLotId:string;toLotId:string;quantity:number;reason:string;responsible:string};
 /** Mezzo proprio (D10): si disattiva, non si cancella. Targa maiuscola senza spazi; atpExpiry AAAA-MM. */
-export type Vehicle={id:string;name:string;plate:string;slots:number;atpClass?:string;atpNumber?:string;atpExpiry?:string;note?:string;active:boolean};
-export type VehicleInput={name:string;plate:string;slots:number;atpClass?:string|null;atpNumber?:string|null;atpExpiry?:string|null;note?:string|null};
+// CAMION (P10a, 15/12/2026): across = pedane affiancate (2 o 3; vuoto = 2, come prima), lift = sponda idraulica. Facoltativi.
+export type Vehicle={id:string;name:string;plate:string;slots:number;atpClass?:string;atpNumber?:string;atpExpiry?:string;note?:string;across?:2|3;lift?:true;active:boolean};
+export type VehicleInput={name:string;plate:string;slots:number;atpClass?:string|null;atpNumber?:string|null;atpExpiry?:string|null;note?:string|null;across?:number|null;lift?:boolean|null};
 /** Saldo EPAL a rendere (D9): > 0 = il cliente ha EPAL nostre. started assente = «saldo da avviare». */
 export type EpalBalance={balance:number;firstAt:string;lastAt:string;started?:true};
 /** Uscita registrata senza numero del documento: la numera l'amministrazione. */
@@ -3009,7 +3010,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const vehicle:Vehicle={id:id(),...normalizeVehicle(action.vehicle,vehicles),active:true};state.vehicles=[...vehicles,vehicle];
   // Giro 2 (punto 5): un mezzo senza ATP si salva (per scriverlo dopo), ma l'avviso lo dice subito.
   const atpNow=atpStatus(vehicle,today);const atpWarn=atpNow==='missing'?' Prima di usarlo serve l’ATP: scrivi classe e scadenza, senza non parte.':atpNow==='expired'?' ATP scaduto: così non parte.':'';
-  detail=`Mezzo ${vehicleSummary(vehicle)} aggiunto: ${vehicle.slots} posti pedana, ${vehicleAtpText(vehicle)}.${atpWarn}`;break;
+  detail=`Mezzo ${vehicleSummary(vehicle)} aggiunto: ${vehicle.slots} posti pedana${vehicle.across===3?', 3 pedane affiancate':''}${vehicle.lift?', sponda idraulica':''}, ${vehicleAtpText(vehicle)}.${atpWarn}`;break;
  }
  case 'vehicle.update':{
   const vehicle=(state.vehicles??[]).find(v=>v.id===action.vehicleId)??fail('Mezzo non trovato.');
@@ -3346,7 +3347,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const nextPlans={...prev.plans};for(const x of action.plans)nextPlans[x.key]={code:x.code,at:now};
   const nextSheets={...prev.sheets};for(const x of action.sheets){const known=state.orders.some(o=>o.id===x.orderId);if(known)nextSheets[x.orderId]={at:now,n:x.n,docs:x.docs,code:x.code,plan:x.plan};}
   state.loadPrints={plans:keep(nextPlans,LOAD_PRINTS_MAX.plans),sheets:keep(nextSheets,LOAD_PRINTS_MAX.sheets)};
-  detail=`Stampa dei carichi: ${action.sheets.length} ${action.sheets.length===1?'scheda':'schede'}${action.plans.length?` e ${action.plans.length} ${action.plans.length===1?'foglio del mezzo':'fogli dei mezzi'}`:''} mandati in stampa.`;break;
+  detail=`Stampa dei carichi: ${action.sheets.length} ${action.sheets.length===1?'scheda':'schede'}${action.plans.length?` e ${action.plans.length} ${action.plans.length===1?'Foglio del camion':'Fogli del camion'}`:''} mandati in stampa.`;break;
  }
  case 'ts.fixDone':{
   // Giro 1 (punto 3): solo l'amministrazione chiude una voce (lib/permissions.ts), sempre con il motivo.
@@ -3725,7 +3726,10 @@ function normalizeVehicle(input:VehicleInput,vehicles:Vehicle[],self?:string):Om
  if(atpExpiry&&(typeof atpExpiry!=='string'||!ATP_MONTH.test(atpExpiry)))fail('Scadenza ATP: scegli mese e anno, come sulla targhetta del mezzo.');
  const atpNumber=optionalText(input.atpNumber,'Numero dell’attestato ATP',40);
  const note=optionalText(input.note,'Note del mezzo',300);
- return {name,plate,slots:input.slots,...(atpClass?{atpClass}:{}),...(atpNumber?{atpNumber}:{}),...(atpExpiry?{atpExpiry}:{}),...(note?{note}:{})};
+ // CAMION (P10a): si salva solo il 3 (il 2 è il camion di prima) e solo la sponda presente.
+ if(input.across!==undefined&&input.across!==null&&input.across!==2&&input.across!==3)fail('Pedane affiancate: 2 o 3.');
+ if(input.lift!==undefined&&input.lift!==null&&typeof input.lift!=='boolean')fail('Sponda idraulica: sì o no.');
+ return {name,plate,slots:input.slots,...(atpClass?{atpClass}:{}),...(atpNumber?{atpNumber}:{}),...(atpExpiry?{atpExpiry}:{}),...(note?{note}:{}),...(input.across===3?{across:3 as const}:{}),...(input.lift===true?{lift:true as const}:{})};
 }
 const vehicleSummary=(v:Pick<Vehicle,'name'|'plate'>)=>`${v.name} · ${v.plate}`;
 const monthText=(month:string)=>month.split('-').reverse().join('/');
@@ -3734,9 +3738,10 @@ function vehicleAtpText(v:Pick<Vehicle,'atpClass'|'atpExpiry'>):string{
  if(!v.atpClass&&!v.atpExpiry)return 'ATP non indicato';
  return `ATP${v.atpClass?` ${v.atpClass}`:''}${v.atpExpiry?` fino a ${monthText(v.atpExpiry)}`:''}`;
 }
-const VEHICLE_FIELD_NAMES:Record<keyof Omit<Vehicle,'id'|'active'>,string>={name:'nome',plate:'targa',slots:'posti pedana',atpClass:'classe ATP',atpNumber:'numero dell’attestato ATP',atpExpiry:'scadenza ATP',note:'note'};
+const VEHICLE_FIELD_NAMES:Record<keyof Omit<Vehicle,'id'|'active'>,string>={name:'nome',plate:'targa',slots:'posti pedana',atpClass:'classe ATP',atpNumber:'numero dell’attestato ATP',atpExpiry:'scadenza ATP',note:'note',across:'pedane affiancate',lift:'sponda idraulica'};
 function vehicleChanges(before:Vehicle,after:Omit<Vehicle,'id'|'active'>):string[]{
- const shown=(key:keyof typeof VEHICLE_FIELD_NAMES,value:unknown)=>value===undefined||value===''?'—':key==='atpExpiry'?monthText(String(value)):String(value);
+ // CAMION (P10a): pedane affiancate vuote = 2; sponda sì/no.
+ const shown=(key:keyof typeof VEHICLE_FIELD_NAMES,value:unknown)=>key==='across'?String(value??2):key==='lift'?(value?'sì':'no'):value===undefined||value===''?'—':key==='atpExpiry'?monthText(String(value)):String(value);
  return (Object.keys(VEHICLE_FIELD_NAMES) as (keyof typeof VEHICLE_FIELD_NAMES)[]).filter(key=>(before[key]??'')!==(after[key]??'')).map(key=>key==='note'?'note cambiate':`${VEHICLE_FIELD_NAMES[key]} ${shown(key,before[key])} → ${shown(key,after[key])}`);
 }
 /** Impostazioni dei carichi: solo le chiavi presenti; null o '' toglie; false spegne gli interruttori. */

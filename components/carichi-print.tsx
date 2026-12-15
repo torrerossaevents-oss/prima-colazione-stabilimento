@@ -2,7 +2,7 @@
 /**
  * Stampe del carico (carichi 6/9): blocco di stampa .pick-print (figlio diretto di .app-shell, come il foglio di
  * preparazione), nascosto sullo schermo. Pagine A4 da 190 × 277 mm divise da lib/load-sheet.ts con altezze fisse in mm:
- * per ogni mezzo il foglio del mezzo e le schede in ordine di carico, poi «da assegnare», poi i ritiri, poi i cartelli
+ * per ogni mezzo il Foglio del camion e le schede in ordine di carico, poi «da assegnare», poi i ritiri, poi i cartelli
  * (due uguali per foglio); oppure i riepiloghi per la bolla o l'elenco per l'amministrazione. Solo lettura: niente cambia
  * nel gestionale. Testo #000 peso 400; NON CARICARE e ATP SCADUTO in fascia nera con il bordo di riserva.
  */
@@ -16,6 +16,8 @@ import {
   type AdminRow, type CarichiDoc, type CarichiJob, type LoadSheet, type Placard, type StopPallet, type VehicleBlock, type VehicleSheet,
 } from '../lib/load-sheet';
 import type { BollaDraft } from '../lib/bolla';
+import { TRUCK_TEXT, truckSpots } from '../lib/truck-plan';
+const up = (t: string) => t.toLocaleUpperCase('it');
 import { fitText, printNameClass } from '../lib/pick-list';
 
 export type { CarichiJob } from '../lib/load-sheet';
@@ -147,20 +149,20 @@ function LoadFinal({ state, sheet }: { state: State; sheet: LoadSheet }) {
   </footer>;
 }
 
-/* ----- Foglio del mezzo ----- */
+/* ----- Foglio del camion (P10a: stesso calcolo del cassone a schermo, truckPlan) ----- */
 
 function VehiclePages({ sheet, pages, printedAt, trial }: { sheet: VehicleSheet; pages: VehicleBlock[][]; printedAt: string; trial: boolean }) {
   const total = pages.length;
-  const cols = Math.max(1, Math.ceil(sheet.slots.length / 2));
+  const plan = sheet.plan; const cols = Math.max(1, plan.rows.length);
   const block = (b: VehicleBlock, key: string): ReactNode => {
     if (b.kind === 'cassone') return <div key={key} className="vsheet-cassone" style={mm(VSHEET_MM.cassone)}>
-      <p className="vsheet-title">CASSONE: CABINA → PORTE{sheet.over.length ? ` · ${sheet.over.length} ${sheet.over.length === 1 ? 'PEDANA' : 'PEDANE'} OLTRE I POSTI (FERMATA ${[...new Set(sheet.over)].join(', ')})` : ''}</p>
+      <p className="vsheet-title">CASSONE: {up(TRUCK_TEXT.cab)} → {up(TRUCK_TEXT.doors)}{plan.across === 3 ? ' · 3 PEDANE AFFIANCATE' : ''}{plan.lift ? ` · ${TRUCK_TEXT.lift}` : ''}{plan.outText ? ` · ${up(plan.outText)}` : ''}</p>
       <div className="vsheet-truck">
-        <span className="vsheet-end">CABINA</span>
-        <div className="vsheet-slots" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
-          {sheet.slots.map((s, i) => <span key={i} className={'vsheet-slot' + (s === null ? ' free' : '')} style={{ gridColumn: Math.floor(i / 2) + 1, gridRow: (i % 2) + 1 }}>{s ?? ''}</span>)}
+        <span className="vsheet-end">{up(TRUCK_TEXT.cab)}</span>
+        <div className={'vsheet-slots across-' + plan.across} style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${plan.across}, minmax(0, 1fr))` }}>
+          {truckSpots(plan).map(s => <span key={s.n} className={'vsheet-slot' + (s.stop === undefined ? ' free' : '')} data-n={s.n} style={{ gridColumn: s.row + 1, gridRow: s.side + 1 }}>{s.stop ?? ''}</span>)}
         </div>
-        <span className="vsheet-end">PORTE</span>
+        <span className="vsheet-end">{up(TRUCK_TEXT.doors)}</span>
       </div>
     </div>;
     if (b.kind === 'title') return <p key={key} className="vsheet-title section" style={mm(VSHEET_MM.title)}>{b.text}</p>;
@@ -178,7 +180,7 @@ function VehiclePages({ sheet, pages, printedAt, trial }: { sheet: VehicleSheet;
     if (b.kind === 'departure') return <p key={key} className="vsheet-row departure" style={mm(VSHEET_MM.departure)}>ALLA PARTENZA: ora<Line w={18} label="ora"/>firma magazziniere<Line label="firma magazziniere"/>firma autista<Line label="firma autista"/></p>;
     return <div key={key} className="vsheet-epal" style={mm(vsheetEpalMm(b.customers))}>{b.customers.map(c => <p key={c} className="vsheet-row half wraps"><span className="vsheet-row-text">{c.toLocaleUpperCase('it')}</span><Box label={`EPAL ritirate ${c}`}/></p>)}</div>;
   };
-  return <>{pages.map((list, pi) => <section key={pi} className="pick-page vsheet-page" aria-label={`Foglio del mezzo ${sheet.title}, pagina ${pi + 1} di ${total}`}>
+  return <>{pages.map((list, pi) => <section key={pi} className="pick-page vsheet-page" aria-label={`${TRUCK_TEXT.sheet} ${sheet.title}, pagina ${pi + 1} di ${total}`}>
     <Trial on={trial}/>
     {pi === 0
       ? <header className="vsheet-head" style={mm(VSHEET_MM.head)}>
@@ -187,9 +189,9 @@ function VehiclePages({ sheet, pages, printedAt, trial }: { sheet: VehicleSheet;
           {sheet.atp.expired ? <p className="rev vsheet-atp">{sheet.atp.text}</p> : <p className="vsheet-atp">{sheet.atp.text.toLocaleUpperCase('it').replace(' FINO ', ' · SCADE ')}</p>}
           <p className="vsheet-day">{dayText(sheet.day)}</p>
         </div>
-        <p className="load-stamp">FOGLIO DEL MEZZO · PIANO {sheet.planCode} · Stampato il {stamp(printedAt)} · pag. {pi + 1} di {total}</p>
+        <p className="load-stamp">{TRUCK_TEXT.sheetUpper} · PIANO {sheet.planCode} · Stampato il {stamp(printedAt)} · pag. {pi + 1} di {total}</p>
       </header>
-      : <header className="load-head next" style={mm(HEAD_NEXT_MM)}><p className="load-customer next">{sheet.title}</p><p className="load-stamp">FOGLIO DEL MEZZO · PIANO {sheet.planCode} · pag. {pi + 1} di {total}</p></header>}
+      : <header className="load-head next" style={mm(HEAD_NEXT_MM)}><p className="load-customer next">{sheet.title}</p><p className="load-stamp">{TRUCK_TEXT.sheetUpper} · PIANO {sheet.planCode} · pag. {pi + 1} di {total}</p></header>}
     {list.map((b, i) => block(b, `${pi}-${i}`))}
   </section>)}</>;
 }
