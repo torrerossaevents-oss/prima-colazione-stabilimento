@@ -1,8 +1,374 @@
-/** Pedane P5 (contratto scritto da P1): Sposta cartoni. Riceve sempre (da = pedana da cui togli, verso = dove metti). Vuoto finché P5 non lo riempie. */
-import type { State } from './domain.ts';
-import type { Step } from './pallets-read.ts';
-import { PEDANE } from './pedane-parole.ts';
+/**
+ * Pedane P5 (15/12/2026; architetto.md v3.1, «Ordine delle letture», casi 1-3, 8-18, 21, 30, 33): Sposta cartoni,
+ * «Non è così», OK, «Annulla l'ultima» e la scheda della pedana.
+ *
+ * Regole fisse:
+ * - planMove riceve sempre (da = pedana da cui togli, verso = dove metti): l'ordine delle letture sta solo in nextStep (P4);
+ * - spostare, correggere, annullare cambiano solo DOVE stanno i cartoni sulle pedane: Lot.quantity non si tocca mai
+ *   (proprietà 3, tests/pallets-move.test.ts, 300 giri a seme fisso);
+ * - lotto bloccato in una pedana letta: FERMO (mai FERMA o STOP), 3 bip; i suoi cartoni si spostano solo su un foglio
+ *   PEDANA NUOVA bianco (che va al posto BLOCCATI), mai su un'altra pedana (caso 21);
+ * - miste in cella permesse con avviso giallo (Teo, fascicolo r.32); articoli diversi = «Pedane miste da sciogliere» (P7);
+ * - Sposta cartoni salva subito con la scansione che chiude il gesto e lascia la pedana «da confermare» (ok:false) finché
+ *   non si tocca OK (pallet.confirm): così il caso 1 è 2 letture + 1 tocco e il caso 33 finisce nel Riepilogo.
+ *
+ * Le funzioni apply* sono le regole del server (stesso schema di applyPlace di P4): ritornano il testo dello storico o un
+ * errore, e quando sbagliano non cambiano niente. L'aggancio nel blocco // PEDANE di lib/domain.ts non è un file di P5.
+ */
+import type { Lot, State } from './domain.ts';
+import { palletRule } from './pallet-plan.ts';
+import { checkPalletShape, normalizeRead, PALLET_CODE, touchRead, type CellPallet, type PalletAction, type PalletRead } from './pallets.ts';
+import type { Card, Step } from './pallets-read.ts';
+import { PEDANE, shortCode } from './pedane-parole.ts';
 
-export function planMove(_state: State, _from: string, _to: string, _cartons?: number): Step {
-  return { card: { kind: 'vuota', title: PEDANE.firstPallet }, bip: 2, dopo: PEDANE.firstPallet, reads: [] };
+const cartoni = (n: number) => `${n} ${n === 1 ? 'cartone' : 'cartoni'}`;
+
+/**
+ * Scritte di P5. Stesse regole di pedane-parole.ts (nessuna parola vietata, «posto» solo per i cartelli L): le controlla
+ * tests/pallets-move.test.ts con parolaVietata. Da spostare in pedane-parole.ts quando si uniscono i pezzi (come P10a).
+ */
+export const SPOSTA = {
+  toss: (code: string) => `Butta il foglio di ${shortCode(code)} nella cassetta`,
+  write: (n: number, code: string) => `Scrivi ${n} su ${shortCode(code)}`,
+  writeRows: (code: string) => `Scrivi lotto e cartoni sulle righe di ${shortCode(code)}`,
+  putNew: (code: string) => `Metti al posto ${shortCode(code)}: leggila, poi il posto`,
+  olderOnTop: 'Pedana mista: lotti diversi, metti il più vecchio sopra',
+  mixedProducts: `Pedana mista: articoli diversi, va in ${PEDANE.mixedToSplit}`,
+  closedInto: (code: string, into?: string) => into && PALLET_CODE.test(into) ? `${shortCode(code)} è chiusa: unita in ${shortCode(into)}` : `${shortCode(code)} è chiusa`,
+  alreadyIn: (code: string, into: string) => `${shortCode(code)} è già in ${shortCode(into)}: niente da fare`,
+  gone: (code: string) => `${shortCode(code)} è già partita`,
+  outgoing: (code: string) => `${shortCode(code)} è in uscita: prima il ${PEDANE.loadSheet}`,
+  same: 'Stessa pedana: leggi dove metti',
+  zero: 'Zero cartoni: niente da spostare',
+  tooMany: (max: number) => `Al massimo ${cartoni(max)}`,
+  whichLot: 'Di che lotto sono i cartoni da spostare?',
+  whichLotMore: (n: number) => `Di che lotto sono gli altri ${cartoni(n)}?`,
+  dontKnow: 'Non so',
+  dontKnowWhy: (n: number) => `${cartoni(n)} in più: lotto da controllare`,
+  fermo: (n: number, lot: string) => `FERMO: togli ${cartoni(n)} di ${lot}, mettili su un foglio PEDANA NUOVA al posto BLOCCATI (circa 5 minuti)`,
+  fermoOnto: (code: string) => `FERMO: su ${shortCode(code)} c’è un lotto bloccato, non aggiungere cartoni`,
+  whereGone: (n: number, code: string) => `Dove sono andati i ${n} cartoni di ${shortCode(code)}? Leggi la pedana`,
+  noPallet: (lot: string, n: number) => `${lot}: ${cartoni(n)} senza pedana`,
+  recount: (lot: string) => `${lot}: conta da rifare`,
+  toSearch: (code: string) => `${shortCode(code)} da cercare`,
+  toConfirm: 'Da confermare: tocca OK',
+  noChange: 'Nessuna modifica: i cartoni sono gli stessi',
+  empty: 'vuota',
+  undoLate: 'Sono passati più di 2 minuti: chiama l’ufficio',
+  undoChanged: 'La pedana è cambiata dopo: chiama l’ufficio',
+  undone: (codes: string[]) => `Annulla l’ultima: ${codes.join(', ')} come prima`,
+  confirmed: (code: string, n: number) => `OK: ${code} con ${cartoni(n)}`,
+  moved: (n: number, from: string, to: string, lot?: string) => `${PEDANE.moveCartons}: ${cartoni(n)} da ${from} a ${to}${lot ? ` (lotto ${lot})` : ''}`,
+  closedDetail: (code: string, into: string) => `${code} chiusa: unita in ${into}`,
+  fixed: (code: string, before: number, after: number) => `${PEDANE.notSo}: ${code} da ${before} a ${after} cartoni`,
+  status: { b: PEDANE.newPallet, n: PEDANE.noPlace, c: PEDANE.inCell, k: PEDANE.outgoing, x: 'partita', z: 'chiusa' } as Record<CellPallet['s'], string>,
+  lotHead: 'Lotto',
+  productHead: 'Articolo',
+  cartonsHead: 'Cartoni',
+  blockedMark: 'bloccato',
+  title: (code: string) => `Pedana ${shortCode(code)}`,
+} as const;
+
+/** Azioni di P5 (P1 ha in PalletAction solo il tipo; si passano come PalletAction, come fa P4 con pallet.place). */
+export type MoveAction = { type: 'pallet.move'; from: string; to: string; n: number; lot?: string; ok?: true; read?: PalletRead };
+export type FixAction = { type: 'pallet.fix'; code: string; n: number; lot?: string; unknown?: true; read?: PalletRead };
+export type ConfirmAction = { type: 'pallet.confirm'; code: string };
+export type UndoAction = { type: 'pallet.undo'; at: string; prev: CellPallet[]; cur: CellPallet[] };
+/** Carta della scheda con i campi in più che la Cella (P4) sa mostrare. */
+export type MoveCard = Card & { n?: number; place?: string; why?: string; warn?: string };
+
+/** «Annulla l'ultima»: solo entro 2 minuti (caso 17). */
+export const UNDO_LIMIT_MS = 2 * 60_000;
+
+const total = (p: Pick<CellPallet, 'r'>) => p.r.reduce((s, [, n]) => s + n, 0);
+const lotOf = (state: State, id: string): Lot | undefined => state.lots.find(l => l.id === id);
+/** Codice del lotto a video (il codice vero, mai l'identificativo interno se il lotto c'è). */
+export const lotLabel = (state: State, id: string) => lotOf(state, id)?.code ?? id.slice(0, 8);
+const isBlocked = (state: State, id: string) => (lotOf(state, id)?.blocked ?? 0) > 0;
+const productsOf = (state: State, rows: [string, number][]) => new Set(rows.map(([id]) => lotOf(state, id)?.productId ?? `?${id}`));
+const find = (state: State, code: string) => state.pallets?.find(p => p.c === code);
+const asAction = (a: MoveAction | FixAction | ConfirmAction | UndoAction) => a as unknown as PalletAction;
+
+/** Righe di un lotto bloccato sulla pedana (FERMO, caso 21). */
+export function blockedRows(state: State, p: Pick<CellPallet, 'r'>): [string, number][] {
+  return p.r.filter(([id, n]) => n > 0 && isBlocked(state, id));
+}
+
+/** Testo del FERMO di una pedana letta (3 bip), oppure undefined. */
+export function palletFermo(state: State, code: string): string | undefined {
+  const p = find(state, code);
+  if (!p || p.s === 'x' || p.s === 'z' || p.s === 'b') return;
+  const row = blockedRows(state, p)[0];
+  return row ? SPOSTA.fermo(row[1], lotLabel(state, row[0])) : undefined;
+}
+
+/** Avviso giallo per righe miste: lotti diversi dello stesso articolo, oppure articoli diversi (Pedane miste da sciogliere). */
+export function mixedWarning(state: State, rows: [string, number][]): string | undefined {
+  const live = rows.filter(([, n]) => n > 0);
+  if (new Set(live.map(([id]) => id)).size < 2) return;
+  return productsOf(state, live).size > 1 ? SPOSTA.mixedProducts : SPOSTA.olderOnTop;
+}
+
+/** Intera / resto / mista, calcolata dal gestionale (nessuno la sceglie). */
+export function palletKindName(state: State, p: Pick<CellPallet, 'r'>): string {
+  const live = p.r.filter(([, n]) => n > 0);
+  if (new Set(live.map(([id]) => id)).size > 1) return PEDANE.mixed;
+  const lot = live[0] ? lotOf(state, live[0][0]) : undefined;
+  const product = lot ? state.products.find(x => x.id === lot.productId) : undefined;
+  return total(p) >= palletRule(product ?? {}).perPallet ? PEDANE.whole : PEDANE.rest;
+}
+
+/** Righe dopo lo spostamento (senza toccare lo stato): togli da `from`, aggiungi a `to`, stesso lotto sulla stessa riga. */
+function moveRows(from: [string, number][], to: [string, number][], n: number, lot?: string): { from: [string, number][]; to: [string, number][] } {
+  const src = from.map(([id, k]) => [id, k] as [string, number]);
+  const dst = to.map(([id, k]) => [id, k] as [string, number]);
+  const add = (id: string, k: number) => { const row = dst.find(r => r[0] === id); if (row) row[1] += k; else dst.push([id, k]); };
+  if (lot !== undefined) { const row = src.find(r => r[0] === lot)!; row[1] -= n; add(lot, n); }
+  else for (const row of src) { if (row[1] > 0) add(row[0], row[1]); row[1] = 0; }
+  return { from: src.filter(([, k]) => k > 0), to: dst.filter(([, k]) => k > 0) };
+}
+
+type Plan = { ok: true; n: number; lot?: string; fermo?: string; warn?: string; rest: number; after: number; closes: boolean } | { ok: false; bip: 1 | 2 | 3; why: string; ask?: string };
+
+/** Le regole di Sposta cartoni, uguali sull'iPad (planMove) e nel server (applyMove). */
+function rules(state: State, fromCode: string, toCode: string, cartons?: number, lot?: string): Plan {
+  const src = find(state, fromCode);
+  const dst = find(state, toCode);
+  if (!src || !dst) return { ok: false, bip: 2, why: PEDANE.errPallet };
+  if (src.s === 'b') return { ok: false, bip: 2, why: PEDANE.firstPallet };
+  if (src.c === dst.c) return { ok: false, bip: 2, why: SPOSTA.same };
+  // Caso 9: la stessa coppia letta di nuovo dopo «Tutta» = nessuna seconda azione. Caso 11: DA già chiusa.
+  if (src.s === 'z') return src.why === dst.c ? { ok: false, bip: 1, why: SPOSTA.alreadyIn(src.c, dst.c) } : { ok: false, bip: 2, why: SPOSTA.closedInto(src.c, src.why) };
+  if (src.s === 'x') return { ok: false, bip: 2, why: SPOSTA.gone(src.c) };
+  if (dst.s === 'z') return { ok: false, bip: 2, why: SPOSTA.closedInto(dst.c, dst.why) };
+  if (dst.s === 'x') return { ok: false, bip: 2, why: SPOSTA.gone(dst.c) };
+  // Da o verso una pedana in uscita decide il carico guidato (P6: planLoad, e checkLoad nel server).
+  if (src.s === 'k') return { ok: false, bip: 2, why: SPOSTA.outgoing(src.c) };
+  if (dst.s === 'k') return { ok: false, bip: 2, why: SPOSTA.outgoing(dst.c) };
+  const have = total(src);
+  if (have <= 0 || cartons === 0) return { ok: false, bip: 2, why: SPOSTA.zero };
+  if (cartons !== undefined && (!Number.isSafeInteger(cartons) || cartons < 0)) return { ok: false, bip: 2, why: SPOSTA.zero };
+  if (lot !== undefined && !src.r.some(([id, k]) => id === lot && k > 0)) return { ok: false, bip: 2, why: SPOSTA.whichLot, ask: SPOSTA.whichLot };
+  const blocked = blockedRows(state, src);
+  const toNew = dst.s === 'b';
+  // Caso 21: lotto bloccato sulla pedana letta. Verso un foglio PEDANA NUOVA si propone di togliere proprio quel lotto.
+  if (blocked.length && toNew && lot === undefined && cartons === undefined) lot = blocked[0][0];
+  const live = src.r.filter(([, k]) => k > 0);
+  if (lot === undefined && live.length === 1) lot = live[0][0];
+  const max = lot !== undefined ? src.r.find(([id]) => id === lot)![1] : have;
+  const n = cartons ?? max;
+  // Pedana mista, solo una parte e nessun lotto scelto: si chiede di che lotto (mai indovinare).
+  if (lot === undefined && n !== have) return { ok: false, bip: 2, why: SPOSTA.whichLot, ask: SPOSTA.whichLot };
+  if (n > max) return { ok: false, bip: 2, why: SPOSTA.tooMany(max) };
+  const moving = lot !== undefined ? [lot] : live.map(([id]) => id);
+  const movesBlocked = moving.some(id => isBlocked(state, id));
+  const fermoSrc = blocked[0] ? SPOSTA.fermo(blocked[0][1], lotLabel(state, blocked[0][0])) : undefined;
+  // Un lotto bloccato non va su un'altra pedana: solo su un foglio PEDANA NUOVA (al posto BLOCCATI).
+  if (movesBlocked && !toNew) return { ok: false, bip: 3, why: fermoSrc! };
+  if (!toNew && blockedRows(state, dst).length) return { ok: false, bip: 3, why: SPOSTA.fermoOnto(dst.c) };
+  const rows = moveRows(src.r, dst.r, n, lot);
+  const warn = mixedWarning(state, rows.to);
+  return { ok: true, n, ...(lot !== undefined ? { lot } : {}), ...(movesBlocked && fermoSrc ? { fermo: fermoSrc } : {}), ...(warn ? { warn } : {}),
+    rest: have - n, after: total({ r: rows.to }), closes: rows.from.length === 0 };
+}
+
+/** Cosa scrivere e fare dopo, nella riga «Dopo:» (frasi separate da « · »). */
+function afterText(src: CellPallet, dst: CellPallet, plan: Extract<Plan, { ok: true }>): string {
+  const out: string[] = [plan.closes ? SPOSTA.toss(src.c) : SPOSTA.write(plan.rest, src.c)];
+  out.push(dst.s === 'b' || plan.warn ? SPOSTA.writeRows(dst.c) : SPOSTA.write(plan.after, dst.c));
+  if (dst.s === 'b') out.push(SPOSTA.putNew(dst.c));
+  return out.join(' · ');
+}
+
+/**
+ * Sposta cartoni: da = pedana da cui togli, verso = dove metti (pedana o foglio PEDANA NUOVA). Senza `cartons` propone
+ * «Tutta» (tutti i cartoni del lotto, o tutta la pedana). `lot` = lotto da spostare per le pedane miste.
+ */
+export function planMove(state: State, from: string, to: string, cartons?: number, lot?: string): Step {
+  const plan = rules(state, from, to, cartons, lot);
+  if (!plan.ok) {
+    const card: MoveCard = { kind: plan.bip === 3 ? 'fermo' : 'vuota', title: plan.why, code: from, why: plan.why };
+    return { card, bip: plan.bip, dopo: plan.bip === 1 ? PEDANE.readWhere : plan.ask ?? PEDANE.readAgain, ...(plan.ask ? { ask: plan.ask } : {}), reads: [] };
+  }
+  const src = find(state, from)!; const dst = find(state, to)!;
+  const action: MoveAction = { type: 'pallet.move', from, to, n: plan.n, ...(plan.lot !== undefined ? { lot: plan.lot } : {}) };
+  const card: MoveCard = { kind: plan.fermo ? 'fermo' : 'pedana', title: plan.fermo ?? String(plan.n), code: to, n: plan.n, ...(dst.l ? { place: dst.l } : {}), ...(plan.fermo ? { why: plan.fermo } : {}), ...(plan.warn ? { warn: plan.warn } : {}) };
+  return { card, action: asAction(action), bip: plan.fermo ? 3 : 1, dopo: afterText(src, dst, plan), ask: plan.warn ?? SPOSTA.toConfirm, reads: [] };
+}
+
+type Done = { detail: string; read?: PalletRead } | { error: string };
+
+function cleanRead(raw: unknown): PalletRead | undefined | string {
+  if (raw === undefined) return;
+  const r = normalizeRead(raw);
+  return typeof r === 'string' ? PEDANE.errRead : r;
+}
+
+/** Sposta cartoni nel server. Cambia solo righe, stato, giorno, ok e ultima lettura delle due pedane; mai Lot.quantity. */
+export function applyMove(state: State, action: MoveAction, now: string): Done {
+  if (typeof action.from !== 'string' || typeof action.to !== 'string' || !PALLET_CODE.test(action.from) || !PALLET_CODE.test(action.to)) return { error: PEDANE.errCode };
+  if (typeof action.n !== 'number' || !Number.isSafeInteger(action.n) || action.n <= 0) return { error: SPOSTA.zero };
+  if (action.lot !== undefined && typeof action.lot !== 'string') return { error: SPOSTA.whichLot };
+  const read = cleanRead(action.read);
+  if (typeof read === 'string') return { error: read };
+  const plan = rules(state, action.from, action.to, action.n, action.lot);
+  if (!plan.ok) return { error: plan.why };
+  const src = find(state, action.from)!; const dst = find(state, action.to)!;
+  const day = now.slice(0, 10);
+  const rows = moveRows(src.r, dst.r, plan.n, plan.lot);
+  const wasNew = dst.s === 'b';
+  src.r = rows.from; dst.r = rows.to; src.d = day; dst.d = day;
+  if (plan.closes) { src.s = 'z'; src.why = dst.c; delete src.l; delete src.ok; }
+  if (wasNew) { dst.s = 'n'; delete dst.why; if (state.palletCfg && state.palletCfg.blank > 0) state.palletCfg.blank -= 1; }
+  if (action.ok === true) delete dst.ok; else dst.ok = false;
+  if (read) touchRead(state, { ...read, code: dst.c });
+  const lot = plan.lot !== undefined ? lotLabel(state, plan.lot) : undefined;
+  const parts = [SPOSTA.moved(plan.n, src.c, dst.c, lot)];
+  if (plan.closes) parts.push(SPOSTA.closedDetail(src.c, dst.c));
+  if (plan.fermo) parts.push(plan.fermo);
+  if (plan.warn) parts.push(plan.warn);
+  return { detail: parts.join('. ') + '.', ...(read ? { read } : {}) };
+}
+
+/**
+ * «Non è così»: i cartoni contati sulla pedana sono `n`. In meno: si toglie dal lotto della pedana (o da `lot` se è
+ * mista); quelli tolti sono «senza pedana» per Pedane da sistemare (caso 15). In più: serve il lotto (`lot`), oppure
+ * «Non so» (`unknown`): le righe restano quelle e la pedana resta da controllare in Pedane da sistemare (caso 30).
+ * Mai Lot.quantity.
+ */
+export function applyFix(state: State, action: FixAction, now: string): Done {
+  if (typeof action.code !== 'string' || !PALLET_CODE.test(action.code)) return { error: PEDANE.errCode };
+  if (typeof action.n !== 'number' || !Number.isSafeInteger(action.n) || action.n < 0 || action.n > 10_000) return { error: PEDANE.errRead };
+  const read = cleanRead(action.read);
+  if (typeof read === 'string') return { error: read };
+  const p = find(state, action.code);
+  if (!p) return { error: PEDANE.errPallet };
+  if (p.s !== 'c' && p.s !== 'n') return { error: p.s === 'z' ? SPOSTA.closedInto(p.c, p.why) : p.s === 'x' ? SPOSTA.gone(p.c) : p.s === 'k' ? SPOSTA.outgoing(p.c) : PEDANE.firstPallet };
+  const before = total(p);
+  const delta = action.n - before;
+  if (delta === 0) return { error: SPOSTA.noChange };
+  const live = p.r.filter(([, k]) => k > 0);
+  let note: string;
+  if (delta < 0) {
+    const lot = action.lot ?? (live.length === 1 ? live[0][0] : undefined);
+    const row = lot !== undefined ? p.r.find(([id]) => id === lot) : undefined;
+    if (!row) return { error: SPOSTA.whichLot };
+    if (row[1] + delta < 0) return { error: SPOSTA.tooMany(row[1]) };
+    row[1] += delta;
+    p.r = p.r.filter(([, k]) => k > 0);
+    note = SPOSTA.noPallet(lotLabel(state, row[0]), -delta);
+    if (!p.r.length) { p.s = 'z'; p.why = SPOSTA.empty; delete p.l; delete p.ok; }
+  } else if (action.unknown === true) {
+    p.ok = false; p.why = SPOSTA.dontKnowWhy(delta);
+    note = p.why;
+  } else {
+    if (typeof action.lot !== 'string' || !lotOf(state, action.lot)) return { error: SPOSTA.whichLotMore(delta) };
+    if (isBlocked(state, action.lot) || (p.r.some(([id]) => id !== action.lot) && blockedRows(state, p).length)) return { error: SPOSTA.fermoOnto(p.c) };
+    const row = p.r.find(([id]) => id === action.lot);
+    if (row) row[1] += delta; else p.r.push([action.lot, delta]);
+    note = mixedWarning(state, p.r) ?? SPOSTA.write(action.n, p.c);
+  }
+  p.d = now.slice(0, 10);
+  if (read) touchRead(state, { ...read, code: p.c });
+  return { detail: `${SPOSTA.fixed(p.c, before, action.n)}. ${note}.`, ...(read ? { read } : {}) };
+}
+
+/**
+ * OK sulla scheda dopo Sposta cartoni: la pedana non è più «da confermare». Una pedana con «Non so» (caso 30) resta da
+ * controllare: la sistema l'ufficio in Pedane da sistemare, non l'OK della cella.
+ */
+export function applyConfirm(state: State, action: ConfirmAction): Done {
+  if (typeof action.code !== 'string' || !PALLET_CODE.test(action.code)) return { error: PEDANE.errCode };
+  const p = find(state, action.code);
+  if (!p) return { error: PEDANE.errPallet };
+  if (p.ok !== false) return { error: SPOSTA.noChange };
+  if (p.why && p.s !== 'z') return { error: p.why };
+  delete p.ok;
+  return { detail: SPOSTA.confirmed(p.c, total(p)) + '.' };
+}
+
+const strip = (p: CellPallet) => { const { u: _u, ...rest } = p; return JSON.stringify(rest); };
+
+/** Prepara «Annulla l'ultima» sull'iPad: le pedane come erano prima (`prev`) e come sono dopo il gesto (`cur`). */
+export function undoAction(prev: CellPallet[], cur: CellPallet[], at: string): PalletAction {
+  return asAction({ type: 'pallet.undo', at, prev: structuredClone(prev), cur: structuredClone(cur) });
+}
+
+/**
+ * «Annulla l'ultima» nel server (caso 17): solo entro 2 minuti dal gesto, solo se le pedane sono ancora come le ha
+ * lasciate il gesto (nessuno le ha cambiate dopo), con gli stessi codici e solo lotti esistenti. Mai Lot.quantity.
+ */
+export function applyUndo(state: State, action: UndoAction, now: string): Done {
+  if (typeof action.at !== 'string' || Number.isNaN(Date.parse(action.at)) || !Array.isArray(action.prev) || !Array.isArray(action.cur)) return { error: PEDANE.errRead };
+  const age = Date.parse(now) - Date.parse(action.at);
+  if (age > UNDO_LIMIT_MS || age < -5_000) return { error: SPOSTA.undoLate };
+  if (!action.prev.length || action.prev.length > 2 || action.prev.length !== action.cur.length) return { error: PEDANE.errRead };
+  if (checkPalletShape({ pallets: action.prev }) || checkPalletShape({ pallets: action.cur })) return { error: PEDANE.errRead };
+  if (action.prev.map(p => p.c).sort().join() !== action.cur.map(p => p.c).sort().join()) return { error: PEDANE.errRead };
+  for (const c of action.cur) { const live = find(state, c.c); if (!live || strip(live) !== strip(c)) return { error: SPOSTA.undoChanged }; }
+  if (action.prev.some(p => p.r.some(([id]) => !lotOf(state, id)))) return { error: PEDANE.errRead };
+  for (const prev of action.prev) {
+    const i = state.pallets!.findIndex(p => p.c === prev.c);
+    const u = state.pallets![i].u;
+    const back: CellPallet = structuredClone(prev);
+    if (u && (!back.u || back.u < u)) back.u = u;
+    if (prev.s === 'b' && state.pallets![i].s !== 'b' && state.palletCfg) state.palletCfg.blank += 1;
+    state.pallets![i] = back;
+  }
+  return { detail: SPOSTA.undone(action.prev.map(p => p.c)) + '.' };
+}
+
+/** Foglio letto dalla cassetta a fine turno (caso 12): se la pedana ha ancora cartoni, qualcuno l'ha unita senza leggere. */
+export function cassettaStep(state: State, code: string): Step {
+  const p = find(state, code);
+  if (!p) return { card: { kind: 'vuota', title: PEDANE.errPallet }, bip: 2, dopo: PEDANE.readAgain, reads: [] };
+  const n = total(p);
+  if ((p.s === 'c' || p.s === 'n') && n > 0) {
+    const title = SPOSTA.whereGone(n, p.c);
+    const card: MoveCard = { kind: 'pedana', title, code: p.c, n, why: title };
+    return { card, bip: 2, dopo: title, reads: [] };
+  }
+  return { card: { kind: 'vuota', title: p.s === 'z' ? SPOSTA.closedInto(p.c, p.why) : SPOSTA.status[p.s], code: p.c }, bip: 1, dopo: PEDANE.summary, reads: [] };
+}
+
+/** Conta del posto (caso 14): le pedane del posto che non sono state lette diventano «da cercare». */
+export function countPlace(state: State, place: string, read: string[]): { code: string; text: string }[] {
+  const seen = new Set(read);
+  return (state.pallets ?? []).filter(p => p.s === 'c' && p.l === place && !seen.has(p.c)).map(p => ({ code: p.c, text: SPOSTA.toSearch(p.c) }));
+}
+
+/** Lotti con più cartoni sulle pedane che in magazzino (caso 16): «conta da rifare», nessun blocco. Legge Lot.quantity, non la cambia. */
+export function recountLots(state: State): { lotId: string; extra: number; text: string }[] {
+  const sums = new Map<string, number>();
+  for (const p of state.pallets ?? []) if (p.s === 'n' || p.s === 'c' || p.s === 'k') for (const [id, n] of p.r) sums.set(id, (sums.get(id) ?? 0) + n);
+  const out: { lotId: string; extra: number; text: string }[] = [];
+  for (const [id, n] of sums) { const lot = lotOf(state, id); if (lot && n > lot.quantity) out.push({ lotId: id, extra: n - lot.quantity, text: SPOSTA.recount(lot.code) }); }
+  return out;
+}
+
+/** Riepilogo (caso 33): pedane spostate senza OK (iPad non a vista), da confermare. */
+export function toConfirm(state: State): CellPallet[] {
+  return (state.pallets ?? []).filter(p => p.ok === false && p.s !== 'z' && p.s !== 'x');
+}
+
+/** Dati della scheda della pedana (Magazzino e Cella): solo lettura. */
+export type PalletView = {
+  code: string; title: string; status: string; kind: string; total: number; place?: string;
+  rows: { lot: string; product: string; n: number; blocked: boolean }[];
+  fermo?: string; warn?: string; toConfirm: boolean; why?: string; layer: number;
+};
+export function palletView(state: State, code: string): PalletView | undefined {
+  const p = find(state, code);
+  if (!p) return;
+  const firstLot = p.r[0] ? lotOf(state, p.r[0][0]) : undefined;
+  const product = firstLot ? state.products.find(x => x.id === firstLot.productId) : undefined;
+  const fermo = palletFermo(state, code);
+  const warn = mixedWarning(state, p.r);
+  return {
+    code: p.c, title: SPOSTA.title(p.c), status: SPOSTA.status[p.s], kind: p.s === 'b' ? PEDANE.newPallet : palletKindName(state, p), total: total(p),
+    ...(p.l ? { place: p.l } : {}),
+    rows: p.r.map(([id, n]) => ({ lot: lotLabel(state, id), product: state.products.find(x => x.id === lotOf(state, id)?.productId)?.name ?? '', n, blocked: isBlocked(state, id) })),
+    ...(fermo ? { fermo } : {}), ...(warn ? { warn } : {}),
+    toConfirm: p.ok === false, ...(p.why && p.s !== 'z' ? { why: p.why } : {}), layer: palletRule(product ?? {}).perLayer,
+  };
 }
