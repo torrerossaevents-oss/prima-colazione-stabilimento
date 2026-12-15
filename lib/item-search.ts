@@ -8,7 +8,7 @@
  * - Ordine: grado 0 = codice esatto, EAN esatto o lotto esatto; grado 1 = inizio del codice articolo o del lotto;
  *   grado 2 = tutte le parole nel codice, nella descrizione o nell'EAN. A parità: prima gli articoli, poi per codice.
  * - I lotti compaiono solo con il codice del lotto (esatto o inizio), uno per articolo, con la scadenza più vicina.
- * - Campo vuoto: tutti gli articoli in ordine di codice, nessun lotto. Con un testo: al massimo `limit` risultati
+ * - Campo vuoto (anche solo spazi e «·», isEmptySearch): tutti gli articoli in ordine di codice, nessun lotto. Con un testo: al massimo `limit` risultati
  *   (ITEM_SEARCH_LIMIT), e `more` dice quanti ne restano fuori.
  * Prove: tests/item-search.test.ts.
  */
@@ -35,6 +35,15 @@ export function foldSearchText(raw: string): string {
 function lotKey(raw: string): string {
   const s = foldSearchText(raw).replace(/ /g, '');
   return /^l\d+$/.test(s) ? s.slice(1) : s;
+}
+
+/**
+ * Campo vuoto: niente, spazi o solo «·» (il separatore delle voci scelte), anche ripetuto. Con questo vero il combo
+ * mostra la voce del campo vuoto (per esempio «Tutti gli articoli»), come con il campo davvero vuoto (collaudo del
+ * 15/12/2026). Un testo vero con «·» non è vuoto. Prove: tests/item-search.test.ts, «campo con solo «·»».
+ */
+export function isEmptySearch(raw: string): boolean {
+  return /^[\s·]*$/u.test(raw);
 }
 
 const dmy = (d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d) ? `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}` : d;

@@ -1,7 +1,7 @@
 /** Ricerca scrivendo di articoli e lotti (richiesta di Teo del 15/12/2026): ordine dei risultati, tetto, pistola. Solo dati PROVA. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { foldSearchText, itemHitText, ITEM_SEARCH_LIMIT, searchItems, type ItemHit } from '../lib/item-search.ts';
+import { foldSearchText, isEmptySearch, itemHitText, ITEM_SEARCH_LIMIT, searchItems, type ItemHit } from '../lib/item-search.ts';
 
 const P = (id: string, code: string, name: string, ean?: string) => ({ id, code, name, ...(ean ? { ean } : {}) });
 const products = [
@@ -107,4 +107,36 @@ test('codici con trattini, punti e barre: «a12» trova «A-12», anche esatto',
   assert.deepEqual(keys(searchItems({ products: k }, 'A-12').hits), ['A-12', 'A.120']);
   assert.deepEqual(keys(searchItems({ products: k }, 'b7').hits), ['B/7']);
   assert.deepEqual(keys(searchItems({ products: k }, 'b 7').hits), ['B/7']);
+});
+
+test('campo con solo «·» = campo vuoto, come gli spazi (collaudo del 15/12/2026): tabella entrata → uscita', () => {
+  // Il combo mostra la voce del campo vuoto («Tutti gli articoli») quando isEmptySearch è vero (components/item-combo.tsx).
+  const table: [string, boolean][] = [
+    // Cambia: prima solo «» e gli spazi erano campo vuoto.
+    ['·', true], [' · ', true], ['··', true], [' ·  · ', true], ['\t·', true],
+    // Non cambiano.
+    ['', true], ['   ', true],
+    ['K8171 · Ciambella', false], ['· K8171', false], ['crema ·', false], ['a', false], ['%%%', false], ['-', false], ['.', false],
+  ];
+  for (const [raw, empty] of table) assert.equal(isEmptySearch(raw), empty, JSON.stringify(raw));
+  // La ricerca con solo «·» dà tutti gli articoli, come il campo vuoto (come prima).
+  const k = [P('k1', 'K8171', 'Ciambella PROVA glassata'), P('k2', 'K8172', 'Ciambella PROVA vuota')];
+  assert.deepEqual(keys(searchItems({ products: k }, ' · ').hits), keys(searchItems({ products: k }, '').hits));
+});
+
+test('campo con solo «·»: prova a caso con seme 20261215, 400 testi', () => {
+  let t = 20261215 >>> 0;
+  const r = () => { t = (t + 0x6d2b79f5) >>> 0; let x = Math.imul(t ^ (t >>> 15), 1 | t); x ^= x + Math.imul(x ^ (x >>> 7), 61 | x); return ((x ^ (x >>> 14)) >>> 0) / 4294967296; };
+  const parts = [' ', '·', '\t', 'a', 'K', '1', '-', '.', 'è', '%'];
+  let empty = 0;
+  for (let i = 0; i < 400; i++) {
+    let raw = ''; const len = Math.floor(r() * 6);
+    // Metà dei testi solo con spazi e «·», metà con tutti i pezzi.
+    const pool = r() < 0.5 ? parts.slice(0, 3) : parts;
+    for (let j = 0; j < len; j++) raw += pool[Math.floor(r() * pool.length)];
+    const want = raw.replace(/[\s·]/g, '') === '';
+    assert.equal(isEmptySearch(raw), want, JSON.stringify(raw));
+    if (want) empty++;
+  }
+  assert.ok(empty > 100 && empty < 300, `vuoti ${empty}`);
 });
