@@ -3,6 +3,8 @@ import {palletSums,swapInPallets} from './pallet-swap.ts';
 // PEDANE (P1, 15/12/2026): base dietro l'interruttore palletCfg.on; spento = gestionale come prima.
 import {checkPalletShape,normalizeReads,readDetail,touchRead,type CellPallet,type PalletAction,type PalletCfg,type PalletRead} from './pallets.ts';
 import {PEDANE} from './pedane-parole.ts';
+// PEDANE (P3, 15/12/2026): fogli stampati e blocchetto PEDANA NUOVA (lib/pallets-sheets.ts).
+import {applyBlank,applyPrinted,type PrintedAction} from './pallets-sheets.ts';
 export type Product = { id:string; code:string; name:string; kind:'finished'|'raw'|'packaging'; unit:string; unitsPerBox:number; minStock:number; category?:string;
  /** @deprecated Campi di prima (LEGACY_PRICE_FIELDS): si leggono come listini 3, 5 e 7 con productPriceLists; nessuna azione li scrive più. */
  priceGelCor?:number|null; priceGelitria?:number|null; priceDistribution?:number|null; inUse?:boolean;
@@ -3724,7 +3726,16 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   for(const r of list.slice(0,-1))state.audit.push({id:id(),at:now,action:'pallet.read',detail:readDetail(r),...(context.actor?{actor:context.actor}:{})});
   detail=readDetail(list[list.length-1]);break;
  }
- case 'pallet.place':case 'pallet.move':case 'pallet.load':case 'pallet.unload':case 'pallet.fix':case 'pallet.confirm':case 'pallet.undo':case 'pallet.printed':case 'pallet.blank':case 'pallet.close':case 'pallet.cancel':case 'pallet.revive':
+ // PEDANE (P3): «I fogli sono usciti bene?» → Sì (pallet.printed); blocchetto PEDANA NUOVA da 20 (pallet.blank, amministrazione).
+ case 'pallet.printed':{
+  if(state.palletCfg?.on!==true)fail(PEDANE.errOff);
+  const done=applyPrinted(state,action as unknown as PrintedAction,now);detail='error' in done?fail(done.error):done.detail;break;
+ }
+ case 'pallet.blank':{
+  if(state.palletCfg?.on!==true)fail(PEDANE.errOff);
+  detail=applyBlank(state,now).detail;break;
+ }
+ case 'pallet.place':case 'pallet.move':case 'pallet.load':case 'pallet.unload':case 'pallet.fix':case 'pallet.confirm':case 'pallet.undo':case 'pallet.close':case 'pallet.cancel':case 'pallet.revive':
   if(state.palletCfg?.on!==true)fail(PEDANE.errOff);
   fail(PEDANE.errNotYet);break;
  default:fail('Operazione non riconosciuta.');
