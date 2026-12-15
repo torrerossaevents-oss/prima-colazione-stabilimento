@@ -28,7 +28,7 @@ const dmy = d => d.split('-').reverse().join('/');
 const RITIRA = 'Ditta individuale PROVA Mario Esempio';
 const RIF = '4500099077';
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ args: ['--lang=it-IT'] }); // date dei campi nativi in italiano (15/12/2026)
 const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'it-IT' });
 await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base });
 const page = await context.newPage();

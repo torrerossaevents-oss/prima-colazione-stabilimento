@@ -28,7 +28,7 @@ const later = `${y + 1}-${String(m).padStart(2, '0')}`;
 const before = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
 const beforeEnd = new Date(Date.UTC(y, m - 1, 0)).toISOString().slice(0, 10).split('-').reverse().join('/');
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ args: ['--lang=it-IT'] }); // date dei campi nativi in italiano (15/12/2026)
 const errors = [];
 const watch = page => { page.on('pageerror', e => errors.push(e.message)); page.on('console', msg => { if (msg.type() === 'error' && !/Failed to load resource/.test(msg.text())) errors.push(msg.text()); }); };
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'it-IT', timezoneId: 'Europe/Rome' });

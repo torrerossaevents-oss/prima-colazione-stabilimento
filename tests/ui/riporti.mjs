@@ -50,7 +50,7 @@ await post({ type: 'customer.add', customer: { code: '9301', name: 'Bar Rossi PR
 s = await stateOf();
 const customer = s.customers[0];
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ args: ['--lang=it-IT'] }); // date dei campi nativi in italiano (15/12/2026)
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'it-IT' });
 await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base });
 const page = await context.newPage();

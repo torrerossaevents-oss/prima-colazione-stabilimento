@@ -70,7 +70,7 @@ s = await post({ type: 'order.notLeft', orderId: d, n: 1, mode: 'later', day: la
 const seeded = version;
 log(`dati PROVA inseriti (versione ${seeded})`);
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ args: ['--lang=it-IT'] }); // date dei campi nativi in italiano (15/12/2026)
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: 'it-IT', timezoneId: 'Europe/Rome' });
 const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
 const requests = []; page.on('request', r => requests.push({ method: r.method(), url: r.url() }));

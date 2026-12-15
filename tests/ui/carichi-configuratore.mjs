@@ -38,8 +38,8 @@ await post({ type: 'lot.receive', lot: { productId: p1.id, code: '261201', expir
 await post({ type: 'lot.receive', lot: { productId: p2.id, code: '261202', expiry: '2027-12-02', area: 'Cella PROVA', quantity: 200 } });
 await post({ type: 'customer.add', customer: { code: '9101', name: 'Market Bianchi PROVA', delivery: 'ritira' } });
 
-const browser = await chromium.launch();
-const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+const browser = await chromium.launch({ args: ['--lang=it-IT'] }); // date dei campi nativi in italiano (15/12/2026)
+const page = await browser.newPage({ locale: 'it-IT', timezoneId: 'Europe/Rome', viewport: { width: 1440, height: 900 } });
 const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
 const posts = []; page.on('request', r => { if (r.method() === 'POST' && r.url().includes('/api/workspace')) posts.push(r.postDataJSON()?.action?.type); });
 

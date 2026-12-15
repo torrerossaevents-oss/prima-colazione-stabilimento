@@ -138,8 +138,8 @@ const setFont = (pg, family) => pg.evaluate(f => {
   el.textContent = f ? `.pick-print, .pick-print * { font-family: ${f} !important; }` : '';
 }, family);
 
-const browser = await chromium.launch();
-let page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+const browser = await chromium.launch({ args: ['--lang=it-IT'] }); // date dei campi nativi in italiano (15/12/2026)
+let page = await browser.newPage({ locale: 'it-IT', timezoneId: 'Europe/Rome', viewport: { width: 1280, height: 900 } });
 await page.goto(base + '/#orders'); await page.getByText(`Cliente ${BIG} righe PROVA`).first().waitFor();
 await page.evaluate(() => { window.print = () => {}; });
 const card = (pg, name) => pg.locator('article.oc', { hasText: name });
@@ -238,7 +238,7 @@ async function sheet(font, name, size, shots, extra = []) {
 
 // Pagina con l'orologio fra 3 giorni per i lotti scaduti: orologio vero al caricamento (niente differenze con la pagina
 // del server), poi avanti di 3 giorni e un minuto di attesa.
-const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+const ctx = await browser.newContext({ locale: 'it-IT', timezoneId: 'Europe/Rome', viewport: { width: 1280, height: 900 } });
 const later = await ctx.newPage();
 await later.clock.install();
 await later.goto(base + '/#orders'); await later.getByText('Cliente scaduto PROVA').first().waitFor();

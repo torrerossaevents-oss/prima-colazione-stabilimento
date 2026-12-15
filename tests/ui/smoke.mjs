@@ -12,8 +12,8 @@ const base = process.argv[2] || 'http://localhost:5173';
 const out = process.argv[3] || 'ui-smoke-output';
 mkdirSync(out, { recursive: true });
 const log = (...a) => console.log('✓', ...a);
-const browser = await chromium.launch();
-const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+const browser = await chromium.launch({ args: ['--lang=it-IT'] }); // date dei campi nativi in italiano (15/12/2026)
+const page = await browser.newPage({ locale: 'it-IT', timezoneId: 'Europe/Rome', viewport: { width: 1440, height: 900 } });
 const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
 const api = async () => (await (await fetch(base + '/api/workspace')).json());
 /** Rilegge il server dal Node fino a 5 s (waitForFunction con una funzione asincrona potrebbe non riprovare): poi assert. */
