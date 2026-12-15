@@ -11,7 +11,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { docReference, orderTsSig, unloadBlock, validateState, type Action, type LoadPallet, type State } from '../lib/domain.ts';
+import { docReference, orderSheetCode, orderTsSig, unloadBlock, validateState, type Action, type LoadPallet, type State } from '../lib/domain.ts';
 import { movesFromAudit, recallLot } from '../lib/lot-recall.ts';
 import { tsMancanze } from '../lib/ts-mancanze.ts';
 import { loadRoute, setEnv, sqliteDb } from './helpers/d1.ts';
@@ -134,7 +134,7 @@ test('stesso requestId dall’API: nessun secondo scarico', async () => {
     s = await post({ type: 'lot.receive', lot: { productId: s.products[0].id, code: '261211', expiry: '2099-12-11', area: 'Cella PROVA', quantity: 40 } });
     s = await post({ type: 'order.create', order: { customer: 'Forno PROVA Verdi', delivery: 'ritira', lines: [{ productId: s.products[0].id, quantity: 20 }] } });
     const orderId = s.orders[0].id;
-    await post({ type: 'order.prepare', orderId });
+    await post({ type: 'order.prepare', orderId, sheet: orderSheetCode(s.orders[0]) });
     const issue: Action = { type: 'ts.issue', entries: [{ orderIds: [orderId], kind: 'FA', number: '46', date: new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome' }).format(new Date()) }], source: 'mano' };
     s = await post(issue, 'numero-46');
     assert.equal(s.lots[0].quantity, 20);

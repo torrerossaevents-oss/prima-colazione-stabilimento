@@ -709,7 +709,9 @@ export type Context = {now?:string;id?:()=>string;actor?:string;device?:{id:stri
   * Solo per le prove scritte prima del giro 2 (punto 8): partenza «consegniamo noi» senza il carico e riferimento libero su
   * un ordine nuovo mai passato a TeamSystem. Il server (commit) e la modalità prova non lo passano mai: lì vale la regola.
   */
- legacyDispatch?:true};
+ legacyDispatch?:true;
+ /** Correzione giro 1: la conferma del carico (order.prepare) vuole il codice del foglio. Lo passano la rotta dell'API e la modalità prova; le prove di prima no. */
+ sheetRequired?:true};
 export class DomainError extends Error { code?:string; constructor(message:string,code?:string){super(message);this.name='DomainError';this.code=code;} }
 const fail=(message:string,code?:string):never=>{throw new DomainError(message,code);};
 export function initialState():State{return {products:[],lots:[],orders:[],sessions:[],audit:[]};}
@@ -1369,6 +1371,11 @@ export function upgradeState(input:State):State{
 const tsUnclearText=(o:Order)=>`L’ordine di ${o.customer} è da chiarire: conferma prima il carico.`;
 /** Foglio superato da un rilascio dopo la stampa (R6): la conferma non si salva, il foglio si ristampa. */
 export const SHEET_REPRINT_TEXT='Il foglio è vecchio: l’ordine è cambiato dopo la stampa. Ristampa il foglio e fallo ricontrollare.';
+/** Correzione giro 1 (osservatore): la conferma del carico nasce solo dal foglio stampato e firmato (passi 3-5 di Teo). */
+/** Documenti al massimo in un passaggio a TeamSystem (ts.send). */
+export const TS_SEND_MAX=50;
+export const TS_SEND_MAX_TEXT='Al massimo 50 documenti per volta nel file per TeamSystem: togli la spunta da una parte delle bozze e passa il resto con un secondo file.';
+export const SHEET_MISSING_TEXT='Scrivi il codice del foglio (4 caratteri, in alto sul foglio stampato): il carico si conferma solo dal foglio firmato dal magazziniere. Se il foglio non c’è, stampalo e fallo compilare.';
 /** Campi della conferma del carico (F1) letti dall'azione: elenchi vuoti se assenti, forma controllata, codice in maiuscolo. */
 function prepareInput(action:Extract<Action,{type:'order.prepare'}>){
  const list=<T>(value:unknown,name:string):T[]=>{
@@ -2674,6 +2681,8 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   // di prima, senza conferma del carico; con il foglio, le pedane o «Lotto diverso» il lotto preso si scrive con «Lotto diverso».
   if(Array.isArray(action.lines)&&action.lines.some(l=>l&&typeof l==='object'&&l.altLot===true)&&(input.sheet!==undefined||input.swaps.length>0||(action.load!==undefined&&action.load!==null)))fail(ALT_LOT_WITH_CONFIRM_TEXT);
   // Conferma del carico (F1): codice del foglio scritto; con un foglio superato da un rilascio non si salva (R6).
+  // Correzione giro 1: dalle pagine e dall'API il codice serve sempre (niente conferma senza il foglio stampato).
+  if(context.sheetRequired&&input.sheet===undefined)fail(SHEET_MISSING_TEXT,'sheet-missing');
   let confirm:PreparedConfirm={at:now};
   if(input.sheet!==undefined){
    const check=checkSheetCode(order,input.sheet);if(check.status==='reprint')fail(SHEET_REPRINT_TEXT,'reprint');
@@ -3057,6 +3066,8 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
  case 'ts.send':{
   // «Passa a TeamSystem» (solo amministrazione): il documento è una bozza senza numero; il numero lo dà TeamSystem.
   const invalid='Passaggio a TeamSystem non valido.';const groups=action.groups as unknown;
+  // Correzione giro 1 (simulazione lunga): oltre 50 documenti il rifiuto dice il limite.
+  if(Array.isArray(groups)&&groups.length>TS_SEND_MAX)fail(TS_SEND_MAX_TEXT);
   if(!Array.isArray(groups)||!groups.length||groups.length>50||groups.some(g=>!g||typeof g!=='object'||!Array.isArray(g.orderIds)||!g.orderIds.length||g.orderIds.length>20||g.orderIds.some((x:unknown)=>typeof x!=='string')))fail(invalid);
   const all=(groups as {orderIds:string[]}[]).flatMap(g=>g.orderIds);if(new Set(all).size!==all.length)fail(invalid);
   // File ORDSEQ (pezzo F12): solo con l'interruttore acceso e solo con il carico confermato dal magazzino, senza «da chiarire».

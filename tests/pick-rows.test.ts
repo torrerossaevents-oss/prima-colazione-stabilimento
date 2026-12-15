@@ -96,7 +96,9 @@ test('pagine della COPIA CELLA: righe da 16 mm, il fondo con pedane e firma sta 
 test('riga della COPIA CELLA: scadenza sotto il lotto, area sotto il codice con più aree, testo intero con «…»', () => {
   const row: PickRow = { lotId: 'a1', productId: 'pA', code: 'A10', name: 'Cornetto PROVA', lot: '261101', expiry: '01/11/2027', expired: false, firstOfArticle: true, area: 'Cella 2 PROVA', quantity: 30, unit: 'CRT', cartons: 30, loose: 0 };
   assert.deepEqual([cellRowLayout(row).codeSub, cellRowLayout(row).lotSub], ['Cornetto PROVA', 'scade 01/11/2027']);
-  assert.equal(cellRowLayout(row, true).codeSub, 'Cella 2 PROVA · Cornetto PROVA');
+  // Correzione giro 1 (direttore artistico): il nome resta intero sotto il codice, su due righe; l'area va sotto il lotto.
+  assert.deepEqual([cellRowLayout(row, true).codeSub, cellRowLayout(row, true).lotSub, cellRowLayout(row, true).codeSubWrap, cellRowLayout(row, true).lotSubWrap], ['Cornetto PROVA', 'scade 01/11/2027 · Cella 2 PROVA', true, true]);
+  assert.deepEqual([cellRowLayout(row).codeSubWrap, cellRowLayout(row).lotSubWrap], [true, false]);
   assert.equal(cellRowLayout({ ...row, expiry: '' }).lotSub, 'senza scadenza');
   const wide = cellRowLayout({ ...row, lot: 'LOTTO-PROVA-MOLTO-LUNGO' });
   assert.deepEqual([wide.lot.fits, wide.lotSub, wide.codeSub], [false, 'LOTTO-PROVA-MOLTO-LUNGO', 'scade 01/11/2027'], 'lotto lungo: intero sotto, la scadenza va sotto il codice');

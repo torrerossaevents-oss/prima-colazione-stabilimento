@@ -91,10 +91,10 @@ const sw = page.getByRole('switch', { name: 'File degli ordini per TeamSystem (O
 await sw.waitFor();
 assert.equal(await sw.isChecked(), false, '«File degli ordini per TeamSystem (ORDSEQ)» spento di base');
 const help = await page.locator('#carichi-ordseq-help').innerText();
-assert.match(help, /^Solo dopo il Test con Teo in TeamSystem/, help);
+assert.match(help, /^Solo dopo la prova in TeamSystem/, help);
 await sw.scrollIntoViewIfNeeded();
 await page.locator('.carichi-settings-switches').screenshot({ path: `${out}/f12-1440-configurazione.png` });
-log('Configurazione: «File degli ordini per TeamSystem (ORDSEQ), in prova» spento, «Solo dopo il Test con Teo»');
+log('Configurazione: «File degli ordini per TeamSystem (ORDSEQ), in prova» spento, «Solo dopo la prova in TeamSystem»');
 
 // ---------- 2. Spento: nessun pulsante, nessun file.
 await openTs();

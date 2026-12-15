@@ -29,7 +29,9 @@ export const CONTINUATION_SQL = `CASE WHEN substr(json_extract(value, '$.detail'
 type Row = { payload: string; version: number; last_request_id: string | null; updated_at?: string | null };
 type Receipt = { id: string; digest: string; version: number };
 export type AuditRow = Audit;
-export type CommitInput = { action: Action; expectedVersion: number | null; requestId: string; actor: string; device?: { id: string; line?: string }; devicesEnabled?: boolean };
+export type CommitInput = { action: Action; expectedVersion: number | null; requestId: string; actor: string; device?: { id: string; line?: string }; devicesEnabled?: boolean;
+  /** Correzione giro 1: richieste delle pagine (rotta dell'API): la conferma del carico vuole il codice del foglio. */
+  sheetRequired?: true };
 export type CommitResult =
   | { ok: true; state: State; version: number; duplicate?: boolean; recentAudit: Audit[] }
   | { ok: false; status: number; error: string; code?: string; state?: State; version?: number; recentAudit?: Audit[] };
@@ -232,7 +234,7 @@ export async function commit(db: D1Database, input: CommitInput): Promise<Commit
     const sessionLots = loaded.filter(r => r.kind === 'session').map(r => (JSON.parse(r.payload) as State['sessions'][number]).loadedLotId).filter((id): id is string => !!id && !working.lots.some(l => l.id === id));
     if (sessionLots.length) { const more = await loadArchived(db, 'lot', 'id', sessionLots); loaded.push(...more); working = rehydrate(working, more); }
 
-    const next = applyAction(working, input.action, { now, actor: input.actor, device: input.device, devicesEnabled: input.devicesEnabled });
+    const next = applyAction(working, input.action, { now, actor: input.actor, device: input.device, devicesEnabled: input.devicesEnabled, ...(input.sheetRequired ? { sheetRequired: true as const } : {}) });
     let { hot, rows, audit } = partition(next, todayRome(now));
     let payload = JSON.stringify(hot);
     // Valvola di emergenza (carichi, 11/12/2026): vicino al limite gli ordini chiusi da più di 7 giorni vanno in archivio.

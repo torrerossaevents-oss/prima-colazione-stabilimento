@@ -53,7 +53,7 @@ export function PrepareForm({ order, state, today, admin, exitN, lot, product, d
   useEffect(() => { if (resumed) { setDraft(resumed.draft); if (resumed.diff) onDiff(); } }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { storeDraft(browserDraftStorage(), order.id, draftSig, draft, diff, Date.now()); }, [draft, diff, order.id, draftSig]);
   const restart = () => { clearStoredDraft(browserDraftStorage(), order.id); setResumed(undefined); setDraft(diff ? fillDraft(emptyDraft(), order) : emptyDraft()); };
-  const resumedNotice = resumed ? <div className="notice" role="status"><div><p>Bozza ripresa: quello che avevi scritto prima della ricarica è tornato. Controllalo con il foglio.</p><div className="page-actions"><button type="button" className="button secondary small" onClick={restart}>Ricomincia da capo</button></div></div></div> : null;
+  const resumedNotice = resumed ? <div className="notice" role="status"><div><p>Bozza ripresa: quello che avevi scritto l’ultima volta per questo foglio è tornato. Controllalo con il foglio.</p><div className="page-actions"><button type="button" className="button secondary small" onClick={restart}>Ricomincia da capo</button></div></div></div> : null;
   // Righe del foglio con il loro numero; una riga aperta che il foglio non ha (non dovrebbe succedere) va in fondo.
   const sheet = sheetRows(state, order, today);
   const rowNo = new Map(sheet.map(r => [r.lotId, r.r]));
@@ -73,12 +73,12 @@ export function PrepareForm({ order, state, today, admin, exitN, lot, product, d
   const toProduce = (order.toProduce ?? []).map(x => { const s = toProduceShown(order, x, product(x.productId)); return `${s.code ?? 'articolo'} ${n(x.quantity)} ${s.unit ?? ''}`.trim(); });
   const produceNotice = toProduce.length ? <div className="notice"><div><p>Da produrre, non si prepara: {toProduce.join(', ')}. Non serve un motivo: resta nell’ordine e parte con un’uscita successiva.</p></div></div> : null;
   const codeField = <div className="sheet-code">
-    <label className="field"><span>Codice del foglio (in alto sul foglio stampato){status.need ? '' : ', se c’è'}</span><input name="sheetCode" autoComplete="off" maxLength={4} value={draft.sheet} onChange={e => setSheet(e.target.value)} placeholder="es. 7KQ3" aria-describedby="sheet-code-help" required={status.need}/></label>
+    <label className="field"><span>Codice del foglio (in alto sul foglio stampato)</span><input name="sheetCode" autoComplete="off" maxLength={4} value={draft.sheet} onChange={e => setSheet(e.target.value)} placeholder="es. 7KQ3" aria-describedby="sheet-code-help" required={status.need}/></label>
     <div id="sheet-code-help">
       {check?.status === 'current' && <p className="form-help">Codice giusto: il foglio è quello attuale.</p>}
       {check?.status === 'after' && <div className="notice amber" role="status"><div><p>Dopo la stampa sono arrivati:</p><ul>{check.after.map((a, i) => { const t = label(a.lotId); return <li key={i}>{timeText(a.at)} · {t.code} lotto {t.lot} · +{n(a.quantity)} {t.unit}</li>; })}</ul><p>Il pronto prende le quantità del foglio; quello arrivato dopo resta fuori con il motivo «Arrivata dopo la stampa: parte la prossima volta».</p></div></div>}
       {reprint && <div className="notice amber" role="alert"><div><p>{SHEET_REPRINT_TEXT}</p><div className="page-actions"><button type="button" className="button secondary small" onClick={onReprint}><Printer size={16}/>Ristampa</button></div></div></div>}
-      {!check && status.need && <p className="form-help">L’ordine ha ricevuto o rilasciato merce dopo l’ultima partenza: scrivi il codice per sapere se il foglio è ancora giusto.</p>}
+      {!check && <div className="form-help sheet-missing"><p>Scrivi il codice che trovi in alto sul foglio firmato dal magazziniere: senza il foglio il carico non si conferma.</p><div className="page-actions"><button type="button" className="button secondary small" onClick={onReprint}><Printer size={16}/>Stampa il foglio</button></div></div>}
     </div>
   </div>;
   const changedNotice = changed ? <div className="notice amber" role="alert"><div><p>L’ordine è cambiato mentre la finestra era aperta. Controlla le righe e il foglio: le quantità già scritte restano, le righe nuove sono vuote.</p></div></div> : null;
@@ -105,7 +105,7 @@ export function PrepareForm({ order, state, today, admin, exitN, lot, product, d
     <div className="prepare-choice">
       {check?.status === 'after'
         ? <button type="button" className="button primary prepare-big" disabled={busy || reprint || !sheetLines.some(l => l.quantity > 0) || !load} onClick={() => load && onSheet(sheetLines, sheetCode, load)}><ClipboardCheck size={20}/>Pronto come da foglio stampato<small>le righe arrivate dopo restano fuori</small></button>
-        : <button type="button" className="button primary prepare-big" disabled={busy || !ready || !load} onClick={() => load && onAll(sheetCode.length === 4 ? sheetCode : undefined, load)}><ClipboardCheck size={20}/>Tutto come da foglio<small>righe e pedane come scritto sopra</small></button>}
+        : <button type="button" className="button primary prepare-big" disabled={busy || !ready || !load} onClick={() => load && onAll(sheetCode, load)}><ClipboardCheck size={20}/>Tutto come da foglio<small>righe e pedane come scritto sopra</small></button>}
       <button type="button" className="button secondary prepare-big" disabled={busy || reprint || !(ready || check?.status === 'after')} onClick={startDiff}><PenLine size={20}/>Ci sono differenze<small>righe scritte a penna sul foglio</small></button>
     </div>
   </div>;

@@ -1,7 +1,7 @@
 /**
  * Prezzo atteso nella scheda TeamSystem e interruttore «Prezzo a TeamSystem» (PR H, pezzo G4, 14/12/2026), su
  * un'anteprima LOCALE con l'archivio di prova VUOTO. Solo dati PROVA.
- * 1. Configurazione › Carichi: «Prezzo a TeamSystem» c'è, spento, con «Solo dopo il Test con Teo».
+ * 1. Configurazione › Carichi: «Prezzo a TeamSystem» c'è, spento, con «Solo dopo la prova in TeamSystem».
  * 2. Amministrazione: A e B, stesso cliente, fanno una bozza sola con due righe; nella colonna Prezzo il prezzo atteso
  *    («3,20 €» per il lotto di A; «40 CRT a 3,20 € + 50 CRT a 3,40 €» per quello di B, che ha un riporto), senza «Copia»;
  *    la nota interna del riporto c'è; nessun «Copia» porta un prezzo o un riporto. C, cliente sul listino 1 (senza prezzi):
@@ -144,10 +144,10 @@ const sw = page.getByRole('switch', { name: 'Prezzo a TeamSystem' });
 await sw.waitFor();
 assert.equal(await sw.isChecked(), false, '«Prezzo a TeamSystem» spento di base');
 const help = await page.locator('#carichi-tsprice-help').innerText();
-assert.match(help, /^Solo dopo il Test con Teo/, help);
+assert.match(help, /^Solo dopo la prova in TeamSystem/, help);
 await sw.scrollIntoViewIfNeeded();
 await page.screenshot({ path: `${out}/g4-1440-configurazione.png`, fullPage: false });
-log('Configurazione: «Prezzo a TeamSystem» spento, «Solo dopo il Test con Teo»');
+log('Configurazione: «Prezzo a TeamSystem» spento, «Solo dopo la prova in TeamSystem»');
 
 // ---------- 2. Amministrazione: prezzo atteso nelle righe, nota interna, niente prezzo nei «Copia».
 await openTs();

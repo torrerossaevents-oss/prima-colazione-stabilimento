@@ -10,7 +10,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addDays, applyAction, initialState, todayRome, type Action, type Context, type LoadPallet, type State } from '../lib/domain.ts';
+import { addDays, applyAction, initialState, orderSheetCode, todayRome, type Action, type Context, type LoadPallet, type State } from '../lib/domain.ts';
 import { forRole, PRICE_KEYS, priceKeysIn, stripPrices } from '../lib/price-privacy.ts';
 import { resetAccessKeyCache } from '../lib/server/auth.ts';
 import { loadRoute, setEnv, sqliteDb, type TestDb } from './helpers/d1.ts';
@@ -237,12 +237,15 @@ test('G3, caso 35: con la catena A-D il laboratorio riceve 0 chiavi di prezzo da
     const lot = s.lots.find(l => l.code === '260903')!;
     const before = priceView((await get(workspace, '/api/workspace', ADMIN)).body.state as State);
     assert.ok(Object.keys(before).length >= 12, 'la prova parte con i prezzi di articoli, clienti, ordini e riporti');
+    let last: State | undefined;
     for (const [i, action] of ([
       { type: 'lot.transfer', lotId: lot.id, area: 'Cella 2 PROVA', quantity: 1 },
       { type: 'order.unprepare', orderId: b, reason: 'Ricontrollo del foglio PROVA' },
       { type: 'order.prepare', orderId: b },
     ] as Action[]).entries()) {
-      const saved = await post(LAB, action, `req-g3-${i}`);
+      // Correzione giro 1: dall'API il pronto vuole il codice del foglio (calcolato dallo stato appena salvato).
+      const sent = action.type === 'order.prepare' && last ? { ...action, sheet: orderSheetCode(last.orders.find(o => o.id === b)!) } : action;
+      const saved = await post(LAB, sent, `req-g3-${i}`); last = saved.body.state as State;
       assert.equal(saved.status, 200, `${action.type}: ${JSON.stringify(saved.body.error)}`);
       assert.deepEqual(priceKeysIn(saved.body), [], `risposta di ${action.type}`); assert.deepEqual(priceTextsIn(saved.body), [], `testo di ${action.type}`);
     }

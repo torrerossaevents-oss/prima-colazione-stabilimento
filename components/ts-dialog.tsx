@@ -21,7 +21,7 @@
  */
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { Check, CircleAlert, Download, FileText, X } from 'lucide-react';
-import { DOC_KIND_NAMES, docReference, docReplaces, docReuseText, docUsedOnlyInIndex, normalizeDocNumber, type Action, type DocKind, type Order, type State, type TsFix } from '../lib/domain';
+import { DOC_KIND_NAMES, docReference, docReplaces, docReuseText, docUsedOnlyInIndex, normalizeDocNumber, TS_SEND_MAX, TS_SEND_MAX_TEXT, type Action, type DocKind, type Order, type State, type TsFix } from '../lib/domain';
 import { bollaDrafts, type BollaDraft } from '../lib/bolla';
 import { defaultKind, eveningCheck, EVENING_LISTS, farNumberText, tsState } from '../lib/ts-flow';
 import { BOLSEQ_FORMATO, bolseqBytes, bolseqFile } from '../lib/teamsystem-bolseq';
@@ -344,7 +344,7 @@ export function TsDialog({ state, today, trial, isAdmin, request, busy, disabled
   const check = bolseqFile(shown, settings);
   const fileOn = state.carichi?.bolseqEnabled === true;
   const inFile = picked.filter(d => check.inclusi.includes(d.id));
-  const fileBlock = trial ? TS_FILE_TRIAL_TEXT : !fileOn ? TS_FILE_OFF_TEXT : !inFile.length ? 'Nessuna bozza scelta può andare nel file: usa «Copia».' : '';
+  const fileBlock = trial ? TS_FILE_TRIAL_TEXT : !fileOn ? TS_FILE_OFF_TEXT : !inFile.length ? 'Nessuna bozza scelta può andare nel file: usa «Copia».' : inFile.length > TS_SEND_MAX ? TS_SEND_MAX_TEXT : '';
   // File ORDSEQ (F12): il pulsante c'è solo per l'amministrazione con l'interruttore acceso; il prezzo con le stesse regole del BOLSEQ.
   const ordseqOn = isAdmin && state.carichi?.ordseqEnabled === true;
   const ordseq = ordseqOn ? ordseqDocumenti(state, picked, today, { trial, prezzi: isAdmin }) : null;
