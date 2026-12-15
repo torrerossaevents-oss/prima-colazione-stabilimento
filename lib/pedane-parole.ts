@@ -154,6 +154,37 @@ export const PEDANE = {
 } as const;
 
 /**
+ * Pagina Cella (P4, 15/12/2026): scritte della pistola, della scheda e della coda dei salvataggi. Stesse regole di PEDANE
+ * («posto» solo per i cartelli L, «camion n.» verso il camion); controllate con le altre da tutteLeScritte().
+ */
+export const CELLA = {
+  readPallet: 'Leggi la pedana',
+  readPalletOrSheet: 'Leggi la pedana, oppure il Foglio di carico',
+  readWhere: 'Leggi dove metti: posto, pedana o PEDANA NUOVA',
+  orOk: 'oppure OK',
+  placed: (code: string, place: string) => `${shortCode(code)} al posto ${place}`,
+  placedDetail: (code: string, place: string, from?: string) => `Metti al posto: ${code} al posto ${place}${from && from !== place ? ` (prima ${from})` : ''}`,
+  already: (code: string, place: string) => `${shortCode(code)} è già al posto ${place}`,
+  closed: (code: string, into?: string) => into ? `${shortCode(code)} è chiusa: unita in ${shortCode(into)}` : `${shortCode(code)} è chiusa`,
+  gone: (code: string) => `${shortCode(code)} è già partita`,
+  ofOrder: (code: string, order: string) => `${shortCode(code)} è dell’ordine ${order}`,
+  cannotPlace: (code: string) => `${shortCode(code)} non si mette al posto: guarda l’iPad`,
+  unknown: 'Codice non conosciuto: leggi di nuovo',
+  order: (n: string) => `Ordine ${n}`,
+  zero: 'Zero cartoni: niente da spostare',
+  undoDone: 'Ultima lettura annullata',
+  undoLate: 'Sono passati più di 2 minuti: chiama l’ufficio',
+  queueWaiting: (n: number) => `Da mandare: ${n}`,
+  queueOffline: (n: number) => `Rete assente: ${n} da mandare, partono da sole`,
+  queueSent: 'Tutto mandato',
+  saveError: (why: string) => `Non salvato: ${why}`,
+  changed: 'Il magazzino è cambiato: guarda di nuovo',
+  goToEmpty: 'Nessuna proposta: leggi la pedana',
+  lastFour: 'Ultime 4 cifre della pedana',
+  cartons: (n: number) => `${n} ${n === 1 ? 'cartone' : 'cartoni'}`,
+} as const;
+
+/**
  * Parole vietate a video (progetto-pezzi.json, «parole»; architetto.md v3.1). Si cercano come parole intere, senza
  * badare a maiuscole e minuscole: per questo FERMA è vietata e FERMO no.
  */
@@ -175,7 +206,7 @@ export function tutteLeScritte(): string[] {
       try { const v = (fn as (...a: unknown[]) => unknown)(...pick); if (typeof v === 'string') out.push(v); } catch { /* firma diversa */ }
     }
   };
-  for (const group of [TRUCK_TEXT, TIMELINE_WORDS, PEDANE, FOGLI] as Record<string, unknown>[])
+  for (const group of [TRUCK_TEXT, TIMELINE_WORDS, PEDANE, FOGLI, CELLA] as Record<string, unknown>[])
     for (const value of Object.values(group)) {
       if (typeof value === 'string') out.push(value);
       else if (typeof value === 'function') sample(value as (...a: never[]) => unknown);

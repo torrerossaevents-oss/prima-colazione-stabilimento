@@ -2,6 +2,11 @@
 import {palletSums,swapInPallets} from './pallet-swap.ts';
 // PEDANE (P1, 15/12/2026): base dietro l'interruttore palletCfg.on; spento = gestionale come prima.
 import {checkPalletShape,normalizeReads,readDetail,touchRead,type CellPallet,type PalletAction,type PalletCfg,type PalletRead} from './pallets.ts';
+// PEDANE (P4, 15/12/2026): Metti al posto (lib/pallets-places.ts).
+import {applyPlace,type PlaceAction} from './pallets-places.ts';
+// PEDANE (P6, 15/12/2026): carico guidato (lib/pallets-load.ts); pallet.move con applyMove di P5.
+import {applyLoad,checkLoad,palletsBackToCell,palletsDispatched,type LoadAction} from './pallets-load.ts';
+import {applyMove,type MoveAction} from './pallets-move.ts';
 import {PEDANE} from './pedane-parole.ts';
 import {birthSync} from './pallets-birth.ts';
 // PEDANE (P3, 15/12/2026): fogli stampati e blocchetto PEDANA NUOVA (lib/pallets-sheets.ts).
@@ -2005,6 +2010,8 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   // S3 e collaudo 8, giro 3: una voce per documento e numero, testo calcolato da annulledText (noteAnnulled).
   const view=order.ts?noteAnnulled('pronto',order,[order],order.ts):undefined;
   const tsNote=!order.ts?.number?'':view&&view.case!=='fermo'?` Voce in «Da correggere in TeamSystem»: ${view.body}`:` ${docWords(order.ts.kind).Il} ${tsDocName(order.ts)} resta ${docWords(order.ts.kind).emesso} in TeamSystem: se la merce non parte, annull${docWords(order.ts.kind).lo} lì.`;
+  // PEDANE (P6, caso 24): le pedane in uscita tornano in cella così come sono; interruttore spento = niente.
+  if(state.palletCfg?.on===true)palletsBackToCell(state,order.id,now.slice(0,10));
   return `Ordine ${order.customer}: pronto dell’uscita ${n} annullato. Motivo: ${reason}.${was?.confirm?' Conferma del carico annullata.':''} La merce della pedana torna al suo posto in cella. Giacenza fisica invariata.${tsNote}`;
  };
  /** Cartoni rotti decisi e non ancora scartati del lotto (contati da reservationIndex). */
@@ -2262,6 +2269,8 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const unconfirmed=(prepared?.lines??[]).filter(l=>l.altLot===true&&l.quantity>0&&(sent.get(l.lotId)??0)>0);
   for(const l of unconfirmed){const lot=lotById(l.lotId);addFix('partito-diverso',`Partito con il lotto da confermare: nel pronto dell’uscita ${n} la riga del lotto ${lot.code} (${productOf(lot).code}) era segnata «Il magazziniere ha preso un altro lotto» e il lotto preso davvero non è stato registrato. Il gestionale ha scaricato il lotto ${lot.code}: controlla con il magazzino quale lotto è partito davvero; se è partito un altro lotto usa «Lotto partito diverso» e correggi il documento in TeamSystem.`,order);}
   const unconfirmedText=unconfirmed.length?` Lotto da confermare: ${unconfirmed.map(l=>lotById(l.lotId).code).join(', ')} (riga «ha preso un altro lotto» non registrata), voce in «Da correggere in TeamSystem».`:'';
+  // PEDANE (P6, caso 25): le pedane in uscita dell'ordine sono partite; il lotto è sceso qui sopra, come oggi.
+  if(state.palletCfg?.on===true)palletsDispatched(state,order.id,now.slice(0,10));
   return `Ordine ${order.customer}: uscita ${n}${same?` (correzione dell’uscita ${n})`:''} ${partial?'parziale':'completa'}, documento ${reference}. Giacenza aggiornata una sola volta.${note?` Motivo: ${note}.`:''}${carichi}${loadWarn?` ${loadWarn}`:''}${unconfirmedText}`;
  };
  if(action.type==='production.deviceClose'&&!context.device)fail('Chiusura da dispositivo consentita solo al ponte autenticato.');
@@ -3736,7 +3745,30 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   if(state.palletCfg?.on!==true)fail(PEDANE.errOff);
   detail=applyBlank(state,now).detail;break;
  }
- case 'pallet.place':case 'pallet.move':case 'pallet.load':case 'pallet.unload':case 'pallet.fix':case 'pallet.confirm':case 'pallet.undo':case 'pallet.close':case 'pallet.cancel':case 'pallet.revive':
+ // PEDANE (P4): Metti al posto; la scansione del posto è una riga pallet.read nello stesso salvataggio.
+ case 'pallet.place':{
+  if(state.palletCfg?.on!==true)fail(PEDANE.errOff);
+  const placed=applyPlace(state,action as unknown as PlaceAction,now);const done='error' in placed?fail(placed.error):placed;
+  if(done.read)state.audit.push({id:id(),at:now,action:'pallet.read',detail:readDetail(done.read),...(context.actor?{actor:context.actor}:{})});
+  detail=done.detail;break;
+ }
+ // PEDANE (P6): Carica e Sposta verso una pedana in uscita passano da checkLoad (lib/pallets-load.ts): un iPad rimasto
+ // indietro non carica un lotto bloccato (G19). La scansione che chiude il gesto è una riga pallet.read nello stesso salvataggio.
+ case 'pallet.load':{
+  if(state.palletCfg?.on!==true)fail(PEDANE.errOff);
+  const loaded=applyLoad(state,action as unknown as LoadAction,now);const done='error' in loaded?fail(loaded.error):loaded;
+  if(done.read)state.audit.push({id:id(),at:now,action:'pallet.read',detail:readDetail(done.read),...(context.actor?{actor:context.actor}:{})});
+  detail=done.detail;break;
+ }
+ case 'pallet.move':{
+  if(state.palletCfg?.on!==true)fail(PEDANE.errOff);
+  const move=action as unknown as MoveAction;const dst=state.pallets?.find(p=>p.c===move.to);
+  if(dst?.s==='k'&&dst.o){const v=checkLoad(state,dst.o,move.from,now.slice(0,10));if(v.esito!=='ok')fail(v.esito==='fermo'?`${PEDANE.stop}: ${v.why}`:v.why??PEDANE.notThat);}
+  const moved=applyMove(state,move,now);const done='error' in moved?fail(moved.error):moved;
+  if(done.read)state.audit.push({id:id(),at:now,action:'pallet.read',detail:readDetail(done.read),...(context.actor?{actor:context.actor}:{})});
+  detail=done.detail;break;
+ }
+ case 'pallet.unload':case 'pallet.fix':case 'pallet.confirm':case 'pallet.undo':case 'pallet.close':case 'pallet.cancel':case 'pallet.revive':
   if(state.palletCfg?.on!==true)fail(PEDANE.errOff);
   fail(PEDANE.errNotYet);break;
  default:fail('Operazione non riconosciuta.');
