@@ -70,9 +70,9 @@ export default function CarichiSettings({ state, today, canEdit, disabled, busy,
 
   // ----- Impostazioni e giorni: una bozza; si salva una sola carichi.update con le sole chiavi cambiate.
   const hotDays = hotOrderDaysOf(state);
-  // Riporto al prossimo ordine (PR F, F16) e prezzo a TeamSystem (PR H, G4): interruttori in più nella stessa bozza, spenti di base.
-  type Draft = CarichiDraft & { carryEnabled: boolean; tsPriceEnabled: boolean };
-  const saved: Draft = { ...carichiSettingsDraft(state.carichi, hotDays), carryEnabled: state.carichi?.carryEnabled === true, tsPriceEnabled: state.carichi?.tsPriceEnabled === true };
+  // Riporto al prossimo ordine (PR F, F16), prezzo a TeamSystem (PR H, G4) e file ORDSEQ (F12): interruttori in più nella stessa bozza, spenti di base.
+  type Draft = CarichiDraft & { carryEnabled: boolean; tsPriceEnabled: boolean; ordseqEnabled: boolean };
+  const saved: Draft = { ...carichiSettingsDraft(state.carichi, hotDays), carryEnabled: state.carichi?.carryEnabled === true, tsPriceEnabled: state.carichi?.tsPriceEnabled === true, ordseqEnabled: state.carichi?.ordseqEnabled === true };
   const savedKey = JSON.stringify(saved);
   const [form, setForm] = useState<Draft>(saved);
   const [formStart, setFormStart] = useState(savedKey);
@@ -83,7 +83,7 @@ export default function CarichiSettings({ state, today, canEdit, disabled, busy,
   if (savedKey !== formStart && (untouched || resync)) { setForm(JSON.parse(savedKey) as Draft); setFormStart(savedKey); setResync(false); }
   let changes: ReturnType<typeof carichiSettingsChanges> = {};
   let epalError = '';
-  try { centsFromEuro(form.epalValue); changes = { ...carichiSettingsChanges(form, state.carichi, hotDays), ...(form.carryEnabled !== saved.carryEnabled ? { carryEnabled: form.carryEnabled } : {}), ...(form.tsPriceEnabled !== saved.tsPriceEnabled ? { tsPriceEnabled: form.tsPriceEnabled } : {}) }; } catch (err) { epalError = err instanceof Error ? err.message : 'Valore non valido.'; }
+  try { centsFromEuro(form.epalValue); changes = { ...carichiSettingsChanges(form, state.carichi, hotDays), ...(form.carryEnabled !== saved.carryEnabled ? { carryEnabled: form.carryEnabled } : {}), ...(form.tsPriceEnabled !== saved.tsPriceEnabled ? { tsPriceEnabled: form.tsPriceEnabled } : {}), ...(form.ordseqEnabled !== saved.ordseqEnabled ? { ordseqEnabled: form.ordseqEnabled } : {}) }; } catch (err) { epalError = err instanceof Error ? err.message : 'Valore non valido.'; }
   const settingsDirty = Boolean(epalError) || Object.keys(changes).length > 0;
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setForm(f => ({ ...f, [key]: value }));
   async function saveSettings(e: FormEvent) {
@@ -136,6 +136,8 @@ export default function CarichiSettings({ state, today, canEdit, disabled, busy,
                 <p id="carichi-carry-help" className="form-help">Acceso, quando arriva un ordine la parte ancora da produrre si può mettere da parte: entra da sola nel prossimo ordine del cliente, con il prezzo di allora, e non va mai sul documento. Accendilo dopo le prove finali.</p>
                 <label className="check-label"><input type="checkbox" role="switch" checked={form.tsPriceEnabled} onChange={e => set('tsPriceEnabled', e.target.checked)} aria-describedby="carichi-tsprice-help"/>Prezzo a TeamSystem</label>
                 <p id="carichi-tsprice-help" className="form-help">Solo dopo il Test con Teo in TeamSystem: prezzo di listino, cliente con sconto, riga di un altro ordine. Spento, nel file per TeamSystem il prezzo è 0 e TeamSystem mette quello del suo listino. Acceso, il file porta il prezzo del gestionale.</p>
+                <label className="check-label"><input type="checkbox" role="switch" checked={form.ordseqEnabled} onChange={e => set('ordseqEnabled', e.target.checked)} aria-describedby="carichi-ordseq-help"/>File degli ordini per TeamSystem (ORDSEQ), in prova</label>
+                <p id="carichi-ordseq-help" className="form-help">Solo dopo il Test con Teo in TeamSystem (importazione con «Test» = Sì, poi «Evasione ordini clienti»). Spento, non si scarica nessun file degli ordini. Acceso, nella finestra TeamSystem c’è il pulsante, solo per i carichi confermati dal magazzino.</p>
               </div>
             </div>
           </section>

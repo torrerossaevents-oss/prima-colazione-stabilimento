@@ -285,11 +285,11 @@ const romeStamp = (iso: string) => {
   return `il ${p.day}/${p.month}/${p.year} alle ${p.hour}:${p.minute}`;
 };
 /** «Ultimo file BOLSEQ.TXT scaricato il 11/12/2026 alle 10:32.» («» se non ce n'è uno o la data non si legge). */
-export function bolseqLastText(iso: string | null): string {
-  return iso && Number.isFinite(Date.parse(iso)) ? `Ultimo file BOLSEQ.TXT scaricato ${romeStamp(iso)}.` : '';
+export function bolseqLastText(iso: string | null, nomeFile = 'BOLSEQ.TXT'): string {
+  return iso && Number.isFinite(Date.parse(iso)) ? `Ultimo file ${nomeFile} scaricato ${romeStamp(iso)}.` : '';
 }
 /** Domanda prima di scaricare un secondo file: un file vecchio non importato andrebbe perso o importato due volte. */
-export function bolseqAgainQuestion(iso: string): string {
-  return `Hai già scaricato un file BOLSEQ.TXT ${romeStamp(iso)}. Se non l’hai ancora importato in TeamSystem, importa prima quello: il file nuovo contiene solo le bozze scelte adesso. Scaricare il file nuovo?`;
+export function bolseqAgainQuestion(iso: string, nomeFile = 'BOLSEQ.TXT'): string {
+  return `Hai già scaricato un file ${nomeFile} ${romeStamp(iso)}. Se non l’hai ancora importato in TeamSystem, importa prima quello: il file nuovo contiene solo le bozze scelte adesso. Scaricare il file nuovo?`;
 }
 export const TS_IMPASCII_PROMEMORIA = 'In TeamSystem: IMPASCII › Importazione BOLSEQ › Tracciato BOLSEQ-TUTTO. La prima volta Test = Sì. Numerazione automatica, Ricalcolo se prezzo a zero, Gestione documento. Anagrafiche e articoli: non aggiornare. Se l’importazione non va a buon fine, non riscaricare il file: guarda prima la scheda «In TeamSystem».';
