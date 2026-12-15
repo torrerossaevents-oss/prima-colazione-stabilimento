@@ -13,7 +13,7 @@ import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 const { chromium } = createRequire(import.meta.url)('playwright');
-import { injectOldAltLot, typeTrialSheet } from './foglio-codice.mjs';
+import { injectOldAltLot, typeTrialSheet, trialManualUnload } from './foglio-codice.mjs';
 
 const base = process.argv[2] || 'http://localhost:5173';
 const out = process.argv[3] || 'ui-smoke-output';
@@ -91,6 +91,7 @@ try {
   await page.locator('.site-status').filter({ hasText: 'Archivio connesso' }).first().waitFor({ state: 'attached' });
   await page.waitForTimeout(1500);
   await page.getByRole('button', { name: 'Modalità prova' }).click(); await page.getByText('Prova della linea').first().waitFor();
+  await trialManualUnload(page); // regole del numero prima della partenza: scarico automatico spento
   await page.waitForTimeout(500);
   await nav('Ordini');
 
@@ -161,10 +162,12 @@ try {
   await tsDialog().locator('.ts-saved').waitFor();
   // Secondo ordine: 8802.
   const draft2 = tsDialog().locator('.ts-draft').filter({ hasText: 'Vs. ordine 4500077002' });
-  await draft2.locator('.ts-save').getByLabel('Numero di TeamSystem').fill('8802');
+  // La scheda si ridisegna dopo il salvataggio dell'8801: si riscrive finché il numero resta nella casella.
+  const num2 = draft2.locator('.ts-save').getByLabel('Numero di TeamSystem');
+  for (let i = 0; i < 10 && (await num2.inputValue()) !== '8802'; i++) { await num2.fill('8802'); await page.waitForTimeout(200); }
   await draft2.locator('.ts-save').getByRole('button', { name: 'Salva il numero' }).click();
   await draft2.locator('.ts-save').getByRole('button', { name: 'Sì, salva il numero' }).click();
-  await page.waitForFunction(k => JSON.parse(localStorage.getItem(k)).orders.some(o => o.ts?.number === '8802'), KEY);
+  await page.waitForFunction(k => JSON.parse(localStorage.getItem(k)).orders.some(o => o.ts?.number === '8802' || o.documents?.some(d => d.doc?.number === '8802')), KEY);
   await tsDialog().getByRole('button', { name: 'Chiudi la finestra TeamSystem' }).click(); await tsDialog().waitFor({ state: 'detached' });
   log('«Salva il numero»: data futura e «abc», «0», «-5», «12 a» fermati prima del riepilogo con messaggi in italiano');
 

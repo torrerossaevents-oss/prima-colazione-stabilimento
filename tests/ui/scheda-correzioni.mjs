@@ -16,7 +16,7 @@ import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 const { chromium } = createRequire(import.meta.url)('playwright');
-import { injectOldAltLot } from './foglio-codice.mjs';
+import { injectOldAltLot, trialManualUnload, typeTrialSheet } from './foglio-codice.mjs';
 
 const base = process.argv[2] || 'http://localhost:5173';
 const out = process.argv[3] || 'ui-smoke-output';
@@ -45,6 +45,7 @@ try {
   await page.locator('.site-status').filter({ hasText: 'Archivio connesso' }).first().waitFor({ state: 'attached' });
   await page.waitForTimeout(1500);
   await page.getByRole('button', { name: 'Modalità prova' }).click(); await page.getByText('Prova della linea').first().waitFor();
+  await trialManualUnload(page); // regole del numero prima della partenza: scarico automatico spento
   await page.waitForTimeout(500);
 
   // 1. Mezzo: con due mezzi attivi una consegna nostra senza piano dice «Manca il mezzo»; con uno solo no.
@@ -84,6 +85,7 @@ try {
   // Correzione giro 1: la conferma del carico non offre più «ha preso un altro lotto» (il carico si conferma dal foglio).
   assert.equal(await prep.getByRole('button', { name: /altro lotto/ }).count(), 0, 'niente pulsante «un altro lotto»');
   await prep.screenshot({ path: `${out}/c1-pronto-altro-lotto.png` });
+  await typeTrialSheet(page, st => st.orders.find(o => o.customerRef?.number === RIF));
   await prep.getByRole('button', { name: /Ci sono differenze/ }).click();
   assert.equal(await prep.getByLabel(/Il magazziniere ha preso un altro lotto/).count(), 0, 'nelle differenze niente casella per riga');
   await prep.getByRole('button', { name: 'Indietro' }).click(); await prep.waitFor({ state: 'detached' });

@@ -12,7 +12,7 @@ import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 const { chromium } = createRequire(import.meta.url)('playwright');
-import { injectOldAltLot, typeTrialSheet } from './foglio-codice.mjs';
+import { injectOldAltLot, typeTrialSheet, trialManualUnload } from './foglio-codice.mjs';
 
 const base = process.argv[2] || 'http://localhost:5173';
 const out = process.argv[3] || 'ui-smoke-output';
@@ -69,6 +69,7 @@ try {
   await page.locator('.site-status').filter({ hasText: 'Archivio connesso' }).first().waitFor({ state: 'attached' });
   await page.waitForTimeout(1500);
   await page.getByRole('button', { name: 'Modalità prova' }).click(); await page.getByText('Prova della linea').first().waitFor();
+  await trialManualUnload(page); // regole del numero prima della partenza: scarico automatico spento
   await page.waitForTimeout(500);
   await nav('Ordini');
 

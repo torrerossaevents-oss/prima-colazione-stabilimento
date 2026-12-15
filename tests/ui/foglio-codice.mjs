@@ -37,4 +37,40 @@ export async function injectOldAltLot(page, pick) {
   const next = applyAction(state, { type: 'order.prepare', orderId: order.id, lines }, { actor: 'Operatore PROVA' });
   await page.evaluate(([k, v]) => localStorage.setItem(k, JSON.stringify(v)), ['prima-colazione-prova-v1', next]);
   await page.reload();
+  await afterReload(page);
+}
+
+/**
+ * Pronto «di prima» senza conferma del carico, come lo salvava la versione pubblicata (nessun campo confirm): «Lotto preso
+ * diverso» resta possibile solo su questi pronti (F5b, components/orders-panel.tsx). Si scrive nello stato di prova.
+ */
+export async function injectOldPrepare(page, pick) {
+  const state = await page.evaluate(() => JSON.parse(localStorage.getItem('prima-colazione-prova-v1') ?? '{}'));
+  const order = pick(state);
+  if (!order) throw new Error('Ordine non trovato nello stato di prova.');
+  const next = applyAction(state, { type: 'order.prepare', orderId: order.id }, { actor: 'Operatore PROVA' });
+  const o = next.orders.find(x => x.id === order.id); delete o.prepared.confirm;
+  await page.evaluate(([k, v]) => localStorage.setItem(k, JSON.stringify(v)), ['prima-colazione-prova-v1', next]);
+  await page.reload();
+  await afterReload(page);
+}
+
+/**
+ * Modalità prova con «Scarico automatico al numero» spento (Configurazione, carichi.update manualUnload): per le prove
+ * delle regole del numero di TeamSystem prima della partenza (numero sostituito, «usalo qui», tipo cambiato). Con il
+ * carico confermato e lo scarico acceso il numero farebbe partire subito l'ordine (tests/auto-unload.test.ts).
+ */
+export async function trialManualUnload(page) {
+  const state = await page.evaluate(() => JSON.parse(localStorage.getItem('prima-colazione-prova-v1') ?? '{}'));
+  const next = applyAction(state, { type: 'carichi.update', settings: { manualUnload: true } }, { actor: 'Operatore PROVA' });
+  await page.evaluate(([k, v]) => localStorage.setItem(k, JSON.stringify(v)), ['prima-colazione-prova-v1', next]);
+  await page.reload();
+  await afterReload(page);
+}
+
+/** Dopo il ricaricamento la pagina rilegge l'archivio: si aspetta che la prova sia di nuovo attiva e i pulsanti liberi. */
+async function afterReload(page) {
+  await page.locator('.site-status').first().waitFor({ state: 'attached' });
+  await page.getByText('Nulla viene salvato').first().waitFor();
+  await page.waitForTimeout(1500);
 }
