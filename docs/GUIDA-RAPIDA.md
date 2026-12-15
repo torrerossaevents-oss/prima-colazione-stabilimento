@@ -83,6 +83,47 @@ Serve per vedere come funzionano produzione e storico senza toccare i dati veri.
 
 Configurazione → **Scarica backup completo** e conservalo in un posto riservato. Procedura completa: `BACKUP-RIPRISTINO.md`.
 
+## Primo giorno con il flusso completo
+
+Una pagina per Teo (ufficio) e una per il magazziniere. Si stampano e si tengono vicino al PC e in cella. Chi fa cosa e cosa fare quando qualcosa non torna: `CARICHI.md`, «Procedura del flusso completo». Documenti e numeri: `TEAMSYSTEM-ORDINI.md`. Listino: `LISTINO.md`.
+
+### Per Teo, in ufficio
+
+Prima di cominciare (una volta):
+1. Ricarica tutte le pagine aperte (F5): PC dell'ufficio, iPad della linea, telefoni.
+2. Configurazione › Carichi e documenti: i cinque interruttori sono spenti (BOLSEQ, codici dei clienti, riporti, prezzo a TeamSystem, ORDSEQ). Lasciali così.
+3. Nella tabella dei mezzi il camion è attivo e ha la scadenza dell'ATP scritta. Senza scadenza il gestionale non propone il mezzo.
+4. Scarica un backup (Configurazione › Scarica backup completo).
+
+Per ogni ordine:
+1. **Nuovo ordine:** cliente, prodotti e quantità. I lotti li sceglie il gestionale, quelli che scadono prima.
+2. **Foglio:** «Foglio di preparazione», dai la COPIA CELLA al magazziniere.
+3. **Aspetta il foglio firmato.** Senza foglio firmato non si va avanti.
+4. **Segna pronto** apre la «Conferma del carico». Il foglio non ha correzioni: «Tutto come da foglio». Ci sono correzioni a penna: «Ci sono differenze» e copi il foglio riga per riga (R1, R2…). Il camion di solito è già scelto; se il gestionale non lo propone, scegli il mezzo che parte.
+5. **TeamSystem:** pulsante verde «Apri la scheda TeamSystem», scrivi prima il codice cliente in «Cli», poi copia i campi uno alla volta. DDT per chi riceve la consegna, fattura accompagnatoria per chi ritira.
+6. **Numero:** scrivi il numero di TeamSystem in fondo alla scheda e premi «Salva il numero». Il magazzino scende da solo. Prima di salvare la finestra dice «Si scarica adesso: sì» oppure il motivo del no.
+7. **Sera:** finestra TeamSystem › «Fine giornata». Le schede firmate si conservano.
+
+Se qualcosa non torna:
+- **Fascia rossa «Da chiarire»:** chiama il magazziniere e decidi entro 15 minuti. Se non si chiarisce, quella riga parte a 0 («Mancano in cella») e i cartoni scendono dal camion.
+- **Non sta tutto sul camion:** sulla riga, «Parte al prossimo giro». Il resto parte dopo, con un foglio nuovo «USCITA 2».
+- **Cartone rotto:** alla domanda «Il cliente lo vuole dopo?» rispondi dopo aver sentito il cliente. Poi salva lo scarto che si apre già compilato.
+- **Lotto ancora in produzione:** si carica solo merce di lavorazioni chiuse. Chiudi la lavorazione, oppure «Falli partire dopo».
+- **Documento fatto ma la merce parte un altro giorno:** Altro › «Merce non partita» › «Parte più tardi». Se resta in cella, stampa il cartello «VENDUTA».
+- **Dopo la partenza è uscito un altro lotto:** Altro › «Lotto partito diverso», poi correggi il documento in TeamSystem. La voce resta in «Da correggere» finché non premi «Fatto».
+- **Un numero già usato:** il gestionale lo rifiuta e dice dov'è. Non forzarlo: controlla in TeamSystem.
+
+### Per il magazziniere, in cella
+
+1. Prendi il foglio dall'ufficio. Controlla in alto il cliente e «USCITA n».
+2. Prendi i lotti scritti, riga per riga, e spunta. Se prendi un altro lotto o un'altra quantità, scrivilo sulla riga, chiaro.
+3. Carica solo merce di lavorazioni chiuse. Se il lotto scritto è ancora in linea, non caricarlo: scrivilo e chiama l'ufficio.
+4. Cartone rotto: non caricarlo, scrivi «rotto» sulla riga.
+5. Pedane: per ognuna spunta se è **intera** (un solo articolo, piena), **resto** (un solo articolo, non piena) o **mista** (più articoli). Pedane in tutto, colli in tutto, firma e ora.
+6. Porta il foglio in ufficio. Se ti chiamano per una riga «da chiarire», rispondi subito: dopo 15 minuti la riga diventa rossa.
+7. **Alla baia, prima di chiudere il camion,** con l'autista: conta le pedane e guardale contro il foglio. Una pedana con il cartello «VENDUTA» di un altro giorno non sale. Se qualcosa non torna, scrivilo e chiama l'ufficio prima di partire.
+8. Pedana con il cartello «VENDUTA»: resta in cella e non si usa per altri ordini. Il giorno scritto sul cartello si carica e il cartello si toglie.
+
 ## Il ponte sul PC di linea
 
 Dal 20/11/2026 il ponte è collegato al LOGO! dell'impianto e al gestionale; il collaudo è in corso. Per provarlo senza hardware:

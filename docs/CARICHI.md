@@ -61,16 +61,17 @@ Tutto è facoltativo e sta nello stato operativo JSON: nessuna migrazione, nessu
 - Saldo EPAL.
 - Nessuna temperatura da scrivere: resta la scritta «Prodotto surgelato – conservare a −18 °C o più freddo.».
 
-I dettagli sono nella sezione «2. Regole dei carichi».
+I dettagli sono nella sezione «2. Regole dei carichi». Chi fa cosa ogni giorno, e cosa si fa quando qualcosa non torna: «Procedura del flusso completo» in fondo. Documenti e numeri in TeamSystem: `docs/TEAMSYSTEM-ORDINI.md`; listino: `docs/LISTINO.md`.
 
 ## Interruttori (Configurazione › Carichi e documenti, spenti di base)
 
-File per TeamSystem (BOLSEQ), in prova · Codici dei clienti uguali a TeamSystem · Prezzo a TeamSystem · File degli ordini per TeamSystem (ORDSEQ), in prova. Dal pezzo F6 c'è anche `carichi.manualUnload` (scarico a mano, piano B): acceso, lo scarico automatico al numero del documento è spento; per ora si cambia solo con l'azione `carichi.update`, senza interruttore a video (prova `tests/auto-unload.test.ts`, «scarico a mano acceso»). Dal 11/12/2026 (Teo: niente temperatura da inserire, il documento emesso serve sempre prima della partenza) i controlli del freddo e il numero obbligatorio non si mostrano più: restano nei tipi, facoltativi, e non si scrivono.
+File per TeamSystem (BOLSEQ), in prova · Codici dei clienti uguali a TeamSystem · Riporti al prossimo ordine · Prezzo a TeamSystem · File degli ordini per TeamSystem (ORDSEQ), in prova. Tutti e cinque restano spenti (decisione del capo-squadra del 15/12/2026; prova a video `tests/ui/carichi-mezzi.mjs`, i 5 interruttori spenti). Dal pezzo F6 c'è anche `carichi.manualUnload` (scarico a mano, piano B): acceso, lo scarico automatico al numero del documento è spento; per ora si cambia solo con l'azione `carichi.update`, senza interruttore a video (prova `tests/auto-unload.test.ts`, «scarico a mano acceso»). Dal 11/12/2026 (Teo: niente temperatura da inserire, il documento emesso serve sempre prima della partenza) i controlli del freddo e il numero obbligatorio non si mostrano più: restano nei tipi, facoltativi, e non si scrivono.
 
 ## Domande ancora aperte
 
 - Amministrazione (TeamSystem Azienda Cloud): codici cliente uguali a quelli di TeamSystem (controllarne 3); importazione del file BOLSEQ con «Test» = Sì e tutte le voci di `BOLSEQ_FORMATO`; come si scrive oggi il porto (`TS_PORTO`); ordine delle voci nella maschera del DDT (`TS_VOCI_ORDINE`); seconda persona che può emettere; saldi EPAL iniziali firmati.
 - Teo: per chi ritira, fattura accompagnatoria (decisa) oppure DDT + fattura differita TD24.
+- Commercialista: cinque domande in `docs/TEAMSYSTEM-ORDINI.md`, «Domande al commercialista» (merce che parte un altro giorno, accordo del cliente sul riporto, DDT già fatturato con il lotto sbagliato, due fatture accompagnatorie lo stesso giorno, quanto tenere lo storico).
 
 ## Pezzi
 
@@ -406,3 +407,115 @@ Fatti fissi di Teo del 14/12/2026: sceglie l'amministrazione quando arriva l'ord
   2. sistemare i «Riporti in attesa», facendoli entrare in un ordine o annullandoli.
   Con da4c386 non annullare gli ordini che hanno preso un riporto: lì il riporto non torna in attesa (`tests/compat-flusso.test.ts`, ultima prova). Il numero del documento non scarica da solo: la partenza si registra a mano.
 - Procedura completa e misure del peso in un anno: `STATO.md`, «Flusso completo, pezzo F13».
+
+## Procedura del flusso completo (pezzo F14, 15/12/2026)
+
+Il flusso di Teo del 14/12/2026 in 8 passi: produzione, ordine, foglio al magazzino, carico e conferma sulla carta, conferma nel gestionale, documento in TeamSystem, numero, partenza e scarico. Qui c'è chi fa cosa e cosa si fa quando qualcosa non torna. I passi a video sono nella guida rapida («Carichi del giorno» e «Primo giorno»).
+
+### Chi fa cosa
+
+R = lo fa; A = ne risponde; C = si sente prima; I = si avvisa. Proposta della squadra, da confermare con Teo, tranne la riga «da chiarire», che è del progetto.
+
+| Passo | R | A | C | I |
+|---|---|---|---|---|
+| 1. Produzione (lotti in cella) | linea | Teo | — | amministrazione |
+| 2. Ordine nel gestionale | amministrazione | Teo | — | magazziniere |
+| 3. Foglio stampato al magazzino | amministrazione | Teo | — | magazziniere |
+| 4. Carico e conferma a penna | magazziniere | Teo | amministrazione | autista |
+| 5. Conferma del carico nel gestionale | amministrazione | Teo | magazziniere | — |
+| 6-7. Documento in TeamSystem e numero | amministrazione | Teo | — | autista |
+| 8. Controllo alla baia e partenza | magazziniere e autista | Teo | amministrazione | — |
+| «Da chiarire» | amministrazione (chi riporta la conferma) | Teo | magazziniere | autista |
+| Cartone rotto: «Il cliente lo vuole dopo?» | amministrazione | Teo | cliente, magazziniere | — |
+| Merce non partita, cartello «VENDUTA» | amministrazione (stampa), magazziniere (attacca) | Teo | autista | — |
+| Lotto partito diverso, documento da correggere | amministrazione | Teo | magazziniere | cliente |
+| Riporto al prossimo ordine | amministrazione | Teo | — | — |
+
+### Un solo camion
+
+Fatto fisso di Teo del 14/12/2026: c'è un solo camion.
+- Un ordine che non sta tutto sul mezzo parte in **due uscite in momenti diversi**, con lo stesso mezzo: un altro giro o un altro giorno.
+- Uscita 1: nella conferma del carico, sulle righe che non partono, «Parte al prossimo giro» (riga a 0 con «Non sta sul mezzo»). Documento 1, scarico 1, l'ordine va in «Consegne parziali».
+- Uscita 2: foglio nuovo con «USCITA 2» in testa, conferma, documento 2, scarico 2. Il foglio dell'uscita 2 si prepara dopo il documento 1: con un solo camion non è un'attesa in più.
+- **Mezzo proposto da solo** (decisione del capo-squadra del 15/12/2026), solo con «consegniamo noi»: il mezzo del piano di carico, se è attivo; altrimenti l'unico mezzo attivo con l'ATP valido. Un vecchio mezzo lasciato attivo con l'ATP scaduto non toglie la proposta. Più mezzi attivi e nessuno con l'ATP valido: avviso «Nessun mezzo attivo ha l'ATP valido: nessun mezzo proposto.». Con «ritira» nessun nostro mezzo. Il mezzo non si copia mai da un'uscita passata. Prove: `tests/pallets-confirm.test.ts` (casi 11, 11b, 11c, 12, «collaudo A+B prova 9», «caso 11 della prova sulla carta: uscita 2 dopo il DDT 1»), `tests/mezzo-unica-regola.test.ts`.
+- Con un solo camion, un ATP scaduto ferma tutte le consegne: gli avvisi a 60 e a 30 giorni sono in «Da fare adesso» (sezione 4).
+
+### Pedane: parole e controlli
+
+- Sul foglio e nella conferma le pedane si chiamano **intera** (un solo articolo, pedana piena: di base 9 cartoni per strato × 6 strati = 54), **resto** (un solo articolo, pedana non piena) e **mista** (più articoli).
+- Le pedane proposte in automatico vanno controllate sul foglio. Dopo «Lotto partito diverso» lo storico scrive «Pedane proposte in automatico: controlla sul foglio.» (`tests/pallets-follow-lot.test.ts`); se il foglio dice altro, Altro › «Correggi le pedane».
+- **Partenza con pedane diverse da quelle confermate** (decisione del capo-squadra del 15/12/2026): non si rifiuta, perché il foglio vince. Alla partenza a mano la finestra e lo storico dicono «Attenzione: partono N pedane, al carico ne sono state confermate M … Se il foglio dice così, correggi le pedane (Altro › Correggi le pedane).» (`tests/dispatch-input.test.ts`, «collaudo A+B difetto 1»).
+
+### Controllo alla baia, prima di chiudere il camion
+
+Lo fa il magazziniere con l'autista (procedura, il gestionale non lo registra):
+1. contare le pedane sul camion e confrontarle con il foglio firmato;
+2. guardare che ogni pedana abbia il suo cartello e che nessuna pedana «VENDUTA» di un altro giorno sia salita per sbaglio;
+3. se qualcosa non torna, scriverlo sul foglio e chiamare l'ufficio **prima** di partire.
+
+In ufficio: se il numero del documento non c'è ancora, Altro › «Correggi la conferma» (annulla il pronto con il motivo e riapre la conferma con le righe di prima). Se il numero c'è già (la merce risulta partita): «Correggi le pedane» o «Lotto partito diverso». Se cambia quello che il documento dice (il lotto o il numero delle pedane), la voce per TeamSystem nasce da sola (`docs/TEAMSYSTEM-ORDINI.md`).
+
+### «Da chiarire»
+
+Quando il foglio non si legge o una riga non torna (un lotto in produzione, cartoni di altri ordini), nella conferma del carico si preme «Non si legge» o «Segna da chiarire» sulla riga. Lo può segnare anche il laboratorio.
+1. Subito la voce è ambra in «Da fare adesso»: «Da chiarire da N min: cliente». Dopo 15 minuti diventa rossa, nella fascia rossa di tutte le pagine e nel titolo del browser «(!) Da chiarire» (`UNCLEAR_RED_MINUTES` = 15, `lib/flow-alerts.ts`; prova `tests/flow-alerts.test.ts`).
+2. L'amministrazione che riporta la conferma (R) chiama il magazziniere (C) e decide entro quei 15 minuti, prima che la voce diventi rossa. Se è già rossa, decide subito. Teo (A) vede la fascia rossa.
+3. Se si chiarisce: conferma del carico con i cartoni e il lotto giusti. La conferma toglie il «da chiarire».
+4. Se non si chiarisce: la riga parte a 0. «Ci sono differenze», «Cartoni presi» 0 con il motivo «Mancano in cella», e il magazziniere toglie quei cartoni dal camion. L'autista (I) sa che parte senza quella riga. La riga resta all'ordine e parte con l'uscita dopo.
+5. Finché c'è un «da chiarire», niente passaggio a TeamSystem, niente numero e niente scarico (`tests/load-confirm.test.ts`, «order.unclear: … ts.send e ts.issue la rifiutano»).
+
+### Catena del freddo
+
+- Si carica solo merce di lavorazioni chiuse, senza eccezioni nel gestionale (decisione della squadra del 14/12/2026). Un lotto ancora in produzione dà «Il lotto X è ancora in produzione: si carica solo merce di lavorazioni chiuse. Chiudi la lavorazione, falli partire dopo oppure segna da chiarire.» Le strade: chiudere la lavorazione, «Falli partire dopo» (riga ridotta con «Mancano in cella», i cartoni scendono dal camion) oppure «Segna da chiarire» (`tests/load-confirm.test.ts`).
+- Merce già scaricata che non parte: «Merce non partita» › «Parte più tardi». Appena si sceglie dove resta (in cella o sul camion) compare l'avviso: con la merce sul camion si controlla la temperatura prima di farla ripartire; se non è sicura si usa «Non parte più», e la merce torna nel suo lotto bloccata, con «Controllo della catena del freddo prima di sbloccarla» (`tests/not-left.test.ts`).
+- Nessuna temperatura da scrivere nel gestionale (Teo, 11/12/2026).
+
+### Cartone rotto
+
+1. Il magazziniere scrive «rotto» sulla riga del foglio e non lo carica.
+2. In ufficio: «Ci sono differenze», cartoni presi uno in meno, motivo «Altro». La casella «È un cartone rotto» si spunta da sola se la nota dice «rotto».
+3. L'amministrazione sente il cliente e risponde «Il cliente lo vuole dopo?»: **Sì** = il cartone torna da produrre nello stesso ordine e parte con un'uscita dopo; **No** = quel resto si chiude.
+4. Dopo il salvataggio si apre «Scarto del cartone rotto» già compilato: si salva. Finché lo scarto non c'è, in «Manca qualcosa» resta «Scarto non registrato: …» e quel cartone non va a nessun altro ordine (`tests/cartone-rotto-tenuto.test.ts`, prova a caso da 360 casi).
+5. Il laboratorio può solo segnarlo «da decidere»: la domanda e lo scarto restano all'amministrazione («Scarto da registrare dall'amministrazione: …», `tests/ts-mancanze-flusso.test.ts`).
+
+### Merce venduta che resta in cella: cartello «VENDUTA»
+
+Quando il documento è fatto ma la merce parte un altro giorno e resta in cella:
+1. Amministrazione: scheda dell'ordine › Altro › «Merce non partita» › «Parte più tardi», giorno, «In cella», motivo.
+2. Subito dopo, «Stampa il cartello VENDUTA»: un A4 con «VENDUTA», cliente, documento e «PARTE IL gg/mm». Si stampa e basta, il gestionale non salva niente (`tests/ui/scarico.mjs`).
+3. Il magazziniere attacca il cartello sulla pedana e non la usa per altri ordini. Il giorno della partenza la carica e toglie il cartello.
+4. In Magazzino › Giacenze e lotti › Per prodotto la riga «in cella, già venduta» ricorda che quei cartoni sono fuori dai presenti, fino al giorno della partenza (`tests/late-stock.test.ts`).
+5. In «Da correggere» nasce la voce «Correggi la data del trasporto in TeamSystem.».
+
+### Lotto partito diverso
+
+Se dopo la partenza si scopre che è uscito un altro lotto: scheda dell'ordine › Altro › «Lotto partito diverso». Il magazzino si corregge, le pedane si rifanno in automatico (da controllare sul foglio) e, se c'è il documento, nasce la voce «Lotto partito diverso nell'uscita n (DDT … del …): … Correggi il documento in TeamSystem.» (`tests/pallets-follow-lot.test.ts`, caso 1b). Dopo il salvataggio il messaggio ricorda di correggere il documento. Il testo da mandare al cliente con il lotto giusto è in `docs/TEAMSYSTEM-ORDINI.md`.
+
+### Riporto al prossimo ordine
+
+Decisione di Teo del 14/12/2026. Oggi l'interruttore «Riporti al prossimo ordine» è spento: con l'interruttore spento non si riporta niente.
+- **Quando:** solo mentre si inserisce l'ordine, con la scelta «Parte subito e riporta il resto». Dopo il pronto non si riporta più.
+- **Chi:** solo l'amministrazione (il laboratorio riceve un rifiuto anche dall'API).
+- **Cosa:** solo la parte ancora da produrre. Esce dall'ordine e dal suo documento e aspetta il prossimo ordine dello stesso cliente.
+- **Elenco:** pagina Ordini › «Riporti in attesa», con i giorni d'attesa e «riportato N volte». Da lì si annulla, con il motivo. Nessun avviso a scadenza fissa.
+- **Nuovo ordine dello stesso cliente:** il riquadro «Già aggiunti dall'ordine … del gg/mm», con Aggiungi (già scelto), Lascia in attesa, Togli e annulla. Se il cliente l'ha già riordinato, si toglie.
+- **Sul documento niente:** nessuna nota, nessun «Rif. ns». Il legame con l'ordine di origine resta dentro il gestionale, nello storico e nella ricerca («di cui N riportati dall'ordine …»).
+- **Prezzo:** quello dell'ordine di origine. Lo sconto del cliente lo mette TeamSystem: nella finestra TeamSystem la nota interna dice «verifica lo sconto del cliente in TeamSystem». Con un listino di origine di oltre 30 giorni, vedi `docs/LISTINO.md`.
+- Prove: `tests/carryover.test.ts`, `tests/carry-origin.test.ts`, `tests/ui/riporti.mjs`. Prima di tornare a una versione vecchia: «Tornare alla versione pubblicata», sopra.
+
+### Controlli periodici
+
+- **Ogni sera:** finestra TeamSystem › «Fine giornata» (cinque elenchi, `EVENING_LISTS`); le schede firmate tornano in ufficio e si conservano.
+- **Ogni settimana:** backup completo (Configurazione › Scarica backup completo).
+- **Ogni mese, confronto delle giacenze:** Magazzino › Giacenze e lotti › Per prodotto contro la conta in cella. La merce con «Parte più tardi» in cella è fisicamente in cella ma fuori dai presenti: si conta a parte, con la riga «in cella, già venduta». Il confronto con la giacenza di TeamSystem ha senso solo se in TeamSystem i documenti muovono il magazzino: non so se è così, da chiedere all'amministrazione. Lo stesso giorno si importa il listino (`docs/LISTINO.md`).
+- **Ogni 6 mesi, peso dei dati:** nel pannello di Cloudflare guardare la dimensione del database D1. Oltre 250 MB si avvisa Teo (il piano gratuito arriva a 500 MB; stime in `STATO.md`, «pezzo F13»). Lo spazio dei dati operativi si vede anche in Configurazione › Carichi e documenti («0,8 MB su 2 MB»).
+- **Ogni anno, primi giorni di gennaio:** conto dell'anno con la ricerca per articolo (Carichi › Richiamo di un lotto, lotto vuoto, «Dal» 01/01 «Al» 31/12, al massimo un anno). Conta la data del documento: un DDT del 31/12 registrato il 2/1 resta nell'anno vecchio (`Move.day`, `tests/trace-search.test.ts`). Va fatto entro due mesi dalla fine dell'anno: un ordine chiuso più di 62 giorni dopo la fine del periodo non entra nella ricerca. Nello stesso mese, la simulazione del richiamo con il cronometro (sezione 5).
+
+### Decisioni del capo-squadra del 15/12/2026 (da dire a Teo)
+
+1. Un solo camion: si propone l'unico mezzo attivo con l'ATP valido; più mezzi attivi senza ATP valido danno l'avviso «Nessun mezzo attivo ha l'ATP valido» (sopra, «Un solo camion»).
+2. Partenza con pedane diverse da quelle confermate: avviso a video e nello storico, non rifiuto (sopra, «Pedane: parole e controlli»).
+3. Numeri dei documenti: la regola della scheda TeamSystem (`docs/TEAMSYSTEM-ORDINI.md`, «I numeri dei documenti»).
+4. Riporto con un listino di origine di oltre 30 giorni: 0 nel file con l'avviso, dietro l'interruttore «Prezzo a TeamSystem» spento; è una domanda per il Test con Teo (`docs/LISTINO.md`).
+5. Gli interruttori dei riporti, del prezzo a TeamSystem e dell'ORDSEQ restano spenti.
+6. Nessun dato vero e nessun nome di cliente nel codice, nelle prove e nei documenti.
