@@ -243,8 +243,9 @@ test('backup: una riga d’archivio di una pedana si esporta e si ripristina', a
 
 test('contratto: tutte le funzioni esistono e rispondono senza fare niente (vuote finché i pezzi non le riempiono)', () => {
   const s = initialState();
-  assert.equal(nextStep(s, [], { now: NOW }).bip, 2);
-  assert.equal(nextStep(s, [], { now: NOW }).dopo, PEDANE.firstPallet);
+  // nextStep riempito da P4 (tests/pallets-read.test.ts): senza letture aspetta la prima e non fa niente.
+  assert.equal(nextStep(s, [], { now: NOW }).action, undefined);
+  assert.deepEqual(nextStep(s, [], { now: NOW }).reads, []);
   assert.equal(planMove(s, 'P2612150001', 'LA03').action, undefined);
   assert.equal(planLoad(s, 'F1', 'P2612150001').action, undefined);
   assert.deepEqual(guide(s, 'ord-1', '2026-12-15').rows, []);
