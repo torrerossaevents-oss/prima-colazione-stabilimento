@@ -130,7 +130,7 @@ assert.match(await t1.locator('.truck-count').innerText(), /^6 di 8 posti$/);
 const bar = t1.locator('.stop', { hasText: 'Bar Rossi PROVA' });
 assert.match(await bar.innerText(), /Pronto[\s\S]*Pronto · da passare a TeamSystem/);
 assert.deepEqual(await bar.locator('.button.primary').allInnerTexts(), ['Passa a TeamSystem'], 'amministrazione: passa a TeamSystem');
-assert.deepEqual(await t1.locator('.stop', { hasText: 'Market Bianchi PROVA' }).locator('.button.primary').allInnerTexts(), ['Segna pronto']);
+assert.deepEqual(await t1.locator('.stop', { hasText: 'Market Bianchi PROVA' }).locator('.button.primary').allInnerTexts(), ['Conferma il carico']);
 assert.match(await t1.locator('.stop', { hasText: 'Market Bianchi PROVA' }).innerText(), /3 pedane[\s\S]*150 CRT · 2 intere \+ 1 da 42 · si carica per 3°/);
 assert.equal(await page.locator('.stop .button.primary', { hasText: 'Registra la partenza' }).count(), 0, 'senza documento emesso niente partenza');
 await page.locator('.loads-col-assegnare .stop', { hasText: 'Hotel Blu PROVA' }).waitFor();

@@ -25,9 +25,9 @@ test('i 6 passi: Ordine, Pedane, Carico confermato, TeamSystem, Numero, Partito 
   assert.deepEqual(FLOW_STEPS, ['Ordine', 'Pedane', 'Carico confermato', 'TeamSystem', 'Numero', 'Partito']);
 });
 
-test('prenotato: passo «Pronto», pulsante «Segna pronto»', () => {
+test('prenotato: passo «Pronto», pulsante «Conferma il carico»', () => {
   let s = base(); s = newOrder(s, '8101', [['261204', 20]]); const a = lastOrder(s);
-  assert.deepEqual(flow(s, a), { steps: ['done', 'done', 'current', 'todo', 'todo', 'todo'], current: 2, primary: 'prepare', label: 'Segna pronto', waitsAdmin: false });
+  assert.deepEqual(flow(s, a), { steps: ['done', 'done', 'current', 'todo', 'todo', 'todo'], current: 2, primary: 'prepare', label: 'Conferma il carico', waitsAdmin: false });
 });
 
 test('pedane da rifare prima del pronto: passo «Pedane» con l’avviso, pulsante «Rifai le pedane»', () => {
@@ -186,7 +186,10 @@ test('numero lontano dall’ultimo dello stesso tipo e anno: avviso oltre 50, ni
   const index = { 'D|2026': ['126', '128'], 'F|2026': ['40'] };
   assert.equal(farNumberText(index, 'DDT', '2026-12-14', '1280'), 'Attenzione: l’ultimo DDT salvato del 2026 è il 128. Controlla che 1280 sia giusto.');
   assert.equal(farNumberText(index, 'DDT', '2026-12-14', '129'), '');
-  assert.equal(farNumberText(index, 'DDT', '2026-12-14', '178'), '', '50 di distanza va ancora bene');
+  // Correzione giro 1: la soglia scende da 50 a 10 (DDT 12 dopo 1 senza avviso nella simulazione breve).
+  assert.equal(farNumberText(index, 'DDT', '2026-12-14', '138'), '', '10 di distanza va ancora bene');
+  assert.equal(farNumberText(index, 'DDT', '2026-12-14', '139'), 'Attenzione: l’ultimo DDT salvato del 2026 è il 128. Controlla che 139 sia giusto.');
+  assert.equal(farNumberText({ 'D|2026': ['1'] }, 'DDT', '2026-12-14', '12'), 'Attenzione: l’ultimo DDT salvato del 2026 è il 1. Controlla che 12 sia giusto.', 'il caso della simulazione: 12 al posto di 2');
   assert.equal(farNumberText(index, 'FA', '2026-12-14', '9999'), 'Attenzione: l’ultimo numero di fattura salvato del 2026 è il 40. Controlla che 9999 sia giusto.');
   assert.equal(farNumberText(index, 'DDT', '2027-01-02', '1'), '', 'anno nuovo: si riparte');
   assert.equal(farNumberText(undefined, 'DDT', '2026-12-14', '500'), '');

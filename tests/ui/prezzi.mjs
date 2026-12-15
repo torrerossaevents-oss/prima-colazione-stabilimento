@@ -99,7 +99,7 @@ async function openOrders() {
 async function openConfirm() {
   // La bozza della conferma resta nel browser (collaudo A+B): ogni giro riparte dalla finestra vuota.
   await page.evaluate(() => localStorage.clear());
-  await card(A).getByRole('button', { name: 'Segna pronto' }).click();
+  await card(A).getByRole('button', { name: 'Conferma il carico' }).click();
   await dialog().getByRole('heading', { name: /^Conferma del carico – Uscita \d$/ }).waitFor();
 }
 const closeDialog = async () => { await dialog().getByRole('button', { name: 'Chiudi finestra' }).click(); await page.locator('.modal').waitFor({ state: 'detached' }); };

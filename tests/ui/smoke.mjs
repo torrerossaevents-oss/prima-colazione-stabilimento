@@ -113,9 +113,9 @@ log('foglio di preparazione: copia della cella da confermare a penna e copia del
   assert.equal(res.status, 200, await res.text());
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
 }
-// Uscite parziali: «Segna pronto» apre la finestra dell'uscita 1. «Ci sono differenze» mostra la riga con il residuo
+// Uscite parziali: «Conferma il carico» apre la finestra dell'uscita 1. «Ci sono differenze» mostra la riga con il residuo
 // e, se si riduce, il motivo obbligatorio; «Indietro» non cambia niente.
-await page.getByRole('button', { name: 'Segna pronto' }).click();
+await page.getByRole('button', { name: 'Conferma il carico' }).click();
 await dialog().getByText('Controlla che il foglio dica USCITA 1.').waitFor();
 await dialog().getByRole('button', { name: /Ci sono differenze/ }).click();
 assert.equal(await dialog().locator(`input[name="pq-${lotId}"]`).inputValue(), '30', 'la riga parte dal residuo');
@@ -125,7 +125,7 @@ await dialog().getByRole('button', { name: 'Indietro' }).click(); await dialog()
 assert.equal((await api()).state.orders[0].status, 'reserved', 'chiusa la finestra: ordine ancora da preparare');
 // La bozza resta nel browser anche dopo «Indietro» (collaudo A+B, F3: tests/load-confirm-draft.test.ts): riaprendo torna
 // quello che era scritto (25), con «Bozza ripresa»; «Ricomincia da capo» riparte dalle righe del foglio (30).
-await page.getByRole('button', { name: 'Segna pronto' }).click();
+await page.getByRole('button', { name: 'Conferma il carico' }).click();
 await dialog().getByText(/^Bozza ripresa/).waitFor();
 assert.equal(await dialog().locator(`input[name="pq-${lotId}"]`).inputValue(), '25', 'la bozza ripresa ha il 25 scritto prima');
 await dialog().getByRole('button', { name: 'Ricomincia da capo' }).click();
@@ -139,7 +139,7 @@ assert.equal(s.state.lots[0].quantity, 150, 'il pronto non scarica');
 await orderMore('Annulla pronto'); await dialog().getByLabel('Motivo').fill('Prova: pedana rifatta');
 await dialog().getByRole('button', { name: 'Conferma e salva' }).click(); await dialog().waitFor({ state: 'detached' });
 s = await api(); assert.equal(s.state.orders[0].status, 'reserved'); assert.equal(s.state.orders[0].prepared, undefined); assert.equal(s.state.lots[0].quantity, 150);
-await page.getByRole('button', { name: 'Segna pronto' }).click();
+await page.getByRole('button', { name: 'Conferma il carico' }).click();
 await dialog().getByRole('button', { name: /Tutto come da foglio/ }).click(); await dialog().waitFor({ state: 'detached' });
 // Dal pezzo F6 il numero del documento scarica da solo l'uscita con il carico confermato (tests/ui/scarico.mjs). Qui si
 // prova la partenza a mano, parziale, con il residuo: «scarico a mano» acceso fino alla fine delle uscite parziali.
@@ -179,7 +179,7 @@ await page.getByText('Partiti 20 su 30 pronti').waitFor(); await page.getByText(
 // Residuo: niente partenza diretta, si stampa il foglio dell'uscita 2 (con «RESIDUO») e si segna pronto.
 await page.getByText('Prossimo passo').first().waitFor();
 assert.equal(await page.getByRole('button', { name: 'Registra partenza' }).count(), 0, 'dal residuo non si parte senza il pronto');
-await page.getByRole('button', { name: 'Segna pronto' }).waitFor();
+await page.getByRole('button', { name: 'Conferma il carico' }).waitFor();
 await page.getByRole('button', { name: 'Foglio di preparazione' }).click();
 await page.waitForFunction(() => window.__prints === 3);
 const residualText = await page.locator('.pick-print').textContent();
@@ -453,7 +453,7 @@ log('anagrafica clienti: nuovo cliente con errore corretto senza perdere i dati,
   // Anche l'ordine di esempio della prova (PROVA-C3) è di 9001 con consegna a Via Roma 1: si cerca la scheda per numero.
   const newOrder = (await trialState()).orders.find(o => !idsBefore.has(o.id));
   assert.ok(newOrder, 'ordine nuovo nello stato di prova');
-  const orderCard = page.locator('article.oc').filter({ hasText: `Ordine ${newOrder.id.slice(0, 8).toUpperCase()}` }).filter({ hasText: 'Segna pronto' });
+  const orderCard = page.locator('article.oc').filter({ hasText: `Ordine ${newOrder.id.slice(0, 8).toUpperCase()}` }).filter({ hasText: 'Conferma il carico' });
   await orderCard.getByText('La consegniamo noi: Via Roma 1 (prova)').waitFor();
   await orderCard.getByText('Senza data').first().waitFor();
   assert.ok((await trialState()).orders.some(o => o.customerCode === '9001' && o.customer === 'Bar Centrale PROVA' && o.delivery === 'noi' && o.deliveryAddress === 'Via Roma 1 (prova)' && o.status === 'reserved'), 'ordine di prova salvato con cliente, consegna e indirizzo');
@@ -1206,7 +1206,7 @@ log('pulsante della linea: lavorazione chiusa dal contapezzi, carico automatico,
   await card.locator('.chip', { hasText: 'In attesa di produzione' }).waitFor();
   await card.getByText('Il cliente aspetta tutto.').waitFor();
   await card.locator('.oc-counts', { hasText: 'da produrre 4' }).waitFor();
-  assert.equal(await card.getByRole('button', { name: 'Segna pronto' }).count(), 0, 'niente da preparare');
+  assert.equal(await card.getByRole('button', { name: 'Conferma il carico' }).count(), 0, 'niente da preparare');
   await card.screenshot({ path: `${out}/ordine-in-attesa-di-produzione.png` });
   // Colonna «Da produrre» nel riquadro «Ordini e disponibilità».
   await page.goto(base + '/#production');
@@ -1220,7 +1220,7 @@ log('pulsante della linea: lavorazione chiusa dal contapezzi, carico automatico,
   const card2 = page.locator('article.oc', { hasText: `Ordine ${o.id.slice(0, 8).toUpperCase()}` });
   await card2.getByText(/Registro dell’ordine/).click();
   await card2.getByText(/assegnati 4 CRT DP001 lotto 261206 \(Area A\) · entrata/).waitFor();
-  await card2.getByRole('button', { name: 'Segna pronto' }).waitFor();
+  await card2.getByRole('button', { name: 'Conferma il carico' }).waitFor();
   await card2.screenshot({ path: `${out}/ordine-da-produrre-assegnato.png` });
   log('da produrre: ordine oltre il disponibile con la scelta obbligatoria, in attesa di produzione, colonna nel riquadro, assegnazione da sola all’entrata con il registro');
 }
@@ -1257,7 +1257,7 @@ log('pulsante della linea: lavorazione chiusa dal contapezzi, carico automatico,
   o = (await api()).state.orders.find(x => x.id === o.id);
   assert.deepEqual([o.lines.map(l => l.quantity), o.toProduce[0].quantity], [[18, 5], 7], 'i 5 CRT entrati vanno da soli all’ordine');
   await page.reload(); await page.getByText('Archivio connesso').first().waitFor();
-  await card.getByRole('button', { name: 'Segna pronto' }).click();
+  await card.getByRole('button', { name: 'Conferma il carico' }).click();
   await dialog().locator('input[name="sheetCode"]').fill(code);
   const after = dialog().getByRole('status').filter({ hasText: 'Dopo la stampa sono arrivati:' });
   await after.waitFor();

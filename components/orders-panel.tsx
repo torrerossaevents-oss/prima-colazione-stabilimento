@@ -1,6 +1,6 @@
 "use client";
 /**
- * Ordini: le fasi in alto (Da preparare → Pronti alla partenza → Consegne parziali → Completati),
+ * Ordini: le fasi in alto (Da preparare → Carico confermato → Consegne parziali → Completati),
  * ogni ordine con i passaggi, le righe (richiesto / partito / da consegnare) e il prossimo passo
  * con il pulsante giusto. Le regole restano quelle del dominio: prenotare non scarica, la partenza
  * con DDT scarica, collegare la fattura non scarica di nuovo. Passo 2: la parte «da produrre» (senza lotto), la fase
@@ -21,7 +21,7 @@ import { AMOUNT_NOTE, orderAmountView } from '../lib/order-amount-view';
 
 export type OrderFilter = 'open' | 'reserved' | 'prepared' | 'partial' | 'waiting' | 'closed' | 'all';
 /**
- * onPrepare apre la finestra «Segna pronto – Uscita n»; onPickSheet / onSign: stampa del foglio di preparazione e del
+ * onPrepare apre la finestra «Conferma il carico – Uscita n»; onPickSheet / onSign: stampa del foglio di preparazione e del
  * cartello (solo lettura, anche per il laboratorio); printed: ultima stampa del foglio in questo browser, con l'uscita.
  */
 type Common = { today: string; product: (id: string) => Product | undefined; can: (type: Action['type']) => boolean; disabled: boolean; onPrepare: (orderId: string) => void; onOpen: (type: 'dispatch' | 'document' | 'cancel' | 'unprepare' | FixKind, orderId: string, mode?: 'correzione') => void; onPickSheet?: (orderId: string) => void; onSign?: (orderId: string) => void; printed?: (orderId: string) => { at: string; n: number } | undefined;
@@ -181,7 +181,7 @@ export function OrderCard({ order: o, lots, today, product, can, disabled, onPre
     }
   })();
   // «Aspetta tutto» con una parte già pronta da preparare: si può segnare pronto lo stesso (pulsante secondario).
-  const prepareAnyway = waiting && o.waitAll && !nothingToPrepare && can('order.prepare') ? <button className="button secondary" disabled={disabled} onClick={() => onPrepare(o.id)}><Check size={16}/>Segna pronto</button> : undefined;
+  const prepareAnyway = waiting && o.waitAll && !nothingToPrepare && can('order.prepare') ? <button className="button secondary" disabled={disabled} onClick={() => onPrepare(o.id)}><Check size={16}/>Conferma il carico</button> : undefined;
   const invoiced = o.documents.some(doc => !doc.quantities?.length);
   const next: string = (() => {
     if (waiting) return `In attesa di produzione: la merce valida che entra (lavorazione chiusa, entrata, inventario, sblocco) va a questo ordine da sola, prima agli ordini con la data consigliata più vicina.${o.waitAll ? ' Il cliente aspetta tutto: il foglio si stampa quando c’è tutto.' : ''}`;
@@ -320,7 +320,7 @@ export default function OrdersPanel(props: Common & { orders: Order[]; lots: (id
   const card = (o: Order) => <OrderCard key={o.id} order={o} {...props}/>;
   const stages: [OrderFilter, string, string, typeof Truck][] = [
     ['reserved', 'Da preparare', 'merce prenotata, da preparare', ClipboardList],
-    ['prepared', 'Pronti alla partenza', 'aspettano il DDT', PackageCheck],
+    ['prepared', 'Carico confermato', 'aspettano il DDT', PackageCheck],
     ['partial', 'Consegne parziali', 'residuo: foglio e pronto per l’uscita successiva', Truck],
     ['waiting', 'In attesa di produzione', 'la merce da produrre arriva da sola', Factory],
     ['closed', 'Completati', failedCount ? `consegnati o annullati · ${failedCount} non ${failedCount === 1 ? 'riuscito' : 'riusciti'} in «Mostra tutti»` : 'consegnati o annullati', CircleCheck],
@@ -340,7 +340,7 @@ export default function OrdersPanel(props: Common & { orders: Order[]; lots: (id
       <div className="order-list">{list.map(card)}</div>
     </section>) : <section className="panel"><div className="empty-state"><div className="empty-icon"><Truck size={27}/></div><h3>{orders.length ? 'Nessun ordine in questa fase' : onNew ? 'Registra il primo ordine' : 'Nessun ordine da preparare'}</h3><p>{orders.length ? (words ? 'Nessun ordine corrisponde alla ricerca.' : 'Scegli un’altra fase qui sopra.') : onNew ? 'Prenota la merce per un cliente, preparala e registra la partenza con il DDT. Puoi gestire anche consegne parziali.' : 'Gli ordini inseriti dall’amministrazione compariranno qui, pronti da preparare e far partire.'}</p>{!orders.length && onNew && <button className="button primary" disabled={props.disabled} onClick={onNew}><Plus size={17}/>Nuovo ordine</button>}</div></section>}
     {archived}
-    <div className="notice blue" style={{ marginTop: 16 }}><FileText size={20}/><div><b>Come funziona</b><p>Ogni ordine fa sei passi: ordine, pedane, pronto, scheda TeamSystem, numero del documento, partenza. La prenotazione tiene da parte la merce: il magazzino non cambia. «Segna pronto» quando è preparata. Con la scheda si copiano i dati in TeamSystem; la merce parte e il magazzino scende solo dopo aver salvato il numero del documento (DDT o fattura accompagnatoria). Collegare la fattura dopo non scarica di nuovo. Ogni uscita ha il suo foglio e il suo pronto; se il cliente non vuole il resto, prima la partenza e poi «Annulla il residuo». La parte che manca resta «da produrre»: la merce valida che entra va agli ordini da sola, mai a quelli pronti.</p></div></div>
+    <div className="notice blue" style={{ marginTop: 16 }}><FileText size={20}/><div><b>Come funziona</b><p>Ogni ordine fa sei passi: ordine, pedane, carico confermato, scheda TeamSystem, numero del documento, partenza. La prenotazione tiene da parte la merce: il magazzino non cambia. Stampa il foglio di preparazione: il magazziniere carica, scrive a penna le differenze e lo firma. Con il foglio firmato premi «Conferma il carico» e scrivi il codice del foglio. Con la scheda si copiano i dati in TeamSystem; salvando il numero del documento (DDT o fattura accompagnatoria) la merce parte e il magazzino scende da solo. Collegare la fattura dopo non scarica di nuovo. Ogni uscita ha il suo foglio e il suo pronto; se il cliente non vuole il resto, prima la partenza e poi «Annulla il residuo». La parte che manca resta «da produrre»: la merce valida che entra va agli ordini da sola, mai a quelli pronti.</p></div></div>
   </div>;
 }
 

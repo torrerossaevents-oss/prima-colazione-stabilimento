@@ -67,19 +67,22 @@ export function customerPriceList(state:Pick<State,'carichi'|'products'>,custome
 /**
  * Prezzi congelati di un ordine nuovo (R9 della v4): per ogni articolo, il prezzo del listino del cliente in quel momento.
  * Cliente scritto a mano o articolo senza prezzo: niente prezzo, l'ordine si salva con l'avviso (caso 37). La data del
- * listino è la più vecchia fra quelle degli articoli con il prezzo (formato leggero di R1, correzioni v4.1).
+ * listino è la più recente fra quelle degli articoli con il prezzo (formato leggero di R1, correzioni v4.1); un articolo
+ * con una data più vecchia la porta sulla sua riga (LinePrice.listDate), così solo quella riga è «da controllare» dopo 30
+ * giorni (correzione giro 1, simulazione lunga riga 29: un articolo fuori dal file segnava tutto l'ordine).
  */
 function freezeOrderPrices(state:State,customer:Customer|undefined,productIds:string[]):{prices?:Record<string,LinePrice>;priceDate?:string;missing:string[];check:boolean}{
  if(!customer)return {missing:[],check:false};
  const {list,check}=customerPriceList(state,customer);const key=String(list) as PriceListKey;
- const prices:Record<string,LinePrice>={};const missing:string[]=[];let priceDate:string|undefined;
+ const prices:Record<string,LinePrice>={};const missing:string[]=[];let priceDate:string|undefined;const days=new Map<string,string>();
  for(const productId of productIds){
   const p=state.products.find(x=>x.id===productId);if(!p)continue;
   const unit=productPriceLists(p)[key];
   if(unit===undefined){missing.push(p.code);continue;}
   prices[productId]={unit,list,...(typeof p.vatRate==='number'?{vat:p.vatRate}:{}),...(check?{check:true as const}:{})};
-  const day=p.pricesAt??state.priceListUpdatedAt;if(day&&(!priceDate||day<priceDate))priceDate=day;
+  const day=p.pricesAt??state.priceListUpdatedAt;if(day){days.set(productId,day);if(!priceDate||day>priceDate)priceDate=day;}
  }
+ for(const [productId,day] of days)if(day!==priceDate)prices[productId]={...prices[productId],listDate:day};
  return {...(Object.keys(prices).length?{prices}:{}),...(priceDate?{priceDate}:{}),missing,check:check&&Object.keys(prices).length>0};
 }
 /**
@@ -4134,7 +4137,7 @@ function tsDocName(ts:Pick<OrderTs,'kind'|'number'|'date'>):string{return `${doc
 const DOC_NUMBER_TEXT='Numero del documento: scrivi il numero di TeamSystem, per esempio 128 oppure 128/A.';
 const TS_ONE_DOCUMENT='Un documento è per un solo cliente, un solo indirizzo e un solo rif. ordine del cliente.';
 const TS_MISSING_TEXT='Manca il documento di TeamSystem: prima l’amministrazione lo emette e registra numero e data (scheda dell’ordine › Altro › Documento emesso in TeamSystem, oppure «TeamSystem»).';
-const tsNotReadyText=(o:Order)=>`L’ordine di ${o.customer} non è pronto: prima «Segna pronto».`;
+const tsNotReadyText=(o:Order)=>`L’ordine di ${o.customer} non è pronto: prima «Conferma il carico».`;
 function docKindInput(value:unknown):DocKind{
  if(value!=='DDT'&&value!=='FA')fail('Tipo di documento: DDT oppure fattura accompagnatoria.');
  return value as DocKind;

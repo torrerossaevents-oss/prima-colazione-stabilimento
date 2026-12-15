@@ -1,7 +1,7 @@
 /**
  * Scheda TeamSystem e percorso dell'ordine (14/12/2026), in MODALITÀ PROVA: solo dati «PROVA» costruiti nel browser,
  * nessuna scrittura sul server. Controlla:
- * - percorso completo: nuovo ordine (con la proposta delle pedane) → pedane → «Segna pronto» → «Apri la scheda
+ * - percorso completo: nuovo ordine (con la proposta delle pedane) → pedane → «Conferma il carico» → «Apri la scheda
  *   TeamSystem» → «Salva il numero» (fattura accompagnatoria proposta per chi ritira) → «Registra la partenza»;
  * - a ogni passo lo stesso stato nella scheda dell'ordine, in «Da fare adesso» e nella finestra TeamSystem, con un solo
  *   pulsante principale per scheda e la striscia dei 6 passi;
@@ -125,8 +125,8 @@ const shortId = (await card.locator('.oc-id').innerText()).replace(/^Ordine\s+/,
 assert.match(shortId, /^[0-9A-F]{8}$/, 'ordine nuovo con un identificativo proprio');
 let f = await flowOf(card);
 assert.deepEqual(f.steps, ['done', 'done', 'current', 'todo', 'todo', 'todo']);
-assert.equal(f.current, 2); assert.equal(f.now, 'Passo 3 di 6 · Carico confermato'); assert.deepEqual(f.primary, ['Segna pronto']);
-log(`ordine ${shortId}: Passo 3 di 6 · Carico confermato, un solo pulsante principale «Segna pronto»`);
+assert.equal(f.current, 2); assert.equal(f.now, 'Passo 3 di 6 · Carico confermato'); assert.deepEqual(f.primary, ['Conferma il carico']);
+log(`ordine ${shortId}: Passo 3 di 6 · Carico confermato, un solo pulsante principale «Conferma il carico»`);
 
 // 2. Pedane: la finestra mostra la proposta automatica dell'ordine.
 await card.getByRole('button', { name: 'Pedane', exact: true }).click();
@@ -136,8 +136,8 @@ assert.match(await pallets.innerText(), /proposta automatica/);
 await pallets.getByRole('button', { name: 'Indietro' }).click(); await pallets.waitFor({ state: 'detached' });
 log('pedane: proposta automatica, 1 pedana da 6');
 
-// 3. Segna pronto «Tutto come da foglio» → Passo 4 di 6 · TeamSystem, mai la partenza.
-await card.getByRole('button', { name: 'Segna pronto' }).click();
+// 3. Conferma il carico «Tutto come da foglio» → Passo 4 di 6 · TeamSystem, mai la partenza.
+await card.getByRole('button', { name: 'Conferma il carico' }).click();
 await page.getByRole('dialog').last().getByRole('button', { name: /Tutto come da foglio/ }).click();
 await card.locator('.oc-flow-now', { hasText: 'Passo 4 di 6 · TeamSystem' }).waitFor({ state: 'attached' }); // sopra 600 px si vede la striscia
 f = await flowOf(card);

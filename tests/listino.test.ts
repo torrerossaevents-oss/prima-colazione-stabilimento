@@ -14,6 +14,7 @@ import {
 } from '../lib/domain.ts';
 import { canRecord } from '../lib/permissions.ts';
 import { linePrices, orderAmount, tsCustomerPriceList } from '../lib/order-price.ts';
+import { prezzoDubbio } from '../lib/teamsystem-export.ts';
 
 let sequence = 0;
 const now = '2026-12-14T09:00:00.000Z';
@@ -241,9 +242,13 @@ test('caso 31 (criterio 1 del giudice): dopo una nuova importazione l’ordine t
   assert.deepEqual([same.prices![pid(s, 'X01')], same.priceDate], [{ unit: 3.2, list: 5, vat: 10 }, '2026-12-14']);
   s = order(s, cid(s, '9002'), [['X01', 50]]);
   assert.deepEqual([s.orders.at(-1)!.prices![pid(s, 'X01')], s.orders.at(-1)!.priceDate], [{ unit: 3.4, list: 5, vat: 10 }, '2026-12-20']);
-  // La data del listino dell'ordine è la più vecchia degli articoli usati (Y02 è rimasto al 14/12).
+  // Correzione giro 1 (simulazione lunga, riga 29): la data dell'ordine è la più recente; Y02, rimasto al 14/12, porta la
+  // sua data sulla riga, così solo la sua riga diventa «da controllare» dopo 30 giorni.
   s = order(s, cid(s, '9002'), [['X01', 1], ['Y02', 1]]);
-  assert.equal(s.orders.at(-1)!.priceDate, '2026-12-14');
+  const mixed = s.orders.at(-1)!;
+  assert.deepEqual([mixed.priceDate, mixed.prices![pid(s, 'X01')].listDate, mixed.prices![pid(s, 'Y02')].listDate], ['2026-12-20', undefined, '2026-12-14']);
+  const dubbio = (productCode: string, day: string) => prezzoDubbio({ price: mixed.prices![pid(s, productCode)], listDate: mixed.prices![pid(s, productCode)].listDate ?? mixed.priceDate }, day);
+  assert.deepEqual([dubbio('X01', '2027-01-15'), dubbio('Y02', '2027-01-15')], [undefined, 'vecchio'], '15/01/2027: solo la riga del 14/12 è vecchia');
 });
 
 test('il listino del cliente cambiato non tocca gli ordini aperti', () => {

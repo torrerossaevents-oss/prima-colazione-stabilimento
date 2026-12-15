@@ -76,7 +76,7 @@ try {
 
   // 1. Vicolo cieco: 00215 × 3 spuntata, cambio di 1 senza la casella sul resto.
   const c = await newOrder('8800008', [['00215', 3]]);
-  await c.getByRole('button', { name: 'Segna pronto' }).click();
+  await c.getByRole('button', { name: 'Conferma il carico' }).click();
   await page.getByRole('dialog').last().getByRole('button', { name: 'Quantità come da foglio, ma il magazziniere ha preso un altro lotto' }).click();
   await swapDialog().waitFor();
   const from = await swapDialog().locator('select[name="fromLotId"]').inputValue();
@@ -119,7 +119,7 @@ try {
 
   // 2. Conferma il numero dopo un cambio del pronto: articolo giusto e casella che ricompare vuota.
   const a = await newOrder('8800005', [['00215', 3]]);
-  await a.getByRole('button', { name: 'Segna pronto' }).click();
+  await a.getByRole('button', { name: 'Conferma il carico' }).click();
   await page.getByRole('dialog').last().getByRole('button', { name: /Tutto come da foglio/ }).click();
   await a.getByRole('button', { name: 'Apri la scheda TeamSystem' }).click(); await tsDialog().waitFor();
   const save = tsDialog().locator('.ts-draft').filter({ hasText: 'Vs. ordine 8800005' }).locator('.ts-save');

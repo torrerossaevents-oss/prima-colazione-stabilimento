@@ -74,7 +74,7 @@ const order = async id => (await stateOf()).orders.find(o => o.id === id);
 const openConfirm = async id => {
   await page.goto(base + '/#orders'); await page.waitForLoadState('networkidle');
   const all = page.getByRole('button', { name: 'Mostra tutti' }); if (await all.count()) await all.click();
-  await card(id).getByRole('button', { name: 'Segna pronto' }).click();
+  await card(id).getByRole('button', { name: 'Conferma il carico' }).click();
   await dialog().getByRole('heading', { name: /^Conferma del carico – Uscita \d$/ }).waitFor();
 };
 const row = r => dialog().locator('fieldset.confirm-row', { has: page.locator('legend', { hasText: new RegExp(`^${r}`) }) });

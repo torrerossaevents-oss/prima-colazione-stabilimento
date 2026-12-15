@@ -54,9 +54,9 @@ async function newOrder(rif, rows) {
   return cardOf(rif);
 }
 
-/** «Segna pronto» → «Ci sono differenze» → spunta tutte le righe → conferma. */
+/** «Conferma il carico» → «Ci sono differenze» → spunta tutte le righe → conferma. */
 async function prepareAllOtherLot(card, rows) {
-  await card.getByRole('button', { name: 'Segna pronto' }).click();
+  await card.getByRole('button', { name: 'Conferma il carico' }).click();
   const prep = page.getByRole('dialog').last();
   // Più righe: il pulsante unico porta alle differenze, con l'avviso di spuntare le righe giuste.
   await prep.getByRole('button', { name: 'Quantità come da foglio, ma il magazziniere ha preso un altro lotto' }).click();
@@ -135,7 +135,7 @@ try {
   await three.getByRole('button', { name: 'Apri la scheda TeamSystem' }).click();
   await tsDialog().waitFor();
   draft = tsDialog().locator('.ts-draft').filter({ hasText: 'Vs. ordine 4500077003' });
-  assert.match(await draft.locator('.ts-rows-help').innerText(), /^Lotti e quantità sono quelli confermati dal magazzino con «Segna pronto»\./);
+  assert.match(await draft.locator('.ts-rows-help').innerText(), /^Lotti e quantità sono quelli confermati dal magazzino con «Conferma il carico»\./);
   assert.equal(await draft.locator('.ts-rows-dacambiare').count(), 0);
   log('3 righe spuntate, «Indietro» a metà: «Manca il lotto preso davvero» sull’ordine e nella scheda, niente «confermati»; la mancanza porta al cambio; dopo i cambi «confermati»');
 
@@ -194,7 +194,7 @@ try {
   // 5. A 390 px le righe della scheda sono in verticale.
   await page.setViewportSize({ width: 390, height: 844 }); await page.waitForTimeout(300);
   const four = await newOrder('4500077004', [['00123', 2], ['00210', 2]]);
-  await four.getByRole('button', { name: 'Segna pronto' }).click();
+  await four.getByRole('button', { name: 'Conferma il carico' }).click();
   await page.getByRole('dialog').last().getByRole('button', { name: /Tutto come da foglio/ }).click();
   await four.getByRole('button', { name: 'Apri la scheda TeamSystem' }).click();
   await tsDialog().waitFor();

@@ -95,7 +95,7 @@ function CampoRow({ c, prefix, proposta, fix }: { c: SchedaCampo; prefix: string
 const labelOf = (campo: string) => campo === campo.toUpperCase() ? campo : campo.toLowerCase();
 
 /** Testo sotto le righe quando il pronto è confermato: solo allora lotti e quantità sono quelli caricati. */
-export const TS_RIGHE_CONFERMATE = 'Lotti e quantità sono quelli confermati dal magazzino con «Segna pronto».';
+export const TS_RIGHE_CONFERMATE = 'Lotti e quantità sono quelli confermati dal magazzino con «Conferma il carico».';
 /** Al posto di TS_RIGHE_CONFERMATE finché una riga spuntata «ha preso un altro lotto» non ha il cambio registrato (collaudo 14/12). */
 export const TS_RIGHE_LOTTO_DA_CAMBIARE = 'Manca il lotto preso davvero: nelle righe segnate c’è ancora il lotto proposto, non quello caricato. Prima registra «Lotto preso diverso», poi copia.';
 

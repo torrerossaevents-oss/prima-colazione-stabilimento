@@ -1,7 +1,7 @@
 /**
  * Correzioni dopo simulazioni e osservatore (14/12/2026), in MODALITÀ PROVA: solo dati «PROVA» costruiti nel browser,
  * nessuna scrittura sul server. Controlla a video quello che le prove del dominio non vedono:
- * - «Segna pronto»: «Quantità come da foglio, ma il magazziniere ha preso un altro lotto» segna pronto e apre subito
+ * - «Conferma il carico»: «Quantità come da foglio, ma il magazziniere ha preso un altro lotto» segna pronto e apre subito
  *   «Lotto preso diverso»; chiuso con «Indietro», la riga resta «Manca il lotto preso davvero»; i messaggi dei moduli
  *   sono in italiano (più righe spuntate: tests/ui/scheda-altro-lotto.mjs);
  * - scheda: «Copia» della quantità = solo il numero; niente «Copia» su anagrafica e Sez./Num./Dep./C.t.; piede con le
@@ -63,7 +63,7 @@ try {
   assert.ok(!after.includes('Manca la conferma che i codici dei clienti'), 'la conferma delle impostazioni non è sulle schede');
   log(`mezzo proposto da solo (prima «Manca il mezzo» ${before.includes('Manca il mezzo') ? 'c’era' : 'non c’era'}, ora no); niente conferma delle impostazioni sulle schede`);
 
-  // 2. Ordine nuovo per chi ritira, poi «Segna pronto» con «un altro lotto».
+  // 2. Ordine nuovo per chi ritira, poi «Conferma il carico» con «un altro lotto».
   await page.getByRole('button', { name: 'Nuovo ordine' }).first().click();
   const form = page.getByRole('dialog').last();
   await page.getByRole('combobox', { name: 'Cliente' }).fill('9003'); await page.getByRole('option', { name: new RegExp(RITIRA) }).click();
@@ -77,7 +77,7 @@ try {
   const card = page.locator('article.oc').filter({ hasText: `Rif. vs. ordine ${RIF}` });
   await card.waitFor();
   const shortId = (await card.locator('.oc-id').innerText()).replace(/^Ordine\s+/, '');
-  await card.getByRole('button', { name: 'Segna pronto' }).click();
+  await card.getByRole('button', { name: 'Conferma il carico' }).click();
   const prep = page.getByRole('dialog').last();
   const other = prep.getByRole('button', { name: 'Quantità come da foglio, ma il magazziniere ha preso un altro lotto' });
   await other.waitFor();
@@ -85,7 +85,7 @@ try {
   await prep.getByRole('button', { name: /Ci sono differenze/ }).click();
   assert.equal(await prep.getByLabel(/Il magazziniere ha preso un altro lotto/).count(), 1, 'nelle differenze la casella per riga');
   await prep.getByRole('button', { name: 'Indietro' }).click(); await prep.waitFor({ state: 'detached' });
-  await card.getByRole('button', { name: 'Segna pronto' }).click();
+  await card.getByRole('button', { name: 'Conferma il carico' }).click();
   await page.getByRole('dialog').last().getByRole('button', { name: 'Quantità come da foglio, ma il magazziniere ha preso un altro lotto' }).click();
   const swap = page.getByRole('dialog', { name: /^Lotto preso diverso – Uscita 1/ });
   await swap.waitFor();

@@ -1,6 +1,6 @@
 /**
  * Revisione del reparto sulla testa a43d4ec (15/12/2026), F2: Market PROVA Bianchi, ordine A, DDT 10 emesso, «Annulla pronto»
- * (nasce la voce «annullato» con il fatto), «Segna pronto» di nuovo e ts.issue con il numero 11 spuntando «Il numero di prima
+ * (nasce la voce «annullato» con il fatto), «Conferma il carico» di nuovo e ts.issue con il numero 11 spuntando «Il numero di prima
  * non è di questo ordine» (wrongPrevious). Prima la voce diceva «annulla in TeamSystem il DDT 10 … di Market PROVA Bianchi»,
  * uguale con o senza casella. Decisione del capo-squadra: la casella segna nel fatto `ann.notOurs` (solo se il numero
  * dichiarato non nostro è proprio quello della voce e l'ordine è fra quelli della voce) e la voce dice di controllare di chi
@@ -25,7 +25,7 @@ const unprepare = (s: State, id: string) => act(s, { type: 'order.unprepare', or
 const annulla = (a: string, how = 'Pronto annullato') => `${how} dopo l’emissione: annulla in TeamSystem il DDT 10 del 11/12/2026 di ${B} (ordine ${S(a)}).`;
 const nonNostro = (a: string, how = 'Pronto annullato') => `${how} dopo l’emissione: il DDT 10 del 11/12/2026 non era dell’ordine ${S(a)} di ${B} (lo ha detto l’amministrazione correggendo il numero): in TeamSystem controlla di chi è prima di annullarlo.`;
 
-/** Ordine A di Bianchi, DDT 10 emesso, «Annulla pronto», «Segna pronto» di nuovo: la voce c'è, il passaggio tiene ancora il 10. */
+/** Ordine A di Bianchi, DDT 10 emesso, «Annulla pronto», «Conferma il carico» di nuovo: la voce c'è, il passaggio tiene ancora il 10. */
 function annullatoEPronto() {
   let s = base();
   s = newOrder(s, '8101', [['261204', 2]]); const a = lastOrder(s);
