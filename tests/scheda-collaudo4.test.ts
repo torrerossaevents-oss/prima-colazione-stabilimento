@@ -9,7 +9,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyAction, type State } from '../lib/domain.ts';
+import { applyAction, SWAP_CONFIRMED_TEXT, type State } from '../lib/domain.ts';
 import { canRecord } from '../lib/permissions.ts';
 import { altPending, swapReopened, tsMancanze } from '../lib/ts-mancanze.ts';
 import { act, base, check, lastOrder, lotId, newOrder, NOW, order, rejects } from './helpers/carichi-prova.ts';
@@ -121,7 +121,7 @@ test('300 sequenze a caso (seme 20261216): «nessun cambio» passa solo sulle ri
   s0 = act(s0, { type: 'lot.receive', lot: { productId: s0.lots.find(l => l.code === '261206')!.productId, code: '261209', expiry: '2027-12-09', area: 'Cella PROVA', quantity: 50 } });
   s0 = act(s0, { type: 'order.prepare', orderId: id, lines: [{ lotId: lotId(s0, '261204'), quantity: 4, altLot: true }, { lotId: lotId(s0, '261206'), quantity: 3, altLot: true }] });
   const pairs: Record<string, string> = { '261204': '261205', '261206': '261209' };
-  const r = rng(20261216); let kept = 0; let refused = 0; let notSwapped = 0; let swaps = 0;
+  const r = rng(20261216); let kept = 0; let refused = 0; let notSwapped = 0; let swaps = 0; let swapRefused = 0;
   for (let k = 0; k < 300; k++) {
     let s = s0; const markedNow = new Map<string, number>([['261204', 4], ['261206', 3]]); const swapped = new Set<string>();
     for (let step = 0; step < 6; step++) {
@@ -139,7 +139,11 @@ test('300 sequenze a caso (seme 20261216): «nessun cambio» passa solo sulle ri
       } else {
         if (!line || line.quantity < 1) continue;
         const quantity = 1 + Math.floor(r() * line.quantity); const restSame = r() < 0.3;
-        s = act(s, { type: 'order.swapLot', orderId: id, fromLotId: line.lotId, toLotId: lotId(s, pairs[code]), quantity, reason: 'prova', ...(restSame ? { restSame: true } : {}) });
+        // Unione finale: il pronto è una conferma del carico (flusso completo), quindi il cambio passa solo sulle righe ancora
+        // segnate; sulle altre il lotto si cambia rifacendo la conferma.
+        const swapAction = { type: 'order.swapLot', orderId: id, fromLotId: line.lotId, toLotId: lotId(s, pairs[code]), quantity, reason: 'prova', ...(restSame ? { restSame: true } : {}) } as const;
+        if (!markedNow.has(code)) { assert.throws(() => act(s, swapAction), { message: SWAP_CONFIRMED_TEXT }, `${where}: cambio su riga non segnata`); swapRefused++; continue; }
+        s = act(s, swapAction);
         swaps++; swapped.add(code);
         if (markedNow.has(code)) { const left = markedNow.get(code)! - quantity; if (left === 0 || restSame) markedNow.delete(code); else markedNow.set(code, left); }
       }
@@ -149,7 +153,7 @@ test('300 sequenze a caso (seme 20261216): «nessun cambio» passa solo sulle ri
     }
     if (k < 5) check(s);
   }
-  assert.ok(kept > 50 && refused > 150 && notSwapped > 50 && swaps > 600, `casi vari: ${kept} «nessun cambio», ${refused} rifiutati (${notSwapped} su righe segnate mai cambiate), ${swaps} cambi`);
+  assert.ok(kept > 50 && refused > 150 && notSwapped > 50 && swaps > 600 && swapRefused > 100, `casi vari: ${kept} «nessun cambio», ${refused} rifiutati (${notSwapped} su righe segnate mai cambiate), ${swaps} cambi, ${swapRefused} cambi rifiutati su righe non segnate`);
 });
 
 test('«dopo l’emissione» con l’articolo giusto per tipo: della fattura accompagnatoria, del DDT', async () => {

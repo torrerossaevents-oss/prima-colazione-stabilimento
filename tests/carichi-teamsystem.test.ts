@@ -173,6 +173,8 @@ test('order.cancel e order.swapLot con il documento emesso: frasi per l’ammini
   let s = base();
   s = newOrder(s, '8101', [['261204', 20]]); const a = lastOrder(s);
   s = emitted(s, [a], '128');
+  // Pronto «vecchio», senza la conferma del carico (F4b, caso 5): solo lì si registra ancora il lotto preso diverso.
+  delete order(s, a).prepared!.confirm;
   const swapped = act(s, { type: 'order.swapLot', orderId: a, fromLotId: s.lots.find(l => l.code === '261204')!.id, toLotId: s.lots.find(l => l.code === '261205')!.id, quantity: 5, reason: 'Preso dalla pila davanti (prova)' });
   assert.match(swapped.audit.at(-1)!.detail, / Il documento in TeamSystem va corretto: avvisa l’amministrazione\.$/);
   s = act(s, { type: 'order.cancel', orderId: a });

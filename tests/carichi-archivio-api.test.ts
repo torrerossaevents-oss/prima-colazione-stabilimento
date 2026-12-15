@@ -38,6 +38,8 @@ function seedState() {
   s = go(s, { type: 'ts.issue', entries: [{ ref: s.orders.at(-1)!.ts!.ref, number: '77', date: old }], source: 'mano' }, oldNow);
   s = go(s, { type: 'order.dispatch', orderId: first, load: { pallets: 1, epalOut: 1, epalIn: 0, vehicleId: s.vehicles![0].id } }, oldNow);
   s = create(s, market, 10); const swap = s.orders.at(-1)!.id; s = go(s, { type: 'order.prepare', orderId: swap });
+  // Pronto «vecchio», senza la conferma del carico (F4b, caso 5): solo lì si registra ancora il lotto preso diverso.
+  delete s.orders.at(-1)!.prepared!.confirm;
   s = create(s, market, 12); const ready = s.orders.at(-1)!.id; s = go(s, { type: 'order.prepare', orderId: ready });
   s = go(s, { type: 'ts.send', groups: [{ orderIds: [ready], kind: 'DDT' }] });
   s = go(s, { type: 'ts.issue', entries: [{ ref: s.orders.at(-1)!.ts!.ref, number: '90', date: today }], source: 'mano' });

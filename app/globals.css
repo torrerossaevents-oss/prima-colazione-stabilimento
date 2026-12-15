@@ -2556,9 +2556,36 @@ body:has(.loads-draftbar) .toast { bottom: 120px; }
 .confirm-summary { padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-s); font-size: 14px; font-variant-numeric: tabular-nums; }
 .confirm-summary ul { margin: 4px 0 0; padding-left: 18px; }
 .confirm .segmented label { min-height: 40px; }
+.lcp-confirm { display: grid; gap: 10px; min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-s); }
+.lcp-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+.lcp-title { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 16px; font-weight: 400; }
+.lcp-title svg { color: var(--primary); }
+.lcp-count { margin: 0; font-size: 14px; font-variant-numeric: tabular-nums; }
+.lcp-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: 14px; font-variant-numeric: tabular-nums; }
+.lcp-list li { display: flex; align-items: baseline; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
+.lcp-pallets { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: 10px; }
+.lcp-pallet { display: grid; gap: 8px; min-width: 0; margin: 0; padding: 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-s); background: #fff; }
+.lcp-pallet legend { padding: 0 4px; }
+.lcp-row { display: grid; grid-template-columns: minmax(0, 1fr) 92px auto; gap: 8px; align-items: end; }
+.lcp-sums { padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius-s); background: var(--paper-2); font-size: 14px; font-variant-numeric: tabular-nums; }
+.lcp-sums p { margin: 0; }
+.lcp-sums ul { margin: 4px 0 0; padding-left: 18px; }
+.lcp-sums li.off { background: var(--stop-soft); }
+.lcp-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); gap: 8px 12px; align-items: end; }
+.lcp-fields .span-2 { grid-column: 1 / -1; }
+.lcp-fields small { display: block; min-height: 0; margin-top: 4px; font-size: 13px; }
 @media (max-width: 560px), (pointer: coarse) {
   .confirm .button, .confirm .segmented label, .confirm .field input, .confirm .field select, .confirm .check-label, .modal:has(.confirm) footer .button, .modal:has(.confirm) > header .icon-button { min-height: 44px; }
   .modal:has(.confirm) > header .icon-button { min-width: 44px; }
   .confirm-actions .button { flex: 1 1 100%; }
+  .lcp-row { grid-template-columns: minmax(0, 1fr) 80px 44px; }
+  .lcp-row .icon-button { min-width: 44px; min-height: 44px; }
 }
 /* Conferma del carico: fine */
+/* Lotto partito diverso e Correggi le pedane (F5b): stessi pezzi della conferma (lcp-), più il segno «cambia». */
+.fx-changed { display: inline-block; margin-left: 8px; padding: 0 6px; border: 1px solid var(--line-strong); border-radius: var(--radius-s); background: var(--warn-soft); font-size: 13px; line-height: 1.5; }
+.fx-window { display: contents; }
+@media (max-width: 560px), (pointer: coarse) {
+  .modal:has(.fx-window) .button, .modal:has(.fx-window) .segmented label, .modal:has(.fx-window) .field input, .modal:has(.fx-window) .field select { min-height: 44px; }
+  .modal:has(.fx-window) .icon-button { min-width: 44px; min-height: 44px; }
+}

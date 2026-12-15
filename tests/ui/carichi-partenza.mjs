@@ -203,19 +203,15 @@ await page.locator('.modal').first().screenshot({ path: `${out}/pronto-cambiato-
 await page.keyboard.press('Escape'); await dialog().waitFor({ state: 'detached' });
 log('pronto cambiato dopo l’emissione: «Da rifare in TeamSystem», niente partenza; la coda porta a «Salva il numero» con il DDT 129 già scritto');
 
-// 5. Lotto preso diverso sul pronto (ritiro), dal menu «Altro».
+// 5. Lotto preso diverso sul pronto (ritiro): dal pezzo F5b la voce non compare su un pronto con la conferma del carico
+// (ogni pronto da F1 in poi), perché il dominio lo rifiuta: il lotto si cambia con «Correggi la conferma»
+// (tests/pallets-follow-lot.test.ts, caso 6; sui pronti di prima resta: tests/dispatch-input.test.ts).
 await page.goto(base + '/#orders');
-await menu('Forno PROVA Verdi', 'Lotto preso diverso');
-await dialog().locator('select[name="toLotId"]').selectOption({ index: 0 });
-await dialog().locator('input[name="quantity"]').fill('10');
-await dialog().locator('textarea[name="reason"]').fill('Preso il lotto davanti (prova)');
-await page.locator('.modal').first().screenshot({ path: `${out}/lotto-preso-diverso-1440.png` });
-await dialog().getByRole('button', { name: 'Registra il lotto preso' }).click(); await dialog().waitFor({ state: 'detached' });
-o = (await stateOf()).orders.find(x => x.id === o3);
-assert.deepEqual(o.prepared.lines.map(l => [l.lotId, l.quantity]).sort(), [[lot('261204'), 5], [lot('261205'), 10]].sort());
-await card('Forno PROVA Verdi').locator('.oc-log summary').click();
-await card('Forno PROVA Verdi').getByText(/lotto preso: 10 CRT 00123 lotto 261205.*lotto preso diverso/).waitFor();
-log('lotto preso diverso sul pronto: il pronto cambia lotto (5 + 10), registro «lotto preso diverso»');
+await card('Forno PROVA Verdi').locator('summary', { hasText: 'Altro' }).click();
+assert.equal(await card('Forno PROVA Verdi').getByRole('button', { name: 'Lotto preso diverso', exact: true }).count(), 0);
+await card('Forno PROVA Verdi').getByRole('button', { name: 'Correggi la conferma', exact: true }).waitFor();
+await card('Forno PROVA Verdi').locator('summary', { hasText: 'Altro' }).click();
+log('pronto confermato: niente «Lotto preso diverso» in «Altro», c’è «Correggi la conferma»');
 
 // 6. EPAL rese dal menu «Altro» della scheda.
 await showAll();
