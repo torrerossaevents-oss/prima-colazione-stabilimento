@@ -121,12 +121,14 @@ await item.getByRole('button', { name: 'Apri i mezzi' }).click();
 await panel().getByRole('heading', { name: 'Carichi e documenti' }).waitFor();
 log(`«Da fare adesso»: voce rossa «ATP del Furgone PROVA 4 scaduto il ${beforeEnd}: niente surgelati» e ambra «ATP del Furgone PROVA 2: scade il ${monthEnd}», con «Apri i mezzi»`);
 
-// 6. Impostazioni: i 3 interruttori soli (il terzo, «Riporti al prossimo ordine», dal pezzo F16 dei riporti; la sua prova è
-// tests/ui/riporti.mjs), una sola POST carichi.update con le sole chiavi cambiate.
+// 6. Impostazioni: i 5 interruttori soli, tutti spenti di base (unione dei pezzi, 15/12/2026): BOLSEQ, codici dei clienti,
+// «Riporti al prossimo ordine» (F16, prova tests/ui/riporti.mjs), «Prezzo a TeamSystem» (G4, prova tests/ui/prezzo-ts.mjs) e
+// ORDSEQ (F12, prova tests/ui/ordseq.mjs). Una sola POST carichi.update con le sole chiavi cambiate.
 const switches = panel().getByRole('switch');
-assert.equal(await switches.count(), 3);
-assert.deepEqual(await switches.evaluateAll(els => els.map(e => e.checked)), [false, false, false], 'interruttori spenti di base');
-assert.equal(await panel().getByRole('switch', { name: 'Riporti al prossimo ordine' }).count(), 1, 'terzo interruttore: riporti');
+assert.equal(await switches.count(), 5);
+assert.deepEqual(await switches.evaluateAll(els => els.map(e => e.checked)), [false, false, false, false, false], 'interruttori spenti di base');
+for (const name of ['Riporti al prossimo ordine', 'Prezzo a TeamSystem', 'File degli ordini per TeamSystem (ORDSEQ), in prova'])
+  assert.equal(await panel().getByRole('switch', { name }).count(), 1, `interruttore: ${name}`);
 assert.equal(await panel().getByText(/freddo|numero (del documento )?obbligatorio/i).count(), 0, 'nessun interruttore del freddo o del numero');
 assert.equal(await panel().getByRole('radio', { name: 'Fattura accompagnatoria' }).isChecked(), true, 'per chi ritira: fattura accompagnatoria di base');
 const select = panel().getByLabel('Ordini chiusi tenuti a portata di mano');
