@@ -16,7 +16,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import type { State, TsFix } from '../lib/domain.ts';
 import { validateState } from '../lib/domain.ts';
-import { act, base, check, dispatch, emitted, lastOrder, lotId, newOrder, order, prepare, send, TODAY } from './helpers/carichi-prova.ts';
+import { act, base, check, customer, dispatch, emitted, issue, lastOrder, lotId, newOrder, order, prepare, send, TODAY } from './helpers/carichi-prova.ts';
 
 const S = (id: string) => id.slice(0, 8).toUpperCase();
 const annulled = (s: State) => (s.tsFixes ?? []).filter(f => f.kind === 'annullato');
@@ -259,4 +259,117 @@ test('500 sequenze a caso (seme 20261220): ogni voce «annullato» dice il vero 
   assert.deepEqual(problems, []);
   for (const label of ['pronto', 'passaggio', 'emesso', 'annulla pronto', 'annulla passaggio', 'annulla tutto', 'partenza', 'correggi', 'chiudi voce']) assert.ok((seen[label] ?? 0) > 30, `azioni: ${JSON.stringify(seen)}`);
   for (const c of ['vale ancora', 'fermo', 'riusato', 'annulla']) assert.ok((cases[c] ?? 0) > 30, `casi: ${JSON.stringify(cases)}`);
+});
+
+/*
+ * Collaudo 9, giro 1, sulla PR #69 (15/12/2026, testa e8dd8fc): sonde dei revisori (revisore-regole-g1 mirate A, F e
+ * vecchie; giro1 rompi-g1 R1, R2, R3; revisore-compat-testi-g1 sonde 3 e 4a), prima rosse su e8dd8fc. Stesso principio:
+ * il testo lo calcola annulledText dallo stato di adesso.
+ */
+const VIA = 'Via di Prova 9 (prova)';
+const DEPOSITO = 'Via del Deposito 2 (prova)';
+
+test('R1 (4a, A): stesso cliente, altro indirizzo riusa il DDT 10: la voce distingue le due consegne', () => {
+  let s = base();
+  s = newOrder(s, '8101', [['261204', 2]]); const a = lastOrder(s);
+  s = emitted(s, [a], '10');
+  s = act(s, { type: 'ts.cancel', orderIds: [a], reason: 'Sbagliato (prova)' });
+  s = newOrder(s, '8101', [['261205', 2]], { deliveryAddressId: customer(s, '8101').addresses[1].id }); const m = lastOrder(s);
+  s = prepare(s, m); s = send(s, [m]); s = issueTo(s, m, '10'); check(s);
+  assert.deepEqual(texts(s), [`Passaggio a TeamSystem annullato dopo l’emissione: il DDT 10 del 11/12/2026 era di ${B} per la consegna a «${VIA}» (ordine ${S(a)}) ed è stato riusato per la consegna a «${DEPOSITO}» dello stesso cliente (ordine ${S(m)}): in TeamSystem controlla che il DDT 10 abbia la consegna a «${DEPOSITO}» e non contenga la merce dell’ordine ${S(a)}.`]);
+  s = dispatch(s, m); check(s);
+  assert.match(texts(s)[0], /dello stesso cliente \(ordine .*\): in TeamSystem controlla che il DDT 10 abbia la consegna a «Via del Deposito 2 \(prova\)»/);
+});
+
+test('R3: il numero riusato da un altro cliente con un’altra data: la voce dice la data nuova', () => {
+  let s = base();
+  s = newOrder(s, '8101', [['261204', 2]]); const a = lastOrder(s);
+  s = emitted(s, [a], '10');
+  s = act(s, { type: 'ts.cancel', orderIds: [a], reason: 'Sbagliato (prova)' });
+  s = newOrder(s, '8102', [['261205', 2]]); s = emitted(s, [lastOrder(s)], '10', undefined, '2026-12-10'); check(s);
+  assert.deepEqual(texts(s), [`Passaggio a TeamSystem annullato dopo l’emissione: il DDT 10 del 11/12/2026 era di ${B} (ordine ${S(a)}) ed è stato riusato per Bar PROVA Rossi con la data 10/12/2026: in TeamSystem controlla che il DDT 10 sia intestato a Bar PROVA Rossi e non contenga merce di ${B}.`]);
+});
+
+test('R3: l’ordine riprende il proprio numero con un’altra data: «vale ancora» dice la data nuova', () => {
+  let s = base();
+  s = newOrder(s, '8101', [['261204', 2]]); const a = lastOrder(s);
+  s = emitted(s, [a], '3');
+  s = act(s, { type: 'ts.cancel', orderIds: [a], reason: 'Sbagliato (prova)' });
+  s = send(s, [a]); s = issue(s, a, '3', '2026-12-10'); check(s);
+  assert.deepEqual(texts(s), [`Passaggio a TeamSystem annullato dopo l’emissione: il DDT 3 del 11/12/2026 vale ancora per l’ordine ${S(a)} di ${B} (non ancora partito, con la data 10/12/2026): non annullarlo in TeamSystem. Controlla che corrisponda alla merce da far partire, poi chiudi questa voce.`]);
+});
+
+/** Voce «annullato» come la scrive main da4c386: senza il fatto, testo «annulla … in TeamSystem.». */
+const mainVoice = (s: State, text: string) => { const x = structuredClone(s); const f = x.tsFixes![0] as TsFix; delete f.ann; f.text = text; validateState(x); return x; };
+
+test('vecchie: voce di main «annulla il DDT 10», poi Bar PROVA Rossi registra il DDT 10 e parte: la voce dice che è stato riusato', () => {
+  let s = base();
+  s = newOrder(s, '8101', [['261204', 2]]); const a = lastOrder(s);
+  s = emitted(s, [a], '10');
+  s = act(s, { type: 'ts.cancel', orderIds: [a], reason: 'Prova su main' });
+  const old = 'Passaggio a TeamSystem annullato dopo l’emissione: annulla il DDT 10 del 11/12/2026 in TeamSystem.';
+  s = mainVoice(s, old);
+  s = newOrder(s, '8102', [['261205', 2]]); const c = lastOrder(s);
+  assert.deepEqual(texts(s), [old], 'finché nessuno tiene il numero la voce di main resta com’era');
+  assert.equal(annulled(s)[0].ann, undefined);
+  s = emitted(s, [c], '10');
+  const reused = `Passaggio a TeamSystem annullato dopo l’emissione: il DDT 10 del 11/12/2026 era di ${B} (ordine ${S(a)}) ed è stato riusato per Bar PROVA Rossi: in TeamSystem controlla che il DDT 10 sia intestato a Bar PROVA Rossi e non contenga merce di ${B}.`;
+  assert.deepEqual(texts(s), [reused]);
+  s = dispatch(s, c); check(s);
+  assert.deepEqual(texts(s), [reused]);
+  assert.equal(annulled(s)[0].orderId, a);
+});
+
+test('vecchie: voce di main «annulla il DDT 10» su un documento unico ancora valido per l’ordine partito: non annullarlo', () => {
+  let s = base();
+  s = newOrder(s, '8101', [['261204', 2]]); const a = lastOrder(s);
+  s = newOrder(s, '8101', [['261205', 2]]); const b = lastOrder(s);
+  s = emitted(s, [a, b], '10'); s = dispatch(s, b);
+  s = act(s, { type: 'order.cancel', orderId: a, reason: 'Disdetto (prova)' });
+  s = mainVoice(s, 'Ordine annullato dopo l’emissione: annulla il DDT 10 del 11/12/2026 in TeamSystem.');
+  s = act(s, { type: 'settings.update', settings: { productionArea: 'Cella PROVA' } }); check(s);
+  assert.deepEqual(texts(s), [`Ordine annullato dopo l’emissione: il DDT 10 del 11/12/2026 vale ancora per l’ordine ${S(b)} di ${B} (già partito): non annullarlo in TeamSystem. In TeamSystem togli da quel documento la merce dell’ordine ${S(a)} di ${B}. Poi chiudi questa voce.`]);
+});
+
+test('F: 55 volte il DDT 3 dello stesso cliente emesso e «Annulla il passaggio» senza chiudere la voce: sempre accettato', () => {
+  let s = base();
+  for (let i = 0; i < 55; i++) {
+    s = act(s, { type: 'lot.receive', lot: { productId: s.products[0].id, code: `L${i}`, expiry: '2027-12-01', area: 'Cella PROVA', quantity: 5 } });
+    s = newOrder(s, '8101', [[`L${i}`, 1]]); const a = lastOrder(s);
+    s = emitted(s, [a], '3');
+    s = act(s, { type: 'ts.cancel', orderIds: [a], reason: 'Annullato (prova)' });
+    assert.ok(annulled(s)[0].ann!.orders.includes(a));
+  }
+  check(s);
+  assert.equal(annulled(s).length, 1);
+  assert.equal(annulled(s)[0].ann!.orders.length, 50, 'restano gli ultimi 50 ordini');
+});
+
+test('R2: cliente scritto a mano lungo e indirizzo lungo: «Annulla pronto», «Annulla il passaggio» e «Annulla tutto» riescono', () => {
+  for (const how of ['order.unprepare', 'ts.cancel', 'order.cancel'] as const) {
+    let s = base();
+    s = act(s, { type: 'order.create', order: { customer: `Cliente PROVA ${'x'.repeat(140)}`, delivery: 'noi', deliveryAddress: `Via di Prova ${'y'.repeat(280)}`, lines: [{ lotId: lotId(s, '261204'), quantity: 2 }] } });
+    const a = lastOrder(s);
+    s = emitted(s, [a], '30');
+    s = act(s, how === 'ts.cancel' ? { type: how, orderIds: [a], reason: 'prova' } : { type: how, orderId: a, reason: 'prova' });
+    check(s);
+    assert.equal(annulled(s).length, 1, how);
+  }
+});
+
+test('validateState: il fatto «annullato» con una forma impossibile (backup ritoccato a mano) è rifiutato', () => {
+  let s = base();
+  s = newOrder(s, '8101', [['261204', 2]]); const a = lastOrder(s);
+  s = emitted(s, [a], '10');
+  s = act(s, { type: 'order.cancel', orderId: a, reason: 'prova' });
+  const bad = (change: (f: Record<string, unknown>, ann: Record<string, unknown>) => void) => { const x = structuredClone(s); const f = x.tsFixes![0] as unknown as Record<string, unknown>; change(f, f.ann as Record<string, unknown>); assert.throws(() => validateState(x), /da correggere in TeamSystem/); };
+  bad((_, x) => { x.date = '2026-13-45'; });
+  bad((_, x) => { x.date = '2026-02-30'; });
+  bad((_, x) => { x.number = '   '; });
+  bad((_, x) => { x.number = '010'; });
+  bad((_, x) => { x.doc = ''; });
+  bad((_, x) => { x.orders = [a, a]; });
+  bad((_, x) => { x.held = [a, a]; });
+  bad((_, x) => { x.extra = 1; });
+  bad(f => { f.kind = 'reso'; });
 });

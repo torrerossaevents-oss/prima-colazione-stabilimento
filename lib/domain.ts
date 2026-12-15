@@ -375,6 +375,8 @@ export type TsFixKind='annullato'|'spostato'|'partito-diverso'|'reso'|'non-riusc
  */
 export type TsAnnulled={kind:DocKind;number:string;date:string;doc:string;orders:string[];how:'pronto'|'passaggio'|'tutto';held?:string[]};
 export type TsFix={id:string;at:string;kind:TsFixKind;text:string;customer?:string;orderId?:string;doc?:string;ann?:TsAnnulled};
+/** Ordini al massimo nel fatto di una voce «annullato»: restano gli ultimi (collaudo 9, giro 1). */
+export const ANNULLED_ORDERS_MAX=50;
 export const TS_FIXES_MAX=300;
 /** Da qui «Da fare adesso» avvisa che la lista si sta riempiendo (giro 2, punto 6). */
 export const TS_FIXES_WARN=200;
@@ -1520,7 +1522,8 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const ids=gone.map(o=>o.id);
   const sameDoc=(id:string)=>{const o=state.orders.find(x=>x.id===id);return Boolean(o&&tsDocKey(o,false)===doc);};
   const open=(state.tsFixes??[]).filter(f=>f.kind==='annullato'&&(f.ann?f.ann.number===ts.number&&docSeriesKey(f.ann.kind,f.ann.date)===series&&f.ann.doc===doc:f.orderId!==undefined&&(ids.includes(f.orderId)||sameDoc(f.orderId))&&f.text.includes(tag)));
-  const orders=[...new Set([...open.flatMap(f=>f.ann?.orders??[f.orderId!]),...ids])];
+  // Collaudo 9, giro 1: al massimo gli ultimi ANNULLED_ORDERS_MAX ordini, così l'azione riesce sempre (validateState).
+  const orders=[...new Set([...open.flatMap(f=>f.ann?.orders??[f.orderId!]),...ids])].slice(-ANNULLED_ORDERS_MAX);
   if(open.length)state.tsFixes=state.tsFixes!.filter(f=>!open.includes(f));
   addFix('annullato','',acting);
   const fix=state.tsFixes!.at(-1)!;fix.ann={kind:ts.kind,number:ts.number,date:ts.date,doc,orders,how};
@@ -2903,9 +2906,13 @@ function checkCarichiData(state:State):void{
   // Collaudo 8, giro 2: solo i tipi di voce che il gestionale conosce (il Record obbliga ad aggiungere qui un tipo nuovo).
   const kinds:Record<TsFixKind,true>={annullato:true,spostato:true,'partito-diverso':true,reso:true,'non-riuscita':true};
   // Collaudo 8, giro 3: il fatto della voce «annullato», facoltativo (main lo ignora).
-  const strs=(v:unknown,min:number)=>Array.isArray(v)&&v.length>=min&&v.length<=50&&v.every(x=>str(x)&&x.length>0&&x.length<=80);
-  const ann=(a:unknown)=>a===undefined||(obj(a)&&kind(a.kind)&&str(a.number)&&a.number.length>0&&a.number.length<=20&&str(a.date)&&/^\d{4}-\d{2}-\d{2}$/.test(a.date)&&str(a.doc)&&a.doc.length<=400&&strs(a.orders,1)&&(a.how==='pronto'||a.how==='passaggio'||a.how==='tutto')&&(a.held===undefined||strs(a.held,0)));
-  for(const f of state.tsFixes as unknown[])if(!obj(f)||!str(f.id)||!str(f.at)||!str(f.kind)||!Object.hasOwn(kinds,f.kind as string)||!str(f.text)||!optStr(f.customer)||!optStr(f.orderId)||!optStr(f.doc)||!ann(f.ann))bad('da correggere in TeamSystem');
+  // Collaudo 9, giro 1: data vera, numero come lo scrive normalizeDocNumber, chiave del documento non vuota (nessun tetto:
+  // cliente e indirizzo di un ordine non ne hanno), ordini senza doppioni, nessuna chiave in più, solo sulle voci «annullato».
+  const strs=(v:unknown,min:number)=>Array.isArray(v)&&v.length>=min&&v.length<=ANNULLED_ORDERS_MAX&&new Set(v).size===v.length&&v.every(x=>str(x)&&x.length>0&&x.length<=80);
+  const realDay=(v:unknown)=>{if(!str(v)||!/^\d{4}-\d{2}-\d{2}$/.test(v))return false;const [y,m,d]=v.split('-').map(Number);const t=new Date(Date.UTC(y,m-1,d));return t.getUTCFullYear()===y&&t.getUTCMonth()===m-1&&t.getUTCDate()===d;};
+  const annKeys=new Set(['kind','number','date','doc','orders','how','held']);
+  const ann=(a:unknown)=>a===undefined||(obj(a)&&Object.keys(a).every(k=>annKeys.has(k))&&kind(a.kind)&&str(a.number)&&normalizeDocNumber(a.number)===a.number&&realDay(a.date)&&str(a.doc)&&a.doc.length>0&&strs(a.orders,1)&&(a.how==='pronto'||a.how==='passaggio'||a.how==='tutto')&&(a.held===undefined||strs(a.held,0)));
+  for(const f of state.tsFixes as unknown[])if(!obj(f)||!str(f.id)||!str(f.at)||!str(f.kind)||!Object.hasOwn(kinds,f.kind as string)||!str(f.text)||!optStr(f.customer)||!optStr(f.orderId)||!optStr(f.doc)||!ann(f.ann)||(f.ann!==undefined&&f.kind!=='annullato'))bad('da correggere in TeamSystem');
  }
  if(state.carichi!==undefined){
   const c=state.carichi as unknown;
@@ -3040,8 +3047,10 @@ export type AnnulledCase='annulla'|'vale'|'fermo'|'riusato';
  * - un'uscita o un passaggio valido dello stesso documento (anche di un ordine della voce tornato su quel numero): «vale
  *   ancora per …: non annullarlo», con la merce degli ordini tolti da togliere dal documento;
  * - solo il passaggio di un ordine della voce con il pronto annullato: «è in TeamSystem per merce non partita»;
- * - un altro cliente (numero riusato): «controlla che sia intestato a …»;
+ * - un altro cliente (numero riusato): «controlla che sia intestato a …»; lo stesso cliente su un altro indirizzo (un altro
+ *   documento): «riusato per la consegna a … dello stesso cliente», con gli indirizzi (collaudo 9, giro 1);
  * - nessuno: «annulla in TeamSystem …».
+ * Chi tiene il numero con un'altra data: «con la data …» (collaudo 9, giro 1).
  * Il testo nomina sempre il cliente e gli ordini della voce. undefined per una voce senza il fatto (scritta prima) o con un
  * ordine che aveva un'uscita su quel numero e non è più nello stato (archiviato): lì il testo resta com'era.
  */
@@ -3050,11 +3059,14 @@ export function annulledText(state:Pick<State,'orders'>,fix:TsFix):{text:string;
  const series=docSeriesKey(a.kind,a.date);
  const on=(k:DocKind,num?:string,date?:string)=>num===a.number&&Boolean(date)&&docSeriesKey(k,date!)===series;
  if(a.held?.some(id=>!state.orders.some(o=>o.id===id)))return undefined;
- const exits:Order[]=[];const passes:Order[]=[];
+ const exits:Order[]=[];const passes:Order[]=[];const dates=new Map<Order,string>();
  for(const o of state.orders){
-  if(o.documents.some(d=>d.doc&&on(d.doc.kind,d.doc.number,d.doc.date)))exits.push(o);
-  else if(activeOrder(o)&&o.ts&&on(o.ts.kind,o.ts.number,o.ts.date))passes.push(o);
+  const d=o.documents.find(x=>x.doc&&on(x.doc.kind,x.doc.number,x.doc.date));
+  if(d){exits.push(o);dates.set(o,d.doc!.date);}
+  else if(activeOrder(o)&&o.ts&&on(o.ts.kind,o.ts.number,o.ts.date)){passes.push(o);dates.set(o,o.ts.date!);}
  }
+ // Collaudo 9, giro 1: chi tiene il numero con un'altra data lo dice.
+ const dated=(o:Order)=>dates.get(o)!==a.date?`con la data ${dmy(dates.get(o)!)}`:'';
  const inVoce=(o:Order)=>a.orders.includes(o.id);
  const same=(o:Order)=>inVoce(o)||tsDocKey(o,false)===a.doc;
  const valid=[...exits,...passes.filter(o=>!inVoce(o)||o.status==='prepared')].filter(same);
@@ -3068,7 +3080,7 @@ export function annulledText(state:Pick<State,'orders'>,fix:TsFix):{text:string;
  let body:string;let kase:AnnulledCase;
  if(valid.length){
   kase='vale';
-  body=`${w.il} ${name} vale ancora per ${valid.map(o=>`l’ordine ${shortOrderId(o.id)} di ${o.customer} (${exits.includes(o)?'già partito':'non ancora partito'})`).join(', ')}: non annullar${it} in TeamSystem.`;
+  body=`${w.il} ${name} vale ancora per ${valid.map(o=>`l’ordine ${shortOrderId(o.id)} di ${o.customer} (${[exits.includes(o)?'già partito':'non ancora partito',dated(o)].filter(Boolean).join(', ')})`).join(', ')}: non annullar${it} in TeamSystem.`;
   if(gone.length)body+=` In TeamSystem togli da quel documento la merce ${of(gone)} di ${who}.`;
   if(waiting.length)body+=` Se la merce ${of(waiting)} di ${who} non parte più, toglila da quel documento.`;
   body+=gone.length||waiting.length?' Poi chiudi questa voce.':` Controlla che corrisponda alla merce ${valid.some(o=>exits.includes(o))?'partita':'da far partire'}, poi chiudi questa voce.`;
@@ -3076,14 +3088,45 @@ export function annulledText(state:Pick<State,'orders'>,fix:TsFix):{text:string;
   kase='fermo';
   body=`${w.il} ${name} è in TeamSystem per merce non partita. Se la merce ${of(waiting)} di ${who} non parte, annull${w.lo} lì; se rifate il pronto uguale, ${gone.length?`togli da quel documento la merce ${of(gone)}, `:''}conferma il numero e chiudi questa voce.`;
  }else if(foreign.length){
-  kase='riusato';const ys=[...new Set(foreign.map(o=>o.customer))].join(' e ');const ddt=a.kind==='DDT';
-  body=`${w.il} ${name} era di ${who} (${ords(a.orders)}) ed è ${ddt?'stato riusato':'stata riusata'} per ${ys}: in TeamSystem controlla che ${w.il} ${w.name} ${a.number} sia ${ddt?'intestato':'intestata'} a ${ys} e non contenga merce di ${who}.`;
+  kase='riusato';const ddt=a.kind==='DDT';const riusato=ddt?'stato riusato':'stata riusata';
+  // Collaudo 9, giro 1: lo stesso cliente su un altro indirizzo è un altro documento; il nome da solo non li distingue.
+  const place=(o:Order)=>o.delivery==='ritira'?'il ritiro del cliente':`la consegna a «${o.deliveryAddress??o.destination}»`;
+  const date=(o:Order)=>{const d=dated(o);return d?` ${d}`:'';};
+  const own=foreign.filter(o=>o.customer===who);
+  if(own.length){
+   const mine=state.orders.find(inVoce);const there=[...new Set(own.map(place))].join(' e ');
+   body=`${w.il} ${name} era di ${who}${mine?` per ${place(mine)}`:''} (${ords(a.orders)}) ed è ${riusato} per ${own.map(o=>`${place(o)} dello stesso cliente (ordine ${shortOrderId(o.id)})${date(o)}`).join(' e ')}: in TeamSystem controlla che ${w.il} ${w.name} ${a.number} abbia ${there} e non contenga la merce ${of(a.orders)}.`;
+  }else{
+   const ys=[...new Set(foreign.map(o=>o.customer))].join(' e ');
+   const yd=[...new Set(foreign.map(o=>`${o.customer}${date(o)}`))].join(' e ');
+   body=`${w.il} ${name} era di ${who} (${ords(a.orders)}) ed è ${riusato} per ${yd}: in TeamSystem controlla che ${w.il} ${w.name} ${a.number} sia ${ddt?'intestato':'intestata'} a ${ys} e non contenga merce di ${who}.`;
+  }
  }else{kase='annulla';body=`annulla in TeamSystem ${w.il} ${name} di ${who} (${ords(a.orders)}).`;}
  return {text:`${ANNULLED_HOW[a.how]}: ${body}`,body,case:kase,held:exits.map(o=>o.id)};
 }
-/** Ricalcola il testo di ogni voce «annullato» con il fatto (dopo ogni azione, collaudo 8, giro 3). */
+/** Testo di una voce «annullato» scritta da main (da4c386, senza il fatto): «… dopo l’emissione: annulla il DDT 10 del 11/12/2026 in TeamSystem.». */
+const MAIN_ANNULLED=/^(Ordine annullato|Passaggio a TeamSystem annullato) dopo l’emissione: annulla (il DDT|la fattura accompagnatoria) ([0-9]{1,9}(?:\/[A-Z0-9]{1,6})?) del (\d{2})\/(\d{2})\/(\d{4}) in TeamSystem\.$/;
+/**
+ * Fatto di una voce «annullato» scritta da main senza il fatto (collaudo 9, giro 1): documento, numero e data dal testo,
+ * cliente e indirizzo dall'ordine della voce (che deve essere nello stato), ordini = quello della voce. Altrimenti undefined.
+ */
+function mainAnnulledFact(state:Pick<State,'orders'>,f:TsFix):TsAnnulled|undefined{
+ if(f.kind!=='annullato'||f.ann||!f.orderId)return undefined;
+ const m=MAIN_ANNULLED.exec(f.text);const o=m&&state.orders.find(x=>x.id===f.orderId);if(!m||!o)return undefined;
+ return {kind:m[2]==='il DDT'?'DDT':'FA',number:m[3],date:`${m[6]}-${m[5]}-${m[4]}`,doc:tsDocKey(o,false),orders:[o.id],how:m[1]==='Ordine annullato'?'tutto':'passaggio'};
+}
+/**
+ * Ricalcola il testo di ogni voce «annullato» con il fatto (dopo ogni azione, collaudo 8, giro 3). Una voce scritta da main
+ * (senza il fatto) resta com'era finché nessuno tiene il suo numero; quando un'uscita o un passaggio lo prende, la voce
+ * riceve il fatto e da lì il testo lo calcola annulledText (collaudo 9, giro 1: non chiede più di annullare un numero usato).
+ */
 function refreshAnnulled(state:State):void{
  for(const f of state.tsFixes??[]){
+  if(!f.ann){
+   const ann=mainAnnulledFact(state,f);const v=ann&&annulledText(state,{...f,ann});
+   if(!ann||!v||v.case==='annulla')continue;
+   f.ann=ann;
+  }
   const v=annulledText(state,f);if(!v||!f.ann)continue;
   f.text=v.text;if(v.held.length)f.ann.held=v.held;else delete f.ann.held;
  }
