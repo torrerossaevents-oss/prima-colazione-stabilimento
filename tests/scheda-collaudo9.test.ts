@@ -71,14 +71,16 @@ test('M3 (V1): il DDT 3 annullato di A viene registrato da Forno PROVA Verdi: la
   assert.deepEqual(texts(s), [`Passaggio a TeamSystem annullato dopo l’emissione: il DDT 3 del 11/12/2026 era di ${B} (ordine ${S(A)}) ed è stato riusato per Forno PROVA Verdi: in TeamSystem controlla che il DDT 3 sia intestato a Forno PROVA Verdi e non contenga merce di ${B}.`]);
 });
 
-test('M3 (V2): A riprende il proprio DDT 3 dopo «Annulla il passaggio»: la voce dice di non annullarlo, poi di nuovo sì se A lo lascia', () => {
+test('M3 (V2): A riprende il proprio DDT 3 dopo «Annulla il passaggio»: la voce dice di non annullarlo, poi «controlla di chi è» se A lo lascia con la casella', () => {
   let { s, A } = dueClienti();
   s = prepare(s, A); s = send(s, [A]); s = issueTo(s, A, '3');
   s = act(s, { type: 'ts.cancel', orderIds: [A], reason: 'Annullato (prova)' });
   s = send(s, [A]); s = issueTo(s, A, '3'); check(s);
   assert.deepEqual(texts(s), [`Passaggio a TeamSystem annullato dopo l’emissione: il DDT 3 del 11/12/2026 vale ancora per l’ordine ${S(A)} di ${B} (non ancora partito): non annullarlo in TeamSystem. Controlla che corrisponda alla merce da far partire, poi chiudi questa voce.`]);
+  // Revisione del reparto sulla testa a43d4ec (F2, tests/scheda-reparto-f2.test.ts): con la casella l'amministrazione ha detto
+  // che il 3 non è di A, quindi la voce non ordina più di annullarlo per Bianchi.
   s = issueTo(s, A, '4', { wrongPrevious: true });
-  assert.deepEqual(texts(s), [`Passaggio a TeamSystem annullato dopo l’emissione: annulla in TeamSystem il DDT 3 del 11/12/2026 di ${B} (ordine ${S(A)}).`]);
+  assert.deepEqual(texts(s), [`Passaggio a TeamSystem annullato dopo l’emissione: il DDT 3 del 11/12/2026 non era dell’ordine ${S(A)} di ${B} (lo ha detto l’amministrazione correggendo il numero): in TeamSystem controlla di chi è prima di annullarlo.`]);
 });
 
 test('B1 (V4): la voce «non annullarlo» torna a dire di annullare il DDT 1 quando l’uscita passa al DDT 6', () => {
