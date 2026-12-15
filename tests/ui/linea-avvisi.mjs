@@ -59,7 +59,7 @@ try {
     return { page, errors, block: v => { blocked = v; } };
   };
   const { page, errors } = await open({ width: 1180, height: 820 });
-  const banner = page.getByRole('alert', { name: 'Avvisi della linea' });
+  const banner = page.getByRole('region', { name: 'Avvisi della linea' });
   const alert = tone => banner.locator(`.line-alert.${tone}`);
   const status = page.locator('.line-alert-status');
   const HOOK = 'Ponte non ancora agganciato a questa lavorazione: non avviare la linea.';
@@ -640,7 +640,7 @@ try {
       await Promise.all([vp.waitForResponse(r => r.request().method() === 'GET' && wsGet(new URL(r.url()))), vp.getByRole('button', { name: 'Aggiorna' }).click()]);
       const t = Date.now(); await vReadAt(x => x.at > t && Number.isInteger(x.version), 12_000);
     };
-    const vbanner = vp.getByRole('alert', { name: 'Avvisi della linea' });
+    const vbanner = vp.getByRole('region', { name: 'Avvisi della linea' });
     const vhook = tone => vbanner.locator(`.line-alert.${tone}`).filter({ hasText: HOOK });
     const vgreen = vbanner.locator('.line-alert.green').filter({ hasText: GREEN });
     // Prima comparsa dell'avviso d'aggancio nel banner (anche un lampo); la riga del conteggio (.ipad-live) resta fuori.
