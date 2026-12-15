@@ -8,6 +8,7 @@
  * configuratore, oppure le automatiche. Calcolo puro: today da fuori, nessuna lettura del server, nessuno stato cambiato.
  * Le pagine le divide il programma con altezze fisse in mm (come il foglio di preparazione): il CSS usa le stesse misure.
  */
+import { TRUCK_TEXT, truckPlan, truckSpots, type TruckPlan } from './truck-plan.ts';
 import { activeOrder, addDays, atpExpiryDay, docReference, labelExpiryText, nextShipmentNumber, openOrderLines, orderSheetCode, productionLotDay, type DocKind, type Order, type State, type Vehicle } from './domain.ts';
 import { dayLoads, shortRef, type DayLoads, type Stop, type VehicleLoad } from './day-loads.ts';
 import { cartonsOf, palletSummaryText, type Pallet } from './pallet-plan.ts';
@@ -395,7 +396,7 @@ export function placardsOf(state: Pick<State, 'orders'>, stop: Stop, day: string
 }
 export const placardMoreText = (more: number) => `+ ${more} ${more === 1 ? 'riga' : 'righe'}: vedi la scheda di carico`;
 
-/* ----- Foglio del mezzo ----- */
+/* ----- Foglio del camion (prima «foglio del mezzo») ----- */
 
 /** Impronta stabile (FNV-1a) di un testo: la pedana da ricontare resta la stessa a ogni ristampa. */
 export function stableHash(text: string): number {
@@ -406,9 +407,11 @@ export function stableHash(text: string): number {
 
 export type VehicleSheet = {
   title: string; atp: { text: string; expired: boolean }; planCode: string; day: string;
-  /** Posti del cassone dalla cabina alle porte: numero della fermata o null (libero); over = pedane oltre i posti. */
+  /** Posti del cassone dalla cabina alle porte (indice = camion n. − 1): numero della fermata o null (libero); over = pedane oltre i posti. */
   slots: (number | null)[]; over: number[];
-  loadOrder: { n: number; customer: string; pallets: number; stop: number }[];
+  /** Lo stesso piano del cassone a schermo (truckPlan, P10a): file, pedane affiancate, sponda, «N pedane non entrano». */
+  plan: TruckPlan;
+  loadOrder: { n: number; customer: string; pallets: number; stop: number; first?: number; last?: number }[];
   recount?: { customer: string; number: number; count: number; cartons: number };
   epalCustomers: string[];
 };
@@ -419,10 +422,10 @@ export type VehicleSheet = {
  * giorno e mezzo, uguale a ogni ristampa), EPAL al rientro.
  */
 export function vehicleSheet(v: VehicleLoad, day: string): VehicleSheet {
-  const slots: (number | null)[] = Array.from({ length: v.vehicle.slots }, () => null); const over: number[] = [];
-  let k = 0;
   // Giro 2 (punto 2): nel cassone solo quello che resta da caricare; le fermate già partite non occupano posti.
-  for (const s of v.loadOrder) { if (s.status === 'partito') continue; for (let i = 0; i < s.loadPallets; i++) { if (k < slots.length) slots[k] = s.index; else over.push(s.index); k++; } }
+  // P10a: un solo calcolo con il cassone a schermo (truckPlan).
+  const plan = truckPlan(v);
+  const slots: (number | null)[] = truckSpots(plan).map(s => s.stop ?? null); const over = plan.over.map(o => o.stop);
   // La consegna non riuscita non è una fermata del giro: fuori dalle EPAL al rientro. Giro 4: l'ordine di carico ha solo
   // le fermate da caricare, con lo stesso numero della scheda («CARICA 2° DI 3»).
   const live = v.loadOrder.filter(s => !s.failed);
@@ -430,8 +433,8 @@ export function vehicleSheet(v: VehicleLoad, day: string): VehicleSheet {
   const all = live.flatMap(s => stopPallets(s).map(p => ({ customer: s.customer, number: p.number, count: p.count, cartons: p.cartons })));
   const recount = all.length ? all[stableHash(`${day}|${v.vehicle.id}`) % all.length] : undefined;
   return {
-    title: vehicleText(v.vehicle), atp: atpText(v.vehicle, day), planCode: v.code, day, slots, over,
-    loadOrder: toLoad.map(s => ({ n: s.loadIndex, customer: s.customer, pallets: s.loadPallets, stop: s.index })),
+    title: vehicleText(v.vehicle), atp: atpText(v.vehicle, day), planCode: v.code, day, slots, over, plan,
+    loadOrder: toLoad.map((s, i) => { const q = plan.sequence[i]; return { n: s.loadIndex, customer: s.customer, pallets: s.loadPallets, stop: s.index, ...(q?.first ? { first: q.first, last: q.last } : {}) }; }),
     ...(recount ? { recount } : {}),
     epalCustomers: v.stops.filter(s => !s.failed).map(s => s.customer),
   };
@@ -456,8 +459,8 @@ export const VSHEET_MM = { head: 30, cassone: 42, title: 8, row: 11, checks: 19,
  */
 export function textLines(text: string, pt: number, widthMm: number): 1 | 2 | 3 { return Math.min(3, Math.max(1, Math.ceil(bigWidthMm(text, pt) / widthMm))) as 1 | 2 | 3; }
 const linesMm = (lines: number, pt: number) => Math.round((lines * pt * MM_PER_PT * 1.15 + 2) * 10) / 10;
-/** Riga dell'ordine di carico nel foglio del mezzo: 16 pt in 176 mm (190 meno la casella). */
-export const vsheetLoadText = (r: VehicleSheet['loadOrder'][number]) => `${r.n} · ${upper(r.customer)} · ${r.pallets} ${r.pallets === 1 ? 'PEDANA' : 'PEDANE'} · FERMATA ${r.stop}`;
+/** Riga dell'ordine di carico nel Foglio del camion: 16 pt in 176 mm (190 meno la casella); P10a: con i numeri sul camion. */
+export const vsheetLoadText = (r: VehicleSheet['loadOrder'][number]) => `${r.n} · ${upper(r.customer)} · ${r.pallets} ${r.pallets === 1 ? 'PEDANA' : 'PEDANE'} · FERMATA ${r.stop}${r.first ? ` · ${upper(TRUCK_TEXT.numbers(r.first, r.last ?? r.first))}` : ''}`;
 export function vsheetLoadMm(r: VehicleSheet['loadOrder'][number]): number { const n = textLines(vsheetLoadText(r), 16, 176); return n === 1 ? VSHEET_MM.row : linesMm(n, 16); }
 /** Due clienti per riga nel rientro EPAL: 14 pt in 80 mm ciascuno; la riga è alta quanto il nome più lungo. */
 export function vsheetEpalMm(customers: string[]): number { const n = Math.max(1, ...customers.map(c => textLines(upper(c), 14, 80))); return n === 1 ? VSHEET_MM.row : linesMm(n, 14); }

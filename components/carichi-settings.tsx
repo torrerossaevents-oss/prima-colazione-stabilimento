@@ -9,6 +9,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import { Check, CircleAlert, Pencil, Plus, X } from 'lucide-react';
 import { DOC_KIND_NAMES, HOT_ORDER_DAYS_DEFAULT, hotOrderDaysOf, type Action, type State, type Vehicle } from '../lib/domain';
 import { lockScroll } from '../lib/scroll-lock';
+import { TRUCK_TEXT } from '../lib/truck-plan';
 import { atpChip, carichiSettingsChanges, carichiSettingsDraft, centsFromEuro, EMPTY_VEHICLE, FOOT_NOTES_BASE, HOT_DAY_CHOICES, stateLevel, stateText, TRANSPORT_REASON_BASE, vehicleDraftOf, vehicleInputFromDraft, type CarichiDraft, type VehicleDraft } from '../lib/vehicles-view';
 
 function Field({ label, hint, wide, children }: { label: string; hint?: string; wide?: boolean; children: ReactNode }) {
@@ -55,7 +56,7 @@ export default function CarichiSettings({ state, today, canEdit, disabled, busy,
     const unlock = lockScroll();
     return () => { document.removeEventListener('keydown', key); unlock(); before?.focus(); };
   }, [dialog?.id, Boolean(dialog)]); // eslint-disable-line react-hooks/exhaustive-deps
-  const change = (key: keyof VehicleDraft, value: string) => setDraft(d => ({ ...d, [key]: value }));
+  const change = (key: Exclude<keyof VehicleDraft, 'across' | 'lift'>, value: string) => setDraft(d => ({ ...d, [key]: value }));
   async function saveVehicle(e: FormEvent) {
     e.preventDefault(); if (lock || !dialog) return;
     const vehicle = vehicleInputFromDraft(draft);
@@ -175,6 +176,8 @@ export default function CarichiSettings({ state, today, canEdit, disabled, busy,
             <Field label="Nome" wide><input data-autofocus value={draft.name} maxLength={40} required placeholder="Es. Furgone 1" onChange={e => change('name', e.target.value)}/></Field>
             <Field label="Targa" hint="Maiuscole, senza spazi"><input value={draft.plate} maxLength={14} required spellCheck={false} autoCapitalize="characters" onChange={e => change('plate', e.target.value.toUpperCase())}/></Field>
             <Field label="Posti pedana EPAL"><input type="number" value={draft.slots} min={1} max={40} step={1} required inputMode="numeric" onChange={e => change('slots', e.target.value)}/></Field>
+            <Field label={TRUCK_TEXT.acrossLabel} hint={TRUCK_TEXT.acrossHelp}><select value={draft.across ?? '2'} onChange={e => setDraft(d => ({ ...d, across: e.target.value === '3' ? '3' : '2' }))}><option value="2">2</option><option value="3">3</option></select></Field>
+            <Field label={TRUCK_TEXT.liftLabel}><select value={draft.lift ? 'si' : 'no'} onChange={e => setDraft(d => ({ ...d, lift: e.target.value === 'si' }))}><option value="no">No</option><option value="si">Sì</option></select></Field>
             <Field label="Classe ATP" hint="La sigla dell’attestato, di solito FRC."><input value={draft.atpClass} maxLength={4} spellCheck={false} onChange={e => change('atpClass', e.target.value.toUpperCase())}/></Field>
             <Field label="Numero dell’attestato"><input value={draft.atpNumber} maxLength={40} spellCheck={false} onChange={e => change('atpNumber', e.target.value)}/></Field>
             <Field label="Scadenza ATP" hint="Mese e anno, come sulla targhetta del mezzo."><input type="month" value={draft.atpExpiry} onChange={e => change('atpExpiry', e.target.value)}/></Field>

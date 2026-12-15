@@ -8,6 +8,7 @@
  * operazione load.plan. Nessuna richiesta propria e nessun aggiornamento periodico: la schermata cambia con la rilettura
  * che la pagina fa già; un cambio del piano da un'altra postazione si vede con la versione (o al salvataggio, 409).
  */
+import { TRUCK_TEXT, truckAria } from '../lib/truck-plan';
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowDown, ArrowUp, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, MoreHorizontal, Printer, TriangleAlert } from 'lucide-react';
@@ -200,7 +201,7 @@ function LoadsDay({ state, today, day, can, isAdmin, disabled, busy, trial, vers
           <details className="row-menu loads-print" open={printOpen} onToggle={e => setPrintOpen((e.currentTarget as HTMLDetailsElement).open)}>
             <summary className="button secondary small" aria-disabled={dirty || undefined} onClick={e => { if (dirty) { e.preventDefault(); } }} title={dirty ? 'Salva il piano prima di stampare' : undefined}><Printer size={15} aria-hidden="true"/>Stampa il carico<ChevronDown size={14} aria-hidden="true"/></summary>
             <div>{counts ? <>
-              <button type="button" disabled={!counts.carico.pagine} onClick={() => print({ kind: 'carico', day, withVehicleSheets: true, withPlacards: false })}>Schede di carico e fogli dei mezzi · {plural(counts.carico.pagine, 'foglio', 'fogli')}</button>
+              <button type="button" disabled={!counts.carico.pagine} onClick={() => print({ kind: 'carico', day, withVehicleSheets: true, withPlacards: false })}>Schede di carico e {TRUCK_TEXT.sheets} · {plural(counts.carico.pagine, 'foglio', 'fogli')}</button>
               <button type="button" disabled={!counts.cartelli.pagine} onClick={() => print({ kind: 'cartelli', day })}>Cartelli delle pedane · {plural(counts.cartelli.pagine, 'foglio A4', 'fogli A4')}</button>
               <button type="button" disabled={!counts.bolla} onClick={() => print({ kind: 'bolla', day, orderIds: dayOrderIds })}>Riepilogo per la bolla · {plural(counts.bolla?.riepiloghi ?? 0, 'cliente', 'clienti')}</button>
               <button type="button" disabled={!counts.elenco.pagine} onClick={() => print({ kind: 'elenco', day })}>Elenco per l’amministrazione · {plural(counts.elenco.pagine, 'foglio', 'fogli')}</button>
@@ -289,16 +290,16 @@ function Truck({ load, today, ctx }: { load: VehicleLoad; today: string; ctx: St
   return <section className="loads-truck" aria-label={`${load.vehicle.name} · ${load.vehicle.plate}`}>
     <header className="truck-head">
       {(atpStatus(load.vehicle, ctx.day) === 'expired' || atpStatus(load.vehicle, ctx.day) === 'missing') && <p className="truck-nogo" role="alert">Questo mezzo non parte: ATP {atpStatus(load.vehicle, ctx.day) === 'expired' ? 'scaduto' : 'da scrivere'}</p>}
-      <div className="truck-title"><h2 className="truck-name">{load.vehicle.name}</h2><span className="truck-plate">{load.vehicle.plate}</span><span className={'chip ' + atp.tone}>{atp.text}</span>{!load.vehicle.active && <span className="chip gray">disattivato</span>}</div>
+      <div className="truck-title"><h2 className="truck-name">{load.vehicle.name}</h2><span className="truck-plate">{load.vehicle.plate}</span><span className={'chip ' + atp.tone}>{atp.text}</span>{c.plan.lift && <span className="chip gray">{TRUCK_TEXT.lift}</span>}{!load.vehicle.active && <span className="chip gray">disattivato</span>}</div>
       <div className="truck-box">
-        <span className="truck-end">cabina</span>
-        <div className="truck-slots" role="img" aria-label={`Cassone dalla cabina alle porte: ${c.slots.map(s => s.stop ? `fermata ${s.stop}` : 'libero').join(', ')}${c.over.length ? `; fuori dal cassone ${c.over.length}` : ''}`} style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 42px))` }}>
-          {c.slots.map(s => <span key={s.index} className={'truck-slot' + (s.stop ? '' : ' free')} style={{ gridColumn: s.col + 1, gridRow: s.row + 1 }} title={s.customer}>{s.stop ?? ''}</span>)}
+        <span className="truck-end">{TRUCK_TEXT.cab}</span>
+        <div className={'truck-slots across-' + c.across} role="img" aria-label={truckAria(c.plan)} style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 42px))` }}>
+          {c.slots.map(s => <span key={s.index} className={'truck-slot' + (s.stop ? '' : ' free')} data-n={s.n} style={{ gridColumn: s.col + 1, gridRow: s.row + 1 }} title={TRUCK_TEXT.spot(s.n, s.stop, s.customer)}>{s.stop ?? ''}</span>)}
         </div>
-        <span className="truck-end">porte</span>
+        <span className="truck-end">{TRUCK_TEXT.doors}</span>
         {c.over.length > 0 && <div className="truck-over" aria-hidden="true">{c.over.map((o, i) => <span key={i} className="truck-slot over" title={o.customer}>{o.stop}</span>)}</div>}
       </div>
-      <p className="truck-count">{n(c.used)} di {plural(c.total, 'posto', 'posti')}{c.over.length ? ` · ${plural(c.over.length, 'pedana', 'pedane')} fuori: non ci stanno` : ''}</p>
+      <p className="truck-count">{n(c.used)} di {plural(c.total, 'posto', 'posti')}{c.outText ? ` · ${c.outText}` : ''}</p>
     </header>
     {load.stops.length ? <ol className="loads-stops">{load.stops.map(s => <StopCard key={s.key} stop={s} peers={load.stops} ctx={ctx} vehicleId={load.vehicle.id}/>)}</ol>
       : <p className="loads-col-empty">Nessuna fermata su questo mezzo.</p>}
