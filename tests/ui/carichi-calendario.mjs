@@ -111,12 +111,29 @@ await page.getByLabel('Legenda degli stati').waitFor();
 const todayCell = page.locator('.cal-cell button[aria-current="date"]');
 const todayAria = await todayCell.getAttribute('aria-label');
 assert.match(todayAria, /: 2 consegne, \d+ arrivati, 94 cartoni, 2 pedane/, todayAria);
-assert.match(await todayCell.innerText(), /Consegne 2[\s\S]*Pronto\s*1[\s\S]*Partito\s*1[\s\S]*94 CRT · 2 pedane/);
+assert.match(await todayCell.innerText(), /2\s*consegne[\s\S]*94 CRT · 2 pedane[\s\S]*Bar Rossi PROVA[\s\S]*Hotel Blu PROVA/);
+// Calendario visivo (15/12/2026): barra a segmenti per stato in ordine di urgenza, numero grande, clienti con l'icona dello stato,
+// legenda con colore e icona, righe del mese tutte alte uguali, oggi evidente, fine settimana e giorni passati su fondo diverso.
+assert.deepEqual(await todayCell.locator('.cal-sbar > span').evaluateAll(els => els.map(e => e.className)), ['s-pronto', 's-partito']);
+assert.equal(await todayCell.locator('.cal-count-n').innerText(), '2');
+assert.deepEqual(await todayCell.locator('.cal-name').evaluateAll(els => els.map(e => [e.className, e.textContent, Boolean(e.querySelector('svg'))])), [['cal-name s-pronto', 'Bar Rossi PROVA', true], ['cal-name s-partito', 'Hotel Blu PROVA', true]]);
+assert.equal(await page.locator('.cal-legend li').count(), 7);
+assert.equal(await page.locator('.cal-legend li svg').count(), 7, 'ogni stato ha anche la sua icona');
+const rowHeights = await page.locator('.cal-week-row').evaluateAll(els => els.map(e => Math.round(e.getBoundingClientRect().height)));
+assert.ok(Math.max(...rowHeights) - Math.min(...rowHeights) <= 1, `righe del mese alte uguali: ${rowHeights}`);
+const cellWidths = await page.locator('.cal-cell').evaluateAll(els => [...new Set(els.map(e => Math.round(e.getBoundingClientRect().width)))]);
+assert.ok(Math.max(...cellWidths) - Math.min(...cellWidths) <= 1, `celle larghe uguali: ${cellWidths}`);
+assert.equal(await page.locator('.cal-cell.is-today').count(), 1, 'un solo oggi');
+assert.equal(await page.locator('.cal-cell.weekend').count(), (await page.locator('.cal-week-row').count()) * 2, 'sabato e domenica segnati');
+const past = await page.locator('.cal-cell.past').count(); const pastExpected = await page.locator('.cal-cell button[data-day]').evaluateAll((els, t) => els.filter(e => e.dataset.day < t).length, romeToday);
+assert.equal(past, pastExpected, 'giorni passati attenuati');
+const todayNum = await page.locator('.cal-day-num.today').evaluate(e => [getComputedStyle(e).backgroundColor, getComputedStyle(e).color]);
+assert.deepEqual(todayNum, ['rgb(0, 128, 111)', 'rgb(255, 255, 255)'], 'oggi: numero su cerchio pieno');
 assert.match(await page.locator('.cal-undated').innerText(), /Senza data \(1\)[\s\S]*Pasticceria Neri PROVA/);
 await page.locator('.cal-foot').getByText('Arrivati: contati dagli ordini fatti dal giorno della pubblicazione.').waitFor();
 await typography('.cal', 'mese 1440');
 await shot('calendario-mese-1440');
-log('vista mese: stati a parole, totali, senza data');
+log('vista mese: barra degli stati, numero grande, clienti per urgenza, righe uguali, oggi, fine settimana e passati, senza data');
 
 // Tastiera: frecce fra i giorni, Invio apre il pannello del giorno.
 await todayCell.focus();
@@ -218,12 +235,17 @@ for (const [width, height] of [[390, 844], [820, 1180], [1024, 900], [1440, 900]
   await page.reload();
   await page.getByRole('heading', { level: 1, name: 'Calendario' }).waitFor();
   if (width < 640) assert.equal(await page.locator('.cal-list').count(), 1, 'sotto 640 px parte l’elenco');
+  if (width < 640) {
+    const small = await page.locator('.cal-nav button').evaluateAll(els => els.map(e => e.getBoundingClientRect()).filter(r => r.height < 44 || r.width < 44).length);
+    assert.equal(small, 0, 'sul telefono i pulsanti del calendario sono almeno 44 px');
+  }
   await typography('body', `calendario ${width}`);
   if (width === 390) await shot('calendario-elenco-390');
   for (const mode of ['Mese', 'Settimana']) {
     await page.locator('.cal-modes label', { hasText: mode }).click();
     await typography('body', `calendario ${mode} ${width}`);
     if (width === 390) await shot(`calendario-${mode.toLowerCase()}-390`);
+    if (width === 390 && mode === 'Mese') assert.ok(await page.locator('.cal-cell button[aria-current="date"] .cal-sbar').isVisible(), 'sul telefono il mese mostra la barra degli stati');
   }
   if (width === 390) {
     await page.locator('.cal-modes label', { hasText: 'Elenco' }).click();
