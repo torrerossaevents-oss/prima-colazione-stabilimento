@@ -9,6 +9,7 @@
  * - i clienti (a chi e quanto): cartoni per cliente, con DDT e camion di ogni partenza.
  * Un'uscita «non parte più» (notLeft) resta in elenco con la sua nota ma non conta come partita (come il richiamo, F10).
  */
+import { TIMELINE_WORDS } from './pedane-parole.ts';
 import { exitNotes, NOT_LEFT_TEXT, RECALL_FAILED_TEXT, vehicleText, type RecallItem, type RecallReceived } from './lot-recall.ts';
 
 export type TimelineDeparture = {
@@ -55,26 +56,8 @@ export type LotTimeline = {
   totals: { customers: number; departures: number; cartonsOut: number; days: number };
 };
 
-/** Parole della vista (una sola fonte; con le pedane P1 le sposta in lib/pedane-parole.ts). */
-export const TIMELINE_WORDS = {
-  title: 'A chi, quando, quanto',
-  balance: 'Dove è andato il lotto',
-  when: 'Quando',
-  who: 'A chi e quanto',
-  produced: 'Prodotto',
-  fromCodeNote: 'giorno dal codice del lotto',
-  producedUnknown: 'Giorno di produzione non noto',
-  noneLeft: 'nessuna partenza',
-  departed: 'Partito',
-  shipped: 'partiti',
-  stock: 'in magazzino',
-  scrapped: 'scartati',
-  consumed: 'consumati',
-  adjustedOut: 'rettifiche in meno',
-  missing: 'mancano: da verificare',
-  noDepartures: 'Nessuna partenza registrata per questo lotto.',
-  inProgress: 'lavorazione in corso',
-} as const;
+/** Parole della vista: stanno in lib/pedane-parole.ts (P1); riesportate qui per chi le importava già. */
+export { TIMELINE_WORDS };
 
 const keyOf = (x: Pick<RecallReceived, 'customer' | 'customerCode'>) => x.customerCode ?? x.customer;
 
