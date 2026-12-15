@@ -18,7 +18,7 @@
  * Orologio (contratto 1.2, «Orologio»): tutte le ore sono del server. Le ore degli invii passano da bridgeTimeToServer
  * (lib/label-line.ts); lastSeenAt e serverTime sono già del server; clockSkewMs non si usa mai.
  */
-import { LABEL_PRINTABLE, labelJobDue, productionLotDay, type Session, type State } from './domain.ts';
+import { LABEL_PRINTABLE, labelExpiryText, labelJobDue, productionLotDay, type Session, type State } from './domain.ts';
 import { bridgeTimeToServer, hhmm, sentClock, type LabelLine } from './label-line.ts';
 import type { Live } from './live.ts';
 
@@ -35,6 +35,13 @@ export const APPLICATOR_RETURN_EVERY_MS = 900_000;
 const RETURN_SECONDS_UNDER_MS = 120_000;
 const RETURN_SECONDS_STEP = 5;
 
+/**
+ * Rimedio dell'etichetta, decisione di Teo del 15/12 (al PC reparto): «per forza deve stare l'etichetta e lo fa sempre il
+ * pc reparto»; frasi approvate parola per parola («Sì, va bene»). Mai più «avvisa l'ufficio» come rimedio dell'etichetta.
+ */
+export const APPLICATOR_REMEDY_PRINT = 'Se l’etichetta non esce, stampala dal PC del reparto.';
+export const APPLICATOR_REMEDY_OTHER_DAY = 'Se il lotto è di un altro giorno, lotto e scadenza devono essere quelli della lavorazione, non quelli di oggi.';
+
 /** Frasi del riquadro, tutte qui (brief G3-2, «Testi»). Testo nero, peso 400: il tono lo dà il riquadro (info). */
 export const APPLICATOR_TEXT = {
   /** Caso 1. when: ora dell'invio scritta con sentClock; vuota se non è nota, e allora senza «alle», come la riga. */
@@ -43,27 +50,35 @@ export const APPLICATOR_TEXT = {
   updated: (when: string) => `Etichetta aggiornata mandata alla Zebra${when ? ` alle ${when}` : ''}: guarda se è uscita sull’applicatore.`,
   /** Caso 2 con il lotto del giorno: ripete la riga dell'etichetta, che ha già il suo rimedio. */
   notSent: (row: string) => `Prima etichetta di questa lavorazione: ${row}`,
-  /** Caso 2 con il lotto di un altro giorno: la riga dice di stampare da ZebraDesigner, il riquadro non la ripete. */
+  /**
+   * Caso 2 con il lotto di un altro giorno: il riquadro non ripete la riga dell'etichetta; il rimedio (stampala dal PC del
+   * reparto, con lotto e scadenza della lavorazione) sta sotto, con lotto e scadenza in grande.
+   */
   notSentOtherDay: 'Prima etichetta di questa lavorazione: guarda l’applicatore.',
-  /** Caso 2, articolo senza etichetta, con la stampa automatica accesa in Configurazione. */
-  noLabel: 'Per questo articolo il PC non manda l’etichetta: stampala da ZebraDesigner come oggi e guarda l’applicatore.',
-  noLabelOtherDay: 'Per questo articolo il PC non manda l’etichetta: avvisa l’ufficio.',
+  /** Caso 2, articolo senza etichetta, con la stampa automatica accesa in Configurazione (decisione di Teo del 15/12). */
+  noLabel: 'Per questo articolo l’etichetta non parte da sola: stampala dal PC del reparto e guarda l’applicatore.',
+  noLabelOtherDay: `Per questo articolo l’etichetta non parte da sola: stampala dal PC del reparto. ${APPLICATOR_REMEDY_OTHER_DAY}`,
   /** Caso 3 sotto i 2 minuti: n secondi (40, 45, 50…) e una sola ora, quella del segnale nuovo. */
   returnSeconds: (n: number, to: string) => `Il ponte non ha risposto per circa ${n} secondi (fino alle ${to}): guarda se sull’applicatore c’è l’etichetta giusta.`,
   /** Caso 3 da 2 minuti in su: n minuti fra le due ore scritte, quella del segnale di prima e quella del segnale nuovo. */
   returnMinutes: (n: number, from: string, to: string) => `Il ponte non ha risposto per circa ${n} minuti (dalle ${from} alle ${to}): guarda se sull’applicatore c’è l’etichetta giusta.`,
   /**
-   * Rimedio, uno solo e grande come il resto del riquadro. Con il lotto di un altro giorno solo l'ufficio: stampando da
-   * ZebraDesigner la scadenza la calcola la Zebra da oggi (docs/ETICHETTE-ZEBRA.md:307), quindi sarebbe sbagliata.
-   * until: hhmm(waitUntil) della riga, quando la riga dice di aspettare il ponte; allora la frase comincia con l'ora.
+   * Rimedio, uno solo e grande come il resto del riquadro. Decisione di Teo del 15/12: il rimedio è sempre il PC del
+   * reparto; con il lotto di un altro giorno la seconda frase ricorda che lotto e scadenza sono quelli della lavorazione,
+   * che il riquadro mostra in grande (stampando da ZebraDesigner la Zebra calcolerebbe la scadenza da oggi,
+   * docs/ETICHETTE-ZEBRA.md). until: hhmm(waitUntil) della riga, quando la riga dice di aspettare il ponte; allora la frase
+   * comincia con l'ora: non stamparla a mano prima di quell'ora.
    */
   remedy: (otherDay: boolean, until: string | null) => {
-    const rest = otherDay ? 'avvisa l’ufficio.' : 'stampala da ZebraDesigner come oggi, oppure avvisa l’ufficio.';
-    return until ? `Il ponte può ancora mandarla fino alle ${until}. Se dopo quell’ora manca, ${rest}` : `Se manca, ${rest}`;
+    const print = until ? `Il ponte può ancora mandarla fino alle ${until}. Se dopo quell’ora l’etichetta non esce, stampala dal PC del reparto.` : APPLICATOR_REMEDY_PRINT;
+    return otherDay ? `${print} ${APPLICATOR_REMEDY_OTHER_DAY}` : print;
   },
   /** In grande: codice e nome del prodotto. */
   product: (code: string, name: string) => `${code} · ${name}`,
-  /** In grande: lotto, scadenza (non c'è per un articolo senza etichetta) e IDENT. */
+  /**
+   * In grande: lotto, scadenza e IDENT. Per un articolo senza etichetta la scadenza c'è solo con il lotto di un altro giorno
+   * (la scadenza della lavorazione, che la frase del rimedio chiede di usare).
+   */
   facts: (lot: string, expiry: string | null, ident: string) => `Lotto ${lot}${expiry ? ` · Scadenza ${expiry}` : ''} · IDENT. ${ident}`,
 } as const;
 
@@ -121,7 +136,10 @@ export type ApplicatorBox = {
   title: string;
   /** In grande: codice e nome del prodotto. */
   product: string;
-  /** In grande: «Lotto X · Scadenza Y · IDENT. Z», senza Scadenza per un articolo senza etichetta. */
+  /**
+   * In grande: «Lotto X · Scadenza Y · IDENT. Z». Per un articolo senza etichetta la Scadenza (della lavorazione) c'è solo
+   * con il lotto di un altro giorno.
+   */
   facts: string;
   /** Il rimedio, grande come il resto; null quando c'è già (caso 2: nella riga ripetuta o nel titolo dell'articolo senza etichetta). */
   remedy: string | null;
@@ -271,8 +289,8 @@ export function applicatorBox(memory: ApplicatorMemory, serverNow: number | null
   const remedy = (otherDay: boolean) => T.remedy(otherDay, line?.waitUntil ? hhmm(line.waitUntil) : null);
   const printOn = view.state.settings?.labelPrint === 'automatica';
   // Casi 1 e 3 con la stampa automatica spenta in Configurazione e la riga non info («Prima aspettare 2 minuti dallo
-  // spegnimento», esito incerto): la riga dice cosa fare prima di stamparla a mano e il rimedio del riquadro la
-  // contraddirebbe. Niente riquadro, come il caso 2 con il lotto di un altro giorno.
+  // spegnimento», esito incerto): la riga dice cosa fare prima di stamparla a mano e il rimedio del riquadro («stampala dal
+  // PC del reparto», senza l'ora) la contraddirebbe. Niente riquadro, come il caso 2 con il lotto di un altro giorno.
   const holdManual = !printOn && line !== null && line.tone !== 'info';
   const box = (kind: ApplicatorBox['kind'], title: string, facts: string, remedyText: string | null, until: number): ApplicatorBox =>
     ({ sessionId: s.id, kind, tone: 'info', title, product, facts, remedy: remedyText, until, key: JSON.stringify([s.id, kind, title, product, facts, remedyText, until]) });
@@ -307,13 +325,15 @@ export function applicatorBox(memory: ApplicatorMemory, serverNow: number | null
   // 2. Prima etichetta non partita, o articolo senza etichetta automatica: finché la pagina non ha visto un'«inviata».
   if (memory.sent || ownJob(view.live, s.id)?.result === 'inviata') return null;
   // Lotto di un altro giorno con la stampa automatica spenta in Configurazione: la riga dice di aspettare 2 minuti dallo
-  // spegnimento, il riquadro direbbe subito di avvisare l'ufficio. Niente riquadro.
+  // spegnimento, il riquadro direbbe subito di stamparla dal PC del reparto. Niente riquadro.
   if (other && !printOn) return null;
   const startedAt = ms(s.startedAt);
   if (!s.label) {
     // Articolo senza etichetta, stampa automatica accesa: dall'avvio, per 3 minuti.
     if (!printOn || startedAt === null || serverNow >= startedAt + APPLICATOR_SHOW_MS) return null;
-    return box('notSent', other ? T.noLabelOtherDay : T.noLabel, T.facts(s.lotCode, null, ident), null, startedAt + APPLICATOR_SHOW_MS);
+    // Con il lotto di un altro giorno anche la scadenza della lavorazione (aaaa-mm-gg, scritta come sulle etichette).
+    const expiry = other && s.expiry ? labelExpiryText(s.expiry) : null;
+    return box('notSent', other ? T.noLabelOtherDay : T.noLabel, T.facts(s.lotCode, expiry, ident), null, startedAt + APPLICATOR_SHOW_MS);
   }
   // Stampa automatica spenta per la lavorazione (modello stampabile e file uguale al catalogo): niente riquadro, anche
   // quando l'etichetta del ponte ferma nella coda fa diventare ambra la riga.
@@ -326,7 +346,7 @@ export function applicatorBox(memory: ApplicatorMemory, serverNow: number | null
   // stesso invio non allunga i 3 minuti), altrimenti dall'avvio (ora del server).
   const start = memory.job?.since ?? startedAt;
   if (start === null || serverNow >= start + APPLICATOR_SHOW_MS) return null;
-  // Lotto di un altro giorno: mai «avvisa l’ufficio» senza l'ora mentre il ponte può ancora mandare l'invio attuale.
+  // Lotto di un altro giorno: mai «stampala dal PC del reparto» senza l'ora mentre il ponte può ancora mandare l'invio attuale.
   if (other && !line.waitUntil && bridgeCanStillSend(view.state, s, view.live, serverNow)) return null;
   return box('notSent', other ? T.notSentOtherDay : T.notSent(line.text), T.facts(s.label.lotText, s.label.expiryText, ident), other ? remedy(true) : null, start + APPLICATOR_SHOW_MS);
 }

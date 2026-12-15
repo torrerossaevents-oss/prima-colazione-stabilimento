@@ -30,15 +30,18 @@ const OTHER_LOTS: LotKind[] = ['continue', 'manual'];
 const facts = (k: LotKind, ident = '63/1') => `Lotto ${LOT[k].lot} · Scadenza ${LOT[k].expiry} · IDENT. ${ident}`;
 // Frasi del brief, copiate qui a parte: la prova non le prende dal modulo.
 const PRODUCT = 'C1 · Cornetto PROVA';
-const REMEDY_TODAY = 'Se manca, stampala da ZebraDesigner come oggi, oppure avvisa l’ufficio.';
-const REMEDY_OTHER = 'Se manca, avvisa l’ufficio.';
-const waitRemedy = (until: string, other: boolean) => `Il ponte può ancora mandarla fino alle ${until}. Se dopo quell’ora manca, ${other ? 'avvisa l’ufficio.' : 'stampala da ZebraDesigner come oggi, oppure avvisa l’ufficio.'}`;
+// Rimedio: decisione di Teo del 15/12 (frasi A e B, approvate parola per parola), sempre il PC del reparto.
+const PHRASE_A = 'Se l’etichetta non esce, stampala dal PC del reparto.';
+const PHRASE_B = 'Se il lotto è di un altro giorno, lotto e scadenza devono essere quelli della lavorazione, non quelli di oggi.';
+const REMEDY_TODAY = PHRASE_A;
+const REMEDY_OTHER = `${PHRASE_A} ${PHRASE_B}`;
+const waitRemedy = (until: string, other: boolean) => `Il ponte può ancora mandarla fino alle ${until}. Se dopo quell’ora l’etichetta non esce, stampala dal PC del reparto.${other ? ` ${PHRASE_B}` : ''}`;
 const FIRST = (hm: string) => `Prima etichetta mandata alla Zebra alle ${hm}: guarda se è uscita sull’applicatore.`;
 const UPDATED = (hm: string) => `Etichetta aggiornata mandata alla Zebra alle ${hm}: guarda se è uscita sull’applicatore.`;
 const NOT_SENT = 'Prima etichetta di questa lavorazione: ';
 const NOT_SENT_OTHER = 'Prima etichetta di questa lavorazione: guarda l’applicatore.';
-const NO_LABEL = 'Per questo articolo il PC non manda l’etichetta: stampala da ZebraDesigner come oggi e guarda l’applicatore.';
-const NO_LABEL_OTHER = 'Per questo articolo il PC non manda l’etichetta: avvisa l’ufficio.';
+const NO_LABEL = 'Per questo articolo l’etichetta non parte da sola: stampala dal PC del reparto e guarda l’applicatore.';
+const NO_LABEL_OTHER = `Per questo articolo l’etichetta non parte da sola: stampala dal PC del reparto. ${PHRASE_B}`;
 const BACK_SECONDS = (n: number, to: string) => `Il ponte non ha risposto per circa ${n} secondi (fino alle ${to}): guarda se sull’applicatore c’è l’etichetta giusta.`;
 const BACK_MINUTES = (n: number, from: string, to: string) => `Il ponte non ha risposto per circa ${n} minuti (dalle ${from} alle ${to}): guarda se sull’applicatore c’è l’etichetta giusta.`;
 // Messaggi del ponte come li scrive bridge/core/printer.mjs (gli stessi di tests/label-line.test.ts).
@@ -472,7 +475,8 @@ test('Prova 11: caso 2, testo giusto e tono sempre info; con il lotto di un altr
       assert.deepEqual(sim.kinds, ['notSent'], name);
       if (v.row === null) {
         assert.equal(at.row, null);
-        assert.deepEqual(strip(box), { sessionId: l.sid, kind: 'notSent', tone: 'info', title: other ? NO_LABEL_OTHER : NO_LABEL, product: PRODUCT, facts: `Lotto ${LOT[lot].lot} · IDENT. 63/1`, remedy: null, until: sec(180) }, name);
+        // Con il lotto di un altro giorno anche la scadenza della lavorazione (la frase B chiede di usarla).
+        assert.deepEqual(strip(box), { sessionId: l.sid, kind: 'notSent', tone: 'info', title: other ? NO_LABEL_OTHER : NO_LABEL, product: PRODUCT, facts: other ? facts(lot) : `Lotto ${LOT[lot].lot} · IDENT. 63/1`, remedy: null, until: sec(180) }, name);
         continue;
       }
       // La riga della pagina (RunView) è quella del brief: ambra o rossa, con waitUntil solo quando aspetta il ponte.
@@ -488,6 +492,8 @@ test('Prova 11: caso 2, testo giusto e tono sempre info; con il lotto di un altr
         assert.deepEqual(strip(box), { sessionId: l.sid, kind: 'notSent', tone: 'info', title: NOT_SENT_OTHER, product: PRODUCT, facts: facts(lot), remedy, until: box.until }, name);
         assert.ok(!box.title.includes(v.row), name);
         assert.doesNotMatch(boxText(box), /ZebraDesigner/, name);
+        // Il ponte che può ancora mandarla: nessun «stampala» senza l'ora davanti.
+        if (v.waits) assert.doesNotMatch(boxText(box).replace('Se dopo quell’ora l’etichetta non esce, stampala dal PC del reparto.', ''), /stampala/, name);
       }
     }
   }
@@ -498,7 +504,7 @@ test('Prova 11: caso 2, testo giusto e tono sempre info; con il lotto di un altr
   }
   // «Etichetta in attesa del ponte» diventata ambra per l'etichetta ferma nella coda: il ponte vivo può ancora mandarla e la
   // riga non ha waitUntil. Con il lotto del giorno il riquadro ripete la riga (nessun rimedio a mano); con il lotto di un
-  // altro giorno direbbe subito «avvisa l’ufficio»: niente riquadro.
+  // altro giorno direbbe subito «stampala dal PC del reparto», senza l'ora: niente riquadro.
   for (const lot of ['today', ...OTHER_LOTS] as LotKind[]) {
     const l = makeLine({ lot });
     const sim = simulate(l, { beats: ALIVE, queueSuspect: true }, { open: 0, end: 200, every: 3 });
@@ -565,7 +571,7 @@ test('Prova 14: stesso minuto ovunque: un invio alle 07:26:39 si legge 07:26 nel
   assert.deepEqual([...seen], ['07:26', '07:27']);
 });
 
-test('Prova 15: lotto di un altro giorno nei casi 1, 2 e 3: un solo rimedio, «Se manca, avvisa l’ufficio.», nessun «ZebraDesigner»', () => {
+test('Prova 15: lotto di un altro giorno nei casi 1, 2 e 3: un solo rimedio, il PC del reparto con lotto e scadenza della lavorazione (frasi A e B di Teo, 15/12), nessun «ZebraDesigner» né «ufficio»', () => {
   for (const lot of OTHER_LOTS) {
     // Caso 1.
     const l = makeLine({ lot });
@@ -586,7 +592,7 @@ test('Prova 15: lotto di un altro giorno nei casi 1, 2 e 3: un solo rimedio, «S
   const memory = applicatorStep(newApplicatorMemory(l.sid), { receivedAt: 1, serverTime: iso(sec(3)), live: null }, s);
   const box = applicatorBox(memory, sec(30), { session: s, state, labelLine: null, live: null })!;
   SEEN_OTHER.set(box.key, box); SEEN.set(box.key, box);
-  assert.deepEqual([box.title, box.facts, box.remedy], [NO_LABEL_OTHER, 'Lotto L-PROVA · IDENT. 63/1', null]);
+  assert.deepEqual([box.title, box.facts, box.remedy], [NO_LABEL_OTHER, `Lotto L-PROVA · Scadenza ${LOT.today.expiry} · IDENT. 63/1`, null]);
   // Ogni riquadro con il lotto di un altro giorno visto da tutte le prove: nell'ultima prova del file.
 });
 
@@ -712,12 +718,25 @@ test('Prova 13: nessun testo del modulo contiene Pronta, PAUSE, FEED, CANCEL, Ri
   assert.equal(T.first(''), 'Prima etichetta mandata alla Zebra: guarda se è uscita sull’applicatore.');
 });
 
-test('Prova 15: ogni riquadro con il lotto di un altro giorno visto da tutte le prove (casi 1, 2 e 3, anche con waitUntil): mai «ZebraDesigner»', () => {
+test('Prova 15: ogni riquadro visto da tutte le prove: il rimedio è sempre il PC del reparto, mai «ufficio» né «ZebraDesigner»; con il lotto di un altro giorno (casi 1, 2 e 3, anche con waitUntil) finisce con la frase B', () => {
   const kinds = new Set([...SEEN_OTHER.values()].map(b => b.kind));
   assert.deepEqual([...kinds].sort(), ['first', 'notSent', 'return']);
   assert.ok([...SEEN_OTHER.values()].some(b => b.remedy?.startsWith('Il ponte può ancora mandarla fino alle')));
+  const withHour = /^Il ponte può ancora mandarla fino alle \d{2}:\d{2}\. Se dopo quell’ora l’etichetta non esce, stampala dal PC del reparto\.$/;
+  // Campo del rimedio di ogni riquadro, di qualsiasi lotto. Il caso 2 con il lotto del giorno ripete la riga dell'etichetta
+  // nel titolo («stamparla da ZebraDesigner», che è sul PC del reparto) e non ha rimedio: resta così.
+  for (const b of SEEN.values()) {
+    if (b.remedy === null) continue;
+    assert.doesNotMatch(b.remedy, /ufficio|ZebraDesigner/, b.remedy);
+    const other = SEEN_OTHER.has(b.key);
+    const print = other ? b.remedy.slice(0, -(PHRASE_B.length + 1)) : b.remedy;
+    if (other) assert.ok(b.remedy.endsWith(` ${PHRASE_B}`), boxText(b));
+    assert.ok(print === PHRASE_A || withHour.test(print), boxText(b));
+  }
+  // Ogni riquadro con il lotto di un altro giorno, testo intero: mai «ufficio» né «ZebraDesigner»; senza rimedio (articolo
+  // senza etichetta) il titolo finisce con la frase B e in grande c'è la scadenza della lavorazione.
   for (const b of SEEN_OTHER.values()) {
-    assert.doesNotMatch(boxText(b), /ZebraDesigner/, b.title);
-    assert.ok(b.remedy === null ? b.title === NO_LABEL_OTHER : b.remedy === REMEDY_OTHER || /^Il ponte può ancora mandarla fino alle \d{2}:\d{2}\. Se dopo quell’ora manca, avvisa l’ufficio\.$/.test(b.remedy), boxText(b));
+    assert.doesNotMatch(boxText(b), /ufficio|ZebraDesigner/, b.title);
+    if (b.remedy === null) { assert.equal(b.title, NO_LABEL_OTHER, boxText(b)); assert.match(b.facts, / · Scadenza \d{2}\/\d{2}\/\d{4} · /, boxText(b)); }
   }
 });

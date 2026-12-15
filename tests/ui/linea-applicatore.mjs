@@ -65,7 +65,11 @@ const alertsOf = now => ({ capabilities: ['closePending', 'sensors', 'unattribut
   unattributed: { count: 3, firstAt: iso(now - 4 * 60_000), lastAt: iso(now - 60_000) },
   sensors: { a: { covered: true, since: iso(now - 150_000) }, b: { covered: false, since: iso(now - 600_000) } } });
 const nextRead = async (ms = 10_000) => { const from = Date.now(); while (!reads.some(t => t > from)) { assert.ok(Date.now() - from < ms, 'lettura dal vivo attesa'); await sleep(50); } await sleep(400); };
-const REMEDY = 'Se manca, stampala da ZebraDesigner come oggi, oppure avvisa l’ufficio.';
+// Rimedio: decisione di Teo del 15/12, frasi A e B approvate parola per parola (sempre il PC del reparto).
+const PHRASE_A = 'Se l’etichetta non esce, stampala dal PC del reparto.';
+const PHRASE_B = 'Se il lotto è di un altro giorno, lotto e scadenza devono essere quelli della lavorazione, non quelli di oggi.';
+const REMEDY = PHRASE_A;
+const waitRemedy = until => `Il ponte può ancora mandarla fino alle ${until}. Se dopo quell’ora l’etichetta non esce, stampala dal PC del reparto.`;
 
 const browser = await chromium.launch();
 let ok = false, page = null;
@@ -130,7 +134,8 @@ try {
     return `testa alta ${Math.round(top.head)} px, ${Math.round(top.view - top.head)} px liberi sotto`;
   };
 
-  // A. Lotto di ieri (lotto di un altro giorno): nel riquadro mai ZebraDesigner, solo l'ufficio, con l'ora della riga.
+  // A. Lotto di ieri (lotto di un altro giorno): nel riquadro mai ZebraDesigner né l'ufficio; il PC del reparto con l'ora
+  // della riga e la frase B, con lotto e scadenza della lavorazione in grande.
   const lotA = lotOf(romeDay(Date.now() - 86_400_000));
   await post({ type: 'production.start', code: A.code, operator: 'Operatore prova', ident: '64/1', counting: 'device', lotCode: lotA });
   let run = await active(); runId = run.id;
@@ -146,10 +151,11 @@ try {
   await row.filter({ hasText: `etichetta non ancora partita (coda occupata): il ponte riprova da solo fino alle ${waitA}, poi stamparla da ZebraDesigner.` }).waitFor({ timeout: 10_000 });
   await box.waitFor({ timeout: 5_000 });
   const textsA = ['Prima etichetta di questa lavorazione: guarda l’applicatore.', `${A.code} · ${A.name}`, `Lotto ${run.label.lotText} · Scadenza ${run.label.expiryText} · IDENT. 64/1`,
-    `Il ponte può ancora mandarla fino alle ${waitA}. Se dopo quell’ora manca, avvisa l’ufficio.`];
+    `${waitRemedy(waitA)} ${PHRASE_B}`];
   assert.deepEqual(await boxTexts(), textsA, 'caso 2 con il lotto di ieri: testi del riquadro');
-  assert.ok(!(await box.innerText()).includes('ZebraDesigner'), 'lotto di ieri: nel riquadro mai ZebraDesigner');
-  log(`caso 2 con il lotto di ieri, il ponte riprova: «${textsA[0]}», ${textsA[1]} e ${textsA[2]} in grande, «${textsA[3]}» con l’ora della riga (${waitA}), niente ZebraDesigner nel riquadro`);
+  assert.ok(!/ZebraDesigner|ufficio/.test(await box.innerText()), 'lotto di ieri: nel riquadro mai ZebraDesigner né l’ufficio');
+  assert.equal(`${run.label.lotText} ${run.label.expiryText}`, `${lotA} ${run.expiry.split('-').reverse().join('/')}`, 'lotto di ieri: lotto e scadenza in grande sono quelli della lavorazione');
+  log(`caso 2 con il lotto di ieri, il ponte riprova: «${textsA[0]}», ${textsA[1]} e ${textsA[2]} in grande, «${textsA[3]}» con l’ora della riga (${waitA}), niente ZebraDesigner né ufficio nel riquadro; lotto e scadenza della lavorazione`);
   await checkRoles('lotto di ieri');
   log(`lotto di ieri: un solo rimedio, grande come il titolo e mai più piccolo (${await checkSizes('lotto di ieri')})`);
   log('ordine rosso, rosso, ambra, riquadro, verde; section senza ruolo (regione «Avvisi della linea»); role="alert" solo sul testo dei rossi e dell’ambra, role="status" sul riquadro e sul testo della riga verde; «Perché?» e «Ho visto» fuori dal ruolo; nessun pulsante nel riquadro');
@@ -241,7 +247,7 @@ try {
   printer = { lastSentAt: iso(X), lastJob: { id: job2.id, at: iso(Date.now() + shift), result: 'errore', message: 'RIFIUTATA: coda occupata', lotText: run.label.lotText, ident: '63/2' } };
   await page.getByRole('button', { name: 'Aggiorna', exact: true }).click();
   await row.filter({ hasText: `etichetta non ancora partita (coda occupata): il ponte riprova da solo fino alle ${wait2}` }).waitFor({ timeout: 10_000 });
-  const worst = [textsB[0], textsB[1], factsB, `Il ponte può ancora mandarla fino alle ${wait2}. Se dopo quell’ora manca, stampala da ZebraDesigner come oggi, oppure avvisa l’ufficio.`];
+  const worst = [textsB[0], textsB[1], factsB, waitRemedy(wait2)];
   await box.locator('.line-alert-text > span', { hasText: `Il ponte può ancora mandarla fino alle ${wait2}.` }).waitFor({ timeout: 5_000 });
   await region.locator('.line-alert.green').waitFor();
   assert.deepEqual(await boxTexts(), worst, 'caso peggiore: testi del riquadro');
