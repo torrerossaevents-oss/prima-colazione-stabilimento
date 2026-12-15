@@ -543,8 +543,12 @@ export type TsFixKind='annullato'|'spostato'|'partito-diverso'|'reso'|'non-riusc
  * testo della voce non si scrive a mano: lo calcola annulledText dallo stato di adesso, dopo ogni azione. `held`: ordini
  * con un'uscita su quel numero al calcolo di prima (se uno esce dallo stato, archiviato, il testo resta com'era).
  * Facoltativo: le voci scritte prima non l'hanno e restano com'erano.
+ * `notOurs` (revisione del reparto sulla testa a43d4ec, F2): l'amministrazione ha corretto il numero di un ordine della voce
+ * spuntando «Il numero di prima non è di questo ordine» proprio su questo numero (ts.issue o order.docFix con
+ * wrongPrevious). Se nessuno tiene il numero la voce non dice di annullarlo ma di controllare di chi è; il segno cade
+ * quando il numero torna a un ordine della voce (tests/scheda-reparto-f2.test.ts).
  */
-export type TsAnnulled={kind:DocKind;number:string;date:string;doc:string;orders:string[];how:'pronto'|'passaggio'|'tutto';held?:string[]};
+export type TsAnnulled={kind:DocKind;number:string;date:string;doc:string;orders:string[];how:'pronto'|'passaggio'|'tutto';held?:string[];notOurs?:true};
 export type TsFix={id:string;at:string;kind:TsFixKind;text:string;customer?:string;orderId?:string;doc?:string;ann?:TsAnnulled};
 /** Ordini al massimo nel fatto di una voce «annullato»: restano gli ultimi (collaudo 9, giro 1). */
 export const ANNULLED_ORDERS_MAX=50;
@@ -3153,7 +3157,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
    // (1280 invece di 128; osservatore 14/12) e nessun altro documento lo usa. Altrimenti era un documento vero e resta fra
    // i numeri usati, così il doppione è rifiutato (collaudo finale 14/12).
    const wrong=Boolean(previous&&!confirm&&e.wrongPrevious===true);
-   if(wrong)dropDocIndex(state,previous!.kind,previous!.date,previous!.number);
+   if(wrong){dropDocIndex(state,previous!.kind,previous!.date,previous!.number);markNotOurs(state,orders.map(o=>o.id),previous!);}
    else if(previous&&!confirm&&!docHeld(state,docSeriesKey(previous.kind,previous.date),previous.number))setDocWhere(state,previous.kind,previous.date,previous.number,`era di ${orders[0].customer} (ordine ${shortOrderId(orders[0].id)}), ${previous.kind==='DDT'?'sostituito':'sostituita'} ${onDay(today)} con «${docReference({kind,number,date:day})}»`);
    // Collaudo 8: con la casella, se il numero di prima è ancora su un'uscita già partita lo storico non dice «torna libero».
    const kept=wrong&&docHeld(state,docSeriesKey(previous!.kind,previous!.date),previous!.number);
@@ -3359,7 +3363,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   // senza, resta fra i numeri usati e docWhere dice dov'era (revisione del reparto, S1).
   const before=oldDoc?.number?{kind:oldDoc.kind,number:oldDoc.number,date:oldDoc.date}:undefined;
   const replaced=docReplaces(before,kind,number,day);const wrong=replaced&&action.wrongPrevious===true;
-  if(wrong)dropDocIndex(state,before!.kind,before!.date,before!.number);
+  if(wrong){dropDocIndex(state,before!.kind,before!.date,before!.number);markNotOurs(state,[order.id,...otherExits.map(x=>x.o.id),...otherTs.map(o=>o.id)],before!);}
   // S1 (revisione del reparto, 14/12): il numero che resta fra i numeri usati sa dov'era, per il messaggio e la conferma.
   else if(replaced&&!docHeld(state,docSeriesKey(before!.kind,before!.date),before!.number))setDocWhere(state,before!.kind,before!.date,before!.number,`era sull’uscita ${n} di ${order.customer}, corretta ${onDay(today)} in «${reference}»`);
   const kept=wrong&&docHeld(state,docSeriesKey(before!.kind,before!.date),before!.number);
@@ -4030,8 +4034,8 @@ function checkCarichiData(state:State):void{
   // cliente e indirizzo di un ordine non ne hanno), ordini senza doppioni, nessuna chiave in più, solo sulle voci «annullato».
   const strs=(v:unknown,min:number)=>Array.isArray(v)&&v.length>=min&&v.length<=ANNULLED_ORDERS_MAX&&new Set(v).size===v.length&&v.every(x=>str(x)&&x.length>0&&x.length<=80);
   const realDay=(v:unknown)=>{if(!str(v)||!/^\d{4}-\d{2}-\d{2}$/.test(v))return false;const [y,m,d]=v.split('-').map(Number);const t=new Date(Date.UTC(y,m-1,d));return t.getUTCFullYear()===y&&t.getUTCMonth()===m-1&&t.getUTCDate()===d;};
-  const annKeys=new Set(['kind','number','date','doc','orders','how','held']);
-  const ann=(a:unknown)=>a===undefined||(obj(a)&&Object.keys(a).every(k=>annKeys.has(k))&&kind(a.kind)&&str(a.number)&&normalizeDocNumber(a.number)===a.number&&realDay(a.date)&&str(a.doc)&&a.doc.length>0&&strs(a.orders,1)&&(a.how==='pronto'||a.how==='passaggio'||a.how==='tutto')&&(a.held===undefined||strs(a.held,0)));
+  const annKeys=new Set(['kind','number','date','doc','orders','how','held','notOurs']);
+  const ann=(a:unknown)=>a===undefined||(obj(a)&&Object.keys(a).every(k=>annKeys.has(k))&&kind(a.kind)&&str(a.number)&&normalizeDocNumber(a.number)===a.number&&realDay(a.date)&&str(a.doc)&&a.doc.length>0&&strs(a.orders,1)&&(a.how==='pronto'||a.how==='passaggio'||a.how==='tutto')&&(a.held===undefined||strs(a.held,0))&&(a.notOurs===undefined||a.notOurs===true));
   for(const f of state.tsFixes as unknown[])if(!obj(f)||!str(f.id)||!str(f.at)||!str(f.kind)||!Object.hasOwn(kinds,f.kind as string)||!str(f.text)||!optStr(f.customer)||!optStr(f.orderId)||!optStr(f.doc)||!ann(f.ann)||(f.ann!==undefined&&f.kind!=='annullato'))bad('da correggere in TeamSystem');
  }
  if(state.carichi!==undefined){
@@ -4163,8 +4167,8 @@ function docHeld(state:Pick<State,'orders'>,key:string,number:string):boolean{
  return state.orders.some(o=>o.documents.some(d=>d.doc?.number===number&&docSeriesKey(d.doc.kind,d.doc.date)===key)||(o.ts?.number===number&&Boolean(o.ts.date)&&docSeriesKey(o.ts.kind,o.ts.date!)===key));
 }
 const ANNULLED_HOW={pronto:'Pronto annullato dopo l’emissione',passaggio:'Passaggio a TeamSystem annullato dopo l’emissione',tutto:'Ordine annullato dopo l’emissione'} as const;
-/** Caso del testo di una voce «annullato»: annulla, vale ancora, pronto annullato (fermo), numero riusato da un altro cliente. */
-export type AnnulledCase='annulla'|'vale'|'fermo'|'riusato';
+/** Caso del testo di una voce «annullato»: annulla, vale ancora, pronto annullato (fermo), numero riusato da un altro cliente, controlla (F2: non era nostro). */
+export type AnnulledCase='annulla'|'vale'|'fermo'|'riusato'|'controlla';
 /**
  * Testo di una voce «annullato» calcolato dallo stato di adesso (collaudo 8, giro 3, principio del capo-squadra): una sola
  * funzione, pura, richiamata dopo ogni azione (refreshAnnulled in applyAction). Chi tiene il numero oggi:
@@ -4173,7 +4177,7 @@ export type AnnulledCase='annulla'|'vale'|'fermo'|'riusato';
  * - solo il passaggio di un ordine della voce con il pronto annullato: «è in TeamSystem per merce non partita»;
  * - un altro cliente (numero riusato): «controlla che sia intestato a …»; lo stesso cliente su un altro indirizzo (un altro
  *   documento): «riusato per la consegna a … dello stesso cliente», con gli indirizzi (collaudo 9, giro 1);
- * - nessuno: «annulla in TeamSystem …».
+ * - nessuno: «annulla in TeamSystem …»; con `notOurs` (F2) «non era dell’ordine …: controlla di chi è prima di annullarlo».
  * Chi tiene il numero con un'altra data: «con la data …» (collaudo 9, giro 1).
  * Il testo nomina sempre il cliente e gli ordini della voce. undefined per una voce senza il fatto (scritta prima) o con un
  * ordine che aveva un'uscita su quel numero e non è più nello stato (archiviato): lì il testo resta com'era.
@@ -4225,7 +4229,8 @@ export function annulledText(state:Pick<State,'orders'>,fix:TsFix):{text:string;
    const yd=[...new Set(foreign.map(o=>`${o.customer}${date(o)}`))].join(' e ');
    body=`${w.il} ${name} era di ${who} (${ords(a.orders)}) ed è ${riusato} per ${yd}: in TeamSystem controlla che ${w.il} ${w.name} ${a.number} sia ${ddt?'intestato':'intestata'} a ${ys} e non contenga merce di ${who}.`;
   }
- }else{kase='annulla';body=`annulla in TeamSystem ${w.il} ${name} di ${who} (${ords(a.orders)}).`;}
+ }else if(a.notOurs){kase='controlla';body=`${w.il} ${name} non era ${of(a.orders)} di ${who} (lo ha detto l’amministrazione correggendo il numero): in TeamSystem controlla di chi è prima di annullar${it}.`;}
+ else{kase='annulla';body=`annulla in TeamSystem ${w.il} ${name} di ${who} (${ords(a.orders)}).`;}
  return {text:`${ANNULLED_HOW[a.how]}: ${body}`,body,case:kase,held:exits.map(o=>o.id)};
 }
 /** Testo di una voce «annullato» scritta da main (da4c386, senza il fatto): «… dopo l’emissione: annulla il DDT 10 del 11/12/2026 in TeamSystem.». */
@@ -4251,9 +4256,25 @@ function refreshAnnulled(state:State):void{
    if(!ann||!v||v.case==='annulla')continue;
    f.ann=ann;
   }
+  // F2: il numero dichiarato non nostro è tornato a un ordine della voce (registrato di nuovo, «usalo qui»): casi normali.
+  if(f.ann?.notOurs&&annulledHeldByVoice(state,f.ann))delete f.ann.notOurs;
   const v=annulledText(state,f);if(!v||!f.ann)continue;
   f.text=v.text;if(v.held.length)f.ann.held=v.held;else delete f.ann.held;
  }
+}
+/** Un ordine della voce tiene il numero (un'uscita o il passaggio di un ordine attivo), come lo conta annulledText. */
+function annulledHeldByVoice(state:Pick<State,'orders'>,a:TsAnnulled):boolean{
+ const series=docSeriesKey(a.kind,a.date);const on=(k:DocKind,num?:string,day?:string)=>num===a.number&&Boolean(day)&&docSeriesKey(k,day!)===series;
+ return state.orders.some(o=>a.orders.includes(o.id)&&(o.documents.some(d=>d.doc&&on(d.doc.kind,d.doc.number,d.doc.date))||(activeOrder(o)&&Boolean(o.ts)&&on(o.ts!.kind,o.ts!.number,o.ts!.date))));
+}
+/**
+ * F2 (revisione del reparto sulla testa a43d4ec): l'amministrazione ha detto, con la casella, che il numero `prev` non è degli
+ * ordini `ids`. Le voci «annullato» con il fatto su proprio quel numero (tipo, anno) e con uno di quegli ordini ricevono il
+ * segno notOurs; le voci di altri ordini, anche dello stesso cliente, no.
+ */
+function markNotOurs(state:State,ids:string[],prev:{kind:DocKind;number:string;date:string}):void{
+ const series=docSeriesKey(prev.kind,prev.date);
+ for(const f of state.tsFixes??[])if(f.kind==='annullato'&&f.ann&&f.ann.number===prev.number&&docSeriesKey(f.ann.kind,f.ann.date)===series&&f.ann.orders.some(x=>ids.includes(x)))f.ann.notOurs=true;
 }
 /**
  * Numero tolto da un documento con una correzione (order.docFix o ts.issue senza «non è di questo ordine») e rimasto solo
