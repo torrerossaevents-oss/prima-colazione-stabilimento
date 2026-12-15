@@ -22,6 +22,7 @@ import { trialFileName } from '../lib/trial';
 import { lockScroll } from '../lib/scroll-lock';
 import { productHistory, traceDefaultFrom, tracePeriod, type TraceResult } from '../lib/trace-search';
 import { ProductTraceResult } from './product-trace';
+import ItemCombo from './item-combo';
 
 const nf = (v: number) => new Intl.NumberFormat('it-IT').format(v);
 const signed = (v: number) => (v > 0 ? '+' : v < 0 ? '−' : '') + nf(Math.abs(v));
@@ -120,6 +121,8 @@ function ItemCard({ item, counted, onCount }: { item: RecallItem; counted?: numb
 export function LotRecallPanel({ state, today, trial, onPrint }: { state: State; today: string; trial: boolean; onPrint?: (job: RecallPrintJob) => void }) {
   const [lot, setLot] = useState('');
   const [productId, setProductId] = useState('');
+  // Testo scritto nel campo «Articolo» senza scegliere una voce (richiesta di Teo del 15/12/2026).
+  const [productText, setProductText] = useState('');
   const [simulation, setSimulation] = useState(false);
   // La simulazione segna l'ora di inizio all'apertura del richiamo.
   const [openedAt] = useState(() => new Date().toISOString());
@@ -171,6 +174,7 @@ export function LotRecallPanel({ state, today, trial, onPrint }: { state: State;
   async function search(e?: FormEvent) {
     e?.preventDefault();
     const q = lotQuery;
+    if (!productId && productText.trim()) { setError(`Scegli l’articolo dall’elenco sotto il campo: «${productText.trim()}» non è ancora scelto.`); return; }
     if (!q && !productId) { setError('Scrivi il lotto oppure scegli l’articolo, per esempio 261204 o 00123.'); return; }
     if (q.length > 80) { setError('Scrivi il lotto da cercare, per esempio 261204.'); return; }
     const run = ++sequence.current;
@@ -200,10 +204,8 @@ export function LotRecallPanel({ state, today, trial, onPrint }: { state: State;
   return <div className="recall-panel">
     <form className={'recall-search' + (byProduct ? ' by-product' : '')} onSubmit={search} role="search" aria-label="Cerca nello storico per lotto o per articolo" aria-describedby="recall-hint">
       <label className="field recall-lot"><span>Lotto</span><input value={lot} onChange={e => setLot(e.target.value)} placeholder="261204 oppure L 261204" autoComplete="off" spellCheck={false} maxLength={90} autoFocus/></label>
-      <label className="field recall-product"><span>Articolo</span><select value={productId} onChange={e => setProductId(e.target.value)}>
-        <option value="">Tutti gli articoli (cerca solo il lotto)</option>
-        {products.map(p => <option key={p.id} value={p.id}>{p.code} · {p.name}</option>)}
-      </select></label>
+      <ItemCombo className="recall-product" label="Articolo" products={products} lots={state.lots} value={productId} emptyOption="Tutti gli articoli (cerca solo il lotto)"
+        placeholder="Codice, descrizione, EAN o lotto" onText={setProductText} onPick={p => { setProductId(p.productId); if (p.lotCode) setLot(p.lotCode); }}/>
       {byProduct ? <fieldset className="field recall-period"><legend>Periodo e cliente</legend><div className="recall-period-fields">
         <label className="field"><span>Dal</span><input type="date" value={from} max={to || undefined} onChange={e => setFrom(e.target.value)} required/></label>
         <label className="field"><span>Al</span><input type="date" value={to} min={from || undefined} onChange={e => setTo(e.target.value)} required/></label>
@@ -326,7 +328,8 @@ export function LotRecallDialog({ state, today, trial, onClose }: { state: State
     return () => { unlock(); before?.focus?.(); };
   }, []);
   useEffect(() => {
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); onClose(); } };
+    // Esc già usato da un campo (per esempio per chiudere l'elenco dell'articolo) non chiude la finestra.
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); onClose(); } };
     document.addEventListener('keydown', key);
     return () => document.removeEventListener('keydown', key);
   }, [onClose]);
