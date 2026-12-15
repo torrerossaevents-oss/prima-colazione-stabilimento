@@ -14,6 +14,7 @@ import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)('playwright');
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
+import { withSheet } from './foglio-codice.mjs';
 
 const base = process.argv[2] || 'http://localhost:5173';
 const out = process.argv[3] || 'ui-lotto-partito-output';
@@ -21,7 +22,7 @@ if (!/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(base)) throw new Error('S
 mkdirSync(out, { recursive: true });
 const log = (...a) => console.log('✓', ...a);
 const api = async () => (await (await fetch(base + '/api/workspace')).json());
-const post = async action => {
+const post = async action => { action = await withSheet(base, action);
   for (let attempt = 0; ; attempt++) {
     const { version } = await api();
     const res = await fetch(base + '/api/workspace', { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ action, expectedVersion: version, requestId: 'lotto-partito-' + crypto.randomUUID() }) });
@@ -51,6 +52,9 @@ const departed = async (id, number, prepare) => {
   await post({ type: 'ts.send', groups: [{ orderIds: [id], kind: 'DDT' }] });
   const o = (await stateOf()).orders.find(x => x.id === id);
   await post({ type: 'ts.issue', entries: [{ ref: o.ts.ref, number, date: new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Rome' }) }], source: 'mano' });
+  // Dal pezzo F6 il numero scarica da solo l'uscita con il carico confermato (mezzo proposto: l'unico attivo con l'ATP
+  // valido): la partenza a mano serve solo se l'ordine è ancora pronto (unione finale, 14/12/2026).
+  if ((await stateOf()).orders.find(x => x.id === id).status !== 'prepared') return;
   const pallets = prepare.load?.pallets.length ?? prepare.pallets;
   await post({ type: 'order.dispatch', orderId: id, load: { pallets, epalOut: pallets, vehicleId: M1 } });
 };
@@ -62,8 +66,8 @@ const G = await newOrder('8102', [['261204', 10]]);
 await departed(G, '813', { pallets: 1 });
 const doc812 = (await stateOf()).orders.find(o => o.id === A).documents[0].reference;
 
-const browser = await chromium.launch();
-const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+const browser = await chromium.launch({ args: ['--lang=it-IT'] }); // date dei campi nativi in italiano (15/12/2026)
+const page = await browser.newPage({ locale: 'it-IT', timezoneId: 'Europe/Rome', viewport: { width: 1440, height: 900 } });
 const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error' && !/409|Conflict/.test(m.text())) errors.push(m.text()); });
 const sent = []; page.on('request', r => { if (r.method() === 'POST' && r.url().endsWith('/api/workspace')) sent.push(r.postDataJSON()?.action); });
 const dialog = () => page.getByRole('dialog').last();
@@ -196,6 +200,8 @@ await dialog().getByLabel('Motivo della correzione').fill('Al rientro le pedane 
 before = sent.length;
 await saveButton('Salva le pedane').click();
 await page.getByText(`Pedane dell’uscita 1 corrette: da 2 a 3. Ricordati di correggere il documento in TeamSystem: ${doc812}.`).waitFor();
+// Giro 2 dell'osservatore: a video anche le EPAL registrate e la «Rettifica EPAL» (come nello storico).
+await page.getByText(/Pedane dell’uscita 1 corrette: da 2 a 3\..*EPAL registrate alla partenza: \d+\. Non cambiano da sole: se sono cambiate anche loro, usa «Rettifica EPAL» \(Ordini > Altro\)\./).first().waitFor();
 assert.equal(sent.length - before, 1); assert.equal(sent.at(-1).type, 'order.palletsFix');
 assert.equal((await lastLoad(A)).v, 4); assert.equal((await lastLoad(A)).pallets.length, 3);
 log('correggi le pedane: somme sbagliate = pulsante spento; giuste = un solo POST order.palletsFix, v4 con 3 pedane');

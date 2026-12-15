@@ -14,6 +14,7 @@ import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)('playwright');
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
+import { withSheet } from './foglio-codice.mjs';
 
 const base = process.argv[2] || 'http://127.0.0.1:5173';
 const out = process.argv[3] || 'ui-smoke-output';
@@ -22,7 +23,7 @@ if (!/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(base)) throw new Error('S
 mkdirSync(out, { recursive: true });
 const log = (...a) => console.log('✓', ...a);
 const api = async () => (await (await fetch(base + '/api/workspace')).json());
-const post = async action => {
+const post = async action => { action = await withSheet(base, action);
   for (let attempt = 0; ; attempt++) {
     const { version } = await api();
     const res = await fetch(base + '/api/workspace', { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ action, expectedVersion: version, requestId: 'carichi-' + crypto.randomUUID() }) });
@@ -60,7 +61,7 @@ const van1 = s.vehicles[0].id; const van2 = s.vehicles[1].id;
 await post({ type: 'load.plan', day: romeToday, entries: [{ orderId: id('9101'), vehicleId: van1, stop: 1 }, { orderId: id('9102'), vehicleId: van1, stop: 2 }, { orderId: id('9103'), vehicleId: van1, stop: 3 }] });
 await post({ type: 'order.prepare', orderId: id('9102') });
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ args: ['--lang=it-IT'] }); // date dei campi nativi in italiano (15/12/2026)
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: 'it-IT' });
 const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
 const posts = []; page.on('request', r => { if (r.method() === 'POST' && r.url().includes('/api/workspace')) posts.push(r.postDataJSON()?.action); });
@@ -129,8 +130,8 @@ assert.deepEqual(await t1.locator('.truck-slot').evaluateAll(x => x.map(e => e.t
 assert.match(await t1.locator('.truck-count').innerText(), /^6 di 8 posti$/);
 const bar = t1.locator('.stop', { hasText: 'Bar Rossi PROVA' });
 assert.match(await bar.innerText(), /Pronto[\s\S]*Pronto · da passare a TeamSystem/);
-assert.deepEqual(await bar.locator('.button.primary').allInnerTexts(), ['Passa a TeamSystem'], 'amministrazione: passa a TeamSystem');
-assert.deepEqual(await t1.locator('.stop', { hasText: 'Market Bianchi PROVA' }).locator('.button.primary').allInnerTexts(), ['Segna pronto']);
+assert.deepEqual(await bar.locator('.button.primary').allInnerTexts(), ['Apri la scheda TeamSystem'], 'amministrazione: apre la scheda TeamSystem');
+assert.deepEqual(await t1.locator('.stop', { hasText: 'Market Bianchi PROVA' }).locator('.button.primary').allInnerTexts(), ['Conferma il carico']);
 assert.match(await t1.locator('.stop', { hasText: 'Market Bianchi PROVA' }).innerText(), /3 pedane[\s\S]*150 CRT · 2 intere \+ 1 da 42 · si carica per 3°/);
 assert.equal(await page.locator('.stop .button.primary', { hasText: 'Registra la partenza' }).count(), 0, 'senza documento emesso niente partenza');
 await page.locator('.loads-col-assegnare .stop', { hasText: 'Hotel Blu PROVA' }).waitFor();

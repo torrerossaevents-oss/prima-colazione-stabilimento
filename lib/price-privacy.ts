@@ -1,8 +1,9 @@
 /**
  * Riservatezza dei prezzi (architetto v4, R3, e correzioni v4.1, punto 5): il profilo laboratorio non riceve nessun
  * prezzo dal server, nemmeno leggendo l'API a mano. Il server passa a stripPrices ogni risposta per il laboratorio
- * (lettura e salvataggio di /api/workspace, archivio, richiamo del lotto e ricerca per articolo, storico);
- * l'amministrazione riceve tutto.
+ * (lettura e salvataggio di /api/workspace, archivio, richiamo del lotto e ricerca per articolo, storico); le altre due
+ * letture aperte al laboratorio, /api/workspace/live e /api/workspace/receipt, non hanno campi di prezzo (prova in
+ * tests/price-privacy.test.ts). L'amministrazione riceve tutto.
  *
  * Funzione pura e generica: toglie le chiavi qui sotto a ogni profondità (articoli, clienti, ordini, riporti, archivio),
  * così un campo di prezzo che finisce in un posto nuovo dello stato non sfugge. Non cambia l'oggetto ricevuto.
@@ -14,15 +15,19 @@ import { LEGACY_PRICE_FIELDS } from './domain.ts';
  * - articolo: listini 1-8 (`priceLists`), i tre campi di prima, IVA;
  * - cliente: listino (`priceList`) e sconti di TeamSystem (`discounts`), anche se sono solo da mostrare;
  * - ordine: prezzi congelati (`prices`) e data del listino (`priceDate`); riporti: `price` di `carried` e `carryovers`;
- * - impostazioni: nomi dei listini (possono contenere nomi di clienti) e mappatura delle colonne del listino;
- * - stato: elenco «da sistemare» dell'ultima importazione del listino (i motivi possono citare un prezzo).
+ * - impostazioni: nomi dei listini (possono contenere nomi di clienti), listino predefinito e mappatura delle colonne;
+ * - stato: elenco «da sistemare» dell'ultima importazione del listino (i motivi possono citare un prezzo);
+ * - date del listino (pezzo G3): `pricesAt` sull'articolo e `priceListUpdatedAt` sullo stato. Non sono importi, ma dicono
+ *   al laboratorio che ci sono prezzi e quando sono cambiati.
+ * Le altre chiavi restano (per esempio `tsPriceEnabled`, un interruttore, ed `epalValueCents`, il valore della pedana
+ * EPAL, che non è un prezzo di vendita).
  */
 export const PRICE_KEYS: ReadonlySet<string> = new Set([
-  'priceLists', ...Object.keys(LEGACY_PRICE_FIELDS), 'vatRate',
+  'priceLists', ...Object.keys(LEGACY_PRICE_FIELDS), 'vatRate', 'pricesAt',
   'priceList', 'discounts',
   'prices', 'priceDate', 'price',
-  'priceListNames', 'priceImportMap',
-  'priceListToFix',
+  'priceListNames', 'priceImportMap', 'defaultPriceList',
+  'priceListToFix', 'priceListUpdatedAt',
 ]);
 
 /** Copia del valore senza le chiavi di prezzo, a ogni profondità. Stringhe, numeri e date restano come sono. */

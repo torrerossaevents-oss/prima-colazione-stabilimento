@@ -8,10 +8,10 @@
  * operazione load.plan. Nessuna richiesta propria e nessun aggiornamento periodico: la schermata cambia con la rilettura
  * che la pagina fa già; un cambio del piano da un'altra postazione si vede con la versione (o al salvataggio, 409).
  */
-import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowDown, ArrowUp, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, MoreHorizontal, Printer, TriangleAlert } from 'lucide-react';
-import { activeOrder, addDays, atpStatus, orderSheetCode, type Action, type Order, type State } from '../lib/domain';
+import { activeOrder, addDays, atpStatus, orderSheetCode, vehicleProposal, type Action, type Order, type State } from '../lib/domain';
 import { dayLoads, type DayLoads, type Stop, type VehicleLoad } from '../lib/day-loads';
 import { loadSheetRows, sheetsCount, stopPallets, type CarichiJob } from '../lib/load-sheet';
 import { atpChip } from '../lib/vehicles-view';
@@ -156,6 +156,9 @@ function LoadsDay({ state, today, day, can, isAdmin, disabled, busy, trial, vers
   const undated = loads.undated.filter(o => !inDraft.has(o.id));
   const late = loads.late.filter(o => !inDraft.has(o.id) && !inDay.has(o.id));
   const vehicles = view.vehicles;
+  // Decisione 1 del capo-squadra: con un solo mezzo attivo con l'ATP valido i clienti vanno già su quel mezzo (lib/day-loads.ts).
+  const proposedId = vehicleProposal(state, { delivery: 'noi' }, day).vehicleId;
+  const proposed = proposedId ? (state.vehicles ?? []).find(v => v.id === proposedId) : undefined;
   const active = (state.vehicles ?? []).filter(v => v.active);
   const all = [...vehicles.flatMap(v => v.stops), ...view.unassigned, ...view.pickups];
   const t = view.totals;
@@ -169,6 +172,13 @@ function LoadsDay({ state, today, day, can, isAdmin, disabled, busy, trial, vers
     elenco: sheetsCount(state, { kind: 'elenco', day }, today),
   } : null; }, [printOpen, state, day, today, dayOrdersKey]);
   const print = (job: CarichiJob) => { setPrintOpen(false); onPrint(job); };
+  // Decisione 1 (correzione giro 1): un clic mette tutti i clienti da assegnare sull'unico mezzo attivo con l'ATP valido.
+  const assignAll = () => {
+    if (!proposedId) return;
+    let next = draft; const ids: string[] = [];
+    for (const stop of view.unassigned) { ids.push(...orderIdsAt(next, stop.key)); next = setVehicle(next, stop.key, proposedId); }
+    update(next, ids);
+  };
   const ctx: StopCtx = { state, day, can, isAdmin, disabled, editable: editable && !busy, dirty, onOpen, onPrint: print, onTs, onGoOrders, move, setVehicle: (key, vehicleId) => {
     // Giro 2 (punto 5): un mezzo con l'ATP scaduto o da scrivere non parte: assegnarlo chiede conferma.
     const v = vehicleId ? (state.vehicles ?? []).find(x => x.id === vehicleId) : undefined; const st = v ? atpStatus(v, day) : undefined;
@@ -218,7 +228,7 @@ function LoadsDay({ state, today, day, can, isAdmin, disabled, busy, trial, vers
       </li>)}</ul>
     </section>}
 
-    {undated.length > 0 && <OrderList title={`Senza giorno (${undated.length})`} orders={undated} state={state} canPlace={editable} disabled={disabled || busy} onPlace={o => update(addOrders(draft, [o]), [o.id])}/>}
+    {undated.length > 0 && <OrderList title={`Senza giorno (${undated.length})`} orders={undated} state={state} canPlace={editable} disabled={disabled || busy} onPlace={o => update(addOrders(draft, [o]), [o.id])} onPlaceAll={() => update(addOrders(draft, undated), undated.map(o => o.id))}/>}
     {late.length > 0 && <OrderList title={`In ritardo, non partiti (${late.length})`} orders={late} state={state} canPlace={editable} disabled={disabled || busy} onPlace={o => update(addOrders(draft, [o]), [o.id])} late/>}
 
     {!(state.vehicles ?? []).length && <div className="notice blue"><CircleAlert size={19} aria-hidden="true"/><div><p>Nessun mezzo salvato. Aggiungi targa, posti pedana e scadenza dell’ATP in Configurazione › Carichi e documenti.</p></div></div>}
@@ -229,7 +239,8 @@ function LoadsDay({ state, today, day, can, isAdmin, disabled, busy, trial, vers
         <div className="loads-dock" style={{ ['--mezzi' as string]: Math.max(1, vehicles.length) }}>
           {vehicles.map(v => <Truck key={v.vehicle.id} load={v} today={today} ctx={ctx}/>)}
           <div className="loads-side">
-            <Column title="Da assegnare" note="Clienti senza mezzo: scegli il mezzo dal menu «Altro»." stops={view.unassigned} ctx={ctx} kind="assegnare"/>
+            <Column title="Da assegnare" note={proposed ? `Clienti senza mezzo: mettili tutti sul ${proposed.name}, l’unico mezzo attivo con l’ATP valido, oppure scegli il mezzo dal menu «Altro».` : "Clienti senza mezzo: scegli il mezzo dal menu «Altro» (nessun mezzo da proporre: più mezzi attivi con l’ATP valido, o nessuno)."} stops={view.unassigned} ctx={ctx} kind="assegnare"
+              action={proposed && editable && can('load.plan') && view.unassigned.length > 0 ? <button type="button" className="button primary small" disabled={disabled || busy} onClick={assignAll}>Metti tutti sul {proposed.name}</button> : undefined}/>
             <Column title="Ritira il cliente" note="Vengono a prendere la merce: non usano i nostri posti." stops={view.pickups} ctx={ctx} kind="ritira"/>
           </div>
         </div>
@@ -250,12 +261,13 @@ function LoadsDay({ state, today, day, can, isAdmin, disabled, busy, trial, vers
 }
 
 /** Ordini senza giorno o in ritardo: righe richiudibili con «Metti in questo giorno». */
-function OrderList({ title, orders, state, canPlace, disabled, onPlace, late = false }: { title: string; orders: Order[]; state: State; canPlace: boolean; disabled: boolean; onPlace: (o: Order) => void; late?: boolean }) {
+function OrderList({ title, orders, state, canPlace, disabled, onPlace, onPlaceAll, late = false }: { title: string; orders: Order[]; state: State; canPlace: boolean; disabled: boolean; onPlace: (o: Order) => void; onPlaceAll?: () => void; late?: boolean }) {
   const units = new Map(state.products.map(p => [p.id, p]));
   const lots = new Map(state.lots.map(l => [l.id, l]));
   const crt = (o: Order) => o.lines.reduce((t, l) => { const p = units.get(lots.get(l.lotId)?.productId ?? ''); return t + (p && p.unit !== 'CRT' && p.unitsPerBox > 1 ? Math.floor((l.quantity - l.shipped) / p.unitsPerBox) : l.quantity - l.shipped); }, 0) + (o.toProduce ?? []).reduce((t, x) => t + x.quantity, 0);
   return <details className="panel loads-extra" open>
     <summary className="loads-extra-head"><ChevronDown size={18} aria-hidden="true"/><h2>{title}</h2></summary>
+    {canPlace && onPlaceAll && orders.length > 1 && <div className="loads-extra-all"><button type="button" className="button primary small" disabled={disabled} onClick={onPlaceAll}>Metti tutti in questo giorno ({orders.length})</button></div>}
     <ul className="loads-extra-list">{orders.map(o => <li key={o.id}>
       <div><p className="loads-extra-name">{o.customer}</p><p className="loads-extra-meta">{n(crt(o))} CRT · {o.delivery === 'ritira' ? 'ritira il cliente' : 'consegniamo noi'}{late && (o.plan?.day ?? o.date) ? ` · doveva partire il ${dmy((o.plan?.day ?? o.date)!)}` : ''} · ordine {o.id.slice(0, 8).toUpperCase()} · foglio {orderSheetCode(o)}</p></div>
       {canPlace && <button type="button" className="button secondary small" disabled={disabled} onClick={() => onPlace(o)}>Metti in questo giorno</button>}
@@ -293,9 +305,9 @@ function Truck({ load, today, ctx }: { load: VehicleLoad; today: string; ctx: St
   </section>;
 }
 
-function Column({ title, note, stops, ctx, kind }: { title: string; note: string; stops: Stop[]; ctx: StopCtx; kind: 'assegnare' | 'ritira' }) {
+function Column({ title, note, stops, ctx, kind, action }: { title: string; note: string; stops: Stop[]; ctx: StopCtx; kind: 'assegnare' | 'ritira'; action?: ReactNode }) {
   return <section className={'loads-col loads-col-' + kind} aria-label={title}>
-    <header className="loads-col-head"><h2>{title} ({stops.length})</h2><p>{note}</p></header>
+    <header className="loads-col-head"><h2>{title} ({stops.length})</h2><p>{note}</p>{action}</header>
     {stops.length ? <ol className="loads-stops">{stops.map(s => <StopCard key={s.key} stop={s} ctx={ctx}/>)}</ol> : <p className="loads-col-empty">Nessuno.</p>}
   </section>;
 }
@@ -318,8 +330,8 @@ function StopCard({ stop, peers, ctx, vehicleId }: { stop: Stop; peers?: Stop[];
   const close = (e: MouseEvent) => { (e.currentTarget.closest('details') as HTMLDetailsElement | null)?.removeAttribute('open'); };
   const main = (() => {
     if (!step) return null;
-    if (step.kind === 'prepare') return can('order.prepare') ? <button type="button" className="button primary small" disabled={disabled} onClick={() => ctx.onOpen('prepare', step.orderId)}>Segna pronto</button> : null;
-    if (step.kind === 'ts') return <button type="button" className="button primary small" disabled={disabled} onClick={() => ctx.onTs(step.orderIds)}>{doc.kind === 'in-teamsystem' ? 'Numero da TeamSystem' : 'Passa a TeamSystem'}</button>;
+    if (step.kind === 'prepare') return can('order.prepare') ? <button type="button" className="button primary small" disabled={disabled} onClick={() => ctx.onOpen('prepare', step.orderId)}>Conferma il carico</button> : null;
+    if (step.kind === 'ts') return <button type="button" className="button primary small" disabled={disabled} onClick={() => ctx.onTs(step.orderIds)}>{doc.kind === 'in-teamsystem' ? 'Salva il numero' : 'Apri la scheda TeamSystem'}</button>;
     if (step.kind === 'wait') return <span className="stop-wait">In attesa del documento</span>;
     if (step.kind === 'dispatch') return can('order.dispatch') ? <button type="button" className="button primary small" disabled={disabled} onClick={() => ctx.onOpen('dispatch', step.orderId)}>Registra la partenza</button> : null;
     return can('epal.return') ? <button type="button" className="button primary small" disabled={disabled} onClick={() => ctx.onOpen('epalrese', step.customerId)}>EPAL rese</button> : null;

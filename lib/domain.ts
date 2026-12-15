@@ -67,19 +67,22 @@ export function customerPriceList(state:Pick<State,'carichi'|'products'>,custome
 /**
  * Prezzi congelati di un ordine nuovo (R9 della v4): per ogni articolo, il prezzo del listino del cliente in quel momento.
  * Cliente scritto a mano o articolo senza prezzo: niente prezzo, l'ordine si salva con l'avviso (caso 37). La data del
- * listino è la più vecchia fra quelle degli articoli con il prezzo (formato leggero di R1, correzioni v4.1).
+ * listino è la più recente fra quelle degli articoli con il prezzo (formato leggero di R1, correzioni v4.1); un articolo
+ * con una data più vecchia la porta sulla sua riga (LinePrice.listDate), così solo quella riga è «da controllare» dopo 30
+ * giorni (correzione giro 1, simulazione lunga riga 29: un articolo fuori dal file segnava tutto l'ordine).
  */
 function freezeOrderPrices(state:State,customer:Customer|undefined,productIds:string[]):{prices?:Record<string,LinePrice>;priceDate?:string;missing:string[];check:boolean}{
  if(!customer)return {missing:[],check:false};
  const {list,check}=customerPriceList(state,customer);const key=String(list) as PriceListKey;
- const prices:Record<string,LinePrice>={};const missing:string[]=[];let priceDate:string|undefined;
+ const prices:Record<string,LinePrice>={};const missing:string[]=[];let priceDate:string|undefined;const days=new Map<string,string>();
  for(const productId of productIds){
   const p=state.products.find(x=>x.id===productId);if(!p)continue;
   const unit=productPriceLists(p)[key];
   if(unit===undefined){missing.push(p.code);continue;}
   prices[productId]={unit,list,...(typeof p.vatRate==='number'?{vat:p.vatRate}:{}),...(check?{check:true as const}:{})};
-  const day=p.pricesAt??state.priceListUpdatedAt;if(day&&(!priceDate||day<priceDate))priceDate=day;
+  const day=p.pricesAt??state.priceListUpdatedAt;if(day){days.set(productId,day);if(!priceDate||day>priceDate)priceDate=day;}
  }
+ for(const [productId,day] of days)if(day!==priceDate)prices[productId]={...prices[productId],listDate:day};
  return {...(Object.keys(prices).length?{prices}:{}),...(priceDate?{priceDate}:{}),missing,check:check&&Object.keys(prices).length>0};
 }
 /**
@@ -189,6 +192,8 @@ export const LOAD_VERSION_MAX=20;
 export const LOADS_WARN_TEXT='Troppe correzioni: controlla il foglio.';
 export const LOADS_TOO_MANY_TEXT='Troppe correzioni per questa uscita: parlane con Teo.';
 /** F4b (R1 della v3, caso 6): il lotto preso diverso dopo la conferma del carico passa da «Correggi la conferma». */
+/** altLot con la conferma del carico (collaudo dell'unione, difetto 3). */
+export const ALT_LOT_WITH_CONFIRM_TEXT='Con la conferma del carico il lotto preso davvero si scrive sulla riga con «Lotto diverso», non con «ha preso un altro lotto».';
 export const SWAP_CONFIRMED_TEXT='Il carico è già confermato: per cambiare un lotto annulla il pronto e rifai la conferma (Correggi la conferma).';
 /** Lotto diverso, cartoni in più e cartone rotto nella conferma del carico (order.prepare, F1). */
 export type PrepareSwap={fromLotId:string;toLotId:string;quantity:number;reason?:string;note?:string};
@@ -628,7 +633,7 @@ export type Action =
  /** Prezzo di un articolo dell'ordine cambiato a mano, con motivo (solo amministrazione). */
  | {type:'order.price';orderId:string;productId:string;unit:number;reason:string}
  | {type:'lot.receive';lot:Omit<Lot,'id'|'blocked'>}
- | {type:'lot.block';lotId:string;blocked:number}
+ | {type:'lot.block';lotId:string;blocked:number;unprepare?:string[]}
  | {type:'lot.transfer';lotId:string;quantity:number;area:string;
   /** Giro 4: su un reso è «Metti da parte» (cambia area, resta in quarantena). Senza, un reso non si sposta. */
   keepReturn?:boolean;
@@ -707,7 +712,9 @@ export type Context = {now?:string;id?:()=>string;actor?:string;device?:{id:stri
   * Solo per le prove scritte prima del giro 2 (punto 8): partenza «consegniamo noi» senza il carico e riferimento libero su
   * un ordine nuovo mai passato a TeamSystem. Il server (commit) e la modalità prova non lo passano mai: lì vale la regola.
   */
- legacyDispatch?:true};
+ legacyDispatch?:true;
+ /** Correzione giro 1: la conferma del carico (order.prepare) vuole il codice del foglio. Lo passano la rotta dell'API e la modalità prova; le prove di prima no. */
+ sheetRequired?:true};
 export class DomainError extends Error { code?:string; constructor(message:string,code?:string){super(message);this.name='DomainError';this.code=code;} }
 const fail=(message:string,code?:string):never=>{throw new DomainError(message,code);};
 export function initialState():State{return {products:[],lots:[],orders:[],sessions:[],audit:[]};}
@@ -1195,6 +1202,42 @@ function date(value:unknown,name:string,allowEmpty=false):string{
 function array(value:unknown,name:string,max:number):asserts value is unknown[]{if(!Array.isArray(value)||!value.length||value.length>max)fail(`${name}: inserisci da 1 a ${max} righe.`);}
 export function activeOrder(order:Order){return order.status!=='cancelled'&&order.status!=='dispatched';}
 /**
+ * «Annulla pronto e blocca» (decisione di Teo del 15/12/2026): gli ordini pronti con merce non partita del lotto. `stop`
+ * quando uno ha già il documento emesso in TeamSystem: lì non si tocca niente da qui (prima la correzione in TeamSystem).
+ * Prova: tests/block-ready.test.ts.
+ */
+export function blockReadyOrders(state:State,lotId:string):{orders:{id:string;customer:string;quantity:number}[];stop?:string}{
+ const orders=state.orders.filter(o=>o.status==='prepared').map(o=>({id:o.id,customer:o.customer,quantity:o.lines.filter(l=>l.lotId===lotId).reduce((t,l)=>t+Math.max(0,l.quantity-l.shipped),0),ts:o.ts})).filter(x=>x.quantity>0);
+ const emitted=orders.find(o=>o.ts?.number);
+ const list=orders.map(({id,customer,quantity})=>({id,customer,quantity}));
+ if(emitted?.ts)return {orders:list,stop:`L’ordine ${emitted.customer} ha già ${docWords(emitted.ts.kind).il} ${tsDocName(emitted.ts)} ${docWords(emitted.ts.kind).emesso} in TeamSystem: da qui non si tocca. Correggi prima in TeamSystem (annulla o rifai il documento), poi «Annulla pronto» nella scheda dell’ordine e blocca il lotto.`};
+ return {orders:list};
+}
+/**
+ * Quantità bloccata più alta che il blocco normale accetta senza toccare gli ordini pronti (collaudo del 15/12/2026): la
+ * merce bloccata prende prima la parte libera e poi quella degli ordini non pronti, come `release` in lot.block. Fino a qui
+ * «Annulla pronto e blocca» non serve ed è rifiutato; sopra serve. Prova: tests/block-ready.test.ts, casi 14 e 15.
+ */
+export function blockReadyLimit(state:State,lotId:string):number{
+ const lot=state.lots.find(l=>l.id===lotId);if(!lot)return 0;
+ const open=state.orders.filter(o=>activeOrder(o)&&o.status!=='prepared').reduce((t,o)=>{const line=o.lines.find(l=>l.lotId===lotId&&l.quantity>l.shipped);return t+(line?line.quantity-line.shipped:0);},0);
+ return Math.min(lot.quantity,lot.quantity-(reservationIndex(state).get(lotId)??0)+open);
+}
+/**
+ * Dopo «Annulla pronto e blocca» (collaudo del 15/12/2026, rompi.log caso 13): gli ordini che hanno preso subito altri lotti
+ * dello stesso articolo. Il messaggio a video lo dice, perché il foglio del magazzino va ristampato. Prova: caso 16.
+ */
+export function blockReadyTaken(before:State,after:State,orderIds:readonly string[]):string{
+ const parts:string[]=[];
+ for(const id of orderIds){
+  const was=before.orders.find(o=>o.id===id);const now=after.orders.find(o=>o.id===id);if(!was||!now)continue;
+  const old=new Set(was.lines.map(l=>l.lotId));
+  const codes=[...new Set(now.lines.filter(l=>!old.has(l.lotId)).map(l=>after.lots.find(x=>x.id===l.lotId)?.code??'lotto archiviato'))];
+  if(codes.length)parts.push(`${now.customer} (${codes.length===1?'lotto':'lotti'} ${codes.join(', ')})`);
+ }
+ return parts.length?`${parts.length===1?'L’ordine ha':'Gli ordini hanno'} preso subito altri lotti: ${parts.join('; ')}. Ristampa il foglio del magazzino.`:'';
+}
+/**
  * Cartoni rotti non ancora scartati di un ordine (F1, R7 v4, correzioni v4.1 punto 4): del pronto in corso e delle uscite
  * già partite, dalla prima registrazione di ogni uscita (quella che lot.scrap con brokenOf aggiorna). decide = «da decidere».
  */
@@ -1367,6 +1410,11 @@ export function upgradeState(input:State):State{
 const tsUnclearText=(o:Order)=>`L’ordine di ${o.customer} è da chiarire: conferma prima il carico.`;
 /** Foglio superato da un rilascio dopo la stampa (R6): la conferma non si salva, il foglio si ristampa. */
 export const SHEET_REPRINT_TEXT='Il foglio è vecchio: l’ordine è cambiato dopo la stampa. Ristampa il foglio e fallo ricontrollare.';
+/** Correzione giro 1 (osservatore): la conferma del carico nasce solo dal foglio stampato e firmato (passi 3-5 di Teo). */
+/** Documenti al massimo in un passaggio a TeamSystem (ts.send). */
+export const TS_SEND_MAX=50;
+export const TS_SEND_MAX_TEXT='Al massimo 50 documenti per volta nel file per TeamSystem: togli la spunta da una parte delle bozze e passa il resto con un secondo file.';
+export const SHEET_MISSING_TEXT='Scrivi il codice del foglio (4 caratteri, in alto sul foglio stampato): il carico si conferma solo dal foglio firmato dal magazziniere. Se il foglio non c’è, stampalo e fallo compilare.';
 /** Campi della conferma del carico (F1) letti dall'azione: elenchi vuoti se assenti, forma controllata, codice in maiuscolo. */
 function prepareInput(action:Extract<Action,{type:'order.prepare'}>){
  const list=<T>(value:unknown,name:string):T[]=>{
@@ -1914,7 +1962,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   }
  };
  /** Toglie `need` unità prenotate dal lotto (D2b). Rifiuta se servirebbe toccare un ordine pronto (B5). */
- const release=(lot:Lot,need:number)=>{
+ const release=(lot:Lot,need:number,blocking=false)=>{
   if(need<=0)return;
   const holders=state.orders.map((o,i)=>({o,i,line:activeOrder(o)?o.lines.find(l=>l.lotId===lot.id&&l.quantity>l.shipped):undefined})).filter(x=>x.line);
   const open=holders.filter(x=>x.o.status!=='prepared')
@@ -1927,16 +1975,31 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
    if(pending)pendingNotes.push({order:o,entry,index:assigned.length});
    assigned.push(`tornati «da produrre» ${take} ${unitOf(lot.productId)} di ${lotName(lot)} nell’ordine ${o.customer}${pending?' (scelta del cliente da fare)':''}`);
   }
-  if(left>0)heldFail(lot,holders);
+  if(left>0)heldFail(lot,holders,blocking);
  };
  /**
   * Merce del lotto che non si può togliere (B5 e collaudo F1): di un ordine pronto, oppure il cartone rotto tenuto per lo
   * scarto con brokenOf (reservationIndex), che nessun rilascio e nessuno spostamento toccano.
   */
+ /** «Annulla pronto» di un ordine (order.unprepare e «Annulla pronto e blocca» di lot.block): stesso testo nello storico. */
+ const unprepareOrder=(order:Order,reason:string,n:number):string=>{
+  // Collaudo F1 (difetti 1 e 2): con un cartone rotto da scartare, anche «da decidere», il pronto non si annulla; prima lo
+  // scarto con brokenOf (la risposta dell'amministrazione), così il cartone non torna merce buona e non va ad altri.
+  const open=preparedBrokenOpen(order);
+  if(open.length)fail(`Nel pronto${action.type==='lot.block'?` dell’ordine ${order.customer}`:''} c’è un cartone rotto con lo scarto da registrare (${brokenList(open)}): registra prima lo scarto, poi annulla il pronto.`);
+  const was=order.prepared;order.status=order.lines.some(l=>l.shipped>0)?'partial':'reserved';delete order.prepared;
+  // Osservatore 14/12: con il documento già emesso resta una voce in «Da correggere», come per «Annulla tutto».
+  // S3 e collaudo 8, giro 3: una voce per documento e numero, testo calcolato da annulledText (noteAnnulled).
+  const view=order.ts?noteAnnulled('pronto',order,[order],order.ts):undefined;
+  const tsNote=!order.ts?.number?'':view&&view.case!=='fermo'?` Voce in «Da correggere in TeamSystem»: ${view.body}`:` ${docWords(order.ts.kind).Il} ${tsDocName(order.ts)} resta ${docWords(order.ts.kind).emesso} in TeamSystem: se la merce non parte, annull${docWords(order.ts.kind).lo} lì.`;
+  return `Ordine ${order.customer}: pronto dell’uscita ${n} annullato. Motivo: ${reason}.${was?.confirm?' Conferma del carico annullata.':''} La merce della pedana torna al suo posto in cella. Giacenza fisica invariata.${tsNote}`;
+ };
  /** Cartoni rotti decisi e non ancora scartati del lotto (contati da reservationIndex). */
  const heldOf=(lot:Lot)=>state.orders.flatMap(o=>openBroken(o)).filter(b=>b.lotId===lot.id&&!b.decide).reduce((t,b)=>t+b.quantity,0);
- const heldFail=(lot:Lot,holders:{o:Order}[]):never=>{
+ const heldFail=(lot:Lot,holders:{o:Order}[],blocking=false):never=>{
   const ready=holders.find(x=>x.o.status==='prepared')?.o;
+  // Correzione giro 1 (osservatore T2): chi blocca un lotto non conforme non deve leggere «registra prima la partenza».
+  if(ready&&blocking)fail(`Il lotto ${lot.code} è nell’ordine ${ready.customer}, già pronto: non farlo partire. Apri l’ordine, «Annulla pronto», poi blocca il lotto.`);
   if(ready)fail(`Il lotto ${lot.code} è prenotato dall’ordine ${ready.customer}, che è pronto: registra prima la partenza oppure «Annulla pronto».`);
   const held=heldOf(lot);
   return fail(held===1?`Nel lotto ${lot.code} c’è 1 ${productOf(lot).unit} del cartone rotto con lo scarto da registrare: registra prima lo scarto dal carico.`:`Nel lotto ${lot.code} ci sono ${held} ${productOf(lot).unit} di cartoni rotti con lo scarto da registrare: registra prima lo scarto dal carico.`);
@@ -2068,6 +2131,18 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   state.tsFixes=list;
  };
  /**
+  * Pedane proposte in automatico (F4b): versione v+1 con swapInPallets, auto:true, il motivo della correzione e mezzo, EPAL
+  * e autista della versione prima. want: cartoni per lotto che devono tornare. Restituisce la frase per lo storico.
+  */
+ const autoLoad=(target:OrderPrepared,fromId:string,toId:string,quantity:number,reason:string,want:Map<string,number>):string=>{
+  const previous=target.loads!.at(-1)!;
+  const version:LoadConfirm={v:previous.v+1,at:now,...(context.actor?{by:context.actor}:{}),reason,pallets:swapInPallets(previous.pallets,fromId,toId,quantity),auto:true,
+   ...(previous.vehicleId?{vehicleId:previous.vehicleId}:{}),...(previous.epalOut!==undefined?{epalOut:previous.epalOut}:{}),...(previous.driver?{driver:previous.driver}:{})};
+  const trimmed=pushLoad(target,version);
+  const off=sumsDiffer(palletSums(version.pallets),want);
+  return ` ${loadText(state,version)} Pedane proposte in automatico: controlla sul foglio.${off?' Le pedane non tornano con i lotti: ricontrollale e correggile.':''}${trimmed?' Versioni intermedie nello storico.':''}`;
+ };
+ /**
   * Voce «annullato» (S3, collaudo 8 e giro 3): gli ordini `gone` hanno perso il documento emesso `ts` con l'azione `how`
   * fatta su `acting`. Una voce per numero e documento (cliente e indirizzo): una voce aperta dello stesso documento e numero
   * (anche scritta prima, senza il fatto: stesso ordine o stesso documento e il numero nel testo) si unisce a questa, che va
@@ -2086,18 +2161,6 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const fix=state.tsFixes!.at(-1)!;fix.ann={kind:ts.kind,number:ts.number,date:ts.date,doc,orders,how};
   const view=annulledText(state,fix)!;fix.text=view.text;if(view.held.length)fix.ann.held=view.held;
   return view;
- };
- /**
-  * Pedane proposte in automatico (F4b): versione v+1 con swapInPallets, auto:true, il motivo della correzione e mezzo, EPAL
-  * e autista della versione prima. want: cartoni per lotto che devono tornare. Restituisce la frase per lo storico.
-  */
- const autoLoad=(target:OrderPrepared,fromId:string,toId:string,quantity:number,reason:string,want:Map<string,number>):string=>{
-  const previous=target.loads!.at(-1)!;
-  const version:LoadConfirm={v:previous.v+1,at:now,...(context.actor?{by:context.actor}:{}),reason,pallets:swapInPallets(previous.pallets,fromId,toId,quantity),auto:true,
-   ...(previous.vehicleId?{vehicleId:previous.vehicleId}:{}),...(previous.epalOut!==undefined?{epalOut:previous.epalOut}:{}),...(previous.driver?{driver:previous.driver}:{})};
-  const trimmed=pushLoad(target,version);
-  const off=sumsDiffer(palletSums(version.pallets),want);
-  return ` ${loadText(state,version)} Pedane proposte in automatico: controlla sul foglio.${off?' Le pedane non tornano con i lotti: ricontrollale e correggile.':''}${trimmed?' Versioni intermedie nello storico.':''}`;
  };
  /**
   * Voce «Da correggere in TeamSystem» di un documento con resi o consegna non riuscita (giro 4): i totali rientrati per
@@ -2435,8 +2498,24 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const lot=lotById(action.lotId);const blocked=number(action.blocked,'Quantità bloccata');if(blocked>lot.quantity)fail('La quantità bloccata supera la giacenza del lotto.');
   // Giro 2 e 3: un reso in quarantena resta tutto bloccato; il reso buono torna merce buona con «Sposta», motivo e responsabile.
   if(lot.returnRef&&blocked<lot.blocked)fail('È un reso in quarantena: il blocco non si toglie. Se è buono serve «Esito del reso» (amministrazione), se no «Scarto».');
+  // Decisione di Teo del 15/12/2026 («Annulla pronto e blocca»): una sola azione toglie il pronto agli ordini pronti con il
+  // lotto (come «Annulla pronto», stesso storico) e blocca; tutto o niente. Mai con un documento già emesso (blockReadyOrders).
+  let before='';
+  if(action.unprepare!==undefined){
+   const ids=action.unprepare;if(!Array.isArray(ids)||ids.length>50||ids.some(x=>typeof x!=='string'))fail('Ordini pronti da annullare non validi.');
+   if(blocked<=lot.blocked)fail('«Annulla pronto e blocca» serve per bloccare: scrivi una quantità bloccata più alta di quella di adesso.');
+   const ready=blockReadyOrders(state,lot.id);if(ready.stop)fail(ready.stop);
+   if(!ready.orders.length)fail(`Il lotto ${lot.code} non è più in ordini pronti: chiudi la finestra e blocca di nuovo.`);
+   // Collaudo del 15/12/2026: se il blocco sta nella parte non pronta del lotto, il pronto non si toglie.
+   const limit=blockReadyLimit(state,lot.id);
+   if(blocked<=limit)fail(`Non serve annullare il pronto: bloccando ${blocked} ${unitOf(lot.productId)} la merce degli ordini pronti non si tocca (si arriva fino a ${limit} senza toccarla). Premi «Conferma e salva».`);
+   const want=new Set(ready.orders.map(o=>o.id));
+   if(ids.length!==want.size||ids.some(x=>!want.has(x)))fail(`Gli ordini pronti con il lotto ${lot.code} sono cambiati: chiudi la finestra e riaprila.`);
+   const reason=`blocco del lotto ${lot.code} («Annulla pronto e blocca»)`;
+   before=ready.orders.map(r=>{const o=orderById(r.id);return unprepareOrder(o,reason,o.prepared?.n??nextShipmentNumber(o));}).join('\n')+'\n';
+  }
   // D2b: la merce prenotata che si blocca torna «da produrre» negli ordini non pronti.
-  release(lot,blocked-(lot.quantity-reservedOf(lot)));lot.blocked=blocked;detail=`Lotto ${lot.code}: quantità bloccata impostata a ${blocked}.`;break;
+  release(lot,blocked-(lot.quantity-reservedOf(lot)),true);lot.blocked=blocked;detail=`${before}Lotto ${lot.code}: quantità bloccata impostata a ${blocked}.`;break;
  }
  case 'lot.transfer':{
   const lot=lotById(action.lotId);const quantity=number(action.quantity,'Quantità trasferita',1);const areaText=text(action.area,'Area di destinazione',60);
@@ -2668,7 +2747,15 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   // Pedane contate al pronto (carichi, 11/12/2026): facoltative, da 0 a 99.
   const pallets=preparedPalletsInput(action.pallets);
   const input=prepareInput(action);const choiceBefore=orderChoicePending(order);
+  // Collaudo dell'unione (difetto 3): «ha preso un altro lotto» (altLot, scheda TeamSystem) resta solo per le pagine e l'API
+  // di prima, senza conferma del carico; con il foglio, le pedane o «Lotto diverso» il lotto preso si scrive con «Lotto diverso».
+  if(Array.isArray(action.lines)&&action.lines.some(l=>l&&typeof l==='object'&&l.altLot===true)&&(input.sheet!==undefined||input.swaps.length>0||(action.load!==undefined&&action.load!==null)))fail(ALT_LOT_WITH_CONFIRM_TEXT);
   // Conferma del carico (F1): codice del foglio scritto; con un foglio superato da un rilascio non si salva (R6).
+  // Correzione giro 1: dalle pagine e dall'API il codice serve sempre (niente conferma senza il foglio stampato).
+  // Resta fuori solo «ha preso un altro lotto» (altLot) delle pagine di prima, che con il codice è rifiutato qui sopra: la
+  // pagina di adesso non lo manda più e il numero del documento resta fermo finché il lotto preso non è registrato (S2).
+  const legacyAltLot=Array.isArray(action.lines)&&action.lines.some(l=>l&&typeof l==='object'&&l.altLot===true);
+  if(context.sheetRequired&&input.sheet===undefined&&!legacyAltLot)fail(SHEET_MISSING_TEXT,'sheet-missing');
   let confirm:PreparedConfirm={at:now};
   if(input.sheet!==undefined){
    const check=checkSheetCode(order,input.sheet);if(check.status==='reprint')fail(SHEET_REPRINT_TEXT,'reprint');
@@ -2855,16 +2942,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
  case 'order.unprepare':{
   const order=orderById(action.orderId);if(order.status!=='prepared')fail('L’ordine non è pronto: non c’è un pronto da annullare.');
   const reason=text(action.reason,'Motivo dell’annullamento del pronto',300);const n=order.prepared?.n??nextShipmentNumber(order);
-  // Collaudo F1 (difetti 1 e 2): con un cartone rotto da scartare, anche «da decidere», il pronto non si annulla; prima lo
-  // scarto con brokenOf (la risposta dell'amministrazione), così il cartone non torna merce buona e non va ad altri.
-  const open=preparedBrokenOpen(order);
-  if(open.length)fail(`Nel pronto c’è un cartone rotto con lo scarto da registrare (${brokenList(open)}): registra prima lo scarto, poi annulla il pronto.`);
-  const was=order.prepared;order.status=order.lines.some(l=>l.shipped>0)?'partial':'reserved';delete order.prepared;
-  // Osservatore 14/12: con il documento già emesso resta una voce in «Da correggere», come per «Annulla tutto».
-  // S3 e collaudo 8, giro 3: una voce per documento e numero, testo calcolato da annulledText (noteAnnulled).
-  const view=order.ts?noteAnnulled('pronto',order,[order],order.ts):undefined;
-  const tsNote=!order.ts?.number?'':view&&view.case!=='fermo'?` Voce in «Da correggere in TeamSystem»: ${view.body}`:` ${docWords(order.ts.kind).Il} ${tsDocName(order.ts)} resta ${docWords(order.ts.kind).emesso} in TeamSystem: se la merce non parte, annull${docWords(order.ts.kind).lo} lì.`;
-  detail=`Ordine ${order.customer}: pronto dell’uscita ${n} annullato. Motivo: ${reason}.${was?.confirm?' Conferma del carico annullata.':''} La merce della pedana torna al suo posto in cella. Giacenza fisica invariata.${tsNote}`;break;
+  detail=unprepareOrder(order,reason,n);break;
  }
  case 'order.palletsFix':{
   // Pedane confermate a versioni (F4): si aggiunge la versione v+1 con il motivo, mai si riscrive. Prima della partenza
@@ -2901,6 +2979,8 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
    addFix('partito-diverso',`Pedane dell’uscita ${n} cambiate dopo la partenza (${docName}): ${before} → ${after}. Correggi il documento in TeamSystem.`,order);
    tail=` Pedane da ${before} a ${after}: correggi il documento ${docName} in TeamSystem.`;
   }
+  // Correzione giro 1 (sim-breve 92): le EPAL della partenza non seguono le pedane; si ricorda la rettifica.
+  if(!live&&before!==after)tail+=` EPAL registrate alla partenza: ${first?.load?.epalOut??0}. Non cambiano da sole: se sono cambiate anche loro, usa «Rettifica EPAL» (Ordini > Altro).`;
   detail=`Ordine ${order.customer}: pedane dell’uscita ${n} corrette${live?'':' dopo la partenza'}. Motivo: ${reason}. ${loadText(state,version)}${res.warnings.length?` Attenzione: ${res.warnings.join(' ')}`:''}${trimmed?' Versioni intermedie nello storico.':''}${v>=6?` ${LOADS_WARN_TEXT}`:''}${tail} Giacenza fisica invariata.`;break;
  }
  case 'order.dispatch':{detail=dispatchOrder(action);break;}
@@ -3052,6 +3132,8 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
  case 'ts.send':{
   // «Passa a TeamSystem» (solo amministrazione): il documento è una bozza senza numero; il numero lo dà TeamSystem.
   const invalid='Passaggio a TeamSystem non valido.';const groups=action.groups as unknown;
+  // Correzione giro 1 (simulazione lunga): oltre 50 documenti il rifiuto dice il limite.
+  if(Array.isArray(groups)&&groups.length>TS_SEND_MAX)fail(TS_SEND_MAX_TEXT);
   if(!Array.isArray(groups)||!groups.length||groups.length>50||groups.some(g=>!g||typeof g!=='object'||!Array.isArray(g.orderIds)||!g.orderIds.length||g.orderIds.length>20||g.orderIds.some((x:unknown)=>typeof x!=='string')))fail(invalid);
   const all=(groups as {orderIds:string[]}[]).flatMap(g=>g.orderIds);if(new Set(all).size!==all.length)fail(invalid);
   // File ORDSEQ (pezzo F12): solo con l'interruttore acceso e solo con il carico confermato dal magazzino, senza «da chiarire».
@@ -3124,6 +3206,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
    const ts=orders[0].ts!;const kind=e.kind===undefined?ts.kind:docKindInput(e.kind);
    const number=normalizeDocNumber(e.number)??fail(DOC_NUMBER_TEXT);
    const day=date(e.date,'Data del documento');
+   docYearCheck(e.number,day);
    if(day>today)fail('La data del documento non può essere dopo oggi.');
    if(day<addDays(today,-31))fail('La data del documento è di più di 31 giorni fa: controlla la data su TeamSystem.');
    const key=`${docSeriesKey(kind,day)}|${number}`;
@@ -3338,6 +3421,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   if(raw.number===undefined||raw.number===null||String(raw.number).trim()==='')fail('Scrivi il numero che ti ha dato TeamSystem.');
   const number=normalizeDocNumber(raw.number)??fail(DOC_NUMBER_TEXT);
   const day=date(raw.date,'Data del documento');if(day>today)fail('La data del documento non può essere dopo oggi.');
+  docYearCheck(raw.number,day);
   const reason=text(action.reason,'Motivo della correzione',300);const responsible=text(action.responsible,'Responsabile',100);
   const doc={kind,number,date:day};const reference=docReference(doc);const old=exit[0].reference;
   if(old===reference)fail('Il documento è già questo: niente da correggere.');
@@ -4116,9 +4200,19 @@ function docWords(kind:DocKind){
 /** «DDT 128 del 11/12/2026» di un documento in TeamSystem (minuscolo per la fattura, dentro una frase). */
 function tsDocName(ts:Pick<OrderTs,'kind'|'number'|'date'>):string{return `${docWords(ts.kind).name} ${ts.number??''} del ${dmy(ts.date??'')}`;}
 const DOC_NUMBER_TEXT='Numero del documento: scrivi il numero di TeamSystem, per esempio 128 oppure 128/A.';
+/** Correzione giro 1 (osservatore T3): «31/2025» con la data del 2026 finirebbe nella serie sbagliata, in silenzio. */
+function docYearCheck(raw:unknown,day:string):void{
+ // Osservatore, giro 2: il controllo guarda il testo senza spazi («31 / 2025» come «31/2025»), come normalizeDocNumber.
+ const m=/\/(\d{4})$/.exec(String(raw??'').replace(/\s+/g,''));
+ if(m&&m[1]!==day.slice(0,4))fail(`«${String(raw).trim()}» ha l’anno ${m[1]}, ma la data del documento è del ${day.slice(0,4)}: controlla numero e data.`);
+ // «31/25» con la data del 2026: due cifre dell'anno prima o dopo sembrano l'anno, non una serie; si rifiuta. «31/26» resta la
+ // serie 26 (com'era): prova «osservatore T3» in tests/pallets-confirm.test.ts.
+ const y=Number(day.slice(0,4));const two=/^\d+\/(\d{2})$/.exec(String(raw??'').replace(/\s+/g,''));
+ if(two&&[y-1,y+1].some(v=>String(v).slice(2)===two[1]))fail(`«${String(raw).trim()}»: «${two[1]}» sembra l’anno 20${two[1]}, ma la data del documento è del ${day.slice(0,4)}: controlla numero e data.`);
+}
 const TS_ONE_DOCUMENT='Un documento è per un solo cliente, un solo indirizzo e un solo rif. ordine del cliente.';
 const TS_MISSING_TEXT='Manca il documento di TeamSystem: prima l’amministrazione lo emette e registra numero e data (scheda dell’ordine › Altro › Documento emesso in TeamSystem, oppure «TeamSystem»).';
-const tsNotReadyText=(o:Order)=>`L’ordine di ${o.customer} non è pronto: prima «Segna pronto».`;
+const tsNotReadyText=(o:Order)=>`L’ordine di ${o.customer} non è pronto: prima «Conferma il carico».`;
 function docKindInput(value:unknown):DocKind{
  if(value!=='DDT'&&value!=='FA')fail('Tipo di documento: DDT oppure fattura accompagnatoria.');
  return value as DocKind;

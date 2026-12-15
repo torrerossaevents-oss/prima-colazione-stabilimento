@@ -128,16 +128,26 @@ export default function CarichiSettings({ state, today, canEdit, disabled, busy,
               <Field label="Note in fondo alla bolla" wide><textarea rows={2} value={form.footNotes} maxLength={300} placeholder={FOOT_NOTES_BASE} onChange={e => set('footNotes', e.target.value)}/></Field>
               <Field label="Da quando tutte le uscite passano dal gestionale" hint="Lo dice la stampa del richiamo. Vuoto = non ancora."><input type="date" value={form.fullTraceSince} max={today} onChange={e => set('fullTraceSince', e.target.value)}/></Field>
               <div className="span-2 carichi-settings-switches">
-                <label className="check-label"><input type="checkbox" role="switch" checked={form.bolseqEnabled} onChange={e => set('bolseqEnabled', e.target.checked)} aria-describedby="carichi-bolseq-help"/>File per TeamSystem (BOLSEQ), in prova</label>
-                <p id="carichi-bolseq-help" className="form-help">Accendilo solo dopo che l’importazione in TeamSystem con «Test» = Sì è andata bene.</p>
-                <label className="check-label"><input type="checkbox" role="switch" checked={form.tsCustomerCode} onChange={e => set('tsCustomerCode', e.target.checked)} aria-describedby="carichi-tscode-help"/>Codici dei clienti uguali a TeamSystem (il file scrive il codice cliente)</label>
-                <p id="carichi-tscode-help" className="form-help">Vale anche per la scheda da copiare a mano: accendilo quando hai controllato che il codice di ogni cliente nel gestionale è lo stesso di TeamSystem, poi premi «Salva le impostazioni».</p>
-                <label className="check-label"><input type="checkbox" role="switch" checked={form.carryEnabled} onChange={e => set('carryEnabled', e.target.checked)} aria-describedby="carichi-carry-help"/>Riporti al prossimo ordine</label>
-                <p id="carichi-carry-help" className="form-help">Acceso, quando arriva un ordine la parte ancora da produrre si può mettere da parte: entra da sola nel prossimo ordine del cliente, con il prezzo di allora, e non va mai sul documento. Accendilo dopo le prove finali.</p>
-                <label className="check-label"><input type="checkbox" role="switch" checked={form.tsPriceEnabled} onChange={e => set('tsPriceEnabled', e.target.checked)} aria-describedby="carichi-tsprice-help"/>Prezzo a TeamSystem</label>
-                <p id="carichi-tsprice-help" className="form-help">Solo dopo il Test con Teo in TeamSystem: prezzo di listino, cliente con sconto, riga di un altro ordine. Spento, nel file per TeamSystem il prezzo è 0 e TeamSystem mette quello del suo listino. Acceso, il file porta il prezzo del gestionale.</p>
-                <label className="check-label"><input type="checkbox" role="switch" checked={form.ordseqEnabled} onChange={e => set('ordseqEnabled', e.target.checked)} aria-describedby="carichi-ordseq-help"/>File degli ordini per TeamSystem (ORDSEQ), in prova</label>
-                <p id="carichi-ordseq-help" className="form-help">Solo dopo il Test con Teo in TeamSystem (importazione con «Test» = Sì, poi «Evasione ordini clienti»). Spento, non si scarica nessun file degli ordini. Acceso, nella finestra TeamSystem c’è il pulsante, solo per i carichi confermati dal magazzino.</p>
+                <div className="switch-item">
+                  <label className="check-label"><input type="checkbox" role="switch" checked={form.bolseqEnabled} onChange={e => set('bolseqEnabled', e.target.checked)} aria-describedby="carichi-bolseq-help"/>File per TeamSystem (BOLSEQ), in prova</label>
+                  <p id="carichi-bolseq-help" className="form-help">Accendilo solo dopo che la prova di importazione in TeamSystem (con «Test» = Sì) è andata bene.</p>
+                </div>
+                <div className="switch-item">
+                  <label className="check-label"><input type="checkbox" role="switch" checked={form.tsCustomerCode} onChange={e => set('tsCustomerCode', e.target.checked)} aria-describedby="carichi-tscode-help"/>Codici dei clienti uguali a TeamSystem (il file scrive il codice cliente)</label>
+                  <p id="carichi-tscode-help" className="form-help">Vale anche per la scheda da copiare a mano: accendilo quando hai controllato che il codice di ogni cliente nel gestionale è lo stesso di TeamSystem, poi premi «Salva le impostazioni».</p>
+                </div>
+                <div className="switch-item">
+                  <label className="check-label"><input type="checkbox" role="switch" checked={form.carryEnabled} onChange={e => set('carryEnabled', e.target.checked)} aria-describedby="carichi-carry-help"/>Riporti al prossimo ordine</label>
+                  <p id="carichi-carry-help" className="form-help">Acceso, quando arriva un ordine la parte ancora da produrre si può mettere da parte: entra da sola nel prossimo ordine del cliente, con il prezzo di allora, e non va mai sul documento. Accendilo dopo le prove finali.</p>
+                </div>
+                <div className="switch-item">
+                  <label className="check-label"><input type="checkbox" role="switch" checked={form.tsPriceEnabled} onChange={e => set('tsPriceEnabled', e.target.checked)} aria-describedby="carichi-tsprice-help"/>Prezzo a TeamSystem</label>
+                  <p id="carichi-tsprice-help" className="form-help">Solo dopo la prova in TeamSystem: prezzo di listino, cliente con sconto, riga di un altro ordine. Spento, nel file per TeamSystem il prezzo è 0 e TeamSystem mette quello del suo listino. Acceso, il file porta il prezzo del gestionale.</p>
+                </div>
+                <div className="switch-item">
+                  <label className="check-label"><input type="checkbox" role="switch" checked={form.ordseqEnabled} onChange={e => set('ordseqEnabled', e.target.checked)} aria-describedby="carichi-ordseq-help"/>File degli ordini per TeamSystem (ORDSEQ), in prova</label>
+                  <p id="carichi-ordseq-help" className="form-help">Solo dopo la prova in TeamSystem (importazione con «Test» = Sì, poi «Evasione ordini clienti»). Spento, non si scarica nessun file degli ordini. Acceso, nella finestra TeamSystem c’è il pulsante, solo per i carichi confermati dal magazzino.</p>
+                </div>
               </div>
             </div>
           </section>

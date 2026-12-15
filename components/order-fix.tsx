@@ -121,7 +121,8 @@ export function DocFixFields({ order, state, today }: { order: Order; state: Sta
 }
 
 export function SwapLotFields({ order, state, today, product, initialFrom, busy, onKeep }: { order: Order; state: State; today: string; product: (id: string) => Product | undefined; initialFrom?: string; busy?: boolean; onKeep?: (lotId: string) => void }) {
-  const ready = (order.prepared?.lines ?? []).filter(l => l.quantity > 0);
+  // Con la conferma del carico solo le righe segnate «ha preso un altro lotto»: le altre si cambiano rifacendo la conferma.
+  const ready = (order.prepared?.lines ?? []).filter(l => l.quantity > 0 && (!order.prepared?.confirm || l.altLot === true));
   const [from, setFrom] = useState(ready.find(l => l.lotId === initialFrom)?.lotId ?? ready[0]?.lotId ?? '');
   const fromLot = state.lots.find(l => l.id === from);
   const unit = product(fromLot?.productId ?? '')?.unit ?? '';

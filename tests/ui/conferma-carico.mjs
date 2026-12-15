@@ -62,8 +62,8 @@ await post({ type: 'production.start', code: '00124', operator: 'Operatore PROVA
 const sheetE = orderSheetCode((await stateOf()).orders.find(o => o.id === E));
 await post({ type: 'lot.adjust', lotId: lot('261201'), delta: -20, reason: 'Conteggio in cella (prova)', responsible: 'Ufficio PROVA' });
 
-const browser = await chromium.launch();
-const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+const browser = await chromium.launch({ args: ['--lang=it-IT'] }); // date dei campi nativi in italiano (15/12/2026)
+const page = await browser.newPage({ locale: 'it-IT', timezoneId: 'Europe/Rome', viewport: { width: 1440, height: 900 } });
 await page.addInitScript(() => { window.print = () => { window.__printed = (window.__printed ?? 0) + 1; }; });
 const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error' && !/409|Conflict/.test(m.text())) errors.push(m.text()); });
 const posts = []; const sent = []; page.on('request', r => { if (r.method() === 'POST' && r.url().endsWith('/api/workspace')) { posts.push(r.postDataJSON()?.action?.type); sent.push(r.postDataJSON()?.action); } });
@@ -74,8 +74,10 @@ const order = async id => (await stateOf()).orders.find(o => o.id === id);
 const openConfirm = async id => {
   await page.goto(base + '/#orders'); await page.waitForLoadState('networkidle');
   const all = page.getByRole('button', { name: 'Mostra tutti' }); if (await all.count()) await all.click();
-  await card(id).getByRole('button', { name: 'Segna pronto' }).click();
+  await card(id).getByRole('button', { name: 'Conferma il carico' }).click();
   await dialog().getByRole('heading', { name: /^Conferma del carico – Uscita \d$/ }).waitFor();
+  // Correzione giro 1: il codice del foglio serve sempre; l'ufficio lo copia dal foglio stampato.
+  await dialog().locator('input[name="sheetCode"]').fill(orderSheetCode(await order(id)));
 };
 const row = r => dialog().locator('fieldset.confirm-row', { has: page.locator('legend', { hasText: new RegExp(`^${r}`) }) });
 

@@ -9,14 +9,15 @@
  * - 'fisso': il valore che TeamSystem mette già (Sez. 0, Num. 0, Dep. 0, C.t. 1), da guardare e basta, senza «Copia»;
  * - 'teamsystem': solo l'aiuto, mai un valore del gestionale; pagamento, banca, listino… in una riga sola;
  * - nelle righe il Prezzo è 'controlla' (PR H, G4): il prezzo atteso del gestionale si legge accanto a quello di
- *   TeamSystem e non ha «Copia»; senza prezzi (laboratorio) la cella dice «da TeamSystem»;
+ *   TeamSystem e non ha «Copia»; senza prezzi (laboratorio) la cella dice «da TeamSystem»; la cella si costruisce dalle
+ *   parti di SchedaRiga.prezzo (rowPriceParts), mai dividendo il testo: «sconti di listino 10 + 5 %» resta intero;
  * - 'lascia': in breve, sotto «Non serve toccarli».
  * Le mancanze (lib/ts-mancanze.ts) sono pulsanti che portano dove si sistemano; nessuna disattiva «Copia».
  */
 import { Fragment, useEffect, useState } from 'react';
 import { ArrowRight, Check, CircleAlert, ClipboardCopy } from 'lucide-react';
 import type { BollaDraft } from '../lib/bolla';
-import type { PrezzoParte } from '../lib/teamsystem-export';
+import { SCONTI_DI_LISTINO, type PrezzoCella, type PrezzoParte } from '../lib/teamsystem-export';
 import { copiaSezione, schedaSezioni, type SchedaCampo, type SchedaSezione } from '../lib/ts-scheda';
 import type { Dove, Mancanza } from '../lib/ts-mancanze';
 import { TS_PROPONE } from '../lib/ts-scheda-ordine';
@@ -94,12 +95,9 @@ function CampoRow({ c, prefix, proposta, fix }: { c: SchedaCampo; prefix: string
 const labelOf = (campo: string) => campo === campo.toUpperCase() ? campo : campo.toLowerCase();
 
 /** Testo sotto le righe quando il pronto è confermato: solo allora lotti e quantità sono quelli caricati. */
-export const TS_RIGHE_CONFERMATE = 'Lotti e quantità sono quelli confermati dal magazzino con «Segna pronto».';
+export const TS_RIGHE_CONFERMATE = 'Lotti e quantità sono quelli confermati dal magazzino con «Conferma il carico».';
 /** Al posto di TS_RIGHE_CONFERMATE finché una riga spuntata «ha preso un altro lotto» non ha il cambio registrato (collaudo 14/12). */
 export const TS_RIGHE_LOTTO_DA_CAMBIARE = 'Manca il lotto preso davvero: nelle righe segnate c’è ancora il lotto proposto, non quello caricato. Prima registra «Lotto preso diverso», poi copia.';
-
-/** Segno di un prezzo da controllare dentro la cella (rowPriceText): a video va sotto il prezzo, in giallo. */
-const PREZZO_SEGNO = /^(.*?) \((da controllare: [^)]*)\)$/;
 
 /** Righe: tabella sopra i 600 px, una piccola scheda per riga sotto (ogni cella porta il nome della colonna). */
 function RigheTable({ s, daCambiare }: { s: SchedaSezione; daCambiare: Set<string> }) {
@@ -115,7 +113,7 @@ function RigheTable({ s, daCambiare }: { s: SchedaSezione; daCambiare: Set<strin
           {c.fonte === 'teamsystem' || (c.fonte === 'controlla' && !v)
             ? <span className="ts-auto-cell">da TeamSystem</span>
             : c.fonte === 'controlla'
-            ? <span className="ts-cell ts-cell-controlla">{v.split(' + ').map((t, j) => { const m = PREZZO_SEGNO.exec(t); return <Fragment key={j}><span className="ts-price-part">{j ? '+ ' : ''}{m ? m[1] : t}</span>{m ? <span className="ts-tag ts-tag-warn ts-price-check">{m[2]}</span> : null}</Fragment>; })}</span>
+            ? <span className="ts-cell ts-cell-controlla">{(c.voce === 'prezzo' ? r.prezzo : [{ testo: v }]).map((p: PrezzoCella, j) => <Fragment key={j}><span className="ts-price-part"><span className="ts-price-unit">{j ? '+ ' : ''}{p.testo}{p.sconti ? ',' : ''}</span>{p.sconti ? <> {SCONTI_DI_LISTINO} <span className="ts-price-sconti">{p.sconti}</span></> : null}</span>{p.segno ? <span className="ts-tag ts-tag-warn ts-price-check">{p.segno}</span> : null}</Fragment>)}</span>
             : <span className="ts-cell">{v || '—'}{c.voce !== 'descrizione' && r.copie[k] ? <CopyButton text={r.copie[k]} label={`${labelOf(c.campo)}, riga ${i + 1}`} className="ts-copy-icon" iconOnly/> : null}{c.voce === 'lotto' && daCambiare.has(r.lotId) ? <span className="ts-tag ts-tag-warn">da cambiare</span> : null}</span>}
         </td>; })}
         <td className="ts-col-copia"><CopyButton text={cols.map(k => r.copie[k]).join('\t')} label={`riga ${i + 1}`}>Copia la riga</CopyButton></td>

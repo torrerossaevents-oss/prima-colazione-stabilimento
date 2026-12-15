@@ -51,7 +51,7 @@ export function orderFlow(state: State, o: Order, today: string = todayRome()): 
     const steps = mark(line(PRONTO));
     if (orderWaitsProduction(o) || !openOrderLines(o).length) return { steps, current: PRONTO, primary: 'none', label: 'In attesa di produzione', waitsAdmin: false };
     if (stale) return { steps, current: PRONTO, primary: 'pallets', label: 'Rifai le pedane', waitsAdmin: false };
-    return { steps, current: PRONTO, primary: 'prepare', label: 'Segna pronto', waitsAdmin: false };
+    return { steps, current: PRONTO, primary: 'prepare', label: 'Conferma il carico', waitsAdmin: false };
   }
   // Pronto: il documento in TeamSystem decide il passo.
   const ts = tsState(o);
