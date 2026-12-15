@@ -116,6 +116,9 @@ test('pulsante sulla Linea: mai mentre l’ultimo invio aspetta il ponte o il po
   assert.equal(offer(printer({}, { id, result: 'errore', message: 'RIFIUTATA: coda occupata' }), AFTER), null, 'rifiutata e scaduta: può essere in partenza');
   assert.deepEqual(offer(printer({}, { id, result: 'scaduta', message: 'Invio arrivato troppo tardi: non stampato (stampare da ZebraDesigner se serve).' }), AFTER), { lastJobId: id, uncertain: false }, 'scaduta, registrata dal ponte');
   assert.deepEqual(offer(printer({}, { id, result: 'errore', message: 'NON RAGGIUNGIBILE: tolta dalla coda, NON stampata' })), { lastJobId: id, uncertain: true }, 'tolta dalla coda: la Zebra può averla già ricevuta');
+  // Ogni errore dopo l'invio (coda bloccata, non raggiungibile) chiede la conferma più forte (revisione della #79).
+  assert.deepEqual(offer(printer({}, { id, result: 'errore', message: 'ERRORE: NON RAGGIUNGIBILE: CODA BLOCCATA: rimozione non confermata' })), { lastJobId: id, uncertain: true }, 'coda bloccata');
+  assert.deepEqual(offer(printer({}, { id, result: 'errore', message: 'NON RAGGIUNGIBILE: la Zebra non risponde' })), { lastJobId: id, uncertain: true }, 'non raggiungibile dopo l’invio');
   assert.deepEqual(offer(printer({}, { id, result: 'inviata' })), { lastJobId: id, uncertain: false }, 'uscita dalla coda');
   assert.deepEqual(offer(printer({}, { id, result: 'errore', message: 'NON RIPROVA: modello diverso' })), { lastJobId: id, uncertain: false });
   assert.deepEqual(offer(printer({}, { id, result: 'incerta', message: 'ESITO INCERTO: risposta non riconosciuta' })), { lastJobId: id, uncertain: true }, 'incerta: conferma più forte');

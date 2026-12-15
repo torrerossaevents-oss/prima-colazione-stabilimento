@@ -20,7 +20,7 @@ import { lastLineClose, type LineClose } from '../lib/line-close';
 import { bridgeStatus, freshLoadInFlight, fullReloadAt, liveChangeMark, liveMessage, linePollMs, liveView, startBridgeWarning, versionReloadDue, LINE_IDLE_POLL_MS, LIVE_STALE_MS, START_WARNING_GRACE_MS, type BridgeStatus, type Live, type LiveChangeMark, type LivePrinter } from '../lib/live';
 import { ALERT_LIMITS, lastCloseDetails, lineAlerts, manualCloseOf, sensorCells, serverNowAfterAbsence, serverNowOf, type LineAlert, type SensorCell } from '../lib/line-alerts';
 import { applicatorBox, applicatorStep, newApplicatorMemory, type ApplicatorBox } from '../lib/applicator-check';
-import { RESEND_BUTTON, RESEND_DONE, resendConfirmText, resendOffer } from '../lib/label-resend';
+import { RESEND_BUTTON, RESEND_CLOSED, RESEND_DONE, resendConfirmText, resendOffer } from '../lib/label-resend';
 
 type Resp = { state: State; version: number; role?: Role; error?: string; duplicate?: boolean; devicesEnabled?: boolean; appVersion?: string };
 // noRead: dopo un ritorno sulla pagina nessuna lettura nuova da START_WARNING_GRACE_MS: il ponte conta come muto.
@@ -507,7 +507,12 @@ function RunView({ state, sessionId, busy, can, send, now, serverNow, liveData, 
   const seenJob = liveData.live?.printer?.lastJob;
   const resendKey = resend ? JSON.stringify([resend.lastJobId, seenJob?.result ?? null, seenJob?.at ?? null, seenJob?.message ?? null, resend.uncertain]) : null;
   const [resendAsk, setResendAsk] = useState<string | null>(null);
+  const [resendClosedAt, setResendClosedAt] = useState<number | null>(null);
+  // Chiusura automatica durante il disegno (non con un effetto): la conferma non si riapre mai da sola, nemmeno se torna
+  // la stessa offerta; una riga dice per qualche secondo perché è sparita.
+  if (resendAsk !== null && resendAsk !== resendKey) { setResendAsk(null); setResendClosedAt(now); }
   const resendAsking = resendKey !== null && resendAsk === resendKey;
+  const resendClosedNote = resendClosedAt !== null && now - resendClosedAt < 10_000 && !resendAsking;
   async function resendLabel() {
     if (!resend || !resendAsking) return;
     const lastJobId = resend.lastJobId;
@@ -541,10 +546,11 @@ function RunView({ state, sessionId, busy, can, send, now, serverNow, liveData, 
       <div><span className="ipad-code">Codice {s.productCode}</span><h1>{s.productName}</h1></div>
       <dl className="ipad-facts"><div><dt>Lotto</dt><dd>{s.lotCode}</dd></div><div><dt>Scadenza</dt><dd>{itDate(s.expiry)}</dd></div><div><dt>IDENT.</dt><dd>{s.ident ?? '—'}</dd></div><div><dt>Operatore</dt><dd>{s.operator}</dd></div><div><dt>Avviata</dt><dd>{time(s.startedAt)}</dd></div></dl>
       {s.label && labelLine && <p className={'ipad-alert' + (labelLine.tone === 'bad' ? '' : ' ' + labelLine.tone)} role="status"><span>Etichetta {s.label.name}{s.label.folder ? ` (${s.label.folder})` : ''}: {labelLine.text}{s.label.status === 'avviso' ? ' Il modello ha un avviso per l’amministrazione.' : ''}</span></p>}
-      {resend && !resendAsking && <button className="ipad-btn" disabled={busy} onClick={() => setResendAsk(resendKey)}><RefreshCw size={20}/>{RESEND_BUTTON}</button>}
+      {resend && !resendAsking && <button className="ipad-btn" disabled={busy} onClick={() => { setResendAsk(resendKey); setResendClosedAt(null); }}><RefreshCw size={20}/>{RESEND_BUTTON}</button>}
+      {resendClosedNote && <p className="ipad-help" role="status">{RESEND_CLOSED}</p>}
       {resend && resendAsking && <div className="ipad-close ipad-resend" role="group" aria-label={RESEND_BUTTON}>
         {resendConfirmText(s, resend).split('\n\n').map((part, i) => <p key={i} className={i ? 'ipad-help' : undefined}>{part}</p>)}
-        <div className="ipad-row"><button className="ipad-btn" disabled={busy} onClick={() => setResendAsk(null)}>Annulla</button><button className="ipad-btn primary" disabled={busy} onClick={() => void resendLabel()}><RefreshCw size={20}/>Sì, rimanda</button></div>
+        <div className="ipad-row"><button className="ipad-btn" disabled={busy} autoFocus onClick={() => setResendAsk(null)}>Annulla</button><button className="ipad-btn primary" disabled={busy} onClick={() => void resendLabel()}><RefreshCw size={20}/>Sì, rimanda</button></div>
       </div>}
       {can('production.ident') && (editingIdent
         ? <div className="ipad-row"><label className="ipad-field grow"><span>Nuovo IDENT.</span><input value={newIdent} onChange={e => setNewIdent(e.target.value)} maxLength={8} placeholder={s.ident ?? 'Es. 63/1'} autoFocus/></label><button className="ipad-btn" disabled={busy} onClick={() => { setEditingIdent(false); setNewIdent(''); }}>Annulla</button><button className="ipad-btn primary" disabled={busy || !newIdent.trim() || newIdent.trim() === s.ident} onClick={() => void changeIdent()}><Check size={22}/>Salva IDENT.</button></div>

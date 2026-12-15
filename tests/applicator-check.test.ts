@@ -740,3 +740,22 @@ test('Prova 15: ogni riquadro visto da tutte le prove: il rimedio è sempre il P
     if (b.remedy === null) { assert.equal(b.title, NO_LABEL_OTHER, boxText(b)); assert.match(b.facts, / · Scadenza \d{2}\/\d{2}\/\d{4} · /, boxText(b)); }
   }
 });
+
+test('G3-3: un invio rimandato uscito si chiama «mandata di nuovo», anche se è la prima «inviata» della lavorazione', () => {
+  const resendOn: Step = [2, () => ({ type: 'settings.update', settings: { labelResend: true } })];
+  const resendAt = (s: number, n: number): Step => [s, sid => ({ type: 'production.labelResend', sessionId: sid, lastJobId: `${sid}:${n}` })];
+  const RESENT = (hm: string) => `Etichetta mandata di nuovo alla Zebra alle ${hm}: guarda se è uscita sull’applicatore.`;
+  for (const every of [1, 3]) {
+    // (a) :1 «inviata», :2 rimandata e «inviata» mentre il riquadro è visibile: «mandata di nuovo», non «aggiornata».
+    const a = makeLine({}, [resendOn, resendAt(30, 1)]);
+    assert.equal(a.job(`${a.sid}:2`)?.kind, 'rimanda');
+    const simA = simulate(a, { beats: ALIVE, outcomes: [{ s: 4, n: 1, result: 'inviata' }, { s: 34, n: 2, result: 'inviata' }] }, { open: 0, end: 400, every });
+    assert.deepEqual(simA.episodes[0].boxes.map(b => b.title), [FIRST('07:20'), RESENT('07:20')], `(a) ogni ${every} s`);
+    // (b) :1 con esito incerto (mai «inviata»), :2 rimandata e «inviata»: «mandata di nuovo», mai «Prima etichetta».
+    const b = makeLine({}, [resendOn, resendAt(30, 1)]);
+    const simB = simulate(b, { beats: ALIVE, outcomes: [{ s: 4, n: 1, result: 'incerta', message: 'ESITO INCERTO: risposta non riconosciuta' }, { s: 34, n: 2, result: 'inviata' }] }, { open: 0, end: 400, every });
+    const titles = simB.episodes.flatMap(e => e.boxes.map(x => x.title));
+    assert.ok(titles.includes(RESENT('07:20')), `(b) ogni ${every} s: ${JSON.stringify(titles)}`);
+    assert.ok(!titles.some(t => t.startsWith('Prima etichetta mandata')), `(b) ogni ${every} s: ${JSON.stringify(titles)}`);
+  }
+});

@@ -767,7 +767,7 @@ Pubblicazione solo dopo il primo giorno di produzione con d2c993d (mercoledì 09
 - **Permessi:** `production.labelResend` è anche del laboratorio; la casella solo dell'amministrazione.
 - **Prove:** `tests/label-resend.test.ts`, `tests/bridge-e2e.test.ts` (ponte 1.4.6 con la stampante finta), a video `tests/ui/linea-rimanda.mjs`.
 - **Configurazione:** la casella si salva subito, con uno stato suo (non blocca lo spegnimento della stampa automatica); non si usa durante un altro salvataggio né con modifiche non salvate, che restano.
-- **Limiti:** testi e criteri sono una proposta, da confermare con l'aggiunta del PC reparto. Non provato sulla Zebra vera. Con un ponte che ha perso l'esito dell'ultimo invio (per esempio dopo un riavvio) il pulsante non compare: resta la stampa da ZebraDesigner. Durante uno stop di G4 «Ultima etichetta» il rifiuto si aggiunge quando la #70 viene riallineata.
+- **Limiti:** testi e criteri sono una proposta, da confermare con l'aggiunta del PC reparto. Non provato sulla Zebra vera. Dopo un riavvio del ponte con un invio interrotto il pulsante compare solo quando il ponte ha ricontrollato la coda, con la conferma dell'esito incerto; con l'archivio del ponte cancellato o il ponte reinstallato non compare finché il ponte non registra un esito: resta la stampa da ZebraDesigner. Durante uno stop di G4 «Ultima etichetta» il rifiuto si aggiunge quando la #70 viene riallineata.
 
 ## Carichi: dall'ordine alla bolla (11/12/2026)
 

@@ -57,7 +57,8 @@ try {
   const button = page.getByRole('button', { name: 'Rimanda etichetta', exact: true });
   // Nessun dialogo del browser sulla Linea: la conferma è nella pagina.
   const dialogs = [];
-  page.on('dialog', d => { dialogs.push(d.message()); void d.dismiss(); });
+  const dismissAll = d => { dialogs.push(d.message()); void d.dismiss(); };
+  page.on('dialog', dismissAll);
   const ask = page.getByRole('group', { name: 'Rimanda etichetta' });
   const yes = ask.getByRole('button', { name: 'Sì, rimanda', exact: true });
   const ink = loc => loc.evaluate(el => { const st = getComputedStyle(el); return { color: st.color, weight: st.fontWeight }; });
@@ -109,12 +110,17 @@ try {
   assert.equal((await active()).label.jobs.length, 1, 'conferma annullata: nessun invio nuovo');
   // Conferma aperta e il ponte cambia esito (rifiutata, il ponte riprova): la conferma si chiude da sola.
   await button.click(); await ask.waitFor({ timeout: 5_000 });
+  assert.equal(await ask.getByRole('button', { name: 'Annulla', exact: true }).evaluate(b => b === document.activeElement), true, 'conferma aperta: il fuoco va su «Annulla»');
+  const sentJob = printer.lastJob;
   printer = { lastJob: { id: job1.id, at: iso(Date.now()), result: 'errore', message: 'RIFIUTATA: coda occupata', lotText: run.label.lotText, ident: '79/1' } };
   await ask.waitFor({ state: 'detached', timeout: 15_000 });
   assert.equal(await button.count(), 0, 'il ponte riprova: niente pulsante né conferma');
-  printer = { lastJob: { id: job1.id, at: iso(Date.now()), result: 'inviata', message: null, lotText: run.label.lotText, ident: '79/1' } };
+  assert.equal(await page.locator('p[role=status]', { hasText: 'Conferma chiusa: il ponte ha cambiato esito. Guarda la riga dell’etichetta.' }).count(), 1, 'riga che dice perché la conferma è sparita');
+  // Torna ESATTAMENTE lo stesso esito di prima (stesso oggetto, stessa ora): la conferma non si riapre da sola.
+  printer = { lastJob: sentJob };
   await button.waitFor({ timeout: 15_000 });
-  assert.equal(await ask.count(), 0, 'tornato «inviata»: solo il pulsante, la conferma non si riapre da sola');
+  await nextRead();
+  assert.equal(await ask.count(), 0, 'tornato lo stesso «inviata»: solo il pulsante, la conferma non si riapre da sola');
   await button.click(); await ask.waitFor({ timeout: 5_000 });
   await yes.click();
   await page.locator('.ipad-toast', { hasText: 'Etichetta rimandata al ponte' }).waitFor({ timeout: 10_000 });
@@ -173,7 +179,20 @@ try {
   await producer.fill('');
   await box.filter({ hasNotText: 'prima salva' }).waitFor({ timeout: 5_000 });
   assert.equal(await box.locator('input').isDisabled(), false, 'senza modifiche: casella usabile');
-  log('Configurazione: con modifiche non salvate la casella «Rimanda etichetta» non si usa e dice di salvare prima; le modifiche restano');
+  // Accensione e spegnimento dall'interfaccia: conferma del browser con il testo atteso, salvataggio sul server.
+  const onDialog = [];
+  const accept = d => { onDialog.push(d.message()); void d.accept(); };
+  page.off('dialog', dismissAll); page.on('dialog', accept);
+  await box.locator('input').click();
+  await page.waitForFunction(async b => (await (await fetch(b + '/api/workspace')).json()).state.settings?.labelResend === true, base, { timeout: 10_000 });
+  await box.locator('input:checked').waitFor({ timeout: 10_000 });
+  assert.match(onDialog[0] ?? '', /^Accendere il pulsante «Rimanda etichetta» sulla Linea\?\n\nSolo dopo la prova con Teo a linea ferma\..*mai mentre lo aspetta, lo riprova o lo sta mandando\.$/s, 'conferma di accensione');
+  await box.locator('input').click();
+  await page.waitForFunction(async b => (await (await fetch(b + '/api/workspace')).json()).state.settings?.labelResend === undefined, base, { timeout: 10_000 });
+  assert.equal(onDialog.length, 1, 'lo spegnimento non chiede conferma');
+  await box.locator('input:not(:checked)').waitFor({ timeout: 10_000 });
+  page.off('dialog', accept); page.on('dialog', dismissAll);
+  log('Configurazione: con modifiche non salvate la casella «Rimanda etichetta» non si usa e dice di salvare prima; le modifiche restano. Senza modifiche: accesa dall’interfaccia con la conferma, salvata sul server, spenta');
   assert.deepEqual(dialogs, [], 'nessun dialogo del browser');
   assert.deepEqual(errors, [], 'nessun errore nella pagina');
   ok = true;

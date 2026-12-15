@@ -8,8 +8,8 @@
  *   non lo sta mandando, alla prima lettura dopo la scadenza il ponte registra «scaduta» e il pulsante compare allora;
  * - mai con il ponte che non risponde, non in stampa automatica sul PC o con un'etichetta del ponte ferma nella coda;
  * - sì dopo «inviata», «scaduta» o un esito finale diverso (non stampata, tolta dalla coda, non riprova);
- * - sì con un esito incerto, «tolta dalla coda» o «forse stampata in ritardo», ma la conferma dice che l'ultima potrebbe
- *   essere già uscita e chiede prima di guardare l'applicatore.
+ * - sì con un esito incerto, un errore dopo l'invio (tolta dalla coda, coda bloccata, non raggiungibile) o «forse stampata
+ *   in ritardo», ma la conferma dice che l'ultima potrebbe essere già uscita e chiede prima di guardare l'applicatore.
  * Testi e criteri sono la proposta della #79, da confermare con l'aggiunta del PC reparto.
  */
 import { labelJobDue, type Session, type State } from './domain.ts';
@@ -28,7 +28,10 @@ export function resendOffer(state: State, session: Session, printer: LivePrinter
   if (!last || last.id !== due.id || refusedJob(last)) return null;
   if (labelRetrying(last, due, serverTime, printer.mode)) return null;
   const late = Boolean(printer.lateWarning?.at && Date.parse(printer.lateWarning.at) >= Date.parse(last.at ?? ''));
-  const maybeOut = last.result === 'incerta' || late || /forse stampata in ritardo|tolta dalla coda|ESITO INCERTO/.test(last.message ?? '');
+  // Ogni errore dopo l'invio (non riprovato e non «NON RIPROVA», che è prima dell'invio) può avere già dato i dati alla
+  // Zebra: «tolta dalla coda», CODA BLOCCATA, NON RAGGIUNGIBILE (G3-1). Anche questi chiedono la conferma più forte.
+  const sentError = last.result === 'errore' && !/^NON RIPROVA:/.test(last.message ?? '');
+  const maybeOut = last.result === 'incerta' || late || sentError || /forse stampata in ritardo|ESITO INCERTO/.test(last.message ?? '');
   return { lastJobId: due.id, uncertain: maybeOut };
 }
 
@@ -49,3 +52,5 @@ export function resentJob(session: Session, id: string): boolean {
 
 export const RESEND_BUTTON = 'Rimanda etichetta';
 export const RESEND_DONE = 'Etichetta rimandata al ponte';
+/** Conferma chiusa da sola perché il ponte ha cambiato esito o l'invio è cambiato. */
+export const RESEND_CLOSED = 'Conferma chiusa: il ponte ha cambiato esito. Guarda la riga dell’etichetta.';

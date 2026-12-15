@@ -312,7 +312,7 @@ export function applicatorBox(memory: ApplicatorMemory, serverNow: number | null
     const lot = shown.lotText ?? s.label?.lotText ?? s.lotCode;
     const sentIdent = shown.ident ?? s.label?.jobs.find(j => j.id === shown.id)?.ident ?? ident;
     const resent = resentJob(s, shown.id);
-    return box('first', first.updated ? (resent ? T.resent(when) : T.updated(when)) : T.first(when), T.facts(lot, s.label?.expiryText ?? null, sentIdent), remedy(other), first.until);
+    return box('first', resent ? T.resent(when) : first.updated ? T.updated(when) : T.first(when), T.facts(lot, s.label?.expiryText ?? null, sentIdent), remedy(other), first.until);
   }
 
   // 3. Ritorno del ponte: d = lastSeenAt nuovo − lastSeenAt di prima, tutte e due ore del server.
