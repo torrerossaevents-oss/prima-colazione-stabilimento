@@ -406,6 +406,19 @@ test('correzione giro 1 (osservatore T3): numero con un anno diverso dalla data 
   const ref = order(s, a).ts!.ref; const year = TODAY.slice(0, 4); const other = String(Number(year) - 1);
   rejects(() => act(s, { type: 'ts.issue', entries: [{ ref, number: `31/${other}`, date: TODAY }], source: 'mano' }),
     `«31/${other}» ha l’anno ${other}, ma la data del documento è del ${year}: controlla numero e data.`);
+  // Giro 2: il controllo guarda il testo senza spazi; due cifre dell'anno prima o dopo sono l'anno, non una serie.
+  rejects(() => act(s, { type: 'ts.issue', entries: [{ ref, number: `31 / ${other}`, date: TODAY }], source: 'mano' }),
+    `«31 / ${other}» ha l’anno ${other}, ma la data del documento è del ${year}: controlla numero e data.`);
+  rejects(() => act(s, { type: 'ts.issue', entries: [{ ref, number: `31/ ${other}`, date: TODAY }], source: 'mano' }),
+    `«31/ ${other}» ha l’anno ${other}, ma la data del documento è del ${year}: controlla numero e data.`);
+  const yy = other.slice(2); const next = String(Number(year) + 1).slice(2);
+  for (const two of [yy, next]) rejects(() => act(s, { type: 'ts.issue', entries: [{ ref, number: `31/${two}`, date: TODAY }], source: 'mano' }),
+    `«31/${two}»: «${two}» sembra l’anno 20${two}, ma la data del documento è del ${year}: controlla numero e data.`);
+  // Non cambiano: «31 / AAAA» con l'anno giusto si salva come «31»; «31/A» e «31/<anno di adesso a due cifre>» restano serie.
+  const same = act(s, { type: 'ts.issue', entries: [{ ref, number: `31 / ${year}`, date: TODAY }], source: 'mano' });
+  assert.equal(order(same, a).documents.at(-1)!.doc!.number, '31');
+  assert.equal(order(act(s, { type: 'ts.issue', entries: [{ ref, number: `31/${year.slice(2)}`, date: TODAY }], source: 'mano' }), a).documents.at(-1)!.doc!.number, `31/${year.slice(2)}`);
+  assert.equal(order(act(s, { type: 'ts.issue', entries: [{ ref, number: '31/A', date: TODAY }], source: 'mano' }), a).documents.at(-1)!.doc!.number, '31/A');
   s = act(s, { type: 'ts.issue', entries: [{ ref, number: `31/${year}`, date: TODAY }], source: 'mano' });
   assert.equal(order(s, a).documents.at(-1)!.doc!.number, '31', 'con l’anno giusto il numero si salva senza «/AAAA»');
 });

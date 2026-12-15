@@ -127,8 +127,11 @@ test('correggi le pedane: dopo la partenza somme sull’uscita, prima sul pronto
   const built = fixAction('palletsfix', fields({ exit: 1, reason: 'Pedane ricontate al rientro (prova)', load: JSON.stringify({ pallets: res.pallets }) }), a, s);
   assert.ok('action' in built);
   assert.deepEqual(built.action, { type: 'order.palletsFix', orderId: a, n: 1, load: { pallets: res.pallets }, reason: 'Pedane ricontate al rientro (prova)' });
-  assert.equal(built.message, 'Pedane dell’uscita 1 corrette: da 2 a 3. Ricordati di correggere il documento in TeamSystem: DDT 812 del 11/12/2026.');
+  // Osservatore, giro 2: a video anche la frase delle EPAL e della «Rettifica EPAL», la stessa dello storico.
+  const epalText = ` EPAL registrate alla partenza: ${order(s, a).documents[0].load?.epalOut ?? 0}. Non cambiano da sole: se sono cambiate anche loro, usa «Rettifica EPAL» (Ordini > Altro).`;
+  assert.equal(built.message, `Pedane dell’uscita 1 corrette: da 2 a 3. Ricordati di correggere il documento in TeamSystem: DDT 812 del 11/12/2026.${epalText}`);
   const saved = check(act(s, built.action));
+  assert.ok(saved.audit.at(-1)!.detail.includes(epalText), 'la frase a video è quella dello storico');
   assert.equal(lastLoad(saved, a).v, 2);
   assert.ok((saved.tsFixes ?? []).some(f => f.kind === 'partito-diverso' && f.orderId === a));
   // Stesso numero di pedane: nessun promemoria.

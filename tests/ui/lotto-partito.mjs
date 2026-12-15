@@ -200,6 +200,8 @@ await dialog().getByLabel('Motivo della correzione').fill('Al rientro le pedane 
 before = sent.length;
 await saveButton('Salva le pedane').click();
 await page.getByText(`Pedane dell’uscita 1 corrette: da 2 a 3. Ricordati di correggere il documento in TeamSystem: ${doc812}.`).waitFor();
+// Giro 2 dell'osservatore: a video anche le EPAL registrate e la «Rettifica EPAL» (come nello storico).
+await page.getByText(/Pedane dell’uscita 1 corrette: da 2 a 3\..*EPAL registrate alla partenza: \d+\. Non cambiano da sole: se sono cambiate anche loro, usa «Rettifica EPAL» \(Ordini > Altro\)\./).first().waitFor();
 assert.equal(sent.length - before, 1); assert.equal(sent.at(-1).type, 'order.palletsFix');
 assert.equal((await lastLoad(A)).v, 4); assert.equal((await lastLoad(A)).pallets.length, 3);
 log('correggi le pedane: somme sbagliate = pulsante spento; giuste = un solo POST order.palletsFix, v4 con 3 pedane');
