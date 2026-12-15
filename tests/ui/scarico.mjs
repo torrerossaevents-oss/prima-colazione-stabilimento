@@ -58,7 +58,7 @@ await post({ type: 'ts.send', groups: [{ orderIds: [A], kind: 'DDT' }] });
 const B = await newOrder('8103', [['261205', 30]]);
 await post({ type: 'order.prepare', orderId: B });
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ args: ['--lang=it-IT'] }); // date dei campi nativi in italiano (15/12/2026)
 const page = await browser.newPage({ locale: 'it-IT', timezoneId: 'Europe/Rome', viewport: { width: 1440, height: 900 } });
 const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error' && !/409|Conflict/.test(m.text())) errors.push(m.text()); });
 const sent = []; page.on('request', r => { if (r.method() === 'POST' && r.url().endsWith('/api/workspace')) sent.push(r.postDataJSON()?.action); });

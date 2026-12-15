@@ -39,7 +39,7 @@ s = await stateOf();
 const customer = s.customers[0];
 await post({ type: 'order.create', order: { customerId: customer.id, delivery: 'ritira', date: '2026-12-12', lines: [{ productId: p1.id, quantity: 54 }, { productId: p2.id, quantity: 12 }] } });
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ args: ['--lang=it-IT'] }); // date dei campi nativi in italiano (15/12/2026)
 const page = await browser.newPage({ locale: 'it-IT', timezoneId: 'Europe/Rome', viewport: { width: 1440, height: 900 } });
 const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
 

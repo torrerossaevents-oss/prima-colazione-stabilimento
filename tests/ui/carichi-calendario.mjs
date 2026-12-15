@@ -61,7 +61,7 @@ await post({ type: 'order.prepare', orderId: gone });
 await partiConDocumento({ post, state: stateOf, orderId: gone, number: '901', date: romeToday, vehicleId: s.vehicles[0].id });
 await post({ type: 'order.prepare', orderId: s.orders[1].id });
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ args: ['--lang=it-IT'] }); // date dei campi nativi in italiano (15/12/2026)
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: 'it-IT' });
 const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
 const posts = []; page.on('request', r => { if (r.method() === 'POST' && r.url().includes('/api/workspace')) posts.push(r.postDataJSON()?.action?.type); });

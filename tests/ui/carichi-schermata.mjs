@@ -60,7 +60,7 @@ const van1 = s.vehicles[0].id; const van2 = s.vehicles[1].id;
 await post({ type: 'load.plan', day: romeToday, entries: [{ orderId: id('9101'), vehicleId: van1, stop: 1 }, { orderId: id('9102'), vehicleId: van1, stop: 2 }, { orderId: id('9103'), vehicleId: van1, stop: 3 }] });
 await post({ type: 'order.prepare', orderId: id('9102') });
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ args: ['--lang=it-IT'] }); // date dei campi nativi in italiano (15/12/2026)
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: 'it-IT' });
 const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
 const posts = []; page.on('request', r => { if (r.method() === 'POST' && r.url().includes('/api/workspace')) posts.push(r.postDataJSON()?.action); });

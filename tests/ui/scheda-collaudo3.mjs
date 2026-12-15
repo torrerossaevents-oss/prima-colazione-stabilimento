@@ -23,7 +23,7 @@ const year = romeToday.slice(0, 4);
 const KEY = 'prima-colazione-prova-v1';
 const WRONG = 'Il numero di prima non è di questo ordine (era sbagliato o è di un’altra uscita)';
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ args: ['--lang=it-IT'] }); // date dei campi nativi in italiano (15/12/2026)
 const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'it-IT' });
 const page = await context.newPage();
 const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });

@@ -65,7 +65,7 @@ const G = await newOrder('8102', [['261204', 10]]);
 await departed(G, '813', { pallets: 1 });
 const doc812 = (await stateOf()).orders.find(o => o.id === A).documents[0].reference;
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ args: ['--lang=it-IT'] }); // date dei campi nativi in italiano (15/12/2026)
 const page = await browser.newPage({ locale: 'it-IT', timezoneId: 'Europe/Rome', viewport: { width: 1440, height: 900 } });
 const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error' && !/409|Conflict/.test(m.text())) errors.push(m.text()); });
 const sent = []; page.on('request', r => { if (r.method() === 'POST' && r.url().endsWith('/api/workspace')) sent.push(r.postDataJSON()?.action); });

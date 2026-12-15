@@ -125,7 +125,7 @@ const setFont = (pg, family) => pg.evaluate(f => {
   el.textContent = f ? `.pick-print, .pick-print * { font-family: ${f} !important; }` : '';
 }, family);
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ args: ['--lang=it-IT'] }); // date dei campi nativi in italiano (15/12/2026)
 let page = await browser.newPage({ locale: 'it-IT', timezoneId: 'Europe/Rome', viewport: { width: 1280, height: 900 } });
 await page.goto(base + '/#orders'); await page.getByText(`Cliente ${BIG} righe PROVA`).first().waitFor();
 await page.evaluate(() => { window.print = () => {}; });

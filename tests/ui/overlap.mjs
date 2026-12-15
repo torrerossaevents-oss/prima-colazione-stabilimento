@@ -9,7 +9,7 @@ import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)('playwright');
 const base = process.argv[2] || 'http://localhost:5173';
 const widths = (process.argv[3] || '390,820,1024,1280,1440').split(',').map(Number);
-const browser = await chromium.launch();
+const browser = await chromium.launch({ args: ['--lang=it-IT'] }); // date dei campi nativi in italiano (15/12/2026)
 let problems = 0;
 for (const width of widths) {
   const page = await browser.newPage({ locale: 'it-IT', timezoneId: 'Europe/Rome', viewport: { width, height: 900 } });

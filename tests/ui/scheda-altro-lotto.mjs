@@ -24,7 +24,7 @@ const dayAfter = (d => { const x = new Date(d + 'T12:00:00Z'); x.setUTCDate(x.ge
 const dmy = d => d.split('-').reverse().join('/');
 const KEY = 'prima-colazione-prova-v1';
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ args: ['--lang=it-IT'] }); // date dei campi nativi in italiano (15/12/2026)
 const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'it-IT' });
 const page = await context.newPage();
 const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });

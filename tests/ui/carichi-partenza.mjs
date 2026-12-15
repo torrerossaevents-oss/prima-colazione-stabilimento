@@ -56,7 +56,7 @@ const o2 = await newOrder('8102', 20); await post({ type: 'order.prepare', order
 const o3 = await newOrder('8103', 15); await post({ type: 'order.prepare', orderId: o3 });
 await post({ type: 'epal.adjust', customerId: cust('8101').id, delta: 4, kind: 'iniziale', reason: 'Foglio firmato (prova)', responsible: 'Ufficio PROVA' });
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ args: ['--lang=it-IT'] }); // date dei campi nativi in italiano (15/12/2026)
 const page = await browser.newPage({ locale: 'it-IT', timezoneId: 'Europe/Rome', viewport: { width: 1440, height: 900 } });
 const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
 const posts = []; page.on('request', r => { if (r.method() === 'POST' && r.url().includes('/api/workspace')) posts.push(r.postDataJSON()?.action?.type); });

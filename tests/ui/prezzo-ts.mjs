@@ -72,7 +72,7 @@ const C = s.orders.at(-1);
 assert.equal(C.prices?.[px.id]?.check, true, 'C: listino del cliente da controllare');
 await post({ type: 'order.prepare', orderId: C.id });
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ args: ['--lang=it-IT'] }); // date dei campi nativi in italiano (15/12/2026)
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'it-IT' });
 await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base });
 const page = await context.newPage();

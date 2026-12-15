@@ -58,7 +58,7 @@ await post({ type: 'load.plan', day: romeToday, entries: [{ orderId: mOrder.id, 
 await post({ type: 'order.prepare', orderId: mOrder.id, pallets: 2 });
 await post({ type: 'order.prepare', orderId: fOrder.id, pallets: 1 });
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ args: ['--lang=it-IT'] }); // date dei campi nativi in italiano (15/12/2026)
 const context = await browser.newContext({ locale: 'it-IT', timezoneId: 'Europe/Rome', viewport: { width: 1440, height: 900 }, acceptDownloads: true });
 await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base });
 const page = await context.newPage();

@@ -65,7 +65,7 @@ await post({ type: 'order.docFix', orderId: X, n: 1, doc: { kind: 'DDT', number:
 await post({ type: 'order.prepare', orderId: Y });
 log('dati PROVA scritti sul server di prova');
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ args: ['--lang=it-IT'] }); // date dei campi nativi in italiano (15/12/2026)
 const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'it-IT' });
 const page = await context.newPage();
 const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error' && !/status of 4\d\d/.test(m.text())) errors.push(m.text()); });
