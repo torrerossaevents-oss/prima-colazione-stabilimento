@@ -6,6 +6,9 @@
  * - Invio prende la voce evidenziata (la prima è la migliore): la pistola lettore, che scrive come una tastiera e poi
  *   manda Invio, sceglie subito l'articolo dell'EAN o il lotto letto. Con l'elenco chiuso e una voce scelta, Invio
  *   passa al modulo (per esempio «Cerca»).
+ * - Dopo una scelta il testo del campo resta selezionato: la lettura successiva della pistola (o quello che si scrive)
+ *   lo sostituisce invece di aggiungersi in coda (collaudo del 15/12/2026). Se invece si accorcia il testo della voce,
+ *   il «·» non conta e la voce si trova ancora (lib/item-search.ts).
  * - Campo vuoto o freccia: tutti gli articoli. Nessun risultato: «Nessun articolo con «…»».
  * Non cambia dati: dice solo al chiamante cosa è stato scelto (onPick).
  */
@@ -43,10 +46,13 @@ export default function ItemCombo({ label, products, lots, value, onPick, onText
   const [open, setOpen] = useState(false);
   const [all, setAll] = useState(false);
   const [active, setActive] = useState(0);
+  const [picked, setPicked] = useState(0);
   const blurTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(blurTimer.current), []);
   // Scelta arrivata da fuori (per esempio un lotto scelto): il campo mostra l'articolo.
   useEffect(() => { if (chosenText) setQuery(chosenText); }, [chosenText]);
+  // Dopo ogni scelta, con il testo già aggiornato: tutto selezionato, se il campo ha ancora il cursore.
+  useEffect(() => { if (picked && document.activeElement === input.current) input.current?.select(); }, [picked]);
   const filter = all || (chosen && query === chosenText) ? '' : query;
   const found = useMemo(() => searchItems({ products, lots }, filter), [products, lots, filter]);
   const options: Option[] = [...(!filter.trim() && emptyOption ? [{ key: 'empty', empty: true as const }] : []), ...found.hits.map(h => ({ key: h.key, hit: h }))];
@@ -54,7 +60,7 @@ export default function ItemCombo({ label, products, lots, value, onPick, onText
   useEffect(() => { if (open) document.getElementById(`${uid}-opt-${activeIndex}`)?.scrollIntoView({ block: 'nearest' }); }, [open, activeIndex, uid]);
   const select = (o: Option | undefined) => {
     if (!o) return;
-    setOpen(false); setAll(false); onText?.('');
+    setOpen(false); setAll(false); onText?.(''); setPicked(n => n + 1);
     if (o.empty || !o.hit) { setQuery(''); onPick({ productId: '' }); return; }
     const h = o.hit;
     setQuery(`${h.product.code} · ${h.product.name}`);

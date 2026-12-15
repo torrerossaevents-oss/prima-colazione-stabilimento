@@ -1,8 +1,10 @@
 /**
  * Ricerca scrivendo di articoli e lotti (richiesta di Teo del 15/12/2026: «quando ricerco un prodotto o un lotto posso
  * inserirlo tramite codice o descrizione invece di stare solo a scegliere»). Funzione pura, la usa components/item-combo.tsx.
- * - Si scrive il codice articolo, parte della descrizione (più parole in qualsiasi ordine, maiuscole e accenti non
- *   contano), l'EAN o il codice del lotto (anche «L 261204»).
+ * - Si scrive il codice articolo, parte della descrizione (più parole in qualsiasi ordine, maiuscole, accenti e
+ *   punteggiatura non contano), l'EAN o il codice del lotto (anche «L 261204»). La punteggiatura vale come uno spazio:
+ *   il testo di una voce scelta e poi accorciato («K8171 · Ciambella PROVA glass») trova ancora la voce. Nel codice
+ *   articolo trattini, punti e barre non contano: «a12» trova «A-12» (collaudo del 15/12/2026).
  * - Ordine: grado 0 = codice esatto, EAN esatto o lotto esatto; grado 1 = inizio del codice articolo o del lotto;
  *   grado 2 = tutte le parole nel codice, nella descrizione o nell'EAN. A parità: prima gli articoli, poi per codice.
  * - I lotti compaiono solo con il codice del lotto (esatto o inizio), uno per articolo, con la scadenza più vicina.
@@ -20,9 +22,13 @@ export type ItemHit<P extends ProductLike = ProductLike, L extends LotLike = Lot
   | { kind: 'product'; key: string; rank: number; product: P }
   | { kind: 'lot'; key: string; rank: number; product: P; lot: L };
 
-/** Minuscole, senza accenti, spazi semplici. */
+/**
+ * Minuscole, senza accenti, spazi semplici. Punteggiatura: dentro una parola sparisce («A-12» → «a12», «1/2» → «12»),
+ * fra le parole vale come uno spazio («K8171 · Ciambella» → «k8171 ciambella», «crema,» → «crema»).
+ */
 export function foldSearchText(raw: string): string {
-  return raw.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+  return raw.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+    .replace(/(?<=[\p{L}\p{N}])[^\p{L}\p{N}\s]+(?=[\p{L}\p{N}])/gu, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 }
 
 /** Codice del lotto come lo scrive l'etichetta o la pistola: senza spazi, senza la «L» davanti ai numeri. */
@@ -51,7 +57,7 @@ export function searchItems<P extends ProductLike, L extends LotLike>(
   const compact = q.replace(/ /g, '');
   const hits: ItemHit<P, L>[] = [];
   for (const p of source.products) {
-    const code = foldSearchText(p.code); const ean = foldSearchText(p.ean ?? '');
+    const code = foldSearchText(p.code).replace(/ /g, ''); const ean = foldSearchText(p.ean ?? '').replace(/ /g, '');
     const rank = code === compact || (ean && ean === compact) ? 0 : code.startsWith(compact) ? 1
       : words.every(w => `${code} ${foldSearchText(p.name)} ${ean}`.includes(w)) ? 2 : -1;
     if (rank >= 0) hits.push({ kind: 'product', key: 'p:' + p.id, rank, product: p });

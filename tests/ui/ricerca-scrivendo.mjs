@@ -5,7 +5,9 @@
  * Va anche su un archivio non vuoto: aggiunge articoli con codici nuovi. Controlla nel richiamo (campo «Articolo»):
  * parte della descrizione in disordine, senza maiuscole e accenti, scelta con il clic e con frecce + Invio, risultato;
  * codice del lotto («L …») che sceglie articolo e lotto; «Nessun articolo o lotto con …»; testo non scelto → messaggio;
- * EAN scritto come una pistola (tasti veloci + Invio); freccia = tutti gli articoli; 390 px a tocco: voci di almeno
+ * EAN scritto come una pistola (tasti veloci + Invio) e seconda lettura subito dopo (sostituisce la prima); voce scelta
+ * accorciata di 3 lettere (il «·» non conta); freccia = tutti gli articoli; «Giacenze e lotti» senza accenti e con
+ * l'EAN; 390 px a tocco: voci di almeno
  * 44 px, testo nero peso 400, nessuno scorrimento orizzontale; nessuna POST dalla pagina. Non fa parte di npm test.
  */
 import { createRequire } from 'node:module';
@@ -34,10 +36,11 @@ const ean13 = d12 => d12 + (10 - [...d12].reduce((s, c, i) => s + Number(c) * (i
 const S = String(Date.now()).slice(-4);
 const [cA, cB, cC] = ['1', '2', '3'].map(n => `R${S}${n}`);
 const ean = ean13(`80${S}000001`);
+const eanC = ean13(`80${S}000003`);
 const lotCode = `29${S}`;
 let s = await post({ type: 'product.add', product: { code: cA, name: 'Biscotto PROVA alla crème di nocciola', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0, ean } });
 s = await post({ type: 'product.add', product: { code: cB, name: 'Crostata PROVA albicocca', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
-s = await post({ type: 'product.add', product: { code: cC, name: 'Biscotto PROVA al cacao', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
+s = await post({ type: 'product.add', product: { code: cC, name: 'Biscotto PROVA al cacao', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0, ean: eanC } });
 const pA = s.products.find(p => p.code === cA);
 s = await post({ type: 'lot.receive', lot: { productId: pA.id, code: lotCode, expiry: '2027-12-04', area: 'Cella PROVA', quantity: 30 } });
 const versionAfterSeed = version;
@@ -121,6 +124,23 @@ assert.equal(await box().inputValue(), `${cA} · Biscotto PROVA alla crème di n
 await dialog().getByText(`Cerchi le uscite di ${cA}`, { exact: false }).waitFor();
 log('EAN come una pistola (tasti veloci + Invio): articolo scelto subito');
 
+// Collaudo del 15/12: seconda lettura subito dopo, senza toccare niente. Il testo scelto è selezionato e viene sostituito.
+assert.deepEqual(await box().evaluate(el => [el.selectionStart, el.selectionEnd, el.value.length]), [0, `${cA} · Biscotto PROVA alla crème di nocciola`.length, `${cA} · Biscotto PROVA alla crème di nocciola`.length], 'testo scelto tutto selezionato');
+await page.keyboard.type(eanC, { delay: 4 }); await page.keyboard.press('Enter');
+assert.equal(await box().inputValue(), `${cC} · Biscotto PROVA al cacao`, 'seconda lettura: sostituisce la prima');
+await dialog().getByText(`Cerchi le uscite di ${cC}`, { exact: false }).waitFor();
+log('seconda lettura della pistola subito dopo: sostituisce la prima (nessun «…cacao8…» in coda)');
+
+// Collaudo del 15/12: voce scelta, poi 3 lettere cancellate in fondo: la voce si trova ancora (il «·» non conta).
+await box().press('End');
+for (let i = 0; i < 3; i++) await box().press('Backspace');
+assert.equal(await box().inputValue(), `${cC} · Biscotto PROVA al ca`);
+await options().first().waitFor();
+assert.deepEqual(await texts(), [`${cC} Biscotto PROVA al cacao`], 'voce accorciata ritrovata');
+await box().press('Enter');
+assert.equal(await box().inputValue(), `${cC} · Biscotto PROVA al cacao`);
+log('voce scelta accorciata di 3 lettere: si trova ancora e si riprende con Invio');
+
 // Freccia: tutti gli articoli, con «Tutti gli articoli» in testa.
 await dialog().getByRole('button', { name: 'Mostra tutti gli articoli' }).click();
 await options().nth(3).waitFor();
@@ -130,6 +150,22 @@ for (const c of [cA, cB, cC]) assert.ok(allTexts.some(t => t.startsWith(c + ' ')
 await options().first().click();
 assert.equal(await box().inputValue(), '');
 log(`freccia: elenco completo (${allTexts.length - 1} articoli) e «Tutti gli articoli» toglie la scelta`);
+
+// «Giacenze e lotti»: accenti, maiuscole e punteggiatura non contano; si trova anche con l'EAN.
+await page.close();
+page = await browser.newPage({ locale: 'it-IT', timezoneId: 'Europe/Rome', viewport: { width: 1440, height: 900 } });
+page.on('pageerror', e => errors.push(e.message)); page.on('request', r => { if (r.method() === 'POST') posts.push(r.url()); });
+await page.goto(base + '/#inventory'); await page.getByText('Archivio connesso').first().waitFor({ state: 'attached' });
+await page.getByRole('tab', { name: /Giacenze e lotti/ }).click();
+const stock = page.getByRole('textbox', { name: 'Cerca in magazzino' });
+for (const q of [`CREME, nocciola ${lotCode}`, ean]) {
+  await stock.fill(q);
+  await page.getByText('Biscotto PROVA alla crème di nocciola', { exact: false }).first().waitFor();
+  assert.equal(await page.getByText('Nessun risultato').count(), 0, `giacenze: «${q}»`);
+}
+await stock.fill(`crème zzz ${lotCode}`);
+await page.getByText('Nessun risultato').waitFor();
+log('Giacenze e lotti: «CREME, nocciola …» e l’EAN trovano il lotto; una parola che non c’è no');
 await page.close();
 
 // 2. Telefono 390 × 844 a tocco.

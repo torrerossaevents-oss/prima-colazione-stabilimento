@@ -90,3 +90,21 @@ test('prova a caso con seme fisso: ogni risultato contiene la ricerca e l’ordi
     if (pick < 0.5 || pick >= 0.75) assert.ok(r.hits.some(h => h.kind === 'product' && h.product.id === src.id), `manca ${src.code} per «${q}»`);
   }
 });
+
+test('punteggiatura: il testo di una voce scelta e poi accorciato trova ancora la voce («·» non conta)', () => {
+  const k = [P('k1', 'K8171', 'Ciambella PROVA glassata', '8181700000025'), P('k2', 'K8172', 'Ciambella PROVA vuota')];
+  // Collaudo del 15/12: scelgo K8171 e cancello 3 lettere in fondo.
+  assert.deepEqual(keys(searchItems({ products: k }, 'K8171 · Ciambella PROVA glass').hits), ['K8171']);
+  assert.deepEqual(keys(searchItems({ products: k }, 'ciambella, prova; glassata!').hits), ['K8171']);
+  // Solo punteggiatura = campo vuoto.
+  assert.equal(searchItems({ products: k }, ' · ').hits.length, 2);
+});
+
+test('codici con trattini, punti e barre: «a12» trova «A-12», anche esatto', () => {
+  const k = [P('a1', 'A-12', 'Torta PROVA'), P('a2', 'A.120', 'Torta PROVA grande'), P('a3', 'B/7', 'Plumcake PROVA')];
+  assert.deepEqual(keys(searchItems({ products: k }, 'a12').hits), ['A-12', 'A.120']);
+  assert.equal(searchItems({ products: k }, 'a12').hits[0].rank, 0);
+  assert.deepEqual(keys(searchItems({ products: k }, 'A-12').hits), ['A-12', 'A.120']);
+  assert.deepEqual(keys(searchItems({ products: k }, 'b7').hits), ['B/7']);
+  assert.deepEqual(keys(searchItems({ products: k }, 'b 7').hits), ['B/7']);
+});
