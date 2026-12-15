@@ -1,8 +1,8 @@
 /**
  * Carichi 7/9 (11/12/2026), partenza dopo il documento emesso, on a LOCAL preview with an EMPTY test database. Only PROVA data.
- * - pronto senza documento: la scheda dice «Da passare a TeamSystem» e non offre la partenza; la finestra (dalla coda della
- *   panoramica) dice «Manca il documento di TeamSystem» senza il pulsante «Registra la partenza»;
- * - documento a mano dall'amministrazione (scheda › Altro, o dalla finestra), poi la partenza con un clic: documento in sola
+ * - pronto senza documento: la scheda dice «Da passare a TeamSystem» e non offre la partenza; la coda della panoramica
+ *   propone «Apri la scheda TeamSystem» (passo 4 di 6), mai la partenza;
+ * - documento a mano dall'amministrazione (scheda › Altro), poi la partenza con un clic: documento in sola
  *   lettura, pedane ed EPAL già scritti, mezzo con ATP; ATP scaduto rifiutato dal server con i dati conservati;
  * - numero già usato da un altro cliente: rifiutato con il testo del server, il numero scritto resta;
  * - pronto cambiato dopo l'emissione: «Da rifare in TeamSystem» e finestra bloccata;
@@ -89,22 +89,23 @@ async function typography(scope, where) {
   assert.equal(report.overflow, false, `${where}: niente scorrimento orizzontale`);
 }
 
-// 1. Pronto senza documento: niente partenza dalla scheda; la finestra dalla coda lo dice e non ha il pulsante.
+// 1. Pronto senza documento: niente partenza dalla scheda né dalla coda (percorso in 6 passi, 14/12/2026): la coda
+//    propone «Apri la scheda TeamSystem», con il passo «4 di 6».
 await page.goto(base + '/#orders');
 await card('Market PROVA Bianchi').locator('.oc-ts .chip', { hasText: 'Da passare a TeamSystem' }).waitFor();
 await card('Market PROVA Bianchi').getByText('In attesa del documento di TeamSystem').waitFor();
 assert.equal(await card('Market PROVA Bianchi').getByRole('button', { name: 'Registra la partenza' }).count(), 0, 'senza documento niente pulsante');
 await card('Market PROVA Bianchi').screenshot({ path: `${out}/scheda-senza-documento-1440.png` });
 await page.goto(base + '/#overview');
-await page.locator('.queue-item', { hasText: 'Market PROVA Bianchi' }).getByRole('button', { name: 'Registra partenza' }).click();
-await dialog().getByText('Manca il documento di TeamSystem').waitFor();
-assert.equal(await dialog().getByRole('button', { name: 'Registra la partenza' }).isVisible(), false, 'finestra senza «Registra la partenza»');
-assert.equal(await dialog().locator('input[name^="qty-"]').count(), 0, 'senza documento niente campi della merce');
-await page.locator('.modal').first().screenshot({ path: `${out}/finestra-senza-documento-1440.png` });
-log('pronto senza documento: scheda «Da passare a TeamSystem» senza partenza; finestra «Manca il documento di TeamSystem» senza pulsante');
+const queueMarket = page.locator('.queue-item', { hasText: 'Market PROVA Bianchi' });
+await queueMarket.getByRole('button', { name: 'Apri la scheda TeamSystem' }).waitFor();
+await queueMarket.getByText('Passo 4 di 6 · TeamSystem').waitFor();
+assert.equal(await queueMarket.getByRole('button', { name: /Registra (la )?partenza/ }).count(), 0, 'coda: senza documento niente partenza');
+log('pronto senza documento: scheda «Da passare a TeamSystem» senza partenza; la coda propone «Apri la scheda TeamSystem»');
 
-// 2. Documento a mano dalla finestra (amministrazione), poi la partenza con un clic.
-await dialog().getByRole('button', { name: 'Documento emesso in TeamSystem' }).click();
+// 2. Documento a mano (amministrazione, scheda › Altro), poi la partenza con un clic.
+await page.goto(base + '/#orders');
+await menu('Market PROVA Bianchi', 'Documento emesso in TeamSystem');
 await dialog().getByRole('heading', { name: 'Documento emesso in TeamSystem' }).waitFor();
 assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('name')), 'number', 'il cursore è sul numero');
 await dialog().getByLabel('Numero', { exact: true }).fill('128');
@@ -186,19 +187,21 @@ await dialog().getByRole('button', { name: 'Registra il documento' }).click(); a
 await card('Bar PROVA Rossi').locator('.oc-ts .chip.teal', { hasText: /DDT 129 del \d\d\/\d\d\/\d{4} emesso/ }).waitFor();
 log('numero doppio di un altro cliente rifiutato con il testo del server, numero conservato; 129 registrato');
 
-// 4. Pronto cambiato dopo l'emissione: «Da rifare in TeamSystem», finestra bloccata con il testo del server.
+// 4. Pronto cambiato dopo l'emissione: «Da rifare in TeamSystem», niente partenza; dalla coda si riconferma il numero.
 await post({ type: 'order.unprepare', orderId: o2, reason: 'Pedana rifatta (prova)' });
 await post({ type: 'order.prepare', orderId: o2, lines: [{ lotId: lot('261204'), quantity: 15, reason: 'mancano' }] });
 await page.goto(base + '/#orders');
 await card('Bar PROVA Rossi').locator('.oc-ts .chip.amber', { hasText: 'Da rifare in TeamSystem' }).waitFor();
 assert.equal(await card('Bar PROVA Rossi').getByRole('button', { name: 'Registra la partenza' }).count(), 0);
 await page.goto(base + '/#overview');
-await page.locator('.queue-item', { hasText: 'Bar PROVA Rossi' }).getByRole('button', { name: 'Registra partenza' }).click();
-await dialog().getByText('Il pronto è cambiato dopo l’emissione del DDT 129').waitFor();
-assert.equal(await dialog().getByRole('button', { name: 'Registra la partenza' }).isVisible(), false);
+// Dalla coda (passo «Numero»): la finestra del numero ricorda il DDT già registrato, nessuna partenza.
+await page.locator('.queue-item', { hasText: 'Bar PROVA Rossi' }).getByRole('button', { name: 'Salva il numero' }).click();
+await dialog().getByRole('heading', { name: 'Documento emesso in TeamSystem' }).waitFor();
+await dialog().getByText(`Già registrato: DDT 129 del ${todayIt}.`, { exact: false }).waitFor();
+assert.equal(await dialog().getByRole('button', { name: 'Registra la partenza' }).count(), 0);
 await page.locator('.modal').first().screenshot({ path: `${out}/pronto-cambiato-1440.png` });
 await page.keyboard.press('Escape'); await dialog().waitFor({ state: 'detached' });
-log('pronto cambiato dopo l’emissione: «Da rifare in TeamSystem» e finestra bloccata');
+log('pronto cambiato dopo l’emissione: «Da rifare in TeamSystem», niente partenza; la coda porta a «Salva il numero» con il DDT 129 già scritto');
 
 // 5. Lotto preso diverso sul pronto (ritiro), dal menu «Altro».
 await page.goto(base + '/#orders');
@@ -239,7 +242,8 @@ for (const [name, viewport] of Object.entries(sizes)) {
   await typography('.modal', `finestra della partenza ${name}`);
   if (name === 'telefono') { await page.screenshot({ path: `${out}/partenza-390.png` }); await page.locator('.modal').first().screenshot({ path: `${out}/partenza-390-intera.png` }); }
   await page.keyboard.press('Escape'); await dialog().waitFor({ state: 'detached' });
-  await menu('Bar PROVA Rossi', 'Documento emesso in TeamSystem');
+  // Pronto cambiato dopo il DDT 129: il numero si conferma dal pulsante principale «Salva il numero» (non più in «Altro»).
+  await card('Bar PROVA Rossi').getByRole('button', { name: 'Salva il numero' }).click(); await dialog().waitFor();
   await typography('.modal', `documento a mano ${name}`);
   if (name === 'telefono') await page.screenshot({ path: `${out}/documento-a-mano-390.png` });
   await page.keyboard.press('Escape'); await dialog().waitFor({ state: 'detached' });
@@ -247,7 +251,7 @@ for (const [name, viewport] of Object.entries(sizes)) {
 log('tipografia (nero, peso 400), campi di almeno 38 px e niente scorrimento orizzontale a 390, 820 e 1440 px');
 
 // 8. «Correggi un’uscita» su un pronto senza documento con un'uscita già partita: la finestra parte dalla correzione
-// dell'ultima uscita (non dal blocco «Manca il documento»); dalla coda della panoramica resta la nuova uscita, bloccata.
+// dell'ultima uscita (non dal blocco «Manca il documento»); «Nuova uscita» resta bloccata e la coda propone la scheda TeamSystem.
 await post({ type: 'customer.add', customer: { code: '8104', name: 'Gelateria PROVA Neri', delivery: 'ritira', addresses: [] } });
 s = await stateOf();
 await post({ type: 'order.create', order: { customerId: cust('8104').id, delivery: 'ritira', lines: [{ lotId: lot('261205'), quantity: 20 }] } });
@@ -273,11 +277,10 @@ await dialog().getByText('Manca il documento di TeamSystem').waitFor();
 assert.equal(await dialog().getByRole('button', { name: 'Registra la partenza' }).isVisible(), false, 'nuova uscita senza documento: niente pulsante');
 await page.keyboard.press('Escape'); await dialog().waitFor({ state: 'detached' });
 await page.goto(base + '/#overview');
-await page.locator('.queue-item', { hasText: 'Gelateria PROVA Neri' }).getByRole('button', { name: 'Registra partenza' }).click();
-assert.equal(await dialog().locator('select[name="exit"]').inputValue(), 'nuova', 'dalla coda: nuova uscita');
-await dialog().getByText('Manca il documento di TeamSystem').waitFor();
-await page.keyboard.press('Escape'); await dialog().waitFor({ state: 'detached' });
-log('«Correggi un’uscita» senza documento: parte dalla correzione dell’ultima uscita con il pulsante; «Nuova uscita» e la coda restano bloccate');
+const queueNeri = page.locator('.queue-item', { hasText: 'Gelateria PROVA Neri' });
+await queueNeri.getByRole('button', { name: 'Apri la scheda TeamSystem' }).waitFor();
+assert.equal(await queueNeri.getByRole('button', { name: /Registra (la )?partenza/ }).count(), 0, 'coda: senza documento niente partenza');
+log('«Correggi un’uscita» senza documento: parte dalla correzione dell’ultima uscita con il pulsante; «Nuova uscita» resta bloccata e la coda propone la scheda TeamSystem');
 assert.deepEqual(errors.filter(e => !/Failed to load resource|ERR_CONNECTION_RESET|ERR_TIMED_OUT|net::/.test(e)), [], 'no runtime errors');
 await browser.close();
 console.log('CARICHI PARTENZA SUPERATO');

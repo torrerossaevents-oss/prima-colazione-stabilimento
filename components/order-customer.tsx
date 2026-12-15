@@ -131,6 +131,8 @@ export default function OrderCustomer({ customers, head, onChange, onAddCustomer
         <button type="button" className="button primary small" disabled={busy || !head.newCode.trim() || !head.newName.trim()} onClick={() => void addCustomer()}>{busy ? 'Salvataggio…' : 'Salva il cliente'}</button>
         <button type="button" className="button secondary small" disabled={busy} onClick={() => { set({ who: 'registry', newCode: '', newName: '' }); setFocusTo('input'); }}>Annulla</button>
       </div>
+      {/* Simulazione breve 14/12: il pulsante spento dice perché. */}
+      {(!head.newCode.trim() || !head.newName.trim()) && <p className="form-help" role="status">{!head.newCode.trim() ? 'Per salvare serve il codice cliente di TeamSystem: se il cliente non c’è ancora, crealo prima in TeamSystem.' : 'Per salvare scrivi la ragione sociale.'}</p>}
     </section>}
     {head.who === 'free' && <div className="form-grid">
       <Field label="Cliente (scritto a mano)" hint="Cliente non in anagrafica." wide><input ref={freeInput} required value={head.freeName} onChange={e => set({ freeName: e.target.value })}/></Field>
