@@ -5,6 +5,7 @@
  * Enforced by the server (app/api/**); the interface only hides what is not allowed.
  */
 import type { Action } from './domain.ts';
+import { PALLET_LAB_ACTIONS } from './pallets.ts';
 
 export type Role = 'amministrazione' | 'laboratorio';
 export const roleNames: Record<Role, string> = { amministrazione: 'Amministrazione', laboratorio: 'Laboratorio' };
@@ -28,6 +29,10 @@ export const LAB_ACTIONS: ReadonlySet<Action['type']> = new Set<Action['type']>(
   'order.pallets',
   // Calendario (11/12/2026): anche il laboratorio sposta una consegna.
   'order.reschedule',
+  // Pedane (P1, 15/12/2026; architetto.md v3.1 «Permessi», uguali in progetto-pezzi.json): il laboratorio legge, mette al
+  // posto, sposta, carica, scarica, corregge, conferma, annulla e segna i fogli stampati. Interruttore, blocchetto,
+  // chiusura, annullamento e ripristino restano dell'amministrazione.
+  ...PALLET_LAB_ACTIONS,
 ]);
 /** Back-office areas outside the operational log. */
 export type Capability = 'devices' | 'backup';
