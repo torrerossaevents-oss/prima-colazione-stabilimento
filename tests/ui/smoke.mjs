@@ -78,18 +78,18 @@ await page.getByRole('button', { name: 'Foglio di preparazione' }).click();
 await page.waitForFunction(() => window.__prints === 1);
 assert.ok(await page.evaluate(() => document.body.classList.contains('printing-pick')), 'pagina pronta per la stampa del foglio');
 const pickText = await page.locator('.pick-print').textContent();
-for (const t of ['Senza data', 'COPIA CELLA', 'COPIA UFFICIO', 'Cliente fittizio', 'CONSEGNIAMO NOI', 'Destinazione fittizia', 'pag. 1 di 1', 'riga 1 di 1', 'SCADE PRIMA', 'SCADE IL 31/12/2099', 'CERCA IL LOTTO CHE SCADE PRIMA', 'SE LA SCADENZA SUL CARTONE È DIVERSA, CONTA IL LOTTO', 'IL LOTTO LO DECIDE IL FOGLIO', 'Controllo finale', '30 CRT'])
+for (const t of ['Senza data', 'COPIA CELLA', 'COPIA UFFICIO', 'Cliente fittizio', 'CONSEGNIAMO NOI', 'Destinazione fittizia', 'pag. 1 di 1', 'R1 di 1', 'SCADE PRIMA', 'SCADE IL 31/12/2099', 'CERCA IL LOTTO CHE SCADE PRIMA', 'SE LA SCADENZA SUL CARTONE È DIVERSA, CONTA IL LOTTO', 'IL LOTTO LO DECIDE IL FOGLIO', 'Controllo finale', '30 CRT'])
   assert.ok(pickText.includes(t), `foglio di preparazione: «${t}»`);
 assert.equal(await page.locator('.pick-print .pick-page').count(), 2, 'una pagina per copia');
 await page.emulateMedia({ media: 'print' });
 assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.pick-print .pick-page, .pick-print .pick-row')].filter(el => el.scrollHeight > el.clientHeight).map(el => el.className)), [], 'in stampa ogni pagina e ogni riga stanno nella loro altezza');
 await page.emulateMedia({ media: 'screen' });
 assert.equal(await page.locator('.pick-print .pick-foot').count(), 1, 'controllo finale solo nella copia dell’ufficio');
-// COPIA CELLA semplice (Teo, 03/12/2026): una riga per lotto, totale e note, niente moduli né frasi lunghe.
+// COPIA CELLA da confermare a penna (flusso di Teo del 14/12/2026): righe R1…, «SE DIVERSO, SCRIVI», pedane e firma.
 const cellText = await page.locator('.pick-print .cell-page').innerText();
-for (const t of ['COPIA CELLA', 'USCITA 1', 'Cliente fittizio', 'CONSEGNIAMO NOI – Destinazione fittizia', 'Senza data', 'Giorno previsto:', 'Prendi i lotti scritti qui', 'Totale: 30 cartoni', 'Note:'])
+for (const t of ['COPIA CELLA', 'USCITA 1', 'Cliente fittizio', 'CONSEGNIAMO NOI – Destinazione fittizia', 'Senza data', 'Giorno previsto:', 'Prendi i lotti scritti.', 'R1', 'SE DIVERSO, SCRIVI', 'LOTTO PRESO', 'Totale: 30 cartoni', 'PEDANE: spunta intera / resto / mista', 'Note:', 'Firma del magazziniere'])
   assert.ok(cellText.includes(t), `copia della cella: «${t}»`);
-for (const t of ['Controllo finale', 'SCADE PRIMA', 'PRESO', 'pag. '])
+for (const t of ['Controllo finale', 'SCADE PRIMA', '€', 'pag. '])
   assert.ok(!cellText.includes(t), `copia della cella senza «${t}»`);
 await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
 await page.locator('.pick-print').waitFor({ state: 'detached' });
@@ -103,7 +103,7 @@ assert.match(await page.locator('.pick-print').textContent(), /USCITA 1.*PEDANA.
 await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
 await page.locator('.pick-print').waitFor({ state: 'detached' });
 assert.equal((await api()).version, versionPick, 'la stampa del foglio non scrive niente sul server');
-log('foglio di preparazione: copia della cella semplice e copia dell’ufficio completa, cartello a parte, promemoria di stampa, niente scritto');
+log('foglio di preparazione: copia della cella da confermare a penna e copia dell’ufficio completa, cartello a parte, promemoria di stampa, niente scritto');
 // Uscite parziali: «Segna pronto» apre la finestra dell'uscita 1. «Ci sono differenze» mostra la riga con il residuo
 // e, se si riduce, il motivo obbligatorio; «Indietro» non cambia niente.
 await page.getByRole('button', { name: 'Segna pronto' }).click();

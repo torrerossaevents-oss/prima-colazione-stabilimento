@@ -1,12 +1,13 @@
 /**
  * Foglio di preparazione da stampare (A4 verticale) e cartello ordine da appendere alla pedana (A4 orizzontale).
  * Solo lettura: niente cambia nel gestionale. Le pagine le divide il programma (righe ad altezza fissa), così
- * «pag. x di y» e «riga n di N» non dipendono dal browser. Ogni stampa del foglio fa due copie: la COPIA CELLA
- * semplice (una riga per lotto, Teo 03/12/2026) e la COPIA UFFICIO completa.
+ * «pag. x di y» e «R n di N» non dipendono dal browser. Ogni stampa del foglio fa due copie: la COPIA CELLA, che il
+ * magazziniere conferma a penna (una riga per lotto con le caselle, flusso di Teo del 14/12/2026), e la COPIA UFFICIO
+ * completa. Le righe hanno lo stesso numero R1, R2… nelle due copie e nella «Conferma del carico» (sheetRows).
  */
 import { Fragment } from 'react';
 import { nextShipmentNumber, orderSheetCode, type Order, type State } from '../lib/domain';
-import { CELL_EXPIRED_TEXT, CELL_FIXED_LINE, CELL_ROW_MM, CELL_ROWS_PER_PAGE, cellDateText, cellDeliveryText, cellRowLayout, orderSheetCodeText, pagesWithBox, toProduceBoxMm, PICK_PART_ONLY_TEXT, PICK_ROWS_LAST_PAGE, PICK_ROWS_PER_PAGE, PICK_TO_PRODUCE_MAX, PICK_TO_PRODUCE_TITLE, toProduceSlots, headExtraLines, PICK_OLDER_PAGE_MM, cellShowArea, cellTotalText, olderPages, pickCartonsText, pickDateText, pickDelivery, pickList, pickResidualText, cellResidualText, pickRowLayout, pickTotalsText, printNameClass, PICK_EXPIRED_TEXT, PICK_ROW_MM, shortOrderId, type OlderLot, type PickList, type PickRow } from '../lib/pick-list';
+import { CELL_DIFF_TITLE, CELL_EXPIRED_TEXT, CELL_FIXED_LINE, CELL_GRID, CELL_LOT_DIGITS, CELL_PALLET_LINE_MM, CELL_ROW_MM, PALLET_KINDS_TEXT, PALLET_WORDS, cellFootMm, cellPallets, cellRowsPerPage, sheetRowLabel, cellDateText, cellDeliveryText, cellRowLayout, orderSheetCodeText, pagesWithBox, toProduceBoxMm, PICK_PART_ONLY_TEXT, PICK_ROWS_LAST_PAGE, PICK_ROWS_PER_PAGE, PICK_TO_PRODUCE_MAX, PICK_TO_PRODUCE_TITLE, toProduceSlots, headExtraLines, PICK_OLDER_PAGE_MM, cellShowArea, cellTotalText, olderPages, pickCartonsText, pickDateText, pickDelivery, pickList, pickResidualText, cellResidualText, pickRowLayout, pickTotalsText, printNameClass, PICK_EXPIRED_TEXT, PICK_ROW_MM, shortOrderId, type OlderLot, type PickList, type PickRow } from '../lib/pick-list';
 
 const n = (v: number) => new Intl.NumberFormat('it-IT').format(v);
 const stamp = (iso: string) => new Intl.DateTimeFormat('it-IT', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Rome' }).format(new Date(iso)).replace(', ', ' alle ');
@@ -17,7 +18,7 @@ function Row({ row, index, total, office }: { row: PickRow; index: number; total
   const { qty, code, lot, amount, info, showInfo, notes, titleText, titleLines } = pickRowLayout(row, office);
   return <div className={'pick-row' + (row.expired ? ' expired' : '')} style={{ height: `${PICK_ROW_MM}mm` }}>
     <div className="pick-side">
-      <span className="pick-rown">riga {index + 1} di {total}</span>
+      <span className="pick-rown"><span className="pick-r">{sheetRowLabel(index)}</span> di {total}</span>
       <Box label="PRESO"/>
       <span className="pick-write">DOVE</span><span className="pick-line full"/>
     </div>
@@ -135,29 +136,71 @@ export function PickSheet({ state, order, today, printedAt, copy }: { state: Sta
 }
 
 /**
- * COPIA CELLA semplice (Teo, 03/12/2026): l'ordine con i lotti da mettere in pedana e consegna o ritiro, una riga
- * per lotto, niente moduli da compilare. Di solito una pagina; «pag. x di y» solo se le pagine sono più di una.
+ * COPIA CELLA: il foglio che il magazziniere conferma a penna (flusso di Teo del 14/12/2026, passo 4; in cella solo
+ * carta). Righe R1, R2… come nella pagina «Conferma del carico»: a sinistra la proposta del gestionale, a destra OK,
+ * «SE DIVERSO, SCRIVI» lotto preso e cartoni, e la pedana. In fondo pedane, totali scritti a mano, note e firma.
+ * Misure in lib/pick-list.ts (CELL_*), provate da tests/ui/foglio-stampa.mjs. Nessun prezzo.
  */
-function CellRow({ row, showArea }: { row: PickRow; showArea: boolean }) {
-  const l = cellRowLayout(row);
+const g = CELL_GRID;
+const CELL_CSS = `
+.pick-print .cell-row { grid-template-columns: ${g.r}mm ${g.code}mm ${g.lot}mm ${g.qty}mm ${g.ok}mm ${g.lotTaken}mm ${g.cartonsTaken}mm minmax(0, 1fr); }
+.pick-print .cell-row > .cf-write { align-self: stretch; display: flex; align-items: center; justify-content: center; padding: 0 1mm; }
+.pick-print .cell-row > .cf-ok { border-left: 0.8mm solid #000; }
+.pick-print .cell-row > .cell-cell { padding-left: 1mm; }
+.pick-print .cell-expired { grid-column: 4 / -1; margin-left: 1mm; }
+.pick-print .cf-r { font-size: 16pt; line-height: 1; text-align: center; }
+.pick-print .cf-th-group { display: grid; grid-template-columns: ${g.r + g.code + g.lot + g.qty + g.ok}mm ${g.lotTaken + g.cartonsTaken}mm minmax(0, 1fr); font-size: 10pt; line-height: 1.2; padding-top: 0.5mm; }
+.pick-print .cf-th-group > span:nth-child(2) { border: 0.5mm solid #000; border-bottom: 0; text-align: center; }
+.pick-print .cell-th { font-size: 9.5pt; line-height: 1.15; align-items: end; }
+.pick-print .cell-th > span { padding: 0 1mm; white-space: nowrap; overflow: hidden; }
+.pick-print .cell-th > .cf-c { text-align: center; }
+.pick-print .cf-digits { display: flex; }
+.pick-print .cf-digit { width: 5.4mm; height: 9mm; border: 0.5mm solid #000; border-left-width: 0; }
+.pick-print .cf-digit:first-child { border-left-width: 0.5mm; }
+.pick-print .cf-box { display: inline-block; width: 100%; height: 9mm; border: 0.5mm solid #000; }
+.pick-print .cf-ok .pick-box { width: 8mm; height: 8mm; }
+.pick-print .cell-foot { margin-top: 2mm; gap: 1.5mm; overflow: hidden; }
+.pick-print .cf-pallets { border: 0.8mm solid #000; padding: 1mm 2mm; }
+.pick-print .cf-pallets-title { margin: 0 0 0.5mm; font-size: 12pt; line-height: 1.2; display: flex; flex-wrap: wrap; gap: 0 4mm; }
+.pick-print .cf-pallet { display: grid; grid-template-columns: 24mm minmax(0, 1fr) auto 34mm; align-items: center; gap: 3mm; border-top: 0.4mm solid #000; font-size: 13pt; }
+.pick-print .cf-pallet-n { display: flex; align-items: flex-end; white-space: nowrap; }
+.pick-print .cf-pallet-n .pick-line { min-width: 8mm; margin: 0 0 0 2mm; }
+.pick-print .cf-pallet-text { font-size: 11pt; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pick-print .cf-kinds { display: flex; gap: 2.5mm; }
+.pick-print .cf-kinds .pick-check { gap: 1mm; font-size: 13pt; }
+.pick-print .cf-pallet-rows { display: flex; align-items: flex-end; }
+.pick-print .cf-line { margin: 0; font-size: 14pt; display: flex; align-items: center; gap: 2mm; }
+.pick-print .cf-line .cf-box { width: 26mm; height: 10mm; margin-right: 6mm; }
+.pick-print .cf-line .pick-line { align-self: flex-end; margin-bottom: 1.5mm; }
+.pick-print .pick-r { display: block; }
+`;
+
+function CellRow({ row, index, showArea }: { row: PickRow; index: number; showArea: boolean }) {
+  const l = cellRowLayout(row, showArea);
   return <div className={'cell-row' + (row.expired ? ' expired' : '')} style={{ height: `${CELL_ROW_MM}mm` }}>
-    <span className="cell-box">{!row.expired && <span className="pick-box" aria-hidden="true"/>}</span>
-    <span className="cell-cell"><span className="cell-big cell-code" style={{ fontSize: `${l.code.pt}pt` }}>{row.code}</span><span className="cell-small">{l.codeSub}</span></span>
-    <span className="cell-cell"><span className="cell-big cell-lot" style={{ fontSize: `${l.lot.pt}pt` }}>{row.lot}</span>{l.lotSub && <span className="cell-small">{l.lotSub}</span>}</span>
+    <span className="cf-r">{sheetRowLabel(index)}</span>
+    <span className="cell-cell"><span className="cell-big cell-code" style={{ fontSize: `${l.code.pt}pt` }}>{row.code}</span><span className="cell-small" style={{ fontSize: `${l.codeSubPt}pt` }}>{l.codeSub}</span></span>
+    <span className="cell-cell"><span className="cell-big cell-lot" style={{ fontSize: `${l.lot.pt}pt` }}>{row.lot}</span><span className="cell-small" style={{ fontSize: `${l.lotSubPt}pt` }}>{l.lotSub}</span></span>
     {row.expired
       ? <span className="cell-expired">{CELL_EXPIRED_TEXT}</span>
       : <>
         <span className="cell-cell"><span className="cell-big cell-qty" style={{ fontSize: `${l.cartonsFit.pt}pt` }}>{l.cartons}</span>{l.cartonsSub && <span className="cell-small">{l.cartonsSub}</span>}</span>
-        <span className="cell-cell cell-when"><span>{row.expiry ? `scade ${row.expiry}` : 'senza scadenza'}</span>{showArea && row.area && <span>{row.area}</span>}</span>
+        <span className="cf-write cf-ok"><span className="pick-box" aria-label="OK"/></span>
+        <span className="cf-write"><span className="cf-digits" aria-label="lotto preso">{Array.from({ length: CELL_LOT_DIGITS }, (_, k) => <span key={k} className="cf-digit"/>)}</span></span>
+        <span className="cf-write"><span className="cf-box" aria-label="cartoni presi"/></span>
+        <span className="cf-write"><span className="cf-box" aria-label="pedana"/></span>
       </>}
   </div>;
 }
 
 export function CellSheet({ state, order, today, printedAt }: { state: State; order: Order; today: string; printedAt: string }) {
   const list = pickList(state, order, today);
-  const slots = toProduceSlots(list.toProduce.length, CELL_ROW_MM, CELL_ROWS_PER_PAGE);
-  const cellRows = CELL_ROWS_PER_PAGE - (headExtraLines(list) > 1 ? 1 : 0);
-  const pages = pagesWithBox(list.rows.length, slots, cellRows, cellRows);
+  const pallets = cellPallets(state, order, today);
+  const { perPage, lastPage } = cellRowsPerPage(headExtraLines(list), pallets.lines.length);
+  // Il riquadro «da produrre» sta sull'ultima pagina (quella del fondo): al massimo i posti riga che ci sono.
+  const slots = toProduceSlots(list.toProduce.length, CELL_ROW_MM, lastPage);
+  const fit = toProduceBoxMm(list.toProduce.length) <= slots * CELL_ROW_MM ? list.toProduce.length : Math.max(1, Math.floor((slots * CELL_ROW_MM - 11) / 5.4) - 1);
+  const pages = pagesWithBox(list.rows.length, slots, perPage, lastPage);
   const showArea = cellShowArea(list);
   const residual = cellResidualText(list);
   return <>{pages.map((rows, p) => <section key={p} className="pick-page cell-page" aria-label={`COPIA CELLA, pagina ${p + 1} di ${pages.length}`}>
@@ -178,12 +221,24 @@ export function CellSheet({ state, order, today, printedAt }: { state: State; or
     </header>
     <p className="cell-fixed">{CELL_FIXED_LINE}</p>
     <div className="cell-table">
-      <div className="cell-row cell-th" aria-hidden="true"><span/><span>CODICE</span><span>LOTTO</span><span>CARTONI</span><span>SCADENZA</span></div>
-      {rows.map(i => i < list.rows.length ? <CellRow key={list.rows[i].lotId} row={list.rows[i]} showArea={showArea}/> : i === list.rows.length ? <ToProduceBox key="produce" list={list} heightMm={slots * CELL_ROW_MM} max={list.toProduce.length} className="cell-produce"/> : null)}
+      <div className="cf-th-group" aria-hidden="true"><span/><span>{CELL_DIFF_TITLE}</span><span/></div>
+      <div className="cell-row cell-th" aria-hidden="true"><span className="cf-c">RIGA</span><span>CODICE</span><span>LOTTO</span><span>CARTONI</span><span className="cf-c">OK</span><span className="cf-c">LOTTO PRESO</span><span className="cf-c">CARTONI</span><span className="cf-c">PEDANA</span></div>
+      {rows.map(i => i < list.rows.length ? <CellRow key={list.rows[i].lotId} row={list.rows[i]} index={i} showArea={showArea}/> : i === list.rows.length ? <ToProduceBox key="produce" list={list} heightMm={slots * CELL_ROW_MM} max={fit} className="cell-produce"/> : null)}
     </div>
-    {p === pages.length - 1 && <footer className="cell-foot">
+    {p === pages.length - 1 && <footer className="cell-foot" style={{ height: `${cellFootMm(pallets.lines.length)}mm` }}>
       <p className="cell-total">{cellTotalText(list)}</p>
+      <div className="cf-pallets">
+        <p className="cf-pallets-title"><span>PEDANE: spunta {PALLET_KINDS_TEXT}</span><span>{pallets.summary}</span>{pallets.more > 0 && <span>altre {pallets.more}: scrivile nelle note</span>}</p>
+        {pallets.lines.map((l, k) => <div key={k} className="cf-pallet" style={{ height: `${CELL_PALLET_LINE_MM}mm` }}>
+          <span className="cf-pallet-n">Pedana{l.n ? ` ${l.n}` : <span className="pick-line"/>}</span>
+          <span className="cf-pallet-text">{l.text}</span>
+          <span className="cf-kinds">{Object.values(PALLET_WORDS).map(w => <Box key={w} label={w}/>)}</span>
+          <span className="cf-pallet-rows">righe<span className="pick-line"/></span>
+        </div>)}
+      </div>
+      <p className="cf-line">Pedane in tutto<span className="cf-box"/>Colli in tutto<span className="cf-box"/></p>
       <p className="cell-note">Note:<span className="pick-line wide"/></p>
+      <p className="cf-line">Firma del magazziniere<span className="pick-line wide"/>ora<span className="pick-line"/></p>
     </footer>}
   </section>)}</>;
 }
@@ -206,6 +261,7 @@ export function OrderSign({ order }: { order: Order }) {
 /** Quello che va in stampa: i fogli (due copie per ordine) oppure i cartelli. Nascosto sullo schermo. */
 export default function PickPrint({ state, orders, kind, today, printedAt }: { state: State; orders: Order[]; kind: 'sheet' | 'sign'; today: string; printedAt: string }) {
   return <div className="pick-print" data-kind={kind}>
+    {kind === 'sheet' && <style>{CELL_CSS}</style>}
     {orders.map(o => <Fragment key={o.id}>{kind === 'sheet'
       ? <><CellSheet state={state} order={o} today={today} printedAt={printedAt}/><PickSheet state={state} order={o} today={today} printedAt={printedAt} copy="COPIA UFFICIO"/></>
       : <OrderSign order={o}/>}</Fragment>)}

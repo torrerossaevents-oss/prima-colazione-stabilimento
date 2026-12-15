@@ -570,6 +570,15 @@ Richiesta di Teo: «il magazziniere ha solo bisogno di avere l'ordine con i lott
 - **Pagine:** 14 righe per pagina (`cellPages`), «pag. x di y» solo con più di una pagina.
 - **Funzioni** in `lib/pick-list.ts` (`cellPages`, `cellRowLayout`, `cellCartonsText`, `cellShowArea`, `cellDateText`, `cellDeliveryText`, `cellTotalText`), provate in `tests/pick-list.test.ts`. `tests/ui/foglio-stampa.mjs` controlla anche la copia della cella (ordini di 1, 2, 3, 5, 6, 8, 14, 16 e 30 righe, lotti scaduti, sciolti in PZ e KG, due aree, «Senza data», «Consegniamo noi» con indirizzo lungo) con tre caratteri: con 14 righe restano 11,2 mm liberi. Esempi: `foglio-cella-8-righe-PROVA.png`, `foglio-cella-30-righe-pag1-PROVA.png` e `-ultima-PROVA.png`, `foglio-8-righe-PROVA.pdf`, `foglio-30-righe-PROVA.pdf`, `foglio-lotto-scaduto-cella-PROVA.png`; della copia dell'ufficio `foglio-ufficio-pag1-PROVA.png` e `-ultima-PROVA.png`.
 
+
+## Ordini: COPIA CELLA da confermare a penna (14/12/2026, ramo ufficio/flusso-A-foglio, pezzo F2)
+
+Flusso di Teo del 14/12/2026, passo 4 («su questo foglio cartaceo il magazziniere conferma i prodotti, i lotti e così via»; in cella solo carta): la copia della cella torna ad avere le caselle e sostituisce la copia senza moduli del 03/12. Solo stampa, nessun cambio a dati o regole.
+- **Righe R1, R2…** nell'ordine della stampa (`sheetRows` e `sheetRowsOf` in `lib/pick-list.ts`, per la pagina «Conferma del carico»); anche le righe dei lotti scaduti hanno il loro numero. A pari codice, scadenza, area e lotto decide l'id del lotto, così i numeri non dipendono dall'ordine delle righe dell'ordine. La copia dell'ufficio scrive «R1 di N». Il codice del foglio non cambia formula.
+- **Riga da 16 mm:** RIGA · CODICE (nome o titolo sotto; l'area davanti se le aree sono più di una) · LOTTO (scadenza sotto) · CARTONI | OK · «SE DIVERSO, SCRIVI»: LOTTO PRESO (6 caselle) e CARTONI · PEDANA. Un codice o un lotto intero troppo lungo scende fino a 8 pt sulla riga piccola.
+- **Fondo, solo sull'ultima pagina:** totale; «PEDANE: spunta intera / resto / mista» con la proposta (pedane scelte nel configuratore se valgono, altrimenti automatiche, senza «da produrre» e lotti scaduti; `cellPallets`), una riga per pedana proposta (al massimo 5) e una vuota, con «righe ____»; «Pedane in tutto» e «Colli in tutto» in caselle; note; firma del magazziniere e ora. Nessun prezzo, nessuna casella «altro camion».
+- **Pagine:** 13 righe per pagina, l'ultima da 6 a 8 righe secondo le pedane (`cellRowsPerPage`, `cellPages`); una riga in meno per ogni riga in più della testa.
+- **Prove:** `tests/pick-rows.test.ts` (numeri R, campi senza prezzi, uscita 2, pedane, pagine, prova a caso con seme fisso su 400 ordini: stessi numeri R e stesso codice del foglio a parità di righe); `tests/pick-list.test.ts`; `tests/ui/foglio-stampa.mjs` (tre caratteri, tutto dentro pagine e colonne, nessun «€») e `tests/ui/smoke.mjs`. Esempi aggiornati in `docs/esempi/` (`foglio-cella-*.png`, `foglio-*-righe-PROVA.pdf`).
 ## Clienti: anagrafica e import (02/12/2026)
 
 Richiesta di Teo dal PC reparto (02/12/2026); unione solo con l'ok di Teo. Questa è la PR 1: anagrafica, pagina «Clienti» e import. La consegna o il ritiro nel nuovo ordine arriva con la PR 2; finché non c'è, l'ordine non cambia. Dettagli in `docs/CLIENTI.md`.
@@ -984,3 +993,19 @@ Richiesta di Teo del 14/12/2026: tutti i dati per il DDT o la fattura in TeamSys
 - **Invariati:** `lib/teamsystem-bolseq.ts`, `TS_PORTO`, il server, il ponte.
 - **Aperti:** ordine di righe e piede da confermare con le foto di FATTRA; codice del Porto da chiedere all'amministrazione; nelle fermate di Carichi il pulsante dice ancora «Passa a TeamSystem» (`components/loads-panel.tsx`), mentre scheda e coda dicono «Apri la scheda TeamSystem».
 - **Prove:** `npm test`, `npm run check`, `npm run build`, `git diff --check`; a video, lanciate sull'ultimo commit (revisione del reparto): `tests/ui/smoke.mjs` e `scheda-revisione.mjs` (archivio vuoto, server vero), `scheda-teamsystem.mjs`, `scheda-correzioni.mjs`, `scheda-altro-lotto.mjs`, `scheda-collaudo3.mjs`, `scheda-collaudo4.mjs` (modalità prova).
+
+## Flusso completo, pezzo F1: conferma del carico nel dominio (14/12/2026)
+Ramo `ufficio/flusso-A-conferma` da 0840fbb; non pubblicato. Dettagli in `docs/CARICHI.md`, «Flusso completo: conferma del carico».
+- **Fatto:** `order.prepare` con lotto diverso (`swaps`, `accept`, `swapLosers`), cartoni in più (`extra`), resto chiuso (`closeRest`), codice del foglio (`sheet`, `prepared.confirm`, `prepared.proposed`), cartone rotto (`broken`, con «da decidere» del laboratorio); `order.unclear`; `lot.scrap` con `brokenOf`; `canRecordAction` sul server. Il laboratorio non ha più «Lotto preso diverso» (`order.swapLot`).
+- **Stato salvato:** campi nuovi facoltativi (`prepared.confirm`, `prepared.proposed`, `prepared.broken`, `order.unclear`), controllati solo se ci sono.
+- **Prove:** `tests/load-confirm.test.ts` (con una prova a caso da 400 casi, seme fisso), `tests/permissions-flusso.test.ts` (anche dall'API); aggiornate `carichi-base`, `dispatch-input`, `carichi-archivio-api` per il permesso tolto.
+- **Collaudo fase 1 (corretto):** il cartone rotto deciso resta fuori dalla merce libera fino allo scarto con `brokenOf`, anche negli eventi dopo la conferma; «Annulla pronto», annullamento e perdita del pronto aspettano lo scarto; la partenza aspetta la risposta al «da decidere». Prova: `tests/cartone-rotto-tenuto.test.ts` (seme fisso, 360 casi).
+
+## Flusso completo, pezzo F1b: mancanze della conferma (14/12/2026)
+Stesso ramo `ufficio/flusso-A-conferma`, sopra F1; non pubblicato. `tsMancanze` (`lib/ts-mancanze.ts`) aggiunge «Manca la conferma del carico» (pronto senza `prepared.confirm`), «Da chiarire» (`order.unclear`) e «Scarto non registrato» / «Scarto da registrare dall'amministrazione» (cartone rotto con `scrapped: false`, anche dopo la partenza). Nessuna blocca «Copia». Nella pagina «Da chiarire» apre la finestra del pronto; la voce dello scarto apre lo scarto già compilato (F3, solo amministrazione). Prova: `tests/ts-mancanze-flusso.test.ts`.
+
+## Flusso completo, pezzo F3: pagina «Conferma del carico» (14/12/2026)
+Ramo `ufficio/flusso-B` (da `ufficio/flusso-A-conferma` con il foglio F2 unito); non pubblicato. Dettagli in `docs/CARICHI.md`, «Pagina Conferma del carico».
+- **Fatto:** la finestra del pronto diventa «Conferma del carico – Uscita n» con le righe R1… del foglio, lotto diverso, «Parte al prossimo giro», «Non si legge», cartoni in più con «cliente d'accordo», cartone rotto con la domanda e lo scarto compilato, codice del foglio con «Ristampa», «Correggi la conferma». La bozza diventa l'azione in `lib/load-confirm.ts` (puro). Il laboratorio non vede i campi dell'amministrazione.
+- **Stato salvato e dominio:** invariati (usa i campi di F1).
+- **Prove:** `tests/load-confirm-draft.test.ts` (13 casi, prova a caso da 400 bozze con seme 20261214); a video `tests/ui/conferma-carico.mjs` su archivio vuoto, a 1440 e 390×844.
