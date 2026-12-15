@@ -71,9 +71,10 @@ function validateData(d: Data) {
   unique(d.audit, 'storico');
   const keys = new Set<string>();
   for (const r of d.archive) {
-    if (!['order', 'session', 'lot'].includes(r.kind) || !ID.test(String(r.id)) || !DAY.test(String(r.day)) || !isStr(r.ref, 400) || !isStr(r.search, 4_000) || !isInt(r.archived_version) || r.archived_version > w.version) fail('archivio');
+    if (!['order', 'session', 'lot', 'pallet'].includes(r.kind) || !ID.test(String(r.id)) || !DAY.test(String(r.day)) || !isStr(r.ref, 400) || !isStr(r.search, 4_000) || !isInt(r.archived_version) || r.archived_version > w.version) fail('archivio');
     const value = parseJson(r.payload) as { id?: unknown; lines?: unknown; status?: unknown; quantity?: unknown; productId?: unknown };
-    if (!value || value.id !== r.id) fail('archivio (contenuto)');
+    // Pedane (P1): la pedana archiviata ha il codice al posto dell'id.
+    if (!value || (r.kind === 'pallet' ? (value as { c?: unknown }).c : value.id) !== r.id) fail('archivio (contenuto)');
     if (r.kind === 'order' && (!Array.isArray(value.lines) || !['dispatched', 'cancelled'].includes(String(value.status)))) fail('ordine archiviato');
     if (r.kind === 'session' && value.status !== 'closed') fail('lavorazione archiviata');
     if (r.kind === 'lot' && (value.quantity !== 0 || typeof value.productId !== 'string')) fail('lotto archiviato');
