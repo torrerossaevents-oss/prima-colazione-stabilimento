@@ -1,5 +1,5 @@
 /**
- * Pedane P5 (15/12/2026; architetto.md v3.1, «Ordine delle letture», casi 1-3, 8-18, 21, 30, 33): Sposta cartoni,
+ * Pedane P5 (15/12/2026; architetto.md v3.1, «Ordine delle letture», casi 1-3, 8-18, 21, 30, 33 e la parte di P5 del 34): Sposta cartoni,
  * «Non è così», OK, «Annulla l'ultima» e la scheda della pedana.
  *
  * Regole fisse:
@@ -43,8 +43,10 @@ export const SPOSTA = {
   tooMany: (max: number) => `Al massimo ${cartoni(max)}`,
   whichLot: 'Di che lotto sono i cartoni da spostare?',
   whichLotMore: (n: number) => `Di che lotto sono gli altri ${cartoni(n)}?`,
+  whichLotLess: (n: number) => `Di che lotto sono i ${cartoni(n)} in meno?`,
   dontKnow: 'Non so',
   dontKnowWhy: (n: number) => `${cartoni(n)} in più: lotto da controllare`,
+  dontKnowLess: (n: number) => `${cartoni(n)} in meno: lotto da controllare`,
   fermo: (n: number, lot: string) => `FERMO: togli ${cartoni(n)} di ${lot}, mettili su un foglio PEDANA NUOVA al posto BLOCCATI (circa 5 minuti)`,
   fermoOnto: (code: string) => `FERMO: su ${shortCode(code)} c’è un lotto bloccato, non aggiungere cartoni`,
   whereGone: (n: number, code: string) => `Dove sono andati i ${n} cartoni di ${shortCode(code)}? Leggi la pedana`,
@@ -56,6 +58,7 @@ export const SPOSTA = {
   empty: 'vuota',
   undoLate: 'Sono passati più di 2 minuti: chiama l’ufficio',
   undoChanged: 'La pedana è cambiata dopo: chiama l’ufficio',
+  undoOnlyMove: `Annulla l’ultima vale solo per ${PEDANE.moveCartons}: per i cartoni contati tocca «${PEDANE.notSo}»`,
   undone: (codes: string[]) => `Annulla l’ultima: ${codes.join(', ')} come prima`,
   confirmed: (code: string, n: number) => `OK: ${code} con ${cartoni(n)}`,
   moved: (n: number, from: string, to: string, lot?: string) => `${PEDANE.moveCartons}: ${cartoni(n)} da ${from} a ${to}${lot ? ` (lotto ${lot})` : ''}`,
@@ -87,6 +90,14 @@ export const lotLabel = (state: State, id: string) => lotOf(state, id)?.code ?? 
 const isBlocked = (state: State, id: string) => (lotOf(state, id)?.blocked ?? 0) > 0;
 const productsOf = (state: State, rows: [string, number][]) => new Set(rows.map(([id]) => lotOf(state, id)?.productId ?? `?${id}`));
 const find = (state: State, code: string) => state.pallets?.find(p => p.c === code);
+/**
+ * Codice della pedana letto dall'iPad (caso 34, parte di P5): la pistola può scrivere minuscole, spazi o un a capo.
+ * Si toglie solo questo; prefissi, codici tagliati o posti restano non validi (mai indovinare una lettura).
+ */
+export function palletCodeOf(raw: string): string {
+  const code = typeof raw === 'string' ? raw.replace(/\s+/g, '').toUpperCase() : '';
+  return PALLET_CODE.test(code) ? code : raw;
+}
 const asAction = (a: MoveAction | FixAction | ConfirmAction | UndoAction) => a as unknown as PalletAction;
 
 /** Righe di un lotto bloccato sulla pedana (FERMO, caso 21). */
@@ -184,7 +195,8 @@ function afterText(src: CellPallet, dst: CellPallet, plan: Extract<Plan, { ok: t
  * Sposta cartoni: da = pedana da cui togli, verso = dove metti (pedana o foglio PEDANA NUOVA). Senza `cartons` propone
  * «Tutta» (tutti i cartoni del lotto, o tutta la pedana). `lot` = lotto da spostare per le pedane miste.
  */
-export function planMove(state: State, from: string, to: string, cartons?: number, lot?: string): Step {
+export function planMove(state: State, fromRead: string, toRead: string, cartons?: number, lot?: string): Step {
+  const from = palletCodeOf(fromRead), to = palletCodeOf(toRead);
   const plan = rules(state, from, to, cartons, lot);
   if (!plan.ok) {
     const card: MoveCard = { kind: plan.bip === 3 ? 'fermo' : 'vuota', title: plan.why, code: from, why: plan.why };
@@ -249,15 +261,26 @@ export function applyFix(state: State, action: FixAction, now: string): Done {
   if (delta === 0) return { error: SPOSTA.noChange };
   const live = p.r.filter(([, k]) => k > 0);
   let note: string;
-  if (delta < 0) {
+  if (delta < 0 && action.n === 0 && (action.lot === undefined || (live.length === 1 && live[0][0] === action.lot))) {
+    // Zero cartoni: tutti i lotti della pedana sono «senza pedana», nessun lotto da scegliere (un lotto mandato insieme
+    // a 0 su una mista non si indovina: va per la strada normale e il server chiede o rifiuta).
+    note = live.map(([id, k]) => SPOSTA.noPallet(lotLabel(state, id), k)).join('. ');
+    p.r = []; p.s = 'z'; p.why = SPOSTA.empty; delete p.l; delete p.ok;
+  } else if (delta < 0) {
     const lot = action.lot ?? (live.length === 1 ? live[0][0] : undefined);
     const row = lot !== undefined ? p.r.find(([id]) => id === lot) : undefined;
-    if (!row) return { error: SPOSTA.whichLot };
-    if (row[1] + delta < 0) return { error: SPOSTA.tooMany(row[1]) };
-    row[1] += delta;
-    p.r = p.r.filter(([, k]) => k > 0);
-    note = SPOSTA.noPallet(lotLabel(state, row[0]), -delta);
-    if (!p.r.length) { p.s = 'z'; p.why = SPOSTA.empty; delete p.l; delete p.ok; }
+    if (!row && action.unknown === true && action.lot === undefined) {
+      // «Non so» con cartoni in meno su una pedana mista: righe uguali, pedana da controllare (come il caso 30).
+      p.ok = false; p.why = SPOSTA.dontKnowLess(-delta);
+      note = p.why;
+    } else {
+      if (!row) return { error: SPOSTA.whichLotLess(-delta) };
+      if (row[1] + delta < 0) return { error: SPOSTA.tooMany(row[1]) };
+      row[1] += delta;
+      p.r = p.r.filter(([, k]) => k > 0);
+      note = SPOSTA.noPallet(lotLabel(state, row[0]), -delta);
+      if (!p.r.length) { p.s = 'z'; p.why = SPOSTA.empty; delete p.l; delete p.ok; }
+    }
   } else if (action.unknown === true) {
     p.ok = false; p.why = SPOSTA.dontKnowWhy(delta);
     note = p.why;
@@ -271,6 +294,21 @@ export function applyFix(state: State, action: FixAction, now: string): Done {
   p.d = now.slice(0, 10);
   if (read) touchRead(state, { ...read, code: p.c });
   return { detail: `${SPOSTA.fixed(p.c, before, action.n)}. ${note}.`, ...(read ? { read } : {}) };
+}
+
+/**
+ * Domanda della scheda dopo «Non è così» (casi 15 e 30): undefined se il server non ha niente da chiedere, altrimenti la
+ * domanda e i lotti che si possono scegliere; «Non so» c'è sempre (FixAction.unknown). In meno: solo i lotti della pedana
+ * con abbastanza cartoni. In più: i lotti della pedana, nessuno se c'è un lotto bloccato (FERMO).
+ */
+export function fixChoice(state: State, read: string, n: number): { ask: string; lots: { id: string; label: string }[] } | undefined {
+  const p = find(state, palletCodeOf(read));
+  if (!p || !Number.isSafeInteger(n) || n < 0) return;
+  const delta = n - total(p);
+  const live = p.r.filter(([, k]) => k > 0);
+  if (delta === 0 || n === 0 || (delta < 0 && live.length === 1)) return;
+  const pickable = delta < 0 ? live.filter(([, k]) => k >= -delta) : blockedRows(state, p).length ? [] : live;
+  return { ask: delta < 0 ? SPOSTA.whichLotLess(-delta) : SPOSTA.whichLotMore(delta), lots: pickable.map(([id]) => ({ id, label: lotLabel(state, id) })) };
 }
 
 /**
@@ -295,8 +333,36 @@ export function undoAction(prev: CellPallet[], cur: CellPallet[], at: string): P
 }
 
 /**
- * «Annulla l'ultima» nel server (caso 17): solo entro 2 minuti dal gesto, solo se le pedane sono ancora come le ha
- * lasciate il gesto (nessuno le ha cambiate dopo), con gli stessi codici e solo lotti esistenti. Mai Lot.quantity.
+ * Il server rifà il gesto: da `prev` uno Sposta cartoni vero (stesse regole di applyMove) deve dare proprio `cur`.
+ * Così un «prima» inventato dall'iPad (cartoni dal nulla, lotto cambiato, pedana partita o in uscita riaperta) non passa
+ * (collaudo P5 R1 e R1b). Ritorna true se `prev` → `cur` è uno Sposta cartoni possibile.
+ */
+function isMoveOf(state: State, prev: CellPallet[], cur: CellPallet[], now: string): boolean {
+  if (prev.length !== 2) return false;
+  const byLot = (rows: [string, number][]) => new Map(rows.map(([id, k]) => [id, k] as const));
+  for (const [i, j] of [[0, 1], [1, 0]]) {
+    const src = prev[i], dst = prev[j];
+    const after = cur.find(p => p.c === src.c)!;
+    const was = byLot(src.r), left = byLot(after.r);
+    const gone = [...was].filter(([id, k]) => k > (left.get(id) ?? 0));
+    if (!gone.length) continue;
+    const n = gone.reduce((t, [id, k]) => t + k - (left.get(id) ?? 0), 0);
+    const lot = gone.length === 1 ? gone[0][0] : undefined;
+    // Stato di prova con le due pedane com'erano: lotti e articoli veri, niente scritto nello stato vero.
+    const trial = { ...state, palletCfg: state.palletCfg ? { ...state.palletCfg } : undefined,
+      pallets: (state.pallets ?? []).map(p => p.c === src.c ? structuredClone(src) : p.c === dst.c ? structuredClone(dst) : p) } as State;
+    if ('error' in applyMove(trial, { type: 'pallet.move', from: src.c, to: dst.c, n, ...(lot !== undefined ? { lot } : {}) }, now)) continue;
+    const same = (a: CellPallet, b: CellPallet) => { const { d: _d, ok: _o, u: _u, ...x } = a; const { d: _e, ok: _p, u: _v, ...y } = b; return JSON.stringify(x, Object.keys(x).sort()) === JSON.stringify(y, Object.keys(y).sort()); };
+    if (cur.every(c => same(trial.pallets!.find(p => p.c === c.c)!, c))) return true;
+  }
+  return false;
+}
+
+/**
+ * «Annulla l'ultima» nel server (caso 17): solo uno Sposta cartoni (due pedane; «Non è così» si corregge con un altro
+ * «Non è così», che resta nello storico), solo entro 2 minuti dal gesto, solo se le pedane sono ancora come le ha
+ * lasciate il gesto (nessuno le ha cambiate dopo) e solo se da `prev` lo stesso gesto rifatto dal server dà `cur`
+ * (isMoveOf). Mai Lot.quantity.
  */
 export function applyUndo(state: State, action: UndoAction, now: string): Done {
   if (typeof action.at !== 'string' || Number.isNaN(Date.parse(action.at)) || !Array.isArray(action.prev) || !Array.isArray(action.cur)) return { error: PEDANE.errRead };
@@ -307,6 +373,7 @@ export function applyUndo(state: State, action: UndoAction, now: string): Done {
   if (action.prev.map(p => p.c).sort().join() !== action.cur.map(p => p.c).sort().join()) return { error: PEDANE.errRead };
   for (const c of action.cur) { const live = find(state, c.c); if (!live || strip(live) !== strip(c)) return { error: SPOSTA.undoChanged }; }
   if (action.prev.some(p => p.r.some(([id]) => !lotOf(state, id)))) return { error: PEDANE.errRead };
+  if (!isMoveOf(state, action.prev, action.cur, now)) return { error: SPOSTA.undoOnlyMove };
   for (const prev of action.prev) {
     const i = state.pallets!.findIndex(p => p.c === prev.c);
     const u = state.pallets![i].u;
@@ -319,8 +386,8 @@ export function applyUndo(state: State, action: UndoAction, now: string): Done {
 }
 
 /** Foglio letto dalla cassetta a fine turno (caso 12): se la pedana ha ancora cartoni, qualcuno l'ha unita senza leggere. */
-export function cassettaStep(state: State, code: string): Step {
-  const p = find(state, code);
+export function cassettaStep(state: State, read: string): Step {
+  const p = find(state, palletCodeOf(read));
   if (!p) return { card: { kind: 'vuota', title: PEDANE.errPallet }, bip: 2, dopo: PEDANE.readAgain, reads: [] };
   const n = total(p);
   if ((p.s === 'c' || p.s === 'n') && n > 0) {
