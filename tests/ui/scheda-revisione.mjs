@@ -22,6 +22,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 const { chromium } = createRequire(import.meta.url)('playwright');
+import { withSheet } from './foglio-codice.mjs';
 
 const base = process.argv[2] || 'http://127.0.0.1:5210';
 const out = process.argv[3] || 'ui-smoke-output';
@@ -33,6 +34,7 @@ const romeToday = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome', ye
 // ---- Dati PROVA dal server (le stesse API della pagina)
 const ws = async () => (await fetch(base + '/api/workspace')).json();
 async function post(action) {
+  action = await withSheet(base, action);
   const { version } = await ws();
   const r = await fetch(base + '/api/workspace', { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ action, expectedVersion: version, requestId: randomUUID() }) });
   const body = await r.json().catch(() => ({}));

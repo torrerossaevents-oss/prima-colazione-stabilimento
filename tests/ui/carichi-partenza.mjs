@@ -16,6 +16,7 @@ import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)('playwright');
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
+import { withSheet } from './foglio-codice.mjs';
 
 const base = process.argv[2] || 'http://localhost:5173';
 const out = process.argv[3] || 'ui-smoke-output';
@@ -23,7 +24,7 @@ if (!/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(base)) throw new Error('S
 mkdirSync(out, { recursive: true });
 const log = (...a) => console.log('✓', ...a);
 const api = async () => (await (await fetch(base + '/api/workspace')).json());
-const post = async action => {
+const post = async action => { action = await withSheet(base, action);
   for (let attempt = 0; ; attempt++) {
     const { version } = await api();
     const res = await fetch(base + '/api/workspace', { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ action, expectedVersion: version, requestId: 'partenza-' + crypto.randomUUID() }) });

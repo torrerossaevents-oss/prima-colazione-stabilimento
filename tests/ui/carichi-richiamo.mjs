@@ -12,6 +12,7 @@ const { chromium } = createRequire(import.meta.url)('playwright');
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { partiConDocumento } from './partenza-prova.mjs';
+import { withSheet } from './foglio-codice.mjs';
 
 const base = process.argv[2] || 'http://127.0.0.1:5173';
 const out = process.argv[3] || 'ui-richiamo-output';
@@ -23,6 +24,7 @@ let version = (await api()).version;
 assert.equal(version, 0, 'serve un archivio di prova vuoto');
 let seq = 0;
 async function post(action) {
+  action = await withSheet(base, action);
   const res = await fetch(base + '/api/workspace', { method: 'POST', headers: { origin: new URL(base).origin, 'content-type': 'application/json' }, body: JSON.stringify({ action, expectedVersion: version, requestId: `ui-richiamo-${Date.now()}-${++seq}` }) });
   const body = await res.json(); assert.equal(res.status, 200, body.error); version = body.version; return body.state;
 }

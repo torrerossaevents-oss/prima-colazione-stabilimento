@@ -33,10 +33,11 @@ import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { partiConDocumento } from './partenza-prova.mjs';
 const { chromium } = createRequire(import.meta.url)('playwright');
+import { withSheet } from './foglio-codice.mjs';
 const base = process.argv[2] || 'http://localhost:5173'; const out = process.argv[3] || 'foglio-stampa-output'; mkdirSync(out, { recursive: true });
 const api = async () => (await (await fetch(base + '/api/workspace')).json());
 // Con il server di sviluppo appena avviato una richiesta può arrivare due volte: un 409 si riprova con la versione nuova.
-const post = async action => {
+const post = async action => { action = await withSheet(base, action);
   for (let attempt = 0; ; attempt++) {
     const { version } = await api();
     const res = await fetch(base + '/api/workspace', { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ action, expectedVersion: version, requestId: 'campione-' + crypto.randomUUID() }) });

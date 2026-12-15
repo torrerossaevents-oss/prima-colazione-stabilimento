@@ -1,7 +1,7 @@
 /**
  * Correzioni dopo simulazioni e osservatore (14/12/2026), in MODALITÀ PROVA: solo dati «PROVA» costruiti nel browser,
  * nessuna scrittura sul server. Controlla a video quello che le prove del dominio non vedono:
- * - «Conferma il carico»: «Quantità come da foglio, ma il magazziniere ha preso un altro lotto» segna pronto e apre subito
+ * - «Conferma il carico»: non offre più «ha preso un altro lotto» (correzione giro 1); un pronto «di prima» così segnato apre subito
  *   «Lotto preso diverso»; chiuso con «Indietro», la riga resta «Manca il lotto preso davvero»; i messaggi dei moduli
  *   sono in italiano (più righe spuntate: tests/ui/scheda-altro-lotto.mjs);
  * - scheda: «Copia» della quantità = solo il numero; niente «Copia» su anagrafica e Sez./Num./Dep./C.t.; piede con le
@@ -16,6 +16,7 @@ import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 const { chromium } = createRequire(import.meta.url)('playwright');
+import { injectOldAltLot } from './foglio-codice.mjs';
 
 const base = process.argv[2] || 'http://localhost:5173';
 const out = process.argv[3] || 'ui-smoke-output';
@@ -79,14 +80,18 @@ try {
   const shortId = (await card.locator('.oc-id').innerText()).replace(/^Ordine\s+/, '');
   await card.getByRole('button', { name: 'Conferma il carico' }).click();
   const prep = page.getByRole('dialog').last();
-  const other = prep.getByRole('button', { name: 'Quantità come da foglio, ma il magazziniere ha preso un altro lotto' });
-  await other.waitFor();
+  await prep.getByRole('button', { name: /Tutto come da foglio/ }).waitFor();
+  // Correzione giro 1: la conferma del carico non offre più «ha preso un altro lotto» (il carico si conferma dal foglio).
+  assert.equal(await prep.getByRole('button', { name: /altro lotto/ }).count(), 0, 'niente pulsante «un altro lotto»');
   await prep.screenshot({ path: `${out}/c1-pronto-altro-lotto.png` });
   await prep.getByRole('button', { name: /Ci sono differenze/ }).click();
-  assert.equal(await prep.getByLabel(/Il magazziniere ha preso un altro lotto/).count(), 1, 'nelle differenze la casella per riga');
+  assert.equal(await prep.getByLabel(/Il magazziniere ha preso un altro lotto/).count(), 0, 'nelle differenze niente casella per riga');
   await prep.getByRole('button', { name: 'Indietro' }).click(); await prep.waitFor({ state: 'detached' });
-  await card.getByRole('button', { name: 'Conferma il carico' }).click();
-  await page.getByRole('dialog').last().getByRole('button', { name: 'Quantità come da foglio, ma il magazziniere ha preso un altro lotto' }).click();
+  // I pronti «di prima» con la riga spuntata restano e si chiudono con «Lotto preso diverso».
+  await injectOldAltLot(page, st => st.orders.find(o => o.customerRef?.number === RIF));
+  await page.getByRole('navigation').waitFor(); await nav('Ordini');
+  await card.locator('.oc-missing summary').click();
+  await card.locator('.oc-missing-fix', { hasText: 'Manca il lotto preso davvero' }).first().click();
   const swap = page.getByRole('dialog', { name: /^Lotto preso diverso – Uscita 1/ });
   await swap.waitFor();
   await card.locator('.oc-flow-now', { hasText: 'Passo 4 di 6 · TeamSystem' }).waitFor({ state: 'attached' });
@@ -99,7 +104,7 @@ try {
   await swap.getByRole('button', { name: 'Indietro' }).click(); await swap.waitFor({ state: 'detached' });
   // Chiuso senza registrare: il lotto preso davvero manca (collaudo finale, 14/12).
   assert.match(await card.locator('.oc-missing').textContent(), /Manca il lotto preso davvero al posto del lotto \d{6} \(00131\)/);
-  log(`pronto con «un altro lotto»: ordine ${shortId} pronto e «Lotto preso diverso» aperto subito; chiuso con «Indietro» resta «Manca il lotto preso davvero»; messaggi in italiano (${msg[0]})`);
+  log(`conferma senza «un altro lotto»; pronto di prima: ordine ${shortId} e «Lotto preso diverso» dalla mancanza; chiuso con «Indietro» resta «Manca il lotto preso davvero»; messaggi in italiano (${msg[0]})`);
 
   // 3. Scheda: copie, piede, titolo.
   await card.getByRole('button', { name: 'Apri la scheda TeamSystem' }).click();

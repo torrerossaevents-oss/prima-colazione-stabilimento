@@ -12,6 +12,7 @@ import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 const { chromium } = createRequire(import.meta.url)('playwright');
+import { injectOldAltLot, typeTrialSheet } from './foglio-codice.mjs';
 
 const base = process.argv[2] || 'http://localhost:5173';
 const out = process.argv[3] || 'ui-smoke-output';
@@ -73,8 +74,11 @@ try {
 
   // R3. Riga 00215 × 3 spuntata «ha preso un altro lotto»: cambio di 1 cartone.
   const c = await newOrder('7700003', [['00215', 3]]);
-  await c.getByRole('button', { name: 'Conferma il carico' }).click();
-  await page.getByRole('dialog').last().getByRole('button', { name: 'Quantità come da foglio, ma il magazziniere ha preso un altro lotto' }).click();
+  // Pronto «di prima» con la riga spuntata «ha preso un altro lotto» (correzione giro 1: la conferma non lo offre più).
+  await injectOldAltLot(page, st => st.orders.find(o => o.customerRef?.number === '7700003'));
+  await page.getByRole('navigation').waitFor(); await nav('Ordini');
+  await cardOf('7700003').locator('.oc-missing summary').click();
+  await cardOf('7700003').locator('.oc-missing-fix', { hasText: 'Manca il lotto preso davvero' }).first().click();
   await swapDialog().waitFor();
   const from = await swapDialog().locator('select[name="fromLotId"]').inputValue();
   const fromCode = (await trialState()).lots.find(l => l.id === from).code;
@@ -104,9 +108,11 @@ try {
   // R5. Fattura 9101 corretta in DDT 9101 (solo il tipo).
   const a = await newOrder('7700005', [['00123', 1]]);
   await a.getByRole('button', { name: 'Conferma il carico' }).click();
+  await typeTrialSheet(page, st => st.orders.find(o => o.customerRef?.number === '7700005'));
   await page.getByRole('dialog').last().getByRole('button', { name: /Tutto come da foglio/ }).click();
   const b = await newOrder('7700006', [['00210', 1]]);
   await b.getByRole('button', { name: 'Conferma il carico' }).click();
+  await typeTrialSheet(page, st => st.orders.find(o => o.customerRef?.number === '7700006'));
   await page.getByRole('dialog').last().getByRole('button', { name: /Tutto come da foglio/ }).click();
   let d = await openIssue(a);
   await d.locator('label', { hasText: /^Fattura/ }).first().click();

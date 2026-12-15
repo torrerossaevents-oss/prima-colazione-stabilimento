@@ -2685,7 +2685,10 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   if(Array.isArray(action.lines)&&action.lines.some(l=>l&&typeof l==='object'&&l.altLot===true)&&(input.sheet!==undefined||input.swaps.length>0||(action.load!==undefined&&action.load!==null)))fail(ALT_LOT_WITH_CONFIRM_TEXT);
   // Conferma del carico (F1): codice del foglio scritto; con un foglio superato da un rilascio non si salva (R6).
   // Correzione giro 1: dalle pagine e dall'API il codice serve sempre (niente conferma senza il foglio stampato).
-  if(context.sheetRequired&&input.sheet===undefined)fail(SHEET_MISSING_TEXT,'sheet-missing');
+  // Resta fuori solo «ha preso un altro lotto» (altLot) delle pagine di prima, che con il codice è rifiutato qui sopra: la
+  // pagina di adesso non lo manda più e il numero del documento resta fermo finché il lotto preso non è registrato (S2).
+  const legacyAltLot=Array.isArray(action.lines)&&action.lines.some(l=>l&&typeof l==='object'&&l.altLot===true);
+  if(context.sheetRequired&&input.sheet===undefined&&!legacyAltLot)fail(SHEET_MISSING_TEXT,'sheet-missing');
   let confirm:PreparedConfirm={at:now};
   if(input.sheet!==undefined){
    const check=checkSheetCode(order,input.sheet);if(check.status==='reprint')fail(SHEET_REPRINT_TEXT,'reprint');

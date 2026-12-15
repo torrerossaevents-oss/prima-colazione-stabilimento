@@ -22,6 +22,7 @@ import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 const { chromium } = createRequire(import.meta.url)('playwright');
+import { typeTrialSheet } from './foglio-codice.mjs';
 
 const base = process.argv[2] || 'http://localhost:5173';
 const out = process.argv[3] || 'ui-smoke-output';
@@ -138,6 +139,7 @@ log('pedane: proposta automatica, 1 pedana da 6');
 
 // 3. Conferma il carico «Tutto come da foglio» → Passo 4 di 6 · TeamSystem, mai la partenza.
 await card.getByRole('button', { name: 'Conferma il carico' }).click();
+await typeTrialSheet(page, st => st.orders.find(o => o.customerRef?.number === RIF));
 await page.getByRole('dialog').last().getByRole('button', { name: /Tutto come da foglio/ }).click();
 await card.locator('.oc-flow-now', { hasText: 'Passo 4 di 6 · TeamSystem' }).waitFor({ state: 'attached' }); // sopra 600 px si vede la striscia
 f = await flowOf(card);

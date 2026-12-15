@@ -76,6 +76,8 @@ const openConfirm = async id => {
   const all = page.getByRole('button', { name: 'Mostra tutti' }); if (await all.count()) await all.click();
   await card(id).getByRole('button', { name: 'Conferma il carico' }).click();
   await dialog().getByRole('heading', { name: /^Conferma del carico – Uscita \d$/ }).waitFor();
+  // Correzione giro 1: il codice del foglio serve sempre; l'ufficio lo copia dal foglio stampato.
+  await dialog().locator('input[name="sheetCode"]').fill(orderSheetCode(await order(id)));
 };
 const row = r => dialog().locator('fieldset.confirm-row', { has: page.locator('legend', { hasText: new RegExp(`^${r}`) }) });
 

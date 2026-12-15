@@ -13,6 +13,7 @@ import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 const { chromium } = createRequire(import.meta.url)('playwright');
+import { injectOldAltLot, typeTrialSheet } from './foglio-codice.mjs';
 
 const base = process.argv[2] || 'http://localhost:5173';
 const out = process.argv[3] || 'ui-smoke-output';
@@ -54,17 +55,19 @@ async function newOrder(rif, rows) {
   return cardOf(rif);
 }
 
-/** «Conferma il carico» → «Ci sono differenze» → spunta tutte le righe → conferma. */
-async function prepareAllOtherLot(card, rows) {
-  await card.getByRole('button', { name: 'Conferma il carico' }).click();
-  const prep = page.getByRole('dialog').last();
-  // Più righe: il pulsante unico porta alle differenze, con l'avviso di spuntare le righe giuste.
-  await prep.getByRole('button', { name: 'Quantità come da foglio, ma il magazziniere ha preso un altro lotto' }).click();
-  await prep.getByText('Spunta «Il magazziniere ha preso un altro lotto» sulle righe dove l’ha preso').waitFor();
-  const boxes = prep.getByLabel(/Il magazziniere ha preso un altro lotto/);
-  assert.equal(await boxes.count(), rows, `una casella per ognuna delle ${rows} righe`);
-  for (let i = 0; i < rows; i++) await boxes.nth(i).check();
-  await prep.getByRole('button', { name: 'Conferma e salva' }).click();
+/**
+ * Pronto «di prima» con tutte le righe spuntate «ha preso un altro lotto» (correzione giro 1: la conferma del carico non
+ * offre più quel pulsante; i pronti salvati dalla versione pubblicata restano e si chiudono con «Lotto preso diverso»).
+ * Lo stato si scrive nel browser (foglio-codice.mjs, injectOldAltLot); il cambio si apre dalla mancanza dell'ordine.
+ */
+async function prepareAllOtherLot(rif, rows) {
+  await injectOldAltLot(page, st => st.orders.find(o => o.customerRef?.number === rif));
+  await page.getByRole('navigation').waitFor(); await nav('Ordini');
+  const card = cardOf(rif); await card.waitFor();
+  await card.locator('.oc-missing summary').click();
+  const fixes = card.locator('.oc-missing-fix', { hasText: 'Manca il lotto preso davvero' });
+  assert.equal(await fixes.count(), rows, `una mancanza per ognuna delle ${rows} righe`);
+  await fixes.first().click();
   await swapDialog().waitFor();
 }
 
@@ -93,7 +96,7 @@ try {
 
   // 1. Due righe spuntate: due cambi uno dopo l'altro, poi la scheda dice «confermati».
   const two = await newOrder('4500077002', [['00124', 3], ['00131', 3]]);
-  await prepareAllOtherLot(two, 2);
+  await prepareAllOtherLot('4500077002', 2);
   assert.match(await swapDialog().locator('.swap-pending').innerText(), /^Dopo questa resta 1 riga spuntata «ha preso un altro lotto»/);
   await swapDialog().screenshot({ path: `${out}/a1-cambio-1-di-2.png` });
   await registerSwap();
@@ -106,7 +109,7 @@ try {
 
   // 2. Tre righe spuntate, «Indietro» al secondo cambio.
   const three = await newOrder('4500077003', [['00124', 3], ['00131', 3], ['00215', 3]]);
-  await prepareAllOtherLot(three, 3);
+  await prepareAllOtherLot('4500077003', 3);
   assert.match(await swapDialog().locator('.swap-pending').innerText(), /^Dopo questa restano 2 righe spuntate/);
   await registerSwap();
   await swapDialog().waitFor();
@@ -195,6 +198,7 @@ try {
   await page.setViewportSize({ width: 390, height: 844 }); await page.waitForTimeout(300);
   const four = await newOrder('4500077004', [['00123', 2], ['00210', 2]]);
   await four.getByRole('button', { name: 'Conferma il carico' }).click();
+  await typeTrialSheet(page, st => st.orders.find(o => o.customerRef?.number === '4500077004'));
   await page.getByRole('dialog').last().getByRole('button', { name: /Tutto come da foglio/ }).click();
   await four.getByRole('button', { name: 'Apri la scheda TeamSystem' }).click();
   await tsDialog().waitFor();

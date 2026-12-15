@@ -7,6 +7,7 @@ import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)('playwright');
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync } from 'node:fs';
+import { orderSheetCode } from '../../lib/domain.ts';
 
 const base = process.argv[2] || 'http://localhost:5173';
 const out = process.argv[3] || 'ui-smoke-output';
@@ -16,6 +17,8 @@ const browser = await chromium.launch({ args: ['--lang=it-IT'] }); // date dei c
 const page = await browser.newPage({ locale: 'it-IT', timezoneId: 'Europe/Rome', viewport: { width: 1440, height: 900 } });
 const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
 const api = async () => (await (await fetch(base + '/api/workspace')).json());
+/** Correzione giro 1: la conferma del carico vuole il codice del foglio; la prova lo calcola come il foglio stampato. */
+const typeSheet = async (orderId) => { const st = (await api()).state; const o = orderId ? st.orders.find(x => x.id === orderId) : st.orders.find(x => x.status === 'reserved' || x.status === 'partial'); await dialog().locator('input[name="sheetCode"]').first().fill(orderSheetCode(o)); };
 /** Rilegge il server dal Node fino a 5 s (waitForFunction con una funzione asincrona potrebbe non riprovare): poi assert. */
 const serverUntil = async (pred, label, ms = 5_000) => {
   let last = null;
@@ -117,6 +120,7 @@ log('foglio di preparazione: copia della cella da confermare a penna e copia del
 // e, se si riduce, il motivo obbligatorio; «Indietro» non cambia niente.
 await page.getByRole('button', { name: 'Conferma il carico' }).click();
 await dialog().getByText('Controlla che il foglio dica USCITA 1.').waitFor();
+await typeSheet();
 await dialog().getByRole('button', { name: /Ci sono differenze/ }).click();
 assert.equal(await dialog().locator(`input[name="pq-${lotId}"]`).inputValue(), '30', 'la riga parte dal residuo');
 await dialog().locator(`input[name="pq-${lotId}"]`).fill('25');
@@ -131,6 +135,9 @@ assert.equal(await dialog().locator(`input[name="pq-${lotId}"]`).inputValue(), '
 await dialog().getByRole('button', { name: 'Ricomincia da capo' }).click();
 assert.equal(await dialog().getByText(/^Bozza ripresa/).count(), 0, 'dopo «Ricomincia da capo» niente bozza');
 assert.equal(await dialog().locator(`input[name="pq-${lotId}"]`).inputValue(), '30', 'di nuovo le righe del foglio');
+// Correzione giro 1: senza codice il campo torna anche nella vista delle differenze e il salvataggio resta spento.
+assert.equal(await dialog().getByRole('button', { name: 'Salva la conferma' }).isDisabled(), true, 'senza codice del foglio non si salva');
+await typeSheet();
 await dialog().getByRole('button', { name: 'Salva la conferma' }).click(); await dialog().waitFor({ state: 'detached' });
 await page.getByText('Pronto per l’uscita 1').first().waitFor();
 s = await api(); assert.equal(s.state.orders[0].status, 'prepared'); assert.deepEqual(s.state.orders[0].prepared.lines.map(l => [l.quantity, l.open]), [[30, 30]]);
@@ -140,6 +147,8 @@ await orderMore('Annulla pronto'); await dialog().getByLabel('Motivo').fill('Pro
 await dialog().getByRole('button', { name: 'Conferma e salva' }).click(); await dialog().waitFor({ state: 'detached' });
 s = await api(); assert.equal(s.state.orders[0].status, 'reserved'); assert.equal(s.state.orders[0].prepared, undefined); assert.equal(s.state.lots[0].quantity, 150);
 await page.getByRole('button', { name: 'Conferma il carico' }).click();
+assert.equal(await dialog().getByRole('button', { name: /Tutto come da foglio/ }).isDisabled(), true, 'correzione giro 1: senza codice del foglio «Tutto come da foglio» è spento');
+await typeSheet();
 await dialog().getByRole('button', { name: /Tutto come da foglio/ }).click(); await dialog().waitFor({ state: 'detached' });
 // Dal pezzo F6 il numero del documento scarica da solo l'uscita con il carico confermato (tests/ui/scarico.mjs). Qui si
 // prova la partenza a mano, parziale, con il residuo: «scarico a mano» acceso fino alla fine delle uscite parziali.

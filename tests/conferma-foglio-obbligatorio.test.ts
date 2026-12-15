@@ -35,6 +35,11 @@ test('dominio con sheetRequired: senza codice il pronto si rifiuta, con il codic
   assert.match(ok.audit.at(-1)!.detail, new RegExp(`Conferma del carico \\(foglio ${code}\\)`));
   // Un codice sbagliato resta «ristampa», come prima.
   assert.throws(() => applyAction(s, { type: 'order.prepare', orderId: order.id, sheet: code === 'ZZZZ' ? 'YYYY' : 'ZZZZ' }, { now: at(9), id, sheetRequired: true }), (e: Error & { code?: string }) => e.code === 'reprint');
+  // «ha preso un altro lotto» delle pagine di prima (altLot): resta senza codice (con il codice è rifiutato, difetto 3
+  // dell'unione); il numero del documento resta fermo finché il lotto preso non è registrato (S2, tests/scheda-*.test.ts).
+  const alt = applyAction(s, { type: 'order.prepare', orderId: order.id, lines: [{ lotId: order.lines[0].lotId, quantity: 10, altLot: true }] }, { now: at(9), id, sheetRequired: true });
+  assert.equal(alt.orders[0].prepared?.confirm?.sheet, undefined);
+  assert.throws(() => applyAction(alt, { type: 'ts.issue', entries: [{ orderIds: [order.id], kind: 'FA', number: '9', date: today }], source: 'mano' }, { now: at(10), id, sheetRequired: true }), /altro lotto|lotto preso/i);
   // Prove di prima (nessun sheetRequired): invariato.
   assert.equal(applyAction(s, { type: 'order.prepare', orderId: order.id }, { now: at(9), id }).orders[0].status, 'prepared');
 });

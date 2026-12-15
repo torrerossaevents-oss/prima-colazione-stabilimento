@@ -127,7 +127,8 @@ export function PrepareForm({ order, state, today, admin, exitN, lot, product, d
     {resumedNotice}
     <div className="notice"><div><p>Foglio dell’USCITA {exitN}. Le righe sono nello stesso ordine del foglio: cambia solo quelle con qualcosa scritto a penna.</p></div></div>
     {produceNotice}
-    {sheetCode && <p className="form-help">Codice del foglio: {sheetCode}</p>}
+    {/* Correzione giro 1: senza codice (per esempio dopo «Ricomincia da capo») il campo torna anche qui. */}
+    {status.blocked ? codeField : sheetCode && <p className="form-help">Codice del foglio: {sheetCode}</p>}
     <div className="prepare-rows">{rowIds.map(id => <ConfirmRow key={id} r={rowLabel(id)} lotId={id} open={residual(id)} row={draft.rows[id] ?? { q: '', reason: '', note: '' }} t={label(id)} admin={admin}
       state={state} today={today} taken={otherRowsTaken(draft, id)} problems={rowProblems(id)} setRow={patch => setRow(id, patch)} onUnclear={onUnclear}/>)}</div>
     {losers.length > 0 && <div className="notice amber" role="alert"><div>

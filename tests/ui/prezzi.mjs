@@ -19,6 +19,7 @@ import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { stripPrices } from '../../lib/price-privacy.ts';
+import { orderSheetCode } from '../../lib/domain.ts';
 const { chromium } = createRequire(import.meta.url)('playwright');
 
 const base = process.argv[2] || 'http://localhost:5173';
@@ -101,6 +102,8 @@ async function openConfirm() {
   await page.evaluate(() => localStorage.clear());
   await card(A).getByRole('button', { name: 'Conferma il carico' }).click();
   await dialog().getByRole('heading', { name: /^Conferma del carico – Uscita \d$/ }).waitFor();
+  // Correzione giro 1: il codice del foglio serve sempre; l'ufficio lo copia dal foglio stampato.
+  await dialog().locator('input[name="sheetCode"]').fill(orderSheetCode((await stateOf()).orders.find(o => o.id === A)));
 }
 const closeDialog = async () => { await dialog().getByRole('button', { name: 'Chiudi finestra' }).click(); await page.locator('.modal').waitFor({ state: 'detached' }); };
 
