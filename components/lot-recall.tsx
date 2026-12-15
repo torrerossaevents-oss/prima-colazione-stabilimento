@@ -23,6 +23,7 @@ import { lockScroll } from '../lib/scroll-lock';
 import { productHistory, traceDefaultFrom, tracePeriod, type TraceResult } from '../lib/trace-search';
 import { ProductTraceResult } from './product-trace';
 import ItemCombo from './item-combo';
+import { LotRecallVisual } from './lot-recall-visual';
 
 const nf = (v: number) => new Intl.NumberFormat('it-IT').format(v);
 const signed = (v: number) => (v > 0 ? '+' : v < 0 ? '−' : '') + nf(Math.abs(v));
@@ -106,6 +107,8 @@ function ItemCard({ item, counted, onCount }: { item: RecallItem; counted?: numb
       <p className="recall-balance-eq">{t.equation}</p>
       <p className="recall-balance-verdict">{b.ok ? 'Il conto torna.' : t.verdict + '.'}</p>
     </div>
+    {/* Pedane P0: a chi, quando, quanto, a colpo d'occhio (lib/lot-timeline.ts). */}
+    <LotRecallVisual item={item}/>
     <div className="recall-count">
       <label className="field"><span>Giacenza contata in cella ({item.unit || 'unità'})</span>
         <input inputMode="numeric" value={draft} placeholder="Conta e scrivi" onChange={e => {
