@@ -261,13 +261,19 @@ test('contratto: tutte le funzioni esistono e rispondono senza fare niente (vuot
 
 // CONFLITTO (P1, 15/12/2026): con il modello di architetto.md v3.1 la parte pedane del bench C7 pesa circa 287 kB
 // (880 pedane nello stato: 400 in cella + 7 giorni di partite e chiuse a 60 al giorno; lotti con id di 36 caratteri).
+// Già con solo codice, stato e righe le 880 pedane pesano circa 147 kB (minBytes): accorciare gli altri campi non basta.
 // Il limite resta 150 kB e la prova resta scritta: è segnata «da fare» finché il capo-squadra non decide (vedi STATO.md).
 test('C7: bench 60 pedane al giorno, 3 righe medie, 30 giorni, 400 in cella: 600 letture al giorno non fanno crescere lo stato', () => {
   const b = bench();
   assert.ok(b.inCell >= 400, `in cella ${b.inCell}`);
   assert.ok(b.readGrowthBytes <= 0, `600 letture: lo stato senza storico cresce di ${b.readGrowthBytes} byte`);
 });
-test('C7: parte pedane ≤ 150 kB (bench 60 pedane al giorno, 3 righe medie, 30 giorni, 400 in cella)', { todo: 'CONFLITTO: il modello v3.1 pesa circa 287 kB nel bench; decide il capo-squadra' }, () => {
+test('C7: il bench dice anche il peso minimo (solo codice, stato e righe [lotId, cartoni]) per la decisione sul limite', () => {
+  const b = bench();
+  assert.ok(b.minBytes > 0 && b.minBytes < b.palletBytes, `minimo ${b.minBytes}, intero ${b.palletBytes}`);
+  assert.ok(b.minBytes >= b.hot * 'P2612150001'.length, `minimo ${b.minBytes} per ${b.hot} pedane`);
+});
+test('C7: parte pedane ≤ 150 kB (bench 60 pedane al giorno, 3 righe medie, 30 giorni, 400 in cella)', { todo: 'CONFLITTO: il modello v3.1 pesa circa 287 kB nel bench e già solo codice, stato e righe pesano circa 147 kB; decide il capo-squadra' }, () => {
   const b = bench();
   assert.ok(b.palletBytes <= 150_000, `parte pedane ${b.palletBytes} byte`);
 });

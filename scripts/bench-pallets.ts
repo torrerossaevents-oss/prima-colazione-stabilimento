@@ -4,6 +4,8 @@
  * 7 giorni e poi vanno in archivio (palletsToArchive, come partition in lib/archive.ts). Limite: parte pedane ≤ 150 kB.
  * Poi 600 letture in un giorno con l'azione vera (applyAction 'pallet.read'): lo stato senza storico non deve crescere,
  * perché le letture vanno nello storico e nello stato cambia solo `u` della pedana.
+ * minBytes = le stesse pedane con solo codice, stato e righe [lotId, cartoni]: il peso sotto cui il modello v3.1 non può
+ * scendere accorciando gli altri campi (serve alla decisione sul limite, CONFLITTO aperto in STATO.md).
  * Solo dati inventati (tests/fixtures/pallets-demo.ts).
  * Uso: node --experimental-strip-types scripts/bench-pallets.ts [--seme 20261215]
  */
@@ -16,7 +18,7 @@ export const PALLET_LIMIT = 150_000;
 const DAYS = 30; const PER_DAY = 60; const IN_CELL = 400; const READS = 600; const START = '2026-11-16';
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value), 'utf8');
 
-export type PalletBench = { days: number; perDay: number; inCell: number; hot: number; archived: number; avgRows: number; palletBytes: number; reads: number; readGrowthBytes: number };
+export type PalletBench = { days: number; perDay: number; inCell: number; hot: number; archived: number; avgRows: number; palletBytes: number; minBytes: number; reads: number; readGrowthBytes: number };
 
 export function benchPallets(seed = 20261215): PalletBench {
   const r = seeded(seed);
@@ -40,6 +42,7 @@ export function benchPallets(seed = 20261215): PalletBench {
   const today = addDays(day, -1);
   let state: State = { ...initialState(), pallets, palletCfg: { on: true, seq: PER_DAY, blank: 20 } };
   const palletBytes = bytes({ pallets: state.pallets, palletCfg: state.palletCfg });
+  const minBytes = bytes(pallets.map(p => ({ c: p.c, s: p.s, r: p.r })));
   const inCell = pallets.filter(p => p.s === 'c');
   const before = bytes({ ...state, audit: [] });
   let n = 0;
@@ -49,7 +52,7 @@ export function benchPallets(seed = 20261215): PalletBench {
     state = applyAction(state, { type: 'pallet.read', read: { at, code: p.c, l: p.l, n: p.r[0][1], esito: r() < 0.9 ? 'ok' : 'att' } }, { now: at, id: () => `b-${++n}`, actor: 'lab-prova' });
   }
   const readGrowthBytes = bytes({ ...state, audit: [] }) - before;
-  return { days: DAYS, perDay: PER_DAY, inCell: inCell.length, hot: pallets.length, archived, avgRows: rowsTotal / born, palletBytes, reads: READS, readGrowthBytes };
+  return { days: DAYS, perDay: PER_DAY, inCell: inCell.length, hot: pallets.length, archived, avgRows: rowsTotal / born, palletBytes, minBytes, reads: READS, readGrowthBytes };
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
@@ -57,5 +60,6 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const b = benchPallets(i > 0 ? Number(process.argv[i + 1]) : undefined);
   console.log(JSON.stringify(b, null, 1));
   console.log(b.palletBytes <= PALLET_LIMIT && b.readGrowthBytes <= 0 ? 'OK: parte pedane dentro il limite, le letture non fanno crescere lo stato.' : 'NON OK: oltre il limite.');
+  if (b.palletBytes > PALLET_LIMIT) console.log(`Con solo codice, stato e righe le ${b.hot} pedane pesano ${b.minBytes} byte (limite ${PALLET_LIMIT}): ${b.minBytes > PALLET_LIMIT * 0.9 ? 'accorciare gli altri campi non basta, serve una decisione (giorni nello stato, forma delle righe o limite).' : 'si può rientrare accorciando gli altri campi.'}`);
   if (b.palletBytes > PALLET_LIMIT || b.readGrowthBytes > 0) process.exitCode = 1;
 }
