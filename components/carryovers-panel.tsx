@@ -10,7 +10,7 @@
  */
 import { useState, type FormEvent } from 'react';
 import { CornerDownRight, Undo2 } from 'lucide-react';
-import { allocateFefo, type Action, type Carryover, type LinePrice, type Order, type Product, type State } from '../lib/domain';
+import { allocateFefo, type Action, type Carryover, type Product, type State } from '../lib/domain';
 
 export type CarryMode = 'take' | 'keep' | 'cancel';
 export type CarryChoices = Record<string, { mode: CarryMode; reason: string }>;
@@ -66,24 +66,6 @@ export function carryRestEmpty(state: State, rows: Row[], today: string, date: s
 /** Righe con la sola parte che c'è in cella: le pedane di «Parte subito e riporta il resto» (il resto non è dell'ordine). */
 export function carryRestRows(state: State, rows: Row[], today: string, date: string): Row[] {
   return rows.filter(r => r.productId && r.quantity > 0).map(r => ({ productId: r.productId, quantity: r.quantity - allocateFefo(state, r.productId, r.quantity, today, undefined, date || undefined).missing })).filter(r => r.quantity > 0);
-}
-
-/** «3,200 €, sconti 10 + 5 %, listino del 14/12»: solo dentro il gestionale, per l'amministrazione. */
-export function carryPriceText(price: LinePrice | undefined): string {
-  if (!price) return 'prezzo di origine non registrato';
-  const euro = new Intl.NumberFormat('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 3 }).format(price.unit);
-  return `prezzo di origine ${euro} €${price.discounts?.length ? `, sconti ${price.discounts.map(d => n(d)).join(' + ')} %` : ''}${price.listDate ? `, listino del ${carryDay(price.listDate)}` : ''}`;
-}
-
-/**
- * Note interne della scheda TeamSystem (mai dentro un «Copia»): una per riporto entrato negli ordini della bozza e con
- * l'articolo fra le sue righe. «Riporto dall'ordine n. 4512 del 14/12: CRN-01 40 CRT, prezzo di origine 3,20 €…».
- */
-export function carryTsNotes(orders: Pick<Order, 'carried'>[], productIds: string[], product: (id: string) => Product | undefined): string[] {
-  return orders.flatMap(o => (o.carried ?? []).filter(c => productIds.includes(c.productId)).map(c => {
-    const p = product(c.productId);
-    return `Riporto ${carryOrigin(c)}: ${p?.code ?? 'articolo'} ${n(c.quantity)} ${p?.unit ?? ''}, ${carryPriceText(c.price)}. Usa questo prezzo e verifica lo sconto del cliente in TeamSystem.`.replace(/ ,/g, ',');
-  }));
 }
 
 /** Riquadro del nuovo ordine: un riporto per riga, con la scelta e il conto di quanto c'è in cella. */

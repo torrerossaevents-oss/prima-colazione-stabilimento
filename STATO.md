@@ -1095,3 +1095,28 @@ Ramo `ufficio/flusso-D` (F9 con la sua correzione, più il ramo C unito: F3-F7);
   - `tests/ui/ordseq.mjs`: con la conferma del carico la foto del riquadro si fa prima del file (poi l'ordine è passato); un secondo ordine pronto per la prova al telefono, che ora gira anche con la conferma.
   - `tests/ui/scheda-teamsystem.mjs`: dopo «Salva il numero» il magazzino è sceso da solo; passi 8-9 senza la partenza a mano (provata in `carichi-partenza.mjs`).
 - **Correzione nell'unione:** dopo «Salva il numero» la scheda TeamSystem diceva sempre «Ora la merce può partire: registra la partenza dall'ordine», anche quando il numero aveva già scaricato l'uscita (testo di D e della scheda, scritto prima di F6). Ora, se l'ordine non è più pronto, dice «Il magazzino è sceso da solo con il numero: l'ordine risulta partito.» (`components/ts-dialog.tsx`, `savedNextText`; prova `tests/ui/scheda-teamsystem.mjs`, passo 6).
+
+## Flusso completo, pezzo F13: ritorno alla versione pubblicata, peso, pulizia (15/12/2026)
+
+- **La versione pubblicata legge lo stato nuovo.** Il codice di main da4c386 (online dal 14/12) legge con `upgradeState` e `validateState` uno stato pieno del flusso e ci salva sopra un'entrata. Lo stato contiene un ordine diviso in due uscite con lo stesso mezzo, la versione automatica delle pedane di «Lotto partito diverso», un'uscita in cella, un riporto preso e uno in attesa, i prezzi, un cartone rotto, `altLot`, `keepLot`, `docWhere`, una voce «annullato», un «da chiarire» e lo scarico automatico. Prova: `tests/compat-flusso.test.ts`; lo stato si costruisce solo con azioni (`tests/helpers/compat-stato.ts`). La stessa cosa è provata sul gestionale di prova con il server vero: il codice nuovo scrive, da4c386 apre tutte le schede senza errori e salva un'entrata e un ordine, poi il codice nuovo rilegge. Anche «andata, ritorno, andata» è provata: listino del cliente, prezzi del catalogo e degli ordini, riporti, `docWhere` e voci «Da correggere» restano uguali, e il riporto in attesa entra nel prossimo ordine (stessa prova).
+- **Procedura per tornare a da4c386** (serve per i riporti, perché da4c386 non li conosce: `tests/compat-flusso.test.ts`, ultima prova):
+  1. In Configurazione › Carichi spegnere «Riporti al prossimo ordine» (`carryEnabled`). Oggi è già spento.
+  2. Nella pagina Ordini aprire «Riporti in attesa»: ogni riporto si fa entrare in un nuovo ordine del cliente oppure si annulla con il motivo. Con da4c386 un riporto in attesa non si vede e un ordine nuovo dello stesso cliente non lo prende. Resta nei dati e rientra quando si torna al codice nuovo.
+  3. Poi tornare indietro. Con da4c386 non annullare gli ordini che hanno preso un riporto («Di cui … riportati dall'ordine …»): lì il riporto non torna in attesa, mentre con il codice nuovo sì.
+  4. Con da4c386 il numero del documento non scarica da solo: la partenza si registra a mano, come prima. I nuovi ordini non hanno i prezzi congelati.
+  Per tornare a d1b9739 vale anche la procedura «Tornare a main» (sezione «Carichi · collaudo giro 4»). Anche d1b9739 legge lo stato pieno: provato a mano il 15/12 con lo stesso stato, senza una prova fissa.
+- **Peso, un anno di lavoro simulato** (`scripts/bench-archive.ts`: le azioni vere per 30 giorni, poi le ultime 6 giornate ripetute fino a 313 giorni lavorativi; database SQLite con le migrazioni vere, indici compresi). Ogni giorno: lavorazioni, ordini da 8 righe con due pedane e prezzi, documento e scarico automatico; una uscita su 5 con la seconda versione delle pedane; ogni settimana un lotto partito diverso, un «Parte più tardi» e un riporto.
+
+  | ordini al giorno × righe | giorni a portata di mano | stato a fine anno | archivio in un anno |
+  |---|---|---|---|
+  | 10 × 8 | 14 | 0,73 MB | 26,3 MB |
+  | 20 × 8 | 14 | 1,22 MB | 50,9 MB |
+  | 30 × 8 | 14 | 1,72 MB | 75,8 MB |
+  | 30 × 8 | 7 | 1,06 MB | 76,6 MB |
+  | 20 × 15 | 14 | 1,80 MB | 74,3 MB |
+
+  - **Stato sotto 1,2 MB:** con 14 giorni regge fino a circa 19 ordini al giorno da 8 righe. Con 30 ordini al giorno servono 7 giorni a portata di mano.
+  - **Archivio sotto 25 MB l'anno: non raggiunto.** Ogni ordine da 8 righe pesa circa 8 KB nel database: circa 3,7 KB l'ordine archiviato, circa 2,2 KB lo storico (soprattutto il numero del documento con i movimenti di magazzino), il resto ricevute e indici. Il limite del database D1 gratuito è 500 MB: a 30 ordini al giorno si arriva in circa 6 anni, a 10 ordini in circa 19. Il numero vero di ordini al giorno non è noto: da chiedere a Teo.
+  - L'indice dei numeri dei documenti (`docIndex`) resta nello stato e cresce di un numero per documento, senza togliere gli anni vecchi: circa 75 KB l'anno a 30 documenti al giorno.
+  - `scripts/bench-workspace.ts` ha una tabella in più, «flusso completo», con lo stato a fine anno per 10, 20 e 30 ordini al giorno, 8 e 15 righe, 14 e 7 giorni.
+- **Pulizia:** tolte da `components/carryovers-panel.tsx` `carryTsNotes` e `carryPriceText`, che nessuno usava più: la nota del riporto nella scheda TeamSystem la fa `carryPriceNotes` in `lib/teamsystem-export.ts` (`tests/ts-price.test.ts`). eslint sui file cambiati rispetto a da4c386 non trova import o variabili inutili. `hasShipments` (`components/order-fix.tsx`) non è usata, ma c'era già in da4c386: lasciata.
