@@ -45,7 +45,7 @@ export function orderRows(o: Order): { lines: { lotId: string; quantity: number 
 
 export function bollaDrafts(state: State, orderIds: string[], today: string): BollaDraft[] {
   const products = new Map(state.products.map(p => [p.id, p])); const lots = new Map(state.lots.map(l => [l.id, l]));
-  const customers = new Map((state.customers ?? []).map(c => [c.id, c])); const vehicles = new Map((state.vehicles ?? []).map(v => [v.id, v]));
+  const customers = new Map((state.customers ?? []).map(c => [c.id, c]));
   const byId = new Map(state.orders.map(o => [o.id, o]));
   return tsGroups(state, orderIds).map(group => {
     const orders = group.orderIds.map(id => byId.get(id)!);
@@ -82,8 +82,9 @@ export function bollaDrafts(state: State, orderIds: string[], today: string): Bo
     const pieces = rows.reduce((t, r) => t + r.cartons, 0);
     const epalOut = departed?.load?.epalOut;
     const customerRef = orders.find(o => o.customerRef)?.customerRef;
-    // Il mezzo del piano; se manca, l'unico mezzo attivo (Teo, 14/12/2026: un solo camion).
-    const plan = (first.plan?.vehicleId ? vehicles.get(first.plan.vehicleId) : undefined) ?? orderVehicle(state, first);
+    // Una sola regola (orderVehicle, collaudo dell'unione, difetto 2): il mezzo attivo del piano; se manca, quello proposto,
+    // cioè l'unico mezzo attivo con l'ATP valido nel giorno del trasporto. Un mezzo spento o non proponibile non va nella bozza.
+    const plan = orderVehicle(state, first, transportDay);
     const vehicleName = departed?.load?.vehicleName ?? plan?.name; const plate = departed?.load?.plate ?? plan?.plate; const driver = departed?.load?.driver;
     const footNotes = `${state.carichi?.footNotes ?? FOOT_NOTES_DEFAULT}${epalOut ? ` EPAL a rendere: consegnate ${epalOut}.` : ''}${customerRef ? ` Vs. ordine n. ${customerRef.number}${customerRef.date ? ` del ${dmy(customerRef.date)}` : ''}.` : ''}`;
     const sorted = [...group.orderIds].sort();

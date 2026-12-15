@@ -189,6 +189,8 @@ export const LOAD_VERSION_MAX=20;
 export const LOADS_WARN_TEXT='Troppe correzioni: controlla il foglio.';
 export const LOADS_TOO_MANY_TEXT='Troppe correzioni per questa uscita: parlane con Teo.';
 /** F4b (R1 della v3, caso 6): il lotto preso diverso dopo la conferma del carico passa da «Correggi la conferma». */
+/** altLot con la conferma del carico (collaudo dell'unione, difetto 3). */
+export const ALT_LOT_WITH_CONFIRM_TEXT='Con la conferma del carico il lotto preso davvero si scrive sulla riga con «Lotto diverso», non con «ha preso un altro lotto».';
 export const SWAP_CONFIRMED_TEXT='Il carico è già confermato: per cambiare un lotto annulla il pronto e rifai la conferma (Correggi la conferma).';
 /** Lotto diverso, cartoni in più e cartone rotto nella conferma del carico (order.prepare, F1). */
 export type PrepareSwap={fromLotId:string;toLotId:string;quantity:number;reason?:string;note?:string};
@@ -2664,6 +2666,9 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   // Pedane contate al pronto (carichi, 11/12/2026): facoltative, da 0 a 99.
   const pallets=preparedPalletsInput(action.pallets);
   const input=prepareInput(action);const choiceBefore=orderChoicePending(order);
+  // Collaudo dell'unione (difetto 3): «ha preso un altro lotto» (altLot, scheda TeamSystem) resta solo per le pagine e l'API
+  // di prima, senza conferma del carico; con il foglio, le pedane o «Lotto diverso» il lotto preso si scrive con «Lotto diverso».
+  if(Array.isArray(action.lines)&&action.lines.some(l=>l&&typeof l==='object'&&l.altLot===true)&&(input.sheet!==undefined||input.swaps.length>0||(action.load!==undefined&&action.load!==null)))fail(ALT_LOT_WITH_CONFIRM_TEXT);
   // Conferma del carico (F1): codice del foglio scritto; con un foglio superato da un rilascio non si salva (R6).
   let confirm:PreparedConfirm={at:now};
   if(input.sheet!==undefined){

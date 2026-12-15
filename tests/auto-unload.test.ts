@@ -299,9 +299,11 @@ test('mancanze della scheda: il mezzo delle pedane confermate vale come mezzo de
   assert.equal(order(s, a).plan, undefined);
   const keys = tsMancanze(s, [a]).map(m => m.key);
   assert.equal(keys.includes(`mezzo:${a}`), false);
-  // Senza pedane né piano la mancanza resta.
+  // Senza pedane né piano la mancanza resta, se non c'è un unico mezzo attivo con l'ATP valido da proporre (decisione 1 del
+  // capo-squadra; collaudo dell'unione, difetto 2: qui anche il secondo mezzo ha l'ATP valido).
   let t = base(); t = newOrder(t, '8101', [['261204', 20]]); const b = lastOrder(t); t = P(t, b);
-  assert.equal(tsMancanze(t, [b]).some(m => m.key === `mezzo:${b}`), true);
+  t = structuredClone(t); t.vehicles!.find(v => v.name === 'Furgone PROVA 2')!.atpExpiry = '2027-03';
+  assert.equal(tsMancanze(t, [b], TODAY).some(m => m.key === `mezzo:${b}`), true);
 });
 
 /* ---------- Porte e prova a caso: unloadBlock dice il vero, lo scarico è quello della partenza a mano ---------- */

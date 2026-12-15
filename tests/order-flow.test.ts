@@ -129,7 +129,11 @@ test('mancanze: cliente non in anagrafica apre un cliente nuovo', () => {
 
 test('mancanze della consegna: indirizzo e mezzo nel piano di carico', () => {
   let s = complete(base()); s = newOrder(s, '8101', [['261204', 20]]); const a = lastOrder(s);
-  const m = tsMancanze(s, [a]);
+  // Collaudo dell'unione, difetto 2 (decisione 1 del capo-squadra): con un mezzo valido e uno con l'ATP scaduto si propone
+  // quello valido e il mezzo non manca; con due mezzi validi senza piano manca.
+  assert.deepEqual(tsMancanze(s, [a], TODAY), []);
+  s = structuredClone(s); s.vehicles!.find(v => v.name === 'Furgone PROVA 2')!.atpExpiry = '2027-03';
+  const m = tsMancanze(s, [a], TODAY);
   assert.deepEqual(m, [{ key: `mezzo:${a}`, testo: 'Manca il mezzo nel piano di carico di Market PROVA Bianchi', dove: { kind: 'mezzo', orderId: a } }]);
   const t = structuredClone(s); delete order(t, a).deliveryAddress;
   const addr = tsMancanze(t, [a]).find(x => x.dove.kind === 'cliente')!;
@@ -162,7 +166,10 @@ test('mancanze: senza «codici dei clienti uguali a TeamSystem» lo dice una vol
 
 test('mezzo: con un solo mezzo attivo si propone da solo e non manca; ATP scaduto o senza scadenza è una mancanza (14/12)', () => {
   let s = complete(base()); s = newOrder(s, '8101', [['261204', 20]]); const a = lastOrder(s);
-  assert.ok(keys(tsMancanze(s, [a])).includes(`mezzo:${a}`), 'con due mezzi attivi e senza piano manca');
+  // Collaudo dell'unione, difetto 2: il secondo mezzo ha l'ATP scaduto, quindi si propone il primo (decisione 1).
+  assert.ok(!keys(tsMancanze(s, [a], TODAY)).some(k => k.startsWith('mezzo:') || k.startsWith('atp:')), 'un solo mezzo attivo con l’ATP valido: si propone');
+  { const t = structuredClone(s); t.vehicles!.find(v => v.name === 'Furgone PROVA 2')!.atpExpiry = '2027-03';
+    assert.ok(keys(tsMancanze(t, [a], TODAY)).includes(`mezzo:${a}`), 'con due mezzi attivi validi e senza piano manca'); }
   s = act(s, { type: 'vehicle.active', vehicleId: vehicleId(s, 'Furgone PROVA 2'), active: false });
   assert.ok(!keys(tsMancanze(s, [a], TODAY)).some(k => k.startsWith('mezzo:') || k.startsWith('atp:')), 'un solo mezzo, ATP valido: niente');
   // Lo stesso mezzo con l'ATP scaduto (dati di prova scritti nello stato): la mancanza porta al mezzo in Configurazione.

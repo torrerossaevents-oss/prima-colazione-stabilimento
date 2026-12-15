@@ -63,12 +63,17 @@ function orderMancanze({ state, customers, lots, products, today }: Ctx, o: Orde
   if (o.delivery === 'noi') {
     if (!o.deliveryAddress?.trim()) add({ key: `indirizzo:${o.id}`, testo: `Manca l’indirizzo di consegna di ${o.customer}`, dove: { kind: 'cliente', ...(c ? { customerId: c.id } : {}), campo: 'addresses' } });
     // F6: il mezzo vale anche se viene dalle pedane confermate (ultima versione), non solo dal piano di carico.
-    // Altrimenti si propone da solo se ce n'è uno solo attivo (Teo, 14/12/2026): allora non manca, ma si controlla l'ATP.
+    // Altrimenti quello proposto (orderVehicle, la regola di vehicleProposal: l'unico mezzo attivo con l'ATP valido).
+    // Senza proposta perché l'unico mezzo attivo ha l'ATP scaduto o senza scadenza, la mancanza resta quella dell'ATP di quel
+    // mezzo (collaudo dell'unione, difetto 2; prova tests/mezzo-unica-regola.test.ts).
     const loadVehicleId = o.prepared?.loads?.at(-1)?.vehicleId;
-    const v = (loadVehicleId ? (state.vehicles ?? []).find(x => x.id === loadVehicleId) : undefined) ?? orderVehicle(state, o);
+    const loadDay = orderLoadDay(o); const day = today && loadDay && loadDay > today ? loadDay : today;
+    const active = (state.vehicles ?? []).filter(x => x.active);
+    const v = (loadVehicleId ? (state.vehicles ?? []).find(x => x.id === loadVehicleId) : undefined) ?? orderVehicle(state, o, day)
+      ?? (active.length === 1 ? active[0] : undefined);
     if (!v) add({ key: `mezzo:${o.id}`, testo: `Manca il mezzo nel piano di carico di ${o.customer}`, dove: { kind: 'mezzo', orderId: o.id } });
-    else if (today) {
-      const loadDay = orderLoadDay(o); const day = loadDay && loadDay > today ? loadDay : today; const atp = atpStatus(v, day);
+    else if (day) {
+      const atp = atpStatus(v, day);
       if (atp === 'expired') add({ key: `atp:${v.id}`, testo: `Manca l’ATP valido del mezzo ${v.name}: scaduto il ${dmy(atpExpiryDay(v.atpExpiry!))}, così non parte`, dove: { kind: 'atp', vehicleName: v.name } });
       else if (atp === 'missing') add({ key: `atp:${v.id}`, testo: `Manca la scadenza dell’ATP del mezzo ${v.name}: senza non parte`, dove: { kind: 'atp', vehicleName: v.name } });
     }
