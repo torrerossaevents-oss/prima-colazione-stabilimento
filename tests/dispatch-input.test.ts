@@ -6,7 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { type Action } from '../lib/domain.ts';
-import { dispatchAction, dispatchMessage, dispatchPrefill, dispatchSummary, fixAction, tsChangedText, tsIssueAction, TS_MISSING_TEXT, vehicleAtpLine, type Fields } from '../lib/dispatch-input.ts';
+import { confirmedLoadWarning, dispatchAction, dispatchMessage, dispatchPrefill, dispatchSummary, fixAction, tsChangedText, tsIssueAction, TS_MISSING_TEXT, vehicleAtpLine, type Fields } from '../lib/dispatch-input.ts';
 import { canRecord } from '../lib/permissions.ts';
 import { act, base, check, customer, dispatch, emitted, issue, lastOrder, lotId, newOrder, order, prepare, rejects, send, TODAY, vehicleId } from './helpers/carichi-prova.ts';
 
@@ -71,7 +71,8 @@ test('dispatchPrefill: documento da order.ts, pedane dal pronto o dal configurat
   s3 = prepare(s3, c);
   const p3 = dispatchPrefill(s3, order(s3, c), TODAY);
   assert.equal(p3.pallets, 2); assert.equal(p3.palletText, '2 pedane (1 da 30 + 1 da 30) · scelte nell’ordine');
-  assert.equal(p3.headText, 'Market PROVA Bianchi · consegniamo noi · mezzo da scegliere');
+  // Senza piano né pedane confermate: l'unico mezzo con l'ATP valido (il Furgone PROVA 2 è scaduto) è già proposto.
+  assert.equal(p3.headText, 'Market PROVA Bianchi · consegniamo noi · Furgone PROVA 1');
   // Chi ritira: niente mezzo.
   let s4 = newOrder(s, '8103', [['261207', 5]]); const d = lastOrder(s4); s4 = prepare(s4, d);
   const p4 = dispatchPrefill(s4, order(s4, d), TODAY);
@@ -247,4 +248,43 @@ test('giro 1, punto 6: ora vera di partenza, solo informazione (non scavalca il 
   assert.equal(order(s, a).documents.at(-1)!.load!.time, '05:35');
   assert.match(s.audit.at(-1)!.detail, /Ora vera di partenza 05:35\./);
   check(s);
+});
+
+test('collaudo A+B difetto 1: la partenza propone pedane, EPAL, mezzo e autista confermati al carico; diversi = avviso nella finestra e nello storico', () => {
+  let s = base(); s = act(s, { type: 'vehicle.active', vehicleId: vehicleId(s, 'Furgone PROVA 2'), active: false } as Action);
+  s = act(s, { type: 'carichi.update', settings: { manualUnload: true } } as Action);
+  const m1 = vehicleId(s, 'Furgone PROVA 1');
+  s = newOrder(s, '8101', [['261204', 30], ['261205', 20]]); const a = lastOrder(s);
+  const pallet = { k: 'mista', r: [[lotId(s, '261204'), 30], [lotId(s, '261205'), 20]] };
+  s = act(s, { type: 'order.prepare', orderId: a, load: { pallets: [pallet], epalOut: 1, driver: 'Autista PROVA C' } } as Action);
+  assert.equal(order(s, a).prepared!.loads![0].vehicleId, m1, 'unico mezzo attivo: messo dal server');
+  s = issue(send(s, [a]), a, '902');
+  assert.equal(order(s, a).status, 'prepared', 'scarico a mano acceso: la merce non è ancora partita');
+  const pre = dispatchPrefill(s, order(s, a), TODAY);
+  assert.equal(pre.vehicleId, m1, 'mezzo confermato, non «mezzo da scegliere»');
+  assert.equal(pre.headText, 'Market PROVA Bianchi · consegniamo noi · Furgone PROVA 1');
+  assert.equal(pre.pallets, 1); assert.equal(pre.epalOut, 1); assert.equal(pre.driver, 'Autista PROVA C');
+  assert.equal(pre.palletText, '1 pedana (1 mista) · confermate al carico (v1)');
+  assert.deepEqual(pre.confirmed, { pallets: 1, vehicleId: m1, v: 1 });
+  const warn = 'Attenzione: partono 5 pedane, al carico ne sono state confermate 1. Se il foglio dice così, correggi le pedane (Altro › Correggi le pedane).';
+  assert.equal(confirmedLoadWarning(s, pre.confirmed, 1, m1), '', 'uguali: niente');
+  assert.equal(confirmedLoadWarning(s, pre.confirmed, 5, m1), warn);
+  // Dall'API: 5 pedane contro 1 confermata = la partenza passa (il foglio vince) ma lo storico lo dice.
+  const t = act(s, { type: 'order.dispatch', orderId: a, load: { pallets: 5, epalOut: 5, vehicleId: m1 } } as Action);
+  assert.ok(t.audit.at(-1)!.detail.endsWith(warn), t.audit.at(-1)!.detail);
+  check(t);
+  // Uguali: nessun avviso.
+  const u = act(s, { type: 'order.dispatch', orderId: a, load: { pallets: 1, epalOut: 1, vehicleId: m1 } } as Action);
+  assert.doesNotMatch(u.audit.at(-1)!.detail, /Attenzione: partono/);
+  // Mezzo diverso da quello confermato: lo stesso avviso, con i nomi.
+  let w = act(s, { type: 'vehicle.add', vehicle: { name: 'Furgone PROVA 3', plate: 'EF789GH', slots: 4, atpClass: 'FRC', atpExpiry: '2027-06' } } as Action);
+  w = act(w, { type: 'order.dispatch', orderId: a, load: { pallets: 1, epalOut: 1, vehicleId: vehicleId(w, 'Furgone PROVA 3') } } as Action);
+  assert.match(w.audit.at(-1)!.detail, /Attenzione: parte il Furgone PROVA 3, al carico era confermato il Furgone PROVA 1\./);
+});
+
+test('dispatchPrefill senza pedane confermate e senza piano: un solo mezzo con l’ATP valido = proposto (fatto fisso «un solo camion»)', () => {
+  let s = base(); s = newOrder(s, '8101', [['261205', 10]]); const a = lastOrder(s); s = prepare(s, a);
+  const pre = dispatchPrefill(s, order(s, a), TODAY);
+  assert.equal(pre.vehicleId, vehicleId(s, 'Furgone PROVA 1'));
+  assert.equal(pre.confirmed, undefined);
 });

@@ -26,6 +26,9 @@ const pal = (s: State, k: LoadPallet['k'], ...rows: [string, number][]): LoadPal
 const deactivate = (s: State, name: string) => act(s, { type: 'vehicle.active', vehicleId: vehicleId(s, name), active: false });
 /** Un solo mezzo attivo (M1, ATP valido fino a 03/2027). */
 const oneVehicle = (s: State) => deactivate(s, M2);
+/** Secondo mezzo attivo con l'ATP valido (M2 ha l'ATP scaduto e non conta per la proposta). */
+const M3 = 'Furgone PROVA 3';
+const secondValid = (s: State) => act(s, { type: 'vehicle.add', vehicle: { name: M3, plate: 'EF789GH', slots: 4, atpClass: 'FRC', atpExpiry: '2027-06' } });
 
 /** Ordine A di Market PROVA Bianchi (consegniamo noi): 00123 L261204 × 60, 00124 L261206 × 10. */
 function orderA(): { s: State; a: string } {
@@ -97,7 +100,7 @@ test('intera con cartoni diversi dalla regola dell’articolo: solo un avviso ne
 });
 
 test('consegniamo noi: mezzo obbligatorio; mezzo disattivato o ATP scaduto rifiutati come alla partenza', () => {
-  const { s, a } = orderA();
+  const made = orderA(); const { a } = made; const s = secondValid(made.s);
   rejects(() => P(s, a, { load: { pallets: palletsA(s) } }), 'Scegli il mezzo che parte.', 'vehicle-missing');
   rejects(() => P(s, a, { load: { pallets: palletsA(s), vehicleId: 'mezzo-inesistente' } }), 'Mezzo non trovato o disattivato.');
   rejects(() => P(s, a, { load: { pallets: palletsA(s), vehicleId: vehicleId(s, M2) } }), 'ATP del Furgone PROVA 2 scaduto il 30/11/2026: con questo mezzo i surgelati non partono. Scegli un altro mezzo.', 'atp-expired');
@@ -140,11 +143,27 @@ test('caso 11c: l’unico mezzo attivo ha l’ATP scaduto = nessuna proposta, co
   assert.deepEqual(vehicleProposal(s, order(s, a), TODAY), { warning: 'Manca la scadenza dell’ATP del Furgone PROVA 3: nessun mezzo proposto.' });
 });
 
-test('caso 12: due mezzi attivi e nessun piano = nessuna proposta; con «noi» vehicle-missing', () => {
-  const { s, a } = orderA();
+test('caso 12: due mezzi attivi con l’ATP valido e nessun piano = nessuna proposta; con «noi» vehicle-missing', () => {
+  const made = orderA(); const { a } = made; const s = secondValid(made.s);
   assert.equal(proposedVehicle(s, order(s, a), TODAY), undefined);
   assert.deepEqual(vehicleProposal(s, order(s, a), TODAY), {});
   rejects(() => P(s, a, { load: { pallets: palletsA(s) } }), 'Scegli il mezzo che parte.', 'vehicle-missing');
+});
+
+test('collaudo A+B prova 9: un mezzo con l’ATP valido e un vecchio mezzo attivo con l’ATP scaduto = proposto quello valido', () => {
+  const { s, a } = orderA(); // M1 ATP 03/2027, M2 ATP 11/2026: tutti e due attivi
+  assert.deepEqual(vehicleProposal(s, order(s, a), TODAY), { vehicleId: vehicleId(s, M1), why: 'unico' });
+  const t = P(s, a, { load: { pallets: palletsA(s) } });
+  assert.equal(order(t, a).prepared!.loads![0].vehicleId, vehicleId(s, M1));
+  assert.match(t.audit.at(-1)!.detail, /Mezzo Furgone PROVA 1 · AB123CD \(proposto\)\./);
+  check(t);
+  // Tutti i mezzi attivi con l'ATP scaduto o senza scadenza: nessuna proposta, con l'avviso; il server rifiuta.
+  const u = act(deactivate(s, M1), { type: 'vehicle.add', vehicle: { name: M3, plate: 'EF789GH', slots: 4 } });
+  assert.deepEqual(vehicleProposal(u, order(u, a), TODAY), { warning: 'Nessun mezzo attivo ha l’ATP valido: nessun mezzo proposto.' });
+  rejects(() => P(u, a, { load: { pallets: palletsA(u) } }), 'Nessun mezzo attivo ha l’ATP valido: nessun mezzo proposto. Scegli il mezzo che parte.', 'vehicle-missing');
+  // Piano su un mezzo con l'ATP valido: why = 'piano'.
+  const p = act(s, { type: 'load.plan', day: TODAY, entries: [{ orderId: a, vehicleId: vehicleId(s, M1), stop: 1 }] });
+  assert.deepEqual(vehicleProposal(p, order(p, a), TODAY), { vehicleId: vehicleId(s, M1), why: 'piano' });
 });
 
 test('piano del giorno con un mezzo attivo: proposto quello del piano, anche con più mezzi; piano su un mezzo disattivato = ignorato', () => {
@@ -170,9 +189,9 @@ test('caso 11 della prova sulla carta: uscita 2 dopo il DDT 1, un solo mezzo = M
   assert.equal(proposedVehicle(s, order(s, a), TODAY), vehicleId(s, M1), 'unico mezzo attivo');
   s = P(s, a, { load: { pallets: [pal(s, 'mista', ['261206', 10])] } });
   assert.equal(order(s, a).prepared!.loads![0].vehicleId, vehicleId(s, M1));
-  // Con due mezzi attivi e senza piano, il mezzo dell'uscita 1 non si copia.
+  // Con due mezzi attivi con l'ATP valido e senza piano, il mezzo dell'uscita 1 non si copia.
   s = act(s, { type: 'order.unprepare', orderId: a, reason: 'Prova (prova)' });
-  s = act(s, { type: 'vehicle.active', vehicleId: vehicleId(s, M2), active: true });
+  s = secondValid(s);
   assert.equal(proposedVehicle(s, order(s, a), TODAY), undefined);
   rejects(() => P(s, a, { load: { pallets: [pal(s, 'mista', ['261206', 10])] } }), 'Scegli il mezzo che parte.', 'vehicle-missing');
   check(s);

@@ -397,4 +397,3 @@ test('prova a caso (seme fisso, 400 casi): perdenti annunciati = perdenti veri; 
   }
   assert.ok(saved >= 100, `salvati ${saved}`); assert.ok(refused >= 30, `rifiutati ${refused}`); assert.ok(brokenRuns >= 50, `cartoni rotti ${brokenRuns}`);
 });
-

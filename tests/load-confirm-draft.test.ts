@@ -9,7 +9,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applyAction, checkSheetCode, DomainError, openBroken, orderSheetCode, type Action, type State } from '../lib/domain.ts';
 import { canRecordAction } from '../lib/permissions.ts';
-import { brokenScrapAction, brokenToScrap, buildConfirm, EXTRA_NOT_FREE_TEXT, emptyDraft, fillDraft, lotChoices, lotInProductionText, seedDraft, sheetStatus, type ConfirmDraft, type RowDraft } from '../lib/load-confirm.ts';
+import { brokenScrapAction, brokenToScrap, buildConfirm, clearStoredDraft, DRAFT_STORE_MAX_MS, DRAFT_STORE_PREFIX, EXTRA_NOT_FREE_TEXT, emptyDraft, fillDraft, lotChoices, lotInProductionText, otherRowsTaken, readStoredDraft, seedDraft, sheetStatus, storeDraft, type ConfirmDraft, type RowDraft } from '../lib/load-confirm.ts';
 import { act, base, check, lastOrder, lotId, newOrder, NOW, order, TODAY } from './helpers/carichi-prova.ts';
 
 const draftOf = (rows: Record<string, Partial<RowDraft>>, extra: Partial<ConfirmDraft> = {}): ConfirmDraft => ({ ...emptyDraft(), ...extra, rows: Object.fromEntries(Object.entries(rows).map(([k, v]) => [k, { q: '', reason: '', note: '', ...v }])) });
@@ -230,4 +230,51 @@ test('prova a caso, seme 20261214, 400 bozze: ogni azione costruita passa dal do
     assert.equal(got, want, `bozza ${i}: cartoni pronti`);
   }
   assert.ok(built >= 60 && rejected >= 60, `casi costruiti ${built}, rifiutati prima ${rejected}`);
+});
+
+test('collaudo A+B (F3): la bozza resta nel browser dopo una ricarica, solo per lo stesso ordine, 12 ore, e si cancella dopo il salvataggio', () => {
+  const mem = new Map<string, string>();
+  const storage = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, v); }, removeItem: (k: string) => { mem.delete(k); } };
+  let s = base(); s = newOrder(s, '8101', [['261204', 30], ['261205', 20]]); const a = lastOrder(s);
+  const sig = orderSheetCode(order(s, a)); const t0 = Date.parse(NOW);
+  const draft = draftOf({ [lotId(s, '261204')]: { q: '25', reason: 'mancano' } }, { sheet: 'AB12', tried: true });
+  storeDraft(storage, a, sig, draft, true, t0);
+  const back = readStoredDraft(storage, a, sig, t0 + 60_000);
+  const { tried: _tried, ...withoutTried } = draft; void _tried;
+  assert.deepEqual(back, { draft: withoutTried, diff: true }, 'ripresa uguale, senza «tried»');
+  assert.equal(readStoredDraft(storage, 'altro-ordine', sig, t0), undefined, 'altro ordine: niente');
+  assert.equal(readStoredDraft(storage, a, 'ZZZZ', t0), undefined, 'ordine cambiato (codice del foglio diverso): niente, e la bozza vecchia si toglie');
+  assert.equal(mem.size, 0);
+  storeDraft(storage, a, sig, draft, false, t0);
+  assert.equal(readStoredDraft(storage, a, sig, t0 + DRAFT_STORE_MAX_MS + 1), undefined, 'più di 12 ore: niente');
+  storeDraft(storage, a, sig, draft, false, t0);
+  storeDraft(storage, a, sig, emptyDraft(), false, t0);
+  assert.equal(mem.size, 0, 'bozza vuota = niente in memoria');
+  storeDraft(storage, a, sig, draft, false, t0); clearStoredDraft(storage, a);
+  assert.equal(readStoredDraft(storage, a, sig, t0), undefined, 'dopo il salvataggio riuscito: cancellata');
+  mem.set(DRAFT_STORE_PREFIX + a, '{"sig":"' + sig + '","at":' + t0 + ',"draft":{"rows":[1],"sheet":3}}');
+  assert.equal(readStoredDraft(storage, a, sig, t0), undefined, 'dati rovinati: ignorati e tolti');
+  assert.equal(mem.size, 0);
+  assert.equal(readStoredDraft(undefined, a, sig, t0), undefined, 'senza browser: niente');
+  // La bozza ripresa costruisce la stessa azione di prima.
+  storeDraft(storage, a, sig, draft, true, t0);
+  const again = readStoredDraft(storage, a, sig, t0)!.draft;
+  assert.deepEqual(buildConfirm(s, order(s, a), again, 'amministrazione', TODAY).built?.action, buildConfirm(s, order(s, a), draft, 'amministrazione', TODAY).built?.action);
+});
+
+test('collaudo A+B (F3): due righe con lo stesso «lotto preso davvero»; la seconda vede i cartoni rimasti e il problema subito', () => {
+  let s = base(); s = act(s, { type: 'lot.receive', lot: { productId: s.products.find(p => p.code === '00123')!.id, code: '261210', expiry: '2027-12-10', area: 'Cella PROVA', quantity: 25 } });
+  s = newOrder(s, '8101', [['261204', 30], ['261205', 20]]); const a = lastOrder(s);
+  const id4 = lotId(s, '261204'); const id5 = lotId(s, '261205'); const id10 = lotId(s, '261210');
+  const draft = draftOf({ [id4]: { q: '10', other: { lotId: id10, q: '20' } }, [id5]: { q: '0', other: { lotId: id10, q: '20' } } });
+  assert.deepEqual([...otherRowsTaken(draft, id5)], [[id10, 20]], 'R2: la R1 ne prende già 20');
+  assert.deepEqual([...otherRowsTaken(draft, id4)], [[id10, 20]]);
+  assert.equal(lotChoices(s, id5, TODAY).find(c => c.lot.id === id10)!.free, 25, 'senza le altre righe: 25');
+  assert.equal(lotChoices(s, id5, TODAY, otherRowsTaken(draft, id5)).find(c => c.lot.id === id10)!.free, 5, 'con la R1: 5 liberi');
+  const { built, problems } = buildConfirm(s, order(s, a), draft, 'amministrazione', TODAY, id => id === id4 ? 'R1' : 'R2');
+  assert.equal(built, undefined);
+  assert.deepEqual(problems, [{ text: 'R2: nel gestionale il lotto 261210 ha solo 25 CRT non bloccati e 20 sono già in questo carico: controlla il lotto preso.', lotId: id5, code: 'not-enough' }]);
+  // 20 + 5: basta.
+  const ok = buildConfirm(s, order(s, a), draftOf({ [id4]: { q: '10', other: { lotId: id10, q: '20' } }, [id5]: { q: '15', other: { lotId: id10, q: '5' } } }), 'amministrazione', TODAY);
+  assert.deepEqual(ok.problems, []);
 });

@@ -74,11 +74,12 @@ export function flowAlerts(state: State, now: number, today: string = todayRome(
   const stop: FlowAlert[] = []; const warn: FlowAlert[] = [];
   for (const o of state.orders) {
     const base = { orderId: o.id, customer: o.customer };
-    // Numero registrato ma non scaricato: solo l'uscita in corso, carico confermato, scarico al numero acceso.
+    // Numero registrato ma non scaricato: solo l'uscita in corso, carico confermato, scarico al numero acceso. Nel titolo
+    // anche il documento, così due ordini fermi dello stesso cliente si distinguono (collaudo C+D, R6).
     const p = o.prepared;
     if (o.status === 'prepared' && p?.confirm && o.ts?.number && o.ts.date && o.ts.n === p.n && !state.carichi?.manualUnload) {
       const reason = unloadBlock(state, o, today) ?? UNLOAD_STOPPED_TEXT;
-      stop.push({ ...base, key: `scaricare:${o.id}`, tone: 'stop', kind: 'scaricare', n: p.n, title: `Da scaricare: ${o.customer}${exitText(p.n)}`, detail: `${docReference({ kind: o.ts.kind, number: o.ts.number, date: o.ts.date })} registrato, il magazzino non è sceso. ${reason}` });
+      stop.push({ ...base, key: `scaricare:${o.id}`, tone: 'stop', kind: 'scaricare', n: p.n, title: `Da scaricare: ${o.customer} · ${o.ts.kind === 'DDT' ? 'DDT' : 'fattura'} ${o.ts.number}${exitText(p.n)}`, detail: `${docReference({ kind: o.ts.kind, number: o.ts.number, date: o.ts.date })} registrato, il magazzino non è sceso. ${reason}` });
     }
     // «Da chiarire» (solo su ordini prenotati o parziali): rosso da più di 15 minuti.
     if (o.unclear && (o.status === 'reserved' || o.status === 'partial')) {
