@@ -17,6 +17,11 @@ import type { State } from '../lib/domain.ts';
 import { docUsedOnlyInIndex } from '../lib/domain.ts';
 import { act, base, check, dispatch, emitted, lastOrder, lotId, newOrder, order, rejects, TODAY } from './helpers/carichi-prova.ts';
 
+/**
+ * Unione finale: con lo scarico automatico (flusso completo, F6) il documento emesso fa partire subito l'ordine di chi
+ * ritira. Le prove che annullano il pronto dopo l'emissione o registrano la partenza a mano partono con lo scarico a mano.
+ */
+const manualBase = () => act(base(), { type: 'carichi.update', settings: { manualUnload: true } });
 const issueOn = (s: State, id: string, number: string, extra: Record<string, unknown> = {}) => act(s, { type: 'ts.issue', entries: [{ orderIds: [id], number, date: TODAY, ...extra }], source: 'mano' });
 const docFix = (s: State, id: string, number: string, wrongPrevious?: boolean) => act(s, { type: 'order.docFix', orderId: id, n: 1, doc: { kind: 'DDT', number, date: TODAY }, reason: 'Numeri scambiati (prova)', responsible: 'Ufficio PROVA', ...(wrongPrevious !== undefined ? { wrongPrevious } : {}) });
 
@@ -48,7 +53,7 @@ test('S1: con «Sì, il DDT 128 è di questo ordine: usalo qui» Y prende il 128
   s = issueOn(s, y, '128', { reuse: true });
   assert.equal(order(s, y).ts!.number, '128');
   const last = s.audit.at(-1)!;
-  assert.match(last.detail, /DDT 128 del 11\/12\/2026 era fra i numeri già usati \(era sull’uscita 1 di Market PROVA Bianchi, corretta l’11\/12\/2026 in «DDT 127 del 11\/12\/2026»\): confermato che è di questo ordine\.$/);
+  assert.match(last.detail, /DDT 128 del 11\/12\/2026 era fra i numeri già usati \(era sull’uscita 1 di Market PROVA Bianchi, corretta l’11\/12\/2026 in «DDT 127 del 11\/12\/2026»\): confermato che è di questo ordine\. Scarico non fatto per Bar PROVA Rossi: Manca il mezzo nelle pedane confermate: registra la partenza scegliendo il mezzo\.$/);
   assert.ok(last.at, 'ora nello storico');
   assert.deepEqual([...s.docIndex!['D|2026']].sort(), ['127', '128']);
   check(s);
@@ -133,7 +138,7 @@ test('S2: ts.send e ts.issue rifiutati finché resta una riga «ha preso un altr
 });
 
 test('S2: passato prima del segno (dopo «Annulla pronto»): anche la conferma del numero è rifiutata', () => {
-  let s = base(); s = newOrder(s, '8103', [['261204', 6]]); const id = lastOrder(s);
+  let s = manualBase(); s = newOrder(s, '8103', [['261204', 6]]); const id = lastOrder(s);
   s = emitted(s, [id], '46');
   s = act(s, { type: 'order.unprepare', orderId: id, reason: 'Rifatto il foglio (prova)' });
   s = act(s, { type: 'order.prepare', orderId: id, lines: [{ lotId: lotId(s, '261204'), quantity: 6, altLot: true }] });
@@ -141,7 +146,7 @@ test('S2: passato prima del segno (dopo «Annulla pronto»): anche la conferma d
 });
 
 test('S2: la partenza non si blocca, ma con la riga ancora segnata lascia una voce in «Da correggere»', () => {
-  let s = base(); s = newOrder(s, '8103', [['261204', 6]]); const id = lastOrder(s);
+  let s = manualBase(); s = newOrder(s, '8103', [['261204', 6]]); const id = lastOrder(s);
   s = emitted(s, [id], '47');
   s = act(s, { type: 'order.unprepare', orderId: id, reason: 'Rifatto il foglio (prova)' });
   s = act(s, { type: 'order.prepare', orderId: id, lines: [{ lotId: lotId(s, '261204'), quantity: 6, altLot: true }] });
@@ -158,14 +163,14 @@ test('S2: la partenza non si blocca, ma con la riga ancora segnata lascia una vo
 });
 
 test('S2: partenza senza righe segnate: nessuna voce nuova', () => {
-  let s = base(); s = newOrder(s, '8103', [['261204', 6]]); const id = lastOrder(s);
+  let s = manualBase(); s = newOrder(s, '8103', [['261204', 6]]); const id = lastOrder(s);
   s = emitted(s, [id], '48');
   s = dispatch(s, id);
   assert.equal((s.tsFixes ?? []).filter(f => f.kind === 'partito-diverso').length, 0);
 });
 
 test('S3: «Annulla pronto» ripetuto dopo l’emissione lascia una sola voce «annullato» per l’ordine', () => {
-  let s = base(); s = newOrder(s, '8103', [['261204', 6]]); const id = lastOrder(s);
+  let s = manualBase(); s = newOrder(s, '8103', [['261204', 6]]); const id = lastOrder(s);
   s = emitted(s, [id], '49');
   for (let i = 0; i < 3; i++) {
     s = act(s, { type: 'order.unprepare', orderId: id, reason: `Rifatto il foglio ${i} (prova)` });

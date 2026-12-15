@@ -12,6 +12,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { State } from '../lib/domain.ts';
 import { act, base, check, dispatch, emitted, lastOrder, lotId, newOrder, order, rejects, TODAY } from './helpers/carichi-prova.ts';
+/**
+ * Unione finale: con lo scarico automatico (flusso completo, F6) il documento emesso fa partire subito l'ordine di chi
+ * ritira. Le prove che annullano il pronto dopo l'emissione o registrano la partenza a mano partono con lo scarico a mano.
+ */
+const manualBase = () => act(base(), { type: 'carichi.update', settings: { manualUnload: true } });
 
 const docFix = (s: State, id: string, number: string, extra: Record<string, unknown> = {}) => act(s, { type: 'order.docFix', orderId: id, n: 1, doc: { kind: 'DDT', number, date: TODAY }, reason: 'Numeri scambiati (prova)', responsible: 'Ufficio PROVA', ...extra });
 
@@ -72,7 +77,7 @@ test('docFix: la casella «Sì, … usalo qui» arriva al dominio solo se spunta
 });
 
 test('S3: DDT 49 annullato, poi DDT 50 che lo sostituisce e di nuovo annullato: due voci, una per documento', () => {
-  let s = base(); s = newOrder(s, '8103', [['261204', 6]]); const id = lastOrder(s);
+  let s = manualBase(); s = newOrder(s, '8103', [['261204', 6]]); const id = lastOrder(s);
   s = emitted(s, [id], '49');
   s = act(s, { type: 'order.unprepare', orderId: id, reason: 'Rifatto il foglio (prova)' });
   s = act(s, { type: 'order.prepare', orderId: id });
