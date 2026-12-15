@@ -349,7 +349,7 @@ test('giro 4: «load.printed» scrive il segno nello stato (anche il laboratorio
   s = act(s, { type: 'load.printed', plans: [{ key: `${TODAY}|v1`, code: 'AB12' }], sheets: [{ orderId: a, n: 1, docs: 0, code: 'CD34', plan: '-' }] });
   assert.deepEqual(s.loadPrints?.plans[`${TODAY}|v1`], { code: 'AB12', at: '2026-12-11T09:00:00.000Z' });
   assert.deepEqual(s.loadPrints?.sheets[a], { at: '2026-12-11T09:00:00.000Z', n: 1, docs: 0, code: 'CD34', plan: '-' });
-  assert.match(s.audit.at(-1)!.detail, /^Stampa dei carichi: 1 scheda e 1 foglio del mezzo mandati in stampa\./);
+  assert.match(s.audit.at(-1)!.detail, /^Stampa dei carichi: 1 scheda e 1 Foglio del camion mandati in stampa\./);
   rejects(() => act(s, { type: 'load.printed', plans: [], sheets: [] }), 'Stampa dei carichi non valida.');
   rejects(() => act(s, { type: 'load.printed', plans: [], sheets: [{ orderId: a, n: 0, docs: 0, code: 'X', plan: '-' }] }), 'Stampa dei carichi non valida.');
   validateState(s);

@@ -3347,7 +3347,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const nextPlans={...prev.plans};for(const x of action.plans)nextPlans[x.key]={code:x.code,at:now};
   const nextSheets={...prev.sheets};for(const x of action.sheets){const known=state.orders.some(o=>o.id===x.orderId);if(known)nextSheets[x.orderId]={at:now,n:x.n,docs:x.docs,code:x.code,plan:x.plan};}
   state.loadPrints={plans:keep(nextPlans,LOAD_PRINTS_MAX.plans),sheets:keep(nextSheets,LOAD_PRINTS_MAX.sheets)};
-  detail=`Stampa dei carichi: ${action.sheets.length} ${action.sheets.length===1?'scheda':'schede'}${action.plans.length?` e ${action.plans.length} ${action.plans.length===1?'foglio del mezzo':'fogli dei mezzi'}`:''} mandati in stampa.`;break;
+  detail=`Stampa dei carichi: ${action.sheets.length} ${action.sheets.length===1?'scheda':'schede'}${action.plans.length?` e ${action.plans.length} ${action.plans.length===1?'Foglio del camion':'Fogli del camion'}`:''} mandati in stampa.`;break;
  }
  case 'ts.fixDone':{
   // Giro 1 (punto 3): solo l'amministrazione chiude una voce (lib/permissions.ts), sempre con il motivo.

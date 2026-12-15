@@ -417,7 +417,7 @@ export type VehicleSheet = {
 };
 
 /**
- * Foglio del mezzo: testa, ATP, codice del piano, cassone (prima si carica l'ultima consegna, verso la cabina), ordine
+ * Foglio del camion: testa, ATP, codice del piano, cassone (prima si carica l'ultima consegna, verso la cabina), ordine
  * di carico, controlli (solo «Cassone pulito, senza odori» e l'ATP), pedana da ricontare (sorteggiata con l'impronta di
  * giorno e mezzo, uguale a ogni ristampa), EPAL al rientro.
  */
@@ -440,7 +440,7 @@ export function vehicleSheet(v: VehicleLoad, day: string): VehicleSheet {
   };
 }
 
-/* ----- Impaginazione generica a blocchi (foglio del mezzo, bolla, elenco) ----- */
+/* ----- Impaginazione generica a blocchi (Foglio del camion, bolla, elenco) ----- */
 
 /** Divide blocchi ad altezza fissa in pagine: la prima con base `first` mm già occupati, le altre con `next`. */
 export function packBlocks<T>(blocks: { h: number; item: T }[], first: number, next: number): T[][] {

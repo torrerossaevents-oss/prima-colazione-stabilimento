@@ -75,6 +75,8 @@ const aria = await truck('Furgone PROVA').locator('.truck-slots').getAttribute('
 assert.match(aria, /camion n\. 1: fermata 2, Cliente PROVA 2/); assert.doesNotMatch(aria, /posto/);
 const corner = await truck('Furgone PROVA').locator('.truck-slot').first().evaluate(e => getComputedStyle(e, '::before').content);
 assert.equal(corner, '"1"', 'numero sul camion scritto nel posto');
+const cornerPx = await truck('Furgone PROVA').locator('.truck-slot').first().evaluate(e => parseFloat(getComputedStyle(e, '::before').fontSize));
+assert.ok(cornerPx >= 11, `numero sul camion leggibile: ${cornerPx} px`);
 log('Carichi: numeri sul camion 1-8 e 1-33, «2 pedane non entrano: fermata 1», 3 affiancate, SPONDA IDRAULICA');
 
 for (const [w, h] of [[390, 844], [810, 1080], [1280, 900]]) {
