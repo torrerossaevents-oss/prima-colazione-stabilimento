@@ -1145,6 +1145,56 @@ fieldset.field > span { margin-bottom: 2px; }
   .oc-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 4px; } .oc-steps li + li::before { display: none; }
   .oc-actions, .oc-actions .button { width: 100%; } .oc-actions .button { justify-content: center; }
 }
+/* flusso-ordini: inizio */
+/* Striscia dei 6 passi dell'ordine (14/12/2026): stesse forme della striscia di prima, su sei colonne. Sotto 600 px una
+   riga «Passo 4 di 6 · TeamSystem» con una barra a sei tacche. Testo nero, peso 400 (AGENTS.md). */
+.oc-flow { display: flex; flex-direction: column; }
+.oc-steps.oc-flow-steps { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.oc-flow-steps li.warn .oc-step-dot { border-color: var(--warn); background: var(--warn-soft); color: #000; }
+.oc-flow-steps li.current .oc-step-dot { background: #fff; color: #000; }
+.oc-flow-now { display: none; }
+.oc-flow-now p { margin: 0; font-size: 15px; color: #000; }
+.oc-flow-bar { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; margin-top: 8px; }
+.oc-flow-bar span { height: 6px; border-radius: 999px; background: var(--line); }
+.oc-flow-bar .done { background: var(--primary); }
+.oc-flow-bar .current { background: var(--primary-soft); box-shadow: inset 0 0 0 1px var(--primary); }
+.oc-flow-bar .warn { background: var(--warn); }
+.oc-flow-bar .stopped { background: var(--line-strong); }
+@media (max-width: 700px) { .oc-steps.oc-flow-steps { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 600px) { .oc-flow-steps { display: none; } .oc-flow-now { display: block; } }
+/* «Manca qualcosa (n)»: chiuso di base, ogni riga porta dove si sistema. Non è un blocco: sfondo caldo, niente rosso. */
+.oc-missing { margin: 0; }
+.oc-missing > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 34px; list-style: none; cursor: pointer; font-size: 13px; color: #000; }
+.oc-missing > summary::-webkit-details-marker { display: none; }
+.oc-missing > summary .chip { transition: border-color 140ms ease; }
+.oc-missing > summary:hover .chip, .oc-missing[open] > summary .chip { border-color: var(--warn); }
+.oc-missing > summary:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: var(--radius-s); }
+.oc-missing ul { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 0; padding: 0; list-style: none; }
+.oc-missing-fix { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 40px; padding: 8px 12px; border: 1px solid #f3d9a0; border-radius: var(--radius-s); background: var(--warn-soft); color: #000; font: inherit; font-size: 14px; font-weight: 400; text-align: left; cursor: pointer; transition: border-color 140ms ease, background-color 140ms ease; }
+.oc-missing-fix:hover { border-color: var(--warn); background: #fff; }
+.oc-missing-fix:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.oc-missing-fix svg { flex: none; color: var(--warn); }
+.oc-missing-text { display: block; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius-s); background: var(--paper-2); font-size: 14px; color: #000; }
+@media (pointer: coarse) { .oc-missing > summary, .oc-missing-fix { min-height: 44px; } }
+@media (prefers-reduced-motion: reduce) { .oc-missing > summary .chip, .oc-missing-fix { transition: none; } }
+/* Telefono: gli articoli dell'ordine come piccole schede (articolo, poi lotto e quantità), senza tabella che scorre. */
+@media (max-width: 480px) {
+  .oc .table-scroll:has(> .oc-lines) { overflow: visible; }
+  .oc-lines thead { display: none; }
+  .oc-lines, .oc-lines tbody { display: block; width: 100%; }
+  .oc-lines tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .oc-lines td { display: flex; flex-direction: column; gap: 1px; padding: 0; border: 0; text-align: left; white-space: normal; }
+  .oc-lines td:first-child { grid-column: 1 / -1; font-size: 15px; }
+  .oc-lines td[data-label]::before { content: attr(data-label); font-size: 13px; color: #000; }
+  .oc-lines td.num { text-align: left; }
+}
+/* Pronto: «preso un altro lotto» e il resto che parte dopo (simulazioni del 14/12). */
+.prepare-otherlot { margin-top: 12px; display: grid; gap: 4px; }
+.prepare-otherlot .button { justify-self: start; white-space: normal; text-align: left; min-height: 40px; }
+.prepare-alt { margin-top: 6px; }
+.prepare-rest { margin-top: 12px; }
+.dispatch-docdate { margin: 8px 0 0; }
+/* flusso-ordini: fine */
 /* Casella alta 40 px: il campo dentro resta di almeno 38 px (AGENTS.md, campi leggibili). */
 .orders .toolbar .search-field { flex: 1 1 360px; max-width: 520px; height: 40px; }
 .catalog-detail-label { margin-top: 18px; }
@@ -1269,6 +1319,14 @@ fieldset.field > span { margin-bottom: 2px; }
 .last-label-confirm h2 { margin: 0; font-size: 26px; }
 .last-label-confirm p { margin: 0; font-size: 19px; line-height: 1.45; }
 .last-label-rule { padding: 10px 12px; border-left: 5px solid var(--warn); border-radius: 8px; background: var(--warn-soft); }
+/* Riquadro «Guarda l'applicatore» (G3-2) nella stessa section: azzurro come .ipad-alert.info, testo nero 400, nessun
+   pulsante. Prodotto e dati in grande (come il nome del prodotto sull'iPad e i dati della lavorazione sul PC); titolo e
+   rimedio grandi come il testo degli altri avvisi. */
+.line-alert.info { border-color: #c9d8f5; border-left-color: var(--info); background: var(--info-soft); }
+.line-alert.info .line-alert-row { align-items: flex-start; }
+.line-alert.info svg { color: var(--info); }
+.line-alert.info .line-alert-text { display: flex; flex-direction: column; gap: 4px; }
+.line-alert.info .line-alert-big { font-size: 28px; line-height: 1.2; }
 /* Pagina Linea: scelta dell'etichetta dalle cartelle di ZebraDesigner (28/11/2026). */
 .line-folders, .line-labels { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
 .line-folders .ipad-btn, .line-labels .ipad-btn { justify-content: flex-start; text-align: left; }
@@ -1296,6 +1354,7 @@ fieldset.field > span { margin-bottom: 2px; }
   .ipad-live { font-size: 22px; }
   .line-silent { font-size: 30px; padding: 18px 24px; }
   .line-alert-text { font-size: 30px; } .line-alert.seen .line-alert-text { font-size: 20px; } .line-alert-why { font-size: 22px; } .line-alert-status { font-size: 20px; }
+  .line-alert.info .line-alert-big { font-size: 40px; }
   .line-status-grid dt { font-size: 20px; } .line-status-grid dd { font-size: 36px; } .line-status-grid dd small { font-size: 20px; }
   .line-last-close h2 { font-size: 40px; } .line-last-product, .line-last-todo { font-size: 24px; } .line-load { font-size: 28px; }
 }
@@ -1963,12 +2022,6 @@ fieldset.field > span { margin-bottom: 2px; }
 .ts-draft-title { font-size: 18px; }
 .ts-draft-sub { grid-column: 1; font-size: 14px; }
 .ts-kind { grid-column: 2; grid-row: 1 / span 2; }
-.ts-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 20px; }
-.ts-field { display: grid; grid-template-columns: 150px minmax(0, 1fr) auto; gap: 10px; align-items: center; min-height: 44px; padding: 4px 0; border-bottom: 1px solid var(--line); }
-.ts-field dt { font-size: 14px; }
-.ts-field dd { min-width: 0; font-size: 15px; overflow-wrap: anywhere; }
-.ts-missing { font-size: 14px; }
-.ts-field-copy { display: flex; justify-content: flex-end; min-width: 84px; }
 .ts-copy { min-width: 84px; justify-content: center; }
 .ts-rows td, .ts-rows th { vertical-align: middle; }
 .ts-cell { display: inline-flex; align-items: center; gap: 4px; }
@@ -2002,9 +2055,6 @@ fieldset.field > span { margin-bottom: 2px; }
 .ts-file { display: flex; flex-direction: column; gap: 4px; max-width: 560px; }
 .ts-file .button { align-self: flex-start; }
 .ts-file-note { font-size: 13px; line-height: 1.45; }
-@media (max-width: 900px) {
-  .ts-fields { grid-template-columns: minmax(0, 1fr); }
-}
 @media (max-width: 700px) {
   /* Giro 4: le quattro schede su una sola fila anche al telefono. */
   .ts-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: stretch; align-self: stretch; overflow: visible; }
@@ -2013,8 +2063,6 @@ fieldset.field > span { margin-bottom: 2px; }
   .ts-draft, .ts-wait { padding: 12px; }
   .ts-draft-head { grid-template-columns: minmax(0, 1fr); }
   .ts-kind { grid-column: 1; grid-row: auto; }
-  .ts-field { grid-template-columns: minmax(0, 1fr) auto; }
-  .ts-field dt { grid-column: 1 / -1; }
   .ts-number { grid-template-columns: minmax(0, 1fr); }
   .ts-evening li { flex-direction: column; align-items: stretch; }
   .modal > footer.ts-foot { position: static; }
@@ -2357,3 +2405,161 @@ body:has(.loads-draftbar) .toast { bottom: 120px; }
 }
 @media print { .cal { display: none; } }
 /* --- calendario fine --- */
+/* scheda-ts: inizio */
+/* Scheda per TeamSystem a sezioni (components/ts-scheda-view.tsx): l'ordine della maschera FATTRA, «Copia» su ogni campo,
+   sfondo grigio sui campi che TeamSystem riempie da solo (spiegato una volta nel titolo), una riga sola per quelli che
+   propone TeamSystem. Testo sempre nero 400: la gerarchia la fanno dimensioni, spazi e sfondi. */
+.ts-scheda { display: flex; flex-direction: column; gap: 18px; container-type: inline-size; }
+.ts-sez { display: flex; flex-direction: column; gap: 6px; padding-top: 14px; border-top: 1px solid var(--line); }
+.ts-sez-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-height: 34px; }
+.ts-sez-head h3 { margin: 0; font-size: 17px; line-height: 1.3; }
+.ts-sez-note { display: inline-flex; align-items: center; min-height: 24px; padding: 1px 9px; border: 1px solid #f3d9a0; border-radius: 999px; background: var(--warn-soft); font-size: 13px; line-height: 1.3; }
+.ts-sez-copy { margin-left: auto; }
+.ts-sez-hint { flex-basis: 100%; margin: 0; font-size: 14px; line-height: 1.4; }
+/* Testata come la maschera: a sinistra Cli e anagrafica, a destra data e numerazione (una colonna se la scheda è stretta). */
+.ts-cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 24px; }
+@container (min-width: 760px) {
+  .ts-cols { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); align-items: start; }
+  .ts-cols > .ts-rows-list + .ts-rows-list .ts-row { grid-template-columns: minmax(84px, 120px) minmax(0, 1fr) auto; }
+  .ts-cols > .ts-rows-list + .ts-rows-list .ts-row-act { min-width: 0; }
+}
+/* Pagamento, banca, listino…: li riempie TeamSystem, si guardano e basta. Una riga sola, senza caselle da riempire. */
+.ts-auto { margin: 0; padding: 8px 10px; border-radius: var(--radius-s); background: #eef2f1; font-size: 14px; line-height: 1.45; }
+.ts-rows-list { display: flex; flex-direction: column; }
+.ts-row { display: grid; grid-template-columns: minmax(150px, 220px) minmax(0, 1fr) auto; gap: 4px 16px; align-items: center; min-height: 48px; padding: 7px 10px; border-bottom: 1px solid var(--line); }
+.ts-row:last-child { border-bottom: 0; }
+.ts-row-name { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.ts-row-campo { font-size: 15px; line-height: 1.3; }
+.ts-row-parola { font-size: 13px; line-height: 1.35; }
+.ts-row-value { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.ts-val { min-width: 0; font-size: 15px; line-height: 1.4; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.ts-none { font-size: 14px; }
+.ts-row-help { flex-basis: 100%; margin: 0; font-size: 13px; line-height: 1.4; }
+.ts-row-act { display: flex; justify-content: flex-end; min-width: 84px; }
+.ts-row-controlla { background: #eef2f1; }
+.ts-tag { display: inline-flex; align-items: center; min-height: 20px; padding: 0 6px; border: 1px solid var(--line-strong); border-radius: 4px; background: #fff; font-size: 12px; line-height: 1.2; }
+/* Il giallo solo dove manca davvero un dato: un clic porta dove si sistema. */
+.ts-tag-warn { gap: 4px; min-height: 26px; padding: 2px 8px; border-color: #e6c46e; background: var(--warn-soft); color: #000; font-size: 13px; }
+.ts-tag-fix { font: inherit; font-size: 13px; font-weight: 400; cursor: pointer; transition: border-color 150ms ease, background-color 150ms ease; }
+.ts-tag-fix svg { flex: none; color: #9a6a00; }
+.ts-tag-fix:hover { border-color: var(--warn); background: #fffaf0; }
+.ts-tag-fix:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.ts-auto-cell { font-size: 13px; white-space: nowrap; }
+/* Il codice cliente TeamSystem («Cli»): il primo dato da scrivere, da lì TeamSystem riempie anagrafica, pagamento e listino. */
+.ts-row-key { margin: 2px 0 6px; padding: 12px 14px; border: 1px solid #bfe0d6; border-radius: var(--radius-s); background: var(--primary-soft); }
+.ts-row-key:last-child { border-bottom: 1px solid #bfe0d6; }
+.ts-row-key .ts-row-campo { font-size: 17px; }
+.ts-row-key .ts-val { font-size: 24px; line-height: 1.2; letter-spacing: 0.03em; }
+.ts-lascia { margin: 2px 0 0; padding: 0 10px; font-size: 13px; line-height: 1.45; }
+.ts-lascia span { margin-right: 2px; }
+.ts-sez > * { flex-shrink: 0; }
+.ts-rows-help { flex-basis: auto; padding: 0 2px; }
+/* Righe: la tabella scorre dentro la scheda se è più larga, mai fuori. */
+.ts-scheda .table-scroll { position: relative; max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; }
+.ts-rows th, .ts-rows td { padding: 8px 10px; }
+.ts-rows .ts-cell { white-space: nowrap; }
+.ts-rows .ts-col-descrizione .ts-cell { min-width: 150px; white-space: normal; }
+/* Campi che propone TeamSystem (Data, Peso): solo l'aiuto, niente da scrivere qui. */
+.ts-row-teamsystem .ts-row-help { flex: 1 1 220px; }
+/* Mancanze: ognuna porta dove si sistema; nessuna ferma la copia. */
+.ts-manca { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid #f0d79f; border-radius: var(--radius-s); background: var(--warn-soft); }
+.ts-manca-lead { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; line-height: 1.4; }
+.ts-manca-lead svg { flex: none; color: #9a6a00; }
+.ts-manca ul { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.ts-manca-item { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 5px 10px; border: 1px solid #e6c46e; border-radius: var(--radius-s); background: #fff; color: #000; font: inherit; font-size: 14px; line-height: 1.3; text-align: left; cursor: pointer; transition: border-color 150ms ease, background-color 150ms ease; }
+.ts-manca-item svg { flex: none; color: #9a6a00; transition: transform 150ms ease; }
+.ts-manca-item:hover { border-color: var(--warn); background: #fffaf0; }
+.ts-manca-item:hover svg { transform: translateX(2px); }
+.ts-manca-item:active { background: var(--warn-soft); }
+.ts-manca-text { display: inline-block; padding: 4px 0; font-size: 14px; line-height: 1.35; }
+/* «Numero del documento» in fondo alla scheda (solo amministrazione). */
+.ts-save { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border: 1px solid var(--line-strong); border-radius: var(--radius-m); background: var(--paper-2); }
+.ts-save-head { display: flex; flex-direction: column; gap: 2px; }
+.ts-save-head h3 { margin: 0; font-size: 20px; line-height: 1.3; font-variant-numeric: tabular-nums; }
+.ts-save-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.ts-save-change { font-size: 14px; }
+.ts-save-blank { letter-spacing: 0.08em; }
+.ts-save-head p, .ts-save-kind { margin: 0; font-size: 14px; line-height: 1.45; }
+.ts-save-fields { display: grid; grid-template-columns: minmax(160px, 1fr) minmax(150px, 1fr) auto; gap: 12px; align-items: end; }
+.ts-save-fields .button { min-height: 40px; }
+.ts-save-confirm { display: flex; flex-direction: column; gap: 10px; }
+.ts-save-confirm p { margin: 0; font-size: 15px; line-height: 1.45; }
+.ts-save-summary { font-size: 18px; font-variant-numeric: tabular-nums; }
+.ts-save-confirm .ts-number-actions { justify-content: flex-start; }
+.ts-save-error { flex-wrap: nowrap; margin: 0; }
+.ts-save-error > span { flex: 1; min-width: 0; }
+.ts-saved { margin: 0; }
+.ts-saved-actions { margin-top: 8px; justify-content: flex-start; }
+.ts-wait-scheda { display: flex; flex-direction: column; gap: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+/* Piede della finestra: le istruzioni del file in un riquadro chiuso. */
+.ts-file-how > summary { display: inline-flex; align-items: center; min-height: 34px; font-size: 14px; text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; cursor: pointer; }
+.ts-file-how > summary:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: var(--radius-s); }
+.ts-file-how[open] { display: flex; flex-direction: column; gap: 6px; }
+@media (max-width: 700px) {
+  .ts-row { grid-template-columns: minmax(0, 1fr) auto; padding: 8px 6px; }
+  .ts-row-name { grid-column: 1 / -1; }
+  .ts-row-value { grid-column: 1; }
+  .ts-row-act { grid-column: 2; min-width: 0; }
+  .ts-row-key { padding: 10px; }
+  .ts-row-key .ts-val { font-size: 22px; }
+  .ts-sez-copy { margin-left: 0; }
+  .ts-manca-item { width: 100%; justify-content: space-between; }
+  .ts-manca ul { flex-direction: column; }
+  .ts-save { padding: 12px; }
+  .ts-save-fields { grid-template-columns: minmax(0, 1fr); }
+  .ts-save .button { width: 100%; }
+  .ts-save-confirm .ts-number-actions { flex-direction: column-reverse; align-items: stretch; }
+}
+@media (max-width: 480px) {
+  /* Telefono: nome, poi il valore grande con «Copia» accanto; la spiegazione lunga del codice si toglie. */
+  .ts-row { gap: 2px 10px; }
+  .ts-row-parola { display: none; }
+  .ts-row-key .ts-row-parola { display: inline; }
+  .ts-val { font-size: 17px; }
+  .ts-row-help { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .ts-row-act { align-self: center; }
+}
+@media (max-width: 700px) {
+  /* Il messaggio a comparsa non copre i tasti «Copia» in fondo allo schermo: con la finestra TeamSystem aperta va in alto. */
+  body:has(.ts-modal) .toast { top: 12px; bottom: auto; }
+}
+@media (pointer: coarse), (max-width: 480px) {
+  .ts-manca-item, .ts-save .button, .button.ts-sez-copy, .button.ts-copy, .ts-tag-fix, .ts-file-how > summary { min-height: 44px; }
+  .ts-copy-icon { min-width: 44px; min-height: 44px; justify-content: center; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ts-manca-item, .ts-manca-item svg, .ts-tag-fix { transition: none; }
+  .ts-manca-item:hover svg { transform: none; }
+}
+/* Numero lontano dall'ultimo della serie: solo un avviso (osservatore, 14/12). */
+.ts-save-far { margin: 8px 0 0; padding: 8px 12px; }
+/* Riga spuntata «ha preso un altro lotto» senza il cambio registrato (collaudo 14/12): bordo giallo e avviso sotto. */
+.ts-rows tr.ts-row-dacambiare td { background: var(--warn-soft); }
+.ts-rows .ts-tag-warn { margin-left: 4px; }
+.ts-rows-dacambiare { align-items: center; gap: 8px; margin: 0; padding: 8px 12px; }
+.ts-rows-dacambiare > svg { flex: none; color: #9a6a00; }
+.swap-pending { margin: 0 0 12px; }
+.swap-keep { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin: 0 0 14px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
+.swap-keep .form-help { margin: 0; }
+.swap-keep .button { white-space: normal; text-align: left; height: auto; min-height: 40px; }
+/* «Il numero era sbagliato, in TeamSystem non esiste»: solo quando un numero diverso sostituisce quello salvato. */
+.wrong-previous { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; flex-basis: 100%; }
+.wrong-previous .form-help { margin: 0; }
+/* In una colonna (finestre con .stack) la base 100% è l'altezza: la casella lasciava un vuoto sotto di sé (collaudo 8). */
+.stack > .wrong-previous { flex-basis: auto; }
+/* Sotto i 600 px ogni riga è una piccola scheda: nome della colonna a sinistra, valore e «Copia» a destra (collaudo 14/12). */
+@container (max-width: 599px) {
+  .ts-scheda .table-scroll { overflow-x: visible; }
+  .ts-rows, .ts-rows tbody, .ts-rows tr, .ts-rows td { display: block; width: 100%; }
+  .ts-rows thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .ts-rows tr { margin: 0 0 10px; border: 1px solid var(--line); border-radius: var(--radius-s); }
+  .ts-rows tr.ts-row-dacambiare { border-color: #e6c46e; }
+  .ts-rows td { display: grid; grid-template-columns: minmax(92px, 34%) minmax(0, 1fr); align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--line); text-align: left; }
+  .ts-rows td.num { text-align: left; }
+  .ts-rows td:last-child { border-bottom: 0; }
+  .ts-rows td::before { content: attr(data-label); font-size: 13px; line-height: 1.3; }
+  .ts-rows td.ts-col-copia { display: flex; justify-content: flex-end; }
+  .ts-rows td.ts-col-copia::before { content: none; }
+  .ts-rows .ts-cell, .ts-rows .ts-col-descrizione .ts-cell { min-width: 0; flex-wrap: wrap; white-space: normal; overflow-wrap: anywhere; }
+}
+/* scheda-ts: fine */

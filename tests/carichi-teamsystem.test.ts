@@ -97,8 +97,8 @@ test('ts.issue: doppioni su altri clienti, nel file e solo nell’indice (ordine
   s = dispatch(s, a);
   const archived: State = { ...s, orders: s.orders.filter(o => o.id !== a) };
   validateState(archived);
-  rejects(() => issue(archived, c, '128'), 'Il DDT 128 del 2026 è già registrato su un ordine archiviato. Controlla il numero su TeamSystem.');
-  rejects(() => issue(archived, c, '128', '2026-11-20'), 'Il DDT 128 del 2026 è già registrato su un ordine archiviato. Controlla il numero su TeamSystem.');
+  rejects(() => issue(archived, c, '128'), 'Il DDT 128 del 2026 è già registrato: non è su nessun ordine aperto o chiuso da poco, quindi è di un ordine annullato, di un ordine archiviato o di un documento sostituito prima. Controlla il numero su TeamSystem.');
+  rejects(() => issue(archived, c, '128', '2026-11-20'), 'Il DDT 128 del 2026 è già registrato: non è su nessun ordine aperto o chiuso da poco, quindi è di un ordine annullato, di un ordine archiviato o di un documento sostituito prima. Controlla il numero su TeamSystem.');
   check(s);
 });
 
@@ -111,6 +111,8 @@ test('ts.issue: stesso numero sullo stesso riferimento = conferma con l’impron
   s = act(s, { type: 'order.unprepare', orderId: a, reason: 'Manca un cartone (prova)' });
   assert.match(s.audit.at(-1)!.detail, / Il DDT 128 del 11\/12\/2026 resta emesso in TeamSystem: se la merce non parte, annullalo lì\.$/);
   assert.equal(order(s, a).ts!.number, '128', 'order.ts resta');
+  assert.match(s.tsFixes!.at(-1)!.text, /^Pronto annullato dopo l’emissione: il DDT 128 del 11\/12\/2026 è in TeamSystem per merce non partita\./);
+  assert.equal(s.tsFixes!.at(-1)!.orderId, a);
   s = act(s, { type: 'order.prepare', orderId: a, lines: [{ lotId: s.lots.find(l => l.code === '261204')!.id, quantity: 20 }, { lotId: s.lots.find(l => l.code === '261206')!.id, quantity: 8, reason: 'mancano' }] });
   assert.match(s.audit.at(-1)!.detail, / Il pronto è cambiato dopo il passaggio a TeamSystem: l’amministrazione deve rifare o confermare il documento\.$/);
   assert.notEqual(orderTsSig(order(s, a)), sig);
@@ -121,7 +123,12 @@ test('ts.issue: stesso numero sullo stesso riferimento = conferma con l’impron
   s = issue(s, a, '131');
   assert.equal(order(s, a).ts!.number, '131');
   assert.match(s.audit.at(-1)!.detail, / · sostituisce DDT 128 del 11\/12\/2026, che resta fra i numeri usati\.$/);
-  assert.deepEqual(s.docIndex!['D|2026'], ['128', '131'], 'il vecchio resta nell’indice: TeamSystem non riusa i numeri');
+  assert.deepEqual(s.docIndex!['D|2026'], ['128', '131'], 'senza la casella «il numero di prima non è di questo ordine» il 128 resta fra i numeri usati');
+  // Il 128 resta usato: su un altro ordine è un doppione (collaudo finale, 14/12). Il caso «scritto sbagliato» che torna
+  // libero è in tests/ts-numero-sostituito.test.ts.
+  s = newOrder(s, '8101', [['261204', 2]]); const b = lastOrder(s);
+  // Revisione del reparto (S1): il 128 sostituito senza casella dice dove era, sempre rifiutato senza la conferma.
+  rejects(() => emitted(s, [b], '128'), /^Il DDT 128 del 2026 è fra i numeri già usati: era di Market PROVA Bianchi \(ordine [0-9A-F]{8}\), sostituito /);
   check(s);
 });
 
@@ -219,7 +226,7 @@ test('ts.issue via API: doppione con il primo ordine in archivio rifiutato senza
     reads = 0;
     const res = await post({ type: 'ts.issue', entries: [{ ref, number: '077', date: old }], source: 'xml' });
     assert.equal(res.status, 422);
-    assert.equal(res.error, 'Il DDT 77 del ' + old.slice(0, 4) + ' è già registrato su un ordine archiviato. Controlla il numero su TeamSystem.');
+    assert.equal(res.error, 'Il DDT 77 del ' + old.slice(0, 4) + ' è già registrato: non è su nessun ordine aperto o chiuso da poco, quindi è di un ordine annullato, di un ordine archiviato o di un documento sostituito prima. Controlla il numero su TeamSystem.');
     assert.equal(reads, 0, 'nessuna lettura dell’archivio');
     const ok = await post({ type: 'ts.issue', entries: [{ ref, number: '78', date: todayRome() }], source: 'xml' });
     assert.equal(ok.status, 200, ok.error);

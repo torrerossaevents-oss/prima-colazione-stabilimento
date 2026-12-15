@@ -1,0 +1,106 @@
+/**
+ * Che cosa manca per compilare bene il documento in TeamSystem, e dove si sistema con un clic (richiesta di Teo del
+ * 14/12/2026: «ogni passo dice cosa manca e porta con un clic dove si sistema»). È un'etichetta calcolata al momento:
+ * non blocca niente, non disattiva mai «Copia», non è uno stato nuovo. Calcolo puro.
+ */
+import { atpExpiryDay, atpStatus, customerMissing, openOrderLines, type Order, type PreparedLine, type State } from './domain.ts';
+import { orderLoadDay, orderVehicle } from './day-loads.ts';
+import { orderPalletsInfo } from './pallet-config.ts';
+
+/** Dove si sistema: la schermata e il campo su cui mettere il cursore. */
+export type Dove =
+  | { kind: 'cliente'; customerId?: string; campo: 'code' | 'vatNumber' | 'taxCode' | 'legalAddress' | 'addresses' }
+  | { kind: 'articolo'; itemId: string; campo: string }
+  | { kind: 'pedane'; orderId: string }
+  | { kind: 'mezzo'; orderId: string }
+  | { kind: 'atp'; vehicleName: string }
+  | { kind: 'lotto'; lotCode: string }
+  /** Riga del pronto spuntata «ha preso un altro lotto» senza il cambio registrato: apre «Lotto preso diverso» su quella riga. */
+  | { kind: 'lottoPreso'; orderId: string; lotId: string }
+  | { kind: 'impostazioni'; campo: 'tsCustomerCode' };
+
+export type Mancanza = { key: string; testo: string; dove: Dove };
+
+const SEDE: Record<string, string> = { 'indirizzo della sede legale': 'indirizzo', CAP: 'CAP', comune: 'comune', provincia: 'provincia' };
+
+/** Lotti dell'uscita in corso: quelli del pronto, altrimenti le righe ancora aperte. */
+function lotIdsOf(o: Order): string[] {
+  if (o.status === 'prepared' && o.prepared) return o.prepared.lines.filter(l => l.quantity > 0).map(l => l.lotId);
+  return openOrderLines(o).map(l => l.lotId);
+}
+
+const dmy = (day: string) => day.split('-').reverse().join('/');
+
+/**
+ * Righe del pronto spuntate «il magazziniere ha preso un altro lotto» e non ancora cambiate con «Lotto preso diverso»
+ * (collaudo 14/12): finché ce n'è una, lotti e quantità non sono quelli confermati dal magazzino.
+ */
+export function altPending(o: Order | undefined): PreparedLine[] {
+  return o?.status === 'prepared' ? (o.prepared?.lines ?? []).filter(l => l.altLot === true && l.quantity > 0) : [];
+}
+
+/** Riga riaperta per il resto: la regola sta nel dominio, così pulsante e server dicono lo stesso (collaudo 5). */
+export { swapReopened } from './domain.ts';
+
+type Ctx = { state: State; customers: Map<string, NonNullable<State['customers']>[number]>; lots: Map<string, State['lots'][number]>; products: Map<string, State['products'][number]>; today?: string };
+const ctxOf = (state: State, today?: string): Ctx => ({ state, today, customers: new Map((state.customers ?? []).map(c => [c.id, c])), lots: new Map(state.lots.map(l => [l.id, l])), products: new Map(state.products.map(p => [p.id, p])) });
+
+/** Mancanze di un ordine (senza quella delle impostazioni, che vale per tutti). */
+function orderMancanze({ state, customers, lots, products, today }: Ctx, o: Order, add: (m: Mancanza) => void): void {
+  const c = o.customerId ? customers.get(o.customerId) : undefined;
+  if (!c) add({ key: `cliente-nuovo:${o.customer.toLocaleLowerCase('it').trim()}`, testo: `Manca ${o.customer} in anagrafica`, dove: { kind: 'cliente', campo: 'code' } });
+  else {
+    if (!c.code?.trim()) add({ key: `cliente:${c.id}:code`, testo: `Manca il codice cliente TeamSystem di ${c.name}`, dove: { kind: 'cliente', customerId: c.id, campo: 'code' } });
+    const missing = customerMissing(c);
+    if (missing.includes('partita IVA') && missing.includes('codice fiscale')) add({ key: `cliente:${c.id}:vatNumber`, testo: `Manca la partita IVA o il codice fiscale di ${c.name}`, dove: { kind: 'cliente', customerId: c.id, campo: 'vatNumber' } });
+    const sede = missing.filter(x => x in SEDE).map(x => SEDE[x]);
+    if (sede.length) add({ key: `cliente:${c.id}:legalAddress`, testo: `Manca nella sede legale di ${c.name}: ${sede.join(', ')}`, dove: { kind: 'cliente', customerId: c.id, campo: 'legalAddress' } });
+  }
+  if (o.delivery === 'noi') {
+    if (!o.deliveryAddress?.trim()) add({ key: `indirizzo:${o.id}`, testo: `Manca l’indirizzo di consegna di ${o.customer}`, dove: { kind: 'cliente', ...(c ? { customerId: c.id } : {}), campo: 'addresses' } });
+    // Il mezzo si propone da solo se ce n'è uno solo attivo (Teo, 14/12/2026): allora non manca.
+    const v = orderVehicle(state, o);
+    if (!v) add({ key: `mezzo:${o.id}`, testo: `Manca il mezzo nel piano di carico di ${o.customer}`, dove: { kind: 'mezzo', orderId: o.id } });
+    else if (today) {
+      const loadDay = orderLoadDay(o); const day = loadDay && loadDay > today ? loadDay : today; const atp = atpStatus(v, day);
+      if (atp === 'expired') add({ key: `atp:${v.id}`, testo: `Manca l’ATP valido del mezzo ${v.name}: scaduto il ${dmy(atpExpiryDay(v.atpExpiry!))}, così non parte`, dove: { kind: 'atp', vehicleName: v.name } });
+      else if (atp === 'missing') add({ key: `atp:${v.id}`, testo: `Manca la scadenza dell’ATP del mezzo ${v.name}: senza non parte`, dove: { kind: 'atp', vehicleName: v.name } });
+    }
+  }
+  if (orderPalletsInfo(state, o).stale) add({ key: `pedane:${o.id}`, testo: `Da rifare: le pedane di ${o.customer}`, dove: { kind: 'pedane', orderId: o.id } });
+  for (const lotId of lotIdsOf(o)) {
+    const lot = lots.get(lotId); if (!lot) continue;
+    const p = products.get(lot.productId);
+    if (p && !p.code.trim()) add({ key: `articolo:${p.id}`, testo: `Manca il codice dell’articolo ${p.name}`, dove: { kind: 'articolo', itemId: p.id, campo: 'code' } });
+    if (!lot.expiry) add({ key: `lotto:${lot.code}`, testo: `Manca il TMC del lotto ${lot.code}`, dove: { kind: 'lotto', lotCode: lot.code } });
+  }
+  // Collaudo 14/12: finché il cambio non è registrato, nel documento andrebbe il lotto proposto e non quello caricato.
+  for (const l of altPending(o)) {
+    const lot = lots.get(l.lotId); const p = lot ? products.get(lot.productId) : undefined;
+    add({ key: `lotto-preso:${o.id}:${l.lotId}`, testo: `Manca il lotto preso davvero al posto del lotto ${lot?.code ?? '?'}${p?.code ? ` (${p.code})` : ''}`, dove: { kind: 'lottoPreso', orderId: o.id, lotId: l.lotId } });
+  }
+}
+
+/**
+ * Mancanze degli ordini dati, senza doppioni (stesso cliente, stesso lotto, stesso articolo una volta sola). Con `today`
+ * controlla anche l'ATP del mezzo al giorno di carico (mai prima di oggi): il server rifiuta la partenza con l'ATP scaduto
+ * o senza scadenza, e il documento in TeamSystem non deve nascere per un mezzo che non parte (simulazione lunga, 14/12).
+ */
+export function tsMancanze(state: State, orderIds: string[], today?: string): Mancanza[] {
+  const out = new Map<string, Mancanza>();
+  const add = (m: Mancanza) => { if (!out.has(m.key)) out.set(m.key, m); };
+  const ctx = ctxOf(state, today); const wanted = new Set(orderIds); let found = false;
+  for (const o of state.orders) { if (!wanted.has(o.id)) continue; found = true; orderMancanze(ctx, o, add); }
+  if (found && !state.carichi?.tsCustomerCode) add({ key: 'impostazioni:tsCustomerCode', testo: 'Manca la conferma che i codici dei clienti sono quelli di TeamSystem', dove: { kind: 'impostazioni', campo: 'tsCustomerCode' } });
+  return [...out.values()];
+}
+
+/**
+ * Mancanze per la scheda di ogni ordine, con le tabelle di clienti, lotti e articoli fatte una volta sola (l'elenco degli
+ * ordini non rilegge tutto per ogni scheda: simulazione lunga, 413 ms con 1.121 ordini). Senza la conferma delle
+ * impostazioni: vale per tutti i clienti e si dice una volta, nella finestra TeamSystem (osservatore, 14/12).
+ */
+export function tsMancanzeDiOrdine(state: State, today?: string): (o: Order) => Mancanza[] {
+  const ctx = ctxOf(state, today);
+  return o => { const out = new Map<string, Mancanza>(); orderMancanze(ctx, o, m => { if (!out.has(m.key)) out.set(m.key, m); }); return [...out.values()]; };
+}
