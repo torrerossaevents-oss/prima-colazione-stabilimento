@@ -2,12 +2,15 @@
  * Riservatezza dei prezzi (architetto v4 R3, caso 35; correzioni v4.1, punto 5): il laboratorio non riceve nessun
  * prezzo, né listini, né prezzi degli ordini, né sconti dei clienti, in nessuna risposta dell'API; l'amministrazione sì.
  * Funzione pura stripPrices con una prova a caso (seme fisso, 400 casi) e prove delle rotte con l'accesso del
- * laboratorio (lettura, salvataggio, doppione, conflitto, archivio, storico, richiamo, ricerca per articolo). Solo dati
- * inventati, con «PROVA».
+ * laboratorio (lettura, salvataggio, doppione, conflitto, archivio, storico, richiamo, ricerca per articolo). Pezzo G3:
+ * le stesse rotte su uno stato passato per tutta la catena A-D (conferma del carico con pedane e mezzo, documento,
+ * scarico automatico, lotto partito diverso, riporti, prezzo cambiato a mano, ordine e lotti in archivio), più live e
+ * ricevuta: 0 chiavi di prezzo, nessun importo nel testo, nessun indizio dalla ricerca, e una scrittura del laboratorio
+ * non cancella i prezzi che non vede. Solo dati inventati, con «PROVA».
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyAction, initialState, type Action, type Context, type State } from '../lib/domain.ts';
+import { addDays, applyAction, initialState, todayRome, type Action, type Context, type LoadPallet, type State } from '../lib/domain.ts';
 import { forRole, PRICE_KEYS, priceKeysIn, stripPrices } from '../lib/price-privacy.ts';
 import { resetAccessKeyCache } from '../lib/server/auth.ts';
 import { loadRoute, setEnv, sqliteDb, type TestDb } from './helpers/d1.ts';
@@ -54,7 +57,7 @@ function random(seed: number) { return () => { seed |= 0; seed = seed + 0x6D2B79
 
 test('prova a caso (seme 20261214, 400 casi): nessuna chiave di prezzo a nessuna profondità, tutto il resto uguale', () => {
   const rnd = random(20261214); const pick = <T,>(xs: readonly T[]) => xs[Math.floor(rnd() * xs.length)];
-  const keys = [...PRICE_KEYS, 'id', 'code', 'name', 'quantity', 'lines', 'orders', 'carried', 'carryovers', 'customers', 'note', 'priceListUpdatedAt', 'pricesAt', 'prezzo PROVA', '0'];
+  const keys = [...PRICE_KEYS, 'id', 'code', 'name', 'quantity', 'lines', 'orders', 'carried', 'carryovers', 'customers', 'note', 'tsPriceEnabled', 'epalValueCents', 'prezzo PROVA', '0'];
   const leaf = () => pick([1.5, 0, -2, 'PROVA', '', null, true, false, 3.2]);
   const tree = (depth: number): unknown => {
     if (depth <= 0 || rnd() < 0.25) return leaf();
@@ -140,5 +143,145 @@ test('API: il laboratorio riceve 0 chiavi di prezzo da lettura, salvataggio, dop
     assert.equal((await get(recall, '/api/workspace/recall?lot=261201', ADMIN)).status, 200);
     const adminProduct = await get(recall, productPath, ADMIN);
     assert.equal(adminProduct.status, 200); assert.equal(adminProduct.body.kind, 'product', 'ricerca per articolo (F9) anche per l’amministrazione');
+  } finally { globalThis.fetch = original; await t.close(); }
+});
+
+// ---- Pezzo G3: tutte le risposte con lo stato della catena A-D (caso 35, criterio 3 del giudice del listino) ----
+/** Prezzi che non si confondono con altri numeri: nella risposta del laboratorio non devono comparire in nessuna forma. */
+const PRICE_X = 7.391; const PRICE_Y = 13.457; const PRICE_HAND = 21.913;
+const PRICE_TEXTS = ['7.391', '7,391', '7,39', '13.457', '13,457', '13,46', '21.913', '21,913', '21,91'];
+const priceTextsIn = (body: unknown) => { const t = JSON.stringify(body); return PRICE_TEXTS.filter(x => t.includes(x)); };
+
+/**
+ * Stato passato per tutta la catena: 60 giorni fa l'ordine A (consegniamo noi) con conferma del carico, pedane e mezzo,
+ * documento emesso, scarico automatico e lotto partito diverso; oggi l'ordine B con «parte subito e riporta il resto»
+ * (riporto in attesa, con il prezzo), l'ordine C che prende il riporto e ha un prezzo cambiato a mano, B confermato.
+ */
+function chainState() {
+  const today = todayRome(); const old = addDays(today, -60);
+  let seq = 0; let s = initialState();
+  const run = (a: Action, day: string, h: number) => { s = applyAction(s, a, { now: `${day}T${String(h).padStart(2, '0')}:00:00.000Z`, id: () => `${(++seq).toString(16).padStart(8, '0')}-g3`, actor: 'Ufficio PROVA' }); };
+  run({ type: 'product.add', product: { code: 'X01', name: 'Cornetto PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } }, old, 6);
+  run({ type: 'product.add', product: { code: 'Y02', name: 'Treccia PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } }, old, 6);
+  const [x, y] = s.products;
+  run({ type: 'catalog.prices', updatedAt: old, rows: [{ productId: x.id, lists: { '5': PRICE_X }, vatRate: 10, tsUnit: 'CR' }, { productId: y.id, lists: { '5': PRICE_Y }, vatRate: 10, tsUnit: 'CR' }] }, old, 6);
+  run({ type: 'carichi.update', settings: { carryEnabled: true, priceListNames: { '5': 'Listino cinque PROVA' }, defaultPriceList: 5 } }, old, 6);
+  run({ type: 'customer.add', customer: { code: '9201', name: 'Market Catena PROVA', delivery: 'noi', priceList: 5, addresses: [{ address: 'Via della Catena 1 (prova)' }] } }, old, 6);
+  run({ type: 'customer.add', customer: { code: '9202', name: 'Bar Catena PROVA', delivery: 'ritira', priceList: 5 } }, old, 6);
+  const [market, bar] = s.customers!;
+  run({ type: 'customer.prices', file: 'clienti-PROVA.csv', rows: [{ customerId: bar.id, discounts: [5] }] }, old, 6);
+  run({ type: 'vehicle.add', vehicle: { name: 'Furgone PROVA 1', plate: 'AB123CD', slots: 8, atpClass: 'FRC', atpExpiry: '2099-12' } }, old, 6);
+  for (const [productId, code, quantity] of [[x.id, '260901', 120], [x.id, '260902', 30], [y.id, '260903', 40]] as const)
+    run({ type: 'lot.receive', lot: { productId, code, expiry: addDays(today, 300), area: 'Cella PROVA', quantity } }, old, 6);
+  const lotOf = (code: string) => s.lots.find(l => l.code === code)!.id;
+  // Ordine A: conferma del carico con pedane e mezzo, documento, scarico automatico, poi lotto partito diverso.
+  run({ type: 'order.create', order: { customerId: market.id, delivery: 'noi', deliveryAddressId: market.addresses[0].id, lines: [{ lotId: lotOf('260901'), quantity: 54 }, { lotId: lotOf('260903'), quantity: 10 }] } }, old, 7);
+  const a = s.orders.at(-1)!.id;
+  const pallets: LoadPallet[] = [{ k: 'intera', r: [[lotOf('260901'), 54]] }, { k: 'strati', r: [[lotOf('260903'), 10]] }];
+  run({ type: 'order.prepare', orderId: a, load: { pallets, vehicleId: s.vehicles![0].id, epalOut: 2, driver: 'Autista PROVA' } } as Action, old, 8);
+  run({ type: 'ts.send', groups: [{ orderIds: [a], kind: 'DDT' }] }, old, 9);
+  run({ type: 'ts.issue', entries: [{ ref: s.orders.find(o => o.id === a)!.ts!.ref, number: '901', date: old }], source: 'mano' }, old, 10);
+  run({ type: 'order.fixShippedLot', orderId: a, n: 1, fromLotId: lotOf('260901'), toLotId: lotOf('260902'), quantity: 5, reason: 'Preso un altro lotto PROVA', responsible: 'Magazzino PROVA' }, old, 11);
+  // Oggi: B riporta quello che manca, C prende il riporto e ha un prezzo cambiato a mano; B confermato.
+  run({ type: 'order.create', order: { customerId: bar.id, delivery: 'ritira', lines: [{ productId: x.id, quantity: 100 }], carryRest: true } }, today, 7);
+  const b = s.orders.at(-1)!.id;
+  const carryId = s.carryovers![0].id;
+  run({ type: 'order.create', order: { customerId: bar.id, delivery: 'ritira', waitAll: false, lines: [{ productId: y.id, quantity: 3 }], carry: { take: [carryId], keep: [], cancel: [] } } } as Action, today, 8);
+  const c = s.orders.at(-1)!.id;
+  run({ type: 'order.price', orderId: c, productId: y.id, unit: PRICE_HAND, reason: 'Accordo di prova' }, today, 8);
+  run({ type: 'order.carry', orderId: c, productId: x.id, quantity: 1 }, today, 8);
+  run({ type: 'order.prepare', orderId: b }, today, 9);
+  return { s, a, b, c, x, y };
+}
+
+test('G3, caso 35: lo stato della catena ha prezzi in tutti i posti nuovi (la prova parte da qui)', () => {
+  const { s, a, b, c } = chainState();
+  const keys = priceKeysIn(s);
+  const order = (id: string) => s.orders.findIndex(o => o.id === id);
+  for (const k of [`.orders[${order(a)}].prices`, `.orders[${order(b)}].prices`, `.orders[${order(c)}].prices`, `.orders[${order(c)}].carried[0].price`, '.carryovers[0].price', '.priceListUpdatedAt', '.products[0].pricesAt', '.carichi.defaultPriceList'])
+    assert.ok(keys.includes(k), `la prova parte con ${k}`);
+  const oa = s.orders[order(a)];
+  assert.equal(oa.status, 'dispatched', 'A partito con lo scarico automatico');
+  assert.ok(oa.documents.some(d => d.load?.vehicleName === 'Furgone PROVA 1'), 'A con il mezzo');
+  assert.ok((s.tsFixes ?? []).length > 0, 'lotto partito diverso: voce «da correggere in TeamSystem»');
+  assert.equal(s.orders[order(b)].status, 'prepared'); assert.ok(s.orders[order(b)].prepared?.confirm, 'B con la conferma del carico');
+  assert.deepEqual(priceKeysIn(stripPrices(s)), []); assert.deepEqual(priceTextsIn(stripPrices(s)), []);
+});
+
+test('G3, caso 35: con la catena A-D il laboratorio riceve 0 chiavi di prezzo da ogni rotta; scrivere non cancella i prezzi', async () => {
+  resetAccessKeyCache();
+  const { jwk, sign } = await accessKeys();
+  const t: TestDb = await sqliteDb(); setEnv(t.db);
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => String(input) === `https://${team}/cdn-cgi/access/certs` ? Response.json({ keys: [jwk] }) : original(input, init)) as typeof fetch;
+  Object.assign((globalThis as { __testEnv?: Record<string, unknown> }).__testEnv!, { AUTH_MODE: 'cloudflare-access', ACCESS_TEAM_DOMAIN: team, ACCESS_AUD: aud, ADMIN_EMAILS: ADMIN, LAB_EMAILS: LAB });
+  try {
+    const { s, a, b, x } = chainState();
+    /** Ogni chiave di prezzo con il suo valore, senza l'ordine A (va in archivio al primo salvataggio). */
+    const priceView = (st: State) => {
+      const view = { ...st, orders: st.orders.filter(o => o.id !== a), audit: [] };
+      const at = (path: string) => [...path.matchAll(/\.([^.[\]]+)|\[(\d+)\]/g)].reduce<unknown>((v, m) => (v as Record<string, unknown>)?.[m[1] ?? m[2]], view);
+      return Object.fromEntries(priceKeysIn(view).map(p => [p, at(p)]));
+    };
+    await t.db.prepare('INSERT INTO workspaces (id, payload, version, request_ids, updated_at) VALUES (?, ?, ?, ?, ?)').bind('prima-colazione', JSON.stringify(s), 20, '[]', '2026-01-01T00:00:00.000Z').run();
+    const route = async (file: string) => loadRoute<Route>(file);
+    const workspace = await route('app/api/workspace/route.ts');
+    const [archive, history, recall, live, receipt] = await Promise.all(['archive', 'history', 'recall', 'live', 'receipt'].map(f => route(`app/api/workspace/${f}/route.ts`)));
+    const get = async (r: Route, path: string, email: string) => { const res = await r.GET(new Request(site + path, { headers: { 'cf-access-jwt-assertion': await sign(email) } })); return { status: res.status, body: await res.json() as Record<string, unknown> }; };
+    const post = async (email: string, action: Action, requestId: string) => {
+      const version = Number((await get(workspace, '/api/workspace?leggero=1', ADMIN)).body.version);
+      const res = await workspace.POST(new Request(site + '/api/workspace', { method: 'POST', headers: { 'cf-access-jwt-assertion': await sign(email), origin: site, 'content-type': 'application/json' }, body: JSON.stringify({ action, expectedVersion: version, requestId }) }));
+      return { status: res.status, body: await res.json() as Record<string, unknown> };
+    };
+    // Scritture del laboratorio (azioni sue): la prima archivia l'ordine A partito 60 giorni fa, con i suoi lotti e lo storico.
+    const lot = s.lots.find(l => l.code === '260903')!;
+    const before = priceView((await get(workspace, '/api/workspace', ADMIN)).body.state as State);
+    assert.ok(Object.keys(before).length >= 12, 'la prova parte con i prezzi di articoli, clienti, ordini e riporti');
+    for (const [i, action] of ([
+      { type: 'lot.transfer', lotId: lot.id, area: 'Cella 2 PROVA', quantity: 1 },
+      { type: 'order.unprepare', orderId: b, reason: 'Ricontrollo del foglio PROVA' },
+      { type: 'order.prepare', orderId: b },
+    ] as Action[]).entries()) {
+      const saved = await post(LAB, action, `req-g3-${i}`);
+      assert.equal(saved.status, 200, `${action.type}: ${JSON.stringify(saved.body.error)}`);
+      assert.deepEqual(priceKeysIn(saved.body), [], `risposta di ${action.type}`); assert.deepEqual(priceTextsIn(saved.body), [], `testo di ${action.type}`);
+    }
+    assert.ok(Number((await t.raw("SELECT count(*) AS n FROM workspace_archive WHERE kind = 'order'"))[0].n) >= 1, 'l’ordine A è in archivio');
+    const admin = await get(workspace, '/api/workspace', ADMIN);
+    assert.deepEqual(priceView(admin.body.state as State), before, 'le scritture del laboratorio non cancellano né cambiano i prezzi che non vede');
+    assert.ok(priceTextsIn(admin.body).length > 0, 'l’amministrazione vede i prezzi');
+    // Tutte le letture del laboratorio: 0 chiavi di prezzo, nessun prezzo nel testo, e lo stesso contenuto
+    // dell'amministrazione senza le chiavi di prezzo (niente altro tolto o aggiunto).
+    const x01 = encodeURIComponent(x.id);
+    const paths: [Route, string][] = [
+      [workspace, '/api/workspace'], [workspace, '/api/workspace?leggero=1'],
+      [archive, '/api/workspace/archive?kind=order'], [archive, '/api/workspace/archive?kind=lot'], [archive, '/api/workspace/archive?kind=session'],
+      [history, '/api/workspace/history'], [history, '/api/workspace/history?group=orders'], [history, '/api/workspace/history?group=catalog'], [history, '/api/workspace/history?limit=500'],
+      [recall, '/api/workspace/recall?lot=260901'], [recall, '/api/workspace/recall?lot=260902'], [recall, `/api/workspace/recall?lot=260901&productId=${x01}`],
+      [recall, `/api/workspace/recall?productId=${x01}&from=${addDays(todayRome(), -90)}&to=${todayRome()}`],
+      [live, '/api/workspace/live'], [receipt, '/api/workspace/receipt?id=req-g3-0'],
+    ];
+    const vary = new Set(['now', 'serverTime', 'generatedAt']);
+    const same = (v: unknown) => JSON.parse(JSON.stringify(v, (k, val) => vary.has(k) || k === 'role' ? undefined : val));
+    // Con i prezzi per l'amministrazione: lettura normale e leggera e archivio degli ordini. Richiamo, ricerca e storico
+    // non portano prezzi nemmeno all'amministrazione (F17; testi dello storico senza importi, G1): restano nella prova
+    // perché un prezzo che ci arrivasse in futuro sarebbe tolto al laboratorio.
+    const withPrices: string[] = [];
+    for (const [r, path] of paths) {
+      const lab = await get(r, path, LAB); const own = await get(r, path, ADMIN);
+      assert.equal(lab.status, 200, `${path}: ${JSON.stringify(lab.body.error)}`);
+      assert.deepEqual(priceKeysIn(lab.body), [], path);
+      assert.deepEqual(priceTextsIn(lab.body), [], `${path}: nessun prezzo nel testo`);
+      assert.deepEqual(same(lab.body), same(stripPrices(own.body)), `${path}: al laboratorio manca solo il prezzo`);
+      if (priceKeysIn(own.body).length) withPrices.push(path);
+    }
+    assert.deepEqual(withPrices, ['/api/workspace', '/api/workspace?leggero=1', '/api/workspace/archive?kind=order'], 'risposte dell’amministrazione con i prezzi');
+    // La ricerca non fa da spia: cercando un prezzo il laboratorio non trova niente, né in archivio né nello storico.
+    for (const q of ['7,391', '7.391', '13,457', '21,913']) {
+      for (const path of [`/api/workspace/archive?kind=order&q=${encodeURIComponent(q)}`, `/api/workspace/history?q=${encodeURIComponent(q)}`]) {
+        const found = await get(path.includes('archive') ? archive : history, path, LAB);
+        assert.deepEqual(found.body.items, [], `${path}: nessun risultato`);
+      }
+    }
   } finally { globalThis.fetch = original; await t.close(); }
 });

@@ -1100,6 +1100,14 @@ Ramo `ufficio/flusso-D` (F9 con la sua correzione, più il ramo C unito: F3-F7);
   - `tests/ui/scheda-teamsystem.mjs`: dopo «Salva il numero» il magazzino è sceso da solo; passi 8-9 senza la partenza a mano (provata in `carichi-partenza.mjs`).
 - **Correzione nell'unione:** dopo «Salva il numero» la scheda TeamSystem diceva sempre «Ora la merce può partire: registra la partenza dall'ordine», anche quando il numero aveva già scaricato l'uscita (testo di D e della scheda, scritto prima di F6). Ora, se l'ordine non è più pronto, dice «Il magazzino è sceso da solo con il numero: l'ordine risulta partito.» (`components/ts-dialog.tsx`, `savedNextText`; prova `tests/ui/scheda-teamsystem.mjs`, passo 6).
 
+## Flusso completo, pezzo G3: prezzi a video e riservatezza (15/12/2026, ramo ufficio/flusso-G3)
+
+- **Riservatezza:** al laboratorio si tolgono anche le date del listino e il listino predefinito (`lib/price-privacy.ts`). Le rotte sono provate con uno stato passato per tutta la catena A-D (conferma, pedane, mezzo, scarico, lotto partito diverso, riporti, prezzo a mano, archivio), più live e ricevuta: 0 chiavi di prezzo, nessun prezzo nel testo, le scritture del laboratorio non cancellano i prezzi (`tests/price-privacy.test.ts`). `app/api/workspace/live` e `app/api/devices` non toccati: non hanno prezzi.
+- **Importi indicativi** solo per l'amministrazione: scheda dell'ordine e conferma del carico, con la scritta fissa «prezzo di listino del gestionale, sconti del cliente esclusi (li applica TeamSystem)» (`lib/order-amount-view.ts`; `tests/prezzi-pagine.test.ts`; a video `tests/ui/prezzi.mjs` a 1440 e 390×844).
+- **«Prezzo mancante»** in «Manca qualcosa», non blocca (caso 37, `lib/ts-mancanze.ts`; `tests/prezzi-pagine.test.ts`).
+- **Foglio di carico e cartello** senza «€» e senza prezzi anche per un ordine con i prezzi (`tests/ui/foglio-stampa.mjs`).
+- Interruttori `carryEnabled`, `tsPriceEnabled` e `ordseqEnabled` invariati (spenti).
+
 ## Flusso completo, unione dei pezzi (15/12/2026, ramo ufficio/flusso-finale)
 
 - **Scheda TeamSystem più recente:** unione di `ufficio/scheda-teamsystem` fino ad a43d4ec (collaudi 8 e 9 della PR #69: documento unico, numeri scambiati, voci «annullato» calcolate da `annulledText`). Le modifiche alla partenza vanno in `dispatchOrder`; le prove della scheda che annullano dopo l'emissione partono con lo scarico a mano (`tests/scheda-collaudo8.test.ts`, `tests/scheda-collaudo9.test.ts`). La guida rapida non cita più i percorsi delle prove (prova «B3» in `tests/scheda-collaudo9.test.ts`): le stesse prove restano citate in `docs/CARICHI.md` e qui.
