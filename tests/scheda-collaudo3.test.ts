@@ -45,7 +45,7 @@ test('R5: fattura 9101 corretta in DDT 9101 con «era sbagliato»: la fattura 91
   // Con la casella: torna libera e la vera fattura 9101 si registra sull'altro ordine.
   s = issueOn(s, a, 'DDT', '9101', true);
   assert.deepEqual(s.docIndex, { 'D|2026': ['9101'] });
-  assert.match(s.audit.at(-1)!.detail, / · sostituisce Fattura accompagnatoria 9101 del 11\/12\/2026, scritto sbagliato: torna libero\.$/);
+  assert.match(s.audit.at(-1)!.detail, / · sostituisce Fattura accompagnatoria 9101 del 11\/12\/2026, non è di questo ordine: torna libero\.$/);
   s = issueOn(s, b, 'FA', '9101');
   assert.equal(order(s, b).ts!.number, '9101');
   check(s);
@@ -98,7 +98,7 @@ test('order.docFix: il numero di prima resta usato; torna libero solo con «Il n
   rejects(() => issueOn(kept, b, 'DDT', '128'), /^Il DDT 128 del 2026 è fra i numeri già usati: era sull’uscita 1 di Market PROVA Bianchi, corretta l’11\/12\/2026 in «DDT 131 del 11\/12\/2026»\./);
   const freed = fix({ wrongPrevious: true });
   assert.deepEqual(freed.docIndex, { 'D|2026': ['131'] }, 'il 128 sbagliato torna libero');
-  assert.match(freed.audit.at(-1)!.detail, /a «DDT 131 del 11\/12\/2026»; «DDT 128 del 11\/12\/2026» era scritto sbagliato: torna libero\. Motivo/);
+  assert.match(freed.audit.at(-1)!.detail, /a «DDT 131 del 11\/12\/2026»; «DDT 128 del 11\/12\/2026» non è di questa uscita: torna libero\. Motivo/);
   assert.equal(order(issueOn(freed, b, 'DDT', '128'), b).ts!.number, '128');
   rejects(() => fix({ wrongPrevious: 'si' }), 'Correzione del documento non valida.');
   check(kept); check(freed);

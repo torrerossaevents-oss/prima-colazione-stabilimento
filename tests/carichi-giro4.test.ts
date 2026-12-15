@@ -161,7 +161,7 @@ test('giro 4: DDT di un ordine archiviato: archiveNeeds lo riporta e il limite v
   s = rehydrate(hot, rows.filter(r => r.kind === 'order' || r.kind === 'lot'));
   rejects(() => act(s, action, '2027-01-20T09:00:00.000Z'), 'Con il DDT 303 sono partiti 20 CRT del lotto 261204: il reso non può superarli. Controlla quantità, lotto e riferimento.');
   // Senza riportarlo (ricerca fallita), il numero è nell'indice: rifiutato con un messaggio chiaro.
-  rejects(() => act(hot, action, '2027-01-20T09:00:00.000Z'), 'Il DDT 303 è di un ordine archiviato che non si è potuto ricaricare: riprova; se si ripete avvisa chi segue il gestionale.');
+  rejects(() => act(hot, action, '2027-01-20T09:00:00.000Z'), 'Il DDT 303 è di un ordine archiviato che non si è potuto ricaricare, oppure di un ordine annullato (merce mai partita): controlla il numero e riprova; se si ripete avvisa chi segue il gestionale.');
 });
 
 test('giro 4: stesso numero di DDT in due anni senza anno scritto: chiede l’anno', () => {

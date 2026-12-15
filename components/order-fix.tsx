@@ -10,7 +10,7 @@
  * - FailedFields: consegna non riuscita (giro 1): reso in quarantena, EPAL rientrate, promemoria per TeamSystem.
  */
 import { useState, type ReactNode } from 'react';
-import { availableForLot, DOC_KIND_NAMES, docReference, docReplaces, docReuseText, docUsedOnlyInIndex, normalizeDocNumber, orderShipments, type DocKind, type EpalBalance, type Order, type Product, type State } from '../lib/domain';
+import { availableForLot, DOC_KIND_NAMES, docReference, docReplaces, docReuseText, docUsedOnlyInIndex, normalizeDocNumber, orderShipments, sameDocumentExits, type DocKind, type EpalBalance, type Order, type Product, type State } from '../lib/domain';
 import { sameDocumentOrders, tsIssueKind } from '../lib/dispatch-input';
 import { shipmentViews } from '../lib/shipments';
 import { altPending, swapReopened } from '../lib/ts-mancanze';
@@ -43,10 +43,14 @@ const lotText = (state: State, lotId: string, product: (id: string) => Product |
  * anche per i numeri scambiati fra due uscite, non solo per quelli battuti male.
  */
 export const WRONG_PREVIOUS_LABEL = 'Il numero di prima non è di questo ordine (era sbagliato o è di un’altra uscita)';
-export function WrongPrevious({ previous, checked, onChange }: { previous: string; checked?: boolean; onChange?: (v: boolean) => void }) {
+/** In «Correggi documento» si parla dell'uscita (collaudo 8): il numero di prima può essere di un'altra uscita dello stesso ordine. */
+export const WRONG_PREVIOUS_EXIT_LABEL = 'Il numero di prima non è di questa uscita (era sbagliato o è di un’altra uscita)';
+export function WrongPrevious({ previous, checked, onChange, exit }: { previous: string; checked?: boolean; onChange?: (v: boolean) => void; exit?: boolean }) {
   return <div className="wrong-previous">
-    <label className="check-label"><input type="checkbox" name="wrongPrevious" value="si" {...(onChange ? { checked: Boolean(checked), onChange: e => onChange(e.target.checked) } : {})}/>{WRONG_PREVIOUS_LABEL}</label>
-    <p className="form-help">Spunta se {previous} non è di questo ordine: torna libero e l’ordine giusto potrà prenderlo. Se non la spunti resta fra i numeri usati: un altro ordine lo prende solo confermando che è suo.</p>
+    <label className="check-label"><input type="checkbox" name="wrongPrevious" value="si" {...(onChange ? { checked: Boolean(checked), onChange: e => onChange(e.target.checked) } : {})}/>{exit ? WRONG_PREVIOUS_EXIT_LABEL : WRONG_PREVIOUS_LABEL}</label>
+    <p className="form-help">{exit
+      ? <>Spunta se {previous} non è di questa uscita: torna libero e l’uscita giusta potrà prenderlo. Se non la spunti resta fra i numeri usati: un’altra uscita lo prende solo confermando che è sua.</>
+      : <>Spunta se {previous} non è di questo ordine: torna libero e l’ordine giusto potrà prenderlo. Se non la spunti resta fra i numeri usati: un altro ordine lo prende solo confermando che è suo.</>}</p>
   </div>;
 }
 
@@ -94,6 +98,9 @@ export function DocFixFields({ order, state, today }: { order: Order; state: Sta
   const [date, setDate] = useState(current?.doc?.date ?? today);
   // Collaudo 7: numero tolto da un'altra uscita senza casella (numeri scambiati): si riprende con la conferma, come in ts.issue.
   const where = docUsedOnlyInIndex(state, kind, date, number);
+  // Collaudo 8: documento unico con altri ordini: la correzione vale anche lì.
+  const same = current ? sameDocumentExits(state, order, current.n) : { exits: [], pending: [] };
+  const alsoFor = [...new Set([...same.exits.map(({ o, d }) => `${o.customer} (ordine ${o.id.slice(0, 8).toUpperCase()}, uscita ${d.n})`), ...same.pending.map(o => `${o.customer} (ordine ${o.id.slice(0, 8).toUpperCase()}, non ancora partito)`)])];
   return <>
     <Field label="Uscita"><select name="exit" value={exit} onChange={e => setExit(e.target.value)}>{exits.map(x => <option key={x.n} value={String(x.n)}>Uscita {x.n} · {x.reference}</option>)}</select></Field>
     <KindChoice value={kind} onChange={setKind}/>
@@ -102,8 +109,9 @@ export function DocFixFields({ order, state, today }: { order: Order; state: Sta
       <Field label="Data"><input name="date" type="date" required max={today} value={date} onChange={e => setDate(e.target.value)}/></Field>
     </div>
     <p className="fix-preview" aria-live="polite">{willBe(kind, number, date)}</p>
-    {current?.doc?.number && docReplaces({ kind: current.doc.kind, number: current.doc.number, date: current.doc.date }, kind, number, date) && <WrongPrevious key={exit} previous={docReference({ kind: current.doc.kind, number: current.doc.number, date: current.doc.date })}/>}
+    {current?.doc?.number && docReplaces({ kind: current.doc.kind, number: current.doc.number, date: current.doc.date }, kind, number, date) && <WrongPrevious key={exit} exit previous={docReference({ kind: current.doc.kind, number: current.doc.number, date: current.doc.date })}/>}
     {where && <ReuseNumber key={`${exit}|${kind}|${number}|${date}`} kind={kind} number={normalizeDocNumber(number)!} where={where}/>}
+    {alsoFor.length > 0 && <p className="form-help">Vale anche per {alsoFor.join(', ')}: stesso documento.</p>}
     <div className="form-grid">
       <Field label="Motivo della correzione" wide><textarea name="reason" required maxLength={300}/></Field>
       <Field label="Responsabile"><input name="responsible" required maxLength={100}/></Field>

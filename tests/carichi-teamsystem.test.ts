@@ -98,8 +98,8 @@ test('ts.issue: doppioni su altri clienti, nel file e solo nell’indice (ordine
   s = dispatch(s, a);
   const archived: State = { ...s, orders: s.orders.filter(o => o.id !== a) };
   validateState(archived);
-  rejects(() => issue(archived, c, '128'), 'Il DDT 128 del 2026 è già registrato: non è su nessun ordine a portata di mano, quindi è di un ordine archiviato o di un documento sostituito prima. Controlla il numero su TeamSystem.');
-  rejects(() => issue(archived, c, '128', '2026-11-20'), 'Il DDT 128 del 2026 è già registrato: non è su nessun ordine a portata di mano, quindi è di un ordine archiviato o di un documento sostituito prima. Controlla il numero su TeamSystem.');
+  rejects(() => issue(archived, c, '128'), 'Il DDT 128 del 2026 è già registrato: non è su nessun ordine aperto o chiuso da poco, quindi è di un ordine annullato, di un ordine archiviato o di un documento sostituito prima. Controlla il numero su TeamSystem.');
+  rejects(() => issue(archived, c, '128', '2026-11-20'), 'Il DDT 128 del 2026 è già registrato: non è su nessun ordine aperto o chiuso da poco, quindi è di un ordine annullato, di un ordine archiviato o di un documento sostituito prima. Controlla il numero su TeamSystem.');
   check(s);
 });
 
@@ -229,7 +229,7 @@ test('ts.issue via API: doppione con il primo ordine in archivio rifiutato senza
     reads = 0;
     const res = await post({ type: 'ts.issue', entries: [{ ref, number: '077', date: old }], source: 'xml' });
     assert.equal(res.status, 422);
-    assert.equal(res.error, 'Il DDT 77 del ' + old.slice(0, 4) + ' è già registrato: non è su nessun ordine a portata di mano, quindi è di un ordine archiviato o di un documento sostituito prima. Controlla il numero su TeamSystem.');
+    assert.equal(res.error, 'Il DDT 77 del ' + old.slice(0, 4) + ' è già registrato: non è su nessun ordine aperto o chiuso da poco, quindi è di un ordine annullato, di un ordine archiviato o di un documento sostituito prima. Controlla il numero su TeamSystem.');
     assert.equal(reads, 0, 'nessuna lettura dell’archivio');
     const ok = await post({ type: 'ts.issue', entries: [{ ref, number: '78', date: todayRome() }], source: 'xml' });
     assert.equal(ok.status, 200, ok.error);

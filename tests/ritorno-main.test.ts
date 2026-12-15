@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { State } from '../lib/domain.ts';
+import { validateState } from '../lib/domain.ts';
 import { act, base, dispatch, emitted, lastOrder, newOrder, vehicleId } from './helpers/carichi-prova.ts';
 
 type MainDomain = { validateState: (s: State) => void; upgradeState?: (s: State) => State };
@@ -91,6 +92,11 @@ function branchStateScheda(): State {
   // Numero corretto senza casella: il 141 resta fra i numeri usati e sa dov'era (docWhere).
   const b = s.orders.find(o => o.documents.some(x => x.doc?.number === '141'))!.id;
   s = act(s, { type: 'order.docFix', orderId: b, n: 1, doc: { kind: 'DDT', number: '142', date: '2026-12-11' }, reason: 'Numeri scambiati (prova)', responsible: 'Ufficio PROVA' });
+  // Collaudo 8, giro 2: documento unico di due ordini, uno già partito: il passaggio dell'altro ricorda l'uscita (ts.departed).
+  s = newOrder(s, '8101', [['261205', 1]]); const f = lastOrder(s);
+  s = newOrder(s, '8101', [['261205', 1]]); const g = lastOrder(s);
+  s = emitted(s, [f, g], '160');
+  s = dispatch(s, g);
   // Il pronto con il cambio parziale (segno ancora sulla riga) resta nello stato: si rimette l'ordine com'era.
   s.orders = s.orders.map(o => o.id === d ? partial.orders.find(x => x.id === d)! : o);
   s = act(s, { type: 'carichi.update', settings: { manualUnload: false } });
@@ -98,16 +104,33 @@ function branchStateScheda(): State {
 }
 
 for (const [name, which, skipIt] of [['d1b9739 (prima dei carichi)', () => lib, skip], ['da4c386 (carichi e linea, #67)', () => libCarichi, skipCarichi]] as const) {
-  test(`stato della scheda TeamSystem letto da ${name}: cambio parziale, nessun cambio, annullato dopo l’emissione, docWhere`, { skip: skipIt }, async () => {
+  test(`stato della scheda TeamSystem letto da ${name}: cambio parziale, nessun cambio, annullato dopo l’emissione, docWhere, documento unico in parte partito`, { skip: skipIt }, async () => {
     const main = await import(pathToFileURL(which()!.domain).href) as MainDomain;
     const s = branchStateScheda();
     assert.ok(s.orders.some(o => o.prepared?.lines.some(l => l.altLot === true && l.quantity === 4)), 'riga segnata cambiata in parte');
     assert.ok(s.docWhere && Object.keys(s.docWhere).some(k => k === 'D|2026|141'), 'numero corretto con la sua traccia');
     assert.deepEqual([...new Set(s.tsFixes?.map(f => f.kind))].sort(), ['annullato', 'non-riuscita', 'partito-diverso', 'reso']);
     assert.ok(s.audit.some(a => a.action === 'order.keepLot'), 'nessun cambio nello storico');
+    assert.ok(s.orders.some(o => o.ts?.departed?.length === 1), 'passaggio con l’uscita già partita dell’altro ordine');
+    // Collaudo 8, giro 3: la voce «annullato» ha il fatto (ann), facoltativo, che main ignora.
+    assert.ok(s.tsFixes?.some(f => f.kind === 'annullato' && f.ann), 'voce «annullato» con il fatto');
     assert.doesNotThrow(() => readsWith(main, s));
   });
 }
+
+test('andata e ritorno con da4c386: main chiude un\'altra voce, il ramo rilegge e ricalcola la voce «annullato» con lo stesso testo', { skip: skipCarichi }, async () => {
+  const main = await import(pathToFileURL(libCarichi!.domain).href) as MainDomain & { applyAction: (s: State, a: unknown, c: unknown) => State };
+  let s = branchStateScheda();
+  const ctx = { now: '2026-12-11T11:00:00.000Z', id: (() => { let n = 0; return () => `ritorno-g3-${++n}`; })() };
+  const other = s.tsFixes!.find(f => f.kind !== 'annullato')!;
+  let x = structuredClone(s); x = main.upgradeState ? main.upgradeState(x) : x;
+  x = main.applyAction(x, { type: 'ts.fixDone', fixId: other.id, reason: 'Fatto (prova)' }, ctx);
+  main.validateState(x);
+  assert.ok(x.tsFixes?.some(f => f.kind === 'annullato' && f.ann), 'main conserva il fatto della voce');
+  validateState(x);
+  const y = act(x, { type: 'settings.update', settings: { productionArea: 'Cella PROVA' } });
+  assert.deepEqual(y.tsFixes!.filter(f => f.kind === 'annullato').map(f => f.text), x.tsFixes!.filter(f => f.kind === 'annullato').map(f => f.text));
+});
 
 test('lo stesso stato del ramo da4c386 lo legge anche con i resi e le tre aree', { skip: skipCarichi }, async () => {
   const main = await import(pathToFileURL(libCarichi!.domain).href) as MainDomain;

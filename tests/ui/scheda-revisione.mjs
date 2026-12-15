@@ -8,7 +8,7 @@
  *   che porta a «Lotto preso diverso»; dopo «nessun cambio» il numero si salva;
  * - UI-4: con «Documento per chi ritira» = DDT in Configurazione la scheda dice «Proposto … (scelta di Configurazione)»;
  * - S1: numeri scambiati fra due uscite: il rifiuto dice dov’era il DDT e «Sì, il DDT … è di questo ordine: usalo qui» lo
- *   registra (storico con autore e ora); in «Correggi il documento» la casella dice «Il numero di prima non è di questo ordine…»;
+ *   registra (storico con autore e ora); in «Correggi il documento» la casella dice «Il numero di prima non è di questa uscita…» (collaudo 8);
  * - collaudo 7: «Correggi documento» riprende un numero tolto senza casella solo con la conferma «usalo qui»;
  * - UI-3: dopo un numero rifiutato, un errore di «Segna come passati» compare in alto, non come «Numero non salvato…»;
  * - UI-2: «Manca la partita IVA…» apre la scheda del cliente una volta sola; rientrando in Clienti non si riapre; lo
@@ -174,10 +174,10 @@ try {
   await cx.locator('summary', { hasText: 'Altro' }).click(); await settle();
   await cx.getByRole('button', { name: 'Correggi documento' }).click();
   await dialog().getByLabel('Numero').fill('126');
-  await dialog().getByText('Il numero di prima non è di questo ordine (era sbagliato o è di un’altra uscita)').waitFor();
+  await dialog().getByText('Il numero di prima non è di questa uscita (era sbagliato o è di un’altra uscita)').waitFor();
   assert.equal(await dialog().getByText(/in TeamSystem non esiste/).count(), 0, 'testo vecchio sparito');
   await dialog().screenshot({ path: `${out}/rev-s1-casella.png` });
-  log('S1: in «Correggi il documento» la casella dice «Il numero di prima non è di questo ordine (era sbagliato o è di un’altra uscita)»');
+  log('S1: in «Correggi il documento» la casella dice «Il numero di prima non è di questa uscita (era sbagliato o è di un’altra uscita)» (collaudo 8)');
   // Collaudo 7: X va al 126 senza casella (il 127 resta usato), poi torna al 127: serve la conferma «usalo qui».
   await dialog().locator('textarea[name="reason"]').fill('Numeri scambiati (prova)');
   await dialog().locator('input[name="responsible"]').fill('Ufficio PROVA');
