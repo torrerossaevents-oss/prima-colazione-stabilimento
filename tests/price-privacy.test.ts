@@ -165,7 +165,7 @@ function chainState() {
   run({ type: 'product.add', product: { code: 'Y02', name: 'Treccia PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } }, old, 6);
   const [x, y] = s.products;
   run({ type: 'catalog.prices', updatedAt: old, rows: [{ productId: x.id, lists: { '5': PRICE_X }, vatRate: 10, tsUnit: 'CR' }, { productId: y.id, lists: { '5': PRICE_Y }, vatRate: 10, tsUnit: 'CR' }] }, old, 6);
-  run({ type: 'carichi.update', settings: { carryEnabled: true, priceListNames: { '5': 'Distribuzione PROVA' }, defaultPriceList: 5 } }, old, 6);
+  run({ type: 'carichi.update', settings: { carryEnabled: true, priceListNames: { '5': 'Listino cinque PROVA' }, defaultPriceList: 5 } }, old, 6);
   run({ type: 'customer.add', customer: { code: '9201', name: 'Market Catena PROVA', delivery: 'noi', priceList: 5, addresses: [{ address: 'Via della Catena 1 (prova)' }] } }, old, 6);
   run({ type: 'customer.add', customer: { code: '9202', name: 'Bar Catena PROVA', delivery: 'ritira', priceList: 5 } }, old, 6);
   const [market, bar] = s.customers!;
