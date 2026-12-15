@@ -86,9 +86,10 @@ test('collaudo 5: «nessun cambio» solo se la riga è già cambiata in parte in
   assert.deepEqual(altPending(order(keep(s, id), id)), []);
 });
 
-test('order.keepLot: anche il laboratorio, come «Lotto preso diverso»', () => {
+test('order.keepLot: anche il laboratorio (conferma il lotto scritto); «Lotto preso diverso» solo l’amministrazione', () => {
   assert.equal(canRecord('laboratorio', 'order.keepLot'), true);
-  assert.equal(canRecord('laboratorio', 'order.swapLot'), true);
+  // Unione finale: dal flusso completo (A2, decisione della squadra del 14/12) il laboratorio non cambia più lotto.
+  assert.equal(canRecord('laboratorio', 'order.swapLot'), false);
 });
 
 test('swapReopened: il pulsante compare solo sulla riga segnata già cambiata in parte in questo pronto', () => {
