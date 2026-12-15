@@ -196,9 +196,18 @@ test('etichette di punta a punta: catalogo e stampa nel gestionale vero → GET 
     await post({ type: 'production.ident', sessionId: state.sessions[0].id, ident: '72' });
     await offer();
     assert.equal(sent.length, 2); assert.ok(sent[1].includes('^FD72^FS'));
+    // G3-3 «Rimanda etichetta» con il ponte 1.4.6 così com'è: l'invio 'rimanda' esce una volta, con gli stessi dati.
+    const before = await post({ type: 'settings.update', settings: { labelResend: true } });
+    const lastJobId = before.sessions[0].label!.jobs.at(-1)!.id;
+    await post({ type: 'production.labelResend', sessionId: state.sessions[0].id, lastJobId });
+    await offer();
+    assert.equal(sent.length, 3, '«Rimanda etichetta»: una stampa');
+    assert.equal(sent[2], sent[1], 'stessa etichetta dell’ultimo invio (lotto, scadenza, IDENT. 72)');
+    await offer();
+    assert.equal(sent.length, 3, 'invio rimandato letto di nuovo: nessuna seconda stampa');
     await post({ type: 'settings.update', settings: { labelPrint: 'spenta' } });
     await post({ type: 'production.ident', sessionId: state.sessions[0].id, ident: '80' });
     await offer();
-    assert.equal(sent.length, 2, 'stampa spenta nel gestionale: nessun invio');
+    assert.equal(sent.length, 3, 'stampa spenta nel gestionale: nessun invio');
   } finally { store.close(); server.close(); await rm(dir, { recursive: true, force: true }); await t.close(); }
 });
