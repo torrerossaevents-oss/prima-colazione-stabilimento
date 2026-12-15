@@ -16,7 +16,8 @@ test('annullato e spostato con il documento emesso: voce nella lista, che non sp
   s = act(s, { type: 'order.cancel', orderId: a, reason: 'Il cliente ha disdetto (prova)' });
   assert.equal(s.tsFixes!.length, 1);
   assert.deepEqual([s.tsFixes![0].kind, s.tsFixes![0].orderId, s.tsFixes![0].customer], ['annullato', a, 'Market PROVA Bianchi']);
-  assert.equal(s.tsFixes![0].text, 'Ordine annullato dopo l’emissione: annulla il DDT 160 del 11/12/2026 in TeamSystem.');
+  // Collaudo 8, giro 3: il testo nomina cliente e ordine (annulledText).
+  assert.equal(s.tsFixes![0].text, `Ordine annullato dopo l’emissione: annulla in TeamSystem il DDT 160 del 11/12/2026 di Market PROVA Bianchi (ordine ${a.slice(0, 8).toUpperCase()}).`);
   s = newOrder(s, '8102', [['261205', 10]]); const b = lastOrder(s);
   s = emitted(s, [b], '161');
   s = act(s, { type: 'order.reschedule', orderId: b, day: addDays(TODAY, 3) });

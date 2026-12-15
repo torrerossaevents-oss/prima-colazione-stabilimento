@@ -13,6 +13,7 @@ import type { Lot, Order, Product, State } from '../lib/domain';
 import { dispatchLines, dispatchPrefill, dispatchSummary, knownDrivers, vehicleAtpLine } from '../lib/dispatch-input';
 
 const n = (v: number) => new Intl.NumberFormat('it-IT').format(v);
+const dmy = (day: string) => day.split('-').reverse().join('/');
 const signed = (v: number) => v < 0 ? `−${n(-v)}` : v > 0 ? `+${n(v)}` : '0';
 
 export function DispatchForm({ order, state, today, product, lots, isAdmin, startCorrection, onBlocked, onIssue }: {
@@ -63,6 +64,9 @@ export function DispatchForm({ order, state, today, product, lots, isAdmin, star
         <legend>Documento di TeamSystem</legend>
         {pre.doc ? <p className="dispatch-doc"><span className="chip teal"><FileText aria-hidden="true"/>{pre.reference} · {pre.doc.kind === 'DDT' ? 'emesso' : 'emessa'} in TeamSystem</span></p>
           : <div className="notice amber" role="status"><CircleAlert aria-hidden="true"/><div><p>{pre.blocked!.text}</p>{isAdmin && onIssue && <div className="page-actions"><button type="button" className="button secondary small" onClick={onIssue}>Documento emesso in TeamSystem</button></div>}</div></div>}
+        {pre.doc && pre.doc.date !== today && <p className="notice amber dispatch-note dispatch-docdate" role="status">{pre.doc.date.slice(0, 4) !== today.slice(0, 4)
+          ? `Attenzione, cambia l’anno: il documento è del ${dmy(pre.doc.date)} e la merce parte oggi, ${dmy(today)}. Prima di partire chiedi all’amministrazione se il documento va rifatto con la data di oggi.`
+          : `Il documento è del ${dmy(pre.doc.date)} e la merce parte oggi, ${dmy(today)}: controlla con l’amministrazione che la data del documento vada bene.`}</p>}
         {pre.doc && <p className="form-help">Il documento non si cambia qui: se è sbagliato, lo corregge l’amministrazione in TeamSystem.</p>}
       </fieldset>}
     {!blocked && <>

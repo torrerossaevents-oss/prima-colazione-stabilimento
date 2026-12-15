@@ -162,7 +162,9 @@ async function measure(pg, label, slackMm, family = '') {
 }
 async function openPrint(pg, name, button, selector, size) {
   await pg.emulateMedia({ media: 'screen' }); await pg.setViewportSize({ width: 1280, height: 900 });
-  await card(pg, name).getByRole('button', { name: button }).click();
+  // Il cartello ordine sta in «Altro» dal 14/12/2026 (direttore artistico): prima si apre il menu.
+  if (button === 'Stampa cartello ordine') { await card(pg, name).locator('.oc-more > summary').click(); await card(pg, name).locator('.oc-more[open]').getByRole('button', { name: button }).click(); }
+  else await card(pg, name).getByRole('button', { name: button }).click();
   await pg.locator(selector).first().waitFor({ state: 'attached' });
   await pg.emulateMedia({ media: 'print' }); await pg.setViewportSize(size);
 }
