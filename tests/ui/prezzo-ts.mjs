@@ -12,7 +12,7 @@
  * 4. A 1440 e a 390×844: testo nero peso 400, niente scorrimento orizzontale fuori dalla tabella.
  * 6. A 1440 le righe stanno nella finestra: «Copia la riga» si vede senza scorrimento orizzontale (rifiniture del 15/12).
  * 5. Sconti di listino (rifiniture del 15/12), solo nella pagina: C con «10 + 5 %» mostra «3,00 €, sconti di listino 10 + 5 %»
- *    e gli sconti stanno interi su una riga (la cella si fa dalle parti di rowPriceParts, non divide più il testo su « + »).
+ *    e «10 + 5 %» sta intero su una riga (la cella si fa dalle parti di rowPriceParts, non divide più il testo su « + »).
  * Uso: gestionale di prova acceso (strumenti/locale.sh), poi: node tests/ui/prezzo-ts.mjs http://127.0.0.1:5207 [cartella foto]
  * La cartella delle foto deve stare fuori dal repository.
  */
@@ -108,7 +108,7 @@ async function rowsFit(where) {
 }
 /**
  * 5. C con gli sconti di listino 10 + 5 % (cambiati solo nella risposta del server alla pagina, nessuna scrittura): la cella
- * dice «3,00 €, sconti di listino 10 + 5 %» col suo segno, e «sconti di listino 10 + 5 %» sta intero su una riga sola.
+ * dice «3,00 €, sconti di listino 10 + 5 %» col suo segno, e «10 + 5 %» sta intero su una riga sola.
  */
 async function discountedCell(where) {
   await page.route('**/api/workspace', async r => {
@@ -123,7 +123,7 @@ async function discountedCell(where) {
   await cell.scrollIntoViewIfNeeded();
   assert.deepEqual(await texts(cell), ['3,00 €, sconti di listino 10 + 5 % da controllare: il listino del cliente non ha prezzi, è quello predefinito'], `${where}: prezzo con gli sconti`);
   const sconti = cell.locator('.ts-price-sconti');
-  assert.equal(await sconti.innerText(), 'sconti di listino 10 + 5 %', `${where}: gli sconti in un pezzo solo`);
+  assert.equal(await sconti.innerText(), '10 + 5 %', `${where}: gli sconti in un pezzo solo`);
   assert.equal(await sconti.evaluate(e => e.getClientRects().length), 1, `${where}: «10 + 5 %» non va a capo`);
   assert.equal(await cell.locator('.ts-price-part').count(), 1, `${where}: una parte sola, niente «+ 5 %» staccato`);
   await draft.locator('[data-sezione="righe"]').screenshot({ path: `${out}/g4-${where}-scheda-prezzo-sconti.png` });
@@ -185,7 +185,7 @@ await typography('.ts-modal', 'finestra TeamSystem 1440');
 await rowsFit('1440');
 log('amministrazione: una bozza per A e B, «3,20 €» e «40 CRT a 3,20 € + 50 CRT a 3,40 €» senza «Copia», nota interna, nessun «Copia» con prezzo o riporto; C sul listino 1: «3,00 €» con «da controllare»');
 await discountedCell('1440');
-log('1440: «3,00 €, sconti di listino 10 + 5 %», gli sconti interi su una riga; «Copia la riga» dentro la finestra');
+log('1440: «3,00 €, sconti di listino 10 + 5 %», «10 + 5 %» intero su una riga; «Copia la riga» dentro la finestra');
 
 // ---------- 4. Telefono.
 await page.setViewportSize({ width: 390, height: 844 });
@@ -199,7 +199,7 @@ await tsDialog().locator('article.ts-draft').filter({ hasText: 'Bar Verdi PROVA'
 await typography('.ts-modal', 'finestra TeamSystem 390');
 log('390×844: prezzo leggibile, testo nero 400, niente scorrimento orizzontale');
 await discountedCell('390');
-log('390×844: «sconti di listino 10 + 5 %» intero su una riga');
+log('390×844: «10 + 5 %» intero su una riga');
 await page.setViewportSize({ width: 1440, height: 900 });
 
 assert.deepEqual(errors, [], 'nessun errore nella console');

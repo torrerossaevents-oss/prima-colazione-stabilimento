@@ -295,12 +295,12 @@ test('cliente sul listino 1 e listino del 01/10: la cella della scheda lo dice (
 
 /* ---------- Cella «Prezzo» a parti (rifiniture del 15/12: niente più divisione del testo su « + ») ---------- */
 
-test('cella Prezzo a parti: «sconti di listino 10 + 5 %» resta un pezzo solo della sua parte, il segno sta a parte', () => {
+test('cella Prezzo a parti: «10 + 5 %» resta un pezzo solo della sua parte, il segno sta a parte', () => {
   const day = '2026-12-14';
   const scontato: PrezzoParte = { quantity: 10, price: { unit: 4, discounts: [10, 5] }, listDate: '2026-12-01' };
-  assert.deepEqual(rowPriceParts([scontato], 'CRT', day), [{ testo: '4,00 €', sconti: 'sconti di listino 10 + 5 %' }]);
-  assert.deepEqual(rowPriceParts([{ ...scontato, quantity: 40 }, { quantity: 50, price: { unit: 3.4 } }], 'CRT', day), [{ testo: '40 CRT a 4,00 €', sconti: 'sconti di listino 10 + 5 %' }, { testo: '50 CRT a 3,40 €' }]);
-  assert.deepEqual(rowPriceParts([{ ...scontato, listDate: '2026-10-01' }], 'CRT', day), [{ testo: '4,00 €', sconti: 'sconti di listino 10 + 5 %', segno: 'da controllare: listino del 01/10, più vecchio di 30 giorni' }]);
+  assert.deepEqual(rowPriceParts([scontato], 'CRT', day), [{ testo: '4,00 €', sconti: '10 + 5 %' }]);
+  assert.deepEqual(rowPriceParts([{ ...scontato, quantity: 40 }, { quantity: 50, price: { unit: 3.4 } }], 'CRT', day), [{ testo: '40 CRT a 4,00 €', sconti: '10 + 5 %' }, { testo: '50 CRT a 3,40 €' }]);
+  assert.deepEqual(rowPriceParts([{ ...scontato, listDate: '2026-10-01' }], 'CRT', day), [{ testo: '4,00 €', sconti: '10 + 5 %', segno: 'da controllare: listino del 01/10, più vecchio di 30 giorni' }]);
   assert.deepEqual(rowPriceParts([{ quantity: 10, price: null }], 'CRT', day), []);
 });
 
@@ -318,8 +318,8 @@ test('cella Prezzo a parti: rimesse insieme danno sempre rowPriceText (400 casi,
     });
     const unit = pick(['CRT', 'pz', 'kg']); const day = rnd() < 0.8 ? '2026-12-14' : undefined;
     const celle = rowPriceParts(parts, unit, day);
-    assert.equal(celle.map(c => c.testo + (c.sconti ? `, ${c.sconti}` : '') + (c.segno ? ` (${c.segno})` : '')).join(' + '), rowPriceText(parts, unit, day), `caso ${n}`);
-    for (const c of celle) { assert.doesNotMatch(c.testo, /\+|\(da controllare|sconti/, `caso ${n}`); if (c.sconti) assert.match(c.sconti, /^sconti di listino [\d,]+( \+ [\d,]+)* %$/); if (c.segno) { assert.match(c.segno, /^da controllare: /); segni++; } }
+    assert.equal(celle.map(c => c.testo + (c.sconti ? `, sconti di listino ${c.sconti}` : '') + (c.segno ? ` (${c.segno})` : '')).join(' + '), rowPriceText(parts, unit, day), `caso ${n}`);
+    for (const c of celle) { assert.doesNotMatch(c.testo, /\+|\(da controllare|sconti/, `caso ${n}`); if (c.sconti) assert.match(c.sconti, /^[\d,]+( \+ [\d,]+)* %$/); if (c.segno) { assert.match(c.segno, /^da controllare: /); segni++; } }
     if (celle.some(c => c.sconti?.includes(' + '))) conSconti++;
     if (celle.length > 1) divise++;
   }

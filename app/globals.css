@@ -2534,7 +2534,7 @@ body:has(.loads-draftbar) .toast { bottom: 120px; }
 /* A 1440 px «Copia la riga» deve stare nella finestra (rifiniture del 15/12): la descrizione va a capo fra le parole prima. */
 .ts-rows .ts-col-descrizione .ts-cell { min-width: 7rem; white-space: normal; }
 .ts-rows .ts-col-prezzo .ts-cell { flex-direction: column; align-items: flex-start; gap: 0; }
-/* Cella Prezzo a parti (rowPriceParts): una parte va a capo solo prima degli sconti, che restano interi («10 + 5 %»). */
+/* Cella Prezzo a parti (rowPriceParts): una parte va a capo fra le parole di «sconti di listino», mai dentro «10 + 5 %». */
 .ts-price-part { white-space: normal; }
 .ts-price-unit, .ts-price-sconti { white-space: nowrap; }
 .ts-rows .ts-col-prezzo .ts-price-check { min-width: 18ch; max-width: 32ch; margin: 2px 0 4px; white-space: normal; }

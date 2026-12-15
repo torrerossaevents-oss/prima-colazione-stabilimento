@@ -17,7 +17,7 @@
 import { Fragment, useEffect, useState } from 'react';
 import { ArrowRight, Check, CircleAlert, ClipboardCopy } from 'lucide-react';
 import type { BollaDraft } from '../lib/bolla';
-import type { PrezzoCella, PrezzoParte } from '../lib/teamsystem-export';
+import { SCONTI_DI_LISTINO, type PrezzoCella, type PrezzoParte } from '../lib/teamsystem-export';
 import { copiaSezione, schedaSezioni, type SchedaCampo, type SchedaSezione } from '../lib/ts-scheda';
 import type { Dove, Mancanza } from '../lib/ts-mancanze';
 import { TS_PROPONE } from '../lib/ts-scheda-ordine';
@@ -113,7 +113,7 @@ function RigheTable({ s, daCambiare }: { s: SchedaSezione; daCambiare: Set<strin
           {c.fonte === 'teamsystem' || (c.fonte === 'controlla' && !v)
             ? <span className="ts-auto-cell">da TeamSystem</span>
             : c.fonte === 'controlla'
-            ? <span className="ts-cell ts-cell-controlla">{(c.voce === 'prezzo' ? r.prezzo : [{ testo: v }]).map((p: PrezzoCella, j) => <Fragment key={j}><span className="ts-price-part"><span className="ts-price-unit">{j ? '+ ' : ''}{p.testo}{p.sconti ? ',' : ''}</span>{p.sconti ? <> <span className="ts-price-sconti">{p.sconti}</span></> : null}</span>{p.segno ? <span className="ts-tag ts-tag-warn ts-price-check">{p.segno}</span> : null}</Fragment>)}</span>
+            ? <span className="ts-cell ts-cell-controlla">{(c.voce === 'prezzo' ? r.prezzo : [{ testo: v }]).map((p: PrezzoCella, j) => <Fragment key={j}><span className="ts-price-part"><span className="ts-price-unit">{j ? '+ ' : ''}{p.testo}{p.sconti ? ',' : ''}</span>{p.sconti ? <> {SCONTI_DI_LISTINO} <span className="ts-price-sconti">{p.sconti}</span></> : null}</span>{p.segno ? <span className="ts-tag ts-tag-warn ts-price-check">{p.segno}</span> : null}</Fragment>)}</span>
             : <span className="ts-cell">{v || '—'}{c.voce !== 'descrizione' && r.copie[k] ? <CopyButton text={r.copie[k]} label={`${labelOf(c.campo)}, riga ${i + 1}`} className="ts-copy-icon" iconOnly/> : null}{c.voce === 'lotto' && daCambiare.has(r.lotId) ? <span className="ts-tag ts-tag-warn">da cambiare</span> : null}</span>}
         </td>; })}
         <td className="ts-col-copia"><CopyButton text={cols.map(k => r.copie[k]).join('\t')} label={`riga ${i + 1}`}>Copia la riga</CopyButton></td>

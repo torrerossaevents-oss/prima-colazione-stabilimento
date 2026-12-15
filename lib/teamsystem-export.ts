@@ -145,7 +145,7 @@ const euro = (v: number) => `${new Intl.NumberFormat('it-IT', { minimumFractionD
 /** «3,20 €» oppure «4,00 €, sconti di listino 10 + 5 %». Sconti del cliente esclusi: li applica TeamSystem. */
 export function prezzoText(p: LinePrice): string {
   const sconti = scontiText(p);
-  return `${euro(p.unit)}${sconti ? `, ${sconti}` : ''}`;
+  return `${euro(p.unit)}${sconti ? `, ${SCONTI_DI_LISTINO} ${sconti}` : ''}`;
 }
 /** Due prezzi uguali per il documento: stesso unitario e stessi sconti di listino. */
 export const priceKey = (p: LinePrice | null) => p ? `${p.unit}|${(p.discounts ?? []).join('+')}` : '';
@@ -178,12 +178,14 @@ function prezzoSegno(x: PrezzoParte, day: string | undefined): string {
 }
 
 /**
- * Una parte della cella Prezzo: il prezzo da leggere («40 CRT a 4,00 €»), gli sconti di listino se ci sono («sconti di
- * listino 10 + 5 %», a video in un pezzo solo) e il segno «da controllare: …» (a video sotto, in giallo).
+ * Una parte della cella Prezzo: il prezzo da leggere («40 CRT a 4,00 €»), gli sconti di listino se ci sono («10 + 5 %»,
+ * dopo la scritta SCONTI_DI_LISTINO; a video in un pezzo solo) e il segno «da controllare: …» (a video sotto, in giallo).
  */
 export type PrezzoCella = { testo: string; sconti?: string; segno?: string };
-/** Gli sconti di listino di un prezzo, come li scrive prezzoText: «sconti di listino 10 + 5 %»; '' senza sconti. */
-const scontiText = (p: LinePrice) => p.discounts?.length ? `sconti di listino ${p.discounts.map(nf).join(' + ')} %` : '';
+/** Scritta davanti agli sconti di listino, nella cella e in prezzoText. */
+export const SCONTI_DI_LISTINO = 'sconti di listino';
+/** Gli sconti di listino di un prezzo: «10 + 5 %»; '' senza sconti. */
+const scontiText = (p: LinePrice) => p.discounts?.length ? `${p.discounts.map(nf).join(' + ')} %` : '';
 
 /**
  * Prezzo atteso di una riga a parti, una per prezzo diverso: [«3,20 €»] se tutta la riga ha lo stesso prezzo;
@@ -214,7 +216,7 @@ export function rowPriceParts(parts: PrezzoParte[], unit: string, day?: string):
  * «40 CRT a 3,20 € + 50 CRT a 3,40 €»; «3,20 € (da controllare: listino del 01/10, più vecchio di 30 giorni)»; '' senza prezzi.
  */
 export function rowPriceText(parts: PrezzoParte[], unit: string, day?: string): string {
-  return rowPriceParts(parts, unit, day).map(c => c.testo + (c.sconti ? `, ${c.sconti}` : '') + (c.segno ? ` (${c.segno})` : '')).join(' + ');
+  return rowPriceParts(parts, unit, day).map(c => c.testo + (c.sconti ? `, ${SCONTI_DI_LISTINO} ${c.sconti}` : '') + (c.segno ? ` (${c.segno})` : '')).join(' + ');
 }
 
 /**
