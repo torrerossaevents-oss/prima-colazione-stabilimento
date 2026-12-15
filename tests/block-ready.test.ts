@@ -21,11 +21,16 @@
  * 11 U sblocco (0) di un lotto dentro un ordine pronto: blocco normale passa
  * 12 U ordine già partito con il lotto: non è nell'elenco, il blocco normale tocca solo il resto in cella
  * 13 U permesso: lot.block resta dell'amministrazione
- * Più una prova a caso (seme fisso, 360 casi): la stessa cosa di «Annulla pronto» su ognuno, poi il blocco.
+ * 14 C (collaudo 15/12) blocco che sta nella parte non pronta (lotto 200, pronto 150, blocco 10): «Annulla pronto e blocca»
+ *      rifiutato («Non serve annullare il pronto»), niente cambia; il blocco normale passa e il pronto resta
+ * 15 C il limite (blockReadyLimit) conta anche la merce degli ordini non pronti: fino al limite rifiutato, sopra accettato
+ * 16 C dopo «Annulla pronto e blocca» il messaggio dice quali ordini hanno preso subito altri lotti (blockReadyTaken)
+ * Più una prova a caso (seme fisso, 360 casi): sopra il limite la stessa cosa di «Annulla pronto» su ognuno, poi il blocco;
+ * fino al limite rifiutato e il blocco normale passa (188 casi su 360 cambiati rispetto al commit f8f2dde, tutti così).
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { blockReadyOrders, type State } from '../lib/domain.ts';
+import { blockReadyLimit, blockReadyOrders, blockReadyTaken, type State } from '../lib/domain.ts';
 import { canRecord } from '../lib/permissions.ts';
 import { act, base, check, dispatch, emitted, issue, lastOrder, lotId, newOrder, order, prepare, rejects, send } from './helpers/carichi-prova.ts';
 
@@ -114,7 +119,7 @@ test('caso 13: il blocco resta dell’amministrazione', () => {
 test('prova a caso (seme 20261215, 360 casi): «Annulla pronto e blocca» = «Annulla pronto» su ognuno, poi il blocco; tutto o niente', () => {
   let seed = 20261215; const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
   const int = (n: number) => Math.floor(rnd() * n);
-  let combined = 0; let stopped = 0; let plainRefused = 0;
+  let combined = 0; let stopped = 0; let plainRefused = 0; let notNeeded = 0;
   for (let k = 0; k < 360; k++) {
     let s = base(); if (rnd() < 0.3) s = block(s, int(30));
     const ids: string[] = [];
@@ -134,6 +139,11 @@ test('prova a caso (seme 20261215, 360 casi): «Annulla pronto e blocca» = «An
     assert.equal(JSON.stringify(s), before, 'lo stato di partenza non cambia mai');
     if (ready.stop) { stopped++; assert.ok(one instanceof Error && one.message === ready.stop, `caso ${k}`); continue; }
     if (want <= lot(s).blocked) { assert.ok(one instanceof Error); continue; }
+    if (want <= blockReadyLimit(s, lotId(s, L))) {
+      notNeeded++; assert.ok(one instanceof Error && one.message.startsWith('Non serve annullare il pronto'), `caso ${k}: non serve`);
+      assert.ok(!(plain instanceof Error), `caso ${k}: il blocco normale passa`); continue;
+    }
+    assert.ok(plain instanceof Error, `caso ${k}: sopra il limite il blocco normale è rifiutato`);
     let two: State | Error;
     try { let t = s; for (const id of list) t = act(t, { type: 'order.unprepare', orderId: id, reason: `blocco del lotto ${L} («Annulla pronto e blocca»)` }); two = block(t, want); } catch (e) { two = e as Error; }
     if (one instanceof Error || two instanceof Error) { assert.equal(String(one instanceof Error ? one.message : 'accettato'), String(two instanceof Error ? two.message : 'accettato'), `caso ${k}`); continue; }
@@ -143,5 +153,38 @@ test('prova a caso (seme 20261215, 360 casi): «Annulla pronto e blocca» = «An
     assert.deepEqual(blockReadyOrders(one, lotId(one, L)).orders, [], 'dopo, il lotto non è più in ordini pronti');
     assert.equal(lot(one).blocked, want);
   }
-  assert.ok(combined > 60 && stopped > 5 && plainRefused > 30, `uniti ${combined}, fermati ${stopped}, rifiutati prima ${plainRefused}`);
+  assert.ok(combined > 40 && stopped > 5 && plainRefused > 30 && notNeeded > 100, `uniti ${combined}, fermati ${stopped}, rifiutati prima ${plainRefused}, non serve ${notNeeded}`);
+});
+
+const NOT_NEEDED = (blocked: number, limit: number) => `Non serve annullare il pronto: bloccando ${blocked} CRT la merce degli ordini pronti non si tocca (si arriva fino a ${limit} senza toccarla). Premi «Conferma e salva».`;
+
+test('caso 14: blocco nella parte non pronta = «Annulla pronto e blocca» rifiutato, il pronto resta', () => {
+  let s = base(); s = newOrder(s, '8101', [[L, 150]]); const a = lastOrder(s); s = prepare(s, a);
+  assert.equal(blockReadyLimit(s, lotId(s, L)), 50);
+  const before = JSON.stringify(s);
+  rejects(() => block(s, 10, [a]), NOT_NEEDED(10, 50));
+  rejects(() => block(s, 50, [a]), NOT_NEEDED(50, 50));
+  assert.equal(JSON.stringify(s), before);
+  const plain = check(block(s, 10)); assert.equal(order(plain, a).status, 'prepared'); assert.equal(lot(plain).blocked, 10);
+  const one = check(block(s, 51, [a])); assert.equal(order(one, a).status, 'reserved'); assert.equal(lot(one).blocked, 51);
+});
+
+test('caso 15: il limite conta la merce degli ordini non pronti (prima si toglie a loro)', () => {
+  let s = base(); s = newOrder(s, '8101', [[L, 100]]); const a = lastOrder(s); s = prepare(s, a); s = newOrder(s, '8102', [[L, 50]]);
+  assert.equal(blockReadyLimit(s, lotId(s, L)), 100);
+  rejects(() => block(s, 100, [a]), NOT_NEEDED(100, 100));
+  check(block(s, 100)); rejects(() => block(s, 101), OLD('Market PROVA Bianchi'));
+  assert.equal(order(check(block(s, 101, [a])), a).status, 'reserved');
+});
+
+test('caso 16: il messaggio dice quali ordini hanno preso subito altri lotti', () => {
+  let s = base(); s = newOrder(s, '8101', [[L, 150]]); const a = lastOrder(s); s = prepare(s, a);
+  const after = check(block(s, 200, [a]));
+  assert.deepEqual(order(after, a).lines.map(l => after.lots.find(x => x.id === l.lotId)!.code), ['261205']);
+  assert.equal(blockReadyTaken(s, after, [a]), 'L’ordine ha preso subito altri lotti: Market PROVA Bianchi (lotto 261205). Ristampa il foglio del magazzino.');
+  // Senza altri lotti validi (261205 tutto bloccato) la parte tolta va «da produrre»: nessuna frase.
+  const none = check(act(s, { type: 'lot.block', lotId: lotId(s, '261205'), blocked: 100 }));
+  const small = check(block(none, 60, [a]));
+  assert.equal(order(small, a).toProduce?.[0]?.quantity, 10);
+  assert.equal(blockReadyTaken(none, small, [a]), '');
 });

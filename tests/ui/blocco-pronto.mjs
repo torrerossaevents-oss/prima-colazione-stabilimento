@@ -6,6 +6,8 @@
  * - lotto in un ordine pronto con il documento emesso in TeamSystem: niente pulsante, il messaggio dice di correggere prima
  *   in TeamSystem; il blocco normale resta rifiutato e il lotto non cambia;
  * - lotto in nessun ordine: finestra di prima, senza elenco;
+ * - collaudo 15/12: con una quantità che sta nella parte non pronta (fino a 50 qui) niente pulsante e la frase «basta
+ *   Conferma e salva»; il pulsante compare scrivendo di più; dopo, il messaggio dice quali lotti ha preso l'ordine;
  * - 1440 px e 390×844: niente scorrimento orizzontale, testo del riquadro nero peso 400.
  * Uso: gestionale di prova acceso e vuoto, poi: node tests/ui/blocco-pronto.mjs http://127.0.0.1:5221 <cartella fuori dal repo>
  */
@@ -99,21 +101,28 @@ for (const [width, height] of [[390, 844], [1440, 900]]) {
   const box = d.locator('.block-ready');
   assert.match(await box.innerText(), /Questo lotto è in un ordine già pronto: Market PROVA Bianchi \(150 CRT\)\./);
   const button = d.getByRole('button', { name: 'Annulla pronto e blocca' });
+  // Collaudo 15/12: 0 e 10 stanno nella parte non pronta (fino a 50): niente pulsante, basta «Conferma e salva».
+  for (const v of ['0', '10', '50']) {
+    if (v !== '0') await d.locator('input[name="blocked"]').fill(v);
+    assert.equal(await button.count(), 0, `niente pulsante con ${v}`);
+    assert.match(await box.innerText(), /Fino a 50 CRT bloccati la merce dell’ordine pronto non si tocca: basta «Conferma e salva»\./);
+  }
+  await d.locator('input[name="blocked"]').fill('100');
   assert.equal(await button.count(), 1);
+  assert.match(await box.innerText(), /Gli ordini possono prendere subito altri lotti: dopo, ristampa il foglio del magazzino\./);
   const h = await button.evaluate(e => e.getBoundingClientRect().height); assert.ok(h >= 34, `pulsante alto ${h}`); // 44 px solo con il tocco (pointer: coarse in globals.css)
   await noScroll(page, `${width} ordine pronto`);
   await page.screenshot({ path: `${out}/blocco-pronto-${width}.png`, fullPage: false });
   if (width === 1440) {
-    await d.locator('input[name="blocked"]').fill('100');
     await button.click();
-    await page.getByText('Pronto annullato e lotto bloccato').first().waitFor();
+    await page.getByText('Pronto annullato e lotto bloccato. L’ordine ha preso subito altri lotti: Market PROVA Bianchi (lotti 261205, 261206). Ristampa il foglio del magazzino.').first().waitFor();
     s = await stateOf();
     assert.equal(s.lots.find(l => l.code === '261204').blocked, 100);
     assert.equal(s.orders.find(o => o.id === A).status, 'reserved', 'A non è più pronto');
     const ev = (await api()).recentAudit.filter(e => e.action === 'lot.block').map(e => e.detail).join('\n');
     assert.match(ev, /Ordine Market PROVA Bianchi: pronto dell’uscita 1 annullato\. Motivo: blocco del lotto 261204 \(«Annulla pronto e blocca»\)\./);
     assert.match(ev, /Lotto 261204: quantità bloccata impostata a 100\./);
-    log('«Annulla pronto e blocca»: pronto annullato, lotto bloccato a 100, storico come «Annulla pronto»');
+    log('«Annulla pronto e blocca»: pronto annullato, lotto bloccato a 100, storico come «Annulla pronto», messaggio con i lotti presi');
   } else log(`${width}: elenco e pulsante leggibili`);
   await page.close();
 }

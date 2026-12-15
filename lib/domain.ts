@@ -1214,6 +1214,30 @@ export function blockReadyOrders(state:State,lotId:string):{orders:{id:string;cu
  return {orders:list};
 }
 /**
+ * Quantità bloccata più alta che il blocco normale accetta senza toccare gli ordini pronti (collaudo del 15/12/2026): la
+ * merce bloccata prende prima la parte libera e poi quella degli ordini non pronti, come `release` in lot.block. Fino a qui
+ * «Annulla pronto e blocca» non serve ed è rifiutato; sopra serve. Prova: tests/block-ready.test.ts, casi 14 e 15.
+ */
+export function blockReadyLimit(state:State,lotId:string):number{
+ const lot=state.lots.find(l=>l.id===lotId);if(!lot)return 0;
+ const open=state.orders.filter(o=>activeOrder(o)&&o.status!=='prepared').reduce((t,o)=>{const line=o.lines.find(l=>l.lotId===lotId&&l.quantity>l.shipped);return t+(line?line.quantity-line.shipped:0);},0);
+ return Math.min(lot.quantity,lot.quantity-(reservationIndex(state).get(lotId)??0)+open);
+}
+/**
+ * Dopo «Annulla pronto e blocca» (collaudo del 15/12/2026, rompi.log caso 13): gli ordini che hanno preso subito altri lotti
+ * dello stesso articolo. Il messaggio a video lo dice, perché il foglio del magazzino va ristampato. Prova: caso 16.
+ */
+export function blockReadyTaken(before:State,after:State,orderIds:readonly string[]):string{
+ const parts:string[]=[];
+ for(const id of orderIds){
+  const was=before.orders.find(o=>o.id===id);const now=after.orders.find(o=>o.id===id);if(!was||!now)continue;
+  const old=new Set(was.lines.map(l=>l.lotId));
+  const codes=[...new Set(now.lines.filter(l=>!old.has(l.lotId)).map(l=>after.lots.find(x=>x.id===l.lotId)?.code??'lotto archiviato'))];
+  if(codes.length)parts.push(`${now.customer} (${codes.length===1?'lotto':'lotti'} ${codes.join(', ')})`);
+ }
+ return parts.length?`${parts.length===1?'L’ordine ha':'Gli ordini hanno'} preso subito altri lotti: ${parts.join('; ')}. Ristampa il foglio del magazzino.`:'';
+}
+/**
  * Cartoni rotti non ancora scartati di un ordine (F1, R7 v4, correzioni v4.1 punto 4): del pronto in corso e delle uscite
  * già partite, dalla prima registrazione di ogni uscita (quella che lot.scrap con brokenOf aggiorna). decide = «da decidere».
  */
@@ -2482,6 +2506,9 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
    if(blocked<=lot.blocked)fail('«Annulla pronto e blocca» serve per bloccare: scrivi una quantità bloccata più alta di quella di adesso.');
    const ready=blockReadyOrders(state,lot.id);if(ready.stop)fail(ready.stop);
    if(!ready.orders.length)fail(`Il lotto ${lot.code} non è più in ordini pronti: chiudi la finestra e blocca di nuovo.`);
+   // Collaudo del 15/12/2026: se il blocco sta nella parte non pronta del lotto, il pronto non si toglie.
+   const limit=blockReadyLimit(state,lot.id);
+   if(blocked<=limit)fail(`Non serve annullare il pronto: bloccando ${blocked} ${unitOf(lot.productId)} la merce degli ordini pronti non si tocca (si arriva fino a ${limit} senza toccarla). Premi «Conferma e salva».`);
    const want=new Set(ready.orders.map(o=>o.id));
    if(ids.length!==want.size||ids.some(x=>!want.has(x)))fail(`Gli ordini pronti con il lotto ${lot.code} sono cambiati: chiudi la finestra e riaprila.`);
    const reason=`blocco del lotto ${lot.code} («Annulla pronto e blocca»)`;
