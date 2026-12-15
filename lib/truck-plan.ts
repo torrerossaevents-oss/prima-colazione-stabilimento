@@ -5,29 +5,14 @@
  * (1 = cabina): a video e in stampa si scrive sempre «camion n. 4», mai «posto» (in cella «posto» è solo il cartello L).
  * Le pedane che non entrano restano fuori, senza spostare niente: lo dice «2 pedane non entrano: fermata 1».
  * Campi facoltativi del mezzo: `across` (pedane affiancate, 2 o 3; vuoto = 2, come prima) e `lift` (sponda idraulica).
- * Le scritte stanno qui (TRUCK_TEXT); nell'onda B il pezzo P1 le sposta in lib/pedane-parole.ts.
+ * Le scritte (TRUCK_TEXT) stanno in lib/pedane-parole.ts dal pezzo P1 (onda B).
  */
 import type { Vehicle } from './domain.ts';
 import type { Stop } from './day-loads.ts';
 
-/** Scritte del camion, a video e in stampa. */
-export const TRUCK_TEXT = {
-  sheet: 'Foglio del camion',
-  sheetUpper: 'FOGLIO DEL CAMION',
-  sheets: 'Fogli del camion',
-  cab: 'cabina',
-  doors: 'porte',
-  lift: 'SPONDA IDRAULICA',
-  acrossLabel: 'Pedane affiancate',
-  acrossHelp: '2 o 3 pedane una accanto all’altra, dalla cabina alle porte.',
-  liftLabel: 'Sponda idraulica',
-  number: (n: number) => `camion n. ${n}`,
-  numbers: (first: number, last: number) => first === last ? `camion n. ${first}` : `camion n. ${first}-${last}`,
-  step: (k: number, stop: number) => `Carica ${k}°: fermata ${stop}`,
-  out: (count: number, stops: number[]) => `${count} ${count === 1 ? 'pedana non entra' : 'pedane non entrano'}: ${stops.length === 1 ? 'fermata' : 'fermate'} ${stops.join(', ')}`,
-  free: 'libero',
-  spot: (n: number, stop?: number, customer?: string) => `${TRUCK_TEXT.number(n)}: ${stop ? `fermata ${stop}${customer ? `, ${customer}` : ''}` : TRUCK_TEXT.free}`,
-} as const;
+/** Scritte del camion: stanno in lib/pedane-parole.ts (P1); riesportate qui per chi le importava già. */
+import { TRUCK_TEXT } from './pedane-parole.ts';
+export { TRUCK_TEXT };
 
 export type TruckAcross = 2 | 3;
 /** Un posto del cassone: n = numero sul camion (1 = cabina); row = fila dalla cabina (0); side = posizione nella fila. */
