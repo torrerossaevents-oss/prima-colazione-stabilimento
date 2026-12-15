@@ -20,7 +20,7 @@ const inputOf = (d: Draft): CustomerInput => ({ ...d, minResidualPercent: d.minR
 function Field({ label, hint, wide, children }: { label: string; hint?: string; wide?: boolean; children: ReactNode }) { return <label className={'field ' + (wide ? 'span-2' : '')}><span>{label}</span>{children}{hint && <small>{hint}</small>}</label>; }
 const legal = (c: Customer) => [c.legalAddress, [c.legalCap, c.legalCity, c.legalProvince && `(${c.legalProvince})`].filter(Boolean).join(' ')].filter(Boolean).join(', ');
 
-export default function CustomersPanel({ state, canEdit, busy, disabled, saveError, pending = false, onClearError, onAction, onImport, onDialogChange }: {
+export default function CustomersPanel({ state, canEdit, busy, disabled, saveError, pending = false, onClearError, onAction, onImport, onDialogChange, focusRequest, onFocusHandled }: {
   state: State; canEdit: boolean; busy: boolean; disabled: boolean; saveError?: string;
   /** Un'operazione aspetta la conferma del server: il riquadro arancione è dietro la scheda, quindi lo dice la scheda. */
   pending?: boolean; onClearError?: () => void;
@@ -29,6 +29,13 @@ export default function CustomersPanel({ state, canEdit, busy, disabled, saveErr
   onImport?: () => void;
   /** La scheda aperta conta come una finestra aperta per i messaggi della pagina. */
   onDialogChange?: (open: boolean, dirty: boolean) => void;
+  /**
+   * «Manca…» della scheda dell'ordine (14/12/2026, stesso schema di catalog-panel): apre il cliente (o «Nuovo cliente» se
+   * non è in anagrafica) con il cursore sul campo che manca (data-campo).
+   */
+  focusRequest?: { customerId?: string; campo: string; nonce: number } | null;
+  /** Richiesta usata: chi la manda la toglie, così rientrando in Clienti non si riapre niente (revisione del reparto, UI-2). */
+  onFocusHandled?: () => void;
 }) {
   const customers = state.customers ?? [];
   const [query, setQuery] = useState('');
@@ -38,6 +45,8 @@ export default function CustomersPanel({ state, canEdit, busy, disabled, saveErr
   // La scheda com'era all'apertura: «modifiche non salvate» si misura da qui, non dallo stato che può cambiare da un'altra postazione.
   const [base, setBase] = useState<Draft>(empty);
   const dialogRef = useRef<HTMLElement>(null);
+  /** Campo su cui mettere il cursore alla prossima apertura della scheda (focusRequest). */
+  const focusField = useRef<string | null>(null);
   const selected = dialog?.id ? customers.find(c => c.id === dialog.id) : undefined;
   const matches = useMemo(() => customers.filter(c => (filter === 'all' || (filter === 'incomplete' ? c.active && customerMissing(c).length > 0 : (filter === 'active') === c.active)) && customerMatches(c, query)).sort((a, b) => a.code.localeCompare(b.code, 'it', { numeric: true })), [customers, filter, query]);
   // «Da completare» (decisione di Teo del 02/12/2026): clienti attivi a cui manca qualcosa (customerMissing).
@@ -63,13 +72,33 @@ export default function CustomersPanel({ state, canEdit, busy, disabled, saveErr
   function open(mode: 'new' | 'edit' | 'view', c?: Customer) { onClearError?.(); const start = c ? draftOf(c) : empty; setDraft(start); setBase(start); setDialog({ mode, id: c?.id }); }
   function close() { if (busy) return; if (dirty && !confirm('Chiudere senza salvare le modifiche?')) return; onClearError?.(); setDialog(null); }
   const closeRef = useRef(close); closeRef.current = close;
+  // Rimandata a dopo il disegno: la richiesta arriva da un'altra schermata (stesso schema di catalog-panel.tsx).
+  useEffect(() => {
+    if (!focusRequest) return;
+    let live = true;
+    queueMicrotask(() => {
+      if (!live) return;
+      onFocusHandled?.();
+      const c = focusRequest.customerId ? customers.find(x => x.id === focusRequest.customerId) : undefined;
+      if (focusRequest.customerId && !c) return;
+      if (!c && !canEdit) return;
+      focusField.current = canEdit ? focusRequest.campo : null;
+      open(c ? (canEdit ? 'edit' : 'view') : 'new', c);
+    });
+    return () => { live = false; };
+  }, [focusRequest?.nonce]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!dialog) return;
     const before = document.activeElement as HTMLElement | null;
     const el = dialogRef.current;
     // In sola lettura il primo campo non si può attivare: prende il fuoco la scheda.
     const first = dialog.mode === 'view' ? null : el?.querySelector<HTMLElement>('[data-autofocus]:not(:disabled)');
-    (first ?? el)?.focus();
+    // Dalla mancanza: il campo indicato; per la sede legale il primo dei quattro ancora vuoto.
+    const wanted = focusField.current; focusField.current = null;
+    const fields = wanted && dialog.mode !== 'view' ? Array.from(el?.querySelectorAll<HTMLInputElement>(wanted === 'legalAddress' ? '[data-campo^="legal"]' : `[data-campo="${wanted}"]`) ?? []).filter(x => !x.disabled) : [];
+    const target = fields.find(x => 'value' in x && !String(x.value).trim()) ?? fields[0];
+    target?.scrollIntoView({ block: 'center' });
+    (target ?? first ?? el)?.focus();
     const focusable = () => Array.from(el?.querySelectorAll<HTMLElement>('button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),a[href]') ?? []).filter(x => !x.closest('fieldset:disabled'));
     const key = (e: KeyboardEvent) => {
       // Esc della ricerca (Ctrl K) chiude solo la ricerca, non la scheda.
@@ -130,27 +159,27 @@ export default function CustomersPanel({ state, canEdit, busy, disabled, saveErr
       <form onSubmit={save} className="product-form" autoComplete="off">
         <fieldset className={'catalog-form-fields' + (dialog.mode === 'view' ? ' customer-readonly' : '')} disabled={lock || dialog.mode === 'view'}>
           <section className="form-section"><div className="form-section-head"><h3>Identificazione</h3><p>Come in TeamSystem, report «Progressivi IVA clienti per elenchi».</p></div><div className="form-section-body form-grid">
-            <Field label="Codice cliente *" hint="Il numero prima della barra."><input data-autofocus value={draft.code} maxLength={20} required onChange={e => change('code', e.target.value)} spellCheck={false} placeholder="Es. 1234"/></Field>
+            <Field label="Codice cliente *" hint="Il numero prima della barra."><input data-autofocus data-campo="code" value={draft.code} maxLength={20} required onChange={e => change('code', e.target.value)} spellCheck={false} placeholder="Es. 1234"/></Field>
             <Field label="Codice secondario" hint="Il numero dopo la barra: solo da conservare."><input value={draft.secondaryCode} maxLength={20} onChange={e => change('secondaryCode', e.target.value)} spellCheck={false}/></Field>
             <Field label="Ragione sociale *" wide><input value={draft.name} maxLength={120} required onChange={e => change('name', e.target.value)}/></Field>
-            <Field label="Partita IVA" hint="11 cifre, controllate."><input value={draft.vatNumber} maxLength={20} inputMode="numeric" onChange={e => change('vatNumber', e.target.value)} spellCheck={false}/></Field>
-            <Field label="Codice fiscale" hint="16 caratteri oppure 11 cifre, controllato."><input value={draft.taxCode} maxLength={20} onChange={e => change('taxCode', e.target.value)} spellCheck={false}/></Field>
+            <Field label="Partita IVA" hint="11 cifre, controllate."><input data-campo="vatNumber" value={draft.vatNumber} maxLength={20} inputMode="numeric" onChange={e => change('vatNumber', e.target.value)} spellCheck={false}/></Field>
+            <Field label="Codice fiscale" hint="16 caratteri oppure 11 cifre, controllato."><input data-campo="taxCode" value={draft.taxCode} maxLength={20} onChange={e => change('taxCode', e.target.value)} spellCheck={false}/></Field>
           </div></section>
           <section className="form-section"><div className="form-section-head"><h3>Sede legale</h3><p>Non è un indirizzo di consegna.</p></div><div className="form-section-body form-grid">
-            <Field label="Indirizzo" wide><input value={draft.legalAddress} maxLength={160} onChange={e => change('legalAddress', e.target.value)}/></Field>
-            <Field label="CAP"><input value={draft.legalCap} maxLength={5} inputMode="numeric" onChange={e => change('legalCap', e.target.value)}/></Field>
-            <Field label="Comune"><input value={draft.legalCity} maxLength={80} onChange={e => change('legalCity', e.target.value)}/></Field>
-            <Field label="Provincia" hint="2 lettere, es. RM."><input value={draft.legalProvince} maxLength={2} onChange={e => change('legalProvince', e.target.value.toUpperCase())}/></Field>
+            <Field label="Indirizzo" wide><input data-campo="legalAddress" value={draft.legalAddress} maxLength={160} onChange={e => change('legalAddress', e.target.value)}/></Field>
+            <Field label="CAP"><input data-campo="legalCap" value={draft.legalCap} maxLength={5} inputMode="numeric" onChange={e => change('legalCap', e.target.value)}/></Field>
+            <Field label="Comune"><input data-campo="legalCity" value={draft.legalCity} maxLength={80} onChange={e => change('legalCity', e.target.value)}/></Field>
+            <Field label="Provincia" hint="2 lettere, es. RM."><input data-campo="legalProvince" value={draft.legalProvince} maxLength={2} onChange={e => change('legalProvince', e.target.value.toUpperCase())}/></Field>
           </div></section>
           <section className="form-section"><div className="form-section-head"><h3>Consegna</h3><p>Facoltativa. Nel nuovo ordine compare solo come suggerimento: consegna o ritiro si sceglie ogni volta.</p></div><div className="form-section-body">
             <fieldset className="field segmented-field"><legend>Consegna abituale</legend><div className="segmented" role="radiogroup">{([['noi', DELIVERY_NAMES.noi], ['ritira', DELIVERY_NAMES.ritira], ['', 'Non indicata']] as const).map(([key, label]) => <label key={key || 'none'} className={draft.delivery === key ? 'active' : ''}><input type="radio" name="customer-delivery" value={key} checked={draft.delivery === key} onChange={() => change('delivery', key)}/>{label}</label>)}</div></fieldset>
             <div className="customer-addresses">{draft.addresses.map((a, i) => <div className="customer-address-row" key={a.id ?? `new-${i}`}>
               <Field label={`Nome dell’indirizzo ${i + 1}`}><input value={a.label} maxLength={60} onChange={e => changeAddress(i, 'label', e.target.value)} placeholder="Es. Magazzino"/></Field>
-              <Field label={`Indirizzo di consegna ${i + 1}`} wide><input value={a.address} maxLength={200} onChange={e => changeAddress(i, 'address', e.target.value)} placeholder="Via, numero, CAP, comune"/></Field>
+              <Field label={`Indirizzo di consegna ${i + 1}`} wide><input data-campo={i === 0 ? 'addresses' : undefined} value={a.address} maxLength={200} onChange={e => changeAddress(i, 'address', e.target.value)} placeholder="Via, numero, CAP, comune"/></Field>
               {dialog.mode !== 'view' && <button type="button" className="button ghost small" onClick={() => setDraft(d => ({ ...d, addresses: d.addresses.filter((_, k) => k !== i) }))} aria-label={`Togli l’indirizzo ${i + 1}`}><Trash2 size={15}/>Togli</button>}
             </div>)}
               {!draft.addresses.length && <p className="form-help">Nessun indirizzo di consegna.</p>}
-              {dialog.mode !== 'view' && draft.addresses.length < CUSTOMER_ADDRESSES_MAX && <button type="button" className="button secondary small" onClick={() => setDraft(d => ({ ...d, addresses: [...d.addresses, { label: '', address: '' }] }))}><Plus size={15}/>Aggiungi indirizzo di consegna</button>}
+              {dialog.mode !== 'view' && draft.addresses.length < CUSTOMER_ADDRESSES_MAX && <button type="button" className="button secondary small" data-campo={draft.addresses.length ? undefined : 'addresses'} onClick={() => setDraft(d => ({ ...d, addresses: [...d.addresses, { label: '', address: '' }] }))}><Plus size={15}/>Aggiungi indirizzo di consegna</button>}
             </div>
           </div></section>
           <section className="form-section"><div className="form-section-head"><h3>Contatti per il richiamo</h3><p>Servono per avvisare il cliente in caso di richiamo di un lotto.</p></div><div className="form-section-body form-grid">

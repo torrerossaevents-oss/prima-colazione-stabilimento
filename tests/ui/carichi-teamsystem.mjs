@@ -100,18 +100,24 @@ await openTs();
 await dialog().getByRole('tab', { name: 'Da passare (2)' }).waitFor();
 await shot('ts-da-passare-alto-1440');
 const card = dialog().locator('.ts-draft').filter({ hasText: 'Market Bianchi PROVA' });
-assert.match(await card.innerText(), /Partita IVA\s*\n?\s*\d{11}[\s\S]*Rif\. ordine del cliente \(OdA\)\s*\n?\s*4500012345/);
-await card.getByRole('button', { name: 'Copia Ragione sociale' }).click();
-await card.getByRole('button', { name: 'Ragione sociale: copiato' }).waitFor();
-assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'Market Bianchi PROVA');
+// Scheda a sezioni (14/12/2026): partita IVA su fondo grigio in testata (niente bollino ripetuto), poi «Vs. ordine» (OdA).
+assert.match(await card.innerText(), /Partita IVA\s+\d{11}[\s\S]*Vs\. ordine\s+Ordine del cliente \(OdA\)\s+4500012345/);
+assert.equal(await card.locator('.ts-row-controlla').filter({ hasText: 'Partita IVA' }).count(), 1, 'la partita IVA è sul fondo grigio «controlla»');
+// «Copia» solo sui valori del gestionale (osservatore 14/12): la ragione sociale la riempie TeamSystem dal codice cliente.
+assert.equal(await card.getByRole('button', { name: 'Copia Ragione sociale' }).count(), 0, 'niente Copia sull’anagrafica');
+await card.getByRole('button', { name: 'Copia Cli' }).click();
+await card.getByRole('button', { name: 'Cli: copiato' }).waitFor();
+assert.equal(await page.evaluate(() => navigator.clipboard.readText()), '9101');
 await card.getByRole('button', { name: 'Copia tutto per Market Bianchi PROVA' }).click();
 const all = (await page.evaluate(() => navigator.clipboard.readText())).replace(/\r\n/g, '\n'); // Windows mette CRLF negli appunti
 assert.match(all, /^Tipo di documento: DDT\nCodice cliente: 9101\nRagione sociale: Market Bianchi PROVA\n/);
 assert.match(all, /1\. Codice articolo 00123 · Descrizione Cornetto vuoto PROVA · Quantità 54 CRT · Lotto 261201 · TMC 01\/12\/2099/);
 const forCard = dialog().locator('.ts-draft').filter({ hasText: 'Forno Verdi PROVA' });
-assert.match(await forCard.locator('.ts-refusal').innerText(), /Manca la partita IVA di Forno Verdi PROVA: senza, TeamSystem creerebbe un cliente nuovo\. Usa «Copia»\./);
+// Con il file spento gli avvisi sul file non si vedono (direttore artistico 14/12): chi copia a mano non ne ha bisogno.
+assert.equal(await forCard.locator('.ts-refusal').count(), 0, 'file spento: niente avviso «Non va nel file»');
 const fileButton = dialog().getByRole('button', { name: 'Scarica il file per TeamSystem' });
 assert.equal(await fileButton.count(), 0, 'spento di base: il pulsante non si vede (collaudo giro 1)');
+await dialog().locator('.ts-file-how > summary').click(); // istruzioni del file in un riquadro chiuso
 await dialog().getByText('Prima l’amministrazione prova il file in TeamSystem con «Test» = Sì, poi lo accende in Configurazione.').waitFor();
 await dialog().getByText(/^In TeamSystem: IMPASCII › Importazione BOLSEQ › Tracciato BOLSEQ-TUTTO\./).waitFor();
 await dialog().getByText('Se l’importazione non va a buon fine, non riscaricare il file: guarda prima la scheda «In TeamSystem».').waitFor();
@@ -132,6 +138,7 @@ await post({ type: 'carichi.update', settings: { bolseqEnabled: true } });
 await page.reload();
 await openTs();
 await dialog().getByText('1 documento nel file BOLSEQ.TXT.').waitFor();
+assert.match(await dialog().locator('.ts-draft').filter({ hasText: 'Forno Verdi PROVA' }).locator('.ts-refusal').innerText(), /Manca la partita IVA di Forno Verdi PROVA: senza, TeamSystem creerebbe un cliente nuovo\. Usa «Copia»\./);
 const downloads = []; page.on('download', d => downloads.push(d.suggestedFilename()));
 
 // 2a. ts.send rifiutata: un'altra persona salva mentre la finestra è aperta (409). Il file NON si scarica, avviso arancione.
@@ -282,7 +289,8 @@ await trialWait.getByRole('button', { name: 'Annulla il passaggio' }).click();
 await page.getByText('solo in prova, nulla salvato').first().waitFor();
 await dialog().getByRole('tab', { name: /^Da passare/ }).click();
 const trialFile = dialog().getByRole('button', { name: 'Scarica il file per TeamSystem' });
-assert.equal(await trialFile.isDisabled(), true, 'in prova il file è spento');
+assert.equal(await trialFile.count(), 0, 'in prova il file è spento: il pulsante non si vede');
+await dialog().locator('.ts-file-how > summary').click();
 await dialog().getByText('In prova il file non si scarica: importato per errore senza Test, in TeamSystem consumerebbe un numero vero e creerebbe un cliente finto.').waitFor();
 await typography('.ts-modal', 'prova 1440');
 await shot('ts-prova-1440');

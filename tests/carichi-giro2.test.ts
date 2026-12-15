@@ -78,7 +78,8 @@ test('punto 6: «Annulla il passaggio» dopo l’emissione crea la voce', () => 
   s = emitted(s, [a], '190');
   s = act(s, { type: 'ts.cancel', orderIds: [a], reason: 'Sbagliato cliente (prova)' });
   assert.equal(s.tsFixes!.at(-1)!.kind, 'annullato');
-  assert.equal(s.tsFixes!.at(-1)!.text, 'Passaggio a TeamSystem annullato dopo l’emissione: annulla il DDT 190 del 11/12/2026 in TeamSystem.');
+  // Collaudo 8, giro 3: il testo nomina cliente e ordine (annulledText).
+  assert.equal(s.tsFixes!.at(-1)!.text, `Passaggio a TeamSystem annullato dopo l’emissione: annulla in TeamSystem il DDT 190 del 11/12/2026 di Market PROVA Bianchi (ordine ${a.slice(0, 8).toUpperCase()}).`);
   check(s);
 });
 

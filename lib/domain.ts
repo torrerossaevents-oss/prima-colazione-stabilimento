@@ -75,7 +75,8 @@ export type OrderLine = { lotId:string; quantity:number; shipped:number };
 export type PreparedReason='mancano'|'mezzo'|'cliente'|'altro'|'correzione'|'dopo';
 export const PREPARED_REASONS:readonly PreparedReason[]=['mancano','mezzo','cliente','altro','correzione','dopo'];
 export const PREPARED_REASON_NAMES:Record<PreparedReason,string>={mancano:'Mancano in cella',mezzo:'Non sta sul mezzo',cliente:'Il cliente ne vuole meno adesso',altro:'Altro',correzione:'Correzione di una partenza già registrata',dopo:'Arrivata dopo la stampa: parte la prossima volta'};
-export type PreparedLine={lotId:string;quantity:number;open:number;reason?:PreparedReason;note?:string};
+/** altLot: «il magazziniere ha preso un altro lotto», da registrare con order.swapLot (facoltativo, solo true; collaudo 14/12). */
+export type PreparedLine={lotId:string;quantity:number;open:number;reason?:PreparedReason;note?:string;altLot?:true};
 /** Pronto di un'uscita: n è provvisorio (si decide alla partenza, con il riferimento del documento). */
 export type OrderPrepared={n:number;at:string;lines:PreparedLine[];
  /** Pedane contate al pronto (carichi, dal 11/12/2026): resta anche nella copia del pronto del documento. */
@@ -154,6 +155,16 @@ export function toProduceShown(order:{status?:Order['status']},x:OrderToProduce,
 }
 export function orderToProduceText(products:Pick<Product,'id'|'code'|'unit'>[],o:Pick<Order,'toProduce'>&{status?:Order['status']},withUnit=true):string{
  return (o.toProduce??[]).map(x=>{const s=toProduceShown(o,x,products.find(y=>y.id===x.productId));return `${s.code??'articolo'} ${x.quantity}${withUnit&&s.unit?` ${s.unit}`:''}`;}).join(', ');
+}
+/**
+ * Riga spuntata «ha preso un altro lotto» già cambiata in parte in questo pronto (cambio dal suo lotto registrato dopo il
+ * pronto) e riaperta per il resto (collaudo 4, 14/12): solo lì vale «I rimanenti … sono del lotto …: nessun cambio»
+ * (order.keepLot). La usano la finestra (pulsante) e il server (collaudo 5). Si ricava dal registro dell'ordine.
+ */
+export function swapReopened(o:Order|undefined,lotId:string):boolean{
+ const p=o?.status==='prepared'?o.prepared:undefined;
+ if(!p?.lines.some(l=>l.lotId===lotId&&l.altLot===true&&l.quantity>0))return false;
+ return (o!.log??[]).some(e=>e.cause==='order.swapLot'&&e.lotId===lotId&&e.delta<0&&e.at>=p.at);
 }
 /**
  * Fase «In attesa di produzione» (B11 ed E1): ordine aperto non pronto con «da produrre» e senza righe da preparare,
@@ -328,7 +339,9 @@ export type CustomerRef={number:string;date?:string};
 /** Piano di carico dell'ordine: giorno, mezzo, fermata nel giro di consegna, documento già numerato da TeamSystem. */
 export type OrderPlan={day:string;vehicleId?:string;stop?:number;doc?:{kind:DocKind;number:string;date:string};at:string};
 export type OrderPallet={items:{productId:string;cartons:number}[]};
-export type OrderTs={n:number;ref:string;kind:DocKind;orders?:string[];sentAt?:string;number?:string;date?:string;issuedAt?:string;source?:'xml'|'mano';sig?:string};
+export type OrderTs={n:number;ref:string;kind:DocKind;orders?:string[];sentAt?:string;number?:string;date?:string;issuedAt?:string;source?:'xml'|'mano';sig?:string;
+ /** Uscite degli altri ordini già partite con questo documento («idOrdine|n», collaudo 8, giro 2): per ts.issue sono lo stesso documento. */
+ departed?:string[]};
 /** Documento della partenza: number assente = «da numerare»; shared = stesso documento di un altro ordine. */
 export type DocInfo={kind:DocKind;number?:string;date:string;shared?:true};
 /** Carico della partenza, solo sulla prima registrazione del documento: una copia, non cambia con l'anagrafica. */
@@ -352,7 +365,22 @@ export type DocPending={orderId:string;n:number;at:string;customer:string;kind:D
  */
 export type TsFixKind='annullato'|'spostato'|'partito-diverso'|'reso'|'non-riuscita';
 /** doc: documento della voce ('DDT|140|2026', giro 4): resi e consegna non riuscita dello stesso documento fanno una voce sola. */
-export type TsFix={id:string;at:string;kind:TsFixKind;text:string;customer?:string;orderId?:string;doc?:string};
+/**
+ * Fatto fisso di una voce «annullato» (collaudo 8, giro 3, decisione del capo-squadra): il documento (tipo, numero, data)
+ * era stato emesso in TeamSystem per gli ordini `orders` del documento `doc` (cliente e indirizzo, tsDocKey senza rif.) ed è
+ * stato tolto dal gestionale con «Annulla pronto», «Annulla il passaggio» o «Annulla tutto» (`how`, l'ultima azione). Il
+ * testo della voce non si scrive a mano: lo calcola annulledText dallo stato di adesso, dopo ogni azione. `held`: ordini
+ * con un'uscita su quel numero al calcolo di prima (se uno esce dallo stato, archiviato, il testo resta com'era).
+ * Facoltativo: le voci scritte prima non l'hanno e restano com'erano.
+ * `notOurs` (revisione del reparto sulla testa a43d4ec, F2): l'amministrazione ha corretto il numero di un ordine della voce
+ * spuntando «Il numero di prima non è di questo ordine» proprio su questo numero (ts.issue o order.docFix con
+ * wrongPrevious). Se nessuno tiene il numero la voce non dice di annullarlo ma di controllare di chi è; il segno cade
+ * quando il numero torna a un ordine della voce (tests/scheda-reparto-f2.test.ts).
+ */
+export type TsAnnulled={kind:DocKind;number:string;date:string;doc:string;orders:string[];how:'pronto'|'passaggio'|'tutto';held?:string[];notOurs?:true};
+export type TsFix={id:string;at:string;kind:TsFixKind;text:string;customer?:string;orderId?:string;doc?:string;ann?:TsAnnulled};
+/** Ordini al massimo nel fatto di una voce «annullato»: restano gli ultimi (collaudo 9, giro 1). */
+export const ANNULLED_ORDERS_MAX=50;
 export const TS_FIXES_MAX=300;
 /** Da qui «Da fare adesso» avvisa che la lista si sta riempiendo (giro 2, punto 6). */
 export const TS_FIXES_WARN=200;
@@ -365,6 +393,8 @@ export const VEHICLES_MAX=20;
 export const ORDER_PALLETS_MAX=99;
 export const PALLET_ITEMS_MAX=30;
 export const DOCS_PENDING_MAX=200;
+/** Voci di docWhere al massimo: oltre, esce la più vecchia (per quel numero il rifiuto torna quello degli ordini archiviati). */
+export const DOC_WHERE_MAX=300;
 /** Saldi EPAL al massimo (rifiuto nelle azioni EPAL, mai nella partenza né in validateState). */
 export const EPAL_BALANCES_MAX=400;
 /** Soglie del freddo in °C: soglie da confermare con il responsabile qualità. */
@@ -383,6 +413,12 @@ export type State = {products:Product[];lots:Lot[];orders:Order[];sessions:Sessi
  inventoryCovered?:string[];
  /** Carichi (dal 11/12/2026): mezzi, saldi EPAL per cliente, numeri dei documenti per serie e anno, uscite da numerare, impostazioni. */
  vehicles?:Vehicle[];epal?:Record<string,EpalBalance>;docIndex?:Record<string,string[]>;docsPending?:DocPending[];carichi?:CarichiSettings;
+ /**
+  * Dove era un numero rimasto solo fra i numeri usati (revisione del reparto, 14/12/2026, S1): 'D|2026|128' → «era
+  * sull’uscita 1 di …, corretta … in «DDT 127 …»». Lo scrivono order.docFix e ts.issue quando sostituiscono un numero senza
+  * «Il numero di prima non è di questo ordine»; serve al messaggio di rifiuto e alla conferma «usalo qui». Facoltativo.
+  */
+ docWhere?:Record<string,string>;
  /** Promemoria per l'amministrazione che restano (giro 1): si chiudono solo con ts.fixDone. */
  tsFixes?:TsFix[];
  /**
@@ -421,7 +457,7 @@ export type Action =
  | {type:'customer.active';customerId:string;active:boolean}
  | {type:'customer.import';file:string;rows:CustomerRowInput[]}
  | {type:'order.create';order:{customer?:string;customerId?:string;delivery?:DeliveryMode;deliveryAddress?:string;deliveryAddressId?:string;destination?:string;date?:string;waitAll?:boolean;customerRef?:{number:string;date?:string};lines:({lotId:string;quantity:number}|{productId:string;quantity:number})[];pallets?:{items:{productId?:string;code?:string;cartons:number}[]}[]}}
- | {type:'order.prepare';orderId:string;lines?:{lotId:string;quantity:number;reason?:PreparedReason;note?:string}[];confirmPartial?:boolean;pallets?:number}
+ | {type:'order.prepare';orderId:string;lines?:{lotId:string;quantity:number;reason?:PreparedReason;note?:string;altLot?:boolean}[];confirmPartial?:boolean;pallets?:number}
  | {type:'order.waitAll';orderId:string;waitAll:boolean}
  | {type:'order.unprepare';orderId:string;reason:string}
  | {type:'order.cancel';orderId:string;reason?:string}
@@ -437,13 +473,14 @@ export type Action =
  /** Giro 4 (punto 9): piani e schede dei carichi mandati in stampa, nello stato invece che nel solo browser. */
  | {type:'load.printed';plans:{key:string;code:string}[];sheets:({orderId:string}&Omit<PrintedSheet,'at'>)[]}
  | {type:'load.plan';day:string;entries:{orderId:string;vehicleId?:string;stop?:number;doc?:{kind:DocKind;number:string;date:string}}[];clear?:string[]}
- | {type:'order.docFix';orderId:string;n:number;doc:{kind:DocKind;number:string;date:string};reason:string;responsible:string}
- | {type:'order.swapLot';orderId:string;fromLotId:string;toLotId:string;quantity:number;reason:string}
+ | {type:'order.docFix';orderId:string;n:number;doc:{kind:DocKind;number:string;date:string};reason:string;responsible:string;wrongPrevious?:boolean;reuse?:boolean}
+ | {type:'order.swapLot';orderId:string;fromLotId:string;toLotId:string;quantity:number;reason:string;restSame?:boolean}
+ | {type:'order.keepLot';orderId:string;lotId:string}
  | {type:'order.fixShippedLot';orderId:string;n:number;fromLotId:string;toLotId:string;quantity:number;reason:string;responsible:string}
  | {type:'epal.return';customerId:string;quantity:number;note?:string}
  | {type:'epal.adjust';customerId:string;delta:number;kind:'iniziale'|'rettifica';reason:string;responsible:string}
  | {type:'ts.send';groups:{orderIds:string[];kind:DocKind}[];manual?:boolean}
- | {type:'ts.issue';entries:{ref?:string;orderIds?:string[];kind?:DocKind;number:string;date:string}[];source:'xml'|'mano'}
+ | {type:'ts.issue';entries:{ref?:string;orderIds?:string[];kind?:DocKind;number:string;date:string;wrongPrevious?:boolean}[];source:'xml'|'mano'}
  | {type:'ts.cancel';orderIds:string[];reason?:string}
  | {type:'ts.fixDone';fixId:string;reason:string}
  | {type:'order.failedDelivery';orderId:string;n:number;reason:string;epalBack?:boolean}
@@ -1001,6 +1038,7 @@ function checkPrepared(order:Order,p:OrderPrepared,live:boolean){
   if(l.quantity<l.open&&!PREPARED_REASONS.includes(l.reason as PreparedReason))bad('motivo');
   if(l.reason!==undefined&&!PREPARED_REASONS.includes(l.reason))bad('motivo');
   if(l.note!==undefined&&(typeof l.note!=='string'||l.note.length>300))bad('nota');
+  if(l.altLot!==undefined&&l.altLot!==true)bad('lotto preso');
  }
  if(!p.lines.some(l=>l.quantity>0))bad('vuoto');
  if(live){
@@ -1458,6 +1496,15 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
  let assignAfterTransfer=false;
  /** Voci di «Da correggere in TeamSystem» uscite per il tetto (giro 2): si scrivono nello storico dell'evento. */
  const fixesDropped:string[]=[];
+ /**
+  * S2 (revisione del reparto, 14/12/2026; flusso di Teo: il foglio confermato viene prima del documento): con una riga del
+  * pronto ancora segnata «Il magazziniere ha preso un altro lotto» il documento non si passa e non si numera.
+  */
+ const altLotBlock=(o:Order,after='')=>{
+  const line=o.status==='prepared'?o.prepared?.lines.find(l=>l.altLot===true&&l.quantity>0):undefined;if(!line)return;
+  const lot=lotById(line.lotId);
+  fail(`Nel pronto di ${o.customer} la riga del lotto ${lot.code} (${productOf(lot).code}) è segnata «Il magazziniere ha preso un altro lotto»: prima registra il lotto preso davvero con «Lotto preso diverso» (o, per i rimanenti di una riga già cambiata, «nessun cambio»). Il documento si fa con i lotti confermati dal magazzino.${after}`);
+ };
  const addFix=(kind:TsFixKind,text:string,order?:Order,doc?:string)=>{
   // Giro 2 (punto 6): spostando di nuovo la consegna la voce «spostato» dello stesso ordine si sostituisce.
   // Giro 4: resi e consegna non riuscita dello stesso documento fanno una voce sola, aggiornata con il totale.
@@ -1466,6 +1513,26 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   // Oltre il tetto la voce più vecchia esce, ma lo storico lo dice: nessuna voce aperta sparisce in silenzio.
   if(list.length>TS_FIXES_MAX)for(const f of list.splice(0,list.length-TS_FIXES_MAX))fixesDropped.push(f.text);
   state.tsFixes=list;
+ };
+ /**
+  * Voce «annullato» (S3, collaudo 8 e giro 3): gli ordini `gone` hanno perso il documento emesso `ts` con l'azione `how`
+  * fatta su `acting`. Una voce per numero e documento (cliente e indirizzo): una voce aperta dello stesso documento e numero
+  * (anche scritta prima, senza il fatto: stesso ordine o stesso documento e il numero nel testo) si unisce a questa, che va
+  * sull'ordine dell'ultima azione. Il testo lo calcola annulledText; restituisce il calcolo, per lo storico.
+  */
+ const noteAnnulled=(how:TsAnnulled['how'],acting:Order,gone:Order[],ts:OrderTs)=>{
+  if(!ts.number||!ts.date)return undefined;
+  const doc=tsDocKey(acting,false);const series=docSeriesKey(ts.kind,ts.date);const tag=`${docWords(ts.kind).il} ${tsDocName(ts)} `;
+  const ids=gone.map(o=>o.id);
+  const sameDoc=(id:string)=>{const o=state.orders.find(x=>x.id===id);return Boolean(o&&tsDocKey(o,false)===doc);};
+  const open=(state.tsFixes??[]).filter(f=>f.kind==='annullato'&&(f.ann?f.ann.number===ts.number&&docSeriesKey(f.ann.kind,f.ann.date)===series&&f.ann.doc===doc:f.orderId!==undefined&&(ids.includes(f.orderId)||sameDoc(f.orderId))&&f.text.includes(tag)));
+  // Collaudo 9, giro 1: al massimo gli ultimi ANNULLED_ORDERS_MAX ordini, così l'azione riesce sempre (validateState).
+  const orders=[...new Set([...open.flatMap(f=>f.ann?.orders??[f.orderId!]),...ids])].slice(-ANNULLED_ORDERS_MAX);
+  if(open.length)state.tsFixes=state.tsFixes!.filter(f=>!open.includes(f));
+  addFix('annullato','',acting);
+  const fix=state.tsFixes!.at(-1)!;fix.ann={kind:ts.kind,number:ts.number,date:ts.date,doc,orders,how};
+  const view=annulledText(state,fix)!;fix.text=view.text;if(view.held.length)fix.ann.held=view.held;
+  return view;
  };
  /**
   * Voce «Da correggere in TeamSystem» di un documento con resi o consegna non riuscita (giro 4): i totali rientrati per
@@ -1553,7 +1620,11 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
      const issued=state.orders.some(o=>o.ts?.number&&o.ts.date&&o.ts.kind===want.kind&&normalizeDocNumber(o.ts.number)===want.number&&(!want.year||o.ts.date.startsWith(want.year)));
      if(issued)fail(`${Name} è emesso ma la merce non risulta partita: controlla il numero.`);
      const years=want.year?[want.year]:[today.slice(0,4),String(Number(today.slice(0,4))-1)];
-     if(years.some(y=>state.docIndex?.[docSeriesKey(want.kind,y)]?.includes(want.number)))fail(`${Name} è di un ordine archiviato che non si è potuto ricaricare: riprova; se si ripete avvisa chi segue il gestionale.`);
+     // S1 (revisione del reparto): numero tolto da un'uscita con una correzione, non di un ordine archiviato.
+     const moved=years.map(y=>state.docWhere?.[`${docSeriesKey(want.kind,y)}|${want.number}`]).find(Boolean);
+     if(moved)fail(`${Name} non è più su nessuna uscita: ${moved}. Scrivi il documento con cui è partita la merce.`);
+     // Collaudo 8: può essere anche di un ordine annullato dopo l'emissione (la merce non è partita).
+     if(years.some(y=>state.docIndex?.[docSeriesKey(want.kind,y)]?.includes(want.number)))fail(`${Name} è di un ordine archiviato che non si è potuto ricaricare, oppure di un ordine annullato (merce mai partita): controlla il numero e riprova; se si ripete avvisa chi segue il gestionale.`);
      fail(`${Name} non risulta: controlla il numero.`);
     }
     const isLot=(lotId:string)=>{const x=state.lots.find(l=>l.id===lotId);return Boolean(x&&x.productId===p.id&&x.code===code);};
@@ -1816,7 +1887,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   let lines:PreparedLine[];
   if(action.lines===undefined)lines=openLines.map(l=>({lotId:l.lotId,quantity:l.quantity-l.shipped,open:l.quantity-l.shipped}));
   else{
-   if(!Array.isArray(action.lines)||action.lines.some(l=>!l||typeof l!=='object'||typeof l.lotId!=='string'))fail('Righe del pronto non valide.');
+   if(!Array.isArray(action.lines)||action.lines.some(l=>!l||typeof l!=='object'||typeof l.lotId!=='string'||(l.altLot!==undefined&&typeof l.altLot!=='boolean')))fail('Righe del pronto non valide.');
    if(new Set(action.lines.map(l=>l.lotId)).size!==action.lines.length)fail('Il pronto contiene lotti duplicati.');
    const openIds=new Set(openLines.map(l=>l.lotId));
    for(const l of action.lines)if(!order.lines.some(row=>row.lotId===l.lotId))fail('Il lotto non appartiene all’ordine.');
@@ -1832,6 +1903,8 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
      if(line.reason==='altro'&&!note)fail(`${name(row.lotId)}: con «Altro» scrivi il motivo.`);
      if(note)line.note=note;
     }
+    // Riga spuntata «ha preso un altro lotto»: resta da cambiare finché order.swapLot non la registra (collaudo 14/12).
+    if(input.altLot===true&&quantity>0)line.altLot=true;
     return line;
    });
    if(!lines.some(l=>l.quantity>0))fail('Nel pronto serve almeno una riga con quantità.');
@@ -1857,7 +1930,11 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const order=orderById(action.orderId);if(order.status!=='prepared')fail('L’ordine non è pronto: non c’è un pronto da annullare.');
   const reason=text(action.reason,'Motivo dell’annullamento del pronto',300);const n=order.prepared?.n??nextShipmentNumber(order);
   order.status=order.lines.some(l=>l.shipped>0)?'partial':'reserved';delete order.prepared;
-  detail=`Ordine ${order.customer}: pronto dell’uscita ${n} annullato. Motivo: ${reason}. La merce della pedana torna al suo posto in cella. Giacenza fisica invariata.${order.ts?.number?` ${docWords(order.ts.kind).Il} ${tsDocName(order.ts)} resta ${docWords(order.ts.kind).emesso} in TeamSystem: se la merce non parte, annull${docWords(order.ts.kind).lo} lì.`:''}`;break;
+  // Osservatore 14/12: con il documento già emesso resta una voce in «Da correggere», come per «Annulla tutto».
+  // S3 e collaudo 8, giro 3: una voce per documento e numero, testo calcolato da annulledText (noteAnnulled).
+  const view=order.ts?noteAnnulled('pronto',order,[order],order.ts):undefined;
+  const tsNote=!order.ts?.number?'':view&&view.case!=='fermo'?` Voce in «Da correggere in TeamSystem»: ${view.body}`:` ${docWords(order.ts.kind).Il} ${tsDocName(order.ts)} resta ${docWords(order.ts.kind).emesso} in TeamSystem: se la merce non parte, annull${docWords(order.ts.kind).lo} lì.`;
+  detail=`Ordine ${order.customer}: pronto dell’uscita ${n} annullato. Motivo: ${reason}. La merce della pedana torna al suo posto in cella. Giacenza fisica invariata.${tsNote}`;break;
  }
  case 'order.dispatch':{
   const order=orderById(action.orderId);if(order.status!=='prepared')fail('Prepara l’ordine e segna pronto prima della partenza, anche per il residuo. Un ordine chiuso non può partire di nuovo.');
@@ -1888,6 +1965,8 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const load=!noLoad?dispatchLoad(state,order,action.load,docRes,same?n:undefined,today):undefined;
   order.status=partial?'partial':'dispatched';if(!partial)order.closedAt=now;order.documentRef=reference;
   order.documents.push({reference,at:now,quantities,...(note?{note}:{}),...(autoNote&&note?{autoNote:true}:{}),n,...(prepared?{prepared:{...prepared,n}}:{}),...(docRes.doc?{doc:docRes.doc}:{}),...(load?{load}:{})});delete order.prepared;
+  // Collaudo 8, giro 2: gli ordini dello stesso passaggio non ancora partiti sanno quale uscita è partita con il documento.
+  if(docRes.ts&&!same)for(const id of docRes.ts.orders??[]){const o=state.orders.find(x=>x.id===id);if(o?.ts?.ref===docRes.ts.ref)o.ts={...o.ts,departed:[...(o.ts.departed??[]),`${order.id}|${n}`]};}
   const carichi=dispatchEffects(state,order,docRes,load,quantities,today);
   // Giro 1 (punto 3): partenza diversa dal documento (o correzione dell'uscita) con un numero di TeamSystem: promemoria che resta.
   if(docRes.doc?.number){
@@ -1900,7 +1979,12 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
     if(diff.length)addFix('partito-diverso',`Partito diverso ${docRes.doc.kind==='DDT'?'dal':'dalla'} ${docName} (${diff.join('; ')}): correggi il documento in TeamSystem.`,order);
    }
   }
-  detail=`Ordine ${order.customer}: uscita ${n}${same?` (correzione dell’uscita ${n})`:''} ${partial?'parziale':'completa'}, documento ${reference}. Giacenza aggiornata una sola volta.${note?` Motivo: ${note}.`:''}${carichi}`;break;
+  // S2 (revisione del reparto, 14/12): la partenza non si blocca, ma una riga ancora «ha preso un altro lotto» resta in
+  // «Da correggere»: è uscito il lotto proposto, che forse non è quello partito davvero.
+  const unconfirmed=(prepared?.lines??[]).filter(l=>l.altLot===true&&l.quantity>0&&(sent.get(l.lotId)??0)>0);
+  for(const l of unconfirmed){const lot=lotById(l.lotId);addFix('partito-diverso',`Partito con il lotto da confermare: nel pronto dell’uscita ${n} la riga del lotto ${lot.code} (${productOf(lot).code}) era segnata «Il magazziniere ha preso un altro lotto» e il lotto preso davvero non è stato registrato. Il gestionale ha scaricato il lotto ${lot.code}: controlla con il magazzino quale lotto è partito davvero; se è partito un altro lotto usa «Lotto partito diverso» e correggi il documento in TeamSystem.`,order);}
+  const unconfirmedText=unconfirmed.length?` Lotto da confermare: ${unconfirmed.map(l=>lotById(l.lotId).code).join(', ')} (riga «ha preso un altro lotto» non registrata), voce in «Da correggere in TeamSystem».`:'';
+  detail=`Ordine ${order.customer}: uscita ${n}${same?` (correzione dell’uscita ${n})`:''} ${partial?'parziale':'completa'}, documento ${reference}. Giacenza aggiornata una sola volta.${note?` Motivo: ${note}.`:''}${carichi}${unconfirmedText}`;break;
  }
  case 'order.reschedule':{
   // Calendario (Teo, 11/12/2026): sposta la consegna. Cambia data consigliata e giorno di carico; nessun movimento, prenotazioni e foglio invariati.
@@ -1936,11 +2020,13 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   // Il «da produrre» resta scritto nell'ordine annullato con codice e unità di adesso: l'articolo può sbloccarsi e cambiare (A56-1).
   for(const x of order.toProduce??[]){const p=state.products.find(y=>y.id===x.productId);if(p){x.code=p.code;x.unit=p.unit;}}
   // Flusso TeamSystem (11/12/2026): il documento emesso va annullato anche lì; il passaggio dell'ordine si toglie.
-  const tsNote=order.ts?.number?` Annulla ${docWords(order.ts.kind).il} ${tsDocName(order.ts)} anche in TeamSystem.`:'';
-  if(order.ts?.number&&order.ts.date)addFix('annullato',`Ordine annullato dopo l’emissione: annulla ${docWords(order.ts.kind).il} ${tsDocName(order.ts)} in TeamSystem.`,order);
+  // Collaudo 8, giro 3: la voce e la frase dello storico le calcola annulledText (un documento unico ancora valido o già
+  // partito con un altro ordine non si annulla: si toglie la merce di quest'ordine).
+  const ts=order.ts;delete order.ts;
+  const view=ts?noteAnnulled('tutto',order,[order],ts):undefined;
+  const tsNote=!ts?.number?'':view&&view.case!=='annulla'?` Voce in «Da correggere in TeamSystem»: ${view.body}`:` Annulla ${docWords(ts.kind).il} ${tsDocName(ts)} anche in TeamSystem.`;
   // Giro 2 (punto 6): passato ma senza numero, l'amministrazione può aver già fatto il documento.
-  else if(order.ts)addFix('annullato',`Ordine annullato dopo il passaggio a TeamSystem (rif. ${order.ts.ref}), numero non registrato: controlla se il documento è già fatto in TeamSystem e, se c’è, annullalo.`,order);
-  delete order.ts;
+  if(ts&&!view)addFix('annullato',`Ordine annullato dopo il passaggio a TeamSystem (rif. ${ts.ref}), numero non registrato: controlla se il documento è già fatto in TeamSystem e, se c’è, annullalo.`,order);
   order.status='cancelled';order.closedAt=now;delete order.prepared;if(reason)order.cancelNote=reason;
   detail=`Ordine ${order.customer}: ${order.lines.some(l=>l.shipped>0)?'residuo annullato':'ordine annullato'}, prenotazioni liberate.${produce}${reason?` Motivo: ${reason}.`:''}${pallet} Le uscite già registrate rimangono nello storico.${tsNote}`;break;
  }
@@ -2033,6 +2119,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   for(const g of groups as {orderIds:string[];kind:unknown}[]){
    const orders=g.orderIds.map(orderById);
    for(const o of orders)if(o.status!=='prepared')fail(tsNotReadyText(o));
+   for(const o of orders)altLotBlock(o);
    if(new Set(orders.map(o=>tsDocKey(o))).size>1)fail(TS_ONE_DOCUMENT);
    const kind=docKindInput(g.kind);
    for(const o of orders)if(o.ts?.number)fail(`Per l’ordine di ${o.customer} ${docWords(o.ts.kind).il} ${tsDocName(o.ts)} è già ${docWords(o.ts.kind).emesso}: per rifarlo usa prima «Annulla il passaggio».`);
@@ -2045,10 +2132,13 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   // Documento emesso in TeamSystem: numero e data scritti a mano (source 'xml': ritorno da file, non ancora costruito). Doppioni solo con
   // docIndex e con gli ordini caldi, mai con letture dell'archivio (piano gratuito).
   const invalid='Documenti emessi non validi.';const entries=action.entries as unknown;
-  if(!Array.isArray(entries)||!entries.length||entries.length>200||entries.some(e=>!e||typeof e!=='object'))fail(invalid);
+  const yesNo=(v:unknown)=>v===undefined||typeof v==='boolean';
+  if(!Array.isArray(entries)||!entries.length||entries.length>200||entries.some(e=>!e||typeof e!=='object'||!yesNo((e as {wrongPrevious?:unknown}).wrongPrevious)||!yesNo((e as {reuse?:unknown}).reuse)))fail(invalid);
   if(action.source!=='xml'&&action.source!=='mano')fail(invalid);
   const seen=new Set<string>();const lines:string[]=[];
-  for(const e of entries as {ref?:unknown;orderIds?:unknown;kind?:unknown;number?:unknown;date?:unknown}[]){
+  // Revisore PR #69 (prova D): il file si registra tutto o niente, come per gli altri rifiuti per voce; il rifiuto lo dice.
+  const fileNote=action.source==='xml'?' Nessun documento del file è stato registrato: ricarica il file dopo aver registrato il lotto preso.':'';
+  for(const e of entries as {ref?:unknown;orderIds?:unknown;kind?:unknown;number?:unknown;date?:unknown;wrongPrevious?:boolean;reuse?:boolean}[]){
    let orders:Order[]=[];
    if(typeof e.ref==='string'&&e.ref){
     const ref=e.ref;orders=state.orders.filter(o=>activeOrder(o)&&o.ts?.ref===ref);
@@ -2058,6 +2148,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
    }else if(Array.isArray(e.orderIds)&&e.orderIds.length&&e.orderIds.length<=20&&e.orderIds.every(x=>typeof x==='string')&&new Set(e.orderIds).size===e.orderIds.length){
     orders=(e.orderIds as string[]).map(orderById);
     for(const o of orders)if(o.status!=='prepared')fail(tsNotReadyText(o));
+    for(const o of orders)altLotBlock(o,fileNote);
     if(new Set(orders.map(o=>tsDocKey(o))).size>1)fail(TS_ONE_DOCUMENT);
     const refs=new Set(orders.map(o=>o.ts?.ref));
     if(refs.size!==1||!orders[0].ts){
@@ -2067,6 +2158,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
     }
     const ref=orders[0].ts!.ref;orders=state.orders.filter(o=>activeOrder(o)&&o.ts?.ref===ref);
    }else fail(invalid);
+   for(const o of orders)altLotBlock(o,fileNote);
    const ts=orders[0].ts!;const kind=e.kind===undefined?ts.kind:docKindInput(e.kind);
    const number=normalizeDocNumber(e.number)??fail(DOC_NUMBER_TEXT);
    const day=date(e.date,'Data del documento');
@@ -2077,12 +2169,31 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
    // Ordini dello stesso documento già partiti con questo riferimento: il loro documento è questo, non un doppione.
    const holders=new Set(orders.map(o=>o.id));const departed=new Set(orders.flatMap(o=>o.ts!.orders??[]).filter(id=>!holders.has(id)));
    const previous=ts.number&&ts.date?{kind:ts.kind,number:ts.number,date:ts.date}:undefined;
+   // Collaudo 8: di un ordine già partito con questo documento conta solo l'uscita partita con questo passaggio; le sue altre
+   // uscite sono documenti diversi (B parte col DDT 10 di A+B, poi col suo DDT 11: A non prende l'11, nemmeno dopo aver
+   // cambiato numero: giro 2). L'uscita la dice ts.departed; per i passaggi salvati prima, quella con il numero che il
+   // documento ha adesso. Mai tutte le uscite: un ordine dello stesso passaggio annullato o partito con altri documenti
+   // non presta i suoi numeri (giro 2).
+   const sameDoc=(d:OrderDocument)=>Boolean(previous&&d.doc?.number===previous.number&&docSeriesKey(d.doc.kind,d.doc.date)===docSeriesKey(previous.kind,previous.date));
+   const linked=new Set(orders.flatMap(o=>o.ts!.departed??[]));
+   const departedDocs=new Set(state.orders.filter(o=>departed.has(o.id)).flatMap(o=>{const mine=o.documents.filter(d=>linked.has(`${o.id}|${d.n}`));return mine.length?mine:o.documents.filter(sameDoc);}));
    const confirm=Boolean(previous&&previous.number===number&&docSeriesKey(previous.kind,previous.date)===docSeriesKey(kind,day));
-   checkDocNumber(state,kind,day,number,{skipOrders:departed,skipRef:ts.ref,skipIndex:confirm});
+   // S1 (revisione del reparto, 14/12): numero solo fra i numeri usati, preso con «Sì, … è di questo ordine: usalo qui».
+   const reused=checkDocNumber(state,kind,day,number,{skipDocs:departedDocs,skipRef:ts.ref,skipIndex:confirm,reuse:e.reuse===true,offerReuse:true});
    for(const o of orders)o.ts={...o.ts!,kind,number,date:day,issuedAt:now,source:action.source,sig:orderTsSig(o)};
    addDocIndex(state,kind,day,number,today);
-   const replaced=previous&&!confirm?` · sostituisce ${docReference(previous)}, che resta fra i numeri usati`:'';
-   lines.push(`Documento emesso in TeamSystem: ${docReference({kind,number,date:day})} per ${orders[0].customer} (ordini ${orders.map(o=>shortOrderId(o.id)).join(', ')}) · ${action.source==='xml'?'dal file di TeamSystem':'scritto a mano'}${confirm?' · confermato dopo la correzione':''}${replaced}.`);
+   if(reused)dropDocWhere(state,docSeriesKey(kind,day),number);
+   // Il numero sostituito torna libero solo se chi scrive conferma «il numero di prima non è di questo ordine» (era sbagliato o è di un'altra uscita)
+   // (1280 invece di 128; osservatore 14/12) e nessun altro documento lo usa. Altrimenti era un documento vero e resta fra
+   // i numeri usati, così il doppione è rifiutato (collaudo finale 14/12).
+   const wrong=Boolean(previous&&!confirm&&e.wrongPrevious===true);
+   if(wrong){dropDocIndex(state,previous!.kind,previous!.date,previous!.number);markNotOurs(state,orders.map(o=>o.id),previous!);}
+   else if(previous&&!confirm&&!docHeld(state,docSeriesKey(previous.kind,previous.date),previous.number))setDocWhere(state,previous.kind,previous.date,previous.number,`era di ${orders[0].customer} (ordine ${shortOrderId(orders[0].id)}), ${previous.kind==='DDT'?'sostituito':'sostituita'} ${onDay(today)} con «${docReference({kind,number,date:day})}»`);
+   // Collaudo 8: con la casella, se il numero di prima è ancora su un'uscita già partita lo storico non dice «torna libero».
+   const kept=wrong&&docHeld(state,docSeriesKey(previous!.kind,previous!.date),previous!.number);
+   const replaced=previous&&!confirm?` · sostituisce ${docReference(previous)}, ${wrong?(kept?'ancora su un’altra uscita già partita: resta fra i numeri usati':'non è di questo ordine: torna libero'):'che resta fra i numeri usati'}`:'';
+   const reuseText=reused?` · ${docReference({kind,number,date:day})} era fra i numeri già usati (${reused}): confermato che è di questo ordine`:'';
+   lines.push(`Documento emesso in TeamSystem: ${docReference({kind,number,date:day})} per ${orders[0].customer} (ordini ${orders.map(o=>shortOrderId(o.id)).join(', ')}) · ${action.source==='xml'?'dal file di TeamSystem':'scritto a mano'}${confirm?' · confermato dopo la correzione':''}${replaced}${reuseText}.`);
   }
   detail=lines.join(' ');break;
  }
@@ -2101,8 +2212,10 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
    if(ts.number&&ts.date)dropDocIndex(state,ts.kind,ts.date,ts.number);
    const w=docWords(ts.kind);
    // Giro 2 (punto 6): il documento emesso resta in TeamSystem: voce che resta finché l'amministrazione non la chiude.
-   if(ts.number&&ts.date)addFix('annullato',`Passaggio a TeamSystem annullato dopo l’emissione: annulla ${w.il} ${tsDocName(ts)} in TeamSystem.`,group[0]);
-   lines.push(`Passaggio a TeamSystem annullato per ${group[0].customer} (rif. ${ref}).${ts.number?` ${w.Il} ${tsDocName(ts)} resta in TeamSystem: annull${w.lo} lì.`:''}`);
+   // Collaudo 8, giro 3: tutti gli ordini del passaggio perdono il documento; la voce va sull'ordine scelto e il testo (anche
+   // per un documento unico già partito con un altro ordine) lo calcola annulledText.
+   const view=noteAnnulled('passaggio',group.find(o=>(ids as string[]).includes(o.id))??group[0],group,ts);
+   lines.push(`Passaggio a TeamSystem annullato per ${group[0].customer} (rif. ${ref}).${ts.number?(view&&view.case!=='annulla'?` Voce in «Da correggere in TeamSystem»: ${view.body}`:` ${w.Il} ${tsDocName(ts)} resta in TeamSystem: annull${w.lo} lì.`):''}`);
   }
   detail=`${lines.join(' ')}${reason?` Motivo: ${reason}.`:''}`;break;
  }
@@ -2168,6 +2281,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const order=orderById(action.orderId);const n=action.n;
   const exit=exitDocuments(order,n);if(!exit.length)fail(`Uscita ${String(n)} non trovata in questo ordine.`);
   const raw=(action.doc??{}) as {kind?:unknown;number?:unknown;date?:unknown};
+  if((action.wrongPrevious!==undefined&&typeof action.wrongPrevious!=='boolean')||(action.reuse!==undefined&&typeof action.reuse!=='boolean'))fail('Correzione del documento non valida.');
   const kind=docKindInput(raw.kind);
   if(raw.number===undefined||raw.number===null||String(raw.number).trim()==='')fail('Scrivi il numero che ti ha dato TeamSystem.');
   const number=normalizeDocNumber(raw.number)??fail(DOC_NUMBER_TEXT);
@@ -2175,20 +2289,38 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const reason=text(action.reason,'Motivo della correzione',300);const responsible=text(action.responsible,'Responsabile',100);
   const doc={kind,number,date:day};const reference=docReference(doc);const old=exit[0].reference;
   if(old===reference)fail('Il documento è già questo: niente da correggere.');
-  checkDocNumber(state,kind,day,number,{skipDocs:new Set(exit)});
   const oldDoc=exit.find(d=>d.doc)?.doc;
+  // Collaudo 8, documento unico: le altre uscite e i passaggi dello stesso documento si correggono insieme, una volta sola.
+  const {exits:otherExits,pending:otherTs}=sameDocumentExits(state,order,n);
+  // Collaudo 7 (14/12): un numero tolto da un'altra uscita senza casella (numeri scambiati) si riprende con la stessa
+  // conferma di ts.issue, «Sì, … è di questo ordine: usalo qui» (reuse), come promette l'aiuto della casella.
+  // Collaudo 8: un numero ancora su un'altra uscita non si prende; il rifiuto dice la strada del numero di appoggio.
+  const reused=checkDocNumber(state,kind,day,number,{skipDocs:new Set([...exit,...otherExits.map(x=>x.d)]),...(otherTs.length?{skipRef:otherTs[0].ts!.ref}:{}),reuse:action.reuse===true,offerReuse:true,exitHint:'Controlla il numero su TeamSystem. Se i numeri di due uscite sono scambiati, metti prima qui un numero di appoggio che in TeamSystem non c’è, spuntando «Il numero di prima non è di questa uscita»; poi correggi l’altra uscita e infine torna qui con il numero giusto, spuntando di nuovo la casella: così il numero di appoggio torna libero.'});
+  if(reused)dropDocWhere(state,docSeriesKey(kind,day),number);
   for(const d of exit){d.reference=reference;d.doc={...doc,...(d.doc?.shared?{shared:true as const}:{})};}
   if(order.documentRef===old)order.documentRef=reference;
-  if(oldDoc?.number)dropDocIndex(state,oldDoc.kind,oldDoc.date,oldDoc.number);
+  for(const {o,d} of otherExits){const was=d.reference;d.reference=reference;d.doc={...doc,...(d.doc?.shared?{shared:true as const}:{})};if(o.documentRef===was)o.documentRef=reference;}
+  for(const o of otherTs)o.ts={...o.ts!,kind,number,date:day};
+  const alsoFor=[...new Set([...otherExits.map(({o,d})=>`${o.customer} (ordine ${shortOrderId(o.id)}, uscita ${d.n})`),...otherTs.map(o=>`${o.customer} (ordine ${shortOrderId(o.id)}, non ancora partito)`)])];
+  // Come ts.issue (collaudo 3, 14/12): il numero di prima torna libero solo con «Il numero di prima non è di questo ordine»;
+  // senza, resta fra i numeri usati e docWhere dice dov'era (revisione del reparto, S1).
+  const before=oldDoc?.number?{kind:oldDoc.kind,number:oldDoc.number,date:oldDoc.date}:undefined;
+  const replaced=docReplaces(before,kind,number,day);const wrong=replaced&&action.wrongPrevious===true;
+  if(wrong){dropDocIndex(state,before!.kind,before!.date,before!.number);markNotOurs(state,[order.id,...otherExits.map(x=>x.o.id),...otherTs.map(o=>o.id)],before!);}
+  // S1 (revisione del reparto, 14/12): il numero che resta fra i numeri usati sa dov'era, per il messaggio e la conferma.
+  else if(replaced&&!docHeld(state,docSeriesKey(before!.kind,before!.date),before!.number))setDocWhere(state,before!.kind,before!.date,before!.number,`era sull’uscita ${n} di ${order.customer}, corretta ${onDay(today)} in «${reference}»`);
+  const kept=wrong&&docHeld(state,docSeriesKey(before!.kind,before!.date),before!.number);
   addDocIndex(state,kind,day,number,today);
-  if(state.docsPending){state.docsPending=state.docsPending.filter(p=>!(p.orderId===order.id&&p.n===n));if(!state.docsPending.length)delete state.docsPending;}
-  detail=`Ordine ${order.customer}, uscita ${n}: documento corretto da «${old}» a «${reference}». Motivo: ${reason}. Responsabile: ${responsible}. Pedane, EPAL e mezzo invariati.`;break;
+  const fixed=new Set([`${order.id}|${n}`,...otherExits.map(({o,d})=>`${o.id}|${d.n}`)]);
+  if(state.docsPending){state.docsPending=state.docsPending.filter(p=>!fixed.has(`${p.orderId}|${p.n}`));if(!state.docsPending.length)delete state.docsPending;}
+  detail=`Ordine ${order.customer}, uscita ${n}: documento corretto da «${old}» a «${reference}»${replaced?`; «${docReference(before!)}» ${wrong?(kept?'è ancora su un’altra uscita: resta fra i numeri usati':'non è di questa uscita: torna libero'):'resta fra i numeri usati'}`:''}${alsoFor.length?`; stesso documento corretto anche per ${alsoFor.join(', ')}`:''}${reused?`; «${reference}» era fra i numeri già usati (${reused}): confermato che è di questa uscita`:''}. Motivo: ${reason}. Responsabile: ${responsible}. Pedane, EPAL e mezzo invariati.`;break;
  }
  case 'order.swapLot':{
   // Lotto preso diverso prima della partenza (anche il laboratorio): cambia pronto e prenotazioni, non la giacenza.
   const order=orderById(action.orderId);
   const p=(order.status==='prepared'?order.prepared:undefined)??fail('Il lotto preso diverso si registra sull’ordine pronto, prima della partenza. Dopo la partenza lo corregge l’amministrazione.');
   if(action.fromLotId===action.toLotId)fail('Scegli un lotto diverso da quello scritto.');
+  if(action.restSame!==undefined&&typeof action.restSame!=='boolean')fail('Lotto preso diverso non valido.');
   const from=lotById(action.fromLotId);const unit=productOf(from).unit;
   const ready=p.lines.find(l=>l.lotId===from.id&&l.quantity>0)??fail(`Il lotto ${from.code} non è nel pronto di questo ordine.`);
   const quantity=number(action.quantity,'Quantità',1);
@@ -2203,10 +2335,29 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   release(to,quantity-Math.max(0,free(to)));
   const fromLine=order.lines.find(l=>l.lotId===from.id)!;fromLine.quantity-=quantity;if(!fromLine.quantity)order.lines=order.lines.filter(l=>l!==fromLine);
   if(mine)mine.quantity+=quantity;else order.lines.push({lotId:to.id,quantity,shipped:0});
-  ready.quantity-=quantity;ready.open-=quantity;if(!ready.open)p.lines=p.lines.filter(l=>l!==ready);
+  // Riga spuntata «ha preso un altro lotto» cambiata solo in parte: il segno resta finché non si dice che il resto è davvero
+  // del lotto scritto (restSame) o non si cambia anche il resto (collaudo 3, 14/12).
+  const wasMarked=ready.altLot===true;
+  ready.quantity-=quantity;ready.open-=quantity;if(!ready.quantity||action.restSame===true)delete ready.altLot;if(!ready.open)p.lines=p.lines.filter(l=>l!==ready);
+  const rest=wasMarked&&ready.quantity>0?(ready.altLot?` Il resto del lotto ${from.code} (${ready.quantity} ${unit}) resta da confermare: registra anche quello.`:` Il resto (${ready.quantity} ${unit}) è davvero del lotto ${from.code}.`):'';
   const toReady=p.lines.find(l=>l.lotId===to.id);if(toReady){toReady.quantity+=quantity;toReady.open+=quantity;}else p.lines.push({lotId:to.id,quantity,open:quantity});
   logOrder(order,from,-quantity);logOrder(order,to,quantity);
-  detail=`Ordine ${order.customer}: lotto preso diverso nel pronto dell’uscita ${p.n}: ${productOf(to).code} lotto ${to.code} × ${quantity} al posto del lotto ${from.code}. Motivo: ${reason}. Giacenza fisica invariata.${order.ts?.number?' Il documento in TeamSystem va corretto: avvisa l’amministrazione.':''}`;break;
+  detail=`Ordine ${order.customer}: lotto preso diverso nel pronto dell’uscita ${p.n}: ${productOf(to).code} lotto ${to.code} × ${quantity} al posto del lotto ${from.code}. Motivo: ${reason}. Giacenza fisica invariata.${order.ts?.number?' Il documento in TeamSystem va corretto: avvisa l’amministrazione.':''}${rest}`;break;
+ }
+ case 'order.keepLot':{
+  // Collaudo 4 (14/12): riga spuntata «ha preso un altro lotto» cambiata solo in parte, senza «gli altri N … sono davvero del
+  // lotto»: «I rimanenti N … sono del lotto X: nessun cambio» toglie il segno senza registrare un lotto mai preso.
+  // Pronto, prenotazioni e giacenza invariati; nello storico con autore e ora. Solo per righe segnate.
+  const order=orderById(action.orderId);
+  const p=(order.status==='prepared'?order.prepared:undefined)??fail('Il lotto rimasto si conferma sull’ordine pronto, prima della partenza.');
+  if(typeof action.lotId!=='string')fail('Lotto rimasto non valido.');
+  const lot=lotById(action.lotId);const unit=productOf(lot).unit;
+  const ready=p.lines.find(l=>l.lotId===lot.id&&l.quantity>0)??fail(`Il lotto ${lot.code} non è nel pronto di questo ordine.`);
+  if(ready.altLot!==true)fail(`La riga del lotto ${lot.code} non è segnata «ha preso un altro lotto»: niente da confermare.`);
+  // Collaudo 5: una riga segnata mai cambiata in questo pronto si registra con «Lotto preso diverso».
+  if(!swapReopened(order,lot.id))fail(`Il lotto ${lot.code} non è ancora cambiato in questo pronto: registra il lotto preso davvero con «Lotto preso diverso». «Nessun cambio» vale solo per i rimanenti di una riga già cambiata in parte.`);
+  delete ready.altLot;
+  detail=`Ordine ${order.customer}: nel pronto dell’uscita ${p.n} i rimanenti ${ready.quantity} ${unit} sono davvero del lotto ${lot.code} (${productOf(lot).code}): nessun cambio. Pronto, prenotazioni e giacenza invariati.`;break;
  }
  case 'order.fixShippedLot':{
   // Lotto partito diverso, dopo la partenza (solo amministrazione): due movimenti 'dispatch', così il richiamo dice il lotto vero.
@@ -2389,6 +2540,8 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
  }
  // D2: dopo ogni operazione che può liberare o portare merce valida, gli ordini in attesa la prendono da soli.
  if(ASSIGN_AFTER.has(action.type)||assignAfterTransfer)assignWaiting();
+ // Collaudo 8, giro 3: dopo ogni azione il testo delle voci «annullato» si ricalcola da chi tiene il numero adesso.
+ refreshAnnulled(state);
  for(const t of fixesDropped)detail+=`\nLista «Da correggere in TeamSystem» piena (${TS_FIXES_MAX} voci): è uscita la voce più vecchia, ancora aperta: «${t}». Controllala in TeamSystem.`;
  // Riassegnato tutto nello stesso evento: nessuna scelta da fare, né nel registro né nello storico.
  for(const n of pendingNotes)if(!orderChoicePending(n.order)){delete n.entry.choicePending;assigned[n.index]=assigned[n.index].replace(' (scelta del cliente da fare)','');}
@@ -2665,6 +2818,15 @@ export function normalizeDocNumber(raw:unknown):string|null{
 }
 /** Serie e anno dei doppioni: 'D|2026' per i DDT, 'F|2026' per le fatture accompagnatorie. */
 export function docSeriesKey(kind:DocKind,day:string):string{return `${kind==='DDT'?'D':'F'}|${day.slice(0,4)}`;}
+/**
+ * Il documento scritto (tipo, numero, data) sostituisce quello salvato? Sì se cambia il numero, il tipo o l'anno: è la
+ * stessa regola di ts.issue (un altro giorno dello stesso anno è una conferma). Data vuota: contano numero e tipo. Serve per
+ * mostrare «Il numero di prima non è di questo ordine» anche quando cambia solo il tipo (collaudo 3, 14/12).
+ */
+export function docReplaces(previous:{kind:DocKind;number:string;date:string}|undefined,kind:DocKind,number:string,day:string):boolean{
+ const num=normalizeDocNumber(number);if(!previous||!num)return false;
+ return num!==previous.number||(Boolean(day)&&docSeriesKey(kind,day)!==docSeriesKey(previous.kind,previous.date))||(!day&&kind!==previous.kind);
+}
 /** «DDT 128 del 11/12/2026», «Fattura accompagnatoria 45 del 11/12/2026». */
 export function docReference(doc:{kind:DocKind;number:string;date:string}):string{return `${DOC_KIND_NAMES[doc.kind]} ${doc.number} del ${doc.date.split('-').reverse().join('/')}`;}
 /** Riferimento unico di un'uscita senza numero: «DDT da numerare · ordine 90B910BE · uscita 2». */
@@ -2728,6 +2890,11 @@ function checkCarichiData(state:State):void{
   if(!obj(state.docIndex))bad('numeri dei documenti');
   for(const list of Object.values(state.docIndex as Record<string,unknown>))if(!Array.isArray(list)||!list.every(str))bad('numeri dei documenti');
  }
+ if(state.docWhere!==undefined){
+  // Collaudo 8, giro 2: chiave «D|2026|128» (serie, anno e numero), come la scrive setDocWhere.
+  if(!obj(state.docWhere)||Object.keys(state.docWhere).length>DOC_WHERE_MAX||!Object.keys(state.docWhere).every(k=>/^[DF]\|\d{4}\|[^|]{1,20}$/.test(k)))bad('numeri dei documenti');
+  for(const v of Object.values(state.docWhere as Record<string,unknown>))if(typeof v!=='string'||v.length>400)bad('numeri dei documenti');
+ }
  if(state.docsPending!==undefined){
   if(!Array.isArray(state.docsPending))bad('documenti da numerare');
   for(const d of state.docsPending as unknown[])if(!obj(d)||!str(d.orderId)||!int(d.n,1)||!str(d.at)||!str(d.customer)||!kind(d.kind))bad('documenti da numerare');
@@ -2740,7 +2907,16 @@ function checkCarichiData(state:State):void{
  }
  if(state.tsFixes!==undefined){
   if(!Array.isArray(state.tsFixes))bad('da correggere in TeamSystem');
-  for(const f of state.tsFixes as unknown[])if(!obj(f)||!str(f.id)||!str(f.at)||!str(f.kind)||!str(f.text)||!optStr(f.customer)||!optStr(f.orderId)||!optStr(f.doc))bad('da correggere in TeamSystem');
+  // Collaudo 8, giro 2: solo i tipi di voce che il gestionale conosce (il Record obbliga ad aggiungere qui un tipo nuovo).
+  const kinds:Record<TsFixKind,true>={annullato:true,spostato:true,'partito-diverso':true,reso:true,'non-riuscita':true};
+  // Collaudo 8, giro 3: il fatto della voce «annullato», facoltativo (main lo ignora).
+  // Collaudo 9, giro 1: data vera, numero come lo scrive normalizeDocNumber, chiave del documento non vuota (nessun tetto:
+  // cliente e indirizzo di un ordine non ne hanno), ordini senza doppioni, nessuna chiave in più, solo sulle voci «annullato».
+  const strs=(v:unknown,min:number)=>Array.isArray(v)&&v.length>=min&&v.length<=ANNULLED_ORDERS_MAX&&new Set(v).size===v.length&&v.every(x=>str(x)&&x.length>0&&x.length<=80);
+  const realDay=(v:unknown)=>{if(!str(v)||!/^\d{4}-\d{2}-\d{2}$/.test(v))return false;const [y,m,d]=v.split('-').map(Number);const t=new Date(Date.UTC(y,m-1,d));return t.getUTCFullYear()===y&&t.getUTCMonth()===m-1&&t.getUTCDate()===d;};
+  const annKeys=new Set(['kind','number','date','doc','orders','how','held','notOurs']);
+  const ann=(a:unknown)=>a===undefined||(obj(a)&&Object.keys(a).every(k=>annKeys.has(k))&&kind(a.kind)&&str(a.number)&&normalizeDocNumber(a.number)===a.number&&realDay(a.date)&&str(a.doc)&&a.doc.length>0&&strs(a.orders,1)&&(a.how==='pronto'||a.how==='passaggio'||a.how==='tutto')&&(a.held===undefined||strs(a.held,0))&&(a.notOurs===undefined||a.notOurs===true));
+  for(const f of state.tsFixes as unknown[])if(!obj(f)||!str(f.id)||!str(f.at)||!str(f.kind)||!Object.hasOwn(kinds,f.kind as string)||!str(f.text)||!optStr(f.customer)||!optStr(f.orderId)||!optStr(f.doc)||!ann(f.ann)||(f.ann!==undefined&&f.kind!=='annullato'))bad('da correggere in TeamSystem');
  }
  if(state.carichi!==undefined){
   const c=state.carichi as unknown;
@@ -2764,7 +2940,7 @@ function checkCarichiData(state:State):void{
   }
   if(o.createdAt!==undefined&&!str(o.createdAt))bad('data di arrivo di un ordine');
   // Documento in TeamSystem (regole dei carichi, 11/12/2026): solo la forma.
-  if(o.ts!==undefined){const t=o.ts;if(!obj(t)||!int(t.n,1)||!str(t.ref)||!kind(t.kind)||![t.sentAt,t.number,t.date,t.issuedAt,t.sig].every(optStr)||(t.source!==undefined&&t.source!=='xml'&&t.source!=='mano')||(t.orders!==undefined&&(!Array.isArray(t.orders)||!t.orders.every(str))))bad('documento in TeamSystem di un ordine');}
+  if(o.ts!==undefined){const t=o.ts;if(!obj(t)||!int(t.n,1)||!str(t.ref)||!kind(t.kind)||![t.sentAt,t.number,t.date,t.issuedAt,t.sig].every(optStr)||(t.source!==undefined&&t.source!=='xml'&&t.source!=='mano')||(t.orders!==undefined&&(!Array.isArray(t.orders)||!t.orders.every(str)))||(t.departed!==undefined&&(!Array.isArray(t.departed)||!t.departed.every(str))))bad('documento in TeamSystem di un ordine');}
   if(o.plan!==undefined){
    const p=o.plan;
    if(!obj(p)||!str(p.day)||!str(p.at)||!optStr(p.vehicleId)||!optInt(p.stop,1))bad('piano di carico di un ordine');
@@ -2862,23 +3038,189 @@ function tsAssign(state:State,orders:Order[],kind:DocKind,sentAt?:string):{ref:s
  }
  return {ref,ids,dropped};
 }
+/** Il numero lo usa un documento caldo (registrazione di un'uscita o order.ts con il numero)? */
+function docHeld(state:Pick<State,'orders'>,key:string,number:string):boolean{
+ return state.orders.some(o=>o.documents.some(d=>d.doc?.number===number&&docSeriesKey(d.doc.kind,d.doc.date)===key)||(o.ts?.number===number&&Boolean(o.ts.date)&&docSeriesKey(o.ts.kind,o.ts.date!)===key));
+}
+const ANNULLED_HOW={pronto:'Pronto annullato dopo l’emissione',passaggio:'Passaggio a TeamSystem annullato dopo l’emissione',tutto:'Ordine annullato dopo l’emissione'} as const;
+/** Caso del testo di una voce «annullato»: annulla, vale ancora, pronto annullato (fermo), numero riusato da un altro cliente, controlla (F2: non era nostro). */
+export type AnnulledCase='annulla'|'vale'|'fermo'|'riusato'|'controlla';
+/**
+ * Testo di una voce «annullato» calcolato dallo stato di adesso (collaudo 8, giro 3, principio del capo-squadra): una sola
+ * funzione, pura, richiamata dopo ogni azione (refreshAnnulled in applyAction). Chi tiene il numero oggi:
+ * - un'uscita o un passaggio valido dello stesso documento (anche di un ordine della voce tornato su quel numero): «vale
+ *   ancora per …: non annullarlo», con la merce degli ordini tolti da togliere dal documento;
+ * - solo il passaggio di un ordine della voce con il pronto annullato: «è in TeamSystem per merce non partita»;
+ * - un altro cliente (numero riusato): «controlla che sia intestato a …»; lo stesso cliente su un altro indirizzo (un altro
+ *   documento): «riusato per la consegna a … dello stesso cliente», con gli indirizzi (collaudo 9, giro 1);
+ * - nessuno: «annulla in TeamSystem …»; con `notOurs` (F2) «non era dell’ordine …: controlla di chi è prima di annullarlo».
+ * Chi tiene il numero con un'altra data: «con la data …» (collaudo 9, giro 1).
+ * Il testo nomina sempre il cliente e gli ordini della voce. undefined per una voce senza il fatto (scritta prima) o con un
+ * ordine che aveva un'uscita su quel numero e non è più nello stato (archiviato): lì il testo resta com'era.
+ */
+export function annulledText(state:Pick<State,'orders'>,fix:TsFix):{text:string;body:string;case:AnnulledCase;held:string[]}|undefined{
+ const a=fix.ann;if(!a)return undefined;
+ const series=docSeriesKey(a.kind,a.date);
+ const on=(k:DocKind,num?:string,date?:string)=>num===a.number&&Boolean(date)&&docSeriesKey(k,date!)===series;
+ if(a.held?.some(id=>!state.orders.some(o=>o.id===id)))return undefined;
+ const exits:Order[]=[];const passes:Order[]=[];const dates=new Map<Order,string>();
+ for(const o of state.orders){
+  const d=o.documents.find(x=>x.doc&&on(x.doc.kind,x.doc.number,x.doc.date));
+  if(d){exits.push(o);dates.set(o,d.doc!.date);}
+  else if(activeOrder(o)&&o.ts&&on(o.ts.kind,o.ts.number,o.ts.date)){passes.push(o);dates.set(o,o.ts.date!);}
+ }
+ // Collaudo 9, giro 1: chi tiene il numero con un'altra data lo dice.
+ const dated=(o:Order)=>dates.get(o)!==a.date?`con la data ${dmy(dates.get(o)!)}`:'';
+ const inVoce=(o:Order)=>a.orders.includes(o.id);
+ const same=(o:Order)=>inVoce(o)||tsDocKey(o,false)===a.doc;
+ const valid=[...exits,...passes.filter(o=>!inVoce(o)||o.status==='prepared')].filter(same);
+ const waiting=passes.filter(o=>inVoce(o)&&o.status!=='prepared').map(o=>o.id);
+ const holding=new Set([...exits,...passes].map(o=>o.id));
+ const gone=a.orders.filter(id=>!holding.has(id));
+ const foreign=[...exits,...passes].filter(o=>!same(o));
+ const w=docWords(a.kind);const name=tsDocName(a);const it=a.kind==='DDT'?'lo':'la';const who=fix.customer??'';
+ const ords=(ids:string[])=>`${ids.length===1?'ordine':'ordini'} ${ids.map(shortOrderId).join(', ')}`;
+ const of=(ids:string[])=>`${ids.length===1?'dell’ordine':'degli ordini'} ${ids.map(shortOrderId).join(', ')}`;
+ let body:string;let kase:AnnulledCase;
+ if(valid.length){
+  kase='vale';
+  body=`${w.il} ${name} vale ancora per ${valid.map(o=>`l’ordine ${shortOrderId(o.id)} di ${o.customer} (${[exits.includes(o)?'già partito':'non ancora partito',dated(o)].filter(Boolean).join(', ')})`).join(', ')}: non annullar${it} in TeamSystem.`;
+  if(gone.length)body+=` In TeamSystem togli da quel documento la merce ${of(gone)} di ${who}.`;
+  if(waiting.length)body+=` Se la merce ${of(waiting)} di ${who} non parte più, toglila da quel documento.`;
+  body+=gone.length||waiting.length?' Poi chiudi questa voce.':` Controlla che corrisponda alla merce ${valid.some(o=>exits.includes(o))?'partita':'da far partire'}, poi chiudi questa voce.`;
+ }else if(waiting.length){
+  kase='fermo';
+  body=`${w.il} ${name} è in TeamSystem per merce non partita. Se la merce ${of(waiting)} di ${who} non parte, annull${w.lo} lì; se rifate il pronto uguale, ${gone.length?`togli da quel documento la merce ${of(gone)}, `:''}conferma il numero e chiudi questa voce.`;
+ }else if(foreign.length){
+  kase='riusato';const ddt=a.kind==='DDT';const riusato=ddt?'stato riusato':'stata riusata';
+  // Collaudo 9, giro 1: lo stesso cliente su un altro indirizzo è un altro documento; il nome da solo non li distingue.
+  const place=(o:Order)=>o.delivery==='ritira'?'il ritiro del cliente':`la consegna a «${o.deliveryAddress??o.destination}»`;
+  const date=(o:Order)=>{const d=dated(o);return d?` ${d}`:'';};
+  const own=foreign.filter(o=>o.customer===who);
+  if(own.length){
+   const mine=state.orders.find(inVoce);const there=[...new Set(own.map(place))].join(' e ');
+   body=`${w.il} ${name} era di ${who}${mine?` per ${place(mine)}`:''} (${ords(a.orders)}) ed è ${riusato} per ${own.map(o=>`${place(o)} dello stesso cliente (ordine ${shortOrderId(o.id)})${date(o)}`).join(' e ')}: in TeamSystem controlla che ${w.il} ${w.name} ${a.number} abbia ${there} e non contenga la merce ${of(a.orders)}.`;
+  }else{
+   const ys=[...new Set(foreign.map(o=>o.customer))].join(' e ');
+   const yd=[...new Set(foreign.map(o=>`${o.customer}${date(o)}`))].join(' e ');
+   body=`${w.il} ${name} era di ${who} (${ords(a.orders)}) ed è ${riusato} per ${yd}: in TeamSystem controlla che ${w.il} ${w.name} ${a.number} sia ${ddt?'intestato':'intestata'} a ${ys} e non contenga merce di ${who}.`;
+  }
+ }else if(a.notOurs){kase='controlla';body=`${w.il} ${name} non era ${of(a.orders)} di ${who} (lo ha detto l’amministrazione correggendo il numero): in TeamSystem controlla di chi è prima di annullar${it}.`;}
+ else{kase='annulla';body=`annulla in TeamSystem ${w.il} ${name} di ${who} (${ords(a.orders)}).`;}
+ return {text:`${ANNULLED_HOW[a.how]}: ${body}`,body,case:kase,held:exits.map(o=>o.id)};
+}
+/** Testo di una voce «annullato» scritta da main (da4c386, senza il fatto): «… dopo l’emissione: annulla il DDT 10 del 11/12/2026 in TeamSystem.». */
+const MAIN_ANNULLED=/^(Ordine annullato|Passaggio a TeamSystem annullato) dopo l’emissione: annulla (il DDT|la fattura accompagnatoria) ([0-9]{1,9}(?:\/[A-Z0-9]{1,6})?) del (\d{2})\/(\d{2})\/(\d{4}) in TeamSystem\.$/;
+/**
+ * Fatto di una voce «annullato» scritta da main senza il fatto (collaudo 9, giro 1): documento, numero e data dal testo,
+ * cliente e indirizzo dall'ordine della voce (che deve essere nello stato), ordini = quello della voce. Altrimenti undefined.
+ */
+function mainAnnulledFact(state:Pick<State,'orders'>,f:TsFix):TsAnnulled|undefined{
+ if(f.kind!=='annullato'||f.ann||!f.orderId)return undefined;
+ const m=MAIN_ANNULLED.exec(f.text);const o=m&&state.orders.find(x=>x.id===f.orderId);if(!m||!o)return undefined;
+ return {kind:m[2]==='il DDT'?'DDT':'FA',number:m[3],date:`${m[6]}-${m[5]}-${m[4]}`,doc:tsDocKey(o,false),orders:[o.id],how:m[1]==='Ordine annullato'?'tutto':'passaggio'};
+}
+/**
+ * Ricalcola il testo di ogni voce «annullato» con il fatto (dopo ogni azione, collaudo 8, giro 3). Una voce scritta da main
+ * (senza il fatto) resta com'era finché nessuno tiene il suo numero; quando un'uscita o un passaggio lo prende, la voce
+ * riceve il fatto e da lì il testo lo calcola annulledText (collaudo 9, giro 1: non chiede più di annullare un numero usato).
+ */
+function refreshAnnulled(state:State):void{
+ for(const f of state.tsFixes??[]){
+  if(!f.ann){
+   const ann=mainAnnulledFact(state,f);const v=ann&&annulledText(state,{...f,ann});
+   if(!ann||!v||v.case==='annulla')continue;
+   f.ann=ann;
+  }
+  // F2: il numero dichiarato non nostro è tornato a un ordine della voce (registrato di nuovo, «usalo qui»): casi normali.
+  if(f.ann?.notOurs&&annulledHeldByVoice(state,f.ann))delete f.ann.notOurs;
+  const v=annulledText(state,f);if(!v||!f.ann)continue;
+  f.text=v.text;if(v.held.length)f.ann.held=v.held;else delete f.ann.held;
+ }
+}
+/** Un ordine della voce tiene il numero (un'uscita o il passaggio di un ordine attivo), come lo conta annulledText. */
+function annulledHeldByVoice(state:Pick<State,'orders'>,a:TsAnnulled):boolean{
+ const series=docSeriesKey(a.kind,a.date);const on=(k:DocKind,num?:string,day?:string)=>num===a.number&&Boolean(day)&&docSeriesKey(k,day!)===series;
+ return state.orders.some(o=>a.orders.includes(o.id)&&(o.documents.some(d=>d.doc&&on(d.doc.kind,d.doc.number,d.doc.date))||(activeOrder(o)&&Boolean(o.ts)&&on(o.ts!.kind,o.ts!.number,o.ts!.date))));
+}
+/**
+ * F2 (revisione del reparto sulla testa a43d4ec): l'amministrazione ha detto, con la casella, che il numero `prev` non è degli
+ * ordini `ids`. Le voci «annullato» con il fatto su proprio quel numero (tipo, anno) e con uno di quegli ordini ricevono il
+ * segno notOurs; le voci di altri ordini, anche dello stesso cliente, no.
+ */
+function markNotOurs(state:State,ids:string[],prev:{kind:DocKind;number:string;date:string}):void{
+ const series=docSeriesKey(prev.kind,prev.date);
+ for(const f of state.tsFixes??[])if(f.kind==='annullato'&&f.ann&&f.ann.number===prev.number&&docSeriesKey(f.ann.kind,f.ann.date)===series&&f.ann.orders.some(x=>ids.includes(x)))f.ann.notOurs=true;
+}
+/**
+ * Numero tolto da un documento con una correzione (order.docFix o ts.issue senza «non è di questo ordine») e rimasto solo
+ * fra i numeri usati (revisione del reparto, 14/12/2026, S1): restituisce dove era («era sull’uscita 1 di …»), altrimenti
+ * undefined. Un numero nell'indice senza docWhere è di un ordine archiviato (un documento vero): nessuna conferma.
+ * La usa la pagina per offrire «Sì, … usalo qui».
+ */
+export function docUsedOnlyInIndex(state:Pick<State,'orders'|'docIndex'|'docWhere'>,kind:DocKind,day:string,number:string):string|undefined{
+ const num=normalizeDocNumber(number);if(!num||!day)return undefined;
+ const key=docSeriesKey(kind,day);
+ if(!state.docIndex?.[key]?.includes(num)||docHeld(state,key,num))return undefined;
+ return state.docWhere?.[`${key}|${num}`];
+}
+/**
+ * Documento unico (collaudo 8): le uscite di altri ordini dello stesso cliente e indirizzo (anche con un rif. ordine del
+ * cliente diverso, scritto dopo: giro 2) con lo stesso tipo, anno e numero dell'uscita n,
+ * e i passaggi non ancora partiti con quel numero, sono lo stesso documento (i doppioni sono bloccati). «Correggi documento»
+ * li corregge insieme; la pagina li elenca.
+ */
+export function sameDocumentExits(state:Pick<State,'orders'>,order:Order,n:number):{exits:{o:Order;d:OrderDocument}[];pending:Order[]}{
+ const doc=exitDocuments(order,n).find(d=>d.doc)?.doc;
+ if(!doc?.number)return {exits:[],pending:[]};
+ const key=docSeriesKey(doc.kind,doc.date);
+ const same=(k:DocKind,num?:string,date?:string)=>Boolean(num===doc.number&&date&&docSeriesKey(k,date)===key);
+ // Giro 2: cliente e indirizzo, senza il rif. ordine del cliente, che si può scrivere anche dopo la partenza su un ordine solo.
+ const others=state.orders.filter(o=>o.id!==order.id&&tsDocKey(o,false)===tsDocKey(order,false));
+ return {exits:others.flatMap(o=>o.documents.filter(d=>d.doc&&same(d.doc.kind,d.doc.number,d.doc.date)).map(d=>({o,d}))),pending:others.filter(o=>activeOrder(o)&&o.ts&&same(o.ts.kind,o.ts.number,o.ts.date))};
+}
+/** «Sì, il DDT 128 è di questo ordine: usalo qui» (S1): la conferma, uguale nel messaggio del server e sul pulsante. */
+export function docReuseText(kind:DocKind,number:string):string{const w=docWords(kind);return `Sì, ${w.il} ${w.name} ${number} è di questo ordine: us${w.lo} qui`;}
+/** «il 14/12/2026», «l’11/12/2026»: l'articolo davanti alla data. */
+const onDay=(day:string)=>`${['01','08','11'].includes(day.slice(8,10))?'l’':'il '}${dmy(day)}`;
+/** Dove resta un numero sostituito senza «non è di questo ordine» (S1): per il messaggio di rifiuto. Le più vecchie escono. */
+function setDocWhere(state:State,kind:DocKind,day:string,number:string,text:string):void{
+ const where={...(state.docWhere??{})};const k=`${docSeriesKey(kind,day)}|${number}`;delete where[k];where[k]=text;
+ const keys=Object.keys(where);for(const old of keys.slice(0,Math.max(0,keys.length-DOC_WHERE_MAX)))delete where[old];
+ state.docWhere=where;
+}
+function dropDocWhere(state:State,key:string,number:string):void{
+ if(!state.docWhere?.[`${key}|${number}`])return;
+ const where={...state.docWhere};delete where[`${key}|${number}`];
+ if(Object.keys(where).length)state.docWhere=where;else delete state.docWhere;
+}
 /**
  * Doppioni (serie + anno + numero): ordini caldi (documenti e order.ts con un altro riferimento) e indice docIndex,
- * mai l'archivio. skipOrders/skipDocs: registrazioni dello stesso documento, che non sono doppioni.
+ * mai l'archivio. skipDocs/skipRef: registrazioni dello stesso documento, che non sono doppioni. exitHint: aggiunto al rifiuto
+ * quando il numero è su un'uscita partita (Correggi documento, numeri scambiati: collaudo 8).
+ * Numero solo nell'indice (nessun documento caldo lo usa, S1 del 14/12): se una correzione l'ha tolto (docWhere) il rifiuto
+ * dice dove era e, con reuse (la conferma «Sì, … è di questo ordine: usalo qui», ts.issue e order.docFix), passa: la funzione
+ * restituisce dove era, per lo storico. Senza docWhere è di un ordine archiviato o di una sostituzione di prima: rifiutato
+ * sempre, come prima (la protezione resta per i numeri usati davvero da un documento).
  */
-function checkDocNumber(state:State,kind:DocKind,day:string,number:string,opts:{skipOrders?:Set<string>;skipDocs?:Set<OrderDocument>;skipRef?:string;skipIndex?:boolean}):void{
+function checkDocNumber(state:State,kind:DocKind,day:string,number:string,opts:{skipDocs?:Set<OrderDocument>;skipRef?:string;exitHint?:string;skipIndex?:boolean;reuse?:boolean;offerReuse?:boolean}):string|undefined{
  const key=docSeriesKey(kind,day);const w=docWords(kind);const label=`${w.Il} ${w.name} ${number} del ${day.slice(0,4)}`;
- const hot=(o:Order,when:string)=>fail(`${label} è già ${w.registrato}: ${o.customer}, ordine ${shortOrderId(o.id)}, ${dmy(when)}. Controlla il numero su TeamSystem.`);
+ const hot=(o:Order,when:string,hint='Controlla il numero su TeamSystem.')=>fail(`${label} è già ${w.registrato}: ${o.customer}, ordine ${shortOrderId(o.id)}, ${dmy(when)}. ${hint}`);
  let ours=false;
  for(const o of state.orders){
   for(const d of o.documents){
    if(d.doc?.number!==number||docSeriesKey(d.doc.kind,d.doc.date)!==key)continue;
-   if(opts.skipOrders?.has(o.id)||opts.skipDocs?.has(d)){ours=true;continue;}
-   hot(o,d.doc.date);
+   if(opts.skipDocs?.has(d)){ours=true;continue;}
+   hot(o,d.doc.date,opts.exitHint);
   }
   if(o.ts?.number===number&&o.ts.date&&docSeriesKey(o.ts.kind,o.ts.date)===key&&o.ts.ref!==opts.skipRef)hot(o,o.ts.date);
  }
- if(!opts.skipIndex&&!ours&&state.docIndex?.[key]?.includes(number))fail(`${label} è già ${w.registrato} su un ordine archiviato. Controlla il numero su TeamSystem.`);
+ if(opts.skipIndex||ours||!state.docIndex?.[key]?.includes(number))return undefined;
+ const where=state.docWhere?.[`${key}|${number}`];
+ // Collaudo 8: anche il numero di un ordine annullato dopo l'emissione resta qui senza traccia (il documento è in TeamSystem).
+ if(!where)fail(`${label} è già ${w.registrato}: non è su nessun ordine aperto o chiuso da poco, quindi è di un ordine annullato, di un ordine archiviato o di un documento sostituito prima. Controlla il numero su TeamSystem.`);
+ if(opts.reuse)return where;
+ fail(`${label} è fra i numeri già usati: ${where}. Nessun documento del gestionale lo usa adesso.${opts.offerReuse?` Se è davvero di questo ordine, conferma «${docReuseText(kind,number)}».`:' Controlla il numero su TeamSystem.'}`);
 }
 /** Numero nell'indice dei doppioni (aggiunta idempotente); le chiavi più vecchie dell'anno scorso si tolgono. */
 function addDocIndex(state:State,kind:DocKind,day:string,number:string,today:string):void{
@@ -2886,11 +3228,13 @@ function addDocIndex(state:State,kind:DocKind,day:string,number:string,today:str
  if(!list.includes(number))list.push(number);
  const oldest=Number(today.slice(0,4))-1;
  for(const k of Object.keys(index))if(Number(k.split('|')[1])<oldest)delete index[k];
+ if(state.docWhere){const where={...state.docWhere};for(const k of Object.keys(where))if(Number(k.split('|')[1])<oldest)delete where[k];if(Object.keys(where).length)state.docWhere=where;else delete state.docWhere;}
 }
 /** Toglie un numero dall'indice se nessun documento caldo e nessun order.ts lo usa più (correzione di un errore di battitura). */
 function dropDocIndex(state:State,kind:DocKind,day:string,number:string):void{
  const key=docSeriesKey(kind,day);
- if(state.orders.some(o=>o.documents.some(d=>d.doc?.number===number&&docSeriesKey(d.doc.kind,d.doc.date)===key)||(o.ts?.number===number&&Boolean(o.ts.date)&&docSeriesKey(o.ts.kind,o.ts.date!)===key)))return;
+ if(docHeld(state,key,number))return;
+ dropDocWhere(state,key,number);
  const list=state.docIndex?.[key];if(!list)return;
  const next=list.filter(x=>x!==number);if(next.length)state.docIndex![key]=next;else delete state.docIndex![key];
 }
