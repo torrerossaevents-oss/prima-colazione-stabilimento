@@ -1,6 +1,6 @@
 /**
  * Pedane P2 (15/12/2026): nascita automatica a fine produzione (architetto.md v3.1, passo 1; giudice.md:77 e :85).
- * Prove: tests/pallets-birth.test.ts (C2, nessun doppione, correzioni, proprietà 3 su 300 chiusure a caso).
+ * Prove: tests/pallets-birth.test.ts (C2, nessun doppione, correzioni, R1 chiusa a spento, proprietà 3 su 300 chiusure a caso).
  *
  * Regole:
  * - interruttore spento (o mai acceso) = niente: lo stato non cambia;
@@ -13,7 +13,9 @@
  *   In più: si riempie l'ultima pedana resto se è ancora senza posto o in cella, poi nascono pedane nuove. In meno: si
  *   toglie dalle pedane della lavorazione senza posto o in cella, dalla più nuova; una pedana che arriva a 0 si chiude
  *   (z). Le pedane in uscita, partite o chiuse non si toccano; se non basta, la differenza resta per «Pedane da
- *   sistemare» (P7);
+ *   sistemare» (P7). Una lavorazione che aveva già merce caricata ma nessuna pedana (chiusa a interruttore spento)
+ *   non fa nascere niente, né in più né in meno: i cartoni vanno sulla pedana senza codice che c'è già. Se invece
+ *   prima della correzione non aveva merce (chiusa a 0 cartoni), la merce entra adesso e le pedane nascono;
  * - mai Lot.quantity: la giacenza la cambia solo l'azione di produzione (loadInto in domain.ts), qui mai;
  * - mai un blocco: birthSync non fallisce, l'azione di produzione resta com'è.
  */
@@ -84,6 +86,8 @@ export function birthSync(state: State, action: Action, ctx: Context): void {
   // Correzione: solo quella appena scritta da questa azione, e solo la parte entrata o uscita dal lotto.
   const fix = session.corrections?.[session.corrections.length - 1];
   if (!fix || fix.at !== now || !fix.stockDelta) return;
+  // Chiusa con merce ma senza pedane = chiusa a interruttore spento: le sue correzioni restano come oggi (collaudo P2, R1).
+  if (!mine.length && (session.loadedQuantity ?? 0) - fix.stockDelta >= session.unitsPerBox) return;
   let delta = Math.trunc(fix.stockDelta / session.unitsPerBox);
   const fixable = mine.filter(p => FIXABLE.has(p.s) && p.r.length === 1 && p.r[0][0] === lotId);
   if (delta > 0) {

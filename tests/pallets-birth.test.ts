@@ -121,6 +121,27 @@ test('correzione della produzione: la pedana resto si aggiorna, mai una pedana i
   assert.deepEqual(sizes(born(adjust(zero, 60))), [54, 6]);
 });
 
+test('lavorazione chiusa a interruttore spento: acceso dopo, una correzione non fa nascere pedane (collaudo P2, R1)', () => {
+  const adjust = (s: State, delta: number) => act(s, { type: 'production.adjust', sessionId: lastSession(s).id, delta, reason: 'Conta PROVA', responsible: 'Resp PROVA' }, '2026-12-15T10:05:00.000Z');
+  let s = produce(base({ perLayer: 9, layers: 6, on: false }), 130);
+  s = act(s, { type: 'pallet.config', on: true }, '2026-12-15T10:00:00.000Z');
+  // i 10 cartoni in più vanno sulla pedana resto che c’è già in reparto (senza codice): nessun Foglio pedana nuovo
+  const piu = adjust(s, 10);
+  assert.deepEqual(piu.pallets, []);
+  assert.equal(piu.lots.find(l => l.id === lastSession(piu).loadedLotId)!.quantity, 140 * 12, 'la giacenza cambia come oggi');
+  assert.deepEqual(adjust(s, -10).pallets, [], 'in meno: niente, come in più');
+  // chiusa a spento con 0 cartoni: la merce entra adesso, a interruttore acceso, come per una chiusura a 0 cartoni ad acceso
+  let zero = produce(base({ perLayer: 9, layers: 6, on: false }), 0);
+  zero = act(zero, { type: 'pallet.config', on: true }, '2026-12-15T10:00:00.000Z');
+  assert.deepEqual(sizes(born(adjust(zero, 60))), [54, 6]);
+  // chiusa ad acceso con 0 cartoni, merce entrata con una correzione a spento: dopo, acceso, niente pedane (confronto giro 2, passo 356)
+  let mista = produce(base({ perLayer: 9, layers: 6 }), 0);
+  mista = act(mista, { type: 'pallet.config', on: false }, '2026-12-15T09:30:00.000Z');
+  mista = act(mista, { type: 'production.adjust', sessionId: lastSession(mista).id, delta: 40, reason: 'Conta PROVA', responsible: 'Resp PROVA' }, '2026-12-15T09:40:00.000Z');
+  mista = act(mista, { type: 'pallet.config', on: true }, '2026-12-15T10:00:00.000Z');
+  assert.deepEqual(adjust(mista, 60).pallets, []);
+});
+
 test('newPalletCode: P + aammgg + 4 cifre, salta i codici già presenti, mai riusato', () => {
   const s = base();
   s.palletCfg!.seq = 9998;
