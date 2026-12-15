@@ -633,7 +633,7 @@ export type Action =
  /** Prezzo di un articolo dell'ordine cambiato a mano, con motivo (solo amministrazione). */
  | {type:'order.price';orderId:string;productId:string;unit:number;reason:string}
  | {type:'lot.receive';lot:Omit<Lot,'id'|'blocked'>}
- | {type:'lot.block';lotId:string;blocked:number}
+ | {type:'lot.block';lotId:string;blocked:number;unprepare?:string[]}
  | {type:'lot.transfer';lotId:string;quantity:number;area:string;
   /** Giro 4: su un reso è «Metti da parte» (cambia area, resta in quarantena). Senza, un reso non si sposta. */
   keepReturn?:boolean;
@@ -1201,6 +1201,18 @@ function date(value:unknown,name:string,allowEmpty=false):string{
 }
 function array(value:unknown,name:string,max:number):asserts value is unknown[]{if(!Array.isArray(value)||!value.length||value.length>max)fail(`${name}: inserisci da 1 a ${max} righe.`);}
 export function activeOrder(order:Order){return order.status!=='cancelled'&&order.status!=='dispatched';}
+/**
+ * «Annulla pronto e blocca» (decisione di Teo del 15/12/2026): gli ordini pronti con merce non partita del lotto. `stop`
+ * quando uno ha già il documento emesso in TeamSystem: lì non si tocca niente da qui (prima la correzione in TeamSystem).
+ * Prova: tests/block-ready.test.ts.
+ */
+export function blockReadyOrders(state:State,lotId:string):{orders:{id:string;customer:string;quantity:number}[];stop?:string}{
+ const orders=state.orders.filter(o=>o.status==='prepared').map(o=>({id:o.id,customer:o.customer,quantity:o.lines.filter(l=>l.lotId===lotId).reduce((t,l)=>t+Math.max(0,l.quantity-l.shipped),0),ts:o.ts})).filter(x=>x.quantity>0);
+ const emitted=orders.find(o=>o.ts?.number);
+ const list=orders.map(({id,customer,quantity})=>({id,customer,quantity}));
+ if(emitted?.ts)return {orders:list,stop:`L’ordine ${emitted.customer} ha già ${docWords(emitted.ts.kind).il} ${tsDocName(emitted.ts)} ${docWords(emitted.ts.kind).emesso} in TeamSystem: da qui non si tocca. Correggi prima in TeamSystem (annulla o rifai il documento), poi «Annulla pronto» nella scheda dell’ordine e blocca il lotto.`};
+ return {orders:list};
+}
 /**
  * Cartoni rotti non ancora scartati di un ordine (F1, R7 v4, correzioni v4.1 punto 4): del pronto in corso e delle uscite
  * già partite, dalla prima registrazione di ogni uscita (quella che lot.scrap con brokenOf aggiorna). decide = «da decidere».
@@ -1945,6 +1957,19 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   * Merce del lotto che non si può togliere (B5 e collaudo F1): di un ordine pronto, oppure il cartone rotto tenuto per lo
   * scarto con brokenOf (reservationIndex), che nessun rilascio e nessuno spostamento toccano.
   */
+ /** «Annulla pronto» di un ordine (order.unprepare e «Annulla pronto e blocca» di lot.block): stesso testo nello storico. */
+ const unprepareOrder=(order:Order,reason:string,n:number):string=>{
+  // Collaudo F1 (difetti 1 e 2): con un cartone rotto da scartare, anche «da decidere», il pronto non si annulla; prima lo
+  // scarto con brokenOf (la risposta dell'amministrazione), così il cartone non torna merce buona e non va ad altri.
+  const open=preparedBrokenOpen(order);
+  if(open.length)fail(`Nel pronto${action.type==='lot.block'?` dell’ordine ${order.customer}`:''} c’è un cartone rotto con lo scarto da registrare (${brokenList(open)}): registra prima lo scarto, poi annulla il pronto.`);
+  const was=order.prepared;order.status=order.lines.some(l=>l.shipped>0)?'partial':'reserved';delete order.prepared;
+  // Osservatore 14/12: con il documento già emesso resta una voce in «Da correggere», come per «Annulla tutto».
+  // S3 e collaudo 8, giro 3: una voce per documento e numero, testo calcolato da annulledText (noteAnnulled).
+  const view=order.ts?noteAnnulled('pronto',order,[order],order.ts):undefined;
+  const tsNote=!order.ts?.number?'':view&&view.case!=='fermo'?` Voce in «Da correggere in TeamSystem»: ${view.body}`:` ${docWords(order.ts.kind).Il} ${tsDocName(order.ts)} resta ${docWords(order.ts.kind).emesso} in TeamSystem: se la merce non parte, annull${docWords(order.ts.kind).lo} lì.`;
+  return `Ordine ${order.customer}: pronto dell’uscita ${n} annullato. Motivo: ${reason}.${was?.confirm?' Conferma del carico annullata.':''} La merce della pedana torna al suo posto in cella. Giacenza fisica invariata.${tsNote}`;
+ };
  /** Cartoni rotti decisi e non ancora scartati del lotto (contati da reservationIndex). */
  const heldOf=(lot:Lot)=>state.orders.flatMap(o=>openBroken(o)).filter(b=>b.lotId===lot.id&&!b.decide).reduce((t,b)=>t+b.quantity,0);
  const heldFail=(lot:Lot,holders:{o:Order}[],blocking=false):never=>{
@@ -2449,8 +2474,21 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const lot=lotById(action.lotId);const blocked=number(action.blocked,'Quantità bloccata');if(blocked>lot.quantity)fail('La quantità bloccata supera la giacenza del lotto.');
   // Giro 2 e 3: un reso in quarantena resta tutto bloccato; il reso buono torna merce buona con «Sposta», motivo e responsabile.
   if(lot.returnRef&&blocked<lot.blocked)fail('È un reso in quarantena: il blocco non si toglie. Se è buono serve «Esito del reso» (amministrazione), se no «Scarto».');
+  // Decisione di Teo del 15/12/2026 («Annulla pronto e blocca»): una sola azione toglie il pronto agli ordini pronti con il
+  // lotto (come «Annulla pronto», stesso storico) e blocca; tutto o niente. Mai con un documento già emesso (blockReadyOrders).
+  let before='';
+  if(action.unprepare!==undefined){
+   const ids=action.unprepare;if(!Array.isArray(ids)||ids.length>50||ids.some(x=>typeof x!=='string'))fail('Ordini pronti da annullare non validi.');
+   if(blocked<=lot.blocked)fail('«Annulla pronto e blocca» serve per bloccare: scrivi una quantità bloccata più alta di quella di adesso.');
+   const ready=blockReadyOrders(state,lot.id);if(ready.stop)fail(ready.stop);
+   if(!ready.orders.length)fail(`Il lotto ${lot.code} non è più in ordini pronti: chiudi la finestra e blocca di nuovo.`);
+   const want=new Set(ready.orders.map(o=>o.id));
+   if(ids.length!==want.size||ids.some(x=>!want.has(x)))fail(`Gli ordini pronti con il lotto ${lot.code} sono cambiati: chiudi la finestra e riaprila.`);
+   const reason=`blocco del lotto ${lot.code} («Annulla pronto e blocca»)`;
+   before=ready.orders.map(r=>{const o=orderById(r.id);return unprepareOrder(o,reason,o.prepared?.n??nextShipmentNumber(o));}).join('\n')+'\n';
+  }
   // D2b: la merce prenotata che si blocca torna «da produrre» negli ordini non pronti.
-  release(lot,blocked-(lot.quantity-reservedOf(lot)),true);lot.blocked=blocked;detail=`Lotto ${lot.code}: quantità bloccata impostata a ${blocked}.`;break;
+  release(lot,blocked-(lot.quantity-reservedOf(lot)),true);lot.blocked=blocked;detail=`${before}Lotto ${lot.code}: quantità bloccata impostata a ${blocked}.`;break;
  }
  case 'lot.transfer':{
   const lot=lotById(action.lotId);const quantity=number(action.quantity,'Quantità trasferita',1);const areaText=text(action.area,'Area di destinazione',60);
@@ -2877,16 +2915,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
  case 'order.unprepare':{
   const order=orderById(action.orderId);if(order.status!=='prepared')fail('L’ordine non è pronto: non c’è un pronto da annullare.');
   const reason=text(action.reason,'Motivo dell’annullamento del pronto',300);const n=order.prepared?.n??nextShipmentNumber(order);
-  // Collaudo F1 (difetti 1 e 2): con un cartone rotto da scartare, anche «da decidere», il pronto non si annulla; prima lo
-  // scarto con brokenOf (la risposta dell'amministrazione), così il cartone non torna merce buona e non va ad altri.
-  const open=preparedBrokenOpen(order);
-  if(open.length)fail(`Nel pronto c’è un cartone rotto con lo scarto da registrare (${brokenList(open)}): registra prima lo scarto, poi annulla il pronto.`);
-  const was=order.prepared;order.status=order.lines.some(l=>l.shipped>0)?'partial':'reserved';delete order.prepared;
-  // Osservatore 14/12: con il documento già emesso resta una voce in «Da correggere», come per «Annulla tutto».
-  // S3 e collaudo 8, giro 3: una voce per documento e numero, testo calcolato da annulledText (noteAnnulled).
-  const view=order.ts?noteAnnulled('pronto',order,[order],order.ts):undefined;
-  const tsNote=!order.ts?.number?'':view&&view.case!=='fermo'?` Voce in «Da correggere in TeamSystem»: ${view.body}`:` ${docWords(order.ts.kind).Il} ${tsDocName(order.ts)} resta ${docWords(order.ts.kind).emesso} in TeamSystem: se la merce non parte, annull${docWords(order.ts.kind).lo} lì.`;
-  detail=`Ordine ${order.customer}: pronto dell’uscita ${n} annullato. Motivo: ${reason}.${was?.confirm?' Conferma del carico annullata.':''} La merce della pedana torna al suo posto in cella. Giacenza fisica invariata.${tsNote}`;break;
+  detail=unprepareOrder(order,reason,n);break;
  }
  case 'order.palletsFix':{
   // Pedane confermate a versioni (F4): si aggiunge la versione v+1 con il motivo, mai si riscrive. Prima della partenza
@@ -4146,8 +4175,13 @@ function tsDocName(ts:Pick<OrderTs,'kind'|'number'|'date'>):string{return `${doc
 const DOC_NUMBER_TEXT='Numero del documento: scrivi il numero di TeamSystem, per esempio 128 oppure 128/A.';
 /** Correzione giro 1 (osservatore T3): «31/2025» con la data del 2026 finirebbe nella serie sbagliata, in silenzio. */
 function docYearCheck(raw:unknown,day:string):void{
- const m=/\/(\d{4})$/.exec(String(raw??'').trim());
+ // Osservatore, giro 2: il controllo guarda il testo senza spazi («31 / 2025» come «31/2025»), come normalizeDocNumber.
+ const m=/\/(\d{4})$/.exec(String(raw??'').replace(/\s+/g,''));
  if(m&&m[1]!==day.slice(0,4))fail(`«${String(raw).trim()}» ha l’anno ${m[1]}, ma la data del documento è del ${day.slice(0,4)}: controlla numero e data.`);
+ // «31/25» con la data del 2026: due cifre dell'anno prima o dopo sembrano l'anno, non una serie; si rifiuta. «31/26» resta la
+ // serie 26 (com'era): prova «osservatore T3» in tests/pallets-confirm.test.ts.
+ const y=Number(day.slice(0,4));const two=/^\d+\/(\d{2})$/.exec(String(raw??'').replace(/\s+/g,''));
+ if(two&&[y-1,y+1].some(v=>String(v).slice(2)===two[1]))fail(`«${String(raw).trim()}»: «${two[1]}» sembra l’anno 20${two[1]}, ma la data del documento è del ${day.slice(0,4)}: controlla numero e data.`);
 }
 const TS_ONE_DOCUMENT='Un documento è per un solo cliente, un solo indirizzo e un solo rif. ordine del cliente.';
 const TS_MISSING_TEXT='Manca il documento di TeamSystem: prima l’amministrazione lo emette e registra numero e data (scheda dell’ordine › Altro › Documento emesso in TeamSystem, oppure «TeamSystem»).';
