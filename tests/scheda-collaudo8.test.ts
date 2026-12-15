@@ -20,6 +20,8 @@ const issueRef = (s: State, ref: string, number: string, extra: Record<string, u
 const issueIds = (s: State, ids: string[], number: string, extra: Record<string, unknown> = {}) => act(s, { type: 'ts.issue', entries: [{ orderIds: ids, number, date: TODAY, ...extra }], source: 'mano' });
 const exits = (s: State, id: string) => order(s, id).documents.map(d => `${d.n}:${d.doc?.number}`).join(' ');
 const annulled = (s: State) => (s.tsFixes ?? []).filter(f => f.kind === 'annullato');
+/** Ordine nei testi: le prime 8 lettere, maiuscole. */
+const S = (id: string) => id.slice(0, 8).toUpperCase();
 
 /** A e B (stesso cliente) con il documento unico DDT 10; B parte prima con una parte, A resta pronto. */
 function sharedPartial(): { s: State; a: string; b: string; ref: string } {
@@ -151,7 +153,8 @@ test('una voce «annullato» per documento: Annulla pronto e poi Annulla il pass
   s = prepare(s, id); s = issueIds(s, [id], '5');
   s = act(s, { type: 'order.unprepare', orderId: id, reason: 'Rifatto (prova)' });
   s = act(s, { type: 'ts.cancel', orderIds: [id], reason: 'Annullato (prova)' });
-  assert.deepEqual(annulled(s).map(f => f.text), ['Passaggio a TeamSystem annullato dopo l’emissione: annulla la fattura accompagnatoria 5 del 11/12/2026 in TeamSystem.']);
+  // Collaudo 8, giro 3: il testo nomina cliente e ordine (annulledText).
+  assert.deepEqual(annulled(s).map(f => f.text), [`Passaggio a TeamSystem annullato dopo l’emissione: annulla in TeamSystem la fattura accompagnatoria 5 del 11/12/2026 di Forno PROVA Verdi (ordine ${S(id)}).`]);
   check(s);
 });
 
@@ -172,15 +175,18 @@ test('voce «annullato» del pronto: se la merce parte con lo stesso documento n
   s = act(s, { type: 'order.unprepare', orderId: id, reason: 'Rifatto (prova)' });
   s = prepare(s, id);
   s = dispatch(s, id);
-  assert.deepEqual(annulled(s).map(f => f.text), ['La merce è partita l’11/12/2026 con il DDT 140 del 11/12/2026 che questa voce dava da annullare: non annullarlo in TeamSystem. Controlla che corrisponda alla merce partita, poi chiudi questa voce.']);
+  // Collaudo 8, giro 3: testo calcolato da annulledText (il documento vale ancora per l'ordine, già partito).
+  assert.deepEqual(annulled(s).map(f => f.text), [`Pronto annullato dopo l’emissione: il DDT 140 del 11/12/2026 vale ancora per l’ordine ${S(id)} di Market PROVA Bianchi (già partito): non annullarlo in TeamSystem. Controlla che corrisponda alla merce partita, poi chiudi questa voce.`]);
   check(s);
 });
 
 test('Annulla il passaggio di un documento unico già partito con l’altro ordine: non dice di annullarlo', () => {
-  let { s, a } = sharedPartial();
+  let { s, a, b } = sharedPartial();
   s = act(s, { type: 'ts.cancel', orderIds: [a], reason: 'Rifatto (prova)' });
-  assert.deepEqual(annulled(s).map(f => f.text), ['Passaggio a TeamSystem annullato dopo l’emissione: il DDT 10 del 11/12/2026 è già partito con un altro ordine: non annullarlo in TeamSystem, correggilo togliendo questo ordine.']);
-  assert.match(s.audit.at(-1)!.detail, /\. Il DDT 10 del 11\/12\/2026 è già partito con un altro ordine: non annullarlo in TeamSystem, correggilo togliendo questo ordine\. Motivo: Rifatto \(prova\)\.$/);
+  // Collaudo 8, giro 3: testo calcolato da annulledText; nomina l'ordine che resta sul documento e quello da togliere.
+  const body = `il DDT 10 del 11/12/2026 vale ancora per l’ordine ${S(b)} di Market PROVA Bianchi (già partito): non annullarlo in TeamSystem. In TeamSystem togli da quel documento la merce dell’ordine ${S(a)} di Market PROVA Bianchi. Poi chiudi questa voce.`;
+  assert.deepEqual(annulled(s).map(f => f.text), [`Passaggio a TeamSystem annullato dopo l’emissione: ${body}`]);
+  assert.ok(s.audit.at(-1)!.detail.endsWith(`. Voce in «Da correggere in TeamSystem»: ${body} Motivo: Rifatto (prova).`));
   check(s);
 });
 

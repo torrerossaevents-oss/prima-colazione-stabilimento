@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { State } from '../lib/domain.ts';
+import { validateState } from '../lib/domain.ts';
 import { act, base, dispatch, emitted, lastOrder, newOrder, vehicleId } from './helpers/carichi-prova.ts';
 
 type MainDomain = { validateState: (s: State) => void; upgradeState?: (s: State) => State };
@@ -107,9 +108,25 @@ for (const [name, which, skipIt] of [['d1b9739 (prima dei carichi)', () => lib, 
     assert.deepEqual([...new Set(s.tsFixes?.map(f => f.kind))].sort(), ['annullato', 'non-riuscita', 'partito-diverso', 'reso']);
     assert.ok(s.audit.some(a => a.action === 'order.keepLot'), 'nessun cambio nello storico');
     assert.ok(s.orders.some(o => o.ts?.departed?.length === 1), 'passaggio con l’uscita già partita dell’altro ordine');
+    // Collaudo 8, giro 3: la voce «annullato» ha il fatto (ann), facoltativo, che main ignora.
+    assert.ok(s.tsFixes?.some(f => f.kind === 'annullato' && f.ann), 'voce «annullato» con il fatto');
     assert.doesNotThrow(() => readsWith(main, s));
   });
 }
+
+test('andata e ritorno con da4c386: main chiude un\'altra voce, il ramo rilegge e ricalcola la voce «annullato» con lo stesso testo', { skip: skipCarichi }, async () => {
+  const main = await import(pathToFileURL(libCarichi!.domain).href) as MainDomain & { applyAction: (s: State, a: unknown, c: unknown) => State };
+  let s = branchStateScheda();
+  const ctx = { now: '2026-12-11T11:00:00.000Z', id: (() => { let n = 0; return () => `ritorno-g3-${++n}`; })() };
+  const other = s.tsFixes!.find(f => f.kind !== 'annullato')!;
+  let x = structuredClone(s); x = main.upgradeState ? main.upgradeState(x) : x;
+  x = main.applyAction(x, { type: 'ts.fixDone', fixId: other.id, reason: 'Fatto (prova)' }, ctx);
+  main.validateState(x);
+  assert.ok(x.tsFixes?.some(f => f.kind === 'annullato' && f.ann), 'main conserva il fatto della voce');
+  validateState(x);
+  const y = act(x, { type: 'settings.update', settings: { productionArea: 'Cella PROVA' } });
+  assert.deepEqual(y.tsFixes!.filter(f => f.kind === 'annullato').map(f => f.text), x.tsFixes!.filter(f => f.kind === 'annullato').map(f => f.text));
+});
 
 test('lo stesso stato del ramo da4c386 lo legge anche con i resi e le tre aree', { skip: skipCarichi }, async () => {
   const main = await import(pathToFileURL(libCarichi!.domain).href) as MainDomain;

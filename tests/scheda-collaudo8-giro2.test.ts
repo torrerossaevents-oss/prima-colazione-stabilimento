@@ -22,7 +22,13 @@ const customerRef = (s: State, id: string, number: string) => act(s, { type: 'or
 const exits = (s: State, id: string) => order(s, id).documents.map(d => `${d.n}:${d.doc?.number}`).join(' ');
 const annulled = (s: State) => (s.tsFixes ?? []).filter(f => f.kind === 'annullato').map(f => f.text);
 
-const KEEP_10 = 'il DDT 10 del 11/12/2026 è già partito con un altro ordine: non annullarlo in TeamSystem, correggilo togliendo questo ordine.';
+/** Ordine nei testi: le prime 8 lettere, maiuscole. */
+const S = (id: string) => id.slice(0, 8).toUpperCase();
+/**
+ * Collaudo 8, giro 3: il testo della voce lo calcola annulledText e nomina l'ordine che tiene il documento e quello da
+ * togliere (prima: «è già partito con un altro ordine: … correggilo togliendo questo ordine»).
+ */
+const KEEP_10 = (keep: string, gone: string, left = 'già partito') => `il DDT 10 del 11/12/2026 vale ancora per l’ordine ${S(keep)} di Market PROVA Bianchi (${left}): non annullarlo in TeamSystem. In TeamSystem togli da quel documento la merce dell’ordine ${S(gone)} di Market PROVA Bianchi. Poi chiudi questa voce.`;
 
 /** A e B (stesso cliente, tutti e due pronti per intero) con il documento unico DDT 10. */
 function shared(): { s: State; a: string; b: string; ref: string } {
@@ -54,8 +60,8 @@ test('Annulla tutto su A dopo la partenza di B con il documento unico: la voce d
   let { s, a, b } = shared();
   s = dispatch(s, b);
   s = act(s, { type: 'order.cancel', orderId: a, reason: 'Cliente PROVA rinuncia' });
-  assert.deepEqual(annulled(s), [`Ordine annullato dopo l’emissione: ${KEEP_10}`]);
-  assert.match(s.audit.at(-1)!.detail, / Il DDT 10 del 11\/12\/2026 è già partito con un altro ordine: non annullarlo in TeamSystem, correggilo togliendo questo ordine\.$/);
+  assert.deepEqual(annulled(s), [`Ordine annullato dopo l’emissione: ${KEEP_10(b, a)}`]);
+  assert.ok(s.audit.at(-1)!.detail.endsWith(` Voce in «Da correggere in TeamSystem»: ${KEEP_10(b, a)}`));
   check(s);
 });
 
@@ -64,22 +70,23 @@ test('Annulla pronto su A, partenza di B, poi Annulla tutto su A: resta una voce
   s = act(s, { type: 'order.unprepare', orderId: a, reason: 'Rifare il foglio PROVA' });
   s = dispatch(s, b);
   s = act(s, { type: 'order.cancel', orderId: a, reason: 'Cliente PROVA rinuncia' });
-  assert.deepEqual(annulled(s), [`Ordine annullato dopo l’emissione: ${KEEP_10}`]);
+  assert.deepEqual(annulled(s), [`Ordine annullato dopo l’emissione: ${KEEP_10(b, a)}`]);
   check(s);
 });
 
 test('Annulla tutto su A con il documento unico ancora valido per B (non partito): non dice di annullarlo', () => {
   let { s, a, b } = shared();
   s = act(s, { type: 'order.cancel', orderId: a, reason: 'Cliente PROVA rinuncia' });
-  const keep = 'Ordine annullato dopo l’emissione: il DDT 10 del 11/12/2026 vale anche per un altro ordine non ancora partito: non annullarlo in TeamSystem, correggilo togliendo questo ordine.';
+  const keep = `Ordine annullato dopo l’emissione: ${KEEP_10(b, a, 'non ancora partito')}`;
   assert.deepEqual(annulled(s), [keep]);
-  assert.match(s.audit.at(-1)!.detail, / Il DDT 10 del 11\/12\/2026 vale anche per un altro ordine non ancora partito: non annullarlo in TeamSystem, correggilo togliendo questo ordine\.$/);
-  // B parte con il DDT 10: la voce resta quella (il documento va corretto togliendo A).
+  assert.ok(s.audit.at(-1)!.detail.endsWith(` Voce in «Da correggere in TeamSystem»: ${KEEP_10(b, a, 'non ancora partito')}`));
+  // B parte con il DDT 10: la voce dice ancora di togliere A, ora con B già partito (giro 3: testo dallo stato di adesso).
   const gone = dispatch(s, b);
-  assert.deepEqual(annulled(gone), [keep]);
-  // Se invece anche B lascia il documento, la voce torna a dire di annullarlo, sempre una sola.
+  assert.deepEqual(annulled(gone), [`Ordine annullato dopo l’emissione: ${KEEP_10(b, a)}`]);
+  // Se invece anche B lascia il documento, la voce torna a dire di annullarlo, sempre una sola, sull'ordine B.
   const both = act(s, { type: 'ts.cancel', orderIds: [b], reason: 'Annullato (prova)' });
-  assert.deepEqual(annulled(both), ['Passaggio a TeamSystem annullato dopo l’emissione: annulla il DDT 10 del 11/12/2026 in TeamSystem.']);
+  assert.deepEqual(annulled(both), [`Passaggio a TeamSystem annullato dopo l’emissione: annulla in TeamSystem il DDT 10 del 11/12/2026 di Market PROVA Bianchi (ordini ${S(a)}, ${S(b)}).`]);
+  assert.equal(both.tsFixes![0].orderId, b);
   check(gone); check(both);
 });
 
@@ -87,7 +94,7 @@ test('Annulla tutto di un ordine da solo dopo l’emissione: la voce dice di ann
   let s = base(); s = newOrder(s, '8101', [['261204', 2]]); const id = lastOrder(s);
   s = emitted(s, [id], '160');
   s = act(s, { type: 'order.cancel', orderId: id, reason: 'Disdetto (prova)' });
-  assert.deepEqual(annulled(s), ['Ordine annullato dopo l’emissione: annulla il DDT 160 del 11/12/2026 in TeamSystem.']);
+  assert.deepEqual(annulled(s), [`Ordine annullato dopo l’emissione: annulla in TeamSystem il DDT 160 del 11/12/2026 di Market PROVA Bianchi (ordine ${S(id)}).`]);
   assert.match(s.audit.at(-1)!.detail, / Annulla il DDT 160 del 11\/12\/2026 anche in TeamSystem\.$/);
 });
 
@@ -196,7 +203,8 @@ for (const who of ['B', 'A'] as const) test(`voce «annullato»: annullo il pass
   s = act(s, { type: 'ts.send', groups: [{ orderIds: [x], kind: 'DDT' }] });
   s = issueIds(s, [x], '10');
   s = dispatch(s, x);
-  assert.deepEqual(annulled(s), ['La merce è partita l’11/12/2026 con il DDT 10 del 11/12/2026 che questa voce dava da annullare: non annullarlo in TeamSystem. Controlla che corrisponda alla merce partita, poi chiudi questa voce.']);
+  // Giro 3: il passaggio annullato era di A e B; parte solo x, quindi la merce dell'altro ordine va tolta dal documento.
+  assert.deepEqual(annulled(s), [`Passaggio a TeamSystem annullato dopo l’emissione: ${KEEP_10(x, x === a ? b : a)}`]);
   check(s);
 });
 
@@ -209,7 +217,7 @@ test('voce «annullato»: annullo il passaggio di A+B, poi B da solo con lo stes
   s = act(s, { type: 'ts.send', groups: [{ orderIds: [b], kind: 'DDT' }] });
   s = issueIds(s, [b], '10');
   s = act(s, { type: 'order.cancel', orderId: b, reason: 'Disdetto (prova)' });
-  assert.deepEqual(annulled(s), ['Ordine annullato dopo l’emissione: annulla il DDT 10 del 11/12/2026 in TeamSystem.']);
+  assert.deepEqual(annulled(s), [`Ordine annullato dopo l’emissione: annulla in TeamSystem il DDT 10 del 11/12/2026 di Market PROVA Bianchi (ordini ${S(a)}, ${S(b)}).`]);
   check(s);
 });
 
@@ -307,7 +315,7 @@ test('300 sequenze a caso con rif. cliente e Annulla tutto (seme 20261219): ness
         if (!index.has(n)) bad(`DDT ${n} tenuto ma fuori dall’indice`);
       }
       for (const f of s.tsFixes ?? []) {
-        const m = f.kind === 'annullato' ? /: annulla il DDT (\d+) del [0-9/]+ in TeamSystem\.$/.exec(f.text) : null;
+        const m = f.kind === 'annullato' ? /: annulla in TeamSystem il DDT (\d+) del [0-9/]+ di /.exec(f.text) : null;
         if (m && onExit.has(m[1])) bad(`voce «annulla il DDT ${m[1]}» ma con il DDT ${m[1]} è partita della merce`);
       }
       if (step % 10 === 9) { try { check(s); } catch (e) { bad((e as Error).message); } }
