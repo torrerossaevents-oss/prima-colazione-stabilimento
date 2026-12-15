@@ -4206,9 +4206,11 @@ function docYearCheck(raw:unknown,day:string):void{
  const m=/\/(\d{4})$/.exec(String(raw??'').replace(/\s+/g,''));
  if(m&&m[1]!==day.slice(0,4))fail(`«${String(raw).trim()}» ha l’anno ${m[1]}, ma la data del documento è del ${day.slice(0,4)}: controlla numero e data.`);
  // «31/25» con la data del 2026: due cifre dell'anno prima o dopo sembrano l'anno, non una serie; si rifiuta. «31/26» resta la
- // serie 26 (com'era): prova «osservatore T3» in tests/pallets-confirm.test.ts.
+ // serie 26 (com'era): prova «osservatore T3» in tests/pallets-confirm.test.ts. Collaudo del 15/12/2026: anche un anno più
+ // lontano, fino a 10 anni prima («31/24», «31/21» con la data del 2026), è l'anno e non una serie (tests/doc-year.test.ts).
  const y=Number(day.slice(0,4));const two=/^\d+\/(\d{2})$/.exec(String(raw??'').replace(/\s+/g,''));
- if(two&&[y-1,y+1].some(v=>String(v).slice(2)===two[1]))fail(`«${String(raw).trim()}»: «${two[1]}» sembra l’anno 20${two[1]}, ma la data del documento è del ${day.slice(0,4)}: controlla numero e data.`);
+ const twoYear=two?2000+Number(two[1]):0;
+ if(two&&twoYear!==y&&twoYear>=y-10&&twoYear<=y+1)fail(`«${String(raw).trim()}»: «${two[1]}» sembra l’anno 20${two[1]}, ma la data del documento è del ${day.slice(0,4)}: controlla numero e data.`);
 }
 const TS_ONE_DOCUMENT='Un documento è per un solo cliente, un solo indirizzo e un solo rif. ordine del cliente.';
 const TS_MISSING_TEXT='Manca il documento di TeamSystem: prima l’amministrazione lo emette e registra numero e data (scheda dell’ordine › Altro › Documento emesso in TeamSystem, oppure «TeamSystem»).';
