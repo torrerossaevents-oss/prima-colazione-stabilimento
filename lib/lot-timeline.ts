@@ -252,7 +252,9 @@ export function lotPallets(item: Pick<RecallItem, 'ids' | 'lot' | 'received' | '
 
 /** «Cliente A PROVA, DDT 7, 15/12/2026, pedana mista 2 di 3 (…0031), 24 cartoni; sulla stessa pedana L1, L3» (caso 19). */
 export function palletOutText(x: LotPalletOut): string {
-  const head = [x.customer, x.document, x.date ? x.date.split('-').reverse().join('/') : ''].filter(Boolean);
+  const day = x.date ? x.date.split('-').reverse().join('/') : '';
+  // Il documento dice già la data («DDT 101 del 12/12/2026»): non la si ripete.
+  const head = [x.customer, x.document, x.document?.includes(day) ? '' : day].filter(Boolean);
   const which = `${TIMELINE_WORDS.palletOf(x.mixed, x.index, x.of)} (${shortCode(x.code)})`;
   return [...head, which, PEDANE.cartons(x.cartons)].join(', ') + (x.others.length ? `; ${TIMELINE_WORDS.samePallet} ${x.others.join(', ')}` : '');
 }

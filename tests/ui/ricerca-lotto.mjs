@@ -3,7 +3,7 @@
  * l'archivio vuoto e dati inventati («PROVA»). Uso: gestionale di prova acceso, poi
  *   node tests/ui/ricerca-lotto.mjs http://127.0.0.1:5241 [cartella delle schermate]
  * Dati: lotto 261204 del Cornetto PROVA, 540 cartoni, 4 clienti in 3 giorni (DDT con il camion), uno scarto.
- * Controlla: Ctrl K › «Richiamo di un lotto» › cerca › la vista dice dove è andato il lotto (parti che sommano
+ * Controlla: tasto fisso «Cerca il lotto» (P8; prima Ctrl K › «Richiamo di un lotto») › cerca › la vista dice dove è andato il lotto (parti che sommano
  * l'entrato), i 3 giorni di partenza e i 4 clienti con DDT e camion; a 390 px una colonna senza scorrimento di lato;
  * testo nero 400; nessuna POST dalla ricerca e versione invariata. Schermate a 1280 × 900 e 390 × 844.
  * Richiede Playwright con Chromium (NODE_PATH verso il Playwright globale). Non fa parte di npm test.
@@ -63,14 +63,14 @@ const browser = await chromium.launch({ args: ['--lang=it-IT'] });
 const page = await browser.newPage({ locale: 'it-IT', timezoneId: 'Europe/Rome', viewport: { width: 1280, height: 900 } });
 const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
 const requests = []; page.on('request', r => requests.push({ method: r.method(), url: r.url() }));
-const dialog = () => page.getByRole('dialog', { name: 'Richiamo di un lotto' });
+const dialog = () => page.getByRole('dialog', { name: 'Cerca il lotto' });
 
 async function searchLot(code = '261204') {
   await page.goto(base + '/#overview'); await page.getByText('Archivio connesso').first().waitFor();
-  await page.keyboard.press('Control+k');
-  await page.getByRole('dialog', { name: 'Cerca o vai a' }).waitFor();
-  await page.keyboard.type('richiamo');
-  await page.getByRole('option', { name: /Richiamo di un lotto/ }).click();
+  // P8: un solo ingresso, il tasto fisso «Cerca il lotto» in alto a destra.
+  // Finestra già aperta (stessa pagina): si chiude prima, come farebbe Teo con «Indietro».
+  if (await page.getByRole('dialog', { name: 'Cerca il lotto' }).isVisible()) await page.keyboard.press('Escape');
+  await page.locator('header.topbar').getByRole('button', { name: 'Cerca il lotto' }).click();
   await dialog().waitFor();
   await dialog().getByRole('textbox', { name: 'Lotto' }).fill(code);
   await dialog().getByRole('button', { name: 'Cerca' }).click();

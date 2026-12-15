@@ -54,16 +54,16 @@ async function openPage(options) {
   page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
   page.on('request', r => { if (r.method() === 'POST') posts.push(r.url()); });
   await page.goto(base + '/#overview'); await page.getByText('Archivio connesso').first().waitFor({ state: 'attached' }); // a 390 px sta nel menu chiuso
-  await page.keyboard.press('Control+k');
-  await page.getByRole('dialog', { name: 'Cerca o vai a' }).waitFor();
-  await page.keyboard.type('richiamo');
-  await page.getByRole('option', { name: /Richiamo di un lotto/ }).click();
+  // P8: un solo ingresso, il tasto fisso «Cerca il lotto» in alto a destra.
+  // Finestra già aperta (stessa pagina): si chiude prima, come farebbe Teo con «Indietro».
+  if (await page.getByRole('dialog', { name: 'Cerca il lotto' }).isVisible()) await page.keyboard.press('Escape');
+  await page.locator('header.topbar').getByRole('button', { name: 'Cerca il lotto' }).click();
   return page;
 }
 
 // 1. Computer, 1440 × 900.
 let page = await openPage({ viewport: { width: 1440, height: 900 } });
-const dialog = () => page.getByRole('dialog', { name: 'Richiamo di un lotto' });
+const dialog = () => page.getByRole('dialog', { name: 'Cerca il lotto' });
 const box = () => dialog().getByRole('combobox', { name: 'Articolo' });
 const list = () => dialog().getByRole('listbox', { name: 'Articolo' });
 const options = () => list().getByRole('option');

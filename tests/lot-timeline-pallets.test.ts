@@ -57,6 +57,8 @@ test('caso 19: richiamo di L2 partito su una mista: cliente, DDT, data, «pedana
   assert.equal(palletOutText(v.departed[0]), 'Cliente A PROVA (CA), DDT PROVA 7, 15/12/2026, pedana mista 2 di 3 (…0032), 24 cartoni; sulla stessa pedana 261201, 261203');
   assert.equal(v.inCell.length, 0);
   assert.equal(v.check, null, 'partito e scritto sulla pedana: niente da controllare');
+  // Il documento con la data dentro: la data non si ripete.
+  assert.equal(palletOutText({ ...v.departed[0], document: 'DDT 101 del 15/12/2026' }), 'Cliente A PROVA (CA), DDT 101 del 15/12/2026, pedana mista 2 di 3 (…0032), 24 cartoni; sulla stessa pedana 261201, 261203');
 });
 
 test('caso 20: richiamo di L2 in cella: pedane con L2, posto e ultima lettura', () => {
