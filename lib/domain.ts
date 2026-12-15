@@ -3,6 +3,7 @@ import {palletSums,swapInPallets} from './pallet-swap.ts';
 // PEDANE (P1, 15/12/2026): base dietro l'interruttore palletCfg.on; spento = gestionale come prima.
 import {checkPalletShape,normalizeReads,readDetail,touchRead,type CellPallet,type PalletAction,type PalletCfg,type PalletRead} from './pallets.ts';
 import {PEDANE} from './pedane-parole.ts';
+import {birthSync} from './pallets-birth.ts';
 export type Product = { id:string; code:string; name:string; kind:'finished'|'raw'|'packaging'; unit:string; unitsPerBox:number; minStock:number; category?:string;
  /** @deprecated Campi di prima (LEGACY_PRICE_FIELDS): si leggono come listini 3, 5 e 7 con productPriceLists; nessuna azione li scrive più. */
  priceGelCor?:number|null; priceGelitria?:number|null; priceDistribution?:number|null; inUse?:boolean;
@@ -3729,6 +3730,8 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   fail(PEDANE.errNotYet);break;
  default:fail('Operazione non riconosciuta.');
  }
+ // PEDANE (P2, 15/12/2026): nascita automatica a fine produzione (lib/pallets-birth.ts); interruttore spento = niente.
+ birthSync(state,action,{...context,now});
  // D2: dopo ogni operazione che può liberare o portare merce valida, gli ordini in attesa la prendono da soli.
  // I cartoni rotti decisi nella conferma restano fuori da sé: reservationIndex li conta finché non c'è lo scarto.
  if(ASSIGN_AFTER.has(action.type)||assignAfterTransfer)assignWaiting();
