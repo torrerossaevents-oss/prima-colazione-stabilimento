@@ -4,7 +4,7 @@
  * pronto → «Passa a TeamSystem» (ts.send) → l'amministrazione emette → numero e data nel gestionale (ts.issue) → partenza.
  * Calcoli puri: niente orologio (today da fuori), niente stato modificato, nessuna lettura del server.
  */
-import { activeOrder, addDays, docReference, nextShipmentNumber, orderShipments, orderTsSig, type DocKind, type Order, type State } from './domain.ts';
+import { activeOrder, addDays, docReference, docSeriesKey, nextShipmentNumber, orderShipments, orderTsSig, type DocKind, type Order, type State } from './domain.ts';
 
 export type TsState = 'nessuno' | 'passato' | 'emesso' | 'da-rifare' | 'partito';
 
@@ -118,4 +118,18 @@ export function eveningCheck(state: Pick<State, 'orders' | 'lots' | 'products'>,
     });
   }
   return out;
+}
+
+/** Distanza oltre la quale un numero si fa ricontrollare (1280 dopo 128): solo un avviso, non blocca. */
+export const TS_FAR_NUMBER = 50;
+/**
+ * Avviso se il numero scritto è lontano dall'ultimo salvato dello stesso tipo e anno (osservatore, 14/12/2026: un 1280
+ * scritto al posto di 128). Solo numeri fatti di cifre; '' se va bene o se non c'è un numero di prima.
+ */
+export function farNumberText(index: State['docIndex'], kind: DocKind, day: string, number: string): string {
+  const n = Number(number); if (!/^\d+$/.test(number) || !Number.isSafeInteger(n)) return '';
+  const used = (index?.[docSeriesKey(kind, day)] ?? []).filter(x => /^\d+$/.test(x)).map(Number).filter(x => x !== n);
+  if (!used.length) return '';
+  const last = Math.max(...used);
+  return Math.abs(n - last) > TS_FAR_NUMBER ? `Attenzione: l’ultimo ${kind === 'DDT' ? 'DDT' : 'numero di fattura'} salvato del ${day.slice(0, 4)} è il ${last}. Controlla che ${n} sia giusto.` : '';
 }

@@ -9,8 +9,13 @@
 import { LABEL_PRINTABLE, activeSession, labelJobDue, todayRome, type LabelJob, type Session, type SessionLabel, type State } from './domain.ts';
 import type { LivePrinter } from './live.ts';
 
-/** Riga dell'etichetta: mai verde (G3-1), il tono 'ok' non esiste. */
-export type LabelLine = { text: string; tone: 'info' | 'amber' | 'bad' };
+/**
+ * Riga dell'etichetta: mai verde (G3-1), il tono 'ok' non esiste. waitUntil (G3-2) è l'ora notAfter dell'invio attuale e
+ * c'è solo nei rami ambra in cui la riga dice di aspettare il ponte («il ponte riprova da solo fino alle…», anche con
+ * l'etichetta del ponte ferma nella coda, e le due frasi del ponte che non risponde): fino a quell'ora il ponte può ancora
+ * mandarla, quindi il riquadro «Guarda l'applicatore» (lib/applicator-check.ts) non consiglia un'etichetta a mano prima.
+ */
+export type LabelLine = { text: string; tone: 'info' | 'amber' | 'bad'; waitUntil?: string };
 type PrinterJob = NonNullable<LivePrinter['lastJob']>;
 
 /**
@@ -191,10 +196,10 @@ function sentLine(last: PrinterJob, ident: string, live: LiveClock, serverTime: 
   return `ultimo invio alla Zebra${when ? ` alle ${when}` : ''} (IDENT. ${ident}): guarda l’applicatore.`;
 }
 
-/** Aggiunge, una sola volta, la frase dell'etichetta ferma nella coda; un tono blu diventa ambra. */
+/** Aggiunge, una sola volta, la frase dell'etichetta ferma nella coda; un tono blu diventa ambra. waitUntil resta com'è. */
 function withQueue(printer: LivePrinter | null): (line: LabelLine) => LabelLine {
   if (!printer?.queueSuspect) return line => line;
-  return line => ({ text: `${line.text} ${QUEUE_SUSPECT_TEXT}`, tone: line.tone === 'bad' ? 'bad' : 'amber' });
+  return line => ({ ...line, text: `${line.text} ${QUEUE_SUSPECT_TEXT}`, tone: line.tone === 'bad' ? 'bad' : 'amber' });
 }
 
 /** Riga di oggi con la stampa automatica spenta in Configurazione. */
@@ -270,11 +275,12 @@ function labelProgressBase(label: SessionLabel, session: Session, state: State, 
   const due = labelJobDue(state, label, session);
   const until = hhmm(expected.notAfter);
   // Finché l'invio vale (notAfter) un ponte muto può ancora tornare e stamparlo: niente stampa a mano prima, o si avrebbero due etichette.
+  // Le righe che aspettano il ponte (waitOther, waitSilent e «il ponte riprova») portano quell'ora in waitUntil (G3-2).
   const beforeDeadline = !pastDeadline(serverTime, expected.notAfter);
   // Ponte muto con l'ultima modalità anteprima (o spenta): se riparte in automatica prima di notAfter stampa lo stesso invio.
-  const waitOther: LabelLine = { text: `ponte non risponde (ultima modalità: ${printer?.mode === 'anteprima' ? 'anteprima' : 'spenta'}): non stamparla a mano prima delle ${until}. Dopo quell’ora, stamparla da ZebraDesigner (IDENT. ${expected.ident}).${printer?.queueSuspect ? ` ${QUEUE_SILENT_TEXT}` : ''}`, tone: 'amber' };
+  const waitOther: LabelLine = { text: `ponte non risponde (ultima modalità: ${printer?.mode === 'anteprima' ? 'anteprima' : 'spenta'}): non stamparla a mano prima delle ${until}. Dopo quell’ora, stamparla da ZebraDesigner (IDENT. ${expected.ident}).${printer?.queueSuspect ? ` ${QUEUE_SILENT_TEXT}` : ''}`, tone: 'amber', waitUntil: expected.notAfter };
   const otherMode = Boolean(printer && printer.mode !== 'automatica');
-  const waitSilent: LabelLine = { text: `ponte non risponde: se torna entro le ${until} l’etichetta parte da sola, quindi non stamparla a mano prima. Dopo quell’ora, stamparla da ZebraDesigner (IDENT. ${expected.ident}).${printer?.queueSuspect ? ` ${QUEUE_SILENT_TEXT}` : ''}`, tone: 'amber' };
+  const waitSilent: LabelLine = { text: `ponte non risponde: se torna entro le ${until} l’etichetta parte da sola, quindi non stamparla a mano prima. Dopo quell’ora, stamparla da ZebraDesigner (IDENT. ${expected.ident}).${printer?.queueSuspect ? ` ${QUEUE_SILENT_TEXT}` : ''}`, tone: 'amber', waitUntil: expected.notAfter };
   if (last?.id === expected.id) {
     if (last.result === 'inviata') return q({ text: sentLine(last, expected.ident, live, serverTime), tone: 'info' });
     // In anteprima il ponte compone solo un file: l'etichetta va stampata a mano.
@@ -285,8 +291,8 @@ function labelProgressBase(label: SessionLabel, session: Session, state: State, 
       if (silent) return waitSilent;
       // Coda occupata da un'etichetta del ponte ferma: il ponte riprova quando la coda è libera, quindi niente stampa a mano
       // prima di notAfter. Solo per «RIFIUTATA:»; gli altri errori dicono la loro causa, con la frase della coda.
-      if (printer?.queueSuspect && /^RIFIUTATA:/.test(last.message ?? '')) return { text: `etichetta non ancora partita: un’etichetta del ponte è ferma nella coda di Windows. Toglierla (Annulla) e accendere la Zebra solo quando nella coda non resta nessun lavoro del ponte, neanche «Eliminazione in corso»: il ponte riprova da solo fino alle ${until}. Non stamparla da ZebraDesigner prima di quell’ora, a meno che non si spenga la stampa automatica in Configurazione: dopo lo spegnimento aspettare 2 minuti e non riaccenderla prima delle ${until}.`, tone: 'amber' };
-      return q({ text: `etichetta non ancora partita (${causeOf(last)}): il ponte riprova da solo fino alle ${until}, poi stamparla da ZebraDesigner.`, tone: 'amber' });
+      if (printer?.queueSuspect && /^RIFIUTATA:/.test(last.message ?? '')) return { text: `etichetta non ancora partita: un’etichetta del ponte è ferma nella coda di Windows. Toglierla (Annulla) e accendere la Zebra solo quando nella coda non resta nessun lavoro del ponte, neanche «Eliminazione in corso»: il ponte riprova da solo fino alle ${until}. Non stamparla da ZebraDesigner prima di quell’ora, a meno che non si spenga la stampa automatica in Configurazione: dopo lo spegnimento aspettare 2 minuti e non riaccenderla prima delle ${until}.`, tone: 'amber', waitUntil: expected.notAfter };
+      return q({ text: `etichetta non ancora partita (${causeOf(last)}): il ponte riprova da solo fino alle ${until}, poi stamparla da ZebraDesigner.`, tone: 'amber', waitUntil: expected.notAfter });
     }
     // «NON RIPROVA:»: il ponte ha segnato fatto questo invio e non lo stamperà più; si stampa subito e si avvisa l'amministrazione.
     if (notRetried(last)) return q({ text: `etichetta NON stampata (${(last.message ?? '').replace(/^NON RIPROVA:\s*/, '').slice(0, 200)}): il ponte non la riprova. Stamparla da ZebraDesigner (IDENT. ${expected.ident}) e avvisare l’amministrazione.`, tone: 'bad' });

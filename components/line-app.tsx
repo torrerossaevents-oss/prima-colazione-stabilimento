@@ -7,18 +7,19 @@
  * Stesso archivio e stesse regole del gestionale: ogni operazione passa da /api/workspace con
  * versione attesa e identificativo stabile (una risposta persa non crea doppioni).
  */
-import { useCallback, useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
-import { Check, CircleAlert, FileUp, FolderOpen, LayoutDashboard, Maximize, Minimize, Play, RefreshCw, Save, ScanLine, Wheat, X } from 'lucide-react';
+import { useCallback, useEffect, useEffectEvent, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
+import { Check, CircleAlert, Eye, FileUp, FolderOpen, LayoutDashboard, Maximize, Minimize, Play, RefreshCw, Save, ScanLine, Wheat, X } from 'lucide-react';
 import { activeSession, DEFAULT_SHELF_LIFE_MONTHS, LABEL_PRINTABLE, labelJobDue, labelProducts, labelsFor, previousLotFor, productByScan, productionArea, productionDay, productionExpiry, productionLot, todayLotFor, todayRome, type Action, type LabelJob, type LabelTemplate, type Product, type State } from '../lib/domain';
 import { bridgeText, bridgeTimeToServer, LAST_SEND_BOX, lastJobView, lateWarningText, sentClock, sessionLabelLine, type LiveClock } from '../lib/label-line';
 import { canRecord, roleNames, type Role } from '../lib/permissions';
 import { describeError, listPending, readWorkspaceResponse, removePending, request, writePending } from '../lib/client-api';
 import { APP_VERSION, pageOutdated, PAGE_OUTDATED_TEXT } from '../lib/app-version';
 import LabelPreview from './label-preview';
-import { useLiveCount } from './live-count';
+import { useLiveCount, type LiveCount } from './live-count';
 import { lastLineClose, type LineClose } from '../lib/line-close';
 import { bridgeStatus, freshLoadInFlight, fullReloadAt, liveChangeMark, liveMessage, linePollMs, liveView, startBridgeWarning, versionReloadDue, LINE_IDLE_POLL_MS, LIVE_STALE_MS, START_WARNING_GRACE_MS, type BridgeStatus, type Live, type LiveChangeMark, type LivePrinter } from '../lib/live';
 import { ALERT_LIMITS, lastCloseDetails, lineAlerts, manualCloseOf, sensorCells, serverNowAfterAbsence, serverNowOf, type LineAlert, type SensorCell } from '../lib/line-alerts';
+import { applicatorBox, applicatorStep, newApplicatorMemory, type ApplicatorBox } from '../lib/applicator-check';
 // G4-2: «Ultima etichetta» (logica e testi in lib/last-label.ts).
 import { lastLabelAlert, lastLabelButtonVisible, lastLabelFast } from '../lib/last-label';
 import { LastLabelAlertRow, LastLabelButton } from './last-label';
@@ -207,6 +208,16 @@ export default function LineApp() {
     manualClose: state ? manualCloseOf(state.sessions, absent ? null : liveData.live, Boolean(current)) : null, rereading });
   // G4-2: avviso di «Ultima etichetta» (S1-S4, E1-E3) dall'ultimo stop della linea e da printer.halt, su ogni schermata.
   const lastAlert = state ? lastLabelAlert({ state, live: liveData.live, serverNow, noRead }) : null;
+  // G3-2: riquadro «Guarda l'applicatore» (lib/applicator-check.ts). La memoria sta in RunView, una per lavorazione: RunView
+  // passa qui il riquadro di adesso, o null, e lo toglie quando si smonta (chiusura della lavorazione). Si disegna nella
+  // section degli avvisi, dopo i rossi e gli ambra e prima della riga verde. Un riquadro con la stessa chiave non cambia lo
+  // stato: niente giri di render.
+  const [applicator, setApplicator] = useState<ApplicatorBox | null>(null);
+  const onApplicator = useCallback((box: ApplicatorBox | null) => setApplicator(prev => (prev?.key ?? null) === (box?.key ?? null) ? prev : box), []);
+  // Si mostra solo per la lavorazione aperta qui e con un dato valido: al ritorno sulla pagina, finché non arriva una
+  // lettura nuova, niente riquadro, come per gli avvisi (la memoria in RunView resta). Mai dopo i suoi 3 minuti sull'ora
+  // del server, anche prima che RunView lo tolga.
+  const applicatorShown = applicator && current && applicator.sessionId === current.id && alertServerNow !== null && alertServerNow < applicator.until ? applicator : null;
   // Ripiego senza cartonsChangedAt in /live: la pagina segna quando cambiano lavorazione seguita o cartoni (liveChangeMark).
   const [changeMark, setChangeMark] = useState<LiveChangeMark | null>(null);
   useEffect(() => {
@@ -214,7 +225,7 @@ export default function LineApp() {
     const live = polled.live, serverTime = polled.serverTime;
     queueMicrotask(() => setChangeMark(m => liveChangeMark(m, live, serverTime)));
   }, [polled.receivedAt, polled.live, polled.serverTime]);
-  const wantPollMs = linePollMs({ run: deviceRun && current ? { id: current.id, startedAt: current.startedAt } : null, alertsFast: alertView.fastPoll || lastLabelFast(lastAlert), serverNow: alertServerNow, live: absent ? null : liveData.live, seenChangeAt: changeMark?.at ?? null });
+  const wantPollMs = linePollMs({ run: deviceRun && current ? { id: current.id, startedAt: current.startedAt } : null, alertsFast: alertView.fastPoll || lastLabelFast(lastAlert), serverNow: alertServerNow, live: absent ? null : liveData.live, seenChangeAt: changeMark?.at ?? null, returning: absent !== null && !noRead });
   useEffect(() => { if (wantPollMs !== pollMs) queueMicrotask(() => setPollMs(wantPollMs)); }, [wantPollMs, pollMs]);
   // «Ho visto»: l'avviso resta, ridotto a una riga, finché il suo valore non cambia (seenKey) e finché resta nel banner. Si
   // tengono solo le chiavi degli avvisi presenti, perché la pagina resta aperta per giorni: un avviso che sparisce con un
@@ -343,7 +354,7 @@ export default function LineApp() {
         <button className="ipad-icon" aria-label="Apri il gestionale completo" onClick={() => window.location.assign('/')}><LayoutDashboard size={22}/></button>
       </div>
     </header>
-    {(alertView.alerts.length > 0 || lastAlert) && <LineAlerts alerts={alertView.alerts} seen={seenAlerts} onSeen={markSeen} why={whyOpen} onWhy={setWhyOpen}
+    {(alertView.alerts.length > 0 || applicatorShown || lastAlert) && <LineAlerts alerts={alertView.alerts} applicator={applicatorShown} seen={seenAlerts} onSeen={markSeen} why={whyOpen} onWhy={setWhyOpen}
       extra={lastAlert && <LastLabelAlertRow key={lastAlert.done?.stopId ?? lastAlert.sessionId ?? lastAlert.kind} alert={lastAlert} canCancel={can('production.labelLastCancel')} canDone={can('production.labelLastDone')} operator={current?.operator ?? ''} operatorKey={OPERATOR_KEY} busy={busy} send={send}/>}/>}
     </div>
     <main className="ipad-main">
@@ -352,7 +363,7 @@ export default function LineApp() {
       {uncertain && !shownError && <div className="ipad-alert amber" role="status"><CircleAlert size={22}/><span>Un’operazione è in attesa di conferma: se la ripeti non viene registrata due volte.</span></div>}
       {state && devicesEnabled && <BridgeStatusPanel status={statusOf(liveData, deviceRun ? current!.id : null)} loading={!liveData.serverTime} noRun={current ? 'Lavorazione manuale' : 'Nessuna lavorazione'} printer={liveData.live?.printer ?? null} due={current?.label ? labelJobDue(state, current.label, current) : null} serverTime={liveData.serverTime} live={liveData.live} startedAt={current?.startedAt ?? null} sensors={sensorCells(liveData.noRead ? null : liveData.live, serverNow)} alertStatus={alertView.status}/>}
       {!state ? <p className="ipad-loading"><RefreshCw size={20} className="spin"/> Collegamento al gestionale…</p>
-        : current ? <RunView key={current.id} state={state} sessionId={current.id} busy={busy} can={can} send={send} now={now} serverNow={serverNow} liveData={liveData}/>
+        : current ? <RunView key={current.id} state={state} sessionId={current.id} busy={busy} can={can} send={send} now={now} serverNow={serverNow} liveData={liveData} polled={polled} onApplicator={onApplicator}/>
         : <>{lastClose && <LastCloseCard close={lastClose} details={lastCloseDetails(liveData.live, lastClose.sessionId)}/>}<StartView state={state} busy={busy} can={can} send={send} today={today} devicesEnabled={devicesEnabled} bridgeWarning={bridgeWarning}/></>}
       {day && day.totals.runs > 0 && <section className="ipad-card ipad-today" aria-label="Produzione di oggi">
         <h2>Oggi</h2>
@@ -393,25 +404,45 @@ function printerView(printer: LivePrinter, serverTime: string | null, live: Live
  * Avvisi della Linea (G1-3): banner degli avvisi del ponte, fisso in alto. Frasi corte con «Perché?»;
  * «Ho visto» riduce l'avviso a una riga ma non lo nasconde, un valore nuovo lo riapre. Nessun suono.
  * «Perché?» resta aperto per lo stesso episodio (whyKey): non si chiude da solo quando il colore o il numero cambiano.
- * Lo stato di «Ho visto» e di «Perché?» lo tiene la pagina (LineApp), non il banner, che sparisce quando non ci sono avvisi.
+ * Lo stato di «Ho visto» e di «Perché?» lo tiene la pagina (LineApp), non il banner, che sparisce quando non ci sono avvisi
+ * né il riquadro «Guarda l'applicatore».
+ * G3-2: nella stessa section, con lo stesso stile, il riquadro «Guarda l'applicatore» (lib/applicator-check.ts): tono info,
+ * nessun pulsante, nessun «Ho visto», nessun suono. Ordine: avvisi rossi e ambra, riquadro, riga verde (parla solo
+ * dell'aggancio). Ruoli: la section non ne ha (resta la regione «Avvisi della linea»); role="alert" solo sul testo degli
+ * avvisi rossi e ambra, role="status" sul testo della riga verde e sul riquadro; i pulsanti stanno fuori dal ruolo.
  */
-function LineAlerts({ alerts, seen, onSeen, why, onWhy, extra }: { alerts: LineAlert[]; seen: ReadonlySet<string>; onSeen: (key: string, seen: boolean) => void; why: string | null; onWhy: (key: string | null) => void; extra?: ReactNode }) {
+function LineAlerts({ alerts, applicator, seen, onSeen, why, onWhy, extra }: { alerts: LineAlert[]; applicator: ApplicatorBox | null; seen: ReadonlySet<string>; onSeen: (key: string, seen: boolean) => void; why: string | null; onWhy: (key: string | null) => void; extra?: ReactNode }) {
   // «Perché?» segue l'episodio dell'avviso (whyKey): resta aperto da ambra a rosso e quando il numero sale; un episodio
   // nuovo parte chiuso. «Ho visto» lo chiude, così «Apri» riporta l'avviso senza la spiegazione.
-  return <section className="line-alerts" role="alert" aria-label="Avvisi della linea">
-    {extra}
-    {alerts.map(a => {
-      const small = seen.has(a.seenKey); const open = !small && why === a.whyKey;
-      return <div key={a.kind} className={`line-alert ${a.tone}${small ? ' seen' : ''}`}>
-        <div className="line-alert-row">
-          {a.tone === 'green' ? <Check size={small ? 20 : 26} aria-hidden="true"/> : <CircleAlert size={small ? 20 : 26} aria-hidden="true"/>}
-          <span className="line-alert-text">{a.text}</span>
-          {small ? <button className="ipad-btn" onClick={() => onSeen(a.seenKey, false)}>Apri</button>
-            : <><button className="ipad-btn" aria-expanded={open} onClick={() => onWhy(open ? null : a.whyKey)}>Perché?</button><button className="ipad-btn" onClick={() => { if (open) onWhy(null); onSeen(a.seenKey, true); }}>Ho visto</button></>}
-        </div>
-        {open && <p className="line-alert-why">{a.why}</p>}
-      </div>;
-    })}
+  const shown = (a: LineAlert) => {
+    const small = seen.has(a.seenKey); const open = !small && why === a.whyKey;
+    return <div key={a.kind} className={`line-alert ${a.tone}${small ? ' seen' : ''}`}>
+      <div className="line-alert-row">
+        {a.tone === 'green' ? <Check size={small ? 20 : 26} aria-hidden="true"/> : <CircleAlert size={small ? 20 : 26} aria-hidden="true"/>}
+        <span className="line-alert-text" role={a.tone === 'green' ? 'status' : 'alert'}>{a.text}</span>
+        {small ? <button className="ipad-btn" onClick={() => onSeen(a.seenKey, false)}>Apri</button>
+          : <><button className="ipad-btn" aria-expanded={open} onClick={() => onWhy(open ? null : a.whyKey)}>Perché?</button><button className="ipad-btn" onClick={() => { if (open) onWhy(null); onSeen(a.seenKey, true); }}>Ho visto</button></>}
+      </div>
+      {open && <p className="line-alert-why">{a.why}</p>}
+    </div>;
+  };
+  return <section className="line-alerts" aria-label="Avvisi della linea">
+    {/* G4-2 «Ultima etichetta»: prima di tutti; role="alert" qui, perché la section non ha più un ruolo (G3-2). */}
+    {extra && <div role="alert" style={{ display: 'contents' }}>{extra}</div>}
+    {alerts.filter(a => a.tone !== 'green').map(shown)}
+    {/* Riquadro «Guarda l'applicatore»: titolo, prodotto e dati in grande, poi il rimedio grande come il titolo. */}
+    {applicator && <div className="line-alert info" role="status">
+      <div className="line-alert-row">
+        <Eye size={26} aria-hidden="true"/>
+        <span className="line-alert-text">
+          <span>{applicator.title}</span>
+          <span className="line-alert-big">{applicator.product}</span>
+          <span className="line-alert-big">{applicator.facts}</span>
+          {applicator.remedy && <span>{applicator.remedy}</span>}
+        </span>
+      </div>
+    </div>}
+    {alerts.filter(a => a.tone === 'green').map(shown)}
   </section>;
 }
 
@@ -456,7 +487,7 @@ function LastCloseCard({ close, details }: { close: LineClose; details: string |
   </section>;
 }
 
-function RunView({ state, sessionId, busy, can, send, now, serverNow, liveData }: ViewProps & { sessionId: string; now: number; serverNow: number | null; liveData: LiveData }) {
+function RunView({ state, sessionId, busy, can, send, now, serverNow, liveData, polled, onApplicator }: ViewProps & { sessionId: string; now: number; serverNow: number | null; liveData: LiveData; polled: LiveCount; onApplicator: (box: ApplicatorBox | null) => void }) {
   const s = state.sessions.find(x => x.id === sessionId)!; const p = state.products.find(x => x.id === s.productId);
   const [closing, setClosing] = useState(false); const [scrap, setScrap] = useState('0'); const [note, setNote] = useState(''); const [counted, setCounted] = useState(''); const [reason, setReason] = useState(''); const [ok, setOk] = useState(false); const [custom, setCustom] = useState('');
   // «all’ora» sull'ora del server adesso (G2-2, D7); senza letture /live sull'orologio della pagina, come prima.
@@ -475,6 +506,23 @@ function RunView({ state, sessionId, busy, can, send, now, serverNow, liveData }
   const live = liveData.noRead && (seenLive.state === 'live' || seenLive.state === 'waiting') ? { ...seenLive, state: 'stale' as const, cartons: liveData.live?.sessionId === s.id ? seenLive.cartons ?? liveData.live.cartons : null } : seenLive;
   const silentBridge = statusOf(liveData, s.id).silent;
   const labelLine = sessionLabelLine(s, state, liveData.live?.printer ?? null, liveData.serverTime, Boolean(liveData.serverTime && liveData.live), silentBridge, liveData.live);
+  // G3-2, riquadro «Guarda l'applicatore»: memoria di questa lavorazione (key=current.id: riparte con ogni lavorazione).
+  // Si aggiorna una volta per ogni lettura riuscita nuova (cambio di polled.receivedAt), con i dati grezzi della lettura e
+  // mai con liveData, che dopo un ritorno sulla pagina è assente; una lettura già vista non cambia niente. Il passo si fa
+  // nello stesso disegno che porta la lettura (stato aggiornato durante il disegno, come vuole React per i valori derivati):
+  // così il riquadro passa dal caso 2 al caso 1 senza un disegno vuoto in mezzo, che lo farebbe sparire e ricomparire.
+  const [applicatorMemory, setApplicatorMemory] = useState(() => newApplicatorMemory(sessionId));
+  const steppedMemory = applicatorStep(applicatorMemory, { receivedAt: polled.receivedAt, serverTime: polled.serverTime, live: polled.live }, s);
+  if (steppedMemory !== applicatorMemory) setApplicatorMemory(steppedMemory);
+  // Cosa mostrare adesso, sull'ora del server di adesso: null al ritorno sulla pagina finché non arriva una lettura nuova.
+  // Il riquadro si disegna in LineApp, nella section degli avvisi: si passa solo quando cambia la sua chiave (niente giri di
+  // render) e si toglie quando RunView si smonta (chiusura della lavorazione).
+  // Con noRead l'ora del server è stimata: il riquadro resta spento fino alla lettura nuova, come prima del ripiego (#60).
+  const applicator = applicatorBox(steppedMemory, liveData.noRead ? null : serverNow, { session: s, state, labelLine, live: liveData.live });
+  const applicatorKey = applicator?.key ?? null;
+  const passApplicator = useEffectEvent(() => onApplicator(applicator));
+  useEffect(() => { passApplicator(); }, [applicatorKey]);
+  useEffect(() => () => onApplicator(null), [onApplicator]);
   async function close() {
     const scrapN = Number(scrap) || 0;
     const done = await send({ type: 'production.close', sessionId, ...(scrapN > 0 ? { scrapCartons: scrapN, note } : {}), ...(device ? { override: reason, cartons: Number(counted) } : {}) }, autoLoad && area ? 'Lavorazione chiusa e caricata in magazzino' : 'Lavorazione chiusa');
