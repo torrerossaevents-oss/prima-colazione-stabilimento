@@ -7,6 +7,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { activeSession, applyAction, initialState, labelJobDue, LABEL_JOB_TTL_MS, type Action, type LabelTemplate, type State } from '../lib/domain.ts';
 import { canRecord } from '../lib/permissions.ts';
+import { resendConfirmText, resendOffer } from '../lib/label-resend.ts';
+import { labelProgress } from '../lib/label-line.ts';
+import type { LivePrinter } from '../lib/live.ts';
 
 let seq = 0;
 const NOW = '2026-11-28T08:00:00.000Z';
@@ -89,4 +92,50 @@ test('permessi: il laboratorio può rimandare (Teo: anche i ragazzi in linea), n
   assert.equal(canRecord('laboratorio', 'production.labelResend'), true);
   assert.equal(canRecord('amministrazione', 'production.labelResend'), true);
   assert.equal(canRecord('laboratorio', 'settings.update'), false);
+});
+
+const printer = (extra: Partial<LivePrinter> = {}, job: Partial<NonNullable<LivePrinter['lastJob']>> | null = null): LivePrinter => ({ mode: 'automatica', state: 'pronta', message: null, templates: 3, lastSentAt: null, queueSuspect: null, lastJob: job ? { id: null, at: NOW, result: null, message: null, lotText: null, ident: '63/1', ...job } : null, ...extra });
+const BEFORE = '2026-11-28T08:02:00.000Z'; // l'invio dell'avvio vale fino alle 08:10
+const AFTER = '2026-11-28T08:11:00.000Z';
+
+test('pulsante sulla Linea: mai mentre l’ultimo invio aspetta il ponte o il ponte lo riprova; sì dopo un esito o a invio scaduto', () => {
+  const s = running(); const run = activeSession(s)!; const id = labelJobDue(s, run.label)!.id;
+  const offer = (p: LivePrinter | null, at = BEFORE, silent = false) => resendOffer(s, run, p, at, silent);
+  assert.equal(offer(printer()), null, 'invio in attesa del ponte');
+  assert.deepEqual(offer(printer(), AFTER), { lastJobId: id, uncertain: false }, 'invio scaduto senza esito');
+  assert.equal(offer(printer({}, { id, result: 'errore', message: 'RIFIUTATA: coda occupata' })), null, 'il ponte riprova da solo');
+  assert.deepEqual(offer(printer({}, { id, result: 'errore', message: 'RIFIUTATA: coda occupata' }), AFTER), { lastJobId: id, uncertain: false }, 'rifiutata e scaduta');
+  assert.deepEqual(offer(printer({}, { id, result: 'inviata' })), { lastJobId: id, uncertain: false }, 'uscita dalla coda');
+  assert.deepEqual(offer(printer({}, { id, result: 'errore', message: 'NON RIPROVA: modello diverso' })), { lastJobId: id, uncertain: false });
+  assert.deepEqual(offer(printer({}, { id, result: 'incerta', message: 'ESITO INCERTO: risposta non riconosciuta' })), { lastJobId: id, uncertain: true }, 'incerta: conferma più forte');
+  assert.deepEqual(offer(printer({ lateWarning: { at: BEFORE } }, { id, result: 'errore', message: 'NON RAGGIUNGIBILE' })), { lastJobId: id, uncertain: true }, 'forse stampata in ritardo');
+  // Ponte che non risponde, non in automatica, coda sospetta, senza dato: niente pulsante.
+  assert.equal(offer(printer({}, { id, result: 'inviata' }), BEFORE, true), null, 'ponte muto');
+  assert.equal(offer(printer({ mode: 'anteprima' }, { id, result: 'inviata' })), null, 'ponte in anteprima');
+  assert.equal(offer(printer({ queueSuspect: { at: BEFORE } }, { id, result: 'inviata' })), null, 'etichetta del ponte ferma nella coda');
+  assert.equal(offer(null), null); assert.equal(resendOffer(s, run, printer({}, { id, result: 'inviata' }), null, false), null, 'senza ora del server');
+});
+
+test('pulsante sulla Linea: spento in Configurazione, lavorazione a mano o chiusa, stampa spenta: niente pulsante', () => {
+  const sent = (st: State) => { const r = activeSession(st)!; return printer({}, { id: r.label!.jobs.at(-1)!.id, result: 'inviata' }); };
+  const off = running({ resend: false }); assert.equal(resendOffer(off, activeSession(off)!, sent(off), BEFORE, false), null);
+  const manual = running({ counting: 'manual' }); assert.equal(resendOffer(manual, activeSession(manual)!, printer(), BEFORE, false), null);
+  const s = running(); const run = activeSession(s)!;
+  const printOff = act(s, { type: 'settings.update', settings: { labelPrint: 'spenta' } });
+  assert.equal(resendOffer(printOff, activeSession(printOff)!, sent(s), BEFORE, false), null);
+  const closed = act(s, { type: 'production.close', sessionId: run.id, override: 'Prova etichette', cartons: 0 });
+  assert.equal(resendOffer(closed, closed.sessions.find(x => x.id === run.id)!, sent(s), BEFORE, false), null);
+});
+
+test('dopo «Rimanda»: la riga dice «rimandata, in attesa del ponte» e il pulsante sparisce finché il ponte non risponde', () => {
+  const s = running(); const id = lastId(s);
+  const r = resend(s, BEFORE); const rr = activeSession(r)!;
+  assert.deepEqual(labelProgress(rr.label!, rr, r, printer({}, { id, result: 'inviata' }), BEFORE, true), { text: 'etichetta rimandata, in attesa del ponte (IDENT. 63/1).', tone: 'info' });
+  assert.equal(resendOffer(r, rr, printer({}, { id, result: 'inviata' }), BEFORE, false), null, 'l’invio nuovo aspetta il ponte');
+  const newId = lastId(r)!;
+  assert.deepEqual(resendOffer(r, rr, printer({}, { id: newId, result: 'inviata' }), BEFORE, false), { lastJobId: newId, uncertain: false });
+  // Conferma: i dati fissati nella lavorazione, e con l'esito incerto prima l'applicatore.
+  const run = activeSession(s)!;
+  assert.equal(resendConfirmText(run, { lastJobId: id!, uncertain: false }), `Rimandare l’etichetta di C1 · Lotto ${run.label!.lotText} · Scadenza ${run.label!.expiryText} · IDENT. 63/1?\n\nPrima guarda l’applicatore.`);
+  assert.match(resendConfirmText(run, { lastJobId: id!, uncertain: true }), /esito incerto e potrebbe essere già uscita: prima guarda l’applicatore\.$/);
 });

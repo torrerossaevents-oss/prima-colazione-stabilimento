@@ -305,7 +305,8 @@ export function labelProgress(label: SessionLabel, session: Session, state: Stat
   if (liveKnown && !printer) return { text: `il ponte non stampa etichette (versione vecchia o stampa spenta sul PC): stampare da ZebraDesigner (IDENT. ${expected.ident}).`, tone: 'amber' };
   if (printer && printer.mode !== 'automatica') return q({ text: `stampa del ponte ${printer.mode === 'anteprima' ? 'in anteprima' : 'spenta'} sul PC: stampare da ZebraDesigner (IDENT. ${expected.ident}).`, tone: 'amber' });
   if (!beforeDeadline) return q({ text: `invio scaduto senza conferma dal ponte: stampare da ZebraDesigner (IDENT. ${expected.ident}).`, tone: 'amber' });
-  return q({ text: `etichetta in attesa del ponte (IDENT. ${expected.ident}).`, tone: 'info' });
+  // G3-3: un invio rimandato con «Rimanda etichetta» lo dice, così non sembra l'invio di prima ancora fermo.
+  return q({ text: `etichetta ${expected.kind === 'rimanda' ? 'rimandata, ' : ''}in attesa del ponte (IDENT. ${expected.ident}).`, tone: 'info' });
 }
 
 /** Riga dell'etichetta nel riquadro della lavorazione in corso, oppure null senza etichetta. live: dato dal vivo per l'ora degli invii. */

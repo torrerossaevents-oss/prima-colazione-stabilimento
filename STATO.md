@@ -758,6 +758,16 @@ Pubblicazione solo dopo il primo giorno di produzione con d2c993d (mercoledì 09
 - **Il ponte non cambia:** resta la 1.4.6. Nessuna migrazione, nessuna modifica a `lib/domain.ts`.
 - **Prove:** `tests/applicator-check.test.ts`, `tests/label-line.test.ts` (`waitUntil`), `tests/ui/linea-applicatore.mjs` (schermate a 1180×820, 820×1180 e 1600×900), `tests/ui/linea-avvisi.mjs` (fascia trovata come regione). Guida: `docs/APP-LINEA-IPAD.md`, «Avvisi».
 
+## Linea G3-3: «Rimanda etichetta» (15/12/2026, PR #79 in bozza, si pubblica spento)
+
+- **Decisione:** Teo l'ha approvato l'11/12/2026, anche per i ragazzi in linea, dopo una prova con lui a linea ferma. Si pubblica con la casella spenta in Configurazione.
+- **Cosa fa:** un invio nuovo al ponte (`production.labelResend`, `kind: 'rimanda'`, `id` nuovo, 10 minuti da adesso) con lotto, scadenza e IDENT. fissati nella lavorazione. Il ponte 1.4.6 così com'è lo stampa una volta: non serve un ponte nuovo e non si tocca `ponte.local.json`.
+- **Linea:** pulsante sotto la riga dell'etichetta, solo con la casella accesa e quando il ponte ha finito con l'ultimo invio. Conferma con i dati e «Prima guarda l’applicatore.». Dettagli in `docs/APP-LINEA-IPAD.md`.
+- **Server:** rifiuta con la casella spenta, senza stampa automatica, a lavorazione chiusa e se l'ultimo invio non è quello visto dalla pagina.
+- **Permessi:** `production.labelResend` è anche del laboratorio; la casella solo dell'amministrazione.
+- **Prove:** `tests/label-resend.test.ts`, `tests/bridge-e2e.test.ts` (ponte 1.4.6 con la stampante finta), a video `tests/ui/linea-rimanda.mjs`.
+- **Limiti:** testi e criteri sono una proposta, da confermare con l'aggiunta del PC reparto. Non provato sulla Zebra vera. Durante uno stop di G4 «Ultima etichetta» il rifiuto si aggiunge quando la #70 viene riallineata.
+
 ## Carichi: dall'ordine alla bolla (11/12/2026)
 
 Richiesta di Teo del 10/12/2026 (fascicolo «ordini, magazzino, pedane, DDT»), decisioni D1–D11; «fai tutto tu» per il resto. Unione e pubblicazione solo con l'OK di Teo, chiesto prima di ogni onda. Pubblicazione in 3 onde, a linea ferma, dopo backup e accordo con il PC reparto.
