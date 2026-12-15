@@ -188,3 +188,32 @@ test('prova a caso, seme 20261215, 300 giri: ogni pedana una volta sola, mai «i
     for (const x of v.departed) assert.ok(x.index >= 1 && x.index <= x.of, `giro ${giro}: «n di m»`);
   }
 });
+
+test('server: GET del richiamo con le pedane (stato e archivio) solo a interruttore acceso; spento come prima', async () => {
+  const { loadRoute, setEnv, sqliteDb } = await import('./helpers/d1.ts');
+  const origin = 'https://stabilimento.example';
+  const owner = { origin, 'oai-authenticated-user-id': 'test-owner', 'content-type': 'application/json' };
+  for (const on of [true, false]) {
+    const t = await sqliteDb(); setEnv(t.db);
+    try {
+      const { s, l1, l2, order } = fixture({ on });
+      if (on) s.pallets = [pallet('P2612150051', 'c', [[l2.id, 20]], { l: 'LA03', u: '2026-12-15T09:30:00.000Z' })];
+      await t.db.prepare('INSERT INTO workspaces (id, payload, version, request_ids, updated_at) VALUES (?, ?, ?, ?, ?)').bind('prima-colazione', JSON.stringify(s), 3, '[]', '2026-12-15T00:00:00.000Z').run();
+      const old = pallet('P2612010002', 'x', [[l2.id, 24], ['lotto-vecchio-PROVA', 6]], { o: order.id, d: '2026-12-01' });
+      const other = pallet('P2612010003', 'x', [[l1.id, 30]], { o: order.id, d: '2026-12-01' });
+      const insert = 'INSERT INTO workspace_archive (workspace_id, kind, id, day, ref, search, payload, archived_version) VALUES (?, ?, ?, ?, ?, ?, ?, 1)';
+      for (const p of [old, other]) await t.db.prepare(insert).bind('prima-colazione', 'pallet', p.c, '2026-12-01', order.id, '', JSON.stringify(p)).run();
+      await t.db.prepare(insert).bind('prima-colazione', 'lot', 'lotto-vecchio-PROVA', '2026-11-20', 'x|261120', '', JSON.stringify({ id: 'lotto-vecchio-PROVA', code: '261120', productId: 'x' })).run();
+      const recall = await loadRoute<{ GET: (r: Request) => Promise<Response> }>('app/api/workspace/recall/route.ts');
+      const res = await recall.GET(new Request(`${origin}/api/workspace/recall?lot=261202`, { headers: owner }));
+      assert.equal(res.status, 200);
+      const body = await res.json() as { pallets?: { pallets: CellPallet[]; lotCodes: Record<string, string> }; items: RecallItem[] };
+      if (!on) { assert.equal(body.pallets, undefined, 'spento: niente pedane nella risposta'); continue; }
+      assert.deepEqual(body.pallets!.pallets.map(p => p.c), ['P2612010002', 'P2612010003', 'P2612150051']);
+      assert.equal(body.pallets!.lotCodes['lotto-vecchio-PROVA'], '261120');
+      const v = lotPallets(body.items[0], body.pallets)!;
+      assert.equal(palletOutText(v.departed[0]), 'Cliente A PROVA (CA), DDT PROVA 7, 15/12/2026, pedana mista 1 di 2 (…0002), 24 cartoni; sulla stessa pedana 261120');
+      assert.deepEqual(v.inCell.map(r => r.code), ['P2612150051']);
+    } finally { await t.close?.(); }
+  }
+});
