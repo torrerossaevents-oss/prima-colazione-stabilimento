@@ -110,6 +110,9 @@ test('ts.issue ripetuto (per riferimento o per ordini): «già registrato», nes
   assert.equal(lastMoves(s).length, 0);
   assert.equal(qty(s, '261204'), 180, 'scaricato una volta sola');
   assert.equal(dispatchMoves(s).length, 1);
+  // Unione finale: stesso numero e stessa data ma l'altro tipo (fattura invece di DDT) non è lo stesso documento, niente
+  // «già registrato» in silenzio: rifiuto visibile (dopo la partenza il documento si cambia con «Correggi documento»).
+  assert.throws(() => act(s, { type: 'ts.issue', entries: [{ orderIds: [a], kind: 'FA', number: '814', date: TODAY }], source: 'mano' }), /non è pronto/);
   check(s);
 });
 

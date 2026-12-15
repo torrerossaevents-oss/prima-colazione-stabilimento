@@ -34,7 +34,7 @@ export type BollaDraft = {
 const dmy = (day: string) => day.split('-').reverse().join('/');
 
 /** Righe da documentare di un ordine: il pronto; altrimenti le righe aperte (con l'avviso); per un ordine partito, l'ultima uscita. */
-function orderRows(o: Order): { lines: { lotId: string; quantity: number }[]; notReady: boolean } {
+export function orderRows(o: Order): { lines: { lotId: string; quantity: number }[]; notReady: boolean } {
   if (o.status === 'prepared' && o.prepared) return { lines: o.prepared.lines.filter(l => l.quantity > 0).map(l => ({ lotId: l.lotId, quantity: l.quantity })), notReady: false };
   if (activeOrder(o)) return { lines: openOrderLines(o).map(l => ({ lotId: l.lotId, quantity: l.quantity - l.shipped })), notReady: o.status !== 'prepared' };
   const shipments = orderShipments(o); const last = Math.max(0, ...shipments.map(s => s.n));

@@ -3,7 +3,9 @@
  * dagli ordini aperti, per giorno di consegna, accanto a presenti e disponibili. Solo lettura: non cambia lo
  * stato e non chiama il server; tutti i numeri del magazzino vengono da una sola stockIndex(state, today),
  * così sono gli stessi di Magazzino. Passo 2 (B12): colonna «Da produrre», la parte degli ordini aperti senza lotto
- * (non prenotata), residui compresi, con cliente e uscita.
+ * (non prenotata), residui compresi, con cliente e uscita. Riporti (PR F, F18, 14/12/2026): la merce messa da parte
+ * per il prossimo ordine del cliente (state.carryovers) si vede solo come informazione, «in attesa del prossimo ordine»;
+ * non entra in «Da produrre» finché non entra nel nuovo ordine (fatto fisso di Teo; tests/order-demand-carry.test.ts).
  */
 import { activeOrder, activeSession, addDays, nextShipmentNumber, orderWaitsProduction, stockIndex, type Order, type State } from './domain.ts';
 
@@ -62,13 +64,17 @@ export type OrderDemandRow = {
   fasce: Record<DemandBand, number>; totale: number;
   /** Passo 2: somma del «da produrre» degli ordini aperti (non prenotato, fuori da fasce e totale). */
   daProdurre: number;
+  /** F18: quantità dei riporti in attesa del prossimo ordine (solo informazione, fuori da daProdurre). */
+  inAttesaRiporto: number;
+  /** F18: quante volte è stata riportata la merce in attesa (il massimo di times; 0 senza riporti). */
+  riportatoVolte: number;
   presenti: number; prenotati: number; disponibili: number; bloccati: number; scaduti: number;
   minStock: number; sottoScorta: boolean; primaConsegna: string | null; lavorazioneAperta: boolean;
   ordini: OrderDemandOrder[];
   avvisi: { prenotatiSuScaduti: ReservedOnExpired[]; scadePrimaDellaConsegna: ExpiresBeforeDelivery[] };
 };
 
-/** Righe per articolo: quelli con residuo da consegnare, più i finiti sotto la scorta minima anche senza ordini. */
+/** Righe per articolo: quelli con residuo da consegnare o con riporti in attesa, più i finiti sotto la scorta minima anche senza ordini. */
 export function orderDemand(state: State, today: string): OrderDemandRow[] {
   const index = stockIndex(state, today);
   const lots = new Map(state.lots.map(l => [l.id, l]));
@@ -82,7 +88,7 @@ export function orderDemand(state: State, today: string): OrderDemandRow[] {
     const t = index.totals(productId);
     const row: OrderDemandRow = {
       productId, codice: p.code, nome: p.name, unita: p.unit, unitsPerBox: p.unitsPerBox,
-      fasce: { ritardo: 0, oggi: 0, domani: 0, fra2e7: 0, oltre: 0, senzaData: 0 }, totale: 0, daProdurre: 0,
+      fasce: { ritardo: 0, oggi: 0, domani: 0, fra2e7: 0, oltre: 0, senzaData: 0 }, totale: 0, daProdurre: 0, inAttesaRiporto: 0, riportatoVolte: 0,
       presenti: t.present, prenotati: t.reserved, disponibili: t.available, bloccati: t.blocked, scaduti: t.expired,
       minStock: p.minStock, sottoScorta: p.minStock > 0 && t.available < p.minStock, primaConsegna: null,
       lavorazioneAperta: session?.productId === productId, ordini: [], avvisi: { prenotatiSuScaduti: [], scadePrimaDellaConsegna: [] },
@@ -117,6 +123,11 @@ export function orderDemand(state: State, today: string): OrderDemandRow[] {
       if (date && (!row.primaConsegna || date < row.primaConsegna)) row.primaConsegna = date;
       if (!date) undated.add(row.productId);
     }
+  }
+  // Riporti in attesa (F18): solo informazione; un articolo con soli riporti ha la riga, in fondo come i «sotto scorta».
+  for (const c of state.carryovers ?? []) {
+    const row = rowFor(c.productId); if (!row) continue;
+    row.inAttesaRiporto += c.quantity; row.riportatoVolte = Math.max(row.riportatoVolte, c.times);
   }
   // Articoli finiti sotto la scorta minima, anche senza ordini (più stretto dell'elenco «sotto scorta» di Panoramica).
   for (const p of state.products) if (p.kind === 'finished' && p.minStock > 0 && index.totals(p.id).available < p.minStock) rowFor(p.id);

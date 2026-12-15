@@ -2,7 +2,8 @@
 /**
  * «Ordini e disponibilità» nella pagina Produzione (passo 1, richiesta di Teo del 02/12/2026): per ogni
  * articolo quanto è prenotato dagli ordini aperti, per giorno di consegna, accanto a presenti e disponibili,
- * con gli ordini dietro ogni numero. Solo lettura: i dati vengono da lib/order-demand.ts.
+ * con gli ordini dietro ogni numero. Solo lettura: i dati vengono da lib/order-demand.ts. Riporti (F18): sotto «Da
+ * produrre» la merce in attesa del prossimo ordine del cliente, solo come informazione (non è da produrre).
  */
 import { Fragment, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
@@ -46,7 +47,7 @@ export default function OrderDemand({ rows, today, loaded = true, onOpenOrder }:
   return <section className="panel order-demand" id="ordini-e-disponibilita" aria-labelledby="demand-title">
     <div className="panel-head"><div><h2 id="demand-title">Ordini e disponibilità</h2><p className="demand-printed">Stampato il {printedAt} · giorno di riferimento {itDate(today)}</p></div>{loaded && rows.length > 0 && <button type="button" className="button secondary small demand-print" onClick={print}><Printer size={16} aria-hidden="true"/>Stampa</button>}</div>
     <div className="panel-body">
-      <p className="demand-intro">Ogni ordine qui sotto ha già la sua merce prenotata in magazzino, salvo i lotti con un avviso di scadenza. «Disponibili» è la merce che resta libera per nuovi ordini: non va tolta dai prenotati. «Da produrre» è la parte degli ordini che manca: non è prenotata e la prende da sola la merce valida che entra, prima agli ordini con la data consigliata più vicina.</p>
+      <p className="demand-intro">Ogni ordine qui sotto ha già la sua merce prenotata in magazzino, salvo i lotti con un avviso di scadenza. «Disponibili» è la merce che resta libera per nuovi ordini: non va tolta dai prenotati. «Da produrre» è la parte degli ordini che manca: non è prenotata e la prende da sola la merce valida che entra, prima agli ordini con la data consigliata più vicina. «In attesa del prossimo ordine» è la merce che un cliente riceverà con il suo prossimo ordine: non è ancora da produrre e lo diventa quando l’ordine arriva.</p>
       {!loaded ? <p className="demand-empty"><ClipboardList size={18} aria-hidden="true"/>Ordini non ancora letti dall’archivio: i numeri compaiono appena i dati sono caricati.</p>
         : !withOrders.length && <p className="demand-empty"><ClipboardList size={18} aria-hidden="true"/>Nessun ordine aperto.</p>}
       {loaded && rows.length > 0 && <div className="table-wrap"><table className="data-table demand-table">
@@ -61,7 +62,7 @@ export default function OrderDemand({ rows, today, loaded = true, onOpenOrder }:
             <td className="num nowrap" data-label="Oltre 7 giorni"><Qty v={r.fasce.oltre} row={r} mode="up"/></td>
             <td className="num nowrap" data-label="Senza data"><Qty v={r.fasce.senzaData} row={r} mode="up"/></td>
             <td className="num nowrap" data-label="Totale prenotato"><Qty v={r.totale} row={r} mode="up"/></td>
-            <td className="num nowrap" data-label="Da produrre"><Qty v={r.daProdurre} row={r} mode="up"/></td>
+            <td className="num nowrap" data-label="Da produrre"><Qty v={r.daProdurre} row={r} mode="up"/>{r.inAttesaRiporto > 0 && <small className="demand-box demand-carry" style={{ whiteSpace: 'normal' }}>in attesa del prossimo ordine: {n(r.inAttesaRiporto)} {r.unita}{r.riportatoVolte > 1 && ` · riportato ${n(r.riportatoVolte)} volte`}</small>}</td>
             <td className="num nowrap" data-label="Presenti"><Qty v={r.presenti} row={r} mode="down"/></td>
             <td className="num nowrap" data-label="Disponibili"><Qty v={r.disponibili} row={r} mode="down"/></td>
             <td data-label="Avvisi"><Warnings row={r} onOpenOrder={onOpenOrder}/></td>

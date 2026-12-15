@@ -1,7 +1,8 @@
 /**
  * Scheda per TeamSystem a sezioni (lib/ts-scheda-ordine.ts e lib/ts-scheda.ts): un solo elenco ordinato come la maschera
  * FATTRA «Fattura immediata Ddt» (foto di Teo del 14/12/2026). Testata, Dati aggiuntivi e Riferimenti dalle foto; righe e
- * piede da confermare. I valori che propone TeamSystem (pagamento, listino, prezzo, IVA…) restano sempre vuoti.
+ * piede da confermare. I valori che propone TeamSystem (pagamento, listino, IVA…) restano sempre vuoti; il prezzo atteso
+ * del gestionale (PR H, G4) si prova in tests/ts-price.test.ts.
  * Solo dati inventati, con «PROVA».
  */
 import test from 'node:test';
@@ -53,18 +54,20 @@ test('l’ordine a schermo segue l’elenco: scambiando due righe dell’elenco 
   assert.equal(schedaSezioni(d, piedePrima)[0].sezione, 'piede');
 });
 
-test('pagamento, banca, Tipo IVA, listino, prezzo e IVA non hanno mai un valore preso dal gestionale', () => {
+test('pagamento, banca, Tipo IVA, listino e IVA non hanno mai un valore preso dal gestionale; il prezzo senza prezzi resta vuoto', () => {
   for (const d of scenario()) {
     const sezioni = schedaSezioni(d);
     const campi = sezioni.flatMap(s => s.campi);
-    for (const voce of ['condPagamento', 'banca', 'tipoIva', 'listino', 'prezzo', 'iva']) {
+    for (const voce of ['condPagamento', 'banca', 'tipoIva', 'listino', 'iva']) {
       const c = campi.find(x => x.voce === voce);
       assert.ok(c, voce); assert.equal(c.valore, '', voce); assert.equal(c.fonte, 'teamsystem', voce);
     }
     for (const c of campi) if (c.fonte !== 'copia' && c.fonte !== 'controlla') assert.equal(c.valore, c.fonte === 'fisso' ? TS_SCHEDA.find(x => x.voce === c.voce)!.fisso : '', c.voce);
     const righe = sezioni.find(s => s.sezione === 'righe')!;
     const col = (voce: string) => righe.campi.findIndex(c => c.voce === voce);
-    for (const r of righe.righe!) { assert.equal(r.valori[col('prezzo')], ''); assert.equal(r.valori[col('iva')], ''); }
+    // Prezzo (G4): 'controlla'; senza i prezzi (scenario senza listino) nessun valore e niente da copiare.
+    assert.equal(righe.campi[col('prezzo')].fonte, 'controlla');
+    for (const r of righe.righe!) { assert.equal(r.valori[col('prezzo')], ''); assert.equal(r.copie[col('prezzo')], ''); assert.equal(r.valori[col('iva')], ''); }
   }
 });
 

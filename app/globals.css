@@ -1204,6 +1204,49 @@ fieldset.field > span { margin-bottom: 2px; }
 .oc-missing-text { display: block; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius-s); background: var(--paper-2); font-size: 14px; color: #000; }
 @media (pointer: coarse) { .oc-missing > summary, .oc-missing-fix { min-height: 44px; } }
 @media (prefers-reduced-motion: reduce) { .oc-missing > summary .chip, .oc-missing-fix { transition: none; } }
+/* Riporti al prossimo ordine (PR F, F16): riquadro del nuovo ordine, elenco «Riporti in attesa», note interne. Testo nero
+   peso 400; bordi interi (niente barre laterali); pulsanti e scelte di almeno 44 px. */
+.carry-box { display: grid; gap: 10px; min-width: 0; margin: 12px 0 0; padding: 12px; border: 1px solid #c9d9f6; border-radius: 10px; background: var(--info-soft); }
+.carry-box legend { padding: 0 4px; font-size: 15px; color: #000; }
+.carry-lead { margin: 0; font-size: 14px; line-height: 1.5; color: #000; }
+.carry-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.carry-item { display: grid; gap: 8px; min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-s); background: #fff; }
+.carry-item.keep, .carry-item.cancel { background: var(--paper-2); }
+.carry-what { display: flex; align-items: flex-start; gap: 8px; margin: 0; font-size: 14px; line-height: 1.45; color: #000; overflow-wrap: anywhere; }
+.carry-what svg { flex: none; margin-top: 2px; color: var(--info); }
+.carry-note, .carry-sum { margin: 0; font-size: 14px; line-height: 1.45; color: #000; }
+.carry-modes label { min-height: 44px; }
+.carry-reason { margin: 0; }
+.carry-panel { margin: 0 0 14px; border: 1px solid var(--line); border-radius: var(--radius-s); background: #fff; }
+.carry-panel > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-height: 44px; padding: 8px 14px; list-style: none; cursor: pointer; color: #000; }
+.carry-panel > summary::-webkit-details-marker { display: none; }
+.carry-panel > summary::after { content: ''; width: 8px; height: 8px; margin-left: auto; border-right: 1.5px solid #000; border-bottom: 1.5px solid #000; transform: rotate(45deg); transition: transform 160ms ease-out; }
+.carry-panel[open] > summary::after { transform: rotate(-135deg); }
+.carry-panel > summary:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.carry-panel-title { font-size: 16px; }
+.carry-panel-hint { font-size: 14px; color: #000; }
+.carry-panel-body { display: grid; gap: 10px; padding: 0 14px 14px; }
+.carry-rows { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.carry-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-s); background: var(--paper-2); }
+.carry-row-main { display: grid; gap: 2px; min-width: 0; flex: 1 1 22rem; }
+.carry-row-main p { margin: 0; font-size: 14px; line-height: 1.45; color: #000; overflow-wrap: anywhere; }
+.carry-row-who { font-size: 15px; }
+.carry-row-flags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px !important; }
+.carry-row-flags .chip { white-space: normal; }
+.carry-cancel { min-height: 44px; }
+.carry-cancel-form { display: grid; gap: 8px; flex: 1 1 20rem; min-width: 0; }
+.carry-cancel-form .field { margin: 0; }
+.carry-cancel-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.carry-cancel-actions .button { min-height: 44px; }
+.oc-carry { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.oc-carry li { display: flex; align-items: flex-start; gap: 6px; font-size: 14px; line-height: 1.45; color: #000; }
+.oc-carry svg { flex: none; margin-top: 3px; color: var(--info); }
+.wait-choice-help { display: block; font-size: 13px; color: #000; }
+.ts-carry { padding: 10px 12px; border: 1px solid #c9d9f6; border-radius: var(--radius-s); background: var(--info-soft); color: #000; font-size: 14px; line-height: 1.5; }
+.ts-carry-title { margin: 0 0 4px; }
+.ts-carry ul { margin: 0; padding-left: 18px; }
+@media (max-width: 600px) { .carry-cancel, .carry-cancel-actions .button { flex: 1 1 auto; } .carry-row > .carry-cancel { width: 100%; } }
+@media (prefers-reduced-motion: reduce) { .carry-panel > summary::after { transition: none; } }
 /* Telefono: gli articoli dell'ordine come piccole schede (articolo, poi lotto e quantità), senza tabella che scorre. */
 @media (max-width: 480px) {
   .oc .table-scroll:has(> .oc-lines) { overflow: visible; }
@@ -2469,6 +2512,7 @@ body:has(.loads-draftbar) .toast { bottom: 120px; }
 .ts-tag-fix:hover { border-color: var(--warn); background: #fffaf0; }
 .ts-tag-fix:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .ts-auto-cell { font-size: 13px; white-space: nowrap; }
+.ts-cell-controlla { padding: 2px 6px; border-radius: var(--radius-s); background: #eef2f1; color: #000; }
 /* Il codice cliente TeamSystem («Cli»): il primo dato da scrivere, da lì TeamSystem riempie anagrafica, pagamento e listino. */
 .ts-row-key { margin: 2px 0 6px; padding: 12px 14px; border: 1px solid #bfe0d6; border-radius: var(--radius-s); background: var(--primary-soft); }
 .ts-row-key:last-child { border-bottom: 1px solid #bfe0d6; }
@@ -2483,6 +2527,9 @@ body:has(.loads-draftbar) .toast { bottom: 120px; }
 .ts-rows th, .ts-rows td { padding: 8px 10px; }
 .ts-rows .ts-cell { white-space: nowrap; }
 .ts-rows .ts-col-descrizione .ts-cell { min-width: 150px; white-space: normal; }
+.ts-rows .ts-col-prezzo .ts-cell { flex-direction: column; align-items: flex-start; gap: 0; }
+.ts-price-part { white-space: nowrap; }
+.ts-rows .ts-col-prezzo .ts-price-check { min-width: 24ch; max-width: 32ch; margin: 2px 0 4px; white-space: normal; }
 /* Campi che propone TeamSystem (Data, Peso): solo l'aiuto, niente da scrivere qui. */
 .ts-row-teamsystem .ts-row-help { flex: 1 1 220px; }
 /* Mancanze: ognuna porta dove si sistema; nessuna ferma la copia. */
