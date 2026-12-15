@@ -1,0 +1,184 @@
+/**
+ * Pedane P1 (15/12/2026): l'unico vocabolario delle pedane, della cella, del camion e di «Cerca il lotto».
+ * Ogni scritta a video dei pezzi delle pedane viene da qui (architetto.md v3.1, «Vocabolario»; progetto-pezzi.json, «parole»).
+ * Regole fisse: in cella «posto» è solo il cartello L (posto LA03); sul camion sempre «camion n. 4», mai «posto».
+ * Una sola parola per fermarsi: FERMO. Bip e colori uguali in cella e in ufficio: 1 verde «Giusta», 2 arancione
+ * «Non è quella», 3 rosso FERMO. Le parole vietate a video sono in PAROLE_VIETATE: le controlla tests/pallets-base.test.ts.
+ * TRUCK_TEXT (dal camion disegnato, P10a) e TIMELINE_WORDS (da Cerca il lotto, P0) sono stati spostati qui senza cambiare
+ * una lettera; lib/truck-plan.ts e lib/lot-timeline.ts li riesportano, così chi li importava non cambia.
+ */
+
+/** Scritte del camion, a video e in stampa (spostate da lib/truck-plan.ts, P10a). */
+export const TRUCK_TEXT = {
+  sheet: 'Foglio del camion',
+  sheetUpper: 'FOGLIO DEL CAMION',
+  sheets: 'Fogli del camion',
+  cab: 'cabina',
+  doors: 'porte',
+  lift: 'SPONDA IDRAULICA',
+  acrossLabel: 'Pedane affiancate',
+  acrossHelp: '2 o 3 pedane una accanto all’altra, dalla cabina alle porte.',
+  liftLabel: 'Sponda idraulica',
+  number: (n: number) => `camion n. ${n}`,
+  numbers: (first: number, last: number) => first === last ? `camion n. ${first}` : `camion n. ${first}-${last}`,
+  step: (k: number, stop: number) => `Carica ${k}°: fermata ${stop}`,
+  out: (count: number, stops: number[]) => `${count} ${count === 1 ? 'pedana non entra' : 'pedane non entrano'}: ${stops.length === 1 ? 'fermata' : 'fermate'} ${stops.join(', ')}`,
+  free: 'libero',
+  spot: (n: number, stop?: number, customer?: string) => `${TRUCK_TEXT.number(n)}: ${stop ? `fermata ${stop}${customer ? `, ${customer}` : ''}` : TRUCK_TEXT.free}`,
+} as const;
+
+/** Parole della vista «Cerca il lotto» (spostate da lib/lot-timeline.ts, P0). */
+export const TIMELINE_WORDS = {
+  title: 'A chi, quando, quanto',
+  balance: 'Dove è andato il lotto',
+  when: 'Quando',
+  who: 'A chi e quanto',
+  produced: 'Prodotto',
+  fromCodeNote: 'giorno dal codice del lotto',
+  producedUnknown: 'Giorno di produzione non noto',
+  noneLeft: 'nessuna partenza',
+  departed: 'Partito',
+  shipped: 'partiti',
+  stock: 'in magazzino',
+  scrapped: 'scartati',
+  consumed: 'consumati',
+  adjustedOut: 'rettifiche in meno',
+  missing: 'mancano: da verificare',
+  noDepartures: 'Nessuna partenza registrata per questo lotto.',
+  inProgress: 'lavorazione in corso',
+} as const;
+
+/** Ultime 4 cifre di un codice pedana, come si scrivono a video: «…0031». */
+export const shortCode = (code: string) => `…${code.slice(-4)}`;
+const cartoniText = (n: number) => `${n} ${n === 1 ? 'cartone' : 'cartoni'}`;
+
+/** Parole e frasi delle pedane (architetto.md v3.1, «Vocabolario», «Ordine delle letture», carico guidato, Magazzino dal vivo). */
+export const PEDANE = {
+  // Nomi
+  pallet: 'pedana',
+  pallets: 'pedane',
+  whole: 'intera',
+  rest: 'resto',
+  mixed: 'mista',
+  palletSheet: 'Foglio pedana',
+  palletSheets: 'Fogli pedana',
+  newPallet: 'PEDANA NUOVA',
+  newPalletSheet: 'foglio PEDANA NUOVA',
+  loadSheet: 'Foglio di carico',
+  truckSheet: TRUCK_TEXT.sheet,
+  place: 'posto',
+  placeOf: (place: string) => `posto ${place}`,
+  truckNumber: TRUCK_TEXT.number,
+  cartons: cartoniText,
+  // Gesti e tasti
+  read: 'Leggi',
+  putAway: 'Metti al posto',
+  moveCartons: 'Sposta cartoni',
+  load: 'Carica',
+  goTo: (place: string, code: string) => `Vai al posto ${place}, pedana ${shortCode(code)}`,
+  notFound: 'Non la trovo',
+  ok: 'OK',
+  notSo: 'Non è così',
+  undoLast: 'Annulla l’ultima',
+  all: 'Tutta',
+  summary: 'Riepilogo',
+  tapToStart: 'Tocca per iniziare',
+  tapToRead: 'Tocca qui per leggere',
+  readWhere: 'Leggi dove metti, oppure OK',
+  // Ordine delle letture (una sola regola: [Foglio di carico] → pedana da cui togli → dove metti)
+  firstPallet: 'Prima leggi la pedana',
+  readAgainNew: (code: string) => `Leggi di nuovo PEDANA NUOVA ${shortCode(code)}`,
+  readAgain: 'Leggi di nuovo',
+  next: 'Dopo:',
+  nextText: (what: string) => `Dopo: ${what}`,
+  // Esiti: bip e colori uguali in cella e in ufficio
+  right: 'Giusta',
+  notThat: 'Non è quella',
+  stop: 'FERMO',
+  stopNow: 'FERMO in corso',
+  // Motivi
+  otherLot: 'Lotto diverso',
+  lotBlocked: 'Lotto bloccato',
+  notInOrder: 'Articolo non dell’ordine',
+  expiryTooClose: 'Scadenza troppo vicina per il cliente',
+  noneInCell: 'Nessuna pedana giusta in cella: chiama l’ufficio',
+  orderDone: 'Ordine completo',
+  orderDoneNext: 'Ordine completo · Dopo: leggi il prossimo Foglio di carico, oppure Riepilogo',
+  toTruck: (code: string, n: number) => `Porta ${shortCode(code)} al camion: n. ${n}`,
+  // Ufficio e Magazzino
+  notRead: 'Da controllare: pedane non lette',
+  toFix: 'Pedane da sistemare',
+  mixedToSplit: 'Pedane miste da sciogliere',
+  sheetsToPrint: (n: number) => `Fogli pedana da stampare (${n})`,
+  // Produzione (P2): pedane nate oggi a fine produzione
+  bornToday: (n: number) => `${n} ${n === 1 ? 'pedana nata' : 'pedane nate'} oggi`,
+  printAll: 'Stampa tutti',
+  sheetsOk: 'I fogli sono usciti bene?',
+  bringSheets: 'Porta i fogli in reparto',
+  printBlock: 'Stampa il blocchetto',
+  printForFloor: 'Stampa per il reparto',
+  follow: 'Segui il carico',
+  changeLot: 'Cambia il lotto',
+  updated: 'AGGIORNATO',
+  copy: 'COPIA',
+  blocked: 'BLOCCATI',
+  off: 'Pedane spente',
+  unprepareBlock: 'Annulla pronto e blocca',
+  confirmLoad: 'Conferma del carico',
+  findLot: 'Cerca il lotto',
+  live: 'Magazzino dal vivo',
+  dataOf: (when: string) => `Dati delle ${when}`,
+  cannotUpdate: (when: string) => `Non riesco ad aggiornare: dati delle ${when}`,
+  // Pagina Cella (iPad) e riquadro in Magazzino (P1)
+  cellTitle: 'Cella',
+  cellOffHelp: 'Il gestionale lavora come prima. Le accende l’amministrazione in Configurazione.',
+  cellWaiting: 'La lettura con la pistola arriva con il prossimo aggiornamento.',
+  palletsTitle: 'Pedane',
+  inCell: 'in cella',
+  noPlace: 'senza posto',
+  outgoing: 'in uscita',
+  count: (n: number) => `${n} ${n === 1 ? 'pedana' : 'pedane'}`,
+  // Interruttore (Configurazione)
+  switchLabel: 'Pedane con codice',
+  switchOn: 'accese',
+  switchOff: 'spente',
+  switchHelp: 'Spente: il gestionale lavora come prima. Accenderle solo con l’OK di Teo.',
+  switchConfirm: 'Accendere le pedane con codice? Si potranno sempre spegnere senza perdere niente, ma dopo non si potrà più tornare alla versione di prima del gestionale.',
+  switchSaved: (on: boolean) => `Pedane con codice ${on ? 'accese' : 'spente'}`,
+  // Errori del server (DomainError)
+  errOff: 'Pedane spente: accendile in Configurazione.',
+  errNotYet: 'Questa operazione delle pedane non è ancora disponibile.',
+  errCode: 'Codice letto non valido: leggi di nuovo.',
+  errPallet: 'Pedana non trovata: leggi di nuovo.',
+  errRead: 'Lettura non valida: leggi di nuovo.',
+} as const;
+
+/**
+ * Parole vietate a video (progetto-pezzi.json, «parole»; architetto.md v3.1). Si cercano come parole intere, senza
+ * badare a maiuscole e minuscole: per questo FERMA è vietata e FERMO no.
+ */
+export const PAROLE_VIETATE = ['unisci', 'dividi', 'accorpa', 'trasferisci', 'prelievo', 'picking', 'unità', 'strati', 'prendi', 'STOP', 'FERMA', 'dato incerto', 'foglio del mezzo', 'foglio di preparazione'] as const;
+
+const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const VIETATE_RE = new RegExp(`(?<![\\p{L}\\p{N}])(${PAROLE_VIETATE.map(escape).join('|')})(?![\\p{L}\\p{N}])`, 'iu');
+
+/** La prima parola vietata trovata nel testo, oppure undefined. */
+export function parolaVietata(text: string): string | undefined {
+  return VIETATE_RE.exec(text)?.[1];
+}
+
+/** Tutte le scritte del vocabolario, con le frasi calcolate su valori di prova (per il controllo delle vietate). */
+export function tutteLeScritte(): string[] {
+  const out: string[] = [];
+  const sample = (fn: (...a: never[]) => unknown) => {
+    for (const pick of [[1, 1], [2, 5], ['LA03', 'P2612150031'], ['P2612150031', 4], ['10:30'], [4, [1, 2]], [4, 2, 'Cliente A PROVA'], [3]]) {
+      try { const v = (fn as (...a: unknown[]) => unknown)(...pick); if (typeof v === 'string') out.push(v); } catch { /* firma diversa */ }
+    }
+  };
+  for (const group of [TRUCK_TEXT, TIMELINE_WORDS, PEDANE] as Record<string, unknown>[])
+    for (const value of Object.values(group)) {
+      if (typeof value === 'string') out.push(value);
+      else if (typeof value === 'function') sample(value as (...a: never[]) => unknown);
+    }
+  return out;
+}
