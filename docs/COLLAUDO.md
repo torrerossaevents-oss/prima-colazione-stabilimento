@@ -66,7 +66,7 @@ Prove a mano prima dell'uso vero, con dati «PROVA» (automatiche: `tests/loads-
 - ATP scaduto: il mezzo lo dice nella testa e in «Da controllare prima del carico».
 - EPAL una volta per documento.
 - Lotto preso diverso prima e dopo la partenza. Dopo la conferma del carico il lotto si cambia con «Correggi la conferma»; dopo la partenza cambiano anche le pedane (versione «proposta in automatico») e nasce la voce «Lotto partito diverso…» per TeamSystem (`tests/pallets-follow-lot.test.ts`).
-- Richiamo di un lotto con l'archivio in meno di 5 minuti, dalla scheda «Richiamo di un lotto» di «Carichi».
+- Richiamo di un lotto con l'archivio in meno di 5 minuti, dal tasto fisso «Cerca il lotto» in alto a destra (pedane P8; con le pedane accese anche C14: caso 32 in meno di 2 minuti, `tests/ui/cerca-lotto.mjs`).
 - Stampa in bianco e nero con il righello sulla stampante dell'ufficio.
 - Chiusura dal ponte con i dati nuovi, oltre i limiti e oltre la soglia della valvola (200).
 - Spazio dei dati e valvola al salvataggio dell'ufficio.
