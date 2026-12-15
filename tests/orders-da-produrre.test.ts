@@ -150,6 +150,10 @@ test('scarto, consumo, spostamento e correzione della produzione rilasciano; mai
   assert.throws(() => act(ready, { type: 'lot.scrap', lotId, quantity: 11, fromBlocked: false, reason: 'x', responsible: 'y' }),
     /Il lotto 261125 è prenotato dall’ordine Bar PROVA Uno, che è pronto: registra prima la partenza oppure «Annulla pronto»\./);
   assert.throws(() => act(ready, { type: 'lot.transfer', lotId, quantity: 11, area: 'Cella PROVA 2' }), /che è pronto/);
+  // Correzione giro 1 (osservatore T2): bloccare un lotto non conforme dentro un ordine pronto non deve suggerire
+  // di farlo partire. Il messaggio dice di non caricarlo e porta ad «Annulla pronto».
+  assert.throws(() => act(ready, { type: 'lot.block', lotId, blocked: 20 }),
+    (e: Error) => /Il lotto 261125 è nell’ordine Bar PROVA Uno, già pronto: non farlo partire\. Apri l’ordine, «Annulla pronto», poi blocca il lotto\./.test(e.message) && !/registra prima la partenza/.test(e.message));
   invariants(partial); invariants(scrap); invariants(consume);
 });
 
@@ -210,7 +214,7 @@ test('variante 2: blocco con l’ordine pronto rifiutato; dopo «Annulla pronto�
   [s, id] = create(s, 'Bar PROVA Uno', 30, { waitAll: false });
   s = act(s, { type: 'order.prepare', orderId: id });
   const lotId = lotByCode(s, '261125').id;
-  assert.throws(() => act(s, { type: 'lot.block', lotId, blocked: 5 }), /Il lotto 261125 è prenotato dall’ordine Bar PROVA Uno, che è pronto/);
+  assert.throws(() => act(s, { type: 'lot.block', lotId, blocked: 5 }), /Il lotto 261125 è nell’ordine Bar PROVA Uno, già pronto: non farlo partire\. Apri l’ordine, «Annulla pronto»/);
   s = act(s, { type: 'order.unprepare', orderId: id, reason: 'Merce da controllare PROVA' });
   s = act(s, { type: 'lot.block', lotId, blocked: 5 });
   assert.equal(orderToProduceTotal(order(s, id)), 17); assert.deepEqual(lines(s, order(s, id)), [['261125', 13, 0]]);

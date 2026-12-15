@@ -281,6 +281,10 @@ test('caso 7: palletsFix dopo la partenza con le somme dell’uscita = v2 salvat
   const fix = (s.tsFixes ?? []).filter(f => f.kind === 'partito-diverso');
   assert.equal(fix.length, 1);
   assert.equal(fix[0].text, 'Pedane dell’uscita 1 cambiate dopo la partenza (DDT 812 del 11/12/2026): 2 → 3. Correggi il documento in TeamSystem.');
+  // Correzione giro 1 (sim-breve 92): le EPAL registrate alla partenza non seguono le pedane; lo stesso avviso lo ricorda.
+  // Qui lo scarico automatico è partito senza EPAL (0): dopo la correzione restano 0, non diventano 3.
+  assert.equal(order(s, a).documents.find(d => d.n === 1)!.load!.epalOut, 0, 'le EPAL non cambiano da sole');
+  assert.match(s.audit.at(-1)!.detail, /EPAL registrate alla partenza: 0\. Non cambiano da sole: se sono cambiate anche loro, usa «Rettifica EPAL» \(Ordini > Altro\)\./);
   assert.equal(fix[0].orderId, a);
   check(s);
 });
@@ -393,4 +397,15 @@ test('prova a caso, seme 20261214: 360 pronti con pedane, accettati solo con le 
     }
   }
   assert.ok(accepted > 100 && refused > 100, `accettati ${accepted}, rifiutati ${refused}`);
+});
+
+test('correzione giro 1 (osservatore T3): numero con un anno diverso dalla data del documento rifiutato', () => {
+  const made = orderA(); const { a } = made; let { s } = made;
+  s = P(s, a, { load: { pallets: palletsA(s), vehicleId: vehicleId(s, M1) } });
+  s = send(s, [a]);
+  const ref = order(s, a).ts!.ref; const year = TODAY.slice(0, 4); const other = String(Number(year) - 1);
+  rejects(() => act(s, { type: 'ts.issue', entries: [{ ref, number: `31/${other}`, date: TODAY }], source: 'mano' }),
+    `«31/${other}» ha l’anno ${other}, ma la data del documento è del ${year}: controlla numero e data.`);
+  s = act(s, { type: 'ts.issue', entries: [{ ref, number: `31/${year}`, date: TODAY }], source: 'mano' });
+  assert.equal(order(s, a).documents.at(-1)!.doc!.number, '31', 'con l’anno giusto il numero si salva senza «/AAAA»');
 });

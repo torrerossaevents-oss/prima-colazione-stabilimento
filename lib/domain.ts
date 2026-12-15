@@ -1926,7 +1926,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   }
  };
  /** Toglie `need` unità prenotate dal lotto (D2b). Rifiuta se servirebbe toccare un ordine pronto (B5). */
- const release=(lot:Lot,need:number)=>{
+ const release=(lot:Lot,need:number,blocking=false)=>{
   if(need<=0)return;
   const holders=state.orders.map((o,i)=>({o,i,line:activeOrder(o)?o.lines.find(l=>l.lotId===lot.id&&l.quantity>l.shipped):undefined})).filter(x=>x.line);
   const open=holders.filter(x=>x.o.status!=='prepared')
@@ -1939,7 +1939,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
    if(pending)pendingNotes.push({order:o,entry,index:assigned.length});
    assigned.push(`tornati «da produrre» ${take} ${unitOf(lot.productId)} di ${lotName(lot)} nell’ordine ${o.customer}${pending?' (scelta del cliente da fare)':''}`);
   }
-  if(left>0)heldFail(lot,holders);
+  if(left>0)heldFail(lot,holders,blocking);
  };
  /**
   * Merce del lotto che non si può togliere (B5 e collaudo F1): di un ordine pronto, oppure il cartone rotto tenuto per lo
@@ -1947,8 +1947,10 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   */
  /** Cartoni rotti decisi e non ancora scartati del lotto (contati da reservationIndex). */
  const heldOf=(lot:Lot)=>state.orders.flatMap(o=>openBroken(o)).filter(b=>b.lotId===lot.id&&!b.decide).reduce((t,b)=>t+b.quantity,0);
- const heldFail=(lot:Lot,holders:{o:Order}[]):never=>{
+ const heldFail=(lot:Lot,holders:{o:Order}[],blocking=false):never=>{
   const ready=holders.find(x=>x.o.status==='prepared')?.o;
+  // Correzione giro 1 (osservatore T2): chi blocca un lotto non conforme non deve leggere «registra prima la partenza».
+  if(ready&&blocking)fail(`Il lotto ${lot.code} è nell’ordine ${ready.customer}, già pronto: non farlo partire. Apri l’ordine, «Annulla pronto», poi blocca il lotto.`);
   if(ready)fail(`Il lotto ${lot.code} è prenotato dall’ordine ${ready.customer}, che è pronto: registra prima la partenza oppure «Annulla pronto».`);
   const held=heldOf(lot);
   return fail(held===1?`Nel lotto ${lot.code} c’è 1 ${productOf(lot).unit} del cartone rotto con lo scarto da registrare: registra prima lo scarto dal carico.`:`Nel lotto ${lot.code} ci sono ${held} ${productOf(lot).unit} di cartoni rotti con lo scarto da registrare: registra prima lo scarto dal carico.`);
@@ -2448,7 +2450,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   // Giro 2 e 3: un reso in quarantena resta tutto bloccato; il reso buono torna merce buona con «Sposta», motivo e responsabile.
   if(lot.returnRef&&blocked<lot.blocked)fail('È un reso in quarantena: il blocco non si toglie. Se è buono serve «Esito del reso» (amministrazione), se no «Scarto».');
   // D2b: la merce prenotata che si blocca torna «da produrre» negli ordini non pronti.
-  release(lot,blocked-(lot.quantity-reservedOf(lot)));lot.blocked=blocked;detail=`Lotto ${lot.code}: quantità bloccata impostata a ${blocked}.`;break;
+  release(lot,blocked-(lot.quantity-reservedOf(lot)),true);lot.blocked=blocked;detail=`Lotto ${lot.code}: quantità bloccata impostata a ${blocked}.`;break;
  }
  case 'lot.transfer':{
   const lot=lotById(action.lotId);const quantity=number(action.quantity,'Quantità trasferita',1);const areaText=text(action.area,'Area di destinazione',60);
@@ -2921,6 +2923,8 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
    addFix('partito-diverso',`Pedane dell’uscita ${n} cambiate dopo la partenza (${docName}): ${before} → ${after}. Correggi il documento in TeamSystem.`,order);
    tail=` Pedane da ${before} a ${after}: correggi il documento ${docName} in TeamSystem.`;
   }
+  // Correzione giro 1 (sim-breve 92): le EPAL della partenza non seguono le pedane; si ricorda la rettifica.
+  if(!live&&before!==after)tail+=` EPAL registrate alla partenza: ${first?.load?.epalOut??0}. Non cambiano da sole: se sono cambiate anche loro, usa «Rettifica EPAL» (Ordini > Altro).`;
   detail=`Ordine ${order.customer}: pedane dell’uscita ${n} corrette${live?'':' dopo la partenza'}. Motivo: ${reason}. ${loadText(state,version)}${res.warnings.length?` Attenzione: ${res.warnings.join(' ')}`:''}${trimmed?' Versioni intermedie nello storico.':''}${v>=6?` ${LOADS_WARN_TEXT}`:''}${tail} Giacenza fisica invariata.`;break;
  }
  case 'order.dispatch':{detail=dispatchOrder(action);break;}
@@ -3146,6 +3150,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
    const ts=orders[0].ts!;const kind=e.kind===undefined?ts.kind:docKindInput(e.kind);
    const number=normalizeDocNumber(e.number)??fail(DOC_NUMBER_TEXT);
    const day=date(e.date,'Data del documento');
+   docYearCheck(e.number,day);
    if(day>today)fail('La data del documento non può essere dopo oggi.');
    if(day<addDays(today,-31))fail('La data del documento è di più di 31 giorni fa: controlla la data su TeamSystem.');
    const key=`${docSeriesKey(kind,day)}|${number}`;
@@ -3360,6 +3365,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   if(raw.number===undefined||raw.number===null||String(raw.number).trim()==='')fail('Scrivi il numero che ti ha dato TeamSystem.');
   const number=normalizeDocNumber(raw.number)??fail(DOC_NUMBER_TEXT);
   const day=date(raw.date,'Data del documento');if(day>today)fail('La data del documento non può essere dopo oggi.');
+  docYearCheck(raw.number,day);
   const reason=text(action.reason,'Motivo della correzione',300);const responsible=text(action.responsible,'Responsabile',100);
   const doc={kind,number,date:day};const reference=docReference(doc);const old=exit[0].reference;
   if(old===reference)fail('Il documento è già questo: niente da correggere.');
@@ -4138,6 +4144,11 @@ function docWords(kind:DocKind){
 /** «DDT 128 del 11/12/2026» di un documento in TeamSystem (minuscolo per la fattura, dentro una frase). */
 function tsDocName(ts:Pick<OrderTs,'kind'|'number'|'date'>):string{return `${docWords(ts.kind).name} ${ts.number??''} del ${dmy(ts.date??'')}`;}
 const DOC_NUMBER_TEXT='Numero del documento: scrivi il numero di TeamSystem, per esempio 128 oppure 128/A.';
+/** Correzione giro 1 (osservatore T3): «31/2025» con la data del 2026 finirebbe nella serie sbagliata, in silenzio. */
+function docYearCheck(raw:unknown,day:string):void{
+ const m=/\/(\d{4})$/.exec(String(raw??'').trim());
+ if(m&&m[1]!==day.slice(0,4))fail(`«${String(raw).trim()}» ha l’anno ${m[1]}, ma la data del documento è del ${day.slice(0,4)}: controlla numero e data.`);
+}
 const TS_ONE_DOCUMENT='Un documento è per un solo cliente, un solo indirizzo e un solo rif. ordine del cliente.';
 const TS_MISSING_TEXT='Manca il documento di TeamSystem: prima l’amministrazione lo emette e registra numero e data (scheda dell’ordine › Altro › Documento emesso in TeamSystem, oppure «TeamSystem»).';
 const tsNotReadyText=(o:Order)=>`L’ordine di ${o.customer} non è pronto: prima «Conferma il carico».`;

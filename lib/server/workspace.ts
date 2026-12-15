@@ -262,7 +262,7 @@ export async function commit(db: D1Database, input: CommitInput): Promise<Commit
       }
     }
     if (bytes(payload) > MAX_STATE_BYTES) return { ok: false, status: 413, error: 'Archivio operativo al limite anche dopo l’archiviazione dello storico. Esporta un backup e contatta l’assistenza prima di continuare.' };
-    if (!input.device && bytes(payload) > OFFICE_STATE_BYTES) return { ok: false, status: 413, error: 'Dati operativi oltre 1,9 MB anche dopo l’archiviazione: i salvataggi dall’ufficio sono fermi per lasciare spazio alle chiusure della linea. Esporta un backup e contatta l’assistenza.' };
+    if (!input.device && bytes(payload) > OFFICE_STATE_BYTES) return { ok: false, status: 413, error: 'Dati operativi oltre 1,9 MB anche dopo l’archiviazione: dall’ufficio non si salva, la linea continua a chiudere le lavorazioni. Succede con molti ordini aperti per i giorni dopo. Adesso: scrivi su carta gli ordini e i movimenti di oggi, scarica il backup (Configurazione › «Scarica backup completo») e chiama l’assistenza, che alleggerisce gli ordini aperti.' };
     const version = row.version + 1;
     const hotIds = new Set([...hot.orders.map(o => 'order:' + o.id), ...hot.sessions.map(s => 'session:' + s.id), ...hot.lots.map(l => 'lot:' + l.id)]);
     const restored = [...new Set(loaded.map(r => `${r.kind}:${r.id}`))].filter(key => hotIds.has(key));
