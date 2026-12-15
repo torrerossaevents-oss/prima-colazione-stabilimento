@@ -23,6 +23,12 @@ const serverUntil = async (pred, label, ms = 5_000) => {
   assert.fail(`${label}: dopo ${ms} ms il server dice ${JSON.stringify(last?.state?.settings ?? null)}`);
 };
 const dialog = () => page.getByRole('dialog');
+/** Una voce di «Altro» nella scheda dell'unico ordine visibile (annullamenti e cartello stanno lì dal 14/12/2026). */
+async function orderMore(name) {
+  const menus = page.locator('summary[aria-label^="Altre operazioni sull’ordine"]');
+  assert.equal(await menus.count(), 1, `«${name}»: una sola scheda d’ordine visibile`);
+  await menus.click(); await page.locator('.oc-more[open]').getByRole('button', { name, exact: true }).click();
+}
 
 await page.goto(base + '/#overview'); await page.getByText('Archivio connesso').first().waitFor();
 assert.equal((await api()).version, 0, 'test database must start empty');
@@ -89,7 +95,7 @@ await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
 await page.locator('.pick-print').waitFor({ state: 'detached' });
 assert.ok(!(await page.evaluate(() => document.body.classList.contains('printing-pick'))));
 await page.getByText(/Foglio USCITA 1 mandato in stampa il \d\d\/\d\d alle \d\d:\d\d/).waitFor();
-await page.getByRole('button', { name: 'Stampa cartello ordine' }).click();
+await orderMore('Stampa cartello ordine'); // dal 14/12/2026 sta in «Altro» (direttore artistico)
 await page.waitForFunction(() => window.__prints === 2);
 assert.equal(await page.locator('.pick-print .pick-sign').count(), 1, 'cartello ordine, A4 orizzontale a parte');
 assert.equal(await page.locator('.pick-print .pick-page').count(), 0, 'nel cartello niente fogli verticali');
@@ -114,7 +120,7 @@ await page.getByText('Pronto per l’uscita 1').first().waitFor();
 s = await api(); assert.equal(s.state.orders[0].status, 'prepared'); assert.deepEqual(s.state.orders[0].prepared.lines.map(l => [l.quantity, l.open]), [[30, 30]]);
 assert.equal(s.state.lots[0].quantity, 150, 'il pronto non scarica');
 // «Annulla pronto» con il motivo: l'ordine torna da preparare, nessun movimento; poi di nuovo pronto.
-await page.getByRole('button', { name: 'Annulla pronto' }).click(); await dialog().getByLabel('Motivo').fill('Prova: pedana rifatta');
+await orderMore('Annulla pronto'); await dialog().getByLabel('Motivo').fill('Prova: pedana rifatta');
 await dialog().getByRole('button', { name: 'Conferma e salva' }).click(); await dialog().waitFor({ state: 'detached' });
 s = await api(); assert.equal(s.state.orders[0].status, 'reserved'); assert.equal(s.state.orders[0].prepared, undefined); assert.equal(s.state.lots[0].quantity, 150);
 await page.getByRole('button', { name: 'Segna pronto' }).click();
@@ -171,7 +177,7 @@ await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
 await page.locator('.pick-print').waitFor({ state: 'detached' });
 await page.getByText(/Foglio USCITA 2 mandato in stampa il/).waitFor();
 log('uscite parziali: pronto dalla finestra, annulla pronto, foglio USCITA 2 con il residuo, nessuna partenza senza pronto');
-await page.getByRole('button', { name: 'Annulla il residuo' }).click();
+await orderMore('Annulla il residuo');
 await dialog().getByRole('button', { name: 'Conferma e salva' }).click();
 assert.equal(await dialog().locator('select[name="cancelReason"]').evaluate(el => el.validity.valueMissing), true, 'motivo dell’annullamento obbligatorio');
 await dialog().locator('select[name="cancelReason"]').selectOption('Il cliente non lo vuole più');

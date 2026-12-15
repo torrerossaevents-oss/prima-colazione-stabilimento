@@ -127,8 +127,9 @@ export default function CarichiSettings({ state, today, canEdit, disabled, busy,
               <Field label="Da quando tutte le uscite passano dal gestionale" hint="Lo dice la stampa del richiamo. Vuoto = non ancora."><input type="date" value={form.fullTraceSince} max={today} onChange={e => set('fullTraceSince', e.target.value)}/></Field>
               <div className="span-2 carichi-settings-switches">
                 <label className="check-label"><input type="checkbox" role="switch" checked={form.bolseqEnabled} onChange={e => set('bolseqEnabled', e.target.checked)} aria-describedby="carichi-bolseq-help"/>File per TeamSystem (BOLSEQ), in prova</label>
-                <label className="check-label"><input type="checkbox" role="switch" checked={form.tsCustomerCode} onChange={e => set('tsCustomerCode', e.target.checked)}/>Codici dei clienti uguali a TeamSystem (il file scrive il codice cliente)</label>
                 <p id="carichi-bolseq-help" className="form-help">Accendilo solo dopo che l’importazione in TeamSystem con «Test» = Sì è andata bene.</p>
+                <label className="check-label"><input type="checkbox" role="switch" checked={form.tsCustomerCode} onChange={e => set('tsCustomerCode', e.target.checked)} aria-describedby="carichi-tscode-help"/>Codici dei clienti uguali a TeamSystem (il file scrive il codice cliente)</label>
+                <p id="carichi-tscode-help" className="form-help">Vale anche per la scheda da copiare a mano: accendilo quando hai controllato che il codice di ogni cliente nel gestionale è lo stesso di TeamSystem, poi premi «Salva le impostazioni».</p>
               </div>
             </div>
           </section>

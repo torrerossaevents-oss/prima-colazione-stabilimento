@@ -18,8 +18,13 @@ type Props = {
   onCreateRequestHandled?: () => void;
   saveError?: string;
   onClearError?: () => void;
-  /** Opens the product sheet for this exact code (global search). */
-  focusRequest?: { code: string; nonce: number } | null;
+  /**
+   * Opens the product sheet for this exact code (global search). With id and campo («Manca il codice dell'articolo» of
+   * the order card, 14/12/2026) it opens that product in edit mode with the cursor on the field (data-campo).
+   */
+  focusRequest?: { code: string; nonce: number; id?: string; campo?: string } | null;
+  /** Richiesta usata: chi la manda la toglie, così rientrando nel catalogo non si riapre niente (revisione del reparto, UI-2). */
+  onFocusHandled?: () => void;
   /** False for the laboratorio profile: the catalog is read-only. */
   canEdit?: boolean;
 };
@@ -39,7 +44,7 @@ function palletText(perLayer:number|null|undefined,layers:number|null|undefined)
 function Field({label,hint,wide,children}:{label:string;hint?:string;wide?:boolean;children:ReactNode}) { return <label className={'field '+(wide?'span-2':'')}><span>{label}</span>{children}{hint&&<small>{hint}</small>}</label>; }
 function parsePrice(value:string,label:string):number|null { if(!value.trim())return null; if(!/^\d+(?:[.,]\d{1,3})?$/.test(value.trim()))throw new Error(`${label}: inserisci un prezzo positivo o zero, con massimo 3 decimali.`);const amount=Number(value.trim().replace(',','.'));if(amount>999999.999)throw new Error(`${label}: prezzo troppo alto.`);return amount; }
 
-export default function CatalogPanel({state,busy,disabled,onAction,onReceive,createRequested,onCreateRequestHandled,saveError,onClearError,focusRequest,canEdit=true}:Props) {
+export default function CatalogPanel({state,busy,disabled,onAction,onReceive,createRequested,onCreateRequestHandled,saveError,onClearError,focusRequest,onFocusHandled,canEdit=true}:Props) {
   const [query,setQuery]=useState('');
   const [category,setCategory]=useState('');
   const [kindFilter,setKindFilter]=useState<''|Product['kind']>('');
@@ -57,6 +62,7 @@ export default function CatalogPanel({state,busy,disabled,onAction,onReceive,cre
   const [showAllImport,setShowAllImport]=useState(false);
   const dialogRef=useRef<HTMLElement>(null);
   const searchRef=useRef<HTMLInputElement>(null);
+  const focusField=useRef<string|null>(null);
   const uploadSequence=useRef(0);
   const lock=busy||working;
   const lockRef=useRef(lock);lockRef.current=lock;
@@ -91,13 +97,14 @@ export default function CatalogPanel({state,busy,disabled,onAction,onReceive,cre
   function close() { if(lock)return;uploadSequence.current++;setDialog(null);setLocalError(''); }
   useEffect(()=>{if(createRequested){if(canEdit)open('new');onCreateRequestHandled?.();}},[createRequested]);
   // Deferred to the next microtask: the request comes from the global search, not from this render.
-  useEffect(()=>{if(!focusRequest)return;let live=true;queueMicrotask(()=>{if(!live)return;const p=state.products.find(x=>x.code===focusRequest.code);setQuery(focusRequest.code);if(p)open('details',p);});return()=>{live=false;};},[focusRequest?.nonce]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(()=>{if(!focusRequest)return;let live=true;queueMicrotask(()=>{if(!live)return;onFocusHandled?.();const p=focusRequest.id?state.products.find(x=>x.id===focusRequest.id):state.products.find(x=>x.code===focusRequest.code);setQuery(focusRequest.code);if(!p)return;if(focusRequest.campo&&canEdit){focusField.current=focusRequest.campo;open('edit',p);}else open('details',p);});return()=>{live=false;};},[focusRequest?.nonce]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(()=>{
     if(!dialog)return;
     const before=document.activeElement as HTMLElement|null;
     const el=dialogRef.current;
     const fields=()=>Array.from(el?.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),a[href]')??[]).filter(x=>x.getClientRects().length>0);
-    (el?.querySelector<HTMLElement>('[data-autofocus]')??fields()[0]??el)?.focus();
+    const wanted=focusField.current;focusField.current=null;
+    (( wanted?el?.querySelector<HTMLElement>(`[data-campo="${wanted}"]`):null)??el?.querySelector<HTMLElement>('[data-autofocus]')??fields()[0]??el)?.focus();
     const key=(e:KeyboardEvent)=>{
       if(e.key==='Escape'){e.preventDefault();if(!lockRef.current){setDialog(null);setLocalError('');}return;}
       if(e.key!=='Tab')return;
@@ -160,7 +167,7 @@ export default function CatalogPanel({state,busy,disabled,onAction,onReceive,cre
         {dialog.mode==='edit'&&selected&&<div className="product-summary"><span className="product-summary-code">{selected.code}</span><div><b>{selected.name}</b><span>{kindNames[selected.kind]}, {selected.unit}{selected.category?`, ${selected.category}`:''}</span></div><dl><div><dt>Disponibili</dt><dd>{count(stock.totals(selected.id).available)} {selected.unit}</dd></div><div><dt>Lotti</dt><dd>{selectedLots.length}</dd></div></dl></div>}
         {referenced&&<div className="catalog-info lock-info"><Lock size={16} aria-hidden="true"/><span>{lockReason==='ordine'?<>L’articolo è da produrre in un ordine aperto: <b>codice, tipologia, unità e confezionamento</b> restano bloccati finché l’ordine non è annullato; quando la merce viene prodotta restano bloccati per sempre.</>:<>L’articolo è già stato usato (lotti, lavorazioni o un «da produrre» registrato prima di questa versione): <b>codice, tipologia, unità e confezionamento</b> restano bloccati per non cambiare lo storico.</>} Puoi aggiornare descrizione, categoria, listini, scorta minima e pedana.</span></div>}
         <section className="form-section"><div className="form-section-head"><h3><Hash size={16} aria-hidden="true"/>Identificazione</h3><p>Come compare su etichette, documenti e ricerca.</p></div><div className="form-section-body form-grid">
-          <Field label={referenced?'Codice articolo (bloccato)':'Codice articolo *'} hint="Testo: gli zeri iniziali restano."><input data-autofocus value={draft.code} maxLength={80} required readOnly={referenced} onChange={e=>change('code',e.target.value)} autoComplete="off" spellCheck={false} placeholder="Es. 00123"/></Field>
+          <Field label={referenced?'Codice articolo (bloccato)':'Codice articolo *'} hint="Testo: gli zeri iniziali restano."><input data-autofocus data-campo="code" value={draft.code} maxLength={80} required readOnly={referenced} onChange={e=>change('code',e.target.value)} autoComplete="off" spellCheck={false} placeholder="Es. 00123"/></Field>
           <Field label="Categoria commerciale"><input value={draft.category} maxLength={120} onChange={e=>change('category',e.target.value)} list="catalog-categories" placeholder="Scegli o scrivi…"/><datalist id="catalog-categories">{categories.map(c=><option key={c} value={c}/>)}</datalist></Field>
           <Field label="Descrizione *" wide><textarea rows={2} value={draft.name} maxLength={160} required onChange={e=>change('name',e.target.value)} placeholder="Nome e formato, es. Cornetto vuoto 50 × 45 g"/></Field>
           <fieldset className="field span-2 segmented-field" disabled={referenced}><legend>{referenced?'Tipologia (bloccata)':'Tipologia'}</legend><div className="segmented" role="radiogroup">{Object.entries(kindNames).map(([key,label])=><label key={key} className={draft.kind===key?'active':''}><input type="radio" name="product-kind" value={key} checked={draft.kind===key} onChange={()=>change('kind',key as Draft['kind'])}/>{label}</label>)}</div></fieldset>

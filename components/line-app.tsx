@@ -355,7 +355,7 @@ export default function LineApp() {
       {outdated && <div className="ipad-alert" role="alert"><CircleAlert size={22}/><span>Pagina non aggiornata: ricarica (F5). È uscita una versione nuova del gestionale: finché non ricarichi la pagina non si salva niente.</span><button className="ipad-btn" onClick={() => location.reload()}><RefreshCw size={20}/>Ricarica</button></div>}
       {shownError && <div className="ipad-alert" role="alert"><CircleAlert size={22}/><span>{shownError}</span><button className="ipad-icon" aria-label="Chiudi avviso" onClick={() => { if (error) setError(''); else setLiveErrorHidden({ since: polled.receivedAt, failures: polled.failures }); }}><X size={20}/></button></div>}
       {uncertain && !shownError && <div className="ipad-alert amber" role="status"><CircleAlert size={22}/><span>Un’operazione è in attesa di conferma: se la ripeti non viene registrata due volte.</span></div>}
-      {state && devicesEnabled && <BridgeStatusPanel status={statusOf(liveData, deviceRun ? current!.id : null)} loading={!liveData.serverTime} noRun={current ? 'Lavorazione manuale' : 'Nessuna lavorazione'} printer={liveData.live?.printer ?? null} due={current?.label ? labelJobDue(state, current.label, current) : null} serverTime={liveData.serverTime} live={liveData.live} startedAt={current?.startedAt ?? null} sensors={sensorCells(liveData.live, serverNow)} alertStatus={alertView.status}/>}
+      {state && devicesEnabled && <BridgeStatusPanel status={statusOf(liveData, deviceRun ? current!.id : null)} loading={!liveData.serverTime} noRun={current ? 'Lavorazione manuale' : 'Nessuna lavorazione'} printer={liveData.live?.printer ?? null} due={current?.label ? labelJobDue(state, current.label, current) : null} serverTime={liveData.serverTime} live={liveData.live} startedAt={current?.startedAt ?? null} sensors={sensorCells(liveData.noRead ? null : liveData.live, serverNow)} alertStatus={alertView.status}/>}
       {!state ? <p className="ipad-loading"><RefreshCw size={20} className="spin"/> Collegamento al gestionale…</p>
         : current ? <RunView key={current.id} state={state} sessionId={current.id} busy={busy} can={can} send={send} now={now} serverNow={serverNow} liveData={liveData} polled={polled} onApplicator={onApplicator}/>
         : <>{lastClose && <LastCloseCard close={lastClose} details={lastCloseDetails(liveData.live, lastClose.sessionId)}/>}<StartView state={state} busy={busy} can={can} send={send} today={today} devicesEnabled={devicesEnabled} bridgeWarning={bridgeWarning}/></>}
@@ -493,8 +493,9 @@ function RunView({ state, sessionId, busy, can, send, now, serverNow, liveData, 
     if (await send({ type: 'production.ident', sessionId, ident: value }, `IDENT. cambiato: ${value}`)) { setEditingIdent(false); setNewIdent(''); }
   }
   // Con noRead (nessuna lettura nuova dopo il ritorno sulla pagina) il conteggio è vecchio: «non si aggiorna», mai «agganciato».
+  // Solo da 'live' o 'waiting': 'unknown' (il ponte non ha mai mandato niente) resta «Nessun dato dal ponte…», senza età.
   const seenLive = liveView(liveData.live, liveData.serverTime, s.id);
-  const live = liveData.noRead && seenLive.state !== 'stale' && seenLive.state !== 'loading' ? { ...seenLive, state: 'stale' as const, cartons: liveData.live?.sessionId === s.id ? seenLive.cartons ?? liveData.live.cartons : null } : seenLive;
+  const live = liveData.noRead && (seenLive.state === 'live' || seenLive.state === 'waiting') ? { ...seenLive, state: 'stale' as const, cartons: liveData.live?.sessionId === s.id ? seenLive.cartons ?? liveData.live.cartons : null } : seenLive;
   const silentBridge = statusOf(liveData, s.id).silent;
   const labelLine = sessionLabelLine(s, state, liveData.live?.printer ?? null, liveData.serverTime, Boolean(liveData.serverTime && liveData.live), silentBridge, liveData.live);
   // G3-2, riquadro «Guarda l'applicatore»: memoria di questa lavorazione (key=current.id: riparte con ogni lavorazione).

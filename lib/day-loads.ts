@@ -45,6 +45,17 @@ export type DayLoads = { day: string; vehicles: VehicleLoad[]; unassigned: Stop[
 /** Giorno di carico: quello del piano, altrimenti la data consigliata. */
 export function orderLoadDay(o: Pick<Order, 'plan' | 'date'>): string | undefined { return o.plan?.day ?? o.date; }
 
+/**
+ * Mezzo di una consegna nostra: quello del piano di carico, se è attivo; altrimenti, se c'è un solo mezzo attivo, quello
+ * (Teo, 14/12/2026: «solo 1 camion abbiamo»: il mezzo si propone da solo). Chi ritira non ha un nostro mezzo.
+ */
+export function orderVehicle(state: Pick<State, 'vehicles'>, o: Pick<Order, 'delivery' | 'plan'>): Vehicle | undefined {
+  if (o.delivery === 'ritira') return undefined;
+  const active = (state.vehicles ?? []).filter(v => v.active);
+  const planned = o.plan?.vehicleId ? active.find(v => v.id === o.plan!.vehicleId) : undefined;
+  return planned ?? (active.length === 1 ? active[0] : undefined);
+}
+
 /** Fermata: cliente (anagrafica o nome scritto) e indirizzo, oppure «ritira». */
 export function stopKeyOf(o: Pick<Order, 'customerId' | 'customer' | 'delivery' | 'deliveryAddressId' | 'deliveryAddress' | 'destination'>): string {
   const who = o.customerId ?? `nome:${o.customer.toLocaleLowerCase('it').trim()}`;
