@@ -762,11 +762,12 @@ Pubblicazione solo dopo il primo giorno di produzione con d2c993d (mercoledì 09
 
 - **Decisione:** Teo l'ha approvato l'11/12/2026, anche per i ragazzi in linea, dopo una prova con lui a linea ferma. Si pubblica con la casella spenta in Configurazione.
 - **Cosa fa:** un invio nuovo al ponte (`production.labelResend`, `kind: 'rimanda'`, `id` nuovo, 10 minuti da adesso) con lotto, scadenza e IDENT. fissati nella lavorazione. Il ponte 1.4.6 così com'è lo stampa una volta: non serve un ponte nuovo e non si tocca `ponte.local.json`.
-- **Linea:** pulsante sotto la riga dell'etichetta, solo con la casella accesa e quando il ponte ha finito con l'ultimo invio. Conferma con i dati e «Prima guarda l’applicatore.». Dettagli in `docs/APP-LINEA-IPAD.md`.
-- **Server:** rifiuta con la casella spenta, senza stampa automatica, a lavorazione chiusa e se l'ultimo invio non è quello visto dalla pagina.
+- **Linea:** pulsante sotto la riga dell'etichetta, solo con la casella accesa e quando il ponte ha detto come è finito proprio l'ultimo invio (mai mentre lo aspetta, lo riprova o lo sta mandando; un invio scaduto solo dopo che il ponte ha registrato «scaduta»). Conferma nella pagina con i dati, «Prima guarda l’applicatore.» e «un solo rimedio: o la rimandi da qui o la stampi da ZebraDesigner». Dettagli in `docs/APP-LINEA-IPAD.md`.
+- **Server:** rifiuta con la casella spenta, senza stampa automatica, a lavorazione chiusa, se l'ultimo invio non è quello visto dalla pagina e se non è più l'invio dovuto (per esempio IDENT. cambiato a stampa spenta).
 - **Permessi:** `production.labelResend` è anche del laboratorio; la casella solo dell'amministrazione.
 - **Prove:** `tests/label-resend.test.ts`, `tests/bridge-e2e.test.ts` (ponte 1.4.6 con la stampante finta), a video `tests/ui/linea-rimanda.mjs`.
-- **Limiti:** testi e criteri sono una proposta, da confermare con l'aggiunta del PC reparto. Non provato sulla Zebra vera. Durante uno stop di G4 «Ultima etichetta» il rifiuto si aggiunge quando la #70 viene riallineata.
+- **Configurazione:** la casella si salva subito, con uno stato suo (non blocca lo spegnimento della stampa automatica); non si usa durante un altro salvataggio né con modifiche non salvate, che restano.
+- **Limiti:** testi e criteri sono una proposta, da confermare con l'aggiunta del PC reparto. Non provato sulla Zebra vera. Con un ponte che ha perso l'esito dell'ultimo invio (per esempio dopo un riavvio) il pulsante non compare: resta la stampa da ZebraDesigner. Durante uno stop di G4 «Ultima etichetta» il rifiuto si aggiunge quando la #70 viene riallineata.
 
 ## Carichi: dall'ordine alla bolla (11/12/2026)
 

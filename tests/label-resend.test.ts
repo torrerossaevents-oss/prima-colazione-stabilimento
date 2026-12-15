@@ -7,7 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { activeSession, applyAction, initialState, labelJobDue, LABEL_JOB_TTL_MS, type Action, type LabelTemplate, type State } from '../lib/domain.ts';
 import { canRecord } from '../lib/permissions.ts';
-import { resendConfirmText, resendOffer } from '../lib/label-resend.ts';
+import { resendConfirmText, resendOffer, resentJob } from '../lib/label-resend.ts';
 import { labelProgress } from '../lib/label-line.ts';
 import type { LivePrinter } from '../lib/live.ts';
 
@@ -64,9 +64,15 @@ test('doppio tocco o due postazioni: si rimanda solo l’ultimo invio visto dall
 test('senza stampa automatica o a lavorazione chiusa: rifiutato, con il rimedio del PC del reparto', () => {
   const s = running();
   const off = act(s, { type: 'settings.update', settings: { labelPrint: 'spenta' } });
-  assert.throws(() => resend(off), /stampala dal PC del reparto/);
+  assert.throws(() => resend(off), /^DomainError: Stampa automatica spenta o modello non più stampabile nel catalogo: stampala dal PC del reparto\.$/);
   const manual = running({ counting: 'manual' });
-  assert.throws(() => resend(manual), /stampala dal PC del reparto/);
+  assert.throws(() => resend(manual), /^DomainError: Questa lavorazione non ha la stampa automatica dell’etichetta: stampala dal PC del reparto\.$/);
+  // IDENT. cambiato a stampa spenta (nessun invio nuovo), poi stampa riaccesa: l'ultimo invio non è più quello dovuto. La
+  // pagina non mostra il pulsante e il server rifiuta anche una chiamata diretta (revisione della #79).
+  const changedOff = act(off, { type: 'production.ident', sessionId: activeSession(s)!.id, ident: '64/1' }, '2026-11-28T08:02:00.000Z');
+  const backOn = act(changedOff, { type: 'settings.update', settings: { labelPrint: 'automatica' } });
+  assert.equal(labelJobDue(backOn, activeSession(backOn)!.label), null);
+  assert.throws(() => resend(backOn), /^DomainError: L’etichetta attuale non è stata inviata al ponte: stampala dal PC del reparto\.$/);
   const run = activeSession(s)!;
   const closed = act(s, { type: 'production.close', sessionId: run.id, override: 'Prova etichette', cartons: 0 });
   assert.throws(() => act(closed, { type: 'production.labelResend', sessionId: run.id, lastJobId: run.label!.jobs.at(-1)!.id }, LATER), /lavorazione è chiusa/);
@@ -102,9 +108,14 @@ test('pulsante sulla Linea: mai mentre l’ultimo invio aspetta il ponte o il po
   const s = running(); const run = activeSession(s)!; const id = labelJobDue(s, run.label)!.id;
   const offer = (p: LivePrinter | null, at = BEFORE, silent = false) => resendOffer(s, run, p, at, silent);
   assert.equal(offer(printer()), null, 'invio in attesa del ponte');
-  assert.deepEqual(offer(printer(), AFTER), { lastJobId: id, uncertain: false }, 'invio scaduto senza esito');
+  // Scaduto ma senza un esito del ponte per quell'invio: il ponte 1.4.6 può essere nel mezzo dell'invio (ricontrolla la
+  // scadenza solo prima di partire): niente pulsante finché non registra «scaduta» o un altro esito (revisione della #79).
+  assert.equal(offer(printer(), AFTER), null, 'invio scaduto senza esito');
+  assert.equal(offer(printer({}, { id: 'invio-vecchio', result: 'inviata' }), AFTER), null, 'scaduto, l’ultimo esito è di un invio vecchio');
   assert.equal(offer(printer({}, { id, result: 'errore', message: 'RIFIUTATA: coda occupata' })), null, 'il ponte riprova da solo');
-  assert.deepEqual(offer(printer({}, { id, result: 'errore', message: 'RIFIUTATA: coda occupata' }), AFTER), { lastJobId: id, uncertain: false }, 'rifiutata e scaduta');
+  assert.equal(offer(printer({}, { id, result: 'errore', message: 'RIFIUTATA: coda occupata' }), AFTER), null, 'rifiutata e scaduta: può essere in partenza');
+  assert.deepEqual(offer(printer({}, { id, result: 'scaduta', message: 'Invio arrivato troppo tardi: non stampato (stampare da ZebraDesigner se serve).' }), AFTER), { lastJobId: id, uncertain: false }, 'scaduta, registrata dal ponte');
+  assert.deepEqual(offer(printer({}, { id, result: 'errore', message: 'NON RAGGIUNGIBILE: tolta dalla coda, NON stampata' })), { lastJobId: id, uncertain: true }, 'tolta dalla coda: la Zebra può averla già ricevuta');
   assert.deepEqual(offer(printer({}, { id, result: 'inviata' })), { lastJobId: id, uncertain: false }, 'uscita dalla coda');
   assert.deepEqual(offer(printer({}, { id, result: 'errore', message: 'NON RIPROVA: modello diverso' })), { lastJobId: id, uncertain: false });
   assert.deepEqual(offer(printer({}, { id, result: 'incerta', message: 'ESITO INCERTO: risposta non riconosciuta' })), { lastJobId: id, uncertain: true }, 'incerta: conferma più forte');
@@ -136,6 +147,8 @@ test('dopo «Rimanda»: la riga dice «rimandata, in attesa del ponte» e il pul
   assert.deepEqual(resendOffer(r, rr, printer({}, { id: newId, result: 'inviata' }), BEFORE, false), { lastJobId: newId, uncertain: false });
   // Conferma: i dati fissati nella lavorazione, e con l'esito incerto prima l'applicatore.
   const run = activeSession(s)!;
-  assert.equal(resendConfirmText(run, { lastJobId: id!, uncertain: false }), `Rimandare l’etichetta di C1 · Lotto ${run.label!.lotText} · Scadenza ${run.label!.expiryText} · IDENT. 63/1?\n\nPrima guarda l’applicatore.`);
-  assert.match(resendConfirmText(run, { lastJobId: id!, uncertain: true }), /esito incerto e potrebbe essere già uscita: prima guarda l’applicatore\.$/);
+  assert.equal(resendConfirmText(run, { lastJobId: id!, uncertain: false }), `Rimandare l’etichetta di C1 · Lotto ${run.label!.lotText} · Scadenza ${run.label!.expiryText} · IDENT. 63/1?\n\nPrima guarda l’applicatore.\n\nUsa un solo rimedio: o la rimandi da qui o la stampi da ZebraDesigner, non tutti e due.`);
+  assert.match(resendConfirmText(run, { lastJobId: id!, uncertain: true }), /\n\nL’ultima ha un esito incerto e potrebbe essere già uscita: prima guarda l’applicatore\.\n\nUsa un solo rimedio: o la rimandi da qui o la stampi da ZebraDesigner, non tutti e due\.$/);
+  // Il riquadro «Guarda l'applicatore» riconosce l'invio rimandato (titolo «mandata di nuovo», non «aggiornata»).
+  assert.equal(resentJob(rr, newId), true); assert.equal(resentJob(rr, id!), false);
 });

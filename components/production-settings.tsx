@@ -38,13 +38,15 @@ export default function ProductionSettings({ state, canEdit, disabled, bridge = 
     try { if (onLabelPrint) await onLabelPrint(on); else await onSave({ labelPrint: on ? 'automatica' : 'spenta' }); } finally { setSwitching(false); }
   }
   // G3-3 «Rimanda etichetta» (Teo, 11/12/2026): si pubblica spento e si accende solo dopo la prova con Teo a linea ferma.
-  // Si salva subito come la stampa automatica; spegnerlo resta possibile anche mentre si salvano le altre impostazioni.
+  // Si salva subito, con uno stato suo: non blocca mai lo spegnimento della stampa automatica. Non si usa durante un'altra
+  // operazione (act() la scarterebbe) né con modifiche non salvate qui sotto, che il salvataggio farebbe perdere.
   const labelResend = current.labelResend === true;
+  const [resendSaving, setResendSaving] = useState(false);
   async function setLabelResend(on: boolean) {
-    if (switching || (on && saving)) return;
-    if (on && !confirm('Accendere il pulsante «Rimanda etichetta» sulla Linea?\n\nSolo dopo la prova con Teo a linea ferma. Da quel momento chi lavora in linea può rimandare al ponte l’etichetta della lavorazione in corso, con gli stessi lotto, scadenza e IDENT.: il pulsante compare solo quando il ponte ha finito con l’ultimo invio.')) return;
-    setSwitching(true);
-    try { await onSave({ labelResend: on }); } finally { setSwitching(false); }
+    if (resendSaving || disabled || saving || dirty) return;
+    if (on && !confirm('Accendere il pulsante «Rimanda etichetta» sulla Linea?\n\nSolo dopo la prova con Teo a linea ferma. Da quel momento chi lavora in linea può rimandare al ponte l’etichetta della lavorazione in corso, con gli stessi lotto, scadenza e IDENT.: il pulsante compare solo quando il ponte ha detto come è finito l’ultimo invio, mai mentre lo aspetta, lo riprova o lo sta mandando.')) return;
+    setResendSaving(true);
+    try { await onSave({ labelResend: on }); } finally { setResendSaving(false); }
   }
   const areas = knownAreas(state);
   const dirty = autoLoad !== (current.autoLoad !== false) || area !== (productionArea(state) ?? '') || producer !== (current.labelProducer ?? '') ;
@@ -60,7 +62,7 @@ export default function ProductionSettings({ state, canEdit, disabled, bridge = 
       <label className="check-label"><input type="checkbox" checked={labelPrint} disabled={!canEdit || switching || ((disabled || saving) && !labelPrint)} onChange={e => void setLabelPrint(e.target.checked)}/>Stampa automatica delle etichette (si salva subito): all’avvio di una lavorazione contata dal ponte e a ogni cambio di IDENT. l’etichetta parte da sola verso l’etichettatrice (serve il ponte 1.4.3 in modalità automatica). Accendere solo dopo la prova finale a linea ferma; spegnendola, si fermano subito gli invii anche della lavorazione in corso.{labelPrint && !bridgeReady ? ' Attenzione: il ponte collegato non risulta pronto per stampare, le etichette vanno stampate da ZebraDesigner.' : ''}</label>
       {/* Accensione senza risposta del server: non si sa se è salvata, lo dice la verifica della ricevuta. */}
       {switchOnPending && !labelPrint && <p className="form-help" role="status">Accensione da verificare: usa «Verifica sul server» nel riquadro arancione in alto.</p>}
-      <label className="check-label"><input type="checkbox" checked={labelResend} disabled={!canEdit || switching || ((disabled || saving) && !labelResend)} onChange={e => void setLabelResend(e.target.checked)}/>Pulsante «Rimanda etichetta» sulla Linea (si salva subito; spento finché non lo provate con Teo a linea ferma)</label>
+      <label className="check-label"><input type="checkbox" checked={labelResend} disabled={!canEdit || resendSaving || disabled || saving || dirty} onChange={e => void setLabelResend(e.target.checked)}/>Pulsante «Rimanda etichetta» sulla Linea (si salva subito; spento finché non lo provate con Teo a linea ferma){canEdit && dirty ? ': prima salva le modifiche qui sotto.' : ''}</label>
       <fieldset className="stack" disabled={!canEdit || disabled || saving}>
         <label className="check-label"><input type="checkbox" checked={autoLoad} onChange={e => setAutoLoad(e.target.checked)}/>Carico automatico alla chiusura: i cartoni buoni (letti − scarti) entrano in magazzino quando la lavorazione viene chiusa, anche dal pulsante del contapezzi.</label>
         <div className="form-grid">

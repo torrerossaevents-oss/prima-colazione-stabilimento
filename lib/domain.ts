@@ -2477,12 +2477,14 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   if(state.settings?.labelResend!==true)fail('«Rimanda etichetta» è spento in Configurazione.');
   const session=state.sessions.find(row=>row.id===action.sessionId)??fail('Lavorazione non trovata.');
   if(session.status!=='active')fail('La lavorazione è chiusa: l’etichetta si rimanda solo durante la lavorazione.');
-  if(session.source!=='device'||!session.label?.auto)fail('Questa lavorazione non ha la stampa automatica dell’etichetta: stampala dal PC del reparto.');
+  const label=session.source==='device'&&session.label?.auto?session.label:fail('Questa lavorazione non ha la stampa automatica dell’etichetta: stampala dal PC del reparto.');
   if(!labelCanSend(state,session))fail('Stampa automatica spenta o modello non più stampabile nel catalogo: stampala dal PC del reparto.');
-  const label=session.label??fail('Questa lavorazione non ha l’etichetta: stampala dal PC del reparto.');
   // Doppio tocco, due postazioni o un IDENT. cambiato nel frattempo: si rimanda solo l'ultimo invio che la pagina ha visto.
   const last=label.jobs.at(-1)?.id??null;
   if((action.lastJobId??null)!==last)fail('L’etichetta è cambiata o è già stata rimandata: guarda la riga dell’etichetta prima di rimandarla.');
+  // Stessa regola della pagina: si rimanda solo l'invio ancora dovuto (labelJobDue). Un IDENT. cambiato a stampa spenta non
+  // ha un invio: la riga dice di stamparla da ZebraDesigner e un rimando ne farebbe una seconda.
+  if(!last||labelJobDue(state,label,session)?.id!==last)fail('L’etichetta attuale non è stata inviata al ponte: stampala dal PC del reparto.');
   const ident=label.ident;
   label.jobs=[...label.jobs,labelJob(session,'rimanda',now,ident)].slice(-LABEL_JOBS_KEPT);
   detail=`Etichetta rimandata al ponte: ${session.productCode} · lotto ${label.lotText} · scadenza ${label.expiryText} · IDENT. ${ident||'—'}.`;break;

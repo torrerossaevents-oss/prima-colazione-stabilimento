@@ -2,10 +2,13 @@
  * G3-3 «Rimanda etichetta» sulla pagina Linea, su un'anteprima LOCALE con archivio di prova VUOTO. La lettura dal vivo è
  * simulata nella pagina (ponte 1.4.6 in stampa automatica, ultimo invio scelto dal test); un dispositivo di prova abilita
  * il ponte ed è revocato alla fine; stampa automatica e pulsante accesi per la prova si rispengono. Solo dati PROVA.
- * Interruttore spento: niente pulsante. Acceso: niente pulsante mentre l'invio aspetta il ponte o il ponte riprova; dopo
- * «inviata» il pulsante, la conferma con i dati della lavorazione, l'invio nuovo nel gestionale e la riga «rimandata, in
- * attesa del ponte»; con l'esito incerto la conferma chiede prima l'applicatore; interruttore spento da un'altra postazione:
- * il server rifiuta e il pulsante sparisce. Tipografia, pulsante di almeno 44 px, schermate a 1180×820 e 820×1180.
+ * Interruttore spento: niente pulsante. Acceso: niente pulsante mentre l'invio aspetta il ponte, il ponte lo riprova o è
+ * scaduto senza esito del ponte; con «scaduta» registrata dal ponte il pulsante. Dopo «inviata» il pulsante, la conferma
+ * nella pagina (non il dialogo del browser) con i dati della lavorazione, che si chiude da sola se cambia l'esito; l'invio
+ * nuovo nel gestionale e la riga «rimandata, in attesa del ponte»; con l'esito incerto la conferma dice che l'ultima
+ * potrebbe essere già uscita; interruttore spento da un'altra postazione con la conferma aperta: la pagina ha la versione di
+ * prima, il server rifiuta (conflitto di versione) e il pulsante sparisce. Configurazione: la casella non si usa con
+ * modifiche non salvate, che restano. Testo #000 peso 400, pulsanti di almeno 44 px, schermate a 1180×820 e 820×1180.
  * Usage: npm run dev (other terminal), then: node tests/ui/linea-rimanda.mjs http://localhost:5173 [outDir]
  */
 import { createRequire } from 'node:module';
@@ -34,10 +37,10 @@ assert.ok(created.token, 'dispositivo di prova creato');
 await post({ type: 'settings.update', settings: { labelPrint: 'automatica' } });
 
 // Lettura dal vivo simulata: ponte 1.4.6 fresco, agganciato a runId, in stampa automatica; printer cambia al volo.
-let runId = null, printer = {};
+let runId = null, printer = {}, shiftMs = 0;
 const reads = [];
 const liveOf = () => {
-  const now = Date.now();
+  const now = Date.now() + shiftMs;
   return { serverTime: iso(now), live: { lastSeenAt: iso(now - 1_000), at: iso(now - 1_000), plcReachable: true, sessionId: runId, cartons: 12, queueLength: 0, bridgeVersion: '1.4.6',
     hookedAt: iso(now - 5 * 60_000), cartonsChangedAt: iso(now - 20_000),
     printer: { mode: 'automatica', state: 'pronta', message: null, templates: 1, lastSentAt: null, queueSuspect: null, lateWarning: null, lastJob: null, ...printer } } };
@@ -52,8 +55,12 @@ try {
   await page.route('**/api/workspace/live', r => { const json = liveOf(); reads.push(Date.now()); return r.fulfill({ json }); });
   const row = page.locator('.ipad-run-head .ipad-alert');
   const button = page.getByRole('button', { name: 'Rimanda etichetta', exact: true });
-  let dialogs = [], answer = true;
-  page.on('dialog', d => { dialogs.push(d.message()); void (answer ? d.accept() : d.dismiss()); });
+  // Nessun dialogo del browser sulla Linea: la conferma è nella pagina.
+  const dialogs = [];
+  page.on('dialog', d => { dialogs.push(d.message()); void d.dismiss(); });
+  const ask = page.getByRole('group', { name: 'Rimanda etichetta' });
+  const yes = ask.getByRole('button', { name: 'Sì, rimanda', exact: true });
+  const ink = loc => loc.evaluate(el => { const st = getComputedStyle(el); return { color: st.color, weight: st.fontWeight }; });
 
   await post({ type: 'production.start', code: P.code, operator: 'Operatore prova', ident: '79/1', counting: 'device' });
   let run = await active(); runId = run.id;
@@ -63,7 +70,7 @@ try {
 
   // 1. Interruttore spento (predefinito): anche con l'etichetta uscita, niente pulsante.
   printer = { lastJob: { id: job1.id, at: iso(Date.now()), result: 'inviata', message: null, lotText: run.label.lotText, ident: '79/1' } };
-  await nextRead(); await row.filter({ hasText: 'guarda l’applicatore' }).first().waitFor({ timeout: 10_000 }).catch(() => {});
+  await nextRead(); await row.filter({ hasText: 'guarda l’applicatore' }).first().waitFor({ timeout: 10_000 });
   assert.equal(await button.count(), 0, 'interruttore spento: niente pulsante');
   log('interruttore spento in Configurazione: nessun pulsante «Rimanda etichetta», anche con l’etichetta uscita');
 
@@ -78,25 +85,38 @@ try {
   assert.equal(await button.count(), 0, 'il ponte riprova: niente pulsante');
   log('acceso: niente pulsante mentre l’invio aspetta il ponte o il ponte lo riprova');
 
-  // 3. Etichetta uscita: il pulsante; conferma con i dati della lavorazione; invio nuovo; riga «rimandata».
+  // 3. Etichetta uscita: il pulsante; conferma nella pagina con i dati della lavorazione; invio nuovo; riga «rimandata».
   printer = { lastJob: { id: job1.id, at: iso(Date.now()), result: 'inviata', message: null, lotText: run.label.lotText, ident: '79/1' } };
   await button.waitFor({ timeout: 15_000 });
   const size = await button.boundingBox();
   assert.ok(size.height >= 44, `pulsante alto almeno 44 px (${size.height})`);
-  const ink = await button.evaluate(b => { const st = getComputedStyle(b); return { weight: st.fontWeight }; });
-  assert.equal(ink.weight, '400', 'pulsante con peso 400');
+  assert.deepEqual(await ink(button), { color: 'rgb(0, 0, 0)', weight: '400' }, 'pulsante: testo #000, peso 400');
   await page.screenshot({ path: `${out}/rimanda-pulsante-1180x820.png` });
   await page.setViewportSize({ width: 820, height: 1180 }); await sleep(300);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false, 'verticale: niente scorrimento orizzontale');
   await button.scrollIntoViewIfNeeded(); await page.screenshot({ path: `${out}/rimanda-pulsante-820x1180.png` });
   await page.setViewportSize({ width: 1180, height: 820 }); await sleep(300);
-  dialogs = []; answer = false;
-  await button.click(); await sleep(500);
-  const expected = `Rimandare l’etichetta di ${P.code} · Lotto ${run.label.lotText} · Scadenza ${run.label.expiryText} · IDENT. 79/1?\n\nPrima guarda l’applicatore.`;
-  assert.deepEqual(dialogs, [expected], 'conferma con i dati della lavorazione');
+  await button.click(); await ask.waitFor({ timeout: 5_000 });
+  const expected = [`Rimandare l’etichetta di ${P.code} · Lotto ${run.label.lotText} · Scadenza ${run.label.expiryText} · IDENT. 79/1?`, 'Prima guarda l’applicatore.', 'Usa un solo rimedio: o la rimandi da qui o la stampi da ZebraDesigner, non tutti e due.'];
+  assert.deepEqual(await ask.locator('p').allInnerTexts(), expected, 'conferma con i dati della lavorazione');
+  assert.equal(await button.count(), 0, 'con la conferma aperta il pulsante non si ripete');
+  for (const b of [yes, ask.getByRole('button', { name: 'Annulla', exact: true })]) { const box = await b.boundingBox(); assert.ok(box.height >= 44, `pulsante della conferma alto almeno 44 px (${box.height})`); }
+  for (const t of await ask.locator('p').all()) assert.deepEqual(await ink(t), { color: 'rgb(0, 0, 0)', weight: '400' }, 'conferma: testo #000, peso 400');
+  await ask.scrollIntoViewIfNeeded(); await page.screenshot({ path: `${out}/rimanda-conferma-1180x820.png` });
+  // La pagina continua a leggere con la conferma aperta (nessun dialogo che la blocca).
+  await nextRead();
+  await ask.getByRole('button', { name: 'Annulla', exact: true }).click(); await ask.waitFor({ state: 'detached', timeout: 5_000 });
   assert.equal((await active()).label.jobs.length, 1, 'conferma annullata: nessun invio nuovo');
-  answer = true; dialogs = [];
-  await button.click();
+  // Conferma aperta e il ponte cambia esito (rifiutata, il ponte riprova): la conferma si chiude da sola.
+  await button.click(); await ask.waitFor({ timeout: 5_000 });
+  printer = { lastJob: { id: job1.id, at: iso(Date.now()), result: 'errore', message: 'RIFIUTATA: coda occupata', lotText: run.label.lotText, ident: '79/1' } };
+  await ask.waitFor({ state: 'detached', timeout: 15_000 });
+  assert.equal(await button.count(), 0, 'il ponte riprova: niente pulsante né conferma');
+  printer = { lastJob: { id: job1.id, at: iso(Date.now()), result: 'inviata', message: null, lotText: run.label.lotText, ident: '79/1' } };
+  await button.waitFor({ timeout: 15_000 });
+  assert.equal(await ask.count(), 0, 'tornato «inviata»: solo il pulsante, la conferma non si riapre da sola');
+  await button.click(); await ask.waitFor({ timeout: 5_000 });
+  await yes.click();
   await page.locator('.ipad-toast', { hasText: 'Etichetta rimandata al ponte' }).waitFor({ timeout: 10_000 });
   run = await active();
   const job2 = run.label.jobs.at(-1);
@@ -105,27 +125,56 @@ try {
   assert.ok(audit, 'riga di storico di «Rimanda etichetta»');
   assert.equal(audit.detail, `Etichetta rimandata al ponte: ${P.code} · lotto ${run.label.lotText} · scadenza ${run.label.expiryText} · IDENT. 79/1.`, 'riga di storico');
   await row.filter({ hasText: 'etichetta rimandata, in attesa del ponte (IDENT. 79/1).' }).waitFor({ timeout: 15_000 });
-  assert.equal(await button.count(), 0, 'dopo l’invio: niente pulsante finché il ponte non risponde');
-  log(`etichetta uscita: pulsante (${Math.round(size.height)} px, peso 400), conferma «${expected.replace('\n\n', ' ')}», annullata senza invio; confermata: invio «rimanda» nuovo, storico, riga «rimandata, in attesa del ponte», pulsante nascosto`);
+  assert.equal(await button.count() + await ask.count(), 0, 'dopo l’invio: niente pulsante finché il ponte non risponde');
+  log(`etichetta uscita: pulsante (${Math.round(size.height)} px, #000, peso 400), conferma nella pagina «${expected.join(' ')}», letture avanti con la conferma aperta, annullata senza invio; chiusa da sola quando il ponte riprova; confermata: invio «rimanda» nuovo, storico, riga «rimandata, in attesa del ponte», pulsante nascosto`);
+
+  // 3b. Invio rimandato scaduto senza esito del ponte: niente pulsante; con «scaduta» registrata dal ponte, il pulsante.
+  // (Scadenza simulata spostando l'ora del server della lettura dal vivo oltre notAfter.)
+  printer = { lastJob: { id: job1.id, at: iso(Date.now()), result: 'inviata', message: null, lotText: run.label.lotText, ident: '79/1' } };
+  shiftMs = Date.parse(job2.notAfter) - Date.now() + 60_000;
+  await nextRead(); await nextRead();
+  assert.equal(await button.count(), 0, 'scaduto senza esito del ponte per quell’invio: niente pulsante');
+  printer = { lastJob: { id: job2.id, at: iso(Date.now() + shiftMs), result: 'scaduta', message: 'Invio arrivato troppo tardi: non stampato (stampare da ZebraDesigner se serve).', lotText: run.label.lotText, ident: '79/1' } };
+  await button.waitFor({ timeout: 15_000 });
+  shiftMs = 0;
+  printer = {};
+  await button.waitFor({ state: 'detached', timeout: 15_000 });
+  log('invio rimandato scaduto: niente pulsante finché il ponte non registra «scaduta», poi il pulsante');
 
   // 4. Esito incerto dell'invio rimandato: la conferma chiede prima l'applicatore.
   printer = { lastJob: { id: job2.id, at: iso(Date.now()), result: 'incerta', message: 'ESITO INCERTO: risposta non riconosciuta', lotText: run.label.lotText, ident: '79/1' } };
   await button.waitFor({ timeout: 15_000 });
-  dialogs = []; answer = false; await button.click(); await sleep(500);
-  assert.match(dialogs[0] ?? '', /\n\nL’ultima ha un esito incerto e potrebbe essere già uscita: prima guarda l’applicatore\.$/, 'esito incerto: conferma più forte');
+  await button.click(); await ask.waitFor({ timeout: 5_000 });
+  assert.equal((await ask.locator('p').allInnerTexts())[1], 'L’ultima ha un esito incerto e potrebbe essere già uscita: prima guarda l’applicatore.', 'esito incerto: conferma più forte');
   log('esito incerto: la conferma dice che l’ultima potrebbe essere già uscita e di guardare prima l’applicatore');
 
-  // 5. Interruttore spento da un'altra postazione mentre il pulsante è ancora sulla pagina: la pagina ha la versione di
-  // prima, il server rifiuta (conflitto di versione) e la pagina prende lo stato nuovo, senza il pulsante. Il rifiuto con
-  // la casella spenta e la versione giusta è nelle prove del dominio (tests/label-resend.test.ts).
+  // 5. Interruttore spento da un'altra postazione mentre la conferma è aperta: la pagina ha ancora la versione di prima e
+  // il server rifiuta per conflitto di versione («Un altro dispositivo…»); la pagina prende lo stato nuovo e il pulsante
+  // sparisce. Il rifiuto «è spento in Configurazione» con la versione giusta è nelle prove del dominio (tests/label-resend.test.ts).
   await post({ type: 'settings.update', settings: { labelResend: false } });
-  answer = true; dialogs = [];
-  await button.click();
+  await yes.click();
   await page.locator('.ipad-alert[role=alert]').first().waitFor({ timeout: 10_000 });
   const refused = await page.locator('.ipad-alert[role=alert]').first().innerText();
-  await button.waitFor({ state: 'detached', timeout: 10_000 });
+  await button.waitFor({ state: 'detached', timeout: 10_000 }); await ask.waitFor({ state: 'detached', timeout: 10_000 });
   assert.equal((await active()).label.jobs.length, 2, 'rifiutato: nessun invio nuovo');
-  log(`interruttore spento da un’altra postazione: il server rifiuta («${refused.trim()}»), nessun invio nuovo, il pulsante sparisce`);
+  log(`interruttore spento da un’altra postazione con la conferma aperta: conflitto di versione («${refused.trim()}»), nessun invio nuovo, pulsante e conferma spariscono`);
+
+  // 6. Configurazione (amministrazione): con modifiche non salvate la casella non si usa e le modifiche restano.
+  await page.goto(base + '/');
+  const box = page.locator('label.check-label', { hasText: 'Pulsante «Rimanda etichetta» sulla Linea' });
+  // Il clic prima che la pagina sia pronta può andare perso: si ripete finché la sezione non compare.
+  for (let i = 0; i < 20 && !(await box.count()); i++) { await page.getByRole('button', { name: /^Configurazione/ }).first().click().catch(() => {}); await sleep(750); }
+  await box.waitFor({ timeout: 15_000 });
+  const producer = page.getByRole('textbox', { name: 'Produttore e indirizzo in etichetta' });
+  await producer.fill('PROVA produttore non salvato');
+  await box.filter({ hasText: 'prima salva le modifiche qui sotto.' }).waitFor({ timeout: 5_000 });
+  assert.equal(await box.locator('input').isDisabled(), true, 'modifiche non salvate: casella non usabile');
+  assert.equal(await producer.inputValue(), 'PROVA produttore non salvato', 'le modifiche restano');
+  await producer.fill('');
+  await box.filter({ hasNotText: 'prima salva' }).waitFor({ timeout: 5_000 });
+  assert.equal(await box.locator('input').isDisabled(), false, 'senza modifiche: casella usabile');
+  log('Configurazione: con modifiche non salvate la casella «Rimanda etichetta» non si usa e dice di salvare prima; le modifiche restano');
+  assert.deepEqual(dialogs, [], 'nessun dialogo del browser');
   assert.deepEqual(errors, [], 'nessun errore nella pagina');
   ok = true;
 } catch (e) {

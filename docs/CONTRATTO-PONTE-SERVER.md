@@ -44,7 +44,7 @@ Senza il collegamento all'archivio (`DB` non configurato: un errore di pubblicaz
 - lo stampa una volta per `id`, fino a `notAfter`;
 - non legge `kind` (`bridge/core/printer.mjs`, `offer()`).
 
-Il valore nuovo `'rimanda'` si aggiunge a `'avvio'` e `'ident'` solo per il gestionale e per lo storico. Il contratto del pacchetto (`docs/CONTRATTO-PONTE.md`) si aggiorna con il ponte nuovo; questo file non è nel pacchetto.
+Il valore nuovo `'rimanda'` si aggiunge a `'avvio'` e `'ident'` solo per il gestionale e per lo storico. La pagina Linea offre il pulsante solo quando `printer.lastJob` del heartbeat riporta un esito per proprio quell'`id` (mai un rifiuto che il ponte riprova): il ponte 1.4.6 non dice nello stato se sta mandando, e un invio partito poco prima di `notAfter` può durare oltre un minuto. Un invio scaduto si rimanda dopo che il ponte ha registrato «scaduta», cosa che fa alla prima lettura dopo `notAfter` se non lo sta mandando. Il contratto del pacchetto (`docs/CONTRATTO-PONTE.md`) si aggiorna con il ponte nuovo; questo file non è nel pacchetto.
 
 **Prove:**
 - `tests/bridge-e2e.test.ts`: gestionale vero, GET del ponte e `LabelPrinter` del ponte 1.4.6 con la stampante finta. L'invio rimandato esce una volta, uguale all'ultimo; letto di nuovo non ristampa.

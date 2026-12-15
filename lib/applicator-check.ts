@@ -21,6 +21,7 @@
 import { LABEL_PRINTABLE, labelExpiryText, labelJobDue, productionLotDay, type Session, type State } from './domain.ts';
 import { bridgeTimeToServer, hhmm, sentClock, type LabelLine } from './label-line.ts';
 import type { Live } from './live.ts';
+import { resentJob } from './label-resend.ts';
 
 // Soglie del riquadro, tutte qui.
 /** Il riquadro resta 3 minuti, sull'ora del server, dall'invio, dall'avvio o dal ritorno del ponte. */
@@ -48,6 +49,8 @@ export const APPLICATOR_TEXT = {
   first: (when: string) => `Prima etichetta mandata alla Zebra${when ? ` alle ${when}` : ''}: guarda se è uscita sull’applicatore.`,
   /** Caso 1, un invio più recente uscito mentre il riquadro è visibile (cambio di IDENT.). */
   updated: (when: string) => `Etichetta aggiornata mandata alla Zebra${when ? ` alle ${when}` : ''}: guarda se è uscita sull’applicatore.`,
+  /** Caso 1, la stessa etichetta mandata di nuovo dalla Linea (G3-3) mentre il riquadro è visibile: stessi dati, non «aggiornata». Proposta della #79. */
+  resent: (when: string) => `Etichetta mandata di nuovo alla Zebra${when ? ` alle ${when}` : ''}: guarda se è uscita sull’applicatore.`,
   /** Caso 2 con il lotto del giorno: ripete la riga dell'etichetta, che ha già il suo rimedio. */
   notSent: (row: string) => `Prima etichetta di questa lavorazione: ${row}`,
   /**
@@ -234,7 +237,8 @@ export function applicatorStep(memory: ApplicatorMemory, reading: ApplicatorRead
       sent = true;
       if ((mode === 'start' || own.id === one) && job.at !== null && server < job.at + APPLICATOR_SHOW_MS) first = { until: job.at + APPLICATOR_SHOW_MS, job, updated: false };
     } else if (first && mode === 'start' && server < first.until && own.id !== first.job.id) {
-      // Un altro invio «inviata» mentre il riquadro è visibile (cambio di IDENT.): i suoi dati e la sua ora, gli stessi 3 minuti.
+      // Un altro invio «inviata» mentre il riquadro è visibile (cambio di IDENT. o la stessa etichetta mandata di nuovo dalla
+      // Linea, G3-3): i suoi dati e la sua ora, gli stessi 3 minuti.
       first = { ...first, job, updated: true };
     }
   }
@@ -307,7 +311,8 @@ export function applicatorBox(memory: ApplicatorMemory, serverNow: number | null
       : shown.at !== null ? sentClock(iso(shown.at), serverTime) : '';
     const lot = shown.lotText ?? s.label?.lotText ?? s.lotCode;
     const sentIdent = shown.ident ?? s.label?.jobs.find(j => j.id === shown.id)?.ident ?? ident;
-    return box('first', first.updated ? T.updated(when) : T.first(when), T.facts(lot, s.label?.expiryText ?? null, sentIdent), remedy(other), first.until);
+    const resent = resentJob(s, shown.id);
+    return box('first', first.updated ? (resent ? T.resent(when) : T.updated(when)) : T.first(when), T.facts(lot, s.label?.expiryText ?? null, sentIdent), remedy(other), first.until);
   }
 
   // 3. Ritorno del ponte: d = lastSeenAt nuovo − lastSeenAt di prima, tutte e due ore del server.

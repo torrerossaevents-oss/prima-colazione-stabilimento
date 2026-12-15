@@ -1,15 +1,19 @@
 /**
  * G3-3 «Rimanda etichetta» sulla pagina Linea (Teo, 11/12/2026: sì, anche per i ragazzi in linea; si pubblica spento).
  * Quando la pagina offre il pulsante. Il server controlla da solo interruttore, lavorazione, stampa automatica e ultimo invio
- * (production.labelResend in lib/domain.ts); qui si aggiungono le regole che dipendono dal ponte, per non fare doppioni:
- * - mai mentre l'ultimo invio aspetta ancora il ponte o il ponte lo riprova da solo (fino a notAfter);
+ * dovuto (production.labelResend in lib/domain.ts); qui si aggiungono le regole che dipendono dal ponte, per non fare doppioni:
+ * - solo quando il ponte ha detto come è finito proprio l'ultimo invio (printer.lastJob con lo stesso id): mai mentre
+ *   aspetta ancora il ponte, mentre il ponte lo riprova da solo o mentre lo sta mandando. Un invio rifiutato e poi scaduto
+ *   non basta: il ponte 1.4.6 ricontrolla la scadenza solo prima di partire e l'invio può durare oltre un minuto; quando
+ *   non lo sta mandando, alla prima lettura dopo la scadenza il ponte registra «scaduta» e il pulsante compare allora;
  * - mai con il ponte che non risponde, non in stampa automatica sul PC o con un'etichetta del ponte ferma nella coda;
- * - sì dopo «inviata», dopo un esito finale diverso (non stampata, tolta dalla coda, non riprova) o a invio scaduto;
- * - sì con un esito incerto o «forse stampata in ritardo», ma la conferma chiede prima di guardare l'applicatore.
+ * - sì dopo «inviata», «scaduta» o un esito finale diverso (non stampata, tolta dalla coda, non riprova);
+ * - sì con un esito incerto, «tolta dalla coda» o «forse stampata in ritardo», ma la conferma dice che l'ultima potrebbe
+ *   essere già uscita e chiede prima di guardare l'applicatore.
  * Testi e criteri sono la proposta della #79, da confermare con l'aggiunta del PC reparto.
  */
 import { labelJobDue, type Session, type State } from './domain.ts';
-import { labelRetrying } from './label-line.ts';
+import { labelRetrying, refusedJob } from './label-line.ts';
 import type { LivePrinter } from './live.ts';
 
 export type ResendOffer = { lastJobId: string; uncertain: boolean };
@@ -21,18 +25,26 @@ export function resendOffer(state: State, session: Session, printer: LivePrinter
   const due = labelJobDue(state, label, session); if (!due || label.jobs.at(-1)?.id !== due.id) return null;
   if (silent || !serverTime || !printer || printer.mode !== 'automatica' || printer.queueSuspect) return null;
   const last = printer.lastJob;
-  const expired = Date.parse(serverTime) > Date.parse(due.notAfter);
-  if (!last || last.id !== due.id) return expired ? { lastJobId: due.id, uncertain: false } : null;
+  if (!last || last.id !== due.id || refusedJob(last)) return null;
   if (labelRetrying(last, due, serverTime, printer.mode)) return null;
   const late = Boolean(printer.lateWarning?.at && Date.parse(printer.lateWarning.at) >= Date.parse(last.at ?? ''));
-  return { lastJobId: due.id, uncertain: last.result === 'incerta' || late || /forse stampata in ritardo/.test(last.message ?? '') };
+  const maybeOut = last.result === 'incerta' || late || /forse stampata in ritardo|tolta dalla coda|ESITO INCERTO/.test(last.message ?? '');
+  return { lastJobId: due.id, uncertain: maybeOut };
 }
 
-/** Testo della conferma: i dati fissati nella lavorazione, che il ponte stampa uguali. */
+/** Testo della conferma: i dati fissati nella lavorazione, che il ponte stampa uguali, e un solo rimedio. */
 export function resendConfirmText(session: Session, offer: ResendOffer): string {
   const label = session.label!;
   return `Rimandare l’etichetta di ${session.productCode} · Lotto ${label.lotText} · Scadenza ${label.expiryText} · IDENT. ${label.ident || '—'}?\n\n`
-    + (offer.uncertain ? 'L’ultima ha un esito incerto e potrebbe essere già uscita: prima guarda l’applicatore.' : 'Prima guarda l’applicatore.');
+    + (offer.uncertain ? 'L’ultima ha un esito incerto e potrebbe essere già uscita: prima guarda l’applicatore.' : 'Prima guarda l’applicatore.')
+    + '\n\n' + RESEND_ONE_WAY;
+}
+
+/** La riga dell'etichetta può dire di stampare da ZebraDesigner: si sceglie un solo rimedio, per non avere due etichette. */
+export const RESEND_ONE_WAY = 'Usa un solo rimedio: o la rimandi da qui o la stampi da ZebraDesigner, non tutti e due.';
+/** L'invio id di questa lavorazione è un «Rimanda etichetta» (per il riquadro «Guarda l'applicatore», che non nomina il pulsante). */
+export function resentJob(session: Session, id: string): boolean {
+  return session.label?.jobs.find(job => job.id === id)?.kind === 'rimanda';
 }
 
 export const RESEND_BUTTON = 'Rimanda etichetta';

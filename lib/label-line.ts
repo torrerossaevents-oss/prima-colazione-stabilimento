@@ -147,7 +147,7 @@ export function switchOnWarning(state: State, now: number): string {
  * valido, composizione), registrati come «errore». Non si riprovano gli esiti dopo l'invio: «NON RAGGIUNGIBILE» (tolta o
  * ferma in coda) ed «ESITO INCERTO».
  */
-const refusedJob = (job: PrinterJob | null | undefined) => Boolean(job && job.result === 'errore' && !notRetried(job) && !/NON RAGGIUNGIBILE|ESITO INCERTO|CODA BLOCCATA/.test(job.message ?? ''));
+export const refusedJob = (job: PrinterJob | null | undefined) => Boolean(job && job.result === 'errore' && !notRetried(job) && !/NON RAGGIUNGIBILE|ESITO INCERTO|CODA BLOCCATA/.test(job.message ?? ''));
 /**
  * Errore prima dell'invio che il ponte segna fatto e non riprova (proposta F1 (NON RIPROVA, ramo claude/ponte-1-4-6-proposta-20261129), non approvata da Teo): solo i
  * messaggi che iniziano con «NON RIPROVA:». I ponti 1.4.4, 1.4.5 e 1.4.6 non li scrivono mai, quindi con loro non cambia niente.

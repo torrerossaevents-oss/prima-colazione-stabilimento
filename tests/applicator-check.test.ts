@@ -710,7 +710,7 @@ test('Prova 13: nessun testo del modulo contiene Pronta, PAUSE, FEED, CANCEL, Ri
   assert.doesNotMatch(readFileSync(new URL('../lib/applicator-check.ts', import.meta.url), 'utf8'), words);
   // Le frasi del modulo e ogni riquadro visto dalle prove (compresi i casi 2 che ripetono la riga dell'etichetta).
   const T = APPLICATOR_TEXT;
-  const texts = [T.first('07:20'), T.first(''), T.updated('07:20'), T.notSent('riga'), T.notSentOtherDay, T.noLabel, T.noLabelOtherDay, T.returnSeconds(45, '07:40'), T.returnMinutes(3, '07:40', '07:43'),
+  const texts = [T.first('07:20'), T.first(''), T.updated('07:20'), T.resent('07:20'), T.resent(''), T.notSent('riga'), T.notSentOtherDay, T.noLabel, T.noLabelOtherDay, T.returnSeconds(45, '07:40'), T.returnMinutes(3, '07:40', '07:43'),
     T.remedy(false, null), T.remedy(true, null), T.remedy(false, '07:30'), T.remedy(true, '07:30'), T.product('C1', 'Cornetto PROVA'), T.facts('261204', '04/12/2027', '63/1')];
   assert.ok(SEEN.size > 20);
   for (const text of [...texts, ...[...SEEN.values()].map(boxText)]) assert.doesNotMatch(text, words, text);
