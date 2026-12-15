@@ -26,6 +26,8 @@ export type TimelineDay = {
   production: TimelineProduction[];
   /** true: giorno di produzione ricavato dal codice AAMMGG, senza lavorazione registrata. */
   fromCode: boolean;
+  /** Quanto è entrato il lotto, sulla riga del giorno dal codice (quando e quanto sulla stessa riga); 0 negli altri giorni. */
+  codeQuantity: number;
   departures: TimelineDeparture[];
   /** Cartoni partiti quel giorno (solo le uscite che contano). */
   cartonsOut: number;
@@ -60,7 +62,9 @@ export const TIMELINE_WORDS = {
   when: 'Quando',
   who: 'A chi e quanto',
   produced: 'Prodotto',
-  producedFromCode: 'Prodotto (dal codice del lotto)',
+  fromCodeNote: 'giorno dal codice del lotto',
+  producedUnknown: 'Giorno di produzione non noto',
+  noneLeft: 'nessuna partenza',
   departed: 'Partito',
   shipped: 'partiti',
   stock: 'in magazzino',
@@ -105,12 +109,12 @@ export function lotTimeline(item: RecallItem): LotTimeline {
   const byDay = new Map<string, TimelineDay>();
   const day = (d: string) => {
     let x = byDay.get(d);
-    if (!x) { x = { day: d, production: [], fromCode: false, departures: [], cartonsOut: 0 }; byDay.set(d, x); }
+    if (!x) { x = { day: d, production: [], fromCode: false, codeQuantity: 0, departures: [], cartonsOut: 0 }; byDay.set(d, x); }
     return x;
   };
   for (const s of item.sessions) day(s.day).production.push({ cartons: s.cartons - s.scrapCartons, scrapCartons: s.scrapCartons, ...(s.ident ? { ident: s.ident } : {}), active: s.status === 'active' });
   // Senza lavorazioni registrate il giorno di produzione viene dal codice del lotto (producedDays).
-  if (!item.sessions.length && item.producedFromCode) for (const d of item.produced) day(d).fromCode = true;
+  if (!item.sessions.length && item.producedFromCode) for (const d of item.produced) Object.assign(day(d), { fromCode: true, codeQuantity: Math.max(0, item.balance.produced) });
   for (const x of departures) {
     const d = day(x.date);
     d.departures.push(x);
@@ -134,6 +138,15 @@ export function lotTimeline(item: RecallItem): LotTimeline {
     balance: timelineBalance(item), days, customers,
     totals: { customers: customers.length, departures: counted.length, cartonsOut: counted.reduce((t, x) => t + x.cartons, 0), days: days.length },
   };
+}
+
+/**
+ * Riga del «Quando» senza giorno di produzione (né lavorazioni né data nel codice del lotto, es. «ABC-PROVA»):
+ * «Giorno di produzione non noto», più «· nessuna partenza» se il lotto non è mai partito. Vuoto se il giorno si conosce.
+ */
+export function unknownDayText(t: Pick<LotTimeline, 'days'>): string {
+  if (t.days.some(d => d.production.length || d.fromCode)) return '';
+  return TIMELINE_WORDS.producedUnknown + (t.days.some(d => d.departures.length) ? '' : ` · ${TIMELINE_WORDS.noneLeft}`);
 }
 
 /** Percentuale (0-100, una cifra decimale) di una parte sul totale del disegno; 0 se il totale è 0. */

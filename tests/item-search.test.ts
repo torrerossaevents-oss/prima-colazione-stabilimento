@@ -108,3 +108,10 @@ test('codici con trattini, punti e barre: «a12» trova «A-12», anche esatto',
   assert.deepEqual(keys(searchItems({ products: k }, 'b7').hits), ['B/7']);
   assert.deepEqual(keys(searchItems({ products: k }, 'b 7').hits), ['B/7']);
 });
+
+test('solo segni («%%%»): nessun articolo, non tutto l’elenco; spazi e «·» restano campo vuoto (collaudo P0 del 15/12)', () => {
+  assert.deepEqual(searchItems({ products, lots }, '%%%').hits, []);
+  assert.deepEqual(searchItems({ products, lots }, ' - / ').hits, []);
+  assert.equal(searchItems({ products, lots }, ' · ').hits.length, products.length);
+  assert.equal(searchItems({ products, lots }, '').hits.length, products.length);
+});

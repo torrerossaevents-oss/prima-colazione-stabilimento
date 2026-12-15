@@ -7,7 +7,7 @@
  */
 import { useMemo } from 'react';
 import { dayText } from '../lib/lot-recall';
-import { lotTimeline, partPercent, TIMELINE_WORDS, type BalancePartKey, type TimelineDeparture } from '../lib/lot-timeline';
+import { lotTimeline, partPercent, TIMELINE_WORDS, unknownDayText, type BalancePartKey, type TimelineDeparture } from '../lib/lot-timeline';
 import type { RecallItem } from '../lib/lot-recall';
 
 const nf = (v: number) => new Intl.NumberFormat('it-IT').format(v);
@@ -73,6 +73,9 @@ export function LotRecallVisual({ item }: { item: RecallItem }) {
   const unit = t.unit ? ' ' + t.unit : '';
   const max = t.customers[0]?.cartons ?? 0;
   const outDays = t.days.filter(d => d.cartonsOut > 0).length;
+  const unknownDay = unknownDayText(t);
+  /** Quanto, nella riga del giorno dal codice: in cartoni se l'articolo è a cartoni, altrimenti nella sua unità. */
+  const amount = (n: number) => !t.unit || t.unit === 'CRT' ? cartoni(n) : `${nf(n)} ${t.unit}`;
   const summary = `${b.enteredLabel} ${nf(b.entered)}${unit}: ` + b.parts.map(p => `${p.label} ${nf(p.value)}`).join(', ');
   return <section className="lrv" aria-label={`${TIMELINE_WORDS.title}, articolo ${item.code}`} data-lot-visual={item.productId}>
     <style>{CSS}</style>
@@ -89,14 +92,15 @@ export function LotRecallVisual({ item }: { item: RecallItem }) {
     <div className="lrv-cols">
       <div className="lrv-col">
         <h4>{TIMELINE_WORDS.when}</h4>
-        <ol className="lrv-days">
+        {unknownDay && <p className="lrv-ev">{unknownDay}</p>}
+        {t.days.length > 0 && <ol className="lrv-days">
           {t.days.map(d => <li key={d.day} className={'lrv-day' + (d.departures.length ? ' out' : '')}>
             <time dateTime={d.day}>{dayText(d.day)}</time>
-            {d.fromCode && <p className="lrv-ev">{TIMELINE_WORDS.producedFromCode}</p>}
+            {d.fromCode && <p className="lrv-ev">{TIMELINE_WORDS.produced}{d.codeQuantity ? ` · ${amount(d.codeQuantity)}` : ''}<small>{TIMELINE_WORDS.fromCodeNote}</small></p>}
             {d.production.map((p, i) => <p key={'p' + i} className="lrv-ev">{TIMELINE_WORDS.produced} · {cartoni(p.cartons)}{p.scrapCartons ? ` (scarti ${nf(p.scrapCartons)})` : ''}{p.active ? ` · ${TIMELINE_WORDS.inProgress}` : ''}{p.ident ? <small>IDENT. {p.ident}</small> : null}</p>)}
             {d.departures.map(x => <DepartureLine key={`${x.orderId}-${x.n}`} x={x} withCustomer/>)}
           </li>)}
-        </ol>
+        </ol>}
       </div>
       <div className="lrv-col">
         <h4>{TIMELINE_WORDS.who}</h4>

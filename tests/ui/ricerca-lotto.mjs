@@ -54,6 +54,8 @@ for (const [c, q, number, date] of plan) {
   s = (await api()).state;
 }
 s = await post({ type: 'lot.scrap', lotId: lot.id, quantity: 6, fromBlocked: false, reason: 'Cartoni rotti PROVA', responsible: 'Responsabile PROVA' });
+// Lotto con un codice senza data e mai partito (collaudo P0 del 15/12): il «Quando» non resta vuoto.
+s = await post({ type: 'lot.receive', lot: { productId: p.id, code: 'ABC-PROVA', expiry: '2027-12-04', area: 'Cella PROVA', quantity: 40 } });
 const seeded = version;
 log(`dati PROVA inseriti (versione ${seeded})`);
 
@@ -63,14 +65,14 @@ const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('c
 const requests = []; page.on('request', r => requests.push({ method: r.method(), url: r.url() }));
 const dialog = () => page.getByRole('dialog', { name: 'Richiamo di un lotto' });
 
-async function searchLot() {
+async function searchLot(code = '261204') {
   await page.goto(base + '/#overview'); await page.getByText('Archivio connesso').first().waitFor();
   await page.keyboard.press('Control+k');
   await page.getByRole('dialog', { name: 'Cerca o vai a' }).waitFor();
   await page.keyboard.type('richiamo');
   await page.getByRole('option', { name: /Richiamo di un lotto/ }).click();
   await dialog().waitFor();
-  await dialog().getByRole('textbox', { name: 'Lotto' }).fill('261204');
+  await dialog().getByRole('textbox', { name: 'Lotto' }).fill(code);
   await dialog().getByRole('button', { name: 'Cerca' }).click();
   const visual = dialog().locator('[data-lot-visual]');
   await visual.waitFor();
@@ -88,6 +90,8 @@ async function check(label) {
   assert.ok((await visual.locator('.lrv-head').innerText()).includes('4 clienti · partito in 3 giorni'), `${label}: 4 clienti in 3 giorni`);
   // Quando: il giorno del lotto (dal codice) e i 3 giorni di partenza, in ordine.
   const days = await visual.locator('.lrv-day time').allInnerTexts();
+  // Il giorno dal codice dice anche quanto: «Prodotto · 540 cartoni».
+  assert.ok((await visual.locator('.lrv-day').first().innerText()).includes('Prodotto · 540 cartoni'), `${label}: quanto prodotto`);
   assert.deepEqual(days, ['04/12/2026', it(daysAgo(2)), it(daysAgo(1)), it(today)].filter((d, i, a) => a.indexOf(d) === i), `${label}: giorni`);
   // A chi e quanto: 4 clienti, il più grande in alto, con DDT e camion.
   const who = await visual.locator('.lrv-cust-top').allInnerTexts();
@@ -117,6 +121,11 @@ await check('390');
 const cols = await page.locator('[data-lot-visual] .lrv-col').evaluateAll(els => els.map(e => e.getBoundingClientRect().top));
 assert.ok(cols[1] > cols[0], 'a 390 px le due parti stanno una sotto l’altra');
 log('390: una colonna');
+await page.setViewportSize({ width: 1280, height: 900 });
+const odd = await searchLot('ABC-PROVA');
+assert.ok((await odd.locator('.lrv-col').first().innerText()).includes('Giorno di produzione non noto · nessuna partenza'), 'lotto senza data: riga «non noto»');
+await odd.screenshot({ path: `${out}/ricerca-lotto-senza-data-vista.png` });
+log('lotto senza data nel codice: «Giorno di produzione non noto · nessuna partenza»');
 
 assert.equal((await api()).version, seeded, 'la ricerca non cambia la versione');
 assert.deepEqual(errors, [], 'errori nella pagina');

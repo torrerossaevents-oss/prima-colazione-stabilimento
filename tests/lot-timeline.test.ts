@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applyAction, initialState, type Action, type State } from '../lib/domain.ts';
 import { movesFromAudit, recallLot, type RecallItem, type RecallReceived } from '../lib/lot-recall.ts';
-import { lotTimeline, partPercent, timelineBalance, TIMELINE_WORDS } from '../lib/lot-timeline.ts';
+import { lotTimeline, partPercent, timelineBalance, TIMELINE_WORDS, unknownDayText } from '../lib/lot-timeline.ts';
 
 let seq = 0;
 const act = (s: State, action: Action, at: string) => applyAction(s, action, { now: at, id: () => `id-${++seq}`, actor: 'Ufficio PROVA', legacyDispatch: true });
@@ -140,4 +140,22 @@ test('proprietà su 300 richiami a caso (seme 20261215): giorni, clienti e conto
     assert.ok(t.balance.parts.every(p => p.value > 0), where);
     assert.equal(t.balance.parts.some(p => p.key === 'missing'), diff < 0, where);
   }
+});
+
+test('Quando: il giorno dal codice dice anche quanto; senza giorno né partenze una riga «non noto» (collaudo P0 del 15/12)', () => {
+  const t = lotTimeline(recallItem(fixture()));
+  assert.equal(t.days[0].codeQuantity, 540);
+  assert.deepEqual(t.days.slice(1).map(d => d.codeQuantity), [0, 0, 0]);
+  assert.equal(unknownDayText(t), '');
+  // Lotto con un codice senza data (ABC-PROVA), mai partito.
+  let s = initialState();
+  s = act(s, { type: 'product.add', product: { code: '00777', name: 'Treccia PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } }, '2026-12-04T08:00:00.000Z');
+  s = act(s, { type: 'lot.receive', lot: { productId: s.products[0].id, code: 'ABC-PROVA', expiry: '2027-12-04', area: 'Cella PROVA', quantity: 40 } }, '2026-12-04T08:00:00.000Z');
+  const item = recallLot({ state: s, lot: 'ABC-PROVA', moves: movesFromAudit(s.audit), archiveIncluded: false, today: '2026-12-15' }).items[0];
+  const u = lotTimeline(item);
+  assert.deepEqual(u.days, []);
+  assert.equal(unknownDayText(u), 'Giorno di produzione non noto · nessuna partenza');
+  // Stesso lotto partito: resta «non noto», senza «nessuna partenza».
+  const withExit = { ...u, days: [{ day: '2026-12-10', production: [], fromCode: false, codeQuantity: 0, departures: [{} as never], cartonsOut: 1 }] };
+  assert.equal(unknownDayText(withExit), 'Giorno di produzione non noto');
 });

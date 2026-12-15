@@ -8,7 +8,8 @@
  * - Ordine: grado 0 = codice esatto, EAN esatto o lotto esatto; grado 1 = inizio del codice articolo o del lotto;
  *   grado 2 = tutte le parole nel codice, nella descrizione o nell'EAN. A parità: prima gli articoli, poi per codice.
  * - I lotti compaiono solo con il codice del lotto (esatto o inizio), uno per articolo, con la scadenza più vicina.
- * - Campo vuoto: tutti gli articoli in ordine di codice, nessun lotto. Con un testo: al massimo `limit` risultati
+ * - Campo vuoto: tutti gli articoli in ordine di codice, nessun lotto. Solo segni («%%%»):
+ *   nessun risultato; solo spazi e «·» valgono come campo vuoto. Con un testo: al massimo `limit` risultati
  *   (ITEM_SEARCH_LIMIT), e `more` dice quanti ne restano fuori.
  * Prove: tests/item-search.test.ts.
  */
@@ -52,6 +53,9 @@ export function searchItems<P extends ProductLike, L extends LotLike>(
 ): { hits: ItemHit<P, L>[]; more: number } {
   const byCode = (a: { code: string }, b: { code: string }) => a.code.localeCompare(b.code, 'it', { numeric: true });
   const q = foldSearchText(query);
+  // Solo segni («%%%»): nessun risultato, non tutto l'elenco. Spazi e «·» (il separatore delle voci, resto di una
+  // voce scelta e cancellata) valgono ancora come campo vuoto (prova «punteggiatura» di tests/item-search.test.ts).
+  if (!q && query.replace(/[\s·]+/g, '')) return { hits: [], more: 0 };
   if (!q) return { hits: [...source.products].sort(byCode).map(p => ({ kind: 'product' as const, key: 'p:' + p.id, rank: 0, product: p })), more: 0 };
   const words = q.split(' ');
   const compact = q.replace(/ /g, '');

@@ -107,6 +107,8 @@ log('codice del lotto con Invio (un solo risultato): lotto e articolo scelti, ri
 
 // Nessun risultato; testo scritto e non scelto.
 await dialog().getByRole('textbox', { name: 'Lotto', exact: true }).fill('');
+await box().fill('%%%');
+await list().getByText('Nessun articolo o lotto con «%%%».').waitFor();
 await box().fill('zzz PROVA inesistente');
 await list().getByText('Nessun articolo o lotto con «zzz PROVA inesistente».').waitFor();
 await box().press('Escape');
