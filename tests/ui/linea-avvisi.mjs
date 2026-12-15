@@ -44,16 +44,17 @@ try {
   let shape = () => ({}); let shift = 0; const reads = [];
   // blockLive: letture dal vivo bloccate (rete che non risponde): nessuna lettura servita. liveGate: letture trattenute
   // (non perse) finché il gate non si apre; poi ricevono il dato di quel momento.
-  let blockLive = false; let liveGate = null;
+  let blockLive = false; let liveGate = null; const liveTries = [];
   const readAt = async (pred, ms) => { const end = Date.now() + ms; for (;;) { const r = reads.find(pred); if (r) return r.at; assert.ok(Date.now() < end, 'lettura dal vivo attesa'); await new Promise(ok => setTimeout(ok, 50)); } };
   const liveOf = () => { const now = Date.now() + shift; return { serverTime: iso(now), live: { lastSeenAt: iso(now - 1_000), at: iso(now - 1_000), plcReachable: true, sessionId: run.id, cartons: 12, queueLength: 0, bridgeVersion: '1.4.6', printer: null, hookedAt: iso(now - 5 * 60_000), cartonsChangedAt: iso(now - 30_000), ...shape(now) } }; };
   // clock: orologio finto di Playwright nella pagina (Date.now() si può spostare, performance.now() no). block: letture
   // dal vivo bloccate solo per questa pagina.
-  const open = async (viewport, ready = '.ipad-run-head', clock = false) => {
+  // nullLive: il ponte non ha mai mandato niente (live: null nella risposta), solo per questa pagina.
+  const open = async (viewport, ready = '.ipad-run-head', clock = false, nullLive = false) => {
     const page = await (await browser.newContext({ viewport, hasTouch: true })).newPage();
     const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
     let blocked = false;
-    await page.route('**/api/workspace/live', async r => { if (liveGate) await liveGate; if (blockLive || blocked) return r.abort('failed'); const json = liveOf(); reads.push({ at: Date.now(), sessionId: json.live.sessionId }); return r.fulfill({ json }); });
+    await page.route('**/api/workspace/live', async r => { liveTries.push(Date.now()); if (liveGate) await liveGate; if (blockLive || blocked) return r.abort('failed'); if (nullLive) return r.fulfill({ json: { serverTime: iso(Date.now() + shift), live: null } }); const json = liveOf(); reads.push({ at: Date.now(), sessionId: json.live.sessionId }); return r.fulfill({ json }); });
     if (clock) await page.clock.install();
     await page.goto(base + '/linea'); await page.locator(ready).waitFor();
     return { page, errors, block: v => { blocked = v; } };
@@ -267,6 +268,24 @@ try {
   assert.deepEqual(clocked.errors.filter(e => !/Failed to load resource|net::/.test(e)), [], 'orologio della pagina: nessun errore');
   await cp.close();
   log(`orologio della pagina spostato con le letture bloccate: ${seenClock.join('; ')}; con l’orologio indietro «Ponte non risponde» dopo ${(silentAfter / 1000).toFixed(0)} s senza letture`);
+  // Ponte mai visto (live: null), lavorazione aperta, ritorno sulla pagina senza letture (nota della #67): dopo i 10 s il
+  // conteggio resta «Nessun dato dal ponte…», mai «non si aggiorna da ? s».
+  const never = await open({ width: 1180, height: 820 }, '.ipad-run-head', false, true), np = never.page;
+  const neverRow = np.locator('.ipad-live');
+  await neverRow.filter({ hasText: 'Nessun dato dal ponte' }).waitFor({ timeout: 10_000 });
+  never.block(true); await np.waitForTimeout(500);
+  await np.evaluate(() => {
+    for (const v of ['hidden', 'visible']) { Object.defineProperty(document, 'visibilityState', { value: v, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); }
+    delete document.visibilityState;
+  });
+  const neverSeen = new Set();
+  for (let i = 0; i < 16; i++) { neverSeen.add((await neverRow.textContent()).replace(/\s+/g, ' ')); await np.waitForTimeout(1_000); }
+  assert.ok([...neverSeen].every(t => !t.includes('?') && !t.includes('non si aggiorna')), `ponte mai visto: mai «non si aggiorna da ? s» (${[...neverSeen].join(' | ')})`);
+  assert.ok((await neverRow.textContent()).includes('Nessun dato dal ponte'), 'ponte mai visto, ritorno senza letture: resta «Nessun dato dal ponte…»');
+  await np.screenshot({ path: `${out}/avvisi-ponte-mai-visto-ritorno.png` });
+  assert.deepEqual(never.errors.filter(e => !/Failed to load resource|net::/.test(e)), [], 'ponte mai visto: nessun errore');
+  await np.close();
+  log(`ponte mai visto, lavorazione aperta, ritorno senza letture: riga del conteggio ${[...neverSeen].map(t => `«${t.slice(0, 40)}»`).join(', ')}`);
   // «Ho visto» e ponte muto: con il dato vecchio la pagina non sa quali avvisi ci sono e non toglie niente; con il dato di
   // nuovo fresco e la stessa fermata l'avviso resta ridotto. Con un dato fresco senza l'avviso (LOGO! non raggiungibile per
   // un momento) la chiave si toglie: quando la fermata torna, l'avviso si riapre.
@@ -462,9 +481,21 @@ try {
   // lettura nuova non fa ripartire l'attesa; con la lettura nuova sparisce.
   assert.equal(await silentStart.count(), 0, 'ponte fresco: nessun avviso all’avvio');
   blockLive = true; await page.waitForTimeout(500);
+  const triedFrom = Date.now();
   assert.equal(await comeBack(), false);
   await silentStart.waitFor({ timeout: 20_000 });
+  const silentOnAt = Date.now();
   const phase1 = await silentSeen();
+  // Durante l'assenza, a riposo, nei 10 s prima di «Il ponte non risponde» i tentativi falliti si ripetono ogni 3 s, non
+  // ogni 10 (richiesta del 14/12); i 3 s contano dalla fine del tentativo prima.
+  const gapsOf = list => list.slice(1).map((t, i) => t - list[i]);
+  const tries = liveTries.filter(t => t >= triedFrom && t < triedFrom + 10_000), gaps = gapsOf(tries);
+  assert.ok(tries.length >= 3 && gaps.every(g => g <= 4_500), `ritorno a riposo con le letture che falliscono: un tentativo ogni 3 s (${gaps.join(', ')} ms)`);
+  // Con l'avviso acceso si torna a 10 s (revisione del PC reparto del 14/12): l'ultimo tentativo prima dell'avviso, al più
+  // uno già in attesa a 3 s, poi uno ogni 10 s.
+  await page.waitForTimeout(21_000);
+  const triesOn = [...liveTries.filter(t => t < silentOnAt).slice(-1), ...liveTries.filter(t => t >= silentOnAt)], gapsOn = gapsOf(triesOn);
+  assert.ok(gapsOn.length >= 2 && gapsOn[0] <= 10_500 && gapsOn.slice(1).every(g => g >= 9_000), `con «Il ponte non risponde» acceso di nuovo un tentativo ogni 10 s (${triesOn.map(t => t - silentOnAt).join(', ')} ms dall’avviso)`);
   assert.ok(phase1[1]?.on && phase1[1].t >= 9_000 && phase1[1].t <= 16_000 && phase1.length === 2, `ritorno con il ponte fresco: nessun lampo, compare fra 10 e 15 s senza lettura (${fmt(phase1)})`);
   await page.screenshot({ path: `${out}/avvisi-avvio-ritorno-senza-letture.png` });
   assert.equal(await comeBack(), true);
@@ -473,7 +504,12 @@ try {
   assert.deepEqual(again1, [{ t: 0, on: true }], `un altro ritorno senza lettura nuova non fa ripartire l’attesa (${fmt(again1)})`);
   blockLive = false;
   await silentStart.waitFor({ state: 'detached', timeout: 15_000 });
-  log(`schermata di avvio, ritorno con il ponte fresco e le letture bloccate: nessun lampo; senza lettura nuova l’avviso compare dopo ${(phase1[1].t / 1000).toFixed(1)} s; un altro ritorno non lo spegne; sparisce con la lettura nuova`);
+  // Con la lettura nuova il ritorno è finito: di nuovo una lettura ogni 10 s a riposo.
+  const readAgainAt = Date.now();
+  await page.waitForTimeout(21_000);
+  const triesAfter = liveTries.filter(t => t >= readAgainAt - 500), gapsAfter = gapsOf(triesAfter);
+  assert.ok(triesAfter.length >= 2 && gapsAfter.every(g => g >= 9_000), `dopo la lettura nuova una lettura ogni 10 s (${gapsAfter.join(', ')} ms)`);
+  log(`schermata di avvio, ritorno con il ponte fresco e le letture bloccate: nessun lampo; tentativi ogni ${gaps.map(g => (g / 1000).toFixed(1)).join('/')} s; senza lettura nuova l’avviso compare dopo ${(phase1[1].t / 1000).toFixed(1)} s, poi un tentativo ogni ${(gapsOn.at(-1) / 1000).toFixed(1)} s; un altro ritorno non lo spegne; sparisce con la lettura nuova, poi una lettura ogni ${gapsAfter.map(g => (g / 1000).toFixed(1)).join('/')} s`);
   // 2) La lettura nuova chiude l'attesa: ponte muto nella lettura subito dopo il ritorno (letture trattenute durante il
   // ritorno finto, poi servite con il ponte muto): l'avviso compare entro 3 s, non dopo 10.
   const freshShape = shape;
