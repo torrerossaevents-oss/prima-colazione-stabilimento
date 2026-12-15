@@ -199,7 +199,7 @@ test('import dei clienti: colonna Listino 1-8, cella vuota tiene il salvato, alt
   assert.equal(plan.rows[2].status, 'errore'); assert.match(plan.rows[2].errors.join(' '), /Listino «9»/);
 });
 
-test('ordine: il prezzo si congela dal listino del cliente, una volta per articolo, data del listino una volta per ordine', () => {
+test('ordine: il prezzo si congela dal listino del cliente, una volta per articolo; data più recente sull’ordine, quella più vecchia sulla riga (listDate)', () => {
   const s = priced(); const next = order(s, cid(s, '9001'), [['X01', 10], ['Y02', 5]]);
   const o = next.orders.at(-1)!;
   // Cliente sul listino 3: X01 ha il prezzo; Y02 non ce l'ha → «prezzo mancante» (non blocca).

@@ -182,7 +182,7 @@ test('mezzo: con un solo mezzo attivo si propone da solo e non manca; ATP scadut
   assert.ok(!keys(tsMancanze(t, [a])).some(k => k.startsWith('atp:')), 'senza il giorno di oggi l’ATP non si controlla');
 });
 
-test('numero lontano dall’ultimo dello stesso tipo e anno: avviso oltre 50, niente con il primo numero o per un altro anno', () => {
+test('numero lontano dall’ultimo dello stesso tipo e anno: avviso oltre 10, niente con il primo numero o per un altro anno', () => {
   const index = { 'D|2026': ['126', '128'], 'F|2026': ['40'] };
   assert.equal(farNumberText(index, 'DDT', '2026-12-14', '1280'), 'Attenzione: l’ultimo DDT salvato del 2026 è il 128. Controlla che 1280 sia giusto.');
   assert.equal(farNumberText(index, 'DDT', '2026-12-14', '129'), '');

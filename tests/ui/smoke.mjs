@@ -448,11 +448,14 @@ log('anagrafica clienti: nuovo cliente con errore corretto senza perdere i dati,
   const idsBefore = new Set((await trialState()).orders.map(o => o.id));
   await d.getByRole('button', { name: 'Conferma e prenota' }).click(); await page.waitForTimeout(300);
   assert.equal(await d.count(), 1, 'senza consegna o ritiro la finestra resta aperta');
+  // Correzione giro 1 (osservatore): la finestra dice nel suo riquadro quale campo manca, in italiano.
+  assert.match(await d.getByText(/^Manca: «/).first().innerText(), /^Manca: «.+»\. /, 'messaggio del campo mancante nella finestra');
   assert.equal((await trialState()).orders.length, before, 'senza consegna o ritiro nessun ordine');
   await d.getByRole('radio', { name: 'Ritira il cliente (a suo carico)' }).check({ force: true });
   await d.getByText('l’ordine non ha un indirizzo di consegna').waitFor();
   await d.getByRole('radio', { name: 'La consegniamo noi' }).check({ force: true });
-  assert.equal(await d.getByRole('radio', { name: 'Bancone: Via Roma 1 (prova)' }).isChecked(), false, 'indirizzo non proposto');
+  // Correzione giro 1 (osservatore): con «noi» e un solo indirizzo del cliente, quello è già scelto (si può cambiare).
+  assert.equal(await d.getByRole('radio', { name: 'Bancone: Via Roma 1 (prova)' }).isChecked(), true, 'unico indirizzo proposto');
   await d.getByRole('radio', { name: 'Scrivi un indirizzo' }).check({ force: true });
   await d.getByLabel('Indirizzo scritto a mano').fill('Via del Furgone 7 (prova)');
   await d.getByRole('radio', { name: 'Bancone: Via Roma 1 (prova)' }).check({ force: true });

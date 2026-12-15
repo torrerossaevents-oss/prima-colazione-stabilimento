@@ -93,7 +93,7 @@ test('pagine della COPIA CELLA: righe da 16 mm, il fondo con pedane e firma sta 
   assert.deepEqual([1, 8, 9, 13, 30].map(n => cellPages(n).map(p => p.length)), [[1], [8], [8, 1], [12, 1], [13, 13, 4]]);
 });
 
-test('riga della COPIA CELLA: scadenza sotto il lotto, area sotto il codice con più aree, testo intero con «…»', () => {
+test('riga della COPIA CELLA: nome intero sotto il codice su due righe, scadenza e area sotto il lotto, testo intero con «…»', () => {
   const row: PickRow = { lotId: 'a1', productId: 'pA', code: 'A10', name: 'Cornetto PROVA', lot: '261101', expiry: '01/11/2027', expired: false, firstOfArticle: true, area: 'Cella 2 PROVA', quantity: 30, unit: 'CRT', cartons: 30, loose: 0 };
   assert.deepEqual([cellRowLayout(row).codeSub, cellRowLayout(row).lotSub], ['Cornetto PROVA', 'scade 01/11/2027']);
   // Correzione giro 1 (direttore artistico): il nome resta intero sotto il codice, su due righe; l'area va sotto il lotto.
