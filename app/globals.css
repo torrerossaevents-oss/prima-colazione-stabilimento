@@ -2246,35 +2246,47 @@ body:has(.loads-draftbar) .toast { bottom: 120px; }
 /* --- configuratore fine --- */
 
 /* --- calendario inizio --- */
-/* Calendario degli ordini (11/12/2026): mese, settimana, elenco, pannello del giorno, «Sposta consegna». Testo nero 400, colore solo su bordi, fondi e chip. */
-.cal { display: grid; gap: 12px; min-width: 0; }
+/* Calendario degli ordini (11/12/2026): mese, settimana, elenco, pannello del giorno, «Sposta consegna». Testo nero 400, colore solo su bordi, fondi e chip.
+   Calendario visivo (15/12/2026, «più sistemato e molto più visivo»): ogni stato ha un colore e un'icona (si legge anche in bianco e nero);
+   barra a segmenti per stato, numero grande delle consegne, al massimo 4 clienti per giorno, ritardi con riga rossa in alto e chip. */
+.cal { display: grid; gap: 12px; min-width: 0;
+  --s-da-preparare: var(--info); --s-in-attesa: #b88300; --s-pronto: var(--primary); --s-in-teamsystem: var(--ink-oven-3);
+  --s-documento-emesso: #0e7490; --s-partito: #7a8a85; --s-in-ritardo: var(--stop); }
+.cal .s-da-preparare { --s: var(--s-da-preparare); --s-soft: var(--info-soft); }
+.cal .s-in-attesa { --s: var(--s-in-attesa); --s-soft: var(--wheat-soft); }
+.cal .s-pronto { --s: var(--s-pronto); --s-soft: var(--primary-soft); }
+.cal .s-in-teamsystem { --s: var(--s-in-teamsystem); --s-soft: #e8eef5; }
+.cal .s-documento-emesso { --s: var(--s-documento-emesso); --s-soft: #e0f2f6; }
+.cal .s-partito { --s: var(--s-partito); --s-soft: #eef1f0; }
+.cal .s-in-ritardo { --s: var(--s-in-ritardo); --s-soft: var(--stop-soft); }
+.cal-ico { flex: none; width: 15px; height: 15px; color: var(--s); stroke-width: 2.25; }
+/* Barra degli strumenti: navigazione, viste, filtri e legenda in un solo riquadro. */
+.cal-toolbar { display: grid; gap: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius-m); background: #fff; }
 .cal-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
 .cal-nav { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.cal-label { min-width: 190px; margin: 0 4px; font-size: 20px; font-weight: 400; text-align: center; font-variant-numeric: tabular-nums; }
+.cal-label { min-width: 200px; margin: 0 4px; font-size: 22px; font-weight: 400; text-align: center; font-variant-numeric: tabular-nums; }
 .cal-modes { width: 330px; max-width: 100%; }
-.cal-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.cal-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding-top: 12px; border-top: 1px solid var(--line); }
 .cal-search { min-width: 180px; max-width: 260px; flex: 1 1 180px; }
 .cal-delivery { width: 270px; max-width: 100%; }
 .cal-status select { min-height: 38px; padding: 6px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-s); background: #fff; font-size: 14px; color: #000; }
 .cal-gdo { padding: 0; align-items: center; }
-.cal-legend { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; }
-/* Stati: bordo e fondo nel colore dello stato, testo nero; Partito grigio. */
-.cal-chip { color: #000; white-space: normal; text-align: left; overflow-wrap: anywhere; }
+.cal-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0; padding: 0; list-style: none; font-size: 14px; }
+.cal-legend li { display: inline-flex; align-items: center; gap: 6px; }
+.cal-swatch { width: 14px; height: 10px; border-radius: 2px; background: var(--s); }
+/* Chip degli stati: bordo e fondo nel colore dello stato, icona nel colore, testo nero. */
+.cal-chip { gap: 5px; border-color: var(--s); background: var(--s-soft); color: #000; white-space: normal; text-align: left; overflow-wrap: anywhere; }
+.cal-chip::before { display: none; }
+.cal-chip .cal-ico { width: 14px; height: 14px; }
 .cal-chip .cal-num-in { margin-left: 5px; font-variant-numeric: tabular-nums; }
-.cal-chip.s-da-preparare { border-color: var(--info); background: var(--info-soft); }
-.cal-chip.s-da-preparare::before { background: var(--info); }
-.cal-chip.s-in-attesa { border-color: var(--wheat); background: var(--wheat-soft); }
-.cal-chip.s-in-attesa::before { background: var(--wheat); }
-.cal-chip.s-pronto { border-color: var(--primary); background: var(--primary-soft); }
-.cal-chip.s-pronto::before { background: var(--primary); }
-.cal-chip.s-in-teamsystem { border-color: var(--ink-oven-3); background: var(--info-soft); }
-.cal-chip.s-in-teamsystem::before { background: var(--ink-oven-3); }
-.cal-chip.s-documento-emesso { border-color: #0e7490; background: #e0f2f6; }
-.cal-chip.s-documento-emesso::before { background: #0e7490; }
-.cal-chip.s-partito { border-color: var(--line-strong); background: #eef1f0; }
-.cal-chip.s-partito::before { background: #8a9893; }
-.cal-chip.s-in-ritardo { border-color: var(--stop); background: var(--stop-soft); }
-.cal-chip.s-in-ritardo::before { background: var(--stop); }
+/* Barra a segmenti: un tratto per stato, lungo quanto i suoi ordini; la barra è lunga quanto il carico del giorno (--carico = consegne
+   del giorno / giorno più pieno fra quelli visibili) su un binario grigio (collaudo del 15/12). Trama per il bianco e nero: partito a righe
+   oblique, pronto pieno, da preparare solo contorno (anche nella legenda). */
+.cal-track { display: block; flex: none; width: 100%; height: 10px; overflow: hidden; border-radius: 5px; background: #e3e8e6; }
+.cal-sbar { display: flex; gap: 2px; width: calc(var(--carico, 1) * 100%); height: 100%; overflow: hidden; border-radius: 5px; }
+.cal-sbar > span { min-width: 6px; background: var(--s); }
+.cal-sbar > .s-partito, .cal-swatch.s-partito { background: repeating-linear-gradient(45deg, var(--s) 0 2px, #fff 2px 4px); }
+.cal-sbar > .s-da-preparare, .cal-swatch.s-da-preparare { background: #fff; box-shadow: inset 0 0 0 2px var(--s); }
 .cal-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-items: start; }
 @media (min-width: 1100px) { .cal-layout.with-day { grid-template-columns: minmax(0, 1fr) 380px; } }
 /* Settimana: 7 colonne di schede; il pannello del giorno sta a destra solo se resta spazio, altrimenti sotto. */
@@ -2287,66 +2299,87 @@ body:has(.loads-draftbar) .toast { bottom: 120px; }
 .cal-month-wrap, .cal-week, .cal-list { animation: cal-in 150ms ease-out; }
 @keyframes cal-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .cal-month-wrap, .cal-week, .cal-list { animation: none; } }
-/* Mese: 7 colonne da lunedì; celle alte almeno 132 px. */
-.cal-month { overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius-m); background: #fff; }
+/* Mese: griglia piena di 7 colonne uguali da lunedì. Collaudo del 15/12: righe alte quanto il contenuto (almeno 112 px), le settimane
+   passate e vuote 64 px, così a 1440×900 la settimana di oggi entra nello schermo. Passato: fondo bianco, contenuto attenuato (non i
+   ritardi); fine settimana e feste su carta calda; fuori mese solo il numero attenuato; oggi con il bordo e la scritta «Oggi». */
+.cal-month { display: grid; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius-m); background: #fff; }
 .cal-row-head, .cal-week-row { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
-.cal-head { padding: 8px 10px; border-bottom: 1px solid var(--line); background: var(--paper-2); font-size: 14px; }
+.cal-head { padding: 9px 12px; border-bottom: 1px solid var(--line); background: var(--paper-2); font-size: 14px; }
+.cal-head:nth-child(n+6) { background: #f3f1ec; }
 .cal-week-row + .cal-week-row .cal-cell { border-top: 1px solid var(--line); }
-.cal-cell { min-width: 0; border-left: 1px solid var(--line); }
+.cal-cell { position: relative; min-width: 0; border-left: 1px solid var(--line); }
 .cal-cell:first-child { border-left: 0; }
-.cal-cell.quiet { background: var(--paper-2); }
-.cal-cell > button { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; width: 100%; height: 100%; min-height: 132px; padding: 6px 8px 8px; border: 0; border-radius: 0; background: transparent; font: inherit; color: #000; text-align: left; cursor: pointer; }
-.cal-cell > button:hover { background: rgb(0 128 111 / 5%); }
+.cal-cell.weekend, .cal-cell.quiet { background: #f3f1ec; }
+.cal-cell.out { background: transparent; }
+.cal-cell.out .cal-day-num { opacity: .4; }
+.cal-cell.past .cal-day-num, .cal-cell.past .cal-count, .cal-cell.past .cal-totals, .cal-cell.past .cal-more, .cal-cell.past .cal-assign,
+.cal-cell.past .cal-name:not(.s-in-ritardo), .cal-cell.past .cal-sbar > span:not(.s-in-ritardo), .cal-cell.past .cal-holiday { opacity: .5; }
+.cal-cell.is-today { background: #f0f9f7; }
+.cal-cell.is-today > button { box-shadow: inset 0 0 0 2px var(--primary); }
+.cal-today-tag { font-size: 12px; line-height: 1; }
+/* Ritardi: riga rossa in alto nella cella e chip «N in ritardo». */
+.cal-cell.late::before { content: ""; position: absolute; inset: 0 0 auto; height: 3px; background: var(--stop); pointer-events: none; }
+.cal-cell > button { display: flex; flex-direction: column; align-items: stretch; gap: 5px; width: 100%; height: 100%; min-height: 112px; padding: 8px 10px 10px; border: 0; border-radius: 0; background: transparent; font: inherit; color: #000; text-align: left; cursor: pointer; }
+.cal-cell > button:hover { background: rgb(0 128 111 / 6%); }
 .cal-cell > button:focus-visible { outline: 2px solid var(--ring); outline-offset: -3px; }
-.cal-cell.selected > button { box-shadow: inset 0 0 0 2px var(--primary); }
-.cal-cell.out .cal-day-num { opacity: .55; }
-.cal-top { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; min-width: 0; width: 100%; }
-.cal-day-num { display: inline-flex; align-items: center; justify-content: center; flex: none; min-width: 28px; height: 28px; font-size: 17px; font-variant-numeric: tabular-nums; }
-.cal-day-num.today { border: 2px solid var(--primary); border-radius: 50%; }
-.cal-holiday { min-width: 0; font-size: 14px; line-height: 1.3; }
-.cal-line { display: inline-flex; align-items: center; gap: 5px; font-size: 14px; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.cal-line svg { flex: none; width: 15px; height: 15px; color: var(--primary); }
-.cal-chips { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
-.cal-chips .chip { min-height: 22px; padding: 1px 7px; font-size: 13px; overflow-wrap: normal; }
-.cal-chips .chip::before { display: none; }
-/* Giro 4: nel mese «Documento emesso 1» sta su una riga a 1440 (meno spazio fra nome e numero). */
-.cal-chips .cal-chip { gap: 0; padding: 1px 6px; }
-.cal-chips .cal-chip .cal-num-in { margin-left: 4px; }
-.cal-more { align-self: center; font-size: 13px; }
-.cal-totals { font-size: 14px; font-variant-numeric: tabular-nums; }
-.cal-slots { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; font-variant-numeric: tabular-nums; }
-/* Mezzi che quel giorno non partono (ATP scaduto o da scrivere): testo nero, segno ambra a sinistra (giro 1). */
-.cal-atp-off { font-size: 12px; color: #000; padding-left: 8px; border-left: 3px solid var(--warn); }
-.cal-meter { position: relative; display: inline-block; width: 64px; height: 4px; overflow: hidden; border-radius: 4px; background: #e6ece9; }
+.cal-cell.selected > button { box-shadow: inset 0 0 0 3px var(--primary); }
+.cal-week-row.past-empty .cal-cell > button { min-height: 64px; }
+.cal-top { display: flex; align-items: center; gap: 6px; min-width: 0; width: 100%; min-height: 30px; }
+.cal-day-num { display: inline-flex; align-items: center; justify-content: center; flex: none; min-width: 30px; height: 30px; font-size: 17px; font-variant-numeric: tabular-nums; }
+.cal-day-num.today { border-radius: 50%; background: var(--primary); color: #fff; }
+.cal-holiday { min-width: 0; overflow: hidden; font-size: 13px; line-height: 1.3; white-space: nowrap; text-overflow: ellipsis; }
+.cal-late { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; min-height: 22px; padding: 1px 7px; border: 1px solid var(--stop); border-radius: 999px; background: var(--stop-soft); font-size: 12px; white-space: nowrap; }
+.cal-late svg { flex: none; width: 13px; height: 13px; color: var(--stop); }
+.cal-count { display: flex; align-items: baseline; gap: 6px; font-size: 14px; font-variant-numeric: tabular-nums; }
+.cal-count-n { font-size: 26px; line-height: 1; letter-spacing: -.01em; }
+.cal-totals { font-size: 13px; line-height: 1.35; font-variant-numeric: tabular-nums; }
+.cal-names { display: grid; gap: 2px; min-width: 0; }
+.cal-name { display: flex; align-items: center; gap: 5px; min-width: 0; font-size: 13px; line-height: 1.35; }
+.cal-name > span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.cal-name .cal-ico { width: 13px; height: 13px; }
+.cal-more { font-size: 13px; padding-left: 18px; }
+/* Una sola riga d'avviso nella cella: pedane ancora senza mezzo (chip giallo); posti e arrivati stanno nel pannello del giorno. */
+.cal-assign { align-self: flex-start; margin-top: auto; padding: 1px 7px; border: 1px solid var(--warn); border-radius: 999px; background: var(--wheat-soft); font-size: 12px; line-height: 1.5; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.cal-slots { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: auto; font-size: 13px; font-variant-numeric: tabular-nums; }
+/* Mezzi che quel giorno non partono (ATP scaduto o da scrivere): testo nero, segno ambra prima del testo (giro 1). */
+.cal-atp-off { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: #000; }
+.cal-atp-off::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 2px; background: var(--warn); }
+.cal-meter { position: relative; display: inline-block; width: 64px; height: 6px; overflow: hidden; border-radius: 4px; background: #e6ece9; }
 .cal-meter > span { position: absolute; inset: 0 auto 0 0; background: var(--ok); }
 .cal-meter.warn > span { background: var(--warn); }
 .cal-meter.stop > span { background: var(--stop); }
 .cal-compact { display: none; }
 .cal-foot { margin: 8px 0 0; font-size: 14px; }
-/* Settimana: 7 colonne con le schede degli ordini. */
-.cal-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; }
+/* Settimana: sabato e domenica più stretti; in testa giorno, riassunto e barra; schede per urgenza (i ritardi in cima, bordo rosso a sinistra). */
+.cal-week { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)) repeat(2, minmax(0, .6fr)); gap: 8px; }
 .cal-wday { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 6px; border: 1px solid var(--line); border-radius: var(--radius-m); background: #fff; }
-.cal-wday.quiet { background: var(--paper-2); }
-.cal-wday.selected { border-color: var(--primary); }
-.cal-wday-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-height: 36px; padding: 2px 4px; border: 0; border-radius: var(--radius-s); background: transparent; font: inherit; font-size: 14px; color: #000; text-align: left; cursor: pointer; }
+.cal-wday.weekend, .cal-wday.quiet { background: #f3f1ec; }
+.cal-wday.past > :not(.cal-late):not(.cal-card.s-in-ritardo) { opacity: .5; }
+.cal-wday.is-today { border-color: var(--primary); background: #f0f9f7; box-shadow: inset 0 0 0 1px var(--primary); }
+.cal-wday.selected { box-shadow: inset 0 0 0 1px var(--primary); border-color: var(--primary); }
+.cal-wday-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-height: 36px; padding: 4px; border: 0; border-radius: var(--radius-s); background: transparent; font: inherit; font-size: 14px; color: #000; text-align: left; cursor: pointer; }
 .cal-wday-head:hover { background: rgb(0 128 111 / 6%); }
+.cal-wday-head .cal-day-num { font-size: 20px; }
+.cal-wday-sum { flex-basis: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }
+.cal-wday > .cal-late { align-self: flex-start; margin-left: 0; }
 .cal-arrivals { display: flex; gap: 5px; margin: 0; font-size: 13px; overflow-wrap: anywhere; }
 .cal-arrivals svg { flex: none; width: 14px; height: 14px; margin-top: 2px; color: var(--primary); }
-.cal-card { display: grid; gap: 2px; min-width: 0; padding: 6px 8px; border: 1px solid var(--line); border-left: 4px solid var(--line-strong); border-radius: var(--radius-s); background: #fff; font: inherit; font-size: 13px; color: #000; text-align: left; cursor: pointer; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.cal-card-name { font-size: 15px; }
-.cal-card.s-da-preparare, .cal-row.s-da-preparare { border-left-color: var(--info); }
-.cal-card.s-in-attesa, .cal-row.s-in-attesa { border-left-color: var(--wheat); }
-.cal-card.s-pronto, .cal-row.s-pronto { border-left-color: var(--primary); }
-.cal-card.s-in-teamsystem, .cal-row.s-in-teamsystem { border-left-color: var(--ink-oven-3); }
-.cal-card.s-documento-emesso, .cal-row.s-documento-emesso { border-left-color: #0e7490; }
-.cal-card.s-partito, .cal-row.s-partito { border-left-color: #8a9893; }
-.cal-card.s-in-ritardo, .cal-row.s-in-ritardo { border-left-color: var(--stop); }
+.cal-card { display: grid; gap: 2px; min-width: 0; padding: 7px 8px; border: 1px solid var(--line); border-radius: var(--radius-s); background: #fff; font: inherit; font-size: 13px; color: #000; text-align: left; cursor: pointer; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.cal-card:hover { border-color: var(--s); }
+.cal-card-name { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 2px 6px; font-size: 15px; }
+.cal-card-name .cal-ico { margin-top: 3px; }
+.cal-card-cust { flex: 1 1 7em; min-width: 0; overflow-wrap: normal; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+.cal-card-chip { flex: none; max-width: 100%; margin-top: 1px; padding: 0 6px; border: 1px solid var(--s); border-radius: 999px; background: var(--s-soft); font-size: 11px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cal-card.s-in-ritardo, .cal-row.s-in-ritardo { border-color: var(--stop); background: var(--stop-soft); }
+.cal-card.s-in-ritardo { border-left: 3px solid var(--stop); }
+.cal-card.s-partito { background: var(--paper-2); }
 /* Elenco, pannello del giorno e senza data: righe d'ordine. */
 .cal-list { display: grid; gap: 12px; }
-.cal-list-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+.cal-list-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
 .cal-list-head h3 { margin: 0; font-size: 17px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.cal-list-head .cal-track { flex-basis: 100%; }
 .cal-rows { display: grid; gap: 8px; margin: 0; padding: 10px; list-style: none; }
-.cal-row { display: grid; gap: 4px; min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-left: 4px solid var(--line-strong); border-radius: var(--radius-s); background: #fff; }
+.cal-row { display: grid; gap: 4px; min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius-s); background: #fff; }
 .cal-row-main { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
 .cal-row-name { min-width: 0; font-size: 15px; overflow-wrap: anywhere; }
 .cal-row-meta { margin: 0; font-size: 14px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
@@ -2363,23 +2396,37 @@ body:has(.loads-draftbar) .toast { bottom: 120px; }
 .cal-undated .cal-rows { padding-top: 0; }
 .cal-modal-help { margin: 0; font-size: 14px; }
 .cal-warnings p + p { margin-top: 4px; }
+/* Con il pannello del giorno aperto, e sotto 1100 px, il chip del ritardo è solo l'icona (il numero è nell'aria-label del giorno). */
+.cal-layout.with-day .cal-cell .cal-late > span { display: none; }
+.cal-layout.with-day .cal-cell .cal-late { padding: 1px 5px; }
 @media (max-width: 1099px) {
   .cal-week { grid-template-columns: minmax(0, 1fr); }
   .cal-wday { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .cal-cell .cal-late > span { display: none; }
+  .cal-cell .cal-late { padding: 1px 5px; }
+  .cal-names { display: none; }
 }
 @media (max-width: 899px) {
-  .cal-cell > button { min-height: 112px; padding: 4px 5px 6px; }
-  .cal-totals { font-size: 13px; }
+  .cal-cell > button { min-height: 104px; padding: 6px 6px 8px; }
+  .cal-count-n { font-size: 22px; }
 }
-/* Telefono: la vista Mese resta leggibile con il solo numero delle consegne; il resto è nell'elenco e nel pannello del giorno. */
+/* Telefono: la vista Mese mostra numero e barra degli stati; il resto è nell'elenco e nel pannello del giorno. */
 @media (max-width: 639px) {
-  .cal-label { min-width: 0; font-size: 17px; }
+  .cal-toolbar { padding: 10px; }
+  .cal-label { order: 4; flex-basis: 100%; min-width: 0; margin: 0; font-size: 18px; text-align: left; }
   .cal-nav { flex-wrap: wrap; }
+  .cal-search, .cal-search input { min-height: 44px; }
+  .cal-today-tag, .cal-assign { display: none; }
+  .cal-nav .icon-button, .cal-nav .button { min-width: 44px; min-height: 44px; }
   .cal-modes, .cal-delivery, .cal-search { width: 100%; max-width: none; flex-basis: 100%; }
+  .cal-legend { gap: 6px 12px; font-size: 13px; }
   .cal-head { padding: 6px 2px; text-align: center; font-size: 13px; }
-  .cal-cell > button { align-items: center; min-height: 64px; padding: 4px 2px; }
-  .cal-cell > button > :not(.cal-top):not(.cal-compact) { display: none; }
+  .cal-cell > button { align-items: center; gap: 4px; min-height: 72px; padding: 4px 2px; }
+  .cal-cell > button > :not(.cal-top):not(.cal-compact):not(.cal-track) { display: none; }
+  .cal-top { justify-content: center; gap: 2px; }
   .cal-holiday { display: none; }
+  .cal-late { margin: 0; padding: 0; border: 0; background: transparent; }
+  .cal-track { width: 80%; height: 6px; }
   .cal-compact { display: block; min-width: 22px; padding: 0 4px; border-radius: 999px; background: var(--primary-soft); font-size: 13px; text-align: center; font-variant-numeric: tabular-nums; }
 }
 @media (pointer: coarse) {
