@@ -111,8 +111,10 @@ test('ts.issue ripetuto (per riferimento o per ordini): «già registrato», nes
   assert.equal(qty(s, '261204'), 180, 'scaricato una volta sola');
   assert.equal(dispatchMoves(s).length, 1);
   // Unione finale: stesso numero e stessa data ma l'altro tipo (fattura invece di DDT) non è lo stesso documento, niente
-  // «già registrato» in silenzio: rifiuto visibile (dopo la partenza il documento si cambia con «Correggi documento»).
-  assert.throws(() => act(s, { type: 'ts.issue', entries: [{ orderIds: [a], kind: 'FA', number: '814', date: TODAY }], source: 'mano' }), /non è pronto/);
+  // «già registrato» in silenzio: rifiuto visibile che rimanda a «Correggi documento» (revisione del reparto 17/12; tabella
+  // completa in tests/ts-tipo-diverso.test.ts).
+  assert.throws(() => act(s, { type: 'ts.issue', entries: [{ orderIds: [a], kind: 'FA', number: '814', date: TODAY }], source: 'mano' }), /DDT 814 del 11\/12\/2026 già registrato per Market PROVA Bianchi e la merce è già scaricata: con il tipo «Fattura accompagnatoria» non è lo stesso documento\. Per cambiare il tipo usa «Correggi documento» \(scheda dell’ordine › Altro\)\.$/);
+  assert.throws(() => act(s, { type: 'ts.issue', entries: [{ ref, kind: 'FA', number: '814', date: TODAY }], source: 'mano' }), /Per cambiare il tipo usa «Correggi documento»/);
   check(s);
 });
 

@@ -3111,11 +3111,15 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   for(const e of entries as {ref?:unknown;orderIds?:unknown;kind?:unknown;number?:unknown;date?:unknown;wrongPrevious?:boolean;reuse?:boolean}[]){
    let orders:Order[]=[];
    // F6: lo stesso numero e la stessa data di un documento già scaricato (ts.issue ripetuto): si salta, nessun secondo scarico.
-   // Con un tipo diverso (DDT invece di fattura) non è lo stesso documento: rifiuto visibile, si corregge con «Correggi documento».
+   // Con un tipo diverso (DDT invece di fattura) non è lo stesso documento: rifiuto visibile che rimanda a «Correggi documento»
+   // (revisione del reparto 17/12, gruppo 2: prima «Riferimento … non trovato» o «non è pronto»; prova tests/ts-tipo-diverso.test.ts).
    const again=(list:Order[],ref?:string):boolean=>{
     const number=normalizeDocNumber(e.number);if(!number||typeof e.date!=='string'||!list.length)return false;
-    const docOf=(o:Order)=>o.documents.find(d=>d.tsRef!==undefined&&(ref===undefined||d.tsRef===ref)&&d.doc?.number===number&&d.doc.date===e.date&&(e.kind===undefined||d.doc.kind===e.kind))?.doc;
-    if(!list.every(docOf))return false;
+    const docOf=(o:Order,anyKind=false)=>o.documents.find(d=>d.tsRef!==undefined&&(ref===undefined||d.tsRef===ref)&&d.doc?.number===number&&d.doc.date===e.date&&(anyKind||e.kind===undefined||d.doc.kind===e.kind))?.doc;
+    if(!list.every(o=>docOf(o))){
+     if((e.kind==='DDT'||e.kind==='FA')&&list.every(o=>docOf(o,true))){const doc=docOf(list[0],true)!;fail(`${docReference({kind:doc.kind,number,date:doc.date})} già ${docWords(doc.kind).registrato} per ${list[0].customer} e la merce è già scaricata: con il tipo «${DOC_KIND_NAMES[e.kind]}» non è lo stesso documento. Per cambiare il tipo usa «Correggi documento» (scheda dell’ordine › Altro).`);}
+     return false;
+    }
     const doc=docOf(list[0])!;
     lines.push(`${docReference({kind:doc.kind,number,date:doc.date})} già ${docWords(doc.kind).registrato} per ${list[0].customer}: la merce è già scaricata, niente di nuovo.`);return true;
    };
