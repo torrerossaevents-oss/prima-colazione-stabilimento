@@ -9,7 +9,8 @@
  * - i clienti (a chi e quanto): cartoni per cliente, con DDT e camion di ogni partenza.
  * Un'uscita «non parte più» (notLeft) resta in elenco con la sua nota ma non conta come partita (come il richiamo, F10).
  */
-import { TIMELINE_WORDS } from './pedane-parole.ts';
+import { PEDANE, shortCode, TIMELINE_WORDS } from './pedane-parole.ts';
+import { palletsOn, type CellPallet, type PalletState, type PalletStatus } from './pallets.ts';
 import { exitNotes, NOT_LEFT_TEXT, RECALL_FAILED_TEXT, vehicleText, type RecallItem, type RecallReceived } from './lot-recall.ts';
 
 export type TimelineDeparture = {
@@ -139,3 +140,140 @@ export function partPercent(value: number, scale: number): number {
 
 /** «non partita» resta la stessa scritta del richiamo. */
 export const TIMELINE_NOT_LEFT = NOT_LEFT_TEXT;
+
+/* ---------- Pedane del lotto (pezzo P8, 15/12/2026) ----------
+ * Con le pedane accese, «Cerca il lotto» dice anche su quali pedane sta il lotto: quelle partite (cliente, documento,
+ * data, «pedana mista 2 di 3», cartoni e gli altri lotti sulla stessa pedana), quelle ancora in cella (posto e ultima
+ * lettura) e, quando le pedane non tornano con il magazzino, «Da controllare: pedane non lette» con l'elenco.
+ * Regola (architetto.md v3.1, «Rischi e piano B», caso 32): se sulle pedane vive ci sono più cartoni del lotto di quanti
+ * ne ha il magazzino, una pedana è stata spostata senza leggerla: nessuna di quelle pedane si dice «in cella». Lo stesso
+ * se il lotto è partito con un ordine che ha pedane partite ma nessuna con quel lotto. Interruttore spento: niente.
+ * Calcolo puro: lo usano il server (lib/server/recall.ts) e la prova nel browser; il lotto non cambia mai qui.
+ */
+
+/** Pedane che servono alla ricerca di un lotto e codice di ogni lotto che c'è sopra. Assente = interruttore spento. */
+export type RecallPallets = { pallets: CellPallet[]; lotCodes: Record<string, string> };
+
+/** Stati delle pedane «vive» (ancora qui): senza posto, in cella, in uscita. */
+const LIVE: readonly PalletStatus[] = ['n', 'c', 'k'];
+
+/**
+ * Pedane con il lotto (id in ids), più le altre pedane partite con gli stessi ordini o con gli ordini in cui il lotto è
+ * partito (orderIds: servono per «2 di 3» e per l'unione non letta), dallo stato e dall'archivio, senza doppioni;
+ * codici dei lotti dallo stato e da codes (letti dal server). Spento: undefined.
+ */
+export function recallPalletData(state: PalletState & { lots: { id: string; code: string }[] }, ids: Iterable<string>, orderIds: Iterable<string> = [], archived: CellPallet[] = [], codes: Record<string, string> = {}): RecallPallets | undefined {
+  if (!palletsOn(state)) return undefined;
+  const want = new Set(ids);
+  const hot = (state.pallets ?? []).filter(p => p.s !== 'b');
+  const hotCodes = new Set(hot.map(p => p.c));
+  const all = [...hot, ...archived.filter(p => p && p.s !== 'b' && !hotCodes.has(p.c))];
+  const has = (p: CellPallet) => p.r.some(([lotId]) => want.has(lotId));
+  const orders = new Set([...orderIds, ...all.filter(p => p.s === 'x' && p.o && has(p)).map(p => p.o as string)]);
+  const pallets = all.filter(p => has(p) || (p.s === 'x' && !!p.o && orders.has(p.o)));
+  const lotCodes: Record<string, string> = {};
+  const known = new Map(state.lots.map(l => [l.id, l.code]));
+  for (const p of pallets) for (const [lotId] of p.r) { const code = known.get(lotId) ?? codes[lotId]; if (code) lotCodes[lotId] = code; }
+  return { pallets: pallets.sort((a, b) => a.c.localeCompare(b.c)), lotCodes };
+}
+
+/** Lotti di cui il server deve leggere il codice dall'archivio: quelli sulle pedane che lo stato non conosce. */
+export function palletLotsWithoutCode(data: RecallPallets): string[] {
+  return [...new Set(data.pallets.flatMap(p => p.r.map(([lotId]) => lotId)))].filter(id => !(id in data.lotCodes)).sort();
+}
+
+export type LotPalletRow = {
+  code: string; status: PalletStatus;
+  /** Cartoni del lotto cercato su questa pedana. */
+  cartons: number;
+  place?: string; lastRead?: string; orderId?: string;
+  /** Più di un lotto sulla pedana. */
+  mixed: boolean;
+  /** Codici degli altri lotti sulla stessa pedana («altro lotto» se il codice non si conosce). */
+  others: string[];
+  /** Gesto ancora da confermare (ok: false). */
+  pending: boolean;
+};
+export type LotPalletOut = LotPalletRow & { customer?: string; document?: string; date?: string; index: number; of: number };
+export type LotPalletDeparture = { customer: string; document: string; date: string; cartons: number };
+export type LotPalletCheck = {
+  /** Pedane vive con il lotto che non si possono dire «in cella». */
+  rows: LotPalletRow[];
+  /** Partenze del lotto con pedane partite, ma nessuna con questo lotto (unione non letta). */
+  departures: LotPalletDeparture[];
+  onPallets: number; stock: number;
+};
+export type LotPallets = { departed: LotPalletOut[]; inCell: LotPalletRow[]; check: LotPalletCheck | null; withoutPallet: number };
+
+const customerText = (x: Pick<RecallReceived, 'customer' | 'customerCode'>) => x.customer + (x.customerCode ? ` (${x.customerCode})` : '');
+
+/** Ordini in cui il lotto è partito (per recallPalletData). */
+export const recallOrderIds = (items: Pick<RecallItem, 'received'>[]) => [...new Set(items.flatMap(i => i.received.map(x => x.orderId)))];
+
+/** Pedane di un articolo del richiamo. null = interruttore spento (la vista resta quella di P0). */
+export function lotPallets(item: Pick<RecallItem, 'ids' | 'lot' | 'received' | 'balance'>, data: RecallPallets | undefined): LotPallets | null {
+  if (!data) return null;
+  const ids = new Set(item.ids);
+  const codeOf = (lotId: string) => data.lotCodes[lotId] ?? TIMELINE_WORDS.otherLot;
+  const rowOf = (p: CellPallet): LotPalletRow => {
+    const lots = [...new Set(p.r.filter(([, n]) => n > 0).map(([lotId]) => lotId))];
+    const others = [...new Set(lots.filter(id => !ids.has(id)).map(codeOf))].sort((a, b) => a.localeCompare(b, 'it'));
+    return {
+      code: p.c, status: p.s, cartons: p.r.filter(([lotId]) => ids.has(lotId)).reduce((t, [, n]) => t + n, 0),
+      ...(p.l ? { place: p.l } : {}), ...(p.u ? { lastRead: p.u } : {}), ...(p.o ? { orderId: p.o } : {}),
+      mixed: lots.length > 1, others, pending: p.ok === false,
+    };
+  };
+  const mine = data.pallets.filter(p => p.r.some(([lotId, n]) => ids.has(lotId) && n > 0));
+  const departedAll = data.pallets.filter(p => p.s === 'x');
+  const departed: LotPalletOut[] = mine.filter(p => p.s === 'x').map(p => {
+    const same = departedAll.filter(q => q.o === p.o).map(q => q.c).sort();
+    const exits = item.received.filter(x => x.orderId === p.o && !x.notLeft);
+    // Più uscite dello stesso ordine: quella del giorno in cui la pedana è partita, altrimenti l'ultima.
+    const x = exits.find(e => p.d && e.date === p.d) ?? exits.at(-1);
+    return { ...rowOf(p), ...(x ? { customer: customerText(x), document: x.document, date: x.date } : {}), index: same.indexOf(p.c) + 1, of: same.length };
+  }).sort((a, b) => (a.date ?? '').localeCompare(b.date ?? '') || a.code.localeCompare(b.code));
+  const live = mine.filter(p => LIVE.includes(p.s)).map(rowOf);
+  const onPallets = live.reduce((t, r) => t + r.cartons, 0);
+  const stock = item.balance.stock;
+  const tooMany = onPallets > stock;
+  const ordersWithPallets = new Set(departedAll.map(p => p.o).filter(Boolean));
+  const ordersWithLot = new Set(departed.map(p => p.orderId));
+  const departures = item.received.filter(x => !x.notLeft && ordersWithPallets.has(x.orderId) && !ordersWithLot.has(x.orderId))
+    .map(x => ({ customer: customerText(x), document: x.document, date: x.date, cartons: x.cartons }));
+  const rows = live.filter(r => tooMany || r.pending);
+  const inCell = tooMany ? [] : live.filter(r => !r.pending);
+  return {
+    departed, inCell,
+    check: rows.length || departures.length ? { rows, departures, onPallets, stock } : null,
+    withoutPallet: Math.max(0, stock - onPallets),
+  };
+}
+
+/** «Cliente A PROVA, DDT 7, 15/12/2026, pedana mista 2 di 3 (…0031), 24 cartoni; sulla stessa pedana L1, L3» (caso 19). */
+export function palletOutText(x: LotPalletOut): string {
+  const day = x.date ? x.date.split('-').reverse().join('/') : '';
+  // Il documento dice già la data («DDT 101 del 12/12/2026»): non la si ripete.
+  const head = [x.customer, x.document, x.document?.includes(day) ? '' : day].filter(Boolean);
+  const which = `${TIMELINE_WORDS.palletOf(x.mixed, x.index, x.of)} (${shortCode(x.code)})`;
+  return [...head, which, PEDANE.cartons(x.cartons)].join(', ') + (x.others.length ? `; ${TIMELINE_WORDS.samePallet} ${x.others.join(', ')}` : '');
+}
+
+/** Ora di una lettura come la legge Teo: «15/12 alle 10:30» (ora di Roma). */
+export function readTimeText(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const day = new Intl.DateTimeFormat('it-IT', { day: '2-digit', month: '2-digit', timeZone: 'Europe/Rome' }).format(d);
+  const time = new Intl.DateTimeFormat('it-IT', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Rome' }).format(d);
+  return `${day} alle ${time}`;
+}
+
+/** «Pedana …0031, posto LA03, 24 cartoni, ultima lettura 15/12 alle 10:30» (caso 20); mista con gli altri lotti. */
+export function palletRowText(r: LotPalletRow): string {
+  const where = r.status === 'k' ? PEDANE.outgoing : r.status === 'n' || !r.place ? PEDANE.noPlace : PEDANE.placeOf(r.place);
+  const parts = [`${TIMELINE_WORDS.palletWord(r.mixed)} ${shortCode(r.code)}`, where, PEDANE.cartons(r.cartons), r.lastRead ? `${TIMELINE_WORDS.lastRead} ${readTimeText(r.lastRead)}` : TIMELINE_WORDS.neverRead];
+  return parts.join(', ') + (r.others.length ? `; ${TIMELINE_WORDS.samePallet} ${r.others.join(', ')}` : '') + (r.pending ? ` (${TIMELINE_WORDS.pending})` : '');
+}
+
+/** «L2: Da controllare: pedane non lette» (caso 32). */
+export const checkTitle = (lot: string) => `${lot}: ${PEDANE.notRead}`;

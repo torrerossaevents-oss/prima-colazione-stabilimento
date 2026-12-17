@@ -344,20 +344,22 @@ await page.getByRole('dialog').waitFor();
 await page.getByRole('dialog').getByRole('button', { name: 'Indietro' }).click();
 log('stato del documento: in TeamSystem, emesso; «Registra la partenza» solo con il documento emesso');
 
-// 8. Schede EPAL e richiamo: le colonne °C e NON CONFORME non ci sono senza dati.
+// 8. Scheda EPAL e «Cerca il lotto»: le colonne °C e NON CONFORME non ci sono senza dati.
 await page.getByRole('tab', { name: 'EPAL dei clienti' }).click();
 await page.getByRole('heading', { name: 'EPAL dei clienti' }).waitFor();
 s = await stateOf();
 // Giro 2, punto 8: «consegniamo noi» parte solo con il carico (mezzo del piano), anche dall'API.
 await post({ type: 'order.dispatch', orderId: id('9102'), load: { pallets: 1, epalOut: 0, vehicleId: planOf('9102')?.vehicleId ?? van1 } });
-await page.getByRole('tab', { name: 'Richiamo di un lotto' }).click();
+// P8: il richiamo non è più una scheda di Carichi: si apre dal tasto fisso «Cerca il lotto» in alto a destra.
+await page.locator('header.topbar').getByRole('button', { name: 'Cerca il lotto' }).click();
 await page.getByRole('textbox', { name: 'Lotto', exact: true }).fill('261202');
 await page.getByRole('button', { name: 'Cerca', exact: true }).click();
 await page.locator('.recall-table', { hasText: 'Bar Rossi PROVA' }).waitFor();
 await printToPdf('stampa-richiamo', () => page.getByRole('button', { name: 'Stampa il richiamo' }).click(), text => { assert.match(text, /Bar Rossi PROVA \(9102\)/); assert.ok(!text.includes('°C'), 'carta: niente colonna °C senza temperature'); });
 assert.equal(await page.locator('.recall-table th', { hasText: '°C' }).count(), 0, 'nessuna colonna °C senza temperature');
-await typography('.loads', 'richiamo 1440');
+await typography('.recall-modal', 'richiamo 1440');
 await shot('carichi-richiamo-1440');
+await page.getByRole('dialog', { name: 'Cerca il lotto' }).getByRole('button', { name: 'Indietro' }).click();
 await page.getByRole('tab', { name: 'Carichi del giorno' }).click();
 log('schede EPAL e richiamo; colonne vuote del richiamo nascoste');
 
