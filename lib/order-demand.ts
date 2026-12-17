@@ -141,6 +141,16 @@ export function orderDemand(state: State, today: string): OrderDemandRow[] {
   return [...rows.values()].sort((a, b) => rank(a) - rank(b) || (a.primaConsegna ?? '').localeCompare(b.primaConsegna ?? '') || a.codice.localeCompare(b.codice));
 }
 
+/** Frase in cima a «Ordini e disponibilità» (testo di main 8e04a3f). */
+export const DEMAND_INTRO = 'Ogni ordine qui sotto ha già la sua merce prenotata in magazzino, salvo i lotti con un avviso di scadenza. «Disponibili» è la merce che resta libera per nuovi ordini: non va tolta dai prenotati. «Da produrre» è la parte degli ordini che manca: non è prenotata e la prende da sola la merce valida che entra, prima agli ordini con la data consigliata più vicina.';
+/**
+ * Con la spiegazione dei riporti (F18) solo se in tabella c'è un riporto in attesa (revisione del reparto 17/12, punto 1):
+ * con l'interruttore spento e nessun riporto la pagina è identica a main (prova in tests/order-demand-carry.test.ts).
+ */
+export function demandIntro(rows: Pick<OrderDemandRow, 'inAttesaRiporto'>[]): string {
+  return rows.some(r => r.inAttesaRiporto > 0) ? `${DEMAND_INTRO} «In attesa del prossimo ordine» è la merce che un cliente riceverà con il suo prossimo ordine: non è ancora da produrre e lo diventa quando l’ordine arriva.` : DEMAND_INTRO;
+}
+
 /** Cartoni interi dalle unità dell'articolo: per eccesso per quanto va consegnato, per difetto per quanto c'è. */
 export function cartons(quantity: number, unitsPerBox: number, mode: 'up' | 'down'): number | null {
   if (!(unitsPerBox > 1)) return null;

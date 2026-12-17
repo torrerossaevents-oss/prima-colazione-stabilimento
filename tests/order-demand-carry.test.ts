@@ -165,3 +165,23 @@ test('prova a caso (seme 20261218, 300 casi): daProdurre = da produrre degli ord
   console.log('operazioni riuscite (n) e rifiutate (noN):', JSON.stringify(counts), 'controlli:', checks);
   for (const k of ['0', '1', '2', '3']) assert.ok((counts[k] ?? 0) > 50, `operazione ${k} provata abbastanza: ${JSON.stringify(counts)}`);
 });
+
+test('revisione del reparto 17/12 (punto 1): la frase «In attesa del prossimo ordine» solo se c’è un riporto in attesa', async () => {
+  const { demandIntro } = await import('../lib/order-demand.ts');
+  const { readFileSync } = await import('node:fs');
+  // Testo di main 8e04a3f (components/order-demand.tsx di allora): da spento, senza riporti, identico lettera per lettera.
+  const main = 'Ogni ordine qui sotto ha già la sua merce prenotata in magazzino, salvo i lotti con un avviso di scadenza. «Disponibili» è la merce che resta libera per nuovi ordini: non va tolta dai prenotati. «Da produrre» è la parte degli ordini che manca: non è prenotata e la prende da sola la merce valida che entra, prima agli ordini con la data consigliata più vicina.';
+  const off = base(); const offOff = act(off, { type: 'carichi.update', settings: { carryEnabled: false } });
+  // entrata → uscita: riporti spenti senza ordini; spenti con un ordine; accesi senza riporti in attesa; un riporto in attesa
+  const withOrder = act(offOff, { type: 'order.create', order: { customerId: cid(offOff, '9101'), delivery: 'ritira', lines: [{ productId: pid(offOff, 'X01'), quantity: 100 }], waitAll: false } } as Action);
+  const waiting = act(off, { type: 'order.create', order: { customerId: cid(off, '9101'), delivery: 'ritira', lines: [{ productId: pid(off, 'X01'), quantity: 100 }], carryRest: true } } as Action);
+  assert.equal(pending(waiting, cid(waiting, '9101')).length, 1);
+  const table: [State, boolean][] = [[offOff, false], [withOrder, false], [off, false], [waiting, true]];
+  for (const [s, shown] of table) {
+    const text = demandIntro(orderDemand(s, TODAY));
+    if (shown) assert.match(text, /«In attesa del prossimo ordine» è la merce che un cliente riceverà con il suo prossimo ordine/);
+    else assert.equal(text, main);
+  }
+  // La pagina usa la funzione, non il testo scritto a mano.
+  assert.match(readFileSync('components/order-demand.tsx', 'utf8'), /demandIntro\(rows\)/);
+});
