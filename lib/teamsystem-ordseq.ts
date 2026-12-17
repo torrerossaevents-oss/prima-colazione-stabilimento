@@ -19,6 +19,7 @@ import type { BollaDraft } from './bolla.ts';
 import { componiRecord, dataFissa, leggiFile, lunghezzaCampo, numeroFisso, type Campo, type ModoSegno, type RecordLetto } from './tracciato-fisso.ts';
 import { cartonsOf } from './pallet-plan.ts';
 import { orderLoadDay } from './day-loads.ts';
+import { shortOrderId } from './pick-list.ts';
 import { defaultKind, tsRef } from './ts-flow.ts';
 
 export type OrdseqRecord = 'TESTA' | 'CORPO';
@@ -208,11 +209,14 @@ export function ordseqBozze(state: State, orderIds: string[], oggi: string, codi
     const sums = new Map<string, number>();
     for (const l of pronto?.lines ?? []) if (l.quantity > 0) sums.set(l.lotId, (sums.get(l.lotId) ?? 0) + l.quantity);
     const rows: OrdseqRiga[] = []; const saltate: string[] = [];
-    const aMano = 'Aggiungila a mano nell’ordine in TeamSystem.';
+    // Righe saltate: un avviso per riga, con l'ordine (numero breve come nella scheda) e il lotto se c'è ancora; più righe
+    // senza lotto nello stesso ordine si numerano, così due avvisi non sono mai uguali (revisione del reparto, 17/12, B2).
+    const aMano = 'Aggiungila a mano nell’ordine in TeamSystem.'; const ordine = `Ordine ${shortOrderId(o.id)}`;
+    const senzaLotto = [...sums.keys()].filter(lotId => !lots.has(lotId)).length; let k = 0;
     for (const [lotId, quantity] of sums) {
-      const lot = lots.get(lotId); const p = lot && products.get(lot.productId);
-      if (!lot) { saltate.push(`Una riga confermata (quantità ${String(quantity).replace('.', ',')}) ha un lotto che non c’è più nel magazzino: non va nel file. ${aMano}`); continue; }
-      if (!p) { saltate.push(`Lotto ${lot.code}: l’articolo non c’è più nell’anagrafica, la riga (${String(quantity).replace('.', ',')}) non va nel file. ${aMano}`); continue; }
+      const lot = lots.get(lotId); const p = lot && products.get(lot.productId); const q = String(quantity).replace('.', ',');
+      if (!lot) { k++; saltate.push(senzaLotto > 1 ? `${ordine}: riga confermata ${k} di ${senzaLotto} (quantità ${q}) con un lotto che non c’è più nel magazzino: non va nel file. ${aMano}` : `${ordine}: una riga confermata (quantità ${q}) ha un lotto che non c’è più nel magazzino: non va nel file. ${aMano}`); continue; }
+      if (!p) { saltate.push(`${ordine}, lotto ${lot.code}: l’articolo non c’è più nell’anagrafica, la riga (${q}) non va nel file. ${aMano}`); continue; }
       const { cartons, loose } = cartonsOf(p, quantity);
       rows.push({ productId: p.id, code: codici.articoli?.[p.id] ?? p.code, description: p.name, unit: p.unit, quantity, cartons, loose, lotId, lot: lot.code, expiry: lot.expiry });
     }
