@@ -92,6 +92,20 @@ test('vocabolario: nessuna parola vietata nelle scritte; il controllo le trova d
   for (const t of all.filter(x => /camion/i.test(x))) assert.ok(!/\bposto\b/i.test(t), t);
 });
 
+test('vocabolario: parolaVietata senza lookbehind dà lo stesso risultato della regola di prima su 300 testi a caso (seme 20261217)', () => {
+  // Il lookbehind «(?<!…)» nella pagina ferma l'avvio su Safari dell'iPad prima della 16.4 (tests/item-search-correzioni.test.ts).
+  // Oracolo: la regola di prima, usata solo qui in Node.
+  const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const before = new RegExp(`(?<![\\p{L}\\p{N}])(${PAROLE_VIETATE.map(esc).join('|')})(?![\\p{L}\\p{N}])`, 'iu');
+  let seed = 20261217;
+  const rnd = () => { seed = (seed * 1103515245 + 12345) >>> 0; return seed / 2 ** 32; };
+  const bits = [...PAROLE_VIETATE, 'FERMO', 'unitario', 'à', 'è', 'x', '1', ' ', '·', '-', 'pedana', 'Strati', 'PRENDI', 'ferma', '_', '.'];
+  for (let i = 0; i < 300; i += 1) {
+    const text = Array.from({ length: 1 + Math.floor(rnd() * 6) }, () => bits[Math.floor(rnd() * bits.length)]).join(rnd() < 0.5 ? '' : ' ');
+    assert.equal(parolaVietata(text), before.exec(text)?.[1], JSON.stringify(text));
+  }
+});
+
 test('vocabolario: i componenti delle pedane non scrivono testo fuori da pedane-parole.ts (C15a)', async () => {
   const { readFileSync, readdirSync } = await import('node:fs');
   const files = readdirSync('components').filter(f => f.startsWith('pedane-') && f.endsWith('.tsx'));

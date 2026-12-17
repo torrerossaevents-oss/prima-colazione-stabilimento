@@ -221,11 +221,14 @@ export const CELLA = {
 export const PAROLE_VIETATE = ['unisci', 'dividi', 'accorpa', 'trasferisci', 'prelievo', 'picking', 'unità', 'strati', 'prendi', 'STOP', 'FERMA', 'dato incerto', 'foglio del mezzo', 'foglio di preparazione'] as const;
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const VIETATE_RE = new RegExp(`(?<![\\p{L}\\p{N}])(${PAROLE_VIETATE.map(escape).join('|')})(?![\\p{L}\\p{N}])`, 'iu');
+// Niente lookbehind: questo file parte con la pagina e su Safari dell'iPad prima della 16.4 il lookbehind la ferma
+// (tests/item-search-correzioni.test.ts). Il segno prima della parola va nel gruppo 1, la parola è il gruppo 2: stesso
+// risultato della regola di prima (tests/pallets-base.test.ts, 300 testi a caso).
+const VIETATE_RE = new RegExp(`(^|[^\\p{L}\\p{N}])(${PAROLE_VIETATE.map(escape).join('|')})(?![\\p{L}\\p{N}])`, 'iu');
 
 /** La prima parola vietata trovata nel testo, oppure undefined. */
 export function parolaVietata(text: string): string | undefined {
-  return VIETATE_RE.exec(text)?.[1];
+  return VIETATE_RE.exec(text)?.[2];
 }
 
 /** Tutte le scritte del vocabolario, con le frasi calcolate su valori di prova (per il controllo delle vietate). */
