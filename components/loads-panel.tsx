@@ -10,6 +10,7 @@
  */
 import { repartoJob, repartoOrderIds, TRUCK_TEXT, truckAria, truckMovedAfterLoad, truckReadsOf } from '../lib/truck-plan';
 import { PEDANE } from '../lib/pedane-parole';
+import { palletsOn } from '../lib/pallets';
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, MoreHorizontal, Printer, TriangleAlert } from 'lucide-react';
 import { activeOrder, addDays, atpStatus, orderSheetCode, vehicleProposal, type Action, type Order, type State } from '../lib/domain';
@@ -295,10 +296,11 @@ function Truck({ load, today, ctx }: { load: VehicleLoad; today: string; ctx: St
       <p className="truck-count">{n(c.used)} di {plural(c.total, 'posto', 'posti')}{c.outText ? ` · ${c.outText}` : ''}{reads.size ? ` · ${TRUCK_TEXT.sides}` : ''}</p>
     </header>
     {/* P10b: un solo tasto per il reparto (Fogli di carico in ordine di carico + Foglio del camion, anche a interruttore
-        spento); accanto il «Dopo:», dove P11 aggiungerà il tasto «Segui il carico». */}
+        spento); accanto il «Dopo:». P11: a interruttore acceso, dopo il «Dopo:», il tasto «Segui il carico» apre Magazzino dal vivo (passo 5b). */}
     {toPrint > 0 && <div className="truck-reparto" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px 12px', padding: '10px 14px', borderBottom: '1px solid var(--line)' }}>
       <button type="button" className="button secondary small" disabled={ctx.dirty} title={ctx.dirty ? 'Salva il piano prima di stampare' : TRUCK_TEXT.printRepartoHelp} onClick={() => ctx.onPrint(repartoJob(ctx.day, load.vehicle.id))}><Printer size={15} aria-hidden="true"/>{PEDANE.printForFloor}</button>
       <span className="truck-after">{PEDANE.nextText(PEDANE.bringSheets)}</span>
+      {palletsOn(ctx.state) && <a className="button secondary small" href="#magazzino-vivo" data-testid="segui-carico">{PEDANE.follow}</a>}
     </div>}
     {load.stops.length ? <ol className="loads-stops">{load.stops.map(s => <StopCard key={s.key} stop={s} peers={load.stops} ctx={ctx} vehicleId={load.vehicle.id}/>)}</ol>
       : <p className="loads-col-empty">Nessuna fermata su questo mezzo.</p>}
