@@ -17,7 +17,7 @@ import { normalizeRead, PALLET_CODE, touchRead, type CellPallet, type PalletActi
 import type { Card, Step } from './pallets-read.ts';
 import { PEDANE, shortCode } from './pedane-parole.ts';
 import { dayLoads, orderLoadDay } from './day-loads.ts';
-import { truckPlan } from './truck-plan.ts';
+import { truckAcross, truckPlan, truckWhere, type TruckAcross } from './truck-plan.ts';
 
 /** Una riga ancora da caricare con la pedana proposta. */
 export type GuideRow = { productId: string; lotId?: string; cartons: number; pallet?: string; place?: string };
@@ -215,6 +215,11 @@ export function checkLoad(state: State, orderId: string, palletCode: string, tod
 
 /** Numero sul camion della prossima pedana dell'ordine (truckPlan, P10a), se l'ordine è su un mezzo; altrimenti niente. */
 export function truckNumberOf(state: State, orderId: string, today: string): number | undefined {
+  return truckSpotOf(state, orderId, today)?.n;
+}
+
+/** Come truckNumberOf, con le pedane affiancate del mezzo per dire fila e lato (P10b: «n. 4 · fila 2, sinistra»). */
+export function truckSpotOf(state: State, orderId: string, today: string): { n: number; across: TruckAcross } | undefined {
   try {
     const o = state.orders.find(x => x.id === orderId);
     if (!o) return;
@@ -226,7 +231,7 @@ export function truckNumberOf(state: State, orderId: string, today: string): num
       if (step?.first === undefined) return;
       const ids = new Set(stop.groups.flatMap(g => g.orderIds));
       const already = (state.pallets ?? []).filter(p => p.s === 'k' && p.o !== undefined && ids.has(p.o)).length;
-      return Math.min(step.first + Math.max(0, already - 1), step.last ?? step.first);
+      return { n: Math.min(step.first + Math.max(0, already - 1), step.last ?? step.first), across: truckAcross(v.vehicle) };
     }
   } catch { /* stato a metà o mezzo senza piano: niente numero */ }
   return;
@@ -273,8 +278,8 @@ function simulate(state: State, action: LoadAction, today: string): State {
 
 /** «Dopo:» quando un pezzo è caricato: camion n., e a ordine finito «Ordine completo · Dopo: …». */
 function afterLoad(after: State, orderId: string, code: string, today: string): string {
-  const n = truckNumberOf(after, orderId, today);
-  const truck = n ? PEDANE.toTruck(code, n) : CARICO.toTruckNoN(code);
+  const spot = truckSpotOf(after, orderId, today);
+  const truck = spot ? PEDANE.toTruck(code, spot.n, truckWhere(spot.n, spot.across)) : CARICO.toTruckNoN(code);
   const g = guide(after, orderId, today);
   return g.done ? `${truck} · ${PEDANE.orderDoneNext}` : `${truck} · ${proposalOf(g)}`;
 }
