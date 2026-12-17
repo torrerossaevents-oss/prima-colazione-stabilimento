@@ -11,6 +11,17 @@ import { traceDefaultFrom, type TraceResult } from '../lib/trace-search.ts';
 import { type RecallResult } from '../lib/lot-recall.ts';
 import { loadRoute, miniflareDb, setEnv, sqliteDb, type TestDb } from './helpers/d1.ts';
 
+// CPU del solo filo principale (dove gira la richiesta), senza i fili di servizio di node: process.threadCpuUsage c'è da
+// node 23.9 e 22.19; con un node più vecchio (la CI usa 22.13) si ripiega sulla CPU di tutto il processo.
+const mainThreadCpu = (since?: NodeJS.CpuUsage) => (process.threadCpuUsage ? process.threadCpuUsage(since) : process.cpuUsage(since));
+/**
+ * Costo della richiesta da confrontare con il limite: il più basso fra il giro più veloce (tempo trascorso) e la CPU media
+ * del filo principale. Il PC carico di altri lavori gonfia il tempo trascorso ma non la CPU (revisione del reparto 17/12/2026:
+ * giro più veloce fino a 137 ms con CPU del filo principale 32-35 ms); una pulizia della memoria gonfia la CPU media ma non
+ * il giro più veloce. Una lettura davvero più cara le alza tutte e due, quindi il limite la ferma ancora.
+ */
+const cpuCost = (fastest: number, mainThread: number) => Math.min(fastest, mainThread);
+
 type Route = { GET: (r: Request) => Promise<Response>; POST: (r: Request) => Promise<Response> };
 type TraceBody = TraceResult & { error?: string; appVersion?: string };
 const origin = 'https://stabilimento.example';
@@ -47,6 +58,22 @@ function threeShipments() {
   ship(3, 'PROVA003', c2, 6, 'Consegna PROVA tre');
   return { s, p, today };
 }
+
+test('limite di CPU della ricerca: il PC carico non lo fa cadere, una lettura più cara sì (revisione del reparto 17/12/2026)', () => {
+  // [giro più veloce, CPU del filo principale, limite] → passa? Misure vere della prova sotto, con e senza PC carico.
+  const table: [number, number, number, boolean][] = [
+    [20.9, 22.7, 30, true],    // 3 mesi, PC libero: come prima
+    [48.4, 18.8, 30, true],    // 3 mesi, PC carico: prima cadeva
+    [137, 35.2, 60, true],     // un anno, PC carico al 100%: prima cadeva
+    [79.5, 35.2, 60, true],    // un anno, PC carico: prima cadeva
+    [28.3, 35.2, 60, true],    // un anno, PC libero: come prima
+    [25, 70, 60, true],        // pulizia della memoria durante i giri: come prima
+    [31, 31, 30, false],       // 3 mesi davvero più cari: cade come prima
+    [75, 72, 60, false],       // un anno davvero più caro: cade come prima
+    [140, 61, 60, false],      // più caro e PC carico: cade lo stesso
+  ];
+  for (const [fastest, mainThread, limit, passes] of table) assert.equal(cpuCost(fastest, mainThread) < limit, passes, `${fastest} / ${mainThread} ms, limite ${limit}`);
+});
 
 for (const engine of ['sqlite', 'd1'] as const) {
   const open = engine === 'sqlite' ? sqliteDb : miniflareDb;
@@ -213,7 +240,7 @@ for (const engine of ['sqlite', 'd1'] as const) {
         { query: 'productId=p-prova', truncated: false },
         { query: `productId=p-prova&from=${yearFrom}&to=${yearTo}`, truncated: true },
       ];
-      const times: number[] = []; const cpu: number[] = []; const fastest: number[] = []; const rows: number[][] = [];
+      const times: number[] = []; const cpu: number[] = []; const main: number[] = []; const fastest: number[] = []; const rows: number[][] = [];
       for (const c of cases) {
         setEnv(live);
         const start = performance.now();
@@ -236,23 +263,26 @@ for (const engine of ['sqlite', 'd1'] as const) {
         } else assert.ok(body.salesTotal >= 2000 * 3 - 6, `righe: ${body.salesTotal}`);
         copy = JSON.parse(JSON.stringify(lastBatch)) as D1Result[]; setEnv(cached);
         assert.equal((await ask(c.query)).status, 200);
-        const cpuStart = process.cpuUsage(); let best = Infinity;
+        const cpuStart = process.cpuUsage(); const mainStart = mainThreadCpu(); let best = Infinity;
         for (let round = 0; round < 20; round++) { const t0 = performance.now(); const res2 = await ask(c.query); await res2.text(); best = Math.min(best, performance.now() - t0); assert.equal(res2.status, 200); }
-        const used = process.cpuUsage(cpuStart);
+        const used = process.cpuUsage(cpuStart); const usedMain = mainThreadCpu(mainStart);
         cpu.push(Math.round((used.user + used.system) / 1000 / 20 * 10) / 10); fastest.push(Math.round(best * 10) / 10);
+        main.push(Math.round((usedMain.user + usedMain.system) / 1000 / 20 * 10) / 10);
       }
       setEnv(t.db);
       const sum = (r: number[]) => r.reduce((a, b) => a + b, 0);
       const rowsText = engine === 'd1' ? `; righe lette ${rows.map(r => `${sum(r)} (${r.join(' + ')})`).join(' e ')}` : '';
-      console.log(`[${engine}] ricerca per articolo su 7.300 ordini archiviati (3 mesi e anno intero tagliato): ${times.join(' ms e ')} ms; CPU del Worker ${cpu.join(' ms e ')} ms (giro più veloce ${fastest.join(' ms e ')} ms)${rowsText}`);
+      console.log(`[${engine}] ricerca per articolo su 7.300 ordini archiviati (3 mesi e anno intero tagliato): ${times.join(' ms e ')} ms; CPU del Worker ${cpu.join(' ms e ')} ms (solo il filo principale ${main.join(' ms e ')} ms; giro più veloce ${fastest.join(' ms e ')} ms)${rowsText}`);
       assert.ok(Math.max(...times) < 5000, `troppo lento: ${times.join(', ')} ms`);
-      // Collaudo fase 1 (F9): limite di CPU sul giro più veloce dei 20 (la media del PC carico di altri lavori oscilla
-      // troppo). Su questo PC 3 mesi costano circa 18-20 ms (prima della correzione 23-29 ms): il limite ferma un ritorno
-      // indietro, non garantisce i 10 ms del piano gratuito, che vanno letti nella dashboard di Cloudflare (STATO.md).
-      assert.ok(fastest[0] < 30, `CPU della ricerca di 3 mesi: giro più veloce ${fastest[0]} ms (limite 30 ms)`);
+      // Collaudo fase 1 (F9): limite di CPU su cpuCost (il più basso fra giro più veloce dei 20 e CPU media del filo
+      // principale; la CPU di tutto il processo conta anche i fili di servizio e oscilla troppo). Su questo PC 3 mesi
+      // costano circa 18-25 ms (prima della correzione 23-29 ms): il limite ferma un ritorno indietro, non garantisce i
+      // 10 ms del piano gratuito, che vanno letti nella dashboard di Cloudflare (STATO.md).
+      const cost = cases.map((_, i) => cpuCost(fastest[i], main[i]));
+      assert.ok(cost[0] < 30, `CPU della ricerca di 3 mesi: ${cost[0]} ms (giro più veloce ${fastest[0]} ms, filo principale ${main[0]} ms; limite 30 ms)`);
       // Revisione del reparto del 17/12/2026: anche il periodo più lungo che si può chiedere (un anno, TRACE_MAX_DAYS) ha
-      // un tetto, così una lettura più cara non passa inosservata. Su questo PC circa 27-32 ms sul giro più veloce.
-      assert.ok(fastest[1] < 60, `CPU della ricerca di un anno: giro più veloce ${fastest[1]} ms (limite 60 ms)`);
+      // un tetto, così una lettura più cara non passa inosservata. Su questo PC circa 27-35 ms.
+      assert.ok(cost[1] < 60, `CPU della ricerca di un anno: ${cost[1]} ms (giro più veloce ${fastest[1]} ms, filo principale ${main[1]} ms; limite 60 ms)`);
       if (engine === 'd1') {
         for (const r of rows) assert.ok(r.every(Number.isFinite), `meta.rows_read di tutte le letture: ${r.join(', ')}`);
         // Il richiamo per lotto ne legge circa 66.000 (STATO.md, carichi 5/9): la ricerca per articolo di 3 mesi molto meno.
