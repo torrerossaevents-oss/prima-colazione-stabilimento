@@ -147,7 +147,8 @@ function countIssues(state: State, pallets: CellPallet[], out: Issue[]) {
   const byLot = new Map<string, { code: string; onPallets: number; stock: number }>();
   for (const [id, n] of sums) {
     const lot = state.lots.find(l => l.id === id);
-    if (!lot || !Number.isFinite(lot.quantity)) continue;
+    // Lotto a zero: lo dice goneLotIssues (M3), una volta sola.
+    if (!lot || !Number.isFinite(lot.quantity) || lot.quantity <= 0) continue;
     const key = `${lot.productId}|${lot.code}`;
     const row = byLot.get(key) ?? { code: lot.code, onPallets: 0, stock: 0 };
     row.onPallets += n;
@@ -162,6 +163,35 @@ function countIssues(state: State, pallets: CellPallet[], out: Issue[]) {
     for (const lot of state.lots) if (lot.productId === pid && lot.code === code && Number.isFinite(lot.quantity)) row.stock += lotUnitsToCartons(state, lot.id, lot.quantity, 'down');
     if (row.stock > row.onPallets) out.push({ code: row.code, kind: 'conto', text: SPOSTA.noPallet(row.code, row.stock - row.onPallets), remedy: SISTEMA.noPalletRemedy });
     else if (row.onPallets > row.stock) out.push({ code: row.code, kind: 'conto', text: SISTEMA.recountText(row.code, row.onPallets - row.stock), remedy: SISTEMA.recountRemedy });
+  }
+}
+
+/**
+ * Revisione PR #89 (A1): una pedana ancora in uscita caricata prima di un'uscita del suo ordine non è partita con quella
+ * uscita (uscita parziale). Caricata = `t` (ora del server del gesto) o, per le pedane di prima, il giorno `d`.
+ */
+function notLeftIssues(state: State, pallets: CellPallet[], out: Issue[]) {
+  for (const p of pallets) {
+    if (p.s !== 'k' || !p.o) continue;
+    const order = state.orders?.find(o => o.id === p.o);
+    const loadedAt = p.t ?? (p.d ? `${p.d}T23:59:59.999Z` : undefined);
+    if (!order || !loadedAt) continue;
+    const doc = (order.documents ?? []).find(d => typeof d.at === 'string' && d.at > loadedAt && !d.notLeft);
+    if (!doc) continue;
+    out.push({ code: p.c, kind: 'conto', text: PEDANE.notLeftWith(p.c, doc.n !== undefined ? `l’uscita ${doc.n}` : 'l’uscita'), remedy: PEDANE.notLeftRemedy });
+  }
+}
+
+/** Revisione PR #89 (M3): pedana viva con un lotto che non c'è più o è a zero (trasferito, scartato, rettificato a 0). */
+function goneLotIssues(state: State, pallets: CellPallet[], out: Issue[]) {
+  for (const p of pallets) {
+    if (!live(p)) continue;
+    for (const [id, n] of p.r) {
+      if (num(n) <= 0) continue;
+      const lot = state.lots.find(l => l.id === id);
+      if (lot && num(lot.quantity) > 0) continue;
+      out.push({ code: p.c, kind: 'conto', text: `${shortCode(p.c)}: ${PEDANE.lotGone(lot?.code ?? id.slice(0, 8))}`, remedy: PEDANE.lotGoneRemedy });
+    }
   }
 }
 
@@ -184,6 +214,8 @@ export function palletIssues(state: State, today: string): Issue[] {
     mixedIssues(state, pallets, out);
     confirmIssues(state, out);
     countIssues(state, pallets, out);
+    notLeftIssues(state, pallets, out);
+    goneLotIssues(state, pallets, out);
     for (const p of pallets) if (inCell(p) && p.why === SEARCH_WHY) out.push({ code: p.c, kind: 'cercare', text: SISTEMA.searchText(p.c, p.l), remedy: SISTEMA.searchRemedy });
     const queue = new Set(sheetQueue(state).codes);
     for (const p of pallets) if (queue.has(p.c) && live(p) && bornBefore(p, today)) out.push({ code: p.c, kind: 'foglio', text: SISTEMA.noSheet(p.c), remedy: SISTEMA.noSheetRemedy });

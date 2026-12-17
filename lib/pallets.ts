@@ -40,6 +40,10 @@ export type CellPallet = {
   why?: string;
   /** Falso se il gesto è ancora da confermare. */
   ok?: false;
+  /** Numero dell'uscita con cui è partita (revisione PR #89, A1): solo pedane partite con la regola nuova. */
+  e?: number;
+  /** Ora del server (ISO) dell'ultimo gesto sulla pedana: «Annulla l'ultima» misura i 2 minuti da qui, non dall'ora dell'iPad. */
+  t?: string;
 };
 
 /** Interruttore e contatori. blank = fogli PEDANA NUOVA bianchi rimasti. */
@@ -212,5 +216,7 @@ export function checkPalletShape(state: PalletState): string | undefined {
     seen.add(p.c);
     if (!PALLET_STATUSES.includes(p.s)) return `stato della pedana ${p.c}`;
     if (!Array.isArray(p.r) || p.r.some(row => !Array.isArray(row) || typeof row[0] !== 'string' || !Number.isSafeInteger(row[1]) || row[1] < 0)) return `righe della pedana ${p.c}`;
+    if (p.e !== undefined && (!Number.isSafeInteger(p.e) || p.e < 1)) return `uscita della pedana ${p.c}`;
+    if (p.t !== undefined && (typeof p.t !== 'string' || Number.isNaN(Date.parse(p.t)))) return `ora della pedana ${p.c}`;
   }
 }

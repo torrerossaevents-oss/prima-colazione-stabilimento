@@ -129,8 +129,11 @@ export function orderName(state: State, orderId: string): string {
 export function stillToLoad(state: State, order: Order): Map<string, number> {
   const loaded = loadedByLot(state, order.id);
   const out = new Map<string, number>();
-  for (const l of openOrderLines(order)) {
-    const open = lotUnitsToCartons(state, l.lotId, Math.max(0, l.quantity - l.shipped), 'up');
+  // Revisione PR #89 (A1, variante): con il pronto il carico si ferma ai cartoni del pronto, senza pronto al residuo.
+  const ready = order.status === 'prepared' && order.prepared ? order.prepared.lines.filter(l => l.quantity > 0).map(l => ({ lotId: l.lotId, open: l.quantity })) : undefined;
+  const lines = ready ?? openOrderLines(order).map(l => ({ lotId: l.lotId, open: Math.max(0, l.quantity - l.shipped) }));
+  for (const l of lines) {
+    const open = lotUnitsToCartons(state, l.lotId, l.open, 'up');
     const have = loaded.get(l.lotId) ?? 0;
     const used = Math.min(open, have);
     loaded.set(l.lotId, have - used);
@@ -444,38 +447,63 @@ export function palletsBackToCell(state: State, orderId: string, day: string): n
 export { PAPER_GONE };
 
 /**
- * Partenza con il documento: le pedane in uscita dell'ordine sono partite (caso 25). Il lotto scende in order.dispatch,
- * non qui. Correzione 2 (difetti 4 e 11): i cartoni partiti (`sent`, in unità di magazzino) che non erano su pedane in
- * uscita sono stati caricati solo a carta: si tolgono dalle pedane in cella dello stesso lotto, prima le più vuote (i
- * resti), poi per posto. Una pedana rimasta senza cartoni è partita (x) con le righe con cui è partita, così dopo 7 giorni va in archivio e non resta
- * «in cella» per sempre. Cambia solo le pedane, mai Lot.quantity.
+ * Partenza con il documento (caso 25; revisione PR #89, A1). Senza `sent` (chiamate di prima): tutte le pedane in uscita
+ * dell'ordine partono. Con `sent` (righe del documento, in unità di magazzino) partono solo le pedane in uscita che i
+ * cartoni del documento coprono, lotto per lotto: per ogni lotto S = cartoni partiti (per eccesso); le pedane in uscita
+ * dell'ordine, dalla più piena (a pari, per codice), partono (x, con e = numero dell'uscita) se ogni loro riga sta in
+ * quello che resta di S del suo lotto. Quello che resta di S si toglie da una pedana in uscita non coperta (resta in
+ * uscita, con una nota «conta»); se non c'è, vale la regola a carta: i cartoni si tolgono dalle pedane in cella dello
+ * stesso lotto, prima le più vuote, poi per posto; una pedana rimasta senza cartoni è partita a carta (PAPER_GONE) con le
+ * righe con cui è partita. Le note (`notes`) vanno nello storico; la pedana rimasta in uscita torna anche in «Pedane da
+ * sistemare» (palletIssues). Un'uscita intera dà lo stesso risultato di prima (prova a seme fisso in
+ * tests/rev89-r1-uscita.test.ts). Cambia solo le pedane, mai Lot.quantity.
  */
-export function palletsDispatched(state: State, orderId: string, day: string, sent: { lotId: string; quantity: number }[] = []): number {
+export function palletsDispatched(state: State, orderId: string, day: string, sent?: { lotId: string; quantity: number }[], exitN?: number, notes: string[] = []): number {
   let n = 0;
-  const onTruck = new Map<string, number>();
-  for (const p of state.pallets ?? []) if (p.s === 'k' && p.o === orderId) {
-    for (const [id, k] of p.r) onTruck.set(id, (onTruck.get(id) ?? 0) + k);
-    p.s = 'x'; p.d = day; delete p.ok; n++;
+  const go = (p: CellPallet) => { p.s = 'x'; p.d = day; delete p.ok; if (exitN !== undefined) p.e = exitN; n++; };
+  const mine = (state.pallets ?? []).filter(p => p.s === 'k' && p.o === orderId);
+  if (sent === undefined) { for (const p of mine) go(p); return n; }
+  const left = new Map<string, number>();
+  for (const q of sent) if (q.quantity > 0) left.set(q.lotId, (left.get(q.lotId) ?? 0) + q.quantity);
+  for (const [lotId, units] of left) left.set(lotId, lotUnitsToCartons(state, lotId, units, 'up'));
+  const sorted = [...mine].sort((a, b) => total(b) - total(a) || a.c.localeCompare(b.c));
+  for (const p of sorted) {
+    if (!p.r.every(([id, k]) => k <= (left.get(id) ?? 0))) continue;
+    for (const [id, k] of p.r) left.set(id, (left.get(id) ?? 0) - k);
+    go(p);
   }
+  const stayed = sorted.filter(p => p.s === 'k');
+  const what = exitN !== undefined ? `l’uscita ${exitN}` : 'l’uscita';
   // Le righe di prima: una pedana partita a carta tiene i cartoni con cui è partita (richiamo del lotto, caso 32).
   const orig = new Map((state.pallets ?? []).map(p => [p.c, p.r.map(([id, k]) => [id, k] as [string, number])]));
-  const byLot = new Map<string, number>();
-  for (const q of sent) if (q.quantity > 0) byLot.set(q.lotId, (byLot.get(q.lotId) ?? 0) + q.quantity);
-  for (const [lotId, units] of byLot) {
-    let left = lotUnitsToCartons(state, lotId, units, 'up') - (onTruck.get(lotId) ?? 0);
-    if (left <= 0) continue;
+  for (const [lotId, s] of left) {
+    let rest = s;
+    if (rest <= 0) continue;
+    // Prima dalle pedane in uscita dell'ordine che non sono partite intere: restano in uscita, da contare.
+    for (const p of stayed) {
+      if (rest <= 0) break;
+      const row = p.r.find(([id]) => id === lotId);
+      if (!row || row[1] <= 0) continue;
+      const take = Math.min(row[1], rest);
+      row[1] -= take; rest -= take;
+      p.r = p.r.filter(([, k]) => k > 0); p.d = day;
+      notes.push(PEDANE.leftFrom(take, p.c));
+      if (!p.r.length) { p.r = orig.get(p.c) ?? []; go(p); }
+    }
+    if (rest <= 0) continue;
     const have = (p: CellPallet) => p.r.find(([id]) => id === lotId)?.[1] ?? 0;
     const list = (state.pallets ?? []).filter(p => (p.s === 'c' || p.s === 'n') && have(p) > 0)
       .sort((a, b) => have(a) - have(b) || (a.l ?? '').localeCompare(b.l ?? '') || a.c.localeCompare(b.c));
     for (const p of list) {
-      if (left <= 0) break;
+      if (rest <= 0) break;
       const row = p.r.find(([id]) => id === lotId)!;
-      const take = Math.min(row[1], left);
-      row[1] -= take; left -= take;
+      const take = Math.min(row[1], rest);
+      row[1] -= take; rest -= take;
       p.r = p.r.filter(([, k]) => k > 0);
-      if (!p.r.length) { p.r = orig.get(p.c) ?? []; p.s = 'x'; p.d = day; p.o = orderId; p.why = PAPER_GONE; delete p.ok; n++; }
+      if (!p.r.length) { p.r = orig.get(p.c) ?? []; go(p); p.o = orderId; p.why = PAPER_GONE; }
     }
   }
+  for (const p of stayed) if (p.s === 'k') notes.push(PEDANE.notLeftWith(p.c, what));
   return n;
 }
 

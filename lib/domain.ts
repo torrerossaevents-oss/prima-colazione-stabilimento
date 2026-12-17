@@ -2118,7 +2118,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const view=order.ts?noteAnnulled('pronto',order,[order],order.ts):undefined;
   const tsNote=!order.ts?.number?'':view&&view.case!=='fermo'?` Voce in «Da correggere in TeamSystem»: ${view.body}`:` ${docWords(order.ts.kind).Il} ${tsDocName(order.ts)} resta ${docWords(order.ts.kind).emesso} in TeamSystem: se la merce non parte, annull${docWords(order.ts.kind).lo} lì.`;
   // PEDANE (P6, caso 24): le pedane in uscita tornano in cella così come sono; interruttore spento = niente.
-  if(state.palletCfg?.on===true)palletsBackToCell(state,order.id,now.slice(0,10));
+  if(state.palletCfg?.on===true)palletsBackToCell(state,order.id,today);
   return `Ordine ${order.customer}: pronto dell’uscita ${n} annullato. Motivo: ${reason}.${was?.confirm?' Conferma del carico annullata.':''}${undoNotes.length?` ${undoNotes.join(' ')}`:''} La merce della pedana torna al suo posto in cella. Giacenza fisica invariata.${tsNote}`;
  };
  /** Cartoni rotti decisi e non ancora scartati del lotto (contati da reservationIndex). */
@@ -2405,8 +2405,11 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   for(const l of unconfirmed){const lot=lotById(l.lotId);addFix('partito-diverso',`Partito con il lotto da confermare: nel pronto dell’uscita ${n} la riga del lotto ${lot.code} (${productOf(lot).code}) era segnata «Il magazziniere ha preso un altro lotto» e il lotto preso davvero non è stato registrato. Il gestionale ha scaricato il lotto ${lot.code}: controlla con il magazzino quale lotto è partito davvero; se è partito un altro lotto usa «Lotto partito diverso» e correggi il documento in TeamSystem.`,order);}
   const unconfirmedText=unconfirmed.length?` Lotto da confermare: ${unconfirmed.map(l=>lotById(l.lotId).code).join(', ')} (riga «ha preso un altro lotto» non registrata), voce in «Da correggere in TeamSystem».`:'';
   // PEDANE (P6, caso 25): le pedane in uscita dell'ordine sono partite; il lotto è sceso qui sopra, come oggi.
-  if(state.palletCfg?.on===true)palletsDispatched(state,order.id,now.slice(0,10),quantities);
-  return `Ordine ${order.customer}: uscita ${n}${same?` (correzione dell’uscita ${n})`:''} ${partial?'parziale':'completa'}, documento ${reference}. Giacenza aggiornata una sola volta.${note?` Motivo: ${note}.`:''}${carichi}${loadWarn?` ${loadWarn}`:''}${unconfirmedText}`;
+  // Revisione PR #89 (A1): partono solo le pedane che i cartoni del documento coprono, lotto per lotto; le altre restano in
+  // uscita con una nota qui e un avviso in «Pedane da sistemare» (tests/rev89-r1-uscita.test.ts).
+  const palletNotes:string[]=[];
+  if(state.palletCfg?.on===true)palletsDispatched(state,order.id,today,quantities,n,palletNotes);
+  return `Ordine ${order.customer}: uscita ${n}${same?` (correzione dell’uscita ${n})`:''} ${partial?'parziale':'completa'}, documento ${reference}. Giacenza aggiornata una sola volta.${note?` Motivo: ${note}.`:''}${carichi}${loadWarn?` ${loadWarn}`:''}${unconfirmedText}${palletNotes.length?` Pedane: ${palletNotes.join('; ')}.`:''}`;
  };
  if(action.type==='production.deviceClose'&&!context.device)fail('Chiusura da dispositivo consentita solo al ponte autenticato.');
  if(context.device&&action.type!=='production.deviceClose')fail('Il dispositivo può registrare soltanto la chiusura della lavorazione.');

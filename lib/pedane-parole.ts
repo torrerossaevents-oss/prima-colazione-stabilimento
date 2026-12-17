@@ -124,6 +124,14 @@ export const PEDANE = {
   // Motivi
   otherLot: 'Lotto diverso',
   lotBlocked: 'Lotto bloccato',
+  // Revisione PR #89, gruppo r1 (17/12/2026). A1: uscita parziale. M3: lotto sparito. M4: lotto bloccato in parte.
+  leftFrom: (n: number, code: string) => `${n} ${n === 1 ? 'cartone partito' : 'cartoni partiti'} da ${shortCode(code)}: conta`,
+  notLeftWith: (code: string, exit: string) => `${shortCode(code)} caricata ma non partita con ${exit}`,
+  notLeftRemedy: 'Se è ancora in cella: Scarica (torna in cella); se è sul camion partirà con la prossima uscita. Conta i cartoni',
+  lotGone: (lot: string) => `Il lotto ${lot} non è più in giacenza: conta la pedana o chiudila`,
+  lotGoneRemedy: 'In cella: conta i cartoni della pedana; se non ci sono, chiudila con un motivo',
+  partBlocked: (n: number) => `${n} ${n === 1 ? 'cartone' : 'cartoni'} di questo lotto ${n === 1 ? 'è bloccato' : 'sono bloccati'}: chiedi all’ufficio quali separare`,
+  partBlockedLot: (n: number, lot: string) => `${n} ${n === 1 ? 'cartone bloccato' : 'cartoni bloccati'} del lotto ${lot}: chiedi all’ufficio quali separare`,
   notInOrder: 'Articolo non dell’ordine',
   expiryTooClose: 'Scadenza troppo vicina per il cliente',
   noneInCell: 'Nessuna pedana giusta in cella: chiama l’ufficio',
