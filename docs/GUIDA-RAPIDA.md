@@ -50,7 +50,7 @@ In «Carichi» ogni mezzo ha il cassone disegnato dalla cabina alle porte; ogni 
 
 **Pedane dell'ordine:** nel nuovo ordine il gestionale le propone; per una pedana mista scrivi il codice e premi Invio.
 
-**Richiamo di un lotto:** «Carichi» › «Richiamo di un lotto» (o Ctrl K), scrivi il lotto (es. 261204), stampa. Una volta all'anno fai la simulazione con il cronometro. Per sapere a chi hai venduto un articolo: lascia vuoto il lotto, scrivi nel campo «Articolo» il codice, una parte della descrizione o l'EAN (anche con la pistola: la lettura dopo sostituisce quella prima), scegli dall'elenco, metti il periodo e premi «Cerca»; nello stesso campo puoi scrivere anche il codice del lotto; c'è anche il CSV.
+**Richiamo di un lotto:** tasto «Cerca il lotto» in alto a destra, in ogni pagina; scrivi il lotto (es. 261204), stampa. Una volta all'anno fai la simulazione con il cronometro. Per sapere a chi hai venduto un articolo: lascia vuoto il lotto, scrivi nel campo «Articolo» il codice, una parte della descrizione o l'EAN (anche con la pistola: la lettura dopo sostituisce quella prima), scegli dall'elenco, metti il periodo e premi «Cerca»; nello stesso campo puoi scrivere anche il codice del lotto; c'è anche il CSV.
 
 ### App Linea sull'iPad
 

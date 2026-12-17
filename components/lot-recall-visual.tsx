@@ -7,7 +7,7 @@
  */
 import { useMemo } from 'react';
 import { dayText } from '../lib/lot-recall';
-import { lotTimeline, partPercent, TIMELINE_WORDS, unknownDayText, type BalancePartKey, type TimelineDeparture } from '../lib/lot-timeline';
+import { checkTitle, lotPallets, lotTimeline, palletOutText, palletRowText, partPercent, TIMELINE_WORDS, unknownDayText, type BalancePartKey, type RecallPallets, type TimelineDeparture } from '../lib/lot-timeline';
 import type { RecallItem } from '../lib/lot-recall';
 
 const nf = (v: number) => new Intl.NumberFormat('it-IT').format(v);
@@ -56,6 +56,15 @@ const CSS = `
 .lrv-track{height:10px;border-radius:3px;background:var(--canvas);overflow:hidden}
 .lrv-track span{display:block;height:100%;min-width:3px;border-radius:3px;background:var(--primary)}
 .lrv-cust small{font-size:.88rem;overflow-wrap:anywhere}
+.lrv-pallets{display:grid;gap:12px}
+.lrv-plist{display:grid;gap:6px;margin:0;padding:0;list-style:none}
+.lrv-plist li{padding:6px 10px;border-left:4px solid var(--line-strong);background:var(--canvas);border-radius:3px;overflow-wrap:anywhere}
+.lrv-plist.out li{border-left-color:var(--primary)}
+.lrv-plist.here li{border-left-color:var(--ink-oven)}
+.lrv-check{display:grid;gap:8px;padding:10px 12px;border:1px solid #f3d9a0;border-left:6px solid var(--warn,#d99a1e);border-radius:var(--radius-m);background:var(--warn-soft)}
+.lrv-check h5{margin:0;font-size:1rem}
+.lrv-check p{margin:0}
+.lrv-check .lrv-plist li{background:var(--paper);border-left-color:var(--warn,#d99a1e)}
 `;
 
 function DepartureLine({ x, withCustomer }: { x: TimelineDeparture; withCustomer: boolean }) {
@@ -67,7 +76,33 @@ function DepartureLine({ x, withCustomer }: { x: TimelineDeparture; withCustomer
   </p>;
 }
 
-export function LotRecallVisual({ item }: { item: RecallItem }) {
+/**
+ * Pedane del lotto (P8): partite (cliente, documento, data, «pedana mista 2 di 3», cartoni, altri lotti), ancora qui
+ * (posto e ultima lettura) e, se le pedane non tornano con il magazzino, «Da controllare: pedane non lette» con l'elenco,
+ * mai «in cella». Con l'interruttore spento non c'è (data assente): la vista resta quella di P0.
+ */
+function LotPallets({ item, data }: { item: RecallItem; data: RecallPallets }) {
+  const v = useMemo(() => lotPallets(item, data), [item, data]);
+  if (!v) return null;
+  const empty = !v.departed.length && !v.inCell.length && !v.check;
+  return <div className="lrv-pallets" data-lot-pallets={item.productId}>
+    <h4>{TIMELINE_WORDS.pallets}</h4>
+    {v.check && <div className="lrv-check" role="alert" data-check="pedane-non-lette">
+      <h5>{checkTitle(item.lot)}</h5>
+      {v.check.rows.length > 0 && <p>{TIMELINE_WORDS.checkNumbers(v.check.onPallets, v.check.stock)}</p>}
+      <ul className="lrv-plist">
+        {v.check.rows.map(r => <li key={r.code}>{palletRowText(r)}</li>)}
+        {v.check.departures.map(d => <li key={d.document + d.date}>{[d.customer, d.document, dayText(d.date), cartoni(d.cartons)].filter(Boolean).join(', ')}: {TIMELINE_WORDS.checkDeparture}</li>)}
+      </ul>
+    </div>}
+    {v.departed.length > 0 && <><h5 className="lrv-ev">{TIMELINE_WORDS.palletsLeft}</h5><ul className="lrv-plist out">{v.departed.map(x => <li key={x.code}>{palletOutText(x)}</li>)}</ul></>}
+    {v.inCell.length > 0 && <><h5 className="lrv-ev">{TIMELINE_WORDS.palletsHere}</h5><ul className="lrv-plist here">{v.inCell.map(r => <li key={r.code}>{palletRowText(r)}</li>)}</ul></>}
+    {!v.check && v.withoutPallet > 0 && v.inCell.length + v.departed.length > 0 && <p className="lrv-ev">{TIMELINE_WORDS.withoutPallet(v.withoutPallet)}</p>}
+    {empty && <p className="lrv-ev">{TIMELINE_WORDS.noPallets}</p>}
+  </div>;
+}
+
+export function LotRecallVisual({ item, pallets }: { item: RecallItem; pallets?: RecallPallets }) {
   const t = useMemo(() => lotTimeline(item), [item]);
   const b = t.balance;
   const unit = t.unit ? ' ' + t.unit : '';
@@ -113,5 +148,6 @@ export function LotRecallVisual({ item }: { item: RecallItem }) {
         </ul> : <p className="lrv-ev">{TIMELINE_WORDS.noDepartures}</p>}
       </div>
     </div>
+    {pallets && <LotPallets item={item} data={pallets}/>}
   </section>;
 }

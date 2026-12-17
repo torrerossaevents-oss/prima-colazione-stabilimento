@@ -46,6 +46,21 @@ export const TIMELINE_WORDS = {
   missing: 'mancano: da verificare',
   noDepartures: 'Nessuna partenza registrata per questo lotto.',
   inProgress: 'lavorazione in corso',
+  // Pedane del lotto (P8): «Cerca il lotto» con le pedane accese.
+  pallets: 'Pedane',
+  palletsLeft: 'Partite',
+  palletsHere: 'Ancora qui',
+  palletWord: (mixed: boolean) => mixed ? 'Pedana mista' : 'Pedana',
+  palletOf: (mixed: boolean, index: number, of: number) => `${mixed ? 'pedana mista' : 'pedana'} ${index} di ${of}`,
+  samePallet: 'sulla stessa pedana',
+  lastRead: 'ultima lettura',
+  neverRead: 'mai letta',
+  pending: 'da confermare',
+  otherLot: 'altro lotto',
+  withoutPallet: (n: number) => `${n} ${n === 1 ? 'cartone' : 'cartoni'} senza pedana`,
+  checkNumbers: (onPallets: number, stock: number) => `Sulle pedane ${onPallets} ${onPallets === 1 ? 'cartone' : 'cartoni'}, in magazzino ${stock}: una pedana è stata spostata senza leggerla. Guarda queste pedane e leggile.`,
+  checkDeparture: 'partito su una pedana che non lo dice: unione non letta',
+  noPallets: 'Nessuna pedana con questo lotto.',
 } as const;
 
 /** Ultime 4 cifre di un codice pedana, come si scrivono a video: «…0031». */
