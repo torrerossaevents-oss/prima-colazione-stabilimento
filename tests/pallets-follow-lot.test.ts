@@ -177,7 +177,12 @@ test('caso 5c: swapLot su un pronto vecchio con il numero di TeamSystem = salvat
 test('caso 6: swapLot con il carico confermato = rifiutato «Correggi la conferma», stato invariato', () => {
   let s = base();
   s = newOrder(s, '8101', [['261204', 60], ['261206', 10]]); const a = lastOrder(s);
-  s = P(s, a, { load: { pallets: palletsA(s), vehicleId: vehicleId(s, M1) } });
+  // Ricorrezione g2 del 17/12 (tests/revisione-reparto-g2.test.ts, caso 8): le pedane da sole non confermano il foglio; la
+  // conferma è il codice del foglio (o una differenza dalle righe del foglio).
+  const free = P(s, a, { load: { pallets: palletsA(s), vehicleId: vehicleId(s, M1) } });
+  const moved = SWAP(free, a, '261204', '261205', 10);
+  assert.equal(order(moved, a).prepared!.loads!.at(-1)!.auto, true, 'con le pedane senza codice il cambio passa e le pedane seguono il lotto');
+  s = P(s, a, { sheet: orderSheetCode(order(s, a)), load: { pallets: palletsA(s), vehicleId: vehicleId(s, M1) } });
   assert.ok(order(s, a).prepared!.confirm);
   rejects(() => SWAP(s, a, '261204', '261205', 10), SWAP_CONFIRMED_TEXT);
   assert.equal(SWAP_CONFIRMED_TEXT, 'Il carico è già confermato: per cambiare un lotto annulla il pronto e rifai la conferma (Correggi la conferma).');
