@@ -138,6 +138,17 @@ test('linePollMs: 1 s fino all’aggancio (al massimo 60 s), 3 s con una lavoraz
   // 1. Nessuna lavorazione da fotocellule (regola di G1-3).
   assert.equal(linePollMs({ run: null, alertsFast: false, serverNow: start, live: null }), 10_000);
   assert.equal(linePollMs({ run: null, alertsFast: true, serverNow: start, live: null }), 3_000, 'a riposo 3 s solo con un avviso acceso');
+  // Ritorno sulla pagina senza lettura nuova, prima di «Il ponte non risponde»: al massimo 3 s, anche a riposo e dopo 5
+  // minuti fermi. Durante il ritorno la pagina passa live: null (il dato vecchio non vale) e l'ora del server stimata
+  // (serverNowOf, può essere null): nei primi 60 s di una lavorazione conta come non agganciata, quindi 1 s.
+  assert.equal(linePollMs({ run: null, alertsFast: false, serverNow: null, live: null, returning: true }), 3_000, 'ritorno a riposo: 3 s');
+  assert.equal(linePollMs({ run: null, alertsFast: false, serverNow: start, live: null, returning: true }), 3_000, 'ritorno a riposo con l’ora del server: 3 s');
+  assert.equal(linePollMs({ run, alertsFast: false, serverNow: start + 600_000, live: null, seenChangeAt: start, returning: true }), 3_000, 'ritorno dopo 5 minuti fermi: 3 s');
+  assert.equal(linePollMs({ run, alertsFast: false, serverNow: null, live: null, returning: true }), 3_000, 'ritorno senza ora del server: 3 s');
+  assert.equal(linePollMs({ run, alertsFast: false, serverNow: start + 10_000, live: null, returning: true }), 1_000, 'ritorno nei primi 60 s della lavorazione: 1 s');
+  // Con «Il ponte non risponde» (noRead) la pagina non passa più returning: torna la regola, 10 s a riposo.
+  assert.equal(linePollMs({ run: null, alertsFast: false, serverNow: start, live: null, returning: false }), 10_000, 'avviso acceso a riposo: 10 s');
+  assert.equal(linePollMs({ run, alertsFast: false, serverNow: start + 600_000, live: null, seenChangeAt: start, returning: false }), 10_000);
   // 2. Avviata, non agganciata: 1 s per i primi 60 s (anche con l'avviso d'aggancio acceso).
   assert.equal(poll(start + 10_000, other), 1_000);
   assert.equal(poll(start + 59_000, other), 1_000);
