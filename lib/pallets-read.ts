@@ -12,7 +12,7 @@
  * gesto viaggia dentro l'azione (stesso salvataggio); un gesto chiuso da OK è un salvataggio subito dopo.
  */
 import type { State } from './domain.ts';
-import { PALLET_READS_MAX, type PalletAction, type PalletOutcome, type PalletRead } from './pallets.ts';
+import { PALLET_READS_MAX, type CellPallet, type PalletAction, type PalletOutcome, type PalletRead } from './pallets.ts';
 import { classifyScan, type PlaceAction, type Scan } from './pallets-places.ts';
 import { checkLoad, guide, orderName, planLoad, type Guide, type Verdict } from './pallets-load.ts';
 import { blockedRows, palletFermo, planMove } from './pallets-move.ts';
@@ -97,8 +97,14 @@ export function nextStep(state: State, reads: PalletRead[], ctx: ReadCtx): Step 
 
   if (scan.kind === 'pallet') {
     const p = scan.pallet;
-    // Stessa pedana letta di nuovo (doppia lettura della pistola): nessuna seconda azione, il gesto resta aperto.
-    if (source && source.code === scan.code) return { card: palletCard(p), bip: 1, dopo: CELLA.readWhere, ask: CELLA.orOk, reads: reads.slice(0, -1), read: withRead(last, scan, 1, {}), ...keep };
+    // Stessa pedana letta di nuovo (doppia lettura della pistola): nessuna seconda azione, il gesto resta aperto. Se la
+    // pedana era in FERMO (fuori dal carico guidato) il FERMO resta rosso, con 3 bip (collaudo cella leggera, 17/12/2026;
+    // prova: tests/pallets-casi.test.ts, «doppia lettura della pistola»).
+    if (source && source.code === scan.code) {
+      const still = order ? undefined : fermoAlone(state, p, last, scan, keep);
+      if (still) return { ...still, reads: reads.slice(0, -1) };
+      return { card: palletCard(p), bip: 1, dopo: CELLA.readWhere, ask: CELLA.orOk, reads: reads.slice(0, -1), read: withRead(last, scan, 1, {}), ...keep };
+    }
     if (p.s === 'z') return refuse(2, CELLA.closed(p.c, p.why && /^P\d{10}$/.test(p.why) ? p.why : undefined));
     if (p.s === 'x') return refuse(2, CELLA.gone(p.c));
     if (source) {
@@ -114,17 +120,8 @@ export function nextStep(state: State, reads: PalletRead[], ctx: ReadCtx): Step 
       const step = plan.load(state, order, p.c);
       return mergePlanned(step, last, scan, step.ask ? [{ ...last, code: p.c }] : [], order);
     }
-    // Pedana TUTTA di lotto bloccato letta da sola (cella leggera, 17/12/2026): FERMO rosso, 3 bip, come «Pedane da
-    // sistemare» in ufficio: la pedana intera va al posto BLOCCATI con una sola lettura del posto (prova: tests/pallets-casi.test.ts,
-    // «pedana TUTTA di lotto bloccato»). Il gesto resta aperto per il posto.
-    const blockedN = blockedRows(state, p).reduce((a, [, k]) => a + k, 0);
-    if ((p.s === 'c' || p.s === 'n') && blockedN > 0 && blockedN === total(p)) {
-      const why = PEDANE.blockedWhole;
-      return { card: { kind: 'fermo', title: why, why, code: p.c, n: total(p), ...(p.l ? { place: p.l } : {}) }, bip: 3, dopo: CELLA.readBlockedPlace, reads: [{ ...last, code: p.c }], read: withRead(last, scan, 3, { why }), ...keep };
-    }
-    // Pedana mista con un lotto bloccato letta da sola (caso 21): FERMO rosso, 3 bip, e il gesto resta aperto per il foglio PEDANA NUOVA.
-    const fermo = palletFermo(state, p.c);
-    if (fermo) return { card: { kind: 'fermo', title: fermo, why: fermo, code: p.c, n: total(p), ...(p.l ? { place: p.l } : {}) }, bip: 3, dopo: CELLA.readNewForFermo, reads: [{ ...last, code: p.c }], read: withRead(last, scan, 3, { why: fermo }), ...keep };
+    const fermo = fermoAlone(state, p, last, scan, keep);
+    if (fermo) return fermo;
     // Pedana letta da sola: la sua scheda subito.
     return { card: palletCard(p), bip: 1, dopo: CELLA.readWhere, ask: CELLA.orOk, reads: [{ ...last, code: p.c }], read: withRead(last, scan, 1, {}), ...keep };
   }
@@ -144,6 +141,21 @@ export function nextStep(state: State, reads: PalletRead[], ctx: ReadCtx): Step 
   // Pedana → foglio PEDANA NUOVA: Sposta cartoni verso il foglio bianco (P5; nel carico guidato P6).
   const step = order ? plan.load(state, order, from.code, scan.code) : plan.move(state, from.code, scan.code);
   return mergePlanned(step, last, scan, reads, order);
+}
+
+/**
+ * FERMO di una pedana letta da sola, fuori dal carico guidato (anche quando la pistola la legge due volte).
+ * - Pedana TUTTA di lotto bloccato (cella leggera, 17/12/2026): come «Pedane da sistemare» in ufficio, la pedana intera va al
+ *   posto BLOCCATI con una sola lettura del posto (prova: tests/pallets-casi.test.ts, «pedana TUTTA di lotto bloccato»).
+ * - Pedana mista con un lotto bloccato (caso 21): il gesto resta aperto per il foglio PEDANA NUOVA.
+ * FERMO rosso, 3 bip; il gesto resta aperto sulla pedana. undefined = nessun FERMO.
+ */
+function fermoAlone(state: State, p: CellPallet, last: PalletRead, scan: Scan, keep: { order?: string }): Step | undefined {
+  const blockedN = blockedRows(state, p).reduce((a, [, k]) => a + k, 0);
+  const whole = (p.s === 'c' || p.s === 'n') && blockedN > 0 && blockedN === total(p);
+  const why = whole ? PEDANE.blockedWhole : palletFermo(state, p.c);
+  if (!why) return;
+  return { card: { kind: 'fermo', title: why, why, code: p.c, n: total(p), ...(p.l ? { place: p.l } : {}) }, bip: 3, dopo: whole ? CELLA.readBlockedPlace : CELLA.readNewForFermo, reads: [{ ...last, code: p.c }], read: withRead(last, scan, 3, { why }), ...keep };
 }
 
 /** Unisce il passo dei pezzi P5/P6 con la lettura: la scansione va nell'azione, se c'è; altrimenti subito in coda. */

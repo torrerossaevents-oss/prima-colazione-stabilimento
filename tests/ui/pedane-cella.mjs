@@ -203,8 +203,16 @@ for (let k = 0; k < 10; k++) {
   assert.equal((await bips()).at(-1), 3, 'FERMO: 3 bip');
   await page.getByTestId('cella-fermo').waitFor();
   assert.equal(await page.getByTestId('cella-titolo').innerText(), 'Porta la pedana intera al posto BLOCCATI');
-  assert.equal(await page.getByTestId('cella-fermo-passo').innerText(), 'Leggi il posto BLOCCATI');
+  assert.equal(await page.getByTestId('cella-fermo-passo').innerText(), 'Lasciala sotto il cartello BLOCCATI e leggi il cartello del posto');
   assert.doesNotMatch(await page.getByTestId('cella-card').innerText(), /PEDANA NUOVA|togli/);
+  // Doppia lettura della pistola (collaudo cella leggera, M2/D1): il FERMO resta rosso, 3 bip, niente scheda verde né OK.
+  const bipPrima = (await bips()).length;
+  await scan(BLOCKED);
+  await waitIdle();
+  assert.equal((await bips()).length, bipPrima + 1); assert.equal((await bips()).at(-1), 3, 'doppia lettura: ancora 3 bip');
+  await page.getByTestId('cella-fermo').waitFor();
+  assert.equal(await page.getByTestId('cella-titolo').innerText(), 'Porta la pedana intera al posto BLOCCATI');
+  assert.equal(await page.getByRole('button', { name: 'OK', exact: true }).count(), 0, 'niente OK sul FERMO');
   await page.screenshot({ path: `${out}/cella-bloccata-intera.png` });
   await scan('LZ01');
   await waitIdle();

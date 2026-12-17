@@ -22,6 +22,7 @@ import { checkTitle, lotPallets, palletOutText, palletRowText, recallOrderIds, r
 import { placeCode } from '../lib/pallets-places.ts';
 import { recallLot } from '../lib/lot-recall.ts';
 import { LINEA_START, lineaAnswer, lineaPrint, lineaSheets, lineaView } from '../lib/pallets-linea.ts';
+import { seeded } from './fixtures/pallets-demo.ts';
 
 const NOW = '2026-12-15T09:00:00.000Z', TODAY = '2026-12-15';
 /** Difetto trovato dal collaudo P9: le azioni dei tocchi della Cella non arrivano al server. */
@@ -332,6 +333,73 @@ test('caso 21 (j), pedana TUTTA di lotto bloccato letta da sola: FERMO 3 bip, «
   assert.equal(get(g.s, A).l, 'LZ01'); assert.deepEqual(get(g.s, A).r, [[g.LB, 54]]);
   assert.equal(get(g.s, N).s, 'b', 'il foglio PEDANA NUOVA resta bianco');
   assert.equal(lotti(g.s), prima, 'il magazzino non cambia');
+});
+
+test('caso 21 (j), doppia lettura della pistola su una pedana bloccata (tutta o mista), fuori dal carico guidato: il FERMO resta rosso, nessuna azione in più (collaudo cella leggera, D1/M2)', () => {
+  for (const [righe, dopo] of [[(g: Giornata) => [[g.LB, 54]], CELLA.readBlockedPlace], [(g: Giornata) => [[g.L1, 30], [g.LB, 24]], CELLA.readNewForFermo]] as const) {
+    const g = giornata(); conPedane(g, [P(A, righe(g) as [string, number][], 'LA03')]);
+    g.s = act(g.s, { type: 'lot.block', lotId: g.LB, blocked: 200 } as Action);
+    const [prima, doppia] = cella(g, [A, A]);
+    assert.equal(prima.card.kind, 'fermo');
+    assert.equal(doppia.card.kind, 'fermo', 'la doppia lettura non toglie il FERMO');
+    assert.equal(doppia.bip, 3); assert.equal(doppia.card.title, prima.card.title); assert.equal(doppia.dopo, dopo);
+    assert.equal(doppia.ask, undefined, 'niente «oppure OK» sul FERMO'); assert.equal(doppia.action, undefined);
+    assert.deepEqual(doppia.reads.map(r => r.code), [A], 'il gesto resta aperto sulla stessa pedana');
+  }
+});
+
+/**
+ * Proprietà «doppia lettura della pistola» (collaudo cella leggera, 17/12/2026): 300 sequenze a caso a seme fisso 20261217
+ * con pedana mista con lotto bloccato (A), tutta bloccata (B), normale (C), fogli PEDANA NUOVA, posti, Foglio di carico e
+ * codici sconosciuti. Ogni sequenza gira due volte sullo stesso stato: senza doppie e con alcune letture ripetute subito.
+ * - la lettura doppia non fa mai un'azione e, dopo un FERMO sulla stessa pedana, resta FERMO con 3 bip;
+ * - se la prima copia ha lasciato aperto il gesto sulla stessa pedana, le azioni mandate al server sono le stesse;
+ * - i cartoni dei lotti non cambiano.
+ * Una doppia dopo un gesto chiuso o rifiutato (per esempio il foglio PEDANA NUOVA appena diventato pedana) vale come una
+ * lettura nuova: è il comportamento di oggi e la scelta è di Teo (resoconto della correzione cella leggera). Questi casi
+ * si contano ma non si confrontano. PEDANE_DUMP=file scrive l'esito di ogni caso (confronto fra commit).
+ */
+test('proprietà: doppia lettura della pistola, 300 sequenze a seme fisso 20261217', async () => {
+  const rnd = seeded(20261217);
+  const g0 = giornata();
+  conPedane(g0, [P(A, [[g0.L1, 30], [g0.LB, 24]], 'LA03'), P(B, [[g0.LB, 54]], 'LB01'), P(C, [[g0.L1, 54]], 'LC01')]);
+  const o = ordine(g0, [[g0.L1, 54]]);
+  g0.s = act(g0.s, { type: 'lot.block', lotId: g0.LB, blocked: 200 } as Action);
+  const base = g0.s, prima = lotti(base);
+  const codes = [A, B, C, N, N2, 'LA05', 'LZ01', orderSheetCode(o), 'XYZ'];
+  const pick = <T,>(xs: readonly T[]) => xs[Math.floor(rnd() * xs.length)];
+  const giro = (seq: string[]) => {
+    const g = { ...g0, s: structuredClone(base) };
+    const steps = cella(g, seq);
+    const azioni = steps.filter(s => s.action).map(s => JSON.stringify({ ...s.action, read: undefined }));
+    return { g, steps, azioni };
+  };
+  const esiti: string[] = [], fallite: string[] = [];
+  let confrontati = 0, fermiDoppi = 0;
+  for (let k = 0; k < 300; k++) {
+    const seq = Array.from({ length: 1 + Math.floor(rnd() * 6) }, () => pick(codes));
+    const conDoppie: string[] = [], doppie = new Set<number>();
+    for (const c of seq) { conDoppie.push(c); if (rnd() < 0.35) { doppie.add(conDoppie.length); conDoppie.push(c); } }
+    const una = giro(seq), due = giro(conDoppie);
+    const aperto = [...doppie].every(i => due.steps[i - 1].reads.at(-1)?.code === conDoppie[i]);
+    esiti.push(`${k} ${conDoppie.join(',')} => ${due.steps.map(s => `${s.card.kind}/${s.bip}${s.action ? '/' + s.action.type : ''}`).join(' ')}${aperto ? '' : ' (doppia dopo gesto chiuso)'}`);
+    try {
+      if (aperto) { confrontati++; assert.deepEqual(due.azioni, una.azioni, `giro ${k}: la doppia lettura ha cambiato le azioni (${conDoppie.join(',')})`); }
+      for (const i of doppie) {
+        const s = due.steps[i];
+        assert.equal(s.action, undefined, `giro ${k}, lettura ${i}: la doppia fa un'azione (${conDoppie.join(',')})`);
+        if (due.steps[i - 1].card.kind === 'fermo' && due.steps[i - 1].card.code === conDoppie[i]) {
+          fermiDoppi++;
+          assert.equal(s.card.kind, 'fermo', `giro ${k}, lettura ${i}: la doppia toglie il FERMO (${conDoppie.join(',')})`);
+          assert.equal(s.bip, 3);
+        }
+      }
+      assert.equal(lotti(due.g.s), prima, `giro ${k}: i cartoni dei lotti sono cambiati`);
+    } catch (e) { fallite.push((e as Error).message.split('\n')[0]); }
+  }
+  if (process.env.PEDANE_DUMP) (await import('node:fs')).writeFileSync(process.env.PEDANE_DUMP, esiti.join('\n') + `\nconfrontati ${confrontati}, doppie dopo un FERMO ${fermiDoppi}\n`);
+  assert.ok(confrontati >= 100 && fermiDoppi >= 30, `troppo pochi casi utili: ${confrontati} confrontati, ${fermiDoppi} doppie dopo un FERMO`);
+  assert.deepEqual(fallite, [], `${fallite.length} casi su 300 sbagliati`);
 });
 
 test('caso 22 (j): lotto bloccato letto al carico = FERMO 3 bip + «Vai al posto …», niente entra', () => {

@@ -195,7 +195,9 @@ export const CELLA = {
   readWhere: 'Leggi dove metti: posto, pedana o PEDANA NUOVA',
   orOk: 'oppure OK',
   readNewForFermo: 'Leggi un foglio PEDANA NUOVA per i cartoni bloccati',
-  readBlockedPlace: 'Leggi il posto BLOCCATI',
+  // Il cartello BLOCCATI non ha codice (pedane-foglio.tsx, SignHalf): si legge il cartello del posto dove si lascia la pedana
+  // (collaudo cella leggera, 17/12/2026; prova: tests/ui/pedane-cella.mjs, passo 5c).
+  readBlockedPlace: 'Lasciala sotto il cartello BLOCCATI e leggi il cartello del posto',
   // Pagina /cella (cella leggera, 17/12/2026): apertura.
   opening: 'Apro la cella…',
   openError: 'Il gestionale non risponde. Controlla la rete e riprova.',
