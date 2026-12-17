@@ -2708,6 +2708,7 @@ body:has(.loads-draftbar) .toast { bottom: 120px; }
 .lcp-pallet { display: grid; gap: 8px; min-width: 0; margin: 0; padding: 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-s); background: #fff; }
 .lcp-pallet legend { padding: 0 4px; }
 .lcp-row { display: grid; grid-template-columns: minmax(0, 1fr) 92px auto; gap: 8px; align-items: end; }
+.lcp-per { display: block; }
 .lcp-sums { padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius-s); background: var(--paper-2); font-size: 14px; font-variant-numeric: tabular-nums; }
 .lcp-sums p { margin: 0; }
 .lcp-sums ul { margin: 4px 0 0; padding-left: 18px; }

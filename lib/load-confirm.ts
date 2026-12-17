@@ -70,10 +70,10 @@ export function fillDraft(draft: ConfirmDraft, order: Order): ConfirmDraft {
  * ridotte tornano con quantità, motivo e nota; le altre piene. Pedane, mezzo, EPAL e autista tornano dall'ultima versione
  * (F5): se le righe cambiano, le somme non tornano e la pagina lo dice («Come proposto» le rifà).
  */
-export function seedDraft(prepared: Pick<OrderPrepared, 'lines' | 'confirm' | 'loads'>): ConfirmDraft {
+export function seedDraft(prepared: Pick<OrderPrepared, 'lines' | 'confirm' | 'loads'>, state: Pick<State, 'lots' | 'products'>): ConfirmDraft {
   const rows: Record<string, RowDraft> = {};
   for (const l of prepared.lines) rows[l.lotId] = { q: String(l.quantity), reason: l.quantity < l.open ? l.reason ?? '' : '', note: l.note ?? '' };
-  return { ...emptyDraft(), rows, sheet: prepared.confirm?.sheet ?? '', ...(prepared.loads?.length ? { load: loadDraftOf(prepared.loads.at(-1)!) } : {}) };
+  return { ...emptyDraft(), rows, sheet: prepared.confirm?.sheet ?? '', ...(prepared.loads?.length ? { load: loadDraftOf(state, prepared.loads.at(-1)!) } : {}) };
 }
 
 const int = (text: string) => { const t = text.trim(); return /^\d{1,6}$/.test(t) ? Number(t) : NaN; };
@@ -275,7 +275,10 @@ export const brokenScrapReason = (order: Pick<Order, 'customer'>, n: number) => 
 
 /* ----- Pedane e mezzo della conferma (F5, progetto v4; R2 «un solo camion») ----- */
 
-/** Una riga di una pedana scritta a mano: lotto e cartoni (testo del campo). */
+/**
+ * Una riga di una pedana scritta a mano: lotto e cartoni (testo del campo), come sul foglio della pedana, anche per gli
+ * articoli in confezioni (ricontrollo di chiusura, caso 5, 17/12/2026). buildLoad li riporta nell'unità delle righe.
+ */
 export type LoadRowDraft = { lotId: string; q: string };
 export type LoadPalletDraft = { k: LoadPalletKind; r: LoadRowDraft[] };
 /**
@@ -334,20 +337,34 @@ export function proposeLoadPallets(state: State, order: Order, loaded: Map<strin
     return { k: p.kind, r };
   }).filter(p => p.r.length);
 }
+/** Pedane → bozza con i numeri come sono (unità delle righe): usata dalle correzioni dopo la partenza (checkPallets). */
 export const palletsDraftOf = (pallets: LoadPallet[]): LoadPalletDraft[] => pallets.map(p => ({ k: p.k, r: p.r.map(([lotId, q]) => ({ lotId, q: String(q) })) }));
-/** Bozza dall'ultima versione salvata (Correggi la conferma). */
-export function loadDraftOf(l: { pallets: LoadPallet[]; vehicleId?: string; epalOut?: number; driver?: string }): LoadDraft {
-  return { pallets: palletsDraftOf(l.pallets), ...(l.vehicleId ? { vehicleId: l.vehicleId } : {}), ...(l.epalOut !== undefined ? { epalOut: String(l.epalOut) } : {}), ...(l.driver ? { driver: l.driver } : {}) };
+/**
+ * Pedane → bozza della conferma, in cartoni (caso 5 del ricontrollo di chiusura, 17/12/2026): per eccesso, come cartons()
+ * di order-demand.ts, così 648 PZ da 12 = 54 e l'ultimo cartone incompleto conta 1. Con 1 per cartone = palletsDraftOf.
+ * Prova: tests/load-confirm-confezioni.test.ts («campo in cartoni, salvataggio in pezzi»).
+ */
+export const palletsBoxDraftOf = (state: Pick<State, 'lots' | 'products'>, pallets: LoadPallet[]): LoadPalletDraft[] =>
+  pallets.map(p => ({ k: p.k, r: p.r.map(([lotId, q]) => ({ lotId, q: String(lotUnitsToCartons(state, lotId, q, 'up')) })) }));
+/** Bozza dall'ultima versione salvata (Correggi la conferma), con le pedane in cartoni. */
+export function loadDraftOf(state: Pick<State, 'lots' | 'products'>, l: { pallets: LoadPallet[]; vehicleId?: string; epalOut?: number; driver?: string }): LoadDraft {
+  return { pallets: palletsBoxDraftOf(state, l.pallets), ...(l.vehicleId ? { vehicleId: l.vehicleId } : {}), ...(l.epalOut !== undefined ? { epalOut: String(l.epalOut) } : {}), ...(l.driver ? { driver: l.driver } : {}) };
 }
 
 /** Frase delle somme sbagliate: la stessa del dominio (confirmLoad), così pagina e server dicono la stessa cosa. */
 export const loadSumsText = (diffs: string[]) => `Le pedane non tornano con il carico confermato: ${diffs.join('; ')}.`;
 
-export type LoadSum = { lotId: string; code: string; got: number; want: number };
+/**
+ * Somma di un lotto nell'unità del campo «Cartoni»: per gli articoli in confezioni got/want sono cartoni, per (pezzi per
+ * cartone) e wantUnits dicono i pezzi; con 1 per cartone per e wantUnits mancano e i numeri sono quelli delle righe.
+ */
+export type LoadSum = { lotId: string; code: string; got: number; want: number; per?: number; wantUnits?: number };
 export type VehicleChoice = { vehicle: Vehicle; atp: ReturnType<typeof atpStatus> };
 export type BuiltLoad = {
   /** Pedane mostrate (proposte o scritte a mano, quelle che si leggono). */
   pallets: LoadPallet[];
+  /** Le stesse pedane come bozza in cartoni, per «Pedane diverse dal foglio» (palletsBoxDraftOf). */
+  boxDraft: LoadPalletDraft[];
   proposed: boolean;
   sums: LoadSum[];
   /** Mezzo: 'noi' con la proposta, 'ritira' nessun nostro mezzo, altrimenti senza proposta (ordini di prima). Mai obbligatorio: si chiede alla partenza. */
@@ -390,11 +407,27 @@ export function buildLoad(state: State, order: Order, draft: LoadDraft, loaded: 
     });
   } else pallets = proposeLoadPallets(state, order, loaded);
   if (draft.pallets && pallets.length > 99) problems.push('Pedane: da 1 a 99.');
-  // Somme per lotto, nell'ordine delle righe che partono, poi i lotti scritti in più.
-  const got = new Map<string, number>(); for (const p of pallets) for (const [lotId, q] of p.r) got.set(lotId, (got.get(lotId) ?? 0) + q);
-  const sums: LoadSum[] = [...new Set([...loaded.keys(), ...got.keys()])].map(lotId => ({ lotId, code: code(lotId), got: got.get(lotId) ?? 0, want: loaded.get(lotId) ?? 0 }));
+  // Somme per lotto nell'unità del campo (cartoni), nell'ordine delle righe che partono, poi i lotti scritti in più.
+  // Proposta: righe nell'unità delle righe, si contano i cartoni per eccesso riga per riga (solo l'ultima è incompleta).
+  const per = (lotId: string) => unitsPerBoxOfLot(state, lotId);
+  const got = new Map<string, number>();
+  for (const p of pallets) for (const [lotId, q] of p.r) got.set(lotId, (got.get(lotId) ?? 0) + (draft.pallets ? q : lotUnitsToCartons(state, lotId, q, 'up')));
+  const sums: LoadSum[] = [...new Set([...loaded.keys(), ...got.keys()])].map(lotId => {
+    const units = loaded.get(lotId) ?? 0; const k = per(lotId);
+    return { lotId, code: code(lotId), got: got.get(lotId) ?? 0, want: lotUnitsToCartons(state, lotId, units, 'up'), ...(k > 1 ? { per: k, wantUnits: units } : {}) };
+  });
   const diffs = sums.filter(x => x.got !== x.want);
-  if (!problems.length && diffs.length) problems.push(loadSumsText(diffs.map(x => `${x.code} ${x.got} invece di ${x.want}`)));
+  if (!problems.length && diffs.length) problems.push(loadSumsText(diffs.map(x => `${x.code} ${x.got} invece di ${x.want}${x.per ? (x.want === 1 ? ' cartone' : ' cartoni') : ''}`)));
+  // Cartoni scritti → unità delle righe, come la proposta: cartoni × pezzi per cartone, e l'ultimo cartone del lotto
+  // (nell'ordine delle pedane) porta solo i pezzi rimasti. Se i cartoni non tornano c'è già il problema e i cartoni restano
+  // interi, così l'avviso della pedana intera conta i cartoni scritti.
+  if (draft.pallets) {
+    const left = new Map(loaded);
+    pallets = pallets.map(p => ({ k: p.k, r: p.r.map(([lotId, q]) => {
+      const units = diffs.length ? q * per(lotId) : Math.min(q * per(lotId), left.get(lotId) ?? 0); left.set(lotId, (left.get(lotId) ?? 0) - units);
+      return [lotId, units] as [string, number];
+    }) }));
+  }
   // Mezzo (R2 v4, correzioni v4.1 punto 1): proposto solo con «consegniamo noi»; mai da un'uscita passata.
   const mode = order.delivery === 'noi' ? 'noi' as const : order.delivery === 'ritira' ? 'ritira' as const : 'facoltativo' as const;
   const proposal = vehicleProposal(state, order, today);
@@ -424,7 +457,8 @@ export function buildLoad(state: State, order: Order, draft: LoadDraft, loaded: 
   const load: LoadInput | undefined = problems.length ? undefined : {
     pallets, ...(value ? { vehicleId: value } : {}), ...(epalOut !== undefined ? { epalOut } : {}), ...(driver ? { driver } : {}),
   };
-  return { pallets, proposed, sums, vehicle: { mode, value, proposal, choices }, epalOut: Number.isFinite(epalOut) ? epalOut : undefined, warnings, problems, ...(load ? { load } : {}) };
+  const boxDraft = draft.pallets ?? palletsBoxDraftOf(state, pallets);
+  return { pallets, boxDraft, proposed, sums, vehicle: { mode, value, proposal, choices }, epalOut: Number.isFinite(epalOut) ? epalOut : undefined, warnings, problems, ...(load ? { load } : {}) };
 }
 
 /**
