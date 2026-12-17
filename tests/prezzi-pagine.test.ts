@@ -4,7 +4,8 @@
  * - importo = somma di quantità × prezzo netto di listino (sconti di listino a cascata), arrotondato al centesimo; gli
  *   articoli senza prezzo sono elencati e non contano; senza nessun prezzo (laboratorio, cliente scritto a mano) niente;
  * - nell'uscita il riporto vale solo per la parte non ancora partita;
- * - «prezzo mancante» solo con il catalogo che ha prezzi, mai per il laboratorio (stato senza prezzi), non blocca:
+ * - «prezzo mancante» solo con il catalogo che ha prezzi e «Prezzo a TeamSystem» acceso (ordini creati dopo
+ *   l'accensione: tests/prezzo-mancante-interruttore.test.ts), mai per il laboratorio (stato senza prezzi), non blocca:
  *   l'ordine si salva, si passa a TeamSystem e riceve il numero lo stesso.
  * Solo dati inventati, con «PROVA».
  */
@@ -24,7 +25,7 @@ const prezzi = (s: State, o: string) => tsMancanze(s, [o]).filter(m => m.key.sta
 function priced(): State {
   let s = base();
   s = act(s, { type: 'catalog.prices', updatedAt: '2026-12-10', rows: [{ productId: pid(s, '00123'), lists: { '5': 3.217 }, vatRate: 10, tsUnit: 'CR' }, { productId: pid(s, '00124'), lists: { '5': 1.5 }, vatRate: 10, tsUnit: 'CR' }] });
-  return s;
+  return act(s, { type: 'carichi.update', settings: { tsPriceEnabled: true } });
 }
 
 test('importo dell’ordine: quantità × prezzo, arrotondato al centesimo; articoli senza prezzo elencati', () => {
@@ -80,7 +81,7 @@ test('caso 37: «prezzo mancante» non blocca: ordine salvato, passato a TeamSys
 
 test('«prezzo mancante»: mai con il catalogo senza prezzi, mai per il laboratorio, mai con tutti i prezzi', () => {
   // Catalogo senza nessun prezzo (listino mai importato): nessun avviso, sarebbe su ogni ordine.
-  let plain = base(); plain = newOrder(plain, '8101', [['261204', 5]]);
+  let plain = act(base(), { type: 'carichi.update', settings: { tsPriceEnabled: true } }); plain = newOrder(plain, '8101', [['261204', 5]]);
   assert.deepEqual(prezzi(plain, lastOrder(plain)), []);
   // Tutti gli articoli con il prezzo: nessun avviso.
   let s = priced(); s = newOrder(s, '8101', [['261204', 5], ['261206', 5]]);

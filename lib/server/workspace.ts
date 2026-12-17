@@ -19,6 +19,8 @@ export const EMERGENCY_STEPS = [7, 3, 1] as const;
  * 2 MB, così una giornata piena non resta mai senza spazio per chiudere le lavorazioni.
  */
 export const OFFICE_STATE_BYTES = 1_900_000;
+/** Rifiuto oltre OFFICE_STATE_BYTES per l'iPad della Linea (avvio, cartoni, chiusura a mano): parole per chi è alla linea. */
+export const LINE_FULL_TEXT = 'Dati operativi oltre 1,9 MB: dall’iPad della linea non si salva (avvio, cartoni, chiusura). Scrivi su carta prodotto, lotto, ora e cartoni e avvisa subito l’ufficio, che scarica il backup e chiama l’assistenza. La chiusura che arriva dal PC della linea passa lo stesso.';
 export const MAX_REQUEST_BYTES = 500_000;
 /** Max bytes of JSON bound to a single statement (D1 limit per value is 2 MB). */
 const CHUNK_BYTES = 800_000;
@@ -262,6 +264,9 @@ export async function commit(db: D1Database, input: CommitInput): Promise<Commit
       }
     }
     if (bytes(payload) > MAX_STATE_BYTES) return { ok: false, status: 413, error: 'Archivio operativo al limite anche dopo l’archiviazione dello storico. Esporta un backup e contatta l’assistenza prima di continuare.' };
+    // Revisione del reparto 17/12/2026: l'iPad della Linea salva dalle pagine (senza device), quindi qui si ferma anche lui.
+    // Il limite non cambia; cambia solo il testo, per la Linea (prova in tests/carichi-api.test.ts, «oltre 1,9 MB»).
+    if (!input.device && bytes(payload) > OFFICE_STATE_BYTES && input.action.type.startsWith('production.')) return { ok: false, status: 413, error: LINE_FULL_TEXT };
     if (!input.device && bytes(payload) > OFFICE_STATE_BYTES) return { ok: false, status: 413, error: 'Dati operativi oltre 1,9 MB anche dopo l’archiviazione: dall’ufficio non si salva, la linea continua a chiudere le lavorazioni. Succede con molti ordini aperti per i giorni dopo. Adesso: scrivi su carta gli ordini e i movimenti di oggi, scarica il backup (Configurazione › «Scarica backup completo») e chiama l’assistenza, che alleggerisce gli ordini aperti.' };
     const version = row.version + 1;
     const hotIds = new Set([...hot.orders.map(o => 'order:' + o.id), ...hot.sessions.map(s => 'session:' + s.id), ...hot.lots.map(l => 'lot:' + l.id)]);

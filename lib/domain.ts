@@ -583,6 +583,11 @@ export type CarichiSettings={hotOrderDays?:number;requireColdChecks?:true;requir
   * listino dei clienti senza listino (assente = 5), colonne del file del listino ricordate per la prossima importazione.
   */
  tsPriceEnabled?:true;priceListNames?:Partial<Record<PriceListKey,string>>;defaultPriceList?:number;priceImportMap?:Record<string,string>;
+ /**
+  * Quando è stato acceso «Prezzo a TeamSystem» (ISO, revisione del reparto 17/12/2026): l'avviso «prezzo mancante» vale
+  * solo per gli ordini creati da qui in poi (prova tests/prezzo-mancante-interruttore.test.ts). Si toglie spegnendo.
+  */
+ tsPriceSince?:string;
  /** Riporto al prossimo ordine (PR F): spento finché le prove finali non sono positive. */
  carryEnabled?:true;
  /** File ORDSEQ per TeamSystem (ordini, pezzo F12): spento finché il Test in TeamSystem con Teo non è riuscito. */
@@ -2144,6 +2149,31 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   */
  const carryQtyText=(items:{productId:string;quantity:number}[])=>items.map(x=>{const p=state.products.find(y=>y.id===x.productId);return `${p?.code??'articolo'} ${x.quantity} ${p?.unit??''}`.trim();}).join(', ');
  const carryDay=(day:string)=>day.split('-').slice(1).reverse().join('/');
+ /*
+  * Riporti entrati e poi non più nell'ordine (revisione del reparto 17/12, punto 3). Regola di order.cancel: la merce
+  * dell'ordine copre per prima i riporti, nell'ordine delle voci. trimCarried toglie dalla coda di order.carried la parte
+  * oltre `keep` (quantità dell'articolo che resta nell'ordine) e dice quanto ha tolto da ogni voce; carriedBack rimette in
+  * attesa una parte di una voce, come order.cancel (stesso id se libero, origine, prezzo, times, ora della messa da parte).
+  */
+ const trimCarried=(order:Order,productId:string,keep:number):{c:OrderCarried;quantity:number}[]=>{
+  const list=(order.carried??[]).filter(c=>c.productId===productId);
+  let excess=list.reduce((t,c)=>t+c.quantity,0)-Math.max(0,keep);const cut:{c:OrderCarried;quantity:number}[]=[];
+  for(const c of [...list].reverse()){if(excess<=0)break;const quantity=Math.min(c.quantity,excess);excess-=quantity;cut.unshift({c:{...c},quantity});c.quantity-=quantity;}
+  if(cut.length){order.carried=order.carried!.filter(c=>c.quantity>0);if(!order.carried.length)delete order.carried;}
+  return cut;
+ };
+ const carriedBack=(order:Order,parts:{c:OrderCarried;quantity:number}[],why:string):Carryover[]=>{
+  if(!order.customerId)return [];
+  const label=`${order.customerRef?.number?`n. ${order.customerRef.number} `:''}del ${carryDay(todayRome(order.createdAt??now))}`;
+  const used=new Set((state.carryovers??[]).map(x=>x.id));const back:Carryover[]=[];
+  for(const {c,quantity} of parts){
+   if(quantity<=0)continue;
+   const carryId=used.has(c.carryId)?id():c.carryId;used.add(carryId);
+   back.push({id:carryId,customerId:order.customerId,productId:c.productId,quantity,fromOrderId:c.fromOrderId,...(c.fromCustomerOrderNo?{fromCustomerOrderNo:c.fromCustomerOrderNo}:{}),fromDate:c.fromDate,times:c.times,...(c.price?{price:c.price}:{}),at:c.at??now,...(context.actor?{by:context.actor}:{}),note:`tornato dall’ordine ${label}: ${why}`});
+  }
+  if(back.length)(state.carryovers??=[]).push(...back);
+  return back;
+ };
  const carryOut=(order:Order,productId:string,quantity:number):OrderCarriedOut[]=>{
   const own=order.prices?.[productId];
   const productLines=order.lines.filter(l=>state.lots.find(x=>x.id===l.lotId)?.productId===productId).reduce((t,l)=>t+l.quantity,0);
@@ -2166,6 +2196,8 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
    const entry:Carryover={id:id(),customerId:order.customerId!,productId,quantity:x.quantity,fromOrderId:order.id,...(order.customerRef?.number?{fromCustomerOrderNo:order.customerRef.number}:{}),fromDate:todayRome(order.createdAt??now),times:x.times,...(priceOut?{price:priceOut}:{}),at:now,...(context.actor?{by:context.actor}:{})};
    list.push(entry);out.push({carryId:entry.id,productId,quantity:x.quantity,at:now,...(context.actor?{by:context.actor}:{})});
   }
+  // Revisione del reparto 17/12 (punto 3): la parte riportata che esce di nuovo non resta anche in order.carried.
+  trimCarried(order,productId,from);
   part.quantity-=quantity;
   if(!part.quantity)order.toProduce=order.toProduce!.filter(x=>x!==part);
   if(!order.toProduce!.length){delete order.toProduce;delete order.waitAll;}
@@ -2745,8 +2777,9 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const carriedOut=carryRest&&order.toProduce?[...order.toProduce].flatMap(x=>carryOut(order,x.productId,x.quantity)):[];
   const carryText=`${taken.length?` Aggiunti dai riporti: ${taken.map(t=>`${carryQtyText([t])} (dall’ordine del ${carryDay(t.fromDate)})`).join('; ')}.`:''}${kept.length?` Riporti lasciati in attesa: ${carryQtyText(kept)}.`:''}${dropped.length?` Riporti annullati: ${dropped.map(x=>`${carryQtyText([x.entry])} (motivo: ${x.reason})`).join('; ')}.`:''}${carriedOut.length?` Parte subito quello che c’è; messi da parte per il prossimo ordine del cliente: ${carryQtyText(carriedOut)}.`:''}`;
   // Storico senza importi: solo dove manca il prezzo o il listino è da controllare; con il catalogo ancora senza
-  // nessun prezzo (listino mai importato) niente avviso, che sarebbe su ogni ordine.
-  const catalogPriced=state.products.some(p=>Object.keys(productPriceLists(p)).length>0);
+  // nessun prezzo (listino mai importato) niente avviso, che sarebbe su ogni ordine. Solo con «Prezzo a TeamSystem»
+  // acceso: spento, lo storico è quello di main (revisione del reparto 17/12; tests/prezzo-mancante-interruttore.test.ts).
+  const catalogPriced=state.carichi?.tsPriceEnabled===true&&state.products.some(p=>Object.keys(productPriceLists(p)).length>0);
   const priceText=!catalogPriced?'':!linked?' Prezzo mancante: cliente non in anagrafica.':`${frozen.missing.length?` Prezzo mancante per: ${frozen.missing.join(', ')}.`:''}${frozen.check?' Listino del cliente senza prezzi: usato il listino predefinito, da controllare.':''}`;
   const who=linked?`${linked.code} · ${linked.name}`:`${customerName} (cliente non in anagrafica)`;
   detail=`Ordine ${who} · ${orderDeliveryText(order)} · ${orderDateText(order)}: merce prenotata, giacenza fisica invariata.${fefo.length?` Lotti assegnati per scadenza più vicina: ${fefo.join('; ')}.`:''}${missingText.length&&!carriedOut.length?` Da produrre (senza lotto, non prenotato): ${missingText.join('; ')}. ${input.waitAll?'Il cliente aspetta tutto.':'Parte subito quello che c’è.'}`:''}${carryText}${customerRef?` Rif. ordine del cliente ${customerRefText(customerRef)}.`:''}${pallets?` Pedane scelte: ${orderPalletsText(state,pallets)}.`:''}${priceText}`;break;
@@ -2976,6 +3009,12 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
    order.lines=order.lines.filter(l=>l.quantity>0);delete order.toProduce;
    lines=lines.filter(l=>l.quantity>0);for(const l of lines){l.open=l.quantity;delete l.reason;delete l.note;}
    notes.push('residuo chiuso: il cliente non vuole il resto');
+   // Revisione del reparto 17/12 (punto 3): i riporti entrati che non partono più con quest'ordine tornano in attesa.
+   if(order.carried?.length){
+    const keepOf=(productId:string)=>order.lines.filter(l=>state.lots.find(x=>x.id===l.lotId)?.productId===productId).reduce((t,l)=>t+l.quantity,0);
+    const back=carriedBack(order,[...new Set(order.carried.map(c=>c.productId))].flatMap(p=>trimCarried(order,p,keepOf(p))),'il cliente non vuole il resto');
+    if(back.length)notes.push(`i riporti tornano in attesa per il prossimo ordine: ${carryQtyText(back)}`);
+   }
    assignAfterTransfer=true;
   }
   for(const l of lines){if(!l.quantity)continue;const lot=lotById(l.lotId);if(lot.expiry&&lot.expiry<today)fail(`Il lotto ${lot.code} è scaduto: non puoi prepararlo.`);if(lot.quantity-lot.blocked<l.quantity)fail(`${name(l.lotId)}: giacenza insufficiente per il pronto.`);}
@@ -3169,7 +3208,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   vehicle.active=action.active;detail=`Mezzo ${vehicleSummary(vehicle)} ${action.active?'riattivato: torna nei carichi':'disattivato: non compare più nei carichi, i dati restano'}.`;break;
  }
  case 'carichi.update':{
-  const {next,changes}=carichiSettingsUpdate(state.carichi,action.settings,today);
+  const {next,changes}=carichiSettingsUpdate(state.carichi,action.settings,today,now);
   if(Object.keys(next).length)state.carichi=next;else delete state.carichi;
   detail=`Impostazioni dei carichi aggiornate: ${changes.join('; ')}.`;break;
  }
@@ -3262,11 +3301,16 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   for(const e of entries as {ref?:unknown;orderIds?:unknown;kind?:unknown;number?:unknown;date?:unknown;wrongPrevious?:boolean;reuse?:boolean}[]){
    let orders:Order[]=[];
    // F6: lo stesso numero e la stessa data di un documento già scaricato (ts.issue ripetuto): si salta, nessun secondo scarico.
-   // Con un tipo diverso (DDT invece di fattura) non è lo stesso documento: rifiuto visibile, si corregge con «Correggi documento».
+   // Con un tipo diverso (DDT invece di fattura) non è lo stesso documento: rifiuto visibile che rimanda a «Correggi documento»
+   // (revisione del reparto 17/12, gruppo 2: prima «Riferimento … non trovato» o «non è pronto»; prova tests/ts-tipo-diverso.test.ts).
    const again=(list:Order[],ref?:string):boolean=>{
+    // Unione 17/12: con lo scarico automatico spento (difetto 6, #78) niente «già registrato» e niente rifiuto per tipo diverso.
     const number=normalizeDocNumber(e.number);if(!auto||!number||typeof e.date!=='string'||!list.length)return false;
-    const docOf=(o:Order)=>o.documents.find(d=>d.tsRef!==undefined&&(ref===undefined||d.tsRef===ref)&&d.doc?.number===number&&d.doc.date===e.date&&(e.kind===undefined||d.doc.kind===e.kind))?.doc;
-    if(!list.every(docOf))return false;
+    const docOf=(o:Order,anyKind=false)=>o.documents.find(d=>d.tsRef!==undefined&&(ref===undefined||d.tsRef===ref)&&d.doc?.number===number&&d.doc.date===e.date&&(anyKind||e.kind===undefined||d.doc.kind===e.kind))?.doc;
+    if(!list.every(o=>docOf(o))){
+     if((e.kind==='DDT'||e.kind==='FA')&&list.every(o=>docOf(o,true))){const doc=docOf(list[0],true)!;fail(`${docReference({kind:doc.kind,number,date:doc.date})} già ${docWords(doc.kind).registrato} per ${list[0].customer} e la merce è già scaricata: con il tipo «${DOC_KIND_NAMES[e.kind]}» non è lo stesso documento. Per cambiare il tipo usa «Correggi documento» (scheda dell’ordine › Altro).`);}
+     return false;
+    }
     const doc=docOf(list[0])!;
     lines.push(`${docReference({kind:doc.kind,number,date:doc.date})} già ${docWords(doc.kind).registrato} per ${list[0].customer}: la merce è già scaricata, niente di nuovo.`);return true;
    };
@@ -3445,6 +3489,9 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   // prenotazioni, «da produrre» e pronto con le sue regole), poi lo storno.
   if(activeOrder(order))fail(`L’ordine di ${order.customer} ha ancora merce da far partire: prima annulla il resto dell’ordine (Annulla ordine), poi registra «Non parte più».`);
   const parts:string[]=[];
+  const shippedOf=(productId:string)=>order.lines.filter(l=>state.lots.find(x=>x.id===l.lotId)?.productId===productId).reduce((t,l)=>t+l.shipped,0);
+  const carriedProducts=[...new Set((order.carried??[]).map(c=>c.productId))];
+  const shippedBefore=new Map(carriedProducts.map(p=>[p,shippedOf(p)]));
   for(const [lotId,quantity] of sums){
    if(quantity<=0)continue;
    const lot=lotById(lotId);let left=quantity;
@@ -3455,6 +3502,16 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
    parts.push(`${productOf(lot).code} lotto ${lot.code} × ${quantity}`);
   }
   first.notLeft={at:now,reason};
+  // Revisione del reparto 17/12 (punto 3): la parte dei riporti coperta da questa merce, che ora non parte, torna in attesa.
+  // Come in order.cancel la merce partita copre per prima i riporti: torna quello che era coperto prima e ora non più
+  // (l'annullamento del resto ha già ridato la parte mai coperta, quindi niente torna due volte).
+  const carriedHome:{c:OrderCarried;quantity:number}[]=[];
+  for(const productId of carriedProducts){
+   const list=order.carried!.filter(c=>c.productId===productId);const sum=list.reduce((t,c)=>t+c.quantity,0);
+   const from=Math.min(sum,shippedOf(productId));const to=Math.min(sum,shippedBefore.get(productId)!);
+   let start=0;for(const c of list){const end=start+c.quantity;const q=Math.max(0,Math.min(end,to)-Math.max(start,from));if(q>0)carriedHome.push({c,quantity:q});start=end;}
+  }
+  const carriedHomeBack=carriedBack(order,carriedHome,'non parte più');
   // Stesso documento con merce di altre uscite ancora partite: il documento si corregge, non si annulla; le EPAL tornano
   // quando non parte più niente del documento: tutte quelle registrate sulle sue uscite (a mano solo sulla prima; con lo
   // scarico al numero ogni ordine ha le sue, difetto 5 della revisione #78).
@@ -3479,7 +3536,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   if(state.tsFixes?.some(f=>f.kind==='spostato'&&f.orderId===order.id&&f.text.startsWith(stale)))state.tsFixes=state.tsFixes.filter(f=>!(f.kind==='spostato'&&f.orderId===order.id&&f.text.startsWith(stale)));
   const todo=others.length?`correggi ${docThe} togliendo questa merce`:`annulla ${docThe}`;
   addFix('annullato',others.length?`Merce non partita, non parte più (${order.customer}): correggi ${docThe} in TeamSystem togliendo questa merce (nel documento c’è anche merce di altri ordini).`:`Merce non partita, non parte più (${order.customer}): annulla ${docThe} in TeamSystem.`,order);
-  detail=`Ordine ${order.customer}, uscita ${n} (${docLabel}): la merce non parte più. Motivo: ${reason}. Merce tornata nel suo lotto e bloccata: ${parts.join('; ')}. Controllo della catena del freddo prima di sbloccarla.${statusText}${epalText} Da fare in TeamSystem: ${todo}.`;break;
+  detail=`Ordine ${order.customer}, uscita ${n} (${docLabel}): la merce non parte più. Motivo: ${reason}. Merce tornata nel suo lotto e bloccata: ${parts.join('; ')}. Controllo della catena del freddo prima di sbloccarla.${statusText}${epalText} Da fare in TeamSystem: ${todo}.${carriedHomeBack.length?` I riporti tornano in attesa per il prossimo ordine: ${carryQtyText(carriedHomeBack)}.`:''}`;break;
  }
  case 'load.printed':{
   const plans=action.plans as unknown;const sheets=action.sheets as unknown;const bad='Stampa dei carichi non valida.';
@@ -3885,7 +3942,7 @@ function vehicleChanges(before:Vehicle,after:Omit<Vehicle,'id'|'active'>):string
  return (Object.keys(VEHICLE_FIELD_NAMES) as (keyof typeof VEHICLE_FIELD_NAMES)[]).filter(key=>(before[key]??'')!==(after[key]??'')).map(key=>key==='note'?'note cambiate':`${VEHICLE_FIELD_NAMES[key]} ${shown(key,before[key])} → ${shown(key,after[key])}`);
 }
 /** Impostazioni dei carichi: solo le chiavi presenti; null o '' toglie; false spegne gli interruttori. */
-function carichiSettingsUpdate(current:CarichiSettings|undefined,input:CarichiSettingsInput,today:string):{next:CarichiSettings;changes:string[]}{
+function carichiSettingsUpdate(current:CarichiSettings|undefined,input:CarichiSettingsInput,today:string,now:string):{next:CarichiSettings;changes:string[]}{
  if(!input||typeof input!=='object'||Array.isArray(input))fail('Impostazione non valida.');
  const known=['hotOrderDays','requireColdChecks','requireDocNumber','epalValueCents','fullTraceSince','bolseqEnabled','tsCustomerCode','transportReason','footNotes','pickupKind','tsPriceEnabled','priceListNames','defaultPriceList','priceImportMap','carryEnabled','ordseqEnabled','autoUnload'] as const;
  const keys=Object.keys(input).filter(k=>(input as Record<string,unknown>)[k]!==undefined);
@@ -3910,6 +3967,8 @@ function carichiSettingsUpdate(current:CarichiSettings|undefined,input:CarichiSe
  toggle('autoUnload','scarico automatico al numero del documento');
  // Listino (PR G): il prezzo verso TeamSystem resta spento fino al Test con Teo.
  toggle('tsPriceEnabled','prezzo del gestionale verso TeamSystem');
+ // Data dell'accensione: resta quella della prima finché non si spegne; spento non c'è (come main).
+ if(next.tsPriceEnabled!==true)delete next.tsPriceSince;else if(!next.tsPriceSince)next.tsPriceSince=now;
  // Riporti (PR F): spenti fino alle prove finali positive.
  toggle('carryEnabled','riporto al prossimo ordine');
  // File ORDSEQ (pezzo F12): spento fino al Test in TeamSystem con Teo.
@@ -4207,7 +4266,7 @@ function checkCarichiData(state:State):void{
  }
  if(state.carichi!==undefined){
   const c=state.carichi as unknown;
-  if(!obj(c)||!optInt(c.hotOrderDays,1)||!optBool(c.requireColdChecks)||!optBool(c.requireDocNumber)||!optBool(c.bolseqEnabled)||!optBool(c.ordseqEnabled)||!optBool(c.tsCustomerCode)||!optBool(c.autoUnload)||!optInt(c.epalValueCents,0)||!optStr(c.fullTraceSince)||!optStr(c.transportReason)||!optStr(c.footNotes)||(c.pickupKind!==undefined&&!kind(c.pickupKind)))bad('impostazioni dei carichi');
+  if(!obj(c)||!optInt(c.hotOrderDays,1)||!optBool(c.requireColdChecks)||!optBool(c.requireDocNumber)||!optBool(c.bolseqEnabled)||!optBool(c.ordseqEnabled)||!optBool(c.tsCustomerCode)||!optBool(c.autoUnload)||!optInt(c.epalValueCents,0)||!optStr(c.fullTraceSince)||!optStr(c.tsPriceSince)||!optStr(c.transportReason)||!optStr(c.footNotes)||(c.pickupKind!==undefined&&!kind(c.pickupKind)))bad('impostazioni dei carichi');
  }
  const checkLoad=(l:unknown)=>{
   if(!obj(l))return false;
