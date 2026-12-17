@@ -65,7 +65,7 @@ test('interruttore: spento = tre prezzi nella scheda e niente Â«Importa listinoÂ
     const s = on ? turnOn(initialState()) : initialState();
     assert.deepEqual(catalogPriceMode(s), { legacy, importList }, `acceso=${on}`);
   }
-  assert.deepEqual(catalogPriceMode({ carichi: { tsPriceEnabled: false } as State['carichi'] }), { legacy: true, importList: false });
+  assert.deepEqual(catalogPriceMode({ carichi: { tsPriceEnabled: false } as unknown as State['carichi'] }), { legacy: true, importList: false });
 });
 
 test('tre prezzi di main: ordine 3, 7, 5; etichette dai nomi delle impostazioni, mai dal codice', () => {
