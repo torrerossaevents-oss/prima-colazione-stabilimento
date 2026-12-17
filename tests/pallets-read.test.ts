@@ -11,6 +11,7 @@ import { classifyScan, cleanScan, placeCode } from '../lib/pallets-places.ts';
 import { canUndo, cartonsOk, nextStep, SaveQueue, type QueueItem, type SendResult, type Step } from '../lib/pallets-read.ts';
 import { CELLA, PEDANE, parolaVietata } from '../lib/pedane-parole.ts';
 import { seeded } from './fixtures/pallets-demo.ts';
+import { applyLoad, type LoadAction } from '../lib/pallets-load.ts';
 
 const NOW = '2026-12-15T09:00:00.000Z';
 let n = 0;
@@ -37,8 +38,17 @@ function run(state: State, codes: string[], orderId?: string, plan?: Parameters<
   codes.forEach((code, k) => { const step = nextStep(state, [...gesture, r(code, k)], { now: NOW, orderId: order, ...(plan ? { plan } : {}) }); gesture = step.reads; order = step.order; out.push(step); });
   return out;
 }
-/** applyAction senza l'ordine finto (non ha un lotto vero): le azioni di P4 toccano solo le pedane. */
-const apply = (state: State, action: PalletAction): State => ({ ...applyAction({ ...state, orders: [] }, action, ctx()), orders: state.orders });
+/**
+ * applyAction senza l'ordine finto (non ha un lotto vero): le azioni di P4 toccano solo le pedane. Il carico guidato (P6,
+ * pallet.load) ha bisogno dell'ordine: lì le stesse regole del server (applyLoad) su una copia dello stato.
+ */
+function apply(state: State, action: PalletAction): State {
+  if (action.type !== 'pallet.load') return { ...applyAction({ ...state, orders: [] }, action, ctx()), orders: state.orders };
+  const copy = structuredClone(state);
+  const done = applyLoad(copy, action as unknown as LoadAction, NOW);
+  if ('error' in done) throw new Error(done.error);
+  return copy;
+}
 const savedRead = (s: Step) => s.read ?? (s.action as { read?: PalletRead } | undefined)?.read;
 
 test('caso 34: la pistola scrive L/A03, L-A03, la03, con sigla e separatore: sempre posto LA03', () => {

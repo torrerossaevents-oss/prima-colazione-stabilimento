@@ -410,3 +410,19 @@ export function confirmPrefill(state: State, orderId: string): Record<string, nu
   const m = loadedByLot(state, orderId);
   return m.size ? Object.fromEntries(m) : undefined;
 }
+
+/**
+ * Caso 26: la bozza di «Ci sono differenze» riempita con i cartoni letti al carico (confirmPrefill), solo sulle righe
+ * aperte non ancora scritte a mano. Vince la carta: l'ufficio cambia le righe come dice il foglio firmato.
+ * Interruttore spento o niente caricato: la bozza resta com'è (conferma come oggi).
+ */
+export function prefillDraft<D extends { rows: Record<string, { q: string; reason: string; note: string }> }>(draft: D, state: State, order: Order): { draft: D; prefilled: boolean } {
+  const m = confirmPrefill(state, order.id);
+  if (!m) return { draft, prefilled: false };
+  const rows = { ...draft.rows };
+  for (const l of openOrderLines(order)) {
+    if (rows[l.lotId]) continue;
+    rows[l.lotId] = { q: String(Math.min(m[l.lotId] ?? 0, l.quantity - l.shipped)), reason: '', note: '' };
+  }
+  return { draft: { ...draft, rows }, prefilled: true };
+}
