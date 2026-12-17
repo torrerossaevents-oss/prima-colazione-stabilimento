@@ -566,6 +566,11 @@ export type CarichiSettings={hotOrderDays?:number;requireColdChecks?:true;requir
   * listino dei clienti senza listino (assente = 5), colonne del file del listino ricordate per la prossima importazione.
   */
  tsPriceEnabled?:true;priceListNames?:Partial<Record<PriceListKey,string>>;defaultPriceList?:number;priceImportMap?:Record<string,string>;
+ /**
+  * Quando è stato acceso «Prezzo a TeamSystem» (ISO, revisione del reparto 17/12/2026): l'avviso «prezzo mancante» vale
+  * solo per gli ordini creati da qui in poi (prova tests/prezzo-mancante-interruttore.test.ts). Si toglie spegnendo.
+  */
+ tsPriceSince?:string;
  /** Riporto al prossimo ordine (PR F): spento finché le prove finali non sono positive. */
  carryEnabled?:true;
  /** File ORDSEQ per TeamSystem (ordini, pezzo F12): spento finché il Test in TeamSystem con Teo non è riuscito. */
@@ -2673,8 +2678,9 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const carriedOut=carryRest&&order.toProduce?[...order.toProduce].flatMap(x=>carryOut(order,x.productId,x.quantity)):[];
   const carryText=`${taken.length?` Aggiunti dai riporti: ${taken.map(t=>`${carryQtyText([t])} (dall’ordine del ${carryDay(t.fromDate)})`).join('; ')}.`:''}${kept.length?` Riporti lasciati in attesa: ${carryQtyText(kept)}.`:''}${dropped.length?` Riporti annullati: ${dropped.map(x=>`${carryQtyText([x.entry])} (motivo: ${x.reason})`).join('; ')}.`:''}${carriedOut.length?` Parte subito quello che c’è; messi da parte per il prossimo ordine del cliente: ${carryQtyText(carriedOut)}.`:''}`;
   // Storico senza importi: solo dove manca il prezzo o il listino è da controllare; con il catalogo ancora senza
-  // nessun prezzo (listino mai importato) niente avviso, che sarebbe su ogni ordine.
-  const catalogPriced=state.products.some(p=>Object.keys(productPriceLists(p)).length>0);
+  // nessun prezzo (listino mai importato) niente avviso, che sarebbe su ogni ordine. Solo con «Prezzo a TeamSystem»
+  // acceso: spento, lo storico è quello di main (revisione del reparto 17/12; tests/prezzo-mancante-interruttore.test.ts).
+  const catalogPriced=state.carichi?.tsPriceEnabled===true&&state.products.some(p=>Object.keys(productPriceLists(p)).length>0);
   const priceText=!catalogPriced?'':!linked?' Prezzo mancante: cliente non in anagrafica.':`${frozen.missing.length?` Prezzo mancante per: ${frozen.missing.join(', ')}.`:''}${frozen.check?' Listino del cliente senza prezzi: usato il listino predefinito, da controllare.':''}`;
   const who=linked?`${linked.code} · ${linked.name}`:`${customerName} (cliente non in anagrafica)`;
   detail=`Ordine ${who} · ${orderDeliveryText(order)} · ${orderDateText(order)}: merce prenotata, giacenza fisica invariata.${fefo.length?` Lotti assegnati per scadenza più vicina: ${fefo.join('; ')}.`:''}${missingText.length&&!carriedOut.length?` Da produrre (senza lotto, non prenotato): ${missingText.join('; ')}. ${input.waitAll?'Il cliente aspetta tutto.':'Parte subito quello che c’è.'}`:''}${carryText}${customerRef?` Rif. ordine del cliente ${customerRefText(customerRef)}.`:''}${pallets?` Pedane scelte: ${orderPalletsText(state,pallets)}.`:''}${priceText}`;break;
@@ -3083,7 +3089,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   vehicle.active=action.active;detail=`Mezzo ${vehicleSummary(vehicle)} ${action.active?'riattivato: torna nei carichi':'disattivato: non compare più nei carichi, i dati restano'}.`;break;
  }
  case 'carichi.update':{
-  const {next,changes}=carichiSettingsUpdate(state.carichi,action.settings,today);
+  const {next,changes}=carichiSettingsUpdate(state.carichi,action.settings,today,now);
   if(Object.keys(next).length)state.carichi=next;else delete state.carichi;
   detail=`Impostazioni dei carichi aggiornate: ${changes.join('; ')}.`;break;
  }
@@ -3796,7 +3802,7 @@ function vehicleChanges(before:Vehicle,after:Omit<Vehicle,'id'|'active'>):string
  return (Object.keys(VEHICLE_FIELD_NAMES) as (keyof typeof VEHICLE_FIELD_NAMES)[]).filter(key=>(before[key]??'')!==(after[key]??'')).map(key=>key==='note'?'note cambiate':`${VEHICLE_FIELD_NAMES[key]} ${shown(key,before[key])} → ${shown(key,after[key])}`);
 }
 /** Impostazioni dei carichi: solo le chiavi presenti; null o '' toglie; false spegne gli interruttori. */
-function carichiSettingsUpdate(current:CarichiSettings|undefined,input:CarichiSettingsInput,today:string):{next:CarichiSettings;changes:string[]}{
+function carichiSettingsUpdate(current:CarichiSettings|undefined,input:CarichiSettingsInput,today:string,now:string):{next:CarichiSettings;changes:string[]}{
  if(!input||typeof input!=='object'||Array.isArray(input))fail('Impostazione non valida.');
  const known=['hotOrderDays','requireColdChecks','requireDocNumber','epalValueCents','fullTraceSince','bolseqEnabled','tsCustomerCode','transportReason','footNotes','pickupKind','tsPriceEnabled','priceListNames','defaultPriceList','priceImportMap','carryEnabled','ordseqEnabled','manualUnload'] as const;
  const keys=Object.keys(input).filter(k=>(input as Record<string,unknown>)[k]!==undefined);
@@ -3822,6 +3828,8 @@ function carichiSettingsUpdate(current:CarichiSettings|undefined,input:CarichiSe
  if(input.manualUnload!==undefined){toggle('manualUnload','scarico a mano');changes[changes.length-1]=`scarico automatico al numero del documento ${yes(next.manualUnload!==true)}`;}
  // Listino (PR G): il prezzo verso TeamSystem resta spento fino al Test con Teo.
  toggle('tsPriceEnabled','prezzo del gestionale verso TeamSystem');
+ // Data dell'accensione: resta quella della prima finché non si spegne; spento non c'è (come main).
+ if(next.tsPriceEnabled!==true)delete next.tsPriceSince;else if(!next.tsPriceSince)next.tsPriceSince=now;
  // Riporti (PR F): spenti fino alle prove finali positive.
  toggle('carryEnabled','riporto al prossimo ordine');
  // File ORDSEQ (pezzo F12): spento fino al Test in TeamSystem con Teo.
@@ -4119,7 +4127,7 @@ function checkCarichiData(state:State):void{
  }
  if(state.carichi!==undefined){
   const c=state.carichi as unknown;
-  if(!obj(c)||!optInt(c.hotOrderDays,1)||!optBool(c.requireColdChecks)||!optBool(c.requireDocNumber)||!optBool(c.bolseqEnabled)||!optBool(c.ordseqEnabled)||!optBool(c.tsCustomerCode)||!optBool(c.manualUnload)||!optInt(c.epalValueCents,0)||!optStr(c.fullTraceSince)||!optStr(c.transportReason)||!optStr(c.footNotes)||(c.pickupKind!==undefined&&!kind(c.pickupKind)))bad('impostazioni dei carichi');
+  if(!obj(c)||!optInt(c.hotOrderDays,1)||!optBool(c.requireColdChecks)||!optBool(c.requireDocNumber)||!optBool(c.bolseqEnabled)||!optBool(c.ordseqEnabled)||!optBool(c.tsCustomerCode)||!optBool(c.manualUnload)||!optInt(c.epalValueCents,0)||!optStr(c.fullTraceSince)||!optStr(c.tsPriceSince)||!optStr(c.transportReason)||!optStr(c.footNotes)||(c.pickupKind!==undefined&&!kind(c.pickupKind)))bad('impostazioni dei carichi');
  }
  const checkLoad=(l:unknown)=>{
   if(!obj(l))return false;
