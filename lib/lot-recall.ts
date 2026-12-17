@@ -11,6 +11,7 @@ import { autoPalletMulti, orderShipments, palletsMismatch, productionLotDay, tod
 import { cartonsOf } from './pallet-plan.ts';
 import { shipmentViews, type ShipmentView } from './shipments.ts';
 import { bigWidthMm } from './pick-list.ts';
+import { isEmptySearch } from './item-search.ts';
 
 /** Movimento dello storico su un lotto, come lo legge il server da workspace_audit (json_each dei moves). */
 /** day (F6): data del documento dello scarico al numero, se diversa dal giorno dell'evento (Move.day). */
@@ -76,6 +77,18 @@ export type RecallItem = {
 export type RecallResult = { lot: string; productId?: string; items: RecallItem[]; archiveIncluded: boolean; truncated: boolean; fullTraceSince?: string; generatedAt: string };
 
 /** Lotto da cercare: senza spazi e senza una «L» davanti se il resto sono cifre («L 261204» → «261204»). */
+/**
+ * Controllo di «Cerca» nel richiamo (lot = lotto già normalizzato, normalizeLotQuery): '' = si cerca, se no il messaggio.
+ * Il campo «Articolo» con solo spazi o «·» vale come vuoto, come nell'elenco del campo (isEmptySearch, revisione del
+ * reparto del 17/12/2026, tests/ritocchi-correzioni.test.ts).
+ */
+export function recallFormError(f: { lot: string; productId: string; productText: string }): string {
+  if (!f.productId && !isEmptySearch(f.productText)) return `Scegli l’articolo dall’elenco sotto il campo: «${f.productText.trim()}» non è ancora scelto.`;
+  if (!f.lot && !f.productId) return 'Scrivi il lotto oppure scegli l’articolo, per esempio 261204 o 00123.';
+  if (f.lot.length > 80) return 'Scrivi il lotto da cercare, per esempio 261204.';
+  return '';
+}
+
 export function normalizeLotQuery(raw: unknown): string {
   const s = typeof raw === 'string' ? raw.replace(/\s+/g, '') : '';
   return /^[Ll]\d+$/.test(s) ? s.slice(1) : s;

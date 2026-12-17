@@ -109,3 +109,21 @@ test('anno lontano: prova a caso con seme 20261215, 360 casi contro la regola', 
   }
   assert.ok(counts.rifiutati > 60 && counts.salvati > 60, JSON.stringify(counts));
 });
+
+test('anno lontano con «n.», «nr», «N°» davanti: stesso controllo del numero senza (revisione del reparto del 17/12/2026)', () => {
+  const D26 = '2026-12-10';
+  const table: [string, string, string][] = [
+    // Cambiano: prima «n. 31/24» passava come serie 24, perché il controllo guardava il testo grezzo.
+    ['n. 31/24', D26, two('n. 31/24', '24', '2026')],
+    ['nr 31/21', D26, two('nr 31/21', '21', '2026')],
+    ['N° 31/25', D26, two('N° 31/25', '25', '2026')],
+    ['n.31/27', D26, two('n.31/27', '27', '2026')],
+    // Non cambiano.
+    ['n. 31/26', D26, 'salvato 31/26'],
+    ['n. 31', D26, 'salvato 31'],
+    ['n. 31/2025', D26, four('n. 31/2025', '2025', '2026')],
+    ['31/24', D26, two('31/24', '24', '2026')],
+    ['n. 31/15', D26, 'salvato 31/15'],
+  ];
+  for (const [raw, day, want] of table) assert.equal(outcome(raw, day), want, `${raw} con ${day}`);
+});
