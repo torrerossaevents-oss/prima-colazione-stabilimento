@@ -10,14 +10,18 @@ import { Check, CircleAlert, Pencil, Plus, X } from 'lucide-react';
 import { DOC_KIND_NAMES, HOT_ORDER_DAYS_DEFAULT, hotOrderDaysOf, type Action, type State, type Vehicle } from '../lib/domain';
 import { lockScroll } from '../lib/scroll-lock';
 import { TRUCK_TEXT } from '../lib/truck-plan';
+import { palletsOn } from '../lib/pallets';
+import { PEDANE } from '../lib/pedane-parole';
 import { atpChip, carichiSettingsChanges, carichiSettingsDraft, centsFromEuro, EMPTY_VEHICLE, FOOT_NOTES_BASE, HOT_DAY_CHOICES, stateLevel, stateText, TRANSPORT_REASON_BASE, vehicleDraftOf, vehicleInputFromDraft, type CarichiDraft, type VehicleDraft } from '../lib/vehicles-view';
 
 function Field({ label, hint, wide, children }: { label: string; hint?: string; wide?: boolean; children: ReactNode }) {
   return <label className={'field' + (wide ? ' span-2' : '')}><span>{label}</span>{children}{hint && <small>{hint}</small>}</label>;
 }
 
-export default function CarichiSettings({ state, today, canEdit, disabled, busy, trial, stateBytes, saveError, onClearError, onAction }: {
+export default function CarichiSettings({ state, today, canEdit, canPallets = false, disabled, busy, trial, stateBytes, saveError, onClearError, onAction }: {
   state: State; today: string; canEdit: boolean; disabled: boolean; busy: boolean; trial: boolean;
+  /** Pedane (P1): solo l'amministrazione accende e spegne l'interruttore (pallet.config). */
+  canPallets?: boolean;
   /** Peso dello stato operativo dall'ultima lettura (null in prova o prima della lettura). */
   stateBytes: number | null;
   /** Errore dell'ultima operazione: la finestra del mezzo copre l'avviso in cima alla pagina, quindi lo ripete. */
@@ -25,6 +29,11 @@ export default function CarichiSettings({ state, today, canEdit, disabled, busy,
   onAction: (action: Action, message: string) => Promise<boolean>;
 }) {
   const lock = busy || disabled;
+  /** Pedane (P1): accendere chiede conferma (dopo non si torna alla versione di prima); spegnere no, non si perde niente. */
+  async function switchPallets(on: boolean) {
+    if (on && !window.confirm(PEDANE.switchConfirm)) return;
+    await onAction({ type: 'pallet.config', on }, PEDANE.switchSaved(on));
+  }
   const vehicles = [...(state.vehicles ?? [])].sort((a, b) => Number(b.active) - Number(a.active) || a.name.localeCompare(b.name, 'it', { numeric: true }));
 
   // ----- Mezzi: finestra con una bozza, un solo salvataggio.
@@ -113,6 +122,13 @@ export default function CarichiSettings({ state, today, canEdit, disabled, busy,
             </tr>; })}</tbody>
           </table></div> : <p className="veh-empty">Nessun mezzo salvato. Aggiungi targa, posti pedana e scadenza dell’ATP: servono per la schermata Carichi e per la partenza.</p>}
           {canEdit && <div className="page-actions"><button type="button" className="button secondary" disabled={lock} onClick={() => openVehicle()}><Plus size={16}/>Aggiungi un mezzo</button></div>}
+        </div>
+      </section>
+      {/* Pedane (P1, 15/12/2026): solo l'interruttore, spento di base; si salva subito, fuori dal modulo dei carichi. */}
+      <section className="form-section" aria-labelledby="pedane-switch-title">
+        <div className="form-section-head"><h3 id="pedane-switch-title">{PEDANE.switchLabel}</h3><p id="pedane-switch-help">{PEDANE.switchHelp}</p></div>
+        <div className="form-section-body stack">
+          <label className="check-label"><input type="checkbox" role="switch" checked={palletsOn(state)} disabled={!canPallets || lock} aria-describedby="pedane-switch-help" onChange={e => void switchPallets(e.target.checked)}/>{PEDANE.switchLabel}: {palletsOn(state) ? PEDANE.switchOn : PEDANE.switchOff}</label>
         </div>
       </section>
 

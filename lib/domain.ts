@@ -1,5 +1,13 @@
 /** Domain rules for the Prima Colazione pilot. Quantities are always base units. */
 import {palletSums,swapInPallets} from './pallet-swap.ts';
+// PEDANE (P1, 15/12/2026): base dietro l'interruttore palletCfg.on; spento = gestionale come prima.
+import {checkPalletShape,normalizeReads,readDetail,touchRead,type CellPallet,type PalletAction,type PalletCfg,type PalletRead} from './pallets.ts';
+// PEDANE (P4, 15/12/2026): Metti al posto (lib/pallets-places.ts).
+import {applyPlace,type PlaceAction} from './pallets-places.ts';
+// PEDANE (P6, 15/12/2026): carico guidato (lib/pallets-load.ts); pallet.move con applyMove di P5.
+import {applyLoad,checkLoad,palletsBackToCell,palletsDispatched,type LoadAction} from './pallets-load.ts';
+import {applyMove,type MoveAction} from './pallets-move.ts';
+import {PEDANE} from './pedane-parole.ts';
 export type Product = { id:string; code:string; name:string; kind:'finished'|'raw'|'packaging'; unit:string; unitsPerBox:number; minStock:number; category?:string;
  /** @deprecated Campi di prima (LEGACY_PRICE_FIELDS): si leggono come listini 3, 5 e 7 con productPriceLists; nessuna azione li scrive più. */
  priceGelCor?:number|null; priceGelitria?:number|null; priceDistribution?:number|null; inUse?:boolean;
@@ -618,7 +626,9 @@ export type State = {products:Product[];lots:Lot[];orders:Order[];sessions:Sessi
  /** Listino (PR G): data «aggiornato al» dell'ultima importazione dei prezzi (catalog.prices). */
  priceListUpdatedAt?:string;
  /** Riporti in attesa per cliente (PR F, F15): assente = nessuno. */
- carryovers?:Carryover[]};
+ carryovers?:Carryover[];
+ // PEDANE (P1, 15/12/2026): pedane con codice e interruttore. Assenti = interruttore mai acceso, gestionale come prima.
+ pallets?:CellPallet[];palletCfg?:PalletCfg};
 export type PrintedSheet={at:string;n:number;docs:number;code:string;plan:string};
 export type LoadPrints={plans:Record<string,{code:string;at:string}>;sheets:Record<string,PrintedSheet>};
 /** Promemoria delle stampe nello stato: al massimo 100 piani e 300 schede, i più recenti. */
@@ -626,6 +636,8 @@ export const LOAD_PRINTS_MAX={plans:100,sheets:300} as const;
 /** Mezzo e fermata del piano di un ordine, scritti nel promemoria della scheda (giro 4, punto 9): 'mezzo:fermata' o '-'. */
 export function planMark(o:Pick<Order,'plan'>):string{return o.plan?.vehicleId?`${o.plan.vehicleId}:${o.plan.stop??''}`:'-';}
 export type Action =
+ // PEDANE (P1): azioni delle pedane (lib/pallets.ts); senza interruttore acceso il server le rifiuta tutte tranne pallet.config.
+ | PalletAction
  | {type:'product.add';product:Omit<Product,'id'>}
  | {type:'product.update';productId:string;product:Omit<Product,'id'>}
  | {type:'product.import';products:Omit<Product,'id'>[];mode:'skip'|'update'}
@@ -1030,7 +1042,7 @@ export function planInventoryImport(state:State,input:unknown,today=todayRome())
 /** History filters: days are Rome calendar days, both ends included. */
 export type AuditGroup='corrections'|'production'|'inventory'|'orders'|'catalog';
 /** Operation prefixes per history tab. «Correzioni» = carton corrections and stock adjustments (also listed in their own tab). */
-export const AUDIT_GROUP_PREFIX:Record<AuditGroup,string[]>={corrections:['production.adjust','lot.adjust','epal.adjust','order.docFix','order.fixShippedLot'],production:['production.'],inventory:['lot.','inventory.'],orders:['order.','customer.','load.','epal.','ts.','carryover.'],catalog:['product.','settings.','vehicle.','carichi.','catalog.']};
+export const AUDIT_GROUP_PREFIX:Record<AuditGroup,string[]>={corrections:['production.adjust','lot.adjust','epal.adjust','order.docFix','order.fixShippedLot'],production:['production.'],inventory:['lot.','inventory.','pallet.'],orders:['order.','customer.','load.','epal.','ts.','carryover.'],catalog:['product.','settings.','vehicle.','carichi.','catalog.']};
 export type AuditFilter={from?:string;to?:string;q?:string;group?:AuditGroup};
 export function auditGroupOf(action:string):AuditGroup|undefined{
  return (Object.keys(AUDIT_GROUP_PREFIX) as AuditGroup[]).find(g=>AUDIT_GROUP_PREFIX[g].some(prefix=>action.startsWith(prefix)));
@@ -1534,6 +1546,8 @@ function checkOrderPrices(order:Order):void{
 export function validateState(state:State):void{
  if(state.labels!==undefined)cleanLabels(state.labels);
  if(state.customers!==undefined)checkCustomers(state.customers);
+ // PEDANE (P1): solo la forma (tipi, codici unici); le regole stanno nelle azioni.
+ {const bad=checkPalletShape(state);if(bad)fail(`Archivio non valido: ${bad}.`);}
  if(state.inventoryImports!==undefined&&(!Array.isArray(state.inventoryImports)||state.inventoryImports.length>INVENTORY_IMPORTS_KEPT))fail('Archivio non valido: elenco degli inventari caricati.');
  if(state.inventoryCovered!==undefined&&(!Array.isArray(state.inventoryCovered)||state.inventoryCovered.length>INVENTORY_COVERED_MAX))fail('Archivio non valido: lotti degli inventari caricati.');
  for(const s of state.sessions)if(s.label&&(typeof s.label!=='object'||!Array.isArray(s.label.jobs)||(s.label.zplFile!==undefined&&!ZPL_FILE.test(s.label.zplFile))||(s.label.fileMismatch!==undefined&&s.label.fileMismatch!==true)))fail('Etichetta di una lavorazione non valida.');
@@ -1993,6 +2007,8 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   // S3 e collaudo 8, giro 3: una voce per documento e numero, testo calcolato da annulledText (noteAnnulled).
   const view=order.ts?noteAnnulled('pronto',order,[order],order.ts):undefined;
   const tsNote=!order.ts?.number?'':view&&view.case!=='fermo'?` Voce in «Da correggere in TeamSystem»: ${view.body}`:` ${docWords(order.ts.kind).Il} ${tsDocName(order.ts)} resta ${docWords(order.ts.kind).emesso} in TeamSystem: se la merce non parte, annull${docWords(order.ts.kind).lo} lì.`;
+  // PEDANE (P6, caso 24): le pedane in uscita tornano in cella così come sono; interruttore spento = niente.
+  if(state.palletCfg?.on===true)palletsBackToCell(state,order.id,now.slice(0,10));
   return `Ordine ${order.customer}: pronto dell’uscita ${n} annullato. Motivo: ${reason}.${was?.confirm?' Conferma del carico annullata.':''} La merce della pedana torna al suo posto in cella. Giacenza fisica invariata.${tsNote}`;
  };
  /** Cartoni rotti decisi e non ancora scartati del lotto (contati da reservationIndex). */
@@ -2250,6 +2266,8 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const unconfirmed=(prepared?.lines??[]).filter(l=>l.altLot===true&&l.quantity>0&&(sent.get(l.lotId)??0)>0);
   for(const l of unconfirmed){const lot=lotById(l.lotId);addFix('partito-diverso',`Partito con il lotto da confermare: nel pronto dell’uscita ${n} la riga del lotto ${lot.code} (${productOf(lot).code}) era segnata «Il magazziniere ha preso un altro lotto» e il lotto preso davvero non è stato registrato. Il gestionale ha scaricato il lotto ${lot.code}: controlla con il magazzino quale lotto è partito davvero; se è partito un altro lotto usa «Lotto partito diverso» e correggi il documento in TeamSystem.`,order);}
   const unconfirmedText=unconfirmed.length?` Lotto da confermare: ${unconfirmed.map(l=>lotById(l.lotId).code).join(', ')} (riga «ha preso un altro lotto» non registrata), voce in «Da correggere in TeamSystem».`:'';
+  // PEDANE (P6, caso 25): le pedane in uscita dell'ordine sono partite; il lotto è sceso qui sopra, come oggi.
+  if(state.palletCfg?.on===true)palletsDispatched(state,order.id,now.slice(0,10));
   return `Ordine ${order.customer}: uscita ${n}${same?` (correzione dell’uscita ${n})`:''} ${partial?'parziale':'completa'}, documento ${reference}. Giacenza aggiornata una sola volta.${note?` Motivo: ${note}.`:''}${carichi}${loadWarn?` ${loadWarn}`:''}${unconfirmedText}`;
  };
  if(action.type==='production.deviceClose'&&!context.device)fail('Chiusura da dispositivo consentita solo al ponte autenticato.');
@@ -3699,6 +3717,48 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   state.settings=next;
   detail=`Impostazioni di produzione aggiornate: carico automatico ${next.autoLoad===false?'disattivato':'attivo'}, area ${productionArea(state)}, stampa automatica delle etichette ${next.labelPrint==='automatica'?'accesa':'spenta'}.`;break;
  }
+ // PEDANE (P1, 15/12/2026): interruttore e letture. Le altre azioni delle pedane le aggiungono P2-P7.
+ case 'pallet.config':{
+  if(typeof action.on!=='boolean')fail('Interruttore delle pedane: valore non valido.');
+  const cfg=state.palletCfg??={on:false,seq:0,blank:0};cfg.on=action.on;state.pallets??=[];
+  detail=`${PEDANE.switchLabel}: ${action.on?PEDANE.switchOn:PEDANE.switchOff}.`;break;
+ }
+ case 'pallet.read':{
+  if(state.palletCfg?.on!==true)fail(PEDANE.errOff);
+  // Una o più scansioni dello stesso salvataggio: ognuna una riga pallet.read, in ordine; lo stato cambia solo in u.
+  const reads=normalizeReads(action.earlier===undefined?[action.read]:Array.isArray(action.earlier)?[...action.earlier,action.read]:[]);
+  if(typeof reads==='string')fail(PEDANE.errRead);
+  const list=reads as PalletRead[];
+  for(const r of list)touchRead(state,r);
+  for(const r of list.slice(0,-1))state.audit.push({id:id(),at:now,action:'pallet.read',detail:readDetail(r),...(context.actor?{actor:context.actor}:{})});
+  detail=readDetail(list[list.length-1]);break;
+ }
+ // PEDANE (P4): Metti al posto; la scansione del posto è una riga pallet.read nello stesso salvataggio.
+ case 'pallet.place':{
+  if(state.palletCfg?.on!==true)fail(PEDANE.errOff);
+  const placed=applyPlace(state,action as unknown as PlaceAction,now);const done='error' in placed?fail(placed.error):placed;
+  if(done.read)state.audit.push({id:id(),at:now,action:'pallet.read',detail:readDetail(done.read),...(context.actor?{actor:context.actor}:{})});
+  detail=done.detail;break;
+ }
+ // PEDANE (P6): Carica e Sposta verso una pedana in uscita passano da checkLoad (lib/pallets-load.ts): un iPad rimasto
+ // indietro non carica un lotto bloccato (G19). La scansione che chiude il gesto è una riga pallet.read nello stesso salvataggio.
+ case 'pallet.load':{
+  if(state.palletCfg?.on!==true)fail(PEDANE.errOff);
+  const loaded=applyLoad(state,action as unknown as LoadAction,now);const done='error' in loaded?fail(loaded.error):loaded;
+  if(done.read)state.audit.push({id:id(),at:now,action:'pallet.read',detail:readDetail(done.read),...(context.actor?{actor:context.actor}:{})});
+  detail=done.detail;break;
+ }
+ case 'pallet.move':{
+  if(state.palletCfg?.on!==true)fail(PEDANE.errOff);
+  const move=action as unknown as MoveAction;const dst=state.pallets?.find(p=>p.c===move.to);
+  if(dst?.s==='k'&&dst.o){const v=checkLoad(state,dst.o,move.from,now.slice(0,10));if(v.esito!=='ok')fail(v.esito==='fermo'?`${PEDANE.stop}: ${v.why}`:v.why??PEDANE.notThat);}
+  const moved=applyMove(state,move,now);const done='error' in moved?fail(moved.error):moved;
+  if(done.read)state.audit.push({id:id(),at:now,action:'pallet.read',detail:readDetail(done.read),...(context.actor?{actor:context.actor}:{})});
+  detail=done.detail;break;
+ }
+ case 'pallet.unload':case 'pallet.fix':case 'pallet.confirm':case 'pallet.undo':case 'pallet.printed':case 'pallet.blank':case 'pallet.close':case 'pallet.cancel':case 'pallet.revive':
+  if(state.palletCfg?.on!==true)fail(PEDANE.errOff);
+  fail(PEDANE.errNotYet);break;
  default:fail('Operazione non riconosciuta.');
  }
  // D2: dopo ogni operazione che può liberare o portare merce valida, gli ordini in attesa la prendono da soli.
