@@ -24,7 +24,14 @@ export const TRUCK_TEXT = {
   step: (k: number, stop: number) => `Carica ${k}°: fermata ${stop}`,
   out: (count: number, stops: number[]) => `${count} ${count === 1 ? 'pedana non entra' : 'pedane non entrano'}: ${stops.length === 1 ? 'fermata' : 'fermate'} ${stops.join(', ')}`,
   free: 'libero',
-  spot: (n: number, stop?: number, customer?: string) => `${TRUCK_TEXT.number(n)}: ${stop ? `fermata ${stop}${customer ? `, ${customer}` : ''}` : TRUCK_TEXT.free}`,
+  spot: (n: number, stop?: number, customer?: string, pallet?: string) => `${TRUCK_TEXT.number(n)}: ${stop ? `fermata ${stop}${customer ? `, ${customer}` : ''}` : TRUCK_TEXT.free}${pallet ? ` · ${TRUCK_TEXT.read(pallet)}` : ''}`,
+  // P10b (17/12/2026): pedane lette nei numeri del camion, fila e lato, stampa per il reparto.
+  read: (code: string) => `${shortCode(code)} letta`,
+  /** Lati della fila guardando dalle porte, come entra il magazziniere: [destra, (centro,) sinistra]. */
+  sideNames: { 2: ['destra', 'sinistra'], 3: ['destra', 'centro', 'sinistra'] } as Record<2 | 3, readonly string[]>,
+  where: (row: number, side: string) => `fila ${row}, ${side}`,
+  sides: 'Fila 1 = cabina; destra e sinistra guardando dalle porte',
+  printRepartoHelp: 'Il Foglio di carico di ogni ordine, in ordine di carico, e il Foglio del camion: tutto in una stampa.',
 } as const;
 
 /** Parole della vista «Cerca il lotto» (spostate da lib/lot-timeline.ts, P0). */
@@ -119,7 +126,7 @@ export const PEDANE = {
   noneInCell: 'Nessuna pedana giusta in cella: chiama l’ufficio',
   orderDone: 'Ordine completo',
   orderDoneNext: 'Ordine completo · Dopo: leggi il prossimo Foglio di carico, oppure Riepilogo',
-  toTruck: (code: string, n: number) => `Porta ${shortCode(code)} al camion: n. ${n}`,
+  toTruck: (code: string, n: number, where?: string) => `Porta ${shortCode(code)} al camion: n. ${n}${where ? ` · ${where}` : ''}`,
   // Ufficio e Magazzino
   notRead: 'Da controllare: pedane non lette',
   toFix: 'Pedane da sistemare',
