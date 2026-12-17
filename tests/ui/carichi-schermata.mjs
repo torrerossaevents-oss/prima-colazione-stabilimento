@@ -127,7 +127,7 @@ assert.match(totals, /Mezzi\s*1\s*in uscita[\s\S]*Clienti\s*5\s*1 da assegnare[\
 const t1 = truck('Furgone PROVA 1');
 assert.deepEqual(await t1.locator('.stop-name').allInnerTexts(), ['Market Bianchi PROVA', 'Bar Rossi PROVA', 'Forno Verdi PROVA']);
 assert.deepEqual(await t1.locator('.truck-slot').evaluateAll(x => x.map(e => e.textContent)), ['3', '3', '2', '1', '1', '1', '', ''], 'dalla cabina: prima l’ultima consegna');
-assert.match(await t1.locator('.truck-count').innerText(), /^6 pedane su 8$/);
+assert.match(await t1.locator('.truck-count').innerText(), /^6 di 8 posti$/);
 const bar = t1.locator('.stop', { hasText: 'Bar Rossi PROVA' });
 assert.match(await bar.innerText(), /Pronto[\s\S]*Pronto · da passare a TeamSystem/);
 assert.deepEqual(await bar.locator('.button.primary').allInnerTexts(), ['Apri la scheda TeamSystem'], 'amministrazione: apre la scheda TeamSystem');
@@ -190,7 +190,7 @@ await page.locator('.loads-print summary').click();
 const printMenu = page.locator('.loads-print > div');
 await printMenu.getByRole('button', { name: /^Elenco per/ }).waitFor();
 const menu = await printMenu.innerText();
-assert.match(menu, /Schede di carico e Fogli del camion · \d+ fogli[\s\S]*Cartelli delle pedane · \d+ fogli A4[\s\S]*Riepilogo per la bolla · 6 clienti[\s\S]*Elenco per l’amministrazione · 1 foglio/);
+assert.match(menu, /Schede di carico e fogli dei mezzi · \d+ fogli[\s\S]*Cartelli delle pedane · \d+ fogli A4[\s\S]*Riepilogo per la bolla · 6 clienti[\s\S]*Elenco per l’amministrazione · 1 foglio/);
 // Il menu non è tagliato dal riquadro: l'ultima voce è proprio quella sotto il dito.
 assert.ok(await printMenu.getByRole('button', { name: /^Elenco per/ }).evaluate(b => { b.scrollIntoView({ block: 'center' }); const r = b.getBoundingClientRect(); return b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); }), 'menu di stampa intero');
 await shot('carichi-menu-stampa-1440');
@@ -344,22 +344,20 @@ await page.getByRole('dialog').waitFor();
 await page.getByRole('dialog').getByRole('button', { name: 'Indietro' }).click();
 log('stato del documento: in TeamSystem, emesso; «Registra la partenza» solo con il documento emesso');
 
-// 8. Scheda EPAL e «Cerca il lotto»: le colonne °C e NON CONFORME non ci sono senza dati.
+// 8. Schede EPAL e richiamo: le colonne °C e NON CONFORME non ci sono senza dati.
 await page.getByRole('tab', { name: 'EPAL dei clienti' }).click();
 await page.getByRole('heading', { name: 'EPAL dei clienti' }).waitFor();
 s = await stateOf();
 // Giro 2, punto 8: «consegniamo noi» parte solo con il carico (mezzo del piano), anche dall'API.
 await post({ type: 'order.dispatch', orderId: id('9102'), load: { pallets: 1, epalOut: 0, vehicleId: planOf('9102')?.vehicleId ?? van1 } });
-// P8: il richiamo non è più una scheda di Carichi: si apre dal tasto fisso «Cerca il lotto» in alto a destra.
-await page.locator('header.topbar').getByRole('button', { name: 'Cerca il lotto' }).click();
+await page.getByRole('tab', { name: 'Richiamo di un lotto' }).click();
 await page.getByRole('textbox', { name: 'Lotto', exact: true }).fill('261202');
 await page.getByRole('button', { name: 'Cerca', exact: true }).click();
 await page.locator('.recall-table', { hasText: 'Bar Rossi PROVA' }).waitFor();
 await printToPdf('stampa-richiamo', () => page.getByRole('button', { name: 'Stampa il richiamo' }).click(), text => { assert.match(text, /Bar Rossi PROVA \(9102\)/); assert.ok(!text.includes('°C'), 'carta: niente colonna °C senza temperature'); });
 assert.equal(await page.locator('.recall-table th', { hasText: '°C' }).count(), 0, 'nessuna colonna °C senza temperature');
-await typography('.recall-modal', 'richiamo 1440');
+await typography('.loads', 'richiamo 1440');
 await shot('carichi-richiamo-1440');
-await page.getByRole('dialog', { name: 'Cerca il lotto' }).getByRole('button', { name: 'Indietro' }).click();
 await page.getByRole('tab', { name: 'Carichi del giorno' }).click();
 log('schede EPAL e richiamo; colonne vuote del richiamo nascoste');
 
@@ -386,7 +384,7 @@ const full = truck('Furgone PROVA 1');
 await full.locator('.truck-over').waitFor();
 assert.equal(await full.locator('.truck-over .truck-slot.over').count(), 2, '10 pedane su 8 posti: 2 fuori');
 assert.equal(await full.locator('.truck-slot.over').first().evaluate(e => getComputedStyle(e).borderTopColor), 'rgb(214, 59, 59)', 'bordo rosso');
-assert.match(await full.locator('.truck-count').innerText(), /^10 pedane su 8 · 2 pedane non entrano: fermata 1$/);
+assert.match(await full.locator('.truck-count').innerText(), /^10 di 8 posti · 2 pedane fuori: non ci stanno$/);
 assert.match(await full.locator('.stop', { hasText: 'Market Bianchi PROVA' }).innerText(), /Troppo pieno: 2 pedane fuori/);
 await shot('carichi-troppo-pieno-1440');
 const moving = full.locator('.stop', { hasText: 'Bar Rossi PROVA' });

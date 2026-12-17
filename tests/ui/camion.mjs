@@ -29,6 +29,8 @@ const post = async action => { action = await withSheet(base, action);
 };
 const stateOf = async () => (await api()).state;
 assert.equal((await api()).version, 0, 'l’archivio di prova deve partire vuoto');
+// Revisione #89 (M8): numeri sul camion, sponda e Foglio del camion solo a pedane accese (spento = f585c06).
+await post({ type: 'pallet.config', on: true });
 const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 
 // Dati PROVA: un articolo da 54 cartoni a pedana (9 × 6), 2 mezzi, 22 clienti.
