@@ -9,7 +9,8 @@
  * - Carichi sul PC (Chromium 1280): nei numeri del camion le ultime 4 cifre (n. 1 = 0003, n. 2 = 0001, n. 3 = 0002),
  *   «…0001 letta» per chi legge lo schermo; tasto «Stampa per il reparto» con accanto «Dopo: Porta i fogli in reparto».
  * - Stampa: Fogli di carico in ordine di carico (Rossi, poi Bianchi), poi il Foglio del camion con gli stessi numeri e
- *   le stesse 4 cifre dello schermo; PDF A4 salvato nella cartella delle foto.
+ *   le stesse 4 cifre dello schermo; il Code128 di ogni Foglio di carico letto in stampa; PDF A4 salvato.
+ * - Fermate scambiate dopo il carico: nessuna pedana letta sul disegno e avviso «Piano cambiato dopo il carico».
  * Uso: node tests/ui/stampa-reparto.mjs http://127.0.0.1:5252 [cartella delle foto, fuori dal repository]
  */
 import { createRequire } from 'node:module';
@@ -173,9 +174,37 @@ if (pickWord) console.log(`! nel Foglio di carico (pick-sheet.tsx, non di P10b) 
 log('stampa per il reparto: ' + order.join(' → '));
 
 await page.setViewportSize({ width: 794, height: 1123 }); await page.emulateMedia({ media: 'print' });
+// Collaudo P10b, difetto 3: ogni Foglio di carico della stampa ha il codice del foglio in Code128 (pick-sheet di P6), letto
+// davvero dall'immagine della pagina in stampa con leggi-codice (strumenti della squadra, fuori dal repository).
+{
+  const { leggiImmagine } = await import('file:///C:/Users/Utente/Squadra/strumenti/magazzino/leggi-codice.mjs');
+  const pages = print.locator('.cell-page'); const read = [];
+  for (let i = 0; i < await pages.count(); i++) read.push(...(await leggiImmagine(await pages.nth(i).screenshot())).filter(c => /128/.test(c.formato)).map(c => c.testo));
+  const want = [await sheetOf(rossi), await sheetOf(bianchi)];
+  for (const code of want) assert.ok(read.includes(code), `Code128 del Foglio di carico ${code} letto in stampa (letti: ${read.join(', ') || 'nessuno'})`);
+  log(`Code128 dei Fogli di carico letti in stampa: ${want.join(', ')}`);
+}
 await page.pdf({ path: `${out}/stampa-per-il-reparto.pdf`, preferCSSPageSize: true, printBackground: false });
 await page.emulateMedia({ media: 'screen' });
 log('PDF A4 «Stampa per il reparto» salvato');
+
+// 5. Collaudo P10b, difetto 1: le fermate si scambiano DOPO il carico. Niente pedane lette su numeri che non sono i loro
+// (prima: …0003 al n. 4 mentre è al n. 1) e avviso rosso in Carichi con le pedane già sul camion.
+{
+  const w = await api();
+  const van = w.state.vehicles.find(v => v.name === 'Furgone PROVA 1').id;
+  const res = await fetch(base + '/api/workspace', { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ action: { type: 'load.plan', day: today, entries: [{ orderId: bianchi, vehicleId: van, stop: 2 }, { orderId: rossi, vehicleId: van, stop: 1 }] }, expectedVersion: w.version, requestId: crypto.randomUUID() }) });
+  assert.equal(res.status, 200, await res.text());
+  await page.reload(); await page.getByRole('heading', { level: 1, name: 'Carichi' }).waitFor(); await truck.waitFor();
+  const warn = truck.getByTestId('camion-piano-cambiato');
+  await warn.waitFor();
+  assert.match(await warn.innerText(), /^Piano cambiato dopo il carico: …0003, …0001, …0002 sono già sul camion e i numeri non sono più sicuri\. Controlla il camion con il magazziniere\.$/);
+  const after = await truck.locator('.truck-slots .truck-slot').evaluateAll(x => x.map(e => e.dataset.read ?? ''));
+  assert.deepEqual([...new Set(after)], [''], 'nessuna pedana letta disegnata dopo il cambio: ' + JSON.stringify(after));
+  assert.equal(VIETATE.test(await truck.innerText()), false, 'nessuna parola vietata');
+  await truck.screenshot({ path: `${out}/carichi-piano-cambiato.png` });
+  log('fermate scambiate dopo il carico: nessun numero sbagliato, avviso «Piano cambiato dopo il carico: … Controlla il camion con il magazziniere.»');
+}
 
 assert.deepEqual(errors, [], errors.join('\n'));
 await browser.close();
