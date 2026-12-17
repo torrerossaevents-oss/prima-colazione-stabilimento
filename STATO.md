@@ -1025,6 +1025,7 @@ Stesso ramo `ufficio/flusso-A-conferma`, sopra F1; non pubblicato. `tsMancanze` 
 ## Flusso completo, pezzo F3: pagina «Conferma del carico» (14/12/2026)
 Ramo `ufficio/flusso-B` (da `ufficio/flusso-A-conferma` con il foglio F2 unito); non pubblicato. Dettagli in `docs/CARICHI.md`, «Pagina Conferma del carico».
 - **Fatto:** la finestra del pronto diventa «Conferma del carico – Uscita n» con le righe R1… del foglio, lotto diverso, «Parte al prossimo giro», «Non si legge», cartoni in più con «cliente d'accordo», cartone rotto con la domanda e lo scarto compilato, codice del foglio con «Ristampa», «Correggi la conferma». La bozza diventa l'azione in `lib/load-confirm.ts` (puro). Il laboratorio non vede i campi dell'amministrazione.
+- **Revisione del reparto (PR #76, 17/12):** resto chiuso con un cartone rotto «da decidere» rifiutato; «Annulla pronto» riporta l'ordine a prima della conferma e «Correggi la conferma» non chiede la ristampa per i propri cambi; «Lotto preso diverso» come su main finché il foglio non è confermato. Prove: `tests/revisione-reparto-g1.test.ts`; dettagli in `docs/CARICHI.md`.
 - **Stato salvato e dominio:** invariati (usa i campi di F1).
 - **Prove:** `tests/load-confirm-draft.test.ts` (13 casi, prova a caso da 400 bozze con seme 20261214); a video `tests/ui/conferma-carico.mjs` su archivio vuoto, a 1440 e 390×844.
 

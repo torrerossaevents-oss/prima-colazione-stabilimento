@@ -14,7 +14,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { autoPalletMulti, LOADS_TOO_MANY_TEXT, palletsMismatch, SWAP_CONFIRMED_TEXT, type Action, type LoadConfirm, type LoadPallet, type State } from '../lib/domain.ts';
+import { autoPalletMulti, LOADS_TOO_MANY_TEXT, orderSheetCode, palletsMismatch, SWAP_CONFIRMED_TEXT, type Action, type LoadConfirm, type LoadPallet, type State } from '../lib/domain.ts';
 import { palletSums, swapInPallets } from '../lib/pallet-swap.ts';
 import { archiveNeeds } from '../lib/archive.ts';
 import { act, base, check, dispatch, lastOrder, lotId, newOrder, NOW, order, prepare, rejects, send, TODAY, vehicleId } from './helpers/carichi-prova.ts';
@@ -181,9 +181,12 @@ test('caso 6: swapLot con il carico confermato = rifiutato «Correggi la conferm
   assert.ok(order(s, a).prepared!.confirm);
   rejects(() => SWAP(s, a, '261204', '261205', 10), SWAP_CONFIRMED_TEXT);
   assert.equal(SWAP_CONFIRMED_TEXT, 'Il carico è già confermato: per cambiare un lotto annulla il pronto e rifai la conferma (Correggi la conferma).');
-  // Anche il pronto semplice («Tutto come da foglio») è una conferma.
+  // Revisione del reparto 17/12 (difetto 3, prova in revisione-reparto-g1.test.ts): il pronto semplice senza codice del foglio e
+  // uguale al foglio si corregge ancora con «Lotto preso diverso»; con il codice del foglio è una conferma e si rifiuta.
   let t = base(); t = newOrder(t, '8101', [['261204', 20]]); const b = lastOrder(t); t = prepare(t, b);
-  rejects(() => SWAP(t, b, '261204', '261205', 5), SWAP_CONFIRMED_TEXT);
+  assert.doesNotThrow(() => SWAP(t, b, '261204', '261205', 5));
+  let u = base(); u = newOrder(u, '8101', [['261204', 20]]); const c = lastOrder(u); u = P(u, c, { sheet: orderSheetCode(order(u, c)) });
+  rejects(() => SWAP(u, c, '261204', '261205', 5), SWAP_CONFIRMED_TEXT);
 });
 
 test('caso 9: correzione della partenza (+5 di 261204) su un’uscita con pedane = salvata, pedane da aggiornare', () => {
