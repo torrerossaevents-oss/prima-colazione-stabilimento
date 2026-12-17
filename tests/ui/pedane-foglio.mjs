@@ -74,6 +74,8 @@ st.pallets = [
 ];
 await page.evaluate(([k, v]) => localStorage.setItem(k, JSON.stringify(v)), [KEY, st]);
 await page.goto(base + '/#inventory'); await page.reload();
+// Correzione 1, D12: in Magazzino le pedane stanno in una riga chiusa; «Apri pedane» mostra elenchi e coda.
+await page.locator('details.pedane-dettagli').waitFor(); await page.locator('details.pedane-dettagli').evaluate(d => { d.open = true; });
 const coda = page.locator('section.pedane-coda');
 await coda.getByRole('heading', { name: 'Fogli pedana da stampare (2)' }).waitFor();
 assert.deepEqual(await coda.locator('tbody tr').evaluateAll(rows => rows.map(r => r.getAttribute('data-code'))), [A, C]);

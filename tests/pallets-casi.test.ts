@@ -543,3 +543,17 @@ test('correzione 1, D1: «Annulla l’ultima» dopo Sposta cartoni, «tolta dal 
   tocco(g, { type: 'pallet.revive', code: N2 }); assert.equal(get(g.s, N2).s, 'n');
   assert.equal(lotti(g.s), lotto, 'mai Lot.quantity');
 });
+
+test('correzione 1, D13: Pedane da sistemare = una riga per lotto, in cartoni, con l’articolo se due articoli hanno lo stesso codice', () => {
+  const g = giornata();
+  // Stesso lotto 261201 di Cornetto in una seconda ubicazione, e 261201 anche per Treccia (il codice è il giorno).
+  g.s = act(g.s, { type: 'lot.receive', lot: { productId: g.s.products[0].id, code: '261201', expiry: '2027-12-01', area: 'Banchina PROVA', quantity: 20 } } as Action);
+  g.s = act(g.s, { type: 'lot.receive', lot: { productId: g.s.products[1].id, code: '261201', expiry: '2027-12-01', area: 'Cella PROVA', quantity: 60 } } as Action);
+  const LT = g.s.lots.at(-1)!.id;
+  conPedane(g, [P(A, [[g.L1, 54]], 'LA03'), P(B, [[LT, 54]], 'LB01')]);
+  const righe = palletIssues(g.s, TODAY).filter(i => i.kind === 'conto').map(i => i.text);
+  const cornetto = righe.filter(t => /261201 Cornetto PROVA/.test(t));
+  assert.equal(cornetto.length, 1, 'una riga sola per il lotto di Cornetto');
+  assert.match(cornetto[0], /166 cartoni senza pedana/, '200 + 20 in giacenza, 54 sulla pedana');
+  assert.ok(righe.some(t => /261201 Treccia PROVA: 6 cartoni senza pedana/.test(t)));
+});

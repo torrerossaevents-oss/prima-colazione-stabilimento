@@ -28,9 +28,13 @@
 .vivo-foot { font-size: 14px; color: #000; }
 .vivo-foot[data-late="true"] { background: #fff7ed; border: 2px solid #c2410c; border-radius: 8px; padding: 6px 10px; }
 .vivo .button { min-height: 44px; }
+.vivo-reads-m { display: none; }
+.vivo-read-m { padding: 8px 10px; border-top: 1px solid #e5e5e5; font-size: 15px; display: grid; gap: 2px; overflow-wrap: anywhere; }
+.vivo-read-m[data-esito="att"] { background: #fff7ed; }
+.vivo-read-m[data-esito="fermo"] { background: #fef2f2; }
+.vivo-reads-m summary { min-height: 44px; display: flex; align-items: center; font-weight: 700; cursor: pointer; }
 @media (max-width: 639px) {
-  .vivo-reads thead { display: none; }
-  .vivo-reads tr { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; padding: 6px 0; border-top: 1px solid #e5e5e5; }
-  .vivo-reads td { border: 0; padding: 0; }
+  .vivo-reads { display: none; }
+  .vivo-reads-m { display: block; }
   .vivo-places { grid-template-columns: 1fr; }
 }

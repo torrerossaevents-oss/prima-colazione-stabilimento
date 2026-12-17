@@ -6,7 +6,8 @@
  * Le scritte vengono da lib/pallets-issues.ts (SISTEMA) e lib/pedane-parole.ts. Prove: tests/pallets-issues.test.ts e
  * tests/ui/pedane-sistemare.mjs (a video e in stampa).
  */
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
+import type { Action } from '../lib/domain';
 import { palletsOn } from '../lib/pallets';
 import { SISTEMA, palletIssues, shiftSummary, splitIssues, type Issue, type IssueKind } from '../lib/pallets-issues';
 import type { State } from '../lib/domain';
@@ -19,16 +20,32 @@ const PRINT_CLASS = 'pedane-stampa-riepilogo';
 const PRINT_CSS = `.pedane-riepilogo .station-facts{grid-template-columns:repeat(4,minmax(0,1fr))}@media screen and (max-width:760px){.pedane-riepilogo .station-facts{grid-template-columns:repeat(2,minmax(0,1fr))}}.pedane-riepilogo .solo-stampa{display:none}@media print{body.${PRINT_CLASS} .pedane-riepilogo .solo-stampa{display:block}body.${PRINT_CLASS} *{visibility:hidden!important}body.${PRINT_CLASS} .pedane-riepilogo,body.${PRINT_CLASS} .pedane-riepilogo *{visibility:visible!important}body.${PRINT_CLASS} .pedane-riepilogo{position:absolute;left:0;top:0;width:100%;border:0;box-shadow:none}body.${PRINT_CLASS} .pedane-riepilogo .no-print{display:none!important}}`;
 const tone: Record<IssueKind, string> = { fermo: 'red', mista: 'amber', conferma: 'blue', conto: 'amber', cercare: 'amber', foglio: 'gray', blocchetto: 'gray', errore: 'red' };
 
-function IssueList({ items, testId }: { items: Issue[]; testId: string }) {
+type OnAction = (action: Action, ok: string) => Promise<unknown> | unknown;
+/**
+ * Correzione 1, D1: i rimedi che l'ufficio fa da qui. «Da cercare»: chiudi con un motivo (pallet.close, caso 14).
+ * «Da confermare»: OK (pallet.confirm). Solo con il permesso (amministrazione) e mai senza motivo.
+ */
+function IssueFix({ issue, onAction, disabled }: { issue: Issue; onAction: OnAction; disabled?: boolean }) {
+  const [why, setWhy] = useState('');
+  if (!/^P\d{10}$/.test(issue.code)) return null;
+  if (issue.kind === 'conferma') return <span><button type="button" className="button secondary small" disabled={disabled} onClick={() => void onAction({ type: 'pallet.confirm', code: issue.code } as unknown as Action, SISTEMA.okSaved(issue.code))}>{SISTEMA.ok}</button></span>;
+  if (issue.kind !== 'cercare') return null;
+  return <span style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+    <input className="input" aria-label={`${SISTEMA.closeWhy} ${issue.code}`} placeholder={SISTEMA.closeWhy} value={why} maxLength={200} onChange={e => setWhy(e.target.value)} style={{ minHeight: 40, flex: '1 1 220px' }}/>
+    <button type="button" className="button secondary small" disabled={disabled || why.trim().length < 3} onClick={() => void onAction({ type: 'pallet.close', code: issue.code, why: why.trim() } as unknown as Action, SISTEMA.closeSaved(issue.code))}>{SISTEMA.closeButton}</button>
+  </span>;
+}
+function IssueList({ items, testId, onAction, disabled }: { items: Issue[]; testId: string; onAction?: OnAction; disabled?: boolean }) {
   return <ul className="pedane-avvisi" data-testid={testId} style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: 10 }}>
     {items.map((i, k) => <li key={`${i.kind}-${i.code}-${k}`} data-kind={i.kind} data-code={i.code} style={{ display: 'grid', gap: 4, paddingBottom: 10, borderBottom: '1px solid var(--line, #e5e5e5)' }}>
       <span><span className={'chip ' + (tone[i.kind as IssueKind] ?? 'gray')}>{SISTEMA.kind[i.kind as IssueKind] ?? i.kind}</span> <b>{i.text}</b></span>
       {i.remedy && <span className="form-help">{SISTEMA.remedy} {i.remedy}</span>}
+      {onAction && <IssueFix issue={i} onAction={onAction} disabled={disabled}/>}
     </li>)}
   </ul>;
 }
 
-export default function PedaneSistemare({ state, today }: { state: State; today: string }) {
+export default function PedaneSistemare({ state, today, onAction, disabled }: { state: State; today: string; onAction?: OnAction; disabled?: boolean }) {
   useEffect(() => {
     const off = () => document.body.classList.remove(PRINT_CLASS);
     window.addEventListener('afterprint', off);
@@ -43,7 +60,7 @@ export default function PedaneSistemare({ state, today }: { state: State; today:
     <style>{PRINT_CSS}</style>
     <section className="panel pedane-sistemare" style={{ margin: '0 0 16px' }} aria-labelledby="pedane-sistemare-title">
       <div className="panel-head"><h2 id="pedane-sistemare-title">{SISTEMA.title}</h2><span className={'chip ' + (toFix.length ? 'amber' : 'green')}>{toFix.length}</span></div>
-      <div className="panel-body">{toFix.length ? <IssueList items={toFix} testId="pedane-da-sistemare"/> : <p className="form-help">{SISTEMA.none}</p>}</div>
+      <div className="panel-body">{toFix.length ? <IssueList items={toFix} testId="pedane-da-sistemare" onAction={onAction} disabled={disabled}/> : <p className="form-help">{SISTEMA.none}</p>}</div>
     </section>
     <section className="panel pedane-miste" style={{ margin: '0 0 16px' }} aria-labelledby="pedane-miste-title">
       <div className="panel-head"><h2 id="pedane-miste-title">{SISTEMA.mixedTitle}</h2><span className={'chip ' + (mixed.length ? 'amber' : 'green')}>{mixed.length}</span></div>

@@ -161,6 +161,7 @@ export const PEDANE = {
   cellOffHelp: 'Il gestionale lavora come prima. Le accende l’amministrazione in Configurazione.',
   cellWaiting: 'La lettura con la pistola arriva con il prossimo aggiornamento.',
   palletsTitle: 'Pedane',
+  openPallets: 'Apri pedane',
   inCell: 'in cella',
   noPlace: 'senza posto',
   outgoing: 'in uscita',

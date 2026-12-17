@@ -49,6 +49,8 @@ st.pallets = [
 const save = s => page.evaluate(([k, v]) => localStorage.setItem(k, JSON.stringify(v)), [KEY, s]);
 await save(st);
 await page.goto(base + '/#inventory'); await page.reload();
+// Correzione 1, D12: in Magazzino le pedane stanno in una riga chiusa; «Apri pedane» mostra elenchi e coda.
+await page.locator('details.pedane-dettagli').waitFor(); await page.locator('details.pedane-dettagli').evaluate(d => { d.open = true; });
 
 const fix = page.locator('section.pedane-sistemare');
 const mix = page.locator('section.pedane-miste');
@@ -100,7 +102,7 @@ get(A).r = [[L1, 30]];
 Object.assign(get(blanks[0].c), { s: 'n', r: [[LY, 24]], d: '2026-12-15' });
 now.lots.find(l => l.id === LB).blocked = 0;
 await save(now);
-await page.reload();
+await page.reload(); await page.locator('details.pedane-dettagli').evaluate(d => { d.open = true; });
 await fix.getByRole('heading', { name: SISTEMA.title }).waitFor();
 await fix.getByText(SISTEMA.none).waitFor();
 await mix.getByText(SISTEMA.noneMixed).waitFor();
@@ -110,7 +112,7 @@ log('rimedi fatti: gli avvisi spariscono da soli, niente da sistemare');
 
 // 390 px: niente scorrimento orizzontale.
 await page.setViewportSize({ width: 390, height: 844 });
-await page.reload();
+await page.reload(); await page.locator('details.pedane-dettagli').evaluate(d => { d.open = true; });
 await fix.getByRole('heading', { name: SISTEMA.title }).waitFor();
 const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 assert.ok(wide <= 1, `scorrimento orizzontale di ${wide} px`);

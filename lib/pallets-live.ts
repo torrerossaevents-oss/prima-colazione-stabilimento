@@ -31,6 +31,10 @@ export const VIVO = {
   reads: 'Letture di oggi',
   noReads: 'Nessuna lettura oggi',
   done: (what: string) => `fatto: ${what}`,
+  /** Correzione 1, D10: una riga FERMO già risolta lo dice, così non contraddice «FERMO in corso (0)». */
+  solved: 'risolto',
+  /** Correzione 1, D11: sul telefono le letture giuste stanno insieme, chiuse. */
+  okGroup: (n: number) => `Giuste: ${n}`,
   byPlace: 'Pedane in cella per posto',
   noPallets: 'Nessuna pedana in cella',
   noPlace: 'Senza posto',
