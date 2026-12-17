@@ -192,7 +192,7 @@ test('R6: il codice del foglio vecchio spegne il salvataggio (ristampa); quello 
 test('«Correggi la conferma»: la bozza nuova parte dalle righe della conferma annullata', () => {
   const { s, a } = scene(); const id4 = lotId(s, '261204'); const id5 = lotId(s, '261205');
   const s1 = run(s, { type: 'order.prepare', orderId: a, lines: [{ lotId: id4, quantity: 25, reason: 'mancano' }, { lotId: id5, quantity: 20 }], sheet: orderSheetCode(order(s, a)) });
-  const seed = seedDraft(order(s1, a).prepared!);
+  const seed = seedDraft(order(s1, a).prepared!, s1);
   assert.deepEqual(seed.rows, { [id4]: { q: '25', reason: 'mancano', note: '' }, [id5]: { q: '20', reason: '', note: '' } });
   assert.equal(seed.sheet, orderSheetCode(order(s, a)));
   const s2 = run(s1, { type: 'order.unprepare', orderId: a, reason: 'Correzione della conferma del carico' });

@@ -846,7 +846,7 @@ export default function StabilimentoApp() {
             case 'unprepare': {
                 // «Correggi la conferma» (F3): si annulla il pronto e si riapre la conferma con le righe di quella annullata.
                 const order = state.orders.find(o => o.id === id);
-                const seed = modal.mode === 'correzione' && order?.prepared ? seedDraft(order.prepared) : undefined;
+                const seed = modal.mode === 'correzione' && order?.prepared ? seedDraft(order.prepared, state) : undefined;
                 const ok = await act({ type: 'order.unprepare', orderId: id, reason: str('reason') }, seed ? 'Pronto annullato: correggi la conferma' : 'Pronto annullato');
                 if (ok && seed) { open('prepare', id); setConfirmDraft(seed); setPrepareDiff(true); }
                 return;

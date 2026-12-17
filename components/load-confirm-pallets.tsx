@@ -10,7 +10,7 @@
  */
 import { Layers3, Plus, RotateCcw, X } from 'lucide-react';
 import { LOAD_PALLET_KIND_NAMES, LOAD_PALLET_KINDS, type Lot, type Product } from '../lib/domain';
-import { palletsDraftOf, type BuiltLoad, type LoadDraft, type LoadPalletDraft } from '../lib/load-confirm';
+import { type BuiltLoad, type LoadDraft, type LoadPalletDraft } from '../lib/load-confirm';
 
 const n = (v: number) => new Intl.NumberFormat('it-IT').format(v);
 
@@ -26,6 +26,11 @@ type Props = {
 export function LoadPallets({ built, draft, setLoad, lot, product }: Props) {
   const lotText = (lotId: string) => { const l = lot(lotId); const p = product(l?.productId ?? ''); return `${p?.code ?? 'articolo'} lotto ${l?.code ?? '—'}`; };
   const unit = (lotId: string) => product(lot(lotId)?.productId ?? '')?.unit ?? '';
+  // Articoli in confezioni (caso 5 del ricontrollo, 17/12/2026): il campo è in cartoni come il foglio della pedana, con
+  // i pezzi per cartone scritti accanto; con 1 per cartone tutto come prima. Conversione in lib/load-confirm.ts.
+  const per = (lotId: string) => { const k = product(lot(lotId)?.productId ?? '')?.unitsPerBox; return typeof k === 'number' && k > 1 ? k : 1; };
+  const qtyText = (lotId: string, q: number) => { const k = per(lotId); const u = unit(lotId);
+    return k > 1 ? `${n(Math.ceil(q / k))} ${Math.ceil(q / k) === 1 ? 'cartone' : 'cartoni'} (${n(q)} ${u})` : `${n(q)}${u && u !== 'CRT' ? ` ${u}` : ''}`; };
   if (!built) return <section className="lcp-confirm" aria-labelledby="lcp-title">
     <h3 id="lcp-title" className="lcp-title"><Layers3 size={18}/>Pedane e mezzo</h3>
     <p className="form-help">Le pedane si controllano quando le righe sopra sono a posto.</p>
@@ -45,9 +50,9 @@ export function LoadPallets({ built, draft, setLoad, lot, product }: Props) {
     {!manual ? <>
       <ol className="lcp-list">{built.pallets.map((p, i) => <li key={i}>
         <span className="confirm-r">P{i + 1}</span>
-        <span>{LOAD_PALLET_KIND_NAMES[p.k]} · {p.r.map(([id, q]) => `${lotText(id)} × ${n(q)}${unit(id) && unit(id) !== 'CRT' ? ` ${unit(id)}` : ''}`).join(', ')}</span>
+        <span>{LOAD_PALLET_KIND_NAMES[p.k]} · {p.r.map(([id, q]) => `${lotText(id)} × ${qtyText(id, q)}`).join(', ')}</span>
       </li>)}</ol>
-      <div className="confirm-actions"><button type="button" className="button secondary small" onClick={() => setPallets(palletsDraftOf(built.pallets))}><Layers3 size={16}/>Pedane diverse dal foglio</button></div>
+      <div className="confirm-actions"><button type="button" className="button secondary small" onClick={() => setPallets(built.boxDraft)}><Layers3 size={16}/>Pedane diverse dal foglio</button></div>
     </> : <>
       <div className="lcp-pallets">{manual.map((p, i) => <fieldset key={i} className="lcp-pallet">
         <legend><span className="confirm-r">P{i + 1}</span></legend>
@@ -59,7 +64,7 @@ export function LoadPallets({ built, draft, setLoad, lot, product }: Props) {
             <option value="">Scegli il lotto</option>
             {lotIds.map(id => <option key={id} value={id}>{lotText(id)}</option>)}
           </select></label>
-          <label className="field"><span>Cartoni</span><input name={`plq-${i}-${j}`} type="number" inputMode="numeric" min="1" step="1" value={row.q} onChange={e => edit(i, x => { x.r[j].q = e.target.value; return x; })}/></label>
+          <label className="field"><span>{per(row.lotId) > 1 ? <>Cartoni <span className="lcp-per">da {n(per(row.lotId))} {unit(row.lotId)}</span></> : 'Cartoni'}</span><input name={`plq-${i}-${j}`} type="number" inputMode="numeric" min="1" step="1" value={row.q} onChange={e => edit(i, x => { x.r[j].q = e.target.value; return x; })}/></label>
           <button type="button" className="icon-button" aria-label={`Togli la riga ${j + 1} da P${i + 1}`} onClick={() => edit(i, x => ({ ...x, r: x.r.filter((_, h) => h !== j) }))}><X size={17}/></button>
         </div>)}
         <div className="confirm-actions">
@@ -73,7 +78,7 @@ export function LoadPallets({ built, draft, setLoad, lot, product }: Props) {
       </div>
       <div className="lcp-sums" aria-live="polite">
         <p>Somme per lotto, pedane su quello che parte:</p>
-        <ul>{built.sums.map(x => <li key={x.lotId} className={x.got !== x.want ? 'off' : ''}>{lotText(x.lotId)}: {n(x.got)} su {n(x.want)} {unit(x.lotId)}{x.got < x.want ? `, mancano ${n(x.want - x.got)}` : x.got > x.want ? `, ${n(x.got - x.want)} in più` : ''}</li>)}</ul>
+        <ul>{built.sums.map(x => <li key={x.lotId} className={x.got !== x.want ? 'off' : ''}>{lotText(x.lotId)}: {n(x.got)} su {n(x.want)} {x.per ? `cartoni (${n(x.wantUnits ?? 0)} ${unit(x.lotId)})` : unit(x.lotId)}{x.got < x.want ? `, mancano ${n(x.want - x.got)}` : x.got > x.want ? `, ${n(x.got - x.want)} in più` : ''}</li>)}</ul>
       </div>
     </>}
     <div className="lcp-fields">
