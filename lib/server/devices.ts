@@ -118,6 +118,9 @@ function bridgeFields(body: Record<string, unknown>) {
   };
 }
 
+/** Minimum gap between two stored heartbeats of one device: 1 s if session or cartons changed, otherwise 5 s. */
+export const HEARTBEAT_CHANGED_GAP_MS = 1_000;
+export const HEARTBEAT_SAME_GAP_MS = 5_000;
 export async function recordHeartbeat(db: D1Database, deviceId: string, body: Record<string, unknown>) {
   const plc = (body.plc && typeof body.plc === 'object' ? body.plc : {}) as Record<string, unknown>;
   const session = (body.session && typeof body.session === 'object' ? body.session : null) as Record<string, unknown> | null;
@@ -143,8 +146,11 @@ export async function recordHeartbeat(db: D1Database, deviceId: string, body: Re
   const hookedAt = id === null ? null : (beforeId === id ? when(previous?.hookedAt) : null) ?? nowIso;
   const cartonsChangedAt = (previous && beforeId === id && beforeCartons === cartons ? when(previous.cartonsChangedAt) : null) ?? nowIso;
   const saved = { ...status, hookedAt, cartonsChangedAt };
-  // At most one stored heartbeat every 5 s per device: a flood costs one cheap conditional write.
-  const minPrevious = new Date(now.getTime() - 5_000).toISOString();
+  // At most one stored heartbeat every 5 s per device: a flood costs one cheap conditional write. When the followed
+  // session or the cartons differ from the saved row, every 1 s (A1/A2, 17/12: the first carton after a pause reaches the
+  // Linea page sooner); same conditional write, no query more.
+  const changed = id !== beforeId || cartons !== beforeCartons;
+  const minPrevious = new Date(now.getTime() - (changed ? HEARTBEAT_CHANGED_GAP_MS : HEARTBEAT_SAME_GAP_MS)).toISOString();
   const result = await db.prepare('INSERT INTO device_status (device_id, last_seen_at, payload) VALUES (?, ?, ?) ON CONFLICT (device_id) DO UPDATE SET last_seen_at = excluded.last_seen_at, payload = excluded.payload WHERE device_status.last_seen_at <= ?').bind(deviceId, nowIso, JSON.stringify(saved), minPrevious).run();
   return { ...saved, stored: result.meta.changes === 1 };
 }
