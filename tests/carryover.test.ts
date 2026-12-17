@@ -415,7 +415,14 @@ test('prova a caso (seme 20261214, 300 casi): quantità e importi si conservano,
             const out = (o.carriedOut ?? []).filter(x => x.productId === pid(s, p)).reduce((t, x) => t + x.quantity, 0);
             assert.equal(totalOf(s, o, pid(s, p)) + out, asked, `ordine nuovo ${p}: richiesto + preso = righe + da produrre + riportato`);
           }
-          assert.deepEqual((o.carried ?? []).map(x => [x.carryId, x.quantity, x.times, x.price]), taken.map(x => [x.id, x.quantity, x.times, x.price]));
+          // Revisione del reparto 17/12 (punto 3): con «riporta il resto» la parte riportata che esce di nuovo lascia
+          // order.carried (dalla coda, per articolo): in order.carried resta al massimo la quantità rimasta nell'ordine.
+          const kept = taken.map(x => ({ ...x }));
+          for (const p of ['X01', 'Y02']) {
+            let excess = kept.filter(x => x.productId === pid(s, p)).reduce((t, x) => t + x.quantity, 0) - totalOf(s, o, pid(s, p));
+            for (const x of [...kept].reverse()) { if (excess <= 0) break; if (x.productId !== pid(s, p)) continue; const q = Math.min(x.quantity, excess); x.quantity -= q; excess -= q; }
+          }
+          assert.deepEqual((o.carried ?? []).map(x => [x.carryId, x.quantity, x.times, x.price]), kept.filter(x => x.quantity > 0).map(x => [x.id, x.quantity, x.times, x.price]));
           const left = new Set(s.carryovers?.map(x => x.id)); for (const t of [...take, ...cancel.map(x => x.id)]) assert.equal(left.has(t), false);
           for (const k of keep) assert.equal(left.has(k), true);
         } else if (kind === 1) {
@@ -450,6 +457,8 @@ test('prova a caso (seme 20261214, 300 casi): quantità e importi si conservano,
       }
       validateState(s);
       for (const x of s.carryovers ?? []) assert.ok(x.quantity >= 1);
+      // Revisione del reparto 17/12 (punto 3): in un ordine aperto i riporti entrati non superano mai la sua merce.
+      for (const o of s.orders.filter(x => x.status === 'reserved' || x.status === 'prepared')) for (const p of ['X01', 'Y02']) assert.ok((o.carried ?? []).filter(x => x.productId === pid(s, p)).reduce((t, x) => t + x.quantity, 0) <= totalOf(s, o, pid(s, p)), 'riportato non oltre la merce dell’ordine');
       assert.equal(new Set((s.carryovers ?? []).map(x => x.id)).size, (s.carryovers ?? []).length);
       for (const o of s.orders) for (const p of ['X01', 'Y02']) assert.equal(linePrices(o, s).filter(r => r.productId === pid(s, p)).reduce((t, r) => t + r.quantity, 0), totalOf(s, o, pid(s, p)));
       for (const o of s.orders.filter(x => x.status !== 'cancelled' && x.status !== 'dispatched')) for (const d of bollaDrafts(s, [o.id], '2026-12-14')) assert.doesNotMatch(JSON.stringify(d), ON_DOCUMENT);
