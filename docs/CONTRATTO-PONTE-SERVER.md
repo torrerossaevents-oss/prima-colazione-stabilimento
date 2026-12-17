@@ -55,11 +55,13 @@ Senza il collegamento all'archivio (`DB` non configurato: un errore di pubblicaz
 
 ### Calcolati dal server (anche con il ponte 1.4.6)
 
-Il server li calcola leggendo la riga salvata prima: una lettura D1 in più per heartbeat, nessuna migrazione. Un heartbeat che il server non salva (regola dei 5 s) non cambia niente.
+Il server li calcola leggendo la riga salvata prima: una lettura D1 in più per heartbeat, nessuna migrazione. Un heartbeat che il server non salva (regola qui sotto) non cambia niente.
+
+**Quando un heartbeat si salva (A2, 17/12/2026).** Al massimo uno ogni 5 s per dispositivo; se `session.id` o `session.cartons` sono diversi da quelli della riga salvata, già dopo 1 s. È la stessa scrittura condizionata di prima (cambia solo l'ora minima), senza letture in più. Un heartbeat con un cambio non salvato perché arrivato entro 1 s non va perso: il successivo è ancora diverso dalla riga salvata e si salva dopo 1 s. Gli intervalli sono anche nella lettura (`GET`) e nella risposta al heartbeat: `heartbeatGapMs: { changed: 1000, same: 5000 }`; il ponte 1.4.6 li ignora. Li usa lo strumento degli intervalli del ponte (`IMPOSTA-INTERVALLI.cmd`, punto B, PR in bozza con il pacchetto 1.4.8) per sapere se un `heartbeatMs` sotto 5000 ha senso. Due frasi dei documenti nel pacchetto del ponte restano vecchie fino al prossimo pacchetto (la PR dello strumento le aggiorna): in `docs/CONTRATTO-PONTE.md` «`intervals.heartbeatMs` = 6000 (non 5000: il server conserva al massimo un heartbeat ogni 5 secondi)» (con A2 un heartbeat con un cambio si salva dopo 1 s; 6000 resta il valore della linea finché non si cambia con Teo) e in `docs/ETICHETTE-ZEBRA.md` «Il riquadro sulla Linea si aggiorna ogni 3 s» (con il ponte agganciato ogni 2 s, A1).
 
 | Campo | Tipo | Significato |
 | --- | --- | --- |
-| `hookedAt` | ora del server, oppure `null` | Ora del primo heartbeat salvato con l'attuale `session.id`: da quando il ponte è agganciato a quella lavorazione. Arriva con quel heartbeat, quindi fino a un intervallo di heartbeat dopo l'aggancio vero (6 s con la configurazione della linea; il server ne salva al massimo uno ogni 5 s). `null` se `session` è `null`. Riparte quando cambia la lavorazione. Al primo heartbeat dopo la pubblicazione vale l'ora di quel heartbeat, anche se la lavorazione era già agganciata. |
+| `hookedAt` | ora del server, oppure `null` | Ora del primo heartbeat salvato con l'attuale `session.id`: da quando il ponte è agganciato a quella lavorazione. Arriva con quel heartbeat, quindi fino a un intervallo di heartbeat dopo l'aggancio vero (6 s con la configurazione della linea; il server ne salva al massimo uno ogni 5 s, o dopo 1 s con un cambio di lavorazione o cartoni, A2). `null` se `session` è `null`. Riparte quando cambia la lavorazione. Al primo heartbeat dopo la pubblicazione vale l'ora di quel heartbeat, anche se la lavorazione era già agganciata. |
 | `cartonsChangedAt` | ora del server | Ora del primo heartbeat salvato con `session.id` o `session.cartons` diversi da quelli salvati prima (anche quando la lavorazione si chiude e `session` diventa `null`). Con la stessa lavorazione e lo stesso numero, o ancora senza lavorazione, resta uguale. Al primo heartbeat dopo la pubblicazione vale l'ora di quel heartbeat. |
 
 Se la riga salvata prima non si legge (testo rovinato), il heartbeat si salva lo stesso e i due campi partono dall'ora di quel heartbeat.
@@ -98,19 +100,20 @@ L'orologio del PC del reparto è tornato indietro più volte. Un'ora presa così
 - **Età calcolata dalla pagina.** La pagina calcola «da quanto tempo» sempre come ora del server − ora del campo. L'ora del server è il `serverTime` dell'ultima lettura più il tempo passato da allora. La pagina non usa mai l'orologio dell'iPad o del PC per un'età.
 
 ### Annunciati, arrivano dopo (non in G1-2)
-- **`stateKey` e «sveglia» (gruppo tempo reale, G2):**
-  - `stateKey` nella risposta al heartbeat;
-  - il parametro «sveglia» sullo stesso percorso.
-  - Si pubblicano solo con il ponte nuovo.
+- **«Sveglia» (gruppo tempo reale, G2):** il parametro «sveglia» sullo stesso percorso; si pubblica solo con il ponte nuovo.
 - **Fuori dal contratto 1.2:**
   - `restart {at, clean}`;
   - `labelStop` e `printer.halt` (aspettano Teo).
+
+### `stateKey` nella risposta al heartbeat (A3, 17/12/2026, già valido con il ponte 1.4.6)
+La risposta al heartbeat (`{ ok: true, status, stateKey, heartbeatGapMs }`) porta `stateKey`: un testo che cambia a ogni salvataggio dell'archivio (versione e ora dell'ultimo salvataggio), quindi all'Avvia, al cambio di IDENT., alla chiusura e a ogni cambio di Configurazione. Si confronta solo uguale o diverso. Si legge con una riga senza payload (la stessa di `/api/workspace/live`), insieme al salvataggio del heartbeat; se non si legge vale `null` e il heartbeat si salva lo stesso. Il ponte 1.4.6 legge solo `ok` (`classifyResponse`) e la ignora; il ponte nuovo potrà rileggere la lavorazione attiva solo quando cambia, più una lettura di sicurezza ogni 60 s (C2). Tutto quello che la `GET` restituisce, compreso l'invio dell'etichetta da stampare (`labelJobDue`), dipende solo dall'archivio: un cambio della `GET` cambia sempre anche `stateKey`.
 
 ### Con il ponte 1.4.6
 Il heartbeat del ponte 1.4.6 dà la stessa riga di stato di prima, più `hookedAt` e `cartonsChangedAt`, senza richieste a Cloudflare in più. Il server da solo non aggiunge avvisi: con G1-3 la pagina Linea li usa per l'aggancio e il numero fermo.
 
 **Prove:** `tests/contratto-ponte-12.test.ts`, tutte sia con SQLite sia con D1 locale:
 - heartbeat uguale a quello del ponte 1.4.6: stessa riga di prima più i due campi, dato dal vivo senza campi nuovi e senza identificativo né nome del dispositivo;
-- una sola lettura D1 in più per heartbeat;
-- `hookedAt` e `cartonsChangedAt`: aggancio, numero fermo, numero cambiato, lavorazione cambiata, heartbeat non salvato entro 5 s, riga salvata prima della pubblicazione, lavorazione chiusa e ancora chiusa, riga salvata illeggibile;
+- una lettura D1 in più per heartbeat (la riga salvata prima), più la riga della versione senza payload per `stateKey`;
+- `hookedAt` e `cartonsChangedAt`: aggancio, numero fermo, numero cambiato, lavorazione cambiata, heartbeat non salvato entro 1 s, riga salvata prima della pubblicazione, lavorazione chiusa e ancora chiusa, riga salvata illeggibile;
+- `tests/heartbeat-veloce.test.ts` (A2 e A3): cambiato dopo 1,5 s salvato, uguale dopo 2 s no, uguale dopo 5 s sì, cambiato dopo 0,5 s no e salvato al successivo dopo 1 s, lavorazione cambiata o chiusa; `stateKey` presente anche ad archivio vuoto, uguale senza salvataggi, diversa dopo l'Avvia e dopo il cambio di IDENT., `null` con la versione non leggibile (heartbeat salvato), `heartbeatGapMs` nella risposta e nella `GET`, il ponte 1.4.6 conferma il heartbeat;
 - campi del ponte nuovo: pulizia, valori fuori formato (anche ore senza fuso, solo data o 31 febbraio), capability sconosciute, `closePending: null` e `closePending` fuori formato (non scritto), campi assenti, 413.
