@@ -31,6 +31,8 @@ const post = async action => {
 const stateOf = async () => (await api()).state;
 assert.equal((await api()).version, 0, 'l’archivio di prova deve essere vuoto');
 
+// Listino acceso: a interruttore spento «Importa listino» non c'è e catalog.prices è rifiutato (tests/revisione-reparto-g5.test.ts).
+await post({ type: 'carichi.update', settings: { tsPriceEnabled: true } });
 // Catalogo PROVA come in tests/listino-import.test.ts: A003 a kg (riga con unità diversa nel file), A004 non nel file.
 for (const [code, name, unit, unitsPerBox, kind] of [['A001', 'Cornetto vuoto PROVA', 'CRT', 1, 'finished'], ['A002', 'Treccia PROVA', 'CRT', 1, 'finished'], ['A003', 'Farina PROVA 25 kg', 'KG', 25, 'raw'], ['A004', 'Ciambella PROVA', 'CRT', 1, 'finished'], ['A005', 'Brioche PROVA', 'CRT', 1, 'finished'], ['A006', 'Bomba crema PROVA', 'PZ', 10, 'finished'], ['A007', 'Plumcake PROVA', 'CRT', 1, 'finished'], ['A008', 'Saccottino PROVA', 'CRT', 1, 'finished']])
   await post({ type: 'product.add', product: { code, name, kind, unit, unitsPerBox, minStock: 0 } });

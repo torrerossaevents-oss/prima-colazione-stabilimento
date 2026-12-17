@@ -17,12 +17,14 @@ import { parseCustomerRows } from '../lib/customer-io.ts';
 let sequence = 0;
 const now = '2026-12-14T09:00:00.000Z';
 const act = (state: State, action: Action, context: Context = {}) => applyAction(state, action, { now, id: () => `id-${++sequence}`, actor: 'Ufficio PROVA', ...context });
+/** Listino acceso: le prove di questo file sono del listino; spento = main (tests/listino-spento.test.ts). */
+const on = (s: State) => act(s, { type: 'carichi.update', settings: { tsPriceEnabled: true } });
 const fixture = (name: string) => new URL(`./fixtures/${name}`, import.meta.url);
 const fileOf = (name: string) => new File([readFileSync(fixture(name))], name);
 
 /** Catalogo PROVA: A001-A008 con i prezzi di partenza, A003 a kg, A006 a pezzi. */
 function catalog(): State {
-  let s = initialState();
+  let s = on(initialState());
   const add = (code: string, name: string, unit: string, unitsPerBox = 1, kind: 'finished' | 'raw' = 'finished') => { s = act(s, { type: 'product.add', product: { code, name, kind, unit, unitsPerBox, minStock: 0 } }); };
   add('A001', 'Cornetto vuoto PROVA', 'CRT'); add('A002', 'Treccia PROVA', 'CRT'); add('A003', 'Farina PROVA 25 kg', 'KG', 25, 'raw');
   add('A004', 'Ciambella PROVA', 'CRT'); add('A005', 'Brioche PROVA', 'CRT'); add('A006', 'Bomba crema PROVA', 'PZ', 10);
@@ -164,7 +166,7 @@ test('UM vere di TeamSystem (scheda delle 13:30): «nr» vale pezzi; cn e CA non
   assert.equal(sameUnit('nr', 'PZ'), true); assert.equal(sameUnit('NR', 'pz'), true); assert.equal(sameUnit('nr.', 'PZ'), true);
   assert.equal(sameUnit('nr', 'CRT'), false); assert.equal(sameUnit('nr', 'KG'), false);
   for (const unit of ['cn', 'CA', 'po', 'hg']) for (const ours of ['CRT', 'PZ', 'KG']) assert.equal(sameUnit(unit, ours), false, `${unit} contro ${ours}`);
-  let s = initialState();
+  let s = on(initialState());
   for (const [code, unit] of [['PZ1', 'PZ'], ['P01', 'CRT'], ['P02', 'CRT']] as const) s = act(s, { type: 'product.add', product: { code, name: `Articolo ${code} PROVA`, kind: 'finished', unit, unitsPerBox: unit === 'CRT' ? 1 : 10, minStock: 0 } });
   const table = tableFromRows([['Codice articolo', 'UM', 'Prezzo vendita(5)'], ['PZ1', 'nr', '1'], ['P01', 'CA', '2'], ['P02', 'cn', '3']], 'PROVA.csv', 'articoli');
   const plan = diffPriceList(s, table, guessMapping('articoli', table.headers));
@@ -251,8 +253,9 @@ test('modello dei clienti: colonna «listino» con numero o nome dei listini del
   assert.deepEqual(file.rows.map(r => r.priceList), ['5', '5', '7', '']);
   const unknown = parseCustomerRows([['codice', 'ragione_sociale', 'listino'], ['9001', 'Bar PROVA', 'Famiglia PROVA']]);
   assert.equal(unknown.rows[0].priceList, 'Famiglia PROVA', 'nome sconosciuto: resta il testo e il controllo lo segnala');
+  // Revisione del reparto del 17/12/2026 (difetto 3): avviso, non errore; il cliente resta senza listino.
   const plan = planCustomerImport(catalog(), unknown.rows);
-  assert.match(plan.rows[0].errors.join(), /Listino «Famiglia PROVA»/);
+  assert.equal(plan.errors, 0); assert.match(plan.rows[0].warnings.join(), /Listino «Famiglia PROVA»/);
 });
 
 test('prezzi letti dal file: virgola, punto, euro, vuoto, ambiguo', () => {
@@ -274,7 +277,7 @@ test('prova a caso, seme 20261214, 300 casi: l’anteprima non cambia niente e i
   const units = ['CR', 'crt', 'CT', 'pz', 'PZ', 'kg', 'lt', 'l', 'cn', ''];
   let sent = 0;
   for (let k = 0; k < 300; k++) {
-    let state = initialState();
+    let state = on(initialState());
     const count = 1 + Math.floor(rnd() * 6);
     for (let i = 0; i < count; i++) {
       const unit = pick(['CRT', 'PZ', 'KG']);

@@ -18,10 +18,14 @@ import { linePrices, orderAmount, tsCustomerPriceList } from '../lib/order-price
 let sequence = 0;
 const now = '2026-12-14T09:00:00.000Z';
 const act = (state: State, action: Action, context: Context = {}) => applyAction(state, action, { now, id: () => `id-${++sequence}`, actor: 'Ufficio PROVA', ...context });
+/** Listino acceso: le prove di questo file sono del listino; spento = main (tests/listino-spento.test.ts). */
+const on = (s: State) => act(s, { type: 'carichi.update', settings: { tsPriceEnabled: true } });
 const OLD_PAGE = /ricarica la pagina \(F5\)/;
 
 function base(): State {
-  let s = act(initialState(), { type: 'product.add', product: { code: 'X01', name: 'Cornetto PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
+  // Listino acceso (revisione del reparto del 17/12/2026): spento vale main, provato in tests/listino-spento.test.ts.
+  let s = act(initialState(), { type: 'carichi.update', settings: { tsPriceEnabled: true } });
+  s = act(s, { type: 'product.add', product: { code: 'X01', name: 'Cornetto PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
   s = act(s, { type: 'product.add', product: { code: 'Y02', name: 'Treccia PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
   s = act(s, { type: 'product.add', product: { code: 'Z03', name: 'Farina PROVA', kind: 'raw', unit: 'KG', unitsPerBox: 25, minStock: 0 } });
   s = act(s, { type: 'lot.receive', lot: { productId: s.products[0].id, code: '261201', expiry: '2027-12-01', area: 'Cella PROVA', quantity: 500 } });
@@ -186,7 +190,7 @@ test('listino del cliente: si salva, si toglie, una pagina vecchia senza il camp
     assert.throws(() => act(s, { type: 'customer.add', customer: { code: '9100', name: 'Errato PROVA', priceList: bad as never } }), /Listino: un numero da 1 a 8/);
 });
 
-test('import dei clienti: colonna Listino 1-8, cella vuota tiene il salvato, altro valore è un errore della riga', () => {
+test('import dei clienti: colonna Listino 1-8, cella vuota tiene il salvato, altro valore è un avviso e il cliente resta senza listino', () => {
   const s = base();
   const plan = planCustomerImport(s, [
     { row: 2, code: '9001', priceList: '' },
@@ -195,7 +199,8 @@ test('import dei clienti: colonna Listino 1-8, cella vuota tiene il salvato, alt
   ]);
   assert.equal(plan.rows[0].status, 'invariato'); assert.equal(plan.rows[0].next!.priceList, 3);
   assert.equal(plan.rows[1].status, 'aggiornato'); assert.equal(plan.rows[1].next!.priceList, 7); assert.deepEqual(plan.rows[1].changes, ['Listino']);
-  assert.equal(plan.rows[2].status, 'errore'); assert.match(plan.rows[2].errors.join(' '), /Listino «9»/);
+  // Revisione del reparto del 17/12/2026 (difetto 3): non blocca l'import, avviso e cliente senza listino.
+  assert.equal(plan.rows[2].status, 'nuovo'); assert.equal(plan.rows[2].next!.priceList ?? null, null); assert.match(plan.rows[2].warnings.join(' '), /Listino «9»/);
 });
 
 test('ordine: il prezzo si congela dal listino del cliente, una volta per articolo, data del listino una volta per ordine', () => {
@@ -210,13 +215,14 @@ test('ordine: il prezzo si congela dal listino del cliente, una volta per artico
 test('cliente senza listino → listino predefinito (5, o quello delle impostazioni); listino 1 senza prezzi → predefinito «da controllare»', () => {
   const s = priced();
   const none = order(s, cid(s, '9002'), [['X01', 10], ['Y02', 5]]).orders.at(-1)!;
-  assert.deepEqual(none.prices, { [pid(s, 'X01')]: { unit: 3.2, list: 5, vat: 10 }, [pid(s, 'Y02')]: { unit: 2.1, list: 5, vat: 10 } });
+  // Revisione del reparto del 17/12/2026 (difetto 2): ogni prezzo dal predefinito è «da controllare», anche senza listino.
+  assert.deepEqual(none.prices, { [pid(s, 'X01')]: { unit: 3.2, list: 5, vat: 10, check: true }, [pid(s, 'Y02')]: { unit: 2.1, list: 5, vat: 10, check: true } });
   const one = order(s, cid(s, '9003'), [['X01', 10]]).orders.at(-1)!;
   assert.deepEqual(one.prices, { [pid(s, 'X01')]: { unit: 3.2, list: 5, vat: 10, check: true } });
   assert.deepEqual(customerPriceList(s, s.customers!.find(c => c.code === '9003')), { list: 5, check: true });
   const set = act(s, { type: 'carichi.update', settings: { defaultPriceList: 3 } });
   const three = order(set, cid(set, '9002'), [['X01', 10]]).orders.at(-1)!;
-  assert.deepEqual(three.prices, { [pid(s, 'X01')]: { unit: 3, list: 3, vat: 10 } });
+  assert.deepEqual(three.prices, { [pid(s, 'X01')]: { unit: 3, list: 3, vat: 10, check: true } });
 });
 
 test('caso 37: cliente scritto a mano o articolo senza prezzo → ordine salvato con l’avviso «prezzo mancante»', () => {
@@ -238,9 +244,9 @@ test('caso 31 (criterio 1 del giudice): dopo una nuova importazione l’ordine t
   let s = priced(); s = order(s, cid(s, '9002'), [['X01', 100]]); const a = s.orders.at(-1)!;
   s = act(s, { type: 'catalog.prices', updatedAt: '2026-12-20', rows: [{ productId: pid(s, 'X01'), lists: { '5': 3.4 }, tsUnit: 'CR' }] }, { now: '2026-12-20T09:00:00.000Z' });
   const same = s.orders.find(o => o.id === a.id)!;
-  assert.deepEqual([same.prices![pid(s, 'X01')], same.priceDate], [{ unit: 3.2, list: 5, vat: 10 }, '2026-12-14']);
+  assert.deepEqual([same.prices![pid(s, 'X01')], same.priceDate], [{ unit: 3.2, list: 5, vat: 10, check: true }, '2026-12-14']);
   s = order(s, cid(s, '9002'), [['X01', 50]]);
-  assert.deepEqual([s.orders.at(-1)!.prices![pid(s, 'X01')], s.orders.at(-1)!.priceDate], [{ unit: 3.4, list: 5, vat: 10 }, '2026-12-20']);
+  assert.deepEqual([s.orders.at(-1)!.prices![pid(s, 'X01')], s.orders.at(-1)!.priceDate], [{ unit: 3.4, list: 5, vat: 10, check: true }, '2026-12-20']);
   // La data del listino dell'ordine è la più vecchia degli articoli usati (Y02 è rimasto al 14/12).
   s = order(s, cid(s, '9002'), [['X01', 1], ['Y02', 1]]);
   assert.equal(s.orders.at(-1)!.priceDate, '2026-12-14');
@@ -298,8 +304,9 @@ test('tsCustomerPriceList: «Listino articolo» se c’è, poi «Listino general
 });
 
 test('impostazioni: prezzo verso TeamSystem spento di base; nomi dei listini e predefinito nei dati', () => {
-  const s = base();
-  assert.equal(s.carichi?.tsPriceEnabled, undefined);
+  // Di base spento (stato nuovo); base() lo accende per le prove del listino.
+  assert.equal(initialState().carichi?.tsPriceEnabled, undefined);
+  const s = act(base(), { type: 'carichi.update', settings: { tsPriceEnabled: false } }); assert.equal(s.carichi?.tsPriceEnabled, undefined);
   let next = act(s, { type: 'carichi.update', settings: { tsPriceEnabled: true } }); assert.equal(next.carichi!.tsPriceEnabled, true);
   next = act(next, { type: 'carichi.update', settings: { tsPriceEnabled: false } }); assert.equal(next.carichi?.tsPriceEnabled, undefined);
   next = act(s, { type: 'carichi.update', settings: { priceListNames: { '5': ' Nome PROVA ', '3': '' }, defaultPriceList: 6 } });
@@ -344,7 +351,7 @@ test('criterio 5 del giudice: 350 articoli × 8 listini + 300 clienti + 200 righ
 
 /** Stato grande costruito con le azioni vere: 350 articoli con 8 listini, 300 clienti, ordini da `lines` righe. */
 function bigState(orders: number, lines: number): State {
-  let s = initialState();
+  let s = on(initialState());
   const products = Array.from({ length: 350 }, (_, i) => ({ code: `PRV${String(i).padStart(5, '0')}`, name: `Articolo PROVA ${i} 12 x 50 g`, kind: 'finished' as const, unit: 'CRT', unitsPerBox: 1, minStock: 10, category: 'Prova' }));
   s = act(s, { type: 'product.import', mode: 'skip', products });
   s = act(s, { type: 'catalog.prices', updatedAt: '2026-12-14', rows: s.products.map((p, i) => ({ productId: p.id, tsUnit: 'CR', vatRate: 10, lists: Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8].map(n => [String(n), Math.round((1 + i / 7 + n / 3) * 1000) / 1000])) })) });
