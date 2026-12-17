@@ -12,7 +12,7 @@
  */
 import { activeOrder, openOrderLines, productionLotDay, type Lot, type Order, type State } from './domain.ts';
 import { palletRule } from './pallet-plan.ts';
-import { classifyScan } from './pallets-places.ts';
+import { classifyScan, SEARCH_WHY } from './pallets-places.ts';
 import { normalizeRead, PALLET_CODE, touchRead, type CellPallet, type PalletAction, type PalletOutcome, type PalletRead } from './pallets.ts';
 import type { Card, Step } from './pallets-read.ts';
 import { PEDANE, shortCode } from './pedane-parole.ts';
@@ -32,7 +32,7 @@ export type Verdict = { esito: PalletOutcome; why?: string; dopo?: string };
 export const GUIDE_RULES: { otherLot: 'att' | 'fermo'; residual: 'fermo' | 'att' } = { otherLot: 'att', residual: 'fermo' };
 
 /** «Non la trovo»: la pedana resta in cella ma va in Pedane da sistemare come «da cercare» (P7 la mostra). */
-export const SEARCH_WHY = 'da cercare';
+export { SEARCH_WHY };
 
 const cartoni = (n: number) => `${n} ${n === 1 ? 'cartone' : 'cartoni'}`;
 /**

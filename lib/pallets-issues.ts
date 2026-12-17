@@ -38,7 +38,9 @@ export const SISTEMA = {
   kind: { fermo: PEDANE.lotBlocked, mista: 'Mista', conferma: 'Da confermare', conto: 'Conto che non torna', cercare: 'Da cercare', foglio: 'Senza foglio', blocchetto: PEDANE.newPallet, errore: 'Errore delle pedane' } as Record<IssueKind, string>,
   where: (code: string, place?: string) => place ? `${shortCode(code)} al posto ${place}` : `${shortCode(code)} senza posto`,
   blockedText: (where: string, lot: string, n: number) => `${where}: ${PEDANE.lotBlocked} ${lot}, ${cartoni(n)}`,
-  blockedOut: (code: string, order: string, lot: string) => `${shortCode(code)} in uscita per l’ordine ${order}: ${PEDANE.lotBlocked} ${lot}`,
+  /** `who` = il cliente dell'ordine, oppure «l’ordine» e il numero corto (prime 8 lettere maiuscole) se l'ordine non c'è. */
+  blockedOut: (code: string, who: string, lot: string) => `${shortCode(code)} in uscita per ${who}: ${PEDANE.lotBlocked} ${lot}`,
+  orderShort: (id: string) => `l’ordine ${id.slice(0, 8).toUpperCase()}`,
   blockedAlone: `Portala al posto ${PEDANE.blocked}: resta in elenco finché il lotto è bloccato`,
   blockedOutRemedy: `In ufficio, sull’ordine: ${PEDANE.unprepareBlock}`,
   mixedText: (where: string, rows: string) => `${where}: ${rows}`,
@@ -89,6 +91,12 @@ export function isMixedProducts(state: State, p: Pick<CellPallet, 'r'>): boolean
 /** Una pedana di soli lotti bloccati: i cartoni sono già separati, resta da portarla al posto BLOCCATI (il cartello non ha codice). */
 const onlyBlocked = (p: CellPallet, blockedN: number) => blockedN === sum(p.r.filter(([, n]) => num(n) > 0));
 
+/** Per chi è la pedana in uscita, con parole dell'ufficio (collaudo P7, difetto 3): il cliente, mai l'identificativo interno. */
+function outFor(state: State, orderId: string | undefined): string {
+  const customer = orderId ? state.orders?.find(o => o.id === orderId)?.customer?.trim() : undefined;
+  return customer ? customer.slice(0, 80) : SISTEMA.orderShort(orderId ?? '?');
+}
+
 function fermoIssues(state: State, pallets: CellPallet[], out: Issue[]) {
   for (const p of pallets) {
     if (!live(p)) continue;
@@ -96,7 +104,7 @@ function fermoIssues(state: State, pallets: CellPallet[], out: Issue[]) {
     if (!rows.length) continue;
     const n = sum(rows);
     const lot = lotLabel(state, rows[0][0]);
-    if (p.s === 'k') { out.push({ code: p.c, kind: 'fermo', text: SISTEMA.blockedOut(p.c, (p.o ?? '').slice(0, 8), lot), remedy: SISTEMA.blockedOutRemedy }); continue; }
+    if (p.s === 'k') { out.push({ code: p.c, kind: 'fermo', text: SISTEMA.blockedOut(p.c, outFor(state, p.o), lot), remedy: SISTEMA.blockedOutRemedy }); continue; }
     out.push({ code: p.c, kind: 'fermo', text: SISTEMA.blockedText(SISTEMA.where(p.c, p.l), lot, n), remedy: onlyBlocked(p, n) ? SISTEMA.blockedAlone : SPOSTA.fermo(rows[0][1], lot) });
   }
 }

@@ -64,6 +64,8 @@ const TABLE: Row[] = [
   { name: 'caso 21: mista con lotto bloccato → FERMO con il rimedio della cella', state: () => cella([P(A, [[L1, 30], [LB, 24]], 'c', 'LA03')], { blocked: [LB] }), kinds: ['fermo'], text: /…0003 al posto LA03: Lotto bloccato 261203, 24 cartoni/, remedy: /^FERMO: togli 24 cartoni di 261203, mettili su un foglio PEDANA NUOVA al posto BLOCCATI/ },
   { name: 'pedana di solo lotto bloccato: portala al posto BLOCCATI', state: () => cella([P(B, [[LB, 24]], 'n')], { blocked: [LB] }), kinds: ['fermo'], text: /…0007 senza posto/, remedy: /BLOCCATI: resta in elenco/ },
   { name: 'caso 23: in uscita con lotto bloccato → Annulla pronto e blocca', state: () => cella([P(A, [[LB, 54]], 'k', undefined, { o: 'ordine-prova-1' })], { blocked: [LB] }), kinds: ['fermo'], remedy: /Annulla pronto e blocca/ },
+  { name: 'caso 23: in uscita, ordine trovato → il nome del cliente', state: () => { const s = cella([P(A, [[LB, 54]], 'k', undefined, { o: 'prova-c2-0b6e-4c55' })], { blocked: [LB] }); s.orders.push({ id: 'prova-c2-0b6e-4c55', customer: 'Pasticceria Sole PROVA', destination: 'Via PROVA 1', status: 'prepared', lines: [], documents: [] } as unknown as State['orders'][number]); return s; }, kinds: ['fermo'], text: /^…0003 in uscita per Pasticceria Sole PROVA: Lotto bloccato 261203$/ },
+  { name: 'caso 23: in uscita, ordine non trovato → numero corto dell’ordine, mai l’identificativo lungo', state: () => cella([P(A, [[LB, 54]], 'k', undefined, { o: 'prova-c2-0b6e-4c55' })], { blocked: [LB] }), kinds: ['fermo'], text: /^…0003 in uscita per l’ordine PROVA-C2: Lotto bloccato 261203$/ },
   { name: 'caso 2: stessi articoli, lotti diversi → nessun avviso qui (giallo solo in cella)', state: () => cella([P(A, [[L1, 30], [L2, 24]], 'c', 'LA03')]), kinds: [] },
   { name: 'caso 3: articoli diversi → Pedane miste da sciogliere', state: () => cella([P(A, [[L1, 30], [LY, 24]], 'c', 'LA03')]), kinds: ['mista'], text: /…0003 al posto LA03: 261201 30 cartoni, 261205 24 cartoni/, remedy: /leggi la pedana, poi un foglio PEDANA NUOVA/ },
   { name: 'mista in uscita: non è da sciogliere (va al cliente)', state: () => cella([P(A, [[L1, 30], [LY, 24]], 'k', undefined, { o: 'o1' })]), kinds: [] },
@@ -155,24 +157,49 @@ test('caso 30: «Non so» → resta in Pedane da sistemare come conto che non to
   assert.match(of(s, 'conto')[0].remedy!, /scegli il lotto/);
 });
 
-// Caso 30, rimedio: dopo «Non so» la cella ricontata con «Non è così» e il lotto scelto rimette i cartoni sul lotto, ma
-// applyFix (P5, lib/pallets-move.ts) non toglie ok:false e why, e applyConfirm rifiuta la pedana: l'avviso resterebbe per
-// sempre. Serve una riga in pallets-move.ts (file di P5, non di P7): segnato «todo» come il «da cercare» qui sotto.
-test('rimedio caso 30: dopo «Non so», «Non è così» con il lotto → sparisce', { todo: 'applyFix (P5) non toglie why dopo «Non so»' }, () => {
+// Caso 30, rimedio (collaudo P7, difetto 2): dopo «Non so» la cella riconta la pedana e tocca «Non è così». Con il lotto
+// scelto i cartoni tornano sul lotto; con lo stesso numero scritto il conto era giusto. In tutti e due i casi applyFix toglie
+// il segno «Non so» (ok:false e why) e l'avviso sparisce. Un nuovo «Non so» lo rimette.
+test('rimedio caso 30: dopo «Non so», «Non è così» con il lotto → sparisce', () => {
   const s = cella([P(A, [[L1, 50]], 'c', 'LA03')], { qty: { [L1]: 54 } });
   ok(applyFix(s, { type: 'pallet.fix', code: A, n: 54, unknown: true } as FixAction, NOW));
   ok(applyFix(s, { type: 'pallet.fix', code: A, n: 54, lot: L1 } as FixAction, NOW));
   assert.deepEqual(kinds(s), []);
+  const p = s.pallets!.find(x => x.c === A)!;
+  assert.equal(p.why, undefined); assert.equal(p.ok, undefined);
+  assert.deepEqual(p.r, [[L1, 54]]);
 });
 
-// Metti al posto (applyPlace, P4, lib/pallets-places.ts) oggi non toglie il segno «da cercare»: lo tolgono solo Carica e
-// Sposta del carico guidato (pallets-load.ts). Serve una riga in pallets-places.ts, file di P4 e non di P7: segnato «todo»
-// finché il capo-squadra non decide (resoconto P7). La prova resta qui e diventa verde appena la riga c'è.
-test('rimedio da cercare: ritrovata e messa al posto → sparisce', { todo: 'applyPlace (P4) non toglie why = da cercare' }, () => {
+test('rimedio caso 30: dopo «Non so», ricontata con il numero già scritto → sparisce (resta il conto del lotto)', () => {
+  const s = cella([P(A, [[L1, 50]], 'c', 'LA03')], { qty: { [L1]: 54 } });
+  ok(applyFix(s, { type: 'pallet.fix', code: A, n: 54, unknown: true } as FixAction, NOW));
+  ok(applyFix(s, { type: 'pallet.fix', code: A, n: 50 } as FixAction, NOW));
+  assert.deepEqual(palletIssues(s, TODAY).map(i => `${i.kind}:${i.code}`), ['conto:261201']);
+  assert.deepEqual(s.pallets!.find(x => x.c === A)!.r, [[L1, 50]]);
+});
+
+test('rimedio caso 30: dopo «Non so», ricontata con meno cartoni → toglie dal lotto e sparisce il segno', () => {
+  const s = cella([P(A, [[L1, 50]], 'c', 'LA03')]);
+  ok(applyFix(s, { type: 'pallet.fix', code: A, n: 54, unknown: true } as FixAction, NOW));
+  ok(applyFix(s, { type: 'pallet.fix', code: A, n: 48 } as FixAction, NOW));
+  assert.deepEqual(palletIssues(s, TODAY).map(i => i.text), ['261201: 2 cartoni senza pedana']);
+});
+
+// Collaudo P7, difetto 1: Metti al posto (applyPlace) toglie il segno «da cercare», come dice il «Dopo:»
+// («leggila, poi leggi il posto»); così la pedana torna anche nelle proposte di carico (pallets-load.ts, proposta).
+test('rimedio da cercare: ritrovata e messa al posto → sparisce', () => {
   const s = cella([P(B, [[L1, 54]], 'c', 'LA07', { why: SEARCH_WHY })]);
   assert.deepEqual(kinds(s), ['cercare']);
   ok(applyPlace(s, { type: 'pallet.place', code: B, l: 'LA09' } as PlaceAction, NOW));
   assert.deepEqual(kinds(s), []);
+  assert.equal(s.pallets!.find(x => x.c === B)!.why, undefined);
+});
+
+test('da cercare: Metti al posto non tocca il segno «Non so» né il «da confermare»', () => {
+  const s = cella([P(A, [[L1, 54]], 'c', 'LA03', { ok: false, why: '4 cartoni in più: lotto da controllare' }), P(B, [[L1, 10]], 'c', 'LA04', { ok: false })], { qty: { [L1]: 64 } });
+  ok(applyPlace(s, { type: 'pallet.place', code: A, l: 'LA09' } as PlaceAction, NOW));
+  ok(applyPlace(s, { type: 'pallet.place', code: B, l: 'LA10' } as PlaceAction, NOW));
+  assert.deepEqual(kinds(s), ['conferma', 'conto']);
 });
 
 test('rimedio senza foglio: Stampa tutti + «I fogli sono usciti bene?» Sì → sparisce', () => {
