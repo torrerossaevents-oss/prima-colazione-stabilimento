@@ -208,8 +208,11 @@ export const SWAP_CONFIRMED_TEXT='Il carico è già confermato: per cambiare un 
  * Revisione del reparto 17/12 (difetto 3): il magazziniere ha confermato il foglio quando il pronto ha il codice del foglio
  * oppure la conferma ha cambiato qualcosa rispetto al foglio (righe ridotte, cartone rotto, lotto diverso, cartoni in più, resto
  * chiuso). Un pronto senza codice e uguale al foglio (anche quelli di prima) si corregge ancora con «Lotto preso diverso».
+ * Le pedane (loads) non contano mai, proposte o scritte a mano (ricorrezione g2 del 17/12): la pagina le manda sempre, anche
+ * con «Tutto come da foglio», e il server non conosce la proposta (la calcola la pagina, proposeLoadPallets). Con le pedane il
+ * cambio del lotto le aggiorna in automatico (autoLoad). Prove: tests/revisione-reparto-g2.test.ts.
  */
-export function sheetConfirmed(p:Pick<OrderPrepared,'confirm'|'proposed'|'broken'|'undo'|'lines'|'loads'>|undefined):boolean{return Boolean(p?.confirm&&(p.confirm.sheet||p.proposed||p.broken?.length||p.undo||p.loads?.length||p.lines.some(l=>l.quantity<l.open)));}
+export function sheetConfirmed(p:Pick<OrderPrepared,'confirm'|'proposed'|'broken'|'undo'|'lines'>|undefined):boolean{return Boolean(p?.confirm&&(p.confirm.sheet||p.proposed||p.broken?.length||p.undo||p.lines.some(l=>l.quantity<l.open)));}
 /** Lotto diverso, cartoni in più e cartone rotto nella conferma del carico (order.prepare, F1). */
 export type PrepareSwap={fromLotId:string;toLotId:string;quantity:number;reason?:string;note?:string};
 export type PrepareExtra={lotId:string;quantity:number;agreed:true;note?:string};
