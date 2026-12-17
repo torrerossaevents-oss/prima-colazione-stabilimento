@@ -8,6 +8,8 @@
  * - «Cambia il lotto» apre Ordini; «Segui il carico» da Carichi apre la pagina; …0003 letta DOPPIA = un solo Carica e
  *   FERMO tolto; lettura TAGLIATA = riga arancione; ordine completo: «Conferma del carico» apre la conferma.
  * - 390 px: una colonna, FERMO in cima. Nessun POST dalla pagina; pagina nascosta: zero richieste, al ritorno una subito.
+ * - V7 rete persa: dopo 3 errori «Non riesco ad aggiornare: dati delle …», le righe restano; PC avanti di 20 minuti:
+ *   ritmo sempre 3 s (ora del server, collaudo P11 difetto 2).
  * Uso: node tests/ui/magazzino-vivo.mjs http://127.0.0.1:5253 [cartella delle foto, fuori dal repository]
  */
 import { createRequire } from 'node:module';
@@ -175,6 +177,39 @@ assert.ok(calm <= 11, `30 s con letture recenti: al massimo 11 richieste (3 s), 
 assert.equal(hits.state - calmState, 0, 'niente rilettura dei 15 s e versione ferma: lo stato non si rilegge');
 assert.equal(hits.post, 0, 'nessun POST dalla pagina');
 log(`nascosta 12 s: 0 richieste; al ritorno una subito; 30 s calmi: ${calm} richieste, 0 riletture dello stato; nessun POST`);
+
+// 7b. V7 rete persa: dopo 3 errori «Non riesco ad aggiornare: dati delle …»; le righe restano; al ritorno l'avviso va via.
+const vivo = '**/api/workspace/magazzino-vivo**';
+const rowsBefore = await office.locator('[data-testid="vivo-letture"] tbody tr').count();
+const errFrom = errors.length; const lost = Date.now();
+await office.route(vivo, r => r.abort('internetdisconnected'));
+await office.locator('[data-testid="vivo-dati"][data-late="true"]').waitFor({ timeout: 20_000 });
+const lateMs = Date.now() - lost;
+assert.match(await office.getByTestId('vivo-dati').innerText(), /^Non riesco ad aggiornare: dati delle \d{2}:\d{2}$/);
+assert.ok(lateMs >= 2 * 3_000, `l'avviso non arriva al primo errore (${lateMs} ms)`);
+assert.equal(await office.locator('[data-testid="vivo-letture"] tbody tr').count(), rowsBefore, 'rete persa: i dati restano');
+assert.ok(rowsBefore > 0);
+await office.unroute(vivo);
+await office.locator('[data-testid="vivo-dati"][data-late="false"]').filter({ hasText: 'Dati delle' }).waitFor({ timeout: 8_000 });
+// Gli errori di rete voluti non contano; ogni altro errore della pagina sì.
+errors.splice(errFrom, errors.length - errFrom, ...errors.slice(errFrom).filter(e => !/ERR_INTERNET_DISCONNECTED|Failed to load resource/.test(e)));
+log(`V7 rete persa: «Non riesco ad aggiornare» dopo ${lateMs} ms (3 errori), ${rowsBefore} righe restano; al ritorno l'avviso va via`);
+
+// 7c. Orologio del PC avanti di 20 minuti: il ritmo resta 3 s (si conta con serverTime, collaudo P11 difetto 2).
+const skewed = await browser.newPage({ locale: 'it-IT', timezoneId: 'Europe/Rome', viewport: { width: 1280, height: 900 } });
+await skewed.clock.install({ time: new Date(Date.now() + 20 * 60_000) });
+skewed.on('pageerror', e => errors.push('ufficio +20 min: ' + e.message)); skewed.on('console', m => { if (m.type() === 'error') errors.push('ufficio +20 min: ' + m.text()); });
+const skewHits = []; let skewPost = 0;
+skewed.on('request', req => { const u = new URL(req.url()); if (u.pathname === '/api/workspace/magazzino-vivo') skewHits.push(Date.now()); if (req.method() !== 'GET' && u.pathname.startsWith('/api/')) skewPost++; });
+await skewed.goto(base + '/#magazzino-vivo');
+await skewed.getByTestId('vivo-dati').filter({ hasText: 'Dati delle' }).waitFor({ timeout: 90_000 });
+const skewFrom = skewHits.length;
+await skewed.waitForTimeout(15_000);
+const skewN = skewHits.length - skewFrom;
+assert.ok(skewN >= 4, `PC avanti di 20 min, ultima lettura di pochi minuti fa: ritmo 3 s, almeno 4 richieste in 15 s (misurate ${skewN})`);
+assert.equal(skewPost, 0, 'nessun POST dalla pagina');
+await skewed.close();
+log(`PC avanti di 20 minuti: ${skewN} richieste in 15 s (ritmo 3 s, ora del server)`);
 
 // 8. 390 px: una colonna, FERMO in cima.
 await office.setViewportSize({ width: 390, height: 844 }); await office.waitForTimeout(300);
