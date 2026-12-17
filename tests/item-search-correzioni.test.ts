@@ -7,8 +7,10 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { startupLookbehind } from '../scripts/check-startup-lookbehind.mjs';
 import { comboStartIndex, foldSearchText, itemHitText, lotAfterPick, pickOfHit, searchItems, type ItemPick } from '../lib/item-search.ts';
 
 const P = (id: string, code: string, name: string, ean?: string) => ({ id, code, name, ...(ean ? { ean } : {}) });
@@ -88,17 +90,38 @@ test('nessun lookbehind nel codice della pagina (Safari dell’iPad prima della 
   assert.deepEqual(staticReader, []);
 });
 
-test('pacchetto costruito: nessun lookbehind nei file che partono con la pagina (se la build c’è)', t => {
-  const manifestPath = 'dist/client/.vite/manifest.json';
-  if (!existsSync(manifestPath)) { t.skip('nessuna build in dist/: lancia npm run build'); return; }
-  const m = JSON.parse(readFileSync(manifestPath, 'utf8')) as Record<string, { file: string; src?: string; isEntry?: boolean; imports?: string[] }>;
-  // Partono con la pagina: l'ingresso, le pagine (components/*-app.tsx) e quello che importano in modo statico.
-  const todo = Object.keys(m).filter(k => m[k].isEntry || /^components\/[^/]+-app\.tsx$/.test(m[k].src ?? ''));
-  const seen = new Set<string>();
-  while (todo.length) { const k = todo.pop()!; if (seen.has(k) || !m[k]) continue; seen.add(k); todo.push(...(m[k].imports ?? [])); }
-  assert.ok(seen.size > 1, 'manifest senza pagine');
-  const bad = [...seen].filter(k => LOOKBEHIND.test(readFileSync(join('dist/client', m[k].file), 'utf8'))).map(k => m[k].file);
-  assert.deepEqual(bad, []);
+/** Manifest finto per il controllo del pacchetto (scripts/check-startup-lookbehind.mjs). */
+function fakeBuild(files: Record<string, string>, manifest: Record<string, unknown>): string {
+  const dir = mkdtempSync(join(tmpdir(), 'pc-build-'));
+  mkdirSync(join(dir, '.vite'), { recursive: true });
+  writeFileSync(join(dir, '.vite/manifest.json'), JSON.stringify(manifest));
+  for (const [name, text] of Object.entries(files)) { mkdirSync(dirname(join(dir, name)), { recursive: true }); writeFileSync(join(dir, name), text); }
+  return dir;
+}
+
+test('pacchetto costruito: il controllo del lookbehind è un passo di npm run build e trova i file che partono con la pagina', () => {
+  // Tabella entrata → uscita sul manifest finto. Non cambiano: il file caricato solo con import() dinamico e i file senza lookbehind.
+  const dir = fakeBuild({
+    'assets/main.js': 'x', 'assets/carichi.js': 'y', 'assets/comune.js': '/(?<=a)b/', 'assets/lettore.js': '/(?<!a)b/', 'assets/pulito.js': 'z',
+  }, {
+    'main.tsx': { file: 'assets/main.js', isEntry: true, imports: ['_comune'], dynamicImports: ['lib/label-reader.ts'] },
+    'components/carichi-app.tsx': { file: 'assets/carichi.js', src: 'components/carichi-app.tsx', imports: ['_pulito'] },
+    '_comune': { file: 'assets/comune.js' },
+    '_pulito': { file: 'assets/pulito.js' },
+    'lib/label-reader.ts': { file: 'assets/lettore.js', src: 'lib/label-reader.ts', isDynamicEntry: true },
+  });
+  try {
+    assert.deepEqual(startupLookbehind(dir), ['assets/comune.js'], 'il lookbehind statico va trovato, quello dinamico no');
+    writeFileSync(join(dir, 'assets/comune.js'), '/(a)b/');
+    assert.deepEqual(startupLookbehind(dir), [], 'pacchetto pulito: niente da segnalare');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+  // Senza manifest o senza pagine il controllo non passa in silenzio: ferma la build.
+  const empty = mkdtempSync(join(tmpdir(), 'pc-build-'));
+  try { assert.throws(() => startupLookbehind(empty), /manifest/); } finally { rmSync(empty, { recursive: true, force: true }); }
+  const noPages = fakeBuild({ 'assets/main.js': 'x' }, { 'main.tsx': { file: 'assets/main.js', isEntry: true } });
+  try { assert.throws(() => startupLookbehind(noPages), /senza pagine/); } finally { rmSync(noPages, { recursive: true, force: true }); }
+  // npm run build (e la pubblicazione, che usa lo stesso script) lancia il controllo dopo la compilazione.
+  assert.match(readFileSync('scripts/run-framework.mjs', 'utf8'), /process\.exit\(checkStartupBundle\(\) \? 0 : 1\)/);
 });
 
 test('Invio a lista aperta: con un articolo scelto la voce evidenziata è quell’articolo, non «Tutti gli articoli»', () => {
