@@ -56,13 +56,13 @@ export async function injectOldPrepare(page, pick) {
 }
 
 /**
- * Modalità prova con «Scarico automatico al numero» spento (Configurazione, carichi.update manualUnload): per le prove
+ * Modalità prova con «Scarico automatico al numero» spento (Configurazione, carichi.update autoUnload: false): per le prove
  * delle regole del numero di TeamSystem prima della partenza (numero sostituito, «usalo qui», tipo cambiato). Con il
  * carico confermato e lo scarico acceso il numero farebbe partire subito l'ordine (tests/auto-unload.test.ts).
  */
 export async function trialManualUnload(page) {
   const state = await page.evaluate(() => JSON.parse(localStorage.getItem('prima-colazione-prova-v1') ?? '{}'));
-  const next = applyAction(state, { type: 'carichi.update', settings: { manualUnload: true } }, { actor: 'Operatore PROVA' });
+  const next = applyAction(state, { type: 'carichi.update', settings: { autoUnload: false } }, { actor: 'Operatore PROVA' });
   await page.evaluate(([k, v]) => localStorage.setItem(k, JSON.stringify(v)), ['prima-colazione-prova-v1', next]);
   await page.reload();
   await afterReload(page);

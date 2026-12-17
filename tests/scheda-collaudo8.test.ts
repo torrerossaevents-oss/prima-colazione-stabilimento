@@ -19,7 +19,7 @@ import { act, base, check, dispatch, emitted, lastOrder, lotId, newOrder, order,
  * Unione del flusso: con lo scarico automatico (F6) il numero salvato con il carico confermato fa partire subito l'ordine.
  * Le prove che annullano dopo l'emissione o registrano la partenza a mano partono con lo scarico a mano, come in scheda-collaudo7.
  */
-const manualBase = () => act(base(), { type: 'carichi.update', settings: { manualUnload: true } });
+const manualBase = () => act(base(), { type: 'carichi.update', settings: { autoUnload: false } });
 
 const docFix = (s: State, id: string, number: string, extra: Record<string, unknown> = {}) => act(s, { type: 'order.docFix', orderId: id, n: 1, doc: { kind: 'DDT', number, date: TODAY }, reason: 'Numero sbagliato (prova)', responsible: 'Ufficio PROVA', ...extra });
 const issueRef = (s: State, ref: string, number: string, extra: Record<string, unknown> = {}) => act(s, { type: 'ts.issue', entries: [{ ref, number, date: TODAY, ...extra }], source: 'mano' });

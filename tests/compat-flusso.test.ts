@@ -80,7 +80,7 @@ test('lo stato PROVA pieno contiene tutte le chiavi nuove del flusso', async () 
   assert.ok(s.audit.some(x => x.action === 'order.keepLot'), 'keepLot');
   assert.ok(s.docWhere && Object.keys(s.docWhere).length, 'docWhere');
   assert.ok(flowAlerts(s, clock + 60 * 60_000, TODAY).some(x => x.kind === 'chiarire' && x.tone === 'stop'), 'avviso rosso «da chiarire»');
-  assert.equal(s.carichi?.manualUnload, undefined, 'scarico automatico');
+  assert.equal(s.carichi?.autoUnload, undefined, 'scarico automatico spento alla fine, come si pubblica');
   assert.equal(s.carichi?.carryEnabled, undefined, 'riporti spenti alla fine, come nel gestionale vero');
 });
 

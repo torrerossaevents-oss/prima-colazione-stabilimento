@@ -32,6 +32,8 @@ const post = async action => { action = await withSheet(base, action);
     assert.equal(res.status, 200, await res.text()); return;
   }
 };
+// Lo scarico automatico al numero si pubblica spento (revisione del reparto #78, difetto 6): le prove dei punti 1-6 lo accendono.
+await post({ type: 'carichi.update', settings: { autoUnload: true } });
 const stateOf = async () => (await api()).state;
 assert.equal((await api()).version, 0, 'test database must start empty');
 const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome' }).format(new Date());
@@ -237,8 +239,8 @@ log('EPAL rese dal menu: saldo 6 → 3');
 
 // 7. Tipografia e scorrimento a 390, 820 e 1440 px: scheda, finestra della partenza, documento a mano.
 // Dal pezzo F6 il numero scarica da solo l'uscita con il carico confermato (tests/ui/scarico.mjs): per provare la finestra
-// della partenza a mano (7) e la correzione di un'uscita (8) si accende «scarico a mano» fino alla fine.
-await post({ type: 'carichi.update', settings: { manualUnload: true } });
+// della partenza a mano (7) e la correzione di un'uscita (8) si spegne «Scarico automatico al numero» fino alla fine (si pubblica spento: prima lo si accende all'inizio).
+await post({ type: 'carichi.update', settings: { autoUnload: false } });
 await post({ type: 'ts.issue', entries: [{ orderIds: [o3], kind: 'DDT', number: '130', date: today }], source: 'mano' });
 const sizes = { telefono: { width: 390, height: 844 }, tablet: { width: 820, height: 1180 }, desktop: { width: 1440, height: 900 } };
 for (const [name, viewport] of Object.entries(sizes)) {

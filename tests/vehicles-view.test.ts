@@ -68,10 +68,14 @@ test('mezzo dalla finestra: targa normalizzata, posti numero, campi vuoti tolti'
 test('impostazioni dei carichi: una sola operazione con le sole chiavi cambiate, mai freddo né numero', () => {
   const saved = { requireColdChecks: true as const, requireDocNumber: true as const, epalValueCents: 1097, transportReason: 'Vendita PROVA' };
   const draft = carichiSettingsDraft(saved, 30);
-  assert.deepEqual(draft, { pickupKind: 'FA', transportReason: 'Vendita PROVA', footNotes: '', epalValue: '10,97', fullTraceSince: '', bolseqEnabled: false, tsCustomerCode: false, hotOrderDays: 30 });
+  assert.deepEqual(draft, { pickupKind: 'FA', transportReason: 'Vendita PROVA', footNotes: '', epalValue: '10,97', fullTraceSince: '', bolseqEnabled: false, tsCustomerCode: false, autoUnload: false, hotOrderDays: 30 });
   assert.deepEqual(carichiSettingsChanges(draft, saved, 30), {}, 'nessuna modifica: niente da mandare');
   const changed = { ...draft, pickupKind: 'DDT' as const, bolseqEnabled: true, hotOrderDays: 14, epalValue: '12', transportReason: ' ', fullTraceSince: '2026-12-01' };
   assert.deepEqual(carichiSettingsChanges(changed, saved, 30), { pickupKind: 'DDT', bolseqEnabled: true, hotOrderDays: 14, epalValueCents: 1200, transportReason: null, fullTraceSince: '2026-12-01' });
+  // Scarico automatico al numero (revisione #78, difetto 6): spento di base, si manda solo se cambia.
+  assert.deepEqual(carichiSettingsChanges({ ...draft, autoUnload: true }, saved, 30), { autoUnload: true });
+  assert.deepEqual(carichiSettingsChanges({ ...draft, autoUnload: false }, { ...saved, autoUnload: true }, 30), { autoUnload: false });
+  assert.equal(carichiSettingsDraft({ autoUnload: true }, 30).autoUnload, true);
   const keys = Object.keys(carichiSettingsChanges({ ...changed, tsCustomerCode: true, footNotes: 'Note PROVA' }, saved, 30));
   assert.equal(keys.includes('requireColdChecks') || keys.includes('requireDocNumber'), false);
   assert.throws(() => carichiSettingsChanges({ ...draft, epalValue: 'abc' }, saved, 30), { message: EPAL_VALUE_ERROR });

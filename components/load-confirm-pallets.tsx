@@ -4,8 +4,9 @@
  * magazziniere dice se è una pedana intera o mista ecc deve rimanere in uno storico»). Si vede la proposta (le stesse
  * pedane del foglio stampato, ricalcolate su quello che parte davvero) e, se il foglio dice altro, «Pedane diverse» per
  * scriverle pedana per pedana: tipo (intera / resto / mista), lotti e cartoni, con le somme per lotto controllate dal
- * vivo. Mezzo: con «consegniamo noi» quello proposto (piano attivo o unico mezzo attivo) è già scelto; vuoto con
- * «Scegli il mezzo» solo senza proposta. Con «ritira» nessun nostro mezzo. Calcoli e frasi in lib/load-confirm.ts.
+ * vivo. Mezzo facoltativo (si chiede alla partenza, revisione del reparto 17/12): con «consegniamo noi» quello proposto
+ * (piano attivo o unico mezzo attivo) è già scelto; vuoto senza proposta, e si salva lo stesso. Con «ritira» nessun nostro
+ * mezzo. Calcoli e frasi in lib/load-confirm.ts.
  */
 import { Layers3, Plus, RotateCcw, X } from 'lucide-react';
 import { LOAD_PALLET_KIND_NAMES, LOAD_PALLET_KINDS, type Lot, type Product } from '../lib/domain';
@@ -78,8 +79,8 @@ export function LoadPallets({ built, draft, setLoad, lot, product }: Props) {
     <div className="lcp-fields">
       {mode === 'ritira'
         ? <p className="form-help span-2">Ritira il cliente: nessun nostro mezzo.</p>
-        : <label className="field span-2"><span>Mezzo{mode === 'noi' ? '' : ' (facoltativo)'}</span>
-          <select name="loadVehicle" value={value} required={mode === 'noi'} onChange={e => setLoad({ vehicleId: e.target.value })} aria-describedby="load-vehicle-help">
+        : <label className="field span-2"><span>Mezzo (facoltativo, si sceglie alla partenza)</span>
+          <select name="loadVehicle" value={value} onChange={e => setLoad({ vehicleId: e.target.value })} aria-describedby="load-vehicle-help">
             <option value="">Scegli il mezzo</option>
             {choices.map(c => <option key={c.vehicle.id} value={c.vehicle.id} disabled={c.atp === 'expired' || c.atp === 'missing'}>{c.vehicle.name} · {c.vehicle.plate}{c.atp === 'expired' ? ' · ATP scaduto' : c.atp === 'missing' ? ' · manca la scadenza ATP' : ''}</option>)}
           </select>
