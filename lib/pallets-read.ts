@@ -1,17 +1,367 @@
 /**
- * Pedane P4 (contratto scritto da P1, 15/12/2026): unico punto dell'ordine delle letture.
- * Sempre: [Foglio di carico, solo se è per un ordine] → pedana da cui togli → dove metti (posto, pedana o PEDANA NUOVA).
- * Vuoto finché P4 non lo riempie: risponde «Prima leggi la pedana» con 2 bip e non fa niente.
+ * Pedane P4 (15/12/2026): unico punto dell'ordine delle letture e coda dei salvataggi dell'iPad.
+ *
+ * Ordine delle letture, sempre (architetto.md v3.1): [Foglio di carico, solo se è per un ordine] → pedana da cui togli →
+ * dove metti (posto = Metti al posto, pedana = Sposta cartoni, foglio PEDANA NUOVA = nasce e riceve i cartoni).
+ * - Una pedana letta da sola: la sua scheda subito, «Leggi dove metti, oppure OK».
+ * - Un posto o un foglio PEDANA NUOVA come prima lettura: 2 bip «Prima leggi la pedana», niente si muove (G21, proprietà 5).
+ * planMove (P5), guide/checkLoad/planLoad (P6) ricevono sempre (da, verso) in quest'ordine; finché sono vuoti la scheda
+ * dice quello che rispondono.
+ *
+ * Ogni scansione (giusta, sbagliata, a metà gesto) entra subito nella coda come pallet.read; la scansione che chiude un
+ * gesto viaggia dentro l'azione (stesso salvataggio); un gesto chiuso da OK è un salvataggio subito dopo.
  */
 import type { State } from './domain.ts';
-import type { PalletAction, PalletRead } from './pallets.ts';
-import { PEDANE } from './pedane-parole.ts';
+import { PALLET_READS_MAX, type PalletAction, type PalletOutcome, type PalletRead } from './pallets.ts';
+import { classifyScan, type PlaceAction, type Scan } from './pallets-places.ts';
+import { checkLoad, guide, planLoad, type Guide, type Verdict } from './pallets-load.ts';
+import { planMove } from './pallets-move.ts';
+import { CELLA, PEDANE } from './pedane-parole.ts';
 
-/** Scheda da mostrare sull'iPad (forma fissata da P1; P4 la riempie). */
-export type Card = { kind: 'vuota' | 'pedana' | 'vai' | 'fermo' | 'fine'; title: string; code?: string };
-export type Step = { card: Card; action?: PalletAction; bip: 1 | 2 | 3; dopo: string; ask?: string; reads: PalletRead[] };
-export type ReadCtx = { now: string; orderId?: string };
+/** Scheda da mostrare sull'iPad. kind: vuota = in attesa; pedana = scheda della pedana; vai = «Vai al posto …»; fermo; fine. */
+export type Card = { kind: 'vuota' | 'pedana' | 'vai' | 'fermo' | 'fine'; title: string; code?: string; n?: number; place?: string; why?: string };
+/**
+ * Passo dopo una lettura. `reads` = le letture del gesto ancora aperto (da ripassare alla lettura dopo);
+ * `read` = la scansione appena fatta, con esito e motivo (va subito in coda da sola); `action` = il gesto chiuso da questa
+ * scansione (la scansione viaggia dentro l'azione, campo `read`); `order` = ordine del Foglio di carico in corso.
+ */
+export type Step = { card: Card; action?: PalletAction; bip: 1 | 2 | 3; dopo: string; ask?: string; reads: PalletRead[]; read?: PalletRead; order?: string };
+/** Funzioni degli altri pezzi (sostituibili nelle prove della sola grammatica). */
+export type Planners = { move: typeof planMove; load: typeof planLoad; guide: typeof guide; check: typeof checkLoad };
+export type ReadCtx = { now: string; orderId?: string; plan?: Partial<Planners> };
 
-export function nextStep(_state: State, reads: PalletRead[], _ctx: ReadCtx): Step {
-  return { card: { kind: 'vuota', title: PEDANE.firstPallet }, bip: 2, dopo: PEDANE.firstPallet, reads };
+/** Piano B del rischio «troppi salvataggi» (architetto.md, Rischi): 0 = ogni lettura parte subito; 2000 = al massimo ogni 2 s. */
+export const READ_BATCH_MS = 0;
+
+const BIP: Record<PalletOutcome, 1 | 2 | 3> = { ok: 1, att: 2, fermo: 3 };
+const ESITO: Record<1 | 2 | 3, PalletOutcome> = { 1: 'ok', 2: 'att', 3: 'fermo' };
+const total = (p: { r: [string, number][] }) => p.r.reduce((s, [, n]) => s + n, 0);
+
+/** La proposta del carico guidato come scheda «Vai al posto …» (vuota finché P6 non c'è). */
+function goCard(g: Guide | undefined): { card: Card; dopo: string } {
+  if (g?.done) return { card: { kind: 'fine', title: PEDANE.orderDoneNext }, dopo: PEDANE.orderDoneNext.slice(PEDANE.orderDoneNext.indexOf(PEDANE.next) + PEDANE.next.length + 1) };
+  const row = g?.rows.find(r => r.pallet && r.place);
+  if (row?.pallet && row.place) return { card: { kind: 'vai', title: PEDANE.goTo(row.place, row.pallet), code: row.pallet, place: row.place, n: row.cartons }, dopo: PEDANE.goTo(row.place, row.pallet) };
+  return { card: { kind: 'vai', title: CELLA.goToEmpty }, dopo: CELLA.readPallet };
+}
+
+/** Lettura con esito: quello che l'iPad ha mostrato. */
+function withRead(raw: PalletRead, scan: Scan, bip: 1 | 2 | 3, extra: Partial<PalletRead>): PalletRead {
+  const out: PalletRead = { at: raw.at, code: scan.code || '?', esito: ESITO[bip] };
+  if (scan.kind === 'place') out.l = scan.code;
+  if ((scan.kind === 'pallet' || scan.kind === 'new') && scan.pallet.l) out.l = scan.pallet.l;
+  if (scan.kind === 'pallet') { out.n = total(scan.pallet); if (scan.pallet.r.length === 1) out.lot = scan.pallet.r[0][0]; }
+  if (scan.kind === 'sheet') out.o = scan.orderId;
+  return { ...out, ...extra };
+}
+
+const palletCard = (p: { c: string; r: [string, number][]; l?: string }): Card => ({ kind: 'pedana', title: String(total(p)), code: p.c, n: total(p), ...(p.l ? { place: p.l } : {}) });
+
+/**
+ * L'unico punto dell'ordine delle letture. `reads` = letture del gesto aperto (Step.reads della lettura prima) più la
+ * nuova in fondo (bastano `at` e `code`: l'esito lo decide qui). `ctx.orderId` = Foglio di carico in corso.
+ */
+export function nextStep(state: State, reads: PalletRead[], ctx: ReadCtx): Step {
+  const plan: Planners = { move: planMove, load: planLoad, guide, check: checkLoad, ...ctx.plan };
+  const last = reads[reads.length - 1];
+  const order = ctx.orderId;
+  const today = ctx.now.slice(0, 10);
+  const proposal = () => goCard(order ? plan.guide(state, order, today) : undefined);
+  const waiting = order ? proposal().dopo : CELLA.readPalletOrSheet;
+  const keep = order ? { order } : {};
+  if (!last) return { card: { kind: 'vuota', title: waiting }, bip: 1, dopo: waiting, reads: [], ...keep };
+  const scan = classifyScan(state, last.code);
+  const prev = reads.length > 1 ? classifyScan(state, reads[reads.length - 2].code) : undefined;
+  const source = prev?.kind === 'pallet' ? prev : undefined;
+  const refuse = (bip: 2 | 3, why: string, gesture: PalletRead[] = []): Step => {
+    const p = order ? proposal() : undefined;
+    const dopo = gesture.length ? CELLA.readWhere : p?.dopo ?? CELLA.readPallet;
+    const card: Card = { kind: bip === 3 ? 'fermo' : p ? p.card.kind : 'vuota', title: why, why, ...(p?.card.code ? { code: p.card.code, place: p.card.place, n: p.card.n } : {}) };
+    return { card, bip, dopo, reads: gesture, read: withRead(last, scan, bip, { why, ...(p?.card.code ? { dopo: p.dopo } : {}) }), ...keep };
+  };
+
+  // Codice non conosciuto: 2 bip, il gesto aperto resta com'era.
+  if (scan.kind === 'unknown') return refuse(2, CELLA.unknown, source ? reads.slice(0, -1) : []);
+
+  // Foglio di carico: vale finché non se ne legge un altro (o Riepilogo). Chiude il gesto aperto senza muovere niente.
+  if (scan.kind === 'sheet') {
+    const g = goCard(plan.guide(state, scan.orderId, today));
+    return { card: g.card, bip: 1, dopo: g.dopo, reads: [], read: withRead(last, scan, 1, g.card.code ? { dopo: g.dopo } : {}), order: scan.orderId };
+  }
+
+  // Dove metti letto senza la pedana prima (posto o PEDANA NUOVA come prima lettura): 2 bip, niente si muove.
+  if (!source && (scan.kind === 'place' || scan.kind === 'new')) return refuse(2, PEDANE.firstPallet);
+
+  if (scan.kind === 'pallet') {
+    const p = scan.pallet;
+    // Stessa pedana letta di nuovo (doppia lettura della pistola): nessuna seconda azione, il gesto resta aperto.
+    if (source && source.code === scan.code) return { card: palletCard(p), bip: 1, dopo: CELLA.readWhere, ask: CELLA.orOk, reads: reads.slice(0, -1), read: withRead(last, scan, 1, {}), ...keep };
+    if (p.s === 'z') return refuse(2, CELLA.closed(p.c, p.why && /^P\d{10}$/.test(p.why) ? p.why : undefined));
+    if (p.s === 'x') return refuse(2, CELLA.gone(p.c));
+    if (source) {
+      // Pedana → pedana = Sposta cartoni (P5; nel carico guidato P6).
+      const step = order ? plan.load(state, order, source.code, scan.code) : plan.move(state, source.code, scan.code);
+      return mergePlanned(step, last, scan, reads, order);
+    }
+    if (order) {
+      // Carico guidato: la pedana letta subito dopo il Foglio di carico passa da checkLoad (FERMO prima di ogni foglio bianco).
+      const v: Verdict = plan.check(state, order, p.c, today);
+      if (v.esito !== 'ok') return refuse(BIP[v.esito] as 2 | 3, v.why ?? PEDANE.notThat);
+      return mergePlanned(plan.load(state, order, p.c), last, scan, [{ ...last, code: p.c }], order);
+    }
+    // Pedana letta da sola: la sua scheda subito.
+    return { card: palletCard(p), bip: 1, dopo: CELLA.readWhere, ask: CELLA.orOk, reads: [{ ...last, code: p.c }], read: withRead(last, scan, 1, {}), ...keep };
+  }
+
+  // Da qui c'è la pedana da cui togli (source).
+  const from = source!;
+  if (scan.kind === 'place') {
+    const p = from.pallet;
+    if (p.s === 'k') return refuse(2, p.o ? CELLA.ofOrder(p.c, p.o) : CELLA.cannotPlace(p.c));
+    if (p.s !== 'n' && p.s !== 'c') return refuse(2, CELLA.cannotPlace(p.c));
+    const read = withRead(last, scan, 1, {});
+    // Già a quel posto (stessa coppia letta due volte, caso 9): nessuna seconda azione.
+    if (p.s === 'c' && p.l === scan.code) return { card: { kind: 'vuota', title: CELLA.already(p.c, scan.code), code: p.c, place: scan.code }, bip: 1, dopo: waiting, reads: [], read, ...keep };
+    const action: PlaceAction = { type: 'pallet.place', code: p.c, l: scan.code, read };
+    return { card: { kind: 'vuota', title: CELLA.placed(p.c, scan.code), code: p.c, place: scan.code }, action: action as unknown as PalletAction, bip: 1, dopo: waiting, reads: [], ...keep };
+  }
+  // Pedana → foglio PEDANA NUOVA: Sposta cartoni verso il foglio bianco (P5; nel carico guidato P6).
+  const step = order ? plan.load(state, order, from.code, scan.code) : plan.move(state, from.code, scan.code);
+  return mergePlanned(step, last, scan, reads, order);
+}
+
+/** Unisce il passo dei pezzi P5/P6 con la lettura: la scansione va nell'azione, se c'è; altrimenti subito in coda. */
+function mergePlanned(step: Step, last: PalletRead, scan: Scan, gesture: PalletRead[], order?: string): Step {
+  const read = withRead(last, scan, step.bip, step.card.why ? { why: step.card.why } : {});
+  const out: Step = { ...step, reads: step.action ? [] : step.bip === 1 ? gesture : [], ...(order ? { order } : {}) };
+  if (step.action) out.action = { ...step.action, read } as PalletAction;
+  else out.read = read;
+  if (!out.dopo) out.dopo = CELLA.readPallet;
+  return out;
+}
+
+/** Cartoni da spostare dopo «Non è così»: mai sotto 1 (caso 10, rifiuto gentile) né sopra quelli della pedana. */
+export function cartonsOk(n: number, max: number): string | undefined {
+  if (!Number.isSafeInteger(n) || n <= 0) return CELLA.zero;
+  if (n > max) return CELLA.cartons(max);
+}
+
+/** «Annulla l'ultima»: solo entro 2 minuti (caso 17). */
+export const UNDO_MS = 2 * 60_000;
+export function canUndo(lastAt: string | undefined, now: string): boolean {
+  if (!lastAt) return false;
+  const d = Date.parse(now) - Date.parse(lastAt);
+  return d >= 0 && d <= UNDO_MS;
+}
+
+// ——— Coda dei salvataggi ————————————————————————————————————————————————————————————————————
+
+/** Esito di un invio: ok; 409 con lo stato nuovo; rete persa (0) o errore del server (5xx); rifiuto (altri 4xx). */
+export type SendResult = { ok: true; state?: State } | { ok: false; status: number; state?: State; error?: string };
+export type Sender = (action: PalletAction, requestId: string) => Promise<SendResult>;
+/**
+ * Come ricalcolare un'azione dopo un 409, scritto come dati (resta nella memoria dell'iPad anche dopo una ricarica):
+ * le letture del gesto (nuova compresa), l'ora, l'ordine del Foglio di carico e l'esito che l'iPad aveva mostrato.
+ */
+export type Redo = { reads: PalletRead[]; now: string; orderId?: string; type: PalletAction['type']; bip: 1 | 2 | 3 };
+/** 409: stesso gesto sul nuovo stato; l'azione nuova solo se tipo ed esito restano gli stessi. */
+export function recheckFrom(redo: Redo): (state: State) => PalletAction | undefined {
+  return state => {
+    const again = nextStep(state, redo.reads, { now: redo.now, ...(redo.orderId ? { orderId: redo.orderId } : {}) });
+    return again.action?.type === redo.type && again.bip === redo.bip ? again.action : undefined;
+  };
+}
+/** Un elemento della coda: una lettura sola, oppure un'azione (con la sua lettura dentro). */
+export type QueueItem =
+  | { kind: 'read'; read: PalletRead }
+  | { kind: 'action'; action: PalletAction; requestId?: string; retried?: boolean; redo?: Redo; recheck?: (state: State) => PalletAction | undefined };
+/** La coda come dati semplici (senza funzioni): quello che resta nell'iPad se la pagina si ricarica. */
+export type QueueSnapshot = { items: QueueItem[]; batch?: { id: string; count: number }; at?: number };
+export type QueueEvents = {
+  /** Dopo ogni cambio della coda: lo stato da tenere nell'iPad (queueStore). */
+  onSave?: (snap: QueueSnapshot) => void;
+  /** Dopo un 409 su un'azione con esito diverso: la scheda nuova con 2 bip. */
+  onConflict?: (state: State | undefined) => void;
+  onError?: (error: string) => void;
+  onChange?: (info: { waiting: number; offline: boolean; inFlight: boolean }) => void;
+};
+
+/**
+ * Coda dell'iPad: un salvataggio alla volta, in ordine. Le letture arrivate mentre un salvataggio è in viaggio partono
+ * insieme nel successivo (un solo pallet.read con `earlier`, al massimo 50). Rete persa: le tiene e le manda al ritorno
+ * (ognuna ha la sua ora vera). Un pacchetto già partito si ripete identico con lo stesso requestId (il server non fa
+ * doppioni). 409 su pallet.read: si rimanda così com'è; 409 su un'azione: `recheck` sul nuovo stato e una sola
+ * ripetizione con un nuovo requestId se l'esito è lo stesso, altrimenti onConflict.
+ */
+export class SaveQueue {
+  private items: QueueItem[] = [];
+  private busy = false;
+  private offline = false;
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private fails = 0;
+  /** Pacchetto di letture in testa già partito: stesso numero di letture e stesso requestId finché non è salvato. */
+  private batch: { id: string; count: number } | undefined;
+  private send: Sender;
+  private newId: () => string;
+  private events: QueueEvents;
+  private batchMs: number;
+  private retryMs: number;
+  constructor(send: Sender, newId: () => string, events: QueueEvents = {}, batchMs = READ_BATCH_MS, retryMs = 1_000) {
+    this.send = send; this.newId = newId; this.events = events; this.batchMs = batchMs; this.retryMs = retryMs;
+  }
+
+  get waiting() { return this.items.length; }
+  get isOffline() { return this.offline; }
+  get inFlight() { return this.busy; }
+
+  push(item: QueueItem) { this.items.push(item); this.changed(); this.schedule(this.batchMs); }
+  /** Riapertura della pagina: rimette in testa la coda salvata (stesso pacchetto, stessi requestId) e riparte subito. */
+  restore(snap: QueueSnapshot) {
+    if (!snap.items.length) return;
+    if (snap.batch && !this.batch && snap.items[0]?.kind === 'read') this.batch = { ...snap.batch };
+    this.items = [...snap.items.map(it => ({ ...it })), ...this.items];
+    this.changed(); this.schedule(0);
+  }
+  /** Lo stato da salvare: niente funzioni (recheck si rifà da redo). */
+  snapshot(): QueueSnapshot {
+    const items = this.items.map(it => { if (it.kind !== 'action' || !it.recheck) return it; const { recheck: _r, ...rest } = it; return rest; });
+    return { items, ...(this.batch ? { batch: { ...this.batch } } : {}) };
+  }
+  /** Rete tornata (evento online): riparte subito. */
+  wake() { this.fails = 0; if (this.timer) { clearTimeout(this.timer); this.timer = undefined; } this.schedule(0); }
+  /** Aspetta che la coda sia vuota e niente sia in viaggio (per le prove). */
+  async drain(limitMs = 5_000) { const end = Date.now() + limitMs; while ((this.items.length || this.busy) && Date.now() < end) await new Promise(r => setTimeout(r, 5)); }
+  stop() { if (this.timer) clearTimeout(this.timer); this.timer = undefined; }
+
+  private changed() {
+    this.events.onChange?.({ waiting: this.items.length, offline: this.offline, inFlight: this.busy });
+    this.events.onSave?.(this.snapshot());
+  }
+  private schedule(ms: number) {
+    if (this.busy || this.timer) return;
+    this.timer = setTimeout(() => { this.timer = undefined; void this.flush(); }, ms);
+  }
+
+  /** Prossimo salvataggio: le letture in testa tutte insieme, oppure la prima azione da sola. */
+  private next(): { action: PalletAction; count: number; id: string; item?: Extract<QueueItem, { kind: 'action' }> } | undefined {
+    const first = this.items[0];
+    if (!first) return;
+    if (first.kind === 'action') return { action: first.action, count: 1, id: first.requestId ??= this.newId(), item: first };
+    const reads: PalletRead[] = [];
+    const max = this.batch?.count ?? PALLET_READS_MAX;
+    for (const it of this.items) { if (it.kind !== 'read' || reads.length >= max) break; reads.push(it.read); }
+    this.batch ??= { id: this.newId(), count: reads.length };
+    const read = reads[reads.length - 1];
+    return { action: reads.length > 1 ? { type: 'pallet.read', read, earlier: reads.slice(0, -1) } : { type: 'pallet.read', read }, count: reads.length, id: this.batch.id };
+  }
+
+  private async flush(): Promise<void> {
+    if (this.busy) return;
+    const job = this.next();
+    if (!job) return;
+    this.busy = true; this.changed();
+    let res: SendResult;
+    try { res = await this.send(job.action, job.id); }
+    catch { res = { ok: false, status: 0 }; }
+    this.busy = false;
+    if (res.ok) {
+      this.items.splice(0, job.count); this.offline = false; this.fails = 0; this.batch = undefined;
+      this.changed(); if (this.items.length) this.schedule(0);
+      return;
+    }
+    if (res.status === 0 || res.status >= 500) {
+      // Rete persa o risposta incerta: si tiene tutto e si riprova uguale (stesso requestId: il server non fa doppioni).
+      this.offline = true; this.fails++; this.changed();
+      this.schedule(Math.min(this.retryMs * this.fails, 10_000));
+      return;
+    }
+    if (res.status === 409) {
+      // Letture: si rimandano così come sono, con un requestId nuovo (la versione è cambiata, il server non le ha salvate).
+      if (!job.item) { this.batch = undefined; this.changed(); this.schedule(0); return; }
+      const recheck = job.item.recheck ?? (job.item.redo ? recheckFrom(job.item.redo) : undefined);
+      const again = !job.item.retried && res.state ? recheck?.(res.state) : undefined;
+      if (again) { this.items[0] = { ...job.item, action: again, requestId: this.newId(), retried: true }; this.changed(); this.schedule(0); return; }
+      this.items.shift(); this.changed(); this.events.onConflict?.(res.state); if (this.items.length) this.schedule(0);
+      return;
+    }
+    // Rifiuto del server (altri 4xx): l'elemento si toglie, la scheda dice perché.
+    this.items.splice(0, job.count); this.batch = undefined; this.changed();
+    this.events.onError?.(res.error ?? PEDANE.errRead);
+    if (this.items.length) this.schedule(0);
+  }
+}
+
+// ——— Coda salvata nell'iPad ————————————————————————————————————————————————————————————————————
+
+/** Memoria del browser (localStorage) con quello che serve qui: si prova con una memoria finta. */
+export type QueueDisk = { readonly length: number; key(i: number): string | null; getItem(k: string): string | null; setItem(k: string, v: string): void; removeItem(k: string): void };
+export const QUEUE_KEY = 'pedane-cella-coda:';
+/** Una scheda che non aggiorna la sua coda da oltre 1 minuto è chiusa: la scheda nuova la prende in carico. */
+export const QUEUE_ORPHAN_MS = 60_000;
+/** Ogni quanto una scheda aperta con letture in attesa dice «ci sono ancora» (sotto QUEUE_ORPHAN_MS). */
+export const QUEUE_ALIVE_MS = 20_000;
+
+const str = (x: unknown): x is string => typeof x === 'string' && x.length > 0 && x.length <= 200;
+function validRead(x: unknown): x is PalletRead {
+  const r = x as PalletRead | null;
+  return !!r && typeof r === 'object' && str(r.at) && str(r.code);
+}
+function validItem(x: unknown): x is QueueItem {
+  const it = x as Record<string, unknown> | null;
+  if (!it || typeof it !== 'object') return false;
+  if (it.kind === 'read') return validRead(it.read);
+  if (it.kind !== 'action') return false;
+  const a = it.action as { type?: unknown } | null;
+  if (!a || typeof a !== 'object' || typeof a.type !== 'string' || !a.type.startsWith('pallet.')) return false;
+  if (it.requestId !== undefined && !str(it.requestId)) return false;
+  const redo = it.redo as Redo | undefined;
+  return redo === undefined || (typeof redo === 'object' && Array.isArray(redo.reads) && redo.reads.every(validRead) && str(redo.now) && str(redo.type));
+}
+/** Solo una coda scritta da questa pagina entra: tutto il resto si ignora (memoria rovinata o di altro). */
+function parseSnap(text: string | null): QueueSnapshot | undefined {
+  if (!text) return;
+  let x: unknown;
+  try { x = JSON.parse(text); } catch { return; }
+  const s = x as QueueSnapshot | null;
+  if (!s || typeof s !== 'object' || !Array.isArray(s.items) || !s.items.every(validItem)) return;
+  const batch = s.batch && str(s.batch.id) && Number.isSafeInteger(s.batch.count) && s.batch.count > 0 ? { id: s.batch.id, count: s.batch.count } : undefined;
+  return { items: s.items, ...(batch ? { batch } : {}), at: typeof s.at === 'number' ? s.at : 0 };
+}
+
+/**
+ * La coda di una scheda nella memoria dell'iPad (collaudo P4, difetto 1). `save` a ogni cambio (coda vuota = chiave tolta);
+ * `load` alla riapertura: la coda della stessa scheda (ricarica) più quelle delle schede chiuse da oltre 1 minuto, in
+ * ordine di ora. Memoria piena o vietata (Safari privato): nessun errore, la coda resta solo in memoria come prima.
+ */
+export function queueStore(disk: QueueDisk, tab: string, now: () => number = Date.now) {
+  const mine = QUEUE_KEY + tab;
+  return {
+    key: mine,
+    save(snap: QueueSnapshot) {
+      try {
+        if (!snap.items.length) disk.removeItem(mine);
+        else disk.setItem(mine, JSON.stringify({ ...snap, at: now() }));
+      } catch { /* memoria piena o vietata: si continua senza */ }
+    },
+    load(): QueueSnapshot | undefined {
+      try {
+        const found: { key: string; snap: QueueSnapshot }[] = [];
+        const keys: string[] = [];
+        for (let i = 0; i < disk.length; i++) { const k = disk.key(i); if (k?.startsWith(QUEUE_KEY)) keys.push(k); }
+        for (const k of keys) {
+          const snap = parseSnap(disk.getItem(k));
+          if (!snap) continue;
+          if (k !== mine && now() - (snap.at ?? 0) < QUEUE_ORPHAN_MS) continue; // scheda ancora aperta: è sua
+          found.push({ key: k, snap });
+        }
+        if (!found.length) return;
+        found.sort((a, b) => (a.key === mine ? -1 : b.key === mine ? 1 : (a.snap.at ?? 0) - (b.snap.at ?? 0)));
+        // Il pacchetto già partito vale solo per la prima coda: le altre si mandano con requestId nuovi.
+        const out: QueueSnapshot = { items: found.flatMap(f => f.snap.items), ...(found[0].snap.batch ? { batch: found[0].snap.batch } : {}) };
+        disk.setItem(mine, JSON.stringify({ ...out, at: now() }));
+        for (const f of found) if (f.key !== mine) disk.removeItem(f.key);
+        return out;
+      } catch { return; }
+    },
+  };
 }

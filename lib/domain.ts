@@ -2,6 +2,8 @@
 import {palletSums,swapInPallets} from './pallet-swap.ts';
 // PEDANE (P1, 15/12/2026): base dietro l'interruttore palletCfg.on; spento = gestionale come prima.
 import {checkPalletShape,normalizeReads,readDetail,touchRead,type CellPallet,type PalletAction,type PalletCfg,type PalletRead} from './pallets.ts';
+// PEDANE (P4, 15/12/2026): Metti al posto (lib/pallets-places.ts).
+import {applyPlace,type PlaceAction} from './pallets-places.ts';
 import {PEDANE} from './pedane-parole.ts';
 import {birthSync} from './pallets-birth.ts';
 export type Product = { id:string; code:string; name:string; kind:'finished'|'raw'|'packaging'; unit:string; unitsPerBox:number; minStock:number; category?:string;
@@ -3725,7 +3727,14 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   for(const r of list.slice(0,-1))state.audit.push({id:id(),at:now,action:'pallet.read',detail:readDetail(r),...(context.actor?{actor:context.actor}:{})});
   detail=readDetail(list[list.length-1]);break;
  }
- case 'pallet.place':case 'pallet.move':case 'pallet.load':case 'pallet.unload':case 'pallet.fix':case 'pallet.confirm':case 'pallet.undo':case 'pallet.printed':case 'pallet.blank':case 'pallet.close':case 'pallet.cancel':case 'pallet.revive':
+ // PEDANE (P4): Metti al posto; la scansione del posto è una riga pallet.read nello stesso salvataggio.
+ case 'pallet.place':{
+  if(state.palletCfg?.on!==true)fail(PEDANE.errOff);
+  const placed=applyPlace(state,action as unknown as PlaceAction,now);const done='error' in placed?fail(placed.error):placed;
+  if(done.read)state.audit.push({id:id(),at:now,action:'pallet.read',detail:readDetail(done.read),...(context.actor?{actor:context.actor}:{})});
+  detail=done.detail;break;
+ }
+ case 'pallet.move':case 'pallet.load':case 'pallet.unload':case 'pallet.fix':case 'pallet.confirm':case 'pallet.undo':case 'pallet.printed':case 'pallet.blank':case 'pallet.close':case 'pallet.cancel':case 'pallet.revive':
   if(state.palletCfg?.on!==true)fail(PEDANE.errOff);
   fail(PEDANE.errNotYet);break;
  default:fail('Operazione non riconosciuta.');
