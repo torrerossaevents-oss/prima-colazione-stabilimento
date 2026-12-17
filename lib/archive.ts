@@ -62,6 +62,9 @@ export function partition(state: State, today: string, options: { orderDays?: nu
   });
   // F3: anche i lotti delle copie del pronto (uscite registrate) restano, altrimenti il foglio mostra «— lotto —».
   const referenced = new Set(orders.flatMap(orderLotIds));
+  // Revisione PR #89 (M3): un lotto a zero ancora sulle pedane vive (in cella, senza posto, in uscita) resta, così la pedana
+  // dice ancora il suo lotto. Solo con l'interruttore acceso: spento, l'archivio è quello di prima (tests/rev89-r1-storno.test.ts).
+  if (state.palletCfg?.on === true) for (const p of state.pallets ?? []) if (p.s === 'c' || p.s === 'n' || p.s === 'k') for (const [id, k] of p.r) if (k > 0) referenced.add(id);
   const lots = state.lots.filter(lot => {
     if (lot.quantity > 0 || lot.blocked > 0 || referenced.has(lot.id)) return true;
     rows.push(lotRow(lot, today));

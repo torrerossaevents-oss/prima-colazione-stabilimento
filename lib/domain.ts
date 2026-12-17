@@ -5,7 +5,7 @@ import {checkPalletShape,normalizeReads,readDetail,touchRead,type CellPallet,typ
 // PEDANE (P4, 15/12/2026): Metti al posto (lib/pallets-places.ts).
 import {applyPlace,type PlaceAction} from './pallets-places.ts';
 // PEDANE (P6, 15/12/2026): carico guidato (lib/pallets-load.ts); pallet.move con applyMove di P5.
-import {applyLoad,checkLoad,palletsBackToCell,palletsDispatched,type LoadAction} from './pallets-load.ts';
+import {applyLoad,checkLoad,palletsBackToCell,palletsDispatched,palletsLotFixed,palletsLotMoved,palletsNotLeft,type LoadAction} from './pallets-load.ts';
 import {applyConfirm,applyFix,applyMove,applyOffice,applyUndo,palletSnap,stampGesture,type ConfirmAction,type FixAction,type MoveAction,type OfficeAction,type UndoAction} from './pallets-move.ts';
 import {PEDANE} from './pedane-parole.ts';
 import {birthBlocked,birthSync} from './pallets-birth.ts';
@@ -2701,7 +2701,10 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const reservedMoved=quantity-free(lot);
   let target=state.lots.find(row=>row.productId===lot.productId&&row.code===lot.code&&row.expiry===lot.expiry&&row.area===area&&!row.returnRef);
   if(!target){target={id:id(),productId:lot.productId,code:lot.code,expiry:lot.expiry,area,quantity:0,blocked:0};state.lots.push(target);}
-  move(lot,-quantity,'transfer');move(target,quantity,'transfer');moveReservation(lot,target,reservedMoved);detail=`Trasferimento lotto ${lot.code}: ${quantity} unità da ${lot.area} a ${area}.`;break;
+  move(lot,-quantity,'transfer');move(target,quantity,'transfer');moveReservation(lot,target,reservedMoved);detail=`Trasferimento lotto ${lot.code}: ${quantity} unità da ${lot.area} a ${area}.`;
+  // Revisione PR #89 (M3): le pedane seguono il lotto trasferito per intero; una parte = avviso «conta».
+  if(state.palletCfg?.on===true){const notes=palletsLotMoved(state,lot.id,target.id,lot.quantity<=0);if(notes.length)detail+=` ${notes.join('. ')}.`;}
+  break;
  }
  case 'lot.returnRelease':{
   // Esito del reso «rientro» (giro 3; giro 4: azione a parte, solo amministrazione): la merce controllata torna merce
@@ -3544,7 +3547,9 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
    // Come lo spostamento della consegna: un lotto dell'uscita che scade prima del giorno è solo un avviso.
    const expiring=[...sums.keys()].map(x=>state.lots.find(l=>l.id===x)).filter((l):l is Lot=>Boolean(l?.expiry&&l.expiry<day)).map(l=>` Attenzione: il lotto ${l.code} di ${productOf(l).code} scade il ${dmy(l.expiry)}, prima della consegna.`).join('');
    addFix('spostato',`Merce non partita con ${docThe}: parte ${dayName(day)}. Correggi la data del trasporto in TeamSystem.`,order);
-   detail=`Ordine ${order.customer}, uscita ${n} (${docLabel}): merce non partita, parte più tardi, ${dayName(day)}. Motivo: ${reason}. ${notLeftColdText(where)} Nessun movimento: la giacenza resta quella già scaricata.${expiring}`;break;
+   // Revisione PR #89 (righe 18-19 di A1): le pedane partite restano come sono, con l'avviso.
+   const laterNotes=state.palletCfg?.on===true?palletsNotLeft(state,order.id,n,'later',today):[];
+   detail=`Ordine ${order.customer}, uscita ${n} (${docLabel}): merce non partita, parte più tardi, ${dayName(day)}. Motivo: ${reason}. ${notLeftColdText(where)} Nessun movimento: la giacenza resta quella già scaricata.${expiring}${laterNotes.length?` ${laterNotes.join('. ')}.`:''}`;break;
   }
   // «Non parte più» chiude l'ordine: con un resto ancora da far partire prima si annulla l'ordine (order.cancel, che libera
   // prenotazioni, «da produrre» e pronto con le sue regole), poi lo storno.
@@ -3563,6 +3568,8 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
    parts.push(`${productOf(lot).code} lotto ${lot.code} × ${quantity}`);
   }
   first.notLeft={at:now,reason};
+  // Revisione PR #89 (righe 17 e 19 di A1): le pedane partite con questa uscita tornano in cella; quelle di prima, avviso.
+  const palletNotes=state.palletCfg?.on===true?palletsNotLeft(state,order.id,n,'never',today):[];
   // Revisione del reparto 17/12 (punto 3): la parte dei riporti coperta da questa merce, che ora non parte, torna in attesa.
   // Come in order.cancel la merce partita copre per prima i riporti: torna quello che era coperto prima e ora non più
   // (l'annullamento del resto ha già ridato la parte mai coperta, quindi niente torna due volte).
@@ -3597,7 +3604,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   if(state.tsFixes?.some(f=>f.kind==='spostato'&&f.orderId===order.id&&f.text.startsWith(stale)))state.tsFixes=state.tsFixes.filter(f=>!(f.kind==='spostato'&&f.orderId===order.id&&f.text.startsWith(stale)));
   const todo=others.length?`correggi ${docThe} togliendo questa merce`:`annulla ${docThe}`;
   addFix('annullato',others.length?`Merce non partita, non parte più (${order.customer}): correggi ${docThe} in TeamSystem togliendo questa merce (nel documento c’è anche merce di altri ordini).`:`Merce non partita, non parte più (${order.customer}): annulla ${docThe} in TeamSystem.`,order);
-  detail=`Ordine ${order.customer}, uscita ${n} (${docLabel}): la merce non parte più. Motivo: ${reason}. Merce tornata nel suo lotto e bloccata: ${parts.join('; ')}. Controllo della catena del freddo prima di sbloccarla.${statusText}${epalText} Da fare in TeamSystem: ${todo}.${carriedHomeBack.length?` I riporti tornano in attesa per il prossimo ordine: ${carryQtyText(carriedHomeBack)}.`:''}`;break;
+  detail=`Ordine ${order.customer}, uscita ${n} (${docLabel}): la merce non parte più. Motivo: ${reason}. Merce tornata nel suo lotto e bloccata: ${parts.join('; ')}. Controllo della catena del freddo prima di sbloccarla.${statusText}${epalText} Da fare in TeamSystem: ${todo}.${carriedHomeBack.length?` I riporti tornano in attesa per il prossimo ordine: ${carryQtyText(carriedHomeBack)}.`:''}${palletNotes.length?` ${palletNotes.join('. ')}.`:''}`;break;
  }
  case 'load.printed':{
   const plans=action.plans as unknown;const sheets=action.sheets as unknown;const bad='Stampa dei carichi non valida.';
@@ -3756,7 +3763,10 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   // A1 della v4 (caso 1b): con il documento di TeamSystem resta la voce da correggere; senza documento niente (caso 1c).
   const shipDoc=exit[0].doc;
   if(shipDoc?.number)addFix('partito-diverso',lotFixText(n,shipDoc.kind,shipDoc.number,shipDoc.date,from.code,to.code,quantity),order);
-  detail=`Ordine ${order.customer}, uscita ${n} (${exit[0].reference}): partito il lotto ${to.code} al posto del lotto ${from.code} per ${quantity} ${unit}. Giacenze: ${from.code} +${quantity}, ${to.code} −${quantity}. Motivo: ${reason}. Responsabile: ${responsible}.${shipLoads}`;break;
+  detail=`Ordine ${order.customer}, uscita ${n} (${exit[0].reference}): partito il lotto ${to.code} al posto del lotto ${from.code} per ${quantity} ${unit}. Giacenze: ${from.code} +${quantity}, ${to.code} −${quantity}. Motivo: ${reason}. Responsabile: ${responsible}.${shipLoads}`;
+  // Revisione PR #89 (riga 20 di A1): le pedane partite con l'uscita seguono il lotto vero.
+  if(state.palletCfg?.on===true){const notes=palletsLotFixed(state,order.id,n,from.id,to.id,quantity);if(notes.length)detail+=` ${notes.join('. ')}.`;}
+  break;
  }
  case 'epal.return':{
   const customer=(state.customers??[]).find(c=>c.id===action.customerId)??fail('Cliente non trovato.');

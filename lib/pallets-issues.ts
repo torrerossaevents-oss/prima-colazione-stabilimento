@@ -187,7 +187,9 @@ function notLeftIssues(state: State, pallets: CellPallet[], out: Issue[]) {
   for (const p of pallets) {
     if (p.s !== 'k' || !p.o) continue;
     const order = state.orders?.find(o => o.id === p.o);
-    const loadedAt = p.t ?? (p.d ? `${p.d}T23:59:59.999Z` : undefined);
+    // Senza t (pedane caricate prima dell'aggiornamento) vale l'inizio del giorno: un'uscita dello stesso giorno conta
+    // (sonda S16 del collaudo r1, tests/rev89-r1-storno.test.ts).
+    const loadedAt = p.t ?? (p.d ? `${p.d}T00:00:00.000Z` : undefined);
     if (!order || !loadedAt) continue;
     const doc = (order.documents ?? []).find(d => typeof d.at === 'string' && d.at > loadedAt && !d.notLeft);
     if (!doc) continue;
