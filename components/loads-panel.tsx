@@ -8,7 +8,7 @@
  * operazione load.plan. Nessuna richiesta propria e nessun aggiornamento periodico: la schermata cambia con la rilettura
  * che la pagina fa già; un cambio del piano da un'altra postazione si vede con la versione (o al salvataggio, 409).
  */
-import { repartoJob, repartoOrderIds, TRUCK_TEXT, truckAria, truckReadsOf } from '../lib/truck-plan';
+import { repartoJob, repartoOrderIds, TRUCK_TEXT, truckAria, truckMovedAfterLoad, truckReadsOf } from '../lib/truck-plan';
 import { PEDANE } from '../lib/pedane-parole';
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, MoreHorizontal, Printer, TriangleAlert } from 'lucide-react';
@@ -276,6 +276,8 @@ function Truck({ load, today, ctx }: { load: VehicleLoad; today: string; ctx: St
   const cols = Math.max(1, c.cols);
   // P10b: a interruttore acceso le ultime 4 cifre delle pedane lette nei numeri del camion (spento: mappa vuota, come P10a).
   const reads = truckReadsOf(ctx.state, load);
+  // Collaudo P10b, difetto 1: piano cambiato dopo il carico → nessun numero (reads vuota) e avviso con le pedane già sul camion.
+  const moved = truckMovedAfterLoad(ctx.state, load);
   const toPrint = repartoOrderIds(load).length;
   return <section className="loads-truck" aria-label={`${load.vehicle.name} · ${load.vehicle.plate}`}>
     <header className="truck-head">
@@ -289,6 +291,7 @@ function Truck({ load, today, ctx }: { load: VehicleLoad; today: string; ctx: St
         <span className="truck-end">{TRUCK_TEXT.doors}</span>
         {c.over.length > 0 && <div className="truck-over" aria-hidden="true">{c.over.map((o, i) => <span key={i} className="truck-slot over" title={o.customer}>{o.stop}</span>)}</div>}
       </div>
+      {moved.length > 0 && <p className="truck-nogo" role="alert" data-testid="camion-piano-cambiato">{TRUCK_TEXT.movedAfterLoad(moved)}</p>}
       <p className="truck-count">{n(c.used)} di {plural(c.total, 'posto', 'posti')}{c.outText ? ` · ${c.outText}` : ''}{reads.size ? ` · ${TRUCK_TEXT.sides}` : ''}</p>
     </header>
     {/* P10b: un solo tasto per il reparto (Fogli di carico in ordine di carico + Foglio del camion, anche a interruttore

@@ -31,6 +31,8 @@ export const TRUCK_TEXT = {
   sideNames: { 2: ['destra', 'sinistra'], 3: ['destra', 'centro', 'sinistra'] } as Record<2 | 3, readonly string[]>,
   where: (row: number, side: string) => `fila ${row}, ${side}`,
   sides: 'Fila 1 = cabina; destra e sinistra guardando dalle porte',
+  /** Collaudo P10b, difetto 1: fermate o mezzo cambiati dopo che delle pedane sono già sul camion (truckMovedAfterLoad). */
+  movedAfterLoad: (codes: readonly string[]) => `Piano cambiato dopo il carico: ${codes.length === 1 ? `${shortCode(codes[0])} è già sul camion` : `${codes.map(shortCode).join(', ')} sono già sul camion`} e i numeri non sono più sicuri. Controlla il camion con il magazziniere.`,
   printRepartoHelp: 'Il Foglio di carico di ogni ordine, in ordine di carico, e il Foglio del camion: tutto in una stampa.',
 } as const;
 

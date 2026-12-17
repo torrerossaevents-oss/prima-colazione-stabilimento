@@ -11,7 +11,7 @@ import { dayLoads } from '../lib/day-loads.ts';
 import { carichiDocs, jobOrderIds } from '../lib/load-sheet.ts';
 import { planLoad, truckNumberOf } from '../lib/pallets-load.ts';
 import { PEDANE, parolaVietata } from '../lib/pedane-parole.ts';
-import { isReparto, repartoJob, repartoOrderIds, truckAria, truckPlan, truckReadsOf, truckSpots, truckWhere, TRUCK_TEXT } from '../lib/truck-plan.ts';
+import { isReparto, repartoJob, repartoOrderIds, truckAria, truckMovedAfterLoad, truckPlan, truckReadsOf, truckSpots, truckWhere, TRUCK_TEXT } from '../lib/truck-plan.ts';
 import { demoLoad, seeded } from './fixtures/truck-demo.ts';
 import { act, base, customer, lastOrder, lotId, newOrder, TODAY, vehicleId } from './helpers/carichi-prova.ts';
 
@@ -101,6 +101,39 @@ test('T19: interruttore spento → il camion è quello di P10a (nessuna pedana l
   assert.equal(truckReadsOf(senzaPedane, v).size, 0);
 });
 
+/**
+ * Collaudo P10b, difetto 1 (17/12/2026): Rossi …0003 caricata quando era la fermata 2 (camion n. 1); poi load.plan
+ * scambia le fermate. Il gestionale non sa dove sono davvero le pedane già sul camion: niente numeri sul disegno (prima
+ * metteva …0003 al n. 4), avviso chiaro con le pedane da controllare, e la Cella non dice più un numero inventato.
+ */
+test('T21: fermate cambiate dopo il carico → niente numeri sbagliati, avviso con le pedane già sul camion', () => {
+  const { s, van, bianchi, rossi, senzaMezzo } = giornata();
+  s.pallets!.push(loaded(P03, rossi, at(1), lotId(s, '261207')));
+  assert.deepEqual([...truckReadsOf(s, vanOf(s, van))], [[1, P03]], 'prima del cambio: Rossi al n. 1');
+  assert.deepEqual(truckMovedAfterLoad(s, vanOf(s, van)), []);
+  // Un cambio che non tocca questo camion (ordine senza mezzo) non fa scattare l'avviso.
+  const altro = act(s, { type: 'load.plan', day: TODAY, entries: [{ orderId: senzaMezzo, stop: 3 }] }, '2026-12-11T09:20:00.000Z');
+  assert.deepEqual(truckMovedAfterLoad(altro, vanOf(altro, van)), []);
+  assert.deepEqual([...truckReadsOf(altro, vanOf(altro, van))], [[1, P03]]);
+  // Scambio delle fermate dopo il carico.
+  const dopo = act(s, { type: 'load.plan', day: TODAY, entries: [{ orderId: bianchi, vehicleId: van, stop: 2 }, { orderId: rossi, vehicleId: van, stop: 1 }] }, '2026-12-11T09:30:00.000Z');
+  const v = vanOf(dopo, van);
+  assert.deepEqual(truckMovedAfterLoad(dopo, v), [P03]);
+  assert.equal(truckReadsOf(dopo, v).size, 0, 'nessuna pedana disegnata su un numero che non è il suo');
+  assert.doesNotMatch(truckAria(truckPlan(v), truckReadsOf(dopo, v)), /letta/);
+  assert.equal(truckNumberOf(dopo, rossi, TODAY), undefined, 'la Cella non dice un numero inventato');
+  assert.equal(truckNumberOf(dopo, bianchi, TODAY), undefined);
+  const text = TRUCK_TEXT.movedAfterLoad([P03]);
+  assert.match(text, /…0003/);
+  assert.equal(parolaVietata(text), undefined, text);
+  // Una pedana letta dopo il cambio, da sola, non fa scattare l'avviso (il numero è quello del piano nuovo).
+  const nuovo = giornata();
+  const d2 = act(nuovo.s, { type: 'load.plan', day: TODAY, entries: [{ orderId: nuovo.bianchi, vehicleId: nuovo.van, stop: 2 }, { orderId: nuovo.rossi, vehicleId: nuovo.van, stop: 1 }] }, '2026-12-11T09:30:00.000Z');
+  d2.pallets!.push(loaded(P03, nuovo.rossi, at(40), lotId(d2, '261207')));
+  assert.deepEqual(truckMovedAfterLoad(d2, vanOf(d2, nuovo.van)), []);
+  assert.deepEqual([...truckReadsOf(d2, vanOf(d2, nuovo.van))], [[4, P03]]);
+});
+
 test('T20: «Stampa per il reparto» con 3 ordini → 3 Fogli di carico in ordine di carico + 1 Foglio del camion', () => {
   for (const on of [true, false]) {
     const { s, van, bianchi, rossi, terzo } = giornata({ third: true, on });
@@ -158,4 +191,27 @@ test('prova a caso (seme 20261215, 300 camion): numeri unici, dentro la fermata,
     }
   }
   assert.ok(assigned > 300, `la prova numera davvero delle pedane (${assigned})`);
+});
+
+test('T21 a caso (seme 20261217, 300 camion): con un piano cambiato dopo una pedana caricata nessun numero; altrimenti i numeri di prima', () => {
+  const rnd = seeded(20261217); const int = (a: number, b: number) => a + Math.floor(rnd() * (b - a + 1));
+  let warned = 0, kept = 0;
+  for (let k = 0; k < 300; k++) {
+    const stops = Array.from({ length: int(1, 5) }, (_, i) => ({ customer: `Cliente PROVA ${i + 1}`, pallets: int(0, 4) }));
+    const demo = demoLoad({ slots: int(4, 18), across: rnd() < 0.5 ? 2 : 3 }, stops);
+    const load = { ...demo, loadOrder: demo.loadOrder.map(st => ({ ...st, orderIds: [`o-${st.customer}`] })) };
+    let seq = 1;
+    const pallets = stops.flatMap(st => Array.from({ length: int(0, st.pallets) }, () => ({ c: `P261211${String(seq++).padStart(4, '0')}`, s: rnd() < 0.8 ? 'k' as const : 'c' as const, o: `o-${st.customer}`, u: at(int(0, 59)), r: [] })));
+    const orders = [...stops.map(st => ({ id: `o-${st.customer}`, plan: { at: at(int(0, 59)) } })), { id: 'o-altro-camion', plan: { at: at(59) } }];
+    const on = { palletCfg: { on: true, seq: 1, blank: 0 }, pallets };
+    const moved = truckMovedAfterLoad({ ...on, orders } as never, load);
+    const last = orders.slice(0, -1).map(o => o.plan.at).sort().at(-1)!;
+    const expect = pallets.filter(p => p.s === 'k' && p.u < last).sort((a, b) => a.u.localeCompare(b.u) || a.c.localeCompare(b.c)).map(p => p.c);
+    assert.deepEqual(moved, expect, `caso ${k}: le pedane lette prima dell'ultimo cambio di questo camion (l'altro camion non conta)`);
+    const reads = truckReadsOf({ ...on, orders } as never, load);
+    if (moved.length) { assert.equal(reads.size, 0, `caso ${k}: nessun numero`); warned++; }
+    else { assert.deepEqual([...reads], [...truckReadsOf(on as never, load)], `caso ${k}: numeri come senza piano`); kept++; }
+    assert.deepEqual(truckMovedAfterLoad({ ...on, palletCfg: { on: false, seq: 1, blank: 0 }, orders } as never, load), [], `caso ${k}: spento`);
+  }
+  assert.ok(warned > 50 && kept > 50, `la prova copre i due casi (${warned} avvisi, ${kept} senza)`);
 });

@@ -89,7 +89,30 @@ export function truckWhere(n: number, across: TruckAcross): string {
   return TRUCK_TEXT.where(Math.floor(i / across) + 1, TRUCK_TEXT.sideNames[across][i % across]);
 }
 
-type TruckPallets = { palletCfg?: Pick<PalletCfg, 'on'>; pallets?: Pick<CellPallet, 'c' | 's' | 'o' | 'u'>[] };
+type TruckPallets = {
+  palletCfg?: Pick<PalletCfg, 'on'>; pallets?: Pick<CellPallet, 'c' | 's' | 'o' | 'u'>[];
+  /** Ordini con il piano (plan.at = ora dell'ultimo cambio di giorno, mezzo o fermata, load.plan in lib/domain.ts). */
+  orders?: { id: string; plan?: { at?: string } }[];
+};
+type TruckLoad = { vehicle: TruckVehicle; loadOrder: TruckStop[] };
+
+/**
+ * Pedane già sul camion lette PRIMA dell'ultimo cambio del piano di un ordine di questo camion (collaudo P10b, difetto
+ * 1, 17/12/2026). Il gestionale non sa dove sono finite davvero: se l'elenco non è vuoto, truckReadsOf non mette numeri
+ * (niente pedane disegnate su un numero che non è il loro), Carichi mostra TRUCK_TEXT.movedAfterLoad e la Cella dice
+ * «Porta … al camion» senza numero (truckSpotOf in pallets-load.ts). Una pedana letta dopo il cambio non conta: il
+ * suo numero è quello del piano nuovo; `now` = la pedana che si sta caricando adesso (la sua lettura è di questo momento,
+ * anche nell'anteprima dell'iPad che non ha ancora l'ora). Interruttore spento: sempre vuoto. Prova:
+ * tests/truck-plan-pallets.test.ts, T21.
+ */
+export function truckMovedAfterLoad(state: TruckPallets, load: TruckLoad, now?: string): string[] {
+  if (state.palletCfg?.on !== true || !state.pallets?.length) return [];
+  const ids = new Set(load.loadOrder.flatMap(s => s.orderIds ?? []));
+  const changed = (state.orders ?? []).filter(o => ids.has(o.id)).map(o => o.plan?.at ?? '').reduce((a, b) => (b > a ? b : a), '');
+  if (!changed) return [];
+  return state.pallets.filter(p => p.s === 'k' && p.c !== now && p.o !== undefined && ids.has(p.o) && (p.u ?? '') < changed)
+    .sort((a, b) => (a.u ?? '').localeCompare(b.u ?? '') || a.c.localeCompare(b.c)).map(p => p.c);
+}
 
 /**
  * Pedane lette nei numeri del camion: numero sul camion → codice della pedana caricata (s = k). Solo a interruttore
@@ -97,10 +120,12 @@ type TruckPallets = { palletCfg?: Pick<PalletCfg, 'on'>; pallets?: Pick<CellPall
  * primo, nell'ordine in cui sono state lette (ora dell'ultima lettura, poi codice): è la stessa regola di
  * truckNumberOf (pallets-load.ts), così il disegno e la Cella dicono lo stesso numero. Le pedane di ordini non su
  * questo camion non hanno numero; quelle oltre i posti della fermata nemmeno (restano fra le pedane che non entrano).
+ * Se il piano è cambiato dopo il carico (truckMovedAfterLoad) nessun numero.
  */
-export function truckReadsOf(state: TruckPallets, load: { vehicle: TruckVehicle; loadOrder: TruckStop[] }): Map<number, string> {
+export function truckReadsOf(state: TruckPallets, load: TruckLoad): Map<number, string> {
   const out = new Map<number, string>();
   if (state.palletCfg?.on !== true || !state.pallets?.length) return out;
+  if (truckMovedAfterLoad(state, load).length) return out; // piano cambiato dopo il carico: numeri non più sicuri
   const plan = truckPlan(load);
   for (const step of plan.sequence) {
     if (step.first === undefined) continue;
