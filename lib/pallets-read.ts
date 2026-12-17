@@ -159,11 +159,27 @@ export function canUndo(lastAt: string | undefined, now: string): boolean {
 /** Esito di un invio: ok; 409 con lo stato nuovo; rete persa (0) o errore del server (5xx); rifiuto (altri 4xx). */
 export type SendResult = { ok: true; state?: State } | { ok: false; status: number; state?: State; error?: string };
 export type Sender = (action: PalletAction, requestId: string) => Promise<SendResult>;
+/**
+ * Come ricalcolare un'azione dopo un 409, scritto come dati (resta nella memoria dell'iPad anche dopo una ricarica):
+ * le letture del gesto (nuova compresa), l'ora, l'ordine del Foglio di carico e l'esito che l'iPad aveva mostrato.
+ */
+export type Redo = { reads: PalletRead[]; now: string; orderId?: string; type: PalletAction['type']; bip: 1 | 2 | 3 };
+/** 409: stesso gesto sul nuovo stato; l'azione nuova solo se tipo ed esito restano gli stessi. */
+export function recheckFrom(redo: Redo): (state: State) => PalletAction | undefined {
+  return state => {
+    const again = nextStep(state, redo.reads, { now: redo.now, ...(redo.orderId ? { orderId: redo.orderId } : {}) });
+    return again.action?.type === redo.type && again.bip === redo.bip ? again.action : undefined;
+  };
+}
 /** Un elemento della coda: una lettura sola, oppure un'azione (con la sua lettura dentro). */
 export type QueueItem =
   | { kind: 'read'; read: PalletRead }
-  | { kind: 'action'; action: PalletAction; requestId?: string; retried?: boolean; recheck?: (state: State) => PalletAction | undefined };
+  | { kind: 'action'; action: PalletAction; requestId?: string; retried?: boolean; redo?: Redo; recheck?: (state: State) => PalletAction | undefined };
+/** La coda come dati semplici (senza funzioni): quello che resta nell'iPad se la pagina si ricarica. */
+export type QueueSnapshot = { items: QueueItem[]; batch?: { id: string; count: number }; at?: number };
 export type QueueEvents = {
+  /** Dopo ogni cambio della coda: lo stato da tenere nell'iPad (queueStore). */
+  onSave?: (snap: QueueSnapshot) => void;
   /** Dopo un 409 su un'azione con esito diverso: la scheda nuova con 2 bip. */
   onConflict?: (state: State | undefined) => void;
   onError?: (error: string) => void;
@@ -199,13 +215,28 @@ export class SaveQueue {
   get inFlight() { return this.busy; }
 
   push(item: QueueItem) { this.items.push(item); this.changed(); this.schedule(this.batchMs); }
+  /** Riapertura della pagina: rimette in testa la coda salvata (stesso pacchetto, stessi requestId) e riparte subito. */
+  restore(snap: QueueSnapshot) {
+    if (!snap.items.length) return;
+    if (snap.batch && !this.batch && snap.items[0]?.kind === 'read') this.batch = { ...snap.batch };
+    this.items = [...snap.items.map(it => ({ ...it })), ...this.items];
+    this.changed(); this.schedule(0);
+  }
+  /** Lo stato da salvare: niente funzioni (recheck si rifà da redo). */
+  snapshot(): QueueSnapshot {
+    const items = this.items.map(it => { if (it.kind !== 'action' || !it.recheck) return it; const { recheck: _r, ...rest } = it; return rest; });
+    return { items, ...(this.batch ? { batch: { ...this.batch } } : {}) };
+  }
   /** Rete tornata (evento online): riparte subito. */
   wake() { this.fails = 0; if (this.timer) { clearTimeout(this.timer); this.timer = undefined; } this.schedule(0); }
   /** Aspetta che la coda sia vuota e niente sia in viaggio (per le prove). */
   async drain(limitMs = 5_000) { const end = Date.now() + limitMs; while ((this.items.length || this.busy) && Date.now() < end) await new Promise(r => setTimeout(r, 5)); }
   stop() { if (this.timer) clearTimeout(this.timer); this.timer = undefined; }
 
-  private changed() { this.events.onChange?.({ waiting: this.items.length, offline: this.offline, inFlight: this.busy }); }
+  private changed() {
+    this.events.onChange?.({ waiting: this.items.length, offline: this.offline, inFlight: this.busy });
+    this.events.onSave?.(this.snapshot());
+  }
   private schedule(ms: number) {
     if (this.busy || this.timer) return;
     this.timer = setTimeout(() => { this.timer = undefined; void this.flush(); }, ms);
@@ -247,7 +278,8 @@ export class SaveQueue {
     if (res.status === 409) {
       // Letture: si rimandano così come sono, con un requestId nuovo (la versione è cambiata, il server non le ha salvate).
       if (!job.item) { this.batch = undefined; this.changed(); this.schedule(0); return; }
-      const again = !job.item.retried && res.state ? job.item.recheck?.(res.state) : undefined;
+      const recheck = job.item.recheck ?? (job.item.redo ? recheckFrom(job.item.redo) : undefined);
+      const again = !job.item.retried && res.state ? recheck?.(res.state) : undefined;
       if (again) { this.items[0] = { ...job.item, action: again, requestId: this.newId(), retried: true }; this.changed(); this.schedule(0); return; }
       this.items.shift(); this.changed(); this.events.onConflict?.(res.state); if (this.items.length) this.schedule(0);
       return;
@@ -257,4 +289,79 @@ export class SaveQueue {
     this.events.onError?.(res.error ?? PEDANE.errRead);
     if (this.items.length) this.schedule(0);
   }
+}
+
+// ——— Coda salvata nell'iPad ————————————————————————————————————————————————————————————————————
+
+/** Memoria del browser (localStorage) con quello che serve qui: si prova con una memoria finta. */
+export type QueueDisk = { readonly length: number; key(i: number): string | null; getItem(k: string): string | null; setItem(k: string, v: string): void; removeItem(k: string): void };
+export const QUEUE_KEY = 'pedane-cella-coda:';
+/** Una scheda che non aggiorna la sua coda da oltre 1 minuto è chiusa: la scheda nuova la prende in carico. */
+export const QUEUE_ORPHAN_MS = 60_000;
+/** Ogni quanto una scheda aperta con letture in attesa dice «ci sono ancora» (sotto QUEUE_ORPHAN_MS). */
+export const QUEUE_ALIVE_MS = 20_000;
+
+const str = (x: unknown): x is string => typeof x === 'string' && x.length > 0 && x.length <= 200;
+function validRead(x: unknown): x is PalletRead {
+  const r = x as PalletRead | null;
+  return !!r && typeof r === 'object' && str(r.at) && str(r.code);
+}
+function validItem(x: unknown): x is QueueItem {
+  const it = x as Record<string, unknown> | null;
+  if (!it || typeof it !== 'object') return false;
+  if (it.kind === 'read') return validRead(it.read);
+  if (it.kind !== 'action') return false;
+  const a = it.action as { type?: unknown } | null;
+  if (!a || typeof a !== 'object' || typeof a.type !== 'string' || !a.type.startsWith('pallet.')) return false;
+  if (it.requestId !== undefined && !str(it.requestId)) return false;
+  const redo = it.redo as Redo | undefined;
+  return redo === undefined || (typeof redo === 'object' && Array.isArray(redo.reads) && redo.reads.every(validRead) && str(redo.now) && str(redo.type));
+}
+/** Solo una coda scritta da questa pagina entra: tutto il resto si ignora (memoria rovinata o di altro). */
+function parseSnap(text: string | null): QueueSnapshot | undefined {
+  if (!text) return;
+  let x: unknown;
+  try { x = JSON.parse(text); } catch { return; }
+  const s = x as QueueSnapshot | null;
+  if (!s || typeof s !== 'object' || !Array.isArray(s.items) || !s.items.every(validItem)) return;
+  const batch = s.batch && str(s.batch.id) && Number.isSafeInteger(s.batch.count) && s.batch.count > 0 ? { id: s.batch.id, count: s.batch.count } : undefined;
+  return { items: s.items, ...(batch ? { batch } : {}), at: typeof s.at === 'number' ? s.at : 0 };
+}
+
+/**
+ * La coda di una scheda nella memoria dell'iPad (collaudo P4, difetto 1). `save` a ogni cambio (coda vuota = chiave tolta);
+ * `load` alla riapertura: la coda della stessa scheda (ricarica) più quelle delle schede chiuse da oltre 1 minuto, in
+ * ordine di ora. Memoria piena o vietata (Safari privato): nessun errore, la coda resta solo in memoria come prima.
+ */
+export function queueStore(disk: QueueDisk, tab: string, now: () => number = Date.now) {
+  const mine = QUEUE_KEY + tab;
+  return {
+    key: mine,
+    save(snap: QueueSnapshot) {
+      try {
+        if (!snap.items.length) disk.removeItem(mine);
+        else disk.setItem(mine, JSON.stringify({ ...snap, at: now() }));
+      } catch { /* memoria piena o vietata: si continua senza */ }
+    },
+    load(): QueueSnapshot | undefined {
+      try {
+        const found: { key: string; snap: QueueSnapshot }[] = [];
+        const keys: string[] = [];
+        for (let i = 0; i < disk.length; i++) { const k = disk.key(i); if (k?.startsWith(QUEUE_KEY)) keys.push(k); }
+        for (const k of keys) {
+          const snap = parseSnap(disk.getItem(k));
+          if (!snap) continue;
+          if (k !== mine && now() - (snap.at ?? 0) < QUEUE_ORPHAN_MS) continue; // scheda ancora aperta: è sua
+          found.push({ key: k, snap });
+        }
+        if (!found.length) return;
+        found.sort((a, b) => (a.key === mine ? -1 : b.key === mine ? 1 : (a.snap.at ?? 0) - (b.snap.at ?? 0)));
+        // Il pacchetto già partito vale solo per la prima coda: le altre si mandano con requestId nuovi.
+        const out: QueueSnapshot = { items: found.flatMap(f => f.snap.items), ...(found[0].snap.batch ? { batch: found[0].snap.batch } : {}) };
+        disk.setItem(mine, JSON.stringify({ ...out, at: now() }));
+        for (const f of found) if (f.key !== mine) disk.removeItem(f.key);
+        return out;
+      } catch { return; }
+    },
+  };
 }

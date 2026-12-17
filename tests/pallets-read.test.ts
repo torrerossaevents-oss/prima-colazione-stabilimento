@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { applyAction, initialState, orderSheetCode, type Order, type State } from '../lib/domain.ts';
 import { palletBalance, type CellPallet, type PalletAction, type PalletRead } from '../lib/pallets.ts';
 import { classifyScan, cleanScan, placeCode } from '../lib/pallets-places.ts';
-import { canUndo, cartonsOk, nextStep, SaveQueue, type QueueItem, type SendResult, type Step } from '../lib/pallets-read.ts';
+import { canUndo, cartonsOk, nextStep, queueStore, recheckFrom, SaveQueue, type QueueItem, type QueueSnapshot, type SendResult, type Step } from '../lib/pallets-read.ts';
 import { CELLA, PEDANE, parolaVietata } from '../lib/pedane-parole.ts';
 import { seeded } from './fixtures/pallets-demo.ts';
 
@@ -224,4 +224,88 @@ test('coda: 409 su pallet.read si rimanda così com’è; 409 su un’azione rip
   q3.push({ kind: 'action', action, recheck: () => undefined });
   await q3.drain();
   assert.equal(srv3.sent.length, 1, 'esito diverso: nessuna ripetizione'); assert.equal(conflicts3.length, 1);
+});
+
+// ---------- Coda salvata nell'iPad (collaudo P4, difetto 1: senza rete la pagina si ricarica e le letture spariscono) ----------
+
+/** Memoria del browser finta (localStorage), con la stessa interfaccia minima. */
+function memoryStorage(seed: Record<string, string> = {}) {
+  const m = new Map(Object.entries(seed));
+  return { get length() { return m.size; }, key: (i: number) => [...m.keys()][i] ?? null, getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, String(v)); }, removeItem: (k: string) => { m.delete(k); }, map: m };
+}
+
+test('coda salvata: rete tolta, 2 letture (pedana e posto), la pagina si ricarica: al ritorno partono con lo stesso requestId', async () => {
+  const s = demo();
+  const disk = memoryStorage();
+  const offline = fakeServer(() => ({ ok: false, status: 0 }), 1);
+  const q1 = new SaveQueue(offline.send, newId, { onSave: snap => queueStore(disk, 'scheda-1').save(snap) }, 0, 5);
+  const steps = run(s, [B, 'LA80']);
+  q1.push({ kind: 'read', read: steps[0].read! });
+  const redo = { reads: [...steps[0].reads, r('LA80', 1)], now: NOW, type: steps[1].action!.type, bip: steps[1].bip };
+  q1.push({ kind: 'action', action: steps[1].action!, redo });
+  await new Promise(res => setTimeout(res, 30));
+  q1.stop();
+  assert.equal(q1.waiting, 2); assert.equal(q1.isOffline, true);
+  const firstIds = [...new Set(offline.sent.map(x => x.id))];
+
+  // Ricarica: una coda nuova nella stessa scheda ritrova le 2 letture e le manda, in ordine, con gli stessi requestId.
+  const back = fakeServer(() => ({ ok: true }), 1);
+  const store = queueStore(disk, 'scheda-1');
+  const q2 = new SaveQueue(back.send, newId, { onSave: snap => store.save(snap) });
+  const snap = store.load();
+  assert.ok(snap, 'la coda è nella memoria dell’iPad');
+  q2.restore(snap!);
+  await q2.drain();
+  assert.deepEqual(back.sent.map(x => x.action.type), ['pallet.read', 'pallet.place']);
+  assert.equal(back.sent[0].id, firstIds[0], 'stesso pacchetto di letture: il server non fa doppioni');
+  assert.equal((back.sent[1].action as { l?: string }).l, 'LA80');
+  assert.equal(q2.waiting, 0); assert.equal(disk.map.size, 0, 'coda vuota: niente resta nella memoria');
+});
+
+test('coda salvata: dopo la ricarica il 409 su un’azione si ricalcola ancora (redo), senza funzioni salvate', async () => {
+  const s = demo();
+  const steps = run(s, [B, 'LA80']);
+  const redo = { reads: [...steps[0].reads, r('LA80', 1)], now: NOW, type: steps[1].action!.type, bip: steps[1].bip };
+  assert.equal(recheckFrom(redo)(s)?.type, 'pallet.place', 'stesso stato: stesso esito');
+  const disk = memoryStorage();
+  queueStore(disk, 't').save({ items: [{ kind: 'action', action: steps[1].action!, requestId: 'req-x', redo }] });
+  const srv = fakeServer(call => call === 0 ? { ok: false, status: 409, state: s } : { ok: true });
+  const q = new SaveQueue(srv.send, newId);
+  q.restore(queueStore(disk, 't').load()!);
+  await q.drain();
+  assert.equal(srv.sent.length, 2, 'ripetuto una volta'); assert.equal(srv.sent[0].id, 'req-x'); assert.notEqual(srv.sent[1].id, 'req-x');
+});
+
+test('coda salvata: memoria rovinata o di un’altra pagina non entra; scheda chiusa da oltre 1 minuto si recupera', () => {
+  const now = 1_000_000;
+  const good = JSON.stringify({ at: now - 120_000, items: [{ kind: 'read', read: r('P2612150101') }] });
+  const disk = memoryStorage({
+    'pedane-cella-coda:rotta': '{non è json',
+    'pedane-cella-coda:strana': JSON.stringify({ at: 0, items: [{ kind: 'action', action: { type: 'order.cancel' } }, { kind: 'read', read: { code: 5 } }] }),
+    'pedane-cella-coda:viva': JSON.stringify({ at: now - 5_000, items: [{ kind: 'read', read: r('P2612150102') }] }),
+    'pedane-cella-coda:chiusa': good,
+    'altra-chiave': good,
+  });
+  const store = queueStore(disk, 'nuova', () => now);
+  const snap = store.load();
+  assert.deepEqual(snap?.items.map(i => i.kind === 'read' ? i.read.code : '?'), ['P2612150101'], 'solo la scheda chiusa, valida');
+  assert.equal(disk.map.has('pedane-cella-coda:viva'), true, 'la scheda ancora viva non si tocca');
+  assert.equal(disk.map.has('altra-chiave'), true);
+  assert.equal(disk.map.has('pedane-cella-coda:chiusa'), false, 'presa in carico: passa alla scheda nuova');
+  // Memoria piena o vietata (Safari privato): la coda continua in memoria, nessun errore.
+  const broken = { length: 0, key: () => null, getItem: () => { throw new Error('vietato'); }, setItem: () => { throw new Error('pieno'); }, removeItem: () => { throw new Error('vietato'); } };
+  assert.doesNotThrow(() => queueStore(broken, 'x').save({ items: [{ kind: 'read', read: r('P1') }] }));
+  assert.equal(queueStore(broken, 'x').load(), undefined);
+});
+
+test('coda: lo stato salvato segue ogni cambio (onSave) e porta il pacchetto in viaggio', async () => {
+  const snaps: QueueSnapshot[] = [];
+  const srv = fakeServer(() => ({ ok: false, status: 0 }), 1);
+  const q = new SaveQueue(srv.send, newId, { onSave: s => snaps.push(structuredClone(s)) }, 0, 1_000);
+  q.push({ kind: 'read', read: r('P1') });
+  await new Promise(res => setTimeout(res, 20));
+  q.stop();
+  const last = snaps.at(-1)!;
+  assert.equal(last.items.length, 1); assert.equal(last.batch?.id, srv.sent[0].id); assert.equal(last.batch?.count, 1);
+  assert.ok(snaps.every(s => s.items.every(i => !('recheck' in i))), 'niente funzioni nella memoria');
 });

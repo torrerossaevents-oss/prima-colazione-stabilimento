@@ -6,12 +6,14 @@
  * Pistola: scrive come una tastiera e chiude con Invio. Si legge con il fuoco sul campo (inputMode none: nessuna tastiera
  * di sistema) e anche senza fuoco (tasti in fila a meno di 50 ms fino a Invio). Ogni scansione passa da nextStep (unico
  * punto dell'ordine delle letture) ed entra subito nella coda: un salvataggio alla volta, in ordine, anche a rete persa.
+ * La coda resta anche nella memoria dell'iPad (queueStore): se la pagina si ricarica senza rete, le letture ripartono
+ * alla riapertura con gli stessi requestId (collaudo P4, difetto 1; prova tests/ui/pedane-cella.mjs, passo 5b).
  * Bip con Web Audio: 1 verde, 2 arancione, 3 rosso FERMO.
  */
 import { useEffect, useRef, useState } from 'react';
 import './pedane-cella.css';
 import { palletsOn, type PalletAction, type PalletRead } from '../lib/pallets';
-import { nextStep, canUndo, cartonsOk, SaveQueue, type SendResult, type Step } from '../lib/pallets-read';
+import { nextStep, canUndo, cartonsOk, queueStore, QUEUE_ALIVE_MS, SaveQueue, type QueueDisk, type SendResult, type Step } from '../lib/pallets-read';
 import { palletRule } from '../lib/pallet-plan';
 import { CELLA, PEDANE } from '../lib/pedane-parole';
 import { request } from '../lib/client-api';
@@ -22,6 +24,17 @@ import type { State } from '../lib/domain';
 const KEY_GAP_MS = 50;
 type Live = { state: State; version: number };
 type Spy = { bips: number[]; scans: string[] };
+/** Questa scheda del browser: resta uguale se la pagina si ricarica (sessionStorage), così ritrova la sua coda. */
+function tabId(): string {
+  try {
+    const k = 'pedane-cella-scheda';
+    return sessionStorage.getItem(k) ?? (sessionStorage.setItem(k, crypto.randomUUID()), sessionStorage.getItem(k) ?? 'una');
+  } catch { return 'una'; }
+}
+/** Memoria dell'iPad; senza (Safari privato o vietata) una finta vuota: la coda resta solo in memoria come prima. */
+function disk(): QueueDisk {
+  try { return window.localStorage; } catch { return { length: 0, key: () => null, getItem: () => null, setItem: () => undefined, removeItem: () => undefined }; }
+}
 const spy = () => { const w = window as unknown as { __cella?: Spy }; return (w.__cella ??= { bips: [], scans: [] }); };
 
 function beep(ctx: AudioContext | null, count: 1 | 2 | 3) {
@@ -55,14 +68,18 @@ export default function PedaneCella({ state, loaded }: { state: State; loaded: b
   useEffect(() => {
     if (!on) return;
     let stop = false;
-    void (async () => {
+    const fetchLive = async () => {
       try {
         const res = await request('/api/workspace?leggero=1');
         const data = await res.json() as { state?: State; version?: number };
         if (!stop && data.state && Number.isSafeInteger(data.version)) live.current = { state: data.state, version: data.version! };
       } catch { /* la coda riprova da sola */ }
-    })();
+    };
+    // Pagina aperta senza rete: lo stato si rilegge al primo invio, altrimenti la coda non partirebbe mai.
+    let ready = fetchLive();
     const send = async (action: PalletAction, requestId: string): Promise<SendResult> => {
+      if (!live.current) await ready;
+      if (!live.current) { ready = fetchLive(); await ready; }
       if (!live.current) return { ok: false, status: 0 };
       const res = await request('/api/workspace', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, expectedVersion: live.current.version, requestId, appVersion: APP_VERSION }) }, 20_000);
       let data: { state?: State; version?: number; error?: string } = {};
@@ -70,15 +87,21 @@ export default function PedaneCella({ state, loaded }: { state: State; loaded: b
       if (data.state && Number.isSafeInteger(data.version)) live.current = { state: data.state, version: data.version! };
       return res.ok ? { ok: true, state: data.state } : { ok: false, status: res.status, state: data.state, error: data.error };
     };
+    const store = queueStore(disk(), tabId());
     const q = new SaveQueue(send, () => crypto.randomUUID(), {
+      onSave: snap => store.save(snap),
       onChange: i => setInfo({ waiting: i.waiting, offline: i.offline }),
       onConflict: () => { gesture.current = []; beep(audio.current, 2); setStep(s => ({ card: { kind: 'vuota', title: CELLA.changed }, bip: 2, dopo: s?.dopo ?? CELLA.readPallet, reads: [] })); },
       onError: why => { beep(audio.current, 2); setStep(s => ({ card: { kind: 'vuota', title: CELLA.saveError(why) }, bip: 2, dopo: s?.dopo ?? CELLA.readPallet, reads: [] })); },
     });
     queue.current = q;
+    const saved = store.load();
+    if (saved) q.restore(saved);
+    // Con letture in attesa la scheda dice «sono ancora aperta», così un'altra scheda non prende la sua coda.
+    const alive = setInterval(() => { if (q.waiting) store.save(q.snapshot()); }, QUEUE_ALIVE_MS);
     const wake = () => q.wake();
     window.addEventListener('online', wake);
-    return () => { stop = true; q.stop(); window.removeEventListener('online', wake); };
+    return () => { stop = true; q.stop(); clearInterval(alive); window.removeEventListener('online', wake); };
   }, [on]);
 
   function scan(raw: string) {
@@ -95,9 +118,9 @@ export default function PedaneCella({ state, loaded }: { state: State; loaded: b
     if (next.read) queue.current?.push({ kind: 'read', read: next.read });
     if (next.action) {
       lastAction.current = now;
-      const type = next.action.type;
-      // 409: si ricalcola sul nuovo stato e si ripete una volta solo se l'esito è lo stesso.
-      queue.current?.push({ kind: 'action', action: next.action, recheck: st => { const again = nextStep(st, [...before, read], { now, orderId: beforeOrder }); return again.action?.type === type && again.bip === next.bip ? again.action : undefined; } });
+      // 409: si ricalcola sul nuovo stato (recheckFrom) e si ripete una volta solo se l'esito è lo stesso; scritto come
+      // dati, così vale anche dopo una ricarica della pagina.
+      queue.current?.push({ kind: 'action', action: next.action, redo: { reads: [...before, read], now, ...(beforeOrder ? { orderId: beforeOrder } : {}), type: next.action.type, bip: next.bip } });
     }
   }
 

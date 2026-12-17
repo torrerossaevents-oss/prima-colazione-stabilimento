@@ -8,6 +8,7 @@
  * - spia sulla coda: ogni scansione produce subito un salvataggio (pallet.read anche a metà gesto);
  * - coppia letta al contrario (posto, poi pedana) → 2 bip, niente si muove (proprietà 5);
  * - rete tolta e rimessa: 4 letture arrivano in ordine con l'ora vera;
+ * - senza rete 2 letture, poi la pagina si ricarica: restano nell'iPad e partono alla riapertura (collaudo P4, difetto 1);
  * - lettura doppia e tagliata della pistola finta;
  * - C15(a): nessuna parola vietata nel testo della pagina.
  * Uso: node tests/ui/pedane-cella.mjs http://127.0.0.1:5246 [cartella delle foto, fuori dal repository]
@@ -148,6 +149,28 @@ for (let k = 0; k < 10; k++) {
   assert.ok(ats.every(Boolean), 'tutte e 4 arrivate: ' + JSON.stringify(ats));
   assert.deepEqual([...ats].sort(), ats, 'in ordine, con l’ora vera della lettura');
   log('rete tolta e rimessa: 4 letture in ordine con l’ora vera');
+}
+
+// 5b. Collaudo P4, difetto 1: senza rete 2 letture (pedana e posto), poi la pagina si ricarica (Safari scarica la scheda):
+// le letture restano nell'iPad e partono alla riapertura, con lo stesso requestId (niente doppioni).
+{
+  await waitIdle();
+  await context.setOffline(true);
+  await scan(code(4)); await scan('LA80');
+  await page.getByTestId('cella-coda').filter({ hasText: 'Rete assente: 2' }).waitFor({ timeout: 10_000 });
+  assert.match(await page.getByTestId('cella-titolo').innerText(), /al posto LA80/);
+  const saved = await page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('pedane-cella-coda:')).length);
+  assert.equal(saved, 1, 'la coda è nella memoria dell’iPad');
+  let dialog = '';
+  page.once('dialog', d => { dialog = d.type(); void d.accept(); });
+  await context.setOffline(false);
+  await page.reload();
+  await page.getByRole('button', { name: 'Tocca per iniziare' }).waitFor({ timeout: 30_000 });
+  await waitIdle();
+  assert.equal((await api()).state.pallets.find(p => p.c === code(4)).l, 'LA80', 'la pedana è al posto letto prima della ricarica');
+  assert.equal(await page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('pedane-cella-coda:')).length), 0, 'coda vuota: memoria pulita');
+  await page.getByRole('button', { name: 'Tocca per iniziare' }).tap();
+  log('ricarica senza rete: 2 letture restano nell’iPad e partono alla riapertura', dialog ? `(avviso del browser: ${dialog})` : '');
 }
 
 // 6. C15(a): nessuna parola vietata a video.
