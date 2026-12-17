@@ -1,5 +1,5 @@
 import { trialFileName } from './trial.ts';
-import { normalizeProduct, productPriceLists, todayRome, PRICE_LISTS, type PriceListKey, type PriceLists, type Product, type ProductInput } from './domain.ts';
+import { normalizeProduct, productPriceLists, todayRome, LEGACY_PRICE_FIELDS, PRICE_LISTS, type PriceListKey, type PriceLists, type Product, type ProductInput } from './domain.ts';
 import type { Workbook, Worksheet, CellValue } from 'exceljs';
 
 export type CatalogImport = { products: ProductInput[]; warnings: string[] };
@@ -10,6 +10,18 @@ export type ExportOptions = { scope?: ExportScope; format?: 'xlsx' | 'csv' };
 type ListField = `list${PriceListKey}`;
 type Field = 'category' | 'code' | 'name' | 'unit' | ListField | 'kind' | 'unitsPerBox' | 'minStock' | 'cartonsPerLayer' | 'layersPerPallet';
 const listFields = PRICE_LISTS.map(n => ({ field: `list${n}` as ListField, list: n }));
+/**
+ * Intestazioni dei tre prezzi di prima, come le riconosceva il modello di main (collaudo della pila del 17/12/2026):
+ * listini 3, 7 e 5 come LEGACY_PRICE_FIELDS. Le parole vengono dalle chiavi di prima (es. «price…» → «…», «listino…»,
+ * «…srl»), così i nomi non si scrivono qui (tests/listino.test.ts); «distribuzione» è la colonna del listino 5.
+ */
+const legacyAliases: [string, ListField][] = [
+  ...Object.entries(LEGACY_PRICE_FIELDS).flatMap(([key, list]) => {
+    const word = key.slice('price'.length).toLowerCase();
+    return [key.toLowerCase(), word, `listino${word}`, `${word}srl`, `listino${word}srl`].map(alias => [alias, `list${list}` as ListField] as [string, ListField]);
+  }),
+  ['distribuzione', `list${LEGACY_PRICE_FIELDS.priceDistribution}`], ['listinodistribuzione', `list${LEGACY_PRICE_FIELDS.priceDistribution}`],
+];
 export const MAX_FILE_BYTES = 5 * 1024 * 1024;
 const MAX_ROWS = 350;
 const MAX_SHEET_ROWS = 1000;
@@ -33,6 +45,7 @@ const aliases: Record<string, Field> = {
   descrizione: 'name', articolo: 'name', nome: 'name', nomearticolo: 'name', name: 'name',
   um: 'unit', unitadimisura: 'unit', unita: 'unit', unit: 'unit',
   ...Object.fromEntries(listFields.flatMap(({ field, list }) => [`listino${list}`, `prezzolistino${list}`, `list${list}`].map(alias => [alias, field]))),
+  ...Object.fromEntries(legacyAliases),
   tipologia: 'kind', tipo: 'kind', tipooperativo: 'kind', kind: 'kind',
   unitapercartone: 'unitsPerBox', unitsperbox: 'unitsPerBox',
   scortaminima: 'minStock', minstock: 'minStock',
@@ -44,7 +57,8 @@ function normalizedHeader(value: unknown): string {
 }
 /**
  * Colonna di un'intestazione: nome o alias; «Listino 3 - qualcosa» (il nome dopo il numero, come nei file di prima) è
- * il listino 3. Le altre colonne con un nome di listino senza numero non si riconoscono: si ignorano con l'avviso.
+ * il listino 3. Le colonne dei tre prezzi di prima del modello di main sono i listini 3, 7 e 5 (legacyAliases); le altre
+ * colonne con un nome di listino senza numero non si riconoscono: si ignorano con l'avviso.
  */
 function fieldOf(value: unknown): Field | undefined {
   const key = normalizedHeader(value);
