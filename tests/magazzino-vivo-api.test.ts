@@ -2,13 +2,16 @@
  * Pedane P11 (15/12/2026): GET /api/workspace/magazzino-vivo con un D1 di prova (node:sqlite con le migrazioni vere).
  * Criterio C16 (architetto.md v3.1): 401 senza accesso; interruttore spento = vuoto (V8); solo le righe di oggi (V10);
  * 101 letture in due giri, nessuna persa, nessun doppione (V12); due pagine aperte = stessi dati e nessun salvataggio
- * (V4); spia: nessuna query legge lo stato (colonna payload). Solo dati di prova.
+ * (V4); spia: nessuna query legge lo stato (colonna payload); V11 accesso del laboratorio (Cloudflare Access simulato come
+ * tests/price-privacy.test.ts): legge, nessun prezzo, nessun salvataggio. Solo dati di prova.
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { addDays, romeDayStart, todayRome, type Action } from '../lib/domain.ts';
 import { readDetail, type PalletRead } from '../lib/pallets.ts';
 import { PEDANE } from '../lib/pedane-parole.ts';
+import { priceKeysIn } from '../lib/price-privacy.ts';
+import { resetAccessKeyCache } from '../lib/server/auth.ts';
 import { LIVE_CONFIG_SQL, LIVE_SQL, parseMark, readLive } from '../lib/server/pallet-live.ts';
 import { loadRoute, setEnv, sqliteDb, type TestDb } from './helpers/d1.ts';
 
@@ -160,4 +163,50 @@ test('rotta vera: 401 senza accesso; V4 due pagine = stessi dati, nessuna scritt
     const src = await (await import('node:fs/promises')).readFile(new URL('../app/api/workspace/magazzino-vivo/route.ts', import.meta.url), 'utf8');
     assert.doesNotMatch(src, /export async function (POST|PUT|DELETE)/, 'solo GET');
   } finally { await t.close(); }
+});
+
+test('V11 accesso del laboratorio: legge le letture; nessun prezzo; né la rotta né la pagina salvano', async () => {
+  // Cloudflare Access simulato come tests/price-privacy.test.ts: chiave RSA di prova, email di prova.
+  const team = 'prova-team.cloudflareaccess.com'; const aud = 'aud-tag-di-prova-0123456789abcdef'; const site = 'https://gestionale.esempio.it';
+  const LAB = 'laboratorio@esempio.it'; const ADMIN = 'ufficio@esempio.it';
+  const b64url = (data: Uint8Array | string) => Buffer.from(data).toString('base64').replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+  const pair = await crypto.subtle.generateKey({ name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['sign', 'verify']);
+  const jwk = { ...(await crypto.subtle.exportKey('jwk', pair.publicKey)), kid: 'k1' };
+  const sign = async (email: string) => {
+    const t = Math.floor(Date.now() / 1000);
+    const head = b64url(JSON.stringify({ alg: 'RS256', kid: 'k1', typ: 'JWT' }));
+    const body = b64url(JSON.stringify({ iss: `https://${team}`, aud: [aud], sub: 'utente-prova', email, exp: t + 600, iat: t }));
+    const sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', pair.privateKey, new TextEncoder().encode(`${head}.${body}`));
+    return `${head}.${body}.${b64url(new Uint8Array(sig))}`;
+  };
+  resetAccessKeyCache();
+  const t = await sqliteDb(); setEnv(t.db);
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => String(input) === `https://${team}/cdn-cgi/access/certs` ? Response.json({ keys: [jwk] }) : original(input, init)) as typeof fetch;
+  Object.assign((globalThis as { __testEnv?: Record<string, unknown> }).__testEnv!, { AUTH_MODE: 'cloudflare-access', ACCESS_TEAM_DOMAIN: team, ACCESS_AUD: aud, ADMIN_EMAILS: ADMIN, LAB_EMAILS: LAB });
+  try {
+    const live = await loadRoute<Route>('app/api/workspace/magazzino-vivo/route.ts');
+    const ws = await loadRoute<Route>('app/api/workspace/route.ts');
+    const post = async (action: Action, expectedVersion: number) => (await ws.POST(new Request(site + '/api/workspace', { method: 'POST', headers: { 'cf-access-jwt-assertion': await sign(ADMIN), origin: site, 'content-type': 'application/json' }, body: JSON.stringify({ action, expectedVersion, requestId: crypto.randomUUID() }) }))).status;
+    assert.equal(await post({ type: 'pallet.config', on: true } as Action, 0), 200);
+    const r1: PalletRead = { at: new Date(Date.now() - 5_000).toISOString(), code: 'SPROVA125', esito: 'ok', o: '125' };
+    const r2: PalletRead = { at: new Date(Date.now() - 4_000).toISOString(), code: 'P2612150007', esito: 'fermo', why: PEDANE.lotBlocked };
+    assert.equal(await post({ type: 'pallet.read', read: r2, earlier: [r1] } as Action, 1), 200);
+    const before = await t.raw('SELECT version, updated_at FROM workspaces');
+    const audit = await t.raw('SELECT COUNT(*) AS n FROM workspace_audit');
+    const res = await live.GET(new Request(site + '/api/workspace/magazzino-vivo', { headers: { 'cf-access-jwt-assertion': await sign(LAB) } }));
+    assert.equal(res.status, 200, 'il laboratorio legge Magazzino dal vivo');
+    const text = await res.text(); const body = JSON.parse(text) as Answer;
+    assert.equal(body.letture.length, 2);
+    assert.deepEqual(priceKeysIn(body), [], 'nessuna chiave di prezzo');
+    assert.doesNotMatch(text, /€|prezz|listin|sconto/i, 'nessun importo nel testo');
+    assert.deepEqual(await t.raw('SELECT version, updated_at FROM workspaces'), before, 'nessun salvataggio');
+    assert.deepEqual(await t.raw('SELECT COUNT(*) AS n FROM workspace_audit'), audit, 'nessuna riga nuova nello storico');
+    // Un'email fuori da ADMIN_EMAILS e LAB_EMAILS non legge.
+    const stranger = await live.GET(new Request(site + '/api/workspace/magazzino-vivo', { headers: { 'cf-access-jwt-assertion': await sign('altro@esempio.it') } }));
+    assert.notEqual(stranger.status, 200);
+    // La pagina non salva: nessun POST e nessun «method» nel componente.
+    const page = await (await import('node:fs/promises')).readFile(new URL('../components/magazzino-vivo.tsx', import.meta.url), 'utf8');
+    assert.doesNotMatch(page, /method\s*:|['"](POST|PUT|PATCH|DELETE)['"]/, 'la pagina non salva');
+  } finally { globalThis.fetch = original; resetAccessKeyCache(); await t.close(); }
 });

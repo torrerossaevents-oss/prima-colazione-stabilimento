@@ -64,6 +64,25 @@ export function pollDelay(lastReadAt: string | undefined, nowMs: number, alto: b
   return Number.isFinite(t) && nowMs - t < VIVO_RITMO.recentMs ? r.fast : r.slow;
 }
 
+/**
+ * Scarto fra l'orologio del server e quello del PC (ms da aggiungere a Date.now()): l'orologio del PC dell'ufficio può
+ * essere avanti o indietro. serverTime rovinato = 0 (si usa il PC, come prima). Collaudo P11, difetto 2.
+ */
+export function serverSkew(serverTime: string, pcNowMs: number): number {
+  const t = Date.parse(serverTime);
+  return Number.isFinite(t) ? t - pcNowMs : 0;
+}
+
+/**
+ * Ritmo della pagina (V6) con un solo orologio, quello del server: l'ultima scansione è contata dall'ora del suo
+ * salvataggio (`saved`, ora del server) e `serverNowMs` è Date.now() + serverSkew. Così un PC avanti di 20 minuti non
+ * fa passare la pagina al ritmo calmo (prova: tests/pallets-live.test.ts, «V6 con l'orologio del PC sbagliato»).
+ */
+export function liveDelay(reads: readonly LiveRead[], serverNowMs: number, alto: boolean = M0_ALTO): number {
+  const last = reads.reduce<string | undefined>((m, r) => !m || r.saved > m ? r.saved : m, undefined);
+  return pollDelay(last, serverNowMs, alto);
+}
+
 /** Una riga dello storico come la dà l'endpoint. */
 export type LiveRow = { id: string; at: string; action: string; detail: string; actor?: string | null };
 /** Una scansione per la pagina: la lettura, l'id della riga, l'ora del salvataggio, chi e le azioni dello stesso salvataggio. */

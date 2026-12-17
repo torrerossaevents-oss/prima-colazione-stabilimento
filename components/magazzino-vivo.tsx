@@ -6,7 +6,8 @@
  * niente: nessuna chiamata POST, i tasti aprono pagine che esistono già.
  *
  * Aggiornamento come useLiveCount: una lettura alla volta di /api/workspace/magazzino-vivo, ogni 3 s se nell'ultimo quarto
- * d'ora c'è stata una lettura, altrimenti ogni 10 s (pollDelay, VIVO_RITMO in lib/pallets-live.ts); nessuna a pagina
+ * d'ora c'è stata una lettura, altrimenti ogni 10 s (liveDelay, VIVO_RITMO in lib/pallets-live.ts), contando con l'ora
+ * del server (serverTime), non con l'orologio del PC; nessuna a pagina
  * nascosta, una subito al ritorno. Lo stato si rilegge (onReload, ?leggero=1) solo quando la versione cambia, al massimo
  * ogni 5 s. Un bip a ogni FERMO nuovo (risposta di Teo, giro 5). Prove: tests/pallets-live.test.ts,
  * tests/magazzino-vivo-api.test.ts, tests/ui/magazzino-vivo.mjs.
@@ -15,7 +16,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import './magazzino-vivo.css';
 import { jsonWithin, request } from '../lib/client-api';
 import { palletsOn, type PalletRead } from '../lib/pallets';
-import { addRows, codeText, fermoRemedy, liveModel, M0_ALTO, minutesSince, orderLine, palletsByPlace, pollDelay, readLot, VIVO, VIVO_RITMO, type LiveRead, type LiveRow } from '../lib/pallets-live';
+import { addRows, codeText, fermoRemedy, liveDelay, liveModel, M0_ALTO, minutesSince, orderLine, palletsByPlace, readLot, serverSkew, VIVO, VIVO_RITMO, type LiveRead, type LiveRow } from '../lib/pallets-live';
 import { palletIssues, splitIssues, type Issue } from '../lib/pallets-issues';
 import { PEDANE } from '../lib/pedane-parole';
 import type { State } from '../lib/domain';
@@ -59,15 +60,17 @@ export default function MagazzinoVivo({ state, today, version, onReload, onOpenO
   const versionRef = useRef(version); versionRef.current = version;
   const reloadRef = useRef(onReload); reloadRef.current = onReload;
   const readsRef = useRef(reads); readsRef.current = reads;
+  /** Scarto fra l'orologio del server e quello del PC (serverSkew): ritmo e minuti dei FERMO contano con l'ora del server. */
+  const skewRef = useRef(0);
 
   useEffect(() => {
     if (!on) return;
     let stopped = false; let timer: ReturnType<typeof setTimeout> | undefined;
     let flying = false; let dopo: string | null = null; let lastState = 0; let fails = 0;
     const visible = () => document.visibilityState === 'visible';
-    const latest = () => readsRef.current.reduce<string | undefined>((m, r) => !m || r.at > m ? r.at : m, undefined);
+    const delay = () => liveDelay(readsRef.current, Date.now() + skewRef.current, M0_ALTO);
     const wait = (ms: number) => { clearTimeout(timer); timer = setTimeout(tick, ms); };
-    function tick() { if (visible()) void read(); else wait(pollDelay(latest(), Date.now(), M0_ALTO)); }
+    function tick() { if (visible()) void read(); else wait(delay()); }
     async function read() {
       if (stopped || flying) return;
       clearTimeout(timer); flying = true;
@@ -78,6 +81,7 @@ export default function MagazzinoVivo({ state, today, version, onReload, onOpenO
         if (!res.ok || !body || typeof body.serverTime !== 'string' || !Array.isArray(body.letture) || typeof body.dopo !== 'string') throw new Error('risposta');
         if (stopped) return;
         const rows = body.letture as LiveRow[];
+        skewRef.current = serverSkew(body.serverTime, Date.now());
         dopo = body.dopo; fails = 0; full = rows.length >= VIVO_RITMO.page;
         if (rows.length) { const next = addRows(readsRef.current, rows); readsRef.current = next; setReads(next); }
         setDataAt(body.serverTime); setFailures(0); setNow(Date.now());
@@ -90,7 +94,7 @@ export default function MagazzinoVivo({ state, today, version, onReload, onOpenO
       } finally {
         flying = false;
         // Pagina piena (100): il resto subito; altrimenti il ritmo normale.
-        if (!stopped) wait(full ? 0 : pollDelay(latest(), Date.now(), M0_ALTO));
+        if (!stopped) wait(full ? 0 : delay());
       }
     }
     const back = () => { if (visible() && !flying) void read(); };
@@ -133,7 +137,7 @@ export default function MagazzinoVivo({ state, today, version, onReload, onOpenO
       <h2>{PEDANE.stopNow} ({live.fermi.length})</h2>
       {live.fermi.length === 0 && <p className="vivo-empty">{VIVO.noStop}</p>}
       {live.fermi.map(f => <div className="vivo-fermo-item" key={(f as LiveRead).id ?? f.at + f.code} data-code={f.code}>
-        <div className="vivo-fermo-head"><span className="vivo-tag" data-esito="fermo">{PEDANE.stop}</span> {time(f.at)} · {VIVO.since(minutesSince(f.at, now))}{f.o ? ` · ${VIVO.order(orderName(f.o))}` : ''}</div>
+        <div className="vivo-fermo-head"><span className="vivo-tag" data-esito="fermo">{PEDANE.stop}</span> {time(f.at)} · {VIVO.since(minutesSince(f.at, now + skewRef.current))}{f.o ? ` · ${VIVO.order(orderName(f.o))}` : ''}</div>
         <div>{codeText(f.code)}{f.why ? ` · ${f.why}` : ''}{f.dopo ? ` · ${PEDANE.nextText(f.dopo)}` : ''}</div>
         <ul className="vivo-remedy">{fermoRemedy(state, f, today).map(t => <li key={t}>{t}</li>)}</ul>
         {f.o && <div><button type="button" className="button primary small" onClick={() => onOpenOrder(f.o!)}>{PEDANE.changeLot}</button></div>}

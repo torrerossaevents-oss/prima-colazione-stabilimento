@@ -7,7 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { initialState, type State } from '../lib/domain.ts';
 import { readDetail, type CellPallet, type PalletRead } from '../lib/pallets.ts';
-import { addRows, fermoRemedy, liveModel, orderLine, otherGoodLot, palletsByPlace, pollDelay, VIVO, VIVO_RITMO, whoOf, type LiveRead, type LiveRow } from '../lib/pallets-live.ts';
+import { addRows, fermoRemedy, liveDelay, liveModel, orderLine, otherGoodLot, palletsByPlace, pollDelay, serverSkew, VIVO, VIVO_RITMO, whoOf, type LiveRead, type LiveRow } from '../lib/pallets-live.ts';
 import { PEDANE, parolaVietata } from '../lib/pedane-parole.ts';
 import { seeded } from './fixtures/pallets-demo.ts';
 
@@ -93,6 +93,24 @@ test('V6: ritmo 3 s con una lettura negli ultimi 15 minuti, altrimenti 10 s; «a
   assert.equal(pollDelay(at('09:50'), now, true), 5_000);
   assert.equal(pollDelay(at('09:00'), now, true), 15_000);
   assert.deepEqual([VIVO_RITMO.normale.state, VIVO_RITMO.alto.state, VIVO_RITMO.failAfter, VIVO_RITMO.page], [5_000, 10_000, 3, 100]);
+});
+
+test('V6 con l’orologio del PC sbagliato: il ritmo usa l’ora del server (serverTime e ora del salvataggio), non quella del PC', () => {
+  // Collaudo P11, difetto 2: PC avanti di 20 minuti = 3 richieste in 30 s invece di 10.
+  const server = Date.parse(at('10:00'));
+  const recent = addRows([], [rr(rd('09:57', P31), at('09:58'))]);
+  const old = addRows([], [rr(rd('09:43', P31), at('09:44'))]);
+  for (const skewMin of [-30, -20, 0, 20, 30]) {
+    const pc = server + skewMin * 60_000;
+    const skew = serverSkew(at('10:00'), pc);
+    assert.equal(skew, skewMin ? -skewMin * 60_000 : 0, `scarto ${skewMin} min`);
+    assert.equal(liveDelay(recent, pc + skew), 3_000, `lettura di 2 minuti fa, PC a ${skewMin} min: ritmo 3 s`);
+    assert.equal(liveDelay(recent, pc + skew, true), 5_000);
+    assert.equal(liveDelay(old, pc + skew), 10_000, `lettura di 16 minuti fa, PC a ${skewMin} min: ritmo 10 s`);
+    assert.equal(liveDelay([], pc + skew), 10_000);
+  }
+  // serverTime rovinato: nessuno scarto (si torna all'orologio del PC, come prima).
+  for (const bad of ['', 'ieri', 'NaN']) assert.equal(serverSkew(bad, server), 0, bad);
 });
 
 test('V9: ordine da 78 con 54 sulle pedane in uscita: «54 di 78», prossima «Vai al posto LB01, pedana …0007»', () => {
