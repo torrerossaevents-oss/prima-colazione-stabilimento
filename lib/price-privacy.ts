@@ -43,7 +43,15 @@ export function priceKeysIn(value: unknown, path = ''): string[] {
   return Object.entries(value as Record<string, unknown>).flatMap(([k, v]) => [...(PRICE_KEYS.has(k) ? [`${path}.${k}`] : []), ...priceKeysIn(v, `${path}.${k}`)]);
 }
 
-/** Corpo della risposta per il profilo: il laboratorio senza prezzi, l'amministrazione tutto. */
-export function forRole<T>(role: string, body: T): T {
-  return role === 'amministrazione' ? body : stripPrices(body);
+/**
+ * Corpo della risposta per il profilo: con il listino acceso (carichi.tsPriceEnabled) il laboratorio senza prezzi,
+ * l'amministrazione tutto. Con il listino spento la risposta resta com'è, come su main 8e04a3f (revisione del reparto del
+ * 17/12/2026, prova in tests/listino-spento.test.ts).
+ */
+export function forRole<T>(role: string, body: T, pricesOn: boolean): T {
+  return role === 'amministrazione' || !pricesOn ? body : stripPrices(body);
+}
+/** Listino acceso in uno stato (o in un payload salvato): stesso controllo di tsPricesOn di lib/domain.ts. */
+export function pricesOnIn(state: unknown): boolean {
+  return (state as { carichi?: { tsPriceEnabled?: unknown } } | null | undefined)?.carichi?.tsPriceEnabled === true;
 }
