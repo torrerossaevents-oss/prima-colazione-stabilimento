@@ -45,7 +45,7 @@ export function LoadPallets({ built, draft, setLoad, lot, product }: Props) {
     {!manual ? <>
       <ol className="lcp-list">{built.pallets.map((p, i) => <li key={i}>
         <span className="confirm-r">P{i + 1}</span>
-        <span>{LOAD_PALLET_KIND_NAMES[p.k]} · {p.r.map(([id, q]) => `${lotText(id)} × ${n(q)}`).join(', ')}</span>
+        <span>{LOAD_PALLET_KIND_NAMES[p.k]} · {p.r.map(([id, q]) => `${lotText(id)} × ${n(q)}${unit(id) && unit(id) !== 'CRT' ? ` ${unit(id)}` : ''}`).join(', ')}</span>
       </li>)}</ol>
       <div className="confirm-actions"><button type="button" className="button secondary small" onClick={() => setPallets(palletsDraftOf(built.pallets))}><Layers3 size={16}/>Pedane diverse dal foglio</button></div>
     </> : <>

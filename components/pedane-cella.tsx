@@ -62,7 +62,12 @@ function setsToConfirm(a: PalletAction): boolean {
   return (x.type === 'pallet.move' && x.ok !== true) || (x.type === 'pallet.load' && typeof x.to === 'string');
 }
 
-export default function PedaneCella({ state, loaded }: { state: State; loaded: boolean }) {
+/**
+ * version: versione dello stato appena letto dalla pagina (assente in prova o prima della lettura). Con la versione la
+ * Cella parte da quello stato e non lo richiede una seconda volta (collaudo di chiusura, difetto 5; prova:
+ * tests/ui/pedane-cella.mjs «una sola lettura dello stato»).
+ */
+export default function PedaneCella({ state, loaded, version }: { state: State; loaded: boolean; version?: number }) {
   const on = palletsOn(state);
   const live = useRef<Live | null>(null);
   const gesture = useRef<PalletRead[]>([]);
@@ -81,6 +86,7 @@ export default function PedaneCella({ state, loaded }: { state: State; loaded: b
   const [info, setInfo] = useState({ waiting: 0, offline: false });
 
   // Stato e versione propri della pagina: la coda salva sulla versione più nuova che conosce.
+  const seed = useRef({ state, version }); seed.current = { state, version };
   useEffect(() => {
     if (!on) return;
     let stop = false;
@@ -91,8 +97,11 @@ export default function PedaneCella({ state, loaded }: { state: State; loaded: b
         if (!stop && data.state && Number.isSafeInteger(data.version)) live.current = { state: data.state, version: data.version! };
       } catch { /* la coda riprova da sola */ }
     };
-    // Pagina aperta senza rete: lo stato si rilegge al primo invio, altrimenti la coda non partirebbe mai.
-    let ready = fetchLive();
+    // Stato già letto dalla pagina: si parte da quello (una lettura sola all'apertura). Pagina aperta senza rete: lo
+    // stato si rilegge al primo invio, altrimenti la coda non partirebbe mai.
+    const first = seed.current;
+    if (Number.isSafeInteger(first.version)) live.current = { state: first.state, version: first.version! };
+    let ready = live.current ? Promise.resolve() : fetchLive();
     const send = async (action: PalletAction, requestId: string): Promise<SendResult> => {
       if (!live.current) await ready;
       if (!live.current) { ready = fetchLive(); await ready; }

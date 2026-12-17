@@ -13,6 +13,7 @@
 import { atpExpiryDay, atpStatus, checkSheetCode, loadAtpWarning, LOAD_PALLET_KINDS, openBroken, openOrderLines, orderShipments, orderChoicePending, orderToProduceTotal, PREPARED_REASONS, stockIndex, swapLosers, vehicleProposal, type Action, type LoadInput, type LoadPallet, type LoadPalletKind, type Lot, type Order, type OrderPrepared, type PreparedReason, type State, type Vehicle, type VehicleProposal } from './domain.ts';
 import { shipmentPalletPlan } from './pallet-config.ts';
 import { palletRule, type PalletItem } from './pallet-plan.ts';
+import { lotUnitsToCartons, unitsPerBoxOfLot } from './pallets-units.ts';
 
 /**
  * Mezzo proposto (F4, R2 della v4 e correzioni v4.1 punto 1): la funzione sta nel dominio, perché il server la usa quando
@@ -296,8 +297,10 @@ export function loadedOf(action: { lines?: { lotId: string; quantity: number }[]
 export const allOpenLines = (order: Order) => openOrderLines(order).map(l => ({ lotId: l.lotId, quantity: l.quantity - l.shipped }));
 
 /**
- * Articoli e lotti per il pianificatore, con le quantità delle righe così come sono (il dominio somma le pedane nella
- * stessa unità delle righe: per gli articoli in CRT sono cartoni). Lotti per scadenza, come il foglio.
+ * Articoli e lotti per il pianificatore, in cartoni (collaudo di chiusura, difetto 2: le righe di un articolo in
+ * confezioni sono in pezzi, la pedana si conta in cartoni; per eccesso, come cartons() di order-demand.ts). Con 1 unità
+ * per cartone (articoli in CRT) i numeri sono quelli delle righe. Lotti per scadenza, come il foglio.
+ * Prova: tests/load-confirm-confezioni.test.ts.
  */
 function loadItems(state: Pick<State, 'lots' | 'products'>, loaded: Map<string, number>): PalletItem[] {
   const byProduct = new Map<string, PalletItem>();
@@ -305,7 +308,7 @@ function loadItems(state: Pick<State, 'lots' | 'products'>, loaded: Map<string, 
     const lot = state.lots.find(l => l.id === lotId); const p = lot && state.products.find(x => x.id === lot.productId);
     if (!lot || !p || q <= 0) continue;
     const item = byProduct.get(p.id) ?? { productId: p.id, code: p.code, rule: palletRule(p), lots: [] };
-    item.lots.push({ lotId, lot: lot.code, expiry: lot.expiry ?? '', cartons: q });
+    item.lots.push({ lotId, lot: lot.code, expiry: lot.expiry ?? '', cartons: lotUnitsToCartons(state, lotId, q, 'up') });
     byProduct.set(p.id, item);
   }
   const fefo = (a: { expiry: string; lot: string }, b: { expiry: string; lot: string }) => (a.expiry || '9999').localeCompare(b.expiry || '9999') || a.lot.localeCompare(b.lot);
@@ -318,9 +321,16 @@ function loadItems(state: Pick<State, 'lots' | 'products'>, loaded: Map<string, 
  */
 export function proposeLoadPallets(state: State, order: Order, loaded: Map<string, number>): LoadPallet[] {
   const { plan } = shipmentPalletPlan(state, order, loadItems(state, loaded));
+  // Le pedane si scrivono nell'unità delle righe (il dominio somma così): cartoni × pezzi per cartone, e l'ultimo
+  // cartone del lotto, se incompleto, porta solo i pezzi rimasti. Le somme per lotto tornano sempre.
+  const left = new Map(loaded);
   return plan.pallets.map(p => {
     const r: [string, number][] = [];
-    for (const row of p.rows) { const same = r.find(x => x[0] === row.lotId); if (same) same[1] += row.cartons; else r.push([row.lotId, row.cartons]); }
+    for (const row of p.rows) {
+      const q = Math.min(row.cartons * unitsPerBoxOfLot(state, row.lotId), left.get(row.lotId) ?? 0); if (q <= 0) continue;
+      left.set(row.lotId, (left.get(row.lotId) ?? 0) - q);
+      const same = r.find(x => x[0] === row.lotId); if (same) same[1] += q; else r.push([row.lotId, q]);
+    }
     return { k: p.kind, r };
   }).filter(p => p.r.length);
 }
@@ -406,7 +416,7 @@ export function buildLoad(state: State, order: Order, draft: LoadDraft, loaded: 
     const products = [...new Set(p.r.map(([lotId]) => lots.get(lotId)?.productId))];
     if (products.length > 1) { warnings.push(`P${i + 1} intera con più articoli: controlla il foglio.`); return; }
     const product = state.products.find(y => y.id === products[0]); if (!product) return;
-    const per = palletRule(product).perPallet; const total = p.r.reduce((t, [, q]) => t + q, 0);
+    const per = palletRule(product).perPallet; const total = p.r.reduce((t, [lotId, q]) => t + lotUnitsToCartons(state, lotId, q, 'up'), 0);
     if (total !== per) warnings.push(`P${i + 1} intera con ${total} cartoni, la pedana di ${product.code} è di ${per}.`);
   });
   warnings.push(...vehicleWarnings);

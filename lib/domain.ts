@@ -4991,7 +4991,9 @@ function confirmLoad(state:State,order:Order,input:unknown,ctx:{want:Map<string,
   const products=[...new Set(p.r.map(([lotId])=>state.lots.find(l=>l.id===lotId)?.productId))];
   if(products.length>1){warnings.push(`P${i+1} intera con più articoli: controlla il foglio.`);return;}
   const product=state.products.find(y=>y.id===products[0]);if(!product)return;
-  const rule=palletRuleOf(product);const per=rule.perLayer*rule.layers;const total=p.r.reduce((t,[,q])=>t+q,0);
+  // In cartoni anche per gli articoli in confezioni (righe in pezzi): collaudo di chiusura, difetto 2.
+  const upb=product.unitsPerBox>1?product.unitsPerBox:1;
+  const rule=palletRuleOf(product);const per=rule.perLayer*rule.layers;const total=p.r.reduce((t,[,q])=>t+Math.ceil(q/upb),0);
   if(total!==per)warnings.push(`P${i+1} intera con ${total} cartoni, la pedana di ${product.code} è di ${per}.`);
  });
  const load:Omit<LoadConfirm,'v'|'at'>={pallets};

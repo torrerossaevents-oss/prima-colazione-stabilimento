@@ -17,7 +17,8 @@
 .cella-card[data-warn="1"]:not([data-bip="3"]) { border-color: #ca8a04; background: #fefce8; }
 .cella-warn { font-size: 24px; margin: 0; color: #000; font-weight: 400; }
 .cella-title { font-size: 34px; font-weight: 700; margin: 0; line-height: 1.15; }
-.cella-card[data-bip="3"] .cella-title { color: #b91c1c; }
+/* Titolo rosso solo sulla scheda chiara: sul FERMO (fondo rosso) resta bianco (collaudo di chiusura, difetto 1; prova: tests/ui/pedane-carico.mjs). */
+.cella-card[data-bip="3"]:not([data-kind="fermo"]) .cella-title { color: #b91c1c; }
 .cella-number { font-size: 120px; font-weight: 800; line-height: 1; margin: 0; font-variant-numeric: tabular-nums; }
 .cella-sub { font-size: 22px; margin: 0; color: #333; }
 .cella-keys { display: flex; gap: 16px; flex-wrap: wrap; }

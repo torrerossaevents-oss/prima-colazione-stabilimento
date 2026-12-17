@@ -52,8 +52,14 @@ const context = await browser.newContext({ viewport: { width: 810, height: 1080 
 const page = await context.newPage();
 const posts = [];
 page.on('request', req => { if (req.method() === 'POST' && req.url().endsWith('/api/workspace')) posts.push({ at: Date.now(), action: JSON.parse(req.postData()).action }); });
+// Collaudo di chiusura, difetto 5: all'apertura lo stato si legge una volta sola (prima: pagina + Cella, due GET di fila).
+const reads = [];
+page.on('request', req => { if (req.method() === 'GET' && /\/api\/workspace(\?|$)/.test(req.url())) reads.push(req.url()); });
 await page.goto(base + '/#cella');
 await page.getByRole('button', { name: 'Tocca per iniziare' }).waitFor({ timeout: 30_000 });
+await page.waitForTimeout(1000);
+assert.equal(reads.length, 1, 'una sola lettura dello stato all’apertura: ' + JSON.stringify(reads));
+log('apertura: una sola lettura dello stato');
 const input = page.getByLabel('Tocca qui per leggere');
 assert.equal(await input.getAttribute('inputmode'), 'none', 'nessuna tastiera di sistema');
 await page.getByRole('button', { name: 'Tocca per iniziare' }).tap();

@@ -1135,7 +1135,7 @@ export default function StabilimentoApp() {
     function paletteAction(a: PaletteAction) { if (a === 'product') { open('product'); return; } if (a === 'start' && modal?.type === 'start') return; open(a); }
     function paletteNavigate(v: PaletteView) { go(v); }
     // Pedane (P1): l'iPad della cella apre #cella: una sola pagina, senza menu; a interruttore spento dice «Pedane spente».
-    if (cella) return <PedaneCella state={state} loaded={Boolean(trial) || loaded}/>;
+    if (cella) return <PedaneCella state={state} loaded={Boolean(trial) || loaded} version={loaded && !trial ? version : undefined}/>;
     return <div className={'app-shell' + (navHidden ? ' nav-hidden' : '') + (navAnimated ? ' nav-animated' : '') + (trial ? ' trial-on' : '')}>
  {pickJob && (pickJob.kind === 'carichi' ? <CarichiPrint state={state} job={pickJob.job} today={today} printedAt={pickJob.at}/> : <PickPrint state={state} orders={pickJob.ids.map(id => state.orders.find(o => o.id === id)).filter((o): o is State['orders'][number] => Boolean(o))} kind={pickJob.kind} today={today} printedAt={pickJob.at}/>)}
  {mobile && <button className="sidebar-backdrop" aria-label="Chiudi menu" onClick={() => setMobile(false)} />}

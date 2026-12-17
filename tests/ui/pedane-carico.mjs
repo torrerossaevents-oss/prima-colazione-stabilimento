@@ -166,6 +166,10 @@ const watch = page => { page.on('pageerror', e => errors.push(e.message)); page.
   await scan(P50);
   assert.equal((await bips()).at(-1), 3);
   assert.equal(await page.getByTestId('cella-card').getAttribute('data-kind'), 'fermo');
+  // Collaudo di chiusura, difetto 1: il motivo del FERMO deve leggersi (mai rosso su rosso).
+  const fermoColori = await page.evaluate(() => ({ fondo: getComputedStyle(document.querySelector('[data-testid="cella-card"]')).backgroundColor, titolo: getComputedStyle(document.querySelector('[data-testid="cella-titolo"]')).color }));
+  assert.equal(fermoColori.titolo, 'rgb(255, 255, 255)', 'motivo del FERMO bianco sul rosso: ' + JSON.stringify(fermoColori));
+  assert.notEqual(fermoColori.titolo, fermoColori.fondo);
   await page.getByRole('button', { name: 'Non la trovo' }).tap(); await page.waitForTimeout(300); await idle();
   assert.equal((await pallet(P07)).why, 'da cercare');
   assert.match(await title(), /Nessuna pedana giusta in cella: chiama l’ufficio/);
