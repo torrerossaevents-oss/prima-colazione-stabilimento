@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { initialState, applyAction, availableForLot, productTotals, reservedForLot, activeSession, todayRome, validateState, type State, type Action, type ProductInput } from '../lib/domain.ts';
+import { initialState, applyAction, availableForLot, productTotals, reservedForLot, activeSession, todayRome, validateState, LEGACY_PRICE_FIELDS, type State, type Action, type ProductInput } from '../lib/domain.ts';
 let sequence=0;
 const context={now:'2026-11-07T10:00:00.000Z',id:()=>`id-${++sequence}`};
 const act=(state:State,action:Action)=>applyAction(state,action,{...context,legacyDispatch:true});
@@ -87,12 +87,14 @@ function catalogProduct(code='0000123'):ProductInput{return {code,name:'Prodotto
 /** Listini 1-8 (PR G): i prezzi arrivano solo dalle importazioni (product.import, catalog.prices). */
 function pricedProduct(code='0000123'):ProductInput{return {...catalogProduct(code),priceLists:{'3':null,'7':0,'5':12.345}};}
 
+// Listini 1-8 con l'interruttore acceso; spento vale main (tests/listino-spento.test.ts, revisione del reparto del 17/12/2026).
+const on=(s:State=initialState())=>act(s,{type:'carichi.update',settings:{tsPriceEnabled:true}});
 test('product prices preserve missing, free and three-decimal values separately',()=>{
- const state=act(initialState(),{type:'product.import',mode:'skip',products:[pricedProduct()]});
+ const state=act(on(),{type:'product.import',mode:'skip',products:[pricedProduct()]});
  assert.deepEqual(state.products[0].priceLists,{'7':0,'5':12.345});
  assert.equal(state.products[0].code,'0000123');assert.equal(state.products[0].unitsPerBox,1);
- for(const invalid of [-0.001,1.2345,1_000_000,NaN,Infinity])assert.throws(()=>act(initialState(),{type:'product.import',mode:'skip',products:[{...catalogProduct(),priceLists:{'3':invalid}}]}),/Listino 3/);
- const edge=act(initialState(),{type:'product.import',mode:'skip',products:[{...catalogProduct(),priceLists:{'3':999_999.999,'7':0.001,'5':1.005}}]});
+ for(const invalid of [-0.001,1.2345,1_000_000,NaN,Infinity])assert.throws(()=>act(on(),{type:'product.import',mode:'skip',products:[{...catalogProduct(),priceLists:{'3':invalid}}]}),/Listino 3/);
+ const edge=act(on(),{type:'product.import',mode:'skip',products:[{...catalogProduct(),priceLists:{'3':999_999.999,'7':0.001,'5':1.005}}]});
  assert.deepEqual(edge.products[0].priceLists,{'3':999_999.999,'7':0.001,'5':1.005});
 });
 
@@ -131,8 +133,9 @@ test('skip imports are repeatable and leave existing product values untouched',(
 });
 
 test('import updates preserve IDs, stock, order references and production snapshots',()=>{
- let state=reserve(fixture());state=act(state,{type:'production.start',ident:'P1',code:'PC001',operator:'Prova',lotCode:'261101',expiry:'2026-12-31'});
- const original=structuredClone(state);const product=state.products[0];
+ let state=on(reserve(fixture()));state=act(state,{type:'production.start',ident:'P1',code:'PC001',operator:'Prova',lotCode:'261101',expiry:'2026-12-31'});
+ // L'articolo creato a listino spento ha i tre campi di prima (null, come su main): la pagina del listino non li manda.
+ const original=structuredClone(state);const product=Object.fromEntries(Object.entries(state.products[0]).filter(([k])=>!Object.hasOwn(LEGACY_PRICE_FIELDS,k))) as typeof state.products[0];
  state=act(state,{type:'product.import',products:[{...product,code:' pc001 ',name:'Nuova descrizione',category:'Nuova categoria',priceLists:{'3':0,'7':null,'5':8.765},minStock:30}],mode:'update'});
  assert.equal(state.products[0].id,product.id);assert.equal(state.products[0].name,'Nuova descrizione');assert.deepEqual(state.products[0].priceLists,{'3':0,'5':8.765});assert.deepEqual(state.lots,original.lots);assert.deepEqual(state.orders,original.orders);assert.deepEqual(state.sessions,original.sessions);
  const once=structuredClone(state.products);state=act(state,{type:'product.import',products:[{...state.products[0]}],mode:'update'});assert.deepEqual(state.products,once);
@@ -163,7 +166,7 @@ test('unreferenced products may change structure but never collide with another 
 });
 
 test('omitted optional fields preserve metadata while explicit null or empty clear it',()=>{
- let state=act(initialState(),{type:'product.import',mode:'skip',products:[pricedProduct()]});const legacy={code:'0000123',name:'Nome cambiato',kind:'finished' as const,unit:'CRT',unitsPerBox:1,minStock:0};
+ let state=act(on(),{type:'product.import',mode:'skip',products:[pricedProduct()]});const legacy={code:'0000123',name:'Nome cambiato',kind:'finished' as const,unit:'CRT',unitsPerBox:1,minStock:0};
  state=act(state,{type:'product.update',productId:state.products[0].id,product:legacy});assert.equal(state.products[0].priceLists?.['5'],12.345);assert.equal(state.products[0].category,'Croissanteria');assert.equal(state.products[0].priceLists?.['7'],0);
  state=act(state,{type:'product.import',products:[{...legacy,category:'',priceLists:{'5':null}}],mode:'update'});assert.equal(state.products[0].priceLists?.['5'],undefined);assert.equal(state.products[0].category,'');assert.equal(state.products[0].priceLists?.['7'],0);
 });

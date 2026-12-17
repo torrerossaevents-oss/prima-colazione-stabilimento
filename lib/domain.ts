@@ -52,14 +52,22 @@ export type LinePrice={unit:number;list?:number;discounts?:number[];vat?:number;
 /** Nome del listino n: quello delle impostazioni, altrimenti «Listino n». */
 export function priceListName(state:Pick<State,'carichi'>,n:number):string{return state.carichi?.priceListNames?.[String(n) as PriceListKey]||`Listino ${n}`;}
 /** Listino predefinito: quello delle impostazioni, altrimenti 5. */
+/**
+ * Interruttore del listino (revisione del reparto del 17/12/2026): spento = tutto come main 8e04a3f (niente prezzi congelati,
+ * niente prezzi tolti al laboratorio, articoli con i tre prezzi di prima, importazioni del listino rifiutate).
+ * Prove: tests/listino-spento.test.ts.
+ */
+export function tsPricesOn(state:Pick<State,'carichi'>):boolean{return state.carichi?.tsPriceEnabled===true;}
+export const TS_PRICES_OFF='Listino di TeamSystem spento: si accende in Impostazioni › Carichi («prezzo del gestionale verso TeamSystem»).';
 export function defaultPriceList(state:Pick<State,'carichi'>):number{const n=state.carichi?.defaultPriceList;return typeof n==='number'&&n>=1&&n<=8?n:DEFAULT_PRICE_LIST;}
 /**
  * Listino da usare per un cliente dell'anagrafica (fascicolo 14/12, ore 13:30): il suo; senza listino il predefinito; un
- * listino senza nessun prezzo nel catalogo (per esempio il listino 1) dà il predefinito con check = «da controllare».
+ * listino senza nessun prezzo nel catalogo (per esempio il listino 1) dà il predefinito. Ogni prezzo preso dal predefinito
+ * ha check = «da controllare» (revisione del reparto del 17/12/2026, difetto 2: anche il cliente senza listino).
  */
 export function customerPriceList(state:Pick<State,'carichi'|'products'>,customer:Pick<Customer,'priceList'>|undefined):{list:number;check:boolean}{
  const fallback=defaultPriceList(state);const own=customer?.priceList;
- if(own===undefined)return {list:fallback,check:false};
+ if(own===undefined)return {list:fallback,check:true};
  const key=String(own) as PriceListKey;
  if(state.products.some(p=>productPriceLists(p)[key]!==undefined))return {list:own,check:false};
  return {list:fallback,check:true};
@@ -1083,6 +1091,22 @@ function productPriceFields(input:ProductInput,previous:Product|undefined,prices
  if(unit!==undefined)out.tsUnit=unit;else if(previous?.tsUnit!==undefined)out.tsUnit=undefined;
  return out;
 }
+/** Interruttore spento: i tre prezzi come su main 8e04a3f (assente = invariato, null o vuoto = nessun prezzo). */
+function legacyPriceFields(input:ProductInput,previous:Product|undefined):Partial<ProductInput>{
+ if(input.vatRate!==undefined||input.tsUnit!==undefined)fail(`Pagina non aggiornata: ricarica la pagina (F5). ${TS_PRICES_OFF}`);
+ // Il file del catalogo di questa versione porta «Listino 3», «Listino 5», «Listino 7»: sono i tre prezzi di prima; gli altri
+ // listini con un prezzo non si salvano da spento.
+ const lists=(input.priceLists??{}) as Record<string,unknown>;
+ for(const [k,v] of Object.entries(lists))if(v!==null&&v!==undefined&&!LEGACY_FIELDS.some(f=>LEGACY_PRICE_FIELDS[f]===k))fail(`Listino ${k}: ${TS_PRICES_OFF}`);
+ // Stesso ordine dei campi di main; nei messaggi il numero del listino, mai un nome (i nomi stanno solo nei dati).
+ const out:Partial<ProductInput>={};
+ for(const field of (['3','7','5'] as const).map(n=>LEGACY_FIELDS.find(f=>LEGACY_PRICE_FIELDS[f]===n)!)){
+  const fromList=Object.hasOwn(lists,LEGACY_PRICE_FIELDS[field])?lists[LEGACY_PRICE_FIELDS[field]]:undefined;
+  const value=input[field]!==undefined?input[field]:fromList!==undefined?fromList:previous?.[field];
+  out[field]=price(value,`Listino ${LEGACY_PRICE_FIELDS[field]}`);
+ }
+ return out;
+}
 /** Vero se listini, IVA o unità di TeamSystem sono diversi da quelli salvati (per la data «aggiornato al»). */
 function pricesChanged(previous:Product|undefined,next:Partial<ProductInput>):boolean{
  return JSON.stringify(previous?productPriceLists(previous):{})!==JSON.stringify(productPriceLists(next))||(previous?.vatRate??null)!==(next.vatRate??null)||previous?.tsUnit!==next.tsUnit;
@@ -1091,7 +1115,7 @@ function pricesChanged(previous:Product|undefined,next:Partial<ProductInput>):bo
  * One validator for manual entry, editing and import. Missing optional update fields retain their values.
  * options.prices: listini, IVA e unità di TeamSystem si possono cambiare (importazioni); di base no (scheda dell'articolo).
  */
-export function normalizeProduct(input:ProductInput,previous?:Product,options:{prices?:boolean}={}):ProductInput{
+export function normalizeProduct(input:ProductInput,previous?:Product,options:{prices?:boolean;legacy?:boolean}={}):ProductInput{
  if(!input||typeof input!=='object'||Array.isArray(input))fail('Dati articolo mancanti o non validi.');
  // Absent kind/minStock (e.g. column missing from an import) keep the stored value; new articles default to finished / 0.
  const kind=input.kind===undefined?(previous?.kind??'finished'):input.kind;const minStock=input.minStock===undefined?(previous?.minStock??0):input.minStock;
@@ -1103,7 +1127,9 @@ export function normalizeProduct(input:ProductInput,previous?:Product,options:{p
  return {
   code:text(input.code,'Codice articolo',80).toUpperCase(),name:text(input.name,'Nome articolo'),kind,unit,unitsPerBox,minStock:number(minStock,'Scorta minima'),
   category:category(input.category===undefined?previous?.category:input.category),
-  ...productPriceFields(input,previous,options.prices===true),
+  // Interruttore del listino spento (legacy): i tre prezzi di prima come su main 8e04a3f; listini, IVA e unità di TeamSystem
+  // salvati restano com'erano e non arrivano da qui.
+  ...(options.legacy?legacyPriceFields(input,previous):productPriceFields(input,previous,options.prices===true)),
   ...labelFields(input,previous),
   ...palletFields(input,previous),
  };
@@ -1720,7 +1746,9 @@ export function planCustomerImport(state:State,input:unknown):CustomerImportPlan
   if(residualText&&!residualMatch&&typeof residual==='number'&&residual>0&&residual<1)errors.push(`Vita residua «${residualText}»: scrivi 70 per il 70 per cento.`);
   // Listino (PR G): da 1 a 8; cella vuota = resta il salvato. Nomi e listino generale li traduce in numero la pagina (G2).
   const listText=str(raw?.priceList);const listValue=!listText?previous?.priceList:/^[1-8]$/.test(listText)?Number(listText):undefined;
-  if(listText&&listValue===undefined)errors.push(`Listino «${listText}»: scrivi un numero da 1 a 8, oppure lascia vuoto per il listino predefinito.`);
+  // Revisione del reparto del 17/12/2026 (difetto 3): un listino che non c'è (0, 9, un nome che non è nelle impostazioni)
+  // non blocca l'import: il cliente resta senza listino (predefinito, «da controllare») e la riga lo dice come avviso.
+  if(listText&&listValue===undefined)warnings.push(`Listino «${listText}»: non è un listino da 1 a 8 né un nome delle impostazioni; il cliente resta senza listino (listino predefinito, da controllare).`);
   const next:CustomerInput={code,secondaryCode:secondary||previous?.secondaryCode||'',name:pick('name'),vatNumber:vatText||previous?.vatNumber||'',taxCode:taxText||previous?.taxCode||'',legalAddress:pick('legalAddress'),legalCap:pick('legalCap'),legalCity:pick('legalCity'),legalProvince:pick('legalProvince'),delivery:delivery??'',addresses,note:pick('note'),
    phone:str(raw?.phone)||previous?.phone||'',email:str(raw?.email)||previous?.email||'',gdo:gdo===true,minResidualPercent:residual??null,deliveryWindow:str(raw?.deliveryWindow)||previous?.deliveryWindow||'',priceList:listValue??null,
    // Sconti (G2): il file dei clienti non li porta, restano quelli salvati.
@@ -2080,13 +2108,13 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
  if(context.device&&action.type!=='production.deviceClose')fail('Il dispositivo può registrare soltanto la chiusura della lavorazione.');
  switch(action.type){
  case 'product.add':{
-  if(state.products.length>=350)fail('Il catalogo pilota prevede fino a 350 articoli.');const input=normalizeProduct(action.product);
+  if(state.products.length>=350)fail('Il catalogo pilota prevede fino a 350 articoli.');const input=normalizeProduct(action.product,undefined,{legacy:!tsPricesOn(state)});
   if(state.products.some(row=>row.code===input.code))fail('Questo codice articolo esiste già.');
   const product:Product={id:id(),...input};state.products.push(product);detail=`Articolo ${product.code} · ${product.name} creato.`;break;
  }
  case 'product.update':{
   const previous=state.products.find(product=>product.id===action.productId)??fail('Articolo non trovato.');
-  const input=normalizeProduct(action.product,previous);
+  const input=normalizeProduct(action.product,previous,{legacy:!tsPricesOn(state)});
   if(state.products.some(product=>product.id!==previous.id&&product.code===input.code))fail('Questo codice articolo esiste già.');
   assertProductUpdateAllowed(state,previous,input);
   Object.assign(previous,input);detail=`Articolo ${previous.code} · ${previous.name} aggiornato. Giacenze, riferimenti e lavorazioni conservati.`;break;
@@ -2102,7 +2130,9 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
     if(seen.has(code))fail(`Codice ${code} duplicato nel file: ogni articolo deve comparire una sola volta.`);
     seen.add(code);
     // Il modello Excel porta anche i listini 1-8 (piano B del giudice listino): è un'importazione, quindi può cambiarli.
-    const previous=state.products.find(existing=>existing.code===code);const input=normalizeProduct(product,previous,{prices:true});
+    const previous=state.products.find(existing=>existing.code===code);
+    if(!tsPricesOn(state))return normalizeProduct(product,previous,{legacy:true});
+    const input=normalizeProduct(product,previous,{prices:true});
     if(pricesChanged(previous,input))input.pricesAt=today;
     return input;
    }catch(error){if(error instanceof DomainError)fail(`Riga ${index+1}: ${error.message}`);throw error;}
@@ -2119,6 +2149,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   detail=`Importazione catalogo: ${added} aggiunti, ${updated} aggiornati, ${skipped} già presenti e ignorati. Giacenze e riferimenti conservati.`;break;
  }
  case 'catalog.prices':{
+  if(!tsPricesOn(state))fail(TS_PRICES_OFF);
   // Listino (PR G, R3 e R9 del giudice listino): arriva dall'anteprima dell'importazione, tutto o niente. Cambia solo
   // listini, IVA e unità di TeamSystem; un'unità di misura diversa blocca (un prezzo al pezzo non è un prezzo al cartone).
   const updatedAt=date(action.updatedAt,'Data del listino');if(updatedAt>today)fail('Data del listino: non può essere dopo oggi.');
@@ -2271,6 +2302,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   Object.assign(previous,input,{addresses});detail=`Cliente ${customerSummary(previous)} aggiornato: ${changes.join(', ')}.`;break;
  }
  case 'customer.prices':{
+  if(!tsPricesOn(state))fail(TS_PRICES_OFF);
   // Listino (PR G, pezzo G2): dall'anteprima dell'importazione di TeamSystem, tutto o niente. Cambia solo listino e
   // sconti dei clienti già in anagrafica; nessun cliente nuovo, niente cancellato. Storico senza sconti né prezzi.
   const file=text(action.file,'Nome del file',160);
@@ -2451,16 +2483,17 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const head={customer:customerName,...(linked?{customerId:linked.id,customerCode:linked.code}:{}),delivery,...(deliveryAddress?{deliveryAddress}:{}),...(deliveryAddressId?{deliveryAddressId}:{})};
   // Listino (PR G): prezzo congelato per articolo; una nuova importazione non lo cambia più.
   const productIds=[...new Set([...lines.map(l=>lotById(l.lotId).productId),...toProduce.map(t=>t.productId)])];
-  const frozen=freezeOrderPrices(state,linked,productIds);
+  const frozen=tsPricesOn(state)?freezeOrderPrices(state,linked,productIds):{missing:[],check:false};
   const order:Order={id:id(),...head,destination:delivery==='noi'?deliveryAddress!:DELIVERY_NAMES.ritira,...(suggested?{date:suggested}:{}),status:'reserved',lines,documents:[],...(toProduce.length?{toProduce,waitAll:input.waitAll}:{}),...(customerRef?{customerRef}:{}),...(pallets?{pallets}:{}),createdAt:now,...(frozen.prices?{prices:frozen.prices}:{}),...(frozen.priceDate?{priceDate:frozen.priceDate}:{})};state.orders.push(order);
   // Storico senza importi: solo dove manca il prezzo o il listino è da controllare; con il catalogo ancora senza
   // nessun prezzo (listino mai importato) niente avviso, che sarebbe su ogni ordine.
-  const catalogPriced=state.products.some(p=>Object.keys(productPriceLists(p)).length>0);
-  const priceText=!catalogPriced?'':!linked?' Prezzo mancante: cliente non in anagrafica.':`${frozen.missing.length?` Prezzo mancante per: ${frozen.missing.join(', ')}.`:''}${frozen.check?' Listino del cliente senza prezzi: usato il listino predefinito, da controllare.':''}`;
+  const catalogPriced=tsPricesOn(state)&&state.products.some(p=>Object.keys(productPriceLists(p)).length>0);
+  const priceText=!catalogPriced?'':!linked?' Prezzo mancante: cliente non in anagrafica.':`${frozen.missing.length?` Prezzo mancante per: ${frozen.missing.join(', ')}.`:''}${frozen.check?` ${linked.priceList===undefined?'Cliente senza listino':'Listino del cliente senza prezzi'}: usato il listino predefinito, da controllare.`:''}`;
   const who=linked?`${linked.code} · ${linked.name}`:`${customerName} (cliente non in anagrafica)`;
   detail=`Ordine ${who} · ${orderDeliveryText(order)} · ${orderDateText(order)}: merce prenotata, giacenza fisica invariata.${fefo.length?` Lotti assegnati per scadenza più vicina: ${fefo.join('; ')}.`:''}${missingText.length?` Da produrre (senza lotto, non prenotato): ${missingText.join('; ')}. ${input.waitAll?'Il cliente aspetta tutto.':'Parte subito quello che c’è.'}`:''}${customerRef?` Rif. ordine del cliente ${customerRefText(customerRef)}.`:''}${pallets?` Pedane scelte: ${orderPalletsText(state,pallets)}.`:''}${priceText}`;break;
  }
  case 'order.price':{
+  if(!tsPricesOn(state))fail(TS_PRICES_OFF);
   // Listino (PR G, R9): a mano si cambia solo il prezzo di un ordine, con motivo, autore e ora. Mai dopo il passaggio a
   // TeamSystem: lì il documento è già partito con quel prezzo (la firma orderTsSig non cambia mai).
   const order=orderById(action.orderId);

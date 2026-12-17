@@ -112,7 +112,8 @@ test('CSV export → reimport keeps the same data; decimal comma, empty cells an
   assert.deepEqual(parseCatalogCsv(csv).products, expected);
 });
 test('exported internal ids are not in the file: reimport matches by code, update keeps ids and creates no stock', async () => {
-  let state: State = initialState();
+  // Listini 1-8 nel file: interruttore del listino acceso (spento: tests/listino-spento.test.ts).
+  let state: State = applyAction(initialState(), { type: 'carichi.update', settings: { tsPriceEnabled: true } });
   let next = 0;
   const context = { now: '2026-11-13T09:00:00Z', id: () => `id-nuovo-${++next}` };
   state = applyAction(state, { type: 'product.import', mode: 'skip', products: [{ ...expected[0], name: 'Nome precedente', priceLists: { '3': 9 } }] }, context);
