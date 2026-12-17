@@ -110,6 +110,8 @@ export const PEDANE = {
   toFix: 'Pedane da sistemare',
   mixedToSplit: 'Pedane miste da sciogliere',
   sheetsToPrint: (n: number) => `Fogli pedana da stampare (${n})`,
+  // Produzione (P2): pedane nate oggi a fine produzione
+  bornToday: (n: number) => `${n} ${n === 1 ? 'pedana nata' : 'pedane nate'} oggi`,
   printAll: 'Stampa tutti',
   sheetsOk: 'I fogli sono usciti bene?',
   bringSheets: 'Porta i fogli in reparto',

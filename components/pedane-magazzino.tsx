@@ -8,6 +8,7 @@ import { palletsOn } from '../lib/pallets';
 import { PEDANE } from '../lib/pedane-parole';
 import { sheetQueue } from '../lib/pallets-sheets';
 import { palletIssues } from '../lib/pallets-issues';
+import { bornOn } from '../lib/pallets-birth';
 import type { State } from '../lib/domain';
 
 export default function PedaneMagazzino({ state, today }: { state: State; today: string }) {
@@ -24,4 +25,19 @@ export default function PedaneMagazzino({ state, today }: { state: State; today:
       <p className="form-help">{PEDANE.sheetsToPrint(toPrint)} · {PEDANE.toFix}: {toFix}</p>
     </div>
   </section>;
+}
+
+/**
+ * Riga «pedane nate» in Produzione (P2, 15/12/2026; architetto.md v3.1, «Il percorso», passo 1). Solo a interruttore
+ * acceso: spento, Produzione resta com'è oggi. Quante pedane sono nate oggi a fine produzione e il tasto «Dopo:» che porta
+ * qui in Magazzino, ai Fogli pedana da stampare (il conto viene da sheetQueue, P3). Prova: tests/pallets-birth.test.ts.
+ */
+export function PedaneNate({ state, today, onOpen }: { state: State; today: string; onOpen: () => void }) {
+  if (!palletsOn(state)) return null;
+  return <div className="notice pedane-nate" role="status">
+    <div>
+      <p>{PEDANE.bornToday(bornOn(state, today))}</p>
+      <div className="page-actions"><span>{PEDANE.next}</span><button className="button secondary small" type="button" onClick={onOpen}>{PEDANE.sheetsToPrint(sheetQueue(state).codes.length)}</button></div>
+    </div>
+  </div>;
 }
