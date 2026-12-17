@@ -8,8 +8,9 @@
  * Un codice che è insieme un posto e il foglio di un ordine aperto vale come Foglio di carico (i posti con 0 o 1, come
  * LA03, non possono esserlo: l'alfabeto dei fogli non li ha).
  */
-import { orderSheetCode, type State } from './domain.ts';
+import { orderSheetCode, todayRome, type State } from './domain.ts';
 import { normalizeRead, PALLET_CODE, readDetail, touchRead, type CellPallet, type PalletRead } from './pallets.ts';
+import { blockedRows, palletFermo } from './pallets-move.ts';
 import { PEDANE, CELLA } from './pedane-parole.ts';
 
 /** Posto della cella: L + 1-2 lettere + 1-3 cifre, dopo la pulizia. */
@@ -70,12 +71,27 @@ export function classifyScan(state: State, raw: string): Scan {
  */
 export const SEARCH_WHY = 'da cercare';
 
+/**
+ * Merce bloccata e «Metti al posto» (revisione del reparto alla #89, M2): una pedana con un lotto bloccato insieme ad altri
+ * lotti non va a un posto normale, va separata sul foglio PEDANA NUOVA (FERMO). Una pedana TUTTA bloccata invece sì: è così
+ * che va sotto il cartello BLOCCATI, che non ha codice. Il blocco si chiede solo a blockedRows e palletFermo.
+ * Ritorna il testo del FERMO oppure undefined. Prova: tests/rev89-r2-posto.test.ts, righe 15 e 16.
+ */
+export function placeBlocked(state: State, p: Pick<CellPallet, 'c' | 'r'>): string | undefined {
+  const rows = blockedRows(state, p);
+  if (!rows.length) return;
+  const blocked = rows.reduce((a, [, k]) => a + k, 0);
+  const all = p.r.reduce((a, [, k]) => a + Math.max(0, k), 0);
+  return blocked < all ? palletFermo(state, p.c) : undefined;
+}
+
 /** Azione «Metti al posto»: `read` = la scansione del posto, salvata come riga pallet.read nello stesso salvataggio. */
 export type PlaceAction = { type: 'pallet.place'; code: string; l: string; read?: PalletRead };
 
 /**
  * Metti al posto (nel server e nella prova sul browser). Cambia solo posto, stato (n/c → c), giorno e ultima lettura
- * della pedana: i cartoni e il lotto non cambiano mai. Una pedana «da cercare» letta e messa al posto è ritrovata: il segno
+ * della pedana (giorno in ora di Roma): i cartoni e il lotto non cambiano mai. Una pedana mista con merce bloccata si
+ * rifiuta (placeBlocked). Una pedana «da cercare» letta e messa al posto è ritrovata: il segno
  * si toglie (collaudo P7, difetto 1; prova in tests/pallets-issues.test.ts, «rimedio da cercare»). Ritorna il testo dello storico o un errore (stringa con `!`).
  */
 export function applyPlace(state: State, action: PlaceAction, now: string): { detail: string; read?: PalletRead } | { error: string } {
@@ -85,6 +101,8 @@ export function applyPlace(state: State, action: PlaceAction, now: string): { de
   const pallet = state.pallets?.find(p => p.c === action.code);
   if (!pallet) return { error: PEDANE.errPallet };
   if (pallet.s !== 'n' && pallet.s !== 'c') return { error: CELLA.cannotPlace(action.code) };
+  const blocked = placeBlocked(state, pallet);
+  if (blocked) return { error: blocked };
   let read: PalletRead | undefined;
   if (action.read !== undefined) {
     const r = normalizeRead(action.read);
@@ -92,7 +110,7 @@ export function applyPlace(state: State, action: PlaceAction, now: string): { de
     read = r;
   }
   const from = pallet.l;
-  pallet.l = l; pallet.s = 'c'; pallet.d = now.slice(0, 10);
+  pallet.l = l; pallet.s = 'c'; pallet.d = todayRome(now);
   if (pallet.why === SEARCH_WHY) delete pallet.why;
   if (read) touchRead(state, { ...read, code: pallet.c });
   return { detail: CELLA.placedDetail(pallet.c, l, from), ...(read ? { read } : {}) };

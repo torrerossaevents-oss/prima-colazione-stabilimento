@@ -13,7 +13,7 @@
  */
 import { todayRome, type State } from './domain.ts';
 import { PALLET_READS_MAX, type CellPallet, type PalletAction, type PalletOutcome, type PalletRead } from './pallets.ts';
-import { classifyScan, type PlaceAction, type Scan } from './pallets-places.ts';
+import { classifyScan, placeBlocked, type PlaceAction, type Scan } from './pallets-places.ts';
 import { checkLoad, guide, orderName, planLoad, type Guide, type Verdict } from './pallets-load.ts';
 import { blockedRows, palletFermo, partBlockedWarn, planMove } from './pallets-move.ts';
 import { CELLA, PEDANE } from './pedane-parole.ts';
@@ -134,6 +134,9 @@ export function nextStep(state: State, reads: PalletRead[], ctx: ReadCtx): Step 
     const p = from.pallet;
     if (p.s === 'k') return refuse(2, p.o ? CELLA.ofOrder(p.c, orderName(state, p.o)) : CELLA.cannotPlace(p.c));
     if (p.s !== 'n' && p.s !== 'c') return refuse(2, CELLA.cannotPlace(p.c));
+    // Mista con merce bloccata: FERMO, il gesto resta aperto sulla pedana per il foglio PEDANA NUOVA (revisione 89, riga 15).
+    const blocked = placeBlocked(state, p);
+    if (blocked) return { card: { kind: 'fermo', title: blocked, why: blocked, code: p.c, n: total(p), ...(p.l ? { place: p.l } : {}) }, bip: 3, dopo: CELLA.readNewForFermo, reads: reads.slice(0, -1), read: withRead(last, scan, 3, { why: blocked }), ...keep };
     const read = withRead(last, scan, 1, {});
     // Già a quel posto (stessa coppia letta due volte, caso 9): nessuna seconda azione.
     if (p.s === 'c' && p.l === scan.code) return { card: { kind: 'vuota', title: CELLA.already(p.c, scan.code), code: p.c, place: scan.code }, bip: 1, dopo: waiting, reads: [], read, ...keep };
@@ -186,8 +189,35 @@ export function canUndo(lastAt: string | undefined, now: string): boolean {
 
 // ——— Coda dei salvataggi ————————————————————————————————————————————————————————————————————
 
-/** Esito di un invio: ok; 409 con lo stato nuovo; rete persa (0) o errore del server (5xx); rifiuto (altri 4xx). */
-export type SendResult = { ok: true; state?: State } | { ok: false; status: number; state?: State; error?: string };
+/**
+ * Scritte della coda (revisione del reparto alla #89, 17/12/2026). Stanno qui e non in pedane-parole.ts perché sono
+ * della sola coda dell'iPad. Prove: tests/rev89-r2-coda.test.ts.
+ */
+export const CODA = {
+  /** 409 page-outdated: la pagina è di una versione vecchia del programma (riga 1). */
+  outdated: 'Pagina non aggiornata: ricarica',
+  reload: 'Ricarica',
+  /** 401: l'accesso è scaduto (riga 7). */
+  login: 'Accedi di nuovo',
+  /** 5 risposte 409 senza stato di fila (riga 4). */
+  stuck: 'Non riesco a salvare: ricarica',
+  /** Sotto l'avviso della coda ferma: la scheda verde della pedana appena letta non è ancora salvata (correzione r2). */
+  notSaved: (n: number) => n === 1 ? 'L’ultima lettura non è ancora salvata' : `Le ultime ${n} letture non sono ancora salvate`,
+  /** Lettura leggera della versione senza risposta in 2 s (riga 14). */
+  oldData: (s: number) => `Dati di ${s} s fa`,
+} as const;
+
+/**
+ * Esito di un invio: ok; 409 con lo stato nuovo; rete persa (0) o errore del server (5xx); 401 accesso scaduto; rifiuto
+ * vero (400, 403, 413, 422). `code` = codice del server (page-outdated: la pagina va ricaricata).
+ */
+export type SendResult = { ok: true; state?: State } | { ok: false; status: number; state?: State; error?: string; code?: string };
+/** Rifiuti veri: l'elemento si toglie e la scheda dice perché. Ogni altro errore tiene l'elemento in coda. */
+const REFUSED = new Set([400, 403, 413, 422]);
+/** Al 5° 409 senza stato di fila la scheda dice «Non riesco a salvare: ricarica» (riga 4). */
+export const STUCK_AFTER = 5;
+/** Attesa dopo il k-esimo 409 senza stato di fila: 1, 2, 4, 8, 16 s, poi sempre 30 s (con base 1 s). Mai 0. */
+export const conflictWait = (k: number, base: number) => Math.min(base * 2 ** Math.max(0, k - 1), base * 30);
 export type Sender = (action: PalletAction, requestId: string) => Promise<SendResult>;
 /**
  * Come ricalcolare un'azione dopo un 409, scritto come dati (resta nella memoria dell'iPad anche dopo una ricarica):
@@ -213,8 +243,12 @@ export type QueueEvents = {
   /** Dopo un 409 su un'azione con esito diverso: la scheda nuova con 2 bip. */
   onConflict?: (state: State | undefined) => void;
   onError?: (error: string) => void;
-  onChange?: (info: { waiting: number; offline: boolean; inFlight: boolean }) => void;
+  /** halt: coda ferma finché non si ricarica (outdated) o non si accede di nuovo (login); stuck: 5 conflitti senza stato di fila. */
+  onChange?: (info: { waiting: number; offline: boolean; inFlight: boolean; halt?: Halt; stuck?: boolean }) => void;
+  /** false = la coda di questa scheda l'ha presa un'altra scheda (era ferma da oltre 1 minuto): si lascia senza mandarla. */
+  owned?: () => boolean;
 };
+export type Halt = 'outdated' | 'login';
 
 /**
  * Coda dell'iPad: un salvataggio alla volta, in ordine. Le letture arrivate mentre un salvataggio è in viaggio partono
@@ -222,6 +256,9 @@ export type QueueEvents = {
  * (ognuna ha la sua ora vera). Un pacchetto già partito si ripete identico con lo stesso requestId (il server non fa
  * doppioni). 409 su pallet.read: si rimanda così com'è; 409 su un'azione: `recheck` sul nuovo stato e una sola
  * ripetizione con un nuovo requestId se l'esito è lo stesso, altrimenti onConflict.
+ * Revisione del reparto alla #89 (tests/rev89-r2-coda.test.ts): 409 page-outdated e 401 fermano la coda senza togliere
+ * niente (la pagina lo dice in grande); 409 senza stato = attesa crescente 1 s … 30 s, mai subito; un elemento esce solo
+ * con ok, con un rifiuto vero (400, 403, 413, 422) o con la scheda «Il magazzino è cambiato».
  */
 export class SaveQueue {
   private items: QueueItem[] = [];
@@ -229,6 +266,9 @@ export class SaveQueue {
   private offline = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private fails = 0;
+  /** 409 senza stato di fila (attesa crescente, riga 4). */
+  private conflicts = 0;
+  private halt: Halt | undefined;
   /** Pacchetto di letture in testa già partito: stesso numero di letture e stesso requestId finché non è salvato. */
   private batch: { id: string; count: number } | undefined;
   private send: Sender;
@@ -243,6 +283,8 @@ export class SaveQueue {
   get waiting() { return this.items.length; }
   get isOffline() { return this.offline; }
   get inFlight() { return this.busy; }
+  get halted() { return this.halt; }
+  get stuck() { return this.conflicts >= STUCK_AFTER; }
 
   push(item: QueueItem) { this.items.push(item); this.changed(); this.schedule(this.batchMs); }
   /** Riapertura della pagina: rimette in testa la coda salvata (stesso pacchetto, stessi requestId) e riparte subito. */
@@ -257,18 +299,33 @@ export class SaveQueue {
     const items = this.items.map(it => { if (it.kind !== 'action' || !it.recheck) return it; const { recheck: _r, ...rest } = it; return rest; });
     return { items, ...(this.batch ? { batch: { ...this.batch } } : {}) };
   }
-  /** Rete tornata (evento online): riparte subito. */
-  wake() { this.fails = 0; if (this.timer) { clearTimeout(this.timer); this.timer = undefined; } this.schedule(0); }
+  /**
+   * Letture e azioni prese dalla coda di una scheda chiusa (queueStore.adopt, controllo ogni 20 s): in fondo. Le azioni
+   * tengono il loro requestId; il pacchetto di letture già partito arriva chiuso (sealBatch) e ripete identico il suo,
+   * le altre letture partono con requestId nuovi. Prova: tests/rev89-r2-coda.test.ts, «correzione r2».
+   */
+  adopt(items: QueueItem[]) {
+    if (!items.length) return;
+    this.items.push(...items.map(it => ({ ...it })));
+    this.changed(); this.schedule(0);
+  }
+  /** Rete tornata (evento online) o accesso rifatto: riparte subito. Una pagina vecchia resta ferma fino alla ricarica. */
+  wake() {
+    if (this.halt === 'outdated') return;
+    this.halt = undefined; this.fails = 0;
+    if (this.timer) { clearTimeout(this.timer); this.timer = undefined; }
+    this.changed(); this.schedule(0);
+  }
   /** Aspetta che la coda sia vuota e niente sia in viaggio (per le prove). */
   async drain(limitMs = 5_000) { const end = Date.now() + limitMs; while ((this.items.length || this.busy) && Date.now() < end) await new Promise(r => setTimeout(r, 5)); }
   stop() { if (this.timer) clearTimeout(this.timer); this.timer = undefined; }
 
   private changed() {
-    this.events.onChange?.({ waiting: this.items.length, offline: this.offline, inFlight: this.busy });
+    this.events.onChange?.({ waiting: this.items.length, offline: this.offline, inFlight: this.busy, ...(this.halt ? { halt: this.halt } : {}), ...(this.stuck ? { stuck: true } : {}) });
     this.events.onSave?.(this.snapshot());
   }
   private schedule(ms: number) {
-    if (this.busy || this.timer) return;
+    if (this.busy || this.timer || this.halt) return;
     this.timer = setTimeout(() => { this.timer = undefined; void this.flush(); }, ms);
   }
 
@@ -281,12 +338,15 @@ export class SaveQueue {
     const max = this.batch?.count ?? PALLET_READS_MAX;
     for (const it of this.items) { if (it.kind !== 'read' || reads.length >= max) break; reads.push(it.read); }
     this.batch ??= { id: this.newId(), count: reads.length };
-    const read = reads[reads.length - 1];
-    return { action: reads.length > 1 ? { type: 'pallet.read', read, earlier: reads.slice(0, -1) } : { type: 'pallet.read', read }, count: reads.length, id: this.batch.id };
+    return { action: readsAction(reads), count: reads.length, id: this.batch.id };
   }
 
   private async flush(): Promise<void> {
-    if (this.busy) return;
+    if (this.busy || this.halt) return;
+    if (this.items.length && this.events.owned?.() === false) {
+      // Un'altra scheda ha preso questa coda (la scheda era sospesa da oltre 1 minuto): la manda lei, qui si lascia.
+      this.items = []; this.batch = undefined; this.changed(); return;
+    }
     const job = this.next();
     if (!job) return;
     this.busy = true; this.changed();
@@ -295,30 +355,92 @@ export class SaveQueue {
     catch { res = { ok: false, status: 0 }; }
     this.busy = false;
     if (res.ok) {
-      this.items.splice(0, job.count); this.offline = false; this.fails = 0; this.batch = undefined;
+      this.items.splice(0, job.count); this.offline = false; this.fails = 0; this.conflicts = 0; this.batch = undefined;
       this.changed(); if (this.items.length) this.schedule(0);
       return;
     }
-    if (res.status === 0 || res.status >= 500) {
-      // Rete persa o risposta incerta: si tiene tutto e si riprova uguale (stesso requestId: il server non fa doppioni).
+    if (res.status === 409 && res.code === 'page-outdated') {
+      // Pagina di una versione vecchia: niente si toglie e niente riparte finché non si ricarica (riga 1 e 2).
+      this.halt = 'outdated'; this.changed(); return;
+    }
+    if (res.status === 401) {
+      // Accesso scaduto: la coda resta, la pagina dice «Accedi di nuovo»; riparte con wake() o alla ricarica (riga 7).
+      this.halt = 'login'; this.changed(); return;
+    }
+    if (res.status === 409 && !res.state) {
+      // 409 senza stato e senza codice: niente da ricalcolare; si riprova uguale con un'attesa crescente (riga 4).
+      this.conflicts++; this.changed();
+      this.schedule(conflictWait(this.conflicts, this.retryMs));
+      return;
+    }
+    if (res.status === 0 || res.status >= 500 || !REFUSED.has(res.status) && res.status !== 409) {
+      // Rete persa, risposta incerta o errore non previsto (408, 429…): si tiene tutto e si riprova uguale (stesso
+      // requestId: il server non fa doppioni).
       this.offline = true; this.fails++; this.changed();
       this.schedule(Math.min(this.retryMs * this.fails, 10_000));
       return;
     }
     if (res.status === 409) {
+      this.conflicts = 0;
       // Letture: si rimandano così come sono, con un requestId nuovo (la versione è cambiata, il server non le ha salvate).
       if (!job.item) { this.batch = undefined; this.changed(); this.schedule(0); return; }
+      // Pacchetto di letture preso da un'altra scheda (sealBatch): come sopra, stesso contenuto e requestId nuovo.
+      if (job.item.action.type === 'pallet.read') { this.items[0] = { ...job.item, requestId: this.newId() }; this.changed(); this.schedule(0); return; }
       const recheck = job.item.recheck ?? (job.item.redo ? recheckFrom(job.item.redo) : undefined);
       const again = !job.item.retried && res.state ? recheck?.(res.state) : undefined;
       if (again) { this.items[0] = { ...job.item, action: again, requestId: this.newId(), retried: true }; this.changed(); this.schedule(0); return; }
       this.items.shift(); this.changed(); this.events.onConflict?.(res.state); if (this.items.length) this.schedule(0);
       return;
     }
-    // Rifiuto del server (altri 4xx): l'elemento si toglie, la scheda dice perché.
-    this.items.splice(0, job.count); this.batch = undefined; this.changed();
+    // Rifiuto vero del server (400, 403, 413, 422): l'elemento si toglie, la scheda dice perché.
+    this.items.splice(0, job.count); this.batch = undefined; this.conflicts = 0; this.changed();
     this.events.onError?.(res.error ?? PEDANE.errRead);
     if (this.items.length) this.schedule(0);
   }
+}
+
+/** Il salvataggio di un gruppo di letture: sempre questa forma, così lo stesso pacchetto ha lo stesso contenuto. */
+function readsAction(reads: PalletRead[]): PalletAction {
+  const read = reads[reads.length - 1];
+  return reads.length > 1 ? { type: 'pallet.read', read, earlier: reads.slice(0, -1) } : { type: 'pallet.read', read };
+}
+/**
+ * Coda di un'altra scheda con un pacchetto già partito (batch): quelle letture diventano un solo elemento con il loro
+ * requestId e lo stesso contenuto. Se il server l'aveva salvato ma la risposta si era persa, lo riconosce e non fa la
+ * riga doppia (proprietà 3; correzione r2, tests/rev89-r2-coda.test.ts).
+ */
+function sealBatch(snap: QueueSnapshot): QueueItem[] {
+  const n = snap.batch?.count ?? 0;
+  const head = snap.items.slice(0, n);
+  if (!snap.batch || !n || head.length < n || head.some(it => it.kind !== 'read')) return snap.items;
+  const reads = head.map(it => (it as Extract<QueueItem, { kind: 'read' }>).read);
+  return [{ kind: 'action', action: readsAction(reads), requestId: snap.batch.id }, ...snap.items.slice(n)];
+}
+
+// ——— Stato vecchio (revisione 89, M2) ————————————————————————————————————————————————————————————————
+
+/** Oltre questa età lo stato della Cella si controlla con la lettura leggera prima della scheda (riga 12). */
+export const STALE_MS = 45_000;
+/** La lettura leggera ha 2 s: poi si va con lo stato che c'è e il piccolo avviso «Dati di X s fa» (riga 14). */
+export const LIGHT_MS = 2_000;
+export type Fresh = { state: State; version: number; at: number };
+/**
+ * Prima di una scheda con uno stato più vecchio di 45 s: `light` legge solo la versione (GET /api/workspace/live); se è
+ * cambiata `full` rilegge lo stato. Niente risposta in 2 s, errore o lettura fallita: lo stato che c'è, con `oldS` (secondi)
+ * per l'avviso; il server ricontrolla comunque. Prova: tests/rev89-r2-posto.test.ts, righe 12-14.
+ */
+export async function freshLive(cur: Fresh, nowMs: number, light: () => Promise<number | undefined>, full: () => Promise<{ state: State; version: number } | undefined>, timeoutMs = LIGHT_MS): Promise<{ live: Fresh; oldS?: number }> {
+  if (nowMs - cur.at < STALE_MS) return { live: cur };
+  const stale = { live: cur, oldS: Math.round((nowMs - cur.at) / 1000) };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<'late'>(res => { timer = setTimeout(() => res('late'), timeoutMs); });
+  try {
+    const v = await Promise.race([light().catch(() => undefined), late]);
+    if (v === 'late' || !Number.isSafeInteger(v)) return stale;
+    if (v === cur.version) return { live: { ...cur, at: nowMs } };
+    const got = await full().catch(() => undefined);
+    return got && Number.isSafeInteger(got.version) ? { live: { ...got, at: nowMs } } : stale;
+  } finally { clearTimeout(timer); }
 }
 
 // ——— Coda salvata nell'iPad ————————————————————————————————————————————————————————————————————
@@ -362,16 +484,44 @@ function parseSnap(text: string | null): QueueSnapshot | undefined {
  * La coda di una scheda nella memoria dell'iPad (collaudo P4, difetto 1). `save` a ogni cambio (coda vuota = chiave tolta);
  * `load` alla riapertura: la coda della stessa scheda (ricarica) più quelle delle schede chiuse da oltre 1 minuto, in
  * ordine di ora. Memoria piena o vietata (Safari privato): nessun errore, la coda resta solo in memoria come prima.
+ * Revisione del reparto alla #89 (M1): una scheda chiusa e riaperta entro 60 s ha un id nuovo, quindi la coda vecchia non
+ * si prende all'apertura. La pagina chiama `adopt` ogni 20 s (prende le code ferme da oltre 1 minuto) e `others` le conta
+ * finché non sono prese (niente «Tutto mandato»). `taken` = un'altra scheda ha preso la mia coda mentre ero sospesa.
+ * Prove: tests/rev89-r2-coda.test.ts, righe 10 e 11.
  */
 export function queueStore(disk: QueueDisk, tab: string, now: () => number = Date.now) {
   const mine = QUEUE_KEY + tab;
+  /** La mia coda è davvero scritta nella memoria (senza, Safari privato, non si parla mai di «presa»). */
+  let written = false;
+  const otherKeys = () => { const keys: string[] = []; for (let i = 0; i < disk.length; i++) { const k = disk.key(i); if (k?.startsWith(QUEUE_KEY) && k !== mine) keys.push(k); } return keys; };
   return {
     key: mine,
     save(snap: QueueSnapshot) {
       try {
-        if (!snap.items.length) disk.removeItem(mine);
-        else disk.setItem(mine, JSON.stringify({ ...snap, at: now() }));
-      } catch { /* memoria piena o vietata: si continua senza */ }
+        if (!snap.items.length) { written = false; disk.removeItem(mine); }
+        else if (written && disk.getItem(mine) === null) return; // presa da un'altra scheda: non si riscrive (niente doppioni)
+        else { disk.setItem(mine, JSON.stringify({ ...snap, at: now() })); written = disk.getItem(mine) !== null; }
+      } catch { written = false; /* memoria piena o vietata: si continua senza */ }
+    },
+    /** Letture e azioni in attesa nelle code delle altre schede (aperte o chiuse). */
+    others(): number {
+      try { return otherKeys().reduce((n, k) => n + (parseSnap(disk.getItem(k))?.items.length ?? 0), 0); } catch { return 0; }
+    },
+    /** Prende (e toglie dalla memoria) le code delle schede ferme da oltre 1 minuto, in ordine di ora. */
+    adopt(): QueueItem[] {
+      try {
+        const found: QueueSnapshot[] = [];
+        for (const k of otherKeys()) {
+          const snap = parseSnap(disk.getItem(k));
+          if (!snap || now() - (snap.at ?? 0) < QUEUE_ORPHAN_MS) continue;
+          found.push(snap); disk.removeItem(k);
+        }
+        return found.sort((a, b) => (a.at ?? 0) - (b.at ?? 0)).flatMap(sealBatch);
+      } catch { return []; }
+    },
+    /** Ho letture in memoria ma la mia chiave non c'è più: l'ha presa un'altra scheda. */
+    taken(): boolean {
+      try { return written && disk.getItem(mine) === null; } catch { return false; }
     },
     load(): QueueSnapshot | undefined {
       try {
@@ -386,8 +536,8 @@ export function queueStore(disk: QueueDisk, tab: string, now: () => number = Dat
         }
         if (!found.length) return;
         found.sort((a, b) => (a.key === mine ? -1 : b.key === mine ? 1 : (a.snap.at ?? 0) - (b.snap.at ?? 0)));
-        // Il pacchetto già partito vale solo per la prima coda: le altre si mandano con requestId nuovi.
-        const out: QueueSnapshot = { items: found.flatMap(f => f.snap.items), ...(found[0].snap.batch ? { batch: found[0].snap.batch } : {}) };
+        // Il pacchetto già partito della prima coda resta `batch`; quelli delle altre arrivano chiusi (sealBatch).
+        const out: QueueSnapshot = { items: found.flatMap((f, i) => i ? sealBatch(f.snap) : f.snap.items), ...(found[0].snap.batch ? { batch: found[0].snap.batch } : {}) };
         disk.setItem(mine, JSON.stringify({ ...out, at: now() }));
         for (const f of found) if (f.key !== mine) disk.removeItem(f.key);
         return out;

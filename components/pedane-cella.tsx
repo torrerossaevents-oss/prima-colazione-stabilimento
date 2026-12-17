@@ -10,11 +10,18 @@
  * La coda resta anche nella memoria dell'iPad (queueStore): se la pagina si ricarica senza rete, le letture ripartono
  * alla riapertura con gli stessi requestId (collaudo P4, difetto 1; prova tests/ui/pedane-cella.mjs, passo 5b).
  * Bip con Web Audio: 1 verde, 2 arancione, 3 rosso FERMO.
+ *
+ * Revisione del reparto alla #89 (17/12/2026, prove tests/rev89-r2-*.test.ts e tests/ui/rev89-r2-cella.mjs):
+ * - pagina di una versione vecchia (409 page-outdated) o accesso scaduto (401): la coda si ferma senza togliere niente e
+ *   la pagina lo dice in grande con il tasto Ricarica;
+ * - ogni 20 s la pagina prende le code delle schede chiuse da oltre 1 minuto e finché ce ne sono non dice «Tutto mandato»;
+ * - prima di una scheda con uno stato più vecchio di 45 s si legge la versione (/api/workspace/live, al massimo 2 s) e,
+ *   se è cambiata, lo stato: un lotto bloccato dopo l'apertura dà FERMO.
  */
 import { useEffect, useRef, useState } from 'react';
 import './pedane-cella.css';
 import { palletsOn, type CellPallet, type PalletAction, type PalletRead } from '../lib/pallets';
-import { nextStep, canUndo, cartonsOk, queueStore, QUEUE_ALIVE_MS, SaveQueue, type QueueDisk, type SendResult, type Step } from '../lib/pallets-read';
+import { nextStep, canUndo, cartonsOk, freshLive, queueStore, CODA, LIGHT_MS, QUEUE_ALIVE_MS, SaveQueue, type Fresh, type Halt, type QueueDisk, type SendResult, type Step } from '../lib/pallets-read';
 import { notFoundStep } from '../lib/pallets-load';
 import { fixChoice, undoAction, SPOSTA } from '../lib/pallets-move';
 import { palletRule } from '../lib/pallet-plan';
@@ -25,7 +32,7 @@ import type { State } from '../lib/domain';
 
 /** Tasti della pistola senza fuoco: oltre questo intervallo la fila ricomincia (architetto.md, «Pistola sull'iPad»). */
 const KEY_GAP_MS = 50;
-type Live = { state: State; version: number };
+type Live = Fresh;
 type Spy = { bips: number[]; scans: string[] };
 /** Questa scheda del browser: resta uguale se la pagina si ricarica (sessionStorage), così ritrova la sua coda. */
 function tabId(): string {
@@ -84,7 +91,15 @@ export default function PedaneCella({ state, loaded, version }: { state: State; 
   const [started, setStarted] = useState(false);
   const [adjust, setAdjust] = useState<number | null>(null);
   const [choice, setChoice] = useState<{ ask: string; lots: { id: string; label: string }[] } | null>(null);
-  const [info, setInfo] = useState({ waiting: 0, offline: false });
+  const [info, setInfo] = useState<{ waiting: number; offline: boolean; halt?: Halt; stuck?: boolean }>({ waiting: 0, offline: false });
+  /** Letture in attesa nelle code di altre schede (chiuse da meno di 1 minuto): niente «Tutto mandato» finché ci sono. */
+  const [others, setOthers] = useState(0);
+  /** La coda salvata nell'iPad è già stata letta: prima non si scrive «Tutto mandato» (correzione r2, tests/ui/rev89-r2-cella.mjs). */
+  const [queueReady, setQueueReady] = useState(false);
+  /** Secondi dello stato usato per l'ultima scheda, se la lettura leggera non ha risposto (avviso piccolo). */
+  const [oldS, setOldS] = useState<number | undefined>(undefined);
+  /** Le letture si trattano una alla volta, in ordine, anche quando una aspetta la lettura leggera. */
+  const chain = useRef<Promise<void>>(Promise.resolve());
 
   // Stato e versione propri della pagina: la coda salva sulla versione più nuova che conosce.
   const seed = useRef({ state, version }); seed.current = { state, version };
@@ -95,47 +110,79 @@ export default function PedaneCella({ state, loaded, version }: { state: State; 
       try {
         const res = await request('/api/workspace?leggero=1');
         const data = await res.json() as { state?: State; version?: number };
-        if (!stop && data.state && Number.isSafeInteger(data.version)) live.current = { state: data.state, version: data.version! };
+        if (!stop && data.state && Number.isSafeInteger(data.version)) live.current = { state: data.state, version: data.version!, at: Date.now() };
       } catch { /* la coda riprova da sola */ }
     };
     // Stato già letto dalla pagina: si parte da quello (una lettura sola all'apertura). Pagina aperta senza rete: lo
     // stato si rilegge al primo invio, altrimenti la coda non partirebbe mai.
     const first = seed.current;
-    if (Number.isSafeInteger(first.version)) live.current = { state: first.state, version: first.version! };
+    if (Number.isSafeInteger(first.version)) live.current = { state: first.state, version: first.version!, at: Date.now() };
     let ready = live.current ? Promise.resolve() : fetchLive();
     const send = async (action: PalletAction, requestId: string): Promise<SendResult> => {
       if (!live.current) await ready;
       if (!live.current) { ready = fetchLive(); await ready; }
       if (!live.current) return { ok: false, status: 0 };
       const res = await request('/api/workspace', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, expectedVersion: live.current.version, requestId, appVersion: APP_VERSION }) }, 20_000);
-      let data: { state?: State; version?: number; error?: string } = {};
-      try { data = await res.json(); } catch { return { ok: false, status: res.status >= 500 ? res.status : 0 }; }
-      if (data.state && Number.isSafeInteger(data.version)) live.current = { state: data.state, version: data.version! };
-      return res.ok ? { ok: true, state: data.state } : { ok: false, status: res.status, state: data.state, error: data.error };
+      let data: { state?: State; version?: number; error?: string; code?: string } = {};
+      try { data = await res.json(); } catch { return { ok: false, status: res.status >= 500 || res.status === 401 ? res.status : 0 }; }
+      if (data.state && Number.isSafeInteger(data.version)) live.current = { state: data.state, version: data.version!, at: Date.now() };
+      return res.ok ? { ok: true, state: data.state } : { ok: false, status: res.status, state: data.state, error: data.error, ...(typeof data.code === 'string' ? { code: data.code } : {}) };
     };
     const store = queueStore(disk(), tabId());
     const q = new SaveQueue(send, () => crypto.randomUUID(), {
       onSave: snap => store.save(snap),
-      onChange: i => setInfo({ waiting: i.waiting, offline: i.offline }),
+      onChange: i => setInfo({ waiting: i.waiting, offline: i.offline, halt: i.halt, stuck: i.stuck }),
+      owned: () => !store.taken(),
       onConflict: () => { gesture.current = []; beep(audio.current, 2); setStep(s => ({ card: { kind: 'vuota', title: CELLA.changed }, bip: 2, dopo: s?.dopo ?? CELLA.readPallet, reads: [] })); },
       onError: why => { beep(audio.current, 2); setStep(s => ({ card: { kind: 'vuota', title: CELLA.saveError(why) }, bip: 2, dopo: s?.dopo ?? CELLA.readPallet, reads: [] })); },
     });
     queue.current = q;
     const saved = store.load();
     if (saved) q.restore(saved);
-    // Con letture in attesa la scheda dice «sono ancora aperta», così un'altra scheda non prende la sua coda.
-    const alive = setInterval(() => { if (q.waiting) store.save(q.snapshot()); }, QUEUE_ALIVE_MS);
+    setOthers(store.others()); setQueueReady(true);
+    // Ogni 20 s: con letture in attesa la scheda dice «sono ancora aperta» (un'altra non prende la sua coda) e prende le
+    // code delle schede chiuse da oltre 1 minuto (una /cella chiusa e riaperta subito ha un id nuovo).
+    const alive = setInterval(() => {
+      if (q.waiting) store.save(q.snapshot());
+      q.adopt(store.adopt());
+      setOthers(store.others());
+    }, QUEUE_ALIVE_MS);
     const wake = () => q.wake();
     window.addEventListener('online', wake);
     return () => { stop = true; q.stop(); clearInterval(alive); window.removeEventListener('online', wake); };
   }, [on]);
 
+  /** Lettura leggera della versione (2 s al massimo) e, se è cambiata, lo stato intero. */
+  const lightVersion = async () => {
+    const res = await request('/api/workspace/live', {}, LIGHT_MS);
+    if (!res.ok) return undefined;
+    const data = await res.json() as { version?: number | null };
+    return typeof data.version === 'number' ? data.version : undefined;
+  };
+  const fullState = async () => {
+    const res = await request('/api/workspace?leggero=1', {}, 5_000);
+    const data = await res.json() as { state?: State; version?: number };
+    return data.state && Number.isSafeInteger(data.version) ? { state: data.state, version: data.version! } : undefined;
+  };
   function scan(raw: string) {
     const code = raw.trim();
     if (!code) return;
     spy().scans.push(code);
-    const current = live.current?.state ?? state;
     const now = new Date().toISOString();
+    chain.current = chain.current.then(async () => {
+      let old: number | undefined;
+      if (live.current) {
+        const got = await freshLive(live.current, Date.now(), lightVersion, fullState);
+        // Un salvataggio arrivato intanto ha già uno stato più nuovo: si tiene quello.
+        if (!live.current || got.live.version >= live.current.version) live.current = got.live;
+        old = got.oldS;
+      }
+      setOldS(old);
+      scanNow(code, now);
+    }).catch(() => undefined);
+  }
+  function scanNow(code: string, now: string) {
+    const current = live.current?.state ?? state;
     const read: PalletRead = { at: now, code, esito: 'ok' };
     const before = gesture.current; const beforeOrder = order.current;
     const next = nextStep(current, [...before, read], { now, orderId: beforeOrder });
@@ -261,6 +308,11 @@ export default function PedaneCella({ state, loaded, version }: { state: State; 
     </div></div>
     {loaded && !on && <section className="panel" role="status"><div className="panel-body"><p style={{ fontSize: 40, margin: 0 }}>{PEDANE.off}</p><p className="form-help">{PEDANE.cellOffHelp}</p></div></section>}
     {loaded && on && <>
+      {(info.halt || info.stuck) && <section className="cella-card" data-kind="fermo" data-bip={3} role="alert" data-testid="cella-ferma">
+        <p className="cella-title" data-testid="cella-ferma-testo">{info.halt === 'login' ? CODA.login : info.halt === 'outdated' ? CODA.outdated : CODA.stuck}</p>
+        {info.waiting > 0 && <p className="cella-sub" data-testid="cella-ferma-non-salvate">{CODA.notSaved(info.waiting)}</p>}
+        <div className="cella-keys cella-keys-neutral"><button type="button" className="cella-big neutral" onClick={() => window.location.reload()}>{CODA.reload}</button></div>
+      </section>}
       {!started && !step && <button type="button" className="cella-start" onClick={start}>{PEDANE.tapToStart}</button>}
       {step && card && <section className="cella-card" data-bip={step.bip} data-kind={card.kind} data-warn={card.warn ? '1' : undefined} role="status" aria-live="assertive" data-testid="cella-card">
         {card.kind === 'pedana' ? <>
@@ -298,7 +350,8 @@ export default function PedaneCella({ state, loaded, version }: { state: State; 
         {lastGesture.current && canUndo(lastAction.current, new Date().toISOString()) && <button type="button" className="cella-undo" onClick={undoLast}>{PEDANE.undoLast}</button>}
       </section>}
       <input ref={field} className="cella-strip" aria-label={PEDANE.tapToRead} placeholder={PEDANE.tapToRead} inputMode="none" autoCapitalize="off" autoCorrect="off" spellCheck={false} autoComplete="off" value="" onChange={() => undefined} onFocus={() => setStarted(true)} />
-      <p className="cella-queue" data-offline={info.offline} data-testid="cella-coda">{info.offline ? CELLA.queueOffline(info.waiting) : info.waiting ? CELLA.queueWaiting(info.waiting) : CELLA.queueSent}</p>
+      {oldS !== undefined && <p className="cella-sub" data-testid="cella-dati-vecchi">{CODA.oldData(oldS)}</p>}
+      <p className="cella-queue" data-offline={info.offline} data-testid="cella-coda">{!queueReady ? '\u00a0' : info.offline ? CELLA.queueOffline(info.waiting + others) : info.waiting + others ? CELLA.queueWaiting(info.waiting + others) : CELLA.queueSent}</p>
     </>}
   </main>;
 }
