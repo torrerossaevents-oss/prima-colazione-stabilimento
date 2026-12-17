@@ -7,7 +7,7 @@
 import { DOC_KIND_NAMES, activeOrder, nextShipmentNumber, openOrderLines, orderSheetCode, orderShipments, type CustomerRef, type DocKind, type Order, type State } from './domain.ts';
 import { groupPalletPlan, itemsOfOrder } from './pallet-config.ts';
 import { cartonsOf } from './pallet-plan.ts';
-import { orderLoadDay, orderVehicle } from './day-loads.ts';
+import { orderLoadDay, orderLoadVehicle } from './day-loads.ts';
 import { tsGroups, tsRef, tsState, type TsState } from './ts-flow.ts';
 
 /** Nota in fondo al documento quando l'amministrazione non ne ha scritta un'altra (Configurazione › Carichi e documenti). */
@@ -82,9 +82,10 @@ export function bollaDrafts(state: State, orderIds: string[], today: string): Bo
     const pieces = rows.reduce((t, r) => t + r.cartons, 0);
     const epalOut = departed?.load?.epalOut;
     const customerRef = orders.find(o => o.customerRef)?.customerRef;
-    // Una sola regola (orderVehicle, collaudo dell'unione, difetto 2): il mezzo attivo del piano; se manca, quello proposto,
-    // cioè l'unico mezzo attivo con l'ATP valido nel giorno del trasporto. Un mezzo spento o non proponibile non va nella bozza.
-    const plan = orderVehicle(state, first, transportDay);
+    // Una sola regola, la stessa delle mancanze (orderLoadVehicle; revisione del reparto 17/12/2026): il mezzo delle pedane
+    // confermate; altrimenti quello attivo del piano; se manca, l'unico mezzo attivo con l'ATP valido nel giorno del
+    // trasporto (collaudo dell'unione, difetto 2). Senza conferma, un mezzo spento o non proponibile non va nella bozza.
+    const plan = orderLoadVehicle(state, first, transportDay);
     const vehicleName = departed?.load?.vehicleName ?? plan?.name; const plate = departed?.load?.plate ?? plan?.plate; const driver = departed?.load?.driver;
     const footNotes = `${state.carichi?.footNotes ?? FOOT_NOTES_DEFAULT}${epalOut ? ` EPAL a rendere: consegnate ${epalOut}.` : ''}${customerRef ? ` Vs. ordine n. ${customerRef.number}${customerRef.date ? ` del ${dmy(customerRef.date)}` : ''}.` : ''}`;
     const sorted = [...group.orderIds].sort();

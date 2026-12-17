@@ -4,7 +4,8 @@
  *   node tests/ui/ricerca-scrivendo.mjs http://127.0.0.1:5233 [cartella delle schermate]
  * Va anche su un archivio non vuoto: aggiunge articoli con codici nuovi. Controlla nel richiamo (campo «Articolo»):
  * parte della descrizione in disordine, senza maiuscole e accenti, scelta con il clic e con frecce + Invio, risultato;
- * codice del lotto («L …») che sceglie articolo e lotto; «Nessun articolo o lotto con …»; testo non scelto → messaggio;
+ * codice del lotto («L …»): Invio cerca il lotto in tutti gli articoli, il tocco sulla riga sceglie articolo e lotto,
+ * × sull'articolo svuota anche il lotto messo dalla scelta (revisione del reparto del 17/12/2026); «Nessun articolo o lotto con …»; testo non scelto → messaggio;
  * EAN scritto come una pistola (tasti veloci + Invio) e seconda lettura subito dopo (sostituisce la prima); voce scelta
  * accorciata di 3 lettere (il «·» non conta); freccia = tutti gli articoli; solo «·» = campo vuoto; «Giacenze e lotti» senza accenti e con
  * l'EAN; 390 px a tocco: voci di almeno
@@ -93,17 +94,30 @@ const second = two[1].replace(' ', ' · ');
 assert.equal(await box().inputValue(), second);
 log('frecce + Invio: scelto il secondo risultato', second);
 
-// Codice del lotto: «L …» sceglie articolo e lotto.
+// Codice del lotto (revisione del reparto del 17/12): Invio (la pistola) cerca il lotto in tutti gli articoli.
+const lotBox = () => dialog().getByRole('textbox', { name: 'Lotto', exact: true });
 await box().fill(`L ${lotCode}`);
 await options().first().waitFor();
-assert.deepEqual(await texts(), [`L ${lotCode} ${cA} · Biscotto PROVA alla crème di nocciola · TMC 04/12/2027`]);
+assert.deepEqual(await texts(), [`L ${lotCode} tutti gli articoli del lotto (1)`, `L ${lotCode} ${cA} · Biscotto PROVA alla crème di nocciola · TMC 04/12/2027`]);
 await box().press('Enter');
-assert.equal(await dialog().getByRole('textbox', { name: 'Lotto', exact: true }).inputValue(), lotCode);
+assert.equal(await lotBox().inputValue(), lotCode);
+assert.equal(await box().inputValue(), '', 'lotto letto: nessun articolo scelto');
+await dialog().getByText(`Cerchi il lotto ${lotCode} in tutti gli articoli che lo hanno.`).waitFor();
+log('codice del lotto con Invio: lotto in tutti gli articoli, nessun articolo scelto');
+// Il tocco sulla riga dell'articolo sceglie articolo e lotto; × sull'articolo svuota anche quel lotto.
+await box().fill(`L ${lotCode}`);
+await options().nth(1).click();
+assert.equal(await lotBox().inputValue(), lotCode);
 await dialog().getByText(`Cerchi il lotto ${lotCode} dell’articolo ${cA}`, { exact: false }).waitFor();
+await dialog().getByRole('button', { name: 'Cancella articolo' }).click();
+assert.equal(await lotBox().inputValue(), '', '× sull’articolo: via anche il lotto della scelta');
+await box().press('Escape');
+await box().fill(`L ${lotCode}`);
+await options().nth(1).click();
 await dialog().getByRole('button', { name: 'Cerca' }).click();
 await dialog().getByText(`RICHIAMO DEL LOTTO L ${lotCode}`).waitFor();
 await page.screenshot({ path: `${out}/scrivendo-lotto-1440.png`, fullPage: true });
-log('codice del lotto con Invio (un solo risultato): lotto e articolo scelti, richiamo del lotto');
+log('riga dell’articolo: lotto e articolo scelti, richiamo del lotto; × svuota anche il lotto della scelta');
 
 // Nessun risultato; testo scritto e non scelto.
 await dialog().getByRole('textbox', { name: 'Lotto', exact: true }).fill('');
@@ -143,10 +157,11 @@ await box().press('Enter');
 assert.equal(await box().inputValue(), `${cC} · Biscotto PROVA al cacao`);
 log('voce scelta accorciata di 3 lettere: si trova ancora e si riprende con Invio');
 
-// Freccia: tutti gli articoli, con «Tutti gli articoli» in testa.
+// Freccia: tutti gli articoli, con «Tutti gli articoli» in testa ma evidenziato l'articolo scelto (Invio non lo toglie).
 await dialog().getByRole('button', { name: 'Mostra tutti gli articoli' }).click();
 await options().nth(3).waitFor();
 assert.equal((await texts())[0], 'Tutti gli articoli (cerca solo il lotto)');
+assert.ok((await list().locator('[aria-selected="true"]').innerText()).startsWith(cC), 'evidenziato l’articolo scelto');
 const allTexts = await texts();
 for (const c of [cA, cB, cC]) assert.ok(allTexts.some(t => t.startsWith(c + ' ')), `manca ${c} nell’elenco completo`);
 await options().first().click();

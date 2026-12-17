@@ -9,7 +9,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyAction, orderSheetCode, sheetConfirmed, SWAP_CONFIRMED_TEXT, type State } from '../lib/domain.ts';
+import { ALT_LOT_WITH_CONFIRM_TEXT, applyAction, orderSheetCode, sheetConfirmed, SWAP_CONFIRMED_TEXT, type State } from '../lib/domain.ts';
 import { canRecord } from '../lib/permissions.ts';
 import { altPending, swapReopened, tsMancanze } from '../lib/ts-mancanze.ts';
 import { act, base, check, lastOrder, lotId, newOrder, NOW, order, rejects } from './helpers/carichi-prova.ts';
@@ -115,12 +115,15 @@ function rng(seed: number) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 
  * totali, con o senza «il resto è del lotto scritto», e «nessun cambio» su righe a caso. Un modello dice quali righe sono
  * segnate e quali già cambiate in questo pronto: keepLot passa solo sulle righe segnate e già cambiate (collaudo 5), non cambia
  * altro che il segno, e la mancanza c'è finché resta una riga segnata.
- * Le stesse 300 sequenze girano due volte (revisione del reparto 17/12, difetto 3, prova in revisione-reparto-g1.test.ts):
- * - pronto con il codice del foglio (carico confermato): il cambio passa solo sulle righe ancora segnate, sulle altre si
- *   rifiuta con «Correggi la conferma» (SWAP_CONFIRMED_TEXT);
- * - pronto semplice senza codice e uguale al foglio (come main): il cambio passa anche sulle righe non segnate.
+ * Pronto semplice senza codice e uguale al foglio (revisione del reparto 17/12, difetto 3, come main): il cambio passa anche
+ * sulle righe non segnate. Dall'unione finale (64863d1) «ha preso un altro lotto» non si salva con il codice del foglio
+ * (ALT_LOT_WITH_CONFIRM_TEXT, prova sotto): la variante «pronto con codice» dei gruppi 2-7 qui non si può costruire.
  */
-for (const coded of [true, false]) test(`300 sequenze a caso (seme 20261216), pronto ${coded ? 'con codice del foglio' : 'semplice senza codice'}: «nessun cambio» passa solo sulle righe segnate già cambiate in parte e toglie solo il segno`, () => {
+test('pronto con codice del foglio e righe «ha preso un altro lotto»: rifiutato al salvataggio (unione finale)', () => {
+  let s0 = base(); s0 = newOrder(s0, '8103', [['261204', 4], ['261206', 3]]); const id = lastOrder(s0);
+  rejects(() => act(s0, { type: 'order.prepare', orderId: id, sheet: orderSheetCode(order(s0, id)), lines: [{ lotId: lotId(s0, '261204'), quantity: 4, altLot: true }, { lotId: lotId(s0, '261206'), quantity: 3, altLot: true }] } as never), ALT_LOT_WITH_CONFIRM_TEXT);
+});
+for (const coded of [false]) test(`300 sequenze a caso (seme 20261216), pronto ${coded ? 'con codice del foglio' : 'semplice senza codice'}: «nessun cambio» passa solo sulle righe segnate già cambiate in parte e toglie solo il segno`, () => {
   let s0 = base(); s0 = newOrder(s0, '8103', [['261204', 4], ['261206', 3]]); const id = lastOrder(s0);
   s0 = act(s0, { type: 'lot.receive', lot: { productId: s0.lots.find(l => l.code === '261206')!.productId, code: '261209', expiry: '2027-12-09', area: 'Cella PROVA', quantity: 50 } });
   s0 = act(s0, { type: 'order.prepare', orderId: id, ...(coded ? { sheet: orderSheetCode(order(s0, id)) } : {}), lines: [{ lotId: lotId(s0, '261204'), quantity: 4, altLot: true }, { lotId: lotId(s0, '261206'), quantity: 3, altLot: true }] } as never);

@@ -38,6 +38,8 @@ export async function buildCompatState(act: CompatAct, today: string): Promise<S
   await run({ type: 'vehicle.add', vehicle: { name: COMPAT_VEHICLE, plate: 'AB123CD', slots: 8, atpClass: 'FRC', atpExpiry: '2099-03' } });
   await run({ type: 'vehicle.add', vehicle: { name: 'Furgone PROVA 2', plate: 'CD456EF', slots: 6, atpClass: 'FRC', atpExpiry: '2026-11' } });
   // Listini numerati sul catalogo; riporti accesi solo per costruire lo stato (nel gestionale vero restano spenti).
+  // Listino spento di base (flusso-g5): catalog.prices, customer.prices e order.price si accettano solo acceso (unione 17/12).
+  await run({ type: 'carichi.update', settings: { tsPriceEnabled: true } });
   await run({ type: 'catalog.prices', updatedAt: today, rows: [
     { productId: pid('00123'), lists: { '3': 2.4, '5': 2.6 }, vatRate: 10, tsUnit: 'CR' },
     { productId: pid('00124'), lists: { '5': 2.9 }, vatRate: 10, tsUnit: 'CR' },

@@ -114,7 +114,7 @@ try {
   const greenRow = alert('green').filter({ hasText: GREEN });
   await greenRow.waitFor({ timeout: 8_000 });
   await alert('red').waitFor({ state: 'detached' });
-  // Il ponte lascia di nuovo la lavorazione entro 4 s dall'aggancio (lettura ogni 3 s): l'attesa riparte, niente lampo.
+  // Il ponte lascia di nuovo la lavorazione entro 4 s dall'aggancio (lettura ogni 2 s con il ponte agganciato, A1): l'attesa riparte, niente lampo.
   await watchHook();
   const leftAgain = Date.now();
   shape = () => ({ sessionId: null, hookedAt: null, cartonsChangedAt: iso(leftAgain) });

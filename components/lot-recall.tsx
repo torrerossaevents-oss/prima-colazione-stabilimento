@@ -13,7 +13,7 @@ import { CircleAlert, Download, Printer, Search, X } from 'lucide-react';
 import { todayRome, type State } from '../lib/domain';
 import {
   balanceText, carriedText, dayText, exitNotes, fullTraceText, lotFormatNote, MOVE_KIND_NAMES, movesFromAudit, normalizeLotQuery, NOT_LEFT_TEXT, ORDER_STATUS_NAMES, palletsText, producedText, recallCsv, recallCsvName, recallItemLine,
-  recallLimitsText, recallNoContactText, recallLot, recallPages, recallReceivedName, recallSearchLine, recallTempText, recallTitle, receivedThirdLine, receivedThirdText, RECALL_FAILED_TEXT, RECALL_SECTIONS, RECALL_TRIAL_TEXT,
+  recallFormError, recallLimitsText, recallNoContactText, recallLot, recallPages, recallReceivedName, recallSearchLine, recallTempText, recallTitle, receivedThirdLine, receivedThirdText, RECALL_FAILED_TEXT, RECALL_SECTIONS, RECALL_TRIAL_TEXT,
   simulationText, stampText, timeText, vehicleText, type RecallBlock, type RecallItem, type RecallResult,
 } from '../lib/lot-recall';
 import { describeError, request } from '../lib/client-api';
@@ -26,6 +26,7 @@ import { PEDANE } from '../lib/pedane-parole';
 import ItemCombo from './item-combo';
 import { LotRecallVisual } from './lot-recall-visual';
 import { recallOrderIds, recallPalletData, type RecallPallets } from '../lib/lot-timeline';
+import { lotAfterPick } from '../lib/item-search';
 
 const nf = (v: number) => new Intl.NumberFormat('it-IT').format(v);
 const signed = (v: number) => (v > 0 ? '+' : v < 0 ? '−' : '') + nf(Math.abs(v));
@@ -127,6 +128,7 @@ function ItemCard({ item, counted, onCount, pallets }: { item: RecallItem; count
 export function LotRecallPanel({ state, today, trial, onPrint }: { state: State; today: string; trial: boolean; onPrint?: (job: RecallPrintJob) => void }) {
   const [lot, setLot] = useState('');
   const [productId, setProductId] = useState('');
+  const lotFromPick = useRef('');
   // Testo scritto nel campo «Articolo» senza scegliere una voce (richiesta di Teo del 15/12/2026).
   const [productText, setProductText] = useState('');
   const [simulation, setSimulation] = useState(false);
@@ -182,9 +184,8 @@ export function LotRecallPanel({ state, today, trial, onPrint }: { state: State;
   async function search(e?: FormEvent) {
     e?.preventDefault();
     const q = lotQuery;
-    if (!productId && productText.trim()) { setError(`Scegli l’articolo dall’elenco sotto il campo: «${productText.trim()}» non è ancora scelto.`); return; }
-    if (!q && !productId) { setError('Scrivi il lotto oppure scegli l’articolo, per esempio 261204 o 00123.'); return; }
-    if (q.length > 80) { setError('Scrivi il lotto da cercare, per esempio 261204.'); return; }
+    const invalid = recallFormError({ lot: q, productId, productText });
+    if (invalid) { setError(invalid); return; }
     const run = ++sequence.current;
     setError(''); setResult(null); setPallets(undefined); setTrace(null); setCounted({}); setSearchedKey(searchKey);
     if (!q) { await searchProduct(run); return; }
@@ -216,7 +217,10 @@ export function LotRecallPanel({ state, today, trial, onPrint }: { state: State;
     <form className={'recall-search' + (byProduct ? ' by-product' : '')} onSubmit={search} role="search" aria-label="Cerca nello storico per lotto o per articolo" aria-describedby="recall-hint">
       <label className="field recall-lot"><span>Lotto</span><input value={lot} onChange={e => setLot(e.target.value)} placeholder="261204 oppure L 261204" autoComplete="off" spellCheck={false} maxLength={90} autoFocus/></label>
       <ItemCombo className="recall-product" label="Articolo" products={products} lots={state.lots} value={productId} emptyOption="Tutti gli articoli (cerca solo il lotto)"
-        placeholder="Codice, descrizione, EAN o lotto" onText={setProductText} onPick={p => { setProductId(p.productId); if (p.lotCode) setLot(p.lotCode); }}/>
+        placeholder="Codice, descrizione, EAN o lotto" onText={setProductText} onPick={p => {
+          // Lotto messo da una scelta nel campo «Articolo»: si svuota se l'articolo si cancella (lib/item-search.ts).
+          setProductId(p.productId); const next = lotAfterPick(lot, lotFromPick.current, p); lotFromPick.current = next.fromPick; setLot(next.lot);
+        }}/>
       {byProduct ? <fieldset className="field recall-period"><legend>Periodo e cliente</legend><div className="recall-period-fields">
         <label className="field"><span>Dal</span><input type="date" value={from} max={to || undefined} onChange={e => setFrom(e.target.value)} required/></label>
         <label className="field"><span>Al</span><input type="date" value={to} min={from || undefined} onChange={e => setTo(e.target.value)} required/></label>

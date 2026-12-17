@@ -2,7 +2,7 @@ import { env } from 'cloudflare:workers';
 import { readProductHistory, readRecall } from '../../../../lib/server/recall.ts';
 import { json, serverError, requireDb } from '../../../../lib/server/http.ts';
 import { identify } from '../../../../lib/server/auth.ts';
-import { forRole } from '../../../../lib/price-privacy.ts';
+import { forRole, pricesOnIn } from '../../../../lib/price-privacy.ts';
 import { normalizeLotQuery, recallLot, RECALL_PRODUCT_ID } from '../../../../lib/lot-recall.ts';
 import { todayRome } from '../../../../lib/domain.ts';
 import { productHistory, tracePeriod } from '../../../../lib/trace-search.ts';
@@ -26,7 +26,7 @@ export async function GET(request: Request) {
  try {
   const read = await readRecall(requireDb(env.DB), { lot, productId });
   const now = new Date().toISOString();
-  return json(forRole(who.role, { ...recallLot({ state: read.state, lot, productId, archivedOrders: read.archivedOrders, archivedLots: read.archivedLots, archivedSessions: read.archivedSessions, moves: read.moves, ...(read.lotProducts ? { lotProducts: read.lotProducts } : {}), archiveIncluded: true, truncated: read.truncated, today: todayRome(now), now }), ...(read.pallets ? { pallets: read.pallets } : {}), appVersion: APP_VERSION }));
+  return json(forRole(who.role, { ...recallLot({ state: read.state, lot, productId, archivedOrders: read.archivedOrders, archivedLots: read.archivedLots, archivedSessions: read.archivedSessions, moves: read.moves, ...(read.lotProducts ? { lotProducts: read.lotProducts } : {}), archiveIncluded: true, truncated: read.truncated, today: todayRome(now), now }), ...(read.pallets ? { pallets: read.pallets } : {}), appVersion: APP_VERSION }, pricesOnIn(read.state)));
  } catch (error) { return serverError(error, 'Impossibile leggere il richiamo.'); }
 }
 
@@ -39,6 +39,6 @@ async function productSearch(url: URL, productId: string, role: string) {
  if (customer && customer.length > 80) return json({ error: 'Scrivi al massimo 80 caratteri per il cliente.' }, 400);
  try {
   const read = await readProductHistory(requireDb(env.DB), { productId, ...period });
-  return json(forRole(role, { ...productHistory({ ...read, productId, ...period, ...(customer ? { customer } : {}), archiveIncluded: true, today, now }), appVersion: APP_VERSION }));
+  return json(forRole(role, { ...productHistory({ ...read, productId, ...period, ...(customer ? { customer } : {}), archiveIncluded: true, today, now }), appVersion: APP_VERSION }, pricesOnIn(read.state)));
  } catch (error) { return serverError(error, 'Impossibile leggere la ricerca per articolo.'); }
 }

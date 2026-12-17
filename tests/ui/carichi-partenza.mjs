@@ -32,10 +32,12 @@ const post = async action => { action = await withSheet(base, action);
     assert.equal(res.status, 200, await res.text()); return;
   }
 };
-// Lo scarico automatico al numero si pubblica spento (revisione del reparto #78, difetto 6): le prove dei punti 1-6 lo accendono.
-await post({ type: 'carichi.update', settings: { autoUnload: true } });
 const stateOf = async () => (await api()).state;
 assert.equal((await api()).version, 0, 'test database must start empty');
+// Lo scarico automatico al numero si pubblica spento (revisione del reparto #78, difetto 6): le prove dei punti 1-6 lo accendono,
+// dopo il controllo dell'archivio vuoto (prima lo rendeva sempre falso: collaudo della pila del 17/12/2026).
+assert.equal((await stateOf()).carichi?.autoUnload ?? false, false, 'scarico automatico spento di base');
+await post({ type: 'carichi.update', settings: { autoUnload: true } });
 const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome' }).format(new Date());
 const todayIt = today.split('-').reverse().join('/');
 
