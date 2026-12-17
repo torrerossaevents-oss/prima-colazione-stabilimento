@@ -45,6 +45,8 @@ const totalOf = (s: State, o: Order, productId: string) =>
 function base(carryEnabled = true): State {
   let s = act(initialState(), { type: 'product.add', product: { code: 'X01', name: 'Cornetto PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
   s = act(s, { type: 'product.add', product: { code: 'Y02', name: 'Treccia PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
+  // Listino acceso: spento di base, i prezzi esistono solo con l'interruttore (flusso-g5, revisione del reparto 17/12; unione 17/12).
+  s = act(s, { type: 'carichi.update', settings: { tsPriceEnabled: true } });
   s = act(s, { type: 'catalog.prices', updatedAt: '2026-12-14', rows: [
     { productId: pid(s, 'X01'), lists: { '2': 3.2, '5': 3.5 }, vatRate: 10, tsUnit: 'CR' },
     { productId: pid(s, 'Y02'), lists: { '2': 2.1, '5': 2.3 }, vatRate: 10, tsUnit: 'CR' },
