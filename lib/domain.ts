@@ -3840,6 +3840,13 @@ export function proposedVehicle(state:Pick<State,'vehicles'>,order:Pick<Order,'d
  * want: cartoni per lotto che devono tornare (righe pronte; dopo la partenza, le quantità dell'uscita). previous: la
  * versione prima (correzione): i campi assenti si prendono da lì. departed: uscita già partita (il mezzo non cambia, nessuna proposta).
  */
+/** Avviso dell'ATP alla conferma del carico (il rifiuto è alla partenza, dispatchLoad): stesse parole in lib/load-confirm.ts. */
+export function loadAtpWarning(vehicle:Vehicle,day:string):string|undefined{
+ const atp=atpStatus(vehicle,day);
+ if(atp==='expired')return `ATP del ${vehicle.name} scaduto il ${dmy(atpExpiryDay(vehicle.atpExpiry!))}: alla partenza scegli un altro mezzo.`;
+ if(atp==='missing')return `Manca la scadenza dell’ATP del ${vehicle.name}: scrivila in Configurazione prima della partenza.`;
+ return undefined;
+}
 function confirmLoad(state:State,order:Order,input:unknown,ctx:{want:Map<string,number>;departed:boolean;previous?:LoadConfirm;n:number;today:string}):{load:Omit<LoadConfirm,'v'|'at'>;warnings:string[];proposed:boolean}{
  if(!input||typeof input!=='object'||Array.isArray(input))fail('Pedane confermate non valide.');
  const x=input as Record<string,unknown>;const prev=ctx.previous;
@@ -3880,22 +3887,20 @@ function confirmLoad(state:State,order:Order,input:unknown,ctx:{want:Map<string,
   if(total!==per)warnings.push(`P${i+1} intera con ${total} cartoni, la pedana di ${product.code} è di ${per}.`);
  });
  const load:Omit<LoadConfirm,'v'|'at'>={pallets};
- // Mezzo: con «ritira» mai un nostro mezzo; con «noi» obbligatorio, proposto dal server se manca (vehicleProposal).
+ // Mezzo (revisione del reparto 17/12, PR #77 punto 4): il mezzo e l'ATP si chiedono SOLO alla partenza, come su main.
+ // Qui facoltativo: con «noi» il server mette quello proposto (vehicleProposal) se c'è; ATP scaduto o senza scadenza è
+ // un avviso. Con «ritira» mai un nostro mezzo.
  let proposed=false;
  if(order.delivery==='ritira'){
   if(has(x.vehicleId))fail('Ritira il cliente: non scegliere un nostro mezzo.');
  }else{
   let vehicleId:unknown=has(x.vehicleId)?x.vehicleId:x.vehicleId===undefined?prev?.vehicleId:undefined;
   if(vehicleId!==undefined&&typeof vehicleId!=='string')fail('Mezzo non trovato o disattivato.');
-  let warning='';
-  if(vehicleId===undefined&&!ctx.departed&&!prev){const prop=vehicleProposal(state,order,ctx.today);vehicleId=prop.vehicleId;proposed=vehicleId!==undefined;if(prop.warning)warning=`${prop.warning} `;}
-  if(vehicleId===undefined&&order.delivery==='noi')fail(`${warning}Scegli il mezzo che parte.`,'vehicle-missing');
+  if(vehicleId===undefined&&!ctx.departed&&!prev){const prop=vehicleProposal(state,order,ctx.today);vehicleId=prop.vehicleId;proposed=vehicleId!==undefined;if(prop.warning)warnings.push(prop.warning);}
   if(vehicleId!==undefined&&vehicleId!==prev?.vehicleId){
    if(ctx.departed)fail(`Il mezzo dell’uscita ${ctx.n} è già partito: con le pedane non si cambia.`);
    const v=(state.vehicles??[]).find(m=>m.id===vehicleId&&m.active)??fail('Mezzo non trovato o disattivato.');
-   const atp=atpStatus(v,ctx.today);
-   if(atp==='expired')fail(`ATP del ${v.name} scaduto il ${dmy(atpExpiryDay(v.atpExpiry!))}: con questo mezzo i surgelati non partono. Scegli un altro mezzo.`,'atp-expired');
-   if(atp==='missing')fail('Scrivi la scadenza dell’ATP di questo mezzo in Configurazione prima di caricare surgelati.','atp-missing');
+   const atpWarning=loadAtpWarning(v,ctx.today);if(atpWarning)warnings.push(atpWarning);
   }
   if(vehicleId!==undefined)load.vehicleId=vehicleId as string;
  }
