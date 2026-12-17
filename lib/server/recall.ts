@@ -13,6 +13,8 @@ import { addDays, romeDayStart, type Lot, type Order, type Session } from '../do
 import { RECALL_MAX_MOVES, RECALL_MAX_ORDERS, RECALL_MAX_SESSIONS, recallUnknownLots, type RecallMove } from '../lot-recall.ts';
 import { TRACE_LATE_DAYS, TRACE_MAX_MOVES, TRACE_MAX_ORDERS, TRACE_MAX_SESSIONS } from '../trace-search.ts';
 import { parseState, WORKSPACE_ID } from './workspace.ts';
+import { palletsOn, type CellPallet } from '../pallets.ts';
+import { palletLotsWithoutCode, recallPalletData, type RecallPallets } from '../lot-timeline.ts';
 
 const like = (value: string) => value.replace(/[\\%_]/g, m => '\\' + m);
 
@@ -21,7 +23,36 @@ export type RecallRead = {
   archivedLots: Lot[]; archivedOrders: Order[]; archivedSessions: Session[]; moves: RecallMove[]; truncated: boolean;
   /** Articolo dei lotti sconosciuti che servono ai riporti (F17); vuoto quasi sempre. */
   lotProducts?: Record<string, string>;
+  /** Pedane del lotto (P8): solo con l'interruttore delle pedane acceso; spento = assente, letture come prima. */
+  pallets?: RecallPallets;
 };
+
+/** Pedane d'archivio lette al massimo da una ricerca (30 al giorno = circa 11.000 in un anno). */
+export const RECALL_MAX_PALLETS = 2000;
+
+/**
+ * Pedane del lotto (P8), solo a interruttore acceso: le vive e le partite degli ultimi 7 giorni sono nello stato, le più
+ * vecchie nell'archivio (kind 'pallet', ref = ordine). Due letture in più, fuori dal batch e solo da accese: le pedane
+ * d'archivio con il lotto o partite con un ordine in cui il lotto è partito, poi (solo se serve) il codice dei lotti
+ * d'archivio che stanno sulle stesse pedane. Fuori dal batch è sicuro: una pedana passa solo dallo stato all'archivio
+ * (si legge dopo, quindi non si perde) e i doppioni si tolgono.
+ */
+async function readRecallPallets(db: D1Database, state: RecallRead['state'], lotIds: string[], orderIds: string[]): Promise<{ pallets: RecallPallets; truncated: boolean }> {
+  const res = await db.prepare("SELECT payload FROM workspace_archive WHERE workspace_id = ? AND kind = 'pallet' AND (ref IN (SELECT value FROM json_each(?)) OR EXISTS (SELECT 1 FROM json_each(payload, '$.r') r WHERE json_extract(r.value, '$[0]') IN (SELECT value FROM json_each(?)))) ORDER BY day DESC, id DESC LIMIT ?")
+    .bind(WORKSPACE_ID, JSON.stringify(orderIds), JSON.stringify(lotIds), RECALL_MAX_PALLETS + 1).all<{ payload: string }>();
+  const found = res.results ?? [];
+  const archived = found.slice(0, RECALL_MAX_PALLETS).map(r => JSON.parse(r.payload) as CellPallet);
+  let pallets = recallPalletData(state, lotIds, orderIds, archived) as RecallPallets;
+  const missing = palletLotsWithoutCode(pallets);
+  if (missing.length) {
+    const codes = await db.prepare("SELECT id, json_extract(payload, '$.code') AS code FROM workspace_archive WHERE workspace_id = ? AND kind = 'lot' AND id IN (SELECT value FROM json_each(?))")
+      .bind(WORKSPACE_ID, JSON.stringify(missing)).all<{ id: string; code: string | null }>();
+    const map: Record<string, string> = {};
+    for (const r of codes.results ?? []) if (typeof r.code === 'string') map[r.id] = r.code;
+    pallets = recallPalletData(state, lotIds, orderIds, archived, map) as RecallPallets;
+  }
+  return { pallets, truncated: found.length > RECALL_MAX_PALLETS };
+}
 
 /** day (F10): data del documento del movimento (Move.day), null se non c'è. */
 type MoveRow = { id: string; at: string; action: string; detail: string; actor: string | null; lot_id: string; delta: number; kind: RecallMove['kind']; day: string | null };
@@ -77,13 +108,22 @@ export async function readRecall(db: D1Database, query: { lot: string; productId
       .bind(WORKSPACE_ID, JSON.stringify(unknown)).all<{ id: string; product_id: string | null }>();
     for (const r of found.results ?? []) if (typeof r.product_id === 'string') lotProducts[r.id] = r.product_id;
   }
+  // Pedane (P8): solo a interruttore acceso; spento, nessuna lettura in più.
+  let pallets: { pallets: RecallPallets; truncated: boolean } | undefined;
+  if (palletsOn(state)) {
+    const lotIds = [...new Set([...state.lots, ...archivedLots].filter(l => l.code === lot && (!productId || l.productId === productId)).map(l => l.id))];
+    const idSet = new Set(lotIds);
+    const orderIds = [...new Set([...state.orders, ...archivedOrders].filter(o => o.documents?.some(d => d.quantities?.some(q => idSet.has(q.lotId)))).map(o => o.id))];
+    pallets = await readRecallPallets(db, state, lotIds, orderIds);
+  }
   return {
     state, version: stateRow?.version ?? 0,
     archivedLots, archivedOrders,
     archivedSessions: sessionRows.slice(0, RECALL_MAX_SESSIONS).map(r => JSON.parse(r.payload) as Session),
     moves,
-    truncated: orderRows.length > RECALL_MAX_ORDERS || moveRows.length > RECALL_MAX_MOVES || sessionRows.length > RECALL_MAX_SESSIONS,
+    truncated: orderRows.length > RECALL_MAX_ORDERS || moveRows.length > RECALL_MAX_MOVES || sessionRows.length > RECALL_MAX_SESSIONS || Boolean(pallets?.truncated),
     ...(Object.keys(lotProducts).length ? { lotProducts } : {}),
+    ...(pallets ? { pallets: pallets.pallets } : {}),
   };
 }
 

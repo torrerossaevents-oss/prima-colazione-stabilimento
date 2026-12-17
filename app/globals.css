@@ -2805,3 +2805,17 @@ body:has(.loads-draftbar) .toast { bottom: 120px; }
 .item-opt { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; min-width: 0; }
 .item-opt-code { flex: none; padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--paper-2); color: #000; font-variant-numeric: tabular-nums; letter-spacing: 0.02em; }
 @media (pointer: coarse) { .item-combo .combo-clear, .item-combo .combo-toggle { width: 44px; } .item-combo .combo-clear { right: 46px; } .item-combo .combo input { padding-right: 96px; } }
+
+/* ── Barra in alto al telefono (pedane P8, collaudo del 17/12/2026): «Cerca il lotto» sempre intero sulla prima riga,
+   in alto a destra; i cartellini («Prova», «Connessione…», «Salvato alle…») vanno su una seconda riga, a destra;
+   il nome della pagina si accorcia con i puntini. Prova: tests/ui/cerca-lotto.mjs a 375, 390 e 414 px. ── */
+.find-lot { flex: none; }
+@media (max-width: 700px) {
+  .topbar { flex-wrap: wrap; column-gap: 8px; row-gap: 0; }
+  .topbar::after { content: ''; order: 1; flex-basis: 100%; }
+  .topbar > .icon-button, .topbar-right > .icon-button, .topbar-search { flex: none; }
+  .breadcrumb { flex: 1 1 0; min-width: 0; }
+  .topbar-right { display: contents; }
+  .topbar-right > .chip { order: 2; margin-top: 6px; }
+  .topbar-right > .chip:first-child { margin-left: auto; }
+}

@@ -1,7 +1,7 @@
 "use client";
 /**
- * Schermata «Carichi» (carichi 9/9, decisioni di Teo del 10 e dell'11/12/2026): schede «Carichi del giorno», «EPAL dei
- * clienti» e «Richiamo di un lotto». Il giorno: barra con le frecce, 5 numeri, «Da controllare prima del carico», ordini
+ * Schermata «Carichi» (carichi 9/9, decisioni di Teo del 10 e dell'11/12/2026): schede «Carichi del giorno» e «EPAL dei
+ * clienti» (la scheda del richiamo è diventata «Cerca il lotto», tasto fisso in alto a destra di ogni pagina: P8). Il giorno: barra con le frecce, 5 numeri, «Da controllare prima del carico», ordini
  * senza giorno e in ritardo, la banchina con i mezzi disegnati dalla cabina alle porte, le fermate con le pedane, un solo
  * pulsante principale per fermata e lo stato del documento di TeamSystem; menu «Stampa il carico» con i fogli contati.
  * Il piano si cambia in bozza (frecce, «Metti su un altro mezzo», «Metti in questo giorno») e si salva con una sola
@@ -10,7 +10,6 @@
  */
 import { TRUCK_TEXT, truckAria } from '../lib/truck-plan';
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
 import { ArrowDown, ArrowUp, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, MoreHorizontal, Printer, TriangleAlert } from 'lucide-react';
 import { activeOrder, addDays, atpStatus, orderSheetCode, vehicleProposal, type Action, type Order, type State } from '../lib/domain';
 import { dayLoads, type DayLoads, type Stop, type VehicleLoad } from '../lib/day-loads';
@@ -22,7 +21,6 @@ import {
 } from '../lib/loads-view';
 import { printedPlans } from './carichi-print';
 import EpalPanel from './epal-panel';
-import { LotRecallPanel, RecallPrint, type RecallPrintJob } from './lot-recall';
 import PalletFigure from './pallet-figure';
 
 type Props = {
@@ -57,21 +55,11 @@ let kept: Kept | null = null;
 
 export default function LoadsPanel(props: Props) {
   const { state, today, day, onDay, can, trial, onDirty, onHeading } = props;
-  const [tab, setTab] = useState<'giorno' | 'epal' | 'richiamo'>('giorno');
+  const [tab, setTab] = useState<'giorno' | 'epal'>('giorno');
   const [edit, setEdit] = useState<Kept | null>(() => kept && kept.day === day && kept.trial === trial ? kept : null);
-  const [recallJob, setRecallJob] = useState<RecallPrintJob | null>(null);
   const dirty = Boolean(edit && draftDirty(edit.draft, edit.base));
   useEffect(() => { kept = dirty ? edit : null; onDirty(dirty); }, [dirty, edit, onDirty]);
 
-  // Stampa del richiamo: il blocco va accanto alle altre stampe (figlio di .app-shell), poi si toglie.
-  useEffect(() => {
-    if (!recallJob) return;
-    const body = document.body; body.classList.add('printing-pick');
-    const finish = () => { body.classList.remove('printing-pick'); window.removeEventListener('afterprint', finish); setRecallJob(null); };
-    window.addEventListener('afterprint', finish);
-    const frame = requestAnimationFrame(() => window.print());
-    return () => { cancelAnimationFrame(frame); window.removeEventListener('afterprint', finish); body.classList.remove('printing-pick'); };
-  }, [recallJob]);
 
   function changeDay(next: string) {
     if (!next || next === day) return;
@@ -79,8 +67,8 @@ export default function LoadsPanel(props: Props) {
     setEdit(null); onDay(next);
   }
 
-  const tabs = [['giorno', 'Carichi del giorno'], ['epal', 'EPAL dei clienti'], ['richiamo', 'Richiamo di un lotto']] as const;
-  const shell = typeof document !== 'undefined' ? document.querySelector('.app-shell') : null;
+  // P8: «Cerca il lotto» ha un solo ingresso, il tasto fisso in alto a destra (stabilimento-app.tsx).
+  const tabs = [['giorno', 'Carichi del giorno'], ['epal', 'EPAL dei clienti']] as const;
   return <div className="loads">
     <div className="tabs loads-tabs" role="tablist" aria-label="Carichi">
       {tabs.map(([id, name]) => <button key={id} type="button" role="tab" id={'loads-tab-' + id} aria-selected={tab === id} aria-controls="loads-tabpanel" className={'tab' + (tab === id ? ' active' : '')} onClick={() => setTab(id)}>{name}</button>)}
@@ -88,9 +76,7 @@ export default function LoadsPanel(props: Props) {
     <div id="loads-tabpanel" role="tabpanel" aria-labelledby={'loads-tab-' + tab}>
       {tab === 'giorno' && <LoadsDay {...props} edit={edit} setEdit={setEdit} dirty={dirty} changeDay={changeDay}/>}
       {tab === 'epal' && <EpalPanel state={state} today={today} can={can} disabled={props.disabled} onOpen={props.onOpen}/>}
-      {tab === 'richiamo' && <section className="panel loads-recall" aria-labelledby="loads-recall-title"><div className="panel-head"><div><h2 id="loads-recall-title">Richiamo di un lotto</h2><p>Chi l’ha ricevuto, cosa resta in cella e il conto del lotto. Sola lettura: non cambia niente nel gestionale.</p></div></div><div className="panel-body"><LotRecallPanel key={trial ? 'prova' : 'archivio'} state={state} today={today} trial={trial} onPrint={setRecallJob}/></div></section>}
     </div>
-    {recallJob && shell && createPortal(<RecallPrint job={recallJob}/>, shell)}
   </div>;
 }
 
