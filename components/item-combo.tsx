@@ -4,8 +4,12 @@
  * in components/order-customer.tsx (role=combobox, aria-activedescendant, frecce, Invio, Esc, tocco), riusabile.
  * - Si scrive codice, parte della descrizione, EAN o codice del lotto: il filtro è lib/item-search.ts (searchItems).
  * - Invio prende la voce evidenziata (la prima è la migliore): la pistola lettore, che scrive come una tastiera e poi
- *   manda Invio, sceglie subito l'articolo dell'EAN o il lotto letto. Con l'elenco chiuso e una voce scelta, Invio
- *   passa al modulo (per esempio «Cerca»).
+ *   manda Invio, sceglie subito l'articolo dell'EAN. Un lotto letto intero sceglie la voce «tutti gli articoli del
+ *   lotto»: riempie il lotto e non sceglie nessun articolo (revisione del reparto del 17/12/2026); anche un lotto della
+ *   produzione non più in giacenza (spedito tutto, nell'archivio). Con l'elenco chiuso e
+ *   una voce scelta, Invio passa al modulo (per esempio «Cerca»).
+ * - Aprendo l'elenco con un articolo scelto, la voce evidenziata è quell'articolo: Invio non lo toglie passando per la
+ *   voce vuota (comboStartIndex). Cancellando l'articolo (×, o scrivendo) il chiamante riceve cleared.
  * - Dopo una scelta il testo del campo resta selezionato: la lettura successiva della pistola (o quello che si scrive)
  *   lo sostituisce invece di aggiungersi in coda (collaudo del 15/12/2026). Se invece si accorcia il testo della voce,
  *   il «·» non conta e la voce si trova ancora (lib/item-search.ts).
@@ -14,11 +18,11 @@
  */
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ChevronDown, X } from 'lucide-react';
-import { isEmptySearch, itemHitText, searchItems, type ItemHit } from '../lib/item-search';
+import { comboStartIndex, isEmptySearch, itemHitText, lotAllText, pickOfHit, searchItems, type ItemHit, type ItemPick } from '../lib/item-search';
 
 type ProductLike = { id: string; code: string; name: string; ean?: string };
 type LotLike = { id: string; productId: string; code: string; expiry: string };
-export type ItemPick = { productId: string; lotCode?: string };
+export type { ItemPick };
 type Option = { key: string; hit?: ItemHit<ProductLike, LotLike>; empty?: true };
 
 export default function ItemCombo({ label, products, lots, value, onPick, onText, emptyOption, placeholder, className, autoFocus }: {
@@ -63,10 +67,10 @@ export default function ItemCombo({ label, products, lots, value, onPick, onText
     setOpen(false); setAll(false); onText?.(''); setPicked(n => n + 1);
     if (o.empty || !o.hit) { setQuery(''); onPick({ productId: '' }); return; }
     const h = o.hit;
-    setQuery(`${h.product.code} · ${h.product.name}`);
-    onPick(h.kind === 'lot' ? { productId: h.product.id, lotCode: h.lot.code } : { productId: h.product.id });
+    setQuery(h.kind === 'lotAll' ? '' : `${h.product.code} · ${h.product.name}`);
+    onPick(pickOfHit(h));
   };
-  const show = (everything: boolean) => { clearTimeout(blurTimer.current); setAll(everything); setActive(0); setOpen(true); };
+  const show = (everything: boolean) => { clearTimeout(blurTimer.current); setAll(everything); setActive(comboStartIndex(found.hits, Boolean(emptyOption) && isEmptySearch(filter), value)); setOpen(true); };
   const what = lots ? 'articolo o lotto' : 'articolo';
   return <div className={'field item-combo' + (className ? ' ' + className : '')}>
     <label htmlFor={uid + '-input'}>{label}</label>
@@ -76,7 +80,7 @@ export default function ItemCombo({ label, products, lots, value, onPick, onText
         value={query} placeholder={placeholder ?? 'Codice, descrizione o EAN'} maxLength={90}
         onFocus={e => { clearTimeout(blurTimer.current); if (chosen && query === chosenText) e.currentTarget.select(); }}
         onClick={() => { if (!open) show(false); }}
-        onChange={e => { setQuery(e.target.value); onText?.(e.target.value); setAll(false); setActive(0); setOpen(true); if (value) onPick({ productId: '' }); }}
+        onChange={e => { setQuery(e.target.value); onText?.(e.target.value); setAll(false); setActive(0); setOpen(true); if (value) onPick({ productId: '', cleared: true }); }}
         onBlur={() => { clearTimeout(blurTimer.current); blurTimer.current = setTimeout(() => { setOpen(false); setAll(false); }, 150); }}
         onKeyDown={e => {
           if (e.key === 'ArrowDown') { e.preventDefault(); if (!open) show(false); else setActive(Math.min(options.length - 1, activeIndex + 1)); }
@@ -88,7 +92,7 @@ export default function ItemCombo({ label, products, lots, value, onPick, onText
           else if (e.key === 'Escape' && open) { e.preventDefault(); e.stopPropagation(); setOpen(false); setAll(false); }
         }}/>
       {query && <button type="button" className="combo-clear" aria-label={`Cancella ${label.toLowerCase()}`} tabIndex={-1}
-        onMouseDown={e => e.preventDefault()} onClick={() => { setQuery(''); onText?.(''); onPick({ productId: '' }); show(false); input.current?.focus(); }}><X size={16} aria-hidden="true"/></button>}
+        onMouseDown={e => e.preventDefault()} onClick={() => { setQuery(''); onText?.(''); onPick({ productId: '', cleared: true }); show(false); input.current?.focus(); }}><X size={16} aria-hidden="true"/></button>}
       <button type="button" className="combo-toggle" aria-label={`Mostra tutti gli articoli`} tabIndex={-1}
         onMouseDown={e => e.preventDefault()} onClick={() => { if (open && all) setOpen(false); else { show(true); input.current?.focus(); } }}><ChevronDown size={18} aria-hidden="true"/></button>
       {open && <ul id={listId} role="listbox" className="combo-list item-combo-list" aria-label={label} onMouseDown={e => e.preventDefault()}>
@@ -103,6 +107,7 @@ export default function ItemCombo({ label, products, lots, value, onPick, onText
 }
 
 function OptionText({ hit }: { hit: ItemHit<ProductLike, LotLike> }) {
+  if (hit.kind === 'lotAll') return <span className="item-opt"><span className="item-opt-code">L {hit.lotCode}</span>{' '}<span>{lotAllText(hit.count)}</span></span>;
   if (hit.kind === 'product') return <span className="item-opt"><span className="item-opt-code">{hit.product.code}</span>{' '}<span>{hit.product.name}</span></span>;
   const rest = itemHitText(hit).split(' · ').slice(1).join(' · ');
   return <span className="item-opt"><span className="item-opt-code">L {hit.lot.code}</span>{' '}<span>{rest}</span></span>;

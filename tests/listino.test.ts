@@ -42,6 +42,8 @@ function priced(updatedAt = '2026-12-14'): State {
     { productId: pid(s, 'Y02'), lists: { '5': 2.1 }, vatRate: 10, tsUnit: 'crt' },
   ] });
 }
+/** «Prezzo a TeamSystem» acceso: l'avviso «prezzo mancante» vale solo così (revisione del reparto 17/12/2026). */
+const acceso = (s: State) => act(s, { type: 'carichi.update', settings: { tsPriceEnabled: true } });
 const order = (s: State, customerId: string | undefined, quantities: [string, number][], extra: Record<string, unknown> = {}) => act(s, { type: 'order.create', order: {
   ...(customerId ? { customerId } : { customer: 'Cliente a mano PROVA' }), delivery: 'ritira', waitAll: false,
   lines: quantities.map(([code, quantity]) => ({ productId: pid(s, code), quantity })), ...extra } } as Action);
@@ -200,7 +202,8 @@ test('import dei clienti: colonna Listino 1-8, cella vuota tiene il salvato, alt
 });
 
 test('ordine: il prezzo si congela dal listino del cliente, una volta per articolo; data più recente sull’ordine, quella più vecchia sulla riga (listDate)', () => {
-  const s = priced(); const next = order(s, cid(s, '9001'), [['X01', 10], ['Y02', 5]]);
+  // «Prezzo mancante» nello storico solo con «Prezzo a TeamSystem» acceso (tests/prezzo-mancante-interruttore.test.ts).
+  const s = acceso(priced()); const next = order(s, cid(s, '9001'), [['X01', 10], ['Y02', 5]]);
   const o = next.orders.at(-1)!;
   // Cliente sul listino 3: X01 ha il prezzo; Y02 non ce l'ha → «prezzo mancante» (non blocca).
   assert.deepEqual(o.prices, { [pid(s, 'X01')]: { unit: 3, list: 3, vat: 10 } });
@@ -221,7 +224,7 @@ test('cliente senza listino → listino predefinito (5, o quello delle impostazi
 });
 
 test('caso 37: cliente scritto a mano o articolo senza prezzo → ordine salvato con l’avviso «prezzo mancante»', () => {
-  const s = priced(); const next = order(s, undefined, [['X01', 10]]);
+  const s = acceso(priced()); const next = order(s, undefined, [['X01', 10]]);
   const o = next.orders.at(-1)!;
   assert.equal(o.prices, undefined); assert.equal(o.priceDate, undefined);
   assert.match(next.audit.at(-1)!.detail, /Prezzo mancante: cliente non in anagrafica/);
@@ -230,7 +233,7 @@ test('caso 37: cliente scritto a mano o articolo senza prezzo → ordine salvato
   const z = order(s2, cid(s2, '9002'), [['Z03', 2]]);
   assert.equal(z.orders.at(-1)!.prices, undefined); assert.match(z.audit.at(-1)!.detail, /Prezzo mancante.*Z03/);
   // Catalogo senza nessun prezzo (listino mai importato): niente avviso, che sarebbe su ogni ordine.
-  const empty = base(); const plain = order(empty, cid(empty, '9002'), [['X01', 1]]);
+  const empty = acceso(base()); const plain = order(empty, cid(empty, '9002'), [['X01', 1]]);
   assert.equal(plain.orders.at(-1)!.prices, undefined); assert.doesNotMatch(plain.audit.at(-1)!.detail, /Prezzo mancante/);
   assert.doesNotMatch(order(empty, undefined, [['X01', 1]]).audit.at(-1)!.detail, /Prezzo mancante/);
 });
