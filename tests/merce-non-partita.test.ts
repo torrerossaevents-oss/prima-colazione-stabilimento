@@ -107,7 +107,7 @@ test('riepilogo prima del numero: chi ritira si scarica subito; senza conferma o
   // Davvero: ts.issue senza passaggio prima (come «Salva il numero» nella scheda) scarica.
   const after = act(s, { type: 'ts.issue', entries: [{ orderIds: [a], kind: 'FA', number: '45', date: TODAY }], source: 'mano' });
   assert.equal(order(after, a).status, 'dispatched');
-  const manual = act(s, { type: 'carichi.update', settings: { manualUnload: true } });
+  const manual = act(s, { type: 'carichi.update', settings: { autoUnload: false } });
   assert.deepEqual(unloadPreview(manual, [a], 'FA', '45', TODAY, TODAY).map(p => [p.unload, p.why]), [[false, 'Scarico automatico spento in Configurazione: registra la partenza a mano.']]);
   const old = structuredClone(s); delete order(old, a).prepared!.confirm;
   assert.deepEqual(unloadPreview(old, [a], 'FA', '45', TODAY, TODAY).map(p => [p.unload, p.why]), [[false, 'Pronto senza la conferma del carico (ordine di prima): registra la partenza a mano.']]);
@@ -179,7 +179,7 @@ test('prova a caso, seme 20261222, 400 casi: «si scarica adesso» = quello che 
     const passed = rand() < 0.6;
     if (passed) s = send(s, ids, kind);
     const noise = rand();
-    if (noise < 0.08) s = act(s, { type: 'carichi.update', settings: { manualUnload: true } });
+    if (noise < 0.08) s = act(s, { type: 'carichi.update', settings: { autoUnload: false } });
     else if (noise < 0.14) s = act(s, { type: 'vehicle.active', vehicleId: vehicleId(s, M1), active: false });
     else if (noise < 0.2) { s = structuredClone(s); for (const id of ids) delete order(s, id).prepared!.confirm; }
     else if (noise < 0.26) { const lot = s.lots.find(l => l.code === '261204')!; const free = lot.quantity - lot.blocked - s.orders.flatMap(o => o.lines).filter(l => l.lotId === lot.id).reduce((t, l) => t + l.quantity - l.shipped, 0); if (free > 0) s = act(s, { type: 'lot.block', lotId: lot.id, blocked: lot.blocked + 1 + Math.floor(rand() * free) }); }

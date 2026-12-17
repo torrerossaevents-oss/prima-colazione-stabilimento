@@ -10,7 +10,7 @@
  * - `other`: «Lotto diverso», il lotto preso davvero e quanti cartoni (solo amministrazione);
  * - `reason`/`note`: il motivo se mancano cartoni; con «Altro» e cartone rotto, `broken` e la risposta `later`.
  */
-import { atpExpiryDay, atpStatus, checkSheetCode, LOAD_PALLET_KINDS, openBroken, openOrderLines, orderChoicePending, orderToProduceTotal, PREPARED_REASONS, stockIndex, swapLosers, vehicleProposal, type Action, type LoadInput, type LoadPallet, type LoadPalletKind, type Lot, type Order, type OrderPrepared, type PreparedReason, type State, type Vehicle, type VehicleProposal } from './domain.ts';
+import { atpExpiryDay, atpStatus, checkSheetCode, loadAtpWarning, LOAD_PALLET_KINDS, openBroken, openOrderLines, orderShipments, orderChoicePending, orderToProduceTotal, PREPARED_REASONS, stockIndex, swapLosers, vehicleProposal, type Action, type LoadInput, type LoadPallet, type LoadPalletKind, type Lot, type Order, type OrderPrepared, type PreparedReason, type State, type Vehicle, type VehicleProposal } from './domain.ts';
 import { shipmentPalletPlan } from './pallet-config.ts';
 import { palletRule, type PalletItem } from './pallet-plan.ts';
 
@@ -332,7 +332,6 @@ export function loadDraftOf(l: { pallets: LoadPallet[]; vehicleId?: string; epal
 
 /** Frase delle somme sbagliate: la stessa del dominio (confirmLoad), così pagina e server dicono la stessa cosa. */
 export const loadSumsText = (diffs: string[]) => `Le pedane non tornano con il carico confermato: ${diffs.join('; ')}.`;
-export const VEHICLE_MISSING_TEXT = 'Scegli il mezzo che parte.';
 
 export type LoadSum = { lotId: string; code: string; got: number; want: number };
 export type VehicleChoice = { vehicle: Vehicle; atp: ReturnType<typeof atpStatus> };
@@ -341,10 +340,10 @@ export type BuiltLoad = {
   pallets: LoadPallet[];
   proposed: boolean;
   sums: LoadSum[];
-  /** Mezzo: 'noi' obbligatorio, 'ritira' nessun nostro mezzo, altrimenti facoltativo (ordini di prima). */
+  /** Mezzo: 'noi' con la proposta, 'ritira' nessun nostro mezzo, altrimenti senza proposta (ordini di prima). Mai obbligatorio: si chiede alla partenza. */
   vehicle: { mode: 'noi' | 'ritira' | 'facoltativo'; value: string; proposal: VehicleProposal; choices: VehicleChoice[] };
   epalOut: number | undefined;
-  /** Avvisi che non fermano il salvataggio (pedana intera fuori regola, più pedane dei posti del mezzo). */
+  /** Avvisi che non fermano il salvataggio (pedana intera fuori regola, ATP del mezzo, più pedane dei posti del mezzo). */
   warnings: string[];
   problems: string[];
   /** Le pedane da mandare con order.prepare, solo senza problemi. */
@@ -355,7 +354,7 @@ const whole = (text: string, max: number) => { const t = text.trim(); return /^\
 
 /**
  * Bozza delle pedane → pedane da mandare (o i problemi). Stessi controlli del dominio (confirmLoad), detti prima e con
- * le stesse parole: somme per lotto uguali a quello che parte, mezzo con «consegniamo noi», EPAL da 0 a 999.
+ * le stesse parole: somme per lotto uguali a quello che parte, EPAL da 0 a 999. Il mezzo è facoltativo (si chiede alla partenza).
  */
 export function buildLoad(state: State, order: Order, draft: LoadDraft, loaded: Map<string, number>, today: string): BuiltLoad {
   const lots = new Map(state.lots.map(l => [l.id, l]));
@@ -391,11 +390,10 @@ export function buildLoad(state: State, order: Order, draft: LoadDraft, loaded: 
   const proposal = vehicleProposal(state, order, today);
   const choices = (state.vehicles ?? []).filter(v => v.active).map(vehicle => ({ vehicle, atp: atpStatus(vehicle, today) }));
   const value = mode === 'ritira' ? '' : draft.vehicleId ?? proposal.vehicleId ?? '';
-  if (mode === 'noi' && !value) problems.push(`${proposal.warning ? `${proposal.warning} ` : ''}${VEHICLE_MISSING_TEXT}`);
+  // Revisione del reparto 17/12 (PR #77, punto 4): il mezzo e l'ATP si chiedono solo alla partenza; qui sono avvisi.
   const chosen = choices.find(c => c.vehicle.id === value);
   if (value && !chosen) problems.push('Mezzo non trovato o disattivato.');
-  if (chosen?.atp === 'expired') problems.push(`ATP del ${chosen.vehicle.name} scaduto il ${atpExpiryDay(chosen.vehicle.atpExpiry!).split('-').reverse().join('/')}: con questo mezzo i surgelati non partono. Scegli un altro mezzo.`);
-  if (chosen?.atp === 'missing') problems.push('Scrivi la scadenza dell’ATP di questo mezzo in Configurazione prima di caricare surgelati.');
+  const vehicleWarnings = [...(mode === 'noi' && !value && proposal.warning ? [proposal.warning] : []), ...(chosen ? [loadAtpWarning(chosen.vehicle, today)].filter((w): w is string => Boolean(w)) : [])];
   // EPAL consegnate: di base tante quante le pedane.
   const epalText = draft.epalOut ?? String(pallets.length);
   const epalOut = epalText.trim() === '' ? undefined : whole(epalText, 999);
@@ -411,6 +409,7 @@ export function buildLoad(state: State, order: Order, draft: LoadDraft, loaded: 
     const per = palletRule(product).perPallet; const total = p.r.reduce((t, [, q]) => t + q, 0);
     if (total !== per) warnings.push(`P${i + 1} intera con ${total} cartoni, la pedana di ${product.code} è di ${per}.`);
   });
+  warnings.push(...vehicleWarnings);
   if (chosen && pallets.length > chosen.vehicle.slots) warnings.push(`Il ${chosen.vehicle.name} ha ${chosen.vehicle.slots} posti pedana: le pedane sono ${pallets.length}.`);
   const load: LoadInput | undefined = problems.length ? undefined : {
     pallets, ...(value ? { vehicleId: value } : {}), ...(epalOut !== undefined ? { epalOut } : {}), ...(driver ? { driver } : {}),
@@ -420,7 +419,7 @@ export function buildLoad(state: State, order: Order, draft: LoadDraft, loaded: 
 
 /**
  * Pulsante spento per le pedane (criterio F5): la pagina spegne il salvataggio quando le righe sono a posto ma le
- * pedane o il mezzo no. Restituisce i problemi da mostrare (vuoto = si può salvare).
+ * pedane no. Restituisce i problemi da mostrare (vuoto = si può salvare).
  */
 export function loadBlockers(state: State, order: Order, draft: ConfirmDraft, role: ConfirmRole, today: string): string[] {
   const d = withLoad(draft);

@@ -7,7 +7,7 @@
  * Dentro: ordine diviso in due uscite con due documenti e lo stesso mezzo; versione automatica da fixShippedLot (voce
  * «partito-diverso») e una correzione delle pedane; uscita «Parte più tardi» in cella; un riporto preso e uno in attesa;
  * prezzi congelati e un prezzo cambiato a mano; cartone rotto tenuto; altLot e keepLot; «da chiarire»; voce «annullato» per
- * documento; docWhere; scarico automatico (manualUnload spento alla fine). Solo dati inventati con «PROVA».
+ * documento; docWhere; scarico automatico (autoUnload spento alla fine, come si pubblica). Solo dati inventati con «PROVA».
  */
 import type { Action, LoadPallet, State } from '../../lib/domain.ts';
 
@@ -43,7 +43,8 @@ export async function buildCompatState(act: CompatAct, today: string): Promise<S
     { productId: pid('00124'), lists: { '5': 2.9 }, vatRate: 10, tsUnit: 'CR' },
     { productId: pid('00210'), lists: { '5': 3.1 }, vatRate: 10, tsUnit: 'CR' },
   ] } as Action);
-  await run({ type: 'carichi.update', settings: { carryEnabled: true } });
+  // Scarico automatico al numero: nel gestionale vero si pubblica spento (revisione #78, difetto 6), qui serve acceso per costruire lo stato.
+  await run({ type: 'carichi.update', settings: { carryEnabled: true, autoUnload: true } });
 
   const newOrder = async (code: string, lines: [string, number][]) => {
     const c = s.customers!.find(x => x.code === code)!;
@@ -94,14 +95,14 @@ export async function buildCompatState(act: CompatAct, today: string): Promise<S
   await run({ type: 'order.unclear', orderId: f, note: 'Cartoni illeggibili sul foglio (prova)' });
 
   // 6. Voce «annullato» per documento: emesso, pronto annullato (scarico a mano solo qui, così il pronto resta da annullare).
-  await run({ type: 'carichi.update', settings: { manualUnload: true } });
+  await run({ type: 'carichi.update', settings: { autoUnload: false } });
   const g = await newOrder('8103', [['261206', 3]]);
   await prepare(g); await send(g, 'FA'); await issue(g, '46');
   await run({ type: 'order.unprepare', orderId: g, reason: 'Rifatto il foglio (prova)' });
-  await run({ type: 'carichi.update', settings: { manualUnload: false } });
+  await run({ type: 'carichi.update', settings: { autoUnload: true } });
 
   // 7. docWhere: numero corretto senza «non è di questo ordine» (il 902 resta fra gli usati e sa dov'era).
   await run({ type: 'order.docFix', orderId: a, n: 2, doc: { kind: 'DDT', number: '903', date: today }, reason: 'Numeri scambiati (prova)', responsible: 'Ufficio PROVA' });
   // Riporti spenti alla fine, come nel gestionale vero: quello in attesa resta.
-  return run({ type: 'carichi.update', settings: { carryEnabled: false } });
+  return run({ type: 'carichi.update', settings: { carryEnabled: false, autoUnload: false } });
 }

@@ -74,7 +74,7 @@ function branchStateScheda(): State {
   let s = branchState(['Cella 2 PROVA']);
   // Unione finale: scarico a mano durante la costruzione, così il documento emesso lascia il pronto da annullare (con lo
   // scarico automatico la fattura di chi ritira farebbe partire subito l'ordine); si rispegne prima di restituire lo stato.
-  s = act(s, { type: 'carichi.update', settings: { manualUnload: true } });
+  s = act(s, { type: 'carichi.update', settings: { autoUnload: false } });
   const L = (code: string) => s.lots.find(l => l.code === code && !l.returnRef)!.id;
   // Cambio parziale senza «gli altri sono del lotto scritto», poi «nessun cambio» sul resto.
   s = newOrder(s, '8103', [['261204', 6]]); const d = lastOrder(s);
@@ -99,7 +99,7 @@ function branchStateScheda(): State {
   s = dispatch(s, g);
   // Il pronto con il cambio parziale (segno ancora sulla riga) resta nello stato: si rimette l'ordine com'era.
   s.orders = s.orders.map(o => o.id === d ? partial.orders.find(x => x.id === d)! : o);
-  s = act(s, { type: 'carichi.update', settings: { manualUnload: false } });
+  s = act(s, { type: 'carichi.update', settings: { autoUnload: true } });
   return s;
 }
 

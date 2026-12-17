@@ -44,7 +44,9 @@ export function base(): State {
   s = act(s, { type: 'customer.add', customer: { code: '8103', name: 'Forno PROVA Verdi', delivery: 'ritira', addresses: [] } });
   s = act(s, { type: 'vehicle.add', vehicle: { name: 'Furgone PROVA 1', plate: 'AB123CD', slots: 8, atpClass: 'FRC', atpExpiry: '2027-03' } });
   s = act(s, { type: 'vehicle.add', vehicle: { name: 'Furgone PROVA 2', plate: 'CD456EF', slots: 6, atpClass: 'FRC', atpExpiry: '2026-11' } });
-  return s;
+  // Scarico automatico al numero acceso (F6): si pubblica spento (revisione #78, difetto 6), le prove del flusso lo accendono.
+  // Le prove dello scarico a mano lo spengono con «autoUnload: false».
+  return act(s, { type: 'carichi.update', settings: { autoUnload: true } });
 }
 
 export const lotId = (s: State, code: string) => s.lots.find(l => l.code === code)!.id;

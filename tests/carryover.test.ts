@@ -53,6 +53,8 @@ function base(carryEnabled = true): State {
   s = act(s, { type: 'lot.receive', lot: { productId: pid(s, 'Y02'), code: '261202', expiry: '2027-12-02', area: 'Cella PROVA', quantity: 200 } });
   s = act(s, { type: 'customer.add', customer: { code: '9101', name: 'Bar Rossi PROVA', priceList: 2, delivery: 'ritira', vatNumber: trialVat('9000000077'), legalAddress: 'Via Legale 3 (prova)', legalCap: '00100', legalCity: 'Città di Prova', legalProvince: 'RM' } });
   s = act(s, { type: 'customer.add', customer: { code: '9102', name: 'Forno Verdi PROVA', delivery: 'ritira' } });
+  // Scarico automatico al numero (F6): si pubblica spento (revisione del reparto #78, difetto 6); queste prove lo accendono.
+  s = act(s, { type: 'carichi.update', settings: { autoUnload: true } });
   if (carryEnabled) s = act(s, { type: 'carichi.update', settings: { carryEnabled: true } });
   return s;
 }

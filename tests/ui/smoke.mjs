@@ -152,10 +152,10 @@ await typeSheet();
 await dialog().getByRole('button', { name: /Tutto come da foglio/ }).click(); await dialog().waitFor({ state: 'detached' });
 // Dal pezzo F6 il numero del documento scarica da solo l'uscita con il carico confermato (tests/ui/scarico.mjs). Qui si
 // prova la partenza a mano, parziale, con il residuo: «scarico a mano» acceso fino alla fine delle uscite parziali.
-/** «Scarico a mano» (manualUnload) acceso o spento dall'API; la pagina rilegge con l'evento «online». */
+/** «Scarico a mano» (autoUnload spento: on = a mano) acceso o spento dall'API; la pagina rilegge con l'evento «online». */
 const manualUnload = async on => {
   const { version } = await api();
-  const res = await fetch(base + '/api/workspace', { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ action: { type: 'carichi.update', settings: { manualUnload: on } }, expectedVersion: version, requestId: 'smoke-scarico-' + crypto.randomUUID() }) });
+  const res = await fetch(base + '/api/workspace', { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ action: { type: 'carichi.update', settings: { autoUnload: !on } }, expectedVersion: version, requestId: 'smoke-scarico-' + crypto.randomUUID() }) });
   assert.equal(res.status, 200, await res.text());
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
 };
