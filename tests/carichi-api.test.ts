@@ -234,8 +234,9 @@ for (const engine of ['sqlite', 'd1'] as const) {
       // anche avvio, cartoni e chiusura a mano si fermano. Il testo è per la Linea, non quello dell'ufficio.
       const line = await post({ type: 'production.close', sessionId, override: 'Ponte fermo PROVA', cartons: 40 }, before.version, 'richiesta-linea-pieno');
       assert.equal(line.status, 413);
-      assert.match(line.body.error!, /1,9 MB/); assert.match(line.body.error!, /iPad della linea[\s\S]*su carta[\s\S]*ufficio/, 'testo per la Linea');
-      assert.doesNotMatch(line.body.error!, /dall’ufficio non si salva/);
+      // Decisione di Teo (seconda revisione, PR #86): agli operatori della Linea non si chiede niente di nuovo, solo di avvisare l'ufficio.
+      assert.match(line.body.error!, /1,9 MB/); assert.match(line.body.error!, /iPad della linea[\s\S]*Avvisa subito l’ufficio\.$/, 'testo per la Linea');
+      assert.doesNotMatch(line.body.error!, /dall’ufficio non si salva|carta|backup|assistenza/, 'niente compiti nuovi per la Linea');
       const closed = await close('evt_quasi_pieno_1');
       assert.deepEqual([closed.status, closed.body.ok], [200, true], closed.body.error);
       assert.equal((await get()).state.sessions.find(s => s.id === sessionId)!.closedBy, 'device', 'la chiusura della linea passa');
