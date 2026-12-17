@@ -64,7 +64,7 @@ export function ProductTraceResult({ result, onCsv }: { result: TraceResult; onC
           <h4 className="recall-table-title">Resi</h4>
           {r.returns.length ? <div className="table-wrap"><table className="data-table recall-table">
             <thead><tr><th>Giorno</th><th>Lotto</th><th className="num">Quantità</th><th>Documento e cliente</th></tr></thead>
-            <tbody>{r.returns.map((x, i) => <tr key={i}><td>{dayText(x.day)}</td><td>{x.lot}</td><td className="num">{nf(x.quantity)} {u}</td><td>{x.document ?? x.reference ?? '—'}{x.customer && <small className="recall-sub">{x.customer}</small>}</td></tr>)}</tbody>
+            <tbody>{r.returns.map((x, i) => <tr key={i}><td>{dayText(x.day)}</td><td>{x.lot}</td><td className="num">{nf(x.quantity)} {u}</td><td>{x.document ?? x.reference ?? '—'}{x.customer && <small className="recall-sub">{x.customer}</small>}{x.note && <small className="recall-sub">{x.note}</small>}</td></tr>)}</tbody>
           </table></div> : <p className="recall-empty">Nessun reso nel periodo.</p>}
         </div>
       </div>

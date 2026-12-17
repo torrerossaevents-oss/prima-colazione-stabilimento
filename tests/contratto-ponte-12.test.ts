@@ -7,6 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadRoute, miniflareDb, setEnv, sqliteDb } from './helpers/d1.ts';
 import { classifyResponse } from '../bridge/core/transmitter.mjs';
+import { VERSION_SQL } from '../lib/server/version.ts';
 
 type Route = { GET: (r: Request) => Promise<Response>; POST: (r: Request) => Promise<Response> };
 const origin = 'http://127.0.0.1';
@@ -55,8 +56,11 @@ for (const engine of ['sqlite', 'd1'] as const) {
 
       statements.length = 0;
       await beat(v146(null));
-      // Lettura del token, lettura della riga di prima (una sola in più), scrittura condizionata.
-      assert.deepEqual(statements.map(q => q.trim().split(/\s+/)[0]), ['SELECT', 'SELECT', 'INSERT'], 'una sola lettura D1 in più per heartbeat');
+      // Lettura del token, lettura della riga di prima (una sola in più), versione dell'archivio per stateKey (A3, una riga
+      // senza payload), scrittura condizionata.
+      assert.deepEqual(statements.map(q => q.trim().split(/\s+/)[0]), ['SELECT', 'SELECT', 'SELECT', 'INSERT'], 'una lettura della riga di prima e una della versione per heartbeat');
+      assert.equal(statements.filter(q => q === VERSION_SQL).length, 1, 'la versione senza payload (stateKey)');
+      assert.equal(statements.filter(q => /payload/.test(q) && /workspaces/.test(q)).length, 0, 'mai il payload dell’archivio');
       let saved = await row();
       assert.deepEqual(Object.keys(saved.payload), ['at', 'bridgeVersion', 'queueLength', 'plc', 'session', 'printer', 'hookedAt', 'cartonsChangedAt'], 'stessa riga di prima più i due campi, nell’ordine di prima');
       assert.deepEqual(saved.payload.plc, { reachable: true, lastReadAt: at });
@@ -80,7 +84,7 @@ for (const engine of ['sqlite', 'd1'] as const) {
       await age(); await beat(v146({ id: 'sess-1', cartons: 3 }));
       saved = await row(); const changed = saved.seen;
       assert.equal(saved.payload.hookedAt, hooked); assert.equal(saved.payload.cartonsChangedAt, changed);
-      // Un heartbeat entro 5 s non viene salvato e non cambia niente, anche con un numero diverso.
+      // Un heartbeat entro 1 s non viene salvato e non cambia niente, anche con un numero diverso (A2: con un cambio 1 s, senza 5 s).
       const skipped = await beat(v146({ id: 'sess-1', cartons: 9 }));
       assert.equal(skipped.status.stored, false);
       saved = await row(); assert.equal(saved.payload.cartonsChangedAt, changed); assert.deepEqual(saved.payload.session, { id: 'sess-1', cartons: 3 });
