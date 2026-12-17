@@ -9,6 +9,7 @@
  * Le pagine le divide il programma con altezze fisse in mm (come il foglio di preparazione): il CSS usa le stesse misure.
  */
 import { TRUCK_TEXT, truckPlan, truckSpots, type TruckPlan } from './truck-plan.ts';
+import { palletsOn } from './pallets.ts';
 import { activeOrder, addDays, atpExpiryDay, docReference, labelExpiryText, nextShipmentNumber, openOrderLines, orderSheetCode, productionLotDay, type DocKind, type Order, type State, type Vehicle } from './domain.ts';
 import { dayLoads, shortRef, type DayLoads, type Stop, type VehicleLoad } from './day-loads.ts';
 import { cartonsOf, palletSummaryText, type Pallet } from './pallet-plan.ts';
@@ -421,10 +422,11 @@ export type VehicleSheet = {
  * di carico, controlli (solo «Cassone pulito, senza odori» e l'ATP), pedana da ricontare (sorteggiata con l'impronta di
  * giorno e mezzo, uguale a ogni ristampa), EPAL al rientro.
  */
-export function vehicleSheet(v: VehicleLoad, day: string): VehicleSheet {
+export function vehicleSheet(v: VehicleLoad, day: string, pallets = true): VehicleSheet {
   // Giro 2 (punto 2): nel cassone solo quello che resta da caricare; le fermate già partite non occupano posti.
   // P10a: un solo calcolo con il cassone a schermo (truckPlan).
-  const plan = truckPlan(v);
+  // M8 (revisione #89): a interruttore spento (pallets = false) 2 pedane per fila, niente sponda e niente «camion n.».
+  const plan = truckPlan(pallets ? v : { ...v, vehicle: { ...v.vehicle, across: 2, lift: false } });
   const slots: (number | null)[] = truckSpots(plan).map(s => s.stop ?? null); const over = plan.over.map(o => o.stop);
   // La consegna non riuscita non è una fermata del giro: fuori dalle EPAL al rientro. Giro 4: l'ordine di carico ha solo
   // le fermate da caricare, con lo stesso numero della scheda («CARICA 2° DI 3»).
@@ -434,7 +436,7 @@ export function vehicleSheet(v: VehicleLoad, day: string): VehicleSheet {
   const recount = all.length ? all[stableHash(`${day}|${v.vehicle.id}`) % all.length] : undefined;
   return {
     title: vehicleText(v.vehicle), atp: atpText(v.vehicle, day), planCode: v.code, day, slots, over, plan,
-    loadOrder: toLoad.map((s, i) => { const q = plan.sequence[i]; return { n: s.loadIndex, customer: s.customer, pallets: s.loadPallets, stop: s.index, ...(q?.first ? { first: q.first, last: q.last } : {}) }; }),
+    loadOrder: toLoad.map((s, i) => { const q = plan.sequence[i]; return { n: s.loadIndex, customer: s.customer, pallets: s.loadPallets, stop: s.index, ...(pallets && q?.first ? { first: q.first, last: q.last } : {}) }; }),
     ...(recount ? { recount } : {}),
     epalCustomers: v.stops.filter(s => !s.failed).map(s => s.customer),
   };
@@ -590,7 +592,7 @@ export function carichiDocs(state: State, job: CarichiJob, today: string, opts: 
   const docs: CarichiDoc[] = [];
   let shown: VehicleLoad | undefined;
   for (const { stop, vehicle } of stops) {
-    if (vehicle && vehicle !== shown && job.withVehicleSheets) { const sheet = vehicleSheet(vehicle, job.day); docs.push({ kind: 'vehicle', load: vehicle, sheet, pages: vehicleSheetPages(sheet, opts) }); }
+    if (vehicle && vehicle !== shown && job.withVehicleSheets) { const sheet = vehicleSheet(vehicle, job.day, palletsOn(state)); docs.push({ kind: 'vehicle', load: vehicle, sheet, pages: vehicleSheetPages(sheet, opts) }); }
     shown = vehicle ?? shown;
     docs.push({ kind: 'load', sheet: loadSheet(state, stop, job.day, { vehicle, trial: opts.trial }) });
   }

@@ -86,7 +86,9 @@ export default function MagazzinoVivo({ state, today, version, onReload, onOpenO
         if (rows.length) { const next = addRows(readsRef.current, rows); readsRef.current = next; setReads(next); }
         setDataAt(body.serverTime); setFailures(0); setNow(Date.now());
         const rhythm = M0_ALTO ? VIVO_RITMO.alto : VIVO_RITMO.normale;
-        if (typeof body.version === 'number' && body.version !== versionRef.current && Date.now() - lastState >= rhythm.state) { lastState = Date.now(); void reloadRef.current(); }
+        // Revisione #89: con un modulo aperto (.modal) lo stato non si rilegge, come la rilettura dei 15 s della pagina;
+        // alla chiusura la lettura dopo vede ancora la versione nuova e rilegge (tests/ui/magazzino-vivo.mjs).
+        if (typeof body.version === 'number' && body.version !== versionRef.current && Date.now() - lastState >= rhythm.state && !document.querySelector('.modal')) { lastState = Date.now(); void reloadRef.current(); }
       } catch {
         // Errore, tempo scaduto o rete persa: restano i dati dell'ultima lettura riuscita.
         if (stopped) return;

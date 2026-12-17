@@ -387,9 +387,10 @@ export type Cassone = { slots: Slot[]; over: { stop: number; customer: string }[
  * sul camion (n); le pedane oltre i posti restano fuori. Stesso calcolo del Foglio del camion (truckPlan, P10a).
  * col = fila dalla cabina, row = posizione nella fila (come prima, quando le pedane affiancate erano sempre 2).
  */
-export function cassone(v: Pick<VehicleLoad, 'vehicle' | 'loadOrder'>): Cassone {
+export function cassone(v: Pick<VehicleLoad, 'vehicle' | 'loadOrder'>, pallets = true): Cassone {
   // Giro 4 (punto 4): nel cassone solo quello che resta da caricare, come i posti del mezzo e il Foglio del camion.
-  const plan = truckPlan(v);
+  // M8 (revisione #89): a interruttore delle pedane spento (pallets = false) 2 pedane per fila e niente sponda, come a f585c06.
+  const plan = truckPlan(pallets ? v : { ...v, vehicle: { ...v.vehicle, across: 2, lift: false } });
   const slots: Slot[] = truckSpots(plan).map(s => ({ index: s.n - 1, row: s.side, col: s.row, n: s.n, ...(s.stop !== undefined ? { stop: s.stop, customer: s.customer } : {}) }));
   return { slots, over: plan.over, used: plan.used, total: plan.total, cols: plan.rows.length, across: plan.across, ...(plan.outText ? { outText: plan.outText } : {}), plan };
 }

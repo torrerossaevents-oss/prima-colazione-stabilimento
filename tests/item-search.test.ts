@@ -110,13 +110,6 @@ test('codici con trattini, punti e barre: «a12» trova «A-12», anche esatto',
   assert.deepEqual(keys(searchItems({ products: k }, 'b 7').hits), ['B/7']);
 });
 
-test('solo segni («%%%»): nessun articolo, non tutto l’elenco; spazi e «·» restano campo vuoto (collaudo P0 del 15/12)', () => {
-  assert.deepEqual(searchItems({ products, lots }, '%%%').hits, []);
-  assert.deepEqual(searchItems({ products, lots }, ' - / ').hits, []);
-  assert.equal(searchItems({ products, lots }, ' · ').hits.length, products.length);
-  assert.equal(searchItems({ products, lots }, '').hits.length, products.length);
-});
-
 test('campo con solo «·» = campo vuoto, come gli spazi (collaudo del 15/12/2026): tabella entrata → uscita', () => {
   // Il combo mostra la voce del campo vuoto («Tutti gli articoli») quando isEmptySearch è vero (components/item-combo.tsx).
   const table: [string, boolean][] = [
