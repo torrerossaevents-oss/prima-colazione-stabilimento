@@ -10,8 +10,8 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addDays, applyAction, initialState, orderSheetCode, todayRome, type Action, type Context, type LoadPallet, type State } from '../lib/domain.ts';
-import { forRole, PRICE_KEYS, priceKeysIn, stripPrices } from '../lib/price-privacy.ts';
+import { addDays, applyAction, initialState, orderSheetCode, todayRome, LEGACY_PRICE_FIELDS, type Action, type Context, type LoadPallet, type State } from '../lib/domain.ts';
+import { forRole, newPriceKeysIn, PRICE_KEYS, priceKeysIn, stripPrices } from '../lib/price-privacy.ts';
 import { resetAccessKeyCache } from '../lib/server/auth.ts';
 import { loadRoute, setEnv, sqliteDb, type TestDb } from './helpers/d1.ts';
 
@@ -52,8 +52,67 @@ test('forRole: l’amministrazione riceve tutto, il laboratorio e un profilo sco
   assert.equal(forRole('amministrazione', s, true), s);
   assert.deepEqual(priceKeysIn(forRole('laboratorio', s, true)), []);
   assert.deepEqual(priceKeysIn(forRole('sconosciuto', s, true)), [], 'un profilo nuovo non vede prezzi finché non si decide');
-  // Listino spento: la risposta resta com'è per tutti, come su main 8e04a3f (revisione del reparto del 17/12/2026).
-  for (const role of ['amministrazione', 'laboratorio', 'sconosciuto']) assert.equal(forRole(role, s, false), s, role);
+  // Listino spento: l'amministrazione riceve tutto; il laboratorio quello che riceveva su main (revisione del reparto
+  // del 17/12/2026), mai i dati nuovi del listino rimasti da quando era acceso (seconda revisione, PR #86).
+  assert.equal(forRole('amministrazione', s, false), s);
+  for (const role of ['laboratorio', 'sconosciuto']) assert.deepEqual(priceKeysIn(forRole(role, s, false)), [], role);
+});
+
+/** Campo di prima del listino 5 (i nomi dei campi non si scrivono nelle prove: tests/listino.test.ts). */
+const LIST5 = Object.keys(LEGACY_PRICE_FIELDS).find(k => LEGACY_PRICE_FIELDS[k as keyof typeof LEGACY_PRICE_FIELDS] === '5') as keyof typeof LEGACY_PRICE_FIELDS;
+
+/** Stato come su main: un articolo con i tre prezzi di prima, un cliente, un ordine. Niente dati del listino. */
+function mainState(): State {
+  let s = act(initialState(), { type: 'product.add', product: { code: 'X01', name: 'Cornetto PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0, ...Object.fromEntries(Object.keys(LEGACY_PRICE_FIELDS).map((k, i) => [k, 3 + i / 10])) } });
+  s = act(s, { type: 'lot.receive', lot: { productId: s.products[0].id, code: '261201', expiry: '2027-12-01', area: 'Cella PROVA', quantity: 50 } });
+  s = act(s, { type: 'customer.add', customer: { code: '9001', name: 'Bar PROVA' } });
+  return act(s, { type: 'order.create', order: { customerId: s.customers![0].id, delivery: 'ritira', waitAll: false, lines: [{ productId: s.products[0].id, quantity: 4 }] } } as Action);
+}
+const legacyIn = (v: unknown) => JSON.stringify(v ?? null).match(new RegExp(`"(${Object.keys(LEGACY_PRICE_FIELDS).join('|')})"`, 'g')) ?? [];
+
+test('forRole, seconda revisione del reparto (PR #86): i dati nuovi del listino mai al laboratorio, qualunque sia l’interruttore', () => {
+  // 1) Listino mai acceso: uguale a main (i tre prezzi di prima compresi).
+  const never = mainState(); assert.equal(legacyIn(never).length, 3, 'la prova parte con i tre prezzi di prima');
+  assert.deepEqual(forRole('laboratorio', never, false), never, 'mai acceso: come main');
+  // 2) Acceso: il laboratorio senza i dati nuovi (e, come oggi, senza nessun prezzo).
+  const on = pricedState(); assert.ok(priceKeysIn(on).length >= 7);
+  assert.deepEqual(priceKeysIn(forRole('laboratorio', on, true)), []);
+  // 3) Acceso poi spento con i dati rimasti: il laboratorio senza i dati nuovi; i tre prezzi di prima restano come su main.
+  const left = { ...on, carichi: { ...on.carichi, tsPriceEnabled: undefined }, products: on.products.map(p => ({ ...p, [LIST5]: 3.2 })) } as State;
+  const lab = forRole('laboratorio', left, false);
+  assert.deepEqual(newPriceKeysIn(lab), [], 'spento dopo acceso: niente listini, sconti, prezzi degli ordini');
+  assert.equal(lab.products[0][LIST5], 3.2, 'il prezzo di prima resta come su main');
+  assert.equal(lab.orders.length, 1); assert.equal(lab.customers![0].name, 'Bar Listino PROVA');
+  // 4) Amministrazione: riceve tutto, acceso o spento.
+  assert.equal(forRole('amministrazione', left, false), left); assert.equal(forRole('amministrazione', on, true), on);
+});
+
+test('prova a caso (seme 20261217, 400 casi): forRole per ogni profilo e interruttore', () => {
+  const rnd = random(20261217); const pick = <T,>(xs: readonly T[]) => xs[Math.floor(rnd() * xs.length)];
+  const keys = [...PRICE_KEYS, 'id', 'code', 'name', 'quantity', 'lines', 'orders', 'carried', 'carryovers', 'customers', 'products', 'state', 'tsPriceEnabled', 'epalValueCents', '0'];
+  const leaf = () => pick([1.5, 0, -2, 'PROVA', '', null, true, false, 3.2]);
+  const tree = (depth: number): unknown => {
+    if (depth <= 0 || rnd() < 0.25) return leaf();
+    if (rnd() < 0.3) return Array.from({ length: Math.floor(rnd() * 4) }, () => tree(depth - 1));
+    const o: Record<string, unknown> = {}; for (let i = Math.floor(rnd() * 5); i > 0; i--) o[pick(keys)] = tree(depth - 1); return o;
+  };
+  // Riferimento indipendente: JSON.stringify con un filtro; a listino spento si tolgono solo le chiavi che main non aveva.
+  const legacy = new Set(Object.keys(LEGACY_PRICE_FIELDS));
+  const without = (x: unknown, drop: (k: string) => boolean) => JSON.parse(JSON.stringify(x, (k, v) => k && drop(k) ? undefined : v) ?? 'null');
+  const plain = (x: unknown) => JSON.parse(JSON.stringify(x) ?? 'null');
+  let withNew = 0; let withLegacy = 0;
+  for (let i = 0; i < 400; i++) {
+    const input = tree(5); const before = JSON.stringify(input) ?? 'null';
+    if (newPriceKeysIn(input).length) withNew++; if (legacyIn(input).length) withLegacy++;
+    for (const role of ['laboratorio', 'sconosciuto']) {
+      assert.deepEqual(plain(forRole(role, input, false)), without(input, k => PRICE_KEYS.has(k) && !legacy.has(k)), `caso ${i} ${role} spento`);
+      assert.deepEqual(plain(forRole(role, input, true)), without(input, k => PRICE_KEYS.has(k)), `caso ${i} ${role} acceso`);
+      assert.deepEqual(newPriceKeysIn(forRole(role, input, false)), [], `caso ${i} ${role}: mai i dati nuovi`);
+    }
+    for (const on of [false, true]) assert.equal(forRole('amministrazione', input, on), input, `caso ${i} amministrazione`);
+    assert.equal(JSON.stringify(input) ?? 'null', before, `caso ${i}: originale intatto`);
+  }
+  assert.ok(withNew > 150 && withLegacy > 30, `i casi hanno davvero dati da togliere (${withNew}) e prezzi di prima da tenere (${withLegacy})`);
 });
 
 /** Generatore con seme fisso (mulberry32): stessi casi a ogni prova. */
@@ -147,17 +206,23 @@ test('API: il laboratorio riceve 0 chiavi di prezzo da lettura, salvataggio, dop
     assert.equal((await get(recall, '/api/workspace/recall?lot=261201', ADMIN)).status, 200);
     const adminProduct = await get(recall, productPath, ADMIN);
     assert.equal(adminProduct.status, 200); assert.equal(adminProduct.body.kind, 'product', 'ricerca per articolo (F9) anche per l’amministrazione');
-    // Listino spento (revisione del reparto del 17/12/2026): ogni lettura del laboratorio è uguale a quella
-    // dell'amministrazione (a parte il profilo), come su main 8e04a3f dove nessuna risposta toglieva i prezzi.
+    // Listino acceso e poi rispento con i dati rimasti (seconda revisione del reparto, PR #86): ogni lettura del
+    // laboratorio è quella dell'amministrazione senza i dati nuovi del listino (listini, sconti, prezzi degli ordini);
+    // i tre prezzi di prima restano, come su main 8e04a3f.
     const row = await t.db.prepare('SELECT payload FROM workspaces WHERE id = ?').bind('prima-colazione').first<{ payload: string }>();
-    const off = JSON.parse(row!.payload) as State; delete off.carichi!.tsPriceEnabled;
+    const off = JSON.parse(row!.payload) as State; delete off.carichi!.tsPriceEnabled; off.products[0][LIST5] = 3.2;
     await t.db.prepare('UPDATE workspaces SET payload = ? WHERE id = ?').bind(JSON.stringify(off), 'prima-colazione').run();
-    for (const [route, path] of [[workspace, '/api/workspace'], [archive, '/api/workspace/archive?kind=order'], [history, '/api/workspace/history'], [recall, '/api/workspace/recall?lot=261201']] as const) {
+    const legacy = new Set(Object.keys(LEGACY_PRICE_FIELDS));
+    const onlyMain = (v: unknown) => JSON.parse(JSON.stringify(v, (k, val) => k === 'role' || k === 'generatedAt' || (PRICE_KEYS.has(k) && !legacy.has(k)) ? undefined : val));
+    for (const [route, path] of [[workspace, '/api/workspace'], [workspace, '/api/workspace?leggero=1'], [archive, '/api/workspace/archive?kind=order'], [history, '/api/workspace/history'], [recall, '/api/workspace/recall?lot=261201'], [recall, productPath]] as const) {
       const lab = await get(route, path, LAB); const adm = await get(route, path, ADMIN);
       assert.equal(lab.status, 200, path);
-      assert.deepEqual({ ...lab.body, role: undefined, generatedAt: undefined }, { ...adm.body, role: undefined, generatedAt: undefined }, path);
+      assert.deepEqual(newPriceKeysIn(lab.body), [], `${path}: spento dopo acceso, niente dati nuovi del listino`);
+      assert.deepEqual(onlyMain(lab.body), onlyMain(adm.body), `${path}: il resto come l’amministrazione`);
     }
-    assert.ok(priceKeysIn((await get(workspace, '/api/workspace', LAB)).body).length > 0, 'spento: il laboratorio riceve lo stato com’è');
+    const labOff = (await get(workspace, '/api/workspace', LAB)).body.state as State;
+    assert.equal(labOff.products[0][LIST5], 3.2, 'spento: il prezzo di prima arriva come su main');
+    assert.ok(newPriceKeysIn((await get(workspace, '/api/workspace', ADMIN)).body).length >= 7, 'l’amministrazione riceve ancora tutto');
   } finally { globalThis.fetch = original; await t.close(); }
 });
 

@@ -32,30 +32,44 @@ export const PRICE_KEYS: ReadonlySet<string> = new Set([
 
 /** Copia del valore senza le chiavi di prezzo, a ogni profondità. Stringhe, numeri e date restano come sono. */
 export function stripPrices<T>(value: T): T {
-  return strip(value) as T;
+  return strip(value, PRICE_KEYS) as T;
 }
-function strip(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(strip);
+function strip(value: unknown, keys: ReadonlySet<string>): unknown {
+  if (Array.isArray(value)) return value.map(v => strip(v, keys));
   if (!value || typeof value !== 'object') return value;
   const out: Record<string, unknown> = {};
-  for (const [key, inner] of Object.entries(value as Record<string, unknown>)) if (!PRICE_KEYS.has(key)) out[key] = strip(inner);
+  for (const [key, inner] of Object.entries(value as Record<string, unknown>)) if (!keys.has(key)) out[key] = strip(inner, keys);
   return out;
 }
 
+/**
+ * Dati nuovi del listino: tutte le chiavi di prezzo tranne i tre campi di prima, gli unici che c'erano già su main
+ * (seconda revisione del reparto, PR #86). Non arrivano mai al laboratorio, qualunque sia l'interruttore.
+ */
+export const NEW_PRICE_KEYS: ReadonlySet<string> = new Set([...PRICE_KEYS].filter(k => !(k in LEGACY_PRICE_FIELDS)));
+
 /** Chiavi di prezzo rimaste (percorsi), per le prove: deve essere vuoto per ogni risposta al laboratorio. */
-export function priceKeysIn(value: unknown, path = ''): string[] {
-  if (Array.isArray(value)) return value.flatMap((v, i) => priceKeysIn(v, `${path}[${i}]`));
+export function priceKeysIn(value: unknown, path = '', keys: ReadonlySet<string> = PRICE_KEYS): string[] {
+  if (Array.isArray(value)) return value.flatMap((v, i) => priceKeysIn(v, `${path}[${i}]`, keys));
   if (!value || typeof value !== 'object') return [];
-  return Object.entries(value as Record<string, unknown>).flatMap(([k, v]) => [...(PRICE_KEYS.has(k) ? [`${path}.${k}`] : []), ...priceKeysIn(v, `${path}.${k}`)]);
+  return Object.entries(value as Record<string, unknown>).flatMap(([k, v]) => [...(keys.has(k) ? [`${path}.${k}`] : []), ...priceKeysIn(v, `${path}.${k}`, keys)]);
+}
+/** Dati nuovi del listino rimasti (percorsi), per le prove: vuoto per ogni risposta al laboratorio, acceso o spento. */
+export function newPriceKeysIn(value: unknown): string[] {
+  return priceKeysIn(value, '', NEW_PRICE_KEYS);
 }
 
 /**
- * Corpo della risposta per il profilo: con il listino acceso (carichi.tsPriceEnabled) il laboratorio senza prezzi,
- * l'amministrazione tutto. Con il listino spento la risposta resta com'è, come su main 8e04a3f (revisione del reparto del
- * 17/12/2026, prova in tests/listino-spento.test.ts).
+ * Corpo della risposta per il profilo. L'amministrazione riceve tutto. Il laboratorio (e ogni altro profilo):
+ * - listino acceso (carichi.tsPriceEnabled): senza nessun prezzo;
+ * - listino spento: quello che riceveva su main 8e04a3f, cioè i tre prezzi di prima restano (revisione del reparto del
+ *   17/12/2026, tests/listino-spento.test.ts), ma mai i dati nuovi del listino rimasti da quando era acceso: listini,
+ *   sconti dei clienti, prezzi fissati sugli ordini (seconda revisione, PR #86; prove in tests/price-privacy.test.ts,
+ *   anche per richiamo del lotto e ricerca per articolo).
  */
 export function forRole<T>(role: string, body: T, pricesOn: boolean): T {
-  return role === 'amministrazione' || !pricesOn ? body : stripPrices(body);
+  if (role === 'amministrazione') return body;
+  return strip(body, pricesOn ? PRICE_KEYS : NEW_PRICE_KEYS) as T;
 }
 /** Listino acceso in uno stato (o in un payload salvato): stesso controllo di tsPricesOn di lib/domain.ts. */
 export function pricesOnIn(state: unknown): boolean {
