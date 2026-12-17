@@ -11,7 +11,7 @@
  * Ogni scansione (giusta, sbagliata, a metà gesto) entra subito nella coda come pallet.read; la scansione che chiude un
  * gesto viaggia dentro l'azione (stesso salvataggio); un gesto chiuso da OK è un salvataggio subito dopo.
  */
-import type { State } from './domain.ts';
+import { todayRome, type State } from './domain.ts';
 import { PALLET_READS_MAX, type CellPallet, type PalletAction, type PalletOutcome, type PalletRead } from './pallets.ts';
 import { classifyScan, type PlaceAction, type Scan } from './pallets-places.ts';
 import { checkLoad, guide, orderName, planLoad, type Guide, type Verdict } from './pallets-load.ts';
@@ -68,7 +68,7 @@ export function nextStep(state: State, reads: PalletRead[], ctx: ReadCtx): Step 
   const plan: Planners = { move: planMove, load: planLoad, guide, check: checkLoad, ...ctx.plan };
   const last = reads[reads.length - 1];
   const order = ctx.orderId;
-  const today = ctx.now.slice(0, 10);
+  const today = todayRome(ctx.now);
   const proposal = () => goCard(order ? plan.guide(state, order, today) : undefined);
   const waiting = order ? proposal().dopo : CELLA.readPalletOrSheet;
   const keep = order ? { order } : {};

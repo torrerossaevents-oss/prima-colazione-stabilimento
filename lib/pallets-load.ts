@@ -10,7 +10,7 @@
  *   il lotto scende solo alla partenza con il documento (order.dispatch, come oggi);
  * - nessun documento nasce qui; la conferma del carico resta quella di oggi, solo precompilata (vince la carta).
  */
-import { activeOrder, openOrderLines, productionLotDay, type Lot, type Order, type State } from './domain.ts';
+import { activeOrder, openOrderLines, productionLotDay, todayRome, type Lot, type Order, type State } from './domain.ts';
 import { palletRule } from './pallet-plan.ts';
 import { classifyScan, SEARCH_WHY } from './pallets-places.ts';
 import { normalizeRead, PALLET_CODE, PAPER_GONE, touchRead, type CellPallet, type PalletAction, type PalletOutcome, type PalletRead } from './pallets.ts';
@@ -78,7 +78,7 @@ const find = (state: State, code: string) => state.pallets?.find(p => p.c === co
 const lotOf = (state: State, id: string): Lot | undefined => state.lots.find(l => l.id === id);
 const lotName = (state: State, id: string) => lotOf(state, id)?.code ?? id.slice(0, 8);
 const days = (a: string, b: string) => Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 86_400_000);
-const clockDay = () => new Date().toISOString().slice(0, 10);
+const clockDay = () => todayRome();
 
 function orderOf(state: State, id: string): Order | undefined {
   const o = state.orders.find(x => x.id === id);
@@ -421,9 +421,10 @@ function loadRules(state: State, a: LoadAction, today: string): Rules {
 export function applyLoad(state: State, action: LoadAction, now: string): { detail: string; read?: PalletRead } | { error: string } {
   let read: PalletRead | undefined;
   if (action.read !== undefined) { const r = normalizeRead(action.read); if (typeof r === 'string') return { error: PEDANE.errRead }; read = r; }
-  const done = loadRules(state, action, now.slice(0, 10));
+  const day = todayRome(now);
+  const done = loadRules(state, action, day);
   if ('error' in done) return done;
-  done.apply(now.slice(0, 10));
+  done.apply(day);
   if (read) touchRead(state, read);
   return { detail: done.detail, ...(read ? { read } : {}) };
 }

@@ -6,7 +6,7 @@ import {checkPalletShape,normalizeReads,readDetail,touchRead,type CellPallet,typ
 import {applyPlace,type PlaceAction} from './pallets-places.ts';
 // PEDANE (P6, 15/12/2026): carico guidato (lib/pallets-load.ts); pallet.move con applyMove di P5.
 import {applyLoad,checkLoad,palletsBackToCell,palletsDispatched,type LoadAction} from './pallets-load.ts';
-import {applyConfirm,applyFix,applyMove,applyOffice,applyUndo,type ConfirmAction,type FixAction,type MoveAction,type OfficeAction,type UndoAction} from './pallets-move.ts';
+import {applyConfirm,applyFix,applyMove,applyOffice,applyUndo,palletSnap,stampGesture,type ConfirmAction,type FixAction,type MoveAction,type OfficeAction,type UndoAction} from './pallets-move.ts';
 import {PEDANE} from './pedane-parole.ts';
 import {birthBlocked,birthSync} from './pallets-birth.ts';
 // PEDANE (P3, 15/12/2026): fogli stampati e blocchetto PEDANA NUOVA (lib/pallets-sheets.ts).
@@ -3924,9 +3924,10 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
  // PEDANE (P4): Metti al posto; la scansione del posto è una riga pallet.read nello stesso salvataggio.
  case 'pallet.place':{
   if(state.palletCfg?.on!==true)fail(PEDANE.errOff);
+  const snap=palletSnap(state);
   const placed=applyPlace(state,action as unknown as PlaceAction,now);const done='error' in placed?fail(placed.error):placed;
   if(done.read)state.audit.push({id:id(),at:now,action:'pallet.read',detail:readDetail(done.read),...(context.actor?{actor:context.actor}:{})});
-  detail=done.detail;break;
+  detail=done.detail;stampGesture(state,snap,now);break;
  }
  case 'pallet.printed':{
   if(state.palletCfg?.on!==true)fail(PEDANE.errOff);
@@ -3940,30 +3941,34 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
  // indietro non carica un lotto bloccato (G19). La scansione che chiude il gesto è una riga pallet.read nello stesso salvataggio.
  case 'pallet.load':{
   if(state.palletCfg?.on!==true)fail(PEDANE.errOff);
+  const snap=palletSnap(state);
   const loaded=applyLoad(state,action as unknown as LoadAction,now);const done='error' in loaded?fail(loaded.error):loaded;
   if(done.read)state.audit.push({id:id(),at:now,action:'pallet.read',detail:readDetail(done.read),...(context.actor?{actor:context.actor}:{})});
-  detail=done.detail;break;
+  detail=done.detail;stampGesture(state,snap,now);break;
  }
  case 'pallet.move':{
   if(state.palletCfg?.on!==true)fail(PEDANE.errOff);
+  const snap=palletSnap(state);
   const move=action as unknown as MoveAction;const dst=state.pallets?.find(p=>p.c===move.to);
-  if(dst?.s==='k'&&dst.o){const v=checkLoad(state,dst.o,move.from,now.slice(0,10));if(v.esito!=='ok')fail(v.esito==='fermo'?`${PEDANE.stop}: ${v.why}`:v.why??PEDANE.notThat);}
+  if(dst?.s==='k'&&dst.o){const v=checkLoad(state,dst.o,move.from,today);if(v.esito!=='ok')fail(v.esito==='fermo'?`${PEDANE.stop}: ${v.why}`:v.why??PEDANE.notThat);}
   const moved=applyMove(state,move,now);const done='error' in moved?fail(moved.error):moved;
   if(done.read)state.audit.push({id:id(),at:now,action:'pallet.read',detail:readDetail(done.read),...(context.actor?{actor:context.actor}:{})});
-  detail=done.detail;break;
+  detail=done.detail;stampGesture(state,snap,now);break;
  }
  // Correzione 2 (17/12/2026, difetti 3, 9 e 11): «Non è così», OK e «Annulla l'ultima» (lib/pallets-move.ts) e le azioni
  // dell'ufficio (applyOffice in lib/pallets-move.ts) sono collegate; prima il server le rifiutava tutte. Prove: tests/pallets-corr2.test.ts.
  case 'pallet.fix':case 'pallet.confirm':case 'pallet.undo':{
   if(state.palletCfg?.on!==true)fail(PEDANE.errOff);
+  const snap=palletSnap(state);
   const res=action.type==='pallet.fix'?applyFix(state,action as unknown as FixAction,now):action.type==='pallet.confirm'?applyConfirm(state,action as unknown as ConfirmAction):applyUndo(state,action as unknown as UndoAction,now);
   const done='error' in res?fail(res.error):res;
   if(done.read)state.audit.push({id:id(),at:now,action:'pallet.read',detail:readDetail(done.read),...(context.actor?{actor:context.actor}:{})});
-  detail=done.detail;break;
+  detail=done.detail;if(action.type!=='pallet.undo')stampGesture(state,snap,now);break;
  }
  case 'pallet.unload':case 'pallet.close':case 'pallet.cancel':case 'pallet.revive':{
   if(state.palletCfg?.on!==true)fail(PEDANE.errOff);
-  const res=applyOffice(state,action as unknown as OfficeAction,now);detail='error' in res?fail(res.error):res.detail;break;
+  const snap=palletSnap(state);
+  const res=applyOffice(state,action as unknown as OfficeAction,now);detail='error' in res?fail(res.error):res.detail;stampGesture(state,snap,now);break;
  }
  default:fail('Operazione non riconosciuta.');
  }

@@ -15,7 +15,7 @@
  * Le funzioni apply* sono le regole del server (stesso schema di applyPlace di P4): ritornano il testo dello storico o un
  * errore, e quando sbagliano non cambiano niente. L'aggancio nel blocco // PEDANE di lib/domain.ts non è un file di P5.
  */
-import type { Lot, State } from './domain.ts';
+import { todayRome, type Lot, type State } from './domain.ts';
 import { palletRule } from './pallet-plan.ts';
 import { checkPalletShape, normalizeRead, PALLET_CODE, touchRead, type CellPallet, type PalletAction, type PalletRead } from './pallets.ts';
 import type { Card, Step } from './pallets-read.ts';
@@ -261,7 +261,7 @@ export function applyMove(state: State, action: MoveAction, now: string): Done {
   const plan = rules(state, action.from, action.to, action.n, action.lot);
   if (!plan.ok) return { error: plan.why };
   const src = find(state, action.from)!; const dst = find(state, action.to)!;
-  const day = now.slice(0, 10);
+  const day = todayRome(now);
   const rows = moveRows(src.r, dst.r, plan.n, plan.lot);
   const wasNew = dst.s === 'b';
   src.r = rows.from; dst.r = rows.to; src.d = day; dst.d = day;
@@ -336,7 +336,7 @@ export function applyFix(state: State, action: FixAction, now: string): Done {
     note = mixedWarning(state, p.r) ?? SPOSTA.write(action.n, p.c);
   }
   if (wasUnknown && counted && p.s !== 'z') { delete p.ok; delete p.why; }
-  p.d = now.slice(0, 10);
+  p.d = todayRome(now);
   if (read) touchRead(state, { ...read, code: p.c });
   return { detail: `${SPOSTA.fixed(p.c, before, action.n)}. ${note}.`, ...(read ? { read } : {}) };
 }
@@ -370,7 +370,17 @@ export function applyConfirm(state: State, action: ConfirmAction): Done {
   return { detail: SPOSTA.confirmed(p.c, total(p)) + '.' };
 }
 
-const strip = (p: CellPallet) => { const { u: _u, ...rest } = p; return JSON.stringify(rest); };
+// u (ultima lettura) e t (ora del server del gesto) non sono il gesto: l'iPad non li conosce.
+const strip = (p: CellPallet) => { const { u: _u, t: _t, ...rest } = p; return JSON.stringify(rest); };
+
+/** Pedane prima di un gesto (revisione PR #89): servono a stampGesture per sapere quali ha cambiato. */
+export function palletSnap(state: Pick<State, 'pallets'>): Map<string, string> {
+  return new Map((state.pallets ?? []).map(p => [p.c, strip(p)]));
+}
+/** Ora del server (t) sulle pedane cambiate dal gesto: «Annulla l'ultima» misura i 2 minuti da qui (applyUndo). */
+export function stampGesture(state: Pick<State, 'pallets'>, before: Map<string, string>, now: string): void {
+  for (const p of state.pallets ?? []) if (before.get(p.c) !== strip(p)) p.t = now;
+}
 
 /** Prepara «Annulla l'ultima» sull'iPad: le pedane come erano prima (`prev`) e come sono dopo il gesto (`cur`). */
 export function undoAction(prev: CellPallet[], cur: CellPallet[], at: string): PalletAction {
@@ -402,7 +412,7 @@ function isMoveOf(state: State, prev: CellPallet[], cur: CellPallet[], now: stri
     const trial = { ...state, palletCfg: state.palletCfg ? { ...state.palletCfg } : undefined,
       pallets: (state.pallets ?? []).map(p => p.c === src.c ? structuredClone(src) : p.c === dst.c ? structuredClone(dst) : p) } as State;
     if ('error' in applyMove(trial, { type: 'pallet.move', from: src.c, to: dst.c, n, ...(lot !== undefined ? { lot } : {}) }, now)) continue;
-    const same = (a: CellPallet, b: CellPallet) => { const { d: _d, ok: _o, u: _u, ...x } = a; const { d: _e, ok: _p, u: _v, ...y } = b; return JSON.stringify(x, Object.keys(x).sort()) === JSON.stringify(y, Object.keys(y).sort()); };
+    const same = (a: CellPallet, b: CellPallet) => { const { d: _d, ok: _o, u: _u, t: _t, ...x } = a; const { d: _e, ok: _p, u: _v, t: _w, ...y } = b; return JSON.stringify(x, Object.keys(x).sort()) === JSON.stringify(y, Object.keys(y).sort()); };
     if (cur.every(c => same(trial.pallets!.find(p => p.c === c.c)!, c))) return true;
   }
   return false;
@@ -416,7 +426,11 @@ function isMoveOf(state: State, prev: CellPallet[], cur: CellPallet[], now: stri
  */
 export function applyUndo(state: State, action: UndoAction, now: string): Done {
   if (typeof action.at !== 'string' || Number.isNaN(Date.parse(action.at)) || !Array.isArray(action.prev) || !Array.isArray(action.cur)) return { error: PEDANE.errRead };
-  const age = Date.parse(now) - Date.parse(action.at);
+  // Revisione PR #89: l'età del gesto si misura dall'ora del server scritta sulle pedane (t); action.at (ora dell'iPad)
+  // vale solo per le pedane di prima, senza t.
+  const stamps = action.cur.map(c => find(state, c.c)?.t).filter((t): t is string => typeof t === 'string' && !Number.isNaN(Date.parse(t)));
+  const from = stamps.length ? Math.max(...stamps.map(t => Date.parse(t))) : Date.parse(action.at);
+  const age = Date.parse(now) - from;
   if (age > UNDO_LIMIT_MS || age < -5_000) return { error: SPOSTA.undoLate };
   if (!action.prev.length || action.prev.length > 50 || action.prev.length !== action.cur.length) return { error: PEDANE.errRead };
   if (checkPalletShape({ pallets: action.prev }) || checkPalletShape({ pallets: action.cur })) return { error: PEDANE.errRead };
@@ -433,6 +447,8 @@ export function applyUndo(state: State, action: UndoAction, now: string): Done {
     const u = state.pallets![i].u;
     const back: CellPallet = structuredClone(prev);
     if (u && (!back.u || back.u < u)) back.u = u;
+    // L'ora del gesto annullato resta quella del server (mai quella mandata dall'iPad): un secondo «Annulla» misura da lì.
+    const t = state.pallets![i].t; if (t) back.t = t; else delete back.t;
     if (prev.s === 'b' && state.pallets![i].s !== 'b' && state.palletCfg) state.palletCfg.blank += 1;
     state.pallets![i] = back;
   }
@@ -453,7 +469,7 @@ export function applyOffice(state: State, action: OfficeAction, now: string): Do
   if (typeof action.code !== 'string' || !PALLET_CODE.test(action.code)) return { error: PEDANE.errCode };
   const p = find(state, action.code);
   if (!p) return { error: PEDANE.errPallet };
-  const day = now.slice(0, 10);
+  const day = todayRome(now);
   if (action.type === 'pallet.close') {
     const why = typeof action.why === 'string' ? action.why.replace(/\s+/g, ' ').trim().slice(0, WHY_MAX) : '';
     if (why.length < 3) return { error: SPOSTA.closeWhy };
