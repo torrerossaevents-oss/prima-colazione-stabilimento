@@ -4,7 +4,7 @@
  * same compare-and-swap result, so either everything is stored or nothing is.
  */
 import { applyAction, auditBounds, orderLotIds, auditFilter, AUDIT_CONTINUATION_PREFIX, AUDIT_GROUP_PREFIX, DomainError, hotOrderDaysOf, initialState, isAuditContinuation, todayRome, upgradeState, validateState, type Action, type Audit, type AuditGroup, type State } from '../domain.ts';
-import { PALLET_LAB_ACTIONS } from '../pallets.ts';
+import { PALLET_LAB_ACTIONS, palletsOn } from '../pallets.ts';
 import { archiveNeeds, emergencyArchiveAudit, partition, rehydrate, type ArchiveKind, type ArchiveRow } from '../archive.ts';
 
 export const WORKSPACE_ID = 'prima-colazione';
@@ -30,6 +30,8 @@ export const MAX_REQUEST_BYTES = 500_000;
 /** Max bytes of JSON bound to a single statement (D1 limit per value is 2 MB). */
 const CHUNK_BYTES = 800_000;
 const RECENT_AUDIT = 20;
+/** Lettura pura della pistola: cambia solo il campo u della pedana e lo storico (domain.ts, case 'pallet.read'). */
+const PURE_READ = 'pallet.read';
 /** Colonna continuation (1 = riga «(continua …)»), calcolata nel database dal dettaglio scritto da splitAuditDetail. */
 export const CONTINUATION_SQL = `CASE WHEN substr(json_extract(value, '$.detail'), 1, ${AUDIT_CONTINUATION_PREFIX.length}) = '${AUDIT_CONTINUATION_PREFIX}' THEN 1 ELSE 0 END`;
 
@@ -92,7 +94,7 @@ function auditFromRow(row: { id: string; at: string; action: string; detail: str
 
 /** Latest audit entries: archived table plus any legacy entries still inside the hot payload. */
 /** heads: solo la prima riga di ogni evento (attività recenti), senza le righe «(continua …)»; la ricerca le trova sempre. */
-export async function auditPage(db: D1Database, options: { before?: { at: string; id: string }; limit?: number; q?: string; from?: string; to?: string; group?: AuditGroup; legacy?: Audit[]; heads?: boolean } = {}): Promise<{ items: Audit[]; next: { at: string; id: string } | null }> {
+export async function auditPage(db: D1Database, options: { before?: { at: string; id: string }; limit?: number; q?: string; from?: string; to?: string; group?: AuditGroup; legacy?: Audit[]; heads?: boolean; noReads?: boolean } = {}): Promise<{ items: Audit[]; next: { at: string; id: string } | null }> {
   const limit = Math.min(Math.max(options.limit ?? 50, 1), 200);
   const q = options.q?.trim().toLocaleLowerCase('it') || '';
   const where = ['workspace_id = ?']; const binds: unknown[] = [WORKSPACE_ID];
@@ -103,12 +105,14 @@ export async function auditPage(db: D1Database, options: { before?: { at: string
   if (fromAt) { where.push('at >= ?'); binds.push(fromAt); }
   if (toAt) { where.push('at < ?'); binds.push(toAt); }
   if (options.heads) where.push('continuation = 0');
+  // Revisione 89: le attività recenti non si riempiono di letture della pistola (pallet.read); la ricerca le trova sempre.
+  if (options.noReads) where.push("action <> 'pallet.read'");
   if (options.group) { const prefixes = AUDIT_GROUP_PREFIX[options.group]; where.push('(' + prefixes.map(() => 'action LIKE ?').join(' OR ') + ')'); binds.push(...prefixes.map(p => p + '%')); }
   const { results } = await db.prepare(`SELECT id, at, action, detail, actor, moves FROM workspace_audit WHERE ${where.join(' AND ')} ORDER BY at DESC, id DESC LIMIT ?`).bind(...binds, limit + 1).all<Parameters<typeof auditFromRow>[0]>();
   let items = results.map(auditFromRow);
   if (options.legacy?.length) {
     const before = options.before; const matches = auditFilter({ q, from: options.from, to: options.to, group: options.group });
-    const extra = options.legacy.filter(a => (!before || a.at < before.at || (a.at === before.at && a.id < before.id)) && matches(a) && !(options.heads && isAuditContinuation(a)));
+    const extra = options.legacy.filter(a => (!before || a.at < before.at || (a.at === before.at && a.id < before.id)) && matches(a) && !(options.heads && isAuditContinuation(a)) && !(options.noReads && a.action === PURE_READ));
     items = [...items, ...extra].sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id));
   }
   const page = items.slice(0, limit);
@@ -169,7 +173,7 @@ export async function abandonRequest(db: D1Database, id: string): Promise<{ comm
 export async function readWorkspace(db: D1Database, options: { counts?: boolean } = {}) {
   const row = await readRow(db);
   const state = parsedOnce(db, row);
-  const recent = await auditPage(db, { limit: RECENT_AUDIT, legacy: state.audit, heads: true });
+  const recent = await auditPage(db, { limit: RECENT_AUDIT, legacy: state.audit, heads: true, noReads: palletsOn(state) });
   return { state: { ...state, audit: [] }, version: row?.version ?? 0, recentAudit: recent.items, ...(options.counts === false ? {} : { archive: await archiveCounts(db) }), stateBytes: bytes(row?.payload ?? ''), stateMaxBytes: MAX_STATE_BYTES };
 }
 
@@ -204,20 +208,43 @@ async function loadArchived(db: D1Database, kind: ArchiveKind, column: 'id' | 'r
 }
 
 /**
- * Pedane, correzione 2 (difetto 15): ogni lettura in cella cambia la versione, e durante il carico l'ufficio riceveva
+ * Pedane, correzione 2 (difetto 15): ogni gesto in cella cambia la versione (le letture pure no, revisione 89 M7), e durante il carico l'ufficio riceveva
  * «Un altro dispositivo ha aggiornato i dati» senza nessun conflitto vero. Se fra la versione dell'ufficio e quella
  * attuale ci sono state solo azioni della cella (PALLET_LAB_ACTIONS: letture, posti, spostamenti, carico) e l'azione
  * dell'ufficio non è delle pedane, il server la applica sullo stato nuovo come farebbe dopo una ricarica. Al massimo
  * REBASE_MAX versioni; ogni versione deve avere la sua riga nello storico. Prova: tests/pallets-rebase.test.ts.
  */
 const CELL_ONLY = new Set<string>(PALLET_LAB_ACTIONS);
+/**
+ * Revisione 89 (A1): azioni dell'ufficio che dipendono dal carico (partenza, pronto e conferma del foglio, annulla pronto,
+ * correzione delle pedane, documento con scarico automatico, «non è partito», blocco di un lotto che annulla i pronti).
+ * Se in mezzo c'è un carico, uno scarico o uno spostamento della cella, non si applicano su uno stato che chi le ha
+ * fatte non ha visto: 409 e la pagina si ricarica. Prova: tests/rev89-r3-server.test.ts (#2-#4 e la proprietà a 300 casi).
+ * Correzione r3 (collaudo): anche le altre azioni che cambiano il pronto, le pedane, il giorno o il camion di un ordine, o il
+ * documento di un'uscita (annulla ordine, lotto diverso, pedane scelte, sposta consegna, piano di carico, TeamSystem, correzioni
+ * dopo la partenza, merce tornata). Restano libere le azioni che non toccano il carico (ordine nuovo, prezzi, anagrafiche,
+ * entrate, stampa registrata): prove «#4 (correzione)», «#5 (correzione)» e la proprietà a seme 20261218.
+ */
+const LOAD_DEPENDENT = new Set<string>([
+  'order.dispatch', 'order.prepare', 'order.unprepare', 'order.palletsFix', 'ts.issue', 'order.notLeft', 'lot.block',
+  'order.cancel', 'order.swapLot', 'order.keepLot', 'order.pallets', 'order.reschedule', 'order.fixShippedLot', 'order.docFix',
+  'order.failedDelivery', 'load.plan', 'ts.send', 'ts.cancel',
+]);
+const LOAD_GESTURES = new Set<string>(['pallet.load', 'pallet.unload', 'pallet.move']);
 const REBASE_MAX = 200;
+/** Usa l'indice workspace_audit_version (migrazione 0004). */
+export const REBASE_SQL = 'SELECT version, action FROM workspace_audit WHERE workspace_id = ? AND version > ? AND version <= ?';
 async function onlyCellSince(db: D1Database, action: Action, from: number, to: number): Promise<boolean> {
-  if (typeof (action as { type?: unknown }).type !== 'string' || (action as { type: string }).type.startsWith('pallet.')) return false;
+  const type = (action as { type?: unknown }).type;
+  if (typeof type !== 'string' || type.startsWith('pallet.')) return false;
   if (!Number.isSafeInteger(from) || to <= from || to - from > REBASE_MAX) return false;
-  const { results } = await db.prepare('SELECT version, action FROM workspace_audit WHERE workspace_id = ? AND version > ? AND version <= ?').bind(WORKSPACE_ID, from, to).all<{ version: number; action: string }>();
+  let results: { version: number; action: string }[];
+  // Revisione 89 (M9): se la query non riesce resta il 409 di sempre, mai un 500 (prova #8).
+  try { ({ results } = await db.prepare(REBASE_SQL).bind(WORKSPACE_ID, from, to).all<{ version: number; action: string }>()); }
+  catch (error) { console.warn('rebase: storico non letto, resta il 409', String(error)); return false; }
   const versions = new Set(results.map(r => Number(r.version)));
-  return versions.size === to - from && results.every(r => CELL_ONLY.has(r.action));
+  if (versions.size !== to - from || !results.every(r => CELL_ONLY.has(r.action))) return false;
+  return !(LOAD_DEPENDENT.has(type) && results.some(r => LOAD_GESTURES.has(r.action)));
 }
 
 /** Applies one action. expectedVersion null = server-side retry on version conflicts (devices). */
@@ -235,7 +262,8 @@ export async function commit(db: D1Database, input: CommitInput): Promise<Commit
     const stored_row = await readRow(db);
     const fresh = !stored_row;
     const row: Row = stored_row ?? { payload: JSON.stringify(initialState()), version: 0, last_request_id: null };
-    if (input.expectedVersion !== null && row.version !== input.expectedVersion && !(await onlyCellSince(db, input.action, input.expectedVersion, row.version))) {
+    // Revisione 89 (M9): a pedane spente nessuna query del rebase (prova #7); parsedOnce è lo stesso stato che il 409 rilegge.
+    if (input.expectedVersion !== null && row.version !== input.expectedVersion && !(palletsOn(parsedOnce(db, stored_row)) && await onlyCellSince(db, input.action, input.expectedVersion, row.version))) {
       return { ok: false, status: 409, error: 'Un altro dispositivo ha aggiornato i dati. Sono stati ricaricati: controlla e ripeti l’operazione.', ...(await readWorkspace(db, { counts: false })) };
     }
     // Strictly after the previous commit: operations saved within the same millisecond keep their order in the log.
@@ -290,7 +318,14 @@ export async function commit(db: D1Database, input: CommitInput): Promise<Commit
     // Il limite non cambia; cambia solo il testo, per la Linea (prova in tests/carichi-api.test.ts, «oltre 1,9 MB»).
     if (!input.device && bytes(payload) > OFFICE_STATE_BYTES && input.action.type.startsWith('production.')) return { ok: false, status: 413, error: LINE_FULL_TEXT };
     if (!input.device && bytes(payload) > OFFICE_STATE_BYTES) return { ok: false, status: 413, error: 'Dati operativi oltre 1,9 MB anche dopo l’archiviazione: dall’ufficio non si salva, la linea continua a chiudere le lavorazioni. Succede con molti ordini aperti per i giorni dopo. Adesso: scrivi su carta gli ordini e i movimenti di oggi, scarica il backup (Configurazione › «Scarica backup completo») e chiama l’assistenza, che alleggerisce gli ordini aperti.' };
-    const version = row.version + 1;
+    // Revisione 89 (M7): una lettura pura della pistola non crea una versione nuova, così la Linea (che rilegge quando la
+    // versione di /api/workspace/live cambia) non rilegge mentre la cella legge. Salva lo stato (campo u) e lo storico; la
+    // riga si aggiorna solo se versione, ora e ultima richiesta sono quelle lette prima (prova #11-#14).
+    const pureRead = input.action.type === PURE_READ;
+    const version = pureRead ? row.version : row.version + 1;
+    // A pedane accese ogni salvataggio controlla anche ora e ultima richiesta: una lettura pura in mezzo non va persa (#13).
+    // A pedane spente non ci sono letture pure (il dominio le rifiuta) e l'UPDATE resta quello di prima (#16).
+    const strict = !fresh && palletsOn(stored);
     const hotIds = new Set([...hot.orders.map(o => 'order:' + o.id), ...hot.sessions.map(s => 'session:' + s.id), ...hot.lots.map(l => 'lot:' + l.id)]);
     const restored = [...new Set(loaded.map(r => `${r.kind}:${r.id}`))].filter(key => hotIds.has(key));
     const guard = 'EXISTS (SELECT 1 FROM workspaces WHERE id = ? AND version = ? AND last_request_id = ?)';
@@ -298,7 +333,9 @@ export async function commit(db: D1Database, input: CommitInput): Promise<Commit
     const statements: D1PreparedStatement[] = [
       fresh
         ? db.prepare("INSERT INTO workspaces (id, payload, version, request_ids, updated_at, last_request_id) SELECT ?, ?, ?, '[]', ?, ? WHERE NOT EXISTS (SELECT 1 FROM workspaces WHERE id = ?) AND NOT EXISTS (SELECT 1 FROM workspace_requests WHERE id = ?)").bind(WORKSPACE_ID, payload, version, now, input.requestId, WORKSPACE_ID, input.requestId)
-        : db.prepare('UPDATE workspaces SET payload = ?, version = ?, updated_at = ?, last_request_id = ? WHERE id = ? AND version = ? AND NOT EXISTS (SELECT 1 FROM workspace_requests WHERE id = ?)').bind(payload, version, now, input.requestId, WORKSPACE_ID, row.version, input.requestId),
+        : strict
+          ? db.prepare('UPDATE workspaces SET payload = ?, version = ?, updated_at = ?, last_request_id = ? WHERE id = ? AND version = ? AND updated_at IS ? AND last_request_id IS ? AND NOT EXISTS (SELECT 1 FROM workspace_requests WHERE id = ?)').bind(payload, version, now, input.requestId, WORKSPACE_ID, row.version, row.updated_at ?? null, row.last_request_id ?? null, input.requestId)
+          : db.prepare('UPDATE workspaces SET payload = ?, version = ?, updated_at = ?, last_request_id = ? WHERE id = ? AND version = ? AND NOT EXISTS (SELECT 1 FROM workspace_requests WHERE id = ?)').bind(payload, version, now, input.requestId, WORKSPACE_ID, row.version, input.requestId),
       db.prepare(`INSERT OR IGNORE INTO workspace_requests (id, workspace_id, digest, version, created_at) SELECT ?, ?, ?, ?, ? WHERE ${guard}`).bind(input.requestId, WORKSPACE_ID, digest, version, now, ...guardBinds),
     ];
     // A legacy payload still holding the full log: keep a recovery copy before moving it.
@@ -319,7 +356,8 @@ export async function commit(db: D1Database, input: CommitInput): Promise<Commit
       return { ok: false, status: 409, error: 'Dati aggiornati da un altro dispositivo. Controlla le quantità e riprova.', ...(await readWorkspace(db, { counts: false })) };
     }
     if (results[1].meta.changes !== 1) throw new Error('Durable receipt was not committed');
-    const recent = await auditPage(db, { limit: RECENT_AUDIT, heads: true });
+    // Correzione r3: il filtro delle letture solo a pedane accese; a spento la query è quella di f585c06 (prova «#16 (correzione)»).
+    const recent = await auditPage(db, { limit: RECENT_AUDIT, heads: true, noReads: palletsOn(hot) });
     return { ok: true, state: hot, version, recentAudit: recent.items };
   }
   return { ok: false, status: 503, error: 'Archivio molto occupato: riprova fra poco con lo stesso identificativo.' };

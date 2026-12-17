@@ -18,7 +18,12 @@ import { VIVO_RITMO, type LiveRow } from '../pallets-live.ts';
 export type LiveAnswer = { serverTime: string; version: number | null; letture: LiveRow[]; dopo: string };
 
 /** Le query (le guarda anche la prova: nessuna legge payload). */
-export const LIVE_SQL = 'SELECT id, at, action, detail, actor FROM workspace_audit WHERE workspace_id = ? AND continuation = 0 AND (at > ? OR (at = ? AND id > ?)) AND action LIKE \'pallet.%\' ORDER BY at, id LIMIT ?';
+/**
+ * Revisione 89 (M6): `at >= ?` davanti, così l'indice workspace_audit_events lavora sull'intervallo di `at` invece di scorrere
+ * tutto lo storico; `(at > ? OR id > ?)` toglie le righe con la stessa ora già viste. Stesse righe e stesso ordine di prima
+ * (prova tests/rev89-r3-live.test.ts, anche con righe della stessa ora).
+ */
+export const LIVE_SQL = 'SELECT id, at, action, detail, actor FROM workspace_audit WHERE workspace_id = ? AND continuation = 0 AND at >= ? AND (at > ? OR id > ?) AND action LIKE \'pallet.%\' ORDER BY at, id LIMIT ?';
 export const LIVE_CONFIG_SQL = 'SELECT id, at, detail FROM workspace_audit WHERE workspace_id = ? AND continuation = 0 AND at >= ? AND action = \'pallet.config\' ORDER BY at DESC, id DESC LIMIT 1';
 
 /** «spente» nel testo dell'interruttore (domain.ts, case 'pallet.config'). */

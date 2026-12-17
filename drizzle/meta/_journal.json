@@ -29,6 +29,13 @@
       "when": 1796122465143,
       "tag": "0003_audit_continuazioni",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1797542905355,
+      "tag": "0004_audit_versione",
+      "breakpoints": true
     }
   ]
 }
