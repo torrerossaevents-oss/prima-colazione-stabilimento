@@ -126,6 +126,12 @@ assert.ok((await order(D)).prepared.confirm, 'conferma del carico salvata');
 assert.deepEqual(sent.at(-1).load, { pallets: [{ k: 'strati', r: [[lot('261204'), 12]] }], vehicleId: vehicle1, epalOut: 1 });
 assert.deepEqual((await order(D)).prepared.loads.map(l => [l.v, l.pallets.length, l.vehicleId, l.epalOut]), [[1, 1, vehicle1, 1]]);
 log('«Tutto come da foglio»: un clic, un salvataggio, conferma e pedane v1 salvate, mezzo già scelto');
+// Ricorrezione g2 (17/12, tests/revisione-reparto-g2.test.ts, caso 1): senza codice del foglio e con le pedane proposte il foglio
+// non è confermato, quindi in «Altro» resta «Lotto preso diverso» come su main (prima della correzione spariva).
+await card(D).locator('summary', { hasText: 'Altro' }).click();
+await card(D).getByRole('button', { name: 'Lotto preso diverso', exact: true }).waitFor();
+await card(D).locator('summary', { hasText: 'Altro' }).click();
+log('pronto dalla pagina senza codice, pedane proposte: «Lotto preso diverso» c’è in «Altro»');
 
 // 2. Ordine A: righe R1 e R2 nell'ordine del foglio; R2 «Parte al prossimo giro»; R1 cartone rotto, Sì; poi lo scarto.
 await openConfirm(A);
