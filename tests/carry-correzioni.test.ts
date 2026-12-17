@@ -30,6 +30,8 @@ const total = (s: State, o: Order) => o.lines.reduce((t, l) => t + l.quantity, 0
 /** X01 3,20 € sul listino 2; in cella 60 CRT; cliente K (9101, ritira, listino 2); riporti e scarico al numero accesi. */
 function base(): State {
   let s = act(initialState(), { type: 'product.add', product: { code: 'X01', name: 'Cornetto PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
+  // Listino acceso: spento di base, i prezzi esistono solo con l'interruttore (flusso-g5, revisione del reparto 17/12; unione 17/12).
+  s = act(s, { type: 'carichi.update', settings: { tsPriceEnabled: true } });
   s = act(s, { type: 'catalog.prices', updatedAt: DAY, rows: [{ productId: pid(s, 'X01'), lists: { '2': 3.2 }, vatRate: 10, tsUnit: 'CR' }] });
   s = act(s, { type: 'lot.receive', lot: { productId: pid(s, 'X01'), code: '261201', expiry: '2027-12-01', area: 'Cella PROVA', quantity: 60 } });
   s = act(s, { type: 'customer.add', customer: { code: '9101', name: 'Bar Rossi PROVA', priceList: 2, delivery: 'ritira', vatNumber: trialVat('9000000077'), legalAddress: 'Via Legale 3 (prova)', legalCap: '00100', legalCity: 'Città di Prova', legalProvince: 'RM' } });
