@@ -323,3 +323,111 @@ test('proprietà 1-3, 300 casi a caso (seme 20261217): esce solo con ok o rifiut
     }
   } finally { mock.timers.reset(); }
 });
+
+// ---------- Correzione r2 (collaudo, difetto medio): la presa tiene il requestId del pacchetto già partito ----------
+
+/** Server come quello vero (lib/server/workspace.ts, commit): stesso requestId e stesso contenuto = ok senza salvare due volte. */
+function dedupServer(lose: (call: number) => 'ok' | 'salva-e-perdi' | 'rete') {
+  const receipts = new Map<string, string>(); const saved: string[] = []; const sent: Sent[] = []; let call = 0;
+  const send = async (action: PalletAction, id: string): Promise<SendResult> => {
+    sent.push({ at: Date.now(), action: structuredClone(action), id });
+    const how = lose(call++);
+    if (how === 'rete') return { ok: false, status: 0 };
+    const digest = JSON.stringify(action);
+    const seen = receipts.get(id);
+    if (seen !== undefined) return seen === digest ? { ok: true } : { ok: false, status: 409, code: 'event-id-reused', error: 'id già usato' };
+    receipts.set(id, digest); saved.push(...readsOf(action));
+    return how === 'ok' ? { ok: true } : { ok: false, status: 0 };
+  };
+  return { send, saved, sent };
+}
+
+test('correzione r2: coda orfana con un pacchetto già partito, presa con adopt: stesso requestId e stesse letture, niente riga doppia', async () => {
+  fakeClock();
+  try {
+    const disk = memoryStorage();
+    const server = dedupServer(call => call === 0 ? 'salva-e-perdi' : 'ok');
+    const storeA = queueStore(disk, 'A', () => Date.now());
+    const qa = new SaveQueue(server.send, newId, { onSave: s => storeA.save(s) }, 0, 60_000);
+    qa.push({ kind: 'read', read: r('P2612170001') });
+    await advance(50, 5);
+    qa.push({ kind: 'read', read: r('P2612170002', 1) }); // arrivata dopo: non era nel pacchetto partito
+    await advance(10, 5);
+    qa.stop();
+    mock.timers.tick(70_000); await settle();
+    const storeB = queueStore(disk, 'B', () => Date.now());
+    const qb = new SaveQueue(server.send, newId, { onSave: s => storeB.save(s), owned: () => !storeB.taken() }, 0, 1_000);
+    qb.push({ kind: 'read', read: r('P2612170009', 9) }); // lettura di B già in coda quando arriva la presa
+    qb.adopt(storeB.adopt());
+    await advance(2_000, 10); qb.stop();
+    const idA = server.sent[0].id;
+    const again = server.sent.slice(1).filter(s => s.id === idA);
+    assert.equal(again.length, 1, 'il pacchetto partito torna una volta con lo stesso requestId');
+    assert.deepEqual(again[0].action, server.sent[0].action, 'contenuto identico (il server confronta anche il contenuto)');
+    assert.deepEqual([...server.saved].sort(), ['P2612170001', 'P2612170002', 'P2612170009'], 'ogni lettura salvata una volta');
+    assert.equal(qb.waiting, 0);
+  } finally { mock.timers.reset(); }
+});
+
+test('correzione r2: all’apertura due code orfane, ognuna con il suo pacchetto partito: tutte e due tengono il loro requestId', () => {
+  let now = T0;
+  const disk = memoryStorage();
+  queueStore(disk, 'uno', () => now).save({ items: [{ kind: 'read', read: r('P2612170001') }, { kind: 'read', read: r('P2612170002', 1) }], batch: { id: 'rq-uno', count: 1 } });
+  now += 1_000;
+  queueStore(disk, 'due', () => now).save({ items: [{ kind: 'read', read: r('P2612170003', 2) }, { kind: 'read', read: r('P2612170004', 3) }], batch: { id: 'rq-due', count: 2 } });
+  now += 61_000;
+  const snap = queueStore(disk, 'nuova', () => now).load()!;
+  assert.deepEqual(snap.batch, { id: 'rq-uno', count: 1 });
+  const sealed = snap.items.find(it => it.kind === 'action');
+  assert.ok(sealed && sealed.kind === 'action');
+  assert.equal(sealed.requestId, 'rq-due');
+  assert.deepEqual(sealed.action, { type: 'pallet.read', read: r('P2612170004', 3), earlier: [r('P2612170003', 2)] });
+});
+
+test('correzione r2: pacchetto preso con 409 con stato: rimandato con un requestId nuovo, nessuna scheda «Il magazzino è cambiato»', async () => {
+  fakeClock();
+  try {
+    const srv = fakeServer(call => call === 0 ? { ok: false, status: 409, state: {} as never } : { ok: true });
+    let conflicts = 0;
+    const q = new SaveQueue(srv.send, newId, { onConflict: () => { conflicts++; } });
+    const disk = memoryStorage({ 'pedane-cella-coda:vecchia': JSON.stringify({ items: [{ kind: 'read', read: r('P2612170001') }], batch: { id: 'rq-vecchio', count: 1 }, at: T0 - 120_000 }) });
+    q.adopt(queueStore(disk, 'nuova', () => Date.now()).adopt());
+    await advance(200, 10); q.stop();
+    assert.equal(srv.sent[0].id, 'rq-vecchio');
+    assert.equal(srv.sent.length, 2); assert.notEqual(srv.sent[1].id, 'rq-vecchio'); assert.deepEqual(srv.sent[1].action, srv.sent[0].action);
+    assert.equal(conflicts, 0); assert.equal(q.waiting, 0);
+  } finally { mock.timers.reset(); }
+});
+
+test('correzione r2, proprietà 3 con la presa, 300 casi a caso (seme 20261218): scheda chiusa a metà, l’altra la prende (adopt o apertura): ogni lettura salvata una volta sola', async () => {
+  fakeClock();
+  try {
+    const rnd = seeded(20261218);
+    for (let c = 0; c < 300; c++) {
+      const disk = memoryStorage();
+      const plan = Array.from({ length: 6 }, () => (['ok', 'salva-e-perdi', 'rete'] as const)[Math.floor(rnd() * 3)]);
+      const server = dedupServer(call => plan[call] ?? 'ok');
+      const tabs = 1 + Math.floor(rnd() * 2);
+      const codes: string[] = [];
+      for (let t = 0; t < tabs; t++) {
+        const st = queueStore(disk, `chiusa${t}`, () => Date.now());
+        const q = new SaveQueue(server.send, newId, { onSave: s => st.save(s) }, 0, 60_000);
+        const n = 1 + Math.floor(rnd() * 4);
+        for (let k = 0; k < n; k++) {
+          const code = `P26121${String(c).padStart(3, '0')}${t}${k}`; codes.push(code);
+          q.push({ kind: 'read', read: r(code, k) });
+          await advance(Math.floor(rnd() * 3) * 10 + 10, 10);
+        }
+        q.stop();
+      }
+      mock.timers.tick(61_000); await settle();
+      const st = queueStore(disk, 'nuova', () => Date.now());
+      const q = new SaveQueue(server.send, newId, { onSave: s => st.save(s), owned: () => !st.taken() }, 0, 1_000);
+      if (rnd() < 0.5) { const snap = st.load(); if (snap) q.restore(snap); } else q.adopt(st.adopt());
+      await advance(20_000, 100); q.stop();
+      const why = `caso ${c}: ${JSON.stringify({ plan, tabs, sent: server.sent.map(s => [s.id, readsOf(s.action)]) })}`;
+      for (const code of codes) assert.equal(server.saved.filter(x => x === code).length, 1, `${why} · ${code}`);
+      assert.equal(q.waiting, 0, `${why} · coda non vuota`);
+    }
+  } finally { mock.timers.reset(); }
+});

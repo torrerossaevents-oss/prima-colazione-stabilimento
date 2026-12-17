@@ -94,6 +94,8 @@ export default function PedaneCella({ state, loaded, version }: { state: State; 
   const [info, setInfo] = useState<{ waiting: number; offline: boolean; halt?: Halt; stuck?: boolean }>({ waiting: 0, offline: false });
   /** Letture in attesa nelle code di altre schede (chiuse da meno di 1 minuto): niente «Tutto mandato» finché ci sono. */
   const [others, setOthers] = useState(0);
+  /** La coda salvata nell'iPad è già stata letta: prima non si scrive «Tutto mandato» (correzione r2, tests/ui/rev89-r2-cella.mjs). */
+  const [queueReady, setQueueReady] = useState(false);
   /** Secondi dello stato usato per l'ultima scheda, se la lettura leggera non ha risposto (avviso piccolo). */
   const [oldS, setOldS] = useState<number | undefined>(undefined);
   /** Le letture si trattano una alla volta, in ordine, anche quando una aspetta la lettura leggera. */
@@ -137,7 +139,7 @@ export default function PedaneCella({ state, loaded, version }: { state: State; 
     queue.current = q;
     const saved = store.load();
     if (saved) q.restore(saved);
-    setOthers(store.others());
+    setOthers(store.others()); setQueueReady(true);
     // Ogni 20 s: con letture in attesa la scheda dice «sono ancora aperta» (un'altra non prende la sua coda) e prende le
     // code delle schede chiuse da oltre 1 minuto (una /cella chiusa e riaperta subito ha un id nuovo).
     const alive = setInterval(() => {
@@ -308,6 +310,7 @@ export default function PedaneCella({ state, loaded, version }: { state: State; 
     {loaded && on && <>
       {(info.halt || info.stuck) && <section className="cella-card" data-kind="fermo" data-bip={3} role="alert" data-testid="cella-ferma">
         <p className="cella-title" data-testid="cella-ferma-testo">{info.halt === 'login' ? CODA.login : info.halt === 'outdated' ? CODA.outdated : CODA.stuck}</p>
+        {info.waiting > 0 && <p className="cella-sub" data-testid="cella-ferma-non-salvate">{CODA.notSaved(info.waiting)}</p>}
         <div className="cella-keys cella-keys-neutral"><button type="button" className="cella-big neutral" onClick={() => window.location.reload()}>{CODA.reload}</button></div>
       </section>}
       {!started && !step && <button type="button" className="cella-start" onClick={start}>{PEDANE.tapToStart}</button>}
@@ -348,7 +351,7 @@ export default function PedaneCella({ state, loaded, version }: { state: State; 
       </section>}
       <input ref={field} className="cella-strip" aria-label={PEDANE.tapToRead} placeholder={PEDANE.tapToRead} inputMode="none" autoCapitalize="off" autoCorrect="off" spellCheck={false} autoComplete="off" value="" onChange={() => undefined} onFocus={() => setStarted(true)} />
       {oldS !== undefined && <p className="cella-sub" data-testid="cella-dati-vecchi">{CODA.oldData(oldS)}</p>}
-      <p className="cella-queue" data-offline={info.offline} data-testid="cella-coda">{info.offline ? CELLA.queueOffline(info.waiting + others) : info.waiting + others ? CELLA.queueWaiting(info.waiting + others) : CELLA.queueSent}</p>
+      <p className="cella-queue" data-offline={info.offline} data-testid="cella-coda">{!queueReady ? '\u00a0' : info.offline ? CELLA.queueOffline(info.waiting + others) : info.waiting + others ? CELLA.queueWaiting(info.waiting + others) : CELLA.queueSent}</p>
     </>}
   </main>;
 }

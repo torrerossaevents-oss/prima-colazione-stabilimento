@@ -199,6 +199,8 @@ export const CODA = {
   login: 'Accedi di nuovo',
   /** 5 risposte 409 senza stato di fila (riga 4). */
   stuck: 'Non riesco a salvare: ricarica',
+  /** Sotto l'avviso della coda ferma: la scheda verde della pedana appena letta non è ancora salvata (correzione r2). */
+  notSaved: (n: number) => n === 1 ? 'L’ultima lettura non è ancora salvata' : `Le ultime ${n} letture non sono ancora salvate`,
   /** Lettura leggera della versione senza risposta in 2 s (riga 14). */
   oldData: (s: number) => `Dati di ${s} s fa`,
 } as const;
@@ -296,8 +298,9 @@ export class SaveQueue {
     return { items, ...(this.batch ? { batch: { ...this.batch } } : {}) };
   }
   /**
-   * Letture e azioni prese dalla coda di una scheda chiusa (queueStore.adopt, controllo ogni 20 s): in fondo, con
-   * requestId nuovi per le letture (le azioni tengono il loro).
+   * Letture e azioni prese dalla coda di una scheda chiusa (queueStore.adopt, controllo ogni 20 s): in fondo. Le azioni
+   * tengono il loro requestId; il pacchetto di letture già partito arriva chiuso (sealBatch) e ripete identico il suo,
+   * le altre letture partono con requestId nuovi. Prova: tests/rev89-r2-coda.test.ts, «correzione r2».
    */
   adopt(items: QueueItem[]) {
     if (!items.length) return;
@@ -333,8 +336,7 @@ export class SaveQueue {
     const max = this.batch?.count ?? PALLET_READS_MAX;
     for (const it of this.items) { if (it.kind !== 'read' || reads.length >= max) break; reads.push(it.read); }
     this.batch ??= { id: this.newId(), count: reads.length };
-    const read = reads[reads.length - 1];
-    return { action: reads.length > 1 ? { type: 'pallet.read', read, earlier: reads.slice(0, -1) } : { type: 'pallet.read', read }, count: reads.length, id: this.batch.id };
+    return { action: readsAction(reads), count: reads.length, id: this.batch.id };
   }
 
   private async flush(): Promise<void> {
@@ -380,6 +382,8 @@ export class SaveQueue {
       this.conflicts = 0;
       // Letture: si rimandano così come sono, con un requestId nuovo (la versione è cambiata, il server non le ha salvate).
       if (!job.item) { this.batch = undefined; this.changed(); this.schedule(0); return; }
+      // Pacchetto di letture preso da un'altra scheda (sealBatch): come sopra, stesso contenuto e requestId nuovo.
+      if (job.item.action.type === 'pallet.read') { this.items[0] = { ...job.item, requestId: this.newId() }; this.changed(); this.schedule(0); return; }
       const recheck = job.item.recheck ?? (job.item.redo ? recheckFrom(job.item.redo) : undefined);
       const again = !job.item.retried && res.state ? recheck?.(res.state) : undefined;
       if (again) { this.items[0] = { ...job.item, action: again, requestId: this.newId(), retried: true }; this.changed(); this.schedule(0); return; }
@@ -391,6 +395,24 @@ export class SaveQueue {
     this.events.onError?.(res.error ?? PEDANE.errRead);
     if (this.items.length) this.schedule(0);
   }
+}
+
+/** Il salvataggio di un gruppo di letture: sempre questa forma, così lo stesso pacchetto ha lo stesso contenuto. */
+function readsAction(reads: PalletRead[]): PalletAction {
+  const read = reads[reads.length - 1];
+  return reads.length > 1 ? { type: 'pallet.read', read, earlier: reads.slice(0, -1) } : { type: 'pallet.read', read };
+}
+/**
+ * Coda di un'altra scheda con un pacchetto già partito (batch): quelle letture diventano un solo elemento con il loro
+ * requestId e lo stesso contenuto. Se il server l'aveva salvato ma la risposta si era persa, lo riconosce e non fa la
+ * riga doppia (proprietà 3; correzione r2, tests/rev89-r2-coda.test.ts).
+ */
+function sealBatch(snap: QueueSnapshot): QueueItem[] {
+  const n = snap.batch?.count ?? 0;
+  const head = snap.items.slice(0, n);
+  if (!snap.batch || !n || head.length < n || head.some(it => it.kind !== 'read')) return snap.items;
+  const reads = head.map(it => (it as Extract<QueueItem, { kind: 'read' }>).read);
+  return [{ kind: 'action', action: readsAction(reads), requestId: snap.batch.id }, ...snap.items.slice(n)];
 }
 
 // ——— Stato vecchio (revisione 89, M2) ————————————————————————————————————————————————————————————————
@@ -492,7 +514,7 @@ export function queueStore(disk: QueueDisk, tab: string, now: () => number = Dat
           if (!snap || now() - (snap.at ?? 0) < QUEUE_ORPHAN_MS) continue;
           found.push(snap); disk.removeItem(k);
         }
-        return found.sort((a, b) => (a.at ?? 0) - (b.at ?? 0)).flatMap(f => f.items);
+        return found.sort((a, b) => (a.at ?? 0) - (b.at ?? 0)).flatMap(sealBatch);
       } catch { return []; }
     },
     /** Ho letture in memoria ma la mia chiave non c'è più: l'ha presa un'altra scheda. */
@@ -512,8 +534,8 @@ export function queueStore(disk: QueueDisk, tab: string, now: () => number = Dat
         }
         if (!found.length) return;
         found.sort((a, b) => (a.key === mine ? -1 : b.key === mine ? 1 : (a.snap.at ?? 0) - (b.snap.at ?? 0)));
-        // Il pacchetto già partito vale solo per la prima coda: le altre si mandano con requestId nuovi.
-        const out: QueueSnapshot = { items: found.flatMap(f => f.snap.items), ...(found[0].snap.batch ? { batch: found[0].snap.batch } : {}) };
+        // Il pacchetto già partito della prima coda resta `batch`; quelli delle altre arrivano chiusi (sealBatch).
+        const out: QueueSnapshot = { items: found.flatMap((f, i) => i ? sealBatch(f.snap) : f.snap.items), ...(found[0].snap.batch ? { batch: found[0].snap.batch } : {}) };
         disk.setItem(mine, JSON.stringify({ ...out, at: now() }));
         for (const f of found) if (f.key !== mine) disk.removeItem(f.key);
         return out;

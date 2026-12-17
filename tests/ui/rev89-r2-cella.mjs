@@ -77,13 +77,22 @@ try {
     assert.equal(srv.posts.length - before, 1, 'un solo POST in 3 s');
     assert.equal(await page.getByTestId('cella-ferma-testo').innerText(), 'Pagina non aggiornata: ricarica');
     assert.equal(await coda(page), 'Da mandare: 1', 'niente tolto');
+    assert.equal(await page.getByTestId('cella-ferma-non-salvate').innerText(), 'L’ultima lettura non è ancora salvata', 'sotto l’avviso si sa che la scheda verde non è salvata');
     await page.screenshot({ path: `${out}/r2-pagina-vecchia.png` });
     assert.ok(await page.getByRole('button', { name: 'Ricarica' }).isVisible() && (await page.getByRole('button', { name: 'Ricarica' }).boundingBox()).y < 768, 'il tasto Ricarica si vede senza scorrere');
     log('409 page-outdated: un POST solo, scritta grande, la lettura resta in coda');
     srv.mode = 'ok';
+    // Ogni scritta della coda, dalla prima: con la coda salvata la pagina non deve mai dire «Tutto mandato» prima di averla
+    // caricata (correzione r2: prima lo diceva per un attimo e la prova a volte finiva troppo presto).
+    await page.addInitScript(() => {
+      const seen = (window.__coda = []);
+      new MutationObserver(() => { const t = document.querySelector('[data-testid="cella-coda"]')?.textContent?.trim(); if (t && seen.at(-1) !== t) seen.push(t); }).observe(document, { subtree: true, childList: true, characterData: true });
+    });
     await page.getByRole('button', { name: 'Ricarica' }).tap();
     await page.getByRole('button', { name: 'Tocca per iniziare' }).waitFor({ timeout: 60_000 });
     await page.getByTestId('cella-coda').filter({ hasText: 'Tutto mandato' }).waitFor({ timeout: 10_000 });
+    const texts = await page.evaluate(() => window.__coda);
+    assert.equal(texts[0], 'Da mandare: 1', `prima scritta dopo la ricarica: ${texts.join(' → ')}`);
     const sent = srv.posts.slice(before);
     assert.equal(sent.length, 2); assert.equal(sent[0].id, sent[1].id, 'stesso requestId dopo la ricarica');
     log('dopo la ricarica la coda riparte e si svuota, stesso requestId');
