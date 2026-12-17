@@ -419,7 +419,12 @@ test('caso 23 (j): ordine già pronto con L2 bloccato dopo = «Annulla pronto e 
   const o = ordine(g, [[g.L1, 54]]);
   cella(g, [orderSheetCode(o), A]);
   g.s = act(g.s, { type: 'order.prepare', orderId: o.id } as Action);
-  g.s = act(g.s, { type: 'lot.block', lotId: g.L1, blocked: 1 } as Action);
+  // Revisione PR #89 (M4): il FERMO vale per il lotto bloccato per intero; 1 cartone bloccato su 54 è l'avviso giallo.
+  const part = act(g.s, { type: 'lot.block', lotId: g.L1, blocked: 1 } as Action);
+  assert.equal(palletIssues(part, TODAY).filter(i => i.code === A && i.kind === 'fermo').length, 0);
+  assert.ok(palletIssues(part, TODAY).some(i => /1 cartone bloccato del lotto/.test(i.text)));
+  // Lotto bloccato per intero con l'ordine già pronto (il gestionale lo rifiuta con lot.block: qui si scrive nello stato di prova).
+  g.s = structuredClone(g.s); const lot = g.s.lots.find(l => l.id === g.L1)!; lot.blocked = lot.quantity;
   const fermo = palletIssues(g.s, TODAY).find(i => i.code === A && i.kind === 'fermo');
   assert.ok(fermo); assert.match(fermo.remedy ?? '', /Annulla pronto e blocca/);
 });

@@ -10,7 +10,7 @@
  *   il lotto scende solo alla partenza con il documento (order.dispatch, come oggi);
  * - nessun documento nasce qui; la conferma del carico resta quella di oggi, solo precompilata (vince la carta).
  */
-import { activeOrder, openOrderLines, productionLotDay, type Lot, type Order, type State } from './domain.ts';
+import { activeOrder, openOrderLines, productionLotDay, todayRome, type Lot, type Order, type State } from './domain.ts';
 import { palletRule } from './pallet-plan.ts';
 import { classifyScan, SEARCH_WHY } from './pallets-places.ts';
 import { normalizeRead, PALLET_CODE, PAPER_GONE, touchRead, type CellPallet, type PalletAction, type PalletOutcome, type PalletRead } from './pallets.ts';
@@ -19,6 +19,7 @@ import { PEDANE, shortCode } from './pedane-parole.ts';
 import { dayLoads, orderLoadDay } from './day-loads.ts';
 import { truckAcross, truckMovedAfterLoad, truckPlan, truckWhere, type TruckAcross } from './truck-plan.ts';
 import { lotCartonsToUnits, lotUnitsToCartons } from './pallets-units.ts';
+import { lotBlock, partBlockedWarn } from './pallets-move.ts';
 
 /** Una riga ancora da caricare con la pedana proposta. */
 export type GuideRow = { productId: string; lotId?: string; cartons: number; pallet?: string; place?: string };
@@ -77,7 +78,7 @@ const find = (state: State, code: string) => state.pallets?.find(p => p.c === co
 const lotOf = (state: State, id: string): Lot | undefined => state.lots.find(l => l.id === id);
 const lotName = (state: State, id: string) => lotOf(state, id)?.code ?? id.slice(0, 8);
 const days = (a: string, b: string) => Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 86_400_000);
-const clockDay = () => new Date().toISOString().slice(0, 10);
+const clockDay = () => todayRome();
 
 function orderOf(state: State, id: string): Order | undefined {
   const o = state.orders.find(x => x.id === id);
@@ -99,7 +100,8 @@ function residualLow(state: State, order: Order, lotId: string, today: string): 
   const pct = lot ? residualPercent(lot, today) : undefined;
   return pct !== undefined && pct < min;
 }
-const blocked = (state: State, lotId: string) => (lotOf(state, lotId)?.blocked ?? 0) > 0;
+// Revisione PR #89 (M4): FERMO solo per il lotto bloccato per intero; in parte = avviso giallo (partBlockedWarn).
+const blocked = (state: State, lotId: string) => lotBlock(state, lotId) === 'tutto';
 
 /** Cartoni già sulle pedane in uscita di quest'ordine, per lotto. */
 export function loadedByLot(state: State, orderId: string): Map<string, number> {
@@ -129,8 +131,11 @@ export function orderName(state: State, orderId: string): string {
 export function stillToLoad(state: State, order: Order): Map<string, number> {
   const loaded = loadedByLot(state, order.id);
   const out = new Map<string, number>();
-  for (const l of openOrderLines(order)) {
-    const open = lotUnitsToCartons(state, l.lotId, Math.max(0, l.quantity - l.shipped), 'up');
+  // Revisione PR #89 (A1, variante): con il pronto il carico si ferma ai cartoni del pronto, senza pronto al residuo.
+  const ready = order.status === 'prepared' && order.prepared ? order.prepared.lines.filter(l => l.quantity > 0).map(l => ({ lotId: l.lotId, open: l.quantity })) : undefined;
+  const lines = ready ?? openOrderLines(order).map(l => ({ lotId: l.lotId, open: Math.max(0, l.quantity - l.shipped) }));
+  for (const l of lines) {
+    const open = lotUnitsToCartons(state, l.lotId, l.open, 'up');
     const have = loaded.get(l.lotId) ?? 0;
     const used = Math.min(open, have);
     loaded.set(l.lotId, have - used);
@@ -341,10 +346,11 @@ export function planLoad(state: State, sheetCode: string, from: string, to?: str
     if (wholeLoad(state, orderId, p, w)) {
       const action: LoadAction = { type: 'pallet.load', o: orderId, code: p.c };
       const after = simulate(state, action, today);
-      const card: Card = { kind: 'pedana', title: PEDANE.load, code: p.c, n: total(p), ...(p.l ? { place: p.l } : {}) };
+      const warn = partBlockedWarn(state, p.r);
+      const card: Card = { kind: 'pedana', title: PEDANE.load, code: p.c, n: total(p), ...(p.l ? { place: p.l } : {}), ...(warn ? { warn } : {}) };
       // G16 / caso 31: la pedana giusta ha meno cartoni di quelli che servono (solo pedane di un lotto).
       const short = p.r.filter(([, k]) => k > 0).length === 1 && w.have < w.need ? CARICO.otherFrom(w.need - w.have) : undefined;
-      return { card, action: asAction(action), bip: 1, dopo: afterLoad(after, orderId, p.c, today), ...(short ? { ask: short } : {}), reads: [] };
+      return { card, action: asAction(action), bip: warn ? 2 : 1, dopo: afterLoad(after, orderId, p.c, today), ...(short ? { ask: short } : {}), reads: [] };
     }
     const n = Math.min(w.need, w.have);
     return { card: { kind: 'pedana', title: String(n), code: p.c, n, ...(p.l ? { place: p.l } : {}) }, bip: 1, dopo: CARICO.readNew, ask: CARICO.readNew, reads: [] };
@@ -415,9 +421,10 @@ function loadRules(state: State, a: LoadAction, today: string): Rules {
 export function applyLoad(state: State, action: LoadAction, now: string): { detail: string; read?: PalletRead } | { error: string } {
   let read: PalletRead | undefined;
   if (action.read !== undefined) { const r = normalizeRead(action.read); if (typeof r === 'string') return { error: PEDANE.errRead }; read = r; }
-  const done = loadRules(state, action, now.slice(0, 10));
+  const day = todayRome(now);
+  const done = loadRules(state, action, day);
   if ('error' in done) return done;
-  done.apply(now.slice(0, 10));
+  done.apply(day);
   if (read) touchRead(state, read);
   return { detail: done.detail, ...(read ? { read } : {}) };
 }
@@ -444,39 +451,135 @@ export function palletsBackToCell(state: State, orderId: string, day: string): n
 export { PAPER_GONE };
 
 /**
- * Partenza con il documento: le pedane in uscita dell'ordine sono partite (caso 25). Il lotto scende in order.dispatch,
- * non qui. Correzione 2 (difetti 4 e 11): i cartoni partiti (`sent`, in unità di magazzino) che non erano su pedane in
- * uscita sono stati caricati solo a carta: si tolgono dalle pedane in cella dello stesso lotto, prima le più vuote (i
- * resti), poi per posto. Una pedana rimasta senza cartoni è partita (x) con le righe con cui è partita, così dopo 7 giorni va in archivio e non resta
- * «in cella» per sempre. Cambia solo le pedane, mai Lot.quantity.
+ * Partenza con il documento (caso 25; revisione PR #89, A1). Senza `sent` (chiamate di prima): tutte le pedane in uscita
+ * dell'ordine partono. Con `sent` (righe del documento, in unità di magazzino) partono solo le pedane in uscita che i
+ * cartoni del documento coprono, lotto per lotto: per ogni lotto S = cartoni partiti (per eccesso); le pedane in uscita
+ * dell'ordine, dalla più piena (a pari, per codice), partono (x, con e = numero dell'uscita) se ogni loro riga sta in
+ * quello che resta di S del suo lotto. Quello che resta di S si toglie da una pedana in uscita non coperta (resta in
+ * uscita, con una nota «conta»); se non c'è, vale la regola a carta: i cartoni si tolgono dalle pedane in cella dello
+ * stesso lotto, prima le più vuote, poi per posto; una pedana rimasta senza cartoni è partita a carta (PAPER_GONE) con le
+ * righe con cui è partita. Le note (`notes`) vanno nello storico; la pedana rimasta in uscita torna anche in «Pedane da
+ * sistemare» (palletIssues). Un'uscita intera dà lo stesso risultato di prima (prova a seme fisso in
+ * tests/rev89-r1-uscita.test.ts). Cambia solo le pedane, mai Lot.quantity.
  */
-export function palletsDispatched(state: State, orderId: string, day: string, sent: { lotId: string; quantity: number }[] = []): number {
+export function palletsDispatched(state: State, orderId: string, day: string, sent?: { lotId: string; quantity: number }[], exitN?: number, notes: string[] = []): number {
   let n = 0;
-  const onTruck = new Map<string, number>();
-  for (const p of state.pallets ?? []) if (p.s === 'k' && p.o === orderId) {
-    for (const [id, k] of p.r) onTruck.set(id, (onTruck.get(id) ?? 0) + k);
-    p.s = 'x'; p.d = day; delete p.ok; n++;
+  const go = (p: CellPallet) => { p.s = 'x'; p.d = day; delete p.ok; if (exitN !== undefined) p.e = exitN; n++; };
+  const mine = (state.pallets ?? []).filter(p => p.s === 'k' && p.o === orderId);
+  if (sent === undefined) { for (const p of mine) go(p); return n; }
+  const left = new Map<string, number>();
+  for (const q of sent) if (q.quantity > 0) left.set(q.lotId, (left.get(q.lotId) ?? 0) + q.quantity);
+  for (const [lotId, units] of left) left.set(lotId, lotUnitsToCartons(state, lotId, units, 'up'));
+  const sorted = [...mine].sort((a, b) => total(b) - total(a) || a.c.localeCompare(b.c));
+  for (const p of sorted) {
+    if (!p.r.every(([id, k]) => k <= (left.get(id) ?? 0))) continue;
+    for (const [id, k] of p.r) left.set(id, (left.get(id) ?? 0) - k);
+    go(p);
   }
+  const stayed = sorted.filter(p => p.s === 'k');
+  const what = exitN !== undefined ? `l’uscita ${exitN}` : 'l’uscita';
   // Le righe di prima: una pedana partita a carta tiene i cartoni con cui è partita (richiamo del lotto, caso 32).
   const orig = new Map((state.pallets ?? []).map(p => [p.c, p.r.map(([id, k]) => [id, k] as [string, number])]));
-  const byLot = new Map<string, number>();
-  for (const q of sent) if (q.quantity > 0) byLot.set(q.lotId, (byLot.get(q.lotId) ?? 0) + q.quantity);
-  for (const [lotId, units] of byLot) {
-    let left = lotUnitsToCartons(state, lotId, units, 'up') - (onTruck.get(lotId) ?? 0);
-    if (left <= 0) continue;
+  for (const [lotId, s] of left) {
+    let rest = s;
+    if (rest <= 0) continue;
+    // Prima dalle pedane in uscita dell'ordine che non sono partite intere: restano in uscita, da contare.
+    for (const p of stayed) {
+      if (rest <= 0) break;
+      const row = p.r.find(([id]) => id === lotId);
+      if (!row || row[1] <= 0) continue;
+      const take = Math.min(row[1], rest);
+      row[1] -= take; rest -= take;
+      p.r = p.r.filter(([, k]) => k > 0); p.d = day;
+      notes.push(PEDANE.leftFrom(take, p.c));
+      if (!p.r.length) { p.r = orig.get(p.c) ?? []; go(p); }
+    }
+    if (rest <= 0) continue;
     const have = (p: CellPallet) => p.r.find(([id]) => id === lotId)?.[1] ?? 0;
     const list = (state.pallets ?? []).filter(p => (p.s === 'c' || p.s === 'n') && have(p) > 0)
       .sort((a, b) => have(a) - have(b) || (a.l ?? '').localeCompare(b.l ?? '') || a.c.localeCompare(b.c));
     for (const p of list) {
-      if (left <= 0) break;
+      if (rest <= 0) break;
       const row = p.r.find(([id]) => id === lotId)!;
-      const take = Math.min(row[1], left);
-      row[1] -= take; left -= take;
+      const take = Math.min(row[1], rest);
+      row[1] -= take; rest -= take;
       p.r = p.r.filter(([, k]) => k > 0);
-      if (!p.r.length) { p.r = orig.get(p.c) ?? []; p.s = 'x'; p.d = day; p.o = orderId; p.why = PAPER_GONE; delete p.ok; n++; }
+      if (!p.r.length) { p.r = orig.get(p.c) ?? []; go(p); p.o = orderId; p.why = PAPER_GONE; }
     }
   }
+  for (const p of stayed) if (p.s === 'k') notes.push(PEDANE.notLeftWith(p.c, what));
   return n;
+}
+
+const codesOf = (list: CellPallet[]) => list.map(p => shortCode(p.c)).join(', ');
+const dmyOf = (day: string) => `${day.slice(8, 10)}/${day.slice(5, 7)}/${day.slice(0, 4)}`;
+
+/**
+ * «Parte più tardi» / «Non parte più» dell'uscita n (righe 17-19 di A1, revisione PR #89). Con «never» le pedane partite
+ * con quell'uscita (e = n) tornano in cella: al loro posto (c) se l'hanno, altrimenti senza posto (n); il lotto stornato è
+ * bloccato dal dominio, quindi FERMO/BLOCCATI o avviso giallo come M4. Con «later» niente cambia, solo l'avviso. Le pedane
+ * partite prima dell'aggiornamento (senza e) non si toccano: avviso con il giorno. Restituisce le note per lo storico.
+ * Prove: tests/rev89-r1-storno.test.ts.
+ */
+export function palletsNotLeft(state: State, orderId: string, n: number, mode: 'later' | 'never', day: string): string[] {
+  const notes: string[] = [];
+  const gone = (state.pallets ?? []).filter(p => p.s === 'x' && p.o === orderId);
+  // I giorni delle pedane di prima si leggono prima di togliere `e` a quelle che tornano in cella.
+  const oldDays = [...new Set(gone.filter(x => x.e === undefined && x.d).map(x => x.d!))].sort();
+  for (const p of gone.filter(x => x.e === n)) {
+    if (mode === 'later') { notes.push(PEDANE.stillGone(p.c, n)); continue; }
+    p.s = p.l ? 'c' : 'n'; delete p.o; delete p.e; delete p.why; p.d = day;
+    notes.push(PEDANE.backFromExit(p.c, p.l));
+  }
+  for (const d of oldDays) notes.push(PEDANE.checkGoneDay(dmyOf(d)));
+  return notes;
+}
+
+/**
+ * «Lotto partito diverso» (riga 20 di A1): sulle pedane partite con l'uscita n i cartoni del lotto vecchio passano al lotto
+ * nuovo, dall'ultima pedana (per codice) all'indietro, come swapInPallets. Se il lotto nuovo è anche su pedane vive, la
+ * giacenza scesa non si toglie da sola: avviso «conta». Prove: tests/rev89-r1-storno.test.ts.
+ */
+export function palletsLotFixed(state: State, orderId: string, n: number, fromLotId: string, toLotId: string, units: number): string[] {
+  const notes: string[] = [];
+  const all = state.pallets ?? [];
+  const gone = all.filter(p => p.s === 'x' && p.o === orderId && p.e === n).sort((a, b) => a.c.localeCompare(b.c));
+  const lot = (id: string) => state.lots.find(l => l.id === id)?.code ?? id.slice(0, 8);
+  let left = lotUnitsToCartons(state, fromLotId, units, 'up'); let moved = 0; const touched: CellPallet[] = [];
+  for (let i = gone.length - 1; i >= 0 && left > 0; i--) {
+    const rows = gone[i].r;
+    const at = rows.findIndex(([id]) => id === fromLotId);
+    if (at < 0) continue;
+    const take = Math.min(left, rows[at][1]);
+    left -= take; moved += take; rows[at][1] -= take;
+    const target = rows.find(([id]) => id === toLotId);
+    if (target) target[1] += take; else if (rows[at][1] === 0) rows[at] = [toLotId, take]; else rows.splice(at + 1, 0, [toLotId, take]);
+    gone[i].r = rows.filter(([, k]) => k > 0); touched.unshift(gone[i]);
+  }
+  if (moved) notes.push(PEDANE.lotSwapped(moved, lot(fromLotId), lot(toLotId), codesOf(touched)));
+  if (!gone.length) for (const d of [...new Set(all.filter(p => p.s === 'x' && p.o === orderId && p.e === undefined && p.d).map(p => p.d!))].sort()) notes.push(PEDANE.checkGoneDay(dmyOf(d)));
+  const alive = all.filter(p => (p.s === 'c' || p.s === 'n' || p.s === 'k') && p.r.some(([id, k]) => id === toLotId && k > 0));
+  if (alive.length) notes.push(PEDANE.lotAlsoInCell(lot(toLotId), codesOf(alive)));
+  return notes;
+}
+
+/**
+ * Lotto trasferito in un'altra area (M3): se il lotto vecchio resta a zero, le righe delle pedane vive passano al lotto
+ * nuovo; se resta qualcosa, le pedane non cambiano e c'è l'avviso «conta». Prove: tests/rev89-r1-storno.test.ts.
+ */
+export function palletsLotMoved(state: State, fromLotId: string, toLotId: string, whole: boolean): string[] {
+  const alive = (state.pallets ?? []).filter(p => (p.s === 'c' || p.s === 'n' || p.s === 'k') && p.r.some(([id, k]) => id === fromLotId && k > 0));
+  if (!alive.length) return [];
+  if (!whole) return [PEDANE.lotPartMoved(state.lots.find(l => l.id === fromLotId)?.code ?? fromLotId.slice(0, 8), codesOf(alive))];
+  for (const p of alive) {
+    const k = p.r.filter(([id]) => id === fromLotId).reduce((t, [, x]) => t + x, 0);
+    const at = p.r.findIndex(([id]) => id === fromLotId);
+    const rest = p.r.filter(([id]) => id !== fromLotId);
+    const target = rest.find(([id]) => id === toLotId);
+    if (target) target[1] += k; else rest.splice(at, 0, [toLotId, k]);
+    p.r = rest;
+  }
+  return [PEDANE.lotMoved(codesOf(alive))];
 }
 
 /** Conferma del carico precompilata: cartoni per lotto sulle pedane in uscita dell'ordine (vince la carta: si cambiano a mano). */

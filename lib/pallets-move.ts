@@ -15,11 +15,12 @@
  * Le funzioni apply* sono le regole del server (stesso schema di applyPlace di P4): ritornano il testo dello storico o un
  * errore, e quando sbagliano non cambiano niente. L'aggancio nel blocco // PEDANE di lib/domain.ts non è un file di P5.
  */
-import type { Lot, State } from './domain.ts';
+import { todayRome, type Lot, type State } from './domain.ts';
 import { palletRule } from './pallet-plan.ts';
 import { checkPalletShape, normalizeRead, PALLET_CODE, touchRead, type CellPallet, type PalletAction, type PalletRead } from './pallets.ts';
 import type { Card, Step } from './pallets-read.ts';
 import { PEDANE, shortCode } from './pedane-parole.ts';
+import { lotUnitsToCartons } from './pallets-units.ts';
 
 const cartoni = (n: number) => `${n} ${n === 1 ? 'cartone' : 'cartoni'}`;
 /** Fine del segno «Non so» (caso 30): `why` = «N cartoni in più: lotto da controllare». */
@@ -101,7 +102,26 @@ const total = (p: Pick<CellPallet, 'r'>) => p.r.reduce((s, [, n]) => s + n, 0);
 const lotOf = (state: State, id: string): Lot | undefined => state.lots.find(l => l.id === id);
 /** Codice del lotto a video (il codice vero, mai l'identificativo interno se il lotto c'è). */
 export const lotLabel = (state: State, id: string) => lotOf(state, id)?.code ?? id.slice(0, 8);
-const isBlocked = (state: State, id: string) => (lotOf(state, id)?.blocked ?? 0) > 0;
+/**
+ * Revisione PR #89 (M4, decisione del 17/12 notte, da confermare con Teo): un solo posto per la regola del blocco.
+ * 'parziale' = 0 < blocked < quantity (avviso giallo, 2 bip, nessun FERMO); 'tutto' = blocked >= quantity (FERMO rosso).
+ */
+export function lotBlock(state: Pick<State, 'lots'>, lotId: string): 'no' | 'parziale' | 'tutto' {
+  const lot = state.lots.find(l => l.id === lotId);
+  const b = lot?.blocked ?? 0;
+  if (!(b > 0)) return 'no';
+  return b >= (lot?.quantity ?? 0) ? 'tutto' : 'parziale';
+}
+/** Cartoni bloccati del lotto, per eccesso (6 unità con 12 per cartone = 1 cartone). */
+export function blockedCartons(state: Pick<State, 'lots' | 'products'>, lotId: string): number {
+  return lotUnitsToCartons(state, lotId, state.lots.find(l => l.id === lotId)?.blocked ?? 0, 'up');
+}
+/** Avviso giallo della pedana: il primo lotto bloccato in parte fra le sue righe, oppure undefined. */
+export function partBlockedWarn(state: State, rows: [string, number][]): string | undefined {
+  const row = rows.find(([id, n]) => n > 0 && lotBlock(state, id) === 'parziale');
+  return row ? PEDANE.partBlocked(blockedCartons(state, row[0])) : undefined;
+}
+const isBlocked = (state: State, id: string) => lotBlock(state, id) === 'tutto';
 const productsOf = (state: State, rows: [string, number][]) => new Set(rows.map(([id]) => lotOf(state, id)?.productId ?? `?${id}`));
 const find = (state: State, code: string) => state.pallets?.find(p => p.c === code);
 /**
@@ -192,7 +212,7 @@ function rules(state: State, fromCode: string, toCode: string, cartons?: number,
   if (movesBlocked && !toNew) return { ok: false, bip: 3, why: fermoSrc! };
   if (!toNew && blockedRows(state, dst).length) return { ok: false, bip: 3, why: SPOSTA.fermoOnto(dst.c) };
   const rows = moveRows(src.r, dst.r, n, lot);
-  const warn = mixedWarning(state, rows.to);
+  const warn = partBlockedWarn(state, moving.map(id => [id, 1] as [string, number])) ?? mixedWarning(state, rows.to);
   return { ok: true, n, ...(lot !== undefined ? { lot } : {}), ...(movesBlocked && fermoSrc ? { fermo: fermoSrc } : {}), ...(warn ? { warn } : {}),
     rest: have - n, after: total({ r: rows.to }), closes: rows.from.length === 0 };
 }
@@ -219,7 +239,8 @@ export function planMove(state: State, fromRead: string, toRead: string, cartons
   const src = find(state, from)!; const dst = find(state, to)!;
   const action: MoveAction = { type: 'pallet.move', from, to, n: plan.n, ...(plan.lot !== undefined ? { lot: plan.lot } : {}) };
   const card: MoveCard = { kind: plan.fermo ? 'fermo' : 'pedana', title: plan.fermo ?? String(plan.n), code: to, n: plan.n, ...(dst.l ? { place: dst.l } : {}), ...(plan.fermo ? { why: plan.fermo } : {}), ...(plan.warn ? { warn: plan.warn } : {}) };
-  return { card, action: asAction(action), bip: plan.fermo ? 3 : 1, dopo: afterText(src, dst, plan), ask: plan.warn ?? SPOSTA.toConfirm, reads: [] };
+  const partWarn = !plan.fermo && plan.lot !== undefined ? partBlockedWarn(state, [[plan.lot, 1]]) : !plan.fermo ? partBlockedWarn(state, src.r) : undefined;
+  return { card, action: asAction(action), bip: plan.fermo ? 3 : partWarn ? 2 : 1, dopo: afterText(src, dst, plan), ask: plan.warn ?? SPOSTA.toConfirm, reads: [] };
 }
 
 type Done = { detail: string; read?: PalletRead } | { error: string };
@@ -240,7 +261,7 @@ export function applyMove(state: State, action: MoveAction, now: string): Done {
   const plan = rules(state, action.from, action.to, action.n, action.lot);
   if (!plan.ok) return { error: plan.why };
   const src = find(state, action.from)!; const dst = find(state, action.to)!;
-  const day = now.slice(0, 10);
+  const day = todayRome(now);
   const rows = moveRows(src.r, dst.r, plan.n, plan.lot);
   const wasNew = dst.s === 'b';
   src.r = rows.from; dst.r = rows.to; src.d = day; dst.d = day;
@@ -315,7 +336,7 @@ export function applyFix(state: State, action: FixAction, now: string): Done {
     note = mixedWarning(state, p.r) ?? SPOSTA.write(action.n, p.c);
   }
   if (wasUnknown && counted && p.s !== 'z') { delete p.ok; delete p.why; }
-  p.d = now.slice(0, 10);
+  p.d = todayRome(now);
   if (read) touchRead(state, { ...read, code: p.c });
   return { detail: `${SPOSTA.fixed(p.c, before, action.n)}. ${note}.`, ...(read ? { read } : {}) };
 }
@@ -349,7 +370,17 @@ export function applyConfirm(state: State, action: ConfirmAction): Done {
   return { detail: SPOSTA.confirmed(p.c, total(p)) + '.' };
 }
 
-const strip = (p: CellPallet) => { const { u: _u, ...rest } = p; return JSON.stringify(rest); };
+// u (ultima lettura) e t (ora del server del gesto) non sono il gesto: l'iPad non li conosce.
+const strip = (p: CellPallet) => { const { u: _u, t: _t, ...rest } = p; return JSON.stringify(rest); };
+
+/** Pedane prima di un gesto (revisione PR #89): servono a stampGesture per sapere quali ha cambiato. */
+export function palletSnap(state: Pick<State, 'pallets'>): Map<string, string> {
+  return new Map((state.pallets ?? []).map(p => [p.c, strip(p)]));
+}
+/** Ora del server (t) sulle pedane cambiate dal gesto: «Annulla l'ultima» misura i 2 minuti da qui (applyUndo). */
+export function stampGesture(state: Pick<State, 'pallets'>, before: Map<string, string>, now: string): void {
+  for (const p of state.pallets ?? []) if (before.get(p.c) !== strip(p)) p.t = now;
+}
 
 /** Prepara «Annulla l'ultima» sull'iPad: le pedane come erano prima (`prev`) e come sono dopo il gesto (`cur`). */
 export function undoAction(prev: CellPallet[], cur: CellPallet[], at: string): PalletAction {
@@ -381,7 +412,7 @@ function isMoveOf(state: State, prev: CellPallet[], cur: CellPallet[], now: stri
     const trial = { ...state, palletCfg: state.palletCfg ? { ...state.palletCfg } : undefined,
       pallets: (state.pallets ?? []).map(p => p.c === src.c ? structuredClone(src) : p.c === dst.c ? structuredClone(dst) : p) } as State;
     if ('error' in applyMove(trial, { type: 'pallet.move', from: src.c, to: dst.c, n, ...(lot !== undefined ? { lot } : {}) }, now)) continue;
-    const same = (a: CellPallet, b: CellPallet) => { const { d: _d, ok: _o, u: _u, ...x } = a; const { d: _e, ok: _p, u: _v, ...y } = b; return JSON.stringify(x, Object.keys(x).sort()) === JSON.stringify(y, Object.keys(y).sort()); };
+    const same = (a: CellPallet, b: CellPallet) => { const { d: _d, ok: _o, u: _u, t: _t, ...x } = a; const { d: _e, ok: _p, u: _v, t: _w, ...y } = b; return JSON.stringify(x, Object.keys(x).sort()) === JSON.stringify(y, Object.keys(y).sort()); };
     if (cur.every(c => same(trial.pallets!.find(p => p.c === c.c)!, c))) return true;
   }
   return false;
@@ -395,7 +426,11 @@ function isMoveOf(state: State, prev: CellPallet[], cur: CellPallet[], now: stri
  */
 export function applyUndo(state: State, action: UndoAction, now: string): Done {
   if (typeof action.at !== 'string' || Number.isNaN(Date.parse(action.at)) || !Array.isArray(action.prev) || !Array.isArray(action.cur)) return { error: PEDANE.errRead };
-  const age = Date.parse(now) - Date.parse(action.at);
+  // Revisione PR #89: l'età del gesto si misura dall'ora del server scritta sulle pedane (t); action.at (ora dell'iPad)
+  // vale solo per le pedane di prima, senza t.
+  const stamps = action.cur.map(c => find(state, c.c)?.t).filter((t): t is string => typeof t === 'string' && !Number.isNaN(Date.parse(t)));
+  const from = stamps.length ? Math.max(...stamps.map(t => Date.parse(t))) : Date.parse(action.at);
+  const age = Date.parse(now) - from;
   if (age > UNDO_LIMIT_MS || age < -5_000) return { error: SPOSTA.undoLate };
   if (!action.prev.length || action.prev.length > 50 || action.prev.length !== action.cur.length) return { error: PEDANE.errRead };
   if (checkPalletShape({ pallets: action.prev }) || checkPalletShape({ pallets: action.cur })) return { error: PEDANE.errRead };
@@ -412,6 +447,8 @@ export function applyUndo(state: State, action: UndoAction, now: string): Done {
     const u = state.pallets![i].u;
     const back: CellPallet = structuredClone(prev);
     if (u && (!back.u || back.u < u)) back.u = u;
+    // L'ora del gesto annullato resta quella del server (mai quella mandata dall'iPad): un secondo «Annulla» misura da lì.
+    const t = state.pallets![i].t; if (t) back.t = t; else delete back.t;
     if (prev.s === 'b' && state.pallets![i].s !== 'b' && state.palletCfg) state.palletCfg.blank += 1;
     state.pallets![i] = back;
   }
@@ -432,7 +469,7 @@ export function applyOffice(state: State, action: OfficeAction, now: string): Do
   if (typeof action.code !== 'string' || !PALLET_CODE.test(action.code)) return { error: PEDANE.errCode };
   const p = find(state, action.code);
   if (!p) return { error: PEDANE.errPallet };
-  const day = now.slice(0, 10);
+  const day = todayRome(now);
   if (action.type === 'pallet.close') {
     const why = typeof action.why === 'string' ? action.why.replace(/\s+/g, ' ').trim().slice(0, WHY_MAX) : '';
     if (why.length < 3) return { error: SPOSTA.closeWhy };

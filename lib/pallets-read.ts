@@ -11,11 +11,11 @@
  * Ogni scansione (giusta, sbagliata, a metà gesto) entra subito nella coda come pallet.read; la scansione che chiude un
  * gesto viaggia dentro l'azione (stesso salvataggio); un gesto chiuso da OK è un salvataggio subito dopo.
  */
-import type { State } from './domain.ts';
+import { todayRome, type State } from './domain.ts';
 import { PALLET_READS_MAX, type CellPallet, type PalletAction, type PalletOutcome, type PalletRead } from './pallets.ts';
 import { classifyScan, type PlaceAction, type Scan } from './pallets-places.ts';
 import { checkLoad, guide, orderName, planLoad, type Guide, type Verdict } from './pallets-load.ts';
-import { blockedRows, palletFermo, planMove } from './pallets-move.ts';
+import { blockedRows, palletFermo, partBlockedWarn, planMove } from './pallets-move.ts';
 import { CELLA, PEDANE } from './pedane-parole.ts';
 
 /** Scheda da mostrare sull'iPad. kind: vuota = in attesa; pedana = scheda della pedana; vai = «Vai al posto …»; fermo; fine. */
@@ -68,7 +68,7 @@ export function nextStep(state: State, reads: PalletRead[], ctx: ReadCtx): Step 
   const plan: Planners = { move: planMove, load: planLoad, guide, check: checkLoad, ...ctx.plan };
   const last = reads[reads.length - 1];
   const order = ctx.orderId;
-  const today = ctx.now.slice(0, 10);
+  const today = todayRome(ctx.now);
   const proposal = () => goCard(order ? plan.guide(state, order, today) : undefined);
   const waiting = order ? proposal().dopo : CELLA.readPalletOrSheet;
   const keep = order ? { order } : {};
@@ -122,7 +122,9 @@ export function nextStep(state: State, reads: PalletRead[], ctx: ReadCtx): Step 
     }
     const fermo = fermoAlone(state, p, last, scan, keep);
     if (fermo) return fermo;
-    // Pedana letta da sola: la sua scheda subito.
+    // Pedana letta da sola: la sua scheda subito. Lotto bloccato in parte (revisione PR #89, M4): avviso giallo, 2 bip.
+    const warn = partBlockedWarn(state, p.r);
+    if (warn) return { card: { ...palletCard(p), warn }, bip: 2, dopo: CELLA.readWhere, ask: CELLA.orOk, reads: [{ ...last, code: p.c }], read: withRead(last, scan, 2, { why: warn }), ...keep };
     return { card: palletCard(p), bip: 1, dopo: CELLA.readWhere, ask: CELLA.orOk, reads: [{ ...last, code: p.c }], read: withRead(last, scan, 1, {}), ...keep };
   }
 

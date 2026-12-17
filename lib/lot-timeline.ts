@@ -153,7 +153,8 @@ export const TIMELINE_NOT_LEFT = NOT_LEFT_TEXT;
 
 /** Pedane che servono alla ricerca di un lotto e codice di ogni lotto che c'è sopra. Assente = interruttore spento. */
 /** unitsPerBox: unità di magazzino per cartone dell'articolo (correzione 2, difetto 8); assente = 1. */
-export type RecallPallets = { pallets: CellPallet[]; lotCodes: Record<string, string>; unitsPerBox?: number };
+/** perLot (revisione PR #89, M5): unità per cartone dell'articolo di ogni lotto, perché un codice di lotto può avere più articoli. */
+export type RecallPallets = { pallets: CellPallet[]; lotCodes: Record<string, string>; unitsPerBox?: number; perLot?: Record<string, number> };
 
 /** Stati delle pedane «vive» (ancora qui): senza posto, in cella, in uscita. */
 const LIVE: readonly PalletStatus[] = ['n', 'c', 'k'];
@@ -177,7 +178,9 @@ export function recallPalletData(state: PalletState & { lots: { id: string; code
   for (const p of pallets) for (const [lotId] of p.r) { const code = known.get(lotId) ?? codes[lotId]; if (code) lotCodes[lotId] = code; }
   const productId = state.lots.find(l => want.has(l.id))?.productId;
   const upb = state.products?.find(x => x.id === productId)?.unitsPerBox;
-  return { pallets: pallets.sort((a, b) => a.c.localeCompare(b.c)), lotCodes, ...(typeof upb === 'number' && upb > 1 ? { unitsPerBox: upb } : {}) };
+  const perLot: Record<string, number> = {};
+  for (const l of state.lots) if (want.has(l.id)) { const n = state.products?.find(x => x.id === l.productId)?.unitsPerBox; if (typeof n === 'number' && n > 1) perLot[l.id] = n; }
+  return { pallets: pallets.sort((a, b) => a.c.localeCompare(b.c)), lotCodes, ...(typeof upb === 'number' && upb > 1 ? { unitsPerBox: upb } : {}), ...(Object.keys(perLot).length ? { perLot } : {}) };
 }
 
 /** Lotti di cui il server deve leggere il codice dall'archivio: quelli sulle pedane che lo stato non conosce. */
@@ -242,7 +245,9 @@ export function lotPallets(item: Pick<RecallItem, 'ids' | 'lot' | 'received' | '
   const live = mine.filter(p => LIVE.includes(p.s)).map(rowOf);
   const onPallets = live.reduce((t, r) => t + r.cartons, 0);
   // Giacenza in cartoni interi come le pedane (correzione 2, difetto 8): balance.stock è in unità di magazzino.
-  const stock = data.unitsPerBox && data.unitsPerBox > 1 ? Math.floor(item.balance.stock / data.unitsPerBox) : item.balance.stock;
+  // M5: le unità per cartone dell'articolo di questo item (i suoi lotti), non del primo lotto del richiamo.
+  const upb = data.perLot ? (item.ids.map(id => data.perLot![id]).find(n => n !== undefined) ?? 1) : data.unitsPerBox;
+  const stock = upb && upb > 1 ? Math.floor(item.balance.stock / upb) : item.balance.stock;
   const tooMany = onPallets > stock;
   const ordersWithPallets = new Set(departedAll.map(p => p.o).filter(Boolean));
   const ordersWithLot = new Set(departed.map(p => p.orderId));
