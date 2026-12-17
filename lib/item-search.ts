@@ -12,10 +12,14 @@
  *   che non sceglie nessun articolo. Il lotto AAMMGG è di tutti i prodotti del giorno: con Invio il richiamo cerca in
  *   tutti gli articoli (anche quelli solo nell'archivio). Un codice articolo o un EAN esatti restano prima e scelgono
  *   l'articolo (revisione del reparto del 17/12/2026, tests/item-search-correzioni.test.ts).
+ * - Lotto della produzione (AAMMGG, data vera) che non è fra i lotti in giacenza, per esempio spedito tutto e quindi
+ *   nell'archivio: la voce «L 261130 · cerca in tutti gli articoli, anche nell'archivio» lo mette nel campo Lotto
+ *   (revisione del reparto del 17/12/2026, tests/item-search-correzioni.test.ts).
  * - Campo vuoto: tutti gli articoli in ordine di codice, nessun lotto. Con un testo: al massimo `limit` risultati
  *   (ITEM_SEARCH_LIMIT), e `more` dice quanti ne restano fuori.
  * Prove: tests/item-search.test.ts.
  */
+import { productionLotDay } from './domain.ts';
 
 export const ITEM_SEARCH_LIMIT = 50;
 
@@ -73,9 +77,14 @@ function lotKey(raw: string): string {
 
 const dmy = (d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d) ? `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}` : d;
 
+/** Testo della voce «tutti gli articoli del lotto»; count 0 = lotto non fra quelli in giacenza (forse nell'archivio). */
+export function lotAllText(count: number): string {
+  return count ? `tutti gli articoli del lotto (${count})` : 'cerca in tutti gli articoli, anche nell’archivio';
+}
+
 /** Testo della voce nell'elenco e nel campo: codice in testa, poi descrizione; per il lotto anche articolo e scadenza. */
 export function itemHitText(h: ItemHit): string {
-  if (h.kind === 'lotAll') return `L ${h.lotCode} · tutti gli articoli del lotto (${h.count})`;
+  if (h.kind === 'lotAll') return `L ${h.lotCode} · ${lotAllText(h.count)}`;
   if (h.kind === 'product') return `${h.product.code} · ${h.product.name}`;
   return `L ${h.lot.code} · ${h.product.code} · ${h.product.name}${h.lot.expiry ? ` · TMC ${dmy(h.lot.expiry)}` : ''}`;
 }
@@ -111,6 +120,8 @@ export function searchItems<P extends ProductLike, L extends LotLike>(
     }
     const exact = [...seen.values()].filter(h => h.rank === 0).sort((a, b) => byCode(a.product, b.product));
     if (exact.length) hits.push({ kind: 'lotAll', key: 'L:' + exact[0].lot.code, rank: 0, lotCode: exact[0].lot.code, count: exact.length });
+    // Lotto della produzione non più fra i lotti in giacenza (spedito tutto: è nell'archivio). La voce lo mette lo stesso nel campo Lotto.
+    else if (productionLotDay(lq)) hits.push({ kind: 'lotAll', key: 'L:' + lq, rank: 0, lotCode: lq, count: 0 });
     hits.push(...seen.values());
   }
   const order = { product: 0, lotAll: 1, lot: 2 } as const;

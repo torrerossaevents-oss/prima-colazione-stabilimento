@@ -5,7 +5,8 @@
  * - Si scrive codice, parte della descrizione, EAN o codice del lotto: il filtro è lib/item-search.ts (searchItems).
  * - Invio prende la voce evidenziata (la prima è la migliore): la pistola lettore, che scrive come una tastiera e poi
  *   manda Invio, sceglie subito l'articolo dell'EAN. Un lotto letto intero sceglie la voce «tutti gli articoli del
- *   lotto»: riempie il lotto e non sceglie nessun articolo (revisione del reparto del 17/12/2026). Con l'elenco chiuso e
+ *   lotto»: riempie il lotto e non sceglie nessun articolo (revisione del reparto del 17/12/2026); anche un lotto della
+ *   produzione non più in giacenza (spedito tutto, nell'archivio). Con l'elenco chiuso e
  *   una voce scelta, Invio passa al modulo (per esempio «Cerca»).
  * - Aprendo l'elenco con un articolo scelto, la voce evidenziata è quell'articolo: Invio non lo toglie passando per la
  *   voce vuota (comboStartIndex). Cancellando l'articolo (×, o scrivendo) il chiamante riceve cleared.
@@ -17,7 +18,7 @@
  */
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ChevronDown, X } from 'lucide-react';
-import { comboStartIndex, itemHitText, pickOfHit, searchItems, type ItemHit, type ItemPick } from '../lib/item-search';
+import { comboStartIndex, itemHitText, lotAllText, pickOfHit, searchItems, type ItemHit, type ItemPick } from '../lib/item-search';
 
 type ProductLike = { id: string; code: string; name: string; ean?: string };
 type LotLike = { id: string; productId: string; code: string; expiry: string };
@@ -106,7 +107,7 @@ export default function ItemCombo({ label, products, lots, value, onPick, onText
 }
 
 function OptionText({ hit }: { hit: ItemHit<ProductLike, LotLike> }) {
-  if (hit.kind === 'lotAll') return <span className="item-opt"><span className="item-opt-code">L {hit.lotCode}</span>{' '}<span>tutti gli articoli del lotto ({hit.count})</span></span>;
+  if (hit.kind === 'lotAll') return <span className="item-opt"><span className="item-opt-code">L {hit.lotCode}</span>{' '}<span>{lotAllText(hit.count)}</span></span>;
   if (hit.kind === 'product') return <span className="item-opt"><span className="item-opt-code">{hit.product.code}</span>{' '}<span>{hit.product.name}</span></span>;
   const rest = itemHitText(hit).split(' · ').slice(1).join(' · ');
   return <span className="item-opt"><span className="item-opt-code">L {hit.lot.code}</span>{' '}<span>{rest}</span></span>;

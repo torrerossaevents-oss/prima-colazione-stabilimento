@@ -150,3 +150,29 @@ test('campo Lotto dopo una scelta nel campo «Articolo»: tabella', () => {
   ];
   for (const [lot, fromPick, pick, want, why] of table) assert.deepEqual(lotAfterPick(lot, fromPick, pick), want, why);
 });
+
+test('lotto della produzione che non è più fra i lotti in giacenza (spedito tutto, in archivio): tabella entrata → cosa sceglie Invio', () => {
+  // Il lotto 261130 è un giorno vero ma non è fra i lotti caricati nella pagina (i lotti vuoti vanno in archivio).
+  const table: [string, ItemPick | undefined, string][] = [
+    // Cambiano: un testo con la forma del lotto (AAMMGG, data vera) riempie il campo Lotto, cercando in tutti gli articoli.
+    ['261130', { productId: '', lotCode: '261130' }, 'lotto spedito tutto: va nel campo Lotto'],
+    ['L 261130', { productId: '', lotCode: '261130' }, 'con la «L» davanti'],
+    [' l261130 ', { productId: '', lotCode: '261130' }, 'minuscola e spazi della pistola'],
+    // Non cambiano.
+    ['261199', undefined, 'non è una data vera: nessuna voce, come prima'],
+    ['261130x', undefined, 'non è solo un lotto: come prima'],
+    ['26113', undefined, 'inizio di lotto: come prima'],
+    ['261204', { productId: '', lotCode: '261204' }, 'lotto in giacenza: la voce di prima, con il conteggio'],
+    ['261299', { productId: 'p6' }, 'codice articolo uguale a un lotto: vince l’articolo'],
+    ['00123', { productId: 'p1' }, 'codice articolo esatto'],
+  ];
+  for (const [q, want, why] of table) assert.deepEqual(enter(q), want, `«${q}»: ${why}`);
+  const r = searchItems({ products, lots }, '261130');
+  assert.deepEqual(r.hits.map(h => h.key), ['L:261130']);
+  assert.equal(itemHitText(r.hits[0]), 'L 261130 · cerca in tutti gli articoli, anche nell’archivio');
+  // Un codice articolo che è anche una data: Invio sceglie ancora l'articolo, la voce del lotto viene sotto.
+  const dated = [...products, P('p7', '261201', 'Torta PROVA con codice come una data')];
+  assert.deepEqual(searchItems({ products: dated, lots }, '261201').hits.map(h => h.key), ['p:p7', 'L:261201']);
+  // Campo solo articoli (senza lotti): nessuna voce di lotto, come prima.
+  assert.deepEqual(searchItems({ products }, '261130').hits, []);
+});
