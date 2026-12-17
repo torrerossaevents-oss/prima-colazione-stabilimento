@@ -268,7 +268,8 @@ test('«lo vuole dopo» = parte subito quello che c’è; «Annulla pronto» asp
   assert.equal(order(s, a).waitAll, false);
   rejects(() => act(s, { type: 'order.unprepare', orderId: a, reason: 'Prova' }), 'Nel pronto c’è un cartone rotto con lo scarto da registrare (00123 lotto 261204 × 1): registra prima lo scarto, poi annulla il pronto.');
   const u = act(scrap(s, '261204', 1, { orderId: a, n: 1 }), { type: 'order.unprepare', orderId: a, reason: 'Prova' });
-  assert.match(u.audit.at(-1)!.detail, /Conferma del carico annullata\. La merce della pedana torna/);
+  // Revisione 17/12 (difetto 2): lo storico dice che il cartone rotto già scartato non torna nell'ordine.
+  assert.match(u.audit.at(-1)!.detail, /Conferma del carico annullata\. Il cartone rotto del lotto 261204 \(1\) è già scartato: non torna nell’ordine e nella nuova conferma non va segnato di nuovo\. La merce della pedana torna/);
   check(u);
 });
 
@@ -319,7 +320,9 @@ test('«Correggi la conferma»: annulla pronto e nuova conferma con cartoni in p
   assert.match(s.audit.at(-1)!.detail, /Conferma del carico annullata\./);
   s = act(s, { type: 'lot.block', lotId: lotId(s, '261207'), blocked: 50 });
   s = P(s, a, { extra: [{ lotId: lotId(s, '261207'), quantity: 2, agreed: true }] });
-  assert.deepEqual(ready(s, order(s, a)), [['261207', 42, 42], ['261209', 20, 20]]);
+  // Revisione 17/12 (difetto 2): «Annulla pronto» riprende il lotto del foglio (261208) dalla merce libera: 10 su 20, gli altri
+  // 10 erano già andati ad altri e tornano «da produrre», poi l'assegnazione li copre con il 261209 lasciato libero.
+  assert.deepEqual(ready(s, order(s, a)), [['261207', 42, 42], ['261208', 10, 10], ['261209', 10, 10]]);
   assert.ok(s.audit.some(e => e.action === 'order.prepare' && /Proposto sul foglio: 00210 lotto 261207 × 40, 00210 lotto 261208 × 20\./.test(e.detail)), 'il proposto vecchio resta nello storico');
   check(s);
 });

@@ -89,7 +89,21 @@ export type OrderPrepared={n:number;at:string;lines:PreparedLine[];
  /** Pedane contate al pronto (carichi, dal 11/12/2026): resta anche nella copia del pronto del documento. */
  pallets?:number;
  /** Conferma del carico; proposed: le righe del foglio (lotto, residuo) quando la conferma le ha cambiate; broken: cartoni rotti. */
- confirm?:PreparedConfirm;proposed?:{lotId:string;quantity:number}[];broken?:PreparedBroken[]};
+ confirm?:PreparedConfirm;proposed?:{lotId:string;quantity:number}[];broken?:PreparedBroken[];
+ /**
+  * Revisione del reparto 17/12, difetto 2: quello che «Annulla pronto» rimette per tornare all'ordine di prima della
+  * conferma (lotto diverso, cartoni in più, residuo chiuso). Quantità con segno: + si riprende, − si toglie. I cartoni
+  * rotti non ci sono: lo scarto è già registrato e non si annulla.
+  */
+ undo?:{lines:{lotId:string;quantity:number}[];toProduce?:{productId:string;quantity:number}[]}};
+/** F4b (R1 della v3, caso 6): il lotto preso diverso dopo la conferma del carico passa da «Correggi la conferma». */
+export const SWAP_CONFIRMED_TEXT='Il carico è già confermato: per cambiare un lotto annulla il pronto e rifai la conferma (Correggi la conferma).';
+/**
+ * Revisione del reparto 17/12 (difetto 3): il magazziniere ha confermato il foglio quando il pronto ha il codice del foglio
+ * oppure la conferma ha cambiato qualcosa rispetto al foglio (righe ridotte, cartone rotto, lotto diverso, cartoni in più, resto
+ * chiuso). Un pronto senza codice e uguale al foglio (anche quelli di prima) si corregge ancora con «Lotto preso diverso».
+ */
+export function sheetConfirmed(p:Pick<OrderPrepared,'confirm'|'proposed'|'broken'|'undo'|'lines'>|undefined):boolean{return Boolean(p?.confirm&&(p.confirm.sheet||p.proposed||p.broken?.length||p.undo||p.lines.some(l=>l.quantity<l.open)));}
 /** Lotto diverso, cartoni in più e cartone rotto nella conferma del carico (order.prepare, F1). */
 export type PrepareSwap={fromLotId:string;toLotId:string;quantity:number;reason?:string;note?:string};
 export type PrepareExtra={lotId:string;quantity:number;agreed:true;note?:string};
@@ -150,7 +164,9 @@ export type OrderLogEntry={at:string;lotId:string;delta:number;cause:string;
  /** Articolo e codice del lotto al momento della voce: la scheda li mostra anche dopo che il lotto vuoto va in archivio. */
  productId?:string;lotCode?:string;
  /** Rilascio su un ordine che non ha mai fatto la scelta E1: «scelta del cliente da fare». */
- choicePending?:true};
+ choicePending?:true;
+ /** Voce della conferma del carico di questo ordine o del suo annullamento (revisione 17/12): non rende vecchio il foglio. */
+ own?:true};
 /** Voci del registro tenute nell'ordine (le più recenti); lo storico le tiene tutte. */
 export const ORDER_LOG_MAX=200;
 /**
@@ -218,10 +234,13 @@ export function checkSheetCode(o:Order,code:string):SheetCodeCheck{
  const entries=(o.log??[]).filter(e=>e.at>lastOut);
  const undone:OrderLogEntry[]=[];
  for(let k=entries.length-1;k>=0;k--){
-  const e=entries[k];open.set(e.lotId,(open.get(e.lotId)??0)-e.delta);undone.unshift(e);
+  const e=entries[k];open.set(e.lotId,(open.get(e.lotId)??0)-e.delta);if(!e.own)undone.unshift(e);
   const sheet=[...open].map(([lotId,quantity])=>({lotId,quantity})).filter(l=>l.quantity>0);
   if(sheetCodeOf(o.id,n,sheet)===wanted){
+   // Revisione 17/12 (difetto 2): le voci della conferma di questo ordine e del suo annullamento (own) non sono cambiamenti
+   // fatti da altri: «Correggi la conferma» riusa il foglio. Un rilascio vero dopo la stampa chiede sempre la ristampa.
    if(undone.some(x=>x.delta<0))return {status:'reprint'};
+   if(!undone.length)return {status:'current'};
    return {status:'after',sheet,after:undone.map(x=>({at:x.at,lotId:x.lotId,quantity:x.delta}))};
   }
  }
@@ -951,6 +970,42 @@ export function openBroken(o:Order):OpenBroken[]{
  return out;
 }
 /**
+ * «Annulla pronto» dopo una conferma che ha cambiato l'ordine (revisione del reparto 17/12, difetto 2): cosa torna com'era
+ * e cosa no. Si toglie quello che la conferma aveva aggiunto; si riprende quello che aveva tolto, solo da merce libera,
+ * valida e non bloccata (mai da altri ordini): la parte che nel frattempo è andata ad altri torna «da produrre» (D2b).
+ * I cartoni rotti già scartati non tornano. Puro: lo usano order.unprepare e la finestra (che lo dice prima).
+ */
+export type ConfirmUndoPlan={lines:{lotId:string;quantity:number}[];toProduce:{productId:string;quantity:number}[];lost:{lotId:string;productId:string;quantity:number}[];scrapped:{lotId:string;quantity:number}[]};
+export function confirmUndoPlan(state:Pick<State,'lots'|'orders'>,order:Order,today:string):ConfirmUndoPlan{
+ const p=order.status==='prepared'?order.prepared:undefined;
+ const out:ConfirmUndoPlan={lines:[],toProduce:[],lost:[],scrapped:(p?.broken??[]).filter(b=>b.scrapped).map(b=>({lotId:b.lotId,quantity:b.quantity}))};
+ if(!p?.undo)return out;
+ const lots=new Map(state.lots.map(l=>[l.id,l]));const held=reservationIndex(state as State);
+ const short=new Map<string,number>();
+ for(const u of p.undo.lines.filter(x=>x.quantity<0)){
+  const line=order.lines.find(l=>l.lotId===u.lotId);const lot=lots.get(u.lotId);
+  const r=Math.min(-u.quantity,line?line.quantity-line.shipped:0);if(r>0)out.lines.push({lotId:u.lotId,quantity:-r});
+  if(lot&&r<-u.quantity)short.set(lot.productId,(short.get(lot.productId)??0)+(-u.quantity-r));
+ }
+ for(const u of p.undo.lines.filter(x=>x.quantity>0)){
+  const lot=lots.get(u.lotId);if(!lot)continue;
+  const s=short.get(lot.productId)??0;const cut=Math.min(s,u.quantity);short.set(lot.productId,s-cut);const want=u.quantity-cut;if(!want)continue;
+  const free=lot.returnRef||(lot.expiry&&lot.expiry<today)?0:Math.max(0,lot.quantity-lot.blocked-(held.get(lot.id)??0));
+  const take=Math.min(want,free);if(take)out.lines.push({lotId:lot.id,quantity:take});
+  if(want>take){out.lost.push({lotId:lot.id,productId:lot.productId,quantity:want-take});out.toProduce.push({productId:lot.productId,quantity:want-take});}
+ }
+ for(const t of p.undo.toProduce??[])out.toProduce.push({...t});
+ return out;
+}
+/** Testo semplice del piano, per la finestra di «Annulla pronto» e per lo storico. */
+export function confirmUndoText(plan:ConfirmUndoPlan,lots:Pick<Lot,'id'|'code'>[]):string[]{
+ const code=(id:string)=>lots.find(l=>l.id===id)?.code??'(archiviato)';const out:string[]=[];
+ if(plan.lines.length||plan.toProduce.length)out.push('L’ordine torna com’era prima della conferma del carico (lotti, cartoni e parte da produrre).');
+ for(const l of plan.lost)out.push(`${l.quantity} cartoni del lotto ${code(l.lotId)} sono già andati ad altri ordini: non si riprendono, tornano «da produrre».`);
+ for(const b of plan.scrapped)out.push(`Il cartone rotto del lotto ${code(b.lotId)} (${b.quantity}) è già scartato: non torna nell’ordine e nella nuova conferma non va segnato di nuovo.`);
+ return out;
+}
+/**
  * One pass over open orders: reserved (= requested − shipped) per lot. Più i cartoni rotti decisi e non ancora scartati
  * (collaudo F1, difetto 1): la conferma li ha tolti dalla riga, ma restano nel lotto fuori dalla merce libera finché
  * lo scarto con brokenOf non li toglie, così nessun evento dopo li dà a un altro ordine. Quelli «da decidere» stanno
@@ -1108,6 +1163,7 @@ export function upgradeState(input:State):State{
 /** «Da chiarire» (F1): niente documento in TeamSystem finché il carico non è confermato. */
 const tsUnclearText=(o:Order)=>`L’ordine di ${o.customer} è da chiarire: conferma prima il carico.`;
 /** Foglio superato da un rilascio dopo la stampa (R6): la conferma non si salva, il foglio si ristampa. */
+export const CLOSE_REST_DECIDE_TEXT='«Il cliente non vuole il resto» con un cartone rotto «da decidere»: prima scegli se il cliente vuole dopo il cartone rotto (Sì o No), poi chiudi il resto.';
 export const SHEET_REPRINT_TEXT='Il foglio è vecchio: l’ordine è cambiato dopo la stampa. Ristampa il foglio e fallo ricontrollare.';
 /** Campi della conferma del carico (F1) letti dall'azione: elenchi vuoti se assenti, forma controllata, codice in maiuscolo. */
 function prepareInput(action:Extract<Action,{type:'order.prepare'}>){
@@ -1150,6 +1206,7 @@ function checkPrepared(order:Order,p:OrderPrepared,live:boolean){
  // Conferma del carico (F1): campi facoltativi, controllati solo se ci sono.
  if(p.confirm!==undefined){const c=p.confirm as unknown as Record<string,unknown>;if(!c||typeof c!=='object'||typeof c.at!=='string'||(c.sheet!==undefined&&(typeof c.sheet!=='string'||c.sheet.length>8))||(c.after!==undefined&&c.after!==true))bad('conferma');}
  if(p.proposed!==undefined&&(!Array.isArray(p.proposed)||p.proposed.length>350||p.proposed.some(x=>!x||typeof x.lotId!=='string'||!Number.isSafeInteger(x.quantity)||x.quantity<1)))bad('righe del foglio');
+ if(p.undo!==undefined){const u=p.undo as unknown as Record<string,unknown>;const rows=(v:unknown,key:string)=>Array.isArray(v)&&v.length<=350&&v.every(x=>!!x&&typeof x==='object'&&typeof (x as Record<string,unknown>)[key]==='string'&&Number.isSafeInteger((x as Record<string,unknown>).quantity)&&(x as Record<string,unknown>).quantity!==0);if(!u||typeof u!=='object'||!rows(u.lines,'lotId')||(u.toProduce!==undefined&&!rows(u.toProduce,'productId')))bad('annullamento della conferma');}
  if(p.broken!==undefined&&(!Array.isArray(p.broken)||p.broken.length>50||p.broken.some(b=>!b||typeof b.lotId!=='string'||!Number.isSafeInteger(b.quantity)||b.quantity<1||typeof b.scrapped!=='boolean'||(b.later!==undefined&&typeof b.later!=='boolean')||(b.decide!==undefined&&b.decide!==true)||(b.decide===true)===(b.later!==undefined))))bad('cartoni rotti');
  if(live){
   const open=openOrderLines(order);
@@ -1200,7 +1257,7 @@ export function validateState(state:State):void{
   if(order.waitAll!==undefined&&typeof order.waitAll!=='boolean')fail('Archivio non valido: scelta «aspetta tutto» di un ordine.');
   if(order.log!==undefined){
    if(!Array.isArray(order.log)||order.log.length>ORDER_LOG_MAX)fail('Archivio non valido: registro di un ordine.');
-   for(const e of order.log)if(!e||typeof e.at!=='string'||typeof e.lotId!=='string'||!Number.isSafeInteger(e.delta)||e.delta===0||typeof e.cause!=='string'||e.cause.length>60||(e.productId!==undefined&&typeof e.productId!=='string')||(e.lotCode!==undefined&&(typeof e.lotCode!=='string'||e.lotCode.length>80))||(e.choicePending!==undefined&&e.choicePending!==true))fail('Archivio non valido: voce del registro di un ordine.');
+   for(const e of order.log)if(!e||typeof e.at!=='string'||typeof e.lotId!=='string'||!Number.isSafeInteger(e.delta)||e.delta===0||typeof e.cause!=='string'||e.cause.length>60||(e.productId!==undefined&&typeof e.productId!=='string')||(e.lotCode!==undefined&&(typeof e.lotCode!=='string'||e.lotCode.length>80))||(e.choicePending!==undefined&&e.choicePending!==true)||(e.own!==undefined&&e.own!==true))fail('Archivio non valido: voce del registro di un ordine.');
   }
  }
  checkCarichiData(state);
@@ -1532,7 +1589,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
  const pendingNotes:{order:Order;entry:OrderLogEntry;index:number}[]=[];
  const lotName=(lot:Lot)=>{const p=productOf(lot);return `${p.code} lotto ${lot.code}`;};
  const unitOf=(productId:string)=>state.products.find(p=>p.id===productId)?.unit??'';
- const logOrder=(order:Order,lot:Lot,delta:number,pending=false):OrderLogEntry=>{const entry:OrderLogEntry={at:now,lotId:lot.id,delta,cause:action.type,productId:lot.productId,lotCode:lot.code,...(pending?{choicePending:true as const}:{})};order.log=[...(order.log??[]),entry].slice(-ORDER_LOG_MAX);return entry;};
+ const logOrder=(order:Order,lot:Lot,delta:number,pending=false,own=false):OrderLogEntry=>{const entry:OrderLogEntry={at:now,lotId:lot.id,delta,cause:action.type,productId:lot.productId,lotCode:lot.code,...(pending?{choicePending:true as const}:{}),...(own?{own:true as const}:{})};order.log=[...(order.log??[]),entry].slice(-ORDER_LOG_MAX);return entry;};
  // A56-1: il «da produrre» blocca l'articolo solo finché l'ordine è aperto (productLockReason), senza accendere inUse.
  const addToProduce=(order:Order,productId:string,quantity:number)=>{const list=order.toProduce??=[];const row=list.find(x=>x.productId===productId);if(row)row.quantity+=quantity;else list.push({productId,quantity});};
  const assignWaiting=()=>{
@@ -1638,7 +1695,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
     if(residual<quantity)fail(`Il cartone rotto non è più prenotato dall’ordine ${o.customer}: registra lo scarto senza il collegamento al carico.`);
     line!.quantity-=quantity;if(!line!.quantity)o.lines=o.lines.filter(l=>l!==line);
     if(row&&o.prepared){row.open-=quantity;if(row.quantity===row.open){delete row.reason;delete row.note;}if(!row.open)o.prepared.lines=o.prepared.lines.filter(l=>l!==row);}
-    logOrder(o,lot,-quantity);
+    logOrder(o,lot,-quantity,false,o.status==='prepared'&&o.prepared?.n===n);
     if(later){const pendingBefore=orderChoicePending(o);addToProduce(o,lot.productId,quantity);if(o.waitAll===undefined&&!pendingBefore)o.waitAll=false;}
     else if(o.status==='partial'&&o.lines.every(l=>l.shipped===l.quantity)&&!orderToProduceTotal(o)){o.status='dispatched';o.closedAt=now;}
    }
@@ -2054,6 +2111,9 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
    confirm={at:now,sheet:input.sheet,...(check.status==='after'?{after:true as const}:{})};
   }
   const proposed=openOrderLines(order).map(l=>({lotId:l.lotId,quantity:l.quantity-l.shipped}));
+  // Revisione 17/12 (difetto 2): righe e «da produrre» prima della conferma, per «Annulla pronto» (prepared.undo).
+  const linesBefore=new Map<string,number>();for(const l of order.lines)linesBefore.set(l.lotId,(linesBefore.get(l.lotId)??0)+l.quantity);
+  const toProduceBefore=new Map((order.toProduce??[]).map(x=>[x.productId,x.quantity]));
   const notes:string[]=[];const others:string[]=[];
   // 1. Lotto diverso (swaps), prima delle righe: stesse regole di swapLot; chi perde merce deve essere accettato (accept).
   if(input.swaps.length){
@@ -2102,7 +2162,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
    for(const c of checked){
     const fromLine=order.lines.find(l=>l.lotId===c.from.id)!;fromLine.quantity-=c.quantity;if(!fromLine.quantity)order.lines=order.lines.filter(l=>l!==fromLine);
     const toLine=order.lines.find(l=>l.lotId===c.to.id);if(toLine)toLine.quantity+=c.quantity;else order.lines.push({lotId:c.to.id,quantity:c.quantity,shipped:0});
-    logOrder(order,c.from,-c.quantity);logOrder(order,c.to,c.quantity);
+    logOrder(order,c.from,-c.quantity,false,true);logOrder(order,c.to,c.quantity,false,true);
     notes.push(`lotto diverso: ${productOf(c.to).code} lotto ${c.to.code} × ${c.quantity} al posto del lotto ${c.from.code}${c.reason?`, motivo: ${c.reason}`:''}${c.note?` (${c.note})`:''}`);
    }
    // La merce lasciata libera nel lotto proposto va subito agli ordini in attesa.
@@ -2148,7 +2208,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
    const note=optionalText(ex.note,'Nota dei cartoni in più',300);
    const line=order.lines.find(l=>l.lotId===lot.id);if(line)line.quantity+=quantity;else order.lines.push({lotId:lot.id,quantity,shipped:0});
    if(row){row.quantity+=quantity;row.open+=quantity;}else lines.push({lotId:lot.id,quantity,open:quantity});
-   logOrder(order,lot,quantity);
+   logOrder(order,lot,quantity,false,true);
    // Con una parte da produrre dello stesso articolo, i cartoni in più la riducono: il cliente non li riceve due volte.
    const want=order.toProduce?.find(x=>x.productId===lot.productId);
    if(want){want.quantity-=Math.min(want.quantity,quantity);order.toProduce=order.toProduce!.filter(x=>x.quantity>0);if(!order.toProduce.length)delete order.toProduce;}
@@ -2157,6 +2217,9 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   // 4. Cartone rotto (R7 v4, correzioni v4.1 punto 4): solo sulle righe ridotte con «Altro».
   const broken:PreparedBroken[]=[];
   if(input.closeRest&&input.broken.some(b=>b.later===true))fail('«Il cliente non vuole il resto» e «lo vuole dopo» insieme: scegli una sola strada.');
+  // Revisione 17/12 (difetto 1): con il residuo chiuso il cartone «da decidere» uscirebbe dalla riga e il suo scarto non si
+  // potrebbe più registrare (ordine bloccato). Prima la risposta Sì/No, poi il residuo chiuso.
+  if(input.closeRest&&input.broken.some(b=>b.decide===true))fail(CLOSE_REST_DECIDE_TEXT);
   for(const b of input.broken){
    const row=lines.find(l=>l.lotId===b.lotId);const label=name(b.lotId);
    if(!row||row.quantity>=row.open||row.reason!=='altro')fail(`${label}: il cartone rotto si segna sulla riga ridotta con «Altro».`);
@@ -2171,7 +2234,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
     const line=order.lines.find(l=>l.lotId===lot.id)!;line.quantity-=quantity;if(!line.quantity)order.lines=order.lines.filter(l=>l!==line);
     row!.open-=quantity;if(row!.quantity===row!.open){delete row!.reason;delete row!.note;}
     if(!row!.open)lines=lines.filter(l=>l!==row);
-    logOrder(order,lot,-quantity);if(b.later)addToProduce(order,lot.productId,quantity);
+    logOrder(order,lot,-quantity,false,true);if(b.later)addToProduce(order,lot.productId,quantity);
     // «Lo vuole dopo» è già la scelta del cliente: parte subito quello che c'è (se la scelta non era in sospeso da prima).
     if(b.later&&order.waitAll===undefined&&!choiceBefore)order.waitAll=false;
     broken.push({lotId:lot.id,quantity,later:b.later,scrapped:false});
@@ -2185,7 +2248,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   if(input.closeRest){
    for(const line of [...order.lines]){
     const ready=lines.find(l=>l.lotId===line.lotId)?.quantity??0;const keep=line.shipped+ready;
-    if(line.quantity>keep){const lot=lotById(line.lotId);logOrder(order,lot,keep-line.quantity);line.quantity=keep;}
+    if(line.quantity>keep){const lot=lotById(line.lotId);logOrder(order,lot,keep-line.quantity,false,true);line.quantity=keep;}
    }
    order.lines=order.lines.filter(l=>l.quantity>0);delete order.toProduce;
    lines=lines.filter(l=>l.quantity>0);for(const l of lines){l.open=l.quantity;delete l.reason;delete l.note;}
@@ -2205,7 +2268,15 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   }
   const open=new Map(lines.map(l=>[l.lotId,l.open]));
   const changed=proposed.length!==open.size||proposed.some(p=>open.get(p.lotId)!==p.quantity);
-  order.prepared={n,at:now,lines,...(pallets!==undefined?{pallets}:{}),confirm,...(changed?{proposed}:{}),...(broken.length?{broken}:{})};order.status='prepared';
+  // Revisione 17/12 (difetto 2): differenza fra prima e dopo la conferma, senza i cartoni rotti decisi (il loro scarto non
+  // si annulla). «Annulla pronto» la rimette con confirmUndoPlan.
+  const linesAfter=new Map<string,number>();for(const l of order.lines)linesAfter.set(l.lotId,(linesAfter.get(l.lotId)??0)+l.quantity);
+  const toProduceAfter=new Map((order.toProduce??[]).map(x=>[x.productId,x.quantity]));
+  for(const b of broken)if(!b.decide){linesAfter.set(b.lotId,(linesAfter.get(b.lotId)??0)+b.quantity);if(b.later){const pid=lotById(b.lotId).productId;toProduceAfter.set(pid,(toProduceAfter.get(pid)??0)-b.quantity);}}
+  const undoLines=[...new Set([...linesBefore.keys(),...linesAfter.keys()])].map(lotId=>({lotId,quantity:(linesBefore.get(lotId)??0)-(linesAfter.get(lotId)??0)})).filter(x=>x.quantity!==0);
+  const undoToProduce=[...new Set([...toProduceBefore.keys(),...toProduceAfter.keys()])].map(productId=>({productId,quantity:(toProduceBefore.get(productId)??0)-(toProduceAfter.get(productId)??0)})).filter(x=>x.quantity!==0);
+  const undo=undoLines.length||undoToProduce.length?{lines:undoLines,...(undoToProduce.length?{toProduce:undoToProduce}:{})}:undefined;
+  order.prepared={n,at:now,lines,...(pallets!==undefined?{pallets}:{}),confirm,...(changed?{proposed}:{}),...(broken.length?{broken}:{}),...(undo?{undo}:{})};order.status='prepared';
   delete order.unclear;
   const total=lines.reduce((t,l)=>t+l.quantity,0);const all=lines.reduce((t,l)=>t+l.open,0);
   const reduced=lines.filter(l=>l.quantity<l.open).map(l=>`${name(l.lotId)}: ${l.quantity} su ${l.open}, ${preparedReasonText(l)}.`);
@@ -2228,12 +2299,25 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   // scarto con brokenOf (la risposta dell'amministrazione), così il cartone non torna merce buona e non va ad altri.
   const open=preparedBrokenOpen(order);
   if(open.length)fail(`Nel pronto c’è un cartone rotto con lo scarto da registrare (${brokenList(open)}): registra prima lo scarto, poi annulla il pronto.`);
+  // Revisione 17/12 (difetto 2): l'ordine torna com'era prima della conferma; quello che non torna lo dice lo storico.
+  const plan=confirmUndoPlan(state,order,today);const undoNotes=confirmUndoText(plan,state.lots);
+  for(const u of plan.lines){
+   const lot=lotById(u.lotId);const line=order.lines.find(l=>l.lotId===u.lotId);
+   if(line)line.quantity+=u.quantity;else order.lines.push({lotId:u.lotId,quantity:u.quantity,shipped:0});
+   logOrder(order,lot,u.quantity,false,true);
+  }
+  order.lines=order.lines.filter(l=>l.quantity>0);
+  for(const t of plan.toProduce){
+   if(t.quantity>0)addToProduce(order,t.productId,t.quantity);
+   else{const row=order.toProduce?.find(x=>x.productId===t.productId);if(row)row.quantity-=Math.min(row.quantity,-t.quantity);}
+  }
+  if(order.toProduce){order.toProduce=order.toProduce.filter(x=>x.quantity>0);if(!order.toProduce.length)delete order.toProduce;}
   const was=order.prepared;order.status=order.lines.some(l=>l.shipped>0)?'partial':'reserved';delete order.prepared;
   // Osservatore 14/12: con il documento già emesso resta una voce in «Da correggere», come per «Annulla tutto».
   // S3 e collaudo 8, giro 3: una voce per documento e numero, testo calcolato da annulledText (noteAnnulled).
   const view=order.ts?noteAnnulled('pronto',order,[order],order.ts):undefined;
   const tsNote=!order.ts?.number?'':view&&view.case!=='fermo'?` Voce in «Da correggere in TeamSystem»: ${view.body}`:` ${docWords(order.ts.kind).Il} ${tsDocName(order.ts)} resta ${docWords(order.ts.kind).emesso} in TeamSystem: se la merce non parte, annull${docWords(order.ts.kind).lo} lì.`;
-  detail=`Ordine ${order.customer}: pronto dell’uscita ${n} annullato. Motivo: ${reason}.${was?.confirm?' Conferma del carico annullata.':''} La merce della pedana torna al suo posto in cella. Giacenza fisica invariata.${tsNote}`;break;
+  detail=`Ordine ${order.customer}: pronto dell’uscita ${n} annullato. Motivo: ${reason}.${was?.confirm?' Conferma del carico annullata.':''}${undoNotes.length?` ${undoNotes.join(' ')}`:''} La merce della pedana torna al suo posto in cella. Giacenza fisica invariata.${tsNote}`;break;
  }
  case 'order.dispatch':{
   const order=orderById(action.orderId);if(order.status!=='prepared')fail('Prepara l’ordine e segna pronto prima della partenza, anche per il residuo. Un ordine chiuso non può partire di nuovo.');
@@ -2639,6 +2723,10 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const reason=text(action.reason,'Motivo',300);
   // La merce del lotto preso diventa di quest'ordine: se la libera non basta, torna «da produrre» negli ordini non pronti (D2b).
   release(to,quantity-Math.max(0,free(to)));
+  // F4b e revisione 17/12 (difetto 3): dopo la conferma del foglio il lotto si cambia rifacendo la conferma; prima (pronto
+  // senza codice e uguale al foglio, o di prima) come su main. Dopo gli altri controlli, così i loro messaggi restano quelli
+  // di prima; il rifiuto annulla anche il rilascio. Una riga «ha preso un altro lotto» (altLot) aspetta proprio questo cambio.
+  if(sheetConfirmed(p)&&ready.altLot!==true)fail(SWAP_CONFIRMED_TEXT);
   const fromLine=order.lines.find(l=>l.lotId===from.id)!;fromLine.quantity-=quantity;if(!fromLine.quantity)order.lines=order.lines.filter(l=>l!==fromLine);
   if(mine)mine.quantity+=quantity;else order.lines.push({lotId:to.id,quantity,shipped:0});
   // Riga spuntata «ha preso un altro lotto» cambiata solo in parte: il segno resta finché non si dice che il resto è davvero
