@@ -12,7 +12,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applyAction, initialState, orderSheetCode, type Action, type State } from '../lib/domain.ts';
 import type { CellPallet, PalletRead } from '../lib/pallets.ts';
-import { PEDANE } from '../lib/pedane-parole.ts';
+import { CELLA, PEDANE } from '../lib/pedane-parole.ts';
 import { nextStep, type Step } from '../lib/pallets-read.ts';
 import { checkLoad, confirmPrefill, planLoad } from '../lib/pallets-load.ts';
 import { cassettaStep, countPlace, fixChoice, planMove, undoAction } from '../lib/pallets-move.ts';
@@ -315,6 +315,23 @@ test('caso 21 (j), A letta da sola: scheda rossa, 3 bip, FERMO', () => {
   g.s = act(g.s, { type: 'lot.block', lotId: g.LB, blocked: 200 } as Action);
   const [letta] = cella(g, [A]);
   assert.equal(letta.bip, 3); assert.match(JSON.stringify(letta), /FERMO: togli 24 cartoni di 261203/);
+});
+
+test('caso 21 (j), pedana TUTTA di lotto bloccato letta da sola: FERMO 3 bip, «Porta la pedana intera al posto BLOCCATI», una sola lettura del posto (cella leggera, 17/12/2026)', () => {
+  const g = giornata(); conPedane(g, [P(A, [[g.LB, 54]], 'LA03')]);
+  g.s = act(g.s, { type: 'lot.block', lotId: g.LB, blocked: 200 } as Action);
+  const prima = lotti(g.s);
+  const [letta, posto] = cella(g, [A, 'LZ01']);
+  // Come «Pedane da sistemare» in ufficio (SISTEMA.blockedAlone): niente spostamento cartone per cartone su PEDANA NUOVA.
+  assert.equal(letta.bip, 3); assert.equal(letta.card.kind, 'fermo');
+  assert.equal(letta.card.title, PEDANE.blockedWhole);
+  assert.equal(letta.dopo, CELLA.readBlockedPlace);
+  assert.doesNotMatch(JSON.stringify(letta), /PEDANA NUOVA|togli/);
+  // Il posto letto dopo = Metti al posto: la pedana intera cambia solo posto, cartoni e lotto restano uguali.
+  assert.equal(posto.action?.type, 'pallet.place');
+  assert.equal(get(g.s, A).l, 'LZ01'); assert.deepEqual(get(g.s, A).r, [[g.LB, 54]]);
+  assert.equal(get(g.s, N).s, 'b', 'il foglio PEDANA NUOVA resta bianco');
+  assert.equal(lotti(g.s), prima, 'il magazzino non cambia');
 });
 
 test('caso 22 (j): lotto bloccato letto al carico = FERMO 3 bip + «Vai al posto …», niente entra', () => {

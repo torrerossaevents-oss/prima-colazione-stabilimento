@@ -1,6 +1,7 @@
 "use client";
 /**
- * Pagina Cella dell'iPad (P4, 15/12/2026): pistola, scheda e coda dei salvataggi. Una sola pagina, senza menu (#cella).
+ * Pagina Cella dell'iPad (P4, 15/12/2026): pistola, scheda e coda dei salvataggi. Una sola pagina, senza menu: dal 17/12/2026
+ * è la pagina /cella con il suo pacchetto leggero (app/cella/page.tsx, components/cella-app.tsx); #cella del gestionale porta lì.
  * A interruttore spento dice «Pedane spente» e niente altro. Ogni scritta viene da lib/pedane-parole.ts.
  *
  * Pistola: scrive come una tastiera e chiude con Invio. Si legge con il fuoco sul campo (inputMode none: nessuna tastiera
@@ -250,6 +251,7 @@ export default function PedaneCella({ state, loaded, version }: { state: State; 
   // Il passo del FERMO: con il gesto aperto il foglio PEDANA NUOVA; al carico la pedana giusta (mai quella appena letta,
   // lib/pallets-load.ts proposalOf), oppure «chiama l'ufficio».
   const fermoStep = step?.dopo || CELLA.callOffice;
+  const fermoTitle = card?.title.replace(/^FERMO:\s*/, '') ?? '';
   const orderName = order.current ? all.orders.find(o => o.id === order.current)?.customer : undefined;
 
   return <main id="contenuto" className="page-content pedane-cella" tabIndex={-1} aria-labelledby="pedane-cella-title">
@@ -284,8 +286,9 @@ export default function PedaneCella({ state, loaded, version }: { state: State; 
         </> : card.kind === 'fermo' ? <>
           {/* FERMO (D8, D9): fondo rosso pieno, la parola grande, una riga con il motivo e il passo giusto. */}
           <p className="cella-fermo-word" data-testid="cella-fermo">{PEDANE.stop}</p>
-          <p className="cella-title" data-testid="cella-titolo">{card.title.replace(/^FERMO:\s*/, '')}</p>
-          <p className="cella-sub" data-testid="cella-fermo-passo">{fermoStep}</p>
+          <p className="cella-title" data-testid="cella-titolo">{fermoTitle}</p>
+          {/* Una frase sola: se il passo dice già quello che dice il titolo («Nessuna pedana giusta in cella: chiama l’ufficio») non si ripete. */}
+          {fermoStep !== fermoTitle && <p className="cella-sub" data-testid="cella-fermo-passo">{fermoStep}</p>}
           {card.place && order.current && card.code && <div className="cella-keys cella-keys-neutral"><button type="button" className="cella-big neutral" onClick={() => notFound(card.code!)}>{PEDANE.notFound}</button></div>}
         </> : <>
           <p className="cella-title" data-testid="cella-titolo">{card.title}</p>

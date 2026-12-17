@@ -127,6 +127,8 @@ export const PEDANE = {
   notInOrder: 'Articolo non dell’ordine',
   expiryTooClose: 'Scadenza troppo vicina per il cliente',
   noneInCell: 'Nessuna pedana giusta in cella: chiama l’ufficio',
+  /** Pedana tutta di lotto bloccato letta da sola in cella: come «Pedane da sistemare» (SISTEMA.blockedAlone). */
+  blockedWhole: 'Porta la pedana intera al posto BLOCCATI',
   orderDone: 'Ordine completo',
   orderDoneNext: 'Ordine completo · Dopo: leggi il prossimo Foglio di carico, oppure Riepilogo',
   toTruck: (code: string, n: number, where?: string) => `Porta ${shortCode(code)} al camion: n. ${n}${where ? ` · ${where}` : ''}`,
@@ -158,6 +160,8 @@ export const PEDANE = {
   cannotUpdate: (when: string) => `Non riesco ad aggiornare: dati delle ${when}`,
   // Pagina Cella (iPad) e riquadro in Magazzino (P1)
   cellTitle: 'Cella',
+  openCell: 'Apri la Cella',
+  openCellHelp: 'Sull’iPad della cella: questo indirizzo con /cella alla fine.',
   cellOffHelp: 'Il gestionale lavora come prima. Le accende l’amministrazione in Configurazione.',
   cellWaiting: 'La lettura con la pistola arriva con il prossimo aggiornamento.',
   palletsTitle: 'Pedane',
@@ -191,6 +195,11 @@ export const CELLA = {
   readWhere: 'Leggi dove metti: posto, pedana o PEDANA NUOVA',
   orOk: 'oppure OK',
   readNewForFermo: 'Leggi un foglio PEDANA NUOVA per i cartoni bloccati',
+  readBlockedPlace: 'Leggi il posto BLOCCATI',
+  // Pagina /cella (cella leggera, 17/12/2026): apertura.
+  opening: 'Apro la cella…',
+  openError: 'Il gestionale non risponde. Controlla la rete e riprova.',
+  openRetry: 'Riprova',
   callOffice: 'Non caricarla. Chiama l’ufficio',
   placed: (code: string, place: string) => `${shortCode(code)} al posto ${place}`,
   placedDetail: (code: string, place: string, from?: string) => `Metti al posto: ${code} al posto ${place}${from && from !== place ? ` (prima ${from})` : ''}`,

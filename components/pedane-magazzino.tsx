@@ -39,7 +39,8 @@ export default function PedaneMagazzino({ state, today, children, onAction, disa
       <span className="form-help" style={{ color: '#000', margin: 0 }}>{facts.map(([label, n]) => `${label} ${n}`).join(' · ')} · {PEDANE.sheetsToPrint(toPrint)} · {PEDANE.toFix}: {toFix} · {PEDANE.mixedToSplit}: {mixed.length}</span>
       <span className="button secondary small" style={{ marginLeft: 'auto' }}>{PEDANE.openPallets}</span>
     </summary>
-    <div className="panel-body"><PedaneSistemare state={state} today={today} onAction={onAction} disabled={disabled}/>{children}</div>
+    {/* Cella leggera (17/12/2026): la voce della Cella porta alla pagina /cella dell'iPad, con il suo pacchetto leggero. */}
+    <div className="panel-body"><p className="form-help" style={{ color: '#000' }}><a className="button secondary small" href="/cella" data-testid="apri-cella">{PEDANE.openCell}</a> {PEDANE.openCellHelp}</p><PedaneSistemare state={state} today={today} onAction={onAction} disabled={disabled}/>{children}</div>
   </details>;
 }
 

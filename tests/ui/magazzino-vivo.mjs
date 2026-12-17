@@ -91,7 +91,7 @@ const cella = ipad.page;
 cella.on('pageerror', e => errors.push('cella: ' + e.message));
 const loads = [];
 cella.on('request', req => { if (req.method() === 'POST' && req.url().endsWith('/api/workspace')) { const a = JSON.parse(req.postData()).action; if (a.type === 'pallet.load') loads.push(a); } });
-await cella.goto(base + '/#cella');
+await cella.goto(base + '/cella');
 await cella.getByRole('button', { name: 'Tocca per iniziare' }).waitFor({ timeout: 90_000 });
 await cella.getByRole('button', { name: 'Tocca per iniziare' }).tap();
 await cella.waitForTimeout(600);

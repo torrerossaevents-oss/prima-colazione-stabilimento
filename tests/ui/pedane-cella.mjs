@@ -1,8 +1,10 @@
 /**
- * P4 (15/12/2026) · pagina Cella sull'iPad (#cella) con la pistola, su un'anteprima LOCALE con archivio di prova VUOTO.
+ * P4 (15/12/2026) · pagina Cella sull'iPad con la pistola, su un'anteprima LOCALE con archivio di prova VUOTO.
+ * Cella leggera (17/12/2026): la pagina è /cella, con il suo pacchetto (niente menu del gestionale), WebKit 1024×768 con
+ * tocco; il vecchio /#cella porta lì; pedana TUTTA di lotto bloccato = FERMO «Porta la pedana intera al posto BLOCCATI».
  * Solo dati PROVA. Prepara l'archivio con un ripristino (interruttore acceso, 10 pedane PROVA senza posto, un foglio
  * PEDANA NUOVA) e controlla il criterio C4:
- * - WebKit 810×1080 (iPad), letture con keyboard.type con il fuoco sul campo e senza fuoco; campo con inputMode none;
+ * - WebKit 1024×768 (iPad orizzontale, tocco), letture con keyboard.type con il fuoco sul campo e senza fuoco; campo con inputMode none;
  * - 10 coppie pedana → posto di fila: 10 «Metti al posto», ognuna con la lettura nello stesso salvataggio;
  * - ogni schermata con «Dopo:» e al massimo 2 tasti grandi a vista;
  * - spia sulla coda: ogni scansione produce subito un salvataggio (pallet.read anche a metà gesto);
@@ -17,6 +19,7 @@ import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { applyAction, initialState } from '../../lib/domain.ts';
 
 const base = process.argv[2] || 'http://127.0.0.1:5173';
 const out = process.argv[3] || 'ui-smoke-output';
@@ -27,9 +30,14 @@ const pw = require('playwright');
 const log = (...a) => console.log('✓', ...a);
 const VIETATE = /(?<![\p{L}\p{N}])(unisci|dividi|accorpa|trasferisci|prelievo|picking|unità|strati|prendi|STOP|FERMA|dato incerto|foglio del mezzo|foglio di preparazione)(?![\p{L}\p{N}])/iu;
 
+// Server di produzione locale (wrangler dev su dist/, senza l'accesso finto di Vite): PROVA_ACCESSO=<utente di prova>
+// aggiunge l'intestazione dell'accesso locale a ogni richiesta (come chiusura/misura/misura-cella.mjs). Senza, come prima.
+const H = process.env.PROVA_ACCESSO ? { 'oai-authenticated-user-id': process.env.PROVA_ACCESSO } : {};
+if (process.env.PROVA_ACCESSO) { const f = globalThis.fetch; globalThis.fetch = (u, o = {}) => f(u, { ...o, headers: { ...(o.headers ?? {}), ...H } }); }
 const api = async () => (await (await fetch(base + '/api/workspace')).json());
 const code = k => `P261215${String(100 + k).padStart(4, '0')}`;
 const NEW = 'P2612150900';
+const BLOCKED = 'P2612150950';
 
 // 1. Archivio di prova: ripristino di un backup con l'interruttore acceso e 10 pedane PROVA senza posto.
 {
@@ -39,7 +47,14 @@ const NEW = 'P2612150900';
   const state = ws.payload ? JSON.parse(ws.payload) : (await api()).state;
   ws.version = Math.max(1, ws.version);
   state.palletCfg = { on: true, seq: 0, blank: 1 };
-  state.pallets = [...Array.from({ length: 10 }, (_, k) => ({ c: code(k), s: 'n', r: [['lotto-PROVA', 54]] })), { c: NEW, s: 'b', r: [] }];
+  // Un articolo PROVA con un lotto bloccato, fatto con le regole vere (applyAction), e una pedana tutta di quel lotto in cella.
+  let made = initialState(); let k = 0;
+  const run = a => { made = applyAction(made, a, { now: new Date().toISOString(), id: () => `prova-${++k}`, actor: 'admin-prova' }); };
+  run({ type: 'product.add', product: { code: 'BL-PROVA', name: 'Cornetto bloccato PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
+  run({ type: 'lot.receive', lot: { productId: made.products[0].id, code: '261203', expiry: '2027-12-03', area: 'Cella PROVA', quantity: 54 } });
+  run({ type: 'lot.block', lotId: made.lots[0].id, blocked: 54 });
+  state.products = [...state.products, ...made.products]; state.lots = [...state.lots, ...made.lots];
+  state.pallets = [...Array.from({ length: 10 }, (_, k) => ({ c: code(k), s: 'n', r: [['lotto-PROVA', 54]] })), { c: NEW, s: 'b', r: [] }, { c: BLOCKED, s: 'c', r: [[made.lots[0].id, 54]], l: 'LA90' }];
   ws.payload = JSON.stringify(state);
   backup.digest = createHash('sha256').update(JSON.stringify(backup.data)).digest('hex');
   const res = await fetch(base + '/api/workspace/backup', { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify(backup) });
@@ -48,18 +63,19 @@ const NEW = 'P2612150900';
 }
 
 const browser = await pw.webkit.launch();
-const context = await browser.newContext({ viewport: { width: 810, height: 1080 }, hasTouch: true, isMobile: false, deviceScaleFactor: 2 });
+const context = await browser.newContext({ viewport: { width: 1024, height: 768 }, hasTouch: true, isMobile: false, deviceScaleFactor: 2, extraHTTPHeaders: H });
 const page = await context.newPage();
 const posts = [];
 page.on('request', req => { if (req.method() === 'POST' && req.url().endsWith('/api/workspace')) posts.push({ at: Date.now(), action: JSON.parse(req.postData()).action }); });
 // Collaudo di chiusura, difetto 5: all'apertura lo stato si legge una volta sola (prima: pagina + Cella, due GET di fila).
 const reads = [];
 page.on('request', req => { if (req.method() === 'GET' && /\/api\/workspace(\?|$)/.test(req.url())) reads.push(req.url()); });
-await page.goto(base + '/#cella');
+await page.goto(base + '/cella');
 await page.getByRole('button', { name: 'Tocca per iniziare' }).waitFor({ timeout: 30_000 });
 await page.waitForTimeout(1000);
 assert.equal(reads.length, 1, 'una sola lettura dello stato all’apertura: ' + JSON.stringify(reads));
-log('apertura: una sola lettura dello stato');
+assert.equal(await page.locator('#menu-laterale').count(), 0, 'la pagina /cella non carica il gestionale');
+log('apertura di /cella: una sola lettura dello stato, senza il menu del gestionale');
 const input = page.getByLabel('Tocca qui per leggere');
 assert.equal(await input.getAttribute('inputmode'), 'none', 'nessuna tastiera di sistema');
 await page.getByRole('button', { name: 'Tocca per iniziare' }).tap();
@@ -179,11 +195,36 @@ for (let k = 0; k < 10; k++) {
   log('ricarica senza rete: 2 letture restano nell’iPad e partono alla riapertura', dialog ? `(avviso del browser: ${dialog})` : '');
 }
 
+// 5c. Pedana TUTTA di lotto bloccato letta da sola: FERMO rosso, 3 bip, «Porta la pedana intera al posto BLOCCATI» e una
+// sola lettura del posto (come «Pedane da sistemare» in ufficio). Niente PEDANA NUOVA, i cartoni non cambiano.
+{
+  await waitIdle();
+  await scan(BLOCKED);
+  assert.equal((await bips()).at(-1), 3, 'FERMO: 3 bip');
+  await page.getByTestId('cella-fermo').waitFor();
+  assert.equal(await page.getByTestId('cella-titolo').innerText(), 'Porta la pedana intera al posto BLOCCATI');
+  assert.equal(await page.getByTestId('cella-fermo-passo').innerText(), 'Leggi il posto BLOCCATI');
+  assert.doesNotMatch(await page.getByTestId('cella-card').innerText(), /PEDANA NUOVA|togli/);
+  await page.screenshot({ path: `${out}/cella-bloccata-intera.png` });
+  await scan('LZ01');
+  await waitIdle();
+  const p = (await api()).state.pallets.find(x => x.c === BLOCKED);
+  assert.equal(p.l, 'LZ01'); assert.equal(p.r[0][1], 54, 'la pedana resta intera');
+  log('pedana tutta bloccata: FERMO 3 bip, «Porta la pedana intera al posto BLOCCATI», una lettura del posto');
+}
+
 // 6. C15(a): nessuna parola vietata a video.
 {
   const text = await page.evaluate(() => document.body.innerText);
   assert.equal(VIETATE.exec(text)?.[1], undefined);
   log('nessuna parola vietata; bip registrati', (await bips()).join(''));
+}
+// 7. Il vecchio indirizzo /#cella porta alla pagina /cella.
+{
+  await page.goto(base + '/#cella');
+  await page.waitForURL(u => new URL(u).pathname === '/cella', { timeout: 30_000 });
+  await page.getByRole('button', { name: 'Tocca per iniziare' }).waitFor({ timeout: 30_000 });
+  log('/#cella porta a /cella');
 }
 await browser.close();
 console.log('FINE pedane-cella: tutto verde');

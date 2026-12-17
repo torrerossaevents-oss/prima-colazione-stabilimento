@@ -124,7 +124,7 @@ const watch = page => { page.on('pageerror', e => errors.push(e.message)); page.
   watch(page);
   const posts = []; page.on('request', q => { if (q.method() === 'POST' && q.url().endsWith('/api/workspace')) posts.push(JSON.parse(q.postData()).action); });
   const refused = []; page.on('response', async q => { if (q.request().method() === 'POST' && q.url().endsWith('/api/workspace') && q.status() >= 400) refused.push(`${q.status()} ${(await q.text()).slice(0, 160)}`); });
-  await page.goto(base + '/#cella');
+  await page.goto(base + '/cella');
   await page.getByRole('button', { name: 'Tocca per iniziare' }).tap();
   const field = page.getByLabel('Tocca qui per leggere');
   const idle = () => page.getByTestId('cella-coda').filter({ hasText: 'Tutto mandato' }).waitFor({ timeout: 15_000 });

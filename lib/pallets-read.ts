@@ -15,7 +15,7 @@ import type { State } from './domain.ts';
 import { PALLET_READS_MAX, type PalletAction, type PalletOutcome, type PalletRead } from './pallets.ts';
 import { classifyScan, type PlaceAction, type Scan } from './pallets-places.ts';
 import { checkLoad, guide, orderName, planLoad, type Guide, type Verdict } from './pallets-load.ts';
-import { palletFermo, planMove } from './pallets-move.ts';
+import { blockedRows, palletFermo, planMove } from './pallets-move.ts';
 import { CELLA, PEDANE } from './pedane-parole.ts';
 
 /** Scheda da mostrare sull'iPad. kind: vuota = in attesa; pedana = scheda della pedana; vai = «Vai al posto …»; fermo; fine. */
@@ -114,7 +114,15 @@ export function nextStep(state: State, reads: PalletRead[], ctx: ReadCtx): Step 
       const step = plan.load(state, order, p.c);
       return mergePlanned(step, last, scan, step.ask ? [{ ...last, code: p.c }] : [], order);
     }
-    // Pedana letta da sola con un lotto bloccato (caso 21): FERMO rosso, 3 bip, e il gesto resta aperto per il foglio PEDANA NUOVA.
+    // Pedana TUTTA di lotto bloccato letta da sola (cella leggera, 17/12/2026): FERMO rosso, 3 bip, come «Pedane da
+    // sistemare» in ufficio: la pedana intera va al posto BLOCCATI con una sola lettura del posto (prova: tests/pallets-casi.test.ts,
+    // «pedana TUTTA di lotto bloccato»). Il gesto resta aperto per il posto.
+    const blockedN = blockedRows(state, p).reduce((a, [, k]) => a + k, 0);
+    if ((p.s === 'c' || p.s === 'n') && blockedN > 0 && blockedN === total(p)) {
+      const why = PEDANE.blockedWhole;
+      return { card: { kind: 'fermo', title: why, why, code: p.c, n: total(p), ...(p.l ? { place: p.l } : {}) }, bip: 3, dopo: CELLA.readBlockedPlace, reads: [{ ...last, code: p.c }], read: withRead(last, scan, 3, { why }), ...keep };
+    }
+    // Pedana mista con un lotto bloccato letta da sola (caso 21): FERMO rosso, 3 bip, e il gesto resta aperto per il foglio PEDANA NUOVA.
     const fermo = palletFermo(state, p.c);
     if (fermo) return { card: { kind: 'fermo', title: fermo, why: fermo, code: p.c, n: total(p), ...(p.l ? { place: p.l } : {}) }, bip: 3, dopo: CELLA.readNewForFermo, reads: [{ ...last, code: p.c }], read: withRead(last, scan, 3, { why: fermo }), ...keep };
     // Pedana letta da sola: la sua scheda subito.

@@ -56,8 +56,8 @@ import { FixLotFields } from './order-fix-lot';
 import { PalletsFixFields } from './order-pallets-fix';
 import { NotLeftHost } from './order-not-left';
 import { dispatchAction, dispatchMessage, fixAction, FIX_KINDS, type FixKind } from '../lib/dispatch-input';
-// Pedane (P1, 15/12/2026): pagina Cella (#cella, senza menu) e riquadro in Magazzino, tutto dietro l'interruttore.
-import PedaneCella from './pedane-cella';
+// Pedane (P1, 15/12/2026): riquadro in Magazzino dietro l'interruttore. La pagina Cella dell'iPad è /cella, con il suo pacchetto
+// leggero (cella leggera, 17/12/2026): #cella porta lì.
 // Cerca il lotto (P8): tasto fisso in alto a destra, parola da lib/pedane-parole.ts.
 import { PEDANE } from '../lib/pedane-parole';
 import PedaneMagazzino, { PedaneNate } from './pedane-magazzino';
@@ -250,8 +250,6 @@ export default function StabilimentoApp() {
     const [view, setView] = useState<View>('overview');
     /** P11: la rilettura dei 15 s si salta su Magazzino dal vivo (lì lo stato si rilegge solo quando cambia la versione). */
     const viewRef = useRef<View>('overview'); viewRef.current = view;
-    /** Pedane (P1): pagina Cella dell'iPad, aperta con #cella. */
-    const [cella, setCella] = useState(false);
     const [mobile, setMobile] = useState(false);
     const [search, setSearch] = useState('');
     const [tab, setTab] = useState('catalog');
@@ -458,7 +456,9 @@ export default function StabilimentoApp() {
         // Requests another live tab is still sending are shown only after the grace period.
         const recover = () => { if (sending.current || retry.current) return; const saved = listPending({ foreignOnly: true })[0]; if (saved) { retry.current = saved; setPendingInfo(saved); setSaveStatus({ kind: 'uncertain' }); void checkPending(saved); } };
         recover(); const later = setTimeout(recover, SENDING_GRACE_MS + 1_000);
-        reload(); const listener = () => { const id = location.hash.slice(1); setCella(id === 'cella'); if (id in viewNames)
+        // Cella leggera (17/12/2026): il vecchio indirizzo #cella porta subito alla pagina /cella, senza leggere lo stato qui.
+        if (location.hash === '#cella') { location.replace('/cella'); return () => clearTimeout(later); }
+        reload(); const listener = () => { const id = location.hash.slice(1); if (id === 'cella') { location.replace('/cella'); return; } if (id in viewNames)
         setView(id as View); }; listener(); window.addEventListener('hashchange', listener); const connection = () => setOnline(navigator.onLine); connection(); window.addEventListener('online', connection); window.addEventListener('offline', connection); return () => { clearTimeout(later); window.removeEventListener('hashchange', listener); window.removeEventListener('online', connection); window.removeEventListener('offline', connection); }; }, []);
     useEffect(() => { if (!modal)
         return; const before = document.activeElement as HTMLElement | null; const el = dialog.current; const focusable = () => Array.from(el?.querySelectorAll<HTMLElement>('button:not([disabled]),input:not([disabled]),select,textarea,a[href]') || []); (el?.querySelector<HTMLElement>('[data-autofocus]') ?? focusable().find(x => x.tagName === 'INPUT') ?? focusable()[0])?.focus(); const key = (e: KeyboardEvent) => { if (e.key !== 'Tab')
@@ -1134,8 +1134,6 @@ export default function StabilimentoApp() {
     }
     function paletteAction(a: PaletteAction) { if (a === 'product') { open('product'); return; } if (a === 'start' && modal?.type === 'start') return; open(a); }
     function paletteNavigate(v: PaletteView) { go(v); }
-    // Pedane (P1): l'iPad della cella apre #cella: una sola pagina, senza menu; a interruttore spento dice «Pedane spente».
-    if (cella) return <PedaneCella state={state} loaded={Boolean(trial) || loaded} version={loaded && !trial ? version : undefined}/>;
     return <div className={'app-shell' + (navHidden ? ' nav-hidden' : '') + (navAnimated ? ' nav-animated' : '') + (trial ? ' trial-on' : '')}>
  {pickJob && (pickJob.kind === 'carichi' ? <CarichiPrint state={state} job={pickJob.job} today={today} printedAt={pickJob.at}/> : <PickPrint state={state} orders={pickJob.ids.map(id => state.orders.find(o => o.id === id)).filter((o): o is State['orders'][number] => Boolean(o))} kind={pickJob.kind} today={today} printedAt={pickJob.at}/>)}
  {mobile && <button className="sidebar-backdrop" aria-label="Chiudi menu" onClick={() => setMobile(false)} />}
