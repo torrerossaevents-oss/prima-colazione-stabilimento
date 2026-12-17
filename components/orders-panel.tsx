@@ -8,7 +8,7 @@
  */
 import type { ReactNode } from 'react';
 import { Ban, CalendarDays, ChevronRight, Layers3, Check, CircleCheck, ClipboardList, Factory, FileText, MapPin, MoreHorizontal, PackageCheck, Plus, Printer, Search, TriangleAlert, Truck } from 'lucide-react';
-import { addDays, docReference, nextShipmentNumber, openOrderLines, ORDER_LOG_CAUSES, orderChoicePending, orderDeliveryText, orderSearchText, orderShipments, orderToProduceTotal, orderWaitsProduction, preparedOffPallet, toProduceShown, preparedReasonText, customerRefText, type Action, type Lot, type Order, type Product } from '../lib/domain';
+import { addDays, docReference, nextShipmentNumber, openOrderLines, ORDER_LOG_CAUSES, orderChoicePending, orderDeliveryText, orderSearchText, orderShipments, orderToProduceTotal, orderWaitsProduction, preparedOffPallet, toProduceShown, preparedReasonText, customerRefText, sheetConfirmed, type Action, type Lot, type Order, type Product } from '../lib/domain';
 import { compareClosed, compareOrders } from '../lib/order-head';
 import type { FixKind } from '../lib/dispatch-input';
 import { exitsNotFailed, orderFailed, shipmentViews } from '../lib/shipments';
@@ -180,7 +180,8 @@ export function OrderCard({ order: o, lots, today, product, can, disabled, onPre
   if (isOpen && !nothingToPrepare && onSign) more.push(['sign', 'Stampa cartello ordine', o.id]);
   // Con «Salva il numero» come pulsante principale la stessa voce in «Altro» sarebbe un doppione.
   if (o.status === 'prepared' && can('ts.issue') && flow.primary !== 'tsNumber') more.push(['tsissue', 'Documento emesso in TeamSystem', o.id]);
-  if (o.status === 'prepared' && can('order.swapLot')) more.push(['swaplot', 'Lotto preso diverso', o.id]);
+  // Revisione 17/12 (difetto 3): dopo la conferma del foglio il lotto si cambia con «Correggi la conferma», tranne le righe «ha preso un altro lotto».
+  if (o.status === 'prepared' && can('order.swapLot') && (!sheetConfirmed(o.prepared) || o.prepared?.lines.some(l => l.altLot))) more.push(['swaplot', 'Lotto preso diverso', o.id]);
   if (shipments.length && can('order.docFix')) more.push(['docfix', 'Correggi documento', o.id]);
   if (shipments.length && can('order.fixShippedLot')) more.push(['fixlot', 'Lotto partito diverso', o.id]);
   // Giro 2 (punti 7 e 17): niente «Consegna non riuscita» su un ritiro o quando tutte le uscite sono già segnate.
