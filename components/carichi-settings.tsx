@@ -10,6 +10,7 @@ import { Check, CircleAlert, Pencil, Plus, X } from 'lucide-react';
 import { DOC_KIND_NAMES, HOT_ORDER_DAYS_DEFAULT, hotOrderDaysOf, type Action, type State, type Vehicle } from '../lib/domain';
 import { lockScroll } from '../lib/scroll-lock';
 import { atpChip, carichiSettingsChanges, carichiSettingsDraft, centsFromEuro, EMPTY_VEHICLE, FOOT_NOTES_BASE, HOT_DAY_CHOICES, stateLevel, stateText, TRANSPORT_REASON_BASE, vehicleDraftOf, vehicleInputFromDraft, type CarichiDraft, type VehicleDraft } from '../lib/vehicles-view';
+import { ordseqSegnaposto } from '../lib/teamsystem-ordseq';
 
 function Field({ label, hint, wide, children }: { label: string; hint?: string; wide?: boolean; children: ReactNode }) {
   return <label className={'field' + (wide ? ' span-2' : '')}><span>{label}</span>{children}{hint && <small>{hint}</small>}</label>;
@@ -139,7 +140,8 @@ export default function CarichiSettings({ state, today, canEdit, disabled, busy,
                 <label className="check-label"><input type="checkbox" role="switch" checked={form.tsPriceEnabled} onChange={e => set('tsPriceEnabled', e.target.checked)} aria-describedby="carichi-tsprice-help"/>Prezzo a TeamSystem</label>
                 <p id="carichi-tsprice-help" className="form-help">Solo dopo il Test con Teo in TeamSystem: prezzo di listino, cliente con sconto, riga di un altro ordine. Spento, nel file per TeamSystem il prezzo è 0 e TeamSystem mette quello del suo listino. Acceso, il file porta il prezzo del gestionale.</p>
                 <label className="check-label"><input type="checkbox" role="switch" checked={form.ordseqEnabled} onChange={e => set('ordseqEnabled', e.target.checked)} aria-describedby="carichi-ordseq-help"/>File degli ordini per TeamSystem (ORDSEQ), in prova</label>
-                <p id="carichi-ordseq-help" className="form-help">Solo dopo il Test con Teo in TeamSystem (importazione con «Test» = Sì, poi «Evasione ordini clienti»). Spento, non si scarica nessun file degli ordini. Acceso, nella finestra TeamSystem c’è il pulsante, solo per i carichi confermati dal magazzino.</p>
+                <p id="carichi-ordseq-help" className="form-help">Solo dopo il Test con Teo in TeamSystem (importazione con «Test» = Sì, poi «Evasione ordini clienti»). Spento, non si scarica nessun file degli ordini. Acceso, nella finestra TeamSystem c’è il pulsante, solo per i carichi confermati dal magazzino. Il codice del cliente va nel file solo con «Codici dei clienti uguali a TeamSystem» acceso: spento, ogni documento resta fuori dal file.</p>
+                {form.ordseqEnabled && ordseqSegnaposto() && <p className="notice amber carichi-ordseq-segnaposto"><CircleAlert size={19} aria-hidden="true"/><span>{ordseqSegnaposto()}</span></p>}
               </div>
             </div>
           </section>
