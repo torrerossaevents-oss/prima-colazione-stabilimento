@@ -108,7 +108,7 @@ assert.ok(!/temperatura|Temp\./i.test(text));
 // Ordine di stampa: foglio del mezzo, schede in ordine di carico (prima l'ultima consegna), poi il ritiro.
 const sections = await page.$$eval('.pick-print .pick-page', ps => ps.map(p => p.getAttribute('aria-label')));
 const firsts = sections.filter(l => /pagina 1 di/.test(l)).map(l => l.replace(/, pagina.*/, ''));
-assert.deepEqual(firsts, ['Foglio del camion FURGONE PROVA 1 · AB123CD', 'Scheda di carico Super PROVA GDO con un nome molto lungo', 'Scheda di carico Bar PROVA Rossi', 'Scheda di carico Market PROVA Bianchi', 'Scheda di carico Forno PROVA Verdi']);
+assert.deepEqual(firsts, ['Foglio del mezzo FURGONE PROVA 1 · AB123CD', 'Scheda di carico Super PROVA GDO con un nome molto lungo', 'Scheda di carico Bar PROVA Rossi', 'Scheda di carico Market PROVA Bianchi', 'Scheda di carico Forno PROVA Verdi']);
 log(`stampa: ${sections.length} pagine A4 · ${firsts.join(' → ')}`);
 
 // Misure in stampa, A4 verticale.

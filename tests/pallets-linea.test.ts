@@ -120,7 +120,9 @@ const CASI: Caso[] = [
     assert.equal(sheetData(t, t.pallets![0].c)!.mark, 'AGGIORNATO');
     return { got: view(t, LINEA_START) };
   } },
-  { caso: '14 pedane nate ieri e non stampate: non nel tasto di Produzione (restano alla coda dell’ufficio)', want: { kind: 'nulla' }, run: () => {
+  // Revisione #89 (reparto, 17/12): dopo mezzanotte i fogli di ieri non spariscono più dal tasto; quelli di due giorni fa
+  // restano alla coda dell'ufficio (tests/rev89-r4-fogli.test.ts, casi 12 e 12b).
+  { caso: '14 pedane nate ieri e non stampate: ancora nel tasto di Produzione (dopo mezzanotte)', want: { kind: 'stampa', n: 3, no: false }, run: () => {
     const s = produce(base(), 130, '2026-12-14T09:00:00.000Z');
     assert.equal(sheetQueue(s).codes.length, 3);
     return { got: view(s, LINEA_START) };

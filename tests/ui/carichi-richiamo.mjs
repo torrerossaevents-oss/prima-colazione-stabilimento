@@ -2,7 +2,7 @@
  * Richiamo di un lotto (carichi 5/9) nel browser, SOLO su un gestionale di prova locale con l'archivio vuoto e dati
  * inventati («PROVA»). Uso: npm run dev (altro terminale), poi
  *   node tests/ui/carichi-richiamo.mjs http://127.0.0.1:5173 [cartella delle schermate]
- * Controlla: tasto fisso «Cerca il lotto» (P8; prima Ctrl K › «Richiamo di un lotto») › cerca › risultati › stampa finta (window.print sostituita), nessuna
+ * Controlla: Ctrl K › «Richiamo di un lotto» › cerca › risultati › stampa finta (window.print sostituita), nessuna
  * POST e versione invariata; dalla ricerca alla stampa meno di 5 secondi; pagine della stampa nella loro altezza;
  * simulazione con ora di inizio e fine; in prova nessuna richiesta a /api/workspace/recall. Schermate a 1440 × 900 e
  * 390 × 844 e PDF delle stampe (con e senza grafica di sfondo). Richiede Playwright con Chromium. Non fa parte di npm test.
@@ -58,12 +58,12 @@ const browser = await chromium.launch({ args: ['--lang=it-IT'] }); // date dei c
 const page = await browser.newPage({ locale: 'it-IT', timezoneId: 'Europe/Rome', viewport: { width: 1440, height: 900 } });
 const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
 const requests = []; page.on('request', r => requests.push({ method: r.method(), url: r.url() }));
-const dialog = () => page.getByRole('dialog', { name: 'Cerca il lotto' });
+const dialog = () => page.getByRole('dialog', { name: 'Richiamo di un lotto' });
 async function openRecall() {
-  // P8: un solo ingresso, il tasto fisso «Cerca il lotto» in alto a destra.
-  // Finestra già aperta (stessa pagina): si chiude prima, come farebbe Teo con «Indietro».
-  if (await page.getByRole('dialog', { name: 'Cerca il lotto' }).isVisible()) await page.keyboard.press('Escape');
-  await page.locator('header.topbar').getByRole('button', { name: 'Cerca il lotto' }).click();
+  await page.keyboard.press('Control+k');
+  await page.getByRole('dialog', { name: 'Cerca o vai a' }).waitFor();
+  await page.keyboard.type('richiamo');
+  await page.getByRole('option', { name: /Richiamo di un lotto/ }).click();
   await dialog().waitFor();
 }
 /** Misura le pagine della stampa: ognuna nella sua altezza, nessun blocco che trabocca. */

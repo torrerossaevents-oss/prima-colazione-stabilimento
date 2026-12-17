@@ -5,7 +5,8 @@
  * Controlla: un solo ingresso, il tasto fisso «Cerca il lotto» in alto a destra in ogni pagina (nessuna scheda in
  * Carichi, niente in Ctrl K); con le pedane accese le pedane partite («pedana mista 2 di 3», altri lotti), quelle ancora
  * qui (posto, ultima lettura) e il caso 32 («Da controllare: pedane non lette», mai «in cella»), cronometrato dal tasto
- * all'avviso (C14, meno di 2 minuti); a pedane spente nessuna sezione Pedane (uguale a P0); 1280 e 390 px senza
+ * all'avviso (C14, meno di 2 minuti); a pedane spente niente tasto fisso, «Richiamo di un lotto» da Carichi e nessuna
+ * sezione Pedane (come f585c06, revisione #89 M8); 1280 e 390 px senza
  * scorrimento di lato; testo nero 400; a 375, 390 e 414 px la barra in alto con il tasto intero sulla prima riga, anche
  * con i cartellini. Richiede Playwright (NODE_PATH verso il Playwright globale). Non è in npm test.
  */
@@ -171,10 +172,18 @@ await page.setViewportSize({ width: 1280, height: 900 });
 await page.evaluate(() => { const key = 'prima-colazione-prova-v1'; const s = JSON.parse(localStorage.getItem(key)); s.palletCfg = { ...s.palletCfg, on: false }; localStorage.setItem(key, JSON.stringify(s)); });
 await page.reload();
 await page.locator('.trial-chip').waitFor();
-await searchLot(lots.b);
-assert.equal(await dialog().locator('[data-lot-pallets]').count(), 0, 'spento: nessuna sezione Pedane');
+// Revisione #89 (M8): a spento la pagina è quella di f585c06: niente tasto fisso, il richiamo si apre da Carichi.
+assert.equal(await findButton().count(), 0, 'spento: niente tasto fisso «Cerca il lotto»');
+await page.goto(base + '/#loads'); await page.getByRole('heading', { level: 1, name: 'Carichi' }).waitFor();
+await page.getByRole('button', { name: 'Richiamo di un lotto' }).first().click();
+const oldDialog = page.getByRole('dialog', { name: 'Richiamo di un lotto' });
+await oldDialog.waitFor();
+await oldDialog.getByRole('textbox', { name: 'Lotto' }).fill(lots.b);
+await oldDialog.getByRole('button', { name: 'Cerca', exact: true }).click();
+await oldDialog.locator('.recall-table, .recall-empty, .recall-balance-title').first().waitFor();
+assert.equal(await oldDialog.locator('[data-lot-pallets], [data-lot-visual]').count(), 0, 'spento: nessuna sezione Pedane, nessun disegno');
 await page.screenshot({ path: `${out}/cerca-lotto-spento.png` });
-log('interruttore spento: nessuna sezione Pedane');
+log('interruttore spento: niente tasto fisso, «Richiamo di un lotto» da Carichi, nessuna sezione Pedane');
 
 assert.equal(requests.filter(r => r.url.includes('/api/workspace/recall')).length, 0, 'in prova nessuna richiesta al richiamo');
 assert.equal((await (await fetch(base + '/api/workspace')).json()).version, versionBefore, 'archivio di prova non toccato');

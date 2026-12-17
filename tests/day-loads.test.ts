@@ -62,7 +62,7 @@ test('NON CARICARE con «e altri», vita residua, ATP scaduto: avvisi e fermate 
   const day = dayLoads(s, TODAY, TODAY);
   const market = day.vehicles.find(v => v.vehicle.name === 'Furgone PROVA 2')!.stops[0];
   // Giro 2 (punto 12): una frase sola per articolo.
-  assert.deepEqual(market.doNotLoad, ['00123: lotto 251101 SCADUTO in Cella PROVA; lotto 251102 SCADUTO in Cella PROVA; lotto 251103 SCADUTO in Cella PROVA; lotto 261210 bloccato: 5 CRT in Cella PROVA']);
+  assert.deepEqual(market.doNotLoad, ['00123: lotto 251101 SCADUTO in Cella PROVA; lotto 251102 SCADUTO in Cella PROVA; lotto 251103 SCADUTO in Cella PROVA; lotto 261210 5 CRT bloccati in Cella PROVA']);
   assert.deepEqual([market.status, market.statusNote], ['non-parte', 'ATP scaduto'], 'ATP scaduto: «Non parte», non «Bloccato» (giro 1)');
   assert.ok(day.warnings.includes('ATP del Furgone PROVA 2 scaduto il 30/11/2026: con questo mezzo i surgelati non partono.'));
   const gdo = day.vehicles.find(v => v.vehicle.name === 'Furgone PROVA 1')!.stops[0];

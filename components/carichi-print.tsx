@@ -16,6 +16,7 @@ import {
   type AdminRow, type CarichiDoc, type CarichiJob, type LoadSheet, type Placard, type StopPallet, type VehicleBlock, type VehicleSheet,
 } from '../lib/load-sheet';
 import type { BollaDraft } from '../lib/bolla';
+import { palletsOn } from '../lib/pallets';
 import { isReparto, repartoOrderIds, TRUCK_TEXT, truckReadsOf, truckSpots } from '../lib/truck-plan';
 import PickPrint from './pick-sheet';
 const up = (t: string) => t.toLocaleUpperCase('it');
@@ -152,10 +153,22 @@ function LoadFinal({ state, sheet }: { state: State; sheet: LoadSheet }) {
 
 /* ----- Foglio del camion (P10a: stesso calcolo del cassone a schermo, truckPlan) ----- */
 
-function VehiclePages({ sheet, pages, printedAt, trial, reads }: { sheet: VehicleSheet; pages: VehicleBlock[][]; printedAt: string; trial: boolean; reads?: ReadonlyMap<number, string> }) {
+function VehiclePages({ sheet, pages, printedAt, trial, reads, on = true }: { sheet: VehicleSheet; pages: VehicleBlock[][]; printedAt: string; trial: boolean; reads?: ReadonlyMap<number, string>; on?: boolean }) {
   const total = pages.length;
   const plan = sheet.plan; const cols = Math.max(1, plan.rows.length);
+  // M8 (revisione #89): a interruttore spento il foglio è il «foglio del mezzo» di f585c06, lettera per lettera.
+  const upperName = on ? TRUCK_TEXT.sheetUpper : 'FOGLIO DEL MEZZO';
   const block = (b: VehicleBlock, key: string): ReactNode => {
+    if (b.kind === 'cassone' && !on) { const oldCols = Math.max(1, Math.ceil(sheet.slots.length / 2)); return <div key={key} className="vsheet-cassone" style={mm(VSHEET_MM.cassone)}>
+      <p className="vsheet-title">CASSONE: CABINA → PORTE{sheet.over.length ? ` · ${sheet.over.length} ${sheet.over.length === 1 ? 'PEDANA' : 'PEDANE'} OLTRE I POSTI (FERMATA ${[...new Set(sheet.over)].join(', ')})` : ''}</p>
+      <div className="vsheet-truck">
+        <span className="vsheet-end">CABINA</span>
+        <div className="vsheet-slots" style={{ gridTemplateColumns: `repeat(${oldCols}, minmax(0, 1fr))` }}>
+          {sheet.slots.map((s, i) => <span key={i} className={'vsheet-slot' + (s === null ? ' free' : '')} style={{ gridColumn: Math.floor(i / 2) + 1, gridRow: (i % 2) + 1 }}>{s ?? ''}</span>)}
+        </div>
+        <span className="vsheet-end">PORTE</span>
+      </div>
+    </div>; }
     if (b.kind === 'cassone') return <div key={key} className="vsheet-cassone" style={mm(VSHEET_MM.cassone)}>
       <p className="vsheet-title">CASSONE: {up(TRUCK_TEXT.cab)} → {up(TRUCK_TEXT.doors)}{plan.across === 3 ? ' · 3 PEDANE AFFIANCATE' : ''}{plan.lift ? ` · ${TRUCK_TEXT.lift}` : ''}{plan.outText ? ` · ${up(plan.outText)}` : ''}</p>
       <div className="vsheet-truck">
@@ -181,7 +194,7 @@ function VehiclePages({ sheet, pages, printedAt, trial, reads }: { sheet: Vehicl
     if (b.kind === 'departure') return <p key={key} className="vsheet-row departure" style={mm(VSHEET_MM.departure)}>ALLA PARTENZA: ora<Line w={18} label="ora"/>firma magazziniere<Line label="firma magazziniere"/>firma autista<Line label="firma autista"/></p>;
     return <div key={key} className="vsheet-epal" style={mm(vsheetEpalMm(b.customers))}>{b.customers.map(c => <p key={c} className="vsheet-row half wraps"><span className="vsheet-row-text">{c.toLocaleUpperCase('it')}</span><Box label={`EPAL ritirate ${c}`}/></p>)}</div>;
   };
-  return <>{pages.map((list, pi) => <section key={pi} className="pick-page vsheet-page" aria-label={`${TRUCK_TEXT.sheet} ${sheet.title}, pagina ${pi + 1} di ${total}`}>
+  return <>{pages.map((list, pi) => <section key={pi} className="pick-page vsheet-page" aria-label={`${on ? TRUCK_TEXT.sheet : 'Foglio del mezzo'} ${sheet.title}, pagina ${pi + 1} di ${total}`}>
     <Trial on={trial}/>
     {pi === 0
       ? <header className="vsheet-head" style={mm(VSHEET_MM.head)}>
@@ -190,9 +203,9 @@ function VehiclePages({ sheet, pages, printedAt, trial, reads }: { sheet: Vehicl
           {sheet.atp.expired ? <p className="rev vsheet-atp">{sheet.atp.text}</p> : <p className="vsheet-atp">{sheet.atp.text.toLocaleUpperCase('it').replace(' FINO ', ' · SCADE ')}</p>}
           <p className="vsheet-day">{dayText(sheet.day)}</p>
         </div>
-        <p className="load-stamp">{TRUCK_TEXT.sheetUpper} · PIANO {sheet.planCode} · Stampato il {stamp(printedAt)} · pag. {pi + 1} di {total}</p>
+        <p className="load-stamp">{upperName} · PIANO {sheet.planCode} · Stampato il {stamp(printedAt)} · pag. {pi + 1} di {total}</p>
       </header>
-      : <header className="load-head next" style={mm(HEAD_NEXT_MM)}><p className="load-customer next">{sheet.title}</p><p className="load-stamp">{TRUCK_TEXT.sheetUpper} · PIANO {sheet.planCode} · pag. {pi + 1} di {total}</p></header>}
+      : <header className="load-head next" style={mm(HEAD_NEXT_MM)}><p className="load-customer next">{sheet.title}</p><p className="load-stamp">{upperName} · PIANO {sheet.planCode} · pag. {pi + 1} di {total}</p></header>}
     {list.map((b, i) => block(b, `${pi}-${i}`))}
   </section>)}</>;
 }
@@ -305,7 +318,7 @@ export default function CarichiPrint({ state, job, today, printedAt }: { state: 
   if (isReparto(job)) return <RepartoPrint state={state} docs={docs} today={today} printedAt={printedAt} trial={trial}/>;
   return <div className="pick-print" data-kind={`carichi-${job.kind}`}>
     {docs.map((d, i) => <Fragment key={docKey(d, i)}>
-      {d.kind === 'vehicle' && <VehiclePages sheet={d.sheet} pages={d.pages} printedAt={printedAt} trial={trial} reads={truckReadsOf(state, d.load)}/>}
+      {d.kind === 'vehicle' && <VehiclePages sheet={d.sheet} pages={d.pages} printedAt={printedAt} trial={trial} reads={truckReadsOf(state, d.load)} on={palletsOn(state)}/>}
       {d.kind === 'load' && <LoadPages state={state} sheet={d.sheet} printedAt={printedAt} trial={trial}/>}
       {d.kind === 'placards' && <PlacardPages state={state} placards={d.placards} trial={trial}/>}
       {d.kind === 'bolla' && <BollaPages state={state} draft={d.draft} pages={d.pages} printedAt={printedAt} trial={trial}/>}

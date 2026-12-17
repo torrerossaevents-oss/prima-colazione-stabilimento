@@ -15,8 +15,7 @@
  * - Lotto della produzione (AAMMGG, data vera) che non è fra i lotti in giacenza, per esempio spedito tutto e quindi
  *   nell'archivio: la voce «L 261130 · cerca in tutti gli articoli, anche nell'archivio» lo mette nel campo Lotto
  *   (revisione del reparto del 17/12/2026, tests/item-search-correzioni.test.ts).
- * - Campo vuoto (anche solo spazi e «·», isEmptySearch): tutti gli articoli in ordine di codice, nessun lotto. Solo segni
- *   («%%%»): nessun risultato. Con un testo: al massimo `limit` risultati
+ * - Campo vuoto (anche solo spazi e «·», isEmptySearch): tutti gli articoli in ordine di codice, nessun lotto. Con un testo: al massimo `limit` risultati
  *   (ITEM_SEARCH_LIMIT), e `more` dice quanti ne restano fuori.
  * Prove: tests/item-search.test.ts.
  */
@@ -106,9 +105,6 @@ export function searchItems<P extends ProductLike, L extends LotLike>(
 ): { hits: ItemHit<P, L>[]; more: number } {
   const byCode = (a: { code: string }, b: { code: string }) => a.code.localeCompare(b.code, 'it', { numeric: true });
   const q = foldSearchText(query);
-  // Solo segni («%%%»): nessun risultato, non tutto l'elenco. Spazi e «·» (il separatore delle voci, resto di una
-  // voce scelta e cancellata) valgono ancora come campo vuoto (prova «punteggiatura» di tests/item-search.test.ts).
-  if (!q && query.replace(/[\s·]+/g, '')) return { hits: [], more: 0 };
   if (!q) return { hits: [...source.products].sort(byCode).map(p => ({ kind: 'product' as const, key: 'p:' + p.id, rank: 0, product: p })), more: 0 };
   const words = q.split(' ');
   const compact = q.replace(/ /g, '');

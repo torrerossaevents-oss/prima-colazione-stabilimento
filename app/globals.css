@@ -2211,13 +2211,15 @@ fieldset.field > span { margin-bottom: 2px; }
 .truck-plate { font-size: 15px; font-variant-numeric: tabular-nums; letter-spacing: .02em; }
 .truck-box { display: flex; align-items: center; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
 .truck-end { font-size: 13px; }
-.truck-slots { display: grid; grid-auto-rows: 44px; gap: 4px; padding: 4px; border: 1px solid #5d7a92; border-radius: 4px; flex: 0 1 auto; min-width: 0; }
+.truck-slots { display: grid; grid-auto-rows: 28px; gap: 4px; padding: 4px; border: 1px solid #5d7a92; border-radius: 4px; flex: 0 1 auto; min-width: 0; }
 .truck-slot { display: grid; place-items: center; min-width: 0; height: 28px; border-radius: 3px; background: #fff; font-size: 15px; line-height: 1; font-variant-numeric: tabular-nums; }
 .truck-head .truck-slot { color: #000; }
 .truck-slot.free { background: transparent; border: 1px dashed #8aa5bd; }
 /* P10a: numero sul camion (camion n.) in alto a sinistra; la fermata al centro della parte bassa. */
 .truck-slot { position: relative; }
-/* Correzione 1, D15: il «camion n.» è il numero grande in alto al centro (17 px), la fermata piccola sotto. */
+/* Correzione 1, D15: il «camion n.» è il numero grande in alto al centro (17 px), la fermata piccola sotto. Solo con data-n,
+   cioè a interruttore delle pedane acceso (M8, revisione #89: a spento il cassone è alto 28 px come prima). */
+.truck-slots:has(.truck-slot[data-n]) { grid-auto-rows: 44px; }
 .truck-slot[data-n]::before { content: attr(data-n); position: absolute; top: 3px; left: 0; right: 0; text-align: center; font-size: 17px; font-weight: 800; line-height: 1; }
 .truck-slot[data-n] { height: 44px; padding-top: 20px; font-size: 12px; }
 .truck-head .truck-slot.free { color: #fff; }
@@ -2818,14 +2820,16 @@ body:has(.loads-draftbar) .toast { bottom: 120px; }
 
 /* ── Barra in alto al telefono (pedane P8, collaudo del 17/12/2026): «Cerca il lotto» sempre intero sulla prima riga,
    in alto a destra; i cartellini («Prova», «Connessione…», «Salvato alle…») vanno su una seconda riga, a destra;
-   il nome della pagina si accorcia con i puntini. Prova: tests/ui/cerca-lotto.mjs a 375, 390 e 414 px. ── */
+   il nome della pagina si accorcia con i puntini. Prova: tests/ui/cerca-lotto.mjs a 375, 390 e 414 px.
+   Solo con il tasto presente (:has(.find-lot)), cioè a interruttore delle pedane acceso: a spento la barra è quella di
+   prima (M8, revisione #89; prova tests/ui/rev89-r4-spento.mjs). ── */
 .find-lot { flex: none; }
 @media (max-width: 700px) {
-  .topbar { flex-wrap: wrap; column-gap: 8px; row-gap: 0; }
-  .topbar::after { content: ''; order: 1; flex-basis: 100%; }
-  .topbar > .icon-button, .topbar-right > .icon-button, .topbar-search { flex: none; }
-  .breadcrumb { flex: 1 1 0; min-width: 0; }
-  .topbar-right { display: contents; }
-  .topbar-right > .chip { order: 2; margin-top: 6px; }
-  .topbar-right > .chip:first-child { margin-left: auto; }
+  .topbar:has(.find-lot) { flex-wrap: wrap; column-gap: 8px; row-gap: 0; }
+  .topbar:has(.find-lot)::after { content: ''; order: 1; flex-basis: 100%; }
+  .topbar:has(.find-lot) > .icon-button, .topbar:has(.find-lot) .topbar-right > .icon-button, .topbar:has(.find-lot) .topbar-search { flex: none; }
+  .topbar:has(.find-lot) .breadcrumb { flex: 1 1 0; min-width: 0; }
+  .topbar:has(.find-lot) .topbar-right { display: contents; }
+  .topbar:has(.find-lot) .topbar-right > .chip { order: 2; margin-top: 6px; }
+  .topbar:has(.find-lot) .topbar-right > .chip:first-child { margin-left: auto; }
 }

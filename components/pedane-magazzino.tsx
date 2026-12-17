@@ -8,7 +8,7 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Check, Printer, RefreshCw } from 'lucide-react';
 import { palletsOn } from '../lib/pallets';
 import { LINEA, PEDANE } from '../lib/pedane-parole';
-import { LINEA_START, lineaAnswer, lineaPrint, lineaSheets, lineaView } from '../lib/pallets-linea';
+import { lineaAnswer, lineaFlowKeep, lineaFlowKept, lineaNext, lineaPrint, lineaSheets, lineaView, type LineaFlow } from '../lib/pallets-linea';
 import PedaneFoglioPrint, { type FoglioJob } from './pedane-foglio';
 import { sheetQueue } from '../lib/pallets-sheets';
 import { palletIssues, splitIssues } from '../lib/pallets-issues';
@@ -57,7 +57,9 @@ export default function PedaneMagazzino({ state, today, children, onAction, disa
  * Prove: tests/pallets-birth.test.ts, tests/pallets-linea.test.ts, tests/ui/produzione-fogli.mjs.
  */
 export function PedaneNate({ state, today, canPrint = false, disabled = false, trial = false, onAction }: { state: State; today: string; canPrint?: boolean; disabled?: boolean; trial?: boolean; onAction?: (action: Action, message: string) => Promise<boolean> }) {
-  const [flow, setFlow] = useState(LINEA_START);
+  // Revisione #89: il passo (domanda, COPIA) resta cambiando pagina; si parte da quello salvato in lib/pallets-linea.ts.
+  const [flow, setFlowState] = useState(() => lineaFlowKept(trial));
+  const setFlow = useCallback((next: (f: LineaFlow) => LineaFlow) => setFlowState(f => { const v = next(f); lineaFlowKeep(trial, v); return v; }), [trial]);
   const [job, setJob] = useState<FoglioJob | null>(null);
   const done = useCallback(() => setJob(null), []);
   if (!palletsOn(state)) return null;
@@ -84,7 +86,7 @@ export function PedaneNate({ state, today, canPrint = false, disabled = false, t
         <b>{LINEA.sheetsOk}</b>
         <div className="page-actions"><button className="button primary" type="button" disabled={off} onClick={() => void yes()}><Check size={17}/>{LINEA.yes}</button><button className="button secondary" type="button" disabled={off} onClick={() => setFlow(f => lineaAnswer(f, false))}>{LINEA.no}</button></div>
       </div>}
-      {(view.kind === 'fatto' || view.kind === 'nulla') && <p className="pedane-nate-next" role="status">{LINEA.next}</p>}
+      {lineaNext(view) && <p className="pedane-nate-next" role="status">{LINEA.next}</p>}
       {view.kind === 'fatto' && <div className="page-actions"><button className="button secondary small" type="button" disabled={off} onClick={() => print(flow.last)}><RefreshCw size={15}/>{LINEA.reprint}</button></div>}
     </div>
     <PedaneFoglioPrint state={state} job={job} onDone={done}/>
