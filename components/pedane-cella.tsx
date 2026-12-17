@@ -306,6 +306,10 @@ export default function PedaneCella({ state, loaded, version }: { state: State; 
     </div></div>
     {loaded && !on && <section className="panel" role="status"><div className="panel-body"><p style={{ fontSize: 40, margin: 0 }}>{PEDANE.off}</p><p className="form-help">{PEDANE.cellOffHelp}</p></div></section>}
     {loaded && on && <>
+      {(info.halt || info.stuck) && <section className="cella-card" data-kind="fermo" data-bip={3} role="alert" data-testid="cella-ferma">
+        <p className="cella-title" data-testid="cella-ferma-testo">{info.halt === 'login' ? CODA.login : info.halt === 'outdated' ? CODA.outdated : CODA.stuck}</p>
+        <div className="cella-keys cella-keys-neutral"><button type="button" className="cella-big neutral" onClick={() => window.location.reload()}>{CODA.reload}</button></div>
+      </section>}
       {!started && !step && <button type="button" className="cella-start" onClick={start}>{PEDANE.tapToStart}</button>}
       {step && card && <section className="cella-card" data-bip={step.bip} data-kind={card.kind} data-warn={card.warn ? '1' : undefined} role="status" aria-live="assertive" data-testid="cella-card">
         {card.kind === 'pedana' ? <>
@@ -344,10 +348,6 @@ export default function PedaneCella({ state, loaded, version }: { state: State; 
       </section>}
       <input ref={field} className="cella-strip" aria-label={PEDANE.tapToRead} placeholder={PEDANE.tapToRead} inputMode="none" autoCapitalize="off" autoCorrect="off" spellCheck={false} autoComplete="off" value="" onChange={() => undefined} onFocus={() => setStarted(true)} />
       {oldS !== undefined && <p className="cella-sub" data-testid="cella-dati-vecchi">{CODA.oldData(oldS)}</p>}
-      {(info.halt || info.stuck) && <section className="cella-card" data-kind="fermo" data-bip={3} role="alert" data-testid="cella-ferma">
-        <p className="cella-fermo-word">{info.halt === 'login' ? CODA.login : info.halt === 'outdated' ? CODA.outdated : CODA.stuck}</p>
-        <div className="cella-keys cella-keys-neutral"><button type="button" className="cella-big neutral" onClick={() => window.location.reload()}>{CODA.reload}</button></div>
-      </section>}
       <p className="cella-queue" data-offline={info.offline} data-testid="cella-coda">{info.offline ? CELLA.queueOffline(info.waiting + others) : info.waiting + others ? CELLA.queueWaiting(info.waiting + others) : CELLA.queueSent}</p>
     </>}
   </main>;
