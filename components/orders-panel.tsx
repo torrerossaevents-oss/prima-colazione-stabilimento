@@ -182,7 +182,8 @@ export function OrderCard({ order: o, lots, today, product, can, disabled, onPre
     if (o.status === 'prepared') {
       const held = toProduce ? ' Ordine pronto: finché non parte, la merce che arriva non va a questo ordine. Dopo la partenza il residuo prende la merce libera.' : '';
       // F8b: con il carico confermato il numero scarica da solo; se l'ordine è ancora qui, lo scarico si è fermato.
-      if (ts === 'emesso' && o.prepared?.confirm) return `Numero salvato, ma lo scarico automatico non è partito: il motivo è nello storico («Scarico non fatto per…»). Sistemalo, poi registra la partenza a mano.${held}`;
+      // Solo con lo scarico automatico acceso (orderFlow dà «stopped»): spento, il testo è quello della partenza a mano.
+      if (ts === 'emesso' && flow.stopped) return `Numero salvato, ma lo scarico automatico non è partito: il motivo è nello storico («Scarico non fatto per…»). Sistemalo, poi registra la partenza a mano.${held}`;
       if (ts === 'emesso') return `Quando la merce è uscita davvero, registra la partenza: il documento è già scritto, scarica il magazzino.${held}`;
       // Chi non è dell'amministrazione non ha il pulsante: il testo dice chi fa cosa, senza ordini che non può eseguire.
       if (!primaryButton) return `${ts === 'da-rifare' ? 'Il pronto è cambiato dopo il documento: l’amministrazione lo corregge in TeamSystem e lo conferma.' : 'In attesa del documento di TeamSystem: l’amministrazione lo emette e ne registra numero e data.'} Poi si registra la partenza.${held}`;

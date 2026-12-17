@@ -138,7 +138,7 @@ test('dispatchAction: correzione di un’uscita senza documento né carico; riti
   // Ritiro: la targa del cliente al posto del mezzo, il mezzo scritto si ignora.
   s = newOrder(s, '8103', [['261207', 5]]); const r = lastOrder(s);
   // F6: la finestra della partenza a mano serve con lo scarico automatico spento (piano B).
-  s = act(s, { type: 'carichi.update', settings: { manualUnload: true } });
+  s = act(s, { type: 'carichi.update', settings: { autoUnload: false } });
   s = prepare(s, r); s = send(s, [r], 'FA'); s = issue(s, r, '45');
   const pick = dispatchAction(fields({ [`qty-${lotId(s, '261207')}`]: 5, pallets: 1, epalOut: 0, plate: 'xy 123 zz', vehicleId: vehicleId(s, 'Furgone PROVA 1') }), order(s, r), s, TODAY);
   assert.ok('action' in pick);

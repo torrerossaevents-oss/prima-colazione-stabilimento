@@ -440,10 +440,13 @@ export const TS_FIXES_WARN=200;
 /** Impostazioni dei carichi (fuori da Settings, che è della produzione). Interruttori spenti di base. */
 /** requireColdChecks e requireDocNumber non sono usati dal 11/12/2026: nessuna schermata li mostra. */
 export type CarichiSettings={hotOrderDays?:number;requireColdChecks?:true;requireDocNumber?:true;epalValueCents?:number;fullTraceSince?:string;bolseqEnabled?:true;tsCustomerCode?:true;transportReason?:string;footNotes?:string;pickupKind?:DocKind;
- /** F6: true = lo scarico al numero del documento è spento (piano B: la partenza si registra a mano). Assente = acceso. */
- manualUnload?:true};
+ /** F6: true = scarico automatico al numero del documento acceso. Assente = spento (si pubblica spento: revisione del
+  * reparto #78, difetto 6): la partenza si registra a mano e tutto va come su main 8e04a3f. */
+ autoUnload?:true};
+/** Scarico automatico al numero del documento acceso in Configurazione (F6). Spento di base. */
+export const autoUnloadOn=(state:Pick<State,'carichi'>):boolean=>state.carichi?.autoUnload===true;
 /** Solo le chiavi presenti cambiano; null o '' toglie, false spegne. */
-export type CarichiSettingsInput={hotOrderDays?:number|null;requireColdChecks?:boolean|null;requireDocNumber?:boolean|null;epalValueCents?:number|null;fullTraceSince?:string|null;bolseqEnabled?:boolean|null;tsCustomerCode?:boolean|null;transportReason?:string|null;footNotes?:string|null;pickupKind?:DocKind|''|null;manualUnload?:boolean|null};
+export type CarichiSettingsInput={hotOrderDays?:number|null;requireColdChecks?:boolean|null;requireDocNumber?:boolean|null;epalValueCents?:number|null;fullTraceSince?:string|null;bolseqEnabled?:boolean|null;tsCustomerCode?:boolean|null;transportReason?:string|null;footNotes?:string|null;pickupKind?:DocKind|''|null;autoUnload?:boolean|null};
 export const VEHICLES_MAX=20;
 export const ORDER_PALLETS_MAX=99;
 export const PALLET_ITEMS_MAX=30;
@@ -1835,7 +1838,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   if(noLoad&&!legacy&&order.delivery==='noi'&&!same&&!docRes.sharedWith)fail('Scegli il mezzo che parte.','vehicle-missing');
   const load=!noLoad?dispatchLoad(state,order,loadIn,docRes,same?n:undefined,today,Boolean(auto)):undefined;
   order.status=partial?'partial':'dispatched';if(!partial)order.closedAt=now;order.documentRef=reference;
-  order.documents.push({reference,at:now,quantities,...(note?{note}:{}),...(autoNote&&note?{autoNote:true}:{}),n,...(prepared?{prepared:{...prepared,n}}:{}),...(docRes.doc?{doc:docRes.doc}:{}),...(load?{load}:{}),...(docRes.ts?{tsRef:docRes.ts.ref}:{})});delete order.prepared;
+  order.documents.push({reference,at:now,quantities,...(note?{note}:{}),...(autoNote&&note?{autoNote:true}:{}),n,...(prepared?{prepared:{...prepared,n}}:{}),...(docRes.doc?{doc:docRes.doc}:{}),...(load?{load}:{}),...(docRes.ts&&autoUnloadOn(state)?{tsRef:docRes.ts.ref}:{})});delete order.prepared;
   // Collaudo 8, giro 2: gli ordini dello stesso passaggio non ancora partiti sanno quale uscita è partita con il documento.
   if(docRes.ts&&!same)for(const id of docRes.ts.orders??[]){const o=state.orders.find(x=>x.id===id);if(o?.ts?.ref===docRes.ts.ref)o.ts={...o.ts,departed:[...(o.ts.departed??[]),`${order.id}|${n}`]};}
   const carichi=dispatchEffects(state,order,docRes,load,quantities,today);
@@ -2574,13 +2577,16 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   if(!Array.isArray(entries)||!entries.length||entries.length>200||entries.some(e=>!e||typeof e!=='object'||!yesNo((e as {wrongPrevious?:unknown}).wrongPrevious)||!yesNo((e as {reuse?:unknown}).reuse)))fail(invalid);
   if(action.source!=='xml'&&action.source!=='mano')fail(invalid);
   const seen=new Set<string>();const lines:string[]=[];const issued:Order[]=[];
+  // Difetto 6 della revisione #78: con lo scarico automatico spento ts.issue è quello di main 8e04a3f (niente «già
+  // registrato», firma sempre nuova, nessuno scarico). Prova di confronto a seme fisso nella cartella della revisione.
+  const auto=autoUnloadOn(state);
   // Revisore PR #69 (prova D): il file si registra tutto o niente, come per gli altri rifiuti per voce; il rifiuto lo dice.
   const fileNote=action.source==='xml'?' Nessun documento del file è stato registrato: ricarica il file dopo aver registrato il lotto preso.':'';
   for(const e of entries as {ref?:unknown;orderIds?:unknown;kind?:unknown;number?:unknown;date?:unknown;wrongPrevious?:boolean;reuse?:boolean}[]){
    let orders:Order[]=[];
    // F6: lo stesso numero e la stessa data di un documento già scaricato (ts.issue ripetuto): si salta, nessun secondo scarico.
    const again=(list:Order[],ref?:string):boolean=>{
-    const number=normalizeDocNumber(e.number);if(!number||typeof e.date!=='string'||!list.length)return false;
+    const number=normalizeDocNumber(e.number);if(!auto||!number||typeof e.date!=='string'||!list.length)return false;
     const docOf=(o:Order)=>o.documents.find(d=>d.tsRef!==undefined&&(ref===undefined||d.tsRef===ref)&&d.doc?.number===number&&d.doc.date===e.date)?.doc;
     if(!list.every(docOf))return false;
     const doc=docOf(list[0])!;
@@ -2631,7 +2637,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
    const reused=checkDocNumber(state,kind,day,number,{skipDocs:departedDocs,skipRef:ts.ref,skipIndex:confirm,reuse:e.reuse===true,offerReuse:true});
    // F6: la firma resta quella passata a TeamSystem se il pronto è cambiato dopo il passaggio (nessuno scarico, unloadBlock
    // lo dice); lo stesso numero registrato di nuovo è la conferma dell'amministrazione e prende la firma nuova.
-   for(const o of orders){const sigOk=confirm||o.ts!.sig===undefined||orderTsSig(o)===o.ts!.sig;o.ts={...o.ts!,kind,number,date:day,issuedAt:now,source:action.source,sig:sigOk?orderTsSig(o):o.ts!.sig};}
+   for(const o of orders){const sigOk=!auto||confirm||o.ts!.sig===undefined||orderTsSig(o)===o.ts!.sig;o.ts={...o.ts!,kind,number,date:day,issuedAt:now,source:action.source,sig:sigOk?orderTsSig(o):o.ts!.sig};}
    issued.push(...orders);
    addDocIndex(state,kind,day,number,today);
    if(reused)dropDocWhere(state,docSeriesKey(kind,day),number);
@@ -2650,9 +2656,9 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   // F6 (decisione di Teo, flusso a 8 passi): lo scarico parte da solo, nello stesso evento, dopo che tutti i numeri sono
   // scritti (la partenza li prende da order.ts). Controlli prima (unloadBlock); se la partenza rifiuta lo stesso, quell'ordine
   // torna com'era e resta il numero: ts.issue non fallisce mai per lo scarico.
-  for(const o of issued){
+  if(auto)for(const o of issued){
    const block=unloadBlock(state,o,today);
-   if(block){if(!state.carichi?.manualUnload)lines.push(`Scarico non fatto per ${o.customer}: ${block}`);continue;}
+   if(block){lines.push(`Scarico non fatto per ${o.customer}: ${block}`);continue;}
    const at=state.orders.indexOf(o);const before=structuredClone(o);const quantities=state.lots.map(l=>l.quantity);
    const docIndex=structuredClone(state.docIndex);const epal=structuredClone(state.epal);const fixes=state.tsFixes;const movesBefore=moves.length;const droppedBefore=fixesDropped.length;
    try{
@@ -3202,7 +3208,7 @@ function vehicleChanges(before:Vehicle,after:Omit<Vehicle,'id'|'active'>):string
 /** Impostazioni dei carichi: solo le chiavi presenti; null o '' toglie; false spegne gli interruttori. */
 function carichiSettingsUpdate(current:CarichiSettings|undefined,input:CarichiSettingsInput,today:string):{next:CarichiSettings;changes:string[]}{
  if(!input||typeof input!=='object'||Array.isArray(input))fail('Impostazione non valida.');
- const known=['hotOrderDays','requireColdChecks','requireDocNumber','epalValueCents','fullTraceSince','bolseqEnabled','tsCustomerCode','transportReason','footNotes','pickupKind','manualUnload'] as const;
+ const known=['hotOrderDays','requireColdChecks','requireDocNumber','epalValueCents','fullTraceSince','bolseqEnabled','tsCustomerCode','transportReason','footNotes','pickupKind','autoUnload'] as const;
  const keys=Object.keys(input).filter(k=>(input as Record<string,unknown>)[k]!==undefined);
  if(keys.some(k=>!(known as readonly string[]).includes(k)))fail('Impostazione non valida.');
  if(!keys.length)fail('Nessuna impostazione da salvare.');
@@ -3214,7 +3220,7 @@ function carichiSettingsUpdate(current:CarichiSettings|undefined,input:CarichiSe
   else{const d=input.hotOrderDays;if(typeof d!=='number'||!Number.isSafeInteger(d)||d<HOT_ORDER_DAYS_MIN||d>HOT_ORDER_DAYS_MAX)fail('Ordini chiusi a portata di mano: da 7 a 30 giorni.');next.hotOrderDays=d as number;}
   changes.push(`ordini chiusi a portata di mano ${next.hotOrderDays??HOT_ORDER_DAYS_DEFAULT} giorni`);
  }
- const toggle=(key:'requireColdChecks'|'requireDocNumber'|'bolseqEnabled'|'tsCustomerCode'|'manualUnload',name:string)=>{
+ const toggle=(key:'requireColdChecks'|'requireDocNumber'|'bolseqEnabled'|'tsCustomerCode'|'autoUnload',name:string)=>{
   const v=input[key];if(v===undefined)return;
   if(!empty(v)&&typeof v!=='boolean')fail('Impostazione non valida.');
   if(v===true)next[key]=true;else delete next[key];
@@ -3222,8 +3228,7 @@ function carichiSettingsUpdate(current:CarichiSettings|undefined,input:CarichiSe
  };
  toggle('requireColdChecks','controlli del freddo obbligatori');toggle('requireDocNumber','numero del documento obbligatorio');
  toggle('bolseqEnabled','file per TeamSystem (BOLSEQ)');toggle('tsCustomerCode','codici dei clienti uguali a TeamSystem');
- // F6: manualUnload acceso = scarico automatico spento (nello storico si legge com'è lo scarico, non com'è l'interruttore).
- if(input.manualUnload!==undefined){toggle('manualUnload','scarico a mano');changes[changes.length-1]=`scarico automatico al numero del documento ${yes(next.manualUnload!==true)}`;}
+ toggle('autoUnload','scarico automatico al numero del documento');
  if(input.epalValueCents!==undefined){
   if(empty(input.epalValueCents))delete next.epalValueCents;
   else{const c=input.epalValueCents;if(typeof c!=='number'||!Number.isSafeInteger(c)||c<0||c>100_000)fail('Valore di un’EPAL: da 0 a 1.000 euro.');next.epalValueCents=c as number;}
@@ -3491,7 +3496,7 @@ function checkCarichiData(state:State):void{
  }
  if(state.carichi!==undefined){
   const c=state.carichi as unknown;
-  if(!obj(c)||!optInt(c.hotOrderDays,1)||!optBool(c.requireColdChecks)||!optBool(c.requireDocNumber)||!optBool(c.bolseqEnabled)||!optBool(c.tsCustomerCode)||!optBool(c.manualUnload)||!optInt(c.epalValueCents,0)||!optStr(c.fullTraceSince)||!optStr(c.transportReason)||!optStr(c.footNotes)||(c.pickupKind!==undefined&&!kind(c.pickupKind)))bad('impostazioni dei carichi');
+  if(!obj(c)||!optInt(c.hotOrderDays,1)||!optBool(c.requireColdChecks)||!optBool(c.requireDocNumber)||!optBool(c.bolseqEnabled)||!optBool(c.tsCustomerCode)||!optBool(c.autoUnload)||!optInt(c.epalValueCents,0)||!optStr(c.fullTraceSince)||!optStr(c.transportReason)||!optStr(c.footNotes)||(c.pickupKind!==undefined&&!kind(c.pickupKind)))bad('impostazioni dei carichi');
  }
  const checkLoad=(l:unknown)=>{
   if(!obj(l))return false;
@@ -3928,7 +3933,7 @@ function dispatchDocument(state:State,order:Order,action:Extract<Action,{type:'o
  * «numero registrato ma non scaricato» (F8a). today = oggi a Roma.
  */
 export function unloadBlock(state:State,o:Order,today:string=todayRome()):string|undefined{
- if(state.carichi?.manualUnload)return 'Scarico automatico spento in Configurazione: registra la partenza a mano.';
+ if(!autoUnloadOn(state))return 'Scarico automatico spento in Configurazione: registra la partenza a mano.';
  const p=o.prepared;
  if(o.status!=='prepared'||!p)return 'L’ordine non è pronto.';
  if(!p.confirm)return 'Pronto senza la conferma del carico (ordine di prima): registra la partenza a mano.';

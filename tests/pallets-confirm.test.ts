@@ -239,7 +239,7 @@ function departed(sent?: { lotId: string; quantity: number }[], note?: string): 
   const made = orderA(); const { a } = made; let { s } = made;
   s = P(s, a, { load: { pallets: palletsA(s), vehicleId: vehicleId(s, M1) } });
   // F6: partito come il pronto = scarico automatico al numero; partito diverso dal pronto = partenza a mano (piano B).
-  if (sent) s = act(s, { type: 'carichi.update', settings: { manualUnload: true } });
+  if (sent) s = act(s, { type: 'carichi.update', settings: { autoUnload: false } });
   s = send(s, [a]); s = act(s, { type: 'ts.issue', entries: [{ ref: order(s, a).ts!.ref, number: '812', date: TODAY }], source: 'mano' });
   const quantities = sent?.map(x => ({ lotId: lotId(s, x.lotId), quantity: x.quantity }));
   if (quantities) s = act(s, { type: 'order.dispatch', orderId: a, quantities, note, load: { pallets: 2, epalOut: 2, vehicleId: vehicleId(s, M1) } } as Action);
@@ -279,7 +279,7 @@ test('caso 8 con la correzione dell’uscita: le somme sono quelle di tutti i do
   const made = orderA(); const { a } = made; let { s } = made;
   s = P(s, a, { load: { pallets: palletsA(s), vehicleId: vehicleId(s, M1) } });
   // F6: partenza diversa dal pronto = a mano, con lo scarico automatico spento (piano B).
-  s = act(s, { type: 'carichi.update', settings: { manualUnload: true } });
+  s = act(s, { type: 'carichi.update', settings: { autoUnload: false } });
   s = send(s, [a]); s = act(s, { type: 'ts.issue', entries: [{ ref: order(s, a).ts!.ref, number: '812', date: TODAY }], source: 'mano' });
   s = act(s, { type: 'order.dispatch', orderId: a, quantities: [{ lotId: lotId(s, '261204'), quantity: 50 }, { lotId: lotId(s, '261206'), quantity: 10 }], note: 'Dieci dopo (prova)', load: { pallets: 2, epalOut: 2, vehicleId: vehicleId(s, M1) } } as Action);
   s = P(s, a); s = dispatch(s, a, { correctionOf: 1 });

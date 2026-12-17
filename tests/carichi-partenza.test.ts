@@ -165,7 +165,7 @@ test('documento emesso: il documentRef libero non scavalca le regole di TeamSyst
 test('mezzo: ATP scaduto rifiutato (atp-expired); chi ritira non usa i nostri mezzi; targa del cliente normalizzata', () => {
   let s = base();
   // F6: regole della partenza a mano, con lo scarico automatico spento (piano B, Configurazione).
-  s = act(s, { type: 'carichi.update', settings: { manualUnload: true } });
+  s = act(s, { type: 'carichi.update', settings: { autoUnload: false } });
   s = newOrder(s, '8101', [['261204', 20]]); const a = lastOrder(s);
   s = newOrder(s, '8103', [['261206', 10]]); const r = lastOrder(s);
   s = emitted(s, [a], '128'); s = emitted(s, [r], '129');

@@ -254,6 +254,7 @@ test('[sqlite] API: «Non parte più» con lo stesso requestId non storna due vo
     assert.equal(res.status, 200, body.error); return body.state;
   };
   try {
+    await post({ type: 'carichi.update', settings: { autoUnload: true } }); // spento di base (revisione #78, difetto 6)
     let s = await post({ type: 'product.add', product: { code: 'PROVA-71', name: 'Cornetto PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
     s = await post({ type: 'lot.receive', lot: { productId: s.products[0].id, code: '261211', expiry: '2099-12-11', area: 'Cella PROVA', quantity: 40 } });
     s = await post({ type: 'order.create', order: { customer: 'Forno PROVA Verdi', delivery: 'ritira', lines: [{ productId: s.products[0].id, quantity: 20 }] } });

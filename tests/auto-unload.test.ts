@@ -11,7 +11,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { docReference, orderTsSig, unloadBlock, validateState, type Action, type LoadPallet, type State } from '../lib/domain.ts';
+import { autoUnloadOn, docReference, initialState, orderTsSig, unloadBlock, validateState, type Action, type LoadPallet, type State } from '../lib/domain.ts';
 import { movesFromAudit, recallLot } from '../lib/lot-recall.ts';
 import { tsMancanze } from '../lib/ts-mancanze.ts';
 import { loadRoute, setEnv, sqliteDb } from './helpers/d1.ts';
@@ -119,7 +119,7 @@ test('documento con 1, 2 o 3 ordini: ogni ordine registra le sue pedane e le sue
 });
 
 test('partenza a mano di un ordine su documento condiviso: pedane ed EPAL restano sul primo (come prima)', () => {
-  let s = act(base(), { type: 'carichi.update', settings: { manualUnload: true } });
+  let s = act(base(), { type: 'carichi.update', settings: { autoUnload: false } });
   s = newOrder(s, '8101', [['261204', 20]]); const a = lastOrder(s);
   s = newOrder(s, '8101', [['261206', 10]]); const b = lastOrder(s);
   s = P(s, a, { load: { pallets: [pal(s, 'strati', ['261204', 20])], vehicleId: vehicleId(s, M1), epalOut: 1 } });
@@ -164,6 +164,7 @@ test('stesso requestId dall’API: nessun secondo scarico', async () => {
     assert.equal(res.status, 200, body.error); return body.state;
   };
   try {
+    await post({ type: 'carichi.update', settings: { autoUnload: true } }); // spento di base (revisione #78, difetto 6)
     let s = await post({ type: 'product.add', product: { code: 'PROVA-81', name: 'Cornetto PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
     s = await post({ type: 'lot.receive', lot: { productId: s.products[0].id, code: '261211', expiry: '2099-12-11', area: 'Cella PROVA', quantity: 40 } });
     s = await post({ type: 'order.create', order: { customer: 'Forno PROVA Verdi', delivery: 'ritira', lines: [{ productId: s.products[0].id, quantity: 20 }] } });
@@ -259,17 +260,27 @@ test('lotto scaduto fra il pronto e il numero: numero registrato, scarico no, mo
   check(s);
 });
 
-test('scarico a mano acceso in Configurazione: il numero si registra, lo scarico no', () => {
+test('scarico automatico spento in Configurazione: il numero si registra, lo scarico no; spento di base (revisione #78, difetto 6)', () => {
+  // Tabella entrata → uscita: impostazione assente (dati salvati prima) → spento; true → acceso; false o null → assente.
+  const vuoto = initialState();
+  assert.equal(vuoto.carichi?.autoUnload, undefined); assert.equal(autoUnloadOn(vuoto), false, 'si pubblica spento');
+  validateState({ ...vuoto, carichi: { bolseqEnabled: true } }); // dati salvati senza il campo: validi
+  assert.throws(() => validateState({ ...vuoto, carichi: { autoUnload: 'sì' } } as unknown as State), /impostazioni dei carichi/);
+  const on = act(vuoto, { type: 'carichi.update', settings: { autoUnload: true } });
+  assert.equal(on.carichi?.autoUnload, true); assert.equal(autoUnloadOn(on), true);
+  assert.equal(act(on, { type: 'carichi.update', settings: { autoUnload: null } }).carichi?.autoUnload, undefined);
+  assert.throws(() => act(vuoto, { type: 'carichi.update', settings: { manualUnload: true } } as unknown as Action), /Impostazione non valida/);
   const made = confirmedSent([['261204', 20]], s => [pal(s, 'strati', ['261204', 20])]);
   const { a } = made; let { s } = made;
-  s = act(s, { type: 'carichi.update', settings: { manualUnload: true } });
-  assert.equal(s.carichi?.manualUnload, true);
+  s = act(s, { type: 'carichi.update', settings: { autoUnload: false } });
+  assert.equal(s.carichi?.autoUnload, undefined);
   assert.match(s.audit.at(-1)!.detail, /scarico automatico al numero del documento no/);
   s = ISSUE(s, a, '818');
   assert.equal(order(s, a).status, 'prepared');
   assert.equal(unloadBlock(s, order(s, a), TODAY), 'Scarico automatico spento in Configurazione: registra la partenza a mano.');
-  s = act(s, { type: 'carichi.update', settings: { manualUnload: false } });
-  assert.equal(s.carichi?.manualUnload, undefined);
+  assert.doesNotMatch(s.audit.at(-1)!.detail, /Scarico non fatto/, 'spento: lo storico è quello di prima');
+  s = act(s, { type: 'carichi.update', settings: { autoUnload: true } });
+  assert.equal(s.carichi?.autoUnload, true);
   assert.match(s.audit.at(-1)!.detail, /scarico automatico al numero del documento sì/);
   check(s);
 });
@@ -377,7 +388,7 @@ test('prova a caso, seme 20261217, 360 casi: ts.issue non fallisce, scarica se e
     s = send(s, ids, who === '8103' ? 'FA' : 'DDT');
     // Disturbi fra il passaggio e il numero.
     const noise = rand();
-    if (noise < 0.08) s = act(s, { type: 'carichi.update', settings: { manualUnload: true } });
+    if (noise < 0.08) s = act(s, { type: 'carichi.update', settings: { autoUnload: false } });
     else if (noise < 0.14) s = act(s, { type: 'vehicle.active', vehicleId: vehicleId(s, M1), active: false });
     else if (noise < 0.22) { const lot = s.lots.find(l => l.code === '261204')!; const free = lot.quantity - lot.blocked - s.orders.flatMap(o => o.lines).filter(l => l.lotId === lot.id).reduce((t, l) => t + l.quantity - l.shipped, 0); if (free > 0) s = act(s, { type: 'lot.block', lotId: lot.id, blocked: lot.blocked + 1 + Math.floor(rand() * free) }); }
     else if (noise < 0.3) { s = structuredClone(s); for (const id of ids) delete order(s, id).prepared!.confirm; }
@@ -396,8 +407,8 @@ test('prova a caso, seme 20261217, 360 casi: ts.issue non fallisce, scarica se e
     }
     check(after);
     // Confronto con il percorso di prima: numero con lo scarico a mano acceso, poi la partenza a mano con il carico confermato.
-    if (order(after, a).status !== 'prepared' && !before.carichi?.manualUnload) {
-      let manual = act(before, { type: 'carichi.update', settings: { manualUnload: true } });
+    if (order(after, a).status !== 'prepared' && !!before.carichi?.autoUnload) {
+      let manual = act(before, { type: 'carichi.update', settings: { autoUnload: false } });
       manual = ISSUE(manual, a, String(700 + i));
       for (const id of ids) {
         const o = order(manual, id); if (o.status !== 'prepared') continue;

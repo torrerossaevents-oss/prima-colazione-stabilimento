@@ -76,7 +76,7 @@ export function flowAlerts(state: State, now: number, today: string = todayRome(
     const base = { orderId: o.id, customer: o.customer };
     // Numero registrato ma non scaricato: solo l'uscita in corso, carico confermato, scarico al numero acceso.
     const p = o.prepared;
-    if (o.status === 'prepared' && p?.confirm && o.ts?.number && o.ts.date && o.ts.n === p.n && !state.carichi?.manualUnload) {
+    if (o.status === 'prepared' && p?.confirm && o.ts?.number && o.ts.date && o.ts.n === p.n && state.carichi?.autoUnload === true) {
       const reason = unloadBlock(state, o, today) ?? UNLOAD_STOPPED_TEXT;
       stop.push({ ...base, key: `scaricare:${o.id}`, tone: 'stop', kind: 'scaricare', n: p.n, title: `Da scaricare: ${o.customer}${exitText(p.n)}`, detail: `${docReference({ kind: o.ts.kind, number: o.ts.number, date: o.ts.date })} registrato, il magazzino non è sceso. ${reason}` });
     }
