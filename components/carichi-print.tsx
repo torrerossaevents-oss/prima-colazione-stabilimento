@@ -16,7 +16,8 @@ import {
   type AdminRow, type CarichiDoc, type CarichiJob, type LoadSheet, type Placard, type StopPallet, type VehicleBlock, type VehicleSheet,
 } from '../lib/load-sheet';
 import type { BollaDraft } from '../lib/bolla';
-import { TRUCK_TEXT, truckSpots } from '../lib/truck-plan';
+import { isReparto, repartoOrderIds, TRUCK_TEXT, truckReadsOf, truckSpots } from '../lib/truck-plan';
+import PickPrint from './pick-sheet';
 const up = (t: string) => t.toLocaleUpperCase('it');
 import { fitText, printNameClass } from '../lib/pick-list';
 
@@ -151,7 +152,7 @@ function LoadFinal({ state, sheet }: { state: State; sheet: LoadSheet }) {
 
 /* ----- Foglio del camion (P10a: stesso calcolo del cassone a schermo, truckPlan) ----- */
 
-function VehiclePages({ sheet, pages, printedAt, trial }: { sheet: VehicleSheet; pages: VehicleBlock[][]; printedAt: string; trial: boolean }) {
+function VehiclePages({ sheet, pages, printedAt, trial, reads }: { sheet: VehicleSheet; pages: VehicleBlock[][]; printedAt: string; trial: boolean; reads?: ReadonlyMap<number, string> }) {
   const total = pages.length;
   const plan = sheet.plan; const cols = Math.max(1, plan.rows.length);
   const block = (b: VehicleBlock, key: string): ReactNode => {
@@ -160,7 +161,7 @@ function VehiclePages({ sheet, pages, printedAt, trial }: { sheet: VehicleSheet;
       <div className="vsheet-truck">
         <span className="vsheet-end">{up(TRUCK_TEXT.cab)}</span>
         <div className={'vsheet-slots across-' + plan.across} style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${plan.across}, minmax(0, 1fr))` }}>
-          {truckSpots(plan).map(s => <span key={s.n} className={'vsheet-slot' + (s.stop === undefined ? ' free' : '')} data-n={s.n} style={{ gridColumn: s.row + 1, gridRow: s.side + 1 }}>{s.stop ?? ''}</span>)}
+          {truckSpots(plan).map(s => { const read = reads?.get(s.n); return <span key={s.n} className={'vsheet-slot' + (s.stop === undefined ? ' free' : '')} data-n={s.n} data-read={read ? read.slice(-4) : undefined} style={{ gridColumn: s.row + 1, gridRow: s.side + 1 }}>{s.stop ?? ''}{read ? <span style={{ fontSize: '9pt', marginLeft: '1.5mm' }}>{read.slice(-4)}</span> : null}</span>; })}
         </div>
         <span className="vsheet-end">{up(TRUCK_TEXT.doors)}</span>
       </div>
@@ -301,13 +302,31 @@ const titleFit = (text: string) => fitText(text, 188, 20, 16).pt;
 export default function CarichiPrint({ state, job, today, printedAt }: { state: State; job: CarichiJob; today: string; printedAt: string }) {
   const trial = typeof document !== 'undefined' && document.documentElement.dataset.prova === '1';
   const docs = carichiDocs(state, job, today, { trial });
+  if (isReparto(job)) return <RepartoPrint state={state} docs={docs} today={today} printedAt={printedAt} trial={trial}/>;
   return <div className="pick-print" data-kind={`carichi-${job.kind}`}>
     {docs.map((d, i) => <Fragment key={docKey(d, i)}>
-      {d.kind === 'vehicle' && <VehiclePages sheet={d.sheet} pages={d.pages} printedAt={printedAt} trial={trial}/>}
+      {d.kind === 'vehicle' && <VehiclePages sheet={d.sheet} pages={d.pages} printedAt={printedAt} trial={trial} reads={truckReadsOf(state, d.load)}/>}
       {d.kind === 'load' && <LoadPages state={state} sheet={d.sheet} printedAt={printedAt} trial={trial}/>}
       {d.kind === 'placards' && <PlacardPages state={state} placards={d.placards} trial={trial}/>}
       {d.kind === 'bolla' && <BollaPages state={state} draft={d.draft} pages={d.pages} printedAt={printedAt} trial={trial}/>}
       {d.kind === 'elenco' && <AdminPages rows={d.rows} pages={d.pages} day={job.day} printedAt={printedAt} trial={trial}/>}
+    </Fragment>)}
+  </div>;
+}
+
+/**
+ * «Stampa per il reparto» (P10b, 17/12/2026): per il camion, il Foglio di carico di ogni ordine ancora da caricare, in
+ * ordine di carico (prima l'ultima consegna), poi il Foglio del camion, in un'unica stampa. Il Foglio di carico è
+ * quello di pick-sheet.tsx così com'è (COPIA CELLA e COPIA UFFICIO); vale anche a interruttore spento. Le pedane
+ * lette compaiono nel Foglio del camion solo a interruttore acceso (truckReadsOf).
+ */
+function RepartoPrint({ state, docs, today, printedAt, trial }: { state: State; docs: CarichiDoc[]; today: string; printedAt: string; trial: boolean }) {
+  const vehicles = docs.filter((d): d is Extract<CarichiDoc, { kind: 'vehicle' }> => d.kind === 'vehicle');
+  const byId = new Map(state.orders.map(o => [o.id, o]));
+  return <div className="pick-print" data-kind="carichi-reparto">
+    {vehicles.map(d => <Fragment key={d.load.vehicle.id}>
+      <PickPrint state={state} orders={repartoOrderIds(d.load).map(id => byId.get(id)).filter((o): o is State['orders'][number] => Boolean(o))} kind="sheet" today={today} printedAt={printedAt}/>
+      <VehiclePages sheet={d.sheet} pages={d.pages} printedAt={printedAt} trial={trial} reads={truckReadsOf(state, d.load)}/>
     </Fragment>)}
   </div>;
 }

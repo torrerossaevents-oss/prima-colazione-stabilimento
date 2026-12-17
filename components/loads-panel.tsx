@@ -8,7 +8,8 @@
  * operazione load.plan. Nessuna richiesta propria e nessun aggiornamento periodico: la schermata cambia con la rilettura
  * che la pagina fa già; un cambio del piano da un'altra postazione si vede con la versione (o al salvataggio, 409).
  */
-import { TRUCK_TEXT, truckAria } from '../lib/truck-plan';
+import { repartoJob, repartoOrderIds, TRUCK_TEXT, truckAria, truckMovedAfterLoad, truckReadsOf } from '../lib/truck-plan';
+import { PEDANE } from '../lib/pedane-parole';
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, MoreHorizontal, Printer, TriangleAlert } from 'lucide-react';
 import { activeOrder, addDays, atpStatus, orderSheetCode, vehicleProposal, type Action, type Order, type State } from '../lib/domain';
@@ -273,20 +274,32 @@ type StopCtx = {
 function Truck({ load, today, ctx }: { load: VehicleLoad; today: string; ctx: StopCtx }) {
   const c = cassone(load); const atp = atpChip(load.vehicle, ctx.day < today ? today : ctx.day);
   const cols = Math.max(1, c.cols);
+  // P10b: a interruttore acceso le ultime 4 cifre delle pedane lette nei numeri del camion (spento: mappa vuota, come P10a).
+  const reads = truckReadsOf(ctx.state, load);
+  // Collaudo P10b, difetto 1: piano cambiato dopo il carico → nessun numero (reads vuota) e avviso con le pedane già sul camion.
+  const moved = truckMovedAfterLoad(ctx.state, load);
+  const toPrint = repartoOrderIds(load).length;
   return <section className="loads-truck" aria-label={`${load.vehicle.name} · ${load.vehicle.plate}`}>
     <header className="truck-head">
       {(atpStatus(load.vehicle, ctx.day) === 'expired' || atpStatus(load.vehicle, ctx.day) === 'missing') && <p className="truck-nogo" role="alert">Questo mezzo non parte: ATP {atpStatus(load.vehicle, ctx.day) === 'expired' ? 'scaduto' : 'da scrivere'}</p>}
       <div className="truck-title"><h2 className="truck-name">{load.vehicle.name}</h2><span className="truck-plate">{load.vehicle.plate}</span><span className={'chip ' + atp.tone}>{atp.text}</span>{c.plan.lift && <span className="chip gray">{TRUCK_TEXT.lift}</span>}{!load.vehicle.active && <span className="chip gray">disattivato</span>}</div>
       <div className="truck-box">
         <span className="truck-end">{TRUCK_TEXT.cab}</span>
-        <div className={'truck-slots across-' + c.across} role="img" aria-label={truckAria(c.plan)} style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 42px))` }}>
-          {c.slots.map(s => <span key={s.index} className={'truck-slot' + (s.stop ? '' : ' free')} data-n={s.n} style={{ gridColumn: s.col + 1, gridRow: s.row + 1 }} title={TRUCK_TEXT.spot(s.n, s.stop, s.customer)}>{s.stop ?? ''}</span>)}
+        <div className={'truck-slots across-' + c.across} role="img" aria-label={truckAria(c.plan, reads)} style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 42px))` }}>
+          {c.slots.map(s => { const read = reads.get(s.n); return <span key={s.index} className={'truck-slot' + (s.stop ? '' : ' free')} data-n={s.n} data-read={read ? read.slice(-4) : undefined} style={{ gridColumn: s.col + 1, gridRow: s.row + 1, ...(read ? { fontSize: 12, boxShadow: 'inset 0 0 0 2px #000' } : {}) }} title={TRUCK_TEXT.spot(s.n, s.stop, s.customer, read)}>{read ? read.slice(-4) : s.stop ?? ''}</span>; })}
         </div>
         <span className="truck-end">{TRUCK_TEXT.doors}</span>
         {c.over.length > 0 && <div className="truck-over" aria-hidden="true">{c.over.map((o, i) => <span key={i} className="truck-slot over" title={o.customer}>{o.stop}</span>)}</div>}
       </div>
-      <p className="truck-count">{n(c.used)} di {plural(c.total, 'posto', 'posti')}{c.outText ? ` · ${c.outText}` : ''}</p>
+      {moved.length > 0 && <p className="truck-nogo" role="alert" data-testid="camion-piano-cambiato">{TRUCK_TEXT.movedAfterLoad(moved)}</p>}
+      <p className="truck-count">{n(c.used)} di {plural(c.total, 'posto', 'posti')}{c.outText ? ` · ${c.outText}` : ''}{reads.size ? ` · ${TRUCK_TEXT.sides}` : ''}</p>
     </header>
+    {/* P10b: un solo tasto per il reparto (Fogli di carico in ordine di carico + Foglio del camion, anche a interruttore
+        spento); accanto il «Dopo:», dove P11 aggiungerà il tasto «Segui il carico». */}
+    {toPrint > 0 && <div className="truck-reparto" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px 12px', padding: '10px 14px', borderBottom: '1px solid var(--line)' }}>
+      <button type="button" className="button secondary small" disabled={ctx.dirty} title={ctx.dirty ? 'Salva il piano prima di stampare' : TRUCK_TEXT.printRepartoHelp} onClick={() => ctx.onPrint(repartoJob(ctx.day, load.vehicle.id))}><Printer size={15} aria-hidden="true"/>{PEDANE.printForFloor}</button>
+      <span className="truck-after">{PEDANE.nextText(PEDANE.bringSheets)}</span>
+    </div>}
     {load.stops.length ? <ol className="loads-stops">{load.stops.map(s => <StopCard key={s.key} stop={s} peers={load.stops} ctx={ctx} vehicleId={load.vehicle.id}/>)}</ol>
       : <p className="loads-col-empty">Nessuna fermata su questo mezzo.</p>}
   </section>;
