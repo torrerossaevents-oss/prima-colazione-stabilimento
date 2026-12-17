@@ -645,7 +645,7 @@ await browser.close();
     log(`avvio con il ponte che non aggancia: ${firstTen} /live nei primi 10 s, ${lateWindow} fra 40 e 58 s, ${after60} fra 63 e 75 s`);
     // Agganciata: sempre ogni 2 s (A1, Teo 17/12: nessun rallentamento per quiete), con la riga verde dell'aggancio, dopo 5
     // minuti senza cambi (ora del server spostata di 6 minuti), con «numero fermo» (spostata di 31) e dopo 4 ore ferme senza
-    // avvisi. Ponte muto sulla stessa lavorazione: 3 s, mai 10; ponte muto su un'altra lavorazione: 10 s dopo 5 minuti.
+    // avvisi. Ponte muto, sulla stessa o su un'altra lavorazione: 3 s, mai 10.
     const hookedAt = Date.now();
     shape = () => ({ sessionId: run.id, cartons: 4, hookedAt: iso(hookedAt), cartonsChangedAt: iso(hookedAt) });
     await until(() => okReadAfter(hookedAt, s => s.sessionId === run.id), 5_000, 'lettura agganciata');
@@ -693,14 +693,14 @@ await browser.close();
     await pg.locator('.ipad-count-n', { hasText: /^6$/ }).first().waitFor({ timeout: 5_000 });
     const returnIn = Date.now() - returnFrom;
     assert.ok(returnIn <= 3_600, `segnale di ritorno con un cartone dopo 4 ore: sulla pagina in ${returnIn} ms (al massimo una lettura da 3 s)`);
-    // Ponte muto su un'altra lavorazione, fermo da 6 minuti: ogni 10 s, come prima di A1.
+    // Ponte muto su un'altra lavorazione, fermo da 6 minuti: ogni 3 s, mai 10 (dato vecchio, revisione del 17/12).
     shift = 6 * 60_000; shape = now => ({ lastSeenAt: iso(now - 40_000), sessionId: 'altra-lavorazione', cartons: 4, hookedAt: iso(now - 6 * 60_000), cartonsChangedAt: iso(now - 5.5 * 60_000) });
     const quietFrom = Date.now();
     await until(() => okReadAfter(quietFrom), 5_000, 'lettura con il ponte muto su un’altra lavorazione');
-    const quietRead = Date.now(); await sleep(24_500);
-    const quietGaps = gapsFrom(quietRead).slice(0, 2);
-    assert.ok(quietGaps.length === 2 && quietGaps.every(g => g >= 9_700 && g <= 10_600), `ponte muto su un’altra lavorazione, fermo da 5 minuti: ogni 10 s (${quietGaps.join(', ')} ms)`);
-    log(`ritmo: agganciata ogni 2 s anche con la riga verde (${hookedGaps.join(', ')} ms), ferma da 5 minuti (${pauseGaps.join(', ')} ms), con «numero fermo» (${stalledGaps.join(', ')} ms) e ferma da 4 ore (${longGaps.join(', ')} ms); primo cartone dopo 4 ore in ${firstIn} ms; ponte muto sulla stessa lavorazione ogni 3 s (${muteGaps.join(', ')} ms), ritorno con un cartone in ${returnIn} ms; ponte muto su un’altra lavorazione ogni 10 s (${quietGaps.join(', ')} ms)`);
+    const quietRead = Date.now(); await sleep(10_500);
+    const quietGaps = gapsFrom(quietRead).slice(0, 3);
+    assert.ok(quietGaps.length >= 2 && quietGaps.every(g => g >= 2_700 && g <= 3_600), `ponte muto su un’altra lavorazione, fermo da 5 minuti: ogni 3 s (${quietGaps.join(', ')} ms)`);
+    log(`ritmo: agganciata ogni 2 s anche con la riga verde (${hookedGaps.join(', ')} ms), ferma da 5 minuti (${pauseGaps.join(', ')} ms), con «numero fermo» (${stalledGaps.join(', ')} ms) e ferma da 4 ore (${longGaps.join(', ')} ms); primo cartone dopo 4 ore in ${firstIn} ms; ponte muto sulla stessa lavorazione ogni 3 s (${muteGaps.join(', ')} ms), ritorno con un cartone in ${returnIn} ms; ponte muto su un’altra lavorazione ogni 3 s (${quietGaps.join(', ')} ms)`);
 
     // 2. La catena riparte dopo un'eccezione, una pagina HTML con 200, un 500 e una /live senza risposta oltre 8 s.
     shift = 0; shape = now => ({ sessionId: run.id, cartons: 5, hookedAt: iso(hookedAt), cartonsChangedAt: iso(now - 10_000) });

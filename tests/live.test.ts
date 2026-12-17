@@ -128,7 +128,7 @@ test('finestra di avvio: niente lampo dell’avviso prima di una lettura fresca,
 });
 
 // G2-2: ritmo di lettura della pagina Linea (linePollMs), solo ore del server.
-test('linePollMs: 1 s fino all’aggancio (al massimo 60 s), 3 s con una lavorazione (2 s con il ponte agganciato), 10 s dopo 5 minuti fermi (30 con il ponte agganciato) o a riposo', () => {
+test('linePollMs: 1 s fino all’aggancio (al massimo 60 s), 3 s con una lavorazione (2 s con il ponte agganciato), 10 s dopo 5 minuti fermi solo con un dato fresco del ponte non agganciato, o a riposo', () => {
   assert.deepEqual([LINE_ATTACH_POLL_MS, LINE_ATTACH_WINDOW_MS, LINE_QUIET_MS, LINE_FULL_RELOAD_MS, LINE_RELOAD_GAP_MS, LINE_LIVE_POLL_MS, LINE_COUNT_POLL_MS, LINE_IDLE_POLL_MS, LIVE_POLL_MS, LIVE_STALE_MS], [1_000, 60_000, 300_000, 120_000, 15_000, 3_000, 2_000, 10_000, 6_000, 30_000]);
   const start = Date.parse('2026-12-12T08:00:00.000Z');
   const run = { id: 'S1', startedAt: new Date(start).toISOString() };
@@ -176,7 +176,12 @@ test('linePollMs: 1 s fino all’aggancio (al massimo 60 s), 3 s con una lavoraz
   assert.equal(poll(start + LINE_QUIET_MS, { sessionId: 'S9', cartonsChangedAt: at(0) }), 10_000, 'ponte su un’altra lavorazione: 5 minuti');
   assert.equal(poll(start + LINE_QUIET_MS, null), 3_000, 'nessun dato del ponte: nessun rallentamento');
   assert.equal(poll(start + 4 * 3_600_000, null), 3_000, 'nessun dato del ponte dopo 4 ore: 3 s');
-  assert.equal(linePollMs({ run, alertsFast: false, serverNow: start + 4 * 3_600_000, live: null, seenChangeAt: start, returning: false }), 3_000, 'ritorno sulla pagina dopo 4 ore, letture fallite oltre i 10 s (noRead): 3 s, non 10');
+  assert.equal(linePollMs({ run, alertsFast: false, serverNow: null, live: null, seenChangeAt: start, returning: false }), 3_000, 'ritorno sulla pagina con le letture fallite (noRead: la pagina passa senza ora e senza dato): 3 s');
+  // Letture della pagina che falliscono: resta l'ultimo dato e l'ora del server avanza. Ultimo dato con il ponte su nessuna
+  // lavorazione, poi vecchio: 3 s, non 10 (revisione del 17/12).
+  assert.equal(poll(start + 12 * 60_000, { sessionId: null, cartonsChangedAt: at(-3_600_000), lastSeenAt: at(10 * 60_000 - 1_000) }), 3_000, 'dato vecchio con il ponte su nessuna lavorazione: 3 s');
+  assert.equal(poll(start + 12 * 60_000, { sessionId: 'S9', cartonsChangedAt: at(0), lastSeenAt: at(12 * 60_000 - 40_000) }), 3_000, 'dato vecchio con il ponte su un’altra lavorazione: 3 s');
+  assert.equal(poll(start + 12 * 60_000, { sessionId: 'S9', cartonsChangedAt: at(0), lastSeenAt: at(12 * 60_000 - 2_000) }), 10_000, 'dato fresco con il ponte su un’altra lavorazione: 10 s');
   assert.equal(poll(start + LINE_QUIET_MS, { sessionId: 'S9', cartonsChangedAt: at(LINE_QUIET_MS - 1) }), 3_000, 'conta dall’ultimo cambio');
   assert.equal(linePollMs({ run, alertsFast: false, serverNow: start + 4 * 3_600_000, live: null, returning: true }), 3_000, 'ritorno sulla pagina dopo 4 ore: al massimo 3 s');
   assert.equal(linePollMs({ run, alertsFast: false, serverNow: start + 4 * 3_600_000, live: hooked(0), returning: true }), 2_000, 'ritorno, agganciato da 4 ore: 2 s');
