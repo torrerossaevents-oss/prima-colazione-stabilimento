@@ -32,7 +32,9 @@ export const workspaceAudit = sqliteTable('workspace_audit', {
  version: integer('version').notNull(),
  // 1 = riga «(continua …)» di un evento diviso su più righe (splitAuditDetail): non conta come operazione.
  continuation: integer('continuation').notNull().default(0),
-}, table => [index('workspace_audit_time').on(table.workspaceId, table.at, table.id), index('workspace_audit_events').on(table.workspaceId, table.continuation, table.at, table.id)]);
+}, table => [index('workspace_audit_time').on(table.workspaceId, table.at, table.id), index('workspace_audit_events').on(table.workspaceId, table.continuation, table.at, table.id),
+ // Revisione 89 (M9): la query del rebase (workspace.ts, onlyCellSince) cerca per versione senza scorrere lo storico.
+ index('workspace_audit_version').on(table.workspaceId, table.version)]);
 
 // Closed orders/sessions and empty lots, moved out of the hot state without changes.
 export const workspaceArchive = sqliteTable('workspace_archive', {

@@ -156,7 +156,8 @@ test('rotta vera: 401 senza accesso; V4 due pagine = stessi dati, nessuna scritt
     const get = async () => (await live.GET(new Request(origin + '/api/workspace/magazzino-vivo', { headers: owner }))).json() as Promise<Answer>;
     const [a, b] = await Promise.all([get(), get()]);
     assert.deepEqual(a.letture, b.letture);
-    assert.equal(a.version, 2);
+    // Revisione 89 (M7): una lettura pura non crea una versione nuova (resta la 1 del pallet.config).
+    assert.equal(a.version, 1);
     assert.equal(a.letture.length, 2);
     assert.deepEqual(a.letture.map(r => r.detail).sort(), [readDetail(r1), readDetail(r2)].sort());
     assert.deepEqual(await t.raw('SELECT version FROM workspaces'), before, 'nessun salvataggio');

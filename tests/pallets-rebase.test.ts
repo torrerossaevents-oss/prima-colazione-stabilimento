@@ -1,5 +1,6 @@
 /**
- * Pedane, correzione 2 (17/12/2026, difetto 15): durante il carico ogni lettura in cella cambia la versione. Il salvataggio
+ * Pedane, correzione 2 (17/12/2026, difetto 15): durante il carico ogni gesto in cella cambia la versione (le letture
+ * pure no, dalla revisione 89, M7). Il salvataggio
  * dell'ufficio con la versione di prima passa se nel frattempo ci sono state solo azioni della cella; con un'altra azione
  * dell'ufficio in mezzo resta il 409 di sempre. Database sqlite in memoria (tests/helpers/d1.ts). Solo dati PROVA.
  */
@@ -32,10 +33,13 @@ test('difetto 15: solo letture in cella in mezzo = il salvataggio dell\'ufficio 
     return { status: res.status, body: await res.json() as Body };
   };
   const read = (at: string) => ({ type: 'pallet.read', read: { at, code: P1, esito: 'ok' } });
-  // Tre letture della pistola: versione 1 → 4.
+  // Revisione 89 (M7): tre letture della pistola non cambiano la versione (resta 1); l'ufficio con la 1 salva senza rebase.
   let v = 1;
   for (const at of ['2026-12-17T08:00:00.000Z', '2026-12-17T08:00:05.000Z', '2026-12-17T08:00:09.000Z']) { const r = await post(read(at), v); assert.equal(r.status, 200, r.body.error); v = r.body.version; }
-  assert.equal(v, 4);
+  assert.equal(v, 1);
+  // Versioni vere della cella (qui simulate nello storico, una riga per versione come le scrive commit): 1 → 4.
+  for (const n of [2, 3, 4]) await t.db.prepare('INSERT INTO workspace_audit (id, workspace_id, at, action, detail, actor, moves, version, continuation) VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, 0)').bind(`cella-${n}`, 'prima-colazione', `2026-12-17T08:00:1${n}.000Z`, 'pallet.place', 'PROVA', n).run();
+  await t.db.prepare('UPDATE workspaces SET version = 4 WHERE id = ?').bind('prima-colazione').run();
   // L'ufficio salva con la versione 1: passa, versione 5.
   const office = await post({ type: 'product.add', product: { code: 'B2', name: 'Treccia PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } }, 1);
   assert.equal(office.status, 200, office.body.error);
@@ -44,7 +48,7 @@ test('difetto 15: solo letture in cella in mezzo = il salvataggio dell\'ufficio 
   const stale = await post({ type: 'product.add', product: { code: 'C3', name: 'Ciambella PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } }, 4);
   assert.equal(stale.status, 409);
   // Un'azione delle pedane con la versione vecchia resta al 409 (la coda dell'iPad ha il suo ricalcolo).
-  const r1 = await post(read('2026-12-17T08:01:00.000Z'), 5); assert.equal(r1.status, 200);
-  const cellOld = await post(read('2026-12-17T08:01:30.000Z'), 5);
+  const r1 = await post(read('2026-12-17T08:01:00.000Z'), 5); assert.equal(r1.status, 200); assert.equal(r1.body.version, 5);
+  const cellOld = await post(read('2026-12-17T08:01:30.000Z'), 4);
   assert.equal(cellOld.status, 409);
 });

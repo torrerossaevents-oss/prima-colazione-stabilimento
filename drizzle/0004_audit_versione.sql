@@ -1,0 +1,1 @@
+CREATE INDEX `workspace_audit_version` ON `workspace_audit` (`workspace_id`,`version`);
