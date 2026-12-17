@@ -6,7 +6,8 @@
  * Carichi, niente in Ctrl K); con le pedane accese le pedane partite («pedana mista 2 di 3», altri lotti), quelle ancora
  * qui (posto, ultima lettura) e il caso 32 («Da controllare: pedane non lette», mai «in cella»), cronometrato dal tasto
  * all'avviso (C14, meno di 2 minuti); a pedane spente nessuna sezione Pedane (uguale a P0); 1280 e 390 px senza
- * scorrimento di lato; testo nero 400. Richiede Playwright (NODE_PATH verso il Playwright globale). Non è in npm test.
+ * scorrimento di lato; testo nero 400; a 375, 390 e 414 px la barra in alto con il tasto intero sulla prima riga, anche
+ * con i cartellini. Richiede Playwright (NODE_PATH verso il Playwright globale). Non è in npm test.
  */
 import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)('playwright');
@@ -127,6 +128,42 @@ for (const [width, height] of [[1280, 900], [390, 844]]) {
   await page.screenshot({ path: `${out}/cerca-lotto-${width}-casi-19-20.png` });
   log(`${width}: casi 19 e 20 (mista 2 di 3, posto e ultima lettura)`);
   await dialog().getByRole('button', { name: 'Indietro' }).click();
+}
+
+// Telefono (collaudo P8 del 17/12/2026): a 375-414 px il tasto «Cerca il lotto» resta intero, in alto a destra, nessuno
+// scorrimento di lato e nessun tasto a icona schiacciato, anche con i cartellini «Salvato alle…» e «Connessione…»
+// (fuori dalla prova compaiono nel primo secondo di carico e dopo ogni salvataggio: qui si aggiungono finti).
+async function topbar(label) {
+  const m = await page.evaluate(() => {
+    const bar = document.querySelector('header.topbar');
+    const find = bar.querySelector('.find-lot');
+    const f = find.getBoundingClientRect();
+    const icons = [...bar.querySelectorAll('.icon-button, .topbar-search')].filter(e => getComputedStyle(e).display !== 'none').map(e => Math.round(e.getBoundingClientRect().width));
+    return { over: document.documentElement.scrollWidth - innerWidth, left: f.left, right: f.right, top: f.top, clipped: find.scrollWidth - find.clientWidth, text: find.innerText.trim(), icons, menuTop: bar.querySelector('.mobile-menu').getBoundingClientRect().top, width: innerWidth };
+  });
+  assert.ok(m.over <= 0, `${label}: la pagina scorre di lato di ${m.over} px`);
+  assert.ok(m.left >= 0 && m.right <= m.width, `${label}: tasto fuori dallo schermo (${Math.round(m.left)}-${Math.round(m.right)} su ${m.width})`);
+  assert.equal(m.text, 'Cerca il lotto', `${label}: testo del tasto`);
+  assert.ok(m.clipped <= 0, `${label}: testo del tasto tagliato di ${m.clipped} px`);
+  assert.ok(m.icons.every(w => w >= 34), `${label}: tasti a icona schiacciati (${m.icons.join(', ')} px)`);
+  assert.ok(Math.abs(m.top - m.menuTop) <= 8, `${label}: il tasto non è sulla prima riga della barra`);
+}
+for (const width of [375, 390, 414]) {
+  await page.setViewportSize({ width, height: 812 });
+  for (const view of ['overview', 'inventory', 'orders']) {
+    await page.goto(base + '/#' + view);
+    await page.locator('header.topbar .find-lot').waitFor();
+    await topbar(`${width} ${view} in prova`);
+  }
+  await page.evaluate(() => {
+    const right = document.querySelector('.topbar-right');
+    for (const [cls, text] of [['chip amber connection-chip', 'Connessione…'], ['chip green', 'Salvato alle 11:35']]) { const s = document.createElement('span'); s.className = cls; s.textContent = text; right.prepend(s); }
+  });
+  await topbar(`${width} overview con «Salvato alle» e «Connessione…»`);
+  if (width === 375) await page.screenshot({ path: `${out}/cerca-lotto-375-barra.png`, clip: { x: 0, y: 0, width: 375, height: 140 } });
+  await page.reload();
+  await page.locator('.trial-chip').waitFor();
+  log(`${width}: tasto «Cerca il lotto» intero, nessuno scorrimento di lato, anche con due cartellini`);
 }
 
 // Interruttore spento: nessuna sezione Pedane, la vista resta quella di P0.
