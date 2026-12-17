@@ -148,7 +148,7 @@ test('linePollMs: 1 s fino all’aggancio (al massimo 60 s), 3 s con una lavoraz
   assert.equal(linePollMs({ run, alertsFast: false, serverNow: start + 10_000, live: null, returning: true }), 1_000, 'ritorno nei primi 60 s della lavorazione: 1 s');
   // Con «Il ponte non risponde» (noRead) la pagina non passa più returning: torna la regola, 10 s a riposo.
   assert.equal(linePollMs({ run: null, alertsFast: false, serverNow: start, live: null, returning: false }), 10_000, 'avviso acceso a riposo: 10 s');
-  assert.equal(linePollMs({ run, alertsFast: false, serverNow: start + 600_000, live: null, seenChangeAt: start, returning: false }), 10_000);
+  assert.equal(linePollMs({ run, alertsFast: false, serverNow: start + 600_000, live: null, seenChangeAt: start, returning: false }), 3_000, 'senza dato del ponte nessun rallentamento per quiete (17/12)');
   // 2. Avviata, non agganciata: 1 s per i primi 60 s (anche con l'avviso d'aggancio acceso).
   assert.equal(poll(start + 10_000, other), 1_000);
   assert.equal(poll(start + 59_000, other), 1_000);
@@ -169,11 +169,14 @@ test('linePollMs: 1 s fino all’aggancio (al massimo 60 s), 3 s con una lavoraz
   assert.equal(poll(start + 4 * 3_600_000, hooked(0), true), 2_000, 'agganciato, 4 ore senza cambi con «numero fermo»: ritmo pieno');
   assert.equal(poll(start + 24 * 3_600_000, hooked(-60_000)), 2_000, 'agganciato da un giorno, mai un cambio: ritmo pieno');
   assert.equal(poll(start + 4 * 3_600_000, hooked(4 * 3_600_000 - 1_000)), 2_000, 'il primo cartone dopo 4 ore: 2 s come sempre');
-  // 5. Non agganciato (ponte su nessuna o su un'altra lavorazione, o nessun dato): 10 s dopo 5 minuti senza cambi.
+  // 5. Ponte noto su nessuna o su un'altra lavorazione: 10 s dopo 5 minuti senza cambi. Senza dato del ponte (prima lettura
+  //    fallita, ritorno sulla pagina) nessun rallentamento: 3 s (verifica del percorso di A1, 17/12).
   assert.equal(poll(start + LINE_QUIET_MS - 1, other), 3_000, 'non agganciato: 3 s fino a 5 minuti');
   assert.equal(poll(start + LINE_QUIET_MS, other), 10_000, 'non agganciato (ponte su nessuna lavorazione): 10 s dopo 5 minuti');
   assert.equal(poll(start + LINE_QUIET_MS, { sessionId: 'S9', cartonsChangedAt: at(0) }), 10_000, 'ponte su un’altra lavorazione: 5 minuti');
-  assert.equal(poll(start + LINE_QUIET_MS, null), 10_000, 'nessun dato del ponte: 5 minuti');
+  assert.equal(poll(start + LINE_QUIET_MS, null), 3_000, 'nessun dato del ponte: nessun rallentamento');
+  assert.equal(poll(start + 4 * 3_600_000, null), 3_000, 'nessun dato del ponte dopo 4 ore: 3 s');
+  assert.equal(linePollMs({ run, alertsFast: false, serverNow: start + 4 * 3_600_000, live: null, seenChangeAt: start, returning: false }), 3_000, 'ritorno sulla pagina dopo 4 ore, letture fallite oltre i 10 s (noRead): 3 s, non 10');
   assert.equal(poll(start + LINE_QUIET_MS, { sessionId: 'S9', cartonsChangedAt: at(LINE_QUIET_MS - 1) }), 3_000, 'conta dall’ultimo cambio');
   assert.equal(linePollMs({ run, alertsFast: false, serverNow: start + 4 * 3_600_000, live: null, returning: true }), 3_000, 'ritorno sulla pagina dopo 4 ore: al massimo 3 s');
   assert.equal(linePollMs({ run, alertsFast: false, serverNow: start + 4 * 3_600_000, live: hooked(0), returning: true }), 2_000, 'ritorno, agganciato da 4 ore: 2 s');
@@ -181,14 +184,15 @@ test('linePollMs: 1 s fino all’aggancio (al massimo 60 s), 3 s con una lavoraz
   //    «numero fermo»: A1, 17/12).
   assert.equal(poll(start + 3_600_000, hooked(0), true), 2_000, 'agganciato con un avviso: 2 s');
   assert.equal(poll(start + 3_600_000, other, true), 3_000, 'non agganciato con un avviso: 3 s');
-  // Agganciato solo con l'ultimo segnale fresco (come «Ponte non risponde», oltre LIVE_STALE_MS): un ponte fermo che
-  // indicava questa lavorazione conta come non agganciato, 3 s e 10 s dopo 5 minuti, come prima di A1 (il riquadro dice
-  // «Ponte non risponde»).
+  // Agganciato (2 s) solo con l'ultimo segnale fresco (come «Ponte non risponde», oltre LIVE_STALE_MS). Un ponte fermo che
+  // indicava questa lavorazione, o letture della pagina che falliscono, danno 3 s e mai 10 s, per quanto tempo il numero
+  // sia fermo: al ritorno del segnale il primo cartone si vede entro 3 s (verifica del percorso di A1, 17/12).
   const frozen = (now: number, changed: number) => ({ sessionId: 'S1', cartonsChangedAt: at(changed), lastSeenAt: new Date(now - LIVE_STALE_MS - 1).toISOString() });
   const fresh = (now: number, changed: number) => ({ sessionId: 'S1', cartonsChangedAt: at(changed), lastSeenAt: new Date(now - LIVE_STALE_MS).toISOString() });
   assert.equal(poll(start + 120_000, fresh(start + 120_000, 0)), 2_000, 'segnale di 30 s fa: ancora agganciato');
   assert.equal(poll(start + 120_000, frozen(start + 120_000, 0)), 3_000, 'segnale di oltre 30 s fa: non agganciato');
-  assert.equal(poll(start + LINE_QUIET_MS, frozen(start + LINE_QUIET_MS, 0)), 10_000, 'ponte fermo: 10 s dopo 5 minuti');
+  assert.equal(poll(start + LINE_QUIET_MS, frozen(start + LINE_QUIET_MS, 0)), 3_000, 'ponte fermo sulla stessa lavorazione: 3 s anche dopo 5 minuti');
+  assert.equal(poll(start + 4 * 3_600_000, frozen(start + 4 * 3_600_000, 0)), 3_000, 'ponte fermo sulla stessa lavorazione da 4 ore: 3 s, mai 10');
   assert.equal(poll(start + LINE_QUIET_MS, fresh(start + LINE_QUIET_MS, 0)), 2_000);
   assert.equal(poll(start + 4 * 3_600_000, fresh(start + 4 * 3_600_000, 0)), 2_000, 'segnale fresco dopo 4 ore fermi: 2 s');
   assert.equal(poll(start + 120_000, frozen(start + 120_000, 0), true), 3_000, 'ponte fermo con un avviso: 3 s');

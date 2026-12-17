@@ -105,11 +105,14 @@ export type LinePollInput = {
  * 3. ponte agganciato a questa lavorazione: sempre 2 s, con o senza avvisi e per quanto tempo il numero sia fermo (A1,
  *    17/12: nessun rallentamento per quiete, il primo cartone dopo ore ferme si vede come uno qualunque);
  * 4. avviso acceso: 3 s, anche dopo 5 minuti senza cambi;
- * 5. 5 minuti senza cambi dall'avvio o dall'ultimo cambio (lavorazione seguita o cartoni, mai le altre ore): 10 s;
+ * 5. 5 minuti senza cambi dall'avvio o dall'ultimo cambio (lavorazione seguita o cartoni, mai le altre ore): 10 s, ma solo
+ *    con un dato del ponte che lo dice su un'altra lavorazione o su nessuna (live.sessionId diverso). Mai con il ponte
+ *    sulla stessa lavorazione ma con il segnale vecchio, né senza dato (prima lettura fallita, ritorno sulla pagina): lì
+ *    3 s, così il primo cartone dopo ore ferme non aspetta una lettura ogni 10 s (verifica del 17/12 sul percorso di A1);
  * 6. altrimenti 3 s.
  * Agganciato = live.sessionId uguale alla lavorazione e ultimo segnale non più vecchio di LIVE_STALE_MS (ora del server);
  * un lastSeenAt presente ma non valido conta come vecchio, come per «Ponte non risponde». Senza ora del server, o senza
- * lastSeenAt nel dato (solo nelle prove), l'età non si giudica.
+ * lastSeenAt nel dato (solo nelle prove), l'età non si giudica. Stessa lavorazione con il segnale vecchio: 3 s (regola 6).
  * Dopo un ritorno sulla pagina, finché non arriva una lettura nuova e solo nei 10 s prima di «Il ponte non risponde», mai
  * più di 3 s (anche a riposo): se la prima lettura dopo lo standby fallisce, la successiva parte 3 s dopo la fine di quella
  * (una lettura appesa scade a 8 s) e non 10 (richiesta del PC reparto del 14/12). Con l'avviso acceso torna la regola.
@@ -128,10 +131,12 @@ function linePollRule(input: LinePollInput): number {
   // Agganciato (A1): il ponte segue questa lavorazione e il suo ultimo segnale non è vecchio (come «Ponte non risponde»).
   const seen = serverMs(input.live?.lastSeenAt);
   const known = input.live?.lastSeenAt !== undefined;
-  const hooked = input.live?.sessionId === run.id && !(now !== null && known && (seen === null || now - seen > LIVE_STALE_MS));
+  const sameRun = input.live?.sessionId === run.id;
+  const hooked = sameRun && !(now !== null && known && (seen === null || now - seen > LIVE_STALE_MS));
   if (hooked) return LINE_COUNT_POLL_MS;
   if (input.alertsFast) return LINE_LIVE_POLL_MS;
-  if (now !== null && started !== null) {
+  // Rallentamento per quiete solo con il ponte noto su un'altra lavorazione o su nessuna (regola 5).
+  if (input.live && !sameRun && now !== null && started !== null) {
     const changed = serverMs(input.live?.cartonsChangedAt) ?? (typeof input.seenChangeAt === 'number' && Number.isFinite(input.seenChangeAt) ? input.seenChangeAt : null);
     if (now - Math.max(started, changed ?? -Infinity) >= LINE_QUIET_MS) return LINE_IDLE_POLL_MS;
   }
