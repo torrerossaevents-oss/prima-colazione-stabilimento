@@ -14,7 +14,7 @@
 import type { State } from './domain.ts';
 import type { CellPallet } from './pallets.ts';
 import { PEDANE, FOGLI, shortCode } from './pedane-parole.ts';
-import { SPOSTA, blockedRows, lotLabel, toConfirm } from './pallets-move.ts';
+import { SPOSTA, blockedCartons, blockedRows, lotBlock, lotLabel, toConfirm } from './pallets-move.ts';
 import { SEARCH_WHY } from './pallets-load.ts';
 import { BLANK_WARN, sheetQueue } from './pallets-sheets.ts';
 import { bornOn } from './pallets-birth.ts';
@@ -116,6 +116,19 @@ function fermoIssues(state: State, pallets: CellPallet[], out: Issue[]) {
   }
 }
 
+/** Revisione PR #89 (M4): lotto bloccato in parte, una riga per lotto con pedane vive (i cartoni li separa l'ufficio). */
+function partBlockedIssues(state: State, pallets: CellPallet[], out: Issue[]) {
+  const seen = new Set<string>();
+  for (const p of pallets) {
+    if (!live(p)) continue;
+    for (const [id, n] of p.r) {
+      if (num(n) <= 0 || seen.has(id) || lotBlock(state, id) !== 'parziale') continue;
+      seen.add(id);
+      out.push({ code: p.c, kind: 'conto', text: PEDANE.partBlockedLot(blockedCartons(state, id), lotLabel(state, id)), remedy: 'In ufficio: separa i cartoni bloccati, poi in cella spostali su un foglio PEDANA NUOVA al posto BLOCCATI' });
+    }
+  }
+}
+
 function mixedIssues(state: State, pallets: CellPallet[], out: Issue[]) {
   for (const p of pallets) {
     if (!inCell(p) || !isMixedProducts(state, p)) continue;
@@ -212,6 +225,7 @@ export function palletIssues(state: State, today: string): Issue[] {
     const out: Issue[] = [];
     fermoIssues(state, pallets, out);
     mixedIssues(state, pallets, out);
+    partBlockedIssues(state, pallets, out);
     confirmIssues(state, out);
     countIssues(state, pallets, out);
     notLeftIssues(state, pallets, out);

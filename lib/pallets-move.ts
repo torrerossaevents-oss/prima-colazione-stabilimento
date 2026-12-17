@@ -20,6 +20,7 @@ import { palletRule } from './pallet-plan.ts';
 import { checkPalletShape, normalizeRead, PALLET_CODE, touchRead, type CellPallet, type PalletAction, type PalletRead } from './pallets.ts';
 import type { Card, Step } from './pallets-read.ts';
 import { PEDANE, shortCode } from './pedane-parole.ts';
+import { lotUnitsToCartons } from './pallets-units.ts';
 
 const cartoni = (n: number) => `${n} ${n === 1 ? 'cartone' : 'cartoni'}`;
 /** Fine del segno «Non so» (caso 30): `why` = «N cartoni in più: lotto da controllare». */
@@ -101,7 +102,26 @@ const total = (p: Pick<CellPallet, 'r'>) => p.r.reduce((s, [, n]) => s + n, 0);
 const lotOf = (state: State, id: string): Lot | undefined => state.lots.find(l => l.id === id);
 /** Codice del lotto a video (il codice vero, mai l'identificativo interno se il lotto c'è). */
 export const lotLabel = (state: State, id: string) => lotOf(state, id)?.code ?? id.slice(0, 8);
-const isBlocked = (state: State, id: string) => (lotOf(state, id)?.blocked ?? 0) > 0;
+/**
+ * Revisione PR #89 (M4, decisione del 17/12 notte, da confermare con Teo): un solo posto per la regola del blocco.
+ * 'parziale' = 0 < blocked < quantity (avviso giallo, 2 bip, nessun FERMO); 'tutto' = blocked >= quantity (FERMO rosso).
+ */
+export function lotBlock(state: Pick<State, 'lots'>, lotId: string): 'no' | 'parziale' | 'tutto' {
+  const lot = state.lots.find(l => l.id === lotId);
+  const b = lot?.blocked ?? 0;
+  if (!(b > 0)) return 'no';
+  return b >= (lot?.quantity ?? 0) ? 'tutto' : 'parziale';
+}
+/** Cartoni bloccati del lotto, per eccesso (6 unità con 12 per cartone = 1 cartone). */
+export function blockedCartons(state: Pick<State, 'lots' | 'products'>, lotId: string): number {
+  return lotUnitsToCartons(state, lotId, state.lots.find(l => l.id === lotId)?.blocked ?? 0, 'up');
+}
+/** Avviso giallo della pedana: il primo lotto bloccato in parte fra le sue righe, oppure undefined. */
+export function partBlockedWarn(state: State, rows: [string, number][]): string | undefined {
+  const row = rows.find(([id, n]) => n > 0 && lotBlock(state, id) === 'parziale');
+  return row ? PEDANE.partBlocked(blockedCartons(state, row[0])) : undefined;
+}
+const isBlocked = (state: State, id: string) => lotBlock(state, id) === 'tutto';
 const productsOf = (state: State, rows: [string, number][]) => new Set(rows.map(([id]) => lotOf(state, id)?.productId ?? `?${id}`));
 const find = (state: State, code: string) => state.pallets?.find(p => p.c === code);
 /**
@@ -192,7 +212,7 @@ function rules(state: State, fromCode: string, toCode: string, cartons?: number,
   if (movesBlocked && !toNew) return { ok: false, bip: 3, why: fermoSrc! };
   if (!toNew && blockedRows(state, dst).length) return { ok: false, bip: 3, why: SPOSTA.fermoOnto(dst.c) };
   const rows = moveRows(src.r, dst.r, n, lot);
-  const warn = mixedWarning(state, rows.to);
+  const warn = partBlockedWarn(state, moving.map(id => [id, 1] as [string, number])) ?? mixedWarning(state, rows.to);
   return { ok: true, n, ...(lot !== undefined ? { lot } : {}), ...(movesBlocked && fermoSrc ? { fermo: fermoSrc } : {}), ...(warn ? { warn } : {}),
     rest: have - n, after: total({ r: rows.to }), closes: rows.from.length === 0 };
 }
@@ -219,7 +239,8 @@ export function planMove(state: State, fromRead: string, toRead: string, cartons
   const src = find(state, from)!; const dst = find(state, to)!;
   const action: MoveAction = { type: 'pallet.move', from, to, n: plan.n, ...(plan.lot !== undefined ? { lot: plan.lot } : {}) };
   const card: MoveCard = { kind: plan.fermo ? 'fermo' : 'pedana', title: plan.fermo ?? String(plan.n), code: to, n: plan.n, ...(dst.l ? { place: dst.l } : {}), ...(plan.fermo ? { why: plan.fermo } : {}), ...(plan.warn ? { warn: plan.warn } : {}) };
-  return { card, action: asAction(action), bip: plan.fermo ? 3 : 1, dopo: afterText(src, dst, plan), ask: plan.warn ?? SPOSTA.toConfirm, reads: [] };
+  const partWarn = !plan.fermo && plan.lot !== undefined ? partBlockedWarn(state, [[plan.lot, 1]]) : !plan.fermo ? partBlockedWarn(state, src.r) : undefined;
+  return { card, action: asAction(action), bip: plan.fermo ? 3 : partWarn ? 2 : 1, dopo: afterText(src, dst, plan), ask: plan.warn ?? SPOSTA.toConfirm, reads: [] };
 }
 
 type Done = { detail: string; read?: PalletRead } | { error: string };

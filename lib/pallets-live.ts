@@ -12,6 +12,7 @@ import { PALLET_CODE, parseReadDetail, type PalletRead } from './pallets.ts';
 import { guide, orderCartons, residualPercent, SEARCH_WHY, stillToLoad, truckNumberOf } from './pallets-load.ts';
 import { palletIssues } from './pallets-issues.ts';
 import { lotUnitsToCartons } from './pallets-units.ts';
+import { lotBlock } from './pallets-move.ts';
 import { PEDANE, shortCode } from './pedane-parole.ts';
 
 export type Live = { fermi: PalletRead[]; ordini: { orderId: string; letti: number; dovuti: number }[]; letture: PalletRead[]; daSistemare: number };
@@ -260,7 +261,7 @@ export function palletsByPlace(state: State): { place: string; pallets: { code: 
     if (!rows.length) continue;
     const place = p.s === 'c' && p.l ? p.l : '';
     const text = rows.map(([id, n]) => `${lotCode(state, id)} · ${PEDANE.cartons(n)}`).join(' + ');
-    const blocked = rows.some(([id]) => (state.lots.find(l => l.id === id)?.blocked ?? 0) > 0);
+    const blocked = rows.some(([id]) => lotBlock(state, id) === 'tutto'); // revisione PR #89 (M4): solo il lotto bloccato per intero
     const list = groups.get(place) ?? [];
     list.push({ code: p.c, text, mixed: rows.length > 1, blocked });
     groups.set(place, list);

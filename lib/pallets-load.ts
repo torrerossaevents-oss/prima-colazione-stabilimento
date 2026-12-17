@@ -19,6 +19,7 @@ import { PEDANE, shortCode } from './pedane-parole.ts';
 import { dayLoads, orderLoadDay } from './day-loads.ts';
 import { truckAcross, truckMovedAfterLoad, truckPlan, truckWhere, type TruckAcross } from './truck-plan.ts';
 import { lotCartonsToUnits, lotUnitsToCartons } from './pallets-units.ts';
+import { lotBlock, partBlockedWarn } from './pallets-move.ts';
 
 /** Una riga ancora da caricare con la pedana proposta. */
 export type GuideRow = { productId: string; lotId?: string; cartons: number; pallet?: string; place?: string };
@@ -99,7 +100,8 @@ function residualLow(state: State, order: Order, lotId: string, today: string): 
   const pct = lot ? residualPercent(lot, today) : undefined;
   return pct !== undefined && pct < min;
 }
-const blocked = (state: State, lotId: string) => (lotOf(state, lotId)?.blocked ?? 0) > 0;
+// Revisione PR #89 (M4): FERMO solo per il lotto bloccato per intero; in parte = avviso giallo (partBlockedWarn).
+const blocked = (state: State, lotId: string) => lotBlock(state, lotId) === 'tutto';
 
 /** Cartoni già sulle pedane in uscita di quest'ordine, per lotto. */
 export function loadedByLot(state: State, orderId: string): Map<string, number> {
@@ -344,10 +346,11 @@ export function planLoad(state: State, sheetCode: string, from: string, to?: str
     if (wholeLoad(state, orderId, p, w)) {
       const action: LoadAction = { type: 'pallet.load', o: orderId, code: p.c };
       const after = simulate(state, action, today);
-      const card: Card = { kind: 'pedana', title: PEDANE.load, code: p.c, n: total(p), ...(p.l ? { place: p.l } : {}) };
+      const warn = partBlockedWarn(state, p.r);
+      const card: Card = { kind: 'pedana', title: PEDANE.load, code: p.c, n: total(p), ...(p.l ? { place: p.l } : {}), ...(warn ? { warn } : {}) };
       // G16 / caso 31: la pedana giusta ha meno cartoni di quelli che servono (solo pedane di un lotto).
       const short = p.r.filter(([, k]) => k > 0).length === 1 && w.have < w.need ? CARICO.otherFrom(w.need - w.have) : undefined;
-      return { card, action: asAction(action), bip: 1, dopo: afterLoad(after, orderId, p.c, today), ...(short ? { ask: short } : {}), reads: [] };
+      return { card, action: asAction(action), bip: warn ? 2 : 1, dopo: afterLoad(after, orderId, p.c, today), ...(short ? { ask: short } : {}), reads: [] };
     }
     const n = Math.min(w.need, w.have);
     return { card: { kind: 'pedana', title: String(n), code: p.c, n, ...(p.l ? { place: p.l } : {}) }, bip: 1, dopo: CARICO.readNew, ask: CARICO.readNew, reads: [] };
