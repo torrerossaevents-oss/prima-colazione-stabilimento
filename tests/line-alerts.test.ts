@@ -418,7 +418,7 @@ test('(G6-3) promemoria dopo una chiusura a mano: ambra finché il segnale fresc
   assert.deepEqual(lineAlerts({ live: following(closedHere.id), serverNow: now, session: null, devicesEnabled: false, manualClose: { sessionId: closedHere.id } }).alerts, []);
 });
 
-test('A1 (17/12) con gli avvisi veri: agganciato 2 s anche con la riga verde e con «numero fermo»; 10 s solo dopo 30 minuti senza avvisi', async () => {
+test('A1 (17/12) con gli avvisi veri: agganciato sempre 2 s, con la riga verde, con «numero fermo» e dopo ore ferme; ponte fermo come prima', async () => {
   const { linePollMs, LIVE_STALE_MS } = await import('../lib/live.ts');
   const start = Date.parse(session.startedAt);
   const hookedAt = start + 10_000;
@@ -432,7 +432,10 @@ test('A1 (17/12) con gli avvisi veri: agganciato 2 s anche con la riga verde e c
   assert.deepEqual(pace(hookedAt + 6 * 60_000), { kinds: [], ms: 2_000 }, 'fermo da 6 minuti: 2 s');
   assert.deepEqual(pace(hookedAt + 11 * 60_000), { kinds: ['stalled:amber'], ms: 2_000 }, 'numero fermo da 11 minuti: 2 s');
   assert.deepEqual(pace(hookedAt + 31 * 60_000), { kinds: ['stalled:amber'], ms: 2_000 }, 'numero fermo da 31 minuti: resta 2 s finché c’è l’avviso');
-  assert.deepEqual(pace(hookedAt + 31 * 60_000, { plcReachable: false }), { kinds: [], ms: 10_000 }, 'LOGO! non raggiungibile, fermo da 31 minuti: 10 s');
+  assert.deepEqual(pace(hookedAt + 31 * 60_000, { plcReachable: false }), { kinds: [], ms: 2_000 }, 'LOGO! non raggiungibile, fermo da 31 minuti: 2 s');
+  assert.deepEqual(pace(hookedAt + 4 * 3_600_000), { kinds: ['stalled:amber'], ms: 2_000 }, 'fermo da 4 ore: ritmo pieno');
+  // Il primo cartone dopo 4 ore: «numero fermo» sparisce alla lettura che lo porta, il ritmo resta 2 s.
+  assert.deepEqual(pace(hookedAt + 4 * 3_600_000 + 2_000, { cartons: 121, cartonsChangedAt: iso(hookedAt + 4 * 3_600_000 + 1_000) }), { kinds: [], ms: 2_000 }, 'primo cartone dopo 4 ore: nessun avviso, 2 s');
   assert.deepEqual(pace(hookedAt + 11 * 60_000, { plcReachable: false }), { kinds: [], ms: 2_000 }, 'LOGO! non raggiungibile, fermo da 11 minuti: 2 s');
   // Ponte fermo (ultimo segnale oltre 30 s): nessun avviso, non agganciato, come prima di A1.
   const stale = (now: number) => ({ lastSeenAt: iso(now - LIVE_STALE_MS - 1_000) });

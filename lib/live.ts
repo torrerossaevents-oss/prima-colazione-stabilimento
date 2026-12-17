@@ -29,7 +29,7 @@ export const LINE_LIVE_POLL_MS = 3_000;
 export const LINE_IDLE_POLL_MS = 10_000;
 /**
  * Con il ponte agganciato alla lavorazione aperta (live.sessionId uguale e ultimo segnale con meno di LIVE_STALE_MS) la
- * pagina legge ogni 2 s invece di 3, anche con un avviso acceso (Teo, 17/12: «il conteggio dei cartoni più immediato»;
+ * pagina legge sempre ogni 2 s invece di 3, anche con un avviso acceso e dopo ore senza cambi (Teo, 17/12: «il conteggio dei cartoni più immediato»;
  * consegna del PC reparto, A1). Non agganciata o con il segnale vecchio: 3 s come prima.
  */
 export const LINE_COUNT_POLL_MS = 2_000;
@@ -38,14 +38,15 @@ export const LIVE_STALE_MS = 30_000;
 /**
  * Pagina Linea, G2-2 (Teo: «in tempo reale è meglio», «rendi tutto il piu immediato possibile»): dopo «Avvia produzione»
  * una lettura al secondo finché il ponte non aggancia, al massimo per 60 s; 10 s dopo 5 minuti senza cambi dei dati del
- * ponte (lavorazione seguita e cartoni) e senza avvisi accesi. Con il ponte agganciato alla lavorazione (live.sessionId
- * uguale alla lavorazione aperta e ultimo segnale con meno di LIVE_STALE_MS) la quiete è di 30 minuti (Teo, 17/12: «il conteggio dei cartoni più immediato»; consegna
- * del PC reparto, A1): dopo una pausa della linea il primo cartone si vede in 2 s e non in 10.
+ * ponte (lavorazione seguita e cartoni) e senza avvisi accesi, solo se il ponte NON è agganciato alla lavorazione. Con il
+ * ponte agganciato (live.sessionId uguale alla lavorazione aperta e ultimo segnale con meno di LIVE_STALE_MS) nessun
+ * rallentamento, per quanto tempo sia passato (Teo, 17/12: «anche se sta aperta la lavorazione ma sono ore che non passa
+ * niente, il conteggio deve avviarsi subito senza blocchi»; consegna del PC reparto, A1): il primo cartone dopo ore ferme si
+ * vede come uno qualunque.
  */
 export const LINE_ATTACH_POLL_MS = 1_000;
 export const LINE_ATTACH_WINDOW_MS = 60_000;
 export const LINE_QUIET_MS = 300_000;
-export const LINE_QUIET_HOOKED_MS = 1_800_000;
 /** Con la versione dell'archivio in /live la pagina Linea rilegge tutto ogni 2 minuti, più a ogni cambio di versione. */
 export const LINE_FULL_RELOAD_MS = 120_000;
 /** Fra due ricariche per un cambio di versione: al massimo una ogni 15 s, con una ricarica finale per i cambi visti nel frattempo. */
@@ -85,7 +86,7 @@ export type LinePollInput = {
   serverNow?: number | null;
   /**
    * Dato del ponte dell'ultima lettura: lavorazione seguita, ora del server dell'ultimo cambio (contratto 1.2, #59) e
-   * dell'ultimo segnale (lastSeenAt: oltre LIVE_STALE_MS il ponte non conta come agganciato per i 2 s e i 30 minuti).
+   * dell'ultimo segnale (lastSeenAt: oltre LIVE_STALE_MS il ponte non conta come agganciato e valgono le regole senza aggancio).
    */
   live?: { sessionId: string | null; cartonsChangedAt?: string | null; lastSeenAt?: string | null } | null;
   /** Ripiego senza cartonsChangedAt: ora del server in cui la pagina ha visto cambiare lavorazione seguita o cartoni (liveChangeMark). */
@@ -101,11 +102,11 @@ export type LinePollInput = {
  * Ogni quanto la pagina Linea legge /api/workspace/live (G2-2), con le regole in quest'ordine:
  * 1. nessuna lavorazione da fotocellule: 3 s con un avviso acceso, altrimenti 10 s (regola di G1-3);
  * 2. lavorazione non ancora agganciata e avviata da meno di 60 s (ora del server): 1 s;
- * 3. avviso acceso: 3 s, anche dopo 5 minuti senza cambi; 2 s con il ponte agganciato (A1, 17/12: anche con la riga verde
- *    dell'aggancio e con «numero fermo», che con il LOGO! raggiungibile arriva dopo 10 minuti e resta finché il numero non risale);
- * 4. 5 minuti senza cambi dall'avvio o dall'ultimo cambio (lavorazione seguita o cartoni, mai le altre ore): 10 s; con il
- *    ponte agganciato a questa lavorazione 30 minuti invece di 5 (A1, 17/12);
- * 5. altrimenti 2 s con il ponte agganciato a questa lavorazione (A1, 17/12), 3 s se non è agganciato.
+ * 3. ponte agganciato a questa lavorazione: sempre 2 s, con o senza avvisi e per quanto tempo il numero sia fermo (A1,
+ *    17/12: nessun rallentamento per quiete, il primo cartone dopo ore ferme si vede come uno qualunque);
+ * 4. avviso acceso: 3 s, anche dopo 5 minuti senza cambi;
+ * 5. 5 minuti senza cambi dall'avvio o dall'ultimo cambio (lavorazione seguita o cartoni, mai le altre ore): 10 s;
+ * 6. altrimenti 3 s.
  * Agganciato = live.sessionId uguale alla lavorazione e ultimo segnale non più vecchio di LIVE_STALE_MS (ora del server);
  * un lastSeenAt presente ma non valido conta come vecchio, come per «Ponte non risponde». Senza ora del server, o senza
  * lastSeenAt nel dato (solo nelle prove), l'età non si giudica.
@@ -128,13 +129,13 @@ function linePollRule(input: LinePollInput): number {
   const seen = serverMs(input.live?.lastSeenAt);
   const known = input.live?.lastSeenAt !== undefined;
   const hooked = input.live?.sessionId === run.id && !(now !== null && known && (seen === null || now - seen > LIVE_STALE_MS));
-  const fast = hooked ? LINE_COUNT_POLL_MS : LINE_LIVE_POLL_MS;
-  if (input.alertsFast) return fast;
+  if (hooked) return LINE_COUNT_POLL_MS;
+  if (input.alertsFast) return LINE_LIVE_POLL_MS;
   if (now !== null && started !== null) {
     const changed = serverMs(input.live?.cartonsChangedAt) ?? (typeof input.seenChangeAt === 'number' && Number.isFinite(input.seenChangeAt) ? input.seenChangeAt : null);
-    if (now - Math.max(started, changed ?? -Infinity) >= (hooked ? LINE_QUIET_HOOKED_MS : LINE_QUIET_MS)) return LINE_IDLE_POLL_MS;
+    if (now - Math.max(started, changed ?? -Infinity) >= LINE_QUIET_MS) return LINE_IDLE_POLL_MS;
   }
-  return fast;
+  return LINE_LIVE_POLL_MS;
 }
 
 /** Ultimo cambio visto dalla pagina della coppia {lavorazione seguita, cartoni}, in ora del server. */

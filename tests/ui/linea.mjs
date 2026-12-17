@@ -643,15 +643,16 @@ await browser.close();
     const after60 = livesIn(t0 + 63_000, t0 + 75_000);
     assert.ok(after60 >= 3 && after60 <= 5, `dopo 60 s dall’avvio mai più una al secondo: ogni 3 s (${after60} in 12 s)`);
     log(`avvio con il ponte che non aggancia: ${firstTen} /live nei primi 10 s, ${lateWindow} fra 40 e 58 s, ${after60} fra 63 e 75 s`);
-    // Agganciata: ogni 2 s (A1, 17/12), anche con la riga verde dell'aggancio e dopo 5 minuti senza cambi (ora del server
-    // spostata di 6 minuti) o con «numero fermo» (spostata di 31); dopo 30 minuti senza cambi e senza avvisi: ogni 10 s.
+    // Agganciata: sempre ogni 2 s (A1, Teo 17/12: nessun rallentamento per quiete), con la riga verde dell'aggancio, dopo 5
+    // minuti senza cambi (ora del server spostata di 6 minuti), con «numero fermo» (spostata di 31) e dopo 4 ore ferme senza
+    // avvisi. Solo con il ponte muto (ultimo segnale oltre 30 s, «Ponte non risponde») dopo 5 minuti ogni 10 s.
     const hookedAt = Date.now();
     shape = () => ({ sessionId: run.id, cartons: 4, hookedAt: iso(hookedAt), cartonsChangedAt: iso(hookedAt) });
     await until(() => okReadAfter(hookedAt, s => s.sessionId === run.id), 5_000, 'lettura agganciata');
     const hookRead = Date.now(); await sleep(10_500);
     const hookedGaps = gapsFrom(hookRead).slice(0, 3);
     assert.ok(hookedGaps.length >= 2 && hookedGaps.every(g => g >= 1_700 && g <= 2_600), `agganciata: ogni 2 s (${hookedGaps.join(', ')} ms)`);
-    // Con il ponte agganciato la quiete è di 30 minuti (A1, 17/12): ferma da 5,5 minuti resta ogni 2 s.
+    // Ferma da 5,5 minuti: resta ogni 2 s.
     shift = 6 * 60_000; shape = now => ({ sessionId: run.id, cartons: 4, hookedAt: iso(now - 6 * 60_000), cartonsChangedAt: iso(now - 5.5 * 60_000) });
     const pauseFrom = Date.now();
     await until(() => okReadAfter(pauseFrom), 5_000, 'lettura ferma da 5 minuti');
@@ -666,14 +667,27 @@ await browser.close();
     const stallRead = Date.now(); await sleep(8_500);
     const stalledGaps = gapsFrom(stallRead).slice(0, 3);
     assert.ok(stalledGaps.length >= 2 && stalledGaps.every(g => g >= 1_700 && g <= 2_600), `agganciata, «numero fermo» da 30 minuti: ogni 2 s (${stalledGaps.join(', ')} ms)`);
-    // Senza avvisi (LOGO! non raggiungibile, quindi niente «numero fermo»), ferma da 30 minuti: ogni 10 s.
-    shape = now => ({ sessionId: run.id, cartons: 4, plcReachable: false, hookedAt: iso(now - 31 * 60_000), cartonsChangedAt: iso(now - 30.5 * 60_000) });
+    // Ferma da 4 ore senza avvisi (LOGO! non raggiungibile, quindi niente «numero fermo»): ancora ogni 2 s.
+    shift = 4 * 3_600_000 + 60_000; shape = now => ({ sessionId: run.id, cartons: 4, plcReachable: false, hookedAt: iso(now - 4 * 3_600_000), cartonsChangedAt: iso(now - 4 * 3_600_000) });
+    const longFrom = Date.now();
+    await until(() => okReadAfter(longFrom), 5_000, 'lettura ferma da 4 ore');
+    const longRead = Date.now(); await sleep(8_500);
+    const longGaps = gapsFrom(longRead).slice(0, 3);
+    assert.ok(longGaps.length >= 2 && longGaps.every(g => g >= 1_700 && g <= 2_600), `agganciata, ferma da 4 ore senza avvisi: ogni 2 s (${longGaps.join(', ')} ms)`);
+    // Il primo cartone dopo 4 ore: il numero compare alla lettura dopo, come uno qualunque.
+    const firstFrom = Date.now();
+    shape = now => ({ sessionId: run.id, cartons: 5, plcReachable: false, hookedAt: iso(now - 4 * 3_600_000), cartonsChangedAt: iso(now - 500) });
+    await pg.locator('.ipad-count-n', { hasText: /^5$/ }).first().waitFor({ timeout: 4_000 });
+    const firstIn = Date.now() - firstFrom;
+    assert.ok(firstIn <= 2_600, `primo cartone dopo 4 ore ferme: sulla pagina in ${firstIn} ms (al massimo una lettura da 2 s)`);
+    // Ponte muto (ultimo segnale di 40 s fa: «Ponte non risponde»), fermo da 6 minuti: ogni 10 s, come prima di A1.
+    shift = 6 * 60_000; shape = now => ({ lastSeenAt: iso(now - 40_000), sessionId: run.id, cartons: 4, hookedAt: iso(now - 6 * 60_000), cartonsChangedAt: iso(now - 5.5 * 60_000) });
     const quietFrom = Date.now();
-    await until(() => okReadAfter(quietFrom), 5_000, 'lettura ferma da 30 minuti senza avvisi');
+    await until(() => okReadAfter(quietFrom), 5_000, 'lettura con il ponte muto');
     const quietRead = Date.now(); await sleep(24_500);
     const quietGaps = gapsFrom(quietRead).slice(0, 2);
-    assert.ok(quietGaps.length === 2 && quietGaps.every(g => g >= 9_700 && g <= 10_600), `agganciata, ferma da 30 minuti senza avvisi: ogni 10 s (${quietGaps.join(', ')} ms)`);
-    log(`ritmo: agganciata ogni 2 s anche con la riga verde (${hookedGaps.join(', ')} ms), ferma da 5 minuti ancora ogni 2 s (${pauseGaps.join(', ')} ms), «numero fermo» ogni 2 s (${stalledGaps.join(', ')} ms), ferma da 30 minuti senza avvisi ogni 10 s (${quietGaps.join(', ')} ms)`);
+    assert.ok(quietGaps.length === 2 && quietGaps.every(g => g >= 9_700 && g <= 10_600), `ponte muto, fermo da 5 minuti: ogni 10 s (${quietGaps.join(', ')} ms)`);
+    log(`ritmo: agganciata ogni 2 s anche con la riga verde (${hookedGaps.join(', ')} ms), ferma da 5 minuti (${pauseGaps.join(', ')} ms), con «numero fermo» (${stalledGaps.join(', ')} ms) e ferma da 4 ore (${longGaps.join(', ')} ms); primo cartone dopo 4 ore in ${firstIn} ms; ponte muto ogni 10 s (${quietGaps.join(', ')} ms)`);
 
     // 2. La catena riparte dopo un'eccezione, una pagina HTML con 200, un 500 e una /live senza risposta oltre 8 s.
     shift = 0; shape = now => ({ sessionId: run.id, cartons: 5, hookedAt: iso(hookedAt), cartonsChangedAt: iso(now - 10_000) });
