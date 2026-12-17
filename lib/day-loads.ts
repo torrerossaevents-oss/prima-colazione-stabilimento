@@ -61,6 +61,18 @@ export function orderVehicle(state: Pick<State, 'vehicles'>, o: Pick<Order, 'del
   return proposed ? active.find(v => v.id === proposed) : undefined;
 }
 
+/**
+ * Mezzo da leggere per bozza e mancanze: quello delle pedane confermate dal magazziniere (ultima versione della conferma
+ * del carico), altrimenti orderVehicle. Una sola funzione per bolla.ts e ts-mancanze.ts, così dicono lo stesso mezzo
+ * (revisione del reparto del 17/12/2026; prova tests/bolla-mezzo-confermato.test.ts). Cambia solo da dove si legge il
+ * mezzo, non quando si chiede.
+ */
+export function orderLoadVehicle(state: Pick<State, 'vehicles'>, o: Pick<Order, 'delivery' | 'plan' | 'prepared'>, day?: string): Vehicle | undefined {
+  if (o.delivery === 'ritira') return undefined;
+  const confirmed = o.prepared?.loads?.at(-1)?.vehicleId;
+  return (confirmed ? (state.vehicles ?? []).find(v => v.id === confirmed) : undefined) ?? orderVehicle(state, o, day);
+}
+
 /** Fermata: cliente (anagrafica o nome scritto) e indirizzo, oppure «ritira». */
 export function stopKeyOf(o: Pick<Order, 'customerId' | 'customer' | 'delivery' | 'deliveryAddressId' | 'deliveryAddress' | 'destination'>): string {
   const who = o.customerId ?? `nome:${o.customer.toLocaleLowerCase('it').trim()}`;

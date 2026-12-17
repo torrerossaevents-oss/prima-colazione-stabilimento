@@ -4,7 +4,7 @@
  * non blocca niente, non disattiva mai «Copia», non è uno stato nuovo. Calcolo puro.
  */
 import { atpExpiryDay, atpStatus, customerMissing, openBroken, openOrderLines, productPriceLists, type Order, type PreparedLine, type State } from './domain.ts';
-import { orderLoadDay, orderVehicle } from './day-loads.ts';
+import { orderLoadDay, orderLoadVehicle } from './day-loads.ts';
 import { orderAmount } from './order-price.ts';
 import { orderPalletsInfo } from './pallet-config.ts';
 
@@ -47,16 +47,19 @@ export function altPending(o: Order | undefined): PreparedLine[] {
 /** Riga riaperta per il resto: la regola sta nel dominio, così pulsante e server dicono lo stesso (collaudo 5). */
 export { swapReopened } from './domain.ts';
 
-type Ctx = { state: State; customers: Map<string, NonNullable<State['customers']>[number]>; lots: Map<string, State['lots'][number]>; products: Map<string, State['products'][number]>; today?: string; priced: boolean };
+type Ctx = { state: State; customers: Map<string, NonNullable<State['customers']>[number]>; lots: Map<string, State['lots'][number]>; products: Map<string, State['products'][number]>; today?: string; pricedSince?: string };
 /**
- * priced: il catalogo ha almeno un prezzo (listino importato). Senza, «prezzo mancante» sarebbe su ogni ordine: niente
- * avviso, come nello storico di order.create. Il laboratorio riceve lo stato senza prezzi (lib/price-privacy.ts), quindi
- * per lui priced è sempre falso e l'avviso non c'è.
+ * pricedSince: da quando vale l'avviso «prezzo mancante». Solo con «Prezzo a TeamSystem» acceso (carichi.tsPriceSince,
+ * la data dell'accensione) e il catalogo con almeno un prezzo: vale per gli ordini creati da quel momento, gli unici con
+ * il prezzo congelato pensato per TeamSystem. Gli ordini di prima (anche quelli della versione precedente, con i vecchi
+ * campi dei listini nel catalogo, LEGACY_PRICE_FIELDS) non hanno l'avviso (revisione del reparto 17/12/2026;
+ * prova tests/prezzo-mancante-interruttore.test.ts). Il laboratorio riceve lo stato senza prezzi (lib/price-privacy.ts),
+ * quindi per lui l'avviso non c'è mai.
  */
-const ctxOf = (state: State, today?: string): Ctx => ({ state, today, customers: new Map((state.customers ?? []).map(c => [c.id, c])), lots: new Map(state.lots.map(l => [l.id, l])), products: new Map(state.products.map(p => [p.id, p])), priced: state.products.some(p => Object.keys(productPriceLists(p)).length > 0) });
+const ctxOf = (state: State, today?: string): Ctx => ({ state, today, customers: new Map((state.customers ?? []).map(c => [c.id, c])), lots: new Map(state.lots.map(l => [l.id, l])), products: new Map(state.products.map(p => [p.id, p])), pricedSince: state.carichi?.tsPriceEnabled === true && state.products.some(p => Object.keys(productPriceLists(p)).length > 0) ? state.carichi.tsPriceSince : undefined });
 
 /** Mancanze di un ordine (senza quella delle impostazioni, che vale per tutti). */
-function orderMancanze({ state, customers, lots, products, today, priced }: Ctx, o: Order, add: (m: Mancanza) => void): void {
+function orderMancanze({ state, customers, lots, products, today, pricedSince }: Ctx, o: Order, add: (m: Mancanza) => void): void {
   const c = o.customerId ? customers.get(o.customerId) : undefined;
   if (!c) add({ key: `cliente-nuovo:${o.customer.toLocaleLowerCase('it').trim()}`, testo: `Manca ${o.customer} in anagrafica`, dove: { kind: 'cliente', campo: 'code' } });
   else {
@@ -72,11 +75,10 @@ function orderMancanze({ state, customers, lots, products, today, priced }: Ctx,
     // Altrimenti quello proposto (orderVehicle, la regola di vehicleProposal: l'unico mezzo attivo con l'ATP valido).
     // Senza proposta perché l'unico mezzo attivo ha l'ATP scaduto o senza scadenza, la mancanza resta quella dell'ATP di quel
     // mezzo (collaudo dell'unione, difetto 2; prova tests/mezzo-unica-regola.test.ts).
-    const loadVehicleId = o.prepared?.loads?.at(-1)?.vehicleId;
     const loadDay = orderLoadDay(o); const day = today && loadDay && loadDay > today ? loadDay : today;
     const active = (state.vehicles ?? []).filter(x => x.active);
-    const v = (loadVehicleId ? (state.vehicles ?? []).find(x => x.id === loadVehicleId) : undefined) ?? orderVehicle(state, o, day)
-      ?? (active.length === 1 ? active[0] : undefined);
+    // orderLoadVehicle: la stessa funzione della bozza (lib/bolla.ts), prova tests/bolla-mezzo-confermato.test.ts.
+    const v = orderLoadVehicle(state, o, day) ?? (active.length === 1 ? active[0] : undefined);
     if (!v) add({ key: `mezzo:${o.id}`, testo: `Manca il mezzo nel piano di carico di ${o.customer}`, dove: { kind: 'mezzo', orderId: o.id } });
     else if (day) {
       const atp = atpStatus(v, day);
@@ -100,8 +102,9 @@ function orderMancanze({ state, customers, lots, products, today, priced }: Ctx,
     if (!lot.expiry) add({ key: `lotto:${lot.code}`, testo: `Manca il TMC del lotto ${lot.code}`, dove: { kind: 'lotto', lotCode: lot.code } });
   }
   // Prezzo mancante (pezzo G3, caso 37): un articolo dell'ordine senza prezzo congelato. Non blocca niente: nel documento
-  // il prezzo lo propone TeamSystem; qui l'importo indicativo resta senza quella riga.
-  if (priced) {
+  // il prezzo lo propone TeamSystem; qui l'importo indicativo resta senza quella riga. Solo per gli ordini creati con
+  // l'interruttore acceso (pricedSince, sopra).
+  if (pricedSince && o.createdAt && o.createdAt >= pricedSince) {
     const { missing } = orderAmount(o, id => lots.get(id)?.productId);
     if (missing.length && !c) add({ key: `prezzo:${o.id}`, testo: `Manca il prezzo: ${o.customer} non è in anagrafica, l’ordine è senza listino (prezzo mancante, non blocca)`, dove: { kind: 'cliente', campo: 'code' } });
     else for (const productId of missing) {
