@@ -1,7 +1,7 @@
 /**
  * Revisione del reparto del 17/12/2026 sulla PR del listino (gruppo 5 del flusso).
  * 1) Interruttore «prezzo del gestionale verso TeamSystem» (carichi.tsPriceEnabled) SPENTO = come main 8e04a3f: niente
- *    prezzi congelati negli ordini, niente prezzi tolti alle risposte del laboratorio, articoli con i tre prezzi di prima,
+ *    prezzi congelati negli ordini, il laboratorio riceve i tre prezzi di prima (i dati nuovi del listino rimasti dopo averlo spento no: tests/price-privacy.test.ts), articoli con i tre prezzi di prima,
  *    importazioni del listino rifiutate. ACCESO = il comportamento del listino.
  * 2) Prezzo preso dal listino predefinito (cliente senza listino) = sempre «da controllare».
  * 3) Listino non valido nel file dei clienti (0, 9, un nome sconosciuto) = avviso, il cliente resta senza listino, l'import va.

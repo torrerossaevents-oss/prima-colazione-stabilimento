@@ -19,8 +19,12 @@ export const EMERGENCY_STEPS = [7, 3, 1] as const;
  * 2 MB, così una giornata piena non resta mai senza spazio per chiudere le lavorazioni.
  */
 export const OFFICE_STATE_BYTES = 1_900_000;
-/** Rifiuto oltre OFFICE_STATE_BYTES per l'iPad della Linea (avvio, cartoni, chiusura a mano): parole per chi è alla linea. */
-export const LINE_FULL_TEXT = 'Dati operativi oltre 1,9 MB: dall’iPad della linea non si salva (avvio, cartoni, chiusura). Scrivi su carta prodotto, lotto, ora e cartoni e avvisa subito l’ufficio, che scarica il backup e chiama l’assistenza. La chiusura che arriva dal PC della linea passa lo stesso.';
+/**
+ * Rifiuto oltre OFFICE_STATE_BYTES per l'iPad della Linea (avvio, cartoni, chiusura a mano): parole per chi è alla linea.
+ * Decisione di Teo: agli operatori non si chiede niente di nuovo, solo di avvisare l'ufficio (che ha il suo testo con i
+ * passi da fare). Prova in tests/carichi-api.test.ts, «oltre 1,9 MB».
+ */
+export const LINE_FULL_TEXT = 'Dati operativi oltre 1,9 MB: dall’iPad della linea non si salva (avvio, cartoni, chiusura). Avvisa subito l’ufficio.';
 export const MAX_REQUEST_BYTES = 500_000;
 /** Max bytes of JSON bound to a single statement (D1 limit per value is 2 MB). */
 const CHUNK_BYTES = 800_000;
