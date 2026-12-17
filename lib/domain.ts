@@ -6,7 +6,8 @@ import {checkPalletShape,normalizeReads,readDetail,touchRead,type CellPallet,typ
 import {applyPlace,type PlaceAction} from './pallets-places.ts';
 // PEDANE (P6, 15/12/2026): carico guidato (lib/pallets-load.ts); pallet.move con applyMove di P5.
 import {applyLoad,checkLoad,palletsBackToCell,palletsDispatched,type LoadAction} from './pallets-load.ts';
-import {applyMove,type MoveAction} from './pallets-move.ts';
+import {applyConfirm,applyFix,applyMove,applyUndo,type ConfirmAction,type FixAction,type MoveAction,type UndoAction} from './pallets-move.ts';
+import {applyAdmin,type AdminAction} from './pallets-admin.ts';
 import {PEDANE} from './pedane-parole.ts';
 import {birthSync} from './pallets-birth.ts';
 // PEDANE (P3, 15/12/2026): fogli stampati e blocchetto PEDANA NUOVA (lib/pallets-sheets.ts).
@@ -2342,7 +2343,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   for(const l of unconfirmed){const lot=lotById(l.lotId);addFix('partito-diverso',`Partito con il lotto da confermare: nel pronto dell’uscita ${n} la riga del lotto ${lot.code} (${productOf(lot).code}) era segnata «Il magazziniere ha preso un altro lotto» e il lotto preso davvero non è stato registrato. Il gestionale ha scaricato il lotto ${lot.code}: controlla con il magazzino quale lotto è partito davvero; se è partito un altro lotto usa «Lotto partito diverso» e correggi il documento in TeamSystem.`,order);}
   const unconfirmedText=unconfirmed.length?` Lotto da confermare: ${unconfirmed.map(l=>lotById(l.lotId).code).join(', ')} (riga «ha preso un altro lotto» non registrata), voce in «Da correggere in TeamSystem».`:'';
   // PEDANE (P6, caso 25): le pedane in uscita dell'ordine sono partite; il lotto è sceso qui sopra, come oggi.
-  if(state.palletCfg?.on===true)palletsDispatched(state,order.id,now.slice(0,10));
+  if(state.palletCfg?.on===true)palletsDispatched(state,order.id,now.slice(0,10),quantities);
   return `Ordine ${order.customer}: uscita ${n}${same?` (correzione dell’uscita ${n})`:''} ${partial?'parziale':'completa'}, documento ${reference}. Giacenza aggiornata una sola volta.${note?` Motivo: ${note}.`:''}${carichi}${loadWarn?` ${loadWarn}`:''}${unconfirmedText}`;
  };
  if(action.type==='production.deviceClose'&&!context.device)fail('Chiusura da dispositivo consentita solo al ponte autenticato.');
@@ -3856,9 +3857,19 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   if(done.read)state.audit.push({id:id(),at:now,action:'pallet.read',detail:readDetail(done.read),...(context.actor?{actor:context.actor}:{})});
   detail=done.detail;break;
  }
- case 'pallet.unload':case 'pallet.fix':case 'pallet.confirm':case 'pallet.undo':case 'pallet.close':case 'pallet.cancel':case 'pallet.revive':
+ // Correzione 2 (17/12/2026, difetti 3, 9 e 11): «Non è così», OK e «Annulla l'ultima» (lib/pallets-move.ts) e le azioni
+ // dell'ufficio (lib/pallets-admin.ts) sono collegate; prima il server le rifiutava tutte. Prove: tests/pallets-corr2.test.ts.
+ case 'pallet.fix':case 'pallet.confirm':case 'pallet.undo':{
   if(state.palletCfg?.on!==true)fail(PEDANE.errOff);
-  fail(PEDANE.errNotYet);break;
+  const res=action.type==='pallet.fix'?applyFix(state,action as unknown as FixAction,now):action.type==='pallet.confirm'?applyConfirm(state,action as unknown as ConfirmAction):applyUndo(state,action as unknown as UndoAction,now);
+  const done='error' in res?fail(res.error):res;
+  if(done.read)state.audit.push({id:id(),at:now,action:'pallet.read',detail:readDetail(done.read),...(context.actor?{actor:context.actor}:{})});
+  detail=done.detail;break;
+ }
+ case 'pallet.unload':case 'pallet.close':case 'pallet.cancel':case 'pallet.revive':{
+  if(state.palletCfg?.on!==true)fail(PEDANE.errOff);
+  const res=applyAdmin(state,action as unknown as AdminAction,now);detail='error' in res?fail(res.error):res.detail;break;
+ }
  default:fail('Operazione non riconosciuta.');
  }
  // PEDANE (P2, 15/12/2026): nascita automatica a fine produzione (lib/pallets-birth.ts); interruttore spento = niente.

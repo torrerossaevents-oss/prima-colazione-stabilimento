@@ -6,6 +6,8 @@
 .cella-card[data-bip="1"] { border-color: #1b7f3b; }
 .cella-card[data-bip="2"] { border-color: #d97706; background: #fff7ed; }
 .cella-card[data-bip="3"] { border-color: #b91c1c; background: #fef2f2; }
+.cella-card[data-warn="1"]:not([data-bip="3"]) { border-color: #ca8a04; background: #fefce8; }
+.cella-warn { font-size: 24px; margin: 0; color: #000; font-weight: 400; }
 .cella-title { font-size: 34px; font-weight: 700; margin: 0; line-height: 1.15; }
 .cella-card[data-bip="3"] .cella-title { color: #b91c1c; }
 .cella-number { font-size: 120px; font-weight: 800; line-height: 1; margin: 0; font-variant-numeric: tabular-nums; }

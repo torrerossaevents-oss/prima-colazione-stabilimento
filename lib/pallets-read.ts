@@ -19,7 +19,8 @@ import { planMove } from './pallets-move.ts';
 import { CELLA, PEDANE } from './pedane-parole.ts';
 
 /** Scheda da mostrare sull'iPad. kind: vuota = in attesa; pedana = scheda della pedana; vai = «Vai al posto …»; fermo; fine. */
-export type Card = { kind: 'vuota' | 'pedana' | 'vai' | 'fermo' | 'fine'; title: string; code?: string; n?: number; place?: string; why?: string };
+/** warn = avviso giallo della pedana mista (Sposta cartoni, correzione 2 difetto 14). */
+export type Card = { kind: 'vuota' | 'pedana' | 'vai' | 'fermo' | 'fine'; title: string; code?: string; n?: number; place?: string; why?: string; warn?: string };
 /**
  * Passo dopo una lettura. `reads` = le letture del gesto ancora aperto (da ripassare alla lettura dopo);
  * `read` = la scansione appena fatta, con esito e motivo (va subito in coda da sola); `action` = il gesto chiuso da questa

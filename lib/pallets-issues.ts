@@ -18,6 +18,7 @@ import { SPOSTA, blockedRows, lotLabel, toConfirm } from './pallets-move.ts';
 import { SEARCH_WHY } from './pallets-load.ts';
 import { BLANK_WARN, sheetQueue } from './pallets-sheets.ts';
 import { bornOn } from './pallets-birth.ts';
+import { lotUnitsToCartons } from './pallets-units.ts';
 
 export type IssueKind = 'fermo' | 'mista' | 'conferma' | 'conto' | 'cercare' | 'foglio' | 'blocchetto' | 'errore';
 /** Contratto di P1 ({ code, kind, text, remedy }); `kind` è uno di IssueKind. */
@@ -135,8 +136,10 @@ function countIssues(state: State, pallets: CellPallet[], out: Issue[]) {
   for (const [id, n] of sums) {
     const lot = state.lots.find(l => l.id === id);
     if (!lot || !Number.isFinite(lot.quantity)) continue;
-    if (lot.quantity > n) out.push({ code: lot.code, kind: 'conto', text: SPOSTA.noPallet(lot.code, lot.quantity - n), remedy: SISTEMA.noPalletRemedy });
-    else if (n > lot.quantity) out.push({ code: lot.code, kind: 'conto', text: SISTEMA.recountText(lot.code, n - lot.quantity), remedy: SISTEMA.recountRemedy });
+    // Giacenza del lotto in cartoni interi (correzione 2, difetto 8): Lot.quantity è in unità di magazzino.
+    const stock = lotUnitsToCartons(state, id, lot.quantity, 'down');
+    if (stock > n) out.push({ code: lot.code, kind: 'conto', text: SPOSTA.noPallet(lot.code, stock - n), remedy: SISTEMA.noPalletRemedy });
+    else if (n > stock) out.push({ code: lot.code, kind: 'conto', text: SISTEMA.recountText(lot.code, n - stock), remedy: SISTEMA.recountRemedy });
   }
 }
 

@@ -10,7 +10,7 @@
  * Un'uscita «non parte più» (notLeft) resta in elenco con la sua nota ma non conta come partita (come il richiamo, F10).
  */
 import { PEDANE, shortCode, TIMELINE_WORDS } from './pedane-parole.ts';
-import { palletsOn, type CellPallet, type PalletState, type PalletStatus } from './pallets.ts';
+import { PAPER_GONE, palletsOn, type CellPallet, type PalletState, type PalletStatus } from './pallets.ts';
 import { exitNotes, NOT_LEFT_TEXT, RECALL_FAILED_TEXT, vehicleText, type RecallItem, type RecallReceived } from './lot-recall.ts';
 
 export type TimelineDeparture = {
@@ -152,7 +152,8 @@ export const TIMELINE_NOT_LEFT = NOT_LEFT_TEXT;
  */
 
 /** Pedane che servono alla ricerca di un lotto e codice di ogni lotto che c'è sopra. Assente = interruttore spento. */
-export type RecallPallets = { pallets: CellPallet[]; lotCodes: Record<string, string> };
+/** unitsPerBox: unità di magazzino per cartone dell'articolo (correzione 2, difetto 8); assente = 1. */
+export type RecallPallets = { pallets: CellPallet[]; lotCodes: Record<string, string>; unitsPerBox?: number };
 
 /** Stati delle pedane «vive» (ancora qui): senza posto, in cella, in uscita. */
 const LIVE: readonly PalletStatus[] = ['n', 'c', 'k'];
@@ -162,7 +163,7 @@ const LIVE: readonly PalletStatus[] = ['n', 'c', 'k'];
  * partito (orderIds: servono per «2 di 3» e per l'unione non letta), dallo stato e dall'archivio, senza doppioni;
  * codici dei lotti dallo stato e da codes (letti dal server). Spento: undefined.
  */
-export function recallPalletData(state: PalletState & { lots: { id: string; code: string }[] }, ids: Iterable<string>, orderIds: Iterable<string> = [], archived: CellPallet[] = [], codes: Record<string, string> = {}): RecallPallets | undefined {
+export function recallPalletData(state: PalletState & { lots: { id: string; code: string; productId?: string }[]; products?: { id: string; unitsPerBox: number }[] }, ids: Iterable<string>, orderIds: Iterable<string> = [], archived: CellPallet[] = [], codes: Record<string, string> = {}): RecallPallets | undefined {
   if (!palletsOn(state)) return undefined;
   const want = new Set(ids);
   const hot = (state.pallets ?? []).filter(p => p.s !== 'b');
@@ -174,7 +175,9 @@ export function recallPalletData(state: PalletState & { lots: { id: string; code
   const lotCodes: Record<string, string> = {};
   const known = new Map(state.lots.map(l => [l.id, l.code]));
   for (const p of pallets) for (const [lotId] of p.r) { const code = known.get(lotId) ?? codes[lotId]; if (code) lotCodes[lotId] = code; }
-  return { pallets: pallets.sort((a, b) => a.c.localeCompare(b.c)), lotCodes };
+  const productId = state.lots.find(l => want.has(l.id))?.productId;
+  const upb = state.products?.find(x => x.id === productId)?.unitsPerBox;
+  return { pallets: pallets.sort((a, b) => a.c.localeCompare(b.c)), lotCodes, ...(typeof upb === 'number' && upb > 1 ? { unitsPerBox: upb } : {}) };
 }
 
 /** Lotti di cui il server deve leggere il codice dall'archivio: quelli sulle pedane che lo stato non conosce. */
@@ -226,7 +229,10 @@ export function lotPallets(item: Pick<RecallItem, 'ids' | 'lot' | 'received' | '
   };
   const mine = data.pallets.filter(p => p.r.some(([lotId, n]) => ids.has(lotId) && n > 0));
   const departedAll = data.pallets.filter(p => p.s === 'x');
-  const departed: LotPalletOut[] = mine.filter(p => p.s === 'x').map(p => {
+  // Correzione 2 (difetto 4): le pedane chiuse dalla partenza a carta non sono state lette al carico: restano in
+  // «Da controllare: pedane non lette» come il caso 32, mai fra le partite sicure né «in cella».
+  const paper = mine.filter(p => p.s === 'x' && p.why === PAPER_GONE);
+  const departed: LotPalletOut[] = mine.filter(p => p.s === 'x' && p.why !== PAPER_GONE).map(p => {
     const same = departedAll.filter(q => q.o === p.o).map(q => q.c).sort();
     const exits = item.received.filter(x => x.orderId === p.o && !x.notLeft);
     // Più uscite dello stesso ordine: quella del giorno in cui la pedana è partita, altrimenti l'ultima.
@@ -235,7 +241,8 @@ export function lotPallets(item: Pick<RecallItem, 'ids' | 'lot' | 'received' | '
   }).sort((a, b) => (a.date ?? '').localeCompare(b.date ?? '') || a.code.localeCompare(b.code));
   const live = mine.filter(p => LIVE.includes(p.s)).map(rowOf);
   const onPallets = live.reduce((t, r) => t + r.cartons, 0);
-  const stock = item.balance.stock;
+  // Giacenza in cartoni interi come le pedane (correzione 2, difetto 8): balance.stock è in unità di magazzino.
+  const stock = data.unitsPerBox && data.unitsPerBox > 1 ? Math.floor(item.balance.stock / data.unitsPerBox) : item.balance.stock;
   const tooMany = onPallets > stock;
   const ordersWithPallets = new Set(departedAll.map(p => p.o).filter(Boolean));
   const ordersWithLot = new Set(departed.map(p => p.orderId));
@@ -244,8 +251,8 @@ export function lotPallets(item: Pick<RecallItem, 'ids' | 'lot' | 'received' | '
   // Caso 32: pedane oltre il magazzino, oppure una partenza del lotto su un ordine con pedane che non lo portano
   // (unione non letta): nessuna pedana del lotto è sicura, vanno tutte in «Da controllare», mai «in cella».
   // Con cartoni ancora senza pedana i numeri da soli non bastano (54 sulle pedane, 176 in magazzino).
-  const doubt = tooMany || departures.length > 0;
-  const rows = live.filter(r => doubt || r.pending);
+  const doubt = tooMany || departures.length > 0 || paper.length > 0;
+  const rows = [...live.filter(r => doubt || r.pending), ...paper.map(rowOf)];
   const inCell = doubt ? [] : live.filter(r => !r.pending);
   return {
     departed, inCell,

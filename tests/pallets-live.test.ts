@@ -64,6 +64,9 @@ test('V2/V3: FERMO con il rimedio scritto; dopo la giusta per lo stesso ordine e
   reads = addRows(reads, [rr(rd('09:02', SHEET, 'ok', { o: '125' }))]);
   assert.equal(liveModel(s, reads, TODAY).fermi.length, 1);
   reads = addRows(reads, [rr(rd('09:03', P31, 'ok', { l: 'LA03', lot: L1, n: 54 }))]);
+  // Correzione 2 (difetto 12): la lettura giusta da sola non chiude il FERMO; il Carica della pedana giusta sì.
+  assert.equal(liveModel(s, reads, TODAY).fermi.length, 1);
+  Object.assign(s.pallets!.find(p => p.c === P31)!, { s: 'k', o: '125' });
   live = liveModel(s, reads, TODAY);
   assert.deepEqual(live.fermi, []);
   assert.equal(live.letture.length, 4);
@@ -197,6 +200,9 @@ test('prova a caso, seme 20261215, 300 sequenze: nessuna persa o doppia, ordine 
   const rnd = seeded(20261215);
   const pick = <T>(a: readonly T[]) => a[Math.floor(rnd() * a.length)];
   const s = cella();
+  // Correzione 2 (difetto 12): …0007 è già caricata per il 125 (24 di 54), così una sua lettura giusta dopo un FERMO è un Carica.
+  Object.assign(s.pallets!.find(p => p.c === P07)!, { s: 'k', o: '125' });
+  const loadedFor = (code: string, o: string) => s.pallets!.some(p => p.c === code && p.s === 'k' && p.o === o);
   const codes = [SHEET, 'SPROVA130', P31, P07, P40, P50, P60, N91, 'LA03', 'LB01'];
   const people = ['magazzino@esempio.it', 'secondo@esempio.it'];
   let inCorsoTot = 0, risoltiTot = 0, fattoTot = 0;
@@ -229,8 +235,8 @@ test('prova a caso, seme 20261215, 300 sequenze: nessuna persa o doppia, ordine 
       const inCorso = la.fermi.includes(f);
       if (inCorso) inCorsoTot++; else risoltiTot++;
       const key = (r: PalletRead) => r.o ? 'o' + r.o : 'c' + (r as LiveRead).chi;
-      const solved = la.letture.some(x => x.at > f.at && x.esito === 'ok' && /^P\d{10}$/.test(x.code) && key(x) === key(f));
-      if (!la.letture.some(x => x.at === f.at && x !== f)) assert.equal(inCorso, !solved, `seq ${i}: FERMO in corso solo senza una giusta dopo`);
+      const solved = la.letture.some(x => x.at > f.at && x.esito === 'ok' && /^P\d{10}$/.test(x.code) && key(x) === key(f) && (!f.o || loadedFor(x.code, f.o)));
+      if (!la.letture.some(x => x.at === f.at && x !== f)) assert.equal(inCorso, !solved, `seq ${i}: FERMO in corso solo senza una giusta dopo (con l’ordine: un Carica)`);
     }
     const actions = rows.filter(r => r.action === 'pallet.place').map(r => r.id);
     const attached = a.flatMap(r => r.fatto.map(f => f.id));

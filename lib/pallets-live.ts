@@ -11,6 +11,7 @@ import { activeOrder, openOrderLines, todayRome, type State } from './domain.ts'
 import { PALLET_CODE, parseReadDetail, type PalletRead } from './pallets.ts';
 import { guide, residualPercent, SEARCH_WHY, stillToLoad, truckNumberOf } from './pallets-load.ts';
 import { palletIssues } from './pallets-issues.ts';
+import { lotUnitsToCartons } from './pallets-units.ts';
 import { PEDANE, shortCode } from './pedane-parole.ts';
 
 export type Live = { fermi: PalletRead[]; ordini: { orderId: string; letti: number; dovuti: number }[]; letture: PalletRead[]; daSistemare: number };
@@ -155,6 +156,13 @@ function withOrders<T extends PalletRead>(list: T[]): T[] {
  * - letture: una per scansione, la più nuova in alto (anche a metà gesto, V13), con l'ordine del Foglio di carico;
  * - daSistemare: quante voci ha palletIssues (P7).
  */
+function fermoSolved(state: State, r: PalletRead, after: PalletRead[]): boolean {
+  const order = state.orders.find(o => o.id === r.o);
+  // Ordine sconosciuto: il FERMO resta finché non c'è un Carica (mai nascosto per caso).
+  if (order && (!activeOrder(order) || !stillToLoad(state, order).size)) return true;
+  return after.some(x => x.esito === 'ok' && x.o === r.o && PALLET_CODE.test(x.code) && (state.pallets ?? []).some(p => p.c === x.code && p.s === 'k' && p.o === r.o));
+}
+
 export function liveModel(state: State, reads: PalletRead[], today: string): Live {
   const list = withOrders(chronological(reads, today));
   const keyOf = (r: PalletRead) => r.o ? `o:${r.o}` : `chi:${chiOf(r)}`;
@@ -162,7 +170,11 @@ export function liveModel(state: State, reads: PalletRead[], today: string): Liv
   list.forEach((r, i) => {
     if (r.esito !== 'fermo') return;
     const key = keyOf(r);
-    const solved = list.slice(i + 1).some(x => x.esito === 'ok' && PALLET_CODE.test(x.code) && keyOf(x) === key);
+    // Correzione 2 (difetto 12): con un ordine il FERMO si chiude solo con un Carica per quell'ordine (una lettura giusta
+    // dopo il FERMO di una pedana che adesso è in uscita per lo stesso ordine: vale anche dopo Cambia il lotto, con la
+    // pedana del lotto nuovo), oppure se l'ordine non è più attivo o non ha più niente da caricare. Una lettura giusta
+    // qualunque non basta più. Senza ordine resta la regola di prima: una lettura giusta della stessa persona.
+    const solved = r.o ? fermoSolved(state, r, list.slice(i + 1)) : list.slice(i + 1).some(x => x.esito === 'ok' && PALLET_CODE.test(x.code) && keyOf(x) === key);
     if (!solved) fermi.push(r);
   });
   const orderIds: string[] = [];
@@ -173,7 +185,8 @@ export function liveModel(state: State, reads: PalletRead[], today: string): Liv
   for (const id of orderIds) {
     const order = state.orders.find(o => o.id === id);
     if (!order || !activeOrder(order)) continue;
-    const dovuti = openOrderLines(order).reduce((s, l) => s + Math.max(0, l.quantity - l.shipped), 0);
+    // In cartoni come stillToLoad (correzione 2, difetto 8): le righe dell'ordine sono in unità di magazzino.
+    const dovuti = openOrderLines(order).reduce((s, l) => s + lotUnitsToCartons(state, l.lotId, Math.max(0, l.quantity - l.shipped), 'up'), 0);
     if (!dovuti) continue;
     const rest = [...stillToLoad(state, order).values()].reduce((s, n) => s + n, 0);
     ordini.push({ orderId: id, letti: dovuti - rest, dovuti });

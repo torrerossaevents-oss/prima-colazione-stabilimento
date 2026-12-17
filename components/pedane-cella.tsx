@@ -13,8 +13,9 @@
 import { useEffect, useRef, useState } from 'react';
 import './pedane-cella.css';
 import { palletsOn, type PalletAction, type PalletRead } from '../lib/pallets';
-import { nextStep, canUndo, cartonsOk, queueStore, QUEUE_ALIVE_MS, SaveQueue, type QueueDisk, type SendResult, type Step } from '../lib/pallets-read';
+import { nextStep, cartonsOk, queueStore, QUEUE_ALIVE_MS, SaveQueue, type QueueDisk, type SendResult, type Step } from '../lib/pallets-read';
 import { notFoundStep } from '../lib/pallets-load';
+import { fixChoice, SPOSTA } from '../lib/pallets-move';
 import { palletRule } from '../lib/pallet-plan';
 import { CELLA, PEDANE } from '../lib/pedane-parole';
 import { request } from '../lib/client-api';
@@ -63,6 +64,7 @@ export default function PedaneCella({ state, loaded }: { state: State; loaded: b
   const [step, setStep] = useState<Step | null>(null);
   const [started, setStarted] = useState(false);
   const [adjust, setAdjust] = useState<number | null>(null);
+  const [choice, setChoice] = useState<{ ask: string; lots: { id: string; label: string }[] } | null>(null);
   const [info, setInfo] = useState({ waiting: 0, offline: false });
 
   // Stato e versione propri della pagina: la coda salva sulla versione più nuova che conosce.
@@ -147,8 +149,29 @@ export default function PedaneCella({ state, loaded }: { state: State; loaded: b
     setStarted(true); field.current?.focus();
   }
   function closeOk() {
-    // OK sulla scheda: il numero è giusto, il gesto si chiude (la lettura è già nello storico).
+    // OK sulla scheda: il numero è giusto, il gesto si chiude (la lettura è già nello storico). Correzione 2 (difetti 3
+    // e 9): con «Non è così» e un numero diverso parte pallet.fix (con il lotto se la pedana è mista); dopo Sposta cartoni
+    // l'OK conferma la pedana (pallet.confirm). Prima l'OK buttava il numero e dava il bip verde.
+    const cur = live.current?.state ?? state;
+    const code = step?.card.code;
+    const shown = step?.card.n ?? 0;
+    if (code && adjust !== null && adjust !== shown && step?.action?.type !== 'pallet.move') {
+      const ask = fixChoice(cur, code, adjust);
+      if (ask && !choice) { setChoice(ask); beep(audio.current, 2); return; }
+      queue.current?.push({ kind: 'action', action: { type: 'pallet.fix', code, n: adjust } as unknown as PalletAction });
+    } else if (code && step?.action?.type === 'pallet.move') {
+      queue.current?.push({ kind: 'action', action: { type: 'pallet.confirm', code } as unknown as PalletAction });
+    }
+    setChoice(null);
     gesture.current = []; setAdjust(null); beep(audio.current, 1);
+    setStep(s => s && { card: { kind: 'vuota', title: PEDANE.ok }, bip: 1, dopo: order.current ? s.dopo : CELLA.readPalletOrSheet, reads: [], ...(order.current ? { order: order.current } : {}) });
+  }
+  /** Lotto scelto (o «Non so») dopo «Non è così» su una pedana mista. */
+  function fixWith(lot: string | undefined) {
+    const code = step?.card.code;
+    if (!code || adjust === null) return;
+    queue.current?.push({ kind: 'action', action: { type: 'pallet.fix', code, n: adjust, ...(lot ? { lot } : { unknown: true }) } as unknown as PalletAction });
+    setChoice(null); gesture.current = []; setAdjust(null); beep(audio.current, 1);
     setStep(s => s && { card: { kind: 'vuota', title: PEDANE.ok }, bip: 1, dopo: order.current ? s.dopo : CELLA.readPalletOrSheet, reads: [], ...(order.current ? { order: order.current } : {}) });
   }
   function notFound(code: string) {
@@ -185,14 +208,19 @@ export default function PedaneCella({ state, loaded }: { state: State; loaded: b
     {loaded && !on && <section className="panel" role="status"><div className="panel-body"><p style={{ fontSize: 40, margin: 0 }}>{PEDANE.off}</p><p className="form-help">{PEDANE.cellOffHelp}</p></div></section>}
     {loaded && on && <>
       {!started && !step && <button type="button" className="cella-start" onClick={start}>{PEDANE.tapToStart}</button>}
-      {step && card && <section className="cella-card" data-bip={step.bip} data-kind={card.kind} role="status" aria-live="assertive" data-testid="cella-card">
+      {step && card && <section className="cella-card" data-bip={step.bip} data-kind={card.kind} data-warn={card.warn ? '1' : undefined} role="status" aria-live="assertive" data-testid="cella-card">
         {card.kind === 'pedana' ? <>
           <p className="cella-number" data-testid="cella-numero">{n}</p>
           <p className="cella-sub">{PEDANE.cartons(n)}{card.place ? ` · ${PEDANE.placeOf(card.place)}` : ''} · {card.code}</p>
           {tooFew && <p className="cella-sub">{tooFew}</p>}
+          {card.warn && <p className="cella-warn" data-testid="cella-giallo">{card.warn}</p>}
+          {choice && <><p className="cella-sub">{choice.ask}</p><div className="cella-keys">
+            {choice.lots.map(l => <button type="button" key={l.id} className="cella-small" onClick={() => fixWith(l.id)}>{l.label}</button>)}
+            <button type="button" className="cella-small" onClick={() => fixWith(undefined)}>{SPOSTA.dontKnow}</button>
+          </div></>}
           <div className="cella-keys">
             <button type="button" className="cella-big ok" onClick={closeOk}>{PEDANE.ok}</button>
-            {adjust === null && <button type="button" className="cella-big warn" onClick={() => setAdjust(card.n ?? 0)}>{PEDANE.notSo}</button>}
+            {adjust === null && step.action?.type !== 'pallet.move' && <button type="button" className="cella-big warn" onClick={() => setAdjust(card.n ?? 0)}>{PEDANE.notSo}</button>}
           </div>
           {adjust !== null && <div className="cella-keys">
             <button type="button" className="cella-small" onClick={() => setAdjust(card.n ?? 0)}>{PEDANE.all}</button>
@@ -206,7 +234,6 @@ export default function PedaneCella({ state, loaded }: { state: State; loaded: b
           {card.kind !== 'vai' && card.why && card.code && card.place && <p className="cella-sub">{PEDANE.goTo(card.place, card.code)}</p>}
           {(card.kind === 'vai' || (card.kind === 'fermo' && card.place && order.current)) && card.code && <div className="cella-keys"><button type="button" className="cella-big warn" onClick={() => notFound(card.code!)}>{PEDANE.notFound}</button></div>}
         </>}
-        {canUndo(lastAction.current, new Date().toISOString()) && <button type="button" className="cella-undo" disabled title={PEDANE.errNotYet}>{PEDANE.undoLast}</button>}
       </section>}
       <input ref={field} className="cella-strip" aria-label={PEDANE.tapToRead} placeholder={PEDANE.tapToRead} inputMode="none" autoCapitalize="off" autoCorrect="off" spellCheck={false} autoComplete="off" value="" onChange={() => undefined} onFocus={() => setStarted(true)} />
       <p className="cella-queue" data-offline={info.offline} data-testid="cella-coda">{info.offline ? CELLA.queueOffline(info.waiting) : info.waiting ? CELLA.queueWaiting(info.waiting) : CELLA.queueSent}</p>
