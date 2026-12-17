@@ -7,7 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Action, State } from '../lib/domain.ts';
 import { loadRoute, setEnv, sqliteDb } from './helpers/d1.ts';
-import { bridgeStatus, freshLoadInFlight, fullReloadAt, liveChangeMark, liveMessage, linePollMs, liveView, startBridgeWarning, startWarningReady, versionReloadDue, LINE_ATTACH_POLL_MS, LINE_ATTACH_WINDOW_MS, LINE_FULL_RELOAD_MS, LINE_IDLE_POLL_MS, LINE_LIVE_POLL_MS, LINE_QUIET_MS, LINE_RELOAD_GAP_MS, LIVE_POLL_MS, LIVE_STALE_MS, START_SILENT_TEXT, START_WARNING_GRACE_MS } from '../lib/live.ts';
+import { bridgeStatus, freshLoadInFlight, fullReloadAt, liveChangeMark, liveMessage, linePollMs, liveView, startBridgeWarning, startWarningReady, versionReloadDue, LINE_ATTACH_POLL_MS, LINE_ATTACH_WINDOW_MS, LINE_FULL_RELOAD_MS, LINE_COUNT_POLL_MS, LINE_IDLE_POLL_MS, LINE_LIVE_POLL_MS, LINE_QUIET_HOOKED_MS, LINE_QUIET_MS, LINE_RELOAD_GAP_MS, LIVE_POLL_MS, LIVE_STALE_MS, START_SILENT_TEXT, START_WARNING_GRACE_MS } from '../lib/live.ts';
 
 type Route = { GET: (r: Request) => Promise<Response>; POST: (r: Request) => Promise<Response> };
 const origin = 'http://127.0.0.1';
@@ -128,8 +128,8 @@ test('finestra di avvio: niente lampo dell’avviso prima di una lettura fresca,
 });
 
 // G2-2: ritmo di lettura della pagina Linea (linePollMs), solo ore del server.
-test('linePollMs: 1 s fino all’aggancio (al massimo 60 s), 3 s con una lavorazione, 10 s dopo 5 minuti fermi o a riposo', () => {
-  assert.deepEqual([LINE_ATTACH_POLL_MS, LINE_ATTACH_WINDOW_MS, LINE_QUIET_MS, LINE_FULL_RELOAD_MS, LINE_RELOAD_GAP_MS, LINE_LIVE_POLL_MS, LINE_IDLE_POLL_MS, LIVE_POLL_MS, LIVE_STALE_MS], [1_000, 60_000, 300_000, 120_000, 15_000, 3_000, 10_000, 6_000, 30_000]);
+test('linePollMs: 1 s fino all’aggancio (al massimo 60 s), 3 s con una lavorazione (2 s con il ponte agganciato), 10 s dopo 5 minuti fermi (30 con il ponte agganciato) o a riposo', () => {
+  assert.deepEqual([LINE_ATTACH_POLL_MS, LINE_ATTACH_WINDOW_MS, LINE_QUIET_MS, LINE_QUIET_HOOKED_MS, LINE_FULL_RELOAD_MS, LINE_RELOAD_GAP_MS, LINE_LIVE_POLL_MS, LINE_COUNT_POLL_MS, LINE_IDLE_POLL_MS, LIVE_POLL_MS, LIVE_STALE_MS], [1_000, 60_000, 300_000, 1_800_000, 120_000, 15_000, 3_000, 2_000, 10_000, 6_000, 30_000]);
   const start = Date.parse('2026-12-12T08:00:00.000Z');
   const run = { id: 'S1', startedAt: new Date(start).toISOString() };
   const at = (ms: number) => new Date(start + ms).toISOString();
@@ -155,18 +155,28 @@ test('linePollMs: 1 s fino all’aggancio (al massimo 60 s), 3 s con una lavoraz
   assert.equal(poll(start + 59_000, other, true), 1_000);
   assert.equal(poll(start + 59_000, null), 1_000, 'nessun dato del ponte: non agganciata');
   assert.equal(poll(start + 60_000, other), 3_000, 'avviata da 60 s: 3 s');
-  // Agganciata dopo 5 s: 3 s.
-  assert.equal(poll(start + 5_000, { sessionId: 'S1', cartonsChangedAt: at(4_000) }), 3_000);
+  // Agganciata dopo 5 s: 2 s (A1, 17/12; non agganciata 3 s).
+  assert.equal(poll(start + 5_000, { sessionId: 'S1', cartonsChangedAt: at(4_000) }), 2_000);
   // Senza ora del server (nessuna lettura /live riuscita): niente regole 2 e 4.
   assert.equal(poll(null, other), 3_000);
-  assert.equal(poll(null, { sessionId: 'S1', cartonsChangedAt: at(0) }), 3_000);
-  // 4. Cinque minuti senza cambi dall'avvio o dall'ultimo cambio: 10 s; al primo cambio di nuovo 3 s.
+  assert.equal(poll(null, { sessionId: 'S1', cartonsChangedAt: at(0) }), 2_000);
+  // 4. Ponte agganciato a questa lavorazione: 30 minuti senza cambi dall'avvio o dall'ultimo cambio, poi 10 s; al primo
+  //    cambio di nuovo 3 s (A1, 17/12). Non agganciato (ponte su un'altra lavorazione o senza dato): 5 minuti.
   const hooked = (changed: number) => ({ sessionId: 'S1', cartonsChangedAt: at(changed) });
-  assert.equal(poll(start + LINE_QUIET_MS - 1, hooked(-60_000)), 3_000, 'conta dall’avvio, non da un cambio di prima');
-  assert.equal(poll(start + LINE_QUIET_MS, hooked(-60_000)), 10_000);
-  assert.equal(poll(start + 3_600_000, hooked(3_600_000 - LINE_QUIET_MS)), 10_000, 'pausa senza cartoni: 10 s dopo 5 minuti');
-  assert.equal(poll(start + 3_600_000, hooked(3_600_000 - LINE_QUIET_MS + 1)), 3_000);
-  assert.equal(poll(start + 3_600_000, hooked(3_600_000 - 1_000)), 3_000, 'un cartone in più: di nuovo 3 s');
+  assert.equal(poll(start + 6 * 60_000, hooked(0)), 2_000, 'agganciato, 6 minuti senza cambi: 2 s');
+  assert.equal(poll(start + 31 * 60_000, hooked(0)), 10_000, 'agganciato, 31 minuti senza cambi: 10 s');
+  assert.equal(poll(start + LINE_QUIET_HOOKED_MS - 1, hooked(-60_000)), 2_000, 'conta dall’avvio, non da un cambio di prima');
+  assert.equal(poll(start + LINE_QUIET_HOOKED_MS, hooked(-60_000)), 10_000);
+  assert.equal(poll(start + 3_600_000, hooked(3_600_000 - LINE_QUIET_HOOKED_MS)), 10_000, 'pausa senza cartoni: 10 s dopo 30 minuti');
+  assert.equal(poll(start + 3_600_000, hooked(3_600_000 - LINE_QUIET_HOOKED_MS + 1)), 2_000);
+  assert.equal(poll(start + 3_600_000, hooked(3_600_000 - LINE_QUIET_MS)), 2_000, 'pausa di 5 minuti con il ponte agganciato: 2 s');
+  assert.equal(poll(start + 3_600_000, hooked(3_600_000 - 1_000)), 2_000, 'un cartone in più: di nuovo 2 s');
+  assert.equal(poll(start + LINE_QUIET_MS - 1, other), 3_000, 'non agganciato: 3 s fino a 5 minuti');
+  assert.equal(poll(start + LINE_QUIET_MS, other), 10_000, 'non agganciato (ponte su nessuna lavorazione): 10 s dopo 5 minuti');
+  assert.equal(poll(start + LINE_QUIET_MS, { sessionId: 'S9', cartonsChangedAt: at(0) }), 10_000, 'ponte su un’altra lavorazione: 5 minuti');
+  assert.equal(poll(start + LINE_QUIET_MS, null), 10_000, 'nessun dato del ponte: 5 minuti');
+  assert.equal(linePollMs({ run, alertsFast: false, serverNow: start + 31 * 60_000, live: null, returning: true }), 3_000, 'ritorno sulla pagina dopo 31 minuti: al massimo 3 s');
+  assert.equal(linePollMs({ run, alertsFast: false, serverNow: start + 31 * 60_000, live: hooked(0), returning: true }), 3_000, 'ritorno, agganciato da 31 minuti: al massimo 3 s');
   // 3. Con un avviso acceso 3 s, anche dopo 5 minuti fermi.
   assert.equal(poll(start + 3_600_000, hooked(0), true), 3_000);
   // Orologio della pagina spostato di ±1 ora: stessi risultati (conta solo l'ora del server).
@@ -174,11 +184,12 @@ test('linePollMs: 1 s fino all’aggancio (al massimo 60 s), 3 s con una lavoraz
   try {
     for (const shift of [3_600_000, -3_600_000]) {
       Date.now = () => realNow() + shift;
-      assert.deepEqual([poll(start + 10_000, other), poll(start + 60_000, other), poll(start + LINE_QUIET_MS, hooked(-60_000)), poll(null, other)], [1_000, 3_000, 10_000, 3_000]);
+      assert.deepEqual([poll(start + 10_000, other), poll(start + 60_000, other), poll(start + LINE_QUIET_HOOKED_MS, hooked(-60_000)), poll(start + 6 * 60_000, hooked(0)), poll(null, other)], [1_000, 3_000, 10_000, 2_000, 3_000]);
     }
   } finally { Date.now = realNow; }
   // Ore non valide: come assenti.
-  assert.equal(poll(start + LINE_QUIET_MS, { sessionId: 'S1', cartonsChangedAt: 'non è un’ora' }), 10_000, 'senza cambio valido conta l’avvio');
+  assert.equal(poll(start + LINE_QUIET_HOOKED_MS, { sessionId: 'S1', cartonsChangedAt: 'non è un’ora' }), 10_000, 'senza cambio valido conta l’avvio');
+  assert.equal(poll(start + LINE_QUIET_HOOKED_MS - 1, { sessionId: 'S1', cartonsChangedAt: 'non è un’ora' }), 2_000);
   assert.equal(linePollMs({ run: { id: 'S1', startedAt: 'non è un’ora' }, alertsFast: false, serverNow: start, live: other }), 3_000);
 });
 
@@ -190,20 +201,21 @@ test('linePollMs senza cartonsChangedAt: ripiego con la coppia lavorazione/carto
   let mark: ReturnType<typeof liveChangeMark> = null;
   const read = (ms: number, beat: Beat) => { mark = liveChangeMark(mark, beat, iso(ms)); return linePollMs({ run, alertsFast: false, serverNow: start + ms, live: { sessionId: beat.sessionId }, seenChangeAt: mark?.at ?? null }); };
   const beat = (ms: number, cartons: number, extra: Partial<Beat> = {}): Beat => ({ sessionId: 'S1', cartons, lastSeenAt: iso(ms - 1_000), plcReachable: true, ...extra });
-  assert.equal(read(5_000, beat(5_000, 0)), 3_000, 'agganciata');
+  assert.equal(read(5_000, beat(5_000, 0)), 2_000, 'agganciata');
   assert.equal(mark!.at, start + 5_000, 'prima lettura: il cambio è adesso');
-  assert.equal(read(120_000, beat(120_000, 40)), 3_000);
+  assert.equal(read(120_000, beat(120_000, 40)), 2_000);
   // Cambi solo dell'ultimo segnale, del LOGO! o della stampante: non contano.
-  assert.equal(read(200_000, beat(200_000, 40, { plcReachable: false })), 3_000);
-  assert.equal(read(300_000, beat(300_000, 40, { printer: { state: 'errore' } })), 3_000);
+  assert.equal(read(200_000, beat(200_000, 40, { plcReachable: false })), 2_000);
+  assert.equal(read(300_000, beat(300_000, 40, { printer: { state: 'errore' } })), 2_000);
   assert.equal(mark!.at, start + 120_000, 'ultimo cambio: il cartone di 120 s');
-  assert.equal(read(120_000 + LINE_QUIET_MS - 1, beat(120_000 + LINE_QUIET_MS - 1, 40)), 3_000);
-  assert.equal(read(120_000 + LINE_QUIET_MS, beat(120_000 + LINE_QUIET_MS, 40)), 10_000, '5 minuti senza cambi: 10 s');
-  assert.equal(read(500_000, beat(500_000, 41)), 3_000, 'un cartone in più: di nuovo 3 s');
-  assert.equal(read(500_000 + LINE_QUIET_MS - 1_000, beat(500_000 + LINE_QUIET_MS - 1_000, 41, { sessionId: 'S2' })), 3_000, 'un’altra lavorazione seguita: cambio');
-  assert.equal(mark!.at, start + 500_000 + LINE_QUIET_MS - 1_000);
+  assert.equal(read(120_000 + LINE_QUIET_HOOKED_MS - 1, beat(120_000 + LINE_QUIET_HOOKED_MS - 1, 40)), 2_000);
+  assert.equal(read(120_000 + LINE_QUIET_HOOKED_MS, beat(120_000 + LINE_QUIET_HOOKED_MS, 40)), 10_000, '30 minuti senza cambi con il ponte agganciato: 10 s');
+  assert.equal(read(2_000_000, beat(2_000_000, 41)), 2_000, 'un cartone in più: di nuovo 2 s');
+  assert.equal(read(2_000_000 + LINE_QUIET_MS - 1_000, beat(2_000_000 + LINE_QUIET_MS - 1_000, 41, { sessionId: 'S2' })), 3_000, 'un’altra lavorazione seguita: cambio');
+  assert.equal(mark!.at, start + 2_000_000 + LINE_QUIET_MS - 1_000);
   // Stessi risultati con cartonsChangedAt dal server.
-  assert.equal(linePollMs({ run, alertsFast: false, serverNow: start + 120_000 + LINE_QUIET_MS, live: { sessionId: 'S1', cartonsChangedAt: iso(120_000) } }), 10_000);
+  assert.equal(linePollMs({ run, alertsFast: false, serverNow: start + 120_000 + LINE_QUIET_HOOKED_MS, live: { sessionId: 'S1', cartonsChangedAt: iso(120_000) } }), 10_000);
+  assert.equal(linePollMs({ run, alertsFast: false, serverNow: start + 120_000 + LINE_QUIET_MS, live: { sessionId: 'S1', cartonsChangedAt: iso(120_000) } }), 2_000, 'agganciato, 5 minuti senza cambi: 2 s');
   // Senza ora del server la marca non cambia.
   assert.equal(liveChangeMark(mark, beat(0, 99), null), mark);
   assert.equal(liveChangeMark(mark, beat(0, 99), 'non è un’ora'), mark);

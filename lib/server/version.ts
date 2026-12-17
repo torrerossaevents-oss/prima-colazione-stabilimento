@@ -15,3 +15,16 @@ export async function readVersionRow(db: D1Database): Promise<VersionRow | null>
   const row = await db.prepare(VERSION_SQL).bind(WORKSPACE_ID).first<{ version: number; updated_at: string | null; last_request_id: string | null }>();
   return row ? { version: row.version, updatedAt: row.updated_at ?? null, lastRequestId: row.last_request_id ?? null } : null;
 }
+
+/**
+ * Impronta dell'archivio nella risposta al heartbeat del ponte (A3, 17/12): cambia a ogni salvataggio (versione e ora
+ * dell'ultimo salvataggio), quindi anche all'Avvia, al cambio di IDENT., alla chiusura e a ogni cambio di Configurazione.
+ * Il ponte nuovo potrà rileggere la lavorazione attiva solo quando cambia (C2); il ponte 1.4.6 la ignora (legge solo ok).
+ * Si confronta solo uguale o diverso. Una riga sola, senza payload; se non si legge vale null (il ponte rilegge come oggi).
+ */
+export async function readStateKey(db: D1Database): Promise<string | null> {
+  try {
+    const row = await readVersionRow(db);
+    return row ? `${row.version}:${row.updatedAt ?? ''}` : '0:';
+  } catch { return null; }
+}

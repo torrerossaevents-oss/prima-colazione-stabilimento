@@ -208,7 +208,7 @@ await browser.close();
     const t0 = Date.now();
     await beat({ id: run.id, cartons: 37 }, { queueLength: 2, plc: { reachable: false, lastReadAt: new Date().toISOString() } });
     await pc.locator('.ipad-count-n', { hasText: '37' }).waitFor({ timeout: 8_000 });
-    log(`conteggio dal vivo sul PC del reparto aggiornato in ${((Date.now() - t0) / 1000).toFixed(1)} s (lettura ogni 3 s con lavorazione aperta)`);
+    log(`conteggio dal vivo sul PC del reparto aggiornato in ${((Date.now() - t0) / 1000).toFixed(1)} s (lettura ogni 2 s con il ponte agganciato, 3 s prima)`);
     await chip('Ponte agganciato').getByText('Sì').waitFor();
     await chip('LOGO! raggiungibile').getByText('No').waitFor();
     await chip('Eventi in coda').getByText('2').waitFor();
@@ -643,25 +643,32 @@ await browser.close();
     const after60 = livesIn(t0 + 63_000, t0 + 75_000);
     assert.ok(after60 >= 3 && after60 <= 5, `dopo 60 s dall’avvio mai più una al secondo: ogni 3 s (${after60} in 12 s)`);
     log(`avvio con il ponte che non aggancia: ${firstTen} /live nei primi 10 s, ${lateWindow} fra 40 e 58 s, ${after60} fra 63 e 75 s`);
-    // Agganciata: ogni 3 s; cinque minuti senza cambi (ora del server spostata di 6 minuti): ogni 10 s.
+    // Agganciata: ogni 2 s (A1, 17/12), anche dopo 5 minuti senza cambi (ora del server spostata di 6 minuti); dopo 30 minuti senza cambi (spostata di 31): ogni 10 s.
     const hookedAt = Date.now();
     shape = () => ({ sessionId: run.id, cartons: 4, hookedAt: iso(hookedAt), cartonsChangedAt: iso(hookedAt) });
     await until(() => okReadAfter(hookedAt, s => s.sessionId === run.id), 5_000, 'lettura agganciata');
     const hookRead = Date.now(); await sleep(10_500);
     const hookedGaps = gapsFrom(hookRead).slice(0, 3);
-    assert.ok(hookedGaps.length >= 2 && hookedGaps.every(g => g >= 2_700 && g <= 3_600), `agganciata: ogni 3 s (${hookedGaps.join(', ')} ms)`);
+    assert.ok(hookedGaps.length >= 2 && hookedGaps.every(g => g >= 1_700 && g <= 2_600), `agganciata: ogni 2 s (${hookedGaps.join(', ')} ms)`);
+    // Con il ponte agganciato la quiete è di 30 minuti (A1, 17/12): ferma da 5,5 minuti resta ogni 2 s.
     shift = 6 * 60_000; shape = now => ({ sessionId: run.id, cartons: 4, hookedAt: iso(now - 6 * 60_000), cartonsChangedAt: iso(now - 5.5 * 60_000) });
+    const pauseFrom = Date.now();
+    await until(() => okReadAfter(pauseFrom), 5_000, 'lettura ferma da 5 minuti');
+    const pauseRead = Date.now(); await sleep(10_500);
+    const pauseGaps = gapsFrom(pauseRead).slice(0, 3);
+    assert.ok(pauseGaps.length >= 2 && pauseGaps.every(g => g >= 1_700 && g <= 2_600), `agganciata, ferma da 5 minuti: ancora ogni 2 s (${pauseGaps.join(', ')} ms)`);
+    shift = 31 * 60_000; shape = now => ({ sessionId: run.id, cartons: 4, hookedAt: iso(now - 31 * 60_000), cartonsChangedAt: iso(now - 30.5 * 60_000) });
     const quietFrom = Date.now();
-    await until(() => okReadAfter(quietFrom), 5_000, 'lettura ferma da 5 minuti');
+    await until(() => okReadAfter(quietFrom), 5_000, 'lettura ferma da 30 minuti');
     const quietRead = Date.now(); await sleep(24_500);
     const quietGaps = gapsFrom(quietRead).slice(0, 2);
-    assert.ok(quietGaps.length === 2 && quietGaps.every(g => g >= 9_700 && g <= 10_600), `ferma da 5 minuti senza avvisi: ogni 10 s (${quietGaps.join(', ')} ms)`);
-    log(`ritmo: agganciata ogni 3 s (${hookedGaps.join(', ')} ms), ferma da 5 minuti ogni 10 s (${quietGaps.join(', ')} ms)`);
+    assert.ok(quietGaps.length === 2 && quietGaps.every(g => g >= 9_700 && g <= 10_600), `agganciata, ferma da 30 minuti senza avvisi: ogni 10 s (${quietGaps.join(', ')} ms)`);
+    log(`ritmo: agganciata ogni 2 s (${hookedGaps.join(', ')} ms), ferma da 5 minuti ancora ogni 2 s (${pauseGaps.join(', ')} ms), ferma da 30 minuti ogni 10 s (${quietGaps.join(', ')} ms)`);
 
     // 2. La catena riparte dopo un'eccezione, una pagina HTML con 200, un 500 e una /live senza risposta oltre 8 s.
     shift = 0; shape = now => ({ sessionId: run.id, cartons: 5, hookedAt: iso(hookedAt), cartonsChangedAt: iso(now - 10_000) });
     const busyFrom = Date.now();
-    await until(() => okReadAfter(busyFrom), 12_000, 'di nuovo ogni 3 s');
+    await until(() => okReadAfter(busyFrom), 12_000, 'di nuovo ogni 2 s');
     // Errori di fila: la catena va avanti dopo ognuno; dal secondo il riquadro degli errori con i testi di oggi (D5).
     const errorBox = text => pg.locator('.ipad-alert[role=alert]').filter({ hasText: text });
     for (const m of ['eccezione', 'html', '500', 'muto']) {
