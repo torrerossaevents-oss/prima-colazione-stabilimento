@@ -3,11 +3,13 @@
  * keeps what daily work needs; closed history moves to indexed archive tables in
  * the same D1 transaction. Pure functions: no I/O, deterministic for a given day.
  */
+import { palletsToArchive, type CellPallet } from './pallets.ts';
 import { activeOrder, addDays, AUDIT_DETAIL_MAX, closeLegacyToProduce, DOC_KIND_NAMES, hotOrderDaysOf, normalizeDocNumber, orderLotIds, orderSearchText, refDoc, safeSlice, todayRome, type Action, type Audit, type Lot, type Order, type Session, type State } from './domain.ts';
 
 /** Closed orders and sessions stay in the hot state for this many calendar days. */
 export const HOT_DAYS = 30;
-export type ArchiveKind = 'order' | 'session' | 'lot';
+/** pallet (P1, 15/12/2026): pedane partite o chiuse da più di 7 giorni; id = codice della pedana. */
+export type ArchiveKind = 'order' | 'session' | 'lot' | 'pallet';
 export type ArchiveRow = { kind: ArchiveKind; id: string; day: string; ref: string; search: string; payload: string };
 /** orderSearch (giro 4): modelli LIKE sulla colonna search degli ordini archiviati, per il documento nominato da un reso. */
 export type ArchiveNeeds = { order: string[]; session: string[]; lot: string[]; lotRef: string[]; orderSearch: string[] };
@@ -28,6 +30,10 @@ export function orderRow(order: Order): ArchiveRow {
 }
 export function sessionRow(session: Session): ArchiveRow {
   return { kind: 'session', id: session.id, day: session.day, ref: session.productId, search: lower(session.productCode, session.productName, session.lotCode, session.operator), payload: JSON.stringify(session) };
+}
+/** Pedana (P1): id = codice; ref = ordine (se c'era); search = codice e lotti, per Cerca il lotto. */
+export function palletRow(p: CellPallet): ArchiveRow {
+  return { kind: 'pallet', id: p.c, day: p.d ?? todayRome(), ref: p.o ?? '', search: lower(p.c, ...p.r.map(r => r[0])), payload: JSON.stringify(p) };
 }
 export function lotRow(lot: Lot, day: string): ArchiveRow {
   return { kind: 'lot', id: lot.id, day, ref: lotRef(lot.productId, lot.code), search: lower(lot.code, lot.area), payload: JSON.stringify(lot) };
@@ -61,7 +67,13 @@ export function partition(state: State, today: string, options: { orderDays?: nu
     rows.push(lotRow(lot, today));
     return false;
   });
-  return { hot: { ...state, orders, sessions, lots, audit: [] }, rows, audit: state.audit };
+  // PEDANE (P1): partite e chiuse restano 7 giorni, poi archivio. Senza pedane (interruttore mai acceso) niente cambia.
+  const hot: State = { ...state, orders, sessions, lots, audit: [] };
+  if (state.pallets) {
+    const out = new Set(palletsToArchive(state, today).map(p => p.c));
+    if (out.size) { for (const p of state.pallets) if (out.has(p.c)) rows.push(palletRow(p)); hot.pallets = state.pallets.filter(p => !out.has(p.c)); }
+  }
+  return { hot, rows, audit: state.audit };
 }
 
 /** Nome dell'operazione nello storico per l'archiviazione della valvola di emergenza (scheda «Ordini»). */
@@ -182,6 +194,11 @@ export function rehydrate(state: State, rows: { kind: ArchiveKind; payload: stri
   for (const row of rows) {
     const value = JSON.parse(row.payload);
     if (row.kind === 'order' && value && typeof value === 'object') closeLegacyToProduce(state.products, value);
+    if (row.kind === 'pallet') {
+      const pallets = next.pallets = [...(next.pallets ?? [])];
+      if (value && typeof value === 'object' && !pallets.some(p => p.c === value.c)) pallets.push(value);
+      continue;
+    }
     const list = row.kind === 'order' ? next.orders : row.kind === 'session' ? next.sessions : next.lots;
     if (!(list as { id: string }[]).some(item => item.id === value.id)) (list as unknown[]).push(value);
   }
