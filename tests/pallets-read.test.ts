@@ -3,7 +3,7 @@
  * Casi del progetto: 9, 10, 11, 17, 33, 34, G21; proprietà 5 (coppia letta al contrario) e «ogni scansione si salva»
  * con 300 sequenze a caso a seme fisso 20261215. Solo dati PROVA.
  */
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { applyAction, initialState, orderSheetCode, type Order, type State } from '../lib/domain.ts';
 import { palletBalance, type CellPallet, type PalletAction, type PalletRead } from '../lib/pallets.ts';
@@ -170,6 +170,13 @@ test('server: Metti al posto rifiuta pedane in uscita, chiuse, posti non validi 
 
 // ---------- Coda dei salvataggi ----------
 
+/** La coda con il suo contatore: a fine file i timer dei nuovi tentativi (rete tolta) si fermano, se no node:test non esce (npm test restava appeso). */
+const code: SaveQueue[] = [];
+class CodaProva extends SaveQueue { constructor(...a: ConstructorParameters<typeof SaveQueue>) { super(...a); code.push(this); } }
+/** Ferma la coda: il salvataggio già in viaggio finisce e rimette un timer (senza stop nella libreria): si aspetta che finisca e si ferma di nuovo. */
+async function fermaDel(q: SaveQueue) { q.stop(); while (q.inFlight) await new Promise(res => setTimeout(res, 2)); q.stop(); }
+after(async () => { for (const q of code) await fermaDel(q); });
+
 type Sent = { action: PalletAction; id: string };
 function fakeServer(script: (call: number, action: PalletAction) => SendResult | Promise<SendResult>, delay = 5) {
   const sent: Sent[] = []; let call = 0;
@@ -181,7 +188,7 @@ const readsOf = (a: PalletAction) => a.type === 'pallet.read' ? [...(a.earlier ?
 
 test('coda: un salvataggio alla volta, in ordine; le letture arrivate intanto partono insieme nel successivo', async () => {
   const srv = fakeServer(() => ({ ok: true }), 20);
-  const q = new SaveQueue(srv.send, newId);
+  const q = new CodaProva(srv.send, newId);
   q.push({ kind: 'read', read: r('P1') });
   await new Promise(res => setTimeout(res, 5));
   q.push({ kind: 'read', read: r('P2') }); q.push({ kind: 'read', read: r('P3') });
@@ -196,7 +203,7 @@ test('coda: un salvataggio alla volta, in ordine; le letture arrivate intanto pa
 test('coda: rete tolta e rimessa: 4 letture arrivano in ordine con l’ora vera, il pacchetto ripetuto è identico', async () => {
   let online = false;
   const srv = fakeServer(() => online ? { ok: true } : { ok: false, status: 0 }, 2);
-  const q = new SaveQueue(srv.send, newId, {}, 0, 10);
+  const q = new CodaProva(srv.send, newId, {}, 0, 10);
   const times = [0, 7, 15, 30].map(k => r(`P${k}`, k));
   q.push({ kind: 'read', read: times[0] });
   await new Promise(res => setTimeout(res, 15));
@@ -214,7 +221,7 @@ test('coda: rete tolta e rimessa: 4 letture arrivano in ordine con l’ora vera,
 test('coda: 409 su pallet.read si rimanda così com’è; 409 su un’azione ripete una volta solo se l’esito è lo stesso', async () => {
   const s = demo();
   const srv = fakeServer(call => call === 0 ? { ok: false, status: 409, state: s } : { ok: true });
-  const q = new SaveQueue(srv.send, newId);
+  const q = new CodaProva(srv.send, newId);
   q.push({ kind: 'read', read: r('P9') });
   await q.drain();
   assert.equal(srv.sent.length, 2); assert.deepEqual(srv.sent[0].action, srv.sent[1].action);
@@ -222,7 +229,7 @@ test('coda: 409 su pallet.read si rimanda così com’è; 409 su un’azione rip
   const conflicts: unknown[] = [];
   const srv2 = fakeServer(() => ({ ok: false, status: 409, state: s }));
   const action = { type: 'pallet.place', code: B, l: 'LA05' } as unknown as PalletAction;
-  const q2 = new SaveQueue(srv2.send, newId, { onConflict: st => conflicts.push(st) });
+  const q2 = new CodaProva(srv2.send, newId, { onConflict: st => conflicts.push(st) });
   q2.push({ kind: 'action', action, recheck: () => action } satisfies QueueItem);
   await q2.drain();
   assert.equal(srv2.sent.length, 2, 'una sola ripetizione'); assert.notEqual(srv2.sent[0].id, srv2.sent[1].id, 'nuovo requestId');
@@ -230,7 +237,7 @@ test('coda: 409 su pallet.read si rimanda così com’è; 409 su un’azione rip
 
   const srv3 = fakeServer(() => ({ ok: false, status: 409, state: s }));
   const conflicts3: unknown[] = [];
-  const q3 = new SaveQueue(srv3.send, newId, { onConflict: st => conflicts3.push(st) });
+  const q3 = new CodaProva(srv3.send, newId, { onConflict: st => conflicts3.push(st) });
   q3.push({ kind: 'action', action, recheck: () => undefined });
   await q3.drain();
   assert.equal(srv3.sent.length, 1, 'esito diverso: nessuna ripetizione'); assert.equal(conflicts3.length, 1);
@@ -248,20 +255,20 @@ test('coda salvata: rete tolta, 2 letture (pedana e posto), la pagina si ricaric
   const s = demo();
   const disk = memoryStorage();
   const offline = fakeServer(() => ({ ok: false, status: 0 }), 1);
-  const q1 = new SaveQueue(offline.send, newId, { onSave: snap => queueStore(disk, 'scheda-1').save(snap) }, 0, 5);
+  const q1 = new CodaProva(offline.send, newId, { onSave: snap => queueStore(disk, 'scheda-1').save(snap) }, 0, 5);
   const steps = run(s, [B, 'LA80']);
   q1.push({ kind: 'read', read: steps[0].read! });
   const redo = { reads: [...steps[0].reads, r('LA80', 1)], now: NOW, type: steps[1].action!.type, bip: steps[1].bip };
   q1.push({ kind: 'action', action: steps[1].action!, redo });
   await new Promise(res => setTimeout(res, 30));
-  q1.stop();
+  await fermaDel(q1); // la pagina vecchia è chiusa: niente più tentativi, nemmeno quello in viaggio
   assert.equal(q1.waiting, 2); assert.equal(q1.isOffline, true);
   const firstIds = [...new Set(offline.sent.map(x => x.id))];
 
   // Ricarica: una coda nuova nella stessa scheda ritrova le 2 letture e le manda, in ordine, con gli stessi requestId.
   const back = fakeServer(() => ({ ok: true }), 1);
   const store = queueStore(disk, 'scheda-1');
-  const q2 = new SaveQueue(back.send, newId, { onSave: snap => store.save(snap) });
+  const q2 = new CodaProva(back.send, newId, { onSave: snap => store.save(snap) });
   const snap = store.load();
   assert.ok(snap, 'la coda è nella memoria dell’iPad');
   q2.restore(snap!);
@@ -280,7 +287,7 @@ test('coda salvata: dopo la ricarica il 409 su un’azione si ricalcola ancora (
   const disk = memoryStorage();
   queueStore(disk, 't').save({ items: [{ kind: 'action', action: steps[1].action!, requestId: 'req-x', redo }] });
   const srv = fakeServer(call => call === 0 ? { ok: false, status: 409, state: s } : { ok: true });
-  const q = new SaveQueue(srv.send, newId);
+  const q = new CodaProva(srv.send, newId);
   q.restore(queueStore(disk, 't').load()!);
   await q.drain();
   assert.equal(srv.sent.length, 2, 'ripetuto una volta'); assert.equal(srv.sent[0].id, 'req-x'); assert.notEqual(srv.sent[1].id, 'req-x');
@@ -311,7 +318,7 @@ test('coda salvata: memoria rovinata o di un’altra pagina non entra; scheda ch
 test('coda: lo stato salvato segue ogni cambio (onSave) e porta il pacchetto in viaggio', async () => {
   const snaps: QueueSnapshot[] = [];
   const srv = fakeServer(() => ({ ok: false, status: 0 }), 1);
-  const q = new SaveQueue(srv.send, newId, { onSave: s => snaps.push(structuredClone(s)) }, 0, 1_000);
+  const q = new CodaProva(srv.send, newId, { onSave: s => snaps.push(structuredClone(s)) }, 0, 1_000);
   q.push({ kind: 'read', read: r('P1') });
   await new Promise(res => setTimeout(res, 20));
   q.stop();

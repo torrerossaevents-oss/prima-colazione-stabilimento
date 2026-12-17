@@ -21,6 +21,7 @@ import { blankWarning, lotKey, sheetQueue } from '../lib/pallets-sheets.ts';
 import { checkTitle, lotPallets, palletOutText, palletRowText, recallOrderIds, recallPalletData } from '../lib/lot-timeline.ts';
 import { placeCode } from '../lib/pallets-places.ts';
 import { recallLot } from '../lib/lot-recall.ts';
+import { LINEA_START, lineaAnswer, lineaPrint, lineaSheets, lineaView } from '../lib/pallets-linea.ts';
 
 const NOW = '2026-12-15T09:00:00.000Z', TODAY = '2026-12-15';
 /** Difetto trovato dal collaudo P9: le azioni dei tocchi della Cella non arrivano al server. */
@@ -440,6 +441,28 @@ test('caso 34: la pistola scrive L/A03, L-A03 o la03 = posto LA03, anche dal ser
   const g = giornata(); conPedane(g, [P(A, [[g.L1, 54]])]);
   cella(g, [A, 'la03']);
   assert.equal(get(g.s, A).l, 'LA03');
+});
+
+// ---------- Il primo passo: la nascita e il tasto della linea (P3b) ----------
+
+test('primo passo (P3b): chiusura da 130 cartoni, tasto «Stampa i fogli pedana (N)», Sì = pedane col foglio uscito come negli altri casi', () => {
+  const g = giornata();
+  g.s = act(g.s, { type: 'product.add', product: { code: 'PROVA01', name: 'Cornetto linea PROVA', kind: 'finished', unit: 'confezioni', unitsPerBox: 12, minStock: 0, cartonsPerLayer: 9, layersPerPallet: 6 } } as Action);
+  g.s = { ...g.s, settings: { ...g.s.settings, productionArea: 'Cella PROVA' } };
+  g.s = act(g.s, { type: 'production.start', code: 'PROVA01', operator: 'Operatore PROVA', ident: 'I1', lotCode: '261215', expiry: '2027-12-15' } as Action);
+  const sid = g.s.sessions.find(x => x.status === 'active')!.id;
+  g.s = act(g.s, { type: 'production.count', sessionId: sid, cartons: 130 } as Action);
+  g.s = act(g.s, { type: 'production.close', sessionId: sid } as Action);
+  const sheets = lineaSheets(g.s, TODAY)!;
+  const nate = sheets.codes;
+  assert.ok(nate.length >= 1, 'le pedane nate dalla chiusura');
+  assert.deepEqual(lineaView(sheets, LINEA_START), { kind: 'stampa', n: nate.length, no: false });
+  const flow = lineaPrint(LINEA_START, g.s, nate);
+  assert.equal(lineaView(sheets, flow).kind, 'domanda');
+  g.s = act(g.s, { type: 'pallet.printed', codes: flow.codes, keys: flow.keys } as unknown as Action);
+  assert.equal(lineaView(lineaSheets(g.s, TODAY), lineaAnswer(flow, true)).kind, 'fatto');
+  assert.deepEqual(sheetQueue(g.s).codes.filter(c => nate.includes(c)), [], 'la coda dell’ufficio non li ha più');
+  for (const c of nate) { const p = get(g.s, c) as CellPallet & { fl?: string }; assert.equal(p.f, 1, c); assert.equal(p.fl, lotKey(p), c + ': stessa impronta dell’aiutante P()'); }
 });
 
 test('i 34 casi sono tutti qui, uno per numero', async () => {
