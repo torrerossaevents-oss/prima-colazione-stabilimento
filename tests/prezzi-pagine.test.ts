@@ -23,9 +23,9 @@ const prezzi = (s: State, o: string) => tsMancanze(s, [o]).filter(m => m.key.sta
 
 /** base() con il listino 5 (il predefinito, vale per i clienti senza listino): 00123 a 3,217 €, 00124 a 1,5 €, 00210 senza prezzo. */
 function priced(): State {
-  let s = base();
-  s = act(s, { type: 'catalog.prices', updatedAt: '2026-12-10', rows: [{ productId: pid(s, '00123'), lists: { '5': 3.217 }, vatRate: 10, tsUnit: 'CR' }, { productId: pid(s, '00124'), lists: { '5': 1.5 }, vatRate: 10, tsUnit: 'CR' }] });
-  return act(s, { type: 'carichi.update', settings: { tsPriceEnabled: true } });
+  // Listino spento di base (flusso-g5): catalog.prices, customer.prices e order.price si accettano solo acceso (unione 17/12).
+  let s = act(base(), { type: 'carichi.update', settings: { tsPriceEnabled: true } });
+  return act(s, { type: 'catalog.prices', updatedAt: '2026-12-10', rows: [{ productId: pid(s, '00123'), lists: { '5': 3.217 }, vatRate: 10, tsUnit: 'CR' }, { productId: pid(s, '00124'), lists: { '5': 1.5 }, vatRate: 10, tsUnit: 'CR' }] });
 }
 
 test('importo dell’ordine: quantità × prezzo, arrotondato al centesimo; articoli senza prezzo elencati', () => {
