@@ -64,7 +64,7 @@ test('limite di CPU della ricerca: il PC carico non lo fa cadere, una lettura pi
   const table: [number, number, number, boolean][] = [
     [20.9, 22.7, 30, true],    // 3 mesi, PC libero: come prima
     [48.4, 18.8, 30, true],    // 3 mesi, PC carico: prima cadeva
-    [137, 35.2, 60, true],     // un anno, PC carico al 100%: prima cadeva
+    [137, 33.6, 60, true],     // un anno, PC carico al 100%: prima cadeva
     [79.5, 35.2, 60, true],    // un anno, PC carico: prima cadeva
     [28.3, 35.2, 60, true],    // un anno, PC libero: come prima
     [25, 70, 60, true],        // pulizia della memoria durante i giri: come prima
