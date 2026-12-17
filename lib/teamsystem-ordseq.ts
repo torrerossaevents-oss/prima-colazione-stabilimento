@@ -173,6 +173,11 @@ export type OrdseqBozza = {
   rows: OrdseqRiga[];
   /** Perché l'ordine non può andare nel file per il flusso (non pronto, carico non confermato, da chiarire). */
   blocchi: string[];
+  /**
+   * Righe confermate che non vanno nel file perché il lotto o l'articolo non c'è più (revisione del reparto, 17/12): un
+   * avviso per riga. Il campo c'è solo se qualcosa è saltato (tests/ordseq-avvisi.test.ts).
+   */
+  saltate?: string[];
 };
 
 /**
@@ -202,9 +207,12 @@ export function ordseqBozze(state: State, orderIds: string[], oggi: string, codi
     const n = pronto?.n ?? 1;
     const sums = new Map<string, number>();
     for (const l of pronto?.lines ?? []) if (l.quantity > 0) sums.set(l.lotId, (sums.get(l.lotId) ?? 0) + l.quantity);
-    const rows: OrdseqRiga[] = [];
+    const rows: OrdseqRiga[] = []; const saltate: string[] = [];
+    const aMano = 'Aggiungila a mano nell’ordine in TeamSystem.';
     for (const [lotId, quantity] of sums) {
-      const lot = lots.get(lotId); const p = lot && products.get(lot.productId); if (!lot || !p) continue;
+      const lot = lots.get(lotId); const p = lot && products.get(lot.productId);
+      if (!lot) { saltate.push(`Una riga confermata (quantità ${String(quantity).replace('.', ',')}) ha un lotto che non c’è più nel magazzino: non va nel file. ${aMano}`); continue; }
+      if (!p) { saltate.push(`Lotto ${lot.code}: l’articolo non c’è più nell’anagrafica, la riga (${String(quantity).replace('.', ',')}) non va nel file. ${aMano}`); continue; }
       const { cartons, loose } = cartonsOf(p, quantity);
       rows.push({ productId: p.id, code: codici.articoli?.[p.id] ?? p.code, description: p.name, unit: p.unit, quantity, cartons, loose, lotId, lot: lot.code, expiry: lot.expiry });
     }
@@ -222,6 +230,7 @@ export function ordseqBozze(state: State, orderIds: string[], oggi: string, codi
         : { name: o.customer },
       delivery, ...(destination ? { destination } : {}), ...(destinationCode ? { destinationCode } : {}),
       deliveryDay: orderLoadDay(o) ?? oggi, ...(o.customerRef ? { customerRef: o.customerRef } : {}), rows, blocchi,
+      ...(saltate.length ? { saltate } : {}),
     });
   }
   return bozze;
@@ -275,7 +284,7 @@ export function ordseqFile(bozze: OrdseqBozza[], opzioni: OrdseqOpzioni): Ordseq
   /** Collaudo fase 1 (F11): un valore che non entra o una data non valida diventano un rifiuto con il motivo, mai un'eccezione. */
   const entra = (fn: () => unknown) => { try { fn(); return true; } catch { return false; } };
   for (const d of bozze) {
-    const warn: string[] = []; const refuse: string[] = [...d.blocchi];
+    const warn: string[] = [...(d.saltate ?? [])]; const refuse: string[] = [...d.blocchi];
     const txt = (rec: OrdseqRecord, chiave: string, value: string | undefined, suffix = '', words = false) => {
       let v = bolseqAscii(value ?? '').trim(); const len = lunghezzaCampo(campo(rec, chiave));
       if (v.length > len) {
@@ -385,6 +394,17 @@ export function ordseqPrezzi(state: Pick<State, 'orders' | 'lots'>, bozze: Ordse
   return Object.fromEntries(bozze.map(b => [b.id, draftPrices(state, { orderIds: [b.orderId], rows: b.rows })]));
 }
 
+/**
+ * Ditta e serie sono ancora segnaposto a 0 (revisione del reparto, 17/12): finché il Test in TeamSystem non le conferma,
+ * chi accende l'interruttore e chi scarica il file vede questo avviso. '' quando ditta e serie hanno un valore.
+ * Prova: tests/ordseq-avvisi.test.ts («segnaposto ditta e serie a 0»).
+ */
+export function ordseqSegnaposto(f: OrdseqFormato = ORDSEQ_FORMATO): string {
+  return f.ditta === 0 || f.serieDdt === 0 || f.serieFa === 0
+    ? 'Ditta e serie del file sono ancora a 0, da confermare con il Test in TeamSystem: importa il file solo con «Test» = Sì finché non sono confermate.'
+    : '';
+}
+
 export const ORDSEQ_SPENTO_TEXT = 'Il file ORDSEQ è spento: si accende in Configurazione solo dopo il Test in TeamSystem con Teo (IMPASCII con «Test» = Sì).';
 export const ORDSEQ_PROVA_TEXT = 'In prova il file ORDSEQ non si scarica: importato per errore, in TeamSystem creerebbe ordini veri.';
 /** Promemoria per l'importazione, come quello del BOLSEQ. Da confermare con il Test di TS. */
@@ -427,4 +447,14 @@ export function ordseqDocumenti(state: State, drafts: Pick<BollaDraft, 'id' | 'o
     dentro.push(...bozze); inclusi.push(d.id);
   }
   return { testo: dentro.length ? ordseqFile(dentro, base).testo : '', inclusi, rifiuti, avvisi, blocco: '' };
+}
+
+/**
+ * Avvisi ORDSEQ da mostrare nella scheda del documento, prima di scaricare il file (revisione del reparto, 17/12): solo per
+ * i documenti nel file (per quelli fuori c'è già «Fuori dal file degli ordini»), una volta sola, senza ripetere quelli
+ * che la scheda dice già per il BOLSEQ. Spento (null) = nessun avviso. Prova: tests/ordseq-avvisi.test.ts.
+ */
+export function ordseqAvvisiScheda(ordseq: Pick<OrdseqDocumenti, 'inclusi' | 'avvisi'> | null, id: string, giaDetti: readonly string[] = []): string[] {
+  if (!ordseq || !ordseq.inclusi.includes(id)) return [];
+  return [...new Set(ordseq.avvisi[id] ?? [])].filter(a => !giaDetti.includes(a));
 }
