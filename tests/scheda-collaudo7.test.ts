@@ -16,7 +16,7 @@ import { act, base, check, dispatch, emitted, lastOrder, lotId, newOrder, order,
  * Unione finale: con lo scarico automatico (flusso completo, F6) il documento emesso fa partire subito l'ordine di chi
  * ritira. Le prove che annullano il pronto dopo l'emissione o registrano la partenza a mano partono con lo scarico a mano.
  */
-const manualBase = () => act(base(), { type: 'carichi.update', settings: { manualUnload: true } });
+const manualBase = () => act(base(), { type: 'carichi.update', settings: { autoUnload: false } });
 
 const docFix = (s: State, id: string, number: string, extra: Record<string, unknown> = {}) => act(s, { type: 'order.docFix', orderId: id, n: 1, doc: { kind: 'DDT', number, date: TODAY }, reason: 'Numeri scambiati (prova)', responsible: 'Ufficio PROVA', ...extra });
 

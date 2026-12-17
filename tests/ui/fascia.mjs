@@ -48,6 +48,7 @@ await post({ type: 'customer.add', customer: { code: '8101', name: 'Market PROVA
 await post({ type: 'customer.add', customer: { code: '8102', name: 'Bar PROVA Rossi', delivery: 'noi', addresses: [{ address: 'Piazza di Prova 1 (prova)' }] } });
 await post({ type: 'customer.add', customer: { code: '8103', name: 'Forno PROVA Verdi', delivery: 'ritira', addresses: [] } });
 await post({ type: 'vehicle.add', vehicle: { name: 'Furgone PROVA 1', plate: 'AB123CD', slots: 8, atpClass: 'FRC', atpExpiry: '2027-03' } });
+await post({ type: 'carichi.update', settings: { autoUnload: true } }); // scarico al numero acceso: si pubblica spento (revisione #78, difetto 6)
 s = await stateOf();
 const lot = code => s.lots.find(l => l.code === code).id;
 const M1 = s.vehicles[0].id;

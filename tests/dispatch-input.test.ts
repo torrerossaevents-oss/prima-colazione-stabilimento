@@ -139,7 +139,7 @@ test('dispatchAction: correzione di un’uscita senza documento né carico; riti
   // Ritiro: la targa del cliente al posto del mezzo, il mezzo scritto si ignora.
   s = newOrder(s, '8103', [['261207', 5]]); const r = lastOrder(s);
   // F6: la finestra della partenza a mano serve con lo scarico automatico spento (piano B).
-  s = act(s, { type: 'carichi.update', settings: { manualUnload: true } });
+  s = act(s, { type: 'carichi.update', settings: { autoUnload: false } });
   s = prepare(s, r); s = send(s, [r], 'FA'); s = issue(s, r, '45');
   const pick = dispatchAction(fields({ [`qty-${lotId(s, '261207')}`]: 5, pallets: 1, epalOut: 0, plate: 'xy 123 zz', vehicleId: vehicleId(s, 'Furgone PROVA 1') }), order(s, r), s, TODAY);
   assert.ok('action' in pick);
@@ -252,7 +252,7 @@ test('giro 1, punto 6: ora vera di partenza, solo informazione (non scavalca il 
 
 test('collaudo A+B difetto 1: la partenza propone pedane, EPAL, mezzo e autista confermati al carico; diversi = avviso nella finestra e nello storico', () => {
   let s = base(); s = act(s, { type: 'vehicle.active', vehicleId: vehicleId(s, 'Furgone PROVA 2'), active: false } as Action);
-  s = act(s, { type: 'carichi.update', settings: { manualUnload: true } } as Action);
+  s = act(s, { type: 'carichi.update', settings: { autoUnload: false } } as Action);
   const m1 = vehicleId(s, 'Furgone PROVA 1');
   s = newOrder(s, '8101', [['261204', 30], ['261205', 20]]); const a = lastOrder(s);
   const pallet = { k: 'mista', r: [[lotId(s, '261204'), 30], [lotId(s, '261205'), 20]] };

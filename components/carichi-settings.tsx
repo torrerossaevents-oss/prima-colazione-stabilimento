@@ -154,6 +154,10 @@ export default function CarichiSettings({ state, today, canEdit, canPallets = fa
                   <p id="carichi-tscode-help" className="form-help">Vale anche per la scheda da copiare a mano: accendilo quando hai controllato che il codice di ogni cliente nel gestionale è lo stesso di TeamSystem, poi premi «Salva le impostazioni».</p>
                 </div>
                 <div className="switch-item">
+                  <label className="check-label"><input type="checkbox" role="switch" checked={form.autoUnload} onChange={e => set('autoUnload', e.target.checked)} aria-describedby="carichi-autounload-help"/>Scarico automatico al numero del documento, in prova</label>
+                  <p id="carichi-autounload-help" className="form-help">Acceso: quando l’amministrazione salva il numero del documento, il magazzino scende da solo per gli ordini con il carico confermato. Spento: la partenza si registra a mano, come prima.</p>
+                </div>
+                <div className="switch-item">
                   <label className="check-label"><input type="checkbox" role="switch" checked={form.carryEnabled} onChange={e => set('carryEnabled', e.target.checked)} aria-describedby="carichi-carry-help"/>Riporti al prossimo ordine</label>
                   <p id="carichi-carry-help" className="form-help">Acceso, quando arriva un ordine la parte ancora da produrre si può mettere da parte: entra da sola nel prossimo ordine del cliente, con il prezzo di allora, e non va mai sul documento. Accendilo dopo le prove finali.</p>
                 </div>

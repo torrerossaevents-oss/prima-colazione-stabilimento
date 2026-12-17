@@ -9,7 +9,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { activeSession, applyAction, initialState, labelJobDue, type Action, type LabelTemplate, type State } from '../lib/domain.ts';
-import { BRIDGE_NOT_PRINTED_TEXT, BRIDGE_UNCERTAIN_TEXT, CLOCK_CAPABILITY, LAST_SEND_BOX, LATE_WARNING_TEXT, QUEUE_SILENT_TEXT, QUEUE_SUSPECT_TEXT, SWITCHED_OFF_TEXT, bridgeText, bridgeTimeToServer, hhmm, labelProgress, labelRetrying, confirmNow, lastJobView, lateWarningText, sentClock, sessionLabelLine, switchOnWarning } from '../lib/label-line.ts';
+import { BRIDGE_NOT_PRINTED_TEXT, BRIDGE_UNCERTAIN_TEXT, CLOCK_CAPABILITY, LAST_SEND_BOX, LATE_WARNING_TEXT, QUEUE_SILENT_TEXT, QUEUE_SUSPECT_TEXT, SWITCHED_OFF_TEXT, bridgeText, bridgeTimeToServer, hhmm, labelProgress, labelRetrying, confirmNow, lastJobView, lateWarningText, sentClock, sessionLabelLine, switchOnWarning, type LabelLine } from '../lib/label-line.ts';
 import type { Live, LivePrinter } from '../lib/live.ts';
 import { loadRoute, setEnv, sqliteDb } from './helpers/d1.ts';
 
@@ -185,7 +185,7 @@ test('errore prima della creazione del lavoro (messaggi veri del ponte 1.4.4): i
     // Con un'etichetta del ponte forse ferma in coda: stessa riga con la causa e la frase della coda; «Toglierla (Annulla)»
     // vale solo per «RIFIUTATA:» (coda occupata).
     const qLine = labelProgress(run.label!, run, s, printer({ queueSuspect: { at: NOW } }, { id: due.id, result: 'errore', message }), BEFORE, true);
-    assert.deepEqual(qLine, { text: `${line.text} ${QUEUE_SUSPECT_TEXT}`, tone: 'amber' });
+    assert.deepEqual(qLine, { text: `${line.text} ${QUEUE_SUSPECT_TEXT}`, tone: 'amber', waitUntil: due.notAfter });
     assert.ok(!qLine.text.includes('Toglierla (Annulla)'), qLine.text);
   }
   // Ponte in anteprima (o spento) sul PC: compone solo il file, non stampa mai. Mai «il ponte riprova», né nella riga né nel riquadro.
@@ -322,7 +322,7 @@ test('ponte muto con l’ultima modalità anteprima, prima di notAfter: non stam
   const WAIT = `ponte non risponde (ultima modalità: anteprima): non stamparla a mano prima delle ${hhmm(due.notAfter)}. Dopo quell’ora, stamparla da ZebraDesigner (IDENT. 63/1).`;
   for (const job of [null, { id: due.id, result: 'errore', message: ENOENT }]) {
     const l = labelProgress(run.label!, run, s, printer({ mode: 'anteprima' }, job), BEFORE, true, true);
-    assert.deepEqual(l, { text: WAIT, tone: 'amber' }, JSON.stringify(job));
+    assert.deepEqual(l, { text: WAIT, tone: 'amber', waitUntil: due.notAfter }, JSON.stringify(job));
     assert.doesNotMatch(l.text, /riprova|parte da sola|invio scaduto/);
     const qL = labelProgress(run.label!, run, s, printer({ mode: 'anteprima', queueSuspect: { at: NOW } }, job), BEFORE, true, true);
     assert.equal(qL.text, `${WAIT} ${QUEUE_SILENT_TEXT}`);
@@ -647,5 +647,59 @@ test('G3-1: riga di un invio uscito, a stampa accesa e spenta, con l’ora sull�
   for (const at of [null, 'non è un’ora']) {
     assert.deepEqual(labelProgress(run.label!, run, s, sent(at), BEFORE, true, false, pcBehind), { text: 'ultimo invio alla Zebra (IDENT. 63/1): guarda l’applicatore.', tone: 'info' }, String(at));
     assert.deepEqual(labelProgress(offRun.label!, offRun, off, sent(at), BEFORE, true, false, pcBehind), { text: 'ultimo invio alla Zebra (IDENT. 63/1): guarda l’applicatore.' + OFF_TAIL, tone: 'info' }, String(at));
+  }
+});
+
+test('G3-2: waitUntil (l’ora notAfter dell’invio attuale) solo nelle righe che aspettano il ponte; testi e toni come prima', () => {
+  const s = running(); const run = activeSession(s)!; const due = labelJobDue(s, run.label)!;
+  const until = hhmm(due.notAfter);
+  const line = (extra: Partial<LivePrinter>, job: Partial<NonNullable<LivePrinter['lastJob']>> | null, at = BEFORE, silent = false) => labelProgress(run.label!, run, s, printer(extra, job), at, true, silent);
+  const refused = { id: due.id, result: 'errore', message: 'RIFIUTATA: coda occupata' };
+  const missing = { id: due.id, result: 'errore', message: ENOENT };
+  const Q = { queueSuspect: { at: NOW } };
+  const RETRY = (cause: string) => `etichetta non ancora partita (${cause}): il ponte riprova da solo fino alle ${until}, poi stamparla da ZebraDesigner.`;
+  const SILENT = `ponte non risponde: se torna entro le ${until} l’etichetta parte da sola, quindi non stamparla a mano prima. Dopo quell’ora, stamparla da ZebraDesigner (IDENT. 63/1).`;
+  const OTHER_MODE = (mode: string) => `ponte non risponde (ultima modalità: ${mode}): non stamparla a mano prima delle ${until}. Dopo quell’ora, stamparla da ZebraDesigner (IDENT. 63/1).`;
+  const QUEUE_REFUSED = `etichetta non ancora partita: un’etichetta del ponte è ferma nella coda di Windows. Toglierla (Annulla) e accendere la Zebra solo quando nella coda non resta nessun lavoro del ponte, neanche «Eliminazione in corso»: il ponte riprova da solo fino alle ${until}. Non stamparla da ZebraDesigner prima di quell’ora, a meno che non si spenga la stampa automatica in Configurazione: dopo lo spegnimento aspettare 2 minuti e non riaccenderla prima delle ${until}.`;
+  // Le righe che dicono di aspettare il ponte: «il ponte riprova» (tutte e due le varianti, anche con withQueue),
+  // waitSilent e waitOther. Testo e tono di oggi, più waitUntil = notAfter (la stessa ora scritta nella riga).
+  const waiting: Array<[string, LabelLine, string]> = [
+    ['il ponte riprova', line({}, refused), RETRY('coda occupata')],
+    ['il ponte riprova, con l’etichetta ferma nella coda (withQueue)', line(Q, missing), `${RETRY(ENOENT)} ${QUEUE_SUSPECT_TEXT}`],
+    ['il ponte riprova, RIFIUTATA con l’etichetta ferma nella coda', line(Q, refused), QUEUE_REFUSED],
+    ['waitSilent, invio rifiutato', line({}, refused, BEFORE, true), SILENT],
+    ['waitSilent, nessun esito', line({}, null, BEFORE, true), SILENT],
+    ['waitSilent, con l’etichetta ferma nella coda', line(Q, null, BEFORE, true), `${SILENT} ${QUEUE_SILENT_TEXT}`],
+    ['waitOther, invio rifiutato', line({ mode: 'anteprima' }, missing, BEFORE, true), OTHER_MODE('anteprima')],
+    ['waitOther, nessun esito', line({ mode: 'spenta' }, null, BEFORE, true), OTHER_MODE('spenta')],
+  ];
+  for (const [name, l, text] of waiting) {
+    assert.deepEqual(l, { text, tone: 'amber', waitUntil: due.notAfter }, name);
+    assert.ok(l.text.includes(hhmm(l.waitUntil!)), name);
+  }
+  // Tutte le altre righe senza waitUntil, compresa «etichetta in attesa del ponte»: ponte vivo, l'invio parte in pochi secondi.
+  const plain: Array<[string, LabelLine, LabelLine['tone']]> = [
+    ['in attesa del ponte', line({}, null), 'info'],
+    ['in attesa del ponte, con l’etichetta ferma nella coda', line(Q, null), 'amber'],
+    ['inviata', line({}, { id: due.id, result: 'inviata' }), 'info'],
+    ['anteprima', line({}, { id: due.id, result: 'anteprima' }), 'amber'],
+    ['rifiutata dopo notAfter', line({}, refused, AFTER), 'bad'],
+    ['ponte che non risponde dopo notAfter', line({}, null, AFTER, true), 'amber'],
+    ['invio scaduto senza conferma', line({}, null, AFTER), 'amber'],
+    ['tolta dalla coda', line({}, { id: due.id, result: 'errore', message: TOLTA }), 'bad'],
+    ['esito incerto', line({}, { id: due.id, result: 'incerta', message: 'ESITO INCERTO: risposta non riconosciuta' }), 'amber'],
+    ['stampa del ponte in anteprima', line({ mode: 'anteprima' }, refused), 'amber'],
+  ];
+  for (const [name, l, tone] of plain) { assert.equal(l.tone, tone, name); assert.ok(!('waitUntil' in l), name); }
+  assert.deepEqual(plain[0][1], { text: 'etichetta in attesa del ponte (IDENT. 63/1).', tone: 'info' });
+  assert.deepEqual(plain[1][1], { text: `etichetta in attesa del ponte (IDENT. 63/1). ${QUEUE_SUSPECT_TEXT}`, tone: 'amber' });
+  // Stampa spenta in Configurazione con l'invio ancora aperto («aspettare 2 minuti dallo spegnimento») e le righe di
+  // sessionLabelLine prima del ponte (modello bloccato, file diverso, stampa automatica spenta per la lavorazione).
+  const off = act(s, { type: 'settings.update', settings: { labelPrint: 'spenta' } }); const offRun = activeSession(off)!;
+  const offLine = sessionLabelLine(offRun, off, printer({}, refused), BEFORE, true)!;
+  assert.equal(offLine.tone, 'amber'); assert.ok(!('waitUntil' in offLine), offLine.text);
+  for (const label of [{ ...run.label!, status: 'bloccata' as const }, { ...run.label!, fileMismatch: true as const }, { ...run.label!, auto: false }]) {
+    const l = sessionLabelLine({ ...run, label }, s, printer(Q, refused), BEFORE, true, true)!;
+    assert.ok(!('waitUntil' in l), l.text);
   }
 });

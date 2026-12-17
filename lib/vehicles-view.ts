@@ -84,10 +84,10 @@ export function vehicleInputFromDraft(d: VehicleDraft): VehicleInput {
 }
 
 /** Bozza del modulo «Impostazioni dei carichi» (requireColdChecks e requireDocNumber non si mostrano: Teo, 11/12/2026). */
-export type CarichiDraft = { pickupKind: DocKind; transportReason: string; footNotes: string; epalValue: string; fullTraceSince: string; bolseqEnabled: boolean; tsCustomerCode: boolean; hotOrderDays: number };
+export type CarichiDraft = { pickupKind: DocKind; transportReason: string; footNotes: string; epalValue: string; fullTraceSince: string; bolseqEnabled: boolean; tsCustomerCode: boolean; autoUnload: boolean; hotOrderDays: number };
 export function carichiSettingsDraft(saved: CarichiSettings | undefined, hotDays: number): CarichiDraft {
   const c = saved ?? {};
-  return { pickupKind: c.pickupKind ?? 'FA', transportReason: c.transportReason ?? '', footNotes: c.footNotes ?? '', epalValue: euroField(c.epalValueCents), fullTraceSince: c.fullTraceSince ?? '', bolseqEnabled: c.bolseqEnabled === true, tsCustomerCode: c.tsCustomerCode === true, hotOrderDays: hotDays };
+  return { pickupKind: c.pickupKind ?? 'FA', transportReason: c.transportReason ?? '', footNotes: c.footNotes ?? '', epalValue: euroField(c.epalValueCents), fullTraceSince: c.fullTraceSince ?? '', bolseqEnabled: c.bolseqEnabled === true, tsCustomerCode: c.tsCustomerCode === true, autoUnload: c.autoUnload === true, hotOrderDays: hotDays };
 }
 /** Le sole chiavi cambiate rispetto al salvato, per una sola carichi.update; {} = niente da salvare. Mai freddo né numero. */
 export function carichiSettingsChanges(d: CarichiDraft, saved: CarichiSettings | undefined, hotDays: number): CarichiSettingsInput {
@@ -100,6 +100,7 @@ export function carichiSettingsChanges(d: CarichiDraft, saved: CarichiSettings |
   if (d.fullTraceSince !== (c.fullTraceSince ?? '')) out.fullTraceSince = d.fullTraceSince || null;
   if (d.bolseqEnabled !== (c.bolseqEnabled === true)) out.bolseqEnabled = d.bolseqEnabled;
   if (d.tsCustomerCode !== (c.tsCustomerCode === true)) out.tsCustomerCode = d.tsCustomerCode;
+  if (d.autoUnload !== (c.autoUnload === true)) out.autoUnload = d.autoUnload;
   if (d.hotOrderDays !== hotDays) out.hotOrderDays = d.hotOrderDays;
   return out;
 }
