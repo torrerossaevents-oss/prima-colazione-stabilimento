@@ -250,6 +250,9 @@ for (const engine of ['sqlite', 'd1'] as const) {
       // troppo). Su questo PC 3 mesi costano circa 18-20 ms (prima della correzione 23-29 ms): il limite ferma un ritorno
       // indietro, non garantisce i 10 ms del piano gratuito, che vanno letti nella dashboard di Cloudflare (STATO.md).
       assert.ok(fastest[0] < 30, `CPU della ricerca di 3 mesi: giro più veloce ${fastest[0]} ms (limite 30 ms)`);
+      // Revisione del reparto del 17/12/2026: anche il periodo più lungo che si può chiedere (un anno, TRACE_MAX_DAYS) ha
+      // un tetto, così una lettura più cara non passa inosservata. Su questo PC circa 27-32 ms sul giro più veloce.
+      assert.ok(fastest[1] < 60, `CPU della ricerca di un anno: giro più veloce ${fastest[1]} ms (limite 60 ms)`);
       if (engine === 'd1') {
         for (const r of rows) assert.ok(r.every(Number.isFinite), `meta.rows_read di tutte le letture: ${r.join(', ')}`);
         // Il richiamo per lotto ne legge circa 66.000 (STATO.md, carichi 5/9): la ricerca per articolo di 3 mesi molto meno.
