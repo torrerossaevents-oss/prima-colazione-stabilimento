@@ -4,15 +4,18 @@
  * acceso: spento, Magazzino resta com'è oggi. Conta le pedane per stato e dice quanti Fogli pedana sono da stampare e
  * quante pedane sono da sistemare (le liste e i tasti li aggiungono P3 e P7). Ogni scritta viene da lib/pedane-parole.ts.
  */
-import { useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { Check, Printer, RefreshCw } from 'lucide-react';
 import { palletsOn } from '../lib/pallets';
-import { PEDANE } from '../lib/pedane-parole';
+import { LINEA, PEDANE } from '../lib/pedane-parole';
+import { LINEA_START, lineaAnswer, lineaPrint, lineaSheets, lineaView } from '../lib/pallets-linea';
+import PedaneFoglioPrint, { type FoglioJob } from './pedane-foglio';
 import { sheetQueue } from '../lib/pallets-sheets';
 import { palletIssues, splitIssues } from '../lib/pallets-issues';
 // Pedane P7: elenchi Pedane da sistemare, Pedane miste da sciogliere e riepilogo di fine turno, sotto il riquadro.
 import PedaneSistemare from './pedane-sistemare';
 import { bornOn } from '../lib/pallets-birth';
-import type { State } from '../lib/domain';
+import type { Action, State } from '../lib/domain';
 
 /**
  * Correzione 1, D12: in Magazzino una sola riga di riepilogo con i conteggi e «Apri pedane»; sotto, chiusi, Pedane da
@@ -46,16 +49,44 @@ export default function PedaneMagazzino({ state, today, children, onAction, disa
 
 /**
  * Riga «pedane nate» in Produzione (P2, 15/12/2026; architetto.md v3.1, «Il percorso», passo 1). Solo a interruttore
- * acceso: spento, Produzione resta com'è oggi. Quante pedane sono nate oggi a fine produzione e «Dopo: attacca i fogli alle
- * pedane»: i fogli li stampa chi sta alla produzione dalla pagina della linea (P3b, Teo 15/12 ore 14:55); la coda in
- * Magazzino resta come riserva. Prove: tests/pallets-birth.test.ts, tests/pallets-linea.test.ts.
+ * acceso: spento, Produzione resta com'è oggi. Quante pedane sono nate oggi a fine produzione e, per chi segue la
+ * produzione dal gestionale (ruolo laboratorio, `pallet.printed`), il tasto «Stampa i fogli pedana (N)» → stampa del
+ * browser (A4 in due metà A5 con codice a barre) → «I fogli sono usciti bene?» Sì / No → «Dopo: attacca i fogli alle
+ * pedane», con «Stampa di nuovo» (COPIA). Non sta sull'iPad della Linea: lì gli operatori usano solo Avvia, CHIUDI e
+ * «Ultima etichetta» (Teo, 17/12). La coda in Magazzino resta come riserva. Logica in lib/pallets-linea.ts.
+ * Prove: tests/pallets-birth.test.ts, tests/pallets-linea.test.ts, tests/ui/produzione-fogli.mjs.
  */
-export function PedaneNate({ state, today }: { state: State; today: string }) {
+export function PedaneNate({ state, today, canPrint = false, disabled = false, trial = false, onAction }: { state: State; today: string; canPrint?: boolean; disabled?: boolean; trial?: boolean; onAction?: (action: Action, message: string) => Promise<boolean> }) {
+  const [flow, setFlow] = useState(LINEA_START);
+  const [job, setJob] = useState<FoglioJob | null>(null);
+  const done = useCallback(() => setJob(null), []);
   if (!palletsOn(state)) return null;
-  return <div className="notice pedane-nate" role="status">
+  const sheets = lineaSheets(state, today);
+  const view = canPrint && onAction ? lineaView(sheets, flow) : { kind: 'nulla' as const };
+  const off = disabled || Boolean(job);
+  function print(codes: string[]) {
+    setFlow(f => lineaPrint(f, state, codes));
+    setJob({ kind: 'sheets', codes, at: new Date().toISOString(), trial });
+  }
+  async function yes() {
+    const saved = await onAction!({ type: 'pallet.printed', codes: flow.codes, keys: flow.keys } as unknown as Action, LINEA.saved(flow.codes.length));
+    setFlow(f => lineaAnswer(f, true, saved));
+  }
+  return <div className="notice pedane-nate">
     <div>
-      <p>{PEDANE.bornToday(bornOn(state, today))}</p>
-      <p className="pedane-nate-next">{PEDANE.nextText(PEDANE.attachSheets)}</p>
+      <p role="status">{PEDANE.bornToday(bornOn(state, today))}</p>
+      {view.kind === 'stampa' && <>
+        {view.no && <p className="pedane-nate-warn" role="status">{LINEA.stillToPrint}</p>}
+        <div className="page-actions"><button className="button primary" type="button" disabled={off} onClick={() => print(sheets!.codes)}><Printer size={17}/>{LINEA.printSheets(view.n)}</button></div>
+        <p className="form-help">{LINEA.help}</p>
+      </>}
+      {view.kind === 'domanda' && <div className="pedane-nate-ask" role="status">
+        <b>{LINEA.sheetsOk}</b>
+        <div className="page-actions"><button className="button primary" type="button" disabled={off} onClick={() => void yes()}><Check size={17}/>{LINEA.yes}</button><button className="button secondary" type="button" disabled={off} onClick={() => setFlow(f => lineaAnswer(f, false))}>{LINEA.no}</button></div>
+      </div>}
+      {(view.kind === 'fatto' || view.kind === 'nulla') && <p className="pedane-nate-next" role="status">{LINEA.next}</p>}
+      {view.kind === 'fatto' && <div className="page-actions"><button className="button secondary small" type="button" disabled={off} onClick={() => print(flow.last)}><RefreshCw size={15}/>{LINEA.reprint}</button></div>}
     </div>
+    <PedaneFoglioPrint state={state} job={job} onDone={done}/>
   </div>;
 }

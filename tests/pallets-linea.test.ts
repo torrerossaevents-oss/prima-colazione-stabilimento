@@ -1,11 +1,15 @@
 /**
- * Pedane P3b (17/12/2026): Foglio pedana stampato dal reparto, dalla pagina della linea (lib/pallets-linea.ts).
+ * Pedane P3b (17/12/2026): Foglio pedana stampato da chi segue la produzione, dalla pagina «Produzione» del gestionale
+ * (lib/pallets-linea.ts, components/pedane-magazzino.tsx `PedaneNate`); mai dall'iPad della Linea (Teo, 17/12).
  * Tabella dei casi (almeno 12): interruttore spento, 0 pedane nate, una chiusura, lavorazione corretta dopo, ristampa
  * (COPIA), due lavorazioni chiuse di fila, stampa annullata → «No», Sì non salvato, AGGIORNATO, pedana di ieri, pedana
  * nata da PEDANA NUOVA, pedana già stampata in ufficio. In più: permesso del laboratorio, parole vietate, prova a caso
- * a seme fisso su 300 sequenze. Solo dati di prova.
+ * a seme fisso su 300 sequenze; la pagina della Linea non carica niente dei fogli. Solo dati di prova.
  */
 import test from 'node:test';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { applyAction, initialState, type Action, type Context, type State } from '../lib/domain.ts';
 import { LINEA_START, lineaAnswer, lineaPrint, lineaSheets, lineaView, type LineaFlow, type LineaView } from '../lib/pallets-linea.ts';
@@ -34,7 +38,7 @@ function produce(s: State, cartons: number, now = NOW): State {
 }
 const lastSession = (s: State) => s.sessions[s.sessions.length - 1];
 const adjust = (s: State, delta: number) => act(s, { type: 'production.adjust', sessionId: lastSession(s).id, delta, reason: 'Conta PROVA', responsible: 'Resp PROVA' }, '2026-12-15T10:05:00.000Z');
-/** Il gesto del reparto: tasto, stampa del browser, risposta. Il Sì va al server con l'impronta presa alla stampa. */
+/** Il gesto di chi segue la produzione: tasto, stampa del browser, risposta. Il Sì va al server con l'impronta presa alla stampa. */
 function press(s: State, flow: LineaFlow, codes: string[]): LineaFlow { return lineaPrint(flow, s, codes); }
 function answer(s: State, flow: LineaFlow, ok: boolean): { s: State; flow: LineaFlow } {
   if (!ok) return { s, flow: lineaAnswer(flow, false) };
@@ -116,12 +120,12 @@ const CASI: Caso[] = [
     assert.equal(sheetData(t, t.pallets![0].c)!.mark, 'AGGIORNATO');
     return { got: view(t, LINEA_START) };
   } },
-  { caso: '14 pedane nate ieri e non stampate: non sulla linea (restano alla coda dell’ufficio)', want: { kind: 'nulla' }, run: () => {
+  { caso: '14 pedane nate ieri e non stampate: non nel tasto di Produzione (restano alla coda dell’ufficio)', want: { kind: 'nulla' }, run: () => {
     const s = produce(base(), 130, '2026-12-14T09:00:00.000Z');
     assert.equal(sheetQueue(s).codes.length, 3);
     return { got: view(s, LINEA_START) };
   } },
-  { caso: '15 fogli già stampati in ufficio (riserva): niente sulla linea', want: { kind: 'nulla' }, run: () => {
+  { caso: '15 fogli già stampati in ufficio (riserva): niente nel tasto di Produzione', want: { kind: 'nulla' }, run: () => {
     const s0 = produce(base(), 130);
     const codes = sheetQueue(s0).codes;
     return { got: view(act(s0, { type: 'pallet.printed', codes, keys: printedKeys(s0, codes) } as unknown as Action), LINEA_START) };
@@ -140,13 +144,13 @@ for (const c of CASI) test(`P3b caso ${c.caso}`, () => { assert.deepEqual(c.run(
 
 test('P3b: almeno 12 casi nella tabella', () => { assert.ok(CASI.length >= 12); });
 
-test('P3b: il laboratorio (ruolo della linea) segna i fogli stampati; il blocchetto resta dell’amministrazione', () => {
+test('P3b: il laboratorio (chi segue la produzione) segna i fogli stampati; il blocchetto resta dell’amministrazione', () => {
   assert.equal(canRecord('laboratorio', 'pallet.printed'), true);
   assert.equal(canRecord('laboratorio', 'pallet.blank'), false);
   assert.equal(canRecord('laboratorio', 'pallet.config'), false);
 });
 
-test('P3b: parole della linea, nessuna parola vietata', () => {
+test('P3b: parole del tasto in Produzione, nessuna parola vietata', () => {
   assert.equal(LINEA.printSheets(3), 'Stampa i fogli pedana (3)');
   assert.equal(LINEA.sheetsOk, 'I fogli sono usciti bene?');
   assert.equal(LINEA.next, 'Dopo: attacca i fogli alle pedane');
@@ -183,4 +187,26 @@ test('P3b: prova a caso su 300 sequenze (seme 20261217): chiusure, stampe, Sì, 
     }
   }
   assert.ok(seen.stampa > 100 && seen.si > 40 && seen.no > 30, JSON.stringify(seen));
+});
+
+/**
+ * Teo, 17/12: sull'iPad della Linea gli operatori usano solo Avvia, CHIUDI e «Ultima etichetta». Si seguono gli import
+ * della pagina /linea (app/linea/page.tsx): nessun file dei Fogli pedana e nessuna scritta «fogli pedana» nei componenti.
+ * La prova a video è in tests/ui/produzione-fogli.mjs (interruttore acceso, fogli da stampare, /linea senza «fogli pedana»).
+ */
+test('P3b: la pagina della Linea non carica il tasto dei fogli pedana', () => {
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+  const seen = new Set<string>(); const todo = [join(root, 'app', 'linea', 'page.tsx')];
+  while (todo.length) {
+    const file = todo.pop()!; if (seen.has(file)) continue; seen.add(file);
+    for (const m of readFileSync(file, 'utf8').matchAll(/from\s+['"](\.{1,2}\/[^'"]+)['"]/g)) {
+      const bare = resolve(dirname(file), m[1]).replace(/\.(ts|tsx)$/, '');
+      const hit = ['.tsx', '.ts', '/index.tsx', '/index.ts'].map(e => bare + e).find(existsSync);
+      if (hit) todo.push(hit);
+    }
+  }
+  const rel = [...seen].map(f => f.slice(root.length + 1).replace(/\\/g, '/'));
+  assert.ok(rel.includes('components/line-app.tsx'), rel.join(', '));
+  for (const f of ['lib/pallets-linea.ts', 'components/pedane-foglio.tsx', 'components/pedane-magazzino.tsx', 'components/linea-fogli.tsx']) assert.ok(!rel.includes(f), `la Linea carica ${f}`);
+  for (const f of rel.filter(x => x.startsWith('components/'))) assert.doesNotMatch(readFileSync(join(root, f), 'utf8'), /fogli pedana/i, f);
 });

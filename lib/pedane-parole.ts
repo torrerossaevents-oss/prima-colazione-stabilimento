@@ -142,7 +142,7 @@ export const PEDANE = {
   printAll: 'Stampa tutti',
   sheetsOk: 'I fogli sono usciti bene?',
   bringSheets: 'Porta i fogli in reparto',
-  // P3b (17/12/2026): i Fogli pedana li stampa chi sta alla produzione, dalla pagina della linea.
+  // P3b (17/12/2026): i Fogli pedana li stampa chi segue la produzione, dalla pagina Produzione del gestionale.
   attachSheets: 'attacca i fogli alle pedane',
   printBlock: 'Stampa il blocchetto',
   printForFloor: 'Stampa per il reparto',
@@ -321,9 +321,10 @@ export const FOGLI = {
 } as const;
 
 /**
- * Fogli pedana dalla pagina della linea (P3b, 17/12/2026; Teo, 15/12 ore 14:55): un tasto grande dopo la chiusura, la
- * stampa del browser sulla stampante del reparto, la domanda, poi «Dopo: attacca i fogli alle pedane». Stesse regole di
- * PEDANE; controllate con le altre da tutteLeScritte() (tests/pallets-linea.test.ts).
+ * Fogli pedana dalla pagina «Produzione» del gestionale (P3b, 17/12/2026; Teo, 15/12 ore 14:55): chi segue la
+ * produzione preme «Stampa i fogli pedana (N)», la stampa del browser va alla stampante del reparto, la domanda, poi
+ * «Dopo: attacca i fogli alle pedane». Non sull'iPad della Linea (Teo, 17/12). Stesse regole di PEDANE; controllate con
+ * le altre da tutteLeScritte() (tests/pallets-linea.test.ts).
  */
 export const LINEA = {
   title: PEDANE.palletSheets,
