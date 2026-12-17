@@ -7,8 +7,10 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { startupLookbehind } from '../scripts/check-startup-lookbehind.mjs';
 import { comboStartIndex, foldSearchText, itemHitText, lotAfterPick, pickOfHit, searchItems, type ItemPick } from '../lib/item-search.ts';
 
 const P = (id: string, code: string, name: string, ean?: string) => ({ id, code, name, ...(ean ? { ean } : {}) });
@@ -88,17 +90,38 @@ test('nessun lookbehind nel codice della pagina (Safari dell’iPad prima della 
   assert.deepEqual(staticReader, []);
 });
 
-test('pacchetto costruito: nessun lookbehind nei file che partono con la pagina (se la build c’è)', t => {
-  const manifestPath = 'dist/client/.vite/manifest.json';
-  if (!existsSync(manifestPath)) { t.skip('nessuna build in dist/: lancia npm run build'); return; }
-  const m = JSON.parse(readFileSync(manifestPath, 'utf8')) as Record<string, { file: string; src?: string; isEntry?: boolean; imports?: string[] }>;
-  // Partono con la pagina: l'ingresso, le pagine (components/*-app.tsx) e quello che importano in modo statico.
-  const todo = Object.keys(m).filter(k => m[k].isEntry || /^components\/[^/]+-app\.tsx$/.test(m[k].src ?? ''));
-  const seen = new Set<string>();
-  while (todo.length) { const k = todo.pop()!; if (seen.has(k) || !m[k]) continue; seen.add(k); todo.push(...(m[k].imports ?? [])); }
-  assert.ok(seen.size > 1, 'manifest senza pagine');
-  const bad = [...seen].filter(k => LOOKBEHIND.test(readFileSync(join('dist/client', m[k].file), 'utf8'))).map(k => m[k].file);
-  assert.deepEqual(bad, []);
+/** Manifest finto per il controllo del pacchetto (scripts/check-startup-lookbehind.mjs). */
+function fakeBuild(files: Record<string, string>, manifest: Record<string, unknown>): string {
+  const dir = mkdtempSync(join(tmpdir(), 'pc-build-'));
+  mkdirSync(join(dir, '.vite'), { recursive: true });
+  writeFileSync(join(dir, '.vite/manifest.json'), JSON.stringify(manifest));
+  for (const [name, text] of Object.entries(files)) { mkdirSync(dirname(join(dir, name)), { recursive: true }); writeFileSync(join(dir, name), text); }
+  return dir;
+}
+
+test('pacchetto costruito: il controllo del lookbehind è un passo di npm run build e trova i file che partono con la pagina', () => {
+  // Tabella entrata → uscita sul manifest finto. Non cambiano: il file caricato solo con import() dinamico e i file senza lookbehind.
+  const dir = fakeBuild({
+    'assets/main.js': 'x', 'assets/carichi.js': 'y', 'assets/comune.js': '/(?<=a)b/', 'assets/lettore.js': '/(?<!a)b/', 'assets/pulito.js': 'z',
+  }, {
+    'main.tsx': { file: 'assets/main.js', isEntry: true, imports: ['_comune'], dynamicImports: ['lib/label-reader.ts'] },
+    'components/carichi-app.tsx': { file: 'assets/carichi.js', src: 'components/carichi-app.tsx', imports: ['_pulito'] },
+    '_comune': { file: 'assets/comune.js' },
+    '_pulito': { file: 'assets/pulito.js' },
+    'lib/label-reader.ts': { file: 'assets/lettore.js', src: 'lib/label-reader.ts', isDynamicEntry: true },
+  });
+  try {
+    assert.deepEqual(startupLookbehind(dir), ['assets/comune.js'], 'il lookbehind statico va trovato, quello dinamico no');
+    writeFileSync(join(dir, 'assets/comune.js'), '/(a)b/');
+    assert.deepEqual(startupLookbehind(dir), [], 'pacchetto pulito: niente da segnalare');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+  // Senza manifest o senza pagine il controllo non passa in silenzio: ferma la build.
+  const empty = mkdtempSync(join(tmpdir(), 'pc-build-'));
+  try { assert.throws(() => startupLookbehind(empty), /manifest/); } finally { rmSync(empty, { recursive: true, force: true }); }
+  const noPages = fakeBuild({ 'assets/main.js': 'x' }, { 'main.tsx': { file: 'assets/main.js', isEntry: true } });
+  try { assert.throws(() => startupLookbehind(noPages), /senza pagine/); } finally { rmSync(noPages, { recursive: true, force: true }); }
+  // npm run build (e la pubblicazione, che usa lo stesso script) lancia il controllo dopo la compilazione.
+  assert.match(readFileSync('scripts/run-framework.mjs', 'utf8'), /process\.exit\(checkStartupBundle\(\) \? 0 : 1\)/);
 });
 
 test('Invio a lista aperta: con un articolo scelto la voce evidenziata è quell’articolo, non «Tutti gli articoli»', () => {
@@ -126,4 +149,30 @@ test('campo Lotto dopo una scelta nel campo «Articolo»: tabella', () => {
     ['261204', '261204', { productId: 'p2' }, { lot: '261204', fromPick: '261204' }, 'scelta di un articolo senza lotto: il lotto resta'],
   ];
   for (const [lot, fromPick, pick, want, why] of table) assert.deepEqual(lotAfterPick(lot, fromPick, pick), want, why);
+});
+
+test('lotto della produzione che non è più fra i lotti in giacenza (spedito tutto, in archivio): tabella entrata → cosa sceglie Invio', () => {
+  // Il lotto 261130 è un giorno vero ma non è fra i lotti caricati nella pagina (i lotti vuoti vanno in archivio).
+  const table: [string, ItemPick | undefined, string][] = [
+    // Cambiano: un testo con la forma del lotto (AAMMGG, data vera) riempie il campo Lotto, cercando in tutti gli articoli.
+    ['261130', { productId: '', lotCode: '261130' }, 'lotto spedito tutto: va nel campo Lotto'],
+    ['L 261130', { productId: '', lotCode: '261130' }, 'con la «L» davanti'],
+    [' l261130 ', { productId: '', lotCode: '261130' }, 'minuscola e spazi della pistola'],
+    // Non cambiano.
+    ['261199', undefined, 'non è una data vera: nessuna voce, come prima'],
+    ['261130x', undefined, 'non è solo un lotto: come prima'],
+    ['26113', undefined, 'inizio di lotto: come prima'],
+    ['261204', { productId: '', lotCode: '261204' }, 'lotto in giacenza: la voce di prima, con il conteggio'],
+    ['261299', { productId: 'p6' }, 'codice articolo uguale a un lotto: vince l’articolo'],
+    ['00123', { productId: 'p1' }, 'codice articolo esatto'],
+  ];
+  for (const [q, want, why] of table) assert.deepEqual(enter(q), want, `«${q}»: ${why}`);
+  const r = searchItems({ products, lots }, '261130');
+  assert.deepEqual(r.hits.map(h => h.key), ['L:261130']);
+  assert.equal(itemHitText(r.hits[0]), 'L 261130 · cerca in tutti gli articoli, anche nell’archivio');
+  // Un codice articolo che è anche una data: Invio sceglie ancora l'articolo, la voce del lotto viene sotto.
+  const dated = [...products, P('p7', '261201', 'Torta PROVA con codice come una data')];
+  assert.deepEqual(searchItems({ products: dated, lots }, '261201').hits.map(h => h.key), ['p:p7', 'L:261201']);
+  // Campo solo articoli (senza lotti): nessuna voce di lotto, come prima.
+  assert.deepEqual(searchItems({ products }, '261130').hits, []);
 });
