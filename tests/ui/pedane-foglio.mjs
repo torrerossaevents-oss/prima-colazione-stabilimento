@@ -13,7 +13,8 @@ const { chromium } = require('playwright');
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import sharp from 'sharp';
-import { BarcodeFormat, BinaryBitmap, Code128Reader, DecodeHintType, HybridBinarizer, RGBLuminanceSource } from '@zxing/library';
+import zxing from '@zxing/library'; // modulo CommonJS: con Node 22 si importa intero
+const { BarcodeFormat, BinaryBitmap, Code128Reader, DecodeHintType, HybridBinarizer, RGBLuminanceSource } = zxing;
 import { FOGLI, parolaVietata } from '../../lib/pedane-parole.ts';
 import { lotKey } from '../../lib/pallets-sheets.ts';
 

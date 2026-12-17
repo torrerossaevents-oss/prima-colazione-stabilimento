@@ -7,7 +7,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import sharp from 'sharp';
-import { BarcodeFormat, BinaryBitmap, Code128Reader, DecodeHintType, HybridBinarizer, RGBLuminanceSource } from '@zxing/library';
+// @zxing/library è un modulo CommonJS: Node 22 non ne vede le esportazioni con nome, quindi si importa intero.
+import zxing from '@zxing/library';
+const { BarcodeFormat, BinaryBitmap, Code128Reader, DecodeHintType, HybridBinarizer, RGBLuminanceSource } = zxing;
 import { CODE128_QUIET, code128Check, code128Modules, code128Svg, code128WidthMm, CODE128_MODULE_MM } from '../lib/barcode128.ts';
 import { sheetCodeOf } from '../lib/domain.ts';
 
