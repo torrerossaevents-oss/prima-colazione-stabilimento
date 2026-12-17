@@ -185,6 +185,35 @@ test('rimedio caso 30: dopo «Non so», ricontata con meno cartoni → toglie da
   assert.deepEqual(palletIssues(s, TODAY).map(i => i.text), ['261201: 2 cartoni senza pedana']);
 });
 
+// «Non so» con cartoni in meno su una mista (collaudo P5, segno «N cartoni in meno: lotto da controllare»): anche questo
+// segno si toglie ricontando con il conto certo (lib/pallets-move.ts, applyFix, DONT_KNOW_LESS_TAIL).
+test('rimedio «Non so» in meno sulla mista: «Non è così» con il lotto → il segno sparisce, i cartoni vanno «senza pedana»', () => {
+  const s = cella([P(A, [[L1, 30], [L2, 24]], 'c', 'LA03')]);
+  ok(applyFix(s, { type: 'pallet.fix', code: A, n: 50, unknown: true } as FixAction, NOW));
+  const p = () => s.pallets!.find(x => x.c === A)!;
+  assert.equal(p().why, '4 cartoni in meno: lotto da controllare');
+  assert.deepEqual(p().r, [[L1, 30], [L2, 24]], 'con «Non so» nessun lotto indovinato');
+  assert.ok(palletIssues(s, TODAY).some(i => i.code === A), 'la pedana è in Pedane da sistemare');
+  ok(applyFix(s, { type: 'pallet.fix', code: A, n: 50, lot: L2 } as FixAction, NOW));
+  assert.equal(p().why, undefined); assert.equal(p().ok, undefined);
+  assert.deepEqual(p().r, [[L1, 30], [L2, 20]]);
+  assert.ok(!palletIssues(s, TODAY).some(i => i.code === A), 'la pedana non è più da sistemare');
+  assert.ok(palletIssues(s, TODAY).some(i => /4 cartoni senza pedana/.test(i.text)), 'i 4 cartoni tolti sono «senza pedana»');
+});
+
+test('rimedio «Non so» in meno sulla mista: ricontata con il numero già scritto → il segno sparisce, righe uguali', () => {
+  const s = cella([P(A, [[L1, 30], [L2, 24]], 'c', 'LA03')]);
+  ok(applyFix(s, { type: 'pallet.fix', code: A, n: 50, unknown: true } as FixAction, NOW));
+  ok(applyFix(s, { type: 'pallet.fix', code: A, n: 54 } as FixAction, NOW));
+  const p = s.pallets!.find(x => x.c === A)!;
+  assert.equal(p.why, undefined); assert.equal(p.ok, undefined);
+  assert.deepEqual(p.r, [[L1, 30], [L2, 24]]);
+  assert.deepEqual(kinds(s), []);
+  // Un nuovo «Non so» lo rimette; un altro «Non so» con lo stesso numero non cambia niente.
+  ok(applyFix(s, { type: 'pallet.fix', code: A, n: 51, unknown: true } as FixAction, NOW));
+  assert.equal(s.pallets!.find(x => x.c === A)!.why, '3 cartoni in meno: lotto da controllare');
+});
+
 // Collaudo P7, difetto 1: Metti al posto (applyPlace) toglie il segno «da cercare», come dice il «Dopo:»
 // («leggila, poi leggi il posto»); così la pedana torna anche nelle proposte di carico (pallets-load.ts, proposta).
 test('rimedio da cercare: ritrovata e messa al posto → sparisce', () => {

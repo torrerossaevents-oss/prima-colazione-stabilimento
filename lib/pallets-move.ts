@@ -262,6 +262,7 @@ export function applyMove(state: State, action: MoveAction, now: string): Done {
  * «Non so» (`unknown`): le righe restano quelle e la pedana resta da controllare in Pedane da sistemare (caso 30).
  * Dopo un «Non so», un «Non è così» con il conto certo (in meno, in più con il lotto, o uguale a quello scritto) toglie il
  * segno: la pedana è stata ricontata (collaudo P7, difetto 2; prove in tests/pallets-issues.test.ts, «rimedio caso 30»).
+ * Vale anche per il «Non so» con cartoni in meno su una mista (prove «rimedio «Non so» in meno sulla mista»).
  * Mai Lot.quantity.
  */
 export function applyFix(state: State, action: FixAction, now: string): Done {
