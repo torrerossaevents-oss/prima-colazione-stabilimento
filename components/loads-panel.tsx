@@ -202,7 +202,7 @@ function LoadsDay({ state, today, day, can, isAdmin, disabled, busy, trial, vers
         <div><span>Mezzi</span><b>{n(t.vehicles)}</b><small>in uscita</small></div>
         <div><span>Clienti</span><b>{n(t.customers)}</b>{t.unassigned > 0 && <small>{n(t.unassigned)} da assegnare</small>}</div>
         <div><span>Pedane</span><b>{n(t.pallets)}</b>{t.pallets > 0 && <small>{plural(t.fullPallets, 'intera', 'intere')} · {plural(t.otherPallets, 'altra', 'altre')}</small>}</div>
-        <div><span>Cartoni</span><b>{n(t.cartons)}</b>{t.toProduce > 0 && <small>di cui {n(t.toProduce)} da produrre</small>}</div>
+        <div><span>Cartoni</span><b>{n(t.cartons)}</b>{t.toProduce > 0 && <small>{n(t.toProduce)} ancora da produrre</small>}</div>
         <div><span>EPAL da ritirare</span><b>{n(t.epalToCollect)}</b>{t.epalCustomers > 0 && <small>da {plural(t.epalCustomers, 'cliente', 'clienti')}</small>}</div>
       </div>
     </section>
@@ -293,7 +293,7 @@ function Truck({ load, today, ctx }: { load: VehicleLoad; today: string; ctx: St
         {c.over.length > 0 && <div className="truck-over" aria-hidden="true">{c.over.map((o, i) => <span key={i} className="truck-slot over" title={o.customer}>{o.stop}</span>)}</div>}
       </div>
       {moved.length > 0 && <p className="truck-nogo" role="alert" data-testid="camion-piano-cambiato">{TRUCK_TEXT.movedAfterLoad(moved)}</p>}
-      <p className="truck-count">{n(c.used)} di {plural(c.total, 'posto', 'posti')}{c.outText ? ` · ${c.outText}` : ''}{reads.size ? ` · ${TRUCK_TEXT.sides}` : ''}</p>
+      <p className="truck-count">{n(c.used)} {c.used === 1 ? 'pedana' : 'pedane'} su {n(c.total)}{c.outText ? ` · ${c.outText}` : ''}{reads.size ? ` · ${TRUCK_TEXT.sides}` : ''}</p>
     </header>
     {/* P10b: un solo tasto per il reparto (Fogli di carico in ordine di carico + Foglio del camion, anche a interruttore
         spento); accanto il «Dopo:». P11: a interruttore acceso, dopo il «Dopo:», il tasto «Segui il carico» apre Magazzino dal vivo (passo 5b). */}

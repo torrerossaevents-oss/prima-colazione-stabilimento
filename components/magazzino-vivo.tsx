@@ -132,6 +132,11 @@ export default function MagazzinoVivo({ state, today, version, onReload, onOpenO
     {items.length > 0 && <button type="button" className="button secondary small" onClick={onMagazzino}>{VIVO.toMagazzino}</button>}
   </section>;
 
+  const openStops = new Set(live.fermi.map(f => (f as LiveRead).id));
+  const readCard = (r: LiveRead) => <div key={r.id} className="vivo-read-m" data-esito={r.esito}>
+    <div>{time(r.at, true)} · {codeText(r.code)}{r.l ? ` → ${r.l}` : ''}{r.n ? ` · ${PEDANE.cartons(r.n)}` : ''}</div>
+    <div><span className="vivo-tag" data-esito={r.esito}>{outcome[r.esito]}</span>{r.esito === 'fermo' && !openStops.has(r.id) ? ` ${VIVO.solved}` : ''}{r.why ? ` ${r.why}` : ''}{(r.fatto ?? []).map(f => ` · ${VIVO.done(f.text)}`).join('')}</div>
+  </div>;
   return <div className="vivo" data-testid="magazzino-vivo">
     <section className={live.fermi.length ? 'vivo-fermo' : ''} data-testid="vivo-fermi" role={live.fermi.length ? 'alert' : undefined}>
       <h2>{PEDANE.stopNow} ({live.fermi.length})</h2>
@@ -162,11 +167,16 @@ export default function MagazzinoVivo({ state, today, version, onReload, onOpenO
         <tbody>{live.letture.map(r => { const lr = r as LiveRead; return [
           <tr key={lr.id} data-esito={r.esito} data-code={r.code}>
             <td>{time(r.at, true)}</td><td>{lr.chi ?? ''}</td><td>{codeText(r.code)}</td><td>{r.l ?? ''}</td><td>{readLot(state, r)}</td><td>{r.n ?? ''}</td>
-            <td><span className="vivo-tag" data-esito={r.esito}>{outcome[r.esito]}</span>{r.why ? ` ${r.why}` : ''}</td>
+            <td><span className="vivo-tag" data-esito={r.esito}>{outcome[r.esito]}</span>{r.esito === 'fermo' && !openStops.has(lr.id) ? ` ${VIVO.solved}` : ''}{r.why ? ` ${r.why}` : ''}</td>
           </tr>,
           ...(lr.fatto ?? []).map(f => <tr key={f.id} className="vivo-done" data-esito={r.esito}><td/><td colSpan={6}>{VIVO.done(f.text)}</td></tr>),
         ]; })}</tbody>
       </table>}
+      {/* Telefono (sotto 640 px): una scheda per lettura su due righe, fondo colorato su tutta la riga, le giuste insieme e chiuse. */}
+      {live.letture.length > 0 && <div className="vivo-reads-m" data-testid="vivo-letture-telefono">
+        {live.letture.filter(r => r.esito !== 'ok').map(r => readCard(r as LiveRead))}
+        {live.letture.some(r => r.esito === 'ok') && <details><summary>{VIVO.okGroup(live.letture.filter(r => r.esito === 'ok').length)}</summary>{live.letture.filter(r => r.esito === 'ok').map(r => readCard(r as LiveRead))}</details>}
+      </div>}
     </section>
 
     <section data-testid="vivo-posti">

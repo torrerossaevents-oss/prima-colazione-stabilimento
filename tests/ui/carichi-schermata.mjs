@@ -127,7 +127,7 @@ assert.match(totals, /Mezzi\s*1\s*in uscita[\s\S]*Clienti\s*5\s*1 da assegnare[\
 const t1 = truck('Furgone PROVA 1');
 assert.deepEqual(await t1.locator('.stop-name').allInnerTexts(), ['Market Bianchi PROVA', 'Bar Rossi PROVA', 'Forno Verdi PROVA']);
 assert.deepEqual(await t1.locator('.truck-slot').evaluateAll(x => x.map(e => e.textContent)), ['3', '3', '2', '1', '1', '1', '', ''], 'dalla cabina: prima l’ultima consegna');
-assert.match(await t1.locator('.truck-count').innerText(), /^6 di 8 posti$/);
+assert.match(await t1.locator('.truck-count').innerText(), /^6 pedane su 8$/);
 const bar = t1.locator('.stop', { hasText: 'Bar Rossi PROVA' });
 assert.match(await bar.innerText(), /Pronto[\s\S]*Pronto · da passare a TeamSystem/);
 assert.deepEqual(await bar.locator('.button.primary').allInnerTexts(), ['Apri la scheda TeamSystem'], 'amministrazione: apre la scheda TeamSystem');
@@ -386,7 +386,7 @@ const full = truck('Furgone PROVA 1');
 await full.locator('.truck-over').waitFor();
 assert.equal(await full.locator('.truck-over .truck-slot.over').count(), 2, '10 pedane su 8 posti: 2 fuori');
 assert.equal(await full.locator('.truck-slot.over').first().evaluate(e => getComputedStyle(e).borderTopColor), 'rgb(214, 59, 59)', 'bordo rosso');
-assert.match(await full.locator('.truck-count').innerText(), /^10 di 8 posti · 2 pedane non entrano: fermata 1$/);
+assert.match(await full.locator('.truck-count').innerText(), /^10 pedane su 8 · 2 pedane non entrano: fermata 1$/);
 assert.match(await full.locator('.stop', { hasText: 'Market Bianchi PROVA' }).innerText(), /Troppo pieno: 2 pedane fuori/);
 await shot('carichi-troppo-pieno-1440');
 const moving = full.locator('.stop', { hasText: 'Bar Rossi PROVA' });

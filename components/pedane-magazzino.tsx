@@ -4,6 +4,7 @@
  * acceso: spento, Magazzino resta com'è oggi. Conta le pedane per stato e dice quanti Fogli pedana sono da stampare e
  * quante pedane sono da sistemare (le liste e i tasti li aggiungono P3 e P7). Ogni scritta viene da lib/pedane-parole.ts.
  */
+import { useEffect, useState, type ReactNode } from 'react';
 import { palletsOn } from '../lib/pallets';
 import { PEDANE } from '../lib/pedane-parole';
 import { sheetQueue } from '../lib/pallets-sheets';
@@ -13,21 +14,33 @@ import PedaneSistemare from './pedane-sistemare';
 import { bornOn } from '../lib/pallets-birth';
 import type { State } from '../lib/domain';
 
-export default function PedaneMagazzino({ state, today }: { state: State; today: string }) {
-  if (!palletsOn(state)) return null;
+/**
+ * Correzione 1, D12: in Magazzino una sola riga di riepilogo con i conteggi e «Apri pedane»; sotto, chiusi, Pedane da
+ * sistemare, miste, riepilogo di fine turno e la coda dei Fogli pedana (riserva di P3b, `children`). Con un FERMO o con il
+ * blocchetto PEDANA NUOVA quasi finito il riquadro si apre da solo: negli altri giorni il catalogo di sempre resta in alto.
+ */
+export default function PedaneMagazzino({ state, today, children, onAction, disabled }: { state: State; today: string; children?: ReactNode; onAction?: Parameters<typeof PedaneSistemare>[0]['onAction']; disabled?: boolean }) {
+  const on = palletsOn(state);
+  const issues = on ? palletIssues(state, today) : [];
+  const urgent = issues.some(i => i.kind === 'fermo' || i.kind === 'blocchetto');
+  // Aperto da chi lo apre (o da un FERMO): un salvataggio che toglie l'urgenza non lo richiude sotto le mani.
+  const [opened, setOpened] = useState(urgent);
+  useEffect(() => { if (urgent) setOpened(true); }, [urgent]);
+  if (!on) return null;
   const pallets = state.pallets ?? [];
   const by = (s: string) => pallets.filter(p => p.s === s).length;
   const toPrint = sheetQueue(state).codes.length;
-  const { toFix: fixList, mixed } = splitIssues(palletIssues(state, today));
+  const { toFix: fixList, mixed } = splitIssues(issues);
   const toFix = fixList.length;
   const facts: [string, number][] = [[PEDANE.inCell, by('c')], [PEDANE.noPlace, by('n')], [PEDANE.outgoing, by('k')]];
-  return <><section className="panel pedane-magazzino" style={{ margin: '0 0 16px' }} aria-labelledby="pedane-magazzino-title">
-    <div className="panel-head"><h2 id="pedane-magazzino-title">{PEDANE.palletsTitle}</h2></div>
-    <div className="panel-body">
-      <dl className="station-facts">{facts.map(([label, n]) => <div key={label}><dt>{label}</dt><dd>{PEDANE.count(n)}</dd></div>)}</dl>
-      <p className="form-help">{PEDANE.sheetsToPrint(toPrint)} · {PEDANE.toFix}: {toFix} · {PEDANE.mixedToSplit}: {mixed.length}</p>
-    </div>
-  </section><PedaneSistemare state={state} today={today}/></>;
+  return <details className="panel pedane-dettagli" style={{ margin: '0 0 16px' }} open={opened} onToggle={e => setOpened(e.currentTarget.open)} data-testid="pedane-magazzino">
+    <summary className="panel-head pedane-magazzino" style={{ cursor: 'pointer', listStyle: 'none', display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', minHeight: 48 }}>
+      <h2 id="pedane-magazzino-title" style={{ margin: 0 }}>{PEDANE.palletsTitle}</h2>
+      <span className="form-help" style={{ color: '#000', margin: 0 }}>{facts.map(([label, n]) => `${label} ${n}`).join(' · ')} · {PEDANE.sheetsToPrint(toPrint)} · {PEDANE.toFix}: {toFix} · {PEDANE.mixedToSplit}: {mixed.length}</span>
+      <span className="button secondary small" style={{ marginLeft: 'auto' }}>{PEDANE.openPallets}</span>
+    </summary>
+    <div className="panel-body"><PedaneSistemare state={state} today={today} onAction={onAction} disabled={disabled}/>{children}</div>
+  </details>;
 }
 
 /**

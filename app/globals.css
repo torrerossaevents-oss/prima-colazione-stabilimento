@@ -2214,15 +2214,15 @@ fieldset.field > span { margin-bottom: 2px; }
 .truck-plate { font-size: 15px; font-variant-numeric: tabular-nums; letter-spacing: .02em; }
 .truck-box { display: flex; align-items: center; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
 .truck-end { font-size: 13px; }
-.truck-slots { display: grid; grid-auto-rows: 34px; gap: 4px; padding: 4px; border: 1px solid #5d7a92; border-radius: 4px; flex: 0 1 auto; min-width: 0; }
+.truck-slots { display: grid; grid-auto-rows: 44px; gap: 4px; padding: 4px; border: 1px solid #5d7a92; border-radius: 4px; flex: 0 1 auto; min-width: 0; }
 .truck-slot { display: grid; place-items: center; min-width: 0; height: 28px; border-radius: 3px; background: #fff; font-size: 15px; line-height: 1; font-variant-numeric: tabular-nums; }
 .truck-head .truck-slot { color: #000; }
 .truck-slot.free { background: transparent; border: 1px dashed #8aa5bd; }
 /* P10a: numero sul camion (camion n.) in alto a sinistra; la fermata al centro della parte bassa. */
 .truck-slot { position: relative; }
-.truck-slot[data-n]::before { content: attr(data-n); position: absolute; top: 2px; left: 3px; font-size: 11px; line-height: 1; }
-/* Il numero sul camion sta in alto (11 px), la fermata scende sotto: con i posti stretti (390 px) non si toccano. */
-.truck-slot[data-n] { height: 34px; padding-top: 12px; }
+/* Correzione 1, D15: il «camion n.» è il numero grande in alto al centro (17 px), la fermata piccola sotto. */
+.truck-slot[data-n]::before { content: attr(data-n); position: absolute; top: 3px; left: 0; right: 0; text-align: center; font-size: 17px; font-weight: 800; line-height: 1; }
+.truck-slot[data-n] { height: 44px; padding-top: 20px; font-size: 12px; }
 .truck-head .truck-slot.free { color: #fff; }
 .truck-over { display: flex; gap: 4px; flex-wrap: wrap; }
 .truck-slot.over { width: 42px; border: 2px solid var(--stop); }

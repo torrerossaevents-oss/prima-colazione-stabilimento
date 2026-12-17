@@ -6,7 +6,7 @@ import {checkPalletShape,normalizeReads,readDetail,touchRead,type CellPallet,typ
 import {applyPlace,type PlaceAction} from './pallets-places.ts';
 // PEDANE (P6, 15/12/2026): carico guidato (lib/pallets-load.ts); pallet.move con applyMove di P5.
 import {applyLoad,checkLoad,palletsBackToCell,palletsDispatched,type LoadAction} from './pallets-load.ts';
-import {applyMove,type MoveAction} from './pallets-move.ts';
+import {applyConfirm,applyFix,applyMove,applyOffice,applyUndo,type ConfirmAction,type FixAction,type MoveAction,type OfficeAction,type UndoAction} from './pallets-move.ts';
 import {PEDANE} from './pedane-parole.ts';
 import {birthSync} from './pallets-birth.ts';
 // PEDANE (P3, 15/12/2026): fogli stampati e blocchetto PEDANA NUOVA (lib/pallets-sheets.ts).
@@ -3856,9 +3856,26 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   if(done.read)state.audit.push({id:id(),at:now,action:'pallet.read',detail:readDetail(done.read),...(context.actor?{actor:context.actor}:{})});
   detail=done.detail;break;
  }
- case 'pallet.unload':case 'pallet.fix':case 'pallet.confirm':case 'pallet.undo':case 'pallet.close':case 'pallet.cancel':case 'pallet.revive':
+ // PEDANE (correzione 1, D1): i tocchi della Cella (OK, «Non è così», «Annulla l'ultima»), «tolta dal camion» e le
+ // azioni dell'ufficio (chiudi con motivo, annulla, riapri) arrivano al server (tests/pallets-casi.test.ts, casi 1, 4, 14, 15, 17, 30).
+ case 'pallet.fix':{
   if(state.palletCfg?.on!==true)fail(PEDANE.errOff);
-  fail(PEDANE.errNotYet);break;
+  const fixed=applyFix(state,action as unknown as FixAction,now);const done='error' in fixed?fail(fixed.error):fixed;
+  if(done.read)state.audit.push({id:id(),at:now,action:'pallet.read',detail:readDetail(done.read),...(context.actor?{actor:context.actor}:{})});
+  detail=done.detail;break;
+ }
+ case 'pallet.confirm':{
+  if(state.palletCfg?.on!==true)fail(PEDANE.errOff);
+  const done=applyConfirm(state,action as unknown as ConfirmAction);detail='error' in done?fail(done.error):done.detail;break;
+ }
+ case 'pallet.undo':{
+  if(state.palletCfg?.on!==true)fail(PEDANE.errOff);
+  const done=applyUndo(state,action as unknown as UndoAction,now);detail='error' in done?fail(done.error):done.detail;break;
+ }
+ case 'pallet.unload':case 'pallet.close':case 'pallet.cancel':case 'pallet.revive':{
+  if(state.palletCfg?.on!==true)fail(PEDANE.errOff);
+  const done=applyOffice(state,action as unknown as OfficeAction,now);detail='error' in done?fail(done.error):done.detail;break;
+ }
  default:fail('Operazione non riconosciuta.');
  }
  // PEDANE (P2, 15/12/2026): nascita automatica a fine produzione (lib/pallets-birth.ts); interruttore spento = niente.

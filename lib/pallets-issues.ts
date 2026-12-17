@@ -15,7 +15,7 @@ import type { State } from './domain.ts';
 import type { CellPallet } from './pallets.ts';
 import { PEDANE, FOGLI, shortCode } from './pedane-parole.ts';
 import { SPOSTA, blockedRows, lotLabel, toConfirm } from './pallets-move.ts';
-import { SEARCH_WHY } from './pallets-load.ts';
+import { orderCartons, SEARCH_WHY } from './pallets-load.ts';
 import { BLANK_WARN, sheetQueue } from './pallets-sheets.ts';
 import { bornOn } from './pallets-birth.ts';
 
@@ -33,6 +33,12 @@ export const SISTEMA = {
   mixedTitle: PEDANE.mixedToSplit,
   none: 'Nessuna pedana da sistemare.',
   noneMixed: 'Nessuna pedana mista da sciogliere.',
+  /** Correzione 1, D1: l'ufficio chiude una pedana da cercare con un motivo (pallet.close; caso 14). */
+  closeWhy: 'Motivo della chiusura',
+  closeButton: 'Chiudi la pedana',
+  closeSaved: (code: string) => `${shortCode(code)} chiusa`,
+  ok: 'Conferma',
+  okSaved: (code: string) => `${shortCode(code)} confermata`,
   mixedWarn: 'Pedane con articoli diversi: in cella si sciolgono appena c’è tempo. Il carico va avanti lo stesso.',
   remedy: PEDANE.next,
   kind: { fermo: PEDANE.lotBlocked, mista: 'Mista', conferma: 'Da confermare', conto: 'Conto che non torna', cercare: 'Da cercare', foglio: 'Senza foglio', blocchetto: PEDANE.newPallet, errore: 'Errore delle pedane' } as Record<IssueKind, string>,
@@ -125,18 +131,36 @@ function confirmIssues(state: State, out: Issue[]) {
   }
 }
 
-/** Conti per lotto: cartoni sulle pedane vive contro la giacenza del lotto, solo per i lotti che hanno avuto una pedana. */
+/**
+ * Conti per lotto: cartoni sulle pedane vive contro la giacenza del lotto, solo per i lotti che hanno avuto una pedana.
+ * Una riga per lotto (stesso articolo e stesso codice, anche se la giacenza è divisa su più ubicazioni) e sempre in cartoni:
+ * la giacenza in confezioni si divide per le unità per cartone (orderCartons). Correzione 1, D13: prima lo stesso lotto
+ * usciva due volte con due numeri diversi (prova in tests/pallets-casi.test.ts).
+ */
 function countIssues(state: State, pallets: CellPallet[], out: Issue[]) {
   const sums = new Map<string, number>();
   for (const p of pallets) {
     if (p.s === 'b') continue;
     for (const [id, n] of p.r) sums.set(id, (sums.get(id) ?? 0) + (live(p) ? num(n) : 0));
   }
+  const byLot = new Map<string, { code: string; onPallets: number; stock: number }>();
   for (const [id, n] of sums) {
     const lot = state.lots.find(l => l.id === id);
     if (!lot || !Number.isFinite(lot.quantity)) continue;
-    if (lot.quantity > n) out.push({ code: lot.code, kind: 'conto', text: SPOSTA.noPallet(lot.code, lot.quantity - n), remedy: SISTEMA.noPalletRemedy });
-    else if (n > lot.quantity) out.push({ code: lot.code, kind: 'conto', text: SISTEMA.recountText(lot.code, n - lot.quantity), remedy: SISTEMA.recountRemedy });
+    const key = `${lot.productId}|${lot.code}`;
+    const row = byLot.get(key) ?? { code: lot.code, onPallets: 0, stock: 0 };
+    row.onPallets += n;
+    byLot.set(key, row);
+  }
+  // Il codice del lotto è il giorno (aammgg): due articoli dello stesso giorno hanno lo stesso codice, e allora si dice l'articolo.
+  const codes = new Map<string, number>();
+  for (const row of byLot.values()) codes.set(row.code, (codes.get(row.code) ?? 0) + 1);
+  for (const [key, row] of byLot) {
+    if ((codes.get(row.code) ?? 0) > 1) { const name = state.products.find(x => x.id === key.split('|')[0])?.name; if (name) row.code = `${row.code} ${name}`; }
+    const [pid, code] = [key.slice(0, key.indexOf('|')), key.slice(key.indexOf('|') + 1)];
+    for (const lot of state.lots) if (lot.productId === pid && lot.code === code && Number.isFinite(lot.quantity)) row.stock += orderCartons(state, lot.id, lot.quantity);
+    if (row.stock > row.onPallets) out.push({ code: row.code, kind: 'conto', text: SPOSTA.noPallet(row.code, row.stock - row.onPallets), remedy: SISTEMA.noPalletRemedy });
+    else if (row.onPallets > row.stock) out.push({ code: row.code, kind: 'conto', text: SISTEMA.recountText(row.code, row.onPallets - row.stock), remedy: SISTEMA.recountRemedy });
   }
 }
 

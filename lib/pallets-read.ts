@@ -14,8 +14,8 @@
 import type { State } from './domain.ts';
 import { PALLET_READS_MAX, type PalletAction, type PalletOutcome, type PalletRead } from './pallets.ts';
 import { classifyScan, type PlaceAction, type Scan } from './pallets-places.ts';
-import { checkLoad, guide, planLoad, type Guide, type Verdict } from './pallets-load.ts';
-import { planMove } from './pallets-move.ts';
+import { checkLoad, guide, orderName, planLoad, type Guide, type Verdict } from './pallets-load.ts';
+import { palletFermo, planMove } from './pallets-move.ts';
 import { CELLA, PEDANE } from './pedane-parole.ts';
 
 /** Scheda da mostrare sull'iPad. kind: vuota = in attesa; pedana = scheda della pedana; vai = «Vai al posto …»; fermo; fine. */
@@ -42,6 +42,8 @@ function goCard(g: Guide | undefined): { card: Card; dopo: string } {
   if (g?.done) return { card: { kind: 'fine', title: PEDANE.orderDoneNext }, dopo: PEDANE.orderDoneNext.slice(PEDANE.orderDoneNext.indexOf(PEDANE.next) + PEDANE.next.length + 1) };
   const row = g?.rows.find(r => r.pallet && r.place);
   if (row?.pallet && row.place) return { card: { kind: 'vai', title: PEDANE.goTo(row.place, row.pallet), code: row.pallet, place: row.place, n: row.cartons }, dopo: PEDANE.goTo(row.place, row.pallet) };
+  // Nessuna pedana giusta in cella: il passo è «chiama l'ufficio», non «Leggi la pedana» (correzione 1, D17).
+  if (g?.fermo) return { card: { kind: 'vai', title: g.fermo }, dopo: g.fermo };
   return { card: { kind: 'vai', title: CELLA.goToEmpty }, dopo: CELLA.readPallet };
 }
 
@@ -111,6 +113,9 @@ export function nextStep(state: State, reads: PalletRead[], ctx: ReadCtx): Step 
       const step = plan.load(state, order, p.c);
       return mergePlanned(step, last, scan, step.ask ? [{ ...last, code: p.c }] : [], order);
     }
+    // Pedana letta da sola con un lotto bloccato (caso 21): FERMO rosso, 3 bip, e il gesto resta aperto per il foglio PEDANA NUOVA.
+    const fermo = palletFermo(state, p.c);
+    if (fermo) return { card: { kind: 'fermo', title: fermo, why: fermo, code: p.c, n: total(p), ...(p.l ? { place: p.l } : {}) }, bip: 3, dopo: CELLA.readNewForFermo, reads: [{ ...last, code: p.c }], read: withRead(last, scan, 3, { why: fermo }), ...keep };
     // Pedana letta da sola: la sua scheda subito.
     return { card: palletCard(p), bip: 1, dopo: CELLA.readWhere, ask: CELLA.orOk, reads: [{ ...last, code: p.c }], read: withRead(last, scan, 1, {}), ...keep };
   }
@@ -119,7 +124,7 @@ export function nextStep(state: State, reads: PalletRead[], ctx: ReadCtx): Step 
   const from = source!;
   if (scan.kind === 'place') {
     const p = from.pallet;
-    if (p.s === 'k') return refuse(2, p.o ? CELLA.ofOrder(p.c, p.o) : CELLA.cannotPlace(p.c));
+    if (p.s === 'k') return refuse(2, p.o ? CELLA.ofOrder(p.c, orderName(state, p.o)) : CELLA.cannotPlace(p.c));
     if (p.s !== 'n' && p.s !== 'c') return refuse(2, CELLA.cannotPlace(p.c));
     const read = withRead(last, scan, 1, {});
     // Già a quel posto (stessa coppia letta due volte, caso 9): nessuna seconda azione.
