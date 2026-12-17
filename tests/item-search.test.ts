@@ -13,7 +13,7 @@ const products = [
 ];
 const L = (id: string, productId: string, code: string, expiry = '2027-12-04') => ({ id, productId, code, expiry });
 const lots = [L('l1', 'p1', '261204'), L('l1b', 'p1', '261204'), L('l2', 'p2', '261204'), L('l3', 'p1', '261205'), L('l4', 'p3', '251130', '2026-11-30')];
-const keys = (h: ItemHit[]) => h.map(x => x.kind === 'lot' ? `L:${x.lot.code}:${x.product.code}` : x.product.code);
+const keys = (h: ItemHit[]) => h.map(x => x.kind === 'lotAll' ? `LL:${x.lotCode}` : x.kind === 'lot' ? `L:${x.lot.code}:${x.product.code}` : x.product.code);
 
 test('maiuscole, accenti e spazi non contano', () => {
   assert.equal(foldSearchText('  Pàn  di SPAGNA '), 'pan di spagna');
@@ -43,9 +43,10 @@ test('EAN esatto: un solo risultato, come una pistola', () => {
 
 test('codice del lotto: anche «L 261204», un risultato per articolo, articolo e scadenza nel testo', () => {
   const r = searchItems({ products, lots }, 'L 261204');
-  assert.deepEqual(keys(r.hits), ['L:261204:00123', 'L:261204:00124']);
-  assert.equal(itemHitText(r.hits[0]), 'L 261204 · 00123 · Cornetto PROVA albicocca · TMC 04/12/2027');
-  assert.deepEqual(keys(searchItems({ products, lots }, '251130').hits), ['L:251130:01230']);
+  // In testa la voce del lotto in tutti gli articoli (revisione del reparto del 17/12, tests/item-search-correzioni.test.ts).
+  assert.deepEqual(keys(r.hits), ['LL:261204', 'L:261204:00123', 'L:261204:00124']);
+  assert.equal(itemHitText(r.hits[1]), 'L 261204 · 00123 · Cornetto PROVA albicocca · TMC 04/12/2027');
+  assert.deepEqual(keys(searchItems({ products, lots }, '251130').hits), ['LL:251130', 'L:251130:01230']);
   // Inizio del codice del lotto: dopo i lotti esatti, prima delle descrizioni.
   assert.deepEqual(keys(searchItems({ products, lots }, '2612').hits), ['L:261204:00123', 'L:261204:00124', 'L:261205:00123']);
   // Senza lotti (campo solo articoli) nessun lotto.
@@ -82,8 +83,8 @@ test('prova a caso con seme fisso: ogni risultato contiene la ricerca e l’ordi
     let last = -1;
     for (const h of r.hits) {
       assert.ok(h.rank >= last, `grado in discesa per «${q}»`); last = h.rank;
-      const hay = foldSearchText(h.kind === 'lot' ? h.lot.code : `${h.product.code} ${h.product.name} ${h.product.ean ?? ''}`);
-      if (h.kind === 'lot') assert.ok(hay.startsWith(f.join('')), `lotto ${h.lot.code} non inizia con «${q}»`);
+      const hay = foldSearchText(h.kind === 'lotAll' ? h.lotCode : h.kind === 'lot' ? h.lot.code : `${h.product.code} ${h.product.name} ${h.product.ean ?? ''}`);
+      if (h.kind !== 'product') assert.ok(hay.startsWith(f.join('')), `lotto ${hay} non inizia con «${q}»`);
       else assert.ok(f.every(w => hay.includes(w)), `articolo ${h.product.code} non contiene «${q}»`);
     }
     // L'articolo da cui nasce la ricerca c'è sempre (quando la ricerca è sul suo codice, descrizione o EAN).
