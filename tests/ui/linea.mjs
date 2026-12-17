@@ -664,8 +664,8 @@ await browser.close();
     await until(() => okReadAfter(stallFrom), 5_000, 'lettura ferma da 30 minuti');
     await pg.getByText(/Il numero non sale da \d+ min/).first().waitFor({ timeout: 5_000 });
     const stallRead = Date.now(); await sleep(8_500);
-    const stallGaps = gapsFrom(stallRead).slice(0, 3);
-    assert.ok(stallGaps.length >= 2 && stallGaps.every(g => g >= 1_700 && g <= 2_600), `agganciata, «numero fermo» da 30 minuti: ogni 2 s (${stallGaps.join(', ')} ms)`);
+    const stalledGaps = gapsFrom(stallRead).slice(0, 3);
+    assert.ok(stalledGaps.length >= 2 && stalledGaps.every(g => g >= 1_700 && g <= 2_600), `agganciata, «numero fermo» da 30 minuti: ogni 2 s (${stalledGaps.join(', ')} ms)`);
     // Senza avvisi (LOGO! non raggiungibile, quindi niente «numero fermo»), ferma da 30 minuti: ogni 10 s.
     shape = now => ({ sessionId: run.id, cartons: 4, plcReachable: false, hookedAt: iso(now - 31 * 60_000), cartonsChangedAt: iso(now - 30.5 * 60_000) });
     const quietFrom = Date.now();
@@ -673,7 +673,7 @@ await browser.close();
     const quietRead = Date.now(); await sleep(24_500);
     const quietGaps = gapsFrom(quietRead).slice(0, 2);
     assert.ok(quietGaps.length === 2 && quietGaps.every(g => g >= 9_700 && g <= 10_600), `agganciata, ferma da 30 minuti senza avvisi: ogni 10 s (${quietGaps.join(', ')} ms)`);
-    log(`ritmo: agganciata ogni 2 s anche con la riga verde (${hookedGaps.join(', ')} ms), ferma da 5 minuti ancora ogni 2 s (${pauseGaps.join(', ')} ms), «numero fermo» ogni 2 s (${stallGaps.join(', ')} ms), ferma da 30 minuti senza avvisi ogni 10 s (${quietGaps.join(', ')} ms)`);
+    log(`ritmo: agganciata ogni 2 s anche con la riga verde (${hookedGaps.join(', ')} ms), ferma da 5 minuti ancora ogni 2 s (${pauseGaps.join(', ')} ms), «numero fermo» ogni 2 s (${stalledGaps.join(', ')} ms), ferma da 30 minuti senza avvisi ogni 10 s (${quietGaps.join(', ')} ms)`);
 
     // 2. La catena riparte dopo un'eccezione, una pagina HTML con 200, un 500 e una /live senza risposta oltre 8 s.
     shift = 0; shape = now => ({ sessionId: run.id, cartons: 5, hookedAt: iso(hookedAt), cartonsChangedAt: iso(now - 10_000) });

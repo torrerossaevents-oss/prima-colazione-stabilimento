@@ -191,7 +191,9 @@ test('linePollMs: 1 s fino all’aggancio (al massimo 60 s), 3 s con una lavoraz
   assert.equal(poll(start + LINE_QUIET_MS, fresh(start + LINE_QUIET_MS, 0)), 2_000);
   assert.equal(poll(start + 120_000, frozen(start + 120_000, 0), true), 3_000, 'ponte fermo con un avviso: 3 s');
   assert.equal(poll(null, frozen(start, 0)), 2_000, 'senza ora del server non si giudica l’età: agganciato');
-  assert.equal(poll(start + 120_000, { sessionId: 'S1', cartonsChangedAt: at(0), lastSeenAt: 'non è un’ora' }), 2_000, 'ora del segnale non valida: agganciato');
+  assert.equal(poll(start + 120_000, { sessionId: 'S1', cartonsChangedAt: at(0), lastSeenAt: 'non è un’ora' }), 3_000, 'ora del segnale non valida: come «Ponte non risponde», non agganciato');
+  assert.equal(poll(start + 120_000, { sessionId: 'S1', cartonsChangedAt: at(0), lastSeenAt: null }), 3_000, 'ora del segnale assente nel dato: non agganciato');
+  assert.equal(poll(null, { sessionId: 'S1', cartonsChangedAt: at(0), lastSeenAt: 'non è un’ora' }), 2_000, 'senza ora del server l’età non si giudica');
   // Orologio della pagina spostato di ±1 ora: stessi risultati (conta solo l'ora del server).
   const realNow = Date.now;
   try {
