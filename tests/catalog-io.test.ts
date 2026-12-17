@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import Excel from 'exceljs';
 import JSZip from 'jszip';
 import { parseCatalogRows, parseCatalogCsv, readCatalogFile, exportCatalog, catalogCsv, catalogWorkbook, exportFileName } from '../lib/catalog-io.ts';
-import { applyAction, initialState, normalizeProduct, PRICE_LISTS, type Product, type State } from '../lib/domain.ts';
+import { applyAction, initialState, normalizeProduct, LEGACY_PRICE_FIELDS, PRICE_LISTS, type Product, type State } from '../lib/domain.ts';
 
 // Fictitious, recognisable test data only. Listini numerati 1-8 (PR G): i nomi dei listini non stanno né nel codice né qui.
 const columns = ['Categoria', 'Cod.', 'Descrizione', 'U.m.', 'Listino 3', 'Listino 7', 'Listino 5'];
@@ -285,6 +285,39 @@ test('header variants (case, spaces, accents, numbered price lists with a name a
   assert.throws(() => parseCatalogRows([['Cod.', 'U.m.'], ['001', 'CRT']]), /Intestazioni mancanti: non trovo Descrizione\./);
   assert.throws(() => parseCatalogRows([['Codice', 'Prezzo'], ['001', '1']]), /non trovo Descrizione, U.m\./);
   assert.throws(() => parseCatalogRows([['Cod.', 'Descrizione', 'U.m.', 'Codice'], ['001', 'Prova', 'CRT', '002']]), /La colonna Cod\. compare più volte/);
+});
+
+/**
+ * Collaudo della pila del 17/12/2026 (seme 1712): il file fatto col modello di main ha i tre prezzi di prima con i loro
+ * nomi di colonna. Si leggono come listini 3, 7 e 5 (come LEGACY_PRICE_FIELDS) e, a interruttore spento, l'articolo
+ * salva tutti e tre i prezzi come su main. I nomi non si scrivono nelle prove (tests/listino.test.ts): vengono dalle chiavi.
+ */
+test('modello di main: le tre colonne dei prezzi di prima diventano i listini 3, 7 e 5 e si salvano a interruttore spento', () => {
+  const key = (n: string) => Object.keys(LEGACY_PRICE_FIELDS).find(k => LEGACY_PRICE_FIELDS[k as keyof typeof LEGACY_PRICE_FIELDS] === n)! as keyof typeof LEGACY_PRICE_FIELDS;
+  const word = (n: string) => key(n).slice('price'.length);
+  const mainTitles = [`Listino 3 - ${word('3').replace(/(?<=[a-z])(?=[A-Z])/g, '.')}.`, `${word('7').toUpperCase()} SRL`, 'Distribuzione'];
+  const parsed = parseCatalogRows([['Categoria', 'Cod.', 'Descrizione', 'U.m.', ...mainTitles], ['Dolci', 'PRV9', 'Cornetto PROVA 9', 'CRT', 2.1, 2.6, 3.05]]);
+  assert.deepEqual(parsed.products[0].priceLists, lists375(2.1, 2.6, 3.05));
+  assert.doesNotMatch(parsed.warnings.join(' '), /non riconosciute/);
+  // Le altre intestazioni che main riconosceva.
+  for (const [titles, l3, l7, l5] of [
+    [[`Listino ${word('3')}`, `Listino ${word('7')} SRL`, 'Listino distribuzione'], 1, 2, 3],
+    [[word('3'), `Listino ${word('7')}`, key('5')], 4, 5, 6],
+    [[key('3'), word('7'), 'Distribuzione'], 7, 8, 9],
+    [[key('3'), key('7'), 'distribuzione'], 1.5, null, 0],
+  ] as const) {
+    const lists = parseCatalogRows([['Cod.', 'Descrizione', 'U.m.', ...titles], ['PRV9', 'Cornetto PROVA 9', 'CRT', l3, l7, l5]]).products[0].priceLists;
+    assert.deepEqual(lists, lists375(l3, l7, l5), titles.join(' | '));
+  }
+  // Stessa colonna due volte (numero e nome di prima): errore come per ogni colonna doppia.
+  assert.throws(() => parseCatalogRows([['Cod.', 'Descrizione', 'U.m.', 'Listino 7', `${word('7').toUpperCase()} SRL`], ['PRV9', 'Prova', 'CRT', 1, 2]]), /La colonna Listino 7 compare più volte/);
+  // Interruttore spento (come main): l'articolo nuovo salva i tre prezzi; quello che c'è già li aggiorna tutti e tre.
+  let next = 0; const context = { now: '2026-12-17T09:00:00Z', id: () => `id-prova-main-${++next}` };
+  const added = applyAction(initialState(), { type: 'product.import', mode: 'skip', products: parsed.products }, context);
+  assert.deepEqual([key('3'), key('7'), key('5')].map(k => added.products[0][k]), [2.1, 2.6, 3.05]);
+  const again = parseCatalogRows([['Cod.', 'Descrizione', 'U.m.', ...mainTitles], ['PRV9', 'Cornetto PROVA 9', 'CRT', 2.2, '', 3.1]]).products;
+  const updated = applyAction(added, { type: 'product.import', mode: 'update', products: again }, context);
+  assert.deepEqual([key('3'), key('7'), key('5')].map(k => updated.products[0][k] ?? null), [2.2, null, 3.1]);
 });
 
 // ---------- 6. Export scope ----------
