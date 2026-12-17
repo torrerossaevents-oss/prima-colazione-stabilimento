@@ -4,7 +4,7 @@
  * non blocca niente, non disattiva mai «Copia», non è uno stato nuovo. Calcolo puro.
  */
 import { atpExpiryDay, atpStatus, customerMissing, openBroken, openOrderLines, productPriceLists, type Order, type PreparedLine, type State } from './domain.ts';
-import { orderLoadDay, orderVehicle } from './day-loads.ts';
+import { orderLoadDay, orderLoadVehicle } from './day-loads.ts';
 import { orderAmount } from './order-price.ts';
 import { orderPalletsInfo } from './pallet-config.ts';
 
@@ -75,11 +75,10 @@ function orderMancanze({ state, customers, lots, products, today, pricedSince }:
     // Altrimenti quello proposto (orderVehicle, la regola di vehicleProposal: l'unico mezzo attivo con l'ATP valido).
     // Senza proposta perché l'unico mezzo attivo ha l'ATP scaduto o senza scadenza, la mancanza resta quella dell'ATP di quel
     // mezzo (collaudo dell'unione, difetto 2; prova tests/mezzo-unica-regola.test.ts).
-    const loadVehicleId = o.prepared?.loads?.at(-1)?.vehicleId;
     const loadDay = orderLoadDay(o); const day = today && loadDay && loadDay > today ? loadDay : today;
     const active = (state.vehicles ?? []).filter(x => x.active);
-    const v = (loadVehicleId ? (state.vehicles ?? []).find(x => x.id === loadVehicleId) : undefined) ?? orderVehicle(state, o, day)
-      ?? (active.length === 1 ? active[0] : undefined);
+    // orderLoadVehicle: la stessa funzione della bozza (lib/bolla.ts), prova tests/bolla-mezzo-confermato.test.ts.
+    const v = orderLoadVehicle(state, o, day) ?? (active.length === 1 ? active[0] : undefined);
     if (!v) add({ key: `mezzo:${o.id}`, testo: `Manca il mezzo nel piano di carico di ${o.customer}`, dove: { kind: 'mezzo', orderId: o.id } });
     else if (day) {
       const atp = atpStatus(v, day);
