@@ -28,7 +28,7 @@ const NOW = '2026-12-15T09:00:00.000Z', TODAY = '2026-12-15';
 const D2 = 'DIFETTO D2 (P6, lib/pallets-load.ts planLoad): nel carico guidato, dopo Sposta verso PEDANA NUOVA, la Cella non dice «Scrivi 34 su …0003» sulla pedana da cui ha tolto';
 const D3 = 'DIFETTO D3 (P4 nextStep con P5 palletFermo): la pedana con un lotto bloccato letta da sola dà 1 bip e «oppure OK», non il FERMO rosso con 3 bip';
 const D4 = 'DUBBIO D4 (P6, planLoad): una mista già in cella uguale all’ordine (L1 30 + L2 24) non si Carica intera: la Cella chiede di spostare 30 su PEDANA NUOVA';
-const D1 = 'DIFETTO D1 (P5 e il blocco // PEDANE di lib/domain.ts:3859): pallet.confirm, pallet.fix, pallet.undo, pallet.close rispondono «non ancora disponibile»';
+// D1 (azioni della Cella rifiutate dal server) chiuso dalla correzione 2 del 17/12/2026: le sei prove sono di nuovo normali.
 
 let seq = 0;
 const act = (s: State, action: Action, at = NOW) => applyAction(s, action, { now: at, id: () => `id-${++seq}`, actor: 'Magazzino PROVA', legacyDispatch: true });
@@ -100,7 +100,7 @@ test('caso 1 (a): A(L1 30) + B(L1 24), B → A, Tutta = A intera 54, B chiusa «
   assert.equal(letture(g.s), 2, '2 letture nello storico');
   assert.ok(!sheetQueue(g.s).codes.includes(A), 'nessuna ristampa: stesso lotto');
 });
-test('caso 1 (a), il tocco OK arriva al server e chiude il gesto', { todo: D1 }, () => {
+test('caso 1 (a), il tocco OK arriva al server e chiude il gesto', () => {
   const g = giornata(); conPedane(g, [P(A, [[g.L1, 30]], 'LA03'), P(B, [[g.L1, 24]], 'LB01')]);
   cella(g, [B, A]);
   tocco(g, { type: 'pallet.confirm', code: A });
@@ -133,11 +133,15 @@ test('caso 4 (d): ordine 40 da B e C: Foglio → B → N → C → N = 5 letture
   assert.match(steps[2].dopo, new RegExp(PEDANE.readAgainNew(N)));
   assert.deepEqual(get(g.s, N).r, [[g.L1, 40]]); assert.equal(get(g.s, N).s, 'k');
 });
-test('caso 4 (d), i 2 tocchi OK arrivano al server', { todo: D1 }, () => {
+test('caso 4 (d), i tocchi OK arrivano al server (correzione 2: pallet.confirm collegata)', () => {
   const g = giornata(); conPedane(g, [P(B, [[g.L1, 20]], 'LB01'), P(C, [[g.L1, 20]], 'LC01')]);
   const o = ordine(g, [[g.L1, 40]]);
-  cella(g, [orderSheetCode(o), B, N]); tocco(g, { type: 'pallet.confirm', code: N });
-  cella(g, [orderSheetCode(o), C, N]); tocco(g, { type: 'pallet.confirm', code: N });
+  cella(g, [orderSheetCode(o), B, N]);
+  assert.equal(get(g.s, N).ok, false, 'il Carica verso la PEDANA NUOVA lascia il numero da confermare');
+  tocco(g, { type: 'pallet.confirm', code: N });
+  assert.equal(get(g.s, N).ok, undefined);
+  cella(g, [orderSheetCode(o), C, N]);
+  if (get(g.s, N).ok === false) tocco(g, { type: 'pallet.confirm', code: N });
   assert.equal(get(g.s, N).ok, undefined);
 });
 
@@ -219,13 +223,13 @@ test('caso 14 (f): B non si trova = conta del posto, B «da cercare»', () => {
   const out = countPlace(g.s, 'LA03', [A]);
   assert.deepEqual(out.map(x => x.code), [B]);
 });
-test('caso 14 (f), l’ufficio chiude B con un motivo', { todo: D1 }, () => {
+test('caso 14 (f), l’ufficio chiude B con un motivo', () => {
   const g = giornata(); conPedane(g, [P(B, [[g.L1, 24]], 'LA03')]);
   g.s = act(g.s, { type: 'pallet.close', code: B, why: 'Non trovata dopo la conta PROVA' } as unknown as Action);
   assert.equal(get(g.s, B).s, 'z');
 });
 
-test('caso 15 (g): A segnata 54, contati 50 = A 50 e «4 cartoni senza pedana»', { todo: D1 }, () => {
+test('caso 15 (g): A segnata 54, contati 50 = A 50 e «4 cartoni senza pedana»', () => {
   const g = giornata(); conPedane(g, [P(A, [[g.L1, 54]], 'LA03')]);
   g.s.lots.find(l => l.id === g.L1)!.quantity = 54;
   tocco(g, { type: 'pallet.fix', code: A, n: 50 });
@@ -241,7 +245,8 @@ test('caso 16 (g): pedane con più cartoni del lotto = «conta da rifare», ness
   assert.equal(get(g.s, B).l, 'LA06', 'si lavora lo stesso');
 });
 
-test('caso 17 (h): lettura sbagliata entro 2 minuti = Annulla l’ultima', { todo: D1 }, () => {
+const D1B = 'DIFETTO D1b (Teo/architetto): «Annulla l’ultima» nel server vale solo per Sposta cartoni (applyUndo, isMoveOf), non per Metti al posto; nella Cella il tasto è nascosto (correzione 2)';
+test('caso 17 (h): lettura sbagliata entro 2 minuti = Annulla l’ultima', { todo: D1B }, () => {
   const g = giornata(); conPedane(g, [P(A, [[g.L1, 54]], 'LA03')]);
   const prima = structuredClone(g.s.pallets!);
   cella(g, [A, 'LA09']);
@@ -404,7 +409,7 @@ test('caso 30 (g): «Non è così» con più cartoni chiede di che lotto sono', 
   const q = fixChoice(g.s, A, 58);
   assert.ok(q, 'chiede il lotto'); assert.ok(q.lots.length >= 1);
 });
-test('caso 30 (g), «Non so» arriva al server e va in Pedane da sistemare', { todo: D1 }, () => {
+test('caso 30 (g), «Non so» arriva al server e va in Pedane da sistemare', () => {
   const g = giornata(); conPedane(g, [P(A, [[g.L1, 54]], 'LA03')]);
   tocco(g, { type: 'pallet.fix', code: A, n: 58, unknown: true });
   assert.ok(palletIssues(g.s, TODAY).some(i => i.code === A && i.kind === 'conto'));

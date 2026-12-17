@@ -15,6 +15,7 @@ import { liveModel } from '../lib/pallets-live.ts';
 import { lotPallets, recallPalletData } from '../lib/lot-timeline.ts';
 import { PEDANE } from '../lib/pedane-parole.ts';
 import { undoAction } from '../lib/pallets-move.ts';
+import { BIRTH_OFF, birthBlocked } from '../lib/pallets-birth.ts';
 
 const NOW = '2026-12-15T09:00:00.000Z';
 const TODAY = '2026-12-15';
@@ -208,4 +209,17 @@ test('difetto 12: il FERMO dal vivo resta con una lettura giusta qualunque; si c
   const t = cella(); t.orders[0].status = 'dispatched';
   assert.equal(liveModel(t, [fermo], TODAY).fermi.length, 0);
   assert.equal(liveModel(t, [{ ...fermo, o: 'nessuno' }], TODAY).fermi.length, 1);
+});
+
+test('difetti 1 e 16: accese senza area di carico = avviso nello storico e in Configurazione; con l\'area niente avviso', () => {
+  let s = initialState();
+  s = act(s, { type: 'pallet.config', on: true });
+  assert.equal(birthBlocked(s), BIRTH_OFF);
+  assert.ok(s.audit.at(-1)!.detail.includes(BIRTH_OFF));
+  s = act(s, { type: 'settings.update', settings: { productionArea: 'Cella PROVA' } });
+  assert.equal(birthBlocked(s), undefined);
+  s = act(s, { type: 'settings.update', settings: { autoLoad: false } });
+  assert.equal(birthBlocked(s), BIRTH_OFF);
+  s = act(s, { type: 'pallet.config', on: false });
+  assert.equal(birthBlocked(s), undefined, 'spente: nessun avviso, tutto come prima');
 });

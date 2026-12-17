@@ -155,11 +155,13 @@ export default function PedaneCella({ state, loaded }: { state: State; loaded: b
     const cur = live.current?.state ?? state;
     const code = step?.card.code;
     const shown = step?.card.n ?? 0;
-    if (code && adjust !== null && adjust !== shown && step?.action?.type !== 'pallet.move') {
+    // Dopo Sposta cartoni o un Carica verso una PEDANA NUOVA il numero della pedana è «da confermare» (ok: false).
+    const confirms = step?.action?.type === 'pallet.move' || (step?.action?.type === 'pallet.load' && !!(step.action as { to?: string }).to);
+    if (code && adjust !== null && adjust !== shown && !confirms) {
       const ask = fixChoice(cur, code, adjust);
       if (ask && !choice) { setChoice(ask); beep(audio.current, 2); return; }
       queue.current?.push({ kind: 'action', action: { type: 'pallet.fix', code, n: adjust } as unknown as PalletAction });
-    } else if (code && step?.action?.type === 'pallet.move') {
+    } else if (code && confirms) {
       queue.current?.push({ kind: 'action', action: { type: 'pallet.confirm', code } as unknown as PalletAction });
     }
     setChoice(null);
@@ -220,7 +222,7 @@ export default function PedaneCella({ state, loaded }: { state: State; loaded: b
           </div></>}
           <div className="cella-keys">
             <button type="button" className="cella-big ok" onClick={closeOk}>{PEDANE.ok}</button>
-            {adjust === null && step.action?.type !== 'pallet.move' && <button type="button" className="cella-big warn" onClick={() => setAdjust(card.n ?? 0)}>{PEDANE.notSo}</button>}
+            {adjust === null && step.action?.type !== 'pallet.move' && step.action?.type !== 'pallet.load' && <button type="button" className="cella-big warn" onClick={() => setAdjust(card.n ?? 0)}>{PEDANE.notSo}</button>}
           </div>
           {adjust !== null && <div className="cella-keys">
             <button type="button" className="cella-small" onClick={() => setAdjust(card.n ?? 0)}>{PEDANE.all}</button>

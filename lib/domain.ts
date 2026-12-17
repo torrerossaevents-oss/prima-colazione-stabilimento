@@ -9,7 +9,7 @@ import {applyLoad,checkLoad,palletsBackToCell,palletsDispatched,type LoadAction}
 import {applyConfirm,applyFix,applyMove,applyUndo,type ConfirmAction,type FixAction,type MoveAction,type UndoAction} from './pallets-move.ts';
 import {applyAdmin,type AdminAction} from './pallets-admin.ts';
 import {PEDANE} from './pedane-parole.ts';
-import {birthSync} from './pallets-birth.ts';
+import {birthBlocked,birthSync} from './pallets-birth.ts';
 // PEDANE (P3, 15/12/2026): fogli stampati e blocchetto PEDANA NUOVA (lib/pallets-sheets.ts).
 import {applyBlank,applyPrinted,type PrintedAction} from './pallets-sheets.ts';
 export type Product = { id:string; code:string; name:string; kind:'finished'|'raw'|'packaging'; unit:string; unitsPerBox:number; minStock:number; category?:string;
@@ -3814,7 +3814,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
  case 'pallet.config':{
   if(typeof action.on!=='boolean')fail('Interruttore delle pedane: valore non valido.');
   const cfg=state.palletCfg??={on:false,seq:0,blank:0};cfg.on=action.on;state.pallets??=[];
-  detail=`${PEDANE.switchLabel}: ${action.on?PEDANE.switchOn:PEDANE.switchOff}.`;break;
+  detail=`${PEDANE.switchLabel}: ${action.on?PEDANE.switchOn:PEDANE.switchOff}.${birthBlocked(state)?` ${birthBlocked(state)}`:''}`;break;
  }
  case 'pallet.read':{
   if(state.palletCfg?.on!==true)fail(PEDANE.errOff);

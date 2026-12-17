@@ -4,6 +4,7 @@
  * same compare-and-swap result, so either everything is stored or nothing is.
  */
 import { applyAction, auditBounds, orderLotIds, auditFilter, AUDIT_CONTINUATION_PREFIX, AUDIT_GROUP_PREFIX, DomainError, hotOrderDaysOf, initialState, isAuditContinuation, todayRome, upgradeState, validateState, type Action, type Audit, type AuditGroup, type State } from '../domain.ts';
+import { PALLET_LAB_ACTIONS } from '../pallets.ts';
 import { archiveNeeds, emergencyArchiveAudit, partition, rehydrate, type ArchiveKind, type ArchiveRow } from '../archive.ts';
 
 export const WORKSPACE_ID = 'prima-colazione';
@@ -196,6 +197,23 @@ async function loadArchived(db: D1Database, kind: ArchiveKind, column: 'id' | 'r
   return results;
 }
 
+/**
+ * Pedane, correzione 2 (difetto 15): ogni lettura in cella cambia la versione, e durante il carico l'ufficio riceveva
+ * «Un altro dispositivo ha aggiornato i dati» senza nessun conflitto vero. Se fra la versione dell'ufficio e quella
+ * attuale ci sono state solo azioni della cella (PALLET_LAB_ACTIONS: letture, posti, spostamenti, carico) e l'azione
+ * dell'ufficio non è delle pedane, il server la applica sullo stato nuovo come farebbe dopo una ricarica. Al massimo
+ * REBASE_MAX versioni; ogni versione deve avere la sua riga nello storico. Prova: tests/pallets-rebase.test.ts.
+ */
+const CELL_ONLY = new Set<string>(PALLET_LAB_ACTIONS);
+const REBASE_MAX = 200;
+async function onlyCellSince(db: D1Database, action: Action, from: number, to: number): Promise<boolean> {
+  if (typeof (action as { type?: unknown }).type !== 'string' || (action as { type: string }).type.startsWith('pallet.')) return false;
+  if (!Number.isSafeInteger(from) || to <= from || to - from > REBASE_MAX) return false;
+  const { results } = await db.prepare('SELECT version, action FROM workspace_audit WHERE workspace_id = ? AND version > ? AND version <= ?').bind(WORKSPACE_ID, from, to).all<{ version: number; action: string }>();
+  const versions = new Set(results.map(r => Number(r.version)));
+  return versions.size === to - from && results.every(r => CELL_ONLY.has(r.action));
+}
+
 /** Applies one action. expectedVersion null = server-side retry on version conflicts (devices). */
 export async function commit(db: D1Database, input: CommitInput): Promise<CommitResult> {
   const digest = await sha256(JSON.stringify(input.action));
@@ -211,7 +229,7 @@ export async function commit(db: D1Database, input: CommitInput): Promise<Commit
     const stored_row = await readRow(db);
     const fresh = !stored_row;
     const row: Row = stored_row ?? { payload: JSON.stringify(initialState()), version: 0, last_request_id: null };
-    if (input.expectedVersion !== null && row.version !== input.expectedVersion) {
+    if (input.expectedVersion !== null && row.version !== input.expectedVersion && !(await onlyCellSince(db, input.action, input.expectedVersion, row.version))) {
       return { ok: false, status: 409, error: 'Un altro dispositivo ha aggiornato i dati. Sono stati ricaricati: controlla e ripeti l’operazione.', ...(await readWorkspace(db, { counts: false })) };
     }
     // Strictly after the previous commit: operations saved within the same millisecond keep their order in the log.
