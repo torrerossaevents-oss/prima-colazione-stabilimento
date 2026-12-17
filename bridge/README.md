@@ -57,8 +57,19 @@ I dati della simulazione stanno in una cartella temporanea o in `bridge\data\sim
 | `RIMUOVI-AVVIO-AUTOMATICO.cmd` | Toglie l'avvio automatico e il backup giornaliero. |
 | `LEGGI-LOGO.cmd` | Lettura diagnostica del solo contatore, a linea ferma (usa `logo.config.local.json`; modello `logo.config.24ce.json`). |
 | `PROVA-INGRESSI.cmd` | Mostra dal vivo pulsante (I1) e fotocellule A (I3) e B (I4). Sola lettura, funzione Modbus 02. |
+| `IMPOSTA-INTERVALLI.cmd` | Dal ponte 1.4.8. Cambia solo `intervals.heartbeatMs` e `intervals.syncMs` di `ponte.local.json` (vedi «Cambiare gli intervalli»). |
 
 **Importante:** questi `.cmd` sono stati scritti e controllati in un ambiente Linux. Ogni file va confermato sul PC dello stabilimento prima di affidarsi a esso.
+
+## Cambiare gli intervalli (dal ponte 1.4.8)
+
+`IMPOSTA-INTERVALLI.cmd 2000 10000` (prima il heartbeat, poi il sync, in millisecondi) cambia **solo** `intervals.heartbeatMs` (ogni quanto il ponte manda lo stato con il numero dei cartoni) e `intervals.syncMs` (ogni quanto chiede al gestionale la lavorazione attiva). Senza numeri mostra i valori di adesso e li chiede; Invio lascia quello di prima. Il resto di `ponte.local.json` non cambia.
+- Stampa solo i due valori, prima e dopo: mai indirizzi, token o altri campi.
+- Prima di scrivere salva una copia del file (`ponte.prima-AAAAMMGG-hhmmss.local.json`, nella stessa cartella, fuori da Git) e controlla i valori con le regole del ponte (syncMs 1000-600000, heartbeatMs 1000-85000). Con un valore sbagliato risponde «NON MODIFICATO» e il file resta com'era.
+- Un heartbeat **sotto 5000** lo accetta solo se il gestionale salva già un numero cambiato dopo 1 s (A2, 17/12/2026): lo chiede al gestionale con una lettura della lavorazione attiva, con le credenziali del ponte. Se il gestionale non risponde o è quello di prima, rifiuta: con il gestionale di prima un segnale ogni meno di 5 s non verrebbe salvato.
+- Non cambia il conteggio, la chiusura o le etichette. Il ponte legge gli intervalli solo all'avvio: dopo si riavvia il ponte come al punto 3 di «Verifica dopo l'installazione» (con la stampa delle etichette accesa: prima interruttore spento e 2 minuti di attesa, `docs/ETICHETTE-ZEBRA.md`, «Come si cambia e si riavvia il ponte»). **Non servono i diritti di amministratore**: l'attività pianificata gira con l'utente del PC (Interactive, Limited) e `Stop-Process` sul suo `node` lo può fare lo stesso utente.
+- Funziona anche copiato da solo nella cartella del ponte 1.4.6 (`IMPOSTA-INTERVALLI.cmd` e `imposta-intervalli.mjs` in `bridge\`): usa solo `core/config.mjs` e `core/transmitter.mjs`, uguali nella 1.4.6.
+- Valori consigliati con il gestionale A2: heartbeat 2000, sync 10000. Costo: un heartbeat ogni 2 s sono circa 1.800 richieste all'ora a linea accesa (circa 14.400 in un turno di 8 ore); il gestionale scrive solo quando il numero cambia o ogni 5 s.
 
 ## Messa in servizio sull'impianto (con il tecnico)
 
@@ -76,7 +87,7 @@ I dati della simulazione stanno in una cartella temporanea o in `bridge\data\sim
 - **Parziale:** cumulativo del LOGO! − baseline. Il ponte non somma mai le letture.
 - **Chiusura:** il pulsante fa crescere sul LOGO! un contatore di richieste. Il ponte vede il nuovo valore, aspetta i sensori liberi e stabili per il tempo configurato, poi salva in **un'unica transazione** SQLite lavorazione chiusa, evento da inviare e nuova baseline. Solo dopo, se `writesEnabled` è `true`, scrive il riscontro sul LOGO!. La stessa richiesta letta di nuovo non produce una seconda chiusura.
 - **Invio:** ogni evento ha un identificativo fisso, creato prima del primo invio. Senza risposta, il ponte ritenta con lo stesso identificativo e attese crescenti (fino a 5 minuti). Risposte 409/422/400/413 → «da verificare» (non ritenta). 401 → invii fermi e allarme, nessun evento perso: sistemare il token e riavviare. Una pagina di accesso al posto della risposta JSON non conta come conferma.
-- **Heartbeat:** ogni 30 secondi per impostazione predefinita lo stato del ponte (PLC raggiungibile, coda, parziale). Ne resta solo l'ultimo; non si accumula. Per il conteggio dal vivo sull'iPad impostare `intervals.heartbeatMs` a 6000 in `ponte.local.json` e riavviare il servizio.
+- **Heartbeat:** ogni 30 secondi per impostazione predefinita lo stato del ponte (PLC raggiungibile, coda, parziale). Ne resta solo l'ultimo; non si accumula. Per il conteggio dal vivo sull'iPad impostare `intervals.heartbeatMs` a 6000 in `ponte.local.json` e riavviare il servizio; con il gestionale che salva subito un numero cambiato (A2, 17/12/2026) anche 2000. Si cambia con `IMPOSTA-INTERVALLI.cmd`.
 - **Contatore diminuito** (PLC riavviato senza memoria, reset esterno): la lavorazione passa a «da verificare», il parziale resta fermo all'ultimo valore valido, nessuna quantità viene ricostruita. La chiusura successiva porta l'anomalia `contatore-diminuito` al gestionale.
 - **Letture corrotte:** valori fuori intervallo o salti oltre `maxStepPerSecond` × secondi trascorsi vengono scartati e segnalati.
 - **Contatore a 32 bit su due registri:** il ponte legge due volte e accetta solo letture uguali, oppure con la stessa parola alta e valore non diminuito. È una **mitigazione**, non una prova che la lettura sia atomica: va verificata sull'impianto. Meglio ancora se il programma LOGO! offre una copia congelata del contatore.
