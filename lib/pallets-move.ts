@@ -22,6 +22,10 @@ import type { Card, Step } from './pallets-read.ts';
 import { PEDANE, shortCode } from './pedane-parole.ts';
 
 const cartoni = (n: number) => `${n} ${n === 1 ? 'cartone' : 'cartoni'}`;
+/** Fine del segno «Non so» (caso 30): `why` = «N cartoni in più: lotto da controllare». */
+const DONT_KNOW_TAIL = ' in più: lotto da controllare';
+/** Fine del segno «Non so» con cartoni in meno su una mista (collaudo P5); anche questo si toglie ricontando (P7). */
+const DONT_KNOW_LESS_TAIL = ' in meno: lotto da controllare';
 
 /**
  * Scritte di P5. Stesse regole di pedane-parole.ts (nessuna parola vietata, «posto» solo per i cartelli L): le controlla
@@ -45,8 +49,9 @@ export const SPOSTA = {
   whichLotMore: (n: number) => `Di che lotto sono gli altri ${cartoni(n)}?`,
   whichLotLess: (n: number) => `Di che lotto sono i ${cartoni(n)} in meno?`,
   dontKnow: 'Non so',
-  dontKnowWhy: (n: number) => `${cartoni(n)} in più: lotto da controllare`,
-  dontKnowLess: (n: number) => `${cartoni(n)} in meno: lotto da controllare`,
+  dontKnowWhy: (n: number) => `${cartoni(n)}${DONT_KNOW_TAIL}`,
+  dontKnowLess: (n: number) => `${cartoni(n)}${DONT_KNOW_LESS_TAIL}`,
+  recounted: 'Ricontata: i cartoni scritti sono giusti',
   fermo: (n: number, lot: string) => `FERMO: togli ${cartoni(n)} di ${lot}, mettili su un foglio PEDANA NUOVA al posto BLOCCATI (circa 5 minuti)`,
   fermoOnto: (code: string) => `FERMO: su ${shortCode(code)} c’è un lotto bloccato, non aggiungere cartoni`,
   whereGone: (n: number, code: string) => `Dove sono andati i ${n} cartoni di ${shortCode(code)}? Leggi la pedana`,
@@ -246,6 +251,8 @@ export function applyMove(state: State, action: MoveAction, now: string): Done {
  * «Non è così»: i cartoni contati sulla pedana sono `n`. In meno: si toglie dal lotto della pedana (o da `lot` se è
  * mista); quelli tolti sono «senza pedana» per Pedane da sistemare (caso 15). In più: serve il lotto (`lot`), oppure
  * «Non so» (`unknown`): le righe restano quelle e la pedana resta da controllare in Pedane da sistemare (caso 30).
+ * Dopo un «Non so», un «Non è così» con il conto certo (in meno, in più con il lotto, o uguale a quello scritto) toglie il
+ * segno: la pedana è stata ricontata (collaudo P7, difetto 2; prove in tests/pallets-issues.test.ts, «rimedio caso 30»).
  * Mai Lot.quantity.
  */
 export function applyFix(state: State, action: FixAction, now: string): Done {
@@ -256,12 +263,16 @@ export function applyFix(state: State, action: FixAction, now: string): Done {
   const p = find(state, action.code);
   if (!p) return { error: PEDANE.errPallet };
   if (p.s !== 'c' && p.s !== 'n') return { error: p.s === 'z' ? SPOSTA.closedInto(p.c, p.why) : p.s === 'x' ? SPOSTA.gone(p.c) : p.s === 'k' ? SPOSTA.outgoing(p.c) : PEDANE.firstPallet };
+  const wasUnknown = p.ok === false && typeof p.why === 'string' && (p.why.endsWith(DONT_KNOW_TAIL) || p.why.endsWith(DONT_KNOW_LESS_TAIL));
   const before = total(p);
   const delta = action.n - before;
-  if (delta === 0) return { error: SPOSTA.noChange };
+  if (delta === 0 && (!wasUnknown || action.unknown === true)) return { error: SPOSTA.noChange };
   const live = p.r.filter(([, k]) => k > 0);
   let note: string;
-  if (delta < 0 && action.n === 0 && (action.lot === undefined || (live.length === 1 && live[0][0] === action.lot))) {
+  let counted = true;
+  if (delta === 0) {
+    note = SPOSTA.recounted;
+  } else if (delta < 0 && action.n === 0 && (action.lot === undefined || (live.length === 1 && live[0][0] === action.lot))) {
     // Zero cartoni: tutti i lotti della pedana sono «senza pedana», nessun lotto da scegliere (un lotto mandato insieme
     // a 0 su una mista non si indovina: va per la strada normale e il server chiede o rifiuta).
     note = live.map(([id, k]) => SPOSTA.noPallet(lotLabel(state, id), k)).join('. ');
@@ -273,6 +284,7 @@ export function applyFix(state: State, action: FixAction, now: string): Done {
       // «Non so» con cartoni in meno su una pedana mista: righe uguali, pedana da controllare (come il caso 30).
       p.ok = false; p.why = SPOSTA.dontKnowLess(-delta);
       note = p.why;
+      counted = false;
     } else {
       if (!row) return { error: SPOSTA.whichLotLess(-delta) };
       if (row[1] + delta < 0) return { error: SPOSTA.tooMany(row[1]) };
@@ -284,6 +296,7 @@ export function applyFix(state: State, action: FixAction, now: string): Done {
   } else if (action.unknown === true) {
     p.ok = false; p.why = SPOSTA.dontKnowWhy(delta);
     note = p.why;
+    counted = false;
   } else {
     if (typeof action.lot !== 'string' || !lotOf(state, action.lot)) return { error: SPOSTA.whichLotMore(delta) };
     if (isBlocked(state, action.lot) || (p.r.some(([id]) => id !== action.lot) && blockedRows(state, p).length)) return { error: SPOSTA.fermoOnto(p.c) };
@@ -291,6 +304,7 @@ export function applyFix(state: State, action: FixAction, now: string): Done {
     if (row) row[1] += delta; else p.r.push([action.lot, delta]);
     note = mixedWarning(state, p.r) ?? SPOSTA.write(action.n, p.c);
   }
+  if (wasUnknown && counted && p.s !== 'z') { delete p.ok; delete p.why; }
   p.d = now.slice(0, 10);
   if (read) touchRead(state, { ...read, code: p.c });
   return { detail: `${SPOSTA.fixed(p.c, before, action.n)}. ${note}.`, ...(read ? { read } : {}) };

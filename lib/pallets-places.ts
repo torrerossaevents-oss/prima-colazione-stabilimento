@@ -64,12 +64,19 @@ export function classifyScan(state: State, raw: string): Scan {
   return { kind: 'unknown', code };
 }
 
+/**
+ * «Non la trovo» (carico guidato, pallets-load.ts): la pedana resta in cella con questo segno, fuori dalle proposte di
+ * carico e in Pedane da sistemare. Sta qui perché lo toglie anche Metti al posto (pallets-load importa già questo file).
+ */
+export const SEARCH_WHY = 'da cercare';
+
 /** Azione «Metti al posto»: `read` = la scansione del posto, salvata come riga pallet.read nello stesso salvataggio. */
 export type PlaceAction = { type: 'pallet.place'; code: string; l: string; read?: PalletRead };
 
 /**
  * Metti al posto (nel server e nella prova sul browser). Cambia solo posto, stato (n/c → c), giorno e ultima lettura
- * della pedana: i cartoni e il lotto non cambiano mai. Ritorna il testo dello storico o un errore (stringa con `!`).
+ * della pedana: i cartoni e il lotto non cambiano mai. Una pedana «da cercare» letta e messa al posto è ritrovata: il segno
+ * si toglie (collaudo P7, difetto 1; prova in tests/pallets-issues.test.ts, «rimedio da cercare»). Ritorna il testo dello storico o un errore (stringa con `!`).
  */
 export function applyPlace(state: State, action: PlaceAction, now: string): { detail: string; read?: PalletRead } | { error: string } {
   if (typeof action.code !== 'string' || !PALLET_CODE.test(action.code)) return { error: PEDANE.errCode };
@@ -86,6 +93,7 @@ export function applyPlace(state: State, action: PlaceAction, now: string): { de
   }
   const from = pallet.l;
   pallet.l = l; pallet.s = 'c'; pallet.d = now.slice(0, 10);
+  if (pallet.why === SEARCH_WHY) delete pallet.why;
   if (read) touchRead(state, { ...read, code: pallet.c });
   return { detail: CELLA.placedDetail(pallet.c, l, from), ...(read ? { read } : {}) };
 }
