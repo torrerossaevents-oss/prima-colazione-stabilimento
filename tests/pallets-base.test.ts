@@ -95,7 +95,7 @@ test('vocabolario: nessuna parola vietata nelle scritte; il controllo le trova d
 test('vocabolario: i componenti delle pedane non scrivono testo fuori da pedane-parole.ts (C15a)', async () => {
   const { readFileSync, readdirSync } = await import('node:fs');
   const files = readdirSync('components').filter(f => f.startsWith('pedane-') && f.endsWith('.tsx'));
-  assert.deepEqual(files.sort(), ['pedane-cella.tsx', 'pedane-coda.tsx', 'pedane-magazzino.tsx', 'pedane-scheda.tsx', 'pedane-sistemare.tsx']);
+  assert.deepEqual(files.sort(), ['pedane-cella.tsx', 'pedane-coda.tsx', 'pedane-foglio.tsx', 'pedane-magazzino.tsx', 'pedane-scheda.tsx', 'pedane-sistemare.tsx']);
   for (const f of files) {
     const code = readFileSync(`components/${f}`, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
     // Testo fra i tag JSX (>Parola<) o fra virgolette dentro il JSX con lettere accentate o spazi: vietato.

@@ -6,6 +6,8 @@ import {checkPalletShape,normalizeReads,readDetail,touchRead,type CellPallet,typ
 import {applyPlace,type PlaceAction} from './pallets-places.ts';
 import {PEDANE} from './pedane-parole.ts';
 import {birthSync} from './pallets-birth.ts';
+// PEDANE (P3, 15/12/2026): fogli stampati e blocchetto PEDANA NUOVA (lib/pallets-sheets.ts).
+import {applyBlank,applyPrinted,type PrintedAction} from './pallets-sheets.ts';
 export type Product = { id:string; code:string; name:string; kind:'finished'|'raw'|'packaging'; unit:string; unitsPerBox:number; minStock:number; category?:string;
  /** @deprecated Campi di prima (LEGACY_PRICE_FIELDS): si leggono come listini 3, 5 e 7 con productPriceLists; nessuna azione li scrive più. */
  priceGelCor?:number|null; priceGelitria?:number|null; priceDistribution?:number|null; inUse?:boolean;
@@ -3734,7 +3736,15 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   if(done.read)state.audit.push({id:id(),at:now,action:'pallet.read',detail:readDetail(done.read),...(context.actor?{actor:context.actor}:{})});
   detail=done.detail;break;
  }
- case 'pallet.move':case 'pallet.load':case 'pallet.unload':case 'pallet.fix':case 'pallet.confirm':case 'pallet.undo':case 'pallet.printed':case 'pallet.blank':case 'pallet.close':case 'pallet.cancel':case 'pallet.revive':
+ case 'pallet.printed':{
+  if(state.palletCfg?.on!==true)fail(PEDANE.errOff);
+  const done=applyPrinted(state,action as unknown as PrintedAction,now);detail='error' in done?fail(done.error):done.detail;break;
+ }
+ case 'pallet.blank':{
+  if(state.palletCfg?.on!==true)fail(PEDANE.errOff);
+  detail=applyBlank(state,now).detail;break;
+ }
+ case 'pallet.move':case 'pallet.load':case 'pallet.unload':case 'pallet.fix':case 'pallet.confirm':case 'pallet.undo':case 'pallet.close':case 'pallet.cancel':case 'pallet.revive':
   if(state.palletCfg?.on!==true)fail(PEDANE.errOff);
   fail(PEDANE.errNotYet);break;
  default:fail('Operazione non riconosciuta.');
