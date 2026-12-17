@@ -37,6 +37,7 @@ FILES = [
     "bridge/tests/simulation-folder.test.mjs",
     "bridge/tests/zpl.test.mjs", "bridge/tests/printer.test.mjs", "bridge/tests/catalog.test.mjs", "bridge/tests/stampa-raw-coda.tests.ps1", "bridge/tests/imposta-etichettatrice.test.mjs", "bridge/tests/imposta-intervalli.test.mjs", "bridge/tests/prova-etichetta.test.mjs",
     "bridge/tests/access-headers.test.mjs", "bridge/tests/lock.test.mjs", "bridge/tests/store.test.mjs", "bridge/tests/transmitter.test.mjs",
+    "bridge/tests/veloce.test.mjs", "bridge/tests/lettura-al-cambio.test.mjs",
     "docs/COLLEGAMENTO-LOGO.md",
     "docs/PROGRAMMA-LOGO-24CE.md",
     "docs/FOGLIO-COLLAUDO-LINEA.md",
@@ -58,8 +59,8 @@ def main():
         payloads[name] = path.read_bytes()
     payloads["MANIFEST.json"] = (json.dumps({
         "package": "Prima Colazione - preparazione LOGO!",
-        "purpose": "Ponte LOGO!-gestionale per il LOGO! 24CE 8.4 del progetto PC-CC01: provato in simulazione, collegato all'impianto il 20/11/2026, collaudo sulla linea del 27/11/2026 superato. Ponte 1.4.8 (come la 1.4.6, piu' lo strumento IMPOSTA-INTERVALLI): etichette Zebra in modalita' spenta o anteprima finche' non si fa la prova finale a linea ferma.",
-        "version": "1.4.8",
+        "purpose": "Ponte LOGO!-gestionale per il LOGO! 24CE 8.4 del progetto PC-CC01: provato in simulazione, collegato all'impianto il 20/11/2026, collaudo sulla linea del 27/11/2026 superato. Ponte 1.4.9 (come la 1.4.8 con lo strumento IMPOSTA-INTERVALLI, piu' heartbeat al cambio del parziale, lettura della lavorazione attiva al cambio dell'archivio, rete fuori dal ciclo del LOGO! e al massimo 3 tentativi di un invio di etichetta): etichette Zebra in modalita' spenta o anteprima finche' non si fa la prova finale a linea ferma.",
+        "version": "1.4.9",
         "sha256": {name: sha256(data).hexdigest() for name, data in payloads.items()},
     }, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     output = ROOT / "public/downloads"

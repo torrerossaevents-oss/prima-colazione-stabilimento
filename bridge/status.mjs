@@ -21,8 +21,10 @@ dataDir ??= fileURLToPath(new URL(`./data/${mode}`, import.meta.url));
  * Esito dell'ultima etichetta (dal ponte 1.4.6, stessa regola della pagina Linea, lib/label-line.ts): un errore prima della
  * creazione del lavoro (RIFIUTATA, file del modello, modello diverso…) non è l'esito. In automatica, con la lavorazione
  * dell'invio ancora attiva sul gestionale, il ponte la riprova finché vale l'invio; altrimenti non è partita e non è stampata.
+ * «NON RIPROVA:» (tentativi finiti, C1 del 17/12/2026, da confermare da Teo): non partita, non stampata, il ponte non la riprova.
  */
 function outcomeOf(u, e, s) {
+  if (u.result === 'errore' && /^NON RIPROVA:/.test(u.message ?? '')) return 'non partita, non stampata: il ponte non la riprova (stamparla da ZebraDesigner)';
   const refused = u.result === 'errore' && !/NON RAGGIUNGIBILE|ESITO INCERTO|CODA BLOCCATA/.test(u.message ?? '');
   if (!refused) return u.result ?? 'n.d.';
   const session = typeof u.id === 'string' ? u.id.replace(/:\d+$/, '') : null;

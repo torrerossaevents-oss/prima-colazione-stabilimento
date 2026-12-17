@@ -7,7 +7,9 @@
  * Regole:
  * - si stampa solo un invio (job) mandato dal gestionale, una volta sola per id, mai dopo notAfter;
  * - l'id si segna come fatto subito PRIMA dell'invio: un esito incerto non si ritenta da solo (meglio un'etichetta in meno
- *   che una doppia); un errore certo prima dell'invio (cartella non pronta, modello diverso) si riprova fino a notAfter;
+ *   che una doppia); un errore certo prima dell'invio (cartella non pronta, modello diverso, RIFIUTATA di stampa-raw.ps1 con
+ *   codice di uscita 2) si riprova alla lettura seguente finché vale notAfter, al massimo LABEL_ATTEMPTS tentativi in tutto
+ *   (C1 del 17/12/2026, da confermare da Teo); dopo l'ultimo l'invio è segnato fatto con «NON RIPROVA:» (pagina Linea: stampare da ZebraDesigner);
  * - la scadenza si confronta con l'ora del gestionale (serverTime), non con l'orologio del PC, e si ricontrolla prima dell'invio;
  * - prima dell'invio la coda di Windows deve essere pronta e vuota: un'etichetta non resta in attesa per uscire più tardi;
  * - dopo l'invio l'etichetta deve uscire dalla coda entro queueWaitMs: se resta (Zebra spenta o non raggiungibile), si toglie
@@ -24,6 +26,9 @@ import { fileURLToPath } from 'node:url';
 import { composeLabel, zplFileAccepted } from './zpl.mjs';
 
 const DONE_KEPT = 200;
+/** Tentativi di un invio (il primo e due ripetizioni), solo per errori certi prima di consegnare i dati alla coda di Windows. */
+export const LABEL_ATTEMPTS = 3;
+const ATTEMPTS_KEPT = 20;
 /** Esiti di stampa-raw.ps1 dopo i quali un'etichetta del ponte può essere ancora ferma nella coda di Windows. */
 export const QUEUE_SUSPECT = /CODA BLOCCATA|Nessuna risposta/;
 export const QUEUE_SUSPECT_MESSAGE = 'Un’etichetta del ponte può essere ferma nella coda di Windows: toglierla e non accendere la Zebra finché c’è un lavoro del ponte, anche «Eliminazione in corso».';
@@ -61,6 +66,8 @@ export class LabelPrinter {
     this.now = now;
     this.sender = sender;
     this.done = new Set(store.getState('labelJobsDone') ?? []);
+    // Tentativi non riusciti prima dell'invio, per id (salvati: un riavvio non ne regala altri).
+    this.attempts = new Map(Object.entries(store.getState('labelJobAttempts') ?? {}));
     this.queue = [];
     this.busy = false;
     this.state = config.mode === 'spenta' ? null : 'in-verifica';
@@ -129,7 +136,11 @@ export class LabelPrinter {
     try {
       // Avviso «forse stampata in ritardo» scaduto (30 minuti): si azzera anche nello stato salvato, così un caso nuovo riscrive l'ALLARME.
       if (this.lateWarning && !this.#lateActive()) this.#setLate(null);
-      if (this.config.mode !== 'spenta' && !this.stopped && !this.closing) this.#maybeCheck();
+      if (this.config.mode !== 'spenta' && !this.stopped && !this.closing) {
+        // Un invio in coda ha la precedenza sul controllo di stato: se non è partito, parte adesso.
+        if (this.queue.length && !this.busy && !this.checking) this.#kick();
+        this.#maybeCheck();
+      }
     } catch (error) { this.log('ERRORE', `Etichettatrice: ${error.message}`); }
   }
 
@@ -262,6 +273,7 @@ export class LabelPrinter {
       // Invio riuscito: stampa-raw.ps1 parte solo con la coda senza lavori in attesa, quindi nessuna etichetta del ponte è ferma lì.
       // L'avviso «in ritardo» di un'etichetta precedente resta i suoi 30 minuti (dal ponte 1.4.6): lo stato torna «pronta» lo stesso.
       this.#setSendState('ok'); this.#setSuspect(null); this.state = 'pronta'; this.message = null;
+      this.#forgetAttempts(job.id);
       this.lastSentAt = new Date(this.now()).toISOString(); this.store.setState('labelLastSentAt', this.lastSentAt);
       this.#record(job, label, 'inviata', result.message || null);
       this.log('INFO', `Etichetta ${job.id} inviata alla coda «${this.config.queue}» (lotto ${label.lotText}, scadenza ${label.expiryText}, IDENT. ${job.ident}).`);
@@ -276,6 +288,16 @@ export class LabelPrinter {
         this.#setSuspect({ id: job.id, at: new Date(this.now()).toISOString() });
       }
       if (sent) this.store.setState('labelInFlight', null);
+      // Errore certo prima di consegnare i dati alla coda (sent false): si riprova, al massimo LABEL_ATTEMPTS tentativi in tutto.
+      // Dopo l'ultimo l'invio è fatto: «NON RIPROVA:» davanti (la pagina Linea e STATO-PONTE dicono di stampare da ZebraDesigner).
+      const attempt = sent ? 0 : this.#countAttempt(job.id);
+      if (attempt >= LABEL_ATTEMPTS) {
+        this.#markDone(job.id); this.#forgetAttempts(job.id);
+        const head = `NON RIPROVA: non partita dopo ${attempt} tentativi, non stampata. Ultimo errore: `;
+        this.#record(job, label, 'errore', `${head}${String(error.message).slice(0, Math.max(0, 200 - head.length))}`);
+        this.log('ALLARME', `Etichetta ${job.id} NON stampata: ${attempt} tentativi non riusciti prima dell’invio (ultimo: ${error.message}). Il ponte non la riprova più: stamparla da ZebraDesigner. Il conteggio continua.`);
+        return;
+      }
       this.#record(job, label, error.result ?? 'errore', String(error.message).slice(0, 200));
       // Un allarme per i rifiuti che si riprovano e uno per l'esito finale dopo l'invio: l'ultimo non viene nascosto dal primo.
       const alarmKey = sent ? job.id : `${job.id}:prima`;
@@ -283,7 +305,7 @@ export class LabelPrinter {
         this.failedOnce.add(alarmKey);
         this.log('ALLARME', error.result === 'incerta'
           ? `Etichetta ${job.id}: esito incerto: ${error.message} Guardare se l'etichetta è uscita prima di ristamparla da ZebraDesigner. Il conteggio continua.`
-          : `Etichetta ${job.id} NON stampata: ${error.message}.${sent ? '' : ' Si riprova alla prossima lettura finché vale l’invio.'} Il conteggio continua; se serve, stampare da ZebraDesigner.`);
+          : `Etichetta ${job.id} NON stampata: ${error.message}.${sent ? '' : ` Si riprova alla prossima lettura finché vale l’invio (al massimo ${LABEL_ATTEMPTS} tentativi).`} Il conteggio continua; se serve, stampare da ZebraDesigner.`);
       }
     }
   }
@@ -292,8 +314,9 @@ export class LabelPrinter {
   #maybeCheck() {
     const now = this.now();
     // Mai durante un invio (e nessun invio durante un controllo, vedi #kick): il controllo di stato toglie lavori del ponte
-    // e non deve incrociarsi con l'attesa della coda.
-    if (this.checking || this.stopped || this.busy || now - this.lastStatusAt < this.config.statusEveryMs) return;
+    // e non deve incrociarsi con l'attesa della coda. Nemmeno con un invio in coda: l'invio ha la precedenza (difesa: tick() lo
+    // fa già partire prima di arrivare qui).
+    if (this.checking || this.stopped || this.busy || this.queue.length || now - this.lastStatusAt < this.config.statusEveryMs) return;
     this.lastStatusAt = now;
     this.checking = true;
     void (async () => {
@@ -349,6 +372,19 @@ export class LabelPrinter {
         try { if (this.queue.length) this.#kick(); } catch (error) { this.log('ERRORE', `Etichettatrice: ${error.message}`); }
       }
     })();
+  }
+
+  /** Un tentativo non riuscito prima dell'invio: restituisce quanti sono, compreso questo. */
+  #countAttempt(id) {
+    const n = (this.attempts.get(id) ?? 0) + 1;
+    this.attempts.delete(id); this.attempts.set(id, n);
+    while (this.attempts.size > ATTEMPTS_KEPT) this.attempts.delete(this.attempts.keys().next().value);
+    this.store.setState('labelJobAttempts', Object.fromEntries(this.attempts));
+    return n;
+  }
+  #forgetAttempts(id) {
+    if (!this.attempts.delete(id)) return;
+    this.store.setState('labelJobAttempts', Object.fromEntries(this.attempts));
   }
 
   #unmarkDone(id) {

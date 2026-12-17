@@ -122,6 +122,26 @@ Il heartbeat **non** crea ricevute permanenti né versioni dello stato: il serve
 
 Un evento confermato non viene mai rinviato con un nuovo identificativo.
 
+## Ritmo di heartbeat e lettura (decisioni di Teo del 17/12/2026, dal ponte 1.4.9)
+
+Campi del gestionale con A2/A3 (17/12/2026); il ponte 1.4.8 e precedenti li ignorano:
+
+- `GET` e risposta al heartbeat: `heartbeatGapMs: { "changed": 1000, "same": 5000 }`. Il server salva un heartbeat con `session.id` o `session.cartons` cambiati dopo 1 s dall'ultimo salvato, uno uguale dopo 5 s; uno più vicino riceve `{ "ok": true, "status": { "stored": false } }`.
+- Risposta al heartbeat: `stateKey`, una stringa che cambia a ogni salvataggio dell'archivio (lavorazione avviata o chiusa, ma anche ordini, movimenti…; il heartbeat non la cambia), `null` se il server non è riuscito a leggerla. Si confronta solo uguale o diverso.
+
+Comportamento del ponte:
+
+- **Heartbeat al cambio.** Appena cambiano la lavorazione seguita o il parziale il ponte manda un heartbeat, senza aspettare `intervals.heartbeatMs` (che resta il periodo con lo stato invariato). Fra due heartbeat c'è sempre almeno la distanza minima: `heartbeatGapMs.changed` dichiarato dal gestionale (accettato fra 250 e 60 000 ms), altrimenti 6000 ms (gestionale di prima, che ne salva uno ogni 5 s).
+- **Ritentativo.** Un heartbeat non riuscito (rete, timeout, 5xx, 200 senza `{ok:true}`) o un cambio a cui il gestionale risponde `stored: false` si ritenta dopo la distanza minima, non al periodo successivo. 401 ferma tutto come sempre.
+- **Lettura al cambio.** Con una `stateKey` recente (arrivata con un heartbeat partito da non più di `intervals.syncMs`) il ponte legge la lavorazione attiva solo quando la `stateKey` è diversa da quella nota all'avvio dell'ultima lettura riuscita, e comunque almeno ogni 60 s (o `syncMs`, se più lungo). Una lavorazione avviata nel gestionale si vede quindi dopo il heartbeat successivo.
+- **Ripieghi: lettura ogni `intervals.syncMs`, come prima,**
+  - all'avvio (la prima lettura parte subito);
+  - dopo una lettura non riuscita, finché una non riesce;
+  - con un gestionale senza `stateKey` (prima di A3) o con `stateKey` `null`;
+  - dopo un heartbeat non riuscito, e se i heartbeat sono più radi di `syncMs` (con le impostazioni predefinite, `heartbeatMs` 30 000 e `syncMs` 10 000, la lettura al cambio vale solo nei 10 s dopo ogni heartbeat): una lavorazione nuova non si vede mai più tardi di prima;
+  - finché l'ultima lettura porta un invio di etichetta (`label.job`) non ancora fatto: un errore prima dell'invio si riprova alla lettura successiva, un invio scaduto si segna alla lettura successiva. Un errore si riprova solo se è certo che i dati non sono arrivati alla coda di Windows, al massimo 3 tentativi in tutto (C1 del 17/12/2026, da confermare da Teo); dopo l'ultimo l'invio è fatto e `printer.lastJob` ha `result: 'errore'` con il messaggio che comincia con «NON RIPROVA:», che la pagina Linea mostra già come «non partita, non stampata» (stamparla da ZebraDesigner).
+- **Rete fuori dal ciclo del LOGO!** Lettura, heartbeat e invio della coda vanno in sottofondo, uno per tipo alla volta: un gestionale lento non ferma la lettura del contatore né la gestione di CHIUDI. Un heartbeat e una chiusura possono essere in corso insieme.
+
 ## Protocollo di chiusura sul ponte
 
 1. Il pulsante fisico incrementa sul LOGO! un contatore di richieste di chiusura (registro da definire con il tecnico).
@@ -135,7 +155,7 @@ Una pressione ripetuta della stessa richiesta non produce una seconda chiusura.
 
 ## Aggancio della lavorazione
 
-Il ponte prende la baseline quando vede la lavorazione attiva (entro l'intervallo di interrogazione, circa 10 s). I cartoni passati prima dell'aggancio sono registrati nel log del ponte come «non attribuiti». Il sito mostra «ponte agganciato» quando il heartbeat riporta la stessa lavorazione: **avviare la linea solo dopo questa indicazione** (regola operativa da confermare).
+Il ponte prende la baseline quando vede la lavorazione attiva (entro l'intervallo di interrogazione, circa 10 s; con la lettura al cambio di solito dopo il heartbeat successivo, vedi «Ritmo di heartbeat e lettura»). I cartoni passati prima dell'aggancio sono registrati nel log del ponte come «non attribuiti». Il sito mostra «ponte agganciato» quando il heartbeat riporta la stessa lavorazione: **avviare la linea solo dopo questa indicazione** (regola operativa da confermare).
 
 ## Limiti noti
 

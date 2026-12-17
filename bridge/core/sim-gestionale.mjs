@@ -9,9 +9,23 @@ import http from 'node:http';
 const EVENT_ID = /^[A-Za-z0-9_-]{8,128}$/;
 
 export class FakeGestionale {
-  constructor({ token, line }) {
+  /**
+   * heartbeatGate: null = salva ogni heartbeat e non dichiara intervalli (come i test di sempre);
+   * 'vecchio' = gestionale prima di A2 (al massimo un heartbeat salvato ogni 5 s, gli altri ok:true con status.stored:false);
+   * 'nuovo' = A2 (cambiato dopo 1 s, uguale dopo 5 s; heartbeatGapMs nella lettura e nella risposta, stateKey).
+   * stateKey, come sul server vero, è la versione dell'archivio: cambia quando si apre o si chiude una lavorazione o con
+   * touchState() (un altro salvataggio), mai per un heartbeat. stateKeyUnreadable = true: risposta con stateKey null.
+   */
+  constructor({ token, line, heartbeatGate = null, now = Date.now }) {
     this.token = token;
     this.line = line;
+    this.heartbeatGate = heartbeatGate;
+    this.now = now;
+    this.storedHeartbeat = null;  // { at, key } dell'ultimo heartbeat salvato (con heartbeatGate)
+    this.heartbeatFaults = [];    // per i prossimi heartbeat: 'error500' | 'not-stored'
+    this.stateSeq = 0;
+    this.stateKeyUnreadable = false;
+    this.gets = [];              // istanti (orologio del banco) delle letture GET ricevute
     this.activeSession = null;
     this.receipts = new Map();   // eventId → corpo JSON registrato
     this.closures = [];          // chiusure registrate
@@ -38,6 +52,14 @@ export class FakeGestionale {
   openSession(session) {
     if (this.activeSession) throw new Error('Gestionale finto: lavorazione già attiva.');
     this.activeSession = { source: 'device', unitsPerBox: 1, ...session };
+    this.stateSeq++;
+  }
+
+  /** Un salvataggio dell'archivio che non riguarda il ponte (es. un ordine): cambia solo stateKey. */
+  touchState() { this.stateSeq++; }
+
+  #declared() {
+    return this.heartbeatGate === 'nuovo' ? { heartbeatGapMs: { changed: 1000, same: 5000 }, stateKey: this.stateKeyUnreadable ? null : `s${this.stateSeq}` } : {};
   }
 
   #send(res, status, body, type = 'application/json') {
@@ -50,7 +72,9 @@ export class FakeGestionale {
     if (req.url !== '/api/devices/production') return this.#send(res, 404, { error: 'not-found' });
     if (req.headers.authorization !== `Bearer ${this.token}`) { this.requests.push({ method: req.method, outcome: 401 }); return this.#send(res, 401, { error: 'unauthorized' }); }
     if (req.method === 'GET') {
-      return this.#send(res, 200, { serverTime: new Date().toISOString(), line: this.line, deviceId: 'dev_SIMULAZIONE', activeSession: this.activeSession });
+      this.gets.push(this.now());
+      return this.#send(res, 200, { serverTime: new Date().toISOString(), line: this.line, deviceId: 'dev_SIMULAZIONE', activeSession: this.activeSession,
+        ...(this.heartbeatGate === 'nuovo' ? { heartbeatGapMs: { changed: 1000, same: 5000 } } : {}) });
     }
     if (req.method !== 'POST') return this.#send(res, 405, { error: 'method' });
     const chunks = []; let size = 0;
@@ -81,9 +105,19 @@ export class FakeGestionale {
       return previous === serialized ? { status: 200, body: { ok: true, duplicate: true } } : { status: 409, body: { code: 'event-id-reused' } };
     }
     if (body.type === 'heartbeat') {
+      const fault = this.heartbeatFaults.shift();
+      if (fault === 'error500') return { status: 500, body: { error: 'internal' } };
+      if (fault === 'not-stored') return { status: 200, body: { ok: true, status: { stored: false }, ...this.#declared() } };
+      if (this.heartbeatGate) {
+        const key = JSON.stringify([body.session?.id ?? null, body.session?.cartons ?? null]);
+        const last = this.storedHeartbeat;
+        const gap = this.heartbeatGate === 'vecchio' || last?.key === key ? 5000 : 1000;
+        if (last && this.now() - last.at < gap) return { status: 200, body: { ok: true, status: { stored: false }, ...this.#declared() } };
+        this.storedHeartbeat = { at: this.now(), key };
+      }
       this.receipts.set(body.eventId, serialized);
       this.heartbeats.push(body);
-      return { status: 200, body: { ok: true } };
+      return { status: 200, body: { ok: true, ...this.#declared() } };
     }
     if (body.type !== 'session.close') return { status: 422, body: { code: 'unknown-type' } };
     const expected = body.counterEnd >= body.counterStart ? body.counterEnd - body.counterStart
@@ -93,6 +127,7 @@ export class FakeGestionale {
     this.receipts.set(body.eventId, serialized);
     this.closures.push({ ...body, productCode: this.activeSession.productCode });
     this.activeSession = null;
+    this.stateSeq++;
     return { status: 200, body: { ok: true } };
   }
 }

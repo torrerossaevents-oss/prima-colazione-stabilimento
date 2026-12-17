@@ -29,9 +29,12 @@ export function backoffMs(attempts, { baseMs, maxMs }) {
 }
 
 /** Una richiesta JSON con timeout. Lancia un errore per rete/timeout (esito incerto). */
-export async function requestJson({ fetchImpl = globalThis.fetch, url, method, token, access = null, body, timeoutMs }) {
+export async function requestJson({ fetchImpl = globalThis.fetch, url, method, token, access = null, body, timeoutMs, signal = null }) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  // Arresto del servizio: la richiesta in corso viene abbandonata (esito incerto, come un timeout).
+  const stop = () => controller.abort();
+  if (signal?.aborted) controller.abort(); else signal?.addEventListener('abort', stop, { once: true });
   try {
     const response = await fetchImpl(url, {
       method,
@@ -53,7 +56,14 @@ export async function requestJson({ fetchImpl = globalThis.fetch, url, method, t
     throw wrapped;
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener('abort', stop);
   }
+}
+
+/** heartbeatGapMs.changed dichiarato dal gestionale: valido solo se numero finito fra 250 e 60000, altrimenti null. */
+export function heartbeatGapChanged(json) {
+  const value = json?.heartbeatGapMs?.changed;
+  return typeof value === 'number' && Number.isFinite(value) && value >= 250 && value <= 60_000 ? value : null;
 }
 
 export class Transmitter {
@@ -63,11 +73,19 @@ export class Transmitter {
     this.authPaused = false;
     this.lastContactAt = null;
     this.lastError = null;
+    // Esito dell'ultimo heartbeat confermato: stored (false = il gestionale non l'ha salvato), intervallo dichiarato, stateKey.
+    this.lastHeartbeat = null;
+    this.#stopper = new AbortController();
   }
 
+  #stopper;
+
   #request(method, body) {
-    return requestJson({ fetchImpl: this.fetchImpl, url: this.url, method, token: this.token, access: this.access, body, timeoutMs: this.timeoutMs });
+    return requestJson({ fetchImpl: this.fetchImpl, url: this.url, method, token: this.token, access: this.access, body, timeoutMs: this.timeoutMs, signal: this.#stopper.signal });
   }
+
+  /** Arresto: abbandona le richieste in corso (nessun salvataggio dei loro esiti). */
+  abort() { this.#stopper.abort(); }
 
   #pauseForAuth() {
     if (!this.authPaused) this.log('ALLARME', 'Gestionale: token del dispositivo rifiutato (401). Invii fermati; gli eventi restano in coda. Verificare il token in Configurazione e riavviare il servizio.');
@@ -88,7 +106,8 @@ export class Transmitter {
       const active = json.activeSession;
       // Il ponte non conta per lavorazioni manuali (il server dovrebbe già inviare null).
       const activeSession = active && active.source !== 'manual' && typeof active.id === 'string' ? active : null;
-      return { ok: true, activeSession, line: json.line, serverTime: json.serverTime };
+      // heartbeatGapMs: assente sul gestionale prima di A2 (null).
+      return { ok: true, activeSession, line: json.line, serverTime: json.serverTime, heartbeatGapMs: heartbeatGapChanged(json) };
     } catch (error) {
       this.lastError = `GET: ${error.message}`;
       return { ok: false, reason: error.kind ?? 'rete', error: error.message };
@@ -136,9 +155,13 @@ export class Transmitter {
     return summary;
   }
 
-  /** Invia l'ultimo heartbeat salvato. In caso di errore resta, finché non è sostituito. */
+  /**
+   * Invia l'ultimo heartbeat salvato. In caso di errore resta, finché non è sostituito.
+   * Se confermato, lastHeartbeat dice se il gestionale l'ha salvato (status.stored; assente = salvato).
+   */
   async sendHeartbeat() {
     const heartbeat = this.store.heartbeat();
+    this.lastHeartbeat = null;
     if (!heartbeat || this.authPaused) return false;
     try {
       const { status, json } = await this.#request('POST', heartbeat);
@@ -146,6 +169,8 @@ export class Transmitter {
       if (outcome === 'auth') { this.#pauseForAuth(); return false; }
       if (outcome !== 'confermato') { this.lastError = `heartbeat: HTTP ${status}`; return false; }
       this.lastContactAt = new Date(this.now()).toISOString();
+      this.lastHeartbeat = { stored: json?.status?.stored !== false, gapChanged: heartbeatGapChanged(json),
+        stateKey: typeof json?.stateKey === 'string' ? json.stateKey : null };
       this.store.clearHeartbeat(heartbeat.eventId);
       return true;
     } catch (error) {

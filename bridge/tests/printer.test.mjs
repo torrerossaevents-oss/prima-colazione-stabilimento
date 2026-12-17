@@ -780,3 +780,119 @@ test('1.4.6: un invio che scade dopo un errore prima dell’invio tiene la causa
   st = sim.service.printer.status();
   assert.deepEqual([st.lastJob.id, st.lastJob.result, st.lastJob.message], ['S1:2', 'scaduta', 'Invio arrivato troppo tardi: non stampato (stampare da ZebraDesigner se serve).']);
 });
+
+// --- Ponte veloce (C1, decisione di Teo del 17/12/2026): tempi dell'etichettatrice e tentativi ---------------------------
+
+test('C1: rifiutata sempre prima di creare il lavoro: al massimo 3 tentativi, poi «NON RIPROVA:» e niente più invii', async t => {
+  let invii = 0;
+  const sender = async ({ action }) => {
+    if (action === 'Stato') return { ok: true, message: 'PRONTA' };
+    invii++; return { ok: false, message: 'RIFIUTATA: Nella coda ci sono 1 lavori in attesa: etichetta non inviata, per non stamparla in ritardo.' };
+  };
+  const { sim, log } = await setup(t, { sender });
+  sim.gestionale.openSession({ id: 'S1', productCode: 'C1', lotCode: '261128', startedAt: new Date(sim.clock.t).toISOString(), label: label(sim, job(sim, 1)) });
+  await sim.cycle(1, 1100); await settle();
+  assert.equal(invii, 1);
+  assert.deepEqual(sim.service.store.getState('labelJobAttempts'), { 'S1:1': 1 }, 'tentativi salvati: un riavvio non ne regala altri');
+  for (let i = 0; i < 6; i++) { await sim.cycle(1, 11_000); await settle(); }
+  assert.equal(invii, 3, 'tre tentativi in tutto, poi basta');
+  const st = sim.service.printer.status();
+  assert.equal(st.lastJob.result, 'errore');
+  assert.match(st.lastJob.message, /^NON RIPROVA: non partita dopo 3 tentativi, non stampata\. Ultimo errore: RIFIUTATA: Nella coda/);
+  assert.ok(st.lastJob.message.length <= 200);
+  assert.ok(sim.service.printer.done.has('S1:1'), 'invio segnato fatto: la lettura torna al suo ritmo');
+  assert.deepEqual(sim.service.store.getState('labelJobAttempts'), {});
+  const alarms = log().split('\n').filter(l => /ALLARME.*S1:1 NON stampata/.test(l));
+  assert.equal(alarms.length, 2, 'un allarme al primo rifiuto e uno alla fine dei tentativi');
+  assert.match(alarms[0], /Si riprova .*al massimo 3 tentativi/); assert.match(alarms[1], /non la riprova più: stamparla da ZebraDesigner/);
+  // Un invio nuovo (nuovo IDENT.) ha i suoi tre tentativi.
+  sim.gestionale.activeSession.label = label(sim, job(sim, 2, '64/1'));
+  await sim.cycle(1, 11_000); await settle();
+  assert.equal(invii, 4);
+});
+
+test('C1: errore prima dell’invio nel ponte (modello diverso): 3 tentativi, poi non si stampa più anche con il modello rimesso a posto', async t => {
+  const { sim, sent } = await setup(t);
+  await sim.cycle();
+  const file = join(sim.config.printer.templatesDir, 'PROVA__CORNETTO.zpl');
+  const original = readFileSync(file, 'utf8');
+  writeFileSync(file, original.replace('CORNETTO PROVA', 'CORNETTO MODIFICATO'), 'utf8');
+  sim.gestionale.openSession({ id: 'S1', productCode: 'C1', lotCode: '261128', startedAt: new Date(sim.clock.t).toISOString(), label: label(sim, job(sim, 1)) });
+  await sim.cycle(1, 1100); await settle();
+  await sim.cycle(1, 11_000); await settle();
+  assert.equal(sim.service.printer.status().lastJob.result, 'errore');
+  assert.doesNotMatch(sim.service.printer.status().lastJob.message, /^NON RIPROVA/, 'dopo due tentativi si riprova ancora');
+  await sim.cycle(1, 11_000); await settle();
+  assert.match(sim.service.printer.status().lastJob.message, /^NON RIPROVA: .*diverso da quello del catalogo/);
+  writeFileSync(file, original, 'utf8');
+  await sim.cycle(3, 11_000); await settle();
+  assert.equal(sent.length, 0, 'finiti i tentativi l’invio non riparte da solo');
+});
+
+test('C1: esito incerto o non raggiungibile dopo l’invio: un solo invio, mai ritentato', async t => {
+  const replies = [
+    { ok: false, message: 'ERRORE: ESITO INCERTO: lettura della coda non riuscita durante l’attesa' },
+    { ok: false, message: 'Nessuna risposta entro 60 s.' },
+    { ok: true, message: 'risposta strana' },
+    { ok: false, message: 'ERRORE: NON RAGGIUNGIBILE: etichetta rimasta nella coda di Windows per 15 s (Zebra spenta o non raggiungibile): tolta dalla coda, NON stampata (stati: Spooling).' },
+  ];
+  for (const reply of replies) {
+    let invii = 0;
+    const sender = async ({ action }) => { if (action === 'Stato') return { ok: true, message: 'PRONTA' }; invii++; return reply; };
+    const { sim } = await setup(t, { sender });
+    sim.gestionale.openSession({ id: 'S1', productCode: 'C1', lotCode: '261128', startedAt: new Date(sim.clock.t).toISOString(), label: label(sim, job(sim, 1)) });
+    await sim.cycle(1, 1100); await settle();
+    for (let i = 0; i < 4; i++) { await sim.cycle(1, 11_000); await settle(); }
+    assert.equal(invii, 1, `un solo invio: ${reply.message}`);
+    assert.ok(sim.service.printer.done.has('S1:1'));
+    assert.doesNotMatch(sim.service.printer.status().lastJob.message ?? '', /^NON RIPROVA/);
+  }
+});
+
+test('C1: un invio offerto dall’esito della lettura parte prima del controllo di stato dello stesso ciclo', async t => {
+  const order = [];
+  const sender = async ({ action }) => { order.push(action); return { ok: true, message: action === 'Stato' ? 'PRONTA' : 'INVIATA 900 byte, uscita dalla coda in 1 s (stati: Printing)' }; };
+  const { sim } = await setup(t, { sender });
+  await sim.cycle(1, 1100); await settle();
+  assert.deepEqual(order, ['Stato']);
+  sim.gestionale.openSession({ id: 'S1', productCode: 'C1', lotCode: '261128', startedAt: new Date(sim.clock.t).toISOString(), label: label(sim, job(sim, 1)) });
+  // Controllo di stato di nuovo dovuto (statusEveryMs) e, nello stesso ciclo, l'esito di una lettura arrivato durante la
+  // lettura del LOGO! (tenuto da parte e applicato nel ciclo, come in veloce.test.mjs).
+  sim.advance(61_000);
+  const service = sim.service;
+  const read = service.plc.read.bind(service.plc);
+  service.plc.read = async () => {
+    const result = await service.transmitter.getActiveSession();
+    service.syncResult = { result, key: service.stateKey };
+    return read();
+  };
+  await service.cycle();
+  service.plc.read = read;
+  await service.settle(); await settle();
+  assert.deepEqual(order, ['Stato', 'Invia'], 'l’invio non aspetta un controllo di stato avviato nello stesso ciclo');
+  assert.equal(service.printer.status().lastJob.result, 'inviata');
+});
+
+// La condizione «invio in coda» di #maybeCheck è una difesa: tick() fa partire l'invio (busy) prima di arrivarci, quindi da
+// tick() non è raggiungibile da sola. Questo test controlla il comportamento visibile: prima l'invio, poi il controllo di stato.
+test('C1: tick() fa partire l’invio rimasto in coda prima di qualsiasi controllo di stato; a coda vuota il controllo riparte', async () => {
+  const { LabelPrinter } = await import('../core/printer.mjs');
+  const dataDir = mkdtempSync(join(tmpdir(), 'ponte-stampa-test-'));
+  const templatesDir = mkdtempSync(join(tmpdir(), 'ponte-modelli-'));
+  try {
+    writeFileSync(join(templatesDir, 'PROVA__CORNETTO.zpl'), TEMPLATE, 'utf8');
+    const state = new Map();
+    const store = { getState: k => state.get(k), setState: (k, v) => state.set(k, v) };
+    const order = [];
+    const sender = async ({ action }) => { order.push(action); return { ok: true, message: action === 'Stato' ? 'PRONTA' : 'INVIATA 900 byte' }; };
+    const p = new LabelPrinter({ config: { mode: 'automatica', templatesDir, queue: 'TERMICO PROVA', statusEveryMs: 60_000, queueWaitMs: 15_000 }, dataDir, store, log: () => {}, sender });
+    const j = job(null, 1);
+    p.queue.push({ job: j, label: label(null, j), productCode: 'C1' }); // invio in coda non ancora partito
+    p.tick();
+    for (let i = 0; i < 100 && (p.busy || p.checking || p.queue.length); i++) { await p.idle; await new Promise(r => setTimeout(r, 5)); }
+    assert.deepEqual(order, ['Invia'], 'prima l’invio, nessun controllo di stato con l’invio in coda');
+    p.tick();
+    for (let i = 0; i < 100 && (p.busy || p.checking); i++) await new Promise(r => setTimeout(r, 5));
+    assert.deepEqual(order, ['Invia', 'Stato'], 'coda vuota: il controllo di stato riparte');
+  } finally { rmSync(dataDir, { recursive: true, force: true }); rmSync(templatesDir, { recursive: true, force: true }); }
+});

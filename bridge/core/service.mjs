@@ -24,7 +24,13 @@ import { RotatingLog } from './log.mjs';
 import { lockIsLive, lockText, parseLock } from './lock.mjs';
 import { LabelPrinter } from './printer.mjs';
 
-export const BRIDGE_VERSION = '1.4.8';
+export const BRIDGE_VERSION = '1.4.9';
+
+/** Distanza minima fra due heartbeat se il gestionale non dichiara heartbeatGapMs (gestionale prima di A2: ne salva uno ogni 5 s). */
+export const HEARTBEAT_FLOOR_OLD_MS = 6_000;
+
+/** Lettura al cambio (C2): con la stateKey del gestionale la lavorazione attiva si rilegge comunque almeno ogni 60 s. */
+export const SYNC_MAX_MS = 60_000;
 
 const heldLocks = new Set();
 
@@ -61,7 +67,7 @@ export class BridgeService {
     }
     this.transmitter = new Transmitter({
       store: this.store, baseUrl: config.server.baseUrl, token, access, timeoutMs: config.server.timeoutMs,
-      retry: config.retry, now, fetchImpl, log: (level, message) => this.log(level, message),
+      retry: config.retry, now, fetchImpl, log: (level, message) => { if (!this.disposed) this.log(level, message); },
     });
     // Etichettatrice: modulo separato, il ciclo non aspetta mai la stampa (core/printer.mjs).
     this.printer = new LabelPrinter({ config: config.printer ?? { mode: 'spenta' }, dataDir, store: this.store, log: (level, message) => this.log(level, message), now, ...(labelSender ? { sender: labelSender } : {}) });
@@ -77,6 +83,28 @@ export class BridgeService {
     this.lastSyncAt = -Infinity;
     this.lastHeartbeatAt = -Infinity;
     this.lastHeartbeatSentAt = null;
+    // Heartbeat al cambio (decisione di Teo del 17/12/2026): stato dell'ultimo heartbeat salvato dal gestionale
+    // (lavorazione e parziale), heartbeat da ritentare, distanza minima dichiarata dal gestionale (null = non dichiarata).
+    this.heartbeatDelivered = undefined;
+    this.heartbeatRetry = false;
+    this.heartbeatGapMs = null;
+    // Lettura al cambio (C2): stateKey dell'ultima risposta al heartbeat (null = assente, illeggibile o heartbeat non riuscito)
+    // e istante del suo invio; stateKey nota all'avvio dell'ultima lettura riuscita; lettura non riuscita da ritentare a syncMs;
+    // invio di etichetta dell'ultima lettura (finché non è fatto si rilegge a syncMs come prima: un errore prima dell'invio si riprova
+    // alla lettura successiva).
+    this.stateKey = null;
+    this.stateKeyAt = -Infinity;
+    this.stateKeySeen = false;   // solo per il registro: l'ultima risposta riuscita aveva una stateKey
+    this.syncKey = undefined;
+    this.syncFailed = false;
+    this.remoteLabelJob = null;
+    // Rete fuori dal ciclo del PLC: al massimo una lettura, un heartbeat e un invio della coda in corso.
+    this.inFlight = { sync: null, heartbeat: null, flush: null };
+    this.plcBusy = false;
+    this.syncResult = null;   // esito della lettura arrivato durante una lettura del PLC: applicato nel ciclo
+    this.firstSyncDone = false;
+    this.closeAtStart = undefined;   // contatore CHIUDI della prima lettura valida del LOGO!, finché la prima lettura del gestionale è in corso
+    this.disposed = false;
     this.conditions = { plc: null, internet: null };
     // Lavorazione attiva sul gestionale all'ultima lettura riuscita (anche se il ponte non la segue ancora, per esempio con il
     // LOGO! giù): scritta in stato.json, così PROVA-ETICHETTA non parte mentre il gestionale ne ha una. undefined = mai letta.
@@ -174,10 +202,46 @@ export class BridgeService {
 
   // --- Lavorazione attiva dal gestionale -----------------------------------------------
 
-  async #sync(now) {
-    if (now - this.lastSyncAt < this.config.intervals.syncMs) return;
+  /**
+   * Serve una lettura della lavorazione attiva? Lettura al cambio (C2, decisione di Teo del 17/12/2026): con una stateKey
+   * recente del gestionale (arrivata con un heartbeat partito da non più di syncMs) si rilegge solo quando la stateKey cambia
+   * rispetto a quella nota all'ultima lettura riuscita, e comunque almeno ogni 60 s (o syncMs, se più lungo). Altrimenti,
+   * come prima, ogni syncMs: all'avvio, dopo una lettura non riuscita, con il gestionale senza stateKey (prima di A3) o con
+   * stateKey null, con heartbeat non riusciti o più radi di syncMs, e finché l'ultima lettura porta un invio di etichetta non fatto.
+   * Così una lavorazione nuova non si vede mai più tardi di prima.
+   */
+  #syncDue(now) {
+    const since = now - this.lastSyncAt;
+    const { syncMs } = this.config.intervals;
+    const keyFresh = typeof this.stateKey === 'string' && now - this.stateKeyAt <= syncMs;
+    // Invio di etichetta non ancora fatto: si riprova (o si segna scaduto) alla lettura successiva, quindi ogni syncMs come prima.
+    const job = this.remoteLabelJob;
+    const labelJobLive = job !== null && this.printer.config.mode !== 'spenta' && !this.printer.done?.has(job.id);
+    if (this.syncFailed || !keyFresh || labelJobLive) return since >= syncMs;
+    return this.stateKey !== this.syncKey || since >= Math.max(SYNC_MAX_MS, syncMs);
+  }
+
+  /** Avvia la lettura della lavorazione attiva senza aspettarla; l'esito si applica quando arriva (#applySync). */
+  #startSync(now) {
+    if (this.inFlight.sync || !this.#syncDue(now)) return;
     this.lastSyncAt = now;
-    const result = await this.transmitter.getActiveSession();
+    // stateKey nota adesso: la lettura vede l'archivio almeno a questo punto. Un cambio arrivato durante la lettura fa rileggere.
+    const key = this.stateKey;
+    this.inFlight.sync = this.#background('lettura della lavorazione attiva', async () => {
+      const result = await this.transmitter.getActiveSession();
+      if (this.disposed) return;
+      if (result.ok && result.heartbeatGapMs !== null) this.heartbeatGapMs = result.heartbeatGapMs;
+      // Durante una lettura del PLC l'esito aspetta il punto del ciclo in cui si applicava prima (dopo il contatore),
+      // così una lavorazione è seguita prima che le vengano attribuiti cartoni, come sempre.
+      if (this.plcBusy) this.syncResult = { result, key };
+      else this.#applySync(result, this.now(), key);
+    }, () => { this.inFlight.sync = null; this.firstSyncDone = true; }); // un esito sospeso si applica nel ciclo prima di CHIUDI
+  }
+
+  #applySync(result, now, key) {
+    this.firstSyncDone = true;
+    // Lettura non riuscita o non valida per questa linea: si ritenta ogni syncMs, come prima.
+    this.syncFailed = true;
     if (!result.ok) {
       this.lastErrors.internet = result.error ?? result.reason;
       if (result.reason !== 'auth') {
@@ -195,6 +259,10 @@ export class BridgeService {
     }
     const remote = result.activeSession;
     this.remoteSessionId = remote?.id ?? null;
+    this.syncFailed = false;
+    this.syncKey = key;
+    const job = remote?.label?.job;
+    this.remoteLabelJob = job && typeof job.id === 'string' ? { id: job.id } : null;
     // L'etichetta parte anche se il LOGO! non si legge: la stampa non dipende dal conteggio.
     this.printer.offer(remote, result.serverTime);
     const local = this.store.openSession();
@@ -299,21 +367,75 @@ export class BridgeService {
 
   // --- Trasmissione e stato ------------------------------------------------------------
 
-  async #transmit(now) {
-    if (now - this.lastHeartbeatAt >= this.config.intervals.heartbeatMs) {
-      this.lastHeartbeatAt = now;
-      const session = this.store.openSession();
-      const at = new Date(now).toISOString();
-      this.store.setHeartbeat({
-        eventId: newEventId('hb'), type: 'heartbeat', at, bridgeVersion: BRIDGE_VERSION,
-        plc: { reachable: this.conditions.plc === true, lastReadAt: this.lastReadAt === null ? null : new Date(this.lastReadAt).toISOString() },
-        queueLength: this.store.counts()['in-coda'],
-        session: session ? { id: session.id, cartons: partialOf(this.counter, this.modulo) } : null,
-        ...(this.printer.config.mode !== 'spenta' ? { printer: this.printer.status() } : {}),
-      }, at);
-      if (await this.transmitter.sendHeartbeat()) this.lastHeartbeatSentAt = at;
+  /** Compito di rete in sottofondo: non lancia mai; a servizio chiuso l'esito viene ignorato. */
+  #background(what, task, done) {
+    return (async () => {
+      try { await task(); }
+      catch (error) { if (!this.disposed) this.log('AVVISO', `Rete: ${what} non completata (${error.message}).`); }
+      finally { done(); }
+    })();
+  }
+
+  /** Distanza minima fra due heartbeat: quella dichiarata dal gestionale, altrimenti 6000 ms (gestionale prima di A2). */
+  get heartbeatFloorMs() { return this.heartbeatGapMs ?? HEARTBEAT_FLOOR_OLD_MS; }
+
+  /**
+   * Heartbeat: subito quando lavorazione o parziale cambiano rispetto all'ultimo salvato dal gestionale, oppure da
+   * ritentare; altrimenti ogni heartbeatMs. Mai due più vicini della distanza minima. Non aspettato dal ciclo.
+   */
+  #startHeartbeat(now) {
+    if (this.inFlight.heartbeat || this.transmitter.authPaused) return;
+    const since = now - this.lastHeartbeatAt;
+    if (since < this.heartbeatFloorMs) return;
+    const session = this.store.openSession();
+    const state = session ? { id: session.id, cartons: partialOf(this.counter, this.modulo) } : null;
+    const changed = JSON.stringify(state) !== JSON.stringify(this.heartbeatDelivered);
+    if (!changed && !this.heartbeatRetry && since < this.config.intervals.heartbeatMs) return;
+    this.lastHeartbeatAt = now;
+    const at = new Date(now).toISOString();
+    this.store.setHeartbeat({
+      eventId: newEventId('hb'), type: 'heartbeat', at, bridgeVersion: BRIDGE_VERSION,
+      plc: { reachable: this.conditions.plc === true, lastReadAt: this.lastReadAt === null ? null : new Date(this.lastReadAt).toISOString() },
+      queueLength: this.store.counts()['in-coda'],
+      session: state,
+      ...(this.printer.config.mode !== 'spenta' ? { printer: this.printer.status() } : {}),
+    }, at);
+    this.inFlight.heartbeat = this.#background('heartbeat', async () => {
+      const sent = await this.transmitter.sendHeartbeat();
+      if (this.disposed) return;
+      const reply = this.transmitter.lastHeartbeat;
+      if (reply?.gapChanged != null) this.heartbeatGapMs = reply.gapChanged;
+      // stateKey della risposta (lettura al cambio, #syncDue); un heartbeat non riuscito la rende ignota.
+      this.stateKey = sent ? reply?.stateKey ?? null : null;
+      this.stateKeyAt = now;
+      if (sent && (typeof this.stateKey === 'string') !== this.stateKeySeen) {
+        const was = this.stateKeySeen;
+        this.stateKeySeen = typeof this.stateKey === 'string';
+        if (this.stateKeySeen) this.log('INFO', `Il gestionale indica quando l'archivio cambia (stateKey): la lavorazione attiva si rilegge solo a un cambio, e comunque almeno ogni ${Math.max(SYNC_MAX_MS, this.config.intervals.syncMs) / 1000} s.`);
+        else if (was) this.log('INFO', `Il gestionale non indica quando l'archivio cambia (stateKey assente o non leggibile): la lavorazione attiva si rilegge ogni ${this.config.intervals.syncMs / 1000} s.`);
+      }
+      // Un cambio che il gestionale non ha salvato (status.stored false) non è consegnato: si ritenta dopo la distanza minima.
+      const delivered = sent && (reply?.stored !== false || !changed);
+      if (sent) this.lastHeartbeatSentAt = at;
+      if (delivered) this.heartbeatDelivered = state;
+      this.heartbeatRetry = !delivered;
+    }, () => { this.inFlight.heartbeat = null; });
+  }
+
+  /** Invio degli eventi in coda (stessi ritentativi con attesa crescente), senza fermare il ciclo. */
+  #startFlush() {
+    if (this.inFlight.flush) return;
+    this.inFlight.flush = this.#background('invio della coda', () => this.transmitter.flush(), () => { this.inFlight.flush = null; });
+  }
+
+  /** Attende i compiti di rete in corso (lettura, heartbeat, invio della coda) e aggiorna stato.json. */
+  async settle() {
+    for (;;) {
+      const pending = Object.values(this.inFlight).filter(Boolean);
+      if (!pending.length) break;
+      await Promise.allSettled(pending);
     }
-    await this.transmitter.flush();
+    if (!this.disposed) this.#writeStatus();
   }
 
   status() {
@@ -348,17 +470,36 @@ export class BridgeService {
   /** Un ciclo completo. Non lancia per errori di rete o PLC: li registra. */
   async cycle() {
     const now = this.now();
-    const reading = await this.#readPlc();
+    this.plcBusy = true;
+    let reading;
+    try { reading = await this.#readPlc(); } finally { this.plcBusy = false; }
     if (reading) {
       this.#trackSensors(reading, now);
       this.#processCounter(reading, now);
     }
-    // Controllo di stato dell'etichettatrice a ogni ciclo (senza aspettarlo), anche con il gestionale non raggiungibile.
+    // Rete in sottofondo (decisione di Teo del 17/12/2026): il ciclo del PLC non aspetta mai il gestionale.
+    if (this.syncResult) { const { result, key } = this.syncResult; this.syncResult = null; this.#applySync(result, now, key); }
+    // Controllo di stato dell'etichettatrice a ogni ciclo (senza aspettarlo), anche con il gestionale non raggiungibile. Dopo
+    // l'esito della lettura: un invio appena offerto parte prima, senza aspettare un controllo di stato avviato qui.
     this.printer.tick();
-    await this.#sync(now);
-    if (reading) this.#handleClose(reading, now);
+    this.#startSync(now);
+    // La prima richiesta di chiusura si valuta dopo la prima lettura del gestionale (riuscita o no), come prima, per sapere
+    // quale lavorazione è seguita (richiesta fatta a ponte spento). Il contatore CHIUDI di riferimento dell'avvio è però quello
+    // della prima lettura valida del LOGO!, anche se arriva mentre la lettura del gestionale è in corso: come prima, solo una
+    // differenza già presente lì è «premuto a ponte spento»; una pressione letta dopo, durante l'attesa, è fatta a ponte acceso.
+    if (reading && !this.firstSyncDone && !this.closeChecked && this.closeAtStart === undefined) this.closeAtStart = reading.closeRequest;
+    if (reading && this.firstSyncDone) {
+      if (this.closeAtStart !== undefined) {
+        const atStart = this.closeAtStart;
+        this.closeAtStart = undefined;
+        // Prima il valore dell'avvio (il primo controllo di questo avvio), poi quello attuale: come due cicli di prima.
+        if (atStart !== reading.closeRequest) this.#handleClose({ ...reading, closeRequest: atStart }, now);
+      }
+      this.#handleClose(reading, now);
+    }
     await this.#acknowledge();
-    await this.#transmit(now);
+    this.#startHeartbeat(now);
+    this.#startFlush();
     this.#writeStatus();
   }
 
@@ -378,6 +519,10 @@ export class BridgeService {
     clearTimeout(this.timer);
     this.wake?.();
     await runPromise;
+    // Compiti di rete in corso: finiscono entro il timeout delle richieste; oltre, vengono abbandonati da dispose().
+    let timer;
+    await Promise.race([this.settle(), new Promise(resolve => { timer = setTimeout(resolve, this.config.server.timeoutMs + 500); })]);
+    clearTimeout(timer);
     // Un'etichetta in invio finisce da sola (fino a circa un minuto): toglie dalla coda la sua etichetta se la Zebra non la prende.
     try { await this.printer?.drain(); } catch { /* l'arresto continua */ }
     this.dispose('Arresto pulito: stato salvato, archivio chiuso.');
@@ -387,6 +532,9 @@ export class BridgeService {
     if (!this.store) return;
     try { this.#writeStatus(); } catch { /* stato non essenziale */ }
     this.log('INFO', message);
+    // Le richieste ancora in corso vengono abbandonate e i loro esiti ignorati: gli eventi restano in coda.
+    this.disposed = true;
+    this.transmitter.abort();
     this.printer?.stop();
     this.store.close();
     this.store = null;
