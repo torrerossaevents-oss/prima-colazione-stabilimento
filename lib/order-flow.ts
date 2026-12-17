@@ -59,7 +59,7 @@ export function orderFlow(state: State, o: Order, today: string = todayRome()): 
     // Carico confermato (F8a): la partenza doveva farsi da sola al numero. Se l'ordine è ancora qui lo scarico si è fermato:
     // passo 'stopped' con il motivo. Resta la partenza a mano, il rimedio che il motivo stesso indica (docs/CARICHI.md,
     // «Scarico automatico al numero del documento»). Con lo scarico a mano acceso e per i pronti di prima: come prima.
-    if (o.prepared?.confirm && !state.carichi?.manualUnload) {
+    if (o.prepared?.confirm && state.carichi?.autoUnload === true) {
       const steps = mark(line(PARTITO)); steps[PARTITO] = 'stopped';
       return { steps, current: PARTITO, primary: 'dispatch', label: 'Registra la partenza', waitsAdmin: false, stopped: unloadBlock(state, o, today) ?? UNLOAD_STOPPED_TEXT };
     }

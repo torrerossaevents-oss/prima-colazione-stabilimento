@@ -10,7 +10,7 @@
  * - bozza conservata dopo un conflitto di salvataggio (409); «Correggi la conferma» riapre le righe di prima;
  * - F5, pedane e mezzo: proposta delle pedane già pronta e mezzo già scelto quando c'è un solo mezzo attivo; «Tutto come
  *   da foglio» manda anche le pedane; somme sbagliate = pulsante spento e messaggio; con «ritira» nessun mezzo; con due
- *   mezzi attivi «Scegli il mezzo», pulsante spento finché non si sceglie;
+ *   mezzi attivi «Scegli il mezzo», pulsante acceso (il mezzo si chiede alla partenza);
  * - testo nero peso 400, niente scorrimento orizzontale, pulsanti di almeno 44 px a 390 px.
  * Uso: gestionale di prova acceso e vuoto, poi: node tests/ui/conferma-carico.mjs http://127.0.0.1:5212 <cartella fuori dal repo>
  */
@@ -273,14 +273,15 @@ await page.locator('.modal').last().screenshot({ path: `${out}/scelta-390.png`, 
 await dialog().getByRole('button', { name: 'Indietro' }).click();
 log('390×844: niente scorrimento orizzontale, pulsanti e campi di almeno 44 px, testo nero peso 400');
 
-// 9. F5: due mezzi attivi e nessun piano = nessuna proposta, «Scegli il mezzo» e «Tutto come da foglio» spento.
+// 9. F5: due mezzi attivi e nessun piano = nessuna proposta, «Scegli il mezzo»; il pulsante resta acceso (il mezzo si
+// chiede alla partenza, revisione del reparto 17/12, PR #77 punto 4).
 await post({ type: 'vehicle.add', vehicle: { name: 'Furgone PROVA 2', plate: 'EF789GH', slots: 6, atpClass: 'FRC', atpExpiry: '2027-06' } });
 s = await stateOf();
 const G = await newOrder('8101', [['261204', 3]]);
 await openConfirm(G);
 assert.equal(await load().getByLabel('Mezzo').inputValue(), '', 'due mezzi: nessuno scelto');
-await load().getByText('Scegli il mezzo che parte.', { exact: true }).waitFor();
-assert.equal(await dialog().getByRole('button', { name: /Tutto come da foglio/ }).isDisabled(), true, 'senza mezzo: pulsante spento');
+assert.equal(await load().getByText('Scegli il mezzo che parte.', { exact: true }).count(), 0, 'nessun messaggio sul mezzo');
+assert.equal(await dialog().getByRole('button', { name: /Tutto come da foglio/ }).isDisabled(), false, 'senza mezzo: pulsante acceso');
 await look('mezzo da scegliere 390', true);
 await page.locator('.modal').last().screenshot({ path: `${out}/mezzo-da-scegliere-390.png`, fullPage: true });
 await load().getByLabel('Mezzo').selectOption(vehicle1);
@@ -289,7 +290,7 @@ posts.length = 0;
 await dialog().getByRole('button', { name: /Tutto come da foglio/ }).click(); await page.locator('.modal').waitFor({ state: 'detached' });
 assert.deepEqual(posts, ['order.prepare']);
 assert.deepEqual((await order(G)).prepared.loads.map(l => [l.vehicleId, l.driver, l.epalOut]), [[vehicle1, 'Autista PROVA', 1]]);
-log('F5: due mezzi attivi = «Scegli il mezzo», pulsante spento; scelto il mezzo, un clic e un salvataggio con mezzo e autista');
+log('F5: due mezzi attivi = «Scegli il mezzo», pulsante acceso; scelto il mezzo, un clic e un salvataggio con mezzo e autista');
 
 assert.deepEqual(errors, [], 'nessun errore nella pagina');
 await browser.close();
