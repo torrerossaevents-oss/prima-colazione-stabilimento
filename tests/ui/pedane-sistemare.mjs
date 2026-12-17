@@ -65,6 +65,8 @@ const numbers = await sum.locator('[data-testid="pedane-riepilogo-numeri"] > div
 assert.ok(numbers.includes(`${SISTEMA.summaryRows.inCell}=3`), numbers.join());
 assert.ok(numbers.includes(`${SISTEMA.summaryRows.toFix}=2`), numbers.join());
 assert.ok(numbers.includes(`${SISTEMA.summaryRows.mixed}=1`), numbers.join());
+const cols = () => sum.locator('[data-testid="pedane-riepilogo-numeri"]').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length);
+assert.equal(await cols(), 4, '8 numeri in 2 righe piene da 4');
 await page.getByText('Pedane da sistemare: 2 · Pedane miste da sciogliere: 1').waitFor();
 const allText = await page.locator('section.pedane-sistemare, section.pedane-miste, section.pedane-riepilogo').allInnerTexts();
 for (const t of allText) assert.equal(parolaVietata(t), undefined, t);
@@ -112,6 +114,7 @@ await page.reload();
 await fix.getByRole('heading', { name: SISTEMA.title }).waitFor();
 const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 assert.ok(wide <= 1, `scorrimento orizzontale di ${wide} px`);
+assert.equal(await cols(), 2, 'riepilogo a 2 colonne sul telefono');
 await page.screenshot({ path: `${out}/p7-magazzino-390.png`, fullPage: true });
 log('390 px: nessuno scorrimento orizzontale');
 

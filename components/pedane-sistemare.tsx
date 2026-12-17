@@ -14,7 +14,9 @@ import type { State } from '../lib/domain';
 const PRINT_CLASS = 'pedane-stampa-riepilogo';
 // In stampa esce solo il riepilogo di fine turno (A4 verticale), il resto della pagina resta nascosto. A video l'elenco degli
 // avvisi aperti non si ripete (sta già sopra): esce solo sul foglio, sotto i numeri.
-const PRINT_CSS = `.pedane-riepilogo .solo-stampa{display:none}@media print{body.${PRINT_CLASS} .pedane-riepilogo .solo-stampa{display:block}body.${PRINT_CLASS} *{visibility:hidden!important}body.${PRINT_CLASS} .pedane-riepilogo,body.${PRINT_CLASS} .pedane-riepilogo *{visibility:visible!important}body.${PRINT_CLASS} .pedane-riepilogo{position:absolute;left:0;top:0;width:100%;border:0;box-shadow:none}body.${PRINT_CLASS} .pedane-riepilogo .no-print{display:none!important}}`;
+// Gli 8 numeri del riepilogo stanno in 2 righe piene da 4 (2 colonne sotto 760 px), senza la riga mezza vuota della
+// griglia automatica di .station-facts.
+const PRINT_CSS = `.pedane-riepilogo .station-facts{grid-template-columns:repeat(4,minmax(0,1fr))}@media screen and (max-width:760px){.pedane-riepilogo .station-facts{grid-template-columns:repeat(2,minmax(0,1fr))}}.pedane-riepilogo .solo-stampa{display:none}@media print{body.${PRINT_CLASS} .pedane-riepilogo .solo-stampa{display:block}body.${PRINT_CLASS} *{visibility:hidden!important}body.${PRINT_CLASS} .pedane-riepilogo,body.${PRINT_CLASS} .pedane-riepilogo *{visibility:visible!important}body.${PRINT_CLASS} .pedane-riepilogo{position:absolute;left:0;top:0;width:100%;border:0;box-shadow:none}body.${PRINT_CLASS} .pedane-riepilogo .no-print{display:none!important}}`;
 const tone: Record<IssueKind, string> = { fermo: 'red', mista: 'amber', conferma: 'blue', conto: 'amber', cercare: 'amber', foglio: 'gray', blocchetto: 'gray', errore: 'red' };
 
 function IssueList({ items, testId }: { items: Issue[]; testId: string }) {
