@@ -1,11 +1,11 @@
 /**
  * Peso delle pedane nello stato (P1, criterio C7 di architetto.md v3.1): 60 pedane al giorno (il doppio del picco di Teo,
  * r.30), 3 righe medie per pedana (da 1 a 5), 30 giorni, 400 pedane in cella alla fine. Le partite e le chiuse restano
- * 7 giorni e poi vanno in archivio (palletsToArchive, come partition in lib/archive.ts). Limite: parte pedane ≤ 150 kB.
+ * 7 giorni e poi vanno in archivio (palletsToArchive, come partition in lib/archive.ts). Limite: parte pedane ≤ 300 kB (C7 deciso il 17/12/2026).
  * Poi 600 letture in un giorno con l'azione vera (applyAction 'pallet.read'): lo stato senza storico non deve crescere,
  * perché le letture vanno nello storico e nello stato cambia solo `u` della pedana.
  * minBytes = le stesse pedane con solo codice, stato e righe [lotId, cartoni]: il peso sotto cui il modello v3.1 non può
- * scendere accorciando gli altri campi (serve alla decisione sul limite, CONFLITTO aperto in STATO.md).
+ * scendere accorciando gli altri campi (era la misura per la decisione sul limite, presa il 17/12/2026: 300 kB).
  * Solo dati inventati (tests/fixtures/pallets-demo.ts).
  * Uso: node --experimental-strip-types scripts/bench-pallets.ts [--seme 20261215]
  */
@@ -14,7 +14,7 @@ import { addDays, applyAction, initialState, type State } from '../lib/domain.ts
 import { palletsToArchive, type CellPallet } from '../lib/pallets.ts';
 import { demoLotId, demoPallet, demoPlace, seeded } from '../tests/fixtures/pallets-demo.ts';
 
-export const PALLET_LIMIT = 150_000;
+export const PALLET_LIMIT = 300_000;
 const DAYS = 30; const PER_DAY = 60; const IN_CELL = 400; const READS = 600; const START = '2026-11-16';
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value), 'utf8');
 
