@@ -57,7 +57,7 @@ Senza il collegamento all'archivio (`DB` non configurato: un errore di pubblicaz
 
 Il server li calcola leggendo la riga salvata prima: una lettura D1 in più per heartbeat, nessuna migrazione. Un heartbeat che il server non salva (regola qui sotto) non cambia niente.
 
-**Quando un heartbeat si salva (A2, 17/12/2026).** Al massimo uno ogni 5 s per dispositivo; se `session.id` o `session.cartons` sono diversi da quelli della riga salvata, già dopo 1 s. È la stessa scrittura condizionata di prima (cambia solo l'ora minima), senza letture in più. Un heartbeat con un cambio non salvato perché arrivato entro 1 s non va perso: il successivo è ancora diverso dalla riga salvata e si salva dopo 1 s. Gli intervalli sono anche nella lettura (`GET`) e nella risposta al heartbeat: `heartbeatGapMs: { changed: 1000, same: 5000 }`; il ponte 1.4.6 li ignora, lo strumento degli intervalli del ponte li usa per sapere se un `heartbeatMs` sotto 5000 ha senso.
+**Quando un heartbeat si salva (A2, 17/12/2026).** Al massimo uno ogni 5 s per dispositivo; se `session.id` o `session.cartons` sono diversi da quelli della riga salvata, già dopo 1 s. È la stessa scrittura condizionata di prima (cambia solo l'ora minima), senza letture in più. Un heartbeat con un cambio non salvato perché arrivato entro 1 s non va perso: il successivo è ancora diverso dalla riga salvata e si salva dopo 1 s. Gli intervalli sono anche nella lettura (`GET`) e nella risposta al heartbeat: `heartbeatGapMs: { changed: 1000, same: 5000 }`; il ponte 1.4.6 li ignora. Serviranno allo strumento degli intervalli del ponte (punto B, non ancora fatto) per sapere se un `heartbeatMs` sotto 5000 ha senso.
 
 | Campo | Tipo | Significato |
 | --- | --- | --- |
@@ -101,12 +101,12 @@ L'orologio del PC del reparto è tornato indietro più volte. Un'ora presa così
 
 ### Annunciati, arrivano dopo (non in G1-2)
 - **«Sveglia» (gruppo tempo reale, G2):** il parametro «sveglia» sullo stesso percorso; si pubblica solo con il ponte nuovo.
-
-### `stateKey` nella risposta al heartbeat (A3, 17/12/2026, già valido con il ponte 1.4.6)
-La risposta al heartbeat (`{ ok: true, status, stateKey, heartbeatGapMs }`) porta `stateKey`: un testo che cambia a ogni salvataggio dell'archivio (versione e ora dell'ultimo salvataggio), quindi all'Avvia, al cambio di IDENT., alla chiusura e a ogni cambio di Configurazione. Si confronta solo uguale o diverso. Si legge con una riga senza payload (la stessa di `/api/workspace/live`), insieme al salvataggio del heartbeat; se non si legge vale `null` e il heartbeat si salva lo stesso. Il ponte 1.4.6 legge solo `ok` (`classifyResponse`) e la ignora; il ponte nuovo potrà rileggere la lavorazione attiva solo quando cambia, più una lettura di sicurezza ogni 60 s (C2). Tutto quello che la `GET` restituisce, compreso l'invio dell'etichetta da stampare (`labelJobDue`), dipende solo dall'archivio: un cambio della `GET` cambia sempre anche `stateKey`.
 - **Fuori dal contratto 1.2:**
   - `restart {at, clean}`;
   - `labelStop` e `printer.halt` (aspettano Teo).
+
+### `stateKey` nella risposta al heartbeat (A3, 17/12/2026, già valido con il ponte 1.4.6)
+La risposta al heartbeat (`{ ok: true, status, stateKey, heartbeatGapMs }`) porta `stateKey`: un testo che cambia a ogni salvataggio dell'archivio (versione e ora dell'ultimo salvataggio), quindi all'Avvia, al cambio di IDENT., alla chiusura e a ogni cambio di Configurazione. Si confronta solo uguale o diverso. Si legge con una riga senza payload (la stessa di `/api/workspace/live`), insieme al salvataggio del heartbeat; se non si legge vale `null` e il heartbeat si salva lo stesso. Il ponte 1.4.6 legge solo `ok` (`classifyResponse`) e la ignora; il ponte nuovo potrà rileggere la lavorazione attiva solo quando cambia, più una lettura di sicurezza ogni 60 s (C2). Tutto quello che la `GET` restituisce, compreso l'invio dell'etichetta da stampare (`labelJobDue`), dipende solo dall'archivio: un cambio della `GET` cambia sempre anche `stateKey`.
 
 ### Con il ponte 1.4.6
 Il heartbeat del ponte 1.4.6 dà la stessa riga di stato di prima, più `hookedAt` e `cartonsChangedAt`, senza richieste a Cloudflare in più. Il server da solo non aggiunge avvisi: con G1-3 la pagina Linea li usa per l'aggancio e il numero fermo.

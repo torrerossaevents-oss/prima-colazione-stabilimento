@@ -417,3 +417,25 @@ test('(G6-3) promemoria dopo una chiusura a mano: ambra finché il segnale fresc
   // Dispositivi spenti: niente.
   assert.deepEqual(lineAlerts({ live: following(closedHere.id), serverNow: now, session: null, devicesEnabled: false, manualClose: { sessionId: closedHere.id } }).alerts, []);
 });
+
+test('A1 (17/12) con gli avvisi veri: agganciato 2 s anche con la riga verde e con «numero fermo»; 10 s solo dopo 30 minuti senza avvisi', async () => {
+  const { linePollMs, LIVE_STALE_MS } = await import('../lib/live.ts');
+  const start = Date.parse(session.startedAt);
+  const hookedAt = start + 10_000;
+  // La pagina passa lo stesso dato dal vivo ai due calcoli (components/line-app.tsx, wantPollMs).
+  const pace = (now: number, over: Partial<Live> = {}) => {
+    const live = liveAt(now, { hookedAt: iso(hookedAt), cartonsChangedAt: iso(hookedAt), ...over });
+    const v = lineAlerts({ live, serverNow: now, session, devicesEnabled: true });
+    return { kinds: kinds(v), ms: linePollMs({ run: session, alertsFast: v.fastPoll, serverNow: now, live }) };
+  };
+  assert.deepEqual(pace(hookedAt + 30_000), { kinds: ['hook:green'], ms: 2_000 }, 'appena agganciato, riga verde: 2 s');
+  assert.deepEqual(pace(hookedAt + 6 * 60_000), { kinds: [], ms: 2_000 }, 'fermo da 6 minuti: 2 s');
+  assert.deepEqual(pace(hookedAt + 11 * 60_000), { kinds: ['stalled:amber'], ms: 2_000 }, 'numero fermo da 11 minuti: 2 s');
+  assert.deepEqual(pace(hookedAt + 31 * 60_000), { kinds: ['stalled:amber'], ms: 2_000 }, 'numero fermo da 31 minuti: resta 2 s finché c’è l’avviso');
+  assert.deepEqual(pace(hookedAt + 31 * 60_000, { plcReachable: false }), { kinds: [], ms: 10_000 }, 'LOGO! non raggiungibile, fermo da 31 minuti: 10 s');
+  assert.deepEqual(pace(hookedAt + 11 * 60_000, { plcReachable: false }), { kinds: [], ms: 2_000 }, 'LOGO! non raggiungibile, fermo da 11 minuti: 2 s');
+  // Ponte fermo (ultimo segnale oltre 30 s): nessun avviso, non agganciato, come prima di A1.
+  const stale = (now: number) => ({ lastSeenAt: iso(now - LIVE_STALE_MS - 1_000) });
+  assert.deepEqual(pace(hookedAt + 2 * 60_000, stale(hookedAt + 2 * 60_000)), { kinds: [], ms: 3_000 });
+  assert.deepEqual(pace(hookedAt + 6 * 60_000, stale(hookedAt + 6 * 60_000)), { kinds: [], ms: 10_000 });
+});

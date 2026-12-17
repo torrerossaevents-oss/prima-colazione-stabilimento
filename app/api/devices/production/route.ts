@@ -21,8 +21,8 @@ export const dynamic = 'force-dynamic';
 type Device = { id: string; line: string };
 /**
  * Intervalli minimi fra due heartbeat salvati (A2, 17/12): 1 s se lavorazione seguita o cartoni cambiano, altrimenti 5 s.
- * Nella lettura e nella risposta al heartbeat, così lo strumento degli intervalli del ponte sa se il server li ha (un
- * heartbeatMs sotto 5000 serve solo con questo server). Il ponte 1.4.6 ignora il campo.
+ * Nella lettura e nella risposta al heartbeat: serviranno allo strumento degli intervalli del ponte (punto B, non ancora
+ * fatto) per sapere se il server li ha (un heartbeatMs sotto 5000 serve solo con questo server). Il ponte 1.4.6 li ignora.
  */
 const HEARTBEAT_GAP = { changed: HEARTBEAT_CHANGED_GAP_MS, same: HEARTBEAT_SAME_GAP_MS };
 /**

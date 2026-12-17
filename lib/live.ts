@@ -39,7 +39,7 @@ export const LIVE_STALE_MS = 30_000;
  * una lettura al secondo finché il ponte non aggancia, al massimo per 60 s; 10 s dopo 5 minuti senza cambi dei dati del
  * ponte (lavorazione seguita e cartoni) e senza avvisi accesi. Con il ponte agganciato alla lavorazione (live.sessionId
  * uguale alla lavorazione aperta) la quiete è di 30 minuti (Teo, 17/12: «il conteggio dei cartoni più immediato»; consegna
- * del PC reparto, A1): dopo una pausa della linea il primo cartone si vede in 3 s e non in 10.
+ * del PC reparto, A1): dopo una pausa della linea il primo cartone si vede in 2 s e non in 10.
  */
 export const LINE_ATTACH_POLL_MS = 1_000;
 export const LINE_ATTACH_WINDOW_MS = 60_000;
@@ -82,8 +82,11 @@ export type LinePollInput = {
    * qui, misurato con performance.now()). null = nessuna lettura riuscita: niente regole 2 e 4.
    */
   serverNow?: number | null;
-  /** Dato del ponte dell'ultima lettura: lavorazione seguita e ora del server dell'ultimo cambio (contratto 1.2, #59). */
-  live?: { sessionId: string | null; cartonsChangedAt?: string | null } | null;
+  /**
+   * Dato del ponte dell'ultima lettura: lavorazione seguita, ora del server dell'ultimo cambio (contratto 1.2, #59) e
+   * dell'ultimo segnale (lastSeenAt: oltre LIVE_STALE_MS il ponte non conta come agganciato per i 2 s e i 30 minuti).
+   */
+  live?: { sessionId: string | null; cartonsChangedAt?: string | null; lastSeenAt?: string | null } | null;
   /** Ripiego senza cartonsChangedAt: ora del server in cui la pagina ha visto cambiare lavorazione seguita o cartoni (liveChangeMark). */
   seenChangeAt?: number | null;
   /**
@@ -97,10 +100,12 @@ export type LinePollInput = {
  * Ogni quanto la pagina Linea legge /api/workspace/live (G2-2), con le regole in quest'ordine:
  * 1. nessuna lavorazione da fotocellule: 3 s con un avviso acceso, altrimenti 10 s (regola di G1-3);
  * 2. lavorazione non ancora agganciata e avviata da meno di 60 s (ora del server): 1 s;
- * 3. avviso acceso: 3 s, anche dopo 5 minuti senza cambi;
+ * 3. avviso acceso: 3 s, anche dopo 5 minuti senza cambi; 2 s con il ponte agganciato (A1, 17/12: anche con la riga verde
+ *    dell'aggancio e con «numero fermo», che con il LOGO! raggiungibile arriva dopo 10 minuti e resta finché il numero sale);
  * 4. 5 minuti senza cambi dall'avvio o dall'ultimo cambio (lavorazione seguita o cartoni, mai le altre ore): 10 s; con il
  *    ponte agganciato a questa lavorazione 30 minuti invece di 5 (A1, 17/12);
  * 5. altrimenti 2 s con il ponte agganciato a questa lavorazione (A1, 17/12), 3 s se non è agganciato.
+ * Agganciato = live.sessionId uguale alla lavorazione e ultimo segnale non più vecchio di LIVE_STALE_MS (ora del server).
  * Dopo un ritorno sulla pagina, finché non arriva una lettura nuova e solo nei 10 s prima di «Il ponte non risponde», mai
  * più di 3 s (anche a riposo): se la prima lettura dopo lo standby fallisce, la successiva parte 3 s dopo la fine di quella
  * (una lettura appesa scade a 8 s) e non 10 (richiesta del PC reparto del 14/12). Con l'avviso acceso torna la regola.
@@ -116,13 +121,16 @@ function linePollRule(input: LinePollInput): number {
   const now = typeof input.serverNow === 'number' && Number.isFinite(input.serverNow) ? input.serverNow : null;
   const started = serverMs(run.startedAt);
   if (now !== null && started !== null && input.live?.sessionId !== run.id && now - started < LINE_ATTACH_WINDOW_MS) return LINE_ATTACH_POLL_MS;
-  if (input.alertsFast) return LINE_LIVE_POLL_MS;
+  // Agganciato (A1): il ponte segue questa lavorazione e il suo ultimo segnale non è vecchio (come «Ponte non risponde»).
+  const seen = serverMs(input.live?.lastSeenAt);
+  const hooked = input.live?.sessionId === run.id && !(now !== null && seen !== null && now - seen > LIVE_STALE_MS);
+  const fast = hooked ? LINE_COUNT_POLL_MS : LINE_LIVE_POLL_MS;
+  if (input.alertsFast) return fast;
   if (now !== null && started !== null) {
     const changed = serverMs(input.live?.cartonsChangedAt) ?? (typeof input.seenChangeAt === 'number' && Number.isFinite(input.seenChangeAt) ? input.seenChangeAt : null);
-    const quiet = input.live?.sessionId === run.id ? LINE_QUIET_HOOKED_MS : LINE_QUIET_MS;
-    if (now - Math.max(started, changed ?? -Infinity) >= quiet) return LINE_IDLE_POLL_MS;
+    if (now - Math.max(started, changed ?? -Infinity) >= (hooked ? LINE_QUIET_HOOKED_MS : LINE_QUIET_MS)) return LINE_IDLE_POLL_MS;
   }
-  return input.live?.sessionId === run.id ? LINE_COUNT_POLL_MS : LINE_LIVE_POLL_MS;
+  return fast;
 }
 
 /** Ultimo cambio visto dalla pagina della coppia {lavorazione seguita, cartoni}, in ora del server. */
