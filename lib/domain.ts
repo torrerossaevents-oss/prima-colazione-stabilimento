@@ -1829,10 +1829,11 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const same=orderShipments(order).find(sh=>sh.reference===reference);const n=same?.n??nextShipmentNumber(order);
   // Pedane, EPAL, mezzo e autista: una volta per documento, mai sulle correzioni (niente temperature dal 11/12/2026).
   // Giro 2 (punto 8): «consegniamo noi» parte solo con il mezzo (e l'ATP), anche dall'API; non le correzioni e i documenti condivisi.
-  // F6: nello scarico al numero il carico è quello delle pedane confermate, mai su un documento condiviso.
-  const loadIn=auto?(docRes.sharedWith?undefined:auto.load):action.load;const noLoad=loadIn===undefined||loadIn===null;
+  // F6: nello scarico al numero il carico è quello delle pedane confermate di quest'ordine, anche su un documento condiviso
+  // (revisione del reparto #78, difetto 5: ogni ordine registra le sue pedane e le sue EPAL, una volta sola).
+  const loadIn=auto?auto.load:action.load;const noLoad=loadIn===undefined||loadIn===null;
   if(noLoad&&!legacy&&order.delivery==='noi'&&!same&&!docRes.sharedWith)fail('Scegli il mezzo che parte.','vehicle-missing');
-  const load=!noLoad?dispatchLoad(state,order,loadIn,docRes,same?n:undefined,today):undefined;
+  const load=!noLoad?dispatchLoad(state,order,loadIn,docRes,same?n:undefined,today,Boolean(auto)):undefined;
   order.status=partial?'partial':'dispatched';if(!partial)order.closedAt=now;order.documentRef=reference;
   order.documents.push({reference,at:now,quantities,...(note?{note}:{}),...(autoNote&&note?{autoNote:true}:{}),n,...(prepared?{prepared:{...prepared,n}}:{}),...(docRes.doc?{doc:docRes.doc}:{}),...(load?{load}:{}),...(docRes.ts?{tsRef:docRes.ts.ref}:{})});delete order.prepared;
   // Collaudo 8, giro 2: gli ordini dello stesso passaggio non ancora partiti sanno quale uscita è partita con il documento.
@@ -2769,14 +2770,15 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
    parts.push(`${productOf(lot).code} lotto ${lot.code} × ${quantity}`);
   }
   first.notLeft={at:now,reason};
-  // Stesso documento con merce di altre uscite ancora partite: il documento si corregge, non si annulla; le EPAL (registrate
-  // una volta per documento) tornano quando non parte più niente del documento.
+  // Stesso documento con merce di altre uscite ancora partite: il documento si corregge, non si annulla; le EPAL tornano
+  // quando non parte più niente del documento: tutte quelle registrate sulle sue uscite (a mano solo sulla prima; con lo
+  // scarico al numero ogni ordine ha le sue, difetto 5 della revisione #78).
   const want=first.doc?.number?{kind:first.doc.kind,number:normalizeDocNumber(first.doc.number)??first.doc.number,year:first.doc.date.slice(0,4)}:refDoc(first.reference);
   const all=want?sentExits(state,{...want,year:want.year??first.at.slice(0,4)}):[];
   const others=all.filter(ex=>!(ex.order===order&&ex.n===n)&&!ex.first.notLeft);
-  const docLoad=first.load??all.map(ex=>ex.first.load).find(Boolean);
+  const loads=[...new Set([first,...all.map(ex=>ex.first)])].map(d=>d.load).filter((l):l is DispatchLoad=>Boolean(l));
   let epalText='';
-  const out=docLoad?.epalOut??0;const back=docLoad?.epalIn??0;
+  const out=loads.reduce((s,l)=>s+l.epalOut,0);const back=loads.reduce((s,l)=>s+l.epalIn,0);
   if(out||back){
    if(others.length)epalText=' Saldo EPAL non cambiato: nello stesso documento c’è merce di altri ordini.';
    else if(order.customerId&&state.epal?.[order.customerId]){const entry=state.epal[order.customerId];const before=entry.balance;entry.balance+=back-out;entry.lastAt=today;epalText=` EPAL tornate come prima della partenza: consegnate ${out}, rese ${back} (saldo ${order.customer} ${signed(before)} → ${signed(entry.balance)}).`;}
@@ -3943,11 +3945,12 @@ export function unloadBlock(state:State,o:Order,today:string=todayRome()):string
   if(lot.expiry&&lot.expiry<today)return `Il lotto ${lot.code} è scaduto: non parte.`;
   if(lot.quantity-lot.blocked<l.quantity)return `Giacenza insufficiente nel lotto ${lot.code}: controlla la cella, poi registra la partenza a mano.`;
  }
- // Il carico va solo sul primo ordine del documento (dispatchLoad rifiuta i condivisi): solo lì serve il mezzo.
+ // Ogni ordine porta le sue pedane confermate, anche sul documento condiviso (difetto 5 della revisione #78): con le pedane
+ // serve il loro mezzo; senza pedane il mezzo serve solo al primo ordine del documento (come la partenza a mano).
  const key=docSeriesKey(ts.kind,ts.date);
  const shared=(ts.orders??[]).some(id=>state.orders.some(x=>x.id===id&&x.documents.some(d=>d.doc!==undefined&&d.doc.number===ts.number&&docSeriesKey(d.doc.kind,d.doc.date)===key)));
  const last=p.loads?.at(-1);
- if(!shared&&o.delivery!=='ritira'&&(o.delivery==='noi'||last)){
+ if(o.delivery!=='ritira'&&(last||(!shared&&o.delivery==='noi'))){
   if(!last?.vehicleId)return 'Manca il mezzo nelle pedane confermate: registra la partenza scegliendo il mezzo.';
   const v=(state.vehicles??[]).find(m=>m.id===last.vehicleId);
   if(!v||!v.active)return `Il mezzo ${v?.name??'delle pedane'} è disattivato: registra la partenza con un altro mezzo.`;
@@ -3967,9 +3970,10 @@ function unloadLoad(o:Order):DispatchLoadInput|undefined{
  * temperatura si ignorano (Teo, 11/12/2026: «la temperatura da inserire la puoi togliere»). ATP scaduto con «consegniamo
  * noi»: rifiutata. Giorno e fermata dal piano di carico.
  */
-function dispatchLoad(state:State,order:Order,input:unknown,docRes:DispatchDoc,correctionN:number|undefined,today:string):DispatchLoad{
+function dispatchLoad(state:State,order:Order,input:unknown,docRes:DispatchDoc,correctionN:number|undefined,today:string,ownLoad=false):DispatchLoad{
  if(correctionN!==undefined)fail(`Correzione dell’uscita ${correctionN}: pedane, EPAL e mezzo restano quelli della prima registrazione. Per le EPAL usa «Rettifica EPAL».`);
- if(docRes.sharedWith)fail(`Lo stesso documento è già registrato con l’ordine ${shortOrderId(docRes.sharedWith)}: pedane, EPAL e mezzo sono già lì.`);
+ // ownLoad (scarico al numero): le pedane confermate sono solo di quest'ordine, anche sul documento condiviso.
+ if(docRes.sharedWith&&!ownLoad)fail(`Lo stesso documento è già registrato con l’ordine ${shortOrderId(docRes.sharedWith)}: pedane, EPAL e mezzo sono già lì.`);
  if(!input||typeof input!=='object'||Array.isArray(input))fail('Dati del carico non validi.');
  const x=input as Record<string,unknown>;
  const whole=(v:unknown,max:number,message:string)=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=0&&v<=max?v:fail(message);
@@ -4134,7 +4138,7 @@ function dispatchEffects(state:State,order:Order,docRes:DispatchDoc,load:Dispatc
  const out:string[]=[];
  if(docRes.doc?.number)addDocIndex(state,docRes.doc.kind,docRes.doc.date,docRes.doc.number,today);
  if(docRes.ts&&docRes.doc)out.push(`Documento: ${docReference({kind:docRes.doc.kind,number:docRes.doc.number!,date:docRes.doc.date})} (emesso in TeamSystem).`);
- if(docRes.sharedWith)out.push(`Stesso documento dell’ordine ${shortOrderId(docRes.sharedWith)}: pedane, EPAL e mezzo sono registrati lì.`);
+ if(docRes.sharedWith)out.push(load?`Stesso documento dell’ordine ${shortOrderId(docRes.sharedWith)}; pedane ed EPAL di quest’ordine qui sotto.`:`Stesso documento dell’ordine ${shortOrderId(docRes.sharedWith)}: pedane, EPAL e mezzo sono registrati lì.`);
  if(load){
   let balance='';let skipped='';
   if(load.epalOut||load.epalIn){
