@@ -7,6 +7,9 @@
  */
 import { Fragment } from 'react';
 import { nextShipmentNumber, orderSheetCode, type Order, type State } from '../lib/domain';
+import { code128Svg } from '../lib/barcode128';
+import { palletsOn } from '../lib/pallets';
+import { CARICO } from '../lib/pallets-load';
 import { CELL_DIFF_TITLE, CELL_EXPIRED_TEXT, CELL_FIXED_LINE, CELL_GRID, CELL_LOT_DIGITS, CELL_PALLET_LINE_MM, CELL_ROW_MM, PALLET_KINDS_TEXT, PALLET_WORDS, cellFootMm, cellPallets, cellRowsPerPage, sheetRowLabel, cellDateText, cellDeliveryText, cellRowLayout, orderSheetCodeText, pagesWithBox, toProduceBoxMm, PICK_PART_ONLY_TEXT, PICK_ROWS_LAST_PAGE, PICK_ROWS_PER_PAGE, PICK_TO_PRODUCE_MAX, PICK_TO_PRODUCE_TITLE, toProduceSlots, headExtraLines, PICK_OLDER_PAGE_MM, cellShowArea, cellTotalText, olderPages, pickCartonsText, pickDateText, pickDelivery, pickList, pickResidualText, cellResidualText, pickRowLayout, pickTotalsText, printNameClass, PICK_EXPIRED_TEXT, PICK_ROW_MM, shortOrderId, type OlderLot, type PickList, type PickRow } from '../lib/pick-list';
 
 const n = (v: number) => new Intl.NumberFormat('it-IT').format(v);
@@ -173,7 +176,21 @@ const CELL_CSS = `
 .pick-print .cf-line .cf-box { width: 26mm; height: 10mm; margin-right: 6mm; }
 .pick-print .cf-line .pick-line { align-self: flex-end; margin-bottom: 1.5mm; }
 .pick-print .pick-r { display: block; }
+.pick-print .cell-load { display: flex; align-items: center; gap: 4mm; margin-top: 1mm; overflow: hidden; }
+.pick-print .cell-load-title { font-size: 20pt; font-weight: 700; line-height: 1.1; white-space: nowrap; }
+.pick-print .cell-load-code { flex: none; display: flex; flex-direction: column; align-items: center; font-size: 10pt; line-height: 1.1; }
+.pick-print .cell-load-note { font-size: 10.5pt; line-height: 1.2; min-width: 0; }
+.pick-print .cf-pallet.load { grid-template-columns: 24mm minmax(0, 1fr) auto 72mm; }
+.pick-print .cf-pallet.load .cf-pallet-rows { font-size: 11pt; white-space: nowrap; }
 `;
+/**
+ * Foglio di carico (P6, interruttore delle pedane acceso): sopra la tabella il titolo e il codice del foglio anche in
+ * Code128 (la pistola in cella lo legge per iniziare il carico guidato), in fondo «lotto ___ cartoni ___» per pedana.
+ * Occupa due righe in più della testa (14 mm): le righe per pagina scendono di uno, la pagina resta dentro.
+ * Interruttore spento: la COPIA CELLA è uguale a oggi. Prova: tests/ui/pedane-carico.mjs.
+ */
+const LOAD_HEAD_LINES = 2;
+const LOAD_CODE_MM = 10;
 
 function CellRow({ row, index, showArea }: { row: PickRow; index: number; showArea: boolean }) {
   const l = cellRowLayout(row, showArea);
@@ -196,7 +213,8 @@ function CellRow({ row, index, showArea }: { row: PickRow; index: number; showAr
 export function CellSheet({ state, order, today, printedAt }: { state: State; order: Order; today: string; printedAt: string }) {
   const list = pickList(state, order, today);
   const pallets = cellPallets(state, order, today);
-  const { perPage, lastPage } = cellRowsPerPage(headExtraLines(list), pallets.lines.length);
+  const load = palletsOn(state) && /^[0-9A-Z]{4}$/.test(list.sheetCode);
+  const { perPage, lastPage } = cellRowsPerPage(headExtraLines(list) + (load ? LOAD_HEAD_LINES : 0), pallets.lines.length);
   // Il riquadro «da produrre» sta sull'ultima pagina (quella del fondo): al massimo i posti riga che ci sono.
   const slots = toProduceSlots(list.toProduce.length, CELL_ROW_MM, lastPage);
   const fit = toProduceBoxMm(list.toProduce.length) <= slots * CELL_ROW_MM ? list.toProduce.length : Math.max(1, Math.floor((slots * CELL_ROW_MM - 11) / 5.4) - 1);
@@ -218,6 +236,12 @@ export function CellSheet({ state, order, today, printedAt }: { state: State; or
         <p className="cell-info"><span>{cellDateText(order)}</span><span>Ordine {shortOrderId(order.id)}</span><span>{orderSheetCodeText(list)}</span><span>Stampato il {stamp(printedAt)}</span>{pages.length > 1 && <span>pag. {p + 1} di {pages.length}</span>}</p>
         <span className="cell-day">Giorno previsto:<span className="pick-line"/></span>
       </div>
+      {load && <div className="cell-load" data-testid="foglio-di-carico" style={{ height: `${LOAD_HEAD_LINES * 7 - 1}mm` }}>
+        <span className="cell-load-title">{CARICO.title}</span>
+        {/* SVG fatto solo di rettangoli da code128Svg (lib/barcode128.ts): il testo non entra nell'SVG. */}
+        <span className="cell-load-code"><span dangerouslySetInnerHTML={{ __html: code128Svg(list.sheetCode, { heightMm: LOAD_CODE_MM }) }}/><span>{list.sheetCode}</span></span>
+        <span className="cell-load-note">{CARICO.sheetNote}</span>
+      </div>}
     </header>
     <p className="cell-fixed">{CELL_FIXED_LINE}</p>
     <div className="cell-table">
@@ -229,11 +253,11 @@ export function CellSheet({ state, order, today, printedAt }: { state: State; or
       <p className="cell-total">{cellTotalText(list)}</p>
       <div className="cf-pallets">
         <p className="cf-pallets-title"><span>PEDANE: spunta {PALLET_KINDS_TEXT}</span><span>{pallets.summary}</span>{pallets.more > 0 && <span>altre {pallets.more}: scrivile nelle note</span>}</p>
-        {pallets.lines.map((l, k) => <div key={k} className="cf-pallet" style={{ height: `${CELL_PALLET_LINE_MM}mm` }}>
+        {pallets.lines.map((l, k) => <div key={k} className={'cf-pallet' + (load ? ' load' : '')} style={{ height: `${CELL_PALLET_LINE_MM}mm` }}>
           <span className="cf-pallet-n">Pedana{l.n ? ` ${l.n}` : <span className="pick-line"/>}</span>
           <span className="cf-pallet-text">{l.text}</span>
           <span className="cf-kinds">{Object.values(PALLET_WORDS).map(w => <Box key={w} label={w}/>)}</span>
-          <span className="cf-pallet-rows">righe<span className="pick-line"/></span>
+          {load ? <span className="cf-pallet-rows">{CARICO.sheetRow}</span> : <span className="cf-pallet-rows">righe<span className="pick-line"/></span>}
         </div>)}
       </div>
       <p className="cf-line">Pedane in tutto<span className="cf-box"/>Colli in tutto<span className="cf-box"/></p>
