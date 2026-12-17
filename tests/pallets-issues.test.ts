@@ -148,6 +148,23 @@ test('caso 15 al contrario: «Non è così» in meno fa nascere l\'avviso «senz
   assert.deepEqual(palletIssues(s, TODAY).map(i => i.text), ['261201: 4 cartoni senza pedana']);
 });
 
+test('caso 30: «Non so» → resta in Pedane da sistemare come conto che non torna', () => {
+  const s = cella([P(A, [[L1, 50]], 'c', 'LA03')], { qty: { [L1]: 54 } });
+  ok(applyFix(s, { type: 'pallet.fix', code: A, n: 54, unknown: true } as FixAction, NOW));
+  assert.deepEqual(palletIssues(s, TODAY).map(i => `${i.kind}:${i.code}`), [`conto:${A}`, 'conto:261201']);
+  assert.match(of(s, 'conto')[0].remedy!, /scegli il lotto/);
+});
+
+// Caso 30, rimedio: dopo «Non so» la cella ricontata con «Non è così» e il lotto scelto rimette i cartoni sul lotto, ma
+// applyFix (P5, lib/pallets-move.ts) non toglie ok:false e why, e applyConfirm rifiuta la pedana: l'avviso resterebbe per
+// sempre. Serve una riga in pallets-move.ts (file di P5, non di P7): segnato «todo» come il «da cercare» qui sotto.
+test('rimedio caso 30: dopo «Non so», «Non è così» con il lotto → sparisce', { todo: 'applyFix (P5) non toglie why dopo «Non so»' }, () => {
+  const s = cella([P(A, [[L1, 50]], 'c', 'LA03')], { qty: { [L1]: 54 } });
+  ok(applyFix(s, { type: 'pallet.fix', code: A, n: 54, unknown: true } as FixAction, NOW));
+  ok(applyFix(s, { type: 'pallet.fix', code: A, n: 54, lot: L1 } as FixAction, NOW));
+  assert.deepEqual(kinds(s), []);
+});
+
 // Metti al posto (applyPlace, P4, lib/pallets-places.ts) oggi non toglie il segno «da cercare»: lo tolgono solo Carica e
 // Sposta del carico guidato (pallets-load.ts). Serve una riga in pallets-places.ts, file di P4 e non di P7: segnato «todo»
 // finché il capo-squadra non decide (resoconto P7). La prova resta qui e diventa verde appena la riga c'è.

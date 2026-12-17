@@ -7,7 +7,9 @@
 import { palletsOn } from '../lib/pallets';
 import { PEDANE } from '../lib/pedane-parole';
 import { sheetQueue } from '../lib/pallets-sheets';
-import { palletIssues } from '../lib/pallets-issues';
+import { palletIssues, splitIssues } from '../lib/pallets-issues';
+// Pedane P7: elenchi Pedane da sistemare, Pedane miste da sciogliere e riepilogo di fine turno, sotto il riquadro.
+import PedaneSistemare from './pedane-sistemare';
 import { bornOn } from '../lib/pallets-birth';
 import type { State } from '../lib/domain';
 
@@ -16,15 +18,16 @@ export default function PedaneMagazzino({ state, today }: { state: State; today:
   const pallets = state.pallets ?? [];
   const by = (s: string) => pallets.filter(p => p.s === s).length;
   const toPrint = sheetQueue(state).codes.length;
-  const toFix = palletIssues(state, today).length;
+  const { toFix: fixList, mixed } = splitIssues(palletIssues(state, today));
+  const toFix = fixList.length;
   const facts: [string, number][] = [[PEDANE.inCell, by('c')], [PEDANE.noPlace, by('n')], [PEDANE.outgoing, by('k')]];
-  return <section className="panel pedane-magazzino" style={{ margin: '0 0 16px' }} aria-labelledby="pedane-magazzino-title">
+  return <><section className="panel pedane-magazzino" style={{ margin: '0 0 16px' }} aria-labelledby="pedane-magazzino-title">
     <div className="panel-head"><h2 id="pedane-magazzino-title">{PEDANE.palletsTitle}</h2></div>
     <div className="panel-body">
       <dl className="station-facts">{facts.map(([label, n]) => <div key={label}><dt>{label}</dt><dd>{PEDANE.count(n)}</dd></div>)}</dl>
-      <p className="form-help">{PEDANE.sheetsToPrint(toPrint)} · {PEDANE.toFix}: {toFix}</p>
+      <p className="form-help">{PEDANE.sheetsToPrint(toPrint)} · {PEDANE.toFix}: {toFix} · {PEDANE.mixedToSplit}: {mixed.length}</p>
     </div>
-  </section>;
+  </section><PedaneSistemare state={state} today={today}/></>;
 }
 
 /**
