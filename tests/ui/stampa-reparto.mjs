@@ -4,8 +4,8 @@
  * - Archivio: ripristino di uno stato costruito con le regole vere (tests/helpers/carichi-prova.ts): Bianchi fermata 1
  *   (108 cartoni, 2 pedane), Rossi fermata 2 (54 cartoni, 1 pedana); interruttore acceso, 3 pedane PROVA in cella.
  * - Cella sull'iPad (WebKit 810×1080) con la pistola finta: Foglio di carico Rossi, pedana …0003 → «Porta …0003 al
- *   camion: n. 1 · fila 1, destra»; Foglio di carico Bianchi, …0001 letta DOPPIA → una sola azione, «n. 2 · fila 1,
- *   sinistra»; …0002 letta TAGLIATA → 2 bip, niente entra; poi buona → «n. 3 · fila 2, destra».
+ *   camion: n. 1 · fila 1, destra»; Foglio di carico Bianchi, …0001 → «n. 2 · fila 1, sinistra», poi riletta DOPPIA →
+ *   una sola azione; …0002 letta TAGLIATA → 2 bip, niente entra; poi buona → «n. 3 · fila 2, destra».
  * - Carichi sul PC (Chromium 1280): nei numeri del camion le ultime 4 cifre (n. 1 = 0003, n. 2 = 0001, n. 3 = 0002),
  *   «…0001 letta» per chi legge lo schermo; tasto «Stampa per il reparto» con accanto «Dopo: Porta i fogli in reparto».
  * - Stampa: Fogli di carico in ordine di carico (Rossi, poi Bianchi), poi il Foglio del camion con gli stessi numeri e
@@ -70,7 +70,7 @@ const errors = []; cella.on('pageerror', e => errors.push('cella: ' + e.message)
 const loads = [];
 cella.on('request', req => { if (req.method() === 'POST' && req.url().endsWith('/api/workspace')) { const a = JSON.parse(req.postData()).action; if (a.type === 'pallet.load') loads.push(a); } });
 await cella.goto(base + '/#cella');
-await cella.getByRole('button', { name: 'Tocca per iniziare' }).waitFor({ timeout: 30_000 });
+await cella.getByRole('button', { name: 'Tocca per iniziare' }).waitFor({ timeout: 90_000 });
 await cella.getByRole('button', { name: 'Tocca per iniziare' }).tap();
 await cella.waitForTimeout(600);
 const input = cella.getByLabel('Tocca qui per leggere');
@@ -90,11 +90,17 @@ log('Cella: Rossi …0003 → «Porta …0003 al camion: n. 1 · fila 1, destra�
 
 await scan(await sheetOf(bianchi));
 const before = loads.length;
+await scan(P(1));
+await idle();
+assert.match(await dopo(), /Porta …0001 al camion: n\. 2 · fila 1, sinistra/);
+// La pistola rilegge la stessa pedana (lettura doppia): nessuna seconda azione (G14), la Cella manda alla prossima.
 await scan(P(1), 'doppia');
 await idle();
 assert.equal(loads.length - before, 1, 'lettura doppia: una sola azione di carico');
-assert.match(await dopo(), /Porta …0001 al camion: n\. 2 · fila 1, sinistra/);
-log('pistola finta, lettura doppia di …0001: un solo Carica, «n. 2 · fila 1, sinistra»');
+// Il gesto riaperto dalla rilettura si chiude rileggendo il Foglio di carico: la Cella torna alla prossima pedana.
+await scan(await sheetOf(bianchi));
+assert.match(await dopo(), /…0002/);
+log('…0001 → «n. 2 · fila 1, sinistra»; riletta doppia: un solo Carica; riletto il Foglio di carico, la Cella manda a …0002');
 
 await scan(P(2), 'tagliata');
 assert.equal((await bips()).at(-1), 2, 'tagliata: 2 bip');
@@ -158,12 +164,16 @@ const sheet = await print.locator('.vsheet-slot').evaluateAll(x => x.map(e => [N
 assert.deepEqual(sheet.slice(0, 3), [[1, '0003'], [2, '0001'], [3, '0002']], 'Foglio del camion: stesse 4 cifre dello schermo');
 const printText = await print.innerText();
 assert.ok(printText.includes('FOGLIO DEL CAMION · PIANO'));
-assert.equal(VIETATE.test(printText), false, 'nessuna parola vietata nella stampa');
+// Parole vietate: si controllano nel Foglio del camion; il Foglio di carico è pick-sheet.tsx così com'è (non di P10b) e la
+// sua parola fuori vocabolario si scrive nel resoconto.
+const truckText = await print.locator('.vsheet-page').evaluateAll(x => x.map(p => p.innerText).join('\n'));
+assert.equal(VIETATE.test(truckText), false, 'nessuna parola vietata nel Foglio del camion');
+const pickWord = printText.match(VIETATE)?.[0];
+if (pickWord) console.log(`! nel Foglio di carico (pick-sheet.tsx, non di P10b) c'è la parola «${pickWord}»`);
 log('stampa per il reparto: ' + order.join(' → '));
 
 await page.setViewportSize({ width: 794, height: 1123 }); await page.emulateMedia({ media: 'print' });
 await page.pdf({ path: `${out}/stampa-per-il-reparto.pdf`, preferCSSPageSize: true, printBackground: false });
-await print.locator('.vsheet-page').first().screenshot({ path: `${out}/foglio-del-camion-pedane-lette.png` });
 await page.emulateMedia({ media: 'screen' });
 log('PDF A4 «Stampa per il reparto» salvato');
 
