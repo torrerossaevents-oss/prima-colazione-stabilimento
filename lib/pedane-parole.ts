@@ -208,7 +208,6 @@ export const FOGLI = {
   expiry: 'Scadenza',
   cartons: 'Cartoni',
   produced: 'Prodotto il',
-  frozen: 'Prodotto surgelato: conservare a −18 °C o meno',
   mixedSheet: 'Pedana mista',
   wholeLine: (n: number) => `Totale: ${cartoniText(n)}`,
   writeHere: 'Se cambiano i cartoni scrivi qui il numero nuovo:',

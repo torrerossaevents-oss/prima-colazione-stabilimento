@@ -9,7 +9,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Printer } from 'lucide-react';
 import type { Action, State } from '../lib/domain';
 import { palletsOn } from '../lib/pallets';
-import { blankWarning, blanksToPrint, findForReprint, placesFromText, sheetData, sheetQueue } from '../lib/pallets-sheets';
+import { blankWarning, blanksToPrint, findForReprint, placesFromText, printedKeys, sheetData, sheetQueue } from '../lib/pallets-sheets';
 import { FOGLI, PEDANE, shortCode } from '../lib/pedane-parole';
 import PedaneFoglioPrint, { type FoglioJob, type Sign } from './pedane-foglio';
 
@@ -24,8 +24,8 @@ type Props = {
 
 export default function PedaneCoda({ state, canPrint, canBlank, disabled, trial, onAction }: Props) {
   const [job, setJob] = useState<FoglioJob | null>(null);
-  /** Fogli appena mandati in stampa, in attesa di «I fogli sono usciti bene?». */
-  const [asked, setAsked] = useState<string[] | null>(null);
+  /** Fogli appena mandati in stampa con l'impronta della carta uscita (printedKeys), in attesa di «I fogli sono usciti bene?». */
+  const [asked, setAsked] = useState<{ codes: string[]; keys: string[] } | null>(null);
   const [sent, setSent] = useState(false);
   const [wantBlank, setWantBlank] = useState(false);
   const [typed, setTyped] = useState('');
@@ -40,8 +40,9 @@ export default function PedaneCoda({ state, canPrint, canBlank, disabled, trial,
     if (!codes.length) return;
     setSent(false);
     setJob({ kind: 'sheets', codes, at: new Date().toISOString(), trial });
-    setAsked(codes);
-  }, [trial]);
+    // Impronta presa adesso, dallo stesso stato che va sulla carta: se la pedana cambia prima del «Sì», torna AGGIORNATO.
+    setAsked({ codes, keys: printedKeys(state, codes) });
+  }, [trial, state]);
   const printSigns = (signs: Sign[]) => setJob({ kind: 'signs', signs, at: new Date().toISOString(), trial });
   const done = useCallback(() => setJob(null), []);
 
@@ -54,7 +55,7 @@ export default function PedaneCoda({ state, canPrint, canBlank, disabled, trial,
 
   async function confirmPrinted() {
     if (!asked) return;
-    if (await onAction({ type: 'pallet.printed', codes: asked } as unknown as Action, FOGLI.saved(asked.length))) { setAsked(null); setSent(true); }
+    if (await onAction({ type: 'pallet.printed', codes: asked.codes, keys: asked.keys } as unknown as Action, FOGLI.saved(asked.codes.length))) { setAsked(null); setSent(true); }
   }
   async function printBlock() {
     if (blanks.length) { printSheets(blanks); return; }
@@ -87,7 +88,7 @@ export default function PedaneCoda({ state, canPrint, canBlank, disabled, trial,
 
       {asked && <div className="notice amber pedane-coda-ask" role="status" style={{ marginTop: 12 }}><div>
         <b>{PEDANE.sheetsOk}</b>
-        <div className="page-actions"><button className="button primary small" type="button" disabled={busy} onClick={confirmPrinted}>{FOGLI.yes}</button><button className="button secondary small" type="button" disabled={busy} onClick={() => printSheets(asked)}>{FOGLI.no}</button></div>
+        <div className="page-actions"><button className="button primary small" type="button" disabled={busy} onClick={confirmPrinted}>{FOGLI.yes}</button><button className="button secondary small" type="button" disabled={busy} onClick={() => printSheets(asked.codes)}>{FOGLI.no}</button></div>
       </div></div>}
       {sent && !asked && <p className="pedane-coda-next" role="status" style={{ marginTop: 12 }}>{PEDANE.nextText(PEDANE.bringSheets)}</p>}
 

@@ -54,7 +54,6 @@ function PalletHalf({ d, at, trial }: { d: SheetData; at: string; trial: boolean
       <p className="pf-line">{FOGLI.wholeLine(d.total)}</p>
     </>}
     <Barcode code={d.code}/>
-    <p className="pf-line small">{FOGLI.frozen}</p>
     <p className="pf-line small">{FOGLI.writeHere} <span className="pf-write"/></p>
     <p className="pf-stamp">{FOGLI.printedAt(stamp(at))}</p>
   </div>;

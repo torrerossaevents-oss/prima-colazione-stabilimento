@@ -9,7 +9,9 @@
  * - una pedana nata da un foglio PEDANA NUOVA (stampato bianco) non entra mai in coda: lotti e cartoni si scrivono a mano
  *   sulle sue righe (casi 4, 6, 8);
  * - i lotti del foglio stampato si ricordano in `fl` (chiave corta, facoltativa, solo di questo file): un'impronta di 7
- *   caratteri al massimo (FNV-1a dei lotti in ordine, base 36), non gli id dei lotti, per il peso (C7); '' = foglio bianco;
+ *   caratteri al massimo (FNV-1a dei lotti in ordine, base 36), non gli id dei lotti, per il peso (C7); '' = foglio bianco.
+ *   L'impronta è quella della carta presa alla stampa (printedKeys) e arriva con il «Sì» in `keys`: se la pedana cambia
+ *   fra la stampa e il «Sì», torna in coda AGGIORNATO (collaudo P3, difetto 1; prove «corsa» in tests/pallets-sheets.test.ts);
  * - blocchetto: `pallet.blank` riserva 20 codici nuovi in stato b (PEDANA NUOVA bianca); a 5 rimasti (o meno) in Magazzino
  *   compare «Stampa il blocchetto» (caso 27). I rimasti sono le pedane in stato b: palletCfg.blank si tiene uguale;
  * - nessuna azione di questo file cambia Lot.quantity né il posto o le righe di una pedana.
@@ -154,21 +156,43 @@ export function nextPalletCode(state: State, today: string): string {
   throw new Error(FOGLI.errCodesOver);
 }
 
-export type PrintedAction = { type: 'pallet.printed'; codes: string[] };
+/**
+ * Impronta della carta che esce adesso, codice per codice: '' per il foglio PEDANA NUOVA bianco, se no lotKey (gli stessi
+ * lotti che sheetData mette sul foglio). La Magazzino la prende quando manda in stampa e la manda con il «Sì»: se la
+ * pedana cambia fra la stampa e il «Sì», la coda confronta la carta vera (collaudo P3, difetto 1).
+ */
+export function printedKeys(state: State, codes: readonly string[]): string[] {
+  return codes.map(c => {
+    const p = (state.pallets ?? []).find(x => x.c === c);
+    return !p || p.s === 'b' ? '' : lotKey(p);
+  });
+}
+
+export type PrintedAction = { type: 'pallet.printed'; codes: string[]; keys: string[] };
 export type BlankAction = { type: 'pallet.blank' };
 type Done = { detail: string } | { error: string };
 
-/** «I fogli sono usciti bene?» → Sì: si segna la stampa (contatore, ora, lotti del foglio). Non cambia righe né posto. */
+/** Impronta valida: '' (foglio bianco) o lotKey, cioè base 36 di un numero a 32 bit (7 caratteri al massimo). */
+const KEY = /^[0-9a-z]{0,7}$/;
+
+/**
+ * «I fogli sono usciti bene?» → Sì: si segna la stampa (contatore, ora, lotti del foglio). Non cambia righe né posto.
+ * `keys[i]` è l'impronta della carta di `codes[i]` presa alla stampa (printedKeys): si salva quella, non i lotti del
+ * momento del «Sì». Una pedana ancora in stato b prende sempre '' (foglio bianco). Codice ripetuto: vale il primo.
+ */
 export function applyPrinted(state: State, action: PrintedAction, now: string): Done {
-  const list = (action as { codes?: unknown }).codes;
+  const { codes: list, keys } = action as { codes?: unknown; keys?: unknown };
   if (!Array.isArray(list) || !list.length || list.length > PRINTED_MAX || list.some(c => typeof c !== 'string' || !PALLET_CODE.test(c))) return { error: FOGLI.errPrinted };
-  const codes = [...new Set(list as string[])];
+  if (!Array.isArray(keys) || keys.length !== list.length || keys.some(k => typeof k !== 'string' || !KEY.test(k))) return { error: FOGLI.errPrinted };
+  const paper = new Map<string, string>();
+  (list as string[]).forEach((c, i) => { if (!paper.has(c)) paper.set(c, keys[i] as string); });
+  const codes = [...paper.keys()];
   const pallets = codes.map(c => (state.pallets ?? []).find(p => p.c === c) as SheetPallet | undefined);
   if (pallets.some(p => !p)) return { error: PEDANE.errPallet };
   for (const p of pallets as SheetPallet[]) {
     p.f = (p.f ?? 0) + 1;
     p.fs = now;
-    p.fl = p.s === 'b' ? '' : lotKey(p);
+    p.fl = p.s === 'b' ? '' : paper.get(p.c)!;
   }
   return { detail: FOGLI.printedDetail(codes) };
 }
