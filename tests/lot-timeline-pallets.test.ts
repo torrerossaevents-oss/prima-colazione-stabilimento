@@ -101,6 +101,24 @@ test('caso 32: mista partita con unione non letta: «L2: Da controllare: pedane 
   assert.equal(TIMELINE_WORDS.checkNumbers(24, 0).includes('Sulle pedane 24 cartoni, in magazzino 0'), true);
 });
 
+test('caso 32 con cartoni senza pedana (normale all\u2019accensione): una partenza da controllare toglie tutte le pedane del lotto da «Ancora qui»', () => {
+  const { s, l1, l2, order } = fixture();
+  // L2: 200 entrati, 24 partiti con il DDT PROVA 7 sulla …0031 che nel gestionale dice solo L1 (unione non letta).
+  // In cella una pedana da 54 di L2; gli altri 122 cartoni non hanno ancora pedana: 54 < 176, i numeri non bastano a dubitare.
+  s.pallets = [
+    pallet('P2612150031', 'x', [[l1.id, 30]], { o: order.id, d: '2026-12-15' }),
+    pallet('P2612150041', 'c', [[l2.id, 54]], { l: 'LA03', u: '2026-12-15T06:00:00.000Z' }),
+  ];
+  const item = itemOf(s, '261202');
+  const v = lotPallets(item, recallPalletData(s, item.ids, recallOrderIds([item])))!;
+  assert.equal(item.balance.stock, 176);
+  assert.deepEqual(v.check!.departures.map(d => d.document), ['DDT PROVA 7']);
+  assert.deepEqual(v.inCell, [], 'mai «in cella»: la pedana …0041 può essere quella unita e partita');
+  assert.deepEqual(v.check!.rows.map(r => r.code), ['P2612150041'], 'la pedana va nell\u2019elenco «Da controllare»');
+  assert.equal(v.check!.onPallets, 54);
+  assert.equal(v.check!.stock, 176);
+});
+
 test('interruttore spento: nessuna pedana, la vista resta quella di P0', () => {
   const { s, l2 } = fixture({ on: false });
   const item = itemOf(s, '261202');
@@ -160,7 +178,7 @@ function rng(seed: number) {
   return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
 
-test('prova a caso, seme 20261215, 300 giri: ogni pedana una volta sola, mai «in cella» se le pedane superano il magazzino, cartoni che tornano', () => {
+test('prova a caso, seme 20261215, 300 giri: ogni pedana una volta sola, mai «in cella» se le pedane superano il magazzino o se una partenza è da controllare, cartoni che tornano', () => {
   const { s, l1, l2, l3, order } = fixture();
   const rand = rng(20261215);
   const pick = <T>(xs: readonly T[]) => xs[Math.floor(rand() * xs.length)];
@@ -186,6 +204,7 @@ test('prova a caso, seme 20261215, 300 giri: ogni pedana una volta sola, mai «i
     const live = pallets.filter(p => ['n', 'c', 'k'].includes(p.s)).reduce((t, p) => t + p.r.filter(([id]) => id === l2.id).reduce((a, [, n]) => a + n, 0), 0);
     if (live > stock) assert.deepEqual(v.inCell, [], `giro ${giro}: mai «in cella» con ${live} sulle pedane e ${stock} in magazzino`);
     else assert.equal(v.withoutPallet, stock - live, `giro ${giro}: cartoni senza pedana`);
+    if (v.check?.departures.length) assert.deepEqual(v.inCell, [], `giro ${giro}: caso 32, partenza da controllare e pedane «in cella»`);
     for (const r of v.inCell) assert.equal(r.pending, false, `giro ${giro}: un gesto da confermare non è «in cella»`);
     for (const x of v.departed) assert.ok(x.index >= 1 && x.index <= x.of, `giro ${giro}: «n di m»`);
   }

@@ -241,8 +241,12 @@ export function lotPallets(item: Pick<RecallItem, 'ids' | 'lot' | 'received' | '
   const ordersWithLot = new Set(departed.map(p => p.orderId));
   const departures = item.received.filter(x => !x.notLeft && ordersWithPallets.has(x.orderId) && !ordersWithLot.has(x.orderId))
     .map(x => ({ customer: customerText(x), document: x.document, date: x.date, cartons: x.cartons }));
-  const rows = live.filter(r => tooMany || r.pending);
-  const inCell = tooMany ? [] : live.filter(r => !r.pending);
+  // Caso 32: pedane oltre il magazzino, oppure una partenza del lotto su un ordine con pedane che non lo portano
+  // (unione non letta): nessuna pedana del lotto è sicura, vanno tutte in «Da controllare», mai «in cella».
+  // Con cartoni ancora senza pedana i numeri da soli non bastano (54 sulle pedane, 176 in magazzino).
+  const doubt = tooMany || departures.length > 0;
+  const rows = live.filter(r => doubt || r.pending);
+  const inCell = doubt ? [] : live.filter(r => !r.pending);
   return {
     departed, inCell,
     check: rows.length || departures.length ? { rows, departures, onPallets, stock } : null,
