@@ -171,8 +171,8 @@ export function prezzoDubbio(x: Pick<PrezzoParte, 'price' | 'listDate'>, day: st
 function prezzoSegno(x: PrezzoParte, day: string | undefined): string {
   if (!day) return '';
   const dubbio = prezzoDubbio(x, day);
-  if (dubbio === 'listino-cliente') return ' (da controllare: il listino del cliente non ha prezzi, è quello predefinito)';
-  if (dubbio === 'vecchio' && !x.riporto) return ` (da controllare: listino del ${x.listDate!.split('-').slice(1).reverse().join('/')}, più vecchio di ${PREZZO_VECCHIO_GIORNI} giorni)`;
+  if (dubbio === 'listino-cliente') return 'da controllare: il listino del cliente non ha prezzi, è quello predefinito';
+  if (dubbio === 'vecchio' && !x.riporto) return `da controllare: listino del ${x.listDate!.split('-').slice(1).reverse().join('/')}, più vecchio di ${PREZZO_VECCHIO_GIORNI} giorni`;
   return '';
 }
 
@@ -183,7 +183,14 @@ function prezzoSegno(x: PrezzoParte, day: string | undefined): string {
  * oltre 30 giorni porta il suo segno: «3,20 € (da controllare: listino del 01/10, più vecchio di 30 giorni)».
  */
 export function rowPriceText(parts: PrezzoParte[], unit: string, day?: string): string {
-  if (!parts.some(p => p.price)) return '';
+  return rowPriceParts(parts, unit, day).map(p => p.testo + (p.segno ? ` (${p.segno})` : '')).join(' + ');
+}
+/**
+ * Le stesse parti di rowPriceText, già divise: una per prezzo, con il segno a parte (revisione del reparto 17/12, punto 4).
+ * La cella «Prezzo» va a capo fra le parti e non spezza il testo a ogni « + », che c'è anche negli sconti «10 + 5 %».
+ */
+export function rowPriceParts(parts: PrezzoParte[], unit: string, day?: string): { testo: string; segno?: string }[] {
+  if (!parts.some(p => p.price)) return [];
   const groups: { key: string; price: LinePrice | null; quantity: number; segno: string }[] = [];
   for (const p of parts) {
     const segno = p.price ? prezzoSegno(p, day) : '';
@@ -191,8 +198,8 @@ export function rowPriceText(parts: PrezzoParte[], unit: string, day?: string): 
     const g = groups.find(x => x.key === key);
     if (g) g.quantity += p.quantity; else groups.push({ key, price: p.price, quantity: p.quantity, segno });
   }
-  if (groups.length === 1) return prezzoText(groups[0].price!) + groups[0].segno;
-  return groups.map(g => `${nf(g.quantity)} ${unit} ${g.price ? `a ${prezzoText(g.price)}${g.segno}` : 'senza prezzo'}`).join(' + ');
+  const one = groups.length === 1;
+  return groups.map(g => ({ testo: one ? prezzoText(g.price!) : `${nf(g.quantity)} ${unit} ${g.price ? `a ${prezzoText(g.price)}` : 'senza prezzo'}`, ...(g.segno ? { segno: g.segno } : {}) }));
 }
 
 /**

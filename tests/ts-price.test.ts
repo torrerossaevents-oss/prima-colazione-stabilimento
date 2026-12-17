@@ -292,3 +292,28 @@ test('cliente sul listino 1 e listino del 01/10: la cella della scheda lo dice (
     assert.equal(Number(corpo.campi['BS-PREZZO']), segno ? 0 : 3200);
   }
 });
+
+test('revisione del reparto 17/12 (punto 4): la cella «Prezzo» va a capo fra i prezzi, mai dentro gli sconti «10 + 5 %»', async () => {
+  const { rowPriceParts } = await import('../lib/teamsystem-export.ts');
+  const { readFileSync } = await import('node:fs');
+  const scontato: LinePrice = { unit: 4, discounts: [10, 5] };
+  const dubbio: LinePrice = { unit: 4, discounts: [10, 5], check: true };
+  // entrata → righe della cella (testo, segno); il testo intero (rowPriceText) NON cambia
+  const table: [PrezzoParte[], string, [string, string?][], string][] = [
+    [[{ quantity: 10, price: { unit: 3.2 } }], 'CRT', [['3,20 €']], '3,20 €'],
+    [[{ quantity: 40, price: { unit: 3.2 } }, { quantity: 50, price: { unit: 3.4 } }], 'CRT', [['40 CRT a 3,20 €'], ['50 CRT a 3,40 €']], '40 CRT a 3,20 € + 50 CRT a 3,40 €'],
+    [[{ quantity: 10, price: scontato }], 'CRT', [['4,00 €, sconti di listino 10 + 5 %']], '4,00 €, sconti di listino 10 + 5 %'],
+    [[{ quantity: 10, price: scontato }, { quantity: 5, price: { unit: 3.4 } }], 'CRT', [['10 CRT a 4,00 €, sconti di listino 10 + 5 %'], ['5 CRT a 3,40 €']], '10 CRT a 4,00 €, sconti di listino 10 + 5 % + 5 CRT a 3,40 €'],
+    [[{ quantity: 10, price: dubbio }], 'CRT', [['4,00 €, sconti di listino 10 + 5 %', 'da controllare: il listino del cliente non ha prezzi, è quello predefinito']], '4,00 €, sconti di listino 10 + 5 % (da controllare: il listino del cliente non ha prezzi, è quello predefinito)'],
+    [[{ quantity: 10, price: { unit: 1.125 } }, { quantity: 5, price: null }], 'pz', [['10 pz a 1,125 €'], ['5 pz senza prezzo']], '10 pz a 1,125 € + 5 pz senza prezzo'],
+    [[{ quantity: 10, price: null }], 'CRT', [], ''],
+  ];
+  for (const [input, unit, cell, text] of table) {
+    assert.deepEqual(rowPriceParts(input, unit, '2026-12-14').map(p => p.segno ? [p.testo, p.segno] : [p.testo]), cell);
+    assert.equal(rowPriceText(input, unit, '2026-12-14'), text);
+  }
+  // La pagina usa le parti già divise, non spezza più il testo a ogni « + ».
+  const view = readFileSync('components/ts-scheda-view.tsx', 'utf8');
+  assert.doesNotMatch(view, /split\(' \+ '\)/);
+  assert.match(view, /r\.prezzo/);
+});
