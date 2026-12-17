@@ -28,7 +28,7 @@ const NOW = '2026-12-15T09:00:00.000Z', TODAY = '2026-12-15';
 const D2 = 'DIFETTO D2 (P6, lib/pallets-load.ts planLoad): nel carico guidato, dopo Sposta verso PEDANA NUOVA, la Cella non dice «Scrivi 34 su …0003» sulla pedana da cui ha tolto';
 const D3 = 'DIFETTO D3 (P4 nextStep con P5 palletFermo): la pedana con un lotto bloccato letta da sola dà 1 bip e «oppure OK», non il FERMO rosso con 3 bip';
 const D4 = 'DUBBIO D4 (P6, planLoad): una mista già in cella uguale all’ordine (L1 30 + L2 24) non si Carica intera: la Cella chiede di spostare 30 su PEDANA NUOVA';
-const D1 = 'DIFETTO D1 (P5 e il blocco // PEDANE di lib/domain.ts:3859): pallet.confirm, pallet.fix, pallet.undo, pallet.close rispondono «non ancora disponibile»';
+// D1 (azioni della Cella rifiutate dal server) chiuso dalla correzione 2 del 17/12/2026: le sei prove sono di nuovo normali.
 
 let seq = 0;
 const act = (s: State, action: Action, at = NOW) => applyAction(s, action, { now: at, id: () => `id-${++seq}`, actor: 'Magazzino PROVA', legacyDispatch: true });

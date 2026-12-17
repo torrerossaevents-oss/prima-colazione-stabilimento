@@ -193,6 +193,8 @@ export function palletBalance(state: PalletState): Map<string, number> {
 
 /** Pedane da portare in archivio: partite o chiuse da più di 7 giorni (AAAA-MM-GG). */
 export const PALLET_KEEP_DAYS = 7;
+/** Motivo delle pedane chiuse dalla partenza con il solo Foglio di carico (correzione 2, difetto 4; pallets-load.ts). */
+export const PAPER_GONE = 'partita con il documento senza lettura al carico';
 export function palletsToArchive(state: PalletState, today: string): CellPallet[] {
   const limit = new Date(Date.parse(today + 'T00:00:00Z') - PALLET_KEEP_DAYS * 86_400_000).toISOString().slice(0, 10);
   return (state.pallets ?? []).filter(p => (p.s === 'x' || p.s === 'z') && !!p.d && p.d < limit);

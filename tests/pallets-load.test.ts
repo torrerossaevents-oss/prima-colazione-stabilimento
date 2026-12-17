@@ -180,6 +180,7 @@ test('G12: pedana già in uscita per l’ordine 130 → 2 bip «È dell’ordine
   r.scan(sheet(s));
   const st = r.scan(K30);
   assert.equal(st.bip, 2); assert.equal(st.action, undefined);
+  // Correzione 2 (difetto 13): il cliente dell'ordine, mai l'identificativo interno.
   assert.equal(checkLoad(s, '125', K30, TODAY).why, 'È dell’ordine Bianchi PROVA');
 });
 

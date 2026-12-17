@@ -52,6 +52,16 @@ export function newPalletCode(state: State, today: string): string {
 }
 
 const total = (p: CellPallet) => p.r.reduce((sum, [, n]) => sum + n, 0);
+/**
+ * Correzione 2 (difetti 1 e 16): senza area di carico o con il carico automatico spento a fine produzione non nasce
+ * nessuna pedana. Lo si dice accendendo l'interruttore (storico) e in Configurazione, invece di tacere.
+ * Prova: tests/pallets-corr2.test.ts («difetti 1 e 16»).
+ */
+export const BIRTH_OFF = 'Attenzione: senza l’area di carico della produzione (o con il carico automatico spento) a fine produzione non nasce nessuna pedana. Imposta l’area in Configurazione, Produzione. Le pedane con codice nascono solo dalle lavorazioni chiuse dopo l’accensione: la merce già in cella resta senza pedana.';
+export function birthBlocked(state: Pick<State, 'settings' | 'palletCfg'>): string | undefined {
+  if (state.palletCfg?.on !== true) return;
+  if (!state.settings?.productionArea || state.settings.autoLoad === false) return BIRTH_OFF;
+}
 
 /** Pedane nate a fine produzione nel giorno (AAAA-MM-GG): hanno la lavorazione (src) e il codice di quel giorno. */
 export function bornOn(state: Pick<State, 'pallets'>, day: string): number {

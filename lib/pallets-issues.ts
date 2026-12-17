@@ -15,9 +15,10 @@ import type { State } from './domain.ts';
 import type { CellPallet } from './pallets.ts';
 import { PEDANE, FOGLI, shortCode } from './pedane-parole.ts';
 import { SPOSTA, blockedRows, lotLabel, toConfirm } from './pallets-move.ts';
-import { orderCartons, SEARCH_WHY } from './pallets-load.ts';
+import { SEARCH_WHY } from './pallets-load.ts';
 import { BLANK_WARN, sheetQueue } from './pallets-sheets.ts';
 import { bornOn } from './pallets-birth.ts';
+import { lotUnitsToCartons } from './pallets-units.ts';
 
 export type IssueKind = 'fermo' | 'mista' | 'conferma' | 'conto' | 'cercare' | 'foglio' | 'blocchetto' | 'errore';
 /** Contratto di P1 ({ code, kind, text, remedy }); `kind` è uno di IssueKind. */
@@ -158,7 +159,7 @@ function countIssues(state: State, pallets: CellPallet[], out: Issue[]) {
   for (const [key, row] of byLot) {
     if ((codes.get(row.code) ?? 0) > 1) { const name = state.products.find(x => x.id === key.split('|')[0])?.name; if (name) row.code = `${row.code} ${name}`; }
     const [pid, code] = [key.slice(0, key.indexOf('|')), key.slice(key.indexOf('|') + 1)];
-    for (const lot of state.lots) if (lot.productId === pid && lot.code === code && Number.isFinite(lot.quantity)) row.stock += orderCartons(state, lot.id, lot.quantity);
+    for (const lot of state.lots) if (lot.productId === pid && lot.code === code && Number.isFinite(lot.quantity)) row.stock += lotUnitsToCartons(state, lot.id, lot.quantity, 'down');
     if (row.stock > row.onPallets) out.push({ code: row.code, kind: 'conto', text: SPOSTA.noPallet(row.code, row.stock - row.onPallets), remedy: SISTEMA.noPalletRemedy });
     else if (row.onPallets > row.stock) out.push({ code: row.code, kind: 'conto', text: SISTEMA.recountText(row.code, row.onPallets - row.stock), remedy: SISTEMA.recountRemedy });
   }

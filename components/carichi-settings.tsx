@@ -11,6 +11,7 @@ import { DOC_KIND_NAMES, HOT_ORDER_DAYS_DEFAULT, hotOrderDaysOf, type Action, ty
 import { lockScroll } from '../lib/scroll-lock';
 import { TRUCK_TEXT } from '../lib/truck-plan';
 import { palletsOn } from '../lib/pallets';
+import { birthBlocked } from '../lib/pallets-birth';
 import { PEDANE } from '../lib/pedane-parole';
 import { atpChip, carichiSettingsChanges, carichiSettingsDraft, centsFromEuro, EMPTY_VEHICLE, FOOT_NOTES_BASE, HOT_DAY_CHOICES, stateLevel, stateText, TRANSPORT_REASON_BASE, vehicleDraftOf, vehicleInputFromDraft, type CarichiDraft, type VehicleDraft } from '../lib/vehicles-view';
 
@@ -128,6 +129,7 @@ export default function CarichiSettings({ state, today, canEdit, canPallets = fa
       <section className="form-section" aria-labelledby="pedane-switch-title">
         <div className="form-section-head"><h3 id="pedane-switch-title">{PEDANE.switchLabel}</h3><p id="pedane-switch-help">{PEDANE.switchHelp}</p></div>
         <div className="form-section-body stack">
+          {birthBlocked(state) && <p className="form-help" role="alert" data-testid="pedane-senza-area">{birthBlocked(state)}</p>}
           <label className="check-label"><input type="checkbox" role="switch" checked={palletsOn(state)} disabled={!canPallets || lock} aria-describedby="pedane-switch-help" onChange={e => void switchPallets(e.target.checked)}/>{PEDANE.switchLabel}: {palletsOn(state) ? PEDANE.switchOn : PEDANE.switchOff}</label>
         </div>
       </section>

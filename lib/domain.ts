@@ -8,7 +8,7 @@ import {applyPlace,type PlaceAction} from './pallets-places.ts';
 import {applyLoad,checkLoad,palletsBackToCell,palletsDispatched,type LoadAction} from './pallets-load.ts';
 import {applyConfirm,applyFix,applyMove,applyOffice,applyUndo,type ConfirmAction,type FixAction,type MoveAction,type OfficeAction,type UndoAction} from './pallets-move.ts';
 import {PEDANE} from './pedane-parole.ts';
-import {birthSync} from './pallets-birth.ts';
+import {birthBlocked,birthSync} from './pallets-birth.ts';
 // PEDANE (P3, 15/12/2026): fogli stampati e blocchetto PEDANA NUOVA (lib/pallets-sheets.ts).
 import {applyBlank,applyPrinted,type PrintedAction} from './pallets-sheets.ts';
 export type Product = { id:string; code:string; name:string; kind:'finished'|'raw'|'packaging'; unit:string; unitsPerBox:number; minStock:number; category?:string;
@@ -2342,7 +2342,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   for(const l of unconfirmed){const lot=lotById(l.lotId);addFix('partito-diverso',`Partito con il lotto da confermare: nel pronto dell’uscita ${n} la riga del lotto ${lot.code} (${productOf(lot).code}) era segnata «Il magazziniere ha preso un altro lotto» e il lotto preso davvero non è stato registrato. Il gestionale ha scaricato il lotto ${lot.code}: controlla con il magazzino quale lotto è partito davvero; se è partito un altro lotto usa «Lotto partito diverso» e correggi il documento in TeamSystem.`,order);}
   const unconfirmedText=unconfirmed.length?` Lotto da confermare: ${unconfirmed.map(l=>lotById(l.lotId).code).join(', ')} (riga «ha preso un altro lotto» non registrata), voce in «Da correggere in TeamSystem».`:'';
   // PEDANE (P6, caso 25): le pedane in uscita dell'ordine sono partite; il lotto è sceso qui sopra, come oggi.
-  if(state.palletCfg?.on===true)palletsDispatched(state,order.id,now.slice(0,10));
+  if(state.palletCfg?.on===true)palletsDispatched(state,order.id,now.slice(0,10),quantities);
   return `Ordine ${order.customer}: uscita ${n}${same?` (correzione dell’uscita ${n})`:''} ${partial?'parziale':'completa'}, documento ${reference}. Giacenza aggiornata una sola volta.${note?` Motivo: ${note}.`:''}${carichi}${loadWarn?` ${loadWarn}`:''}${unconfirmedText}`;
  };
  if(action.type==='production.deviceClose'&&!context.device)fail('Chiusura da dispositivo consentita solo al ponte autenticato.');
@@ -3813,7 +3813,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
  case 'pallet.config':{
   if(typeof action.on!=='boolean')fail('Interruttore delle pedane: valore non valido.');
   const cfg=state.palletCfg??={on:false,seq:0,blank:0};cfg.on=action.on;state.pallets??=[];
-  detail=`${PEDANE.switchLabel}: ${action.on?PEDANE.switchOn:PEDANE.switchOff}.`;break;
+  detail=`${PEDANE.switchLabel}: ${action.on?PEDANE.switchOn:PEDANE.switchOff}.${birthBlocked(state)?` ${birthBlocked(state)}`:''}`;break;
  }
  case 'pallet.read':{
   if(state.palletCfg?.on!==true)fail(PEDANE.errOff);
@@ -3856,25 +3856,18 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   if(done.read)state.audit.push({id:id(),at:now,action:'pallet.read',detail:readDetail(done.read),...(context.actor?{actor:context.actor}:{})});
   detail=done.detail;break;
  }
- // PEDANE (correzione 1, D1): i tocchi della Cella (OK, «Non è così», «Annulla l'ultima»), «tolta dal camion» e le
- // azioni dell'ufficio (chiudi con motivo, annulla, riapri) arrivano al server (tests/pallets-casi.test.ts, casi 1, 4, 14, 15, 17, 30).
- case 'pallet.fix':{
+ // Correzione 2 (17/12/2026, difetti 3, 9 e 11): «Non è così», OK e «Annulla l'ultima» (lib/pallets-move.ts) e le azioni
+ // dell'ufficio (applyOffice in lib/pallets-move.ts) sono collegate; prima il server le rifiutava tutte. Prove: tests/pallets-corr2.test.ts.
+ case 'pallet.fix':case 'pallet.confirm':case 'pallet.undo':{
   if(state.palletCfg?.on!==true)fail(PEDANE.errOff);
-  const fixed=applyFix(state,action as unknown as FixAction,now);const done='error' in fixed?fail(fixed.error):fixed;
+  const res=action.type==='pallet.fix'?applyFix(state,action as unknown as FixAction,now):action.type==='pallet.confirm'?applyConfirm(state,action as unknown as ConfirmAction):applyUndo(state,action as unknown as UndoAction,now);
+  const done='error' in res?fail(res.error):res;
   if(done.read)state.audit.push({id:id(),at:now,action:'pallet.read',detail:readDetail(done.read),...(context.actor?{actor:context.actor}:{})});
   detail=done.detail;break;
  }
- case 'pallet.confirm':{
-  if(state.palletCfg?.on!==true)fail(PEDANE.errOff);
-  const done=applyConfirm(state,action as unknown as ConfirmAction);detail='error' in done?fail(done.error):done.detail;break;
- }
- case 'pallet.undo':{
-  if(state.palletCfg?.on!==true)fail(PEDANE.errOff);
-  const done=applyUndo(state,action as unknown as UndoAction,now);detail='error' in done?fail(done.error):done.detail;break;
- }
  case 'pallet.unload':case 'pallet.close':case 'pallet.cancel':case 'pallet.revive':{
   if(state.palletCfg?.on!==true)fail(PEDANE.errOff);
-  const done=applyOffice(state,action as unknown as OfficeAction,now);detail='error' in done?fail(done.error):done.detail;break;
+  const res=applyOffice(state,action as unknown as OfficeAction,now);detail='error' in res?fail(res.error):res.detail;break;
  }
  default:fail('Operazione non riconosciuta.');
  }
