@@ -41,7 +41,11 @@ assert.equal((await api()).version, 0, 'l’archivio di prova deve partire vuoto
 await post({ type: 'product.add', product: { code: 'PROVA-X', name: 'Cornetto albicocca PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
 let s = await stateOf();
 const [px] = s.products;
-await post({ type: 'carichi.update', settings: { carryEnabled: true } });
+// «Prezzo a TeamSystem» (carichi.tsPriceEnabled) è spento di base (= main): con l'interruttore spento il server rifiuta i
+// prezzi del listino (422 «Listino di TeamSystem spento»), quindi per i dati di prova si accende qui; il punto 1 lo
+// spegne per guardarlo spento in Configurazione e lo riaccende (collaudo della pila del 17/12/2026).
+assert.equal((await stateOf()).carichi?.tsPriceEnabled ?? false, false, '«Prezzo a TeamSystem» spento di base');
+await post({ type: 'carichi.update', settings: { carryEnabled: true, tsPriceEnabled: true } });
 await post({ type: 'catalog.prices', updatedAt: romeToday, rows: [{ productId: px.id, lists: { '2': 3.2, '5': 3 }, tsUnit: 'CRT' }] });
 await post({ type: 'lot.receive', lot: { productId: px.id, code: '261201', expiry: '2027-12-01', area: 'Cella PROVA', quantity: 60 } });
 await post({ type: 'customer.add', customer: { code: '9301', name: 'Bar Rossi PROVA', delivery: 'ritira', priceList: 2, legalAddress: 'Via Legale 3 (prova)', legalCap: '00100', legalCity: 'Città di Prova', legalProvince: 'RM' } });
@@ -105,7 +109,8 @@ async function openTs() {
   await tsDialog().waitFor();
 }
 
-// ---------- 1. Interruttore spento in Configurazione.
+// ---------- 1. Interruttore spento in Configurazione (spento qui per guardarlo, poi riacceso per il punto 2).
+await post({ type: 'carichi.update', settings: { tsPriceEnabled: false } });
 await page.goto(base + '/#settings');
 const sw = page.getByRole('switch', { name: 'Prezzo a TeamSystem' });
 await sw.waitFor();
@@ -115,6 +120,9 @@ assert.match(help, /^Solo dopo il Test con Teo/, help);
 await sw.scrollIntoViewIfNeeded();
 await page.screenshot({ path: `${out}/g4-1440-configurazione.png`, fullPage: false });
 log('Configurazione: «Prezzo a TeamSystem» spento, «Solo dopo il Test con Teo»');
+
+await post({ type: 'carichi.update', settings: { tsPriceEnabled: true } });
+assert.equal((await stateOf()).carichi?.tsPriceEnabled, true, '«Prezzo a TeamSystem» riacceso per il punto 2');
 
 // ---------- 2. Amministrazione: prezzo atteso nelle righe, nota interna, niente prezzo nei «Copia».
 await openTs();
