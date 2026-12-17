@@ -9,7 +9,7 @@
  */
 import { activeOrder, openOrderLines, todayRome, type State } from './domain.ts';
 import { PALLET_CODE, parseReadDetail, type PalletRead } from './pallets.ts';
-import { guide, residualPercent, SEARCH_WHY, stillToLoad, truckNumberOf } from './pallets-load.ts';
+import { guide, orderCartons, residualPercent, SEARCH_WHY, stillToLoad, truckNumberOf } from './pallets-load.ts';
 import { palletIssues } from './pallets-issues.ts';
 import { PEDANE, shortCode } from './pedane-parole.ts';
 
@@ -173,7 +173,8 @@ export function liveModel(state: State, reads: PalletRead[], today: string): Liv
   for (const id of orderIds) {
     const order = state.orders.find(o => o.id === id);
     if (!order || !activeOrder(order)) continue;
-    const dovuti = openOrderLines(order).reduce((s, l) => s + Math.max(0, l.quantity - l.shipped), 0);
+    // In cartoni, come il carico guidato (orderCartons: un ordine in confezioni da 12 conta 108, non 1296; correzione 1, D16).
+    const dovuti = openOrderLines(order).reduce((s, l) => s + orderCartons(state, l.lotId, Math.max(0, l.quantity - l.shipped)), 0);
     if (!dovuti) continue;
     const rest = [...stillToLoad(state, order).values()].reduce((s, n) => s + n, 0);
     ordini.push({ orderId: id, letti: dovuti - rest, dovuti });

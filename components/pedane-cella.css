@@ -6,6 +6,14 @@
 .cella-card[data-bip="1"] { border-color: #1b7f3b; }
 .cella-card[data-bip="2"] { border-color: #d97706; background: #fff7ed; }
 .cella-card[data-bip="3"] { border-color: #b91c1c; background: #fef2f2; }
+/* FERMO (correzione 1, D8-D9): tutta la scheda rosso pieno, la parola bianca leggibile a 2 m, tasti neutri a tutta larghezza. */
+.cella-card[data-kind="fermo"] { background: #b91c1c; border-color: #7f1d1d; color: #fff; min-height: 520px; justify-content: flex-start; }
+.cella-card[data-kind="fermo"] .cella-title, .cella-card[data-kind="fermo"] .cella-sub { color: #fff; }
+.cella-fermo-word { font-size: 120px; font-weight: 900; line-height: 1; margin: 0; letter-spacing: .04em; color: #fff; }
+.cella-keys-neutral { margin-top: auto; }
+.cella-keys-neutral .cella-big, .cella-card[data-kind="fermo"] .cella-undo { flex: 1 1 100%; width: 100%; }
+.cella-big.neutral { background: #fff; color: #111; border: 3px solid #111; }
+.cella-warn { font-size: 24px; font-weight: 700; margin: 0; padding: 12px 16px; border-radius: 10px; background: #fde68a; color: #111; border: 2px solid #b45309; }
 .cella-title { font-size: 34px; font-weight: 700; margin: 0; line-height: 1.15; }
 .cella-card[data-bip="3"] .cella-title { color: #b91c1c; }
 .cella-number { font-size: 120px; font-weight: 800; line-height: 1; margin: 0; font-variant-numeric: tabular-nums; }
@@ -15,7 +23,7 @@
 .cella-big.ok { background: #1b7f3b; }
 .cella-big.warn { background: #c2410c; }
 .cella-small { min-height: 64px; min-width: 96px; font-size: 26px; font-weight: 700; border-radius: 10px; border: 2px solid #444; background: #fff; }
-.cella-undo { align-self: flex-start; font-size: 16px; padding: 8px 12px; border-radius: 8px; border: 1px solid #888; background: #fff; margin-top: 18px; }
+.cella-undo { align-self: stretch; min-height: 64px; font-size: 22px; font-weight: 700; padding: 8px 16px; border-radius: 10px; border: 3px solid #111; background: #fff; color: #111; margin-top: 18px; }
 .cella-start { width: 100%; min-height: 160px; font-size: 40px; font-weight: 700; border-radius: 14px; border: 0; background: #1f2937; color: #fff; }
 .cella-strip { display: block; width: 100%; min-height: 56px; margin-top: 14px; font-size: 20px; border: 2px dashed #888; border-radius: 10px; background: #f5f5f5; text-align: center; }
 .cella-queue { font-size: 16px; color: #555; margin-top: 10px; }

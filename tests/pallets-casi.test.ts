@@ -73,13 +73,15 @@ const lotti = (s: State) => s.lots.map(l => `${l.code}=${l.quantity}`).join();
  * La Cella: ogni scansione passa da nextStep; se chiude un gesto l'azione va al server, altrimenti parte subito una
  * pallet.read (ogni scansione si salva, anche a metà gesto). Restituisce i passi visti dal magazziniere.
  */
-function cella(g: Giornata, codes: string[], at = NOW): Step[] {
+function cella(g: Giornata, codes: string[], at = NOW, tapOk = false): Step[] {
   let reads: PalletRead[] = []; let order: string | undefined; const steps: Step[] = [];
   for (const code of codes) {
     const st = nextStep(g.s, [...reads, { at, code, esito: 'ok' }], { now: at, ...(order ? { orderId: order } : {}), plan: { load: (x, sh, f, t, n) => planLoad(x, sh, f, t, n, TODAY) } });
     reads = st.reads; order = st.order ?? order; steps.push(st);
-    if (st.action) g.s = act(g.s, st.action as unknown as Action, at);
-    else if (st.read) g.s = act(g.s, { type: 'pallet.read', read: st.read } as Action, at);
+    if (st.action) {
+      g.s = act(g.s, st.action as unknown as Action, at);
+      if (tapOk && st.ask === PEDANE.ok && st.card.code) g.s = act(g.s, { type: 'pallet.confirm', code: st.card.code } as unknown as Action, at);
+    } else if (st.read) g.s = act(g.s, { type: 'pallet.read', read: st.read } as Action, at);
   }
   return steps;
 }
@@ -100,7 +102,7 @@ test('caso 1 (a): A(L1 30) + B(L1 24), B → A, Tutta = A intera 54, B chiusa «
   assert.equal(letture(g.s), 2, '2 letture nello storico');
   assert.ok(!sheetQueue(g.s).codes.includes(A), 'nessuna ristampa: stesso lotto');
 });
-test('caso 1 (a), il tocco OK arriva al server e chiude il gesto', { todo: D1 }, () => {
+test('caso 1 (a), il tocco OK arriva al server e chiude il gesto', () => {
   const g = giornata(); conPedane(g, [P(A, [[g.L1, 30]], 'LA03'), P(B, [[g.L1, 24]], 'LB01')]);
   cella(g, [B, A]);
   tocco(g, { type: 'pallet.confirm', code: A });
@@ -133,12 +135,14 @@ test('caso 4 (d): ordine 40 da B e C: Foglio → B → N → C → N = 5 letture
   assert.match(steps[2].dopo, new RegExp(PEDANE.readAgainNew(N)));
   assert.deepEqual(get(g.s, N).r, [[g.L1, 40]]); assert.equal(get(g.s, N).s, 'k');
 });
-test('caso 4 (d), i 2 tocchi OK arrivano al server', { todo: D1 }, () => {
+test('caso 4 (d), i 2 tocchi OK arrivano al server', () => {
   const g = giornata(); conPedane(g, [P(B, [[g.L1, 20]], 'LB01'), P(C, [[g.L1, 20]], 'LC01')]);
   const o = ordine(g, [[g.L1, 40]]);
-  cella(g, [orderSheetCode(o), B, N]); tocco(g, { type: 'pallet.confirm', code: N });
-  cella(g, [orderSheetCode(o), C, N]); tocco(g, { type: 'pallet.confirm', code: N });
-  assert.equal(get(g.s, N).ok, undefined);
+  // Il magazziniere tocca OK ogni volta che la Cella lo chiede, subito dopo il gesto (un salvataggio a parte).
+  const steps = cella(g, [orderSheetCode(o), B, N, C, N], NOW, true);
+  assert.equal(steps.filter(x => x.ask === PEDANE.ok).length, 2, '2 tocchi OK');
+  assert.deepEqual(get(g.s, N).r, [[g.L1, 40]]);
+  assert.equal(get(g.s, N).ok, undefined, 'il secondo OK ha chiuso il gesto nel server');
 });
 
 test('caso 5 (d): ordine 54 da 3 mezze dello stesso lotto sulla stessa PEDANA NUOVA = N intera in uscita', () => {
@@ -155,7 +159,7 @@ test('caso 6 (e): A(54), ordine 20: Foglio → A → N = N resto 20 in uscita, A
   assert.deepEqual(get(g.s, N).r, [[g.L1, 20]]); assert.equal(get(g.s, N).s, 'k');
   assert.deepEqual(get(g.s, A).r, [[g.L1, 34]]); assert.equal(get(g.s, A).l, 'LA03');
 });
-test('caso 6 (e), la Cella dice «Scrivi 34 su …0003»', { todo: D2 }, () => {
+test('caso 6 (e), la Cella dice «Scrivi 34 su …0003»', () => {
   const g = giornata(); conPedane(g, [P(A, [[g.L1, 54]], 'LA03')]);
   const o = ordine(g, [[g.L1, 20]]);
   const steps = cella(g, [orderSheetCode(o), A, N]);
@@ -219,13 +223,13 @@ test('caso 14 (f): B non si trova = conta del posto, B «da cercare»', () => {
   const out = countPlace(g.s, 'LA03', [A]);
   assert.deepEqual(out.map(x => x.code), [B]);
 });
-test('caso 14 (f), l’ufficio chiude B con un motivo', { todo: D1 }, () => {
+test('caso 14 (f), l’ufficio chiude B con un motivo', () => {
   const g = giornata(); conPedane(g, [P(B, [[g.L1, 24]], 'LA03')]);
   g.s = act(g.s, { type: 'pallet.close', code: B, why: 'Non trovata dopo la conta PROVA' } as unknown as Action);
   assert.equal(get(g.s, B).s, 'z');
 });
 
-test('caso 15 (g): A segnata 54, contati 50 = A 50 e «4 cartoni senza pedana»', { todo: D1 }, () => {
+test('caso 15 (g): A segnata 54, contati 50 = A 50 e «4 cartoni senza pedana»', () => {
   const g = giornata(); conPedane(g, [P(A, [[g.L1, 54]], 'LA03')]);
   g.s.lots.find(l => l.id === g.L1)!.quantity = 54;
   tocco(g, { type: 'pallet.fix', code: A, n: 50 });
@@ -241,7 +245,7 @@ test('caso 16 (g): pedane con più cartoni del lotto = «conta da rifare», ness
   assert.equal(get(g.s, B).l, 'LA06', 'si lavora lo stesso');
 });
 
-test('caso 17 (h): lettura sbagliata entro 2 minuti = Annulla l’ultima', { todo: D1 }, () => {
+test('caso 17 (h): lettura sbagliata entro 2 minuti = Annulla l’ultima', () => {
   const g = giornata(); conPedane(g, [P(A, [[g.L1, 54]], 'LA03')]);
   const prima = structuredClone(g.s.pallets!);
   cella(g, [A, 'LA09']);
@@ -283,7 +287,7 @@ test('caso 19 (i): richiamo di L2 partito su una mista = cliente, DDT, pedana mi
   assert.equal(v.departed.length, 1);
   assert.match(palletOutText(v.departed[0]), /^Rossi PROVA \(R1\), DDT PROVA 7, 15\/12\/2026, pedana mista .*24 cartoni; sulla stessa pedana 261201$/);
 });
-test('caso 19 (i), una mista già in cella uguale all’ordine si Carica intera', { todo: D4 }, () => {
+test('caso 19 (i), una mista già in cella uguale all’ordine si Carica intera', () => {
   const g = giornata(); conPedane(g, [P(A, [[g.L1, 30], [g.L2, 24]], 'LA03')]);
   const o = ordine(g, [[g.L1, 30], [g.L2, 24]]);
   cella(g, [orderSheetCode(o), A]);
@@ -306,7 +310,7 @@ test('caso 21 (j): L2 bloccato su A mista in cella = FERMO 3 bip, «togli 24 car
   assert.deepEqual(get(g.s, A).r, [[g.L1, 30]]); assert.deepEqual(get(g.s, N).r, [[g.LB, 24]]);
 });
 
-test('caso 21 (j), A letta da sola: scheda rossa, 3 bip, FERMO', { todo: D3 }, () => {
+test('caso 21 (j), A letta da sola: scheda rossa, 3 bip, FERMO', () => {
   const g = giornata(); conPedane(g, [P(A, [[g.L1, 30], [g.LB, 24]], 'LA03')]);
   g.s = act(g.s, { type: 'lot.block', lotId: g.LB, blocked: 200 } as Action);
   const [letta] = cella(g, [A]);
@@ -404,7 +408,7 @@ test('caso 30 (g): «Non è così» con più cartoni chiede di che lotto sono', 
   const q = fixChoice(g.s, A, 58);
   assert.ok(q, 'chiede il lotto'); assert.ok(q.lots.length >= 1);
 });
-test('caso 30 (g), «Non so» arriva al server e va in Pedane da sistemare', { todo: D1 }, () => {
+test('caso 30 (g), «Non so» arriva al server e va in Pedane da sistemare', () => {
   const g = giornata(); conPedane(g, [P(A, [[g.L1, 54]], 'LA03')]);
   tocco(g, { type: 'pallet.fix', code: A, n: 58, unknown: true });
   assert.ok(palletIssues(g.s, TODAY).some(i => i.code === A && i.kind === 'conto'));
@@ -469,4 +473,73 @@ test('i 34 casi sono tutti qui, uno per numero', async () => {
   const { readFile } = await import('node:fs/promises');
   const src = await readFile(new URL(import.meta.url), 'utf8');
   for (let n = 1; n <= 34; n++) assert.match(src, new RegExp(`test\\('caso ${n}[ :]`), `manca il caso ${n}`);
+});
+
+// ---------- Correzione 1 (17/12/2026): difetti del collaudo d'insieme ----------
+
+test('correzione 1, D7: la Cella dice il cliente, mai il codice interno dell’ordine', () => {
+  const g = giornata(); conPedane(g, [P(A, [[g.L1, 54]], 'LA03'), P(B, [[g.L1, 54]], 'LB01')]);
+  const o1 = ordine(g, [[g.L1, 54]]); const o2 = ordine(g, [[g.L1, 54]]);
+  cella(g, [orderSheetCode(o1), A]);
+  const [, letta] = cella(g, [orderSheetCode(o2), A]);
+  const [luogo] = cella(g, [A, 'LA09']);
+  // La riga pallet.read tiene l'ordine in «ordine=…» per rileggerla (parseReadDetail): è un dato, non una frase a video.
+  const testi = JSON.stringify([letta.card, letta.dopo, luogo.card, luogo.dopo]) + g.s.audit.filter(r => r.action !== 'pallet.read').map(r => r.detail).join('\n');
+  assert.ok(!testi.includes(o1.id), 'nessun codice interno a video né nelle frasi dello storico');
+  assert.match(JSON.stringify(letta), /dell’ordine Rossi PROVA/);
+});
+
+test('correzione 1, D16: ordine in confezioni (12 per cartone) = 108 cartoni, poi ordine completo', () => {
+  const g = giornata();
+  g.s = act(g.s, { type: 'product.add', product: { code: 'Z-PROVA', name: 'Biscotto PROVA', kind: 'finished', unit: 'PZ', unitsPerBox: 12, minStock: 0 } } as Action);
+  const pz = g.s.products.at(-1)!;
+  g.s = act(g.s, { type: 'lot.receive', lot: { productId: pz.id, code: '261215', expiry: '2027-12-15', area: 'Cella PROVA', quantity: 2400 } } as Action);
+  const LZ = g.s.lots.at(-1)!.id;
+  conPedane(g, [P(A, [[LZ, 54]], 'LA03'), P(B, [[LZ, 54]], 'LB01'), P(C, [[LZ, 54]], 'LC01')]);
+  const o = ordine(g, [[LZ, 1296]]);
+  const steps = cella(g, [orderSheetCode(o), A, orderSheetCode(o), B]);
+  assert.equal(get(g.s, A).s, 'k'); assert.equal(get(g.s, B).s, 'k');
+  assert.match(steps.at(-1)!.dopo, new RegExp(PEDANE.orderDone), 'dopo 108 cartoni l’ordine è completo');
+  assert.equal(get(g.s, C).s, 'c', 'la terza pedana resta in cella');
+});
+
+test('correzione 1, D17: al carico mai «Vai al posto» verso la pedana bloccata appena letta; nessuna giusta = chiama l’ufficio', () => {
+  const g = giornata(); conPedane(g, [P(A, [[g.L1, 30], [g.LB, 24]], 'LB07')]);
+  const o = ordine(g, [[g.L1, 30]]);
+  g.s = act(g.s, { type: 'lot.block', lotId: g.LB, blocked: 200 } as Action);
+  const [foglio, letta] = cella(g, [orderSheetCode(o), A]);
+  assert.doesNotMatch(foglio.dopo, /LB07/, 'la mista con il lotto bloccato non si propone');
+  assert.equal(letta.bip, 3);
+  assert.doesNotMatch(letta.dopo + JSON.stringify(letta.card), /Vai al posto LB07/);
+  assert.match(letta.dopo, /chiama l’ufficio/);
+  assert.equal(get(g.s, A).s, 'c');
+});
+
+test('correzione 1, D18: Sposta cartoni verso una pedana di un altro articolo = avviso giallo di pedana mista', () => {
+  const g = giornata(); conPedane(g, [P(A, [[g.L1, 6]], 'LA03'), P(B, [[g.LY, 30]], 'LB01')]);
+  const [, sposta] = cella(g, [A, B]);
+  assert.equal(sposta.bip, 1);
+  assert.match((sposta.card as { warn?: string }).warn ?? '', /Pedana mista: articoli diversi/);
+  assert.equal(sposta.ask, (sposta.card as { warn?: string }).warn);
+});
+
+test('correzione 1, D1: «Annulla l’ultima» dopo Sposta cartoni, «tolta dal camion», annulla e riapri dell’ufficio', () => {
+  const g = giornata(); conPedane(g, [P(A, [[g.L1, 30]], 'LA03'), P(B, [[g.L1, 24]], 'LB01')]);
+  const prima = structuredClone(g.s.pallets!.filter(p => [A, B].includes(p.c)));
+  const lotto = lotti(g.s);
+  cella(g, [B, A]);
+  tocco(g, undoAction(prima, g.s.pallets!.filter(p => [A, B].includes(p.c)), NOW), '2026-12-15T09:01:30.000Z');
+  assert.deepEqual(get(g.s, A).r, [[g.L1, 30]]); assert.equal(get(g.s, B).s, 'c');
+  assert.throws(() => tocco(g, undoAction(prima, g.s.pallets!.filter(p => [A, B].includes(p.c)), NOW), '2026-12-15T09:03:00.000Z'), /2 minuti/);
+  // Tolta dal camion: la pedana in uscita torna in cella così com'è.
+  const o = ordine(g, [[g.L1, 30]]);
+  cella(g, [orderSheetCode(o), A]); assert.equal(get(g.s, A).s, 'k');
+  tocco(g, { type: 'pallet.unload', code: A }); assert.equal(get(g.s, A).s, 'c'); assert.equal(get(g.s, A).o, undefined);
+  // Ufficio: annulla solo una pedana vuota; chiudi vuole il motivo; riapri una chiusa.
+  assert.throws(() => tocco(g, { type: 'pallet.cancel', code: B }), /ha cartoni/);
+  assert.throws(() => tocco(g, { type: 'pallet.close', code: B, why: '' }), /motivo/);
+  const blank = g.s.palletCfg!.blank;
+  tocco(g, { type: 'pallet.cancel', code: N2 }); assert.equal(get(g.s, N2).s, 'z'); assert.equal(g.s.palletCfg!.blank, blank - 1);
+  tocco(g, { type: 'pallet.revive', code: N2 }); assert.equal(get(g.s, N2).s, 'n');
+  assert.equal(lotti(g.s), lotto, 'mai Lot.quantity');
 });

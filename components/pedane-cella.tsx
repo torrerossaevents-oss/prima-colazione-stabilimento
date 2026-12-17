@@ -12,7 +12,8 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import './pedane-cella.css';
-import { palletsOn, type PalletAction, type PalletRead } from '../lib/pallets';
+import { palletsOn, type CellPallet, type PalletAction, type PalletRead } from '../lib/pallets';
+import { fixChoice, undoAction } from '../lib/pallets-move';
 import { nextStep, canUndo, cartonsOk, queueStore, QUEUE_ALIVE_MS, SaveQueue, type QueueDisk, type SendResult, type Step } from '../lib/pallets-read';
 import { notFoundStep } from '../lib/pallets-load';
 import { palletRule } from '../lib/pallet-plan';
@@ -50,6 +51,17 @@ function beep(ctx: AudioContext | null, count: 1 | 2 | 3) {
   }
 }
 
+/** Le pedane che un'azione tocca (per «Annulla l'ultima»). */
+function codesOf(a: PalletAction): string[] {
+  const x = a as unknown as { code?: string; from?: string; to?: string };
+  return [x.code, x.from, x.to].filter((c): c is string => typeof c === 'string');
+}
+/** Gesti che lasciano la pedana «da confermare» nel server: Sposta cartoni e carico su PEDANA NUOVA. */
+function setsToConfirm(a: PalletAction): boolean {
+  const x = a as unknown as { type: string; to?: string; ok?: true };
+  return (x.type === 'pallet.move' && x.ok !== true) || (x.type === 'pallet.load' && typeof x.to === 'string');
+}
+
 export default function PedaneCella({ state, loaded }: { state: State; loaded: boolean }) {
   const on = palletsOn(state);
   const live = useRef<Live | null>(null);
@@ -60,6 +72,8 @@ export default function PedaneCella({ state, loaded }: { state: State; loaded: b
   const buffer = useRef({ text: '', at: 0 });
   const queue = useRef<SaveQueue | null>(null);
   const lastAction = useRef<string | undefined>(undefined);
+  /** Ultimo gesto mandato: le pedane com'erano prima, per «Annulla l'ultima» e per «Non è così» dopo Sposta cartoni. */
+  const lastGesture = useRef<{ at: string; prev: CellPallet[]; action: PalletAction } | null>(null);
   const [step, setStep] = useState<Step | null>(null);
   const [started, setStarted] = useState(false);
   const [adjust, setAdjust] = useState<number | null>(null);
@@ -119,6 +133,8 @@ export default function PedaneCella({ state, loaded }: { state: State; loaded: b
     if (next.read) queue.current?.push({ kind: 'read', read: next.read });
     if (next.action) {
       lastAction.current = now;
+      const codes = codesOf(next.action);
+      lastGesture.current = { at: now, action: next.action, prev: structuredClone((current.pallets ?? []).filter(p => codes.includes(p.c))) };
       // 409: si ricalcola sul nuovo stato (recheckFrom) e si ripete una volta solo se l'esito è lo stesso; scritto come
       // dati, così vale anche dopo una ricarica della pagina.
       queue.current?.push({ kind: 'action', action: next.action, redo: { reads: [...before, read], now, ...(beforeOrder ? { orderId: beforeOrder } : {}), type: next.action.type, bip: next.bip } });
@@ -146,9 +162,44 @@ export default function PedaneCella({ state, loaded }: { state: State; loaded: b
     try { audio.current ??= new AudioContext(); void audio.current.resume(); } catch { audio.current = null; }
     setStarted(true); field.current?.focus();
   }
+  /** Pedane come le vede adesso l'iPad (stato della coda, o quello della pagina). */
+  const nowPallets = (codes: string[]) => ((live.current?.state ?? state).pallets ?? []).filter(p => codes.includes(p.c));
+  function undoLast() {
+    // «Annulla l'ultima» (caso 17): il server rifà il conto e rimette le pedane com'erano, solo entro 2 minuti.
+    const g = lastGesture.current;
+    if (!g) return;
+    const codes = codesOf(g.action);
+    queue.current?.push({ kind: 'action', action: undoAction(g.prev, nowPallets(codes), g.at) });
+    lastGesture.current = null; lastAction.current = undefined; gesture.current = []; setAdjust(null); beep(audio.current, 1);
+    setStep(s => ({ card: { kind: 'vuota', title: PEDANE.undoLast }, bip: 1, dopo: s?.dopo ?? CELLA.readPalletOrSheet, reads: [], ...(order.current ? { order: order.current } : {}) }));
+  }
   function closeOk() {
-    // OK sulla scheda: il numero è giusto, il gesto si chiude (la lettura è già nello storico).
+    // OK sulla scheda: il numero è giusto, il gesto si chiude (la lettura è già nello storico). Se il gesto ha lasciato la
+    // pedana «da confermare» (Sposta cartoni, carico su PEDANA NUOVA) l'OK va al server (pallet.confirm, D1).
+    const code = step?.card.code;
+    const g = lastGesture.current;
+    if (adjust !== null && code && adjust !== (step?.card.n ?? 0)) { fixCount(code, adjust); return; }
+    if (code && step?.action && setsToConfirm(step.action)) queue.current?.push({ kind: 'action', action: { type: 'pallet.confirm', code } as unknown as PalletAction });
     gesture.current = []; setAdjust(null); beep(audio.current, 1);
+    setStep(s => s && { card: { kind: 'vuota', title: PEDANE.ok }, bip: 1, dopo: order.current ? s.dopo : CELLA.readPalletOrSheet, reads: [], ...(order.current ? { order: order.current } : {}) });
+  }
+  /**
+   * «Non è così» con il numero giusto. Dopo Sposta cartoni: si annulla il gesto e si rifà con i cartoni contati (stesse
+   * regole del server). Sulla pedana letta da sola: pallet.fix; se serve sapere di che lotto sono (pedana mista o cartoni
+   * in più) la Cella manda «Non so» e la pedana va in Pedane da sistemare, dove l'ufficio sceglie il lotto (casi 15 e 30).
+   */
+  function fixCount(code: string, n: number) {
+    const g = lastGesture.current;
+    const a = step?.action as unknown as { type: string; from?: string; to?: string; lot?: string } | undefined;
+    if (a && a.type === 'pallet.move' && g && step?.action === g.action && a.from && a.to) {
+      if (n <= 0) { beep(audio.current, 2); return; }
+      queue.current?.push({ kind: 'action', action: undoAction(g.prev, nowPallets(codesOf(g.action)), g.at) });
+      queue.current?.push({ kind: 'action', action: { type: 'pallet.move', from: a.from, to: a.to, n, ...(a.lot ? { lot: a.lot } : {}) } as unknown as PalletAction });
+    } else {
+      const ask = fixChoice(live.current?.state ?? state, code, n);
+      queue.current?.push({ kind: 'action', action: { type: 'pallet.fix', code, n, ...(ask ? { unknown: true } : {}) } as unknown as PalletAction });
+    }
+    lastGesture.current = null; gesture.current = []; setAdjust(null); beep(audio.current, 1);
     setStep(s => s && { card: { kind: 'vuota', title: PEDANE.ok }, bip: 1, dopo: order.current ? s.dopo : CELLA.readPalletOrSheet, reads: [], ...(order.current ? { order: order.current } : {}) });
   }
   function notFound(code: string) {
@@ -175,6 +226,10 @@ export default function PedaneCella({ state, loaded }: { state: State; loaded: b
   const layer = palletRule(product ?? {}).perLayer;
   const tooFew = adjust !== null ? cartonsOk(adjust, Number.MAX_SAFE_INTEGER) : undefined;
   const dopo = step?.dopo ?? CELLA.readPalletOrSheet;
+  const warn = (card as { warn?: string } | undefined)?.warn;
+  // Il passo del FERMO: con il gesto aperto il foglio PEDANA NUOVA; al carico la pedana giusta (mai quella appena letta,
+  // lib/pallets-load.ts proposalOf), oppure «chiama l'ufficio».
+  const fermoStep = step?.dopo || CELLA.callOffice;
   const orderName = order.current ? all.orders.find(o => o.id === order.current)?.customer : undefined;
 
   return <main id="contenuto" className="page-content pedane-cella" tabIndex={-1} aria-labelledby="pedane-cella-title">
@@ -190,6 +245,7 @@ export default function PedaneCella({ state, loaded }: { state: State; loaded: b
           <p className="cella-number" data-testid="cella-numero">{n}</p>
           <p className="cella-sub">{PEDANE.cartons(n)}{card.place ? ` · ${PEDANE.placeOf(card.place)}` : ''} · {card.code}</p>
           {tooFew && <p className="cella-sub">{tooFew}</p>}
+          {warn && <p className="cella-warn" role="status" data-testid="cella-avviso">{warn}</p>}
           <div className="cella-keys">
             <button type="button" className="cella-big ok" onClick={closeOk}>{PEDANE.ok}</button>
             {adjust === null && <button type="button" className="cella-big warn" onClick={() => setAdjust(card.n ?? 0)}>{PEDANE.notSo}</button>}
@@ -201,12 +257,18 @@ export default function PedaneCella({ state, loaded }: { state: State; loaded: b
             <button type="button" className="cella-small" onClick={() => setAdjust(Math.max(0, n - 1))}>-1</button>
             <button type="button" className="cella-small" onClick={() => setAdjust(n + 1)}>+1</button>
           </div>}
+        </> : card.kind === 'fermo' ? <>
+          {/* FERMO (D8, D9): fondo rosso pieno, la parola grande, una riga con il motivo e il passo giusto. */}
+          <p className="cella-fermo-word" data-testid="cella-fermo">{PEDANE.stop}</p>
+          <p className="cella-title" data-testid="cella-titolo">{card.title.replace(/^FERMO:\s*/, '')}</p>
+          <p className="cella-sub" data-testid="cella-fermo-passo">{fermoStep}</p>
+          {card.place && order.current && card.code && <div className="cella-keys cella-keys-neutral"><button type="button" className="cella-big neutral" onClick={() => notFound(card.code!)}>{PEDANE.notFound}</button></div>}
         </> : <>
           <p className="cella-title" data-testid="cella-titolo">{card.title}</p>
           {card.kind !== 'vai' && card.why && card.code && card.place && <p className="cella-sub">{PEDANE.goTo(card.place, card.code)}</p>}
-          {(card.kind === 'vai' || (card.kind === 'fermo' && card.place && order.current)) && card.code && <div className="cella-keys"><button type="button" className="cella-big warn" onClick={() => notFound(card.code!)}>{PEDANE.notFound}</button></div>}
+          {card.kind === 'vai' && card.code && <div className="cella-keys"><button type="button" className="cella-big warn" onClick={() => notFound(card.code!)}>{PEDANE.notFound}</button></div>}
         </>}
-        {canUndo(lastAction.current, new Date().toISOString()) && <button type="button" className="cella-undo" disabled title={PEDANE.errNotYet}>{PEDANE.undoLast}</button>}
+        {lastGesture.current && canUndo(lastAction.current, new Date().toISOString()) && <button type="button" className="cella-undo" onClick={undoLast}>{PEDANE.undoLast}</button>}
       </section>}
       <input ref={field} className="cella-strip" aria-label={PEDANE.tapToRead} placeholder={PEDANE.tapToRead} inputMode="none" autoCapitalize="off" autoCorrect="off" spellCheck={false} autoComplete="off" value="" onChange={() => undefined} onFocus={() => setStarted(true)} />
       <p className="cella-queue" data-offline={info.offline} data-testid="cella-coda">{info.offline ? CELLA.queueOffline(info.waiting) : info.waiting ? CELLA.queueWaiting(info.waiting) : CELLA.queueSent}</p>

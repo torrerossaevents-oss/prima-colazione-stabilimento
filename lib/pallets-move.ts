@@ -63,7 +63,16 @@ export const SPOSTA = {
   empty: 'vuota',
   undoLate: 'Sono passati più di 2 minuti: chiama l’ufficio',
   undoChanged: 'La pedana è cambiata dopo: chiama l’ufficio',
-  undoOnlyMove: `Annulla l’ultima vale solo per ${PEDANE.moveCartons}: per i cartoni contati tocca «${PEDANE.notSo}»`,
+  undoOnlyMove: `Annulla l’ultima vale solo per ${PEDANE.moveCartons} e ${PEDANE.putAway}: per i cartoni contati tocca «${PEDANE.notSo}»`,
+  closeWhy: 'Scrivi il motivo della chiusura',
+  closedOffice: (code: string, why: string) => `${code} chiusa dall’ufficio: ${why}`,
+  cannotClose: (code: string) => `${shortCode(code)} non si può chiudere da qui`,
+  cancelOnlyEmpty: (code: string) => `${shortCode(code)} ha cartoni: chiudila con un motivo`,
+  cancelled: (code: string) => `${code} annullata`,
+  cannotRevive: (code: string) => `${shortCode(code)} non è chiusa`,
+  revived: (code: string) => `${code} riaperta, senza posto: leggila, poi il posto`,
+  notOutgoing: (code: string) => `${shortCode(code)} non è in uscita`,
+  unloaded: (code: string) => `${code} tolta dal camion: torna in cella`,
   undone: (codes: string[]) => `Annulla l’ultima: ${codes.join(', ')} come prima`,
   confirmed: (code: string, n: number) => `OK: ${code} con ${cartoni(n)}`,
   moved: (n: number, from: string, to: string, lot?: string) => `${PEDANE.moveCartons}: ${cartoni(n)} da ${from} a ${to}${lot ? ` (lotto ${lot})` : ''}`,
@@ -352,6 +361,11 @@ export function undoAction(prev: CellPallet[], cur: CellPallet[], at: string): P
  * (collaudo P5 R1 e R1b). Ritorna true se `prev` → `cur` è uno Sposta cartoni possibile.
  */
 function isMoveOf(state: State, prev: CellPallet[], cur: CellPallet[], now: string): boolean {
+  if (prev.length === 1 && cur.length === 1) {
+    // Metti al posto (caso 17): stessa pedana, stessi cartoni, cambia solo il posto.
+    const a = prev[0], b = cur[0];
+    return (a.s === 'c' || a.s === 'n') && b.s === 'c' && typeof b.l === 'string' && b.l !== a.l && JSON.stringify(a.r) === JSON.stringify(b.r);
+  }
   if (prev.length !== 2) return false;
   const byLot = (rows: [string, number][]) => new Map(rows.map(([id, k]) => [id, k] as const));
   for (const [i, j] of [[0, 1], [1, 0]]) {
@@ -382,9 +396,13 @@ export function applyUndo(state: State, action: UndoAction, now: string): Done {
   if (typeof action.at !== 'string' || Number.isNaN(Date.parse(action.at)) || !Array.isArray(action.prev) || !Array.isArray(action.cur)) return { error: PEDANE.errRead };
   const age = Date.parse(now) - Date.parse(action.at);
   if (age > UNDO_LIMIT_MS || age < -5_000) return { error: SPOSTA.undoLate };
-  if (!action.prev.length || action.prev.length > 2 || action.prev.length !== action.cur.length) return { error: PEDANE.errRead };
+  if (!action.prev.length || action.prev.length > 50 || action.prev.length !== action.cur.length) return { error: PEDANE.errRead };
   if (checkPalletShape({ pallets: action.prev }) || checkPalletShape({ pallets: action.cur })) return { error: PEDANE.errRead };
   if (action.prev.map(p => p.c).sort().join() !== action.cur.map(p => p.c).sort().join()) return { error: PEDANE.errRead };
+  // L'iPad può mandare più pedane del gesto: contano solo quelle che il gesto ha cambiato (stesse a parte l'ultima lettura).
+  const changed = new Set(action.cur.filter(c => strip(c) !== strip(action.prev.find(p => p.c === c.c)!)).map(c => c.c));
+  action = { ...action, prev: action.prev.filter(p => changed.has(p.c)), cur: action.cur.filter(p => changed.has(p.c)) };
+  if (!action.prev.length || action.prev.length > 2) return { error: SPOSTA.undoOnlyMove };
   for (const c of action.cur) { const live = find(state, c.c); if (!live || strip(live) !== strip(c)) return { error: SPOSTA.undoChanged }; }
   if (action.prev.some(p => p.r.some(([id]) => !lotOf(state, id)))) return { error: PEDANE.errRead };
   if (!isMoveOf(state, action.prev, action.cur, now)) return { error: SPOSTA.undoOnlyMove };
@@ -397,6 +415,46 @@ export function applyUndo(state: State, action: UndoAction, now: string): Done {
     state.pallets![i] = back;
   }
   return { detail: SPOSTA.undone(action.prev.map(p => p.c)) + '.' };
+}
+
+/** Azioni dell'ufficio (Pedane da sistemare) e «tolta dal camion» (laboratorio). */
+export type OfficeAction = { type: 'pallet.close' | 'pallet.cancel' | 'pallet.revive' | 'pallet.unload'; code: string; why?: string };
+const WHY_MAX = 200;
+
+/**
+ * Chiudi con un motivo (caso 14: pedana non trovata dopo la conta): la pedana va chiusa e i suoi cartoni diventano
+ * «senza pedana» in Pedane da sistemare. Annulla: solo una pedana senza cartoni (foglio PEDANA NUOVA perso o stampato
+ * per sbaglio). Riapri: una pedana chiusa torna «senza posto» (vuota: i cartoni si contano con «Non è così»).
+ * Tolta dal camion: una pedana in uscita torna in cella così com'è. Mai Lot.quantity (prove in tests/pallets-casi.test.ts).
+ */
+export function applyOffice(state: State, action: OfficeAction, now: string): Done {
+  if (typeof action.code !== 'string' || !PALLET_CODE.test(action.code)) return { error: PEDANE.errCode };
+  const p = find(state, action.code);
+  if (!p) return { error: PEDANE.errPallet };
+  const day = now.slice(0, 10);
+  if (action.type === 'pallet.close') {
+    const why = typeof action.why === 'string' ? action.why.replace(/\s+/g, ' ').trim().slice(0, WHY_MAX) : '';
+    if (why.length < 3) return { error: SPOSTA.closeWhy };
+    if (p.s !== 'c' && p.s !== 'n') return { error: p.s === 'z' ? SPOSTA.closedInto(p.c, p.why) : SPOSTA.cannotClose(p.c) };
+    const lost = p.r.filter(([, k]) => k > 0).map(([id, k]) => SPOSTA.noPallet(lotLabel(state, id), k));
+    p.r = []; p.s = 'z'; p.why = why; p.d = day; delete p.l; delete p.ok;
+    return { detail: [SPOSTA.closedOffice(p.c, why), ...lost].join('. ') + '.' };
+  }
+  if (action.type === 'pallet.cancel') {
+    if (p.s === 'z' || p.s === 'x' || p.s === 'k') return { error: SPOSTA.cannotClose(p.c) };
+    if (total(p) > 0) return { error: SPOSTA.cancelOnlyEmpty(p.c) };
+    if (p.s === 'b' && state.palletCfg && state.palletCfg.blank > 0) state.palletCfg.blank -= 1;
+    p.r = []; p.s = 'z'; p.why = SPOSTA.cancelled(p.c); p.d = day; delete p.l; delete p.ok;
+    return { detail: SPOSTA.cancelled(p.c) + '.' };
+  }
+  if (action.type === 'pallet.revive') {
+    if (p.s !== 'z') return { error: SPOSTA.cannotRevive(p.c) };
+    p.s = 'n'; p.d = day; delete p.why; delete p.l; delete p.ok;
+    return { detail: SPOSTA.revived(p.c) + '.' };
+  }
+  if (p.s !== 'k') return { error: SPOSTA.notOutgoing(p.c) };
+  p.s = p.l ? 'c' : 'n'; delete p.o; p.d = day;
+  return { detail: SPOSTA.unloaded(p.c) + '.' };
 }
 
 /** Foglio letto dalla cassetta a fine turno (caso 12): se la pedana ha ancora cartoni, qualcuno l'ha unita senza leggere. */

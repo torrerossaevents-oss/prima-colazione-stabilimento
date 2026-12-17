@@ -112,6 +112,7 @@ export const PEDANE = {
   // Ordine delle letture (una sola regola: [Foglio di carico] → pedana da cui togli → dove metti)
   firstPallet: 'Prima leggi la pedana',
   readAgainNew: (code: string) => `Leggi di nuovo PEDANA NUOVA ${shortCode(code)}`,
+  writeOn: (n: number, code: string) => `Scrivi ${n} su ${shortCode(code)}`,
   readAgain: 'Leggi di nuovo',
   next: 'Dopo:',
   nextText: (what: string) => `Dopo: ${what}`,
@@ -188,6 +189,8 @@ export const CELLA = {
   readPalletOrSheet: 'Leggi la pedana, oppure il Foglio di carico',
   readWhere: 'Leggi dove metti: posto, pedana o PEDANA NUOVA',
   orOk: 'oppure OK',
+  readNewForFermo: 'Leggi un foglio PEDANA NUOVA per i cartoni bloccati',
+  callOffice: 'Non caricarla. Chiama l’ufficio',
   placed: (code: string, place: string) => `${shortCode(code)} al posto ${place}`,
   placedDetail: (code: string, place: string, from?: string) => `Metti al posto: ${code} al posto ${place}${from && from !== place ? ` (prima ${from})` : ''}`,
   already: (code: string, place: string) => `${shortCode(code)} è già al posto ${place}`,

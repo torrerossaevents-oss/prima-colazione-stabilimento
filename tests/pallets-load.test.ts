@@ -175,12 +175,12 @@ test('G11: tutto L1 bloccato → FERMO «Nessuna pedana giusta in cella: chiama 
   assert.equal(nf.card.code, P07, 'con un altro resto si propone quello');
 });
 
-test('G12: pedana già in uscita per l’ordine 130 → 2 bip «È dell’ordine 130»', () => {
+test('G12: pedana già in uscita per l’ordine 130 → 2 bip «È dell’ordine Bianchi PROVA» (il cliente, mai il codice interno: correzione 1, D7)', () => {
   const s = cellaG({ extra: [{ c: K30, s: 'k', o: '130', r: [[L1, 54]], l: 'LA09' }] }); const r = reader(s);
   r.scan(sheet(s));
   const st = r.scan(K30);
   assert.equal(st.bip, 2); assert.equal(st.action, undefined);
-  assert.equal(checkLoad(s, '125', K30, TODAY).why, 'È dell’ordine 130');
+  assert.equal(checkLoad(s, '125', K30, TODAY).why, 'È dell’ordine Bianchi PROVA');
 });
 
 test('G13 (caso 11): …0007 chiusa «unita in …0003» → 2 bip', () => {

@@ -98,12 +98,26 @@ export function loadedByLot(state: State, orderId: string): Map<string, number> 
   return out;
 }
 
+/**
+ * Cartoni di una quantità d'ordine: con l'unità CRT (o 1 per cartone) è già in cartoni, altrimenti si divide per le unità
+ * per cartone dell'articolo, come in lib/day-loads.ts e lib/calendar.ts (correzione 1, D16: ordine in confezioni da 12).
+ */
+export function orderCartons(state: State, lotId: string, quantity: number): number {
+  const p = state.products.find(x => x.id === lotOf(state, lotId)?.productId);
+  return !p || p.unit === 'CRT' || !(p.unitsPerBox > 1) ? quantity : Math.floor(quantity / p.unitsPerBox);
+}
+
+/** Nome dell'ordine a video: il cliente, mai il codice interno (correzione 1, D7). */
+export function orderName(state: State, orderId: string): string {
+  return state.orders.find(o => o.id === orderId)?.customer ?? orderId.slice(0, 8);
+}
+
 /** Cartoni ancora da caricare per lotto (righe aperte dell'ordine meno quelli già sulle pedane in uscita). */
 export function stillToLoad(state: State, order: Order): Map<string, number> {
   const loaded = loadedByLot(state, order.id);
   const out = new Map<string, number>();
   for (const l of openOrderLines(order)) {
-    const open = l.quantity - l.shipped;
+    const open = orderCartons(state, l.lotId, l.quantity - l.shipped);
     const have = loaded.get(l.lotId) ?? 0;
     const used = Math.min(open, have);
     loaded.set(l.lotId, have - used);
@@ -122,7 +136,7 @@ function pick(state: State, lotId: string, need: number, skip: Set<string>): Cel
   const product = lot ? state.products.find(p => p.id === lot.productId) : undefined;
   const whole = palletRule(product ?? {}).perPallet;
   const have = (p: CellPallet) => p.r.find(([id]) => id === lotId)?.[1] ?? 0;
-  const list = (state.pallets ?? []).filter(p => p.s === 'c' && p.why !== SEARCH_WHY && !skip.has(p.c) && have(p) > 0);
+  const list = (state.pallets ?? []).filter(p => p.s === 'c' && p.why !== SEARCH_WHY && !skip.has(p.c) && have(p) > 0 && !p.r.some(([id, n]) => n > 0 && blocked(state, id)));
   const byPlace = (a: CellPallet, b: CellPallet) => (a.l ?? '').localeCompare(b.l ?? '') || a.c.localeCompare(b.c);
   if (need < whole) {
     const enough = list.filter(p => have(p) >= need).sort((a, b) => have(a) - have(b) || byPlace(a, b));
@@ -165,7 +179,8 @@ export function guideText(state: State, g: Guide): string {
   return g.fermo ?? PEDANE.noneInCell;
 }
 function proposalOf(g: Guide, but?: string): string {
-  const row = g.rows.find(r => r.pallet && r.place && r.pallet !== but) ?? g.rows.find(r => r.pallet && r.place);
+  // Mai «Vai al posto …» verso la pedana appena letta e rifiutata (correzione 1, D17): senza altre giuste, chiama l'ufficio.
+  const row = g.rows.find(r => r.pallet && r.place && r.pallet !== but);
   if (row?.pallet && row.place) return PEDANE.goTo(row.place, row.pallet);
   return g.done ? PEDANE.orderDoneNext : (g.fermo ?? PEDANE.noneInCell);
 }
@@ -188,7 +203,7 @@ export function checkLoad(state: State, orderId: string, palletCode: string, tod
   if (p.s === 'b') return no('att', PEDANE.firstPallet);
   if (p.s === 'z') return no('att', p.why && PALLET_CODE.test(p.why) ? `${shortCode(p.c)} è chiusa: unita in ${shortCode(p.why)}` : `${shortCode(p.c)} è chiusa`);
   if (p.s === 'x') return no('att', `${shortCode(p.c)} è già partita`);
-  if (p.s === 'k' && p.o !== orderId) return no('att', CARICO.ofOrder(p.o ?? '?'));
+  if (p.s === 'k' && p.o !== orderId) return no('att', CARICO.ofOrder(orderName(state, p.o ?? '?')));
   if (p.s === 'k') return { esito: 'ok', why: CARICO.loaded(p.c), dopo };
   if (g.done) return no('att', PEDANE.orderDone);
   const live = p.r.filter(([, n]) => n > 0);
@@ -260,12 +275,18 @@ function wantedOf(state: State, order: Order, p: CellPallet): { lot: string; nee
  * o è una pedana intera (caso 7, G9, G16). Un resto che non basta va su un foglio PEDANA NUOVA con gli altri (casi 4 e 5).
  */
 function wholeLoad(state: State, orderId: string, p: CellPallet, w: { lot: string; need: number; have: number }): boolean {
-  if (p.r.filter(([, n]) => n > 0).length !== 1 || w.have > w.need) return false;
+  const live = p.r.filter(([, n]) => n > 0);
+  // Una mista che l'ordine vuole tutta (ogni lotto, non più cartoni di quelli che servono) si Carica intera:
+  // meno gesti, e la pedana è già fatta (correzione 1, D4, caso 19 bis).
+  if (live.length > 1) { const order = orderOf(state, orderId); const rest = order ? stillToLoad(state, order) : new Map<string, number>(); return live.every(([id, n]) => (rest.get(id) ?? 0) >= n); }
+  if (w.have > w.need) return false;
   const product = state.products.find(x => x.id === lotOf(state, w.lot)?.productId);
   const whole = palletRule(product ?? {}).perPallet;
   if (w.have >= whole) return true;
   // Un resto con una PEDANA NUOVA dell'ordine già aperta che lo tiene: si raccoglie lì («Leggi di nuovo PEDANA NUOVA …»).
-  const open = (state.pallets ?? []).some(x => x.s === 'k' && x.o === orderId && x.c !== p.c && x.ok === false && total(x) + w.have <= whole);
+  // Pedana nata al carico su un foglio PEDANA NUOVA = senza posto. Vale anche dopo il tocco OK (pallet.confirm): l’OK conferma
+  // il numero, non chiude la pedana (caso 4: 2 tocchi, una pedana da 40; tests/pallets-casi.test.ts).
+  const open = (state.pallets ?? []).some(x => x.s === 'k' && x.o === orderId && x.c !== p.c && x.l === undefined && total(x) + w.have <= whole);
   return w.have === w.need && !open;
 }
 
@@ -306,9 +327,9 @@ export function planLoad(state: State, sheetCode: string, from: string, to?: str
     if (wholeLoad(state, orderId, p, w)) {
       const action: LoadAction = { type: 'pallet.load', o: orderId, code: p.c };
       const after = simulate(state, action, today);
-      const card: Card = { kind: 'pedana', title: PEDANE.load, code: p.c, n: w.have, ...(p.l ? { place: p.l } : {}) };
-      // G16 / caso 31: la pedana giusta ha meno cartoni di quelli che servono.
-      const short = w.have < w.need ? CARICO.otherFrom(w.need - w.have) : undefined;
+      const card: Card = { kind: 'pedana', title: PEDANE.load, code: p.c, n: total(p), ...(p.l ? { place: p.l } : {}) };
+      // G16 / caso 31: la pedana giusta ha meno cartoni di quelli che servono (solo pedane di un lotto).
+      const short = p.r.filter(([, k]) => k > 0).length === 1 && w.have < w.need ? CARICO.otherFrom(w.need - w.have) : undefined;
       return { card, action: asAction(action), bip: 1, dopo: afterLoad(after, orderId, p.c, today), ...(short ? { ask: short } : {}), reads: [] };
     }
     const n = Math.min(w.need, w.have);
@@ -322,7 +343,10 @@ export function planLoad(state: State, sheetCode: string, from: string, to?: str
   if ('error' in check) return refuse(2, check.error, CARICO.readNew);
   const after = simulate(state, action, today);
   const g = guide(after, orderId, today);
-  const dopo = g.done ? afterLoad(after, orderId, dst.c, today) : `${proposalOf(g)} · ${PEDANE.readAgainNew(dst.c)}`;
+  const left = total(p) - n;
+  // Correzione 1, D2 (caso 6): sulla pedana da cui hai tolto si scrive il numero nuovo, prima del passo dopo.
+  const write = left > 0 ? `${PEDANE.writeOn(left, p.c)} · ` : '';
+  const dopo = write + (g.done ? afterLoad(after, orderId, dst.c, today) : `${proposalOf(g)} · ${PEDANE.readAgainNew(dst.c)}`);
   return { card: { kind: 'pedana', title: String(n), code: dst.c, n }, action: asAction(action), bip: 1, dopo, ask: PEDANE.ok, reads: [] };
 }
 
@@ -337,7 +361,7 @@ function loadRules(state: State, a: LoadAction, today: string): Rules {
   if (!order || !p) return { error: PEDANE.errPallet };
   if (a.missing === true) {
     if (p.s !== 'c') return { error: PEDANE.errPallet };
-    return { detail: CARICO.notFoundDetail(p.c, a.o), apply: () => { p.why = SEARCH_WHY; } };
+    return { detail: CARICO.notFoundDetail(p.c, orderName(state, a.o)), apply: () => { p.why = SEARCH_WHY; } };
   }
   // Il server rifà checkLoad: un iPad rimasto indietro non carica un lotto bloccato (G19).
   const v = checkLoad(state, a.o, a.code, today);
@@ -347,7 +371,7 @@ function loadRules(state: State, a: LoadAction, today: string): Rules {
   if (!w) return { error: PEDANE.orderDone };
   if (a.to === undefined) {
     if (!wholeLoad(state, a.o, p, w)) return { error: CARICO.readNew };
-    return { detail: CARICO.loadDetail(p.c, a.o, w.have), apply: day => { p.s = 'k'; p.o = a.o; p.d = day; if (p.why === SEARCH_WHY) delete p.why; } };
+    return { detail: CARICO.loadDetail(p.c, orderName(state, a.o), total(p)), apply: day => { p.s = 'k'; p.o = a.o; p.d = day; if (p.why === SEARCH_WHY) delete p.why; } };
   }
   if (typeof a.to !== 'string' || !PALLET_CODE.test(a.to) || a.to === a.code) return { error: PEDANE.errCode };
   const dst = find(state, a.to);
@@ -358,7 +382,7 @@ function loadRules(state: State, a: LoadAction, today: string): Rules {
   if (a.n > max) return { error: CARICO.tooMany(max) };
   const n = a.n; const lot = w.lot;
   return {
-    detail: CARICO.moveDetail(n, p.c, dst.c, a.o, lotName(state, lot)) + (n === total(p) ? `. ${CARICO.closedDetail(p.c, dst.c)}` : ''),
+    detail: CARICO.moveDetail(n, p.c, dst.c, orderName(state, a.o), lotName(state, lot)) + (n === total(p) ? `. ${CARICO.closedDetail(p.c, dst.c)}` : ''),
     apply: day => {
       const row = p.r.find(([id]) => id === lot)!; row[1] -= n;
       p.r = p.r.filter(([, k]) => k > 0); p.d = day;
