@@ -4,7 +4,8 @@
  * - order.palletsFix: versione v+1 con il motivo, mai riscritta; prima o dopo la partenza (somme = quantità dell'uscita);
  *   nello stato restano la v1 e le ultime 4, tutte intere nello storico; dalla v6 l'avviso, la v21 si rifiuta (C2).
  * - proposedVehicle: mezzo del piano se attivo, altrimenti l'unico mezzo attivo; mai da un'uscita passata; solo con «noi»;
- *   ATP scaduto o mancante = nessuna proposta, con l'avviso (casi 11, 11b, 11c, 12 della v4).
+ *   ATP scaduto o mancante = nessuna proposta, con l'avviso (casi 11, 11b, 11c, 12 della v4). Il mezzo non è mai
+ *   obbligatorio alla conferma: si chiede alla partenza (revisione del reparto 17/12, tests/mezzo-alla-partenza.test.ts).
  * - order.palletsFix è solo dell'amministrazione.
  * Solo dati inventati, con «PROVA».
  */
@@ -96,11 +97,11 @@ test('intera con cartoni diversi dalla regola dell’articolo: solo un avviso ne
   assert.match(s2.audit.at(-1)!.detail, /Attenzione: P1 intera con più articoli: controlla il foglio\./);
 });
 
-test('consegniamo noi: mezzo obbligatorio; mezzo disattivato o ATP scaduto rifiutati come alla partenza', () => {
+test('consegniamo noi: mezzo facoltativo alla conferma; mezzo inesistente rifiutato, ATP scaduto solo un avviso', () => {
   const { s, a } = orderA();
-  rejects(() => P(s, a, { load: { pallets: palletsA(s) } }), 'Scegli il mezzo che parte.', 'vehicle-missing');
+  assert.equal(order(P(s, a, { load: { pallets: palletsA(s) } }), a).prepared!.loads![0].vehicleId, undefined);
   rejects(() => P(s, a, { load: { pallets: palletsA(s), vehicleId: 'mezzo-inesistente' } }), 'Mezzo non trovato o disattivato.');
-  rejects(() => P(s, a, { load: { pallets: palletsA(s), vehicleId: vehicleId(s, M2) } }), 'ATP del Furgone PROVA 2 scaduto il 30/11/2026: con questo mezzo i surgelati non partono. Scegli un altro mezzo.', 'atp-expired');
+  assert.match(P(s, a, { load: { pallets: palletsA(s), vehicleId: vehicleId(s, M2) } }).audit.at(-1)!.detail, /ATP del Furgone PROVA 2 scaduto il 30\/11\/2026: alla partenza scegli un altro mezzo\./);
   rejects(() => P(s, a, { load: { pallets: palletsA(s), vehicleId: vehicleId(s, M1), epalOut: 1000 } }), 'EPAL consegnate: un numero intero da 0 a 999.');
   // Senza load il pronto è come prima (pagine di prima): nessun mezzo richiesto.
   assert.equal(order(P(s, a), a).prepared!.loads, undefined);
@@ -129,22 +130,24 @@ test('caso 11b: ritira il cliente, un solo mezzo attivo = nessun mezzo, salvatag
   check(s);
 });
 
-test('caso 11c: l’unico mezzo attivo ha l’ATP scaduto = nessuna proposta, con l’avviso; il server rifiuta con l’avviso', () => {
+test('caso 11c: l’unico mezzo attivo ha l’ATP scaduto = nessuna proposta, con l’avviso; il pronto si salva con l’avviso', () => {
   const made = orderA(); const { a } = made; let { s } = made; s = deactivate(s, M1);
   assert.equal(proposedVehicle(s, order(s, a), TODAY), undefined);
   assert.deepEqual(vehicleProposal(s, order(s, a), TODAY), { warning: 'ATP del Furgone PROVA 2 scaduto il 30/11/2026: nessun mezzo proposto.' });
-  rejects(() => P(s, a, { load: { pallets: palletsA(s) } }), 'ATP del Furgone PROVA 2 scaduto il 30/11/2026: nessun mezzo proposto. Scegli il mezzo che parte.', 'vehicle-missing');
+  const t = P(s, a, { load: { pallets: palletsA(s) } });
+  assert.equal(order(t, a).prepared!.loads![0].vehicleId, undefined);
+  assert.match(t.audit.at(-1)!.detail, /Attenzione: ATP del Furgone PROVA 2 scaduto il 30\/11\/2026: nessun mezzo proposto\./);
   // ATP senza scadenza: stessa strada, con l'avviso suo.
   s = act(s, { type: 'vehicle.add', vehicle: { name: 'Furgone PROVA 3', plate: 'EF789GH', slots: 4 } });
   s = deactivate(s, M2);
   assert.deepEqual(vehicleProposal(s, order(s, a), TODAY), { warning: 'Manca la scadenza dell’ATP del Furgone PROVA 3: nessun mezzo proposto.' });
 });
 
-test('caso 12: due mezzi attivi e nessun piano = nessuna proposta; con «noi» vehicle-missing', () => {
+test('caso 12: due mezzi attivi e nessun piano = nessuna proposta; con «noi» pronto senza mezzo (si sceglie alla partenza)', () => {
   const { s, a } = orderA();
   assert.equal(proposedVehicle(s, order(s, a), TODAY), undefined);
   assert.deepEqual(vehicleProposal(s, order(s, a), TODAY), {});
-  rejects(() => P(s, a, { load: { pallets: palletsA(s) } }), 'Scegli il mezzo che parte.', 'vehicle-missing');
+  assert.equal(order(P(s, a, { load: { pallets: palletsA(s) } }), a).prepared!.loads![0].vehicleId, undefined);
 });
 
 test('piano del giorno con un mezzo attivo: proposto quello del piano, anche con più mezzi; piano su un mezzo disattivato = ignorato', () => {
@@ -174,7 +177,7 @@ test('caso 11 della prova sulla carta: uscita 2 dopo il DDT 1, un solo mezzo = M
   s = act(s, { type: 'order.unprepare', orderId: a, reason: 'Prova (prova)' });
   s = act(s, { type: 'vehicle.active', vehicleId: vehicleId(s, M2), active: true });
   assert.equal(proposedVehicle(s, order(s, a), TODAY), undefined);
-  rejects(() => P(s, a, { load: { pallets: [pal(s, 'mista', ['261206', 10])] } }), 'Scegli il mezzo che parte.', 'vehicle-missing');
+  assert.equal(order(P(s, a, { load: { pallets: [pal(s, 'mista', ['261206', 10])] } }), a).prepared!.loads![0].vehicleId, undefined);
   check(s);
 });
 
