@@ -12,6 +12,7 @@ import { useEffect, useRef, useState } from 'react';
 import './pedane-cella.css';
 import { palletsOn, type PalletAction, type PalletRead } from '../lib/pallets';
 import { nextStep, canUndo, cartonsOk, SaveQueue, type SendResult, type Step } from '../lib/pallets-read';
+import { notFoundStep } from '../lib/pallets-load';
 import { palletRule } from '../lib/pallet-plan';
 import { CELLA, PEDANE } from '../lib/pedane-parole';
 import { request } from '../lib/client-api';
@@ -128,9 +129,19 @@ export default function PedaneCella({ state, loaded }: { state: State; loaded: b
     setStep(s => s && { card: { kind: 'vuota', title: PEDANE.ok }, bip: 1, dopo: order.current ? s.dopo : CELLA.readPalletOrSheet, reads: [], ...(order.current ? { order: order.current } : {}) });
   }
   function notFound(code: string) {
-    // «Non la trovo»: la lettura va nello storico con il motivo; la proposta successiva la dà il carico guidato (P6).
-    const read: PalletRead = { at: new Date().toISOString(), code, esito: 'att', why: PEDANE.notFound };
-    queue.current?.push({ kind: 'read', read }); beep(audio.current, 2);
+    const now = new Date().toISOString();
+    const orderId = order.current;
+    const read: PalletRead = { at: now, code, esito: 'att', why: PEDANE.notFound };
+    if (!orderId) { queue.current?.push({ kind: 'read', read }); beep(audio.current, 2); return; }
+    // «Non la trovo» nel carico guidato (G10): la pedana va «da cercare» e la scheda propone la successiva; nessuna = FERMO.
+    const plan = (st: State) => notFoundStep(st, orderId, code, now.slice(0, 10));
+    const next = plan(live.current?.state ?? state);
+    const withRead = (a: PalletAction | undefined) => a && ({ ...a, read: { ...read, esito: next.bip === 3 ? 'fermo' : 'att' } } as PalletAction);
+    gesture.current = []; setAdjust(null); setStep(next); beep(audio.current, next.bip);
+    const action = withRead(next.action);
+    if (!action) return;
+    lastAction.current = now;
+    queue.current?.push({ kind: 'action', action, recheck: st => { const again = plan(st); return again.bip === next.bip ? withRead(again.action) : undefined; } });
   }
 
   const all = live.current?.state ?? state;
@@ -170,7 +181,7 @@ export default function PedaneCella({ state, loaded }: { state: State; loaded: b
         </> : <>
           <p className="cella-title" data-testid="cella-titolo">{card.title}</p>
           {card.kind !== 'vai' && card.why && card.code && card.place && <p className="cella-sub">{PEDANE.goTo(card.place, card.code)}</p>}
-          {card.kind === 'vai' && card.code && <div className="cella-keys"><button type="button" className="cella-big warn" onClick={() => notFound(card.code!)}>{PEDANE.notFound}</button></div>}
+          {(card.kind === 'vai' || (card.kind === 'fermo' && card.place && order.current)) && card.code && <div className="cella-keys"><button type="button" className="cella-big warn" onClick={() => notFound(card.code!)}>{PEDANE.notFound}</button></div>}
         </>}
         {canUndo(lastAction.current, new Date().toISOString()) && <button type="button" className="cella-undo" disabled title={PEDANE.errNotYet}>{PEDANE.undoLast}</button>}
       </section>}

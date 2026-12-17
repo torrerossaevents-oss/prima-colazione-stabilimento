@@ -9,7 +9,8 @@ import assert from 'node:assert/strict';
 import { applyAction, initialState, orderSheetCode, type State } from '../lib/domain.ts';
 import type { CellPallet, PalletRead } from '../lib/pallets.ts';
 import { nextStep, type Step } from '../lib/pallets-read.ts';
-import { applyLoad, CARICO, checkLoad, confirmPrefill, guide, GUIDE_RULES, guideText, notFoundStep, planLoad, SEARCH_WHY, type LoadAction } from '../lib/pallets-load.ts';
+import { applyLoad, CARICO, checkLoad, confirmPrefill, guide, GUIDE_RULES, guideText, notFoundStep, planLoad, prefillDraft, SEARCH_WHY, type LoadAction } from '../lib/pallets-load.ts';
+import type { ConfirmDraft } from '../lib/load-confirm.ts';
 import { PEDANE, parolaVietata } from '../lib/pedane-parole.ts';
 import { applyMove, type MoveAction } from '../lib/pallets-move.ts';
 import { applyPlace, type PlaceAction } from '../lib/pallets-places.ts';
@@ -316,4 +317,41 @@ test('Proprietà 1: 300 sequenze di letture a caso: mai nel carico un lotto bloc
     // Un lotto bloccato entra solo se era buono quando si è caricato: mai dopo il blocco (G19 nel server).
   }
   assert.ok(loads > 0, 'qualche carico è avvenuto davvero');
+});
+
+test('G14 bis (collaudo P6, difetto 3): …0031 letta doppia e poi di nuovo → sempre «già caricata», nessun gesto aperto', () => {
+  const s = cellaG(); const r = reader(s);
+  r.scan(sheet(s)); r.scan(P31);
+  const before = JSON.stringify(s.pallets);
+  // La pistola manda due volte lo stesso codice: la seconda dice «già caricata» e chiude il gesto.
+  const twice = r.scan(P31);
+  assert.equal(twice.bip, 1); assert.equal(twice.action, undefined);
+  assert.equal(twice.card.title, CARICO.loaded(P31));
+  assert.deepEqual(twice.reads, [], 'nessun gesto aperto dopo «già caricata»');
+  assert.match(twice.dopo, /Ordine completo/);
+  // Rileggendo …0031 la scheda non torna quella della pedana in cella («Leggi dove metti»).
+  const again = r.scan(P31);
+  assert.equal(again.card.kind, 'vuota'); assert.equal(again.card.title, CARICO.loaded(P31));
+  assert.deepEqual(again.reads, []); assert.equal(again.action, undefined);
+  assert.match(again.dopo, /Ordine completo/);
+  assert.equal(JSON.stringify(s.pallets), before);
+});
+
+test('Caso 26: conferma del carico riempita dalle letture, poi la carta vince (si cambia a mano)', () => {
+  const s = cellaG({ lines: [[L1, 54], [L2, 10]] }); const r = reader(s);
+  r.scan(sheet(s)); r.scan(P31);
+  const order = s.orders.find(o => o.id === '125')!;
+  const draft = { rows: {}, sheet: '', closeRest: false, accept: false } as unknown as ConfirmDraft;
+  const filled = prefillDraft(draft, s, order);
+  assert.equal(filled.prefilled, true);
+  // L1: 54 letti al carico; L2: nessuna pedana letta → 0 (le letture dicono questo; la carta firmata vince).
+  assert.equal(filled.draft.rows[L1].q, '54'); assert.equal(filled.draft.rows[L2].q, '0');
+  // Una riga già scritta a mano non si tocca.
+  const typed = prefillDraft({ ...draft, rows: { [L1]: { q: '50', reason: 'mancano', note: '' } } } as ConfirmDraft, s, order);
+  assert.equal(typed.draft.rows[L1].q, '50');
+  // Interruttore spento o niente letto: la bozza resta com'era (conferma come oggi, G20).
+  const off = cellaG(); off.palletCfg!.on = false;
+  assert.equal(prefillDraft(draft, off, off.orders[0]).prefilled, false);
+  assert.equal(prefillDraft(draft, cellaG(), cellaG().orders[0]).prefilled, false);
+  assert.deepEqual(prefillDraft(draft, off, off.orders[0]).draft, draft);
 });

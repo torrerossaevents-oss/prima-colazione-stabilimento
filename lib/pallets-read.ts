@@ -107,7 +107,9 @@ export function nextStep(state: State, reads: PalletRead[], ctx: ReadCtx): Step 
       // Carico guidato: la pedana letta subito dopo il Foglio di carico passa da checkLoad (FERMO prima di ogni foglio bianco).
       const v: Verdict = plan.check(state, order, p.c, today);
       if (v.esito !== 'ok') return refuse(BIP[v.esito] as 2 | 3, v.why ?? PEDANE.notThat);
-      return mergePlanned(plan.load(state, order, p.c), last, scan, [{ ...last, code: p.c }], order);
+      // Il gesto resta aperto solo se il carico chiede il foglio PEDANA NUOVA: «già caricata» (G14) lo chiude.
+      const step = plan.load(state, order, p.c);
+      return mergePlanned(step, last, scan, step.ask ? [{ ...last, code: p.c }] : [], order);
     }
     // Pedana letta da sola: la sua scheda subito.
     return { card: palletCard(p), bip: 1, dopo: CELLA.readWhere, ask: CELLA.orOk, reads: [{ ...last, code: p.c }], read: withRead(last, scan, 1, {}), ...keep };

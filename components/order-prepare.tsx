@@ -20,6 +20,7 @@ import { sheetRows } from '../lib/pick-list';
 import { allOpenLines, browserDraftStorage, brokenScrapReason, buildConfirm, buildLoad, clearStoredDraft, draftIsEmpty, emptyDraft, fillDraft, readStoredDraft, storeDraft, loadedOf, lotChoices, noteSaysBroken, otherRowsTaken, rowBroken, sheetStatus, type ConfirmDraft, type ConfirmProblem, type LoadDraft, type RowDraft } from '../lib/load-confirm';
 import { LoadPallets } from './load-confirm-pallets';
 import { AMOUNT_NOTE, exitAmountView } from '../lib/order-amount-view';
+import { CARICO, confirmPrefill, prefillDraft } from '../lib/pallets-load';
 
 const n = (v: number) => new Intl.NumberFormat('it-IT').format(v);
 /** Motivi che si scelgono nella finestra (la correzione di una partenza è a parte, in fondo). */
@@ -88,7 +89,8 @@ export function PrepareForm({ order, state, today, admin, exitN, lot, product, d
   const loadFor = (lines: { lotId: string; quantity: number }[]) => buildLoad(state, order, loadDraft, loadedOf({ lines }), today);
   const startDiff = () => {
     if (check?.status === 'after') setDraft(d => ({ ...d, rows: { ...Object.fromEntries(sheetLines.map(l => [l.lotId, { q: String(l.quantity), reason: l.reason ?? '', note: '' }])), ...d.rows } }));
-    else setDraft(d => fillDraft(d, order));
+    // Pedane accese (P6, caso 26): le righe non scritte partono dai cartoni letti al carico; vince la carta.
+    else setDraft(d => fillDraft(prefillDraft(d, state, order).draft, order));
     onDiff();
   };
   if (!diff) {
@@ -126,6 +128,7 @@ export function PrepareForm({ order, state, today, admin, exitN, lot, product, d
     {changedNotice}
     {resumedNotice}
     <div className="notice"><div><p>Foglio dell’USCITA {exitN}. Le righe sono nello stesso ordine del foglio: cambia solo quelle con qualcosa scritto a penna.</p></div></div>
+    {confirmPrefill(state, order.id) && <div className="notice amber" role="status" data-testid="conferma-dalle-letture"><div><p>{CARICO.prefilled}</p></div></div>}
     {produceNotice}
     {/* Correzione giro 1: senza codice (per esempio dopo «Ricomincia da capo») il campo torna anche qui. */}
     {status.blocked ? codeField : sheetCode && <p className="form-help">Codice del foglio: {sheetCode}</p>}
