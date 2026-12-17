@@ -8,6 +8,9 @@ import {applyPlace,type PlaceAction} from './pallets-places.ts';
 import {applyLoad,checkLoad,palletsBackToCell,palletsDispatched,type LoadAction} from './pallets-load.ts';
 import {applyMove,type MoveAction} from './pallets-move.ts';
 import {PEDANE} from './pedane-parole.ts';
+import {birthSync} from './pallets-birth.ts';
+// PEDANE (P3, 15/12/2026): fogli stampati e blocchetto PEDANA NUOVA (lib/pallets-sheets.ts).
+import {applyBlank,applyPrinted,type PrintedAction} from './pallets-sheets.ts';
 export type Product = { id:string; code:string; name:string; kind:'finished'|'raw'|'packaging'; unit:string; unitsPerBox:number; minStock:number; category?:string;
  /** @deprecated Campi di prima (LEGACY_PRICE_FIELDS): si leggono come listini 3, 5 e 7 con productPriceLists; nessuna azione li scrive più. */
  priceGelCor?:number|null; priceGelitria?:number|null; priceDistribution?:number|null; inUse?:boolean;
@@ -3733,6 +3736,15 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   for(const r of list.slice(0,-1))state.audit.push({id:id(),at:now,action:'pallet.read',detail:readDetail(r),...(context.actor?{actor:context.actor}:{})});
   detail=readDetail(list[list.length-1]);break;
  }
+ // PEDANE (P3): «I fogli sono usciti bene?» → Sì (pallet.printed); blocchetto PEDANA NUOVA da 20 (pallet.blank, amministrazione).
+ case 'pallet.printed':{
+  if(state.palletCfg?.on!==true)fail(PEDANE.errOff);
+  const done=applyPrinted(state,action as unknown as PrintedAction,now);detail='error' in done?fail(done.error):done.detail;break;
+ }
+ case 'pallet.blank':{
+  if(state.palletCfg?.on!==true)fail(PEDANE.errOff);
+  detail=applyBlank(state,now).detail;break;
+ }
  // PEDANE (P4): Metti al posto; la scansione del posto è una riga pallet.read nello stesso salvataggio.
  case 'pallet.place':{
   if(state.palletCfg?.on!==true)fail(PEDANE.errOff);
@@ -3756,11 +3768,13 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   if(done.read)state.audit.push({id:id(),at:now,action:'pallet.read',detail:readDetail(done.read),...(context.actor?{actor:context.actor}:{})});
   detail=done.detail;break;
  }
- case 'pallet.unload':case 'pallet.fix':case 'pallet.confirm':case 'pallet.undo':case 'pallet.printed':case 'pallet.blank':case 'pallet.close':case 'pallet.cancel':case 'pallet.revive':
+ case 'pallet.unload':case 'pallet.fix':case 'pallet.confirm':case 'pallet.undo':case 'pallet.close':case 'pallet.cancel':case 'pallet.revive':
   if(state.palletCfg?.on!==true)fail(PEDANE.errOff);
   fail(PEDANE.errNotYet);break;
  default:fail('Operazione non riconosciuta.');
  }
+ // PEDANE (P2, 15/12/2026): nascita automatica a fine produzione (lib/pallets-birth.ts); interruttore spento = niente.
+ birthSync(state,action,{...context,now});
  // D2: dopo ogni operazione che può liberare o portare merce valida, gli ordini in attesa la prendono da soli.
  // I cartoni rotti decisi nella conferma restano fuori da sé: reservationIndex li conta finché non c'è lo scarto.
  if(ASSIGN_AFTER.has(action.type)||assignAfterTransfer)assignWaiting();

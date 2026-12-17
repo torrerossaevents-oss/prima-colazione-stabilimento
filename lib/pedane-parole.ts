@@ -110,6 +110,8 @@ export const PEDANE = {
   toFix: 'Pedane da sistemare',
   mixedToSplit: 'Pedane miste da sciogliere',
   sheetsToPrint: (n: number) => `Fogli pedana da stampare (${n})`,
+  // Produzione (P2): pedane nate oggi a fine produzione
+  bornToday: (n: number) => `${n} ${n === 1 ? 'pedana nata' : 'pedane nate'} oggi`,
   printAll: 'Stampa tutti',
   sheetsOk: 'I fogli sono usciti bene?',
   bringSheets: 'Porta i fogli in reparto',
@@ -204,10 +206,73 @@ export function tutteLeScritte(): string[] {
       try { const v = (fn as (...a: unknown[]) => unknown)(...pick); if (typeof v === 'string') out.push(v); } catch { /* firma diversa */ }
     }
   };
-  for (const group of [TRUCK_TEXT, TIMELINE_WORDS, PEDANE, CELLA] as Record<string, unknown>[])
+  for (const group of [TRUCK_TEXT, TIMELINE_WORDS, PEDANE, FOGLI, CELLA] as Record<string, unknown>[])
     for (const value of Object.values(group)) {
       if (typeof value === 'string') out.push(value);
       else if (typeof value === 'function') sample(value as (...a: never[]) => unknown);
+      else if (Array.isArray(value)) out.push(...value.filter((v): v is string => typeof v === 'string'));
     }
   return out;
 }
+
+/**
+ * Fogli in ufficio (P3, 15/12/2026): coda dei Fogli pedana, blocchetto PEDANA NUOVA, fogli stampati e cartelli. Stesse
+ * regole di PEDANE; controllate con le altre da tutteLeScritte() (tests/pallets-sheets.test.ts).
+ */
+export const FOGLI = {
+  queueEmpty: 'Nessun foglio da stampare.',
+  yes: 'Sì, tutti bene',
+  no: 'No, stampa di nuovo',
+  saved: (n: number) => `${n === 1 ? 'Foglio segnato come stampato' : `${n} fogli segnati come stampati`}`,
+  blankLeft: (n: number) => `Fogli PEDANA NUOVA rimasti in reparto: ${n}`,
+  blankWarn: (n: number) => n === 0 ? 'Fogli PEDANA NUOVA finiti: stampa il blocchetto.' : n === 1 ? 'Resta 1 foglio PEDANA NUOVA: stampa il blocchetto.' : `Restano ${n} fogli PEDANA NUOVA: stampa il blocchetto.`,
+  blankToPrint: (n: number) => `Fogli PEDANA NUOVA da stampare (${n})`,
+  blankOnlyAdmin: 'Il blocchetto lo stampa l’amministrazione.',
+  blankSaved: 'Blocchetto PEDANA NUOVA pronto: 20 fogli',
+  printedDetail: (codes: string[]) => `Fogli pedana stampati: ${codes.length} (${codes.map(shortCode).join(', ')})`,
+  blankDetail: (n: number, first: string, last: string) => `Blocchetto PEDANA NUOVA: ${n} fogli, da ${shortCode(first)} a ${shortCode(last)}`,
+  reprint: 'Stampa di nuovo un foglio',
+  reprintHelp: 'Codice della pedana o ultime 4 cifre. Il foglio uscirà con COPIA, oppure AGGIORNATO se è cambiato un lotto.',
+  reprintNone: 'Nessuna pedana con questo codice.',
+  reprintButton: 'Stampa',
+  // Foglio pedana (A4 in due metà A5 uguali)
+  article: 'Articolo',
+  lot: 'Lotto',
+  expiry: 'Scadenza',
+  cartons: 'Cartoni',
+  produced: 'Prodotto il',
+  frozen: 'Prodotto surgelato: conservare a −18 °C o meno',
+  mixedSheet: 'Pedana mista',
+  wholeLine: (n: number) => `Totale: ${cartoniText(n)}`,
+  writeHere: 'Se cambiano i cartoni scrivi qui il numero nuovo:',
+  printedAt: (when: string) => `Stampato il ${when}`,
+  trial: 'PROVA: foglio di esempio, non attaccarlo a una pedana vera',
+  blankTitle: 'PEDANA NUOVA',
+  blankHelp: 'Scrivi lotto e cartoni di ogni riga che metti su questa pedana.',
+  blankFirst: 'Prima leggi la pedana da cui togli, poi questo foglio.',
+  // Cartelli A5
+  signs: 'Cartelli',
+  signsHelp: 'Cartello d’ingresso, cartelli dei posti, BLOCCATI e CASSETTA. Si stampano su A4 in due metà A5.',
+  entrySignButton: 'Cartello d’ingresso',
+  entrySignTitle: 'Cella: come si legge',
+  entrySign: [
+    '1. Leggi la pedana da cui togli i cartoni.',
+    '2. Poi leggi dove metti: posto, pedana o PEDANA NUOVA.',
+    '3. Per un ordine: prima il Foglio di carico, poi vai dove dice l’iPad e fai 1 e 2.',
+    '4. Un bip: va bene. Due bip: guarda l’iPad. Tre bip: FERMO.',
+    '5. All’uscita guarda l’iPad: Riepilogo.',
+  ] as readonly string[],
+  placesLabel: 'Posti dei cartelli',
+  placesHelp: 'Scrivi i posti separati da uno spazio, per esempio LA01 LA02 LB01.',
+  placesButton: 'Cartelli dei posti',
+  placesBad: (list: string[]) => `Non sono posti: ${list.join(', ')}`,
+  placeTitle: (code: string) => `posto ${code}`,
+  blockedButton: 'Cartello BLOCCATI',
+  blockedHelp: 'Qui solo pedane con un lotto bloccato. Non caricarle.',
+  boxButton: 'Cartello CASSETTA',
+  boxTitle: 'CASSETTA',
+  boxHelp: 'Fogli staccati: mettili qui. A fine turno si leggono.',
+  // Errori del server
+  errPrinted: 'Fogli stampati: codici non validi.',
+  errCodesOver: 'Codici delle pedane finiti per oggi.',
+} as const;
