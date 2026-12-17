@@ -33,7 +33,11 @@ const interruttore = (s: State, on: boolean, now: string) => act(s, { type: 'car
 /** Listino 5 (il predefinito): 00123 con il prezzo, 00210 senza. Più un vecchio campo, come nei cataloghi di prima. */
 function catalogo(): State {
   let s = base();
+  // Listino spento di base (flusso-g5): catalog.prices si accetta solo acceso; poi si rispegne, così l'interruttore
+  // parte spento come nella tabella qui sopra (unione 17/12).
+  s = interruttore(s, true, T0);
   s = act(s, { type: 'catalog.prices', updatedAt: '2026-12-10', rows: [{ productId: pid(s, '00123'), lists: { '5': 3.217 }, vatRate: 10, tsUnit: 'CR' }] }, T0);
+  s = interruttore(s, false, T0);
   const p = s.products.find(x => x.code === '00124')!; (p as unknown as Record<string, number>)[Object.keys(LEGACY_PRICE_FIELDS)[0]] = 1.2;
   return s;
 }

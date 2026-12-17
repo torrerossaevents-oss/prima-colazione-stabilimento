@@ -21,7 +21,9 @@ const act = (state: State, action: Action, context: Context = {}) => applyAction
 
 /** Stato con tutti i posti dove stanno prezzi: listini sull'articolo, listino e sconti sul cliente, ordine, nomi, elenco da sistemare. */
 function pricedState(): State {
-  let s = act(initialState(), { type: 'product.add', product: { code: 'X01', name: 'Cornetto PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
+  // Listino acceso: con l'interruttore spento non si importa e il laboratorio riceve tutto come su main (listino-spento).
+  let s = act(initialState(), { type: 'carichi.update', settings: { tsPriceEnabled: true } });
+  s = act(s, { type: 'product.add', product: { code: 'X01', name: 'Cornetto PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
   s = act(s, { type: 'lot.receive', lot: { productId: s.products[0].id, code: '261201', expiry: '2027-12-01', area: 'Cella PROVA', quantity: 50 } });
   s = act(s, { type: 'customer.add', customer: { code: '9001', name: 'Bar Listino PROVA', priceList: 3 } });
   s = act(s, { type: 'customer.prices', file: 'clienti-PROVA.csv', rows: [{ customerId: s.customers![0].id, discounts: [5, 2] }] });
@@ -47,9 +49,11 @@ test('stripPrices: lo stato con prezzi esce senza nessuna chiave di prezzo, il r
 
 test('forRole: l’amministrazione riceve tutto, il laboratorio e un profilo sconosciuto niente prezzi', () => {
   const s = pricedState();
-  assert.equal(forRole('amministrazione', s), s);
-  assert.deepEqual(priceKeysIn(forRole('laboratorio', s)), []);
-  assert.deepEqual(priceKeysIn(forRole('sconosciuto', s)), [], 'un profilo nuovo non vede prezzi finché non si decide');
+  assert.equal(forRole('amministrazione', s, true), s);
+  assert.deepEqual(priceKeysIn(forRole('laboratorio', s, true)), []);
+  assert.deepEqual(priceKeysIn(forRole('sconosciuto', s, true)), [], 'un profilo nuovo non vede prezzi finché non si decide');
+  // Listino spento: la risposta resta com'è per tutti, come su main 8e04a3f (revisione del reparto del 17/12/2026).
+  for (const role of ['amministrazione', 'laboratorio', 'sconosciuto']) assert.equal(forRole(role, s, false), s, role);
 });
 
 /** Generatore con seme fisso (mulberry32): stessi casi a ogni prova. */
@@ -143,6 +147,17 @@ test('API: il laboratorio riceve 0 chiavi di prezzo da lettura, salvataggio, dop
     assert.equal((await get(recall, '/api/workspace/recall?lot=261201', ADMIN)).status, 200);
     const adminProduct = await get(recall, productPath, ADMIN);
     assert.equal(adminProduct.status, 200); assert.equal(adminProduct.body.kind, 'product', 'ricerca per articolo (F9) anche per l’amministrazione');
+    // Listino spento (revisione del reparto del 17/12/2026): ogni lettura del laboratorio è uguale a quella
+    // dell'amministrazione (a parte il profilo), come su main 8e04a3f dove nessuna risposta toglieva i prezzi.
+    const row = await t.db.prepare('SELECT payload FROM workspaces WHERE id = ?').bind('prima-colazione').first<{ payload: string }>();
+    const off = JSON.parse(row!.payload) as State; delete off.carichi!.tsPriceEnabled;
+    await t.db.prepare('UPDATE workspaces SET payload = ? WHERE id = ?').bind(JSON.stringify(off), 'prima-colazione').run();
+    for (const [route, path] of [[workspace, '/api/workspace'], [archive, '/api/workspace/archive?kind=order'], [history, '/api/workspace/history'], [recall, '/api/workspace/recall?lot=261201']] as const) {
+      const lab = await get(route, path, LAB); const adm = await get(route, path, ADMIN);
+      assert.equal(lab.status, 200, path);
+      assert.deepEqual({ ...lab.body, role: undefined, generatedAt: undefined }, { ...adm.body, role: undefined, generatedAt: undefined }, path);
+    }
+    assert.ok(priceKeysIn((await get(workspace, '/api/workspace', LAB)).body).length > 0, 'spento: il laboratorio riceve lo stato com’è');
   } finally { globalThis.fetch = original; await t.close(); }
 });
 

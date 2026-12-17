@@ -64,15 +64,21 @@ function normalizedHeader(value: unknown): string {
 type Mapping = Partial<Record<CustomerField, number>>;
 /** Intestazioni secondarie: se nella stessa riga c'è anche quella principale della colonna, si ignorano con un avviso. */
 const secondaryAliases = new Set(['localita', 'sedelegalelocalita', 'mododiconsegna', 'consegnaabituale', 'indirizzodiconsegna', 'listinogenerale']);
-type HeaderCell = { column: number; title: string; secondary: boolean };
+/**
+ * «Listino generale» accanto a «Listino articolo» (o «Listino») non si ignora: vale per le righe con il listino articolo
+ * vuoto, come in tsCustomerPriceList (articolo → generale → predefinito; revisione del reparto del 17/12/2026, difetto 3,
+ * tests/revisione-reparto-g5.test.ts).
+ */
+const fallbackAliases = new Set(['listinogenerale']);
+type HeaderCell = { column: number; title: string; secondary: boolean; fallback: boolean };
 /** repeated: per ogni colonna ripetuta, le intestazioni come sono scritte nel file (per il messaggio). */
-function mapHeader(row: unknown[]): { mapping: Mapping; repeated: string[][]; unknown: string[]; ignored: string[] } {
-  const mapping: Mapping = {}; const found: Partial<Record<CustomerField, HeaderCell[]>> = {}; const unknown: string[] = []; const ignored: string[] = [];
+function mapHeader(row: unknown[]): { mapping: Mapping; fallback: Mapping; repeated: string[][]; unknown: string[]; ignored: string[] } {
+  const mapping: Mapping = {}; const fallback: Mapping = {}; const found: Partial<Record<CustomerField, HeaderCell[]>> = {}; const unknown: string[] = []; const ignored: string[] = [];
   for (let column = 0; column < row.length; column++) {
     const key = normalizedHeader(row[column]);
     const field = Object.hasOwn(aliases, key) ? aliases[key] : undefined;
     if (!field) { if (!isEmpty(row[column]) && typeof row[column] === 'string') unknown.push(`«${String(row[column]).trim()}»`); continue; }
-    (found[field] ??= []).push({ column, title: String(row[column]).trim(), secondary: secondaryAliases.has(key) });
+    (found[field] ??= []).push({ column, title: String(row[column]).trim(), secondary: secondaryAliases.has(key), fallback: fallbackAliases.has(key) });
   }
   const repeated: string[][] = [];
   for (const [field, list] of Object.entries(found) as [CustomerField, HeaderCell[]][]) {
@@ -80,16 +86,19 @@ function mapHeader(row: unknown[]): { mapping: Mapping; repeated: string[][]; un
     const used = primary.length ? primary : list;
     if (used.length > 1) repeated.push(used.map(x => x.title));
     mapping[field] = used[0].column;
-    if (primary.length) for (const x of list.filter(y => y.secondary)) ignored.push(`«${x.title}» (c’è già «${primary[0].title}»)`);
+    if (primary.length) for (const x of list.filter(y => y.secondary)) {
+      if (x.fallback) { fallback[field] ??= x.column; continue; }
+      ignored.push(`«${x.title}» (c’è già «${primary[0].title}»)`);
+    }
   }
-  return { mapping, repeated, unknown, ignored };
+  return { mapping, fallback, repeated, unknown, ignored };
 }
-function locateHeader(rows: unknown[][]): { index: number; mapping: Mapping; unknown: string[]; ignored: string[] } | null {
+function locateHeader(rows: unknown[][]): { index: number; mapping: Mapping; fallback: Mapping; unknown: string[]; ignored: string[] } | null {
   for (let index = 0; index < Math.min(rows.length, HEADER_SCAN_ROWS); index++) {
-    const { mapping, repeated, unknown, ignored } = mapHeader(rows[index] ?? []);
+    const { mapping, fallback, repeated, unknown, ignored } = mapHeader(rows[index] ?? []);
     if (required.every(field => mapping[field] !== undefined)) {
       if (repeated.length) throw new Error(`Intestazioni che indicano la stessa colonna: ${repeated.map(list => list.map(t => `«${t}»`).join(' e ')).join('; ')}. Lasciane una sola per colonna.`);
-      return { index, mapping, unknown, ignored };
+      return { index, mapping, fallback, unknown, ignored };
     }
   }
   return null;
@@ -125,9 +134,9 @@ export function parseCustomerRows(table: unknown[][], options: CustomerFileOptio
     const cells = table[index] ?? [];
     if (!cells.some(value => value === FORMULA_WITHOUT_VALUE || !isEmpty(value))) continue;
     const issues: { field: CustomerField; text: string }[] = [];
-    const raw = (field: CustomerField) => header.mapping[field] === undefined ? undefined : cells[header.mapping[field]!];
-    const plain = (field: CustomerField, pad?: number): string => {
-      const value = raw(field);
+    const raw = (field: CustomerField, column = header.mapping[field]) => column === undefined ? undefined : cells[column];
+    const plain = (field: CustomerField, pad?: number, column = header.mapping[field]): string => {
+      const value = raw(field, column);
       if (isEmpty(value)) return '';
       if (typeof value === 'string') return value.trim();
       // Uno 0 numerico è di solito un CERCA.VERT o un collegamento a una cella vuota: mai un valore da salvare.
@@ -148,7 +157,7 @@ export function parseCustomerRows(table: unknown[][], options: CustomerFileOptio
       vatNumber: plain('vatNumber', 11), taxCode: plain('taxCode', 11), legalAddress: plain('legalAddress'), legalCap: plain('legalCap', 5),
       legalCity: plain('legalCity'), legalProvince: plain('legalProvince'), delivery: plain('delivery'), addresses: plain('addresses'), note: plain('note'),
       phone: plain('phone'), email: plain('email'), gdo: plain('gdo'), minResidualPercent: plain('minResidualPercent'), deliveryWindow: plain('deliveryWindow'),
-      priceList: listinoText(plain('priceList'), options),
+      priceList: listinoText(plain('priceList') || (header.fallback.priceList === undefined ? '' : plain('priceList', undefined, header.fallback.priceList)), options),
     };
     if (issues.length) row.issues = issues;
     rows.push(row);

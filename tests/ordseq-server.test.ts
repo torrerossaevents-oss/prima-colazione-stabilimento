@@ -43,6 +43,9 @@ function daChiarire(s: State, orderId: string): State {
 function scenario(opts: { ordseq?: boolean; prezzo?: boolean } = {}) {
   let s = act(initialState(), { type: 'product.add', product: { code: 'X01', name: 'Cornetto PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } }, '2026-12-01T08:00:00.000Z');
   const p = s.products[0].id;
+  // Listino spento di base (flusso-g5, revisione del reparto 17/12): i prezzi si caricano con l'interruttore acceso; senza
+  // «prezzo» si spegne alla fine, così il file esce come con il prezzo verso TeamSystem spento (unione 17/12).
+  s = act(s, { type: 'carichi.update', settings: { tsPriceEnabled: true } }, '2026-12-01T08:00:00.000Z');
   s = act(s, { type: 'catalog.prices', updatedAt: '2026-12-01', rows: [{ productId: p, lists: { '2': 3.2 }, vatRate: 10, tsUnit: 'CR' }] }, '2026-12-01T08:00:00.000Z');
   s = act(s, { type: 'lot.receive', lot: { productId: p, code: '261201', expiry: '2027-12-01', area: 'Cella PROVA', quantity: 60 } }, '2026-12-01T08:00:00.000Z');
   s = act(s, { type: 'customer.add', customer: { code: '9101', name: 'Bar PROVA', priceList: 2, delivery: 'ritira', vatNumber: trialVat('9000000077'), legalAddress: 'Via Legale 3 (prova)', legalCap: '00100', legalCity: 'Città di Prova', legalProvince: 'RM' } }, '2026-12-01T08:00:00.000Z');
@@ -58,6 +61,7 @@ function scenario(opts: { ordseq?: boolean; prezzo?: boolean } = {}) {
   s = act(s, { type: 'order.create', order: { customerId: k, delivery: 'ritira', lines: [{ productId: p, quantity: 50 }], waitAll: true, carry: { take: s.carryovers!.map(c => c.id), keep: [], cancel: [] } } } as Action, '2026-12-21T09:00:00.000Z');
   const b = s.orders.at(-1)!.id;
   s = act(s, { type: 'order.prepare', orderId: b }, '2026-12-21T09:30:00.000Z');
+  if (!opts.prezzo) s = act(s, { type: 'carichi.update', settings: { tsPriceEnabled: false } }, '2026-12-21T09:30:00.000Z');
   return { s: conferma(s, b), p, a, b };
 }
 const ordseqSend = (s: State, orderIds: string[], now = '2026-12-21T09:45:00.000Z') => act(s, { type: 'ts.send', groups: [{ orderIds, kind: 'FA' }], via: 'ordseq' } as Action, now);

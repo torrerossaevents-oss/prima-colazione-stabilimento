@@ -30,6 +30,8 @@ const ON_DOCUMENT = /riport|Rif\.\s*ns|verifica lo sconto/i;
 function scenario(opts: { twoExits?: boolean } = {}) {
   let s = act(initialState(), { type: 'product.add', product: { code: 'X01', name: 'Cornetto PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } }, '2026-12-01T08:00:00.000Z');
   const p = s.products[0].id;
+  // Listino acceso: spento di base, i prezzi esistono solo con l'interruttore (flusso-g5, revisione del reparto 17/12; unione 17/12).
+  s = act(s, { type: 'carichi.update', settings: { tsPriceEnabled: true } }, '2026-12-01T08:00:00.000Z');
   s = act(s, { type: 'catalog.prices', updatedAt: '2026-12-01', rows: [{ productId: p, lists: { '2': 3.2 }, vatRate: 10, tsUnit: 'CR' }] }, '2026-12-01T08:00:00.000Z');
   s = act(s, { type: 'lot.receive', lot: { productId: p, code: '261201', expiry: '2027-12-01', area: 'Cella PROVA', quantity: 60 } }, '2026-12-01T08:00:00.000Z');
   s = act(s, { type: 'customer.add', customer: { code: '9101', name: 'Bar PROVA', priceList: 2, delivery: 'ritira', vatNumber: trialVat('9000000077'), legalAddress: 'Via Legale 3 (prova)', legalCap: '00100', legalCity: 'Città di Prova', legalProvince: 'RM' } }, '2026-12-01T08:00:00.000Z');
@@ -277,6 +279,8 @@ test('cliente sul listino 1 e listino del 01/10: la cella della scheda lo dice (
   for (const [lista, aggiornato, segno] of [[1, '2026-12-01', /da controllare: il listino del cliente non ha prezzi/], [5, '2026-10-01', /da controllare: listino del 01\/10, più vecchio di 30 giorni/], [5, '2026-12-01', null]] as const) {
     let s = act(initialState(), { type: 'product.add', product: { code: 'X01', name: 'Cornetto PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } }, '2026-12-14T08:00:00.000Z');
     const p = s.products[0].id;
+    // Listino acceso: spento di base, i prezzi esistono solo con l'interruttore (flusso-g5, revisione del reparto 17/12; unione 17/12).
+    s = act(s, { type: 'carichi.update', settings: { tsPriceEnabled: true } }, '2026-12-14T08:00:00.000Z');
     s = act(s, { type: 'catalog.prices', updatedAt: aggiornato, rows: [{ productId: p, lists: { '5': 3.2, '3': 2.9, '7': 3.1 }, vatRate: 10, tsUnit: 'CR' }] }, '2026-12-14T08:00:00.000Z');
     s = act(s, { type: 'lot.receive', lot: { productId: p, code: '261201', expiry: '2027-12-01', area: 'Cella PROVA', quantity: 100 } }, '2026-12-14T08:00:00.000Z');
     s = act(s, { type: 'customer.add', customer: { code: '9101', name: 'Bar PROVA', priceList: lista, delivery: 'ritira', vatNumber: trialVat('9000000077'), legalAddress: 'Via Legale 3 (prova)', legalCap: '00100', legalCity: 'Città di Prova', legalProvince: 'RM' } }, '2026-12-14T08:00:00.000Z');

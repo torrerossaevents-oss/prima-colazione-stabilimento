@@ -9,7 +9,8 @@
  *   della registrazione a Roma, come il richiamo), numero + anno, DDT o fattura accompagnatoria, cliente, quantità,
  *   cartoni, mezzo. Il numero non compare mai senza la data («DDT 812/2026 del 14/12/2026»).
  * - Produzione: lavorazioni del periodo ed entrate manuali (movimenti 'receive').
- * - Resi: movimenti 'return' sui lotti dell'articolo, con il cliente del documento a cui il reso si riferisce.
+ * - Resi: movimenti 'return' sui lotti dell'articolo, con il cliente del documento a cui il reso si riferisce; se la
+ *   vendita non è fra gli ordini letti, la riga resta (anche col filtro del cliente) con una nota.
  * - Filtro del cliente: id, codice oppure una parte del nome.
  * - F10: pedana dell'uscita (come il richiamo, exitTrace), «Merce non partita», voce aperta in TeamSystem, giorno di
  *   produzione del lotto. Un'uscita «non parte più» resta in elenco ma, come una consegna non riuscita, non conta nel venduto.
@@ -62,7 +63,14 @@ export type TraceSale = {
   carried?: ExitCarried[];
 } & ExitTrace;
 export type TraceProduction = { kind: 'lavorazione' | 'entrata'; day: string; lot: string; cartons: number; scrapCartons: number; ident?: string; operator?: string; status?: Session['status']; detail?: string };
-export type TraceReturn = { at: string; day: string; lot: string; quantity: number; reference?: string; document?: string; customer?: string; detail: string; actor?: string };
+/**
+ * note: il cliente del reso non si sa perché la vendita non è fra gli ordini letti (TRACE_RETURN_OUTSIDE_TEXT) o il reso
+ * non nomina un documento (TRACE_RETURN_NODOC_TEXT). Revisione del reparto del 17/12/2026: col filtro del cliente un reso
+ * così resta in elenco e nel totale con la nota, mai tolto in silenzio (tests/trace-resi-fuori.test.ts).
+ */
+export type TraceReturn = { at: string; day: string; lot: string; quantity: number; reference?: string; document?: string; customer?: string; detail: string; actor?: string; note?: string };
+export const TRACE_RETURN_OUTSIDE_TEXT = 'vendita fuori dal periodo cercato, cliente da controllare sul documento';
+export const TRACE_RETURN_NODOC_TEXT = 'reso senza documento di vendita, cliente da controllare';
 export type TraceTotals = { sold: number; soldCartons: number; customers: number; producedCartons: number; entered: number; returned: number };
 /** A chi e quanto (consegne riuscite), dal più grande; documents = uscite diverse. */
 export type TraceCustomer = { customer: string; customerCode?: string; quantity: number; cartons: number; documents: number; lastDate: string };
@@ -280,8 +288,10 @@ export function productHistory(input: TraceInput): TraceResult {
   for (const m of returnMoves) {
     const l = lots.get(m.lotId)!;
     const sold = l.returnDoc ? byDoc.get(l.returnDoc) : undefined;
-    if (q && !(sold && customerMatches(sold.order, codeOf(sold.order), q))) continue;
-    returns.push({ at: m.at, day: moveDay(m), lot: l.code, quantity: m.delta, ...(l.returnRef ? { reference: l.returnRef } : {}), ...(sold ? { document: sold.document, customer: sold.order.customer } : {}), detail: m.detail, ...(m.actor ? { actor: m.actor } : {}) });
+    // Col filtro si toglie solo il reso di una vendita letta di un altro cliente; senza vendita letta resta, con la nota.
+    if (q && sold && !customerMatches(sold.order, codeOf(sold.order), q)) continue;
+    const note = sold ? undefined : l.returnDoc ? TRACE_RETURN_OUTSIDE_TEXT : TRACE_RETURN_NODOC_TEXT;
+    returns.push({ at: m.at, day: moveDay(m), lot: l.code, quantity: m.delta, ...(l.returnRef ? { reference: l.returnRef } : {}), ...(sold ? { document: sold.document, customer: sold.order.customer } : {}), detail: m.detail, ...(m.actor ? { actor: m.actor } : {}), ...(note ? { note } : {}) });
   }
   returns.sort((a, b) => cmp(a.at, b.at));
 
@@ -342,7 +352,7 @@ export function traceCsv(r: TraceResult): string {
   for (const x of r.sales) rows.push([...base('Vendita'), dayText(x.date), x.document, x.customer, x.customerCode ?? '', x.destination, x.lot, dayText(x.expiry ?? ''), dayText(x.produced ?? ''), x.quantity, r.unit, x.cartons, [x.vehicle, x.plate].filter(Boolean).join(' · '), palletsText(x), [`ordine ${x.orderId.slice(0, 8).toUpperCase()} uscita ${x.n}`, ...traceSaleNotes(x)].join(' · ')]);
   for (const c of r.byCustomer) rows.push([...base('A chi e quanto'), dayText(c.lastDate), '', c.customer, c.customerCode ?? '', '', '', '', '', c.quantity, r.unit, c.cartons, '', '', `${c.documents} ${c.documents === 1 ? 'uscita' : 'uscite'}, l’ultima il ${dayText(c.lastDate)}`]);
   for (const p of r.production) rows.push([...base(p.kind === 'lavorazione' ? 'Lavorazione' : 'Entrata'), dayText(p.day), '', '', '', '', p.lot, '', '', '', 'cartoni', p.cartons, '', '', [p.ident ? `IDENT. ${p.ident}` : '', p.scrapCartons ? `scarti ${p.scrapCartons}` : '', p.operator ? `operatore ${p.operator}` : '', p.detail ?? ''].filter(Boolean).join(' · ')]);
-  for (const x of r.returns) rows.push([...base('Reso'), dayText(x.day), x.document ?? x.reference ?? '', x.customer ?? '', '', '', x.lot, '', '', x.quantity, r.unit, '', '', '', x.detail]);
+  for (const x of r.returns) rows.push([...base('Reso'), dayText(x.day), x.document ?? x.reference ?? '', x.customer ?? '', '', '', x.lot, '', '', x.quantity, r.unit, '', '', '', [x.detail, x.note ?? ''].filter(Boolean).join(' · ')]);
   rows.push([...base('Limiti'), stampText(r.generatedAt), '', '', '', '', '', '', '', '', '', '', '', '', `${tracePeriodText(r)}. ${traceTotalsText(r)}. ${traceRowsText(r)} ${traceLimitsText(r)}`.replace(/\s+/g, ' ').trim()]);
   return '\ufeff' + [head, ...rows].map(row => row.map(csvCell).join(';')).join('\r\n') + '\r\n';
 }
