@@ -101,7 +101,8 @@ export function FoglioPages({ state, job }: { state: State; job: FoglioJob }) {
 }
 
 /** Manda in stampa e chiama onDone dopo la stampa (come le altre stampe del gestionale). */
-export default function PedaneFoglioPrint({ state, job, onDone }: { state: State; job: FoglioJob | null; onDone: () => void }) {
+/** `host`: dove si attacca la stampa; '.app-shell' nel gestionale, '.ipad-app' nella pagina della linea (P3b). */
+export default function PedaneFoglioPrint({ state, job, onDone, host = '.app-shell' }: { state: State; job: FoglioJob | null; onDone: () => void; host?: string }) {
   useEffect(() => {
     if (!job) return;
     const body = document.body; body.classList.add('printing-pick');
@@ -110,7 +111,7 @@ export default function PedaneFoglioPrint({ state, job, onDone }: { state: State
     const frame = requestAnimationFrame(() => window.print());
     return () => { cancelAnimationFrame(frame); window.removeEventListener('afterprint', finish); body.classList.remove('printing-pick'); };
   }, [job, onDone]);
-  const shell = typeof document !== 'undefined' ? document.querySelector('.app-shell') : null;
+  const shell = typeof document !== 'undefined' ? document.querySelector(host) : null;
   return job && shell ? createPortal(<FoglioPages state={state} job={job}/>, shell) : null;
 }
 

@@ -15,6 +15,7 @@ import { canRecord, roleNames, type Role } from '../lib/permissions';
 import { describeError, listPending, readWorkspaceResponse, removePending, request, writePending } from '../lib/client-api';
 import { APP_VERSION, pageOutdated, PAGE_OUTDATED_TEXT } from '../lib/app-version';
 import LabelPreview from './label-preview';
+import LineaFogli from './linea-fogli';
 import { useLiveCount, type LiveCount } from './live-count';
 import { lastLineClose, type LineClose } from '../lib/line-close';
 import { bridgeStatus, freshLoadInFlight, fullReloadAt, liveChangeMark, liveMessage, linePollMs, liveView, startBridgeWarning, versionReloadDue, LINE_IDLE_POLL_MS, LIVE_STALE_MS, START_WARNING_GRACE_MS, type BridgeStatus, type Live, type LiveChangeMark, type LivePrinter } from '../lib/live';
@@ -358,7 +359,7 @@ export default function LineApp() {
       {state && devicesEnabled && <BridgeStatusPanel status={statusOf(liveData, deviceRun ? current!.id : null)} loading={!liveData.serverTime} noRun={current ? 'Lavorazione manuale' : 'Nessuna lavorazione'} printer={liveData.live?.printer ?? null} due={current?.label ? labelJobDue(state, current.label, current) : null} serverTime={liveData.serverTime} live={liveData.live} startedAt={current?.startedAt ?? null} sensors={sensorCells(liveData.noRead ? null : liveData.live, serverNow)} alertStatus={alertView.status}/>}
       {!state ? <p className="ipad-loading"><RefreshCw size={20} className="spin"/> Collegamento al gestionale…</p>
         : current ? <RunView key={current.id} state={state} sessionId={current.id} busy={busy} can={can} send={send} now={now} serverNow={serverNow} liveData={liveData} polled={polled} onApplicator={onApplicator}/>
-        : <>{lastClose && <LastCloseCard close={lastClose} details={lastCloseDetails(liveData.live, lastClose.sessionId)}/>}<StartView state={state} busy={busy} can={can} send={send} today={today} devicesEnabled={devicesEnabled} bridgeWarning={bridgeWarning}/></>}
+        : <>{lastClose && <LastCloseCard close={lastClose} details={lastCloseDetails(liveData.live, lastClose.sessionId)}/>}<LineaFogli state={state} today={today} busy={busy} can={can} send={send}/><StartView state={state} busy={busy} can={can} send={send} today={today} devicesEnabled={devicesEnabled} bridgeWarning={bridgeWarning}/></>}
       {day && day.totals.runs > 0 && <section className="ipad-card ipad-today" aria-label="Produzione di oggi">
         <h2>Oggi</h2>
         <div className="ipad-today-totals"><span><b>{n(day.totals.confirmedCartons)}</b> cartoni confermati</span><span><b>{n(day.totals.runs)}</b> lavorazioni</span>{day.totals.activeCartons > 0 && <span><b>{n(day.totals.activeCartons)}</b> in corso</span>}</div>

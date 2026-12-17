@@ -139,6 +139,8 @@ export const PEDANE = {
   printAll: 'Stampa tutti',
   sheetsOk: 'I fogli sono usciti bene?',
   bringSheets: 'Porta i fogli in reparto',
+  // P3b (17/12/2026): i Fogli pedana li stampa chi sta alla produzione, dalla pagina della linea.
+  attachSheets: 'attacca i fogli alle pedane',
   printBlock: 'Stampa il blocchetto',
   printForFloor: 'Stampa per il reparto',
   follow: 'Segui il carico',
@@ -230,7 +232,7 @@ export function tutteLeScritte(): string[] {
       try { const v = (fn as (...a: unknown[]) => unknown)(...pick); if (typeof v === 'string') out.push(v); } catch { /* firma diversa */ }
     }
   };
-  for (const group of [TRUCK_TEXT, TIMELINE_WORDS, PEDANE, CELLA, FOGLI] as Record<string, unknown>[])
+  for (const group of [TRUCK_TEXT, TIMELINE_WORDS, PEDANE, CELLA, FOGLI, LINEA] as Record<string, unknown>[])
     for (const value of Object.values(group)) {
       if (typeof value === 'string') out.push(value);
       else if (typeof value === 'function') sample(value as (...a: never[]) => unknown);
@@ -298,4 +300,22 @@ export const FOGLI = {
   // Errori del server
   errPrinted: 'Fogli stampati: codici non validi.',
   errCodesOver: 'Codici delle pedane finiti per oggi.',
+} as const;
+
+/**
+ * Fogli pedana dalla pagina della linea (P3b, 17/12/2026; Teo, 15/12 ore 14:55): un tasto grande dopo la chiusura, la
+ * stampa del browser sulla stampante del reparto, la domanda, poi «Dopo: attacca i fogli alle pedane». Stesse regole di
+ * PEDANE; controllate con le altre da tutteLeScritte() (tests/pallets-linea.test.ts).
+ */
+export const LINEA = {
+  title: PEDANE.palletSheets,
+  printSheets: (n: number) => `Stampa i fogli pedana (${n})`,
+  help: 'Un foglio A4 per pedana, sulla stampante del reparto.',
+  sheetsOk: PEDANE.sheetsOk,
+  yes: FOGLI.yes,
+  no: 'No, restano da stampare',
+  stillToPrint: 'I fogli restano da stampare: premi di nuovo il tasto quando la stampante è pronta.',
+  next: PEDANE.nextText(PEDANE.attachSheets),
+  reprint: 'Stampa di nuovo',
+  saved: FOGLI.saved,
 } as const;
