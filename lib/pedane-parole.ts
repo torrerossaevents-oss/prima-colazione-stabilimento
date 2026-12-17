@@ -178,7 +178,7 @@ export const PEDANE = {
   cellTitle: 'Cella',
   openCell: 'Apri la Cella',
   openCellHelp: 'Sull’iPad della cella: questo indirizzo con /cella alla fine.',
-  cellOffHelp: 'Il gestionale lavora come prima. Le accende l’amministrazione in Configurazione.',
+  cellOffHelp: 'Il gestionale lavora come prima. Le accende l’amministrazione dal gestionale, con #pedane alla fine dell’indirizzo.',
   cellWaiting: 'La lettura con la pistola arriva con il prossimo aggiornamento.',
   palletsTitle: 'Pedane',
   openPallets: 'Apri pedane',
@@ -194,7 +194,7 @@ export const PEDANE = {
   switchConfirm: 'Accendere le pedane con codice? Si potranno sempre spegnere senza perdere niente, ma dopo non si potrà più tornare alla versione di prima del gestionale.',
   switchSaved: (on: boolean) => `Pedane con codice ${on ? 'accese' : 'spente'}`,
   // Errori del server (DomainError)
-  errOff: 'Pedane spente: accendile in Configurazione.',
+  errOff: 'Pedane spente: le accende l’amministrazione dal gestionale, con #pedane alla fine dell’indirizzo.',
   errNotYet: 'Questa operazione delle pedane non è ancora disponibile.',
   errCode: 'Codice letto non valido: leggi di nuovo.',
   errPallet: 'Pedana non trovata: leggi di nuovo.',

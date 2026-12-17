@@ -7,7 +7,7 @@
  * Con un solo indirizzo confronta con tests/ui/rev89-r4-spento-f585c06.json (testo prodotto da f585c06 con questo
  * stesso giro, collaudo r4 del 17/12/2026). Con il secondo indirizzo (un gestionale a f585c06) confronta i due dal vivo.
  * Controlla, a 1280 × 800 e 390 × 844: testo visibile (innerText) della barra in alto e di Panoramica, Carichi,
- * Calendario, Magazzino, Produzione e Ordini; altezza della barra; Ctrl K e la ricerca «%%%»; tasti e schede del
+ * Calendario, Magazzino, Produzione, Ordini e Configurazione; altezza della barra; Ctrl K e la ricerca «%%%»; tasti e schede del
  * richiamo e la sua finestra; le 4 stampe del menu «Stampa il carico» (Foglio di carico, foglio del mezzo, cartelli,
  * riepilogo). I codici casuali dei dati di prova (PROVA-xx, foglio/PIANO xxxx, la pedana da ricontare) sono tolti prima del confronto.
  * Poi alcune frasi una per una: niente tasto «Cerca il lotto» in alto, «Richiamo di un lotto» in Carichi e in Ctrl K,
@@ -35,11 +35,19 @@ export const normalize = text => String(text)
   .replace(/PEDANA DA RICONTARE OGGI[\s\S]*?ALLA PARTENZA/g, 'PEDANA DA RICONTARE OGGI … ALLA PARTENZA');
 const norm = value => JSON.parse(JSON.stringify(value), (_k, v) => typeof v === 'string' ? normalize(v) : v);
 
+const FIXED = '2026-12-17';
+const clockDiffers = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome' }).format(new Date()) !== FIXED;
+const hydration = [];
+
 async function snapshot(browser, url) {
   const res = {}; const errors = [];
   for (const [w, h] of [[1280, 800], [390, 844]]) {
     const page = await browser.newPage({ locale: 'it-IT', timezoneId: 'Europe/Rome', viewport: { width: w, height: h } });
-    page.on('pageerror', e => errors.push(`${w} pageerror ${e.message}`));
+    // Orologio fermo al 17/12 e server di sviluppo in un altro giorno: React segnala la data diversa fra server e
+    // browser («Hydration failed», solo la data in alto) e vinext mette davanti la sua finestra degli errori, che
+    // blocca i clic. Solo in quel caso: errore contato a parte e finestra nascosta (correzione finale, 18/12/2026).
+    page.on('pageerror', e => { if (clockDiffers && /^Hydration failed/.test(e.message)) hydration.push(w); else errors.push(`${w} pageerror ${e.message}`); });
+    if (clockDiffers) await page.addInitScript(() => { const css = '#__vinext_dev_error_overlay_root{display:none!important}'; const add = () => { const st = document.createElement('style'); st.textContent = css; document.documentElement.appendChild(st); }; if (document.documentElement) add(); else document.addEventListener('DOMContentLoaded', add); });
     page.on('console', m => { if (m.type() === 'error') errors.push(`${w} console ${m.text()}`); });
     await page.clock.install({ time: new Date('2026-12-17T09:00:00+01:00') });
     await page.goto(url + '/#settings');
@@ -49,12 +57,15 @@ async function snapshot(browser, url) {
     await page.evaluate(() => { const key = 'prima-colazione-prova-v1'; const s = JSON.parse(localStorage.getItem(key)); s.palletCfg = { seq: 60, blank: 20, ...s.palletCfg, on: false }; localStorage.setItem(key, JSON.stringify(s)); });
     await page.reload(); await page.locator('.trial-chip').waitFor();
     await page.addInitScript(() => { window.print = () => {}; });
-    for (const v of ['overview', 'loads', 'calendar', 'inventory', 'production', 'orders']) {
+    for (const v of ['overview', 'loads', 'calendar', 'inventory', 'production', 'orders', 'settings']) {
       await page.goto(url + '/#' + v); await page.waitForTimeout(1200);
       res[`${w}:${v}:topbar`] = await page.locator('header.topbar').innerText();
       res[`${w}:${v}:main`] = await page.locator('main').innerText();
       res[`${w}:${v}:topbarH`] = Math.round((await page.locator('header.topbar').boundingBox()).height);
     }
+    // A spento il riquadro delle pedane si apre solo con #pedane nell'indirizzo (non è una pagina di f585c06: fuori confronto).
+    await page.goto(url + '/#pedane'); await page.waitForTimeout(1200);
+    res[`${w}:pedane-indirizzo`] = await page.locator('main').innerText();
     await page.goto(url + '/#loads'); await page.waitForTimeout(800);
     await page.keyboard.press('Control+k'); await page.waitForTimeout(500);
     res[`${w}:ctrlk`] = await page.locator('[cmdk-root], [role=dialog]').first().innerText().catch(() => 'nessuna');
@@ -102,7 +113,7 @@ const ref = other ? await snapshot(browser, other.replace(/\/$/, '')) : norm(JSO
 await browser.close();
 
 // 1. Confronto voce per voce con f585c06 (la voce «richiamo-nome» non c'è nel riferimento salvato: si controlla sotto).
-const keys = Object.keys(ref).filter(k => k !== 'errors' && k in ref);
+const keys = Object.keys(ref).filter(k => k !== 'errors' && !k.endsWith(':pedane-indirizzo') && k in ref);
 const diverse = keys.filter(k => JSON.stringify(now[k]) !== JSON.stringify(ref[k]));
 for (const k of diverse) {
   const a = JSON.stringify(ref[k]), b = JSON.stringify(now[k]); let i = 0; while (a[i] === b[i]) i++;
@@ -127,7 +138,13 @@ for (const w of [1280, 390]) {
   assert.doesNotMatch(now[`${w}:stampa-0`], /camion n\.|FOGLIO DEL CAMION/i, `${w}: niente «camion n.» in stampa`);
 }
 log('frasi di M8: niente «Cerca il lotto», richiamo in Carichi e Ctrl K, «N di M posti», «FOGLIO DEL MEZZO»');
+// Correzione finale della revisione 89 (18/12/2026): a spento Configurazione non mostra il riquadro delle pedane.
+for (const w of [1280, 390]) assert.doesNotMatch(now[`${w}:settings:main`], /Pedane con codice/, `${w}: Configurazione senza «Pedane con codice» a spento`);
+log('Configurazione a spento senza «Pedane con codice»');
+for (const w of [1280, 390]) assert.match(now[`${w}:pedane-indirizzo`], /Pedane con codice: spente/, `${w}: con #pedane il riquadro c'è`);
+log('con #pedane nell’indirizzo il riquadro «Pedane con codice: spente» c’è');
 assert.equal(now['390:loads:topbarH'], ref['390:loads:topbarH'], 'barra a 390 px alta come in f585c06');
 log(`barra a 390 px: ${now['390:loads:topbarH']} px come f585c06`);
 assert.deepEqual(now.errors, [], 'errori nella pagina');
+if (hydration.length) log(`data del server diversa dall'orologio fermo: ${hydration.length} avvisi «Hydration failed» contati a parte (solo server di sviluppo)`);
 log('PROVA superata');

@@ -161,3 +161,30 @@ test('A1 basso: pedane caricate prima dell’aggiornamento (senza t), uscita par
   dispatch(g, o.id, 54);
   assert.equal(palletIssues(g.s, DAY).filter(i => /non partita/.test(i.text)).length, 1);
 });
+
+// Correzione finale della revisione 89 (18/12/2026): lo scarto totale e la rettifica a 0, riprodotti dal reparto (M3),
+// non avevano una prova. Pedane A e B in cella con 54 cartoni del lotto 261201 (200 in giacenza).
+const avvisiLotto = (s: State) => palletIssues(s, DAY).filter(i => /lotto 261201 non è più in giacenza/.test(i.text)).map(i => i.code).sort();
+
+test('M3: lot.scrap di tutto il lotto → avviso «non è più in giacenza» su ogni pedana viva che lo usa', () => {
+  const g = giornata();
+  assert.deepEqual(avvisiLotto(g.s), [], 'prima dello scarto nessun avviso');
+  g.s = act(g.s, { type: 'lot.scrap', lotId: g.L1, quantity: 200, fromBlocked: false, reason: 'Rotti PROVA', responsible: 'Ufficio PROVA' });
+  assert.equal(g.s.lots.find(l => l.id === g.L1)?.quantity ?? 0, 0);
+  assert.deepEqual(avvisiLotto(g.s), [A, B].sort());
+  // A spento nessun avviso, come f585c06.
+  assert.deepEqual(palletIssues({ ...g.s, palletCfg: { ...g.s.palletCfg!, on: false } }, DAY), []);
+});
+
+test('M3: lot.adjust a 0 → avviso «non è più in giacenza» su ogni pedana viva che lo usa', () => {
+  const g = giornata();
+  g.s = act(g.s, { type: 'lot.adjust', lotId: g.L1, delta: -200, reason: 'Conta PROVA', responsible: 'Ufficio PROVA' });
+  assert.equal(g.s.lots.find(l => l.id === g.L1)!.quantity, 0);
+  assert.deepEqual(avvisiLotto(g.s), [A, B].sort());
+});
+
+test('M3: scarto di 54 su 200 → il lotto c\'è ancora, nessun avviso «non è più in giacenza»', () => {
+  const g = giornata();
+  g.s = act(g.s, { type: 'lot.scrap', lotId: g.L1, quantity: 54, fromBlocked: false, reason: 'Rotti PROVA', responsible: 'Ufficio PROVA' });
+  assert.deepEqual(avvisiLotto(g.s), []);
+});

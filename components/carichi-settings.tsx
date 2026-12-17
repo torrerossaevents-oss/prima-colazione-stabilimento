@@ -10,7 +10,7 @@ import { Check, CircleAlert, Pencil, Plus, X } from 'lucide-react';
 import { DOC_KIND_NAMES, HOT_ORDER_DAYS_DEFAULT, hotOrderDaysOf, type Action, type State, type Vehicle } from '../lib/domain';
 import { lockScroll } from '../lib/scroll-lock';
 import { TRUCK_TEXT } from '../lib/truck-plan';
-import { palletsOn } from '../lib/pallets';
+import { palletsOn, palletSwitchVisible } from '../lib/pallets';
 import { birthBlocked } from '../lib/pallets-birth';
 import { PEDANE } from '../lib/pedane-parole';
 import { atpChip, carichiSettingsChanges, carichiSettingsDraft, centsFromEuro, EMPTY_VEHICLE, FOOT_NOTES_BASE, HOT_DAY_CHOICES, stateLevel, stateText, TRANSPORT_REASON_BASE, vehicleDraftOf, vehicleInputFromDraft, type CarichiDraft, type VehicleDraft } from '../lib/vehicles-view';
@@ -20,10 +20,12 @@ function Field({ label, hint, wide, children }: { label: string; hint?: string; 
   return <label className={'field' + (wide ? ' span-2' : '')}><span>{label}</span>{children}{hint && <small>{hint}</small>}</label>;
 }
 
-export default function CarichiSettings({ state, today, canEdit, canPallets = false, disabled, busy, trial, stateBytes, saveError, onClearError, onAction }: {
+export default function CarichiSettings({ state, today, canEdit, canPallets = false, askPallets = false, disabled, busy, trial, stateBytes, saveError, onClearError, onAction }: {
   state: State; today: string; canEdit: boolean; disabled: boolean; busy: boolean; trial: boolean;
   /** Pedane (P1): solo l'amministrazione accende e spegne l'interruttore (pallet.config). */
   canPallets?: boolean;
+  /** Indirizzo aperto con #pedane: a spento mostra il riquadro delle pedane all'amministrazione. */
+  askPallets?: boolean;
   /** Peso dello stato operativo dall'ultima lettura (null in prova o prima della lettura). */
   stateBytes: number | null;
   /** Errore dell'ultima operazione: la finestra del mezzo copre l'avviso in cima alla pagina, quindi lo ripete. */
@@ -126,14 +128,15 @@ export default function CarichiSettings({ state, today, canEdit, canPallets = fa
           {canEdit && <div className="page-actions"><button type="button" className="button secondary" disabled={lock} onClick={() => openVehicle()}><Plus size={16}/>Aggiungi un mezzo</button></div>}
         </div>
       </section>
-      {/* Pedane (P1, 15/12/2026): solo l'interruttore, spento di base; si salva subito, fuori dal modulo dei carichi. */}
-      <section className="form-section" aria-labelledby="pedane-switch-title">
+      {/* Pedane (P1, 15/12/2026): solo l'interruttore, spento di base; si salva subito, fuori dal modulo dei carichi.
+          A spento non si vede (Configurazione come f585c06), salvo con #pedane nell'indirizzo: palletSwitchVisible. */}
+      {palletSwitchVisible(state, { asked: askPallets, canPallets }) && <section className="form-section" aria-labelledby="pedane-switch-title">
         <div className="form-section-head"><h3 id="pedane-switch-title">{PEDANE.switchLabel}</h3><p id="pedane-switch-help">{PEDANE.switchHelp}</p></div>
         <div className="form-section-body stack">
           {birthBlocked(state) && <p className="form-help" role="alert" data-testid="pedane-senza-area">{birthBlocked(state)}</p>}
           <label className="check-label"><input type="checkbox" role="switch" checked={palletsOn(state)} disabled={!canPallets || lock} aria-describedby="pedane-switch-help" onChange={e => void switchPallets(e.target.checked)}/>{PEDANE.switchLabel}: {palletsOn(state) ? PEDANE.switchOn : PEDANE.switchOff}</label>
         </div>
-      </section>
+      </section>}
 
       <form onSubmit={saveSettings} className="carichi-settings-form" autoComplete="off">
         <fieldset className="carichi-settings-fields" disabled={!canEdit || lock}>

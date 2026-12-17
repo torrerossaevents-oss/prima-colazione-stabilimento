@@ -113,6 +113,15 @@ export type PalletState = { pallets?: CellPallet[]; palletCfg?: PalletCfg };
 
 export const palletsOn = (state: PalletState) => state.palletCfg?.on === true;
 
+/**
+ * Riquadro «Pedane con codice» in Configurazione (correzione finale della revisione 89, 18/12/2026, M8): a spento
+ * Configurazione è uguale a f585c06, quindi il riquadro si vede solo ad acceso (per spegnerle) oppure
+ * all'amministrazione che apre l'indirizzo con #pedane alla fine. Prova: tests/rev89-corr-interruttore.test.ts.
+ */
+export const PALLET_SWITCH_HASH = 'pedane';
+export const palletSwitchVisible = (state: PalletState, { asked, canPallets }: { asked: boolean; canPallets: boolean }) =>
+  palletsOn(state) || (asked && canPallets);
+
 /** Codice pedana: P + aammgg + 4 cifre. */
 export const PALLET_CODE = /^P\d{10}$/;
 /** Testo libero dentro una lettura: niente « · », niente a capo, niente «=». Lunghezze massime per campo. */
