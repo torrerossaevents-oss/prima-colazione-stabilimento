@@ -194,12 +194,12 @@ test('documento condiviso da due ordini: storno solo del primo, la voce dice di 
   assert.equal(lot(s, '261204').quantity, 200); assert.equal(lot(s, '261206').quantity, 90, 'l’altro ordine resta partito');
   assert.equal(order(s, b).status, 'dispatched');
   assert.equal(fixes(s, 'annullato')[0].text, 'Merce non partita, non parte più (Market PROVA Bianchi): correggi il DDT 813 del 11/12/2026 in TeamSystem togliendo questa merce (nel documento c’è anche merce di altri ordini).');
-  assert.equal(s.epal![customer(s, '8101').id].balance, 1, 'saldo EPAL non cambiato');
+  assert.equal(s.epal![customer(s, '8101').id].balance, 2, 'saldo EPAL non cambiato (1 + 1: ogni ordine le sue, difetto 5 della revisione #78)');
   assert.match(s.audit.at(-1)!.detail, /Saldo EPAL non cambiato: nello stesso documento c’è merce di altri ordini\./);
   // Anche il secondo: ora la voce dice di annullare e le EPAL del documento tornano.
   s = NL(s, b, { mode: 'never' });
   assert.equal(lot(s, '261206').quantity, 100);
-  assert.equal(s.epal![customer(s, '8101').id].balance, 0, 'EPAL del documento tornate una volta');
+  assert.equal(s.epal![customer(s, '8101').id].balance, 0, 'EPAL del documento (di tutti e due gli ordini) tornate una volta');
   assert.equal(fixes(s, 'annullato').at(-1)!.text, 'Merce non partita, non parte più (Market PROVA Bianchi): annulla il DDT 813 del 11/12/2026 in TeamSystem.');
   check(s);
 });
@@ -254,6 +254,7 @@ test('[sqlite] API: «Non parte più» con lo stesso requestId non storna due vo
     assert.equal(res.status, 200, body.error); return body.state;
   };
   try {
+    await post({ type: 'carichi.update', settings: { autoUnload: true } }); // spento di base (revisione #78, difetto 6)
     let s = await post({ type: 'product.add', product: { code: 'PROVA-71', name: 'Cornetto PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
     s = await post({ type: 'lot.receive', lot: { productId: s.products[0].id, code: '261211', expiry: '2099-12-11', area: 'Cella PROVA', quantity: 40 } });
     s = await post({ type: 'order.create', order: { customer: 'Forno PROVA Verdi', delivery: 'ritira', lines: [{ productId: s.products[0].id, quantity: 20 }] } });

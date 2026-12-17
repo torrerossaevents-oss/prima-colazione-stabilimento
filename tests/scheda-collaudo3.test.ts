@@ -32,7 +32,7 @@ test('docReplaces: sostituisce se cambia il numero, il tipo o l’anno; non se c
 test('R5: fattura 9101 corretta in DDT 9101 con «era sbagliato»: la fattura 9101 torna libera per l’ordine dopo', () => {
   // Unione finale: con lo scarico automatico (F6) la fattura scaricherebbe subito l'ordine di chi ritira; qui si prova il
   // numero sostituito con ts.issue, quindi scarico a mano (dopo lo scarico il numero si cambia con order.docFix, più sotto).
-  let s = act(base(), { type: 'carichi.update', settings: { manualUnload: true } });
+  let s = act(base(), { type: 'carichi.update', settings: { autoUnload: false } });
   s = newOrder(s, '8103', [['261204', 5]]); const a = lastOrder(s);
   s = newOrder(s, '8103', [['261205', 5]]); const b = lastOrder(s);
   s = act(s, { type: 'order.prepare', orderId: a }); s = act(s, { type: 'order.prepare', orderId: b });
@@ -122,7 +122,7 @@ function rng(seed: number) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 
 test('300 sequenze a caso (seme 20261215) con tipo, numero e anno: la casella compare quando ts.issue sostituisce, e i numeri usati seguono il modello', () => {
   const start = (() => {
     // Unione finale: scarico a mano, così ts.issue lascia gli ordini pronti e il modello dei numeri resta quello della scheda.
-    let s = act(base(), { type: 'carichi.update', settings: { manualUnload: true } }); const ids: string[] = [];
+    let s = act(base(), { type: 'carichi.update', settings: { autoUnload: false } }); const ids: string[] = [];
     for (const [code, lot] of [['8101', '261204'], ['8103', '261205'], ['8102', '261206']] as const) { s = newOrder(s, code, [[lot, 2]]); ids.push(lastOrder(s)); s = act(s, { type: 'order.prepare', orderId: lastOrder(s) }); }
     return { s, ids };
   })();

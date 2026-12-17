@@ -3,7 +3,7 @@
  * - Pedane proposte da shipmentPalletPlan (come il foglio): le somme per lotto tornano sempre con quello che parte.
  * - Pedane scritte a mano: somme sbagliate = problema con la stessa frase del dominio (pulsante spento nella pagina).
  * - Mezzo: con «consegniamo noi» il mezzo proposto (proposedVehicle) è già scelto; un solo mezzo attivo = già scelto;
- *   con «ritira» nessun mezzo; senza proposta «Scegli il mezzo che parte.».
+ *   con «ritira» nessun mezzo; senza proposta si salva senza mezzo: si sceglie alla partenza (revisione 17/12).
  * - Porta: quello che la pagina lascia salvare, il dominio lo accetta; quello che la pagina ferma per le somme, il dominio
  *   lo rifiuta con la stessa frase (prova a caso con seme fisso, 360 casi).
  * Solo dati PROVA.
@@ -11,7 +11,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { type Action, type DomainError, type State } from '../lib/domain.ts';
-import { allOpenLines, buildConfirm, buildLoad, emptyDraft, fillDraft, loadBlockers, loadedOf, palletsDraftOf, proposeLoadPallets, seedDraft, VEHICLE_MISSING_TEXT, withLoad, type ConfirmDraft, type LoadDraft } from '../lib/load-confirm.ts';
+import { allOpenLines, buildConfirm, buildLoad, emptyDraft, fillDraft, loadBlockers, loadedOf, palletsDraftOf, proposeLoadPallets, seedDraft, withLoad, type ConfirmDraft, type LoadDraft } from '../lib/load-confirm.ts';
 import { act, base, check, lastOrder, lotId, newOrder, order, TODAY, vehicleId } from './helpers/carichi-prova.ts';
 
 const run = (s: State, action: Action) => check(act(s, action));
@@ -31,16 +31,17 @@ test('proposta: 70 cartoni dello stesso articolo = 1 intera + 1 resto, lotti FEF
   assert.equal(res.epalOut, 2, 'EPAL proposte = pedane');
 });
 
-test('mezzo: due mezzi attivi con l’ATP valido senza piano = nessuna proposta e «Scegli il mezzo che parte.»; scelto = pedane pronte', () => {
+test('mezzo: due mezzi attivi senza piano = nessuna proposta e pedane pronte senza mezzo; scelto = con il mezzo', () => {
   let s = secondValid(base()); s = newOrder(s, '8101', [['261204', 10]]); const a = lastOrder(s);
   const res = buildLoad(s, order(s, a), {}, loaded(s, a), TODAY);
-  assert.deepEqual(res.problems, [VEHICLE_MISSING_TEXT]);
-  assert.equal(res.load, undefined);
+  assert.deepEqual(res.problems, []);
+  assert.deepEqual(res.load, { pallets: [{ k: 'strati', r: [[lotId(s, '261204'), 10]] }], epalOut: 1 });
   const ok = buildLoad(s, order(s, a), { vehicleId: vehicleId(s, 'Furgone PROVA 1') }, loaded(s, a), TODAY);
   assert.deepEqual(ok.problems, []);
   assert.deepEqual(ok.load, { pallets: [{ k: 'strati', r: [[lotId(s, '261204'), 10]] }], vehicleId: vehicleId(s, 'Furgone PROVA 1'), epalOut: 1 });
   const expired = buildLoad(s, order(s, a), { vehicleId: vehicleId(s, 'Furgone PROVA 2') }, loaded(s, a), TODAY);
-  assert.deepEqual(expired.problems, ['ATP del Furgone PROVA 2 scaduto il 30/11/2026: con questo mezzo i surgelati non partono. Scegli un altro mezzo.']);
+  assert.deepEqual(expired.problems, [], 'l’ATP si controlla alla partenza');
+  assert.deepEqual(expired.warnings, ['ATP del Furgone PROVA 2 scaduto il 30/11/2026: alla partenza scegli un altro mezzo.']);
 });
 
 test('un solo mezzo attivo: già scelto; ritira: nessun mezzo; ATP dell’unico mezzo scaduto: avviso e nessuna proposta (11c)', () => {
@@ -54,7 +55,8 @@ test('un solo mezzo attivo: già scelto; ritira: nessun mezzo; ATP dell’unico 
   assert.equal(r.load!.vehicleId, undefined);
   // 11c: l'unico mezzo attivo ha l'ATP scaduto (giorno dopo la fine di marzo 2027).
   const later = buildLoad(s, order(s, a), {}, loaded(s, a), '2027-04-02');
-  assert.deepEqual(later.problems, [`ATP del Furgone PROVA 1 scaduto il 31/03/2027: nessun mezzo proposto. ${VEHICLE_MISSING_TEXT}`]);
+  assert.deepEqual(later.problems, []);
+  assert.deepEqual(later.warnings, ['ATP del Furgone PROVA 1 scaduto il 31/03/2027: nessun mezzo proposto.']);
 });
 
 test('collaudo A+B prova 9: un mezzo con l’ATP valido e un vecchio mezzo attivo con l’ATP scaduto = già scelto quello valido', () => {
@@ -137,7 +139,7 @@ test('bozza senza pedane (prove di prima): nessun campo load; withLoad = «Come 
   assert.equal(buildConfirm(s, order(s, a), fillDraft(emptyDraft(), order(s, a)), 'amministrazione', TODAY).built!.action.load, undefined);
   assert.deepEqual(withLoad(emptyDraft()).load, {});
   const lab = buildConfirm(s, order(s, a), withLoad(fillDraft(emptyDraft(), order(s, a))), 'laboratorio', TODAY);
-  assert.deepEqual(lab.problems, [{ text: VEHICLE_MISSING_TEXT, code: 'load' }], 'anche il laboratorio sceglie il mezzo');
+  assert.deepEqual(lab.problems, [], 'il mezzo si sceglie alla partenza');
 });
 
 /** Generatore con seme fisso (mulberry32). */

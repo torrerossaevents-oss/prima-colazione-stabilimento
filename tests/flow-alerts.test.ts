@@ -95,7 +95,7 @@ test('firma cambiata dopo il passaggio, poi numero: rosso «Da scaricare»; il p
 
 test('scarico a mano acceso e pronto di prima (senza conferma): nessun rosso, «Registra la partenza» come prima', () => {
   const made = confirmedSent(); const { a } = made; let { s } = made;
-  s = act(s, { type: 'carichi.update', settings: { manualUnload: true } });
+  s = act(s, { type: 'carichi.update', settings: { autoUnload: false } });
   s = ISSUE(s, a, '815');
   assert.equal(order(s, a).status, 'prepared');
   assert.deepEqual(flowAlerts(s, T0, TODAY), []);
@@ -218,7 +218,7 @@ test('prova a caso, seme 20261221, 320 casi: rossi solo per le due ragioni, ness
       if (r() < 0.15) { s = structuredClone(s); delete order(s, a).prepared!.confirm; }
       if (step !== 'prepared') {
         s = send(s, [a], ritira ? 'FA' : 'DDT');
-        if (r() < 0.2) s = act(s, { type: 'carichi.update', settings: { manualUnload: true } });
+        if (r() < 0.2) s = act(s, { type: 'carichi.update', settings: { autoUnload: false } });
         if (!ritira && r() < 0.3) s = act(s, { type: 'vehicle.active', vehicleId: vehicleId(s, M1), active: false });
         if (step === 'issued') s = ISSUE(s, a, String(900 + i));
         if (order(s, a).status === 'dispatched' && r() < 0.4) s = act(s, { type: 'order.notLeft', orderId: a, n: 1, mode: 'later', day: pick(['2026-12-11', '2026-12-12']), where: pick(['cella', 'camion']), reason: 'Prova' } as Action);
@@ -229,7 +229,7 @@ test('prova a caso, seme 20261221, 320 casi: rossi solo per le due ragioni, ness
     assert.deepEqual(s, frozen, 'lo stato non cambia');
     const o = order(s, a);
     const red = alerts.filter(x => x.tone === 'stop');
-    const shouldUnload = o.status === 'prepared' && Boolean(o.prepared?.confirm) && Boolean(o.ts?.number) && !s.carichi?.manualUnload;
+    const shouldUnload = o.status === 'prepared' && Boolean(o.prepared?.confirm) && Boolean(o.ts?.number) && s.carichi?.autoUnload === true;
     assert.equal(red.some(x => x.kind === 'scaricare'), shouldUnload, `caso ${i}: da scaricare`);
     assert.equal(red.some(x => x.kind === 'chiarire'), unclearAt !== undefined && minutes > UNCLEAR_RED_MINUTES, `caso ${i}: da chiarire rosso`);
     assert.equal(alerts.some(x => x.kind === 'chiarire' && x.tone === 'warn'), unclearAt !== undefined && minutes <= UNCLEAR_RED_MINUTES, `caso ${i}: da chiarire ambra`);

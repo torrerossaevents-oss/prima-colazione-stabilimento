@@ -8,7 +8,7 @@
  */
 import type { ReactNode } from 'react';
 import { Ban, CalendarDays, ChevronRight, CornerDownRight, Layers3, Check, CircleCheck, ClipboardList, Factory, FileText, MapPin, MoreHorizontal, PackageCheck, Plus, Printer, Search, TriangleAlert, Truck } from 'lucide-react';
-import { addDays, docReference, nextShipmentNumber, openOrderLines, ORDER_LOG_CAUSES, orderChoicePending, orderDeliveryText, orderSearchText, orderShipments, orderToProduceTotal, orderWaitsProduction, preparedOffPallet, toProduceShown, preparedReasonText, customerRefText, LOAD_PALLET_KIND_NAMES, type Action, type Lot, type Order, type Product } from '../lib/domain';
+import { addDays, docReference, nextShipmentNumber, openOrderLines, ORDER_LOG_CAUSES, orderChoicePending, orderDeliveryText, orderSearchText, orderShipments, orderToProduceTotal, orderWaitsProduction, preparedOffPallet, toProduceShown, preparedReasonText, customerRefText, sheetConfirmed, LOAD_PALLET_KIND_NAMES, type Action, type Lot, type Order, type Product } from '../lib/domain';
 import { compareClosed, compareOrders } from '../lib/order-head';
 import { palletsFixExits, type ExitLoad, type FixKind } from '../lib/dispatch-input';
 import { exitsNotFailed, orderFailed, shipmentViews } from '../lib/shipments';
@@ -184,7 +184,8 @@ export function OrderCard({ order: o, lots, today, product, can, disabled, onPre
     if (o.status === 'prepared') {
       const held = toProduce ? ' Ordine pronto: finché non parte, la merce che arriva non va a questo ordine. Dopo la partenza il residuo prende la merce libera.' : '';
       // F8b: con il carico confermato il numero scarica da solo; se l'ordine è ancora qui, lo scarico si è fermato.
-      if (ts === 'emesso' && o.prepared?.confirm) return `Numero salvato, ma lo scarico automatico non è partito: il motivo è nello storico («Scarico non fatto per…»). Sistemalo, poi registra la partenza a mano.${held}`;
+      // Solo con lo scarico automatico acceso (orderFlow dà «stopped»): spento, il testo è quello della partenza a mano.
+      if (ts === 'emesso' && flow.stopped) return `Numero salvato, ma lo scarico automatico non è partito: il motivo è nello storico («Scarico non fatto per…»). Sistemalo, poi registra la partenza a mano.${held}`;
       if (ts === 'emesso') return `Quando la merce è uscita davvero, registra la partenza: il documento è già scritto, scarica il magazzino.${held}`;
       // Chi non è dell'amministrazione non ha il pulsante: il testo dice chi fa cosa, senza ordini che non può eseguire.
       if (!primaryButton) return `${ts === 'da-rifare' ? 'Il pronto è cambiato dopo il documento: l’amministrazione lo corregge in TeamSystem e lo conferma.' : 'In attesa del documento di TeamSystem: l’amministrazione lo emette e ne registra numero e data.'} Poi si registra la partenza.${held}`;
@@ -205,8 +206,8 @@ export function OrderCard({ order: o, lots, today, product, can, disabled, onPre
   if (isOpen && !nothingToPrepare && onSign) more.push(['sign', 'Stampa cartello ordine', o.id]);
   // Con «Salva il numero» come pulsante principale la stessa voce in «Altro» sarebbe un doppione.
   if (o.status === 'prepared' && can('ts.issue') && flow.primary !== 'tsNumber') more.push(['tsissue', 'Documento emesso in TeamSystem', o.id]);
-  // F5b: con il carico confermato il dominio rifiuta «Lotto preso diverso» (si usa «Correggi la conferma»): voce solo sui pronti di prima.
-  if (o.status === 'prepared' && !o.prepared?.confirm && can('order.swapLot')) more.push(['swaplot', 'Lotto preso diverso', o.id]);
+  // Revisione 17/12 (difetto 3): dopo la conferma del foglio il lotto si cambia con «Correggi la conferma», tranne le righe «ha preso un altro lotto».
+  if (o.status === 'prepared' && can('order.swapLot') && (!sheetConfirmed(o.prepared) || o.prepared?.lines.some(l => l.altLot))) more.push(['swaplot', 'Lotto preso diverso', o.id]);
   if (shipments.length && can('order.docFix')) more.push(['docfix', 'Correggi documento', o.id]);
   if (shipments.length && can('order.fixShippedLot')) more.push(['fixlot', 'Lotto partito diverso', o.id]);
   // F5b: «Correggi le pedane» (order.palletsFix, solo amministrazione) sulle uscite e sul pronto con le pedane confermate.
