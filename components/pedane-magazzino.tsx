@@ -4,7 +4,7 @@
  * acceso: spento, Magazzino resta com'è oggi. Conta le pedane per stato e dice quanti Fogli pedana sono da stampare e
  * quante pedane sono da sistemare (le liste e i tasti li aggiungono P3 e P7). Ogni scritta viene da lib/pedane-parole.ts.
  */
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { palletsOn } from '../lib/pallets';
 import { PEDANE } from '../lib/pedane-parole';
 import { sheetQueue } from '../lib/pallets-sheets';
@@ -20,16 +20,20 @@ import type { State } from '../lib/domain';
  * blocchetto PEDANA NUOVA quasi finito il riquadro si apre da solo: negli altri giorni il catalogo di sempre resta in alto.
  */
 export default function PedaneMagazzino({ state, today, children, onAction, disabled }: { state: State; today: string; children?: ReactNode; onAction?: Parameters<typeof PedaneSistemare>[0]['onAction']; disabled?: boolean }) {
-  if (!palletsOn(state)) return null;
+  const on = palletsOn(state);
+  const issues = on ? palletIssues(state, today) : [];
+  const urgent = issues.some(i => i.kind === 'fermo' || i.kind === 'blocchetto');
+  // Aperto da chi lo apre (o da un FERMO): un salvataggio che toglie l'urgenza non lo richiude sotto le mani.
+  const [opened, setOpened] = useState(urgent);
+  useEffect(() => { if (urgent) setOpened(true); }, [urgent]);
+  if (!on) return null;
   const pallets = state.pallets ?? [];
   const by = (s: string) => pallets.filter(p => p.s === s).length;
   const toPrint = sheetQueue(state).codes.length;
-  const issues = palletIssues(state, today);
   const { toFix: fixList, mixed } = splitIssues(issues);
   const toFix = fixList.length;
-  const urgent = issues.some(i => i.kind === 'fermo' || i.kind === 'blocchetto');
   const facts: [string, number][] = [[PEDANE.inCell, by('c')], [PEDANE.noPlace, by('n')], [PEDANE.outgoing, by('k')]];
-  return <details className="panel pedane-dettagli" style={{ margin: '0 0 16px' }} open={urgent || undefined} data-testid="pedane-magazzino">
+  return <details className="panel pedane-dettagli" style={{ margin: '0 0 16px' }} open={opened} onToggle={e => setOpened(e.currentTarget.open)} data-testid="pedane-magazzino">
     <summary className="panel-head pedane-magazzino" style={{ cursor: 'pointer', listStyle: 'none', display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', minHeight: 48 }}>
       <h2 id="pedane-magazzino-title" style={{ margin: 0 }}>{PEDANE.palletsTitle}</h2>
       <span className="form-help" style={{ color: '#000', margin: 0 }}>{facts.map(([label, n]) => `${label} ${n}`).join(' · ')} · {PEDANE.sheetsToPrint(toPrint)} · {PEDANE.toFix}: {toFix} · {PEDANE.mixedToSplit}: {mixed.length}</span>
