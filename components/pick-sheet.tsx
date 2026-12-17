@@ -178,7 +178,7 @@ const CELL_CSS = `
 .pick-print .pick-r { display: block; }
 .pick-print .cell-load { display: flex; align-items: center; gap: 4mm; margin-top: 1mm; overflow: hidden; }
 .pick-print .cell-load-title { font-size: 20pt; font-weight: 700; line-height: 1.1; white-space: nowrap; }
-.pick-print .cell-load-code { flex: none; display: flex; flex-direction: column; align-items: center; font-size: 10pt; line-height: 1.1; }
+.pick-print .cell-load-code { flex: none; display: flex; align-items: center; gap: 2mm; font-size: 12pt; line-height: 1.1; }
 .pick-print .cell-load-note { font-size: 10.5pt; line-height: 1.2; min-width: 0; }
 .pick-print .cf-pallet.load { grid-template-columns: 24mm minmax(0, 1fr) auto 72mm; }
 .pick-print .cf-pallet.load .cf-pallet-rows { font-size: 11pt; white-space: nowrap; }
