@@ -11,7 +11,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { docReference, orderTsSig, unloadBlock, validateState, type Action, type LoadPallet, type State } from '../lib/domain.ts';
+import { autoUnloadOn, docReference, initialState, orderTsSig, unloadBlock, validateState, type Action, type LoadPallet, type State } from '../lib/domain.ts';
 import { movesFromAudit, recallLot } from '../lib/lot-recall.ts';
 import { tsMancanze } from '../lib/ts-mancanze.ts';
 import { loadRoute, setEnv, sqliteDb } from './helpers/d1.ts';
@@ -78,22 +78,59 @@ test('ritira il cliente: fattura accompagnatoria, scarico senza mezzo; pedane da
   check(s);
 });
 
-test('due ordini sullo stesso documento: tutti e due scaricati, pedane solo sul primo, il secondo condiviso', () => {
-  let s = base();
+test('documento con 1, 2 o 3 ordini: ogni ordine registra le sue pedane e le sue EPAL, una volta sola (revisione del reparto #78, difetto 5)', () => {
+  // Tabella entrata → uscita: [pedane/EPAL di ogni ordine] → load.pallets e epalOut di ogni uscita, saldo EPAL del cliente.
+  // Il caso con un ordine solo non cambia (era già così prima della correzione).
+  const casi: { n: number[]; shared: boolean[] }[] = [
+    { n: [2], shared: [false] },
+    { n: [1, 3], shared: [false, true] },
+    { n: [2, 1, 1], shared: [false, true, true] },
+  ];
+  const lots = ['261204', '261205', '261206'];
+  for (const caso of casi) {
+    let s = base(); const ids: string[] = [];
+    for (let i = 0; i < caso.n.length; i++) { s = newOrder(s, '8101', [[lots[i], 10 * caso.n[i]]]); ids.push(lastOrder(s)); }
+    for (let i = 0; i < ids.length; i++) {
+      const pallets = Array.from({ length: caso.n[i] }, () => pal(s, 'strati', [lots[i], 10]));
+      s = P(s, ids[i], { load: { pallets, vehicleId: vehicleId(s, M1), epalOut: caso.n[i] } });
+    }
+    s = send(s, ids);
+    s = ISSUE(s, ids[0], '813');
+    const docs = ids.map(id => order(s, id).documents.at(-1)!);
+    assert.deepEqual(ids.map(id => order(s, id).status), ids.map(() => 'dispatched'));
+    assert.deepEqual(docs.map(d => d.load?.pallets), caso.n, `pedane di ogni ordine (${caso.n.join('+')})`);
+    assert.deepEqual(docs.map(d => d.load?.epalOut), caso.n, 'EPAL di ogni ordine');
+    assert.deepEqual(docs.map(d => d.load?.vehicleId), ids.map(() => vehicleId(s, M1)));
+    assert.deepEqual(docs.map(d => d.doc?.shared === true), caso.shared);
+    const total = caso.n.reduce((a, b) => a + b, 0);
+    assert.equal(s.epal![customer(s, '8101').id].balance, total, 'saldo EPAL = somma, senza doppioni');
+    assert.equal(lastMoves(s).length, ids.length, 'un movimento per lotto');
+    // Ripetuto: niente di nuovo, nessun doppione.
+    const again = act(s, { type: 'ts.issue', entries: [{ orderIds: ids, number: '813', date: TODAY }], source: 'mano' });
+    assert.equal(again.epal![customer(again, '8101').id].balance, total, 'ts.issue ripetuto: saldo EPAL uguale');
+    assert.deepEqual(ids.map(id => order(again, id).documents.length), ids.map(id => order(s, id).documents.length));
+    // «Non parte più» per tutti gli ordini del documento: il saldo EPAL torna a 0, nessuna EPAL persa o tolta due volte.
+    let gone = s;
+    for (const id of ids) gone = act(gone, { type: 'order.notLeft', orderId: id, n: 1, mode: 'never', reason: 'Camion guasto (prova)', epalBack: true } as Action);
+    assert.equal(gone.epal![customer(gone, '8101').id].balance, 0, `non parte più nessuno (${caso.n.join('+')}): saldo EPAL a 0`);
+    check(gone);
+    check(s);
+  }
+});
+
+test('partenza a mano di un ordine su documento condiviso: pedane ed EPAL restano sul primo (come prima)', () => {
+  let s = act(base(), { type: 'carichi.update', settings: { autoUnload: false } });
   s = newOrder(s, '8101', [['261204', 20]]); const a = lastOrder(s);
   s = newOrder(s, '8101', [['261206', 10]]); const b = lastOrder(s);
   s = P(s, a, { load: { pallets: [pal(s, 'strati', ['261204', 20])], vehicleId: vehicleId(s, M1), epalOut: 1 } });
   s = P(s, b, { load: { pallets: [pal(s, 'strati', ['261206', 10])], vehicleId: vehicleId(s, M1), epalOut: 1 } });
   s = send(s, [a, b]);
   s = ISSUE(s, a, '813');
-  const first = order(s, a).documents.at(-1)!; const second = order(s, b).documents.at(-1)!;
-  assert.equal(order(s, a).status, 'dispatched'); assert.equal(order(s, b).status, 'dispatched');
-  assert.deepEqual(first.doc, { kind: 'DDT', number: '813', date: TODAY });
-  assert.deepEqual(second.doc, { kind: 'DDT', number: '813', date: TODAY, shared: true });
-  assert.equal(first.load?.pallets, 1); assert.equal(second.load, undefined, 'pedane solo sul primo');
-  assert.equal(lastMoves(s).length, 2);
-  assert.match(s.audit.at(-1)!.detail, /Stesso documento dell’ordine [0-9A-F]{8}: pedane, EPAL e mezzo sono registrati lì\./);
-  assert.equal(s.epal![customer(s, '8101').id].balance, 1, 'EPAL una volta sola');
+  s = act(s, { type: 'order.dispatch', orderId: a, load: { pallets: 2, epalOut: 2, vehicleId: vehicleId(s, M1) } } as Action);
+  assert.throws(() => act(s, { type: 'order.dispatch', orderId: b, load: { pallets: 1, epalOut: 1, vehicleId: vehicleId(s, M1) } } as Action), /pedane, EPAL e mezzo sono già lì/);
+  s = act(s, { type: 'order.dispatch', orderId: b } as Action);
+  assert.equal(order(s, b).documents.at(-1)!.load, undefined);
+  assert.equal(s.epal![customer(s, '8101').id].balance, 2);
   check(s);
 });
 
@@ -127,6 +164,7 @@ test('stesso requestId dall’API: nessun secondo scarico', async () => {
     assert.equal(res.status, 200, body.error); return body.state;
   };
   try {
+    await post({ type: 'carichi.update', settings: { autoUnload: true } }); // spento di base (revisione #78, difetto 6)
     let s = await post({ type: 'product.add', product: { code: 'PROVA-81', name: 'Cornetto PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
     s = await post({ type: 'lot.receive', lot: { productId: s.products[0].id, code: '261211', expiry: '2099-12-11', area: 'Cella PROVA', quantity: 40 } });
     s = await post({ type: 'order.create', order: { customer: 'Forno PROVA Verdi', delivery: 'ritira', lines: [{ productId: s.products[0].id, quantity: 20 }] } });
@@ -222,17 +260,27 @@ test('lotto scaduto fra il pronto e il numero: numero registrato, scarico no, mo
   check(s);
 });
 
-test('scarico a mano acceso in Configurazione: il numero si registra, lo scarico no', () => {
+test('scarico automatico spento in Configurazione: il numero si registra, lo scarico no; spento di base (revisione #78, difetto 6)', () => {
+  // Tabella entrata → uscita: impostazione assente (dati salvati prima) → spento; true → acceso; false o null → assente.
+  const vuoto = initialState();
+  assert.equal(vuoto.carichi?.autoUnload, undefined); assert.equal(autoUnloadOn(vuoto), false, 'si pubblica spento');
+  validateState({ ...vuoto, carichi: { bolseqEnabled: true } }); // dati salvati senza il campo: validi
+  assert.throws(() => validateState({ ...vuoto, carichi: { autoUnload: 'sì' } } as unknown as State), /impostazioni dei carichi/);
+  const on = act(vuoto, { type: 'carichi.update', settings: { autoUnload: true } });
+  assert.equal(on.carichi?.autoUnload, true); assert.equal(autoUnloadOn(on), true);
+  assert.equal(act(on, { type: 'carichi.update', settings: { autoUnload: null } }).carichi?.autoUnload, undefined);
+  assert.throws(() => act(vuoto, { type: 'carichi.update', settings: { manualUnload: true } } as unknown as Action), /Impostazione non valida/);
   const made = confirmedSent([['261204', 20]], s => [pal(s, 'strati', ['261204', 20])]);
   const { a } = made; let { s } = made;
-  s = act(s, { type: 'carichi.update', settings: { manualUnload: true } });
-  assert.equal(s.carichi?.manualUnload, true);
+  s = act(s, { type: 'carichi.update', settings: { autoUnload: false } });
+  assert.equal(s.carichi?.autoUnload, undefined);
   assert.match(s.audit.at(-1)!.detail, /scarico automatico al numero del documento no/);
   s = ISSUE(s, a, '818');
   assert.equal(order(s, a).status, 'prepared');
   assert.equal(unloadBlock(s, order(s, a), TODAY), 'Scarico automatico spento in Configurazione: registra la partenza a mano.');
-  s = act(s, { type: 'carichi.update', settings: { manualUnload: false } });
-  assert.equal(s.carichi?.manualUnload, undefined);
+  assert.doesNotMatch(s.audit.at(-1)!.detail, /Scarico non fatto/, 'spento: lo storico è quello di prima');
+  s = act(s, { type: 'carichi.update', settings: { autoUnload: true } });
+  assert.equal(s.carichi?.autoUnload, true);
   assert.match(s.audit.at(-1)!.detail, /scarico automatico al numero del documento sì/);
   check(s);
 });
@@ -314,7 +362,7 @@ const summary = (s: State) => ({
 
 test('prova a caso, seme 20261217, 360 casi: ts.issue non fallisce, scarica se e solo se unloadBlock non dice niente, come la partenza a mano', () => {
   const rand = rng(20261217); const pick = <T>(xs: readonly T[]) => xs[Math.floor(rand() * xs.length)];
-  let unloaded = 0; let blocked = 0;
+  let unloaded = 0; let blocked = 0; let sharedWithLoad = 0;
   for (let i = 0; i < 360; i++) {
     let s = base();
     const who = pick(['8101', '8101', '8103'] as const);
@@ -340,7 +388,7 @@ test('prova a caso, seme 20261217, 360 casi: ts.issue non fallisce, scarica se e
     s = send(s, ids, who === '8103' ? 'FA' : 'DDT');
     // Disturbi fra il passaggio e il numero.
     const noise = rand();
-    if (noise < 0.08) s = act(s, { type: 'carichi.update', settings: { manualUnload: true } });
+    if (noise < 0.08) s = act(s, { type: 'carichi.update', settings: { autoUnload: false } });
     else if (noise < 0.14) s = act(s, { type: 'vehicle.active', vehicleId: vehicleId(s, M1), active: false });
     else if (noise < 0.22) { const lot = s.lots.find(l => l.code === '261204')!; const free = lot.quantity - lot.blocked - s.orders.flatMap(o => o.lines).filter(l => l.lotId === lot.id).reduce((t, l) => t + l.quantity - l.shipped, 0); if (free > 0) s = act(s, { type: 'lot.block', lotId: lot.id, blocked: lot.blocked + 1 + Math.floor(rand() * free) }); }
     else if (noise < 0.3) { s = structuredClone(s); for (const id of ids) delete order(s, id).prepared!.confirm; }
@@ -359,16 +407,25 @@ test('prova a caso, seme 20261217, 360 casi: ts.issue non fallisce, scarica se e
     }
     check(after);
     // Confronto con il percorso di prima: numero con lo scarico a mano acceso, poi la partenza a mano con il carico confermato.
-    if (order(after, a).status !== 'prepared' && !before.carichi?.manualUnload) {
-      let manual = act(before, { type: 'carichi.update', settings: { manualUnload: true } });
+    if (order(after, a).status !== 'prepared' && !!before.carichi?.autoUnload) {
+      let manual = act(before, { type: 'carichi.update', settings: { autoUnload: false } });
       manual = ISSUE(manual, a, String(700 + i));
       for (const id of ids) {
         const o = order(manual, id); if (o.status !== 'prepared') continue;
         if (order(after, id).status === 'prepared') continue;
         const last = o.prepared!.loads?.at(-1);
         const shared = o.documents.length > 0 || ids.some(x => x !== id && order(manual, x).documents.some(d => d.doc?.number === String(700 + i)));
-        const load = last && !shared ? { pallets: last.pallets.length, epalOut: last.epalOut ?? 0, epalIn: 0, ...(last.vehicleId ? { vehicleId: last.vehicleId } : {}), ...(last.driver ? { driver: last.driver } : {}) } : undefined;
-        manual = act(manual, { type: 'order.dispatch', orderId: id, ...(load ? { load } : {}) } as Action);
+        const load = last ? { pallets: last.pallets.length, epalOut: last.epalOut ?? 0, epalIn: 0, ...(last.vehicleId ? { vehicleId: last.vehicleId } : {}), ...(last.driver ? { driver: last.driver } : {}) } : undefined;
+        if (!shared) { manual = act(manual, { type: 'order.dispatch', orderId: id, ...(load ? { load } : {}) } as Action); continue; }
+        // Difetto 5 della revisione #78: a mano il documento condiviso non prende pedane; lo scarico al numero sì, quelle
+        // confermate di quest'ordine. Il confronto aggiunge allo stato «a mano» proprio quelle, e il loro saldo EPAL.
+        manual = act(manual, { type: 'order.dispatch', orderId: id } as Action);
+        if (load) {
+          sharedWithLoad++;
+          manual = structuredClone(manual); const d = order(manual, id).documents.at(-1)!; d.load = order(after, id).documents.at(-1)!.load;
+          assert.deepEqual([d.load?.pallets, d.load?.epalOut, d.load?.vehicleId], [load.pallets, load.epalOut, load.vehicleId], `caso ${i}: pedane confermate dell'ordine condiviso`);
+          const c = o.customerId!; if (load.epalOut) { manual.epal = { ...manual.epal }; const e = manual.epal[c]; manual.epal[c] = e ? { ...e, balance: e.balance + load.epalOut } : { balance: load.epalOut, firstAt: TODAY, lastAt: TODAY }; }
+        }
       }
       const x = summary(after); const y = summary(manual);
       assert.deepEqual(x.lots, y.lots, `caso ${i}: giacenze come la partenza a mano`);
@@ -381,5 +438,6 @@ test('prova a caso, seme 20261217, 360 casi: ts.issue non fallisce, scarica se e
       assert.equal((again.audit.at(-1)!.moves ?? []).length, 0, `caso ${i}: ripetuto senza movimenti`);
     }
   }
-  assert.ok(unloaded > 150, `scaricati ${unloaded}`); assert.ok(blocked > 40, `fermati ${blocked}`);
+  assert.ok(unloaded > 150, `scaricati ${unloaded}`); assert.ok(blocked > 40, `fermati ${blocked}`); assert.ok(sharedWithLoad > 10, `condivisi con pedane ${sharedWithLoad}`);
+  console.log(`prova a caso F6: scaricati ${unloaded}, fermati ${blocked}, condivisi con le loro pedane ${sharedWithLoad}`);
 });
