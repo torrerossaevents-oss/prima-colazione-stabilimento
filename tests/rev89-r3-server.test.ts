@@ -4,7 +4,8 @@
  *   pallet.load, pallet.unload o pallet.move: 409 con lo stato nuovo.
  * - M9: a pedane spente il 409 non interroga workspace_audit; se la query del rebase fallisce resta il 409, mai un 500.
  * - M7: una lettura pura della pistola (pallet.read) non crea una versione nuova: la Linea non rilegge; i gesti sì.
- * - Basso: le attività recenti non mostrano le righe pallet.read.
+ * - Basso: a pedane accese le attività recenti non mostrano le righe pallet.read (a spente la query è quella di prima).
+ * - Correzione dopo il collaudo: le altre azioni sul pronto, le pedane, il giorno, il camion o il documento seguono #2-#4.
  * Ogni riga della tabella in revisione-89/gruppo-r3.md è un caso qui sotto (#n). Database sqlite in memoria. Solo dati PROVA.
  */
 import test from 'node:test';
@@ -122,6 +123,50 @@ test('#5 lot.receive (non legata al carico) con un pallet.load in mezzo: rebase 
   assert.equal((await prova(a.db, AZIONI['lot.receive'], 1)).esito, 'applicata');
 });
 
+// Correzione r3 (collaudo, difetto medio): le altre azioni dell'ufficio che cambiano il pronto, le pedane, il giorno o il camion
+// di un ordine, o il documento di un'uscita, seguono la proprietà (1) come #2-#4. Azioni con forma valida su un ordine che non
+// esiste: se il server le applica (rebase) il dominio risponde con un errore, che qui vale «applicata».
+const AZIONI_CARICO: Record<string, unknown> = {
+  'order.cancel': { type: 'order.cancel', orderId: ORDINE, reason: 'PROVA' },
+  'order.swapLot': { type: 'order.swapLot', orderId: ORDINE, fromLotId: 'a', toLotId: 'b' },
+  'order.keepLot': { type: 'order.keepLot', orderId: ORDINE },
+  'order.pallets': { type: 'order.pallets', orderId: ORDINE, pallets: null },
+  'order.reschedule': { type: 'order.reschedule', orderId: ORDINE },
+  'order.fixShippedLot': { type: 'order.fixShippedLot', orderId: ORDINE, n: 1 },
+  'order.docFix': { type: 'order.docFix', orderId: ORDINE, n: 1 },
+  'order.failedDelivery': { type: 'order.failedDelivery', orderId: ORDINE, n: 1 },
+  'load.plan': { type: 'load.plan', day: DAY },
+  'ts.send': { type: 'ts.send', groups: [] },
+  'ts.cancel': { type: 'ts.cancel', orderIds: [ORDINE] },
+};
+/** Azioni dell'ufficio che non toccano il carico: con un carico in mezzo passano come prima (difetto 15). */
+const AZIONI_LIBERE: Record<string, unknown> = {
+  'order.create': { type: 'order.create', customer: 'Cliente PROVA', lines: [] },
+  'order.price': { type: 'order.price', orderId: ORDINE },
+  'order.customerRef': { type: 'order.customerRef', orderId: ORDINE },
+  'order.waitAll': { type: 'order.waitAll', orderId: ORDINE },
+  'load.printed': { type: 'load.printed', plans: [], sheets: [] },
+  'ts.fixDone': { type: 'ts.fixDone', reason: '' },
+  'customer.add': { type: 'customer.add', customer: {} },
+};
+for (const [type, action] of Object.entries(AZIONI_CARICO)) {
+  test(`#4 (correzione) ${type} con un pallet.load in mezzo: 409; con solo letture e posti in mezzo: rebase`, async () => {
+    const a = await archivio(cella());
+    await inMezzo(a.t, 1, ['pallet.read', 'pallet.load']);
+    assert.equal((await prova(a.db, action, 1)).esito, 'conflitto');
+    const b = await archivio(cella());
+    await inMezzo(b.t, 1, ['pallet.read', 'pallet.place']);
+    assert.equal((await prova(b.db, action, 1)).esito, 'applicata');
+  });
+}
+for (const [type, action] of Object.entries(AZIONI_LIBERE)) {
+  test(`#5 (correzione) ${type} con un pallet.load in mezzo: rebase come prima`, async () => {
+    const a = await archivio(cella());
+    await inMezzo(a.t, 1, ['pallet.load', 'pallet.move']);
+    assert.equal((await prova(a.db, action, 1)).esito, 'applicata');
+  });
+}
+
 test('#6 azione pallet.* con versione vecchia: 409 come oggi', async () => {
   const a = await archivio(cella());
   await inMezzo(a.t, 1, ['pallet.place']);
@@ -162,7 +207,7 @@ test('indice (workspace_id, version): la query del rebase non scorre la tabella'
 /** Generatore a seme fisso (mulberry32). */
 function rng(seed: number) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let x = Math.imul(seed ^ seed >>> 15, 1 | seed); x = x + Math.imul(x ^ x >>> 7, 61 | x) ^ x; return ((x ^ x >>> 14) >>> 0) / 4294967296; }; }
 const IN_MEZZO = ['pallet.read', 'pallet.place', 'pallet.fix', 'pallet.confirm', 'pallet.undo', 'pallet.printed', 'pallet.load', 'pallet.unload', 'pallet.move', 'product.add', 'order.create'];
-const DAL_CARICO = new Set(['order.dispatch', 'order.prepare', 'order.unprepare', 'order.palletsFix', 'ts.issue', 'order.notLeft', 'lot.block']);
+const DAL_CARICO = new Set(['order.dispatch', 'order.prepare', 'order.unprepare', 'order.palletsFix', 'ts.issue', 'order.notLeft', 'lot.block', ...Object.keys(AZIONI_CARICO)]);
 const CELLA = new Set(['pallet.read', 'pallet.place', 'pallet.move', 'pallet.load', 'pallet.unload', 'pallet.fix', 'pallet.confirm', 'pallet.undo', 'pallet.printed']);
 
 /** Il modello (tabella dei casi): quando il rebase si applica. */
@@ -183,6 +228,24 @@ test('proprietà, seme 20261217, 300 casi: il rebase segue la tabella (mai su un
     const a = await archivio(cella(on));
     await inMezzo(a.t, 1, between);
     const action = type === 'pallet.read' ? { type, read: { at: `${DAY}T08:00:00.000Z`, code: P1, esito: 'ok' } } : AZIONI[type];
+    const got = await prova(a.db, action, 1);
+    const want = between.length ? atteso(type, between, on) : 'applicata';
+    assert.equal(got.esito, want, `caso ${i}: ${type} on=${on} in mezzo ${between.join(',')}`);
+    if (!on && between.length) assert.deepEqual(a.queries.filter(q => /version > \?/.test(q)), [], `caso ${i}: query a pedane spente`);
+  }
+});
+
+test('proprietà (correzione), seme 20261218, 300 casi su tutte le azioni dell\'ufficio provate: mai applicata con un carico non visto', async () => {
+  const r = rng(20261218);
+  const tutte: Record<string, unknown> = { ...AZIONI, ...AZIONI_CARICO, ...AZIONI_LIBERE };
+  const tipi = [...Object.keys(tutte), 'pallet.read'];
+  for (let i = 0; i < 300; i++) {
+    const on = r() > 0.15;
+    const type = tipi[Math.floor(r() * tipi.length)];
+    const between = Array.from({ length: Math.floor(r() * 6) }, () => IN_MEZZO[Math.floor(r() * IN_MEZZO.length)]);
+    const a = await archivio(cella(on));
+    await inMezzo(a.t, 1, between);
+    const action = type === 'pallet.read' ? { type, read: { at: `${DAY}T08:00:00.000Z`, code: P1, esito: 'ok' } } : tutte[type];
     const got = await prova(a.db, action, 1);
     const want = between.length ? atteso(type, between, on) : 'applicata';
     assert.equal(got.esito, want, `caso ${i}: ${type} on=${on} in mezzo ${between.join(',')}`);
@@ -260,6 +323,15 @@ test('#15 attività recenti senza righe pallet.read; i gesti restano', async () 
   assert.ok(ws.recentAudit.some(x => x.action === 'product.add'));
   const last = await prova(a.db, lettura(30), 2);
   assert.ok(last.res?.ok && last.res.recentAudit.every(x => x.action !== 'pallet.read'));
+});
+
+test('#16 (correzione) pedane spente: la query delle attività recenti è quella di prima (nessun filtro sulle letture)', async () => {
+  const a = await archivio(cella(false));
+  a.queries.length = 0;
+  const r = await prova(a.db, AZIONI['product.add'], 1);
+  assert.ok(r.res?.ok);
+  await readWorkspace(a.db);
+  assert.deepEqual(a.queries.filter(q => q.includes('pallet.read')), []);
 });
 
 test('#16 pedane spente: il salvataggio usa le stesse query di prima (UPDATE solo con la versione), versione +1', async () => {

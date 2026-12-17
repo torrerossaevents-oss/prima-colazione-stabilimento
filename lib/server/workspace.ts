@@ -173,7 +173,7 @@ export async function abandonRequest(db: D1Database, id: string): Promise<{ comm
 export async function readWorkspace(db: D1Database, options: { counts?: boolean } = {}) {
   const row = await readRow(db);
   const state = parsedOnce(db, row);
-  const recent = await auditPage(db, { limit: RECENT_AUDIT, legacy: state.audit, heads: true, noReads: true });
+  const recent = await auditPage(db, { limit: RECENT_AUDIT, legacy: state.audit, heads: true, noReads: palletsOn(state) });
   return { state: { ...state, audit: [] }, version: row?.version ?? 0, recentAudit: recent.items, ...(options.counts === false ? {} : { archive: await archiveCounts(db) }), stateBytes: bytes(row?.payload ?? ''), stateMaxBytes: MAX_STATE_BYTES };
 }
 
@@ -220,8 +220,16 @@ const CELL_ONLY = new Set<string>(PALLET_LAB_ACTIONS);
  * correzione delle pedane, documento con scarico automatico, «non è partito», blocco di un lotto che annulla i pronti).
  * Se in mezzo c'è un carico, uno scarico o uno spostamento della cella, non si applicano su uno stato che chi le ha
  * fatte non ha visto: 409 e la pagina si ricarica. Prova: tests/rev89-r3-server.test.ts (#2-#4 e la proprietà a 300 casi).
+ * Correzione r3 (collaudo): anche le altre azioni che cambiano il pronto, le pedane, il giorno o il camion di un ordine, o il
+ * documento di un'uscita (annulla ordine, lotto diverso, pedane scelte, sposta consegna, piano di carico, TeamSystem, correzioni
+ * dopo la partenza, merce tornata). Restano libere le azioni che non toccano il carico (ordine nuovo, prezzi, anagrafiche,
+ * entrate, stampa registrata): prove «#4 (correzione)», «#5 (correzione)» e la proprietà a seme 20261218.
  */
-const LOAD_DEPENDENT = new Set<string>(['order.dispatch', 'order.prepare', 'order.unprepare', 'order.palletsFix', 'ts.issue', 'order.notLeft', 'lot.block']);
+const LOAD_DEPENDENT = new Set<string>([
+  'order.dispatch', 'order.prepare', 'order.unprepare', 'order.palletsFix', 'ts.issue', 'order.notLeft', 'lot.block',
+  'order.cancel', 'order.swapLot', 'order.keepLot', 'order.pallets', 'order.reschedule', 'order.fixShippedLot', 'order.docFix',
+  'order.failedDelivery', 'load.plan', 'ts.send', 'ts.cancel',
+]);
 const LOAD_GESTURES = new Set<string>(['pallet.load', 'pallet.unload', 'pallet.move']);
 const REBASE_MAX = 200;
 /** Usa l'indice workspace_audit_version (migrazione 0004). */
@@ -348,7 +356,8 @@ export async function commit(db: D1Database, input: CommitInput): Promise<Commit
       return { ok: false, status: 409, error: 'Dati aggiornati da un altro dispositivo. Controlla le quantità e riprova.', ...(await readWorkspace(db, { counts: false })) };
     }
     if (results[1].meta.changes !== 1) throw new Error('Durable receipt was not committed');
-    const recent = await auditPage(db, { limit: RECENT_AUDIT, heads: true, noReads: true });
+    // Correzione r3: il filtro delle letture solo a pedane accese; a spento la query è quella di f585c06 (prova «#16 (correzione)»).
+    const recent = await auditPage(db, { limit: RECENT_AUDIT, heads: true, noReads: palletsOn(hot) });
     return { ok: true, state: hot, version, recentAudit: recent.items };
   }
   return { ok: false, status: 503, error: 'Archivio molto occupato: riprova fra poco con lo stesso identificativo.' };
