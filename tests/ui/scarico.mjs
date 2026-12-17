@@ -46,6 +46,7 @@ for (const [p, code, expiry, quantity] of [['00123', '261204', '2027-12-04', 200
 await post({ type: 'customer.add', customer: { code: '8101', name: 'Market PROVA Bianchi', delivery: 'noi', addresses: [{ address: 'Via di Prova 9 (prova)' }] } });
 await post({ type: 'customer.add', customer: { code: '8103', name: 'Forno PROVA Verdi', delivery: 'ritira', addresses: [] } });
 await post({ type: 'vehicle.add', vehicle: { name: 'Furgone PROVA 1', plate: 'AB123CD', slots: 8, atpClass: 'FRC', atpExpiry: '2027-03' } });
+await post({ type: 'carichi.update', settings: { autoUnload: true } }); // scarico al numero acceso: si pubblica spento (revisione #78, difetto 6)
 s = await stateOf();
 const lot = code => s.lots.find(l => l.code === code).id;
 const M1 = s.vehicles[0].id;
@@ -128,8 +129,8 @@ assert.equal((await order(B)).status, 'dispatched', 'B scaricato al numero');
 await closeTs();
 log('riepilogo prima del numero: cliente, lotti, pedane, «si scarica adesso: sì»; un solo POST; B scaricato');
 
-// 2. «In TeamSystem» con lo scarico a mano acceso: «no», con il motivo. Poi spento: «sì» con pedane e mezzo, un POST.
-await post({ type: 'carichi.update', settings: { manualUnload: true } });
+// 2. «In TeamSystem» con lo scarico automatico spento: «no», con il motivo. Poi acceso: «sì» con pedane e mezzo, un POST.
+await post({ type: 'carichi.update', settings: { autoUnload: false } });
 await openTs();
 await tsDialog().getByRole('tab', { name: /In TeamSystem/ }).click();
 const waitA = tsDialog().locator('article.ts-wait', { hasText: 'Market PROVA Bianchi' });
@@ -137,7 +138,7 @@ await waitA.getByRole('button', { name: 'Scrivi il numero a mano' }).click();
 await waitA.getByLabel('Numero di TeamSystem').fill('812');
 await waitA.getByText('Si scarica adesso: no. Perché: Scarico automatico spento in Configurazione: registra la partenza a mano.').waitFor();
 await closeTs();
-await post({ type: 'carichi.update', settings: { manualUnload: false } });
+await post({ type: 'carichi.update', settings: { autoUnload: true } });
 await openTs();
 await tsDialog().getByRole('tab', { name: /In TeamSystem/ }).click();
 await waitA.getByRole('button', { name: 'Scrivi il numero a mano' }).click();

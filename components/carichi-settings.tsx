@@ -130,6 +130,8 @@ export default function CarichiSettings({ state, today, canEdit, disabled, busy,
                 <p id="carichi-bolseq-help" className="form-help">Accendilo solo dopo che l’importazione in TeamSystem con «Test» = Sì è andata bene.</p>
                 <label className="check-label"><input type="checkbox" role="switch" checked={form.tsCustomerCode} onChange={e => set('tsCustomerCode', e.target.checked)} aria-describedby="carichi-tscode-help"/>Codici dei clienti uguali a TeamSystem (il file scrive il codice cliente)</label>
                 <p id="carichi-tscode-help" className="form-help">Vale anche per la scheda da copiare a mano: accendilo quando hai controllato che il codice di ogni cliente nel gestionale è lo stesso di TeamSystem, poi premi «Salva le impostazioni».</p>
+                <label className="check-label"><input type="checkbox" role="switch" checked={form.autoUnload} onChange={e => set('autoUnload', e.target.checked)} aria-describedby="carichi-autounload-help"/>Scarico automatico al numero del documento, in prova</label>
+                <p id="carichi-autounload-help" className="form-help">Acceso: quando l’amministrazione salva il numero del documento, il magazzino scende da solo per gli ordini con il carico confermato. Spento: la partenza si registra a mano, come prima.</p>
               </div>
             </div>
           </section>

@@ -35,7 +35,7 @@ import OrderDemand from './order-demand';
 import { orderDemand } from '../lib/order-demand';
 import LogoPreparationPanel from './logo-preparation-panel';
 import { buildTrialState, readTrialState, trialFileName, TRIAL_ACTOR, TRIAL_STORAGE_KEY } from '../lib/trial';
-import { knownAreas, openBroken, orderPalletsText, SHEET_REPRINT_TEXT, planMark, TS_FIXES_MAX, TS_FIXES_WARN, type OrderPallet } from '../lib/domain';
+import { confirmUndoPlan, confirmUndoText, knownAreas, openBroken, orderPalletsText, SHEET_REPRINT_TEXT, planMark, TS_FIXES_MAX, TS_FIXES_WARN, type OrderPallet } from '../lib/domain';
 import { newOrderNeed, orderPalletsInfo } from '../lib/pallet-config';
 import { OrderPallets, OrderPalletsDialog, orderPalletsBlock } from './order-pallets';
 import { TsDialog } from './ts-dialog';
@@ -1148,6 +1148,7 @@ export default function StabilimentoApp() {
     onUnclear={(note, row) => { void act({ type: 'order.unclear', orderId: selectedOrder.id, note, ...(row ? { row } : {}) }, `Da chiarire: ${selectedOrder.customer}`); }}
     onReprint={() => printPick('sheet', [selectedOrder.id])}/>}
  {modal.type === 'brokenscrap' && selectedOrder && (() => { const entry = modal.broken ? openBroken(selectedOrder).find(b => b.n === modal.broken!.n && b.lotId === modal.broken!.lotId) : undefined; const l = entry ? lotsById.get(entry.lotId) : undefined; return <BrokenScrapForm key={`${modal.broken?.n}-${modal.broken?.lotId}`} order={selectedOrder} entry={entry} lot={l} product={product(l?.productId ?? '')}/>; })()}
+ {modal.type === 'unprepare' && selectedOrder && confirmUndoText(confirmUndoPlan(state, selectedOrder, today), state.lots).map(t => <p key={t} className="notice amber">{t}</p>)}
  {modal.type === 'unprepare' && modal.mode === 'correzione' && <p>Il pronto si annulla e si riapre la conferma del carico con le righe di prima: cambia solo quello che è diverso e salva di nuovo. La conferma vecchia resta nello storico.</p>}
  {modal.type === 'unprepare' && <><p>La merce della pedana torna al suo posto in cella. L’ordine di <b>{selectedOrder?.customer}</b> torna da preparare; il foglio dell’uscita {selectedOrder ? exitOf(selectedOrder) : ''} resta valido.{selectedOrder && orderToProduceTotal(selectedOrder) > 0 ? ' L’ordine può ricevere merce nuova: se cambia, ristampa il foglio.' : ''}</p>{selectedOrder?.ts?.number && <p className="notice amber">Se il documento è già emesso in TeamSystem e la merce non parte, annullalo lì (non cancellarlo).</p>}<Field label="Motivo"><textarea key={modal.mode ?? 'annulla'} name="reason" required maxLength={300} defaultValue={modal.mode === 'correzione' ? 'Correzione della conferma del carico' : undefined}/></Field></>}
  {modal.type === 'dispatch' && selectedOrder && <DispatchForm key={selectedOrder.id} order={selectedOrder} state={state} today={today} product={product} lots={id => lotsById.get(id)} isAdmin={isAdmin} startCorrection={modal.mode === 'correzione'} onBlocked={setDispatchBlocked} onIssue={can('ts.issue') ? () => open('tsissue', selectedOrder.id) : undefined}/>}
