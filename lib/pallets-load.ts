@@ -639,7 +639,7 @@ function findSplit(classes: { rows: [string, number][]; n: number }[], exits: Ex
  * I cartoni di open non si cancellano mai qui: si tolgono quando le pedane partono o non ci sono più pedane in uscita.
  * Cambia solo le pedane, mai Lot.quantity. Restituisce i passi della ricerca. Prove: tests/rev89c-t1-casi.test.ts.
  */
-export function settleOrder(state: State, orderId: string, day: string, notes: string[], added?: { e: number; r: Map<string, number> }, skip?: CellPallet, prev?: Map<string, number>, twins?: Set<string>): number {
+export function settleOrder(state: State, orderId: string, day: string, notes: string[], added?: { e: number; r: Map<string, number> }, skip?: CellPallet, prev?: Map<string, number>, twins?: Set<string>, own?: CellPallet): number {
   const cfg = state.palletCfg;
   const exits: Exit[] = (cfg?.open ?? []).filter(x => x.o === orderId && x.e !== added?.e).map(x => ({ e: x.e, need: new Map(x.r) }));
   if (added) exits.push({ e: added.e, need: new Map(added.r) });
@@ -695,8 +695,10 @@ export function settleOrder(state: State, orderId: string, day: string, notes: s
       // Revisione 89e, pezzo P2 (seme 91039 sequenza 98): la regola a carta vale solo per l'uscita nuova. Per le uscite di
       // prima (Scarica, «È qui», «Non parte più») nessun cartone si toglie dalle pedane in cella di altri ordini: avviso
       // «riconta», come quando non resta nessuna pedana in uscita. Prove: tests/rev89e-p2-scarica.test.ts (P2-1…P2-4).
+      // Correzione 89e (collaudo, difetto 2, prova A1-10): per le uscite di prima la carta tocca solo la pedana dello stesso
+      // ordine appena tornata in cella da «da confermare» (own): era sul carico, i cartoni mancanti sono partiti da lei.
       if (x.e === added?.e) paperRule(state, orderId, left, orig, p => go(p, x.e), skip);
-      else if ([...left.values()].some(k => k > 0)) noPal.push(x.e);
+      else { if (own) paperRule(state, orderId, left, orig, p => go(p, x.e), skip, own); if ([...left.values()].some(k => k > 0)) noPal.push(x.e); }
     });
     if (noPal.length) notes.push(PEDANE.openNoPallet(noPal));
     for (const p of K) if (p.s === 'k') { delete p.q; notes.push(PEDANE.notLeftWith(p.c, what(exits.at(-1)!.e))); }
@@ -731,7 +733,7 @@ export function settleOrder(state: State, orderId: string, day: string, notes: s
       if (cut.size) noteChoice(state, orderId, day, [e], [...cut]);
       // Revisione 89e, pezzo P2: come sopra, la carta solo per l'uscita nuova (prova P2-10).
       if (e === added?.e) paperRule(state, orderId, left, orig, p => go(p, e), skip);
-      else if ([...left.values()].some(k => k > 0)) notes.push(PEDANE.openNoPallet([e]));
+      else { if (own) paperRule(state, orderId, left, orig, p => go(p, e), skip, own); if ([...left.values()].some(k => k > 0)) notes.push(PEDANE.openNoPallet([e])); }
       for (const p of stayed) if (p.s === 'k') { delete p.q; notes.push(PEDANE.notLeftWith(p.c, what(e))); }
       markTwins(state, orderId, groups, pend);
       noteSplitChoices(state, orderId, day, groups, exits.map(x => x.e));
@@ -809,14 +811,14 @@ function cutWithoutChoice(K: CellPallet[], T: Map<string, number>): CellPallet[]
  * prima le più vuote, poi per posto; una pedana rimasta senza cartoni è partita a carta (PAPER_GONE) con le righe con cui
  * è partita (richiamo del lotto, caso 32).
  */
-function paperRule(state: State, orderId: string, left: Map<string, number>, orig: Map<string, [string, number][]>, go: (p: CellPallet) => void, skip?: CellPallet) {
+function paperRule(state: State, orderId: string, left: Map<string, number>, orig: Map<string, [string, number][]>, go: (p: CellPallet) => void, skip?: CellPallet, only?: CellPallet) {
   for (const [lotId, s] of left) {
     let rest = s;
     if (rest <= 0) continue;
     // D1 (terzo giro): la parte stornata (sc) non parte mai a carta; prima le pedane senza merce stornata.
     const have = (p: CellPallet) => Math.max(0, (p.r.find(([id]) => id === lotId)?.[1] ?? 0) - stornoOf(p, lotId));
     // Revisione 89d, gruppo u1: la carta non tocca le candidate della rete del lotto (prova U11).
-    const list = (state.pallets ?? []).filter(p => p !== skip && (p.s === 'c' || p.s === 'n') && have(p) > 0 && !reteFermo(state, p))
+    const list = (state.pallets ?? []).filter(p => p !== skip && (only === undefined || p === only) && (p.s === 'c' || p.s === 'n') && have(p) > 0 && !reteFermo(state, p))
       .sort((a, b) => Number(a.st !== undefined) - Number(b.st !== undefined) || have(a) - have(b) || (a.l ?? '').localeCompare(b.l ?? '') || a.c.localeCompare(b.c));
     for (const p of list) {
       if (rest <= 0) break;
@@ -862,7 +864,7 @@ export function palletsDispatched(state: State, orderId: string, day: string, se
  * Se era partita «per codice» fra uscite partite insieme (eu), le pedane che partono al suo posto ereditano eu: la loro
  * uscita è incerta come la sua («Non parte più» non sceglie a caso). Prove: tests/rev89c-t1-chiusura.test.ts.
  */
-export function palletRecovered(state: State, p: CellPallet, was: Pick<CellPallet, 's' | 'o' | 'e' | 'q' | 'why' | 'eu'>, day: string): string[] {
+export function palletRecovered(state: State, p: CellPallet, was: Pick<CellPallet, 's' | 'o' | 'e' | 'q' | 'why' | 'eu'>, day: string, here = false): string[] {
   const notes: string[] = [];
   const o = was.o; const n = was.s === 'x' ? was.e : was.q;
   if (!o || n === undefined) return notes;
@@ -873,7 +875,10 @@ export function palletRecovered(state: State, p: CellPallet, was: Pick<CellPalle
     setOpen(state, o, n, S);
   }
   const before = new Set((state.pallets ?? []).filter(x => x.s === 'x' && x.o === o).map(x => x.c));
-  settleOrder(state, o, day, notes);
+  // Correzione 89e (prova A1-10): la pedana «da confermare» letta in cella con «È qui» (here: il magazziniere ce l'ha
+  // davanti) è dell'ordine: la carta delle uscite di prima può togliere da lei, mai dalle pedane di altri ordini (P2).
+  // Con «Scarica» (gesto dell'ufficio, senza lettura) resta «riconta» (prove P2-1, P2-10b, P2-11).
+  settleOrder(state, o, day, notes, undefined, undefined, undefined, undefined, here && was.s === 'k' ? p : undefined);
   // Chiusura 89c (seme 60601 sequenza 257): la sostituta di una pedana con eu eredita le uscite insieme.
   if (was.s === 'x' && was.eu?.length) for (const x of state.pallets ?? []) {
     if (x.s !== 'x' || x.o !== o || before.has(x.c) || x.e === undefined || !was.eu.includes(x.e)) continue;

@@ -119,7 +119,8 @@ export function applyPlace(state: State, action: PlaceAction, now: string): { de
   const notes: string[] = [];
   if (back) {
     delete pallet.o; delete pallet.e; delete pallet.eu; delete pallet.q; delete pallet.why; delete pallet.ok;
-    notes.push(PEDANE.backHere(pallet.c), ...palletRecovered(state, pallet, was, pallet.d));
+    // Correzione 89e (prova A1-10): «È qui» = il magazziniere ha la pedana davanti: la carta delle uscite di prima può togliere solo da lei.
+    notes.push(PEDANE.backHere(pallet.c), ...palletRecovered(state, pallet, was, pallet.d, true));
   }
   if (read) touchRead(state, { ...read, code: pallet.c });
   return { detail: CELLA.placedDetail(pallet.c, l, from) + (notes.length ? `. ${notes.join('. ')}` : ''), ...(read ? { read } : {}) };
