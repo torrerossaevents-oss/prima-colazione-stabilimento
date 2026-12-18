@@ -752,6 +752,9 @@ export function queueStore(disk: QueueDisk, tab: string, now: () => number = Dat
     },
     /** Prende (e toglie dalla memoria) le code delle schede ferme da oltre 1 minuto, in ordine di ora. */
     adopt(): QueueItem[] {
+      // Memoria piena (89d, U1): non si prende niente; quello che si prende senza poterlo riscrivere si perderebbe a una
+      // ricarica. Le code ferme restano nella memoria e si prendono quando questa scheda riesce di nuovo a scrivere.
+      if (full) return [];
       try {
         const found: QueueSnapshot[] = [];
         for (const k of otherKeys()) {
@@ -794,8 +797,16 @@ export function queueStore(disk: QueueDisk, tab: string, now: () => number = Dat
         found.sort((a, b) => (a.key === mine ? -1 : b.key === mine ? 1 : (a.snap.at ?? 0) - (b.snap.at ?? 0)));
         // Il pacchetto già partito della prima coda resta `batch`; quelli delle altre arrivano chiusi (sealBatch).
         const out: QueueSnapshot = { items: found.flatMap((f, i) => i ? sealBatch(f.snap) : f.snap.items), ...(found[0].snap.batch ? { batch: found[0].snap.batch } : {}) };
-        disk.setItem(mine, JSON.stringify({ ...out, at: now() }));
+        try { disk.setItem(mine, JSON.stringify({ ...out, at: now() })); } catch {
+          // Memoria piena (89d, U1): la mia coda resta com'è e torna nella pagina; le code delle altre schede restano
+          // nella memoria per un'altra volta (prenderle senza poterle riscrivere le perderebbe a una ricarica).
+          const own = found.find(f => f.key === mine);
+          if (!own) return;
+          full = true; written = true; writtenIds = new Set(own.snap.items.flatMap(it => it.qid ? [it.qid] : []));
+          return { items: own.snap.items, ...(own.snap.batch ? { batch: own.snap.batch } : {}) };
+        }
         for (const f of found) if (f.key !== mine) disk.removeItem(f.key);
+        written = true; writtenIds = new Set(out.items.flatMap(it => it.qid ? [it.qid] : []));
         return out;
       } catch { return; }
     },
