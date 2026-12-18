@@ -116,15 +116,20 @@ test('C1 riga 17: scheda duplicata (sessionStorage copiato) con l\'originale ape
   } finally { mock.timers.reset(); }
 });
 
-test('C1 riga 18: ricarica (pagehide) e scheda chiusa da oltre 1 minuto: stesso id (come prima)', () => {
+// Riga 18 cambiata dal quarto ricontrollo 89d (U2, tests/rev89d-u2-coda.test.ts): con il segno vecchio di un'altra pagina
+// (morta, o sospesa da oltre 1 minuto e copiata) l'id è nuovo; prima era lo stesso. La coda vecchia la prende load/adopt.
+test('C1 riga 18 (cambiata da 89d U2): ricarica (pagehide): stesso id; segno di un\'altra pagina, anche vecchio: id nuovo', () => {
   let now = T0; const disk = memoryStorage(); const s = session();
   const a = claimTab(s, disk, newId, () => now);
   a.release();
   assert.equal(claimTab(s, disk, newId, () => now).id, a.id, 'dopo pagehide');
   const b = claimTab(s, disk, newId, () => now); // senza pagehide (segno di un'altra pagina, fresco)
   assert.notEqual(b.id, a.id);
-  now += 61_000; // pagina morta da oltre 1 minuto senza pagehide
-  assert.equal(claimTab(s, disk, newId, () => now).id, b.id, 'segno vecchio: stesso id');
+  now += 61_000; // pagina morta (o sospesa) da oltre 1 minuto senza pagehide
+  const c = claimTab(s, disk, newId, () => now);
+  assert.notEqual(c.id, b.id, 'segno vecchio: id nuovo');
+  c.release();
+  assert.equal(claimTab(s, disk, newId, () => now).id, c.id, 'e la sua ricarica ritrova il suo');
 });
 
 test('C1 riga 19: pagina morta senza pagehide e ricaricata subito: id nuovo, la coda vecchia arriva dopo 60 s, una volta', async () => {

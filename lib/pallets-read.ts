@@ -230,6 +230,13 @@ export const CODA = {
   notSaved: (n: number) => n === 1 ? 'L’ultima lettura non è ancora salvata' : `Le ultime ${n} letture non sono ancora salvate`,
   /** Lettura leggera della versione senza risposta in 2 s (riga 14). */
   oldData: (s: number) => `Dati di ${s} s fa`,
+  /** Memoria dell'iPad piena: la coda non si riesce a scrivere (quarto ricontrollo 89d, U1). */
+  diskFull: 'Non riesco a salvare sull’iPad: tieni aperta questa pagina, non ricaricare',
+  /** Prima di chiedere la ricarica: letture che non sono nella memoria dell'iPad e si perderebbero (U1). */
+  lostOnReload: (n: number) => n === 1 ? 'Una lettura non è nella memoria dell’iPad: ricaricando si perde. Prima chiama l’ufficio' : `${n} letture non sono nella memoria dell’iPad: ricaricando si perdono. Prima chiama l’ufficio`,
+  /** 400, 413, 422 senza la risposta del gestionale per NOT_ACCEPTED_AFTER volte di fila (U3). */
+  notAccepted: 'Il gestionale non accetta questa lettura: chiama l’ufficio',
+  retry: 'Riprova',
 } as const;
 
 /**
@@ -247,7 +254,13 @@ export function queueLine(i: { ready: boolean; offline: boolean; waiting: number
  * Esito di un invio: ok; 409 con lo stato nuovo; rete persa (0) o errore del server (5xx); 401 accesso scaduto; rifiuto
  * vero (400, 403, 413, 422). `code` = codice del server (page-outdated: la pagina va ricaricata).
  */
-export type SendResult = { ok: true; state?: State } | { ok: false; status: number; state?: State; error?: string; code?: string };
+export type SendResult = { ok: true; state?: State } | { ok: false; status: number; state?: State; error?: string; code?: string; odd?: number };
+/**
+ * Risposte 400, 413, 422 senza la risposta del gestionale (`odd`, lib/cella-net.ts) di fila: dopo queste la scheda dice
+ * «Il gestionale non accetta questa lettura: chiama l'ufficio» al posto di «Rete assente». L'elemento resta in coda e si
+ * riprova (quarto ricontrollo 89d, U3; prova tests/rev89d-u2-coda.test.ts, U3).
+ */
+export const NOT_ACCEPTED_AFTER = 20;
 /** Rifiuti veri: l'elemento si toglie e la scheda dice perché. Ogni altro errore tiene l'elemento in coda. */
 const REFUSED = new Set([400, 403, 413, 422]);
 /** Al 5° 409 senza stato di fila la scheda dice «Non riesco a salvare: ricarica» (riga 4). */
@@ -288,12 +301,18 @@ export type QueueEvents = {
   onConflict?: (state: State | undefined) => void;
   onError?: (error: string) => void;
   /** halt: coda ferma finché non si ricarica (outdated) o non si accede di nuovo (login); stuck: 5 conflitti senza stato di fila. */
-  onChange?: (info: { waiting: number; offline: boolean; inFlight: boolean; halt?: Halt; stuck?: boolean }) => void;
+  onChange?: (info: { waiting: number; offline: boolean; inFlight: boolean; halt?: Halt; stuck?: boolean; notAccepted?: boolean }) => void;
   /**
    * Gli elementi di questa coda che un'altra scheda ha preso (la scheda era ferma da oltre 1 minuto; queueStore.takenIds):
    * si tolgono solo quelli, gli elementi fatti dopo restano (ricontrollo 89b, C1). undefined = niente preso.
    */
   taken?: () => ReadonlySet<string> | undefined;
+  /**
+   * Memoria dell'iPad piena (queueStore.saved): la copia che una ricarica ritroverebbe. undefined = la memoria ha tutta
+   * la coda. Con la copia la coda manda solo quello che una ricarica rimanderebbe uguale (stesso requestId, stesso
+   * contenuto), altrimenti aspetta: niente effetto doppio (collaudo u2, difetto 1; tests/rev89d-u2-coda.test.ts).
+   */
+  saved?: () => QueueSnapshot | undefined;
 };
 export type Halt = 'outdated' | 'login';
 
@@ -315,9 +334,13 @@ export class SaveQueue {
   private fails = 0;
   /** 409 senza stato di fila (attesa crescente, riga 4). */
   private conflicts = 0;
+  /** Risposte 400/413/422 senza la risposta del gestionale di fila (U3). */
+  private odd = 0;
   private halt: Halt | undefined;
   /** Pacchetto di letture in testa già partito: stesso numero di letture e stesso requestId finché non è salvato. */
   private batch: { id: string; count: number } | undefined;
+  /** Dopo un 409 il pacchetto riparte con un requestId nuovo (riga 5), non con quello ricavato dalle letture. */
+  private renew = false;
   private send: Sender;
   private newId: () => string;
   private events: QueueEvents;
@@ -332,8 +355,14 @@ export class SaveQueue {
   get inFlight() { return this.busy; }
   get halted() { return this.halt; }
   get stuck() { return this.conflicts >= STUCK_AFTER; }
+  get notAccepted() { return this.odd >= NOT_ACCEPTED_AFTER; }
 
-  push(item: QueueItem) { this.items.push(withQid(item)); this.changed(); this.schedule(this.batchMs); }
+  /** Un'azione prende il suo requestId subito: si scrive nella memoria insieme all'azione (collaudo u2, difetto 1). */
+  push(item: QueueItem) {
+    const it = withQid(item);
+    if (it.kind === 'action') it.requestId ??= this.newId();
+    this.items.push(it); this.changed(); this.schedule(this.batchMs);
+  }
   /** Riapertura della pagina: rimette in testa la coda salvata (stesso pacchetto, stessi requestId) e riparte subito. */
   restore(snap: QueueSnapshot) {
     if (!snap.items.length) return;
@@ -376,7 +405,7 @@ export class SaveQueue {
     // sono usciti senza un ok (presi da un'altra scheda, rifiuto vero). Collaudo t2 89c, difetto 1; prova:
     // tests/rev89c-t2-correzione.test.ts, righe 15-16.
     if (!this.items.length && !this.busy) this.offline = false;
-    this.events.onChange?.({ waiting: this.items.length, offline: this.offline, inFlight: this.busy, ...(this.halt ? { halt: this.halt } : {}), ...(this.stuck ? { stuck: true } : {}) });
+    this.events.onChange?.({ waiting: this.items.length, offline: this.offline, inFlight: this.busy, ...(this.halt ? { halt: this.halt } : {}), ...(this.stuck ? { stuck: true } : {}), ...(this.notAccepted ? { notAccepted: true } : {}) });
     this.events.onSave?.(this.snapshot());
   }
   private schedule(ms: number) {
@@ -384,15 +413,35 @@ export class SaveQueue {
     this.timer = setTimeout(() => { this.timer = undefined; void this.flush(); }, ms);
   }
 
+  /** Si può mandare: la memoria ha tutta la coda, oppure la copia lo rimanderebbe uguale, oppure non lo contiene. */
+  private durable(job: { action: PalletAction; count: number; id: string }): boolean {
+    const copy = this.events.saved?.();
+    if (!copy) return true;
+    const mine = new Set(this.items.slice(0, job.count).map(it => it.qid));
+    if (!copy.items.some(it => it.qid && mine.has(it.qid))) return true;
+    const again = headOf(copy);
+    return !!again && again.id === job.id && JSON.stringify(again.action) === JSON.stringify(job.action);
+  }
+
   /** Prossimo salvataggio: le letture in testa tutte insieme, oppure la prima azione da sola. */
   private next(): { action: PalletAction; count: number; id: string; item?: Extract<QueueItem, { kind: 'action' }> } | undefined {
     const first = this.items[0];
     if (!first) return;
     if (first.kind === 'action') return { action: first.action, count: 1, id: first.requestId ??= this.newId(), item: first };
-    const reads: PalletRead[] = [];
+    const reads: PalletRead[] = []; const qids: string[] = [];
     const max = this.batch?.count ?? PALLET_READS_MAX;
-    for (const it of this.items) { if (it.kind !== 'read' || reads.length >= max) break; reads.push(it.read); }
-    this.batch ??= { id: this.newId(), count: reads.length };
+    // Memoria piena: il pacchetto nuovo prende solo letture scritte nella copia (o solo letture fuori dalla copia), così
+    // una ricarica rifà lo stesso pacchetto con lo stesso numero (collaudo u2, difetto 1).
+    const copy = this.batch ? undefined : this.events.saved?.();
+    const inCopy = copy ? new Set(copy.items.flatMap(it => it.qid ? [it.qid] : [])) : undefined;
+    const headIn = inCopy?.has(first.qid ?? '');
+    for (const it of this.items) {
+      if (it.kind !== 'read' || reads.length >= max) break;
+      if (inCopy && inCopy.has(it.qid ?? '') !== headIn) break;
+      reads.push(it.read); qids.push(it.qid ?? '');
+    }
+    this.batch ??= { id: this.renew ? this.newId() : batchId(qids), count: reads.length };
+    this.renew = false;
     return { action: readsAction(reads), count: reads.length, id: this.batch.id };
   }
 
@@ -410,10 +459,17 @@ export class SaveQueue {
     const job = this.next();
     if (!job) return;
     this.busy = true; this.changed();
+    if (!this.durable(job)) {
+      // Memoria piena e quello che parte non è nella copia così com'è: una ricarica lo rimanderebbe con un altro requestId.
+      // Si aspetta che la memoria si liberi (o la ricarica): niente effetto doppio (collaudo u2, difetto 1).
+      this.busy = false; this.changed(); this.schedule(this.retryMs); return;
+    }
     let res: SendResult;
     try { res = await this.send(job.action, job.id); }
     catch { res = { ok: false, status: 0 }; }
     this.busy = false;
+    // Solo le risposte «strane» di fila contano (U3): qualsiasi altra risposta ricomincia da zero.
+    this.odd = !res.ok && res.status === 0 && res.odd ? this.odd + 1 : 0;
     if (res.ok) {
       this.items.splice(0, job.count); this.offline = false; this.fails = 0; this.conflicts = 0; this.batch = undefined;
       this.changed(); if (this.items.length) this.schedule(0);
@@ -435,15 +491,16 @@ export class SaveQueue {
     }
     if (res.status === 0 || res.status >= 500 || !REFUSED.has(res.status) && res.status !== 409) {
       // Rete persa, risposta incerta o errore non previsto (408, 429…): si tiene tutto e si riprova uguale (stesso
-      // requestId: il server non fa doppioni).
-      this.offline = true; this.fails++; this.changed();
+      // requestId: il server non fa doppioni). Dopo NOT_ACCEPTED_AFTER risposte 400/413/422 senza la risposta del
+      // gestionale di fila non è la rete: la scheda dice «Il gestionale non accetta questa lettura» (U3), e si riprova.
+      this.offline = !this.notAccepted; this.fails++; this.changed();
       this.schedule(Math.min(this.retryMs * this.fails, 10_000));
       return;
     }
     if (res.status === 409) {
       this.conflicts = 0;
       // Letture: si rimandano così come sono, con un requestId nuovo (la versione è cambiata, il server non le ha salvate).
-      if (!job.item) { this.batch = undefined; this.changed(); this.schedule(0); return; }
+      if (!job.item) { this.batch = undefined; this.renew = true; this.changed(); this.schedule(0); return; }
       // Pacchetto di letture preso da un'altra scheda (sealBatch): come sopra, stesso contenuto e requestId nuovo.
       if (job.item.action.type === 'pallet.read') { this.items[0] = { ...job.item, requestId: this.newId() }; this.changed(); this.schedule(0); return; }
       const recheck = job.item.recheck ?? (job.item.redo ? recheckFrom(job.item.redo) : undefined);
@@ -459,6 +516,29 @@ export class SaveQueue {
   }
 }
 
+/**
+ * Il numero di un pacchetto di letture si ricava dai qid delle sue letture: una ricarica che ritrova le stesse letture
+ * rifà lo stesso numero anche se la memoria piena non l'aveva scritto (collaudo u2, difetto 1). Dopo un 409 il pacchetto
+ * può ripartire con lo stesso numero: il gestionale scrive la ricevuta solo quando salva (lib/server/workspace.ts, commit).
+ */
+export function batchId(qids: string[]): string {
+  const text = qids.join('|');
+  let a = 0x811c9dc5, b = 0x9747b28c;
+  for (let i = 0; i < text.length; i++) { const c = text.charCodeAt(i); a = Math.imul(a ^ c, 0x01000193); b = Math.imul(b ^ c, 0x5bd1e995) ^ (b >>> 15); }
+  const hex = (x: number) => (x >>> 0).toString(16).padStart(8, '0');
+  return `pacchetto-${hex(a)}${hex(b)}-${qids.length}`;
+}
+/** Il primo invio che la coda farebbe ripartendo da questa copia (come restore + next). */
+function headOf(snap: QueueSnapshot): { id: string; action: PalletAction } | undefined {
+  const first = snap.items[0];
+  if (!first) return;
+  if (first.kind === 'action') return first.requestId ? { id: first.requestId, action: first.action } : undefined;
+  const max = snap.batch?.count ?? PALLET_READS_MAX;
+  const reads: PalletRead[] = []; const qids: string[] = [];
+  for (const it of snap.items) { if (it.kind !== 'read' || reads.length >= max) break; reads.push(it.read); qids.push(it.qid ?? ''); }
+  return { id: snap.batch?.id ?? batchId(qids), action: readsAction(reads) };
+}
+
 /** Il salvataggio di un gruppo di letture: sempre questa forma, così lo stesso pacchetto ha lo stesso contenuto. */
 function readsAction(reads: PalletRead[]): PalletAction {
   const read = reads[reads.length - 1];
@@ -470,9 +550,18 @@ function readsAction(reads: PalletRead[]): PalletAction {
  * riga doppia (proprietà 3; correzione r2, tests/rev89-r2-coda.test.ts).
  */
 function sealBatch(snap: QueueSnapshot): QueueItem[] {
-  const n = snap.batch?.count ?? 0;
+  if (!snap.batch) {
+    // Senza batch scritto (memoria piena, collaudo u2 difetto 1) il pacchetto che l'altra scheda può aver mandato è
+    // quello che una sua ricarica rifarebbe (headOf: stesse letture, numero ricavato dai qid): si chiude così, con quel
+    // numero. Se non era partito, parte una volta sola. Prova: tests/rev89d-u2-coda.test.ts, «l'altra scheda».
+    const run: QueueItem[] = [];
+    for (const it of snap.items) { if (it.kind !== 'read' || run.length >= PALLET_READS_MAX) break; run.push(it); }
+    const h = run.length && run.every(it => it.qid) ? headOf(snap) : undefined;
+    return h ? [{ kind: 'action', action: h.action, requestId: h.id }, ...snap.items.slice(run.length)] : snap.items;
+  }
+  const n = snap.batch.count;
   const head = snap.items.slice(0, n);
-  if (!snap.batch || !n || head.length < n || head.some(it => it.kind !== 'read')) return snap.items;
+  if (!n || head.length < n || head.some(it => it.kind !== 'read')) return snap.items;
   const reads = head.map(it => (it as Extract<QueueItem, { kind: 'read' }>).read);
   return [{ kind: 'action', action: readsAction(reads), requestId: snap.batch.id }, ...snap.items.slice(n)];
 }
@@ -620,44 +709,58 @@ function parseSnap(text: string | null): QueueSnapshot | undefined {
 /** Segno «questa scheda è aperta» nella memoria dell'iPad, per id di scheda (claimTab). */
 export const TAB_CLAIM_KEY = 'pedane-cella-scheda-viva:';
 const TAB_SESSION_KEY = 'pedane-cella-scheda';
+/** Nella sessione: la pagina con questo id non è riuscita a scrivere il segno (memoria piena). Si toglie con pagehide. */
+const TAB_UNSIGNED_KEY = 'pedane-cella-scheda-senza-segno';
 export type TabSession = { getItem(k: string): string | null; setItem(k: string, v: string): void };
 /**
  * L'id della scheda per la sua coda (queueStore). Resta uguale alla ricarica (sessionStorage), ma una scheda duplicata
  * copia anche sessionStorage: con lo stesso id le due pagine scrivevano sulla stessa chiave e dopo una ricarica una
  * lettura si perdeva (collaudo t2 89c, difetto 2). Ora la pagina aperta tiene un segno con il suo numero di pagina;
  * la pagina lo toglie con pagehide (ricarica, chiusura) e lo rinfresca ogni 20 s. Se all'apertura l'id della sessione ha
- * il segno di un'altra pagina, fresco (meno di 1 minuto), questa prende un id nuovo. Una pagina uccisa senza pagehide e
- * riaperta subito prende quindi un id nuovo: la sua coda vecchia si conta subito (others) e si prende dopo 1 minuto.
- * Prove: tests/rev89c-t2-correzione.test.ts, righe 17-19.
+ * il segno di un'altra pagina, fresco o vecchio (dal quarto ricontrollo 89d, U2: prima solo fresco), questa prende un id
+ * nuovo. Una pagina uccisa senza pagehide e riaperta prende quindi un id nuovo: la sua coda vecchia si conta subito
+ * (others) e si prende quando è ferma da 1 minuto.
+ * Prove: tests/rev89c-t2-correzione.test.ts, righe 17-19; tests/rev89d-u2-coda.test.ts, U2.
  */
 export function claimTab(session: TabSession | undefined, disk: QueueDisk, newId: () => string, now: () => number = Date.now) {
   const page = newId();
   const read = (id: string): { page?: unknown; at?: unknown } | undefined => {
     try { const x = JSON.parse(disk.getItem(TAB_CLAIM_KEY + id) ?? 'null'); return x && typeof x === 'object' ? x : undefined; } catch { return; }
   };
-  const live = (id: string) => { const c = read(id); return !!c && c.page !== page && typeof c.at === 'number' && now() - c.at < QUEUE_ORPHAN_MS; };
-  let id: string | null | undefined;
-  try { id = session?.getItem(TAB_SESSION_KEY); } catch { id = undefined; }
-  if (!id || live(id)) {
+  // Il segno di un'altra pagina, fresco o vecchio: id nuovo. Con il segno vecchio la pagina può essere sospesa da oltre
+  // 1 minuto (scheda duplicata di una scheda in sottofondo) e al risveglio riprende con il suo id: con lo stesso id le due
+  // pagine scriverebbero sulla stessa chiave (quarto ricontrollo 89d, U2). La coda vecchia la prende comunque load/adopt.
+  const other = (id: string) => { const c = read(id); return !!c && c.page !== page; };
+  let id: string | null | undefined; let unsigned = false;
+  try { id = session?.getItem(TAB_SESSION_KEY); unsigned = session?.getItem(TAB_UNSIGNED_KEY) === '1'; } catch { id = undefined; }
+  // Memoria piena (collaudo u2, difetto 2): la pagina con questo id non ha potuto scrivere il segno e non ha fatto pagehide.
+  // È ancora aperta (scheda duplicata) oppure è stata uccisa: id nuovo in tutti e due i casi; la coda vecchia la prende
+  // load/adopt quando è ferma da 1 minuto. Prova: tests/rev89d-u2-coda.test.ts, «difetto 2».
+  if (!id || other(id) || unsigned) {
     id = newId();
     try { session?.setItem(TAB_SESSION_KEY, id); } catch { /* sessionStorage vietata: id solo per questa pagina */ }
   }
   const tab = id;
-  const refresh = () => { try { disk.setItem(TAB_CLAIM_KEY + tab, JSON.stringify({ page, at: now() })); } catch { /* memoria piena o vietata */ } };
+  let signed: boolean | undefined;
+  const mark = (ok: boolean) => { if (ok === signed) return; signed = ok; try { session?.setItem(TAB_UNSIGNED_KEY, ok ? '' : '1'); } catch { /* sessione vietata */ } };
+  const refresh = () => { let ok = true; try { disk.setItem(TAB_CLAIM_KEY + tab, JSON.stringify({ page, at: now() })); } catch { ok = false; /* memoria piena o vietata */ } mark(ok); };
   refresh();
   return {
     id: tab,
     /** Ogni 20 s e al ritorno della pagina (pageshow). */
     refresh,
     /** pagehide: toglie il segno se è ancora il mio. */
-    release() { try { if (read(tab)?.page === page) disk.removeItem(TAB_CLAIM_KEY + tab); } catch { /* memoria vietata */ } },
+    release() { try { if (read(tab)?.page === page) disk.removeItem(TAB_CLAIM_KEY + tab); } catch { /* memoria vietata */ } mark(true); },
   };
 }
 
 /**
  * La coda di una scheda nella memoria dell'iPad (collaudo P4, difetto 1). `save` a ogni cambio (coda vuota = chiave tolta);
  * `load` alla riapertura: la coda della stessa scheda (ricarica) più quelle delle schede chiuse da oltre 1 minuto, in
- * ordine di ora. Memoria piena o vietata (Safari privato): nessun errore, la coda resta solo in memoria come prima.
+ * ordine di ora. Memoria vietata (Safari privato): nessun errore, la coda resta solo nella pagina come prima.
+ * Memoria piena (quarto ricontrollo 89d, U1): la chiave non si toglie mai; resta la copia vecchia, senza gli elementi già
+ * usciti dalla coda e con l'ora rinfrescata (scrivere meno non fa crescere la memoria). `full` lo dice alla pagina e
+ * `unsaved` conta quello che non è nella memoria (si perderebbe con una ricarica). Prova: tests/rev89d-u2-coda.test.ts, U1.
  * Revisione del reparto alla #89 (M1): una scheda chiusa e riaperta entro 60 s ha un id nuovo, quindi la coda vecchia non
  * si prende all'apertura. La pagina chiama `adopt` ogni 20 s (prende le code ferme da oltre 1 minuto) e `others` le conta
  * finché non sono prese (niente «Tutto mandato»). `taken` = un'altra scheda ha preso la mia coda mentre ero sospesa;
@@ -676,6 +779,8 @@ export function queueStore(disk: QueueDisk, tab: string, now: () => number = Dat
    * collaudo s2, riga 13: prima restavano solo nella memoria della pagina e una «Ricarica» le perdeva).
    */
   let pending = new Set<string>();
+  /** L'ultima scrittura della coda non è riuscita (memoria piena). */
+  let full = false;
   const otherKeys = () => { const keys: string[] = []; for (let i = 0; i < disk.length; i++) { const k = disk.key(i); if (k?.startsWith(QUEUE_KEY) && k !== mine) keys.push(k); } return keys; };
   /** La chiave è sparita: quello che avevo scritto l'ha preso un'altra scheda. */
   const noticeTake = () => {
@@ -685,9 +790,16 @@ export function queueStore(disk: QueueDisk, tab: string, now: () => number = Dat
   };
   return {
     key: mine,
+    /** L'ultima scrittura della coda non è riuscita: la memoria dell'iPad è piena (U1). */
+    get full() { return full; },
+    /** Elementi della coda che non sono nella memoria dell'iPad: una ricarica li perderebbe (U1). */
+    unsaved(snap: QueueSnapshot): number {
+      if (!full) return 0;
+      return snap.items.filter(it => !it.qid || !writtenIds.has(it.qid)).length;
+    },
     save(snap: QueueSnapshot) {
       try {
-        if (!snap.items.length) { written = false; writtenIds = new Set(); pending = new Set(); disk.removeItem(mine); return; }
+        if (!snap.items.length) { written = false; writtenIds = new Set(); pending = new Set(); full = false; disk.removeItem(mine); return; }
         noticeTake();
         // Quello che ha preso un'altra scheda non si riscrive (niente doppioni); le cose nuove sì, subito.
         const keep = pending.size ? snap.items.filter(it => !it.qid || !pending.has(it.qid)) : snap.items;
@@ -697,12 +809,32 @@ export function queueStore(disk: QueueDisk, tab: string, now: () => number = Dat
         disk.setItem(mine, JSON.stringify({ ...rest, items: keep, ...(batch && keep.length === snap.items.length ? { batch } : {}), at: now() }));
         written = disk.getItem(mine) !== null;
         writtenIds = new Set(written ? keep.flatMap(it => it.qid ? [it.qid] : []) : []);
+        full = false;
       } catch {
-        // Memoria piena o vietata: si continua senza. La chiave vecchia si toglie, altrimenti un'altra scheda potrebbe
-        // prenderla mentre questa manda ancora gli stessi elementi (effetto doppio; 89c, C1 riga 10).
-        written = false; writtenIds = new Set();
-        try { disk.removeItem(mine); } catch { /* memoria vietata */ }
+        // Memoria piena (U1): la chiave NON si toglie (una ricarica perderebbe le letture già scritte; 89c la toglieva).
+        // Si riscrive la copia vecchia senza gli elementi già usciti dalla coda e con l'ora di adesso: è più corta, quindi
+        // ci sta, e un'altra scheda non la prende mentre questa è aperta (niente effetto doppio). Se la scheda resta
+        // sospesa oltre 1 minuto e un'altra la prende, al risveglio takenIds toglie quegli elementi (stessi qid).
+        full = true;
+        try {
+          const old = written ? parseSnap(disk.getItem(mine)) : undefined;
+          if (!old) return;
+          const now_ = new Set(snap.items.flatMap(it => it.qid ? [it.qid] : []));
+          const items = old.items.filter(it => it.qid && now_.has(it.qid));
+          if (!items.length) { written = false; writtenIds = new Set(); disk.removeItem(mine); return; }
+          // Il pacchetto già partito resta solo se è ancora tutto in testa, uguale.
+          const head = old.batch ? old.items.slice(0, old.batch.count) : [];
+          // E solo se è lo stesso pacchetto di adesso: un pacchetto vecchio già finito (409) ripartirebbe con il suo numero.
+          const batch = old.batch && old.batch.id === snap.batch?.id && head.length === old.batch.count && head.every((it, i) => items[i] === it) ? { batch: old.batch } : {};
+          disk.setItem(mine, JSON.stringify({ items, ...batch, at: now() }));
+          writtenIds = new Set(items.flatMap(it => it.qid ? [it.qid] : []));
+        } catch { /* nemmeno la copia più corta: resta quella di prima, intera */ }
       }
+    },
+    /** Memoria piena: la copia che una ricarica ritroverebbe (vuota se non c'è); undefined = la memoria ha tutta la coda. */
+    saved(): QueueSnapshot | undefined {
+      if (!full) return;
+      try { return parseSnap(disk.getItem(mine)) ?? { items: [] }; } catch { return { items: [] }; }
     },
     /** Letture e azioni in attesa nelle code delle altre schede (aperte o chiuse). */
     others(): number {
@@ -710,6 +842,9 @@ export function queueStore(disk: QueueDisk, tab: string, now: () => number = Dat
     },
     /** Prende (e toglie dalla memoria) le code delle schede ferme da oltre 1 minuto, in ordine di ora. */
     adopt(): QueueItem[] {
+      // Memoria piena (89d, U1): non si prende niente; quello che si prende senza poterlo riscrivere si perderebbe a una
+      // ricarica. Le code ferme restano nella memoria e si prendono quando questa scheda riesce di nuovo a scrivere.
+      if (full) return [];
       try {
         const found: QueueSnapshot[] = [];
         for (const k of otherKeys()) {
@@ -752,10 +887,25 @@ export function queueStore(disk: QueueDisk, tab: string, now: () => number = Dat
         found.sort((a, b) => (a.key === mine ? -1 : b.key === mine ? 1 : (a.snap.at ?? 0) - (b.snap.at ?? 0)));
         // Il pacchetto già partito della prima coda resta `batch`; quelli delle altre arrivano chiusi (sealBatch).
         const out: QueueSnapshot = { items: found.flatMap((f, i) => i ? sealBatch(f.snap) : f.snap.items), ...(found[0].snap.batch ? { batch: found[0].snap.batch } : {}) };
-        disk.setItem(mine, JSON.stringify({ ...out, at: now() }));
+        try { disk.setItem(mine, JSON.stringify({ ...out, at: now() })); } catch {
+          // Memoria piena (89d, U1): la mia coda resta com'è e torna nella pagina; le code delle altre schede restano
+          // nella memoria per un'altra volta (prenderle senza poterle riscrivere le perderebbe a una ricarica).
+          const own = found.find(f => f.key === mine);
+          if (!own) return;
+          full = true; written = true; writtenIds = new Set(own.snap.items.flatMap(it => it.qid ? [it.qid] : []));
+          return { items: own.snap.items, ...(own.snap.batch ? { batch: own.snap.batch } : {}) };
+        }
         for (const f of found) if (f.key !== mine) disk.removeItem(f.key);
+        written = true; writtenIds = new Set(out.items.flatMap(it => it.qid ? [it.qid] : []));
         return out;
       } catch { return; }
     },
   };
+}
+
+/** L'avviso «memoria piena» della Cella (cella-memoria-piena). */
+export function showDiskFull(i: { diskFull: boolean; waiting: number; halt?: string; stuck?: boolean; notAccepted?: boolean }): boolean {
+  // Con la scheda ferma che chiede «Ricarica» l'avviso «non ricaricare» non compare: due ordini opposti (collaudo u2,
+  // difetto 3). Le letture che si perderebbero le dice la scheda ferma (cella-ferma-perse). Prova: rev89d-u2-coda, difetto 3.
+  return i.diskFull && i.waiting > 0 && !i.halt && !i.stuck;
 }
