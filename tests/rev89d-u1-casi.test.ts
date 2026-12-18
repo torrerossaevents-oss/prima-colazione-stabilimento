@@ -285,3 +285,22 @@ test('U22: taglio su pedana mista rimasta caricata → «Non parte più»: la pe
   g.s = act(g.s, { type: 'lot.block', lotId: g.L1, blocked: 0 }, AFTER);
   assert.equal(bip(g, 3), 3); shape(g);
 });
+
+// Correzione u1 (collaudo 89d, difetto 4, seme 515151 sequenze 63 e 20): una pedana che risulta partita (x) o «da
+// confermare» (k con q), letta in cella mentre un suo lotto ha merce bloccata, dà FERMO già alla prima lettura; il posto
+// letto dopo la rimette in cella come prima (e lì il FERMO resta).
+test('U23: pedana «partita» o «da confermare» con un lotto bloccato, letta in cella → FERMO 3 bip, il posto la rimette in cella', () => {
+  const { g, o } = casoU1();
+  assert.equal(get(g.s, 1).s, 'x');
+  assert.equal(bip(g, 1), 3);
+  cella(g, [P(1), 'LB01']);
+  assert.equal(get(g.s, 1).s, 'c');
+  assert.equal(bip(g, 1), 3);
+  // «Da confermare» con il lotto bloccato: FERMO anche lei.
+  g.s = { ...g.s, pallets: [...g.s.pallets!, { c: P(8), s: 'k', r: [[g.L1, 6]], o: o.id, q: 2, d: DAY, t: NOW, st: 2, sc: [[g.L1, 6]] } as CellPallet] };
+  assert.equal(bip(g, 8), 3);
+  // Senza merce bloccata nel lotto resta l'avviso di prima (2 bip).
+  g.s = act(g.s, { type: 'lot.block', lotId: g.L1, blocked: 0 }, AFTER);
+  g.s = { ...g.s, pallets: g.s.pallets!.map(p => p.c === P(2) ? { ...p, s: 'x', e: 2 } as CellPallet : p) };
+  assert.equal(bip(g, 2), 2);
+});

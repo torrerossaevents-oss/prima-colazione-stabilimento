@@ -108,10 +108,7 @@ export function nextStep(state: State, reads: PalletRead[], ctx: ReadCtx): Step 
     if (p.s === 'z') return refuse(2, CELLA.closed(p.c, p.why && /^P\d{10}$/.test(p.why) ? p.why : undefined));
     // A1, secondo giro: una pedana segnata partita letta in cella non è più un rifiuto. Scheda con l'avviso giallo, 2 bip,
     // gesto aperto: il posto letto dopo la rimette in cella (applyPlace → palletRecovered). Un gesto aperto prima si chiude.
-    if (p.s === 'x') {
-      const warn = PEDANE.goneHere(p.c, p.why === undefined ? p.e : undefined);
-      return { card: { ...palletCard(p), warn }, bip: 2, dopo: CELLA.readWhere, reads: [{ ...last, code: p.c }], read: withRead(last, scan, 2, { why: warn }), ...keep };
-    }
+    if (p.s === 'x') return backHere(state, p, PEDANE.goneHere(p.c, p.why === undefined ? p.e : undefined), last, scan, keep);
     // Gesto aperto su una pedana partita o «da confermare» (aperto solo per leggere il posto): un'altra pedana letta
     // chiude quel gesto e si legge da sola (collaudo s1, R6: prima il rifiuto nominava la pedana letta prima).
     const recovering = source && (source.pallet.s === 'x' || (source.pallet.s === 'k' && source.pallet.q !== undefined));
@@ -129,10 +126,7 @@ export function nextStep(state: State, reads: PalletRead[], ctx: ReadCtx): Step 
       return mergePlanned(step, last, scan, step.ask ? [{ ...last, code: p.c }] : [], order);
     }
     // A1, secondo giro: pedana «da confermare» (q) letta da sola: 2 bip, il posto dopo la rimette in cella.
-    if (p.s === 'k' && p.q !== undefined) {
-      const warn = PEDANE.maybeGone(p.q);
-      return { card: { ...palletCard(p), warn }, bip: 2, dopo: CELLA.readWhere, reads: [{ ...last, code: p.c }], read: withRead(last, scan, 2, { why: warn }), ...keep };
-    }
+    if (p.s === 'k' && p.q !== undefined) return backHere(state, p, PEDANE.maybeGone(p.q), last, scan, keep);
     const fermo = fermoAlone(state, p, last, scan, keep);
     if (fermo) return fermo;
     // Pedana letta da sola: la sua scheda subito. Lotto bloccato in parte (revisione PR #89, M4): avviso giallo, 2 bip.
@@ -160,6 +154,19 @@ export function nextStep(state: State, reads: PalletRead[], ctx: ReadCtx): Step 
   // Pedana → foglio PEDANA NUOVA: Sposta cartoni verso il foglio bianco (P5; nel carico guidato P6).
   const step = order ? plan.load(state, order, from.code, scan.code) : plan.move(state, from.code, scan.code);
   return mergePlanned(step, last, scan, reads, order);
+}
+
+/**
+ * Pedana segnata partita (x) o «da confermare» (k con q) letta da sola in cella: il gesto resta aperto per il posto, che la
+ * rimette in cella. Correzione u1 (collaudo 89d, difetto 4, prova U23 in tests/rev89d-u1-casi.test.ts): se un suo lotto ha
+ * merce bloccata (o la pedana è candidata della rete del lotto) potrebbe essere tornata con merce stornata: FERMO, 3 bip,
+ * con lo stesso testo; altrimenti l'avviso giallo, 2 bip, come prima.
+ */
+function backHere(state: State, p: CellPallet, warn: string, last: PalletRead, scan: Scan, keep: { order?: string }): Step {
+  const blocked = (id: string) => (state.lots.find(l => l.id === id)?.blocked ?? 0) > 0;
+  const fermo = p.r.some(([id, n]) => n > 0 && blocked(id)) || (state.palletCfg?.sv ?? []).some(x => blocked(x.l) && x.c.includes(p.c));
+  const card = fermo ? { ...palletCard(p), kind: 'fermo' as const, title: warn, why: warn } : { ...palletCard(p), warn };
+  return { card, bip: fermo ? 3 : 2, dopo: CELLA.readWhere, reads: [{ ...last, code: p.c }], read: withRead(last, scan, fermo ? 3 : 2, { why: warn }), ...keep };
 }
 
 /**

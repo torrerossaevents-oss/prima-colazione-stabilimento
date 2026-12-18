@@ -177,7 +177,10 @@ test('A1-3b-11: poi «Non parte più» dell’uscita 3 → nessun FERMO a caso, 
   assert.deepEqual(exitsOf(g), { '03': 'kq1', '04': 'kq1', '07': 'x2', '08': 'kq1' }); assert.deepEqual(openOf(g), ['1:54']);
   for (const n of [3, 4]) assert.equal(get(g.s, n).st, 3, `P${n}`);
   const bip = (n: number) => nextStep(g.s, [{ at: AFTER, code: P(n), esito: 'ok' } as PalletRead], { now: AFTER }).bip;
-  assert.notEqual(bip(8), 3); shape(g);
+  // Correzione u1 del collaudo 89d (difetto 4): 0008 è «da confermare» e il lotto ha merce bloccata. Se il magazziniere
+  // la legge in cella è qui, non sul camion, e può avere la merce tornata: FERMO già alla prima lettura (prima 2 bip,
+  // FERMO solo dopo il posto, come in A1-3b-12). Resta «da confermare» finché non si legge il posto (DECIDE TEO invariato).
+  assert.equal(bip(8), 3); assert.equal(get(g.s, 8).s, 'k'); shape(g);
 });
 test('A1-3b-12: poi 0003 letta in cella → FERMO su 0003, 0004 partita con l’uscita 1; 0008 «Scarica»; la carta prende 0008 (buona), non 0003 (stornata)', () => {
   const { g, o } = casoGemella();
