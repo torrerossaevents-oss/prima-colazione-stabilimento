@@ -22,6 +22,7 @@ import type { Card, Step } from './pallets-read.ts';
 import { PEDANE, shortCode } from './pedane-parole.ts';
 import { lotUnitsToCartons } from './pallets-units.ts';
 import { SEARCH_WHY } from './pallets-places.ts';
+import { palletRecovered } from './pallets-load.ts';
 
 const cartoni = (n: number) => `${n} ${n === 1 ? 'cartone' : 'cartoni'}`;
 /** Fine del segno «Non so» (caso 30): `why` = «N cartoni in più: lotto da controllare». */
@@ -533,8 +534,11 @@ export function applyOffice(state: State, action: OfficeAction, now: string): Do
     return { detail: SPOSTA.revived(p.c) + '.' };
   }
   if (p.s !== 'k') return { error: SPOSTA.notOutgoing(p.c) };
+  const was = { s: p.s, o: p.o, e: p.e, q: p.q, why: p.why };
   p.s = p.l ? 'c' : 'n'; delete p.o; p.d = day;
-  return { detail: SPOSTA.unloaded(p.c) + '.' };
+  // A1, secondo giro: una pedana «da confermare» scaricata è in cella: si rifà la regola dell'uscita sulle altre candidate.
+  const notes = was.q !== undefined ? (delete p.q, palletRecovered(state, p, was, day)) : [];
+  return { detail: [SPOSTA.unloaded(p.c), ...notes].join('. ') + '.' };
 }
 
 /** Foglio letto dalla cassetta a fine turno (caso 12): se la pedana ha ancora cartoni, qualcuno l'ha unita senza leggere. */

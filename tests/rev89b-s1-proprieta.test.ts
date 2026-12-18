@@ -1,0 +1,139 @@
+/**
+ * Revisione PR #89, secondo giro (gruppo s1): prova a proprietà a seme fisso 20261218, 300 sequenze, tutto da applyAction
+ * e nextStep come l'iPad e l'ufficio. Proprietà dette da chi usa il gestionale (gruppo-s1.md, «Proprietà»):
+ * 1. i cartoni sulle pedane partite con un'uscita non superano mai quelli del documento, lotto per lotto;
+ * 2. il conto del lotto torna, oppure c'è un avviso in Pedane da sistemare: mai una differenza in silenzio;
+ * 3. dopo che il magazziniere ha letto in cella (pedana + posto) ogni pedana che ha davvero, nessuna risulta partita o «da confermare»;
+ * 4. quando restano solo le pedane davvero partite, sono partite con l'uscita 1 (sequenze senza taglio);
+ * 5. una pedana tornata da «Non parte più» dà FERMO finché il lotto è bloccato;
+ * 6. una pedana di un lotto bloccato in parte, letta da sola: avviso giallo e 2 bip (salvo FERMO).
+ * Solo dati di prova.
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { activeOrder, applyAction, initialState, type State } from '../lib/domain.ts';
+import { nextStep } from '../lib/pallets-read.ts';
+import { palletIssues } from '../lib/pallets-issues.ts';
+import { lotBlock } from '../lib/pallets-move.ts';
+import { openByLot } from '../lib/pallets-load.ts';
+import { checkPalletShape, type CellPallet, type PalletRead } from '../lib/pallets.ts';
+
+function seeded(seed: number) { let x = seed >>> 0; return () => { x = (x * 1664525 + 1013904223) >>> 0; return x / 2 ** 32; }; }
+const NOW = '2026-12-15T09:00:00.000Z';
+const LATER = '2026-12-15T09:30:00.000Z';
+const AFTER = '2026-12-15T10:00:00.000Z';
+const DAY = '2026-12-15';
+let seq = 0;
+const act = (s: State, action: unknown, at = NOW): State => applyAction(s, action as never, { now: at, id: () => `id-${++seq}`, actor: 'Magazzino PROVA', legacyDispatch: true } as never);
+const P = (n: number) => `P26121500${String(n).padStart(2, '0')}`;
+const SIZES = [54, 54, 30, 24, 40, 18, 60];
+
+function read(s: State, codes: string[], at = AFTER): { s: State; bips: number[] } {
+  let reads: PalletRead[] = []; const bips: number[] = [];
+  for (const code of codes) {
+    const st = nextStep(s, [...reads, { at, code, esito: 'ok' } as PalletRead], { now: at });
+    reads = st.reads; bips.push(st.bip);
+    if (st.action) s = act(s, st.action, at); else if (st.read) s = act(s, { type: 'pallet.read', read: st.read }, at);
+  }
+  return { s, bips };
+}
+
+function check(s: State, sent: Map<string, number>, k: number, where: string) {
+  const ctx = `sequenza ${k}, ${where}`;
+  assert.equal(checkPalletShape(s), undefined, ctx);
+  for (const p of s.pallets ?? []) for (const [, n] of p.r) assert.ok(n >= 0, `${ctx}: cartoni negativi su ${p.c}`);
+  // 1.
+  const gone = new Map<string, number>();
+  for (const p of s.pallets ?? []) if (p.s === 'x' && p.e === 1) for (const [id, n] of p.r) gone.set(id, (gone.get(id) ?? 0) + n);
+  for (const [id, n] of gone) assert.ok(n <= (sent.get(id) ?? 0), `${ctx}: ${n} cartoni partiti sulle pedane, documento ${sent.get(id) ?? 0}`);
+  // 2.
+  const issues = palletIssues(s, DAY);
+  const open = openByLot(s);
+  for (const lot of s.lots) {
+    const on = (s.pallets ?? []).filter(p => p.s === 'c' || p.s === 'n' || p.s === 'k').reduce((t, p) => t + p.r.filter(([id]) => id === lot.id).reduce((a, [, n]) => a + n, 0), 0) - (open.get(lot.id) ?? 0);
+    if (on !== lot.quantity) assert.ok(issues.some(i => i.kind === 'conto' || i.kind === 'fermo'), `${ctx}: lotto ${lot.code} ${lot.quantity}, pedane ${on}, nessun avviso`);
+  }
+  // 5. e 6.
+  for (const p of (s.pallets ?? []).filter(x => x.s === 'c' && x.r.length)) {
+    const bip = read(s, [p.c]).bips[0];
+    const blockedLot = p.r.some(([id]) => (s.lots.find(l => l.id === id)?.blocked ?? 0) > 0);
+    if (p.st !== undefined && blockedLot) assert.equal(bip, 3, `${ctx}: ${p.c} stornata senza FERMO`);
+    else if (p.r.some(([id, n]) => n > 0 && lotBlock(s, id) === 'parziale') && !p.r.some(([id]) => lotBlock(s, id) === 'tutto')) assert.equal(bip, 2, `${ctx}: ${p.c} lotto in parte bloccato senza avviso`);
+  }
+}
+
+test('A1/D1/M4 a proprietà: seme 20261218, 300 sequenze da applyAction', () => {
+  const rnd = seeded(20261218); const int = (a: number, b: number) => a + Math.floor(rnd() * (b - a + 1));
+  let ambigue = 0, recuperate = 0, stornate = 0;
+  for (let k = 0; k < 300; k++) {
+    seq = 0;
+    let s = initialState();
+    s = act(s, { type: 'product.add', product: { code: 'X-PROVA', name: 'Cornetto PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
+    s = act(s, { type: 'customer.add', customer: { code: 'R1', name: 'Rossi PROVA', addresses: [{ address: 'Via PROVA 1, Verona' }] } });
+    s = act(s, { type: 'vehicle.add', vehicle: { name: 'Furgone PROVA 1', plate: 'PROVA01', slots: 18, atpClass: 'FRC', atpExpiry: '2099-12' } });
+    const n = int(1, 6);
+    const pallets: CellPallet[] = [];
+    for (let i = 0; i < n; i++) {
+      const r: [string, number][] = rnd() < 0.25 ? [['L1', SIZES[int(0, 6)]], ['L2', SIZES[int(0, 6)]]] : [[rnd() < 0.7 ? 'L1' : 'L2', SIZES[int(0, 6)]]];
+      pallets.push({ c: P(10 + i), s: 'k', r, d: DAY, t: NOW, l: `LA${10 + i}` });
+    }
+    const sum = (id: string) => pallets.reduce((t, p) => t + p.r.filter(([x]) => x === id).reduce((a, [, c]) => a + c, 0), 0);
+    const ids: Record<string, string> = {};
+    for (const [name, code] of [['L1', '261201'], ['L2', '261202']]) {
+      const q = sum(name);
+      if (!q) continue;
+      s = act(s, { type: 'lot.receive', lot: { productId: s.products[0].id, code, expiry: '2027-12-01', area: 'Cella PROVA', quantity: q } });
+      ids[name] = s.lots.at(-1)!.id;
+    }
+    for (const p of pallets) p.r = p.r.map(([id, c]) => [ids[id], c]);
+    const c = s.customers![0] as { id: string; addresses: { id: string }[] };
+    s = act(s, { type: 'order.create', order: { customerId: c.id, delivery: 'noi', deliveryAddressId: c.addresses[0].id, lines: Object.values(ids).map(lotId => ({ lotId, quantity: s.lots.find(l => l.id === lotId)!.quantity })) } });
+    const o = s.orders.at(-1)!;
+    s = act(s, { type: 'order.prepare', orderId: o.id });
+    s = act(s, { type: 'pallet.config', on: true });
+    s = { ...s, pallets: pallets.map(p => ({ ...p, o: o.id })) };
+    // La verità: quali pedane salgono davvero (almeno una); 30% con un taglio (qualche cartone in più o in meno).
+    const truth = pallets.filter(() => rnd() < 0.5); if (!truth.length) truth.push(pallets[0]);
+    const sent = new Map<string, number>();
+    for (const p of truth) for (const [id, n2] of p.r) sent.set(id, (sent.get(id) ?? 0) + n2);
+    const cut = rnd() < 0.3;
+    if (cut) { const id = [...sent.keys()][0]; const max = s.lots.find(l => l.id === id)!.quantity; sent.set(id, Math.min(max, Math.max(1, sent.get(id)! + int(-10, 10)))); }
+    s = act(s, { type: 'order.dispatch', orderId: o.id, documentRef: `DDT PROVA ${k}`, quantities: [...sent].map(([lotId, quantity]) => ({ lotId, quantity })), load: { pallets: truth.length, epalOut: 0, vehicleId: s.vehicles![0].id }, note: 'PROVA' }, LATER);
+    if ((s.pallets ?? []).some(p => p.q !== undefined)) ambigue++;
+    check(s, sent, k, 'dopo la partenza');
+    const stay = pallets.filter(p => !truth.includes(p));
+    const twist = rnd();
+    if (twist < 0.1 && stay.length) {
+      // Pronto annullato (ordine pronto di nuovo, poi annullato): tutte le pedane in uscita tornano in cella.
+      s = act(s, { type: 'order.prepare', orderId: o.id }, AFTER);
+      s = act(s, { type: 'order.unprepare', orderId: o.id, reason: 'PROVA' }, AFTER);
+      check(s, sent, k, 'dopo il pronto annullato');
+      continue;
+    }
+    // Il magazziniere legge in cella pedana + posto, solo per le pedane davvero rimaste.
+    for (const p of stay) {
+      const now = (s.pallets ?? []).find(x => x.c === p.c)!;
+      if (now.s === 'c') continue;
+      const r = read(s, [p.c, `LB${p.c.slice(-2)}`]); s = r.s;
+      if (now.s === 'x' || now.q !== undefined) recuperate++;
+      check(s, sent, k, `dopo la lettura di ${p.c}`);
+    }
+    // 3.
+    for (const p of stay) { const x = s.pallets!.find(y => y.c === p.c)!; assert.ok(x.s !== 'x' && x.q === undefined, `sequenza ${k}: ${p.c} rimasta in cella risulta ${x.s}${x.q ? ' da confermare' : ''}`); }
+    // 4.
+    if (!cut) for (const p of truth) { const x = s.pallets!.find(y => y.c === p.c)!; assert.equal(x.s, 'x', `sequenza ${k}: ${p.c} partita davvero risulta ${x.s}`); assert.equal(x.e, 1); }
+    if (twist > 0.8) {
+      // «Non parte più» dell'uscita 1, poi a volte sblocco del lotto.
+      if (activeOrder(s.orders.find(x => x.id === o.id)!)) s = act(s, { type: 'order.cancel', orderId: o.id, reason: 'PROVA' }, AFTER);
+      s = act(s, { type: 'order.notLeft', orderId: o.id, n: 1, mode: 'never', reason: 'Cliente chiuso PROVA' }, AFTER);
+      if ((s.pallets ?? []).some(p => p.st !== undefined)) stornate++;
+      check(s, sent, k, 'dopo «Non parte più»');
+      if (rnd() < 0.5) { for (const id of Object.values(ids)) s = act(s, { type: 'lot.block', lotId: id, blocked: 0 }, AFTER); check(s, sent, k, 'dopo lo sblocco'); }
+    } else if (twist > 0.6) {
+      const id = Object.values(ids)[0]; const q = s.lots.find(l => l.id === id)!.quantity;
+      if (q > 1) { s = act(s, { type: 'lot.block', lotId: id, blocked: int(1, q - 1) }, AFTER); check(s, sent, k, 'dopo il blocco in parte'); }
+    }
+  }
+  // La prova deve passare davvero dai rami nuovi.
+  assert.ok(ambigue > 10 && recuperate > 10 && stornate > 5, `ambigue ${ambigue}, recuperate ${recuperate}, stornate ${stornate}`);
+});

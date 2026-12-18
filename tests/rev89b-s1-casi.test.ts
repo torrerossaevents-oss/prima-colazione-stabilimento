@@ -328,3 +328,24 @@ test('Forma: q, st e open sbagliati sono rifiutati da checkPalletShape', () => {
   assert.match(checkPalletShape({ pallets: [{ c: P(3), s: 'c', r: [], st: -1 }] } as never) ?? '', /0003/);
   assert.ok(checkPalletShape({ palletCfg: { on: true, seq: 0, blank: 0, open: [{ o: 1 }] }, pallets: [] } as never));
 });
+
+test('A1 porta pallet.unload: come 6, «Scarica» di 0004 → come il caso 8 (0003 x e1, 0005 senza q)', () => {
+  const { g } = caso6();
+  g.s = act(g.s, { type: 'pallet.unload', code: P(4) }, AFTER);
+  assert.equal(get(g.s, 4).s, 'c'); assert.equal(get(g.s, 4).q, undefined);
+  assert.equal(get(g.s, 3).s, 'x'); assert.equal(get(g.s, 3).e, 1);
+  assert.equal(get(g.s, 5).q, undefined); assert.equal(g.s.palletCfg!.open, undefined);
+  assert.deepEqual(recount(g), []); shape(g);
+});
+
+test('Basso Annulla: il giorno della pedana resta quello del server, mai quello mandato dall’iPad', () => {
+  const g = giornata();
+  g.s = { ...g.s, pallets: [...g.s.pallets!, { c: P(3), s: 'c', r: [[g.L1, 54]], l: 'LA01', d: '2026-12-14' } as CellPallet] };
+  const prev = structuredClone(g.s.pallets!.filter(p => p.c === P(3) || p.c === P(91)));
+  g.s = act(g.s, { type: 'pallet.move', from: P(3), to: P(91), n: 10, lot: g.L1 }, AFTER);
+  const cur = structuredClone(g.s.pallets!.filter(p => p.c === P(3) || p.c === P(91)));
+  const fake = prev.map(p => ({ ...p, d: '2026-01-01' }));
+  g.s = act(g.s, { type: 'pallet.undo', at: AFTER, prev: fake, cur }, AFTER);
+  assert.deepEqual(get(g.s, 3).r, [[g.L1, 54]]);
+  assert.equal(get(g.s, 3).d, DAY);
+});
