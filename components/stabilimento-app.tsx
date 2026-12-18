@@ -250,6 +250,8 @@ export default function StabilimentoApp() {
     const [view, setView] = useState<View>('overview');
     // Riquadro delle pedane a spento: solo con #pedane alla fine dell'indirizzo (correzione finale revisione 89, M8).
     const [askPallets, setAskPallets] = useState(false);
+    /** #cella nell'indirizzo: si conta ogni richiesta, l'effetto dopo la lettura dello stato decide (solo a pedane accese). */
+    const [cellaAsk, setCellaAsk] = useState(0);
     /** P11: la rilettura dei 15 s si salta su Magazzino dal vivo (lì lo stato si rilegge solo quando cambia la versione). */
     const viewRef = useRef<View>('overview'); viewRef.current = view;
     const [mobile, setMobile] = useState(false);
@@ -458,10 +460,12 @@ export default function StabilimentoApp() {
         // Requests another live tab is still sending are shown only after the grace period.
         const recover = () => { if (sending.current || retry.current) return; const saved = listPending({ foreignOnly: true })[0]; if (saved) { retry.current = saved; setPendingInfo(saved); setSaveStatus({ kind: 'uncertain' }); void checkPending(saved); } };
         recover(); const later = setTimeout(recover, SENDING_GRACE_MS + 1_000);
-        // Cella leggera (17/12/2026): il vecchio indirizzo #cella porta subito alla pagina /cella, senza leggere lo stato qui.
-        if (location.hash === '#cella') { location.replace('/cella'); return () => clearTimeout(later); }
-        reload(); const listener = () => { const id = location.hash.slice(1); if (id === 'cella') { location.replace('/cella'); return; } if (id === PALLET_SWITCH_HASH) { setAskPallets(true); setView('settings'); return; } if (id in viewNames)
+        // Cella leggera (17/12/2026): #cella porta a /cella solo a pedane accese, dopo la lettura dello stato (effetto sotto).
+        // A spento l'indirizzo resta e la pagina è quella di sempre, come f585c06 (ricontrollo 89b, s3).
+        reload(); const listener = () => { const id = location.hash.slice(1); if (id === 'cella') { setCellaAsk(n => n + 1); return; } if (id === PALLET_SWITCH_HASH) { setAskPallets(true); setView('settings'); return; } if (id in viewNames)
         setView(id as View); }; listener(); window.addEventListener('hashchange', listener); const connection = () => setOnline(navigator.onLine); connection(); window.addEventListener('online', connection); window.addEventListener('offline', connection); return () => { clearTimeout(later); window.removeEventListener('hashchange', listener); window.removeEventListener('online', connection); window.removeEventListener('offline', connection); }; }, []);
+    // #cella → /cella solo a stato letto e pedane accese (ricontrollo 89b, s3); a spento niente, come f585c06.
+    useEffect(() => { if (loaded && palletsOn(state) && location.hash === '#cella') location.replace('/cella'); }, [loaded, palletsOn(state), cellaAsk]); // eslint-disable-line react-hooks/exhaustive-deps
     useEffect(() => { if (!modal)
         return; const before = document.activeElement as HTMLElement | null; const el = dialog.current; const focusable = () => Array.from(el?.querySelectorAll<HTMLElement>('button:not([disabled]),input:not([disabled]),select,textarea,a[href]') || []); (el?.querySelector<HTMLElement>('[data-autofocus]') ?? focusable().find(x => x.tagName === 'INPUT') ?? focusable()[0])?.focus(); const key = (e: KeyboardEvent) => { if (e.key !== 'Tab')
         return; const list = focusable(); if (!list.length)
