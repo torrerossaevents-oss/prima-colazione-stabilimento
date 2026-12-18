@@ -16,7 +16,8 @@
     "check": "tsc --noEmit",
     "setup": "node scripts/local-setup.mjs",
     "test:bridge": "node --test bridge/tests/*.test.mjs",
-    "bridge:simulate": "node bridge/simulate.mjs"
+    "bridge:simulate": "node bridge/simulate.mjs",
+    "sim:ultima-etichetta": "node --experimental-strip-types --no-warnings scripts/sim-ultima-etichetta.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.7.0",
