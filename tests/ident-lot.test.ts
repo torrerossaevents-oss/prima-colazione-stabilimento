@@ -80,7 +80,7 @@ test('continua il lotto: niente oltre 7 giorni; lotto e scadenza non si mescolan
   assert.equal(activeSession(s)!.continuedFrom, undefined);
 });
 
-test('nello stesso giorno, per lo stesso prodotto, un solo lotto', () => {
+test('nello stesso giorno, per lo stesso prodotto, un solo lotto proposto', () => {
   let s = close(start(base(), '2026-11-20'), '2026-11-20');
   s = close(start(s, '2026-11-23', { continueLot: true }), '2026-11-23', 10);
   assert.equal(todayLotFor(s, s.products[0].id, '2026-11-23')?.lotCode, '261120');
@@ -89,7 +89,9 @@ test('nello stesso giorno, per lo stesso prodotto, un solo lotto', () => {
   assert.equal(activeSession(s)!.lotCode, '261120');
   assert.equal(activeSession(s)!.expiry, '2027-11-20');
   s = close(s, '2026-11-23', 13);
-  assert.throws(() => start(s, '2026-11-23', { lotCode: '261123' }, 14), /ha già il lotto 261120/);
+  // Lotto scritto a mano diverso (Teo, 18/12/2026, da confermare: MANUAL_LOT_OVER_TODAY): ammesso e segnato; prova completa in lotto-a-mano.test.ts.
+  const typed = start(s, '2026-11-23', { lotCode: '261123' }, 14);
+  assert.deepEqual([activeSession(typed)!.lotCode, activeSession(typed)!.manualLot], ['261123', { proposed: '261120' }]);
   assert.throws(() => start(s, '2026-11-23', { expiry: '2027-11-23' }, 14), /ha già il lotto 261120/);
 });
 
@@ -100,11 +102,13 @@ test('lotto scritto a mano di un altro giorno: la scadenza parte dalla data del 
   assert.equal(activeSession(explicit)!.expiry, '2027-12-31', 'una scadenza scritta a mano vale sopra il calcolo');
 });
 
-test('stesso lotto con scadenza diversa rifiutato anche senza carico a magazzino', () => {
+test('stesso lotto: si usa la sua scadenza, anche senza carico a magazzino; un’altra scadenza scritta è rifiutata', () => {
   let s = act(base(), { type: 'settings.update', settings: { autoLoad: false } }, at('2026-11-02'));
   s = close(start(s, '2026-11-26', { lotCode: '261126', expiry: '2027-12-31' }), '2026-11-26');
   assert.equal(s.lots.length, 0, 'carico spento: nessun lotto in magazzino');
-  assert.throws(() => start(s, '2026-11-27', { lotCode: '261126' }), /esiste già con scadenza 2027-12-31/);
+  // Teo, 18/12/2026: il lotto scritto che esiste già tiene la sua scadenza (prima: rifiuto).
+  assert.equal(activeSession(start(s, '2026-11-27', { lotCode: '261126' }))!.expiry, '2027-12-31');
+  assert.throws(() => start(s, '2026-11-27', { lotCode: '261126', expiry: '2027-11-26' }), /esiste già con scadenza 2027-12-31/);
 });
 
 test('un avvio sbagliato chiuso con 0 cartoni non fissa il lotto del giorno', () => {

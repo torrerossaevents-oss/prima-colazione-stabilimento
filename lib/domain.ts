@@ -400,7 +400,7 @@ export type DeviceClose = {eventId:string;deviceId:string;counterStart:number;co
 /** cartons = cartoni letti; scrapCartons = scarti dichiarati alla chiusura. La quantità buona non viene caricata a magazzino. */
 /** Cambio dell'IDENT. durante la lavorazione (decisione di Teo del 28/11/2026). */
 export type IdentChange = {at:string;from:string;to:string};
-export type Session = { id:string; productId:string; productCode:string; productName:string; unitsPerBox:number; unit?:string; line?:string; day:string; operator:string; lotCode:string; expiry:string; status:'active'|'closed'; cartons:number; startedAt:string; closedAt?:string; source:'manual'|'device'; stockLoaded:boolean; autoLoad?:boolean; loadedLotId?:string; loadedQuantity?:number; piecesPerCarton?:number; pieceWeightG?:number; ident?:string; identChanges?:IdentChange[]; label?:SessionLabel; continuedFrom?:{day:string;sessionId:string}; corrections?:SessionCorrection[]; scrapCartons?:number; closeNote?:string; closedBy?:'manual'|'device'|'manual-override'; device?:DeviceClose };
+export type Session = { id:string; productId:string; productCode:string; productName:string; unitsPerBox:number; unit?:string; line?:string; day:string; operator:string; lotCode:string; expiry:string; status:'active'|'closed'; cartons:number; startedAt:string; closedAt?:string; source:'manual'|'device'; stockLoaded:boolean; autoLoad?:boolean; loadedLotId?:string; loadedQuantity?:number; piecesPerCarton?:number; pieceWeightG?:number; ident?:string; identChanges?:IdentChange[]; label?:SessionLabel; continuedFrom?:{day:string;sessionId:string}; manualLot?:{proposed:string}; corrections?:SessionCorrection[]; scrapCartons?:number; closeNote?:string; closedBy?:'manual'|'device'|'manual-override'; device?:DeviceClose };
 /** Rettifica dei cartoni di una lavorazione (solo amministrazione): causale e responsabile obbligatori. */
 export type SessionCorrection = {id:string;at:string;delta:number;before:number;after:number;reason:string;responsible:string;actor?:string;stockDelta:number};
 /** Variazione esplicita del fisico di un lotto, registrata nell'evento che la causa. */
@@ -797,20 +797,82 @@ function identText(value:unknown):string{
 }
 export type LotChoice={day:string;lotCode:string;expiry:string;sessionId:string};
 const latestOf=(rows:Session[]):Session|undefined=>rows.reduce<Session|undefined>((a,s)=>!a||s.startedAt>=a.startedAt?s:a,undefined);
-/** Lotto già usato oggi per questo prodotto: nello stesso giorno un prodotto ha un solo lotto. */
+/** Lavorazioni che fanno da proposta (lotto di oggi, «Continua»). Una lavorazione chiusa con 0 cartoni non ha prodotto
+ * niente, così un avvio sbagliato si corregge; un lotto scritto a mano è un'eccezione di chi l'ha scritto e non passa
+ * ai turni dopo (collaudo e simulazione della PR #91, 18/12/2026): chi non tocca niente riceve sempre il lotto del giorno. */
+const proposes=(x:Session)=>!(x.status==='closed'&&x.cartons===0)&&!x.manualLot;
+/** Lotto già usato oggi per questo prodotto: nello stesso giorno si propone un solo lotto. */
 export function todayLotFor(state:State,productId:string,today:string):LotChoice|undefined{
- // Una lavorazione chiusa con 0 cartoni non ha prodotto niente: non fissa il lotto, così un avvio sbagliato si corregge.
- const s=latestOf(state.sessions.filter(x=>x.productId===productId&&x.day===today&&!(x.status==='closed'&&x.cartons===0)));
+ const s=latestOf(state.sessions.filter(x=>x.productId===productId&&x.day===today&&proposes(x)));
  return s&&{day:s.day,lotCode:s.lotCode,expiry:s.expiry,sessionId:s.id};
 }
 /** Lotto dell'ultimo giorno in cui il prodotto è stato fatto, prima di oggi ed entro LOT_CONTINUE_DAYS giorni. */
 export function previousLotFor(state:State,productId:string,today:string):LotChoice|undefined{
  const from=addDays(today,-LOT_CONTINUE_DAYS);
- const rows=state.sessions.filter(x=>x.productId===productId&&x.day<today&&x.day>=from&&!(x.status==='closed'&&x.cartons===0));
+ const rows=state.sessions.filter(x=>x.productId===productId&&x.day<today&&x.day>=from&&proposes(x));
  if(!rows.length)return undefined;
  const day=rows.reduce((last,x)=>x.day>last?x.day:last,rows[0].day);
  const s=latestOf(rows.filter(x=>x.day===day))!;
  return s&&{day:s.day,lotCode:s.lotCode,expiry:s.expiry,sessionId:s.id};
+}
+/** Lotto scritto a mano (Teo, 18/12/2026): al massimo 365 giorni fa, così un errore sull'anno o sul mese non passa. */
+export const MANUAL_LOT_MAX_DAYS=365;
+/** Il lotto scritto a mano vale anche se oggi l'articolo ha già un lotto (proposta del 18/12/2026, da confermare da Teo):
+ * con false si torna a «un solo lotto per articolo e giorno» anche per il lotto scritto. */
+export const MANUAL_LOT_OVER_TODAY=true;
+/** Un lotto scritto NUOVO più vecchio di questi giorni ha la data a parole sul pulsante di avvio («… 261123 · 23 novembre»):
+ * una cifra sbagliata (261123 invece di 261223) è spesso una data vera di un mese prima (simulazione della PR #91).
+ * Niente secondo tocco: sulla Linea niente pulsanti, conferme o domande in più (Teo, 17/12/2026). */
+export const MANUAL_LOT_WARN_DAYS=7;
+/** ageDays: quanti giorni fa è la data del lotto (0 = oggi). */
+export type ManualLot={lotCode:string;day:string;expiry:string;existing:boolean;ageDays:number};
+/** Lotto FERMO per l'articolo: qualche cartone con quel codice è bloccato (richiamo, blocco, reso in quarantena). */
+export function lotHeld(state:State,productId:string,code:string):boolean{return state.lots.some(l=>l.productId===productId&&l.code===code&&l.blocked>0);}
+export const lotHeldText=(code:string)=>`Il lotto ${code} di questo articolo è FERMO (merce bloccata o reso): non si può usare per una produzione nuova. Scrivi un altro lotto o chiedi all’ufficio.`;
+const itDay=(day:string)=>day.split('-').reverse().join('/');
+/** Scadenza di un lotto già esistente per l'articolo: prima la lavorazione più recente con quel lotto, poi il magazzino. */
+export function existingLotExpiry(state:State,productId:string,code:string):string|undefined{
+ const s=latestOf(state.sessions.filter(x=>x.productId===productId&&x.lotCode===code));
+ if(s)return s.expiry;
+ const lots=state.lots.filter(l=>l.productId===productId&&l.code===code);
+ return (lots.find(l=>!l.returnRef)??lots[0])?.expiry;
+}
+const MONTH_NAMES=['gennaio','febbraio','marzo','aprile','maggio','giugno','luglio','agosto','settembre','ottobre','novembre','dicembre'];
+/** Data a parole: «23 novembre», con l'anno solo se non è quello di oggi («23 dicembre 2025»). */
+export function wordDay(day:string,today:string):string{return `${Number(day.slice(8,10))} ${MONTH_NAMES[Number(day.slice(5,7))-1]}${day.slice(0,4)!==today.slice(0,4)?` ${day.slice(0,4)}`:''}`;}
+/** Testo del pulsante di avvio con un lotto scritto a mano: per un lotto nuovo con più di MANUAL_LOT_WARN_DAYS giorni
+ * aggiunge la data a parole, così un mese sbagliato si vede senza passi in più. Un lotto già esistente e valido no. */
+export function manualLotStartText(m:ManualLot,today:string):string{return `Avvia produzione con il lotto ${m.lotCode}${!m.existing&&m.ageDays>MANUAL_LOT_WARN_DAYS?` · ${wordDay(m.day,today)}`:''}`;}
+/** Lotto e scadenza che la finestra d'avvio dell'ufficio mostra prima dell'avvio: gli stessi che userà il server
+ * (lotto già usato oggi, lotto continuato, lotto scritto con manualLotCheck, altrimenti il lotto di oggi). */
+export function officeStartLot(state:State,productId:string,typed:string,continuing:boolean,today:string):{lotCode:string;expiry:string;manual:boolean;existing:boolean}{
+ const todays=todayLotFor(state,productId,today);
+ if(todays)return {lotCode:todays.lotCode,expiry:todays.expiry,manual:false,existing:true};
+ const prev=continuing?previousLotFor(state,productId,today):undefined;
+ if(prev)return {lotCode:prev.lotCode,expiry:prev.expiry,manual:false,existing:true};
+ const months=state.products.find(p=>p.id===productId)?.shelfLifeMonths??DEFAULT_SHELF_LIFE_MONTHS;
+ const c=typed.trim();const day=productionLotDay(c);
+ if(!day)return {lotCode:productionLot(today),expiry:productionExpiry(today,months),manual:false,existing:false};
+ const check=c===productionLot(today)?undefined:manualLotCheck(state,productId,c,today);
+ if(check&&!('error' in check))return {lotCode:c,expiry:check.expiry,manual:true,existing:check.existing};
+ return {lotCode:c,expiry:productionExpiry(day,months),manual:true,existing:false};
+}
+/** Lotto che l'avvio propone senza tocchi: quello già usato oggi, altrimenti quello di oggi («Continua» è una scelta a parte). */
+export function proposedLot(state:State,productId:string,today:string):string{return todayLotFor(state,productId,today)?.lotCode??productionLot(today);}
+/** Controllo del lotto scritto a mano, lo stesso sull'iPad e nel server: data vera AAMMGG, non futura, entro
+ * MANUAL_LOT_MAX_DAYS giorni; scadenza = quella del lotto già esistente, altrimenti data del lotto + mesi dell'articolo
+ * (oppure la scadenza scritta dall'ufficio); mai passata. Un errore è il testo da mostrare. */
+export function manualLotCheck(state:State,productId:string,code:string,today:string,writtenExpiry?:string):ManualLot|{error:string}{
+ const c=code.trim();const day=productionLotDay(c);
+ if(!day)return {error:`${PRODUCTION_LOT_FORMAT}.`};
+ if(day>today)return {error:`Il lotto ${c} è una data futura (${itDay(day)}): il lotto non può essere dopo oggi.`};
+ if(day<addDays(today,-MANUAL_LOT_MAX_DAYS))return {error:`Il lotto ${c} è del ${itDay(day)}, più di ${MANUAL_LOT_MAX_DAYS} giorni fa: scrivi un lotto più recente.`};
+ if(lotHeld(state,productId,c))return {error:lotHeldText(c)};
+ const known=existingLotExpiry(state,productId,c);
+ const months=state.products.find(p=>p.id===productId)?.shelfLifeMonths??DEFAULT_SHELF_LIFE_MONTHS;
+ const expiry=writtenExpiry??known??productionExpiry(day,months);
+ if(expiry<today)return {error:writtenExpiry!==undefined?'La scadenza della produzione non può essere passata.':known!==undefined?`Il lotto ${c} di questo articolo è scaduto il ${itDay(expiry)}: scrivi un altro lotto.`:`Con il lotto ${c} la scadenza sarebbe il ${itDay(expiry)}, già passata: scrivi un lotto più recente.`};
+ return {lotCode:c,day,expiry,existing:known!==undefined,ageDays:Math.round((Date.parse(today)-Date.parse(day))/86400000)};
 }
 /** Codice articolo confrontato senza spazi e maiuscole/minuscole. */
 const codeKey=(code:string)=>code.trim().toUpperCase();
@@ -3759,14 +3821,23 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const manualLot=action.lotCode===undefined||action.lotCode===''?undefined:text(action.lotCode,'Codice lotto',80);
   if(manualLot!==undefined&&!productionLotDay(manualLot))fail(`${PRODUCTION_LOT_FORMAT}.`);
   const manualExpiry=action.expiry===undefined||action.expiry===''?undefined:date(action.expiry,'Scadenza');
-  // Nello stesso giorno, per lo stesso prodotto, un solo lotto (Teo, 28/11/2026).
+  // Nello stesso giorno, per lo stesso prodotto, un solo lotto proposto (Teo, 28/11/2026).
   const todays=todayLotFor(state,p.id,today);
   const previous=action.continueLot===true&&!todays?previousLotFor(state,p.id,today)??fail(`Nessuna produzione di ${p.code} negli ultimi ${LOT_CONTINUE_DAYS} giorni: non c’è un lotto da continuare.`):undefined;
-  let lotCode:string,expiry:string,continuedFrom:Session['continuedFrom'];
-  if(todays){
-   if((manualLot!==undefined&&manualLot!==todays.lotCode)||(previous&&previous.lotCode!==todays.lotCode)||(manualExpiry!==undefined&&manualExpiry!==todays.expiry))fail(`Oggi ${p.code} ha già il lotto ${todays.lotCode} con scadenza ${todays.expiry}: nello stesso giorno un prodotto ha un solo lotto.`);
+  // Lotto scritto a mano diverso da quello proposto (Teo, 18/12/2026): controllato da manualLotCheck, vale anche se oggi
+  // l'articolo ha già un lotto (MANUAL_LOT_OVER_TODAY) e resta segnato nella lavorazione e nel registro. Mai insieme a «Continua».
+  const proposed=todays?.lotCode??productionLot(today);
+  const typed=manualLot!==undefined&&manualLot!==proposed&&action.continueLot!==true&&(!todays||MANUAL_LOT_OVER_TODAY)?manualLot:undefined;
+  let lotCode:string,expiry:string,continuedFrom:Session['continuedFrom'],manualMark:Session['manualLot'];
+  if(typed!==undefined){
+   const check=manualLotCheck(state,p.id,typed,today,manualExpiry);
+   if('error' in check)fail(check.error);
+   ({lotCode,expiry}=check as ManualLot);manualMark={proposed};
+  }else if(todays){
+   if((manualLot!==undefined&&manualLot!==todays.lotCode)||(previous&&previous.lotCode!==todays.lotCode)||(manualExpiry!==undefined&&manualExpiry!==todays.expiry))fail(`Oggi ${p.code} ha già il lotto ${todays.lotCode} con scadenza ${todays.expiry}: senza scriverne un altro si usa questo, con la sua scadenza («Continua» e una scadenza diversa non valgono). Per un lotto diverso scrivilo come lotto a mano.`);
    lotCode=todays.lotCode;expiry=todays.expiry;
   }else if(previous){
+   if(lotHeld(state,p.id,previous.lotCode))fail(lotHeldText(previous.lotCode));
    if((manualLot!==undefined&&manualLot!==previous.lotCode)||(manualExpiry!==undefined&&manualExpiry!==previous.expiry))fail('Continuando un lotto, lotto e scadenza sono quelli del lotto continuato.');
    lotCode=previous.lotCode;expiry=previous.expiry;continuedFrom={day:previous.day,sessionId:previous.sessionId};
   }else{
@@ -3783,7 +3854,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   // Con più modelli stampabili per lo stesso articolo il server non sceglie da solo: serve l'etichetta scelta.
   if((action.labelId===undefined||action.labelId==='')&&choices.filter(l=>LABEL_PRINTABLE.includes(l.status)).length>1)fail(`Più etichette nel catalogo per ${p.code}: scegli quella giusta.`);
   const template=action.labelId===undefined||action.labelId===''?choices[0]:choices.find(l=>l.id===action.labelId)??fail('Etichetta non abbinata a questo articolo nel catalogo.');
-  const session:Session={id:id(),productId:p.id,productCode:p.code,productName:p.name,unitsPerBox:p.unitsPerBox,unit:p.unit,line:PRODUCTION_LINE,day:today,operator:text(action.operator,'Operatore',100),lotCode,expiry,ident,...(continuedFrom?{continuedFrom}:{}),status:'active',cartons:0,startedAt:now,source:counting,stockLoaded:false,...(p.piecesPerCarton?{piecesPerCarton:p.piecesPerCarton}:{}),...(p.pieceWeightG?{pieceWeightG:p.pieceWeightG}:{})};
+  const session:Session={id:id(),productId:p.id,productCode:p.code,productName:p.name,unitsPerBox:p.unitsPerBox,unit:p.unit,line:PRODUCTION_LINE,day:today,operator:text(action.operator,'Operatore',100),lotCode,expiry,ident,...(continuedFrom?{continuedFrom}:{}),...(manualMark?{manualLot:manualMark}:{}),status:'active',cartons:0,startedAt:now,source:counting,stockLoaded:false,...(p.piecesPerCarton?{piecesPerCarton:p.piecesPerCarton}:{}),...(p.pieceWeightG?{pieceWeightG:p.pieceWeightG}:{})};
   // File .nlbl caricato sulla Linea con un'impronta diversa da quella del catalogo (scelto a mano per nome): l'etichetta
   // vera può essere cambiata, quindi niente stampa automatica per questa lavorazione (revisione del PC reparto).
   const fileSha=action.labelFileSha256===undefined||action.labelFileSha256===''?undefined:typeof action.labelFileSha256==='string'&&/^[0-9a-f]{64}$/i.test(action.labelFileSha256)?action.labelFileSha256.toLowerCase():fail('Impronta del file dell’etichetta non valida.');
@@ -3795,7 +3866,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   }
   state.sessions.push(session);p.inUse=true;
   const lotNotPrintable=session.label&&!session.label.auto&&state.settings?.labelPrint==='automatica'&&counting==='device'&&LABEL_PRINTABLE.includes(session.label.status)&&!productionLotDay(lotCode);
-  detail=`Lavorazione ${counting==='device'?'con conteggio fotocellule':'manuale'} avviata: ${p.code} · ${p.name} · lotto ${session.lotCode}${continuedFrom?` (continuato dal ${continuedFrom.day.split('-').reverse().join('/')})`:''}, scadenza ${session.expiry} · IDENT. ${ident} · ${session.operator}.${session.label?` Etichetta ${session.label.name} (${session.label.status})${session.label.fileMismatch?': file caricato diverso dal catalogo, stampa automatica non attiva: stampare da ZebraDesigner e rifare il catalogo':session.label.auto?': invio preparato per il ponte':lotNotPrintable?': lotto non nel formato AAMMGG, stampare da ZebraDesigner':''}.`:''}`;break;
+  detail=`Lavorazione ${counting==='device'?'con conteggio fotocellule':'manuale'} avviata: ${p.code} · ${p.name} · lotto ${session.lotCode}${continuedFrom?` (continuato dal ${continuedFrom.day.split('-').reverse().join('/')})`:''}${manualMark?` scritto a mano (proposto ${manualMark.proposed})`:''}, scadenza ${session.expiry} · IDENT. ${ident} · ${session.operator}.${session.label?` Etichetta ${session.label.name} (${session.label.status})${session.label.fileMismatch?': file caricato diverso dal catalogo, stampa automatica non attiva: stampare da ZebraDesigner e rifare il catalogo':session.label.auto?': invio preparato per il ponte':lotNotPrintable?': lotto non nel formato AAMMGG, stampare da ZebraDesigner':''}.`:''}`;break;
  }
  case 'production.ident':{
   // L'IDENT. si cambia in qualsiasi momento della lavorazione, senza toccare il conteggio (Teo, 28/11/2026).
