@@ -1319,6 +1319,11 @@ fieldset.field > span { margin-bottom: 2px; }
 .ipad-field input:focus { outline: 3px solid var(--primary-soft); border-color: var(--primary); }
 /* Lotto scritto a mano sulla Linea: campo grande per i guanti, cifre ben leggibili. */
 .ipad-lot-write { display: grid; gap: 10px; justify-items: start; }
+/* R8 (revisione del reparto, 18/12/2026): fila «Lotto» più stretta, sempre su una riga a 1180 px; i pulsanti restano alti
+   56 px per i guanti. «Avvia produzione» resta nella schermata dopo lo scorrimento automatico alla scheda. */
+.ipad-lot-row { gap: 8px; }
+.ipad-lot-row .ipad-btn { padding: 0 16px; }
+.ipad-start-why { margin-bottom: -6px; }
 .ipad-lot-input { width: min(100%, 420px); }
 .ipad-lot-input input { min-height: 72px; font-size: 36px; letter-spacing: 0.12em; font-variant-numeric: tabular-nums; }
 .ipad-check { display: flex; align-items: center; gap: 12px; min-height: 48px; font-size: 17px; }
