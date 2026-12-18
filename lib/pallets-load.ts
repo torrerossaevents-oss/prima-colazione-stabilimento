@@ -676,10 +676,16 @@ export function settleOrder(state: State, orderId: string, day: string, notes: s
       // Ricontrollo 89c, difetto 1: l'uscita di queste pedane non è sicura (eu), «Non parte più» non sceglie a caso.
       for (const p of K) if (p.s === 'x' && p.e !== undefined && used.includes(p.e)) p.eu = [...used];
     }
+    const noPal: number[] = [];
     exits.forEach((x, j) => {
       const left = new Map([...x.need].map(([id, k]) => [id, k - (got[j].get(id) ?? 0)] as [string, number]));
-      paperRule(state, orderId, left, orig, p => go(p, x.e), skip);
+      // Revisione 89e, pezzo P2 (seme 91039 sequenza 98): la regola a carta vale solo per l'uscita nuova. Per le uscite di
+      // prima (Scarica, «È qui», «Non parte più») nessun cartone si toglie dalle pedane in cella di altri ordini: avviso
+      // «riconta», come quando non resta nessuna pedana in uscita. Prove: tests/rev89e-p2-scarica.test.ts (P2-1…P2-4).
+      if (x.e === added?.e) paperRule(state, orderId, left, orig, p => go(p, x.e), skip);
+      else if ([...left.values()].some(k => k > 0)) noPal.push(x.e);
     });
+    if (noPal.length) notes.push(PEDANE.openNoPallet(noPal));
     for (const p of K) if (p.s === 'k') { delete p.q; notes.push(PEDANE.notLeftWith(p.c, what(exits.at(-1)!.e))); }
     markTwins(state, orderId, groups, pend);
     noteSplitChoices(state, orderId, day, groups, exits.map(x => x.e));
@@ -710,7 +716,9 @@ export function settleOrder(state: State, orderId: string, day: string, notes: s
       // Correzione u1 (collaudo 89d, prova U25): la pedana tagliata può essere partita tutta con e. Va nel registro
       // dell'uscita, così «Non parte più» la trova anche dopo «Scarica» o «Annulla ordine».
       if (cut.size) noteChoice(state, orderId, day, [e], [...cut]);
-      paperRule(state, orderId, left, orig, p => go(p, e), skip);
+      // Revisione 89e, pezzo P2: come sopra, la carta solo per l'uscita nuova (prova P2-10).
+      if (e === added?.e) paperRule(state, orderId, left, orig, p => go(p, e), skip);
+      else if ([...left.values()].some(k => k > 0)) notes.push(PEDANE.openNoPallet([e]));
       for (const p of stayed) if (p.s === 'k') { delete p.q; notes.push(PEDANE.notLeftWith(p.c, what(e))); }
       markTwins(state, orderId, groups, pend);
       noteSplitChoices(state, orderId, day, groups, exits.map(x => x.e));
