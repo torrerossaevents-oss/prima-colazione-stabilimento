@@ -176,12 +176,15 @@ export function stornoFermo(state: Pick<State, 'lots'>, p: Pick<CellPallet, 'st'
 }
 /**
  * Avviso giallo della pedana con dentro solo una parte di cartoni stornati (D1, terzo giro, regola delle miste di M4):
- * «N cartoni di questo lotto sono bloccati: chiedi all'ufficio quali separare», N = cartoni stornati sulla pedana.
+ * «N cartoni di questo lotto sono bloccati: chiedi all'ufficio quali separare», N = cartoni stornati sulla pedana, mai più
+ * dei cartoni bloccati del lotto (collaudo 89c, difetto 5: blocco sceso sotto N; prova D1t-23). Lo dicono la cella, il
+ * carico e Pedane da sistemare (prova D1t-22).
  */
-export function stornoWarn(state: Pick<State, 'lots'>, p: Pick<CellPallet, 'st' | 'sc' | 's' | 'r'>): string | undefined {
+export function stornoWarn(state: BlockState, p: Pick<CellPallet, 'st' | 'sc' | 's' | 'r'>): string | undefined {
   if (p.st === undefined || stornoFermo(state, p)) return;
   const row = p.r.find(([id, n]) => n > 0 && stornoOf(p, id) > 0 && (state.lots.find(l => l.id === id)?.blocked ?? 0) > 0);
-  return row ? PEDANE.partBlocked(stornoOf(p, row[0])) : undefined;
+  if (!row) return;
+  return PEDANE.partBlocked(Math.min(stornoOf(p, row[0]), cartonsOf(state, row[0], state.lots.find(l => l.id === row[0])?.blocked ?? 0, 'up')));
 }
 const isBlocked = (state: State, id: string) => lotBlock(state, id) === 'tutto';
 const productsOf = (state: State, rows: [string, number][]) => new Set(rows.map(([id]) => lotOf(state, id)?.productId ?? `?${id}`));

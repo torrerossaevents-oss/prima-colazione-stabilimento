@@ -14,7 +14,7 @@
 import type { State } from './domain.ts';
 import type { CellPallet } from './pallets.ts';
 import { PEDANE, FOGLI, shortCode } from './pedane-parole.ts';
-import { SPOSTA, blockedCartons, blockedRows, lotBlock, lotLabel, stornoFermo, toConfirm } from './pallets-move.ts';
+import { SPOSTA, blockedCartons, blockedRows, lotBlock, lotLabel, stornoFermo, stornoWarn, toConfirm } from './pallets-move.ts';
 import { openByLot, SEARCH_WHY } from './pallets-load.ts';
 import { BLANK_WARN, sheetQueue } from './pallets-sheets.ts';
 import { bornOn } from './pallets-birth.ts';
@@ -132,6 +132,18 @@ function partBlockedIssues(state: State, pallets: CellPallet[], out: Issue[]) {
   }
 }
 
+/**
+ * D1 (revisione 89c, collaudo difetto 3): pedana con dentro solo una parte di cartoni stornati (regola delle miste di M4).
+ * Stesso avviso giallo della cella e del carico (stornoWarn), una riga per pedana. Prova: tests/rev89c-t1-casi.test.ts D1t-22.
+ */
+function stornoPartIssues(state: State, pallets: CellPallet[], out: Issue[]) {
+  for (const p of pallets) {
+    if (!live(p)) continue;
+    const warn = stornoWarn(state, p);
+    if (warn) out.push({ code: p.c, kind: 'conto', text: `${SISTEMA.where(p.c, p.l)}: ${warn}`, remedy: 'In ufficio: separa i cartoni bloccati, poi in cella spostali su un foglio PEDANA NUOVA al posto BLOCCATI' });
+  }
+}
+
 function mixedIssues(state: State, pallets: CellPallet[], out: Issue[]) {
   for (const p of pallets) {
     if (!inCell(p) || !isMixedProducts(state, p)) continue;
@@ -246,6 +258,7 @@ export function palletIssues(state: State, today: string): Issue[] {
     fermoIssues(state, pallets, out);
     mixedIssues(state, pallets, out);
     partBlockedIssues(state, pallets, out);
+    stornoPartIssues(state, pallets, out);
     confirmIssues(state, out);
     countIssues(state, pallets, out);
     notLeftIssues(state, pallets, out);

@@ -313,6 +313,17 @@ test('D1t-11: Sposta 10 da A a B → A sc 44 FERMO; B sc 10 avviso giallo', () =
   assert.deepEqual(get(g.s, 3).sc, L(g, 44)); assert.deepEqual(get(g.s, 4).sc, L(g, 10));
   assert.equal(bip1(g, 3).bip, 3); const b = bip1(g, 4); assert.equal(b.bip, 2); assert.match(b.card.warn ?? '', /^10 cartoni/);
 });
+test('D1t-22: come 10, Pedane da sistemare → B ha l’avviso giallo «54 cartoni…» (conto), mai FERMO', () => {
+  const { g } = storno(); g.s = act(g.s, { type: 'pallet.move', from: P(3), to: P(4), n: 54, lot: g.L1 }, AFTER);
+  const b = issues(g).filter(i => i.code === P(4));
+  assert.ok(b.some(i => i.kind === 'conto' && /54 cartoni di questo lotto sono bloccati/.test(i.text)), JSON.stringify(b));
+  assert.ok(!b.some(i => i.kind === 'fermo'));
+});
+test('D1t-23: come 11, poi il blocco scende a 5 → B in cella e in Pedane da sistemare dice «5 cartoni», non 10', () => {
+  const { g } = storno(); g.s = act(g.s, { type: 'pallet.move', from: P(3), to: P(4), n: 10, lot: g.L1 }, AFTER); block(g, 5);
+  assert.match(bip1(g, 4).card.warn ?? '', /^5 cartoni/);
+  assert.ok(issues(g).some(i => i.code === P(4) && i.kind === 'conto' && /: 5 cartoni di questo lotto/.test(i.text)));
+});
 test('D1t-12: Sposta 10 da A a PEDANA NUOVA → nuova sc 10, FERMO', () => {
   const { g } = storno(); g.s = act(g.s, { type: 'pallet.move', from: P(3), to: P(91), n: 10, lot: g.L1 }, AFTER);
   assert.deepEqual(get(g.s, 91).sc, L(g, 10)); assert.equal(bip1(g, 91).bip, 3);
