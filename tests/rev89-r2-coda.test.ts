@@ -215,7 +215,7 @@ test('riga 10: la coda prende le letture orfane e le manda; la scheda vecchia ch
     const disk = memoryStorage();
     const oldStore = queueStore(disk, 'vecchia', () => Date.now());
     const oldSrv = fakeServer(() => ({ ok: false, status: 0 }));
-    const q1 = new SaveQueue(oldSrv.send, newId, { onSave: s => oldStore.save(s), owned: () => !oldStore.taken() }, 0, 1_000);
+    const q1 = new SaveQueue(oldSrv.send, newId, { onSave: s => oldStore.save(s), taken: () => oldStore.takenIds() }, 0, 1_000);
     q1.push({ kind: 'read', read: r('P2612170001') });
     await advance(20, 10);
     // L'iPad sospende la scheda vecchia (niente timer): dopo 61 s la nuova la prende.
@@ -251,7 +251,7 @@ test('riga 11: due schede aperte insieme: ognuna manda solo la sua coda (nessun 
     const disk = memoryStorage();
     const saved = new Map<string, number>();
     const server = (action: PalletAction): SendResult => { for (const c of readsOf(action)) saved.set(c, (saved.get(c) ?? 0) + 1); return { ok: true }; };
-    const mk = (tab: string) => { const st = queueStore(disk, tab, () => Date.now()); const srv = fakeServer((_, a) => server(a)); return { st, srv, q: new SaveQueue(srv.send, newId, { onSave: s => st.save(s), owned: () => !st.taken() }) }; };
+    const mk = (tab: string) => { const st = queueStore(disk, tab, () => Date.now()); const srv = fakeServer((_, a) => server(a)); return { st, srv, q: new SaveQueue(srv.send, newId, { onSave: s => st.save(s), taken: () => st.takenIds() }) }; };
     const a = mk('a'), b = mk('b');
     for (let k = 0; k < 20; k++) {
       (k % 2 ? a : b).q.push({ kind: 'read', read: r(`P26121700${String(k).padStart(2, '0')}`, k) });
@@ -356,7 +356,7 @@ test('correzione r2: coda orfana con un pacchetto già partito, presa con adopt:
     qa.stop();
     mock.timers.tick(70_000); await settle();
     const storeB = queueStore(disk, 'B', () => Date.now());
-    const qb = new SaveQueue(server.send, newId, { onSave: s => storeB.save(s), owned: () => !storeB.taken() }, 0, 1_000);
+    const qb = new SaveQueue(server.send, newId, { onSave: s => storeB.save(s), taken: () => storeB.takenIds() }, 0, 1_000);
     qb.push({ kind: 'read', read: r('P2612170009', 9) }); // lettura di B già in coda quando arriva la presa
     qb.adopt(storeB.adopt());
     await advance(2_000, 10); qb.stop();
@@ -422,7 +422,7 @@ test('correzione r2, proprietà 3 con la presa, 300 casi a caso (seme 20261218):
       }
       mock.timers.tick(61_000); await settle();
       const st = queueStore(disk, 'nuova', () => Date.now());
-      const q = new SaveQueue(server.send, newId, { onSave: s => st.save(s), owned: () => !st.taken() }, 0, 1_000);
+      const q = new SaveQueue(server.send, newId, { onSave: s => st.save(s), taken: () => st.takenIds() }, 0, 1_000);
       if (rnd() < 0.5) { const snap = st.load(); if (snap) q.restore(snap); } else q.adopt(st.adopt());
       await advance(20_000, 100); q.stop();
       const why = `caso ${c}: ${JSON.stringify({ plan, tabs, sent: server.sent.map(s => [s.id, readsOf(s.action)]) })}`;
