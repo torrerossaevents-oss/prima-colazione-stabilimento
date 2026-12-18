@@ -304,3 +304,32 @@ test('U23: pedana «partita» o «da confermare» con un lotto bloccato, letta i
   g.s = { ...g.s, pallets: g.s.pallets!.map(p => p.c === P(2) ? { ...p, s: 'x', e: 2 } as CellPallet : p) };
   assert.equal(bip(g, 2), 2);
 });
+
+// Correzione u1 (collaudo 89d, seme 41012 sequenza 112 dell'oracolo del collaudatore): dopo un taglio e «Scarica» la
+// pedana del registro delle scelte resta in cella con righe che non hanno più il lotto, ma davvero è partita (e tornata)
+// con lui. Tutte le pedane del registro per quell'uscita sono candidate, qualunque siano le righe di adesso.
+test('U24: taglio, «Scarica» e «Non parte più» → la pedana del registro senza il lotto nelle righe è candidata e dà FERMO', () => {
+  const g = giornata();
+  g.s = act(g.s, { type: 'lot.receive', lot: { productId: g.s.products[0].id, code: '261202', expiry: '2027-12-02', area: 'Cella PROVA', quantity: 84 } });
+  const L2 = g.s.lots.at(-1)!.id;
+  g.s = act(g.s, { type: 'lot.adjust', lotId: g.L1, delta: 123 - 300, reason: 'Conta PROVA', responsible: 'Ufficio PROVA' });
+  g.s = act(g.s, { type: 'order.create', order: { customerId: g.cliente, delivery: 'noi', deliveryAddressId: g.addr, lines: [{ lotId: g.L1, quantity: 60 }, { lotId: L2, quantity: 84 }] } });
+  const o = g.s.orders.at(-1)!;
+  g.s = act(g.s, { type: 'order.prepare', orderId: o.id });
+  g.s = { ...g.s, pallets: [...g.s.pallets!,
+    { c: P(1), s: 'k', r: [[g.L1, 30]], o: o.id, d: DAY, t: NOW, l: 'LA01' },
+    { c: P(2), s: 'k', r: [[g.L1, 30], [L2, 30]], o: o.id, d: DAY, t: NOW, l: 'LA02' },
+    { c: P(3), s: 'k', r: [[L2, 54]], o: o.id, d: DAY, t: NOW, l: 'LA03' },
+    { c: P(4), s: 'c', r: [[g.L1, 63]], l: 'LA04', d: DAY }] as CellPallet[] };
+  const out = (q: [string, number][], at: string) => { g.s = act(g.s, { type: 'order.dispatch', orderId: o.id, documentRef: `DDT PROVA ${at}`, quantities: q.map(([lotId, quantity]) => ({ lotId, quantity })), load: { pallets: 1, epalOut: 0, vehicleId: g.s.vehicles![0].id }, note: 'PROVA' }, at); };
+  out([[g.L1, 30], [L2, 48]], LATER);
+  again(g, o.id); out([[g.L1, 30], [L2, 30]], AFTER);
+  for (const p of g.s.pallets!.filter(x => x.s === 'k' && x.o === o.id)) g.s = act(g.s, { type: 'pallet.unload', code: p.c }, AFTER);
+  cancel(g, o.id);
+  notLeft(g, o.id, 2);
+  // Davvero 02 (L1 30 e L2 30) è partita con l'uscita 2 ed è tornata: FERMO finché i lotti sono bloccati.
+  const net = (g.s.palletCfg!.sv ?? []).find(x => x.l === g.L1);
+  assert.ok(net?.c.includes(P(2)), `02 candidata del lotto 261201: ${JSON.stringify(g.s.palletCfg!.sv)} · ${JSON.stringify(exitsOf(g))} ${JSON.stringify(get(g.s, 2).r)}`);
+  g.s = act(g.s, { type: 'lot.block', lotId: L2, blocked: 0 }, AFTER);
+  assert.equal(bip(g, 2), 3); shape(g);
+});

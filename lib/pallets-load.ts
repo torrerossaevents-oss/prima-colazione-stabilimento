@@ -867,14 +867,14 @@ function stornoNet(state: State, orderId: string, n: number, day: string, notes:
     if (!(S > 0)) continue;
     const of = (p: CellPallet) => p.r.find(([id]) => id === l)?.[1] ?? 0;
     const sum = (list: CellPallet[]) => list.reduce((t, p) => t + of(p), 0);
-    // Correzione u1 (collaudo 89d, difetto 2, prova U22): se le righe di adesso non bastano a S (un taglio può aver tolto
-    // il lotto dalle righe di una pedana che è partita con lui), sono candidate anche le pedane dell'ordine caricate,
-    // quelle partite con n (anche per codice, eu) e quelle del registro per n, qualunque siano le loro righe.
+    // Correzione u1 (collaudo 89d, difetto 2, prove U22 e U24): un taglio può togliere il lotto dalle righe di una pedana
+    // che è partita con lui, quindi le candidate non si scelgono dalle righe di adesso: sono le pedane dell'ordine partite
+    // o caricate con il lotto, quelle ancora caricate, quelle partite con n (anche per codice, eu) e tutte quelle del
+    // registro per n, qualunque siano le loro righe. È certo solo se il registro per n è vuoto.
     const P0 = all.filter(p => p.o === orderId && (p.s === 'x' || p.s === 'k') && of(p) > 0);
-    const short = sum(P0) < S;
-    const P = short ? [...P0, ...all.filter(p => !P0.includes(p) && p.o === orderId && (p.s === 'k' || (p.s === 'x' && (p.e === n || !!p.eu?.includes(n)))))] : P0;
-    const T = tw ? all.filter(p => tw.c.includes(p.c) && p.s !== 'z' && p.s !== 'b' && (short || of(p) > 0)) : [];
-    if (!T.length && P.every(p => p.s === 'x' && p.e === n && p.why !== PAPER_GONE && !p.eu?.length) && sum(P) === S) continue;
+    const T = tw ? all.filter(p => tw.c.includes(p.c) && p.s !== 'z' && p.s !== 'b') : [];
+    if (!T.length && P0.every(p => p.s === 'x' && p.e === n && p.why !== PAPER_GONE && !p.eu?.length) && sum(P0) === S) continue;
+    const P = [...P0, ...all.filter(p => !P0.includes(p) && p.o === orderId && (p.s === 'k' || (p.s === 'x' && (p.e === n || !!p.eu?.includes(n)))))];
     const C = [...new Set([...P, ...T])];
     const w = sum(C) < S || P.some(p => p.e === n && p.why === PAPER_GONE);
     const codes = new Set(C.map(p => p.c));
