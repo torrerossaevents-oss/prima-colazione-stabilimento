@@ -294,6 +294,13 @@ function rules(state: State, fromCode: string, toCode: string, cartons?: number,
   // Pedana mista, solo una parte e nessun lotto scelto: si chiede di che lotto (mai indovinare).
   if (lot === undefined && n !== have) return { ok: false, bip: 2, why: SPOSTA.whichLot, ask: SPOSTA.whichLot };
   if (n > max) return { ok: false, bip: 2, why: SPOSTA.tooMany(max) };
+  // Correzione u1 (collaudo 89d, difetto 1, prova U21): da una pedana con solo una parte del lotto stornata non si sposta
+  // una parte di quel lotto: il magazziniere non distingue i cartoni dello stesso lotto, quindi non si sa dove vadano i
+  // cartoni stornati. FERMO, niente si muove; tutto il lotto (o tutta la pedana) sì, perché il segno lo segue intero.
+  if (lot !== undefined && (lotOf(state, lot)?.blocked ?? 0) > 0) {
+    const sto = stornoOf(src, lot);
+    if (sto > 0 && sto < max && n < max) return { ok: false, bip: 3, why: PEDANE.partBlockedLot(sto, lotLabel(state, lot)) };
+  }
   const moving = lot !== undefined ? [lot] : live.map(([id]) => id);
   const movesBlocked = moving.some(id => isBlocked(state, id));
   const fermoSrc = blocked[0] ? SPOSTA.fermo(blocked[0][1], lotLabel(state, blocked[0][0])) : undefined;

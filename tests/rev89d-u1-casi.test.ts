@@ -234,3 +234,54 @@ test('forma: sv e tw sbagliati sono rifiutati', () => {
   assert.ok(bad({ tw: [{ o: 'x', d: DAY, e: [], c: ['a'] }] }));
   assert.equal(bad({ tw: [{ o: 'x', d: DAY, e: [1], c: ['a'] }] }), undefined);
 });
+
+// Correzione u1 (collaudo 89d, difetto 1, seme 515151 sequenza 169): lo Sposta da una pedana stornata solo in parte non
+// sa quali cartoni del lotto si spostano (il magazziniere non distingue i cartoni dello stesso lotto) → FERMO, niente si muove.
+test('U21: Sposta di una parte del lotto da una pedana stornata in parte → FERMO 3 bip; il lotto intero si sposta con il segno', () => {
+  const g = giornata();
+  g.s = act(g.s, { type: 'lot.adjust', lotId: g.L1, delta: 45 - 300, reason: 'Conta PROVA', responsible: 'Ufficio PROVA' });
+  g.s = act(g.s, { type: 'lot.block', lotId: g.L1, blocked: 30 }, AFTER);
+  g.s = { ...g.s, pallets: [...g.s.pallets!,
+    { c: P(4), s: 'c', r: [[g.L1, 30]], l: 'LA04', d: DAY, st: 1, sc: [[g.L1, 30]] },
+    { c: P(5), s: 'c', r: [[g.L1, 10]], l: 'LA05', d: DAY },
+    { c: P(6), s: 'c', r: [[g.L1, 5]], l: 'LA06', d: DAY }] as CellPallet[] };
+  // Da una pedana tutta stornata i cartoni spostati sono stornati per forza: si sposta, il segno li segue.
+  g.s = act(g.s, { type: 'pallet.move', from: P(4), to: P(5), n: 7, lot: g.L1 }, AFTER);
+  assert.deepEqual([get(g.s, 5).r, get(g.s, 5).sc], [[[g.L1, 17]], [[g.L1, 7]]]);
+  assert.notEqual(bip(g, 5), 1);
+  // 05 ha 7 stornati su 17 dello stesso lotto: 8 cartoni a caso non si sa quali siano.
+  const st = planMove(g.s, P(5), P(6), 8, g.L1);
+  assert.equal(st.bip, 3);
+  assert.throws(() => act(g.s, { type: 'pallet.move', from: P(5), to: P(6), n: 8, lot: g.L1 }, AFTER));
+  assert.throws(() => act(g.s, { type: 'pallet.move', from: P(5), to: P(91), n: 8, lot: g.L1 }, AFTER));
+  assert.deepEqual([get(g.s, 5).r, get(g.s, 5).sc], [[[g.L1, 17]], [[g.L1, 7]]]);
+  // Tutto il lotto: si sa che i 7 stornati vanno su 06.
+  g.s = act(g.s, { type: 'pallet.move', from: P(5), to: P(6), n: 17, lot: g.L1 }, AFTER);
+  assert.deepEqual([get(g.s, 6).r, get(g.s, 6).sc], [[[g.L1, 22]], [[g.L1, 7]]]);
+  assert.notEqual(bip(g, 6), 1); shape(g);
+});
+
+// Correzione u1 (collaudo 89d, difetto 2, seme 515151 sequenza 47): taglio su una pedana mista. Il gestionale la tiene
+// caricata con le righe di adesso (senza il lotto 10), ma il lotto 10 può essere partito su di lei: è candidata della rete.
+test('U22: taglio su pedana mista rimasta caricata → «Non parte più»: la pedana è candidata anche del lotto che non ha più nelle righe', () => {
+  const g = giornata();
+  g.s = act(g.s, { type: 'lot.receive', lot: { productId: g.s.products[0].id, code: '261202', expiry: '2027-12-02', area: 'Cella PROVA', quantity: 48 } });
+  const L2 = g.s.lots.at(-1)!.id;
+  g.s = act(g.s, { type: 'lot.adjust', lotId: g.L1, delta: 24 + 54 - 300, reason: 'Conta PROVA', responsible: 'Ufficio PROVA' });
+  g.s = act(g.s, { type: 'order.create', order: { customerId: g.cliente, delivery: 'noi', deliveryAddressId: g.addr, lines: [{ lotId: g.L1, quantity: 24 }, { lotId: L2, quantity: 24 }] } });
+  const o = g.s.orders.at(-1)!;
+  g.s = act(g.s, { type: 'order.prepare', orderId: o.id });
+  g.s = { ...g.s, pallets: [...g.s.pallets!,
+    { c: P(3), s: 'k', r: [[g.L1, 24], [L2, 24]], o: o.id, d: DAY, t: NOW, l: 'LA03' },
+    { c: P(6), s: 'c', r: [[g.L1, 54]], l: 'LA06', d: DAY },
+    { c: P(7), s: 'c', r: [[L2, 24]], l: 'LA07', d: DAY }] as CellPallet[] };
+  g.s = act(g.s, { type: 'order.dispatch', orderId: o.id, documentRef: 'DDT PROVA 22', quantities: [{ lotId: g.L1, quantity: 12 }, { lotId: L2, quantity: 24 }], load: { pallets: 1, epalOut: 0, vehicleId: g.s.vehicles![0].id }, note: 'PROVA' }, LATER);
+  cancel(g, o.id);
+  notLeft(g, o.id, 1);
+  const net = (g.s.palletCfg!.sv ?? []).find(x => x.l === L2);
+  assert.ok(net, 'rete sul lotto 261202');
+  assert.ok(net!.c.includes(P(3)), `03 candidata: ${JSON.stringify(net!.c)} · 03 ${JSON.stringify(get(g.s, 3))}`);
+  // Si sblocca il primo lotto, il secondo resta bloccato: 03 dà ancora FERMO.
+  g.s = act(g.s, { type: 'lot.block', lotId: g.L1, blocked: 0 }, AFTER);
+  assert.equal(bip(g, 3), 3); shape(g);
+});
