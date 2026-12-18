@@ -113,3 +113,76 @@ prova('N2', () => {
   }
   assert.equal(get(g, 5).s, 'c');
 });
+
+// Correzione 5 89f (ricontrollo 4 del reparto, ricontrollo-4/mw.mts e r/tests/zz-r3.mts). Tabella: righe 28-33.
+/** o parte a carta con c(6, L1 54); o2 con l'uscita 1 da 54 «da confermare» (02, 03, 04 in q, 108 cartoni); NP1 di o → w. */
+function mBase(g: G) {
+  const o = ordine(g, [[g.L1, 54]]); put(g, [c(6, [[g.L1, 54]])]); parte(g, o.id, [[g.L1, 54]], AT(8));
+  const { o2 } = n1Base(g, false);
+  nonParte(g, o.id, 1, AT(12)); prepara(g, o2, AT(12, 10));
+  assert.ok(g.s.palletCfg!.sv!.some(x => x.w === true), 'premessa: rete su tutte le pedane del lotto');
+  assert.deepEqual([2, 3, 4].map(n => get(g, n).q), [1, 1, 1], 'premessa: 02, 03, 04 «da confermare» con l’uscita 1');
+  return { o: o.id, o2 };
+}
+// M1 / M1b (W-47) — GIUSTO: dei 108 cartoni sulle pedane pulite 54 sono già dell'uscita 1 «da confermare»: l'uscita 2 con
+// più di 54 partirebbe con cartoni senza pedana mentre il lotto è bloccato e la rete w è attiva. Rifiutata, passo dopo l'ufficio.
+for (const [nome, n] of [['M1', 108], ['M1b', 60]] as const) prova(`${nome} (W-47)`, () => {
+  const g = giornata(400, 30); const { o2 } = mBase(g);
+  const disp = tryDisp(g, o2, [[g.L1, n]], AT(13));
+  console.log(`\n== ${nome}: uscita 2 di o2 da ${n}: ${disp}`);
+  assert.match(disp, /^rifiuta: FERMO/);
+  assert.match(disp, /Chiama l’ufficio: deve togliere il blocco del lotto/);
+  assert.match(disp, /\[stato identico\]$/);
+});
+// W-48 — le pedane pulite bastano per l'uscita 1 e per la 2 (54 + 54 ≤ 108): nessun FERMO falso, l'uscita parte.
+prova('W-48 uscita 2 da 54 con 108 sulle pedane e 54 «da confermare»', () => {
+  const g = giornata(400, 30); const { o2 } = mBase(g);
+  const disp = tryDisp(g, o2, [[g.L1, 54]], AT(13));
+  assert.equal(disp, 'ACCETTA');
+  assert.equal(get(g, 6).s, 'c', 'la 06 (in rete) resta in cella');
+  assert.equal(checkPalletShape(g.s), undefined);
+});
+// W-49 — l'ufficio toglie il blocco (rete finita): l'uscita 2 da 108 parte.
+prova('W-49 dopo lo sblocco del lotto l’uscita 2 da 108 parte', () => {
+  const g = giornata(400, 30); const { o2 } = mBase(g);
+  g.s = act(g.s, { type: 'lot.block', lotId: g.L1, blocked: 0 }, AT(12, 30));
+  assert.equal(tryDisp(g, o2, [[g.L1, 108]], AT(13)), 'ACCETTA');
+  assert.equal(checkPalletShape(g.s), undefined);
+});
+/** R10b: la 01 di o tornata «È qui» alle 9 e caricata per o2 alle 9.30; l'uscita 1 di o2 (54) alle 10 va «da confermare». */
+function r10bBase(g: G) {
+  const o = ordine(g, [[g.L1, 54]]); put(g, [k(1, [[g.L1, 54]], o.id)]); parte(g, o.id, [[g.L1, 54]], AT(8));
+  leggi(g, [P(1), 'LC01'], AT(9));
+  const o2 = ordine(g, [[g.L1, 162]], 1, AT(9)); put(g, [k(2, [[g.L1, 30]], o2.id), k(3, [[g.L1, 24]], o2.id), k(4, [[g.L1, 54]], o2.id)]);
+  prepara(g, o2.id, AT(9)); g.s = act(g.s, { type: 'pallet.load', o: o2.id, code: P(1) }, AT(9, 30));
+  g.s = act(g.s, { type: 'order.dispatch', orderId: o2.id, documentRef: 'DDT PROVA R10', quantities: [{ lotId: g.L1, quantity: 54 }], load: { pallets: 1, epalOut: 0, vehicleId: g.s.vehicles![0].id }, note: 'PROVA' }, AT(10));
+  return { o: o.id, o2: o2.id };
+}
+// R10b (W-50) — GIUSTO (tabella, porta «È qui / Scarica / Non parte più»): la 01 è in rete di o, resta fuori dalla divisione
+// anche se ha q; parte la 04 (uguale). L'uscita dopo di o2 resta ferma sulla 01.
+prova('R10b (W-50)', () => {
+  const g = giornata(400, 30); const { o, o2 } = r10bBase(g);
+  nonParte(g, o, 1);
+  assert.ok(g.s.palletCfg!.sv!.some(x => x.c.includes(P(1))), 'premessa: la 01 è nella rete');
+  leggi(g, [P(2), 'LC02'], AT(19, 30));
+  console.log(`\n== R10b: 01=${sh(g, 1)} 03=${sh(g, 3)} 04=${sh(g, 4)}`);
+  assert.equal(get(g, 1).s, 'k', 'la 01 in rete non parte');
+  assert.equal(get(g, 4).s, 'x'); assert.equal(get(g, 4).e, 1);
+  assert.equal(get(g, 1).q, undefined, 'l’uscita 1 è chiusa: il q della 01 non vale più');
+  prepara(g, o2, AT(20));
+  const disp = tryDisp(g, o2, [[g.L1, 54]], AT(20, 30));
+  assert.match(disp, /^rifiuta: FERMO: …?0001/);
+  assert.match(disp, /\[stato identico\]$/);
+  assert.equal(checkPalletShape(g.s), undefined);
+});
+// W-51 (R4) — la 01 prende q dall'uscita 2 di o2 prima di NP; dopo NP1 di o e «È qui» della 02 la 01 (in rete) non parte.
+prova('R4 (W-51)', () => {
+  const g = giornata(400, 30); const { o, o2 } = n1Base(g);
+  assert.equal(tryDisp(g, o2, [[g.L1, 54]], AT(18)), 'ACCETTA');
+  nonParte(g, o, 1);
+  leggi(g, [P(2), 'LC02'], AT(19, 30));
+  console.log(`\n== R4: 01=${sh(g, 1)} 03=${sh(g, 3)} 04=${sh(g, 4)} ; ${JSON.stringify(g.s.audit.at(-1)).slice(0, 600)}`);
+  assert.equal(get(g, 1).s, 'k', 'la 01 in rete non parte');
+  assert.deepEqual([get(g, 3).s, get(g, 3).e, get(g, 4).s, get(g, 4).e], ['x', 1, 'x', 2]);
+  assert.equal(checkPalletShape(g.s), undefined);
+});

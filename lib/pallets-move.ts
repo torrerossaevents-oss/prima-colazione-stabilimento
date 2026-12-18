@@ -194,7 +194,7 @@ export function reteFermo(state: Pick<State, 'lots'> & Partial<Pick<State, 'pall
 /**
  * Correzione 4 89f (FERMO falsi all'uscita, caso X5 del reparto): con w una pedana caricata (k) per un altro ordine e mai
  * toccata dopo la partenza stornata (t della pedana prima di t della rete) non può avere merce tornata da quel camion: non è
- * nella rete. Vale solo per w (con il codice nella rete resta FERMO) e solo con le due ore del server. Prove W-47, W-48.
+ * nella rete. Vale solo per w (con il codice nella rete resta FERMO) e solo con le due ore del server. Prova W-34d (tabella, riga 25).
  */
 export const cleanBefore = (x: Pick<PalletStorno, 'o' | 't' | 'w' | 'c' | 'cw'>, p: Partial<Pick<CellPallet, 's' | 'o' | 't' | 'c'>>) =>
   x.w === true && p.s === 'k' && p.o !== undefined && p.o !== x.o && !!x.t && !!p.t && p.t < x.t && (p.c === undefined || !x.c.includes(p.c) || !!x.cw?.includes(p.c));

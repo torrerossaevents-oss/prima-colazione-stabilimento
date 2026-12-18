@@ -716,10 +716,14 @@ export function settleOrder(state: State, orderId: string, day: string, notes: s
   // le sue pedane caricate restano candidate come prima (A1-3b-11). Prove N1a, N1b, W-42…W-44.
   const shipped = state.orders.find(o => o.id === orderId);
   const depOf = (e: number) => (shipped ? orderShipments(shipped).filter(d => d.n === e).map(d => d.at).sort()[0] : undefined);
-  const after = (p: CellPallet) => added === undefined && p.q === undefined && !p.eu?.length && p.st === undefined && !prev?.has(p.c) && !twins?.has(p.c)
-    && (!!reteOf(state, p, orderId) || (!!p.t && exits.every(x => { const t = depOf(x.e); return !!t && p.t! > t; })));
+  // Correzione 5 89f (ricontrollo 4, R10b): la pedana in FERMO per la rete di un altro ordine resta fuori anche con q (la
+  // tabella delle porte, «È qui / Scarica / Non parte più»): con q prima sceglieva la stornata solo per il codice più basso.
+  // Quando le uscite dell'ordine si chiudono (dropOpen) il suo q, che non vale più, si toglie. Prove R10b (W-50), R4 (W-51).
+  const after = (p: CellPallet) => added === undefined && !p.eu?.length && p.st === undefined && !prev?.has(p.c) && !twins?.has(p.c)
+    && (!!reteOf(state, p, orderId) || (p.q === undefined && !!p.t && exits.every(x => { const t = depOf(x.e); return !!t && p.t! > t; })));
   const K = K0.filter(p => !after(p));
-  const dropOpen = () => { if (cfg?.open) { const list = cfg.open.filter(x => x.o !== orderId); if (list.length) cfg.open = list; else delete cfg.open; } };
+  const out = K0.filter(p => !K.includes(p));
+  const dropOpen = () => { for (const p of out) delete p.q; if (cfg?.open) { const list = cfg.open.filter(x => x.o !== orderId); if (list.length) cfg.open = list; else delete cfg.open; } };
   if (!exits.length) { for (const p of K0) delete p.q; return 0; }
   const orig = new Map((state.pallets ?? []).map(p => [p.c, p.r.map(([id, k]) => [id, k] as [string, number])]));
   // Una pedana che parte non porta più il segno st (ricontrollo 89c, difetto 1: candidate tornate «da confermare»).
@@ -946,7 +950,7 @@ export function exitFermo(state: State, orderId: string): string | undefined {
  * partirebbe «senza pedana»: il documento dice partiti, i cartoni sono in cella. Finché la rete w è attiva (lotto bloccato)
  * l'uscita è rifiutata e il passo dopo è l'ufficio. Prove N2, W-46.
  */
-export function exitPaperFermo(state: State, orderId: string, quantities: { lotId: string; quantity: number }[]): string | undefined {
+export function exitPaperFermo(state: State, orderId: string, quantities: { lotId: string; quantity: number }[], exitN?: number): string | undefined {
   const cfg = state.palletCfg;
   if (cfg?.on !== true || !cfg.sv?.length) return;
   const units = new Map<string, number>();
@@ -955,7 +959,11 @@ export function exitPaperFermo(state: State, orderId: string, quantities: { lotI
   for (const [l, u] of units) {
     const E = cfg.sv.find(x => x.l === l && x.w === true && (lotOf(state, l)?.blocked ?? 0) > 0);
     if (!E) continue;
-    const onPallets = mine.reduce((t, p) => t + (p.r.find(([id]) => id === l)?.[1] ?? 0), 0);
+    // Correzione 5 89f (ricontrollo 4, M1/M1b): i cartoni delle uscite «da confermare» dello stesso ordine (palletCfg.open,
+    // in cartoni) sono già partiti da queste pedane: non coprono l'uscita nuova. La correzione della stessa uscita (exitN) li
+    // sostituisce (settleOrder), quindi non si tolgono. Prove M1, M1b (W-47), W-48, W-49.
+    const taken = (cfg.open ?? []).filter(x => x.o === orderId && x.e !== exitN).reduce((t, x) => t + (x.r.find(([id]) => id === l)?.[1] ?? 0), 0);
+    const onPallets = mine.reduce((t, p) => t + (p.r.find(([id]) => id === l)?.[1] ?? 0), 0) - taken;
     if (lotUnitsToCartons(state, l, u, 'up') > onPallets) return `${PEDANE.stop}: ${PEDANE.exitPaperFermo(lotName(state, l), E.e)}. ${PEDANE.exitFermoOffice}`;
   }
   return;

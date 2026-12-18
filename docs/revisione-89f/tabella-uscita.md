@@ -44,6 +44,17 @@ All'uscita (`order.dispatch`, a mano, vecchio flusso o scarico automatico al num
 | 26 | M-w: rete con w, la 05 caricata DOPO la partenza di o | FERMO «Toglila dal camion con Scarica»; dopo Scarica l'uscita a carta ACCETTATA (DDT 54 partiti, 05 in cella) | FERMO «Chiama l’ufficio: deve togliere il blocco del lotto»; dopo Scarica l'uscita senza pedana è RIFIUTATA finché il lotto è bloccato; dopo lo sblocco parte | sì | W-34e (con W-46), N2 |
 | 27 | N2/N2b: o parte a carta (06), o2 come N1, NP1 (w), 05 caricata dopo; Scarica di 02, 03, 04, 05 una alla volta | ogni uscita rifiutata con «Scarica», alla fine uscita a carta ACCETTATA | ogni uscita rifiutata, passo dopo l'ufficio; mai partenza a carta | sì | N2 |
 
+
+## Correzione 5 (ricontrollo 4 del reparto su 68fef2a, 18/12)
+| # | Entrata | Prima (68fef2a) | Dopo | Cambia? | Prova |
+|---|---|---|---|---|---|
+| 28 | M1: o parte a carta (06), o2 con l'uscita 1 da 54 «da confermare» (02, 03, 04 in q, 108 cartoni), NP1 di o (w); uscita 2 di o2 da 108 | ACCETTATA: o2 spedito 162 ma 108 sulle pedane, 54 cartoni partiti senza pedana | RIFIUTATA, «Chiama l’ufficio: deve togliere il blocco del lotto», stato identico: dei 108 delle pedane 54 sono già dell'uscita 1 (palletCfg.open) | sì (il difetto) | reparto M1, W-47 |
+| 29 | M1b: come 28 con 60 cartoni | ACCETTATA (6 senza pedana) | RIFIUTATA come 28 | sì | reparto M1b, W-47 |
+| 30 | Come 28 con 54 cartoni: le pedane pulite bastano per l'uscita 1 e per la 2 | ACCETTATA | ACCETTATA (nessun FERMO falso) | no | W-48 |
+| 31 | Come 28, l'ufficio toglie il blocco del lotto (rete finita): uscita 2 da 108 | ACCETTATA | ACCETTATA | no | W-49 |
+| 32 | R10b: la 01 di o tornata «È qui» alle 9 e caricata per o2 alle 9.30; uscita 1 di o2 (54) alle 10 «da confermare»; NP1 di o (01 in rete); «È qui» della 02 | la 01 (codice più basso, con q) diventa x e=1, la 04 uguale resta k | la 01 resta k (fuori dalla divisione: in rete di un altro ordine, anche con q; q tolto quando l'uscita 1 si chiude) e l'uscita dopo di o2 è RIFIUTATA con FERMO …0001, stato identico; parte la 04 | sì | reparto R10b, W-50 |
+| 33 | R4: la 01 prende q dall'uscita 2 di o2 (prima di NP), poi NP1 di o e «È qui» della 02 | 01 x e=1, 04 x e=2 (numeri scambiati) | la 01 resta k in rete (FERMO, q tolto); 03 x e=1 e 04 x e=2, nota «Uscite 1 e 2 partite insieme dalle stesse pedane: divise per codice» | sì | W-51 |
+
 Proprietà N1 (seme 4242, 300 casi, `tests/rev89f-settle.test.ts`): P5 una pedana caricata dopo l'uscita e non risulta mai partita con e; P6 un'uscita accettata dopo NP non fa partire la tornata stornata; il rifiuto non cambia niente; forma sempre ok.
 
 ## Proprietà sempre vere (prova a seme fisso 8934, 300 casi)
@@ -62,8 +73,8 @@ Proprietà N1 (seme 4242, 300 casi, `tests/rev89f-settle.test.ts`): P5 una pedan
 | Partenza a carta (cartoni senza pedana) | settleOrder, parte «carta» | sì, già (`!reteFermo`, U11) |
 | `pallet.load` (Carica / Sposta in PEDANA NUOVA) | checkLoad → loadRules | sì, già per c/n; **nuovo** FERMO per la k dell'ordine riletta |
 | Sposta verso una k dell'ordine (`pallet.move`) | domain.ts 3963, checkLoad sulla sorgente | sì, già |
-| È qui / Scarica / Non parte più (settleOrder rifà le uscite già partite, `go()`) | palletRecovered (pallet.place, pallet.unload), palletsNotLeft | **sì, nuovo (N1)**: fuori dalla divisione le pedane caricate dopo le uscite da rifare (t) e quelle in FERMO per la rete di un altro ordine |
-| Partenza «senza pedana» di un lotto con rete w | dispatchOrder → exitPaperFermo | **sì, nuovo (M-w)**: rifiutata se i cartoni superano quelli delle pedane caricate pulite |
+| È qui / Scarica / Non parte più (settleOrder rifà le uscite già partite, `go()`) | palletRecovered (pallet.place, pallet.unload), palletsNotLeft | **sì, nuovo (N1)**: fuori dalla divisione le pedane caricate dopo le uscite da rifare (t) e quelle in FERMO per la rete di un altro ordine, **anche con q** (correzione 5, R10b) |
+| Partenza «senza pedana» di un lotto con rete w | dispatchOrder → exitPaperFermo | **sì, nuovo (M-w)**: rifiutata se i cartoni superano quelli delle pedane caricate pulite **meno quelli già delle uscite «da confermare» dello stesso ordine** (palletCfg.open, correzione 5, M1) |
 | Uscita senza documento (palletsDispatched senza righe) | solo prove di prima: dispatchOrder passa sempre le righe | dopo exitFermo |
 | Carta di settleOrder (paperRule) | uscita nuova; uscite di prima solo dalla pedana `own` letta «È qui» | sì, già (`!reteFermo`) |
 | Conferma del carico (`order.prepare` con i carichi) | confirmLoad | non fa partire niente: non toccato |
