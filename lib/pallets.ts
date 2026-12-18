@@ -78,7 +78,13 @@ export type PalletOpen = { o: string; e: number; r: [string, number][] };
 export type PalletStorno = { o: string; e: number; l: string; n: number; c: string[]; w?: true; d: string };
 /** Revisione 89d, gruppo u1: registro delle scelte per codice dell'ordine o (settleOrder): uscite e e pedane c. */
 export type PalletChoice = { o: string; d: string; e: number[]; c: string[] };
-export type PalletCfg = { on: boolean; seq: number; err?: string; blank: number; open?: PalletOpen[]; sv?: PalletStorno[]; tw?: PalletChoice[] };
+/**
+ * Sesto giro 89f (rilievo A1 del reparto, 18/12/2026): registro dei ritorni dell'ordine o. Pedane c tornate in cella
+ * («È qui», «Scarica», «Annulla pronto») quando potevano essere sul camion con le uscite e; w = una era partita a carta.
+ * «Non parte più» le tiene fra le candidate della rete del lotto (stornoNet in pallets-load.ts). d = giorno.
+ */
+export type PalletBack = { o: string; d: string; e: number[]; c: string[]; w?: true };
+export type PalletCfg = { on: boolean; seq: number; err?: string; blank: number; open?: PalletOpen[]; sv?: PalletStorno[]; tw?: PalletChoice[]; rb?: PalletBack[] };
 
 export type PalletOutcome = 'ok' | 'att' | 'fermo';
 export const PALLET_OUTCOMES: readonly PalletOutcome[] = ['ok', 'att', 'fermo'];
@@ -255,6 +261,7 @@ export function checkPalletShape(state: PalletState): string | undefined {
   const strs = (c: unknown) => Array.isArray(c) && c.every(x => typeof x === 'string');
   if (cfg?.sv !== undefined && (!Array.isArray(cfg.sv) || cfg.sv.some(x => !x || typeof x.o !== 'string' || !exitOk(x.e) || typeof x.l !== 'string' || !exitOk(x.n) || !strs(x.c) || (x.w !== undefined && x.w !== true) || (!x.c.length && !x.w) || !dayOk(x.d)))) return 'merce tornata senza pedana';
   if (cfg?.tw !== undefined && (!Array.isArray(cfg.tw) || cfg.tw.some(x => !x || typeof x.o !== 'string' || !dayOk(x.d) || !Array.isArray(x.e) || !x.e.length || !x.e.every(exitOk) || !strs(x.c) || !x.c.length))) return 'registro delle scelte';
+  if (cfg?.rb !== undefined && (!Array.isArray(cfg.rb) || cfg.rb.some(x => !x || typeof x.o !== 'string' || !dayOk(x.d) || !Array.isArray(x.e) || !x.e.every(exitOk) || !strs(x.c) || !x.c.length || (x.w !== undefined && x.w !== true)))) return 'pedane tornate';
   if (state.pallets === undefined) return;
   if (!Array.isArray(state.pallets)) return 'pedane';
   const seen = new Set<string>();

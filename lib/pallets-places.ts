@@ -9,9 +9,9 @@
  * LA03, non possono esserlo: l'alfabeto dei fogli non li ha).
  */
 import { orderSheetCode, todayRome, type State } from './domain.ts';
-import { normalizeRead, PALLET_CODE, readDetail, touchRead, type CellPallet, type PalletRead } from './pallets.ts';
+import { normalizeRead, PALLET_CODE, PAPER_GONE, readDetail, touchRead, type CellPallet, type PalletRead } from './pallets.ts';
 import { blockedRows, palletFermo } from './pallets-move.ts';
-import { palletRecovered } from './pallets-load.ts';
+import { markBack, palletRecovered } from './pallets-load.ts';
 import { PEDANE, CELLA } from './pedane-parole.ts';
 
 /** Posto della cella: L + 1-2 lettere + 1-3 cifre, dopo la pulizia. */
@@ -119,6 +119,9 @@ export function applyPlace(state: State, action: PlaceAction, now: string): { de
   const notes: string[] = [];
   if (back) {
     delete pallet.o; delete pallet.e; delete pallet.eu; delete pallet.q; delete pallet.why; delete pallet.ok;
+    // Sesto giro 89f (rilievo A1 del reparto): registro dei ritorni, «Non parte più» la tiene fra le candidate (W-1, W-5, W-6).
+    const n = was.s === 'x' ? was.e : was.q;
+    if (was.o) markBack(state, pallet.c, was.o, [...(n !== undefined ? [n] : []), ...(was.eu ?? [])], pallet.d, was.s === 'x' && was.why === PAPER_GONE);
     // Correzione 89e (prova A1-10): «È qui» = il magazziniere ha la pedana davanti: la carta delle uscite di prima può togliere solo da lei.
     notes.push(PEDANE.backHere(pallet.c), ...palletRecovered(state, pallet, was, pallet.d, true));
   }

@@ -471,7 +471,11 @@ export function notFoundStep(state: State, orderId: string, code: string, today:
 /** Pronto annullato (anche «Annulla pronto e blocca»): le pedane in uscita tornano in cella così come sono (caso 24). */
 export function palletsBackToCell(state: State, orderId: string, day: string): number {
   let n = 0;
-  for (const p of state.pallets ?? []) if (p.s === 'k' && p.o === orderId) { p.s = p.l ? 'c' : 'n'; delete p.o; delete p.q; delete p.eu; p.d = day; n++; }
+  for (const p of state.pallets ?? []) if (p.s === 'k' && p.o === orderId) {
+    // Sesto giro 89f: la pedana «da confermare» (q) o con uscite incerte (eu) poteva essere sul camion (prova W-8).
+    if (p.q !== undefined || p.eu?.length) markBack(state, p.c, orderId, [...(p.q !== undefined ? [p.q] : []), ...(p.eu ?? [])], day);
+    p.s = p.l ? 'c' : 'n'; delete p.o; delete p.q; delete p.eu; p.d = day; n++;
+  }
   // A1, terzo giro: l'ordine non ha più pedane in uscita, le sue uscite «da confermare» si tolgono («riconta»).
   tidyOpen(state, orderId);
   return n;
@@ -521,6 +525,41 @@ function noteChoice(state: State, orderId: string, day: string, e: number[], c: 
   const old = list.find(x => x.o === orderId);
   const uni = <T,>(a: T[]) => [...new Set(a)].sort();
   cfg.tw = [...list.filter(x => x !== old), { o: orderId, d: day, e: uni([...(old?.e ?? []), ...ee]).sort((a, b) => a - b), c: uni([...(old?.c ?? []), ...c]) }];
+}
+/**
+ * Sesto giro 89f (rilievo A1 del reparto, 18/12/2026; architetto revisione-89f, «registro dei ritorni»): una pedana
+ * dell'ordine che torna in cella da partita (x) o da «da confermare» (k con q o eu) con «È qui», «Scarica» o «Annulla
+ * pronto» poteva essere sul camion con le uscite e. Il registro palletCfg.rb la tiene fra le candidate di un «Non parte
+ * più» successivo (stornoNet): nel dubbio FERMO. Voci unite per ordine, giorno, uscite e w; le più vecchie di
+ * PALLET_KEEP_DAYS si tolgono quando se ne scrive una. Il segno non sta sulla pedana: Annulla e coda non lo toccano.
+ * Prove: tests/rev89f-w1-ritorno.test.ts (W-1…W-25) e tests/rev89f-w1-proprieta.test.ts.
+ */
+export function markBack(state: State, code: string, orderId: string, e: number[], day: string, w = false) {
+  const cfg = state.palletCfg;
+  if (cfg?.on !== true) return;
+  const ee = [...new Set(e.filter(x => Number.isSafeInteger(x) && x >= 1))].sort((a, b) => a - b);
+  const limit = new Date(Date.parse(day + 'T00:00:00Z') - PALLET_KEEP_DAYS * 86_400_000).toISOString().slice(0, 10);
+  const list = (cfg.rb ?? []).filter(x => x.d >= limit);
+  const same = list.find(x => x.o === orderId && x.d === day && !!x.w === w && x.e.join() === ee.join());
+  if (same) { if (!same.c.includes(code)) same.c = [...same.c, code].sort(); }
+  else list.push({ o: orderId, d: day, e: ee, c: [code], ...(w ? { w: true as const } : {}) });
+  cfg.rb = list;
+}
+/** Sesto giro 89f: «Sposta» da una pedana del registro dei ritorni: la destinazione entra nelle stesse voci (prove W-2, W-3). */
+export function copyBack(state: State, from: string, to: string) {
+  for (const x of state.palletCfg?.rb ?? []) if (x.c.includes(from) && !x.c.includes(to)) x.c = [...x.c, to].sort();
+}
+/**
+ * Sesto giro 89f: «Non è così» in più con il lotto L: i cartoni aggiunti a mano possono essere quelli di una pedana tornata
+ * e spostati senza lettura. La pedana entra nelle voci il cui ordine ha L nei documenti delle uscite e (prova W-4).
+ */
+export function joinBack(state: State, code: string, lotId: string) {
+  for (const x of state.palletCfg?.rb ?? []) {
+    if (x.c.includes(code)) continue;
+    const order = state.orders.find(o => o.id === x.o);
+    const docs = order ? orderShipments(order).filter(d => !x.e.length || x.e.includes(d.n)) : [];
+    if (docs.some(d => d.quantities.some(q => q.lotId === lotId && q.quantity > 0))) x.c = [...x.c, code].sort();
+  }
 }
 /**
  * Correzione finale 89d (avversario finale, difetto 2; oracolo del collaudo, seme 50021 sequenza 104 e seme 50018
@@ -754,7 +793,14 @@ export function settleOrder(state: State, orderId: string, day: string, notes: s
     if (r.length) list.push({ o: orderId, e: x.e, r });
   });
   if (cfg) { if (list.length) cfg.open = list; else delete cfg.open; }
-  exits.forEach((x, j) => paperRule(state, orderId, paper[j], orig, p => go(p, x.e), skip));
+  // Sesto giro 89f (rilievo M1 del reparto, seme 828282 seq 49): come sopra, la carta del dubbio solo per l'uscita nuova;
+  // per le uscite di prima solo dalla pedana dello stesso ordine appena tornata (own), se no «riconta». Prova W-19.
+  const noPaper: number[] = [];
+  exits.forEach((x, j) => {
+    if (x.e === added?.e) paperRule(state, orderId, paper[j], orig, p => go(p, x.e), skip);
+    else { if (own) paperRule(state, orderId, paper[j], orig, p => go(p, x.e), skip, own); if ([...paper[j].values()].some(k => k > 0)) noPaper.push(x.e); }
+  });
+  if (noPaper.length) notes.push(PEDANE.openNoPallet(noPaper));
   // R1 (b): dubbio con pedane in uscita: tutte possono essere su ognuna delle uscite.
   noteChoice(state, orderId, day, exits.map(x => x.e), K.map(p => p.c));
   for (const p of K) {
@@ -909,6 +955,7 @@ function stornoNet(state: State, orderId: string, n: number, day: string, notes:
   for (const q of doc.quantities) if (q.quantity > 0) add(units, q.lotId, q.quantity);
   const all = state.pallets ?? [];
   const tw = (cfg.tw ?? []).find(x => x.o === orderId && x.e.includes(n));
+  const rb = (cfg.rb ?? []).filter(x => x.o === orderId);
   for (const [l, u] of units) {
     const S = lotUnitsToCartons(state, l, u, 'up');
     if (!(S > 0)) continue;
@@ -920,10 +967,13 @@ function stornoNet(state: State, orderId: string, n: number, day: string, notes:
     // registro per n, qualunque siano le loro righe. È certo solo se il registro per n è vuoto.
     const P0 = all.filter(p => p.o === orderId && (p.s === 'x' || p.s === 'k') && of(p) > 0);
     const T = tw ? all.filter(p => tw.c.includes(p.c) && p.s !== 'z' && p.s !== 'b') : [];
-    if (!T.length && P0.every(p => p.s === 'x' && p.e === n && p.why !== PAPER_GONE && !p.eu?.length) && sum(P0) === S) continue;
+    // Sesto giro 89f (rilievo A1 del reparto): le pedane tornate in cella dal camion (registro dei ritorni, markBack) restano
+    // candidate come se fossero ancora dell'ordine: con il lotto nelle righe (come P0) o tornate dall'uscita n (come P).
+    const B = all.filter(p => (p.s === 'c' || p.s === 'n' || p.s === 'k') && rb.some(x => x.c.includes(p.c) && (of(p) > 0 || x.e.includes(n))));
+    if (!T.length && !B.length && P0.every(p => p.s === 'x' && p.e === n && p.why !== PAPER_GONE && !p.eu?.length) && sum(P0) === S) continue;
     const P = [...P0, ...all.filter(p => !P0.includes(p) && p.o === orderId && (p.s === 'k' || (p.s === 'x' && (p.e === n || !!p.eu?.includes(n)))))];
-    const C = [...new Set([...P, ...T])];
-    const w = sum(C) < S || P.some(p => p.e === n && p.why === PAPER_GONE);
+    const C = [...new Set([...P, ...T, ...B])];
+    const w = sum(C) < S || P.some(p => p.e === n && p.why === PAPER_GONE) || rb.some(x => x.w === true && x.e.includes(n));
     const codes = new Set(C.map(p => p.c));
     if (w) for (const p of all) if ((p.s === 'c' || p.s === 'n' || p.s === 'k') && of(p) > 0) codes.add(p.c);
     const sv = (cfg.sv ?? []).filter(x => !(x.o === orderId && x.e === n && x.l === l));

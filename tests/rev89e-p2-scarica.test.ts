@@ -265,7 +265,7 @@ test('P2-12: interruttore spento → la Scarica non esiste, l’uscita non tocca
   assert.throws(() => act(g.s, { type: 'pallet.unload', code: P(2) }, AFTER));
 });
 
-test('P2-13: dubbio (riga :734) dentro un recupero → comportamento registrato (sola osservazione, la riga non cambia)', () => {
+test('P2-13 (W-19, cambiata il 18/12, sesto giro 89f, rilievo M1 del reparto): dubbio dentro un recupero → la 08 tiene i suoi cartoni, «riconta»', () => {
   // Uscita 1 da confermare: L1 54 + L2 30. Dopo la Scarica della 09 restano 02 [L1 54], 03 [L1 30], 04 [L1 24], 05 [L2 10]:
   // L1 si divide in due modi (02, oppure 03+04): dubbio. Di L2 le pedane hanno solo 10: i 20 che mancano vanno a carta.
   const g = giornata();
@@ -273,10 +273,11 @@ test('P2-13: dubbio (riga :734) dentro un recupero → comportamento registrato 
     [[2, [[g.L1, 54]]], [3, [[g.L1, 30]]], [4, [[g.L1, 24]]], [5, [[g.L2, 10]]]], [[8, [[g.L2, 30]]]]);
   const seen = `${JSON.stringify(exitsOf(g))} · 08 ${JSON.stringify(get(g.s, 8).r)}`;
   if (process.env.P2_TRACE === '1') console.log(`P2-13: ${seen}`);
-  // Registrato su 5bca0b5 e dopo P2: le pedane in uscita restano da confermare; la 08, di nessun ordine, perde i 20 di L2
-  // (carta del dubbio, riga :734 non cambiata). Avvisato il capo-squadra (costruzione-P2.md).
+  // Fino a 8815b9b la 08, di nessun ordine, perdeva i 20 di L2 (carta del dubbio). Regola del 18/12 (P2 e rilievo M1):
+  // per le uscite di prima nessun cartone si toglie dalle pedane in cella di altri ordini, nota «riconta» (pallets-load.ts).
   assert.deepEqual(exitsOf(g), { '02': 'kq1', '03': 'kq1', '04': 'kq1', '05': 'kq1', '08': 'c', '09': 'c' }, seen);
-  assert.deepEqual(get(g.s, 8).r, [[g.L2, 10]], seen);
+  assert.deepEqual(get(g.s, 8).r, [[g.L2, 30]], seen);
+  assert.match(audit(g), RICONTA);
 });
 
 // ---------- Proprietà (300 casi, seme 8902) ----------
@@ -323,8 +324,8 @@ test(`P2-proprietà: dopo Scarica o «È qui» nessuna pedana in cella di un alt
     const r = giro(rnd);
     if (!r) continue;
     fatti++;
-    // La carta del dubbio (riga :734) non è cambiata da P2: si conta a parte (sola osservazione, come P2-13).
-    if (r.dubbio) { if (r.lost.length) dubbi++; continue; }
+    // Sesto giro 89f (rilievo M1): anche la carta del dubbio non tocca più le pedane di altri ordini; i dubbi si contano.
+    if (r.dubbio) dubbi++;
     if (r.lost.length) bad.push(`#${i} ${r.how}: ${r.lost.join(',')}`);
     if (process.env.P2_CASO === String(i)) console.log(`#${i} ${r.how}`, r.before, '\n→', JSON.stringify(exitsOf(r.g)), JSON.stringify(r.g.s.pallets!.map(p => [p.c.slice(-2), p.r.map(x => x[1])])), JSON.stringify(r.g.s.palletCfg!.open), r.g.s.audit.slice(-3).map(a => a.detail).join(' | '));
     shape(r.g);

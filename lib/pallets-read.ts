@@ -17,6 +17,7 @@ import { classifyScan, placeBlocked, type PlaceAction, type Scan } from './palle
 import { checkLoad, guide, orderName, planLoad, type Guide, type Verdict } from './pallets-load.ts';
 import { blockedRows, palletFermo, partBlockedWarn, planMove, stornoFermo, stornoWarn } from './pallets-move.ts';
 import { CELLA, PEDANE } from './pedane-parole.ts';
+import { lotUnitsToCartons } from './pallets-units.ts';
 
 /** Scheda da mostrare sull'iPad. kind: vuota = in attesa; pedana = scheda della pedana; vai = «Vai al posto …»; fermo; fine. */
 /** warn = avviso giallo della pedana mista (Sposta cartoni, correzione 2 difetto 14). */
@@ -164,8 +165,13 @@ export function nextStep(state: State, reads: PalletRead[], ctx: ReadCtx): Step 
  */
 function backHere(state: State, p: CellPallet, warn: string, last: PalletRead, scan: Scan, keep: { order?: string }): Step {
   const blocked = (id: string) => (state.lots.find(l => l.id === id)?.blocked ?? 0) > 0;
-  const fermo = p.r.some(([id, n]) => n > 0 && blocked(id)) || (state.palletCfg?.sv ?? []).some(x => blocked(x.l) && x.c.includes(p.c));
-  const card = fermo ? { ...palletCard(p), kind: 'fermo' as const, title: warn, why: warn } : { ...palletCard(p), warn };
+  // Sesto giro 89f (rilievo basso del reparto, prove W-22 e W-23): il FERMO dice il motivo; il testo giallo resta in warn.
+  const net = (state.palletCfg?.sv ?? []).find(x => blocked(x.l) && x.c.includes(p.c));
+  const row = p.r.find(([id, n]) => n > 0 && blocked(id));
+  const lot = row ? state.lots.find(l => l.id === row[0]) : undefined;
+  const why = net ? PEDANE.stornoFermo(net.e) : row && lot ? PEDANE.partBlockedLot(Math.min(row[1], lotUnitsToCartons(state, lot.id, lot.blocked ?? 0, 'up')), lot.code) : undefined;
+  const fermo = why !== undefined;
+  const card = why !== undefined ? { ...palletCard(p), kind: 'fermo' as const, title: why, why, warn } : { ...palletCard(p), warn };
   return { card, bip: fermo ? 3 : 2, dopo: CELLA.readWhere, reads: [{ ...last, code: p.c }], read: withRead(last, scan, fermo ? 3 : 2, { why: warn }), ...keep };
 }
 

@@ -22,7 +22,7 @@ import type { Card, Step } from './pallets-read.ts';
 import { PEDANE, shortCode } from './pedane-parole.ts';
 import { lotUnitsToCartons } from './pallets-units.ts';
 import { SEARCH_WHY } from './pallets-places.ts';
-import { palletRecovered } from './pallets-load.ts';
+import { copyBack, joinBack, markBack, palletRecovered } from './pallets-load.ts';
 
 const cartoni = (n: number) => `${n} ${n === 1 ? 'cartone' : 'cartoni'}`;
 /** Fine del segno «Non so» (caso 30): `why` = «N cartoni in più: lotto da controllare». */
@@ -380,6 +380,8 @@ export function applyMove(state: State, action: MoveAction, now: string): Done {
     if (moved) { dst.st = dst.st ?? srcSt; dst.sc = [...dstSc].filter(([, k]) => k > 0); }
   }
   if (action.ok === true) delete dst.ok; else dst.ok = false;
+  // Sesto giro 89f: i cartoni di una pedana tornata dal camion portano con sé il registro dei ritorni (W-2, W-3).
+  copyBack(state, src.c, dst.c);
   if (read) touchRead(state, { ...read, code: dst.c });
   const lot = plan.lot !== undefined ? lotLabel(state, plan.lot) : undefined;
   const parts = [SPOSTA.moved(plan.n, src.c, dst.c, lot)];
@@ -446,6 +448,7 @@ export function applyFix(state: State, action: FixAction, now: string): Done {
     const row = p.r.find(([id]) => id === action.lot);
     if (row) row[1] += delta; else p.r.push([action.lot, delta]);
     note = mixedWarning(state, p.r) ?? SPOSTA.write(action.n, p.c);
+    joinBack(state, p.c, action.lot);
     const net = joinNet(state, p.c, action.lot);
     if (net !== undefined) note += `. ${PEDANE.stornoFermo(net)}`;
   }
@@ -634,6 +637,9 @@ export function applyOffice(state: State, action: OfficeAction, now: string): Do
   }
   if (p.s !== 'k') return { error: SPOSTA.notOutgoing(p.c) };
   const was = { s: p.s, o: p.o, e: p.e, q: p.q, why: p.why };
+  // Sesto giro 89f: una pedana «da confermare» (q) o con uscite incerte (eu) poteva essere sul camion: registro dei
+  // ritorni (prove W-7, W-10). La k semplice (né q né eu) il gestionale la sa non partita: niente segno (W-9).
+  if (p.o && (p.q !== undefined || p.eu?.length)) markBack(state, p.c, p.o, [...(p.q !== undefined ? [p.q] : []), ...(p.eu ?? [])], day);
   p.s = p.l ? 'c' : 'n'; delete p.o; delete p.eu; p.d = day;
   // A1, secondo giro: una pedana «da confermare» scaricata è in cella: si rifà la regola dell'uscita sulle altre candidate.
   const notes = was.q !== undefined ? (delete p.q, palletRecovered(state, p, was, day)) : [];
