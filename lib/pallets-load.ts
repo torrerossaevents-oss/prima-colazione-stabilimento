@@ -504,29 +504,45 @@ type Split = { sets: number; divisions: number; first?: number[][]; over: boolea
 /**
  * Divisione esatta delle pedane (in classi di pedane uguali) fra le uscite: x[j][c] pedane della classe c all'uscita j,
  * con Σ_j a_j(l) = T(l) e a_j(l) ≤ need_j(l). Ricerca in profondità (uscite in ordine, classi in ordine di codice, prima il
- * numero più alto), con taglio «quello che resta non basta più» e tetto fisso di passi. Si ferma a 2 insiemi di partenza diversi.
+ * numero più alto), con tetto fisso di passi e due tagli che tolgono solo rami senza soluzioni (quindi le divisioni si
+ * trovano nello stesso ordine di prima, con meno passi):
+ * - «quello che resta non basta più»: le pedane rimaste non arrivano a T(l) nelle uscite rimaste;
+ * - «spazio vuoto»: i cartoni che le uscite chiuse e l'uscita in corso lasceranno vuoti superano N(l) − T(l)
+ *   (con documenti esatti ogni uscita va riempita tutta: è il taglio che chiude il collaudo, seme 122 e 124).
+ * Conti su vettori di numeri, non su mappe: un passo costa poco e il tetto vale meno di 10 ms (prova A1-51).
+ * Si ferma a 2 insiemi di partenza diversi.
  */
 function findSplit(classes: { rows: [string, number][]; n: number }[], exits: Exit[], T: Map<string, number>): Split {
   const J = exits.length, C = classes.length;
-  const cap = exits.map(x => new Map(x.need));
+  const lots = [...T.keys()]; const L = lots.length;
+  const amt = classes.map(c => lots.map(id => c.rows.find(([y]) => y === id)?.[1] ?? 0));
+  const cap = exits.map(x => lots.map(id => x.need.get(id) ?? 0));
+  const tot = lots.map(id => T.get(id) ?? 0);
+  const slack = lots.map((id, l) => exits.reduce((t, x) => t + (x.need.get(id) ?? 0), 0) - tot[l]);
   const rem = classes.map(c => c.n);
-  const got = new Map<string, number>();
+  const got = lots.map(() => 0);
   const x = exits.map(() => classes.map(() => 0));
   const out: Split = { sets: 0, divisions: 0, over: false, steps: 0 };
   let firstSet: string | undefined;
-  const lots = [...T.keys()];
-  const allLeave = lots.every(id => T.get(id) === classes.reduce((t, c) => t + c.n * (c.rows.find(([y]) => y === id)?.[1] ?? 0), 0));
-  const reachable = (j: number, c: number, id: string) => {
-    let pal = 0;
-    for (let k = j === J - 1 ? c : 0; k < C; k++) pal += rem[k] * (classes[k].rows.find(([y]) => y === id)?.[1] ?? 0);
-    let room = 0;
-    for (let k = j; k < J; k++) room += cap[k].get(id) ?? 0;
-    return Math.min(pal, room);
+  const allLeave = lots.every((_, l) => tot[l] === classes.reduce((t, c, k) => t + c.n * amt[k][l], 0));
+  // all[l]: cartoni delle pedane non ancora date a un'uscita; from[j][c][l]: gli stessi, solo delle classi da c in poi
+  // (le classi prima di c, all'uscita j, sono già decise). Si aggiornano a ogni scelta: un passo costa O(lotti × uscite).
+  const all = lots.map((_, l) => classes.reduce((t, c, k) => t + c.n * amt[k][l], 0));
+  const from = exits.map(() => Array.from({ length: C + 1 }, () => lots.map(() => 0)));
+  const dead = (j: number, c: number) => {
+    const f = from[j][c];
+    for (let l = 0; l < L; l++) {
+      let room = 0, empty = 0;
+      for (let k = 0; k < J; k++) { if (k >= j) room += cap[k][l]; else empty += cap[k][l]; }
+      if (got[l] + Math.min(j === J - 1 ? f[l] : all[l], room) < tot[l]) return true;
+      if (empty + Math.max(0, cap[j][l] - f[l]) > slack[l]) return true;
+    }
+    return false;
   };
   const walk = (j: number, c: number): boolean => {
     if (++out.steps > SETTLE_MAX_STEPS) { out.over = true; if (allLeave && out.first) out.divisions = 2; return true; }
     if (j === J) {
-      if (lots.some(id => (got.get(id) ?? 0) !== T.get(id))) return false;
+      for (let l = 0; l < L; l++) if (got[l] !== tot[l]) return false;
       out.divisions++;
       const key = classes.map((_, k) => x.reduce((t, row) => t + row[k], 0)).join();
       if (firstSet === undefined) { firstSet = key; out.sets = 1; out.first = x.map(row => [...row]); }
@@ -535,21 +551,23 @@ function findSplit(classes: { rows: [string, number][]; n: number }[], exits: Ex
       // potevano scambiarsi (seconda divisione).
       return allLeave && out.divisions >= 2;
     }
-    if (c === C) return walk(j + 1, 0);
-    if (lots.some(id => (got.get(id) ?? 0) + reachable(j, c, id) < (T.get(id) ?? 0))) return false;
-    const rows = classes[c].rows;
+    if (c === C) { if (j + 1 < J) for (let l = 0; l < L; l++) from[j + 1][0][l] = all[l]; return walk(j + 1, 0); }
+    if (dead(j, c)) return false;
+    const a = amt[c], cj = cap[j];
     let max = rem[c];
-    for (const [id, k] of rows) max = Math.min(max, Math.floor((cap[j].get(id) ?? 0) / k));
+    for (let l = 0; l < L; l++) if (a[l] > 0) max = Math.min(max, Math.floor(cj[l] / a[l]));
     for (let m = max; m >= 0; m--) {
-      for (const [id, k] of rows) { cap[j].set(id, (cap[j].get(id) ?? 0) - m * k); add(got, id, m * k); }
+      for (let l = 0; l < L; l++) { from[j][c + 1][l] = from[j][c][l] - rem[c] * a[l]; cj[l] -= m * a[l]; got[l] += m * a[l]; all[l] -= m * a[l]; }
       rem[c] -= m; x[j][c] = m;
       const stop = walk(j, c + 1);
-      for (const [id, k] of rows) { cap[j].set(id, (cap[j].get(id) ?? 0) + m * k); add(got, id, -m * k); }
-      rem[c] += m; x[j][c] = 0;
+      rem[c] += m;
+      for (let l = 0; l < L; l++) { cj[l] += m * a[l]; got[l] -= m * a[l]; all[l] += m * a[l]; }
+      x[j][c] = 0;
       if (stop) return true;
     }
     return false;
   };
+  if (J) for (let l = 0; l < L; l++) from[0][0][l] = all[l];
   walk(0, 0);
   out.all = allLeave;
   return out;

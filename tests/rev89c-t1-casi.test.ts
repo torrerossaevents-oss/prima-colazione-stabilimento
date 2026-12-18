@@ -212,6 +212,52 @@ test('A1-46: oltre il tetto di passi → dubbio: nessuna x, open = documento', (
   assert.ok(steps > SETTLE_MAX_STEPS || g.s.pallets!.every(p => p.s !== 'x'));
   assert.ok(g.s.pallets!.every(p => p.s !== 'x')); assert.deepEqual(openOf(g), ['1:401']);
 });
+/** Ogni uscita entro il suo documento, lotto per lotto (proprietà 1 di A1). */
+function withinDocs(g: G, docs: [string, number][][]) {
+  for (const [e, d] of docs.entries()) for (const [id, n] of d) {
+    const gone = g.s.pallets!.filter(p => p.s === 'x' && p.e === e + 1).reduce((t, p) => t + (p.r.find(([x]) => x === id)?.[1] ?? 0), 0);
+    assert.ok(gone <= n, `uscita ${e + 1}: ${gone} > ${n}`);
+  }
+}
+test('A1-49: collaudo, seme 122 sequenza 13 → 15 pedane miste, 3 uscite esatte, partono tutte: tutte x, open vuoto', () => {
+  const g = giornata(); const A = g.L1, B = g.L2;
+  const pal: [number, [string, number][]][] = [[1, [[B, 40]]], [2, [[A, 10]]], [3, [[A, 24]]], [4, [[A, 54]]], [5, [[A, 36], [B, 36]]], [6, [[A, 54]]], [7, [[A, 60], [B, 30]]], [8, [[B, 18]]], [9, [[A, 36], [B, 54]]], [10, [[B, 10]]], [11, [[A, 18], [B, 36]]], [12, [[B, 18]]], [13, [[A, 10]]], [14, [[B, 36]]], [15, [[A, 10]]]];
+  const o = ordine(g, [[A, 312], [B, 278]], pal);
+  const docs: [string, number][][] = [[[A, 228], [B, 238]], [[B, 40], [A, 74]], [[A, 10]]];
+  dispatch(g, o.id, docs[0]); again(g, o.id); dispatch(g, o.id, docs[1], AFTER); again(g, o.id); dispatch(g, o.id, docs[2], '2026-12-15T10:30:00.000Z');
+  for (const [n] of pal) assert.equal(get(g.s, n).s, 'x', `P${n}`);
+  withinDocs(g, docs); assert.equal(g.s.palletCfg!.open, undefined); shape(g);
+});
+test('A1-50: collaudo, seme 124 sequenza 195 → 14 di 15 partono in 3 uscite, la 0007 letta in cella: le 14 x, open vuoto', () => {
+  const g = giornata(); const A = g.L1, B = g.L2;
+  const pal: [number, [string, number][]][] = [[1, [[A, 30]]], [2, [[A, 18], [B, 10]]], [3, [[A, 40], [B, 18]]], [4, [[A, 18]]], [5, [[A, 54]]], [6, [[A, 24], [B, 24]]], [7, [[A, 36]]], [8, [[A, 36]]], [9, [[A, 18], [B, 30]]], [10, [[A, 24]]], [11, [[A, 40], [B, 10]]], [12, [[A, 10], [B, 40]]], [13, [[A, 40]]], [14, [[B, 54]]], [15, [[A, 10]]]];
+  const o = ordine(g, [[A, 398], [B, 186]], pal);
+  const docs: [string, number][][] = [[[A, 262], [B, 112]], [[A, 72], [B, 24]], [[A, 28], [B, 50]]];
+  dispatch(g, o.id, docs[0]); again(g, o.id); dispatch(g, o.id, docs[1], AFTER); again(g, o.id); dispatch(g, o.id, docs[2], '2026-12-15T10:30:00.000Z');
+  cella(g, [P(7), 'LB07'], '2026-12-15T11:00:00.000Z');
+  assert.equal(get(g.s, 7).s, 'c');
+  for (const [n] of pal) if (n !== 7) assert.equal(get(g.s, n).s, 'x', `P${n}`);
+  withinDocs(g, docs); assert.equal(g.s.palletCfg!.open, undefined); shape(g);
+});
+test('A1-51: caso peggiore, 40 pedane tutte diverse e 3 uscite senza divisione esatta → oltre il tetto, dubbio, sotto 10 ms', () => {
+  const g = giornata(); const A = g.L1, B = g.L2;
+  // 40 classi diverse (miste e no), documenti che non si possono dividere esattamente: la ricerca arriva al tetto.
+  const pal: [number, [string, number][]][] = Array.from({ length: 40 }, (_, i) => [10 + i, i % 3 === 0 ? [[A, 11 + i], [B, 7 + i]] : i % 3 === 1 ? [[A, 13 + 2 * i]] : [[B, 17 + i]]] as [number, [string, number][]]);
+  const sum = (id: string) => pal.reduce((t, [, r]) => t + (r.find(([x]) => x === id)?.[1] ?? 0), 0);
+  const o = ordine(g, [[A, sum(A)], [B, sum(B)]], pal);
+  const docs: [string, number][][] = [[[A, 401], [B, 333]], [[A, 257], [B, 199]], [[A, 101], [B, 97]]];
+  dispatch(g, o.id, docs[0]); again(g, o.id); dispatch(g, o.id, docs[1], AFTER); again(g, o.id);
+  const base = structuredClone(g.s);
+  const times: number[] = []; let steps = 0;
+  for (let i = 0; i < 110; i++) {
+    const s = structuredClone(base); const t = performance.now();
+    steps = settleOrder(s, o.id, DAY, [], { e: 3, r: new Map(docs[2]) });
+    if (i >= 10) times.push(performance.now() - t);
+  }
+  times.sort((a, b) => a - b);
+  console.log(`A1-51: passi ${steps}, mediana ${times[50].toFixed(2)} ms, 99% ${times[98].toFixed(2)} ms, massimo ${times[99].toFixed(2)} ms`);
+  assert.ok(times[50] < 10 && times[98] < 10, `mediana ${times[50].toFixed(2)} ms, 99% ${times[98].toFixed(2)} ms`);
+});
 test('A1-47: uscita 54 con 0003 54 in uscita e una pedana 54 in cella → 0003 x e1', () => {
   const g = giornata(); const o = ordine(g, L(g, 54), [[3, L(g, 54)]], [[4, L(g, 54), 'LA02']]); dispatch(g, o.id, L(g, 54));
   assert.equal(get(g.s, 3).s, 'x'); assert.equal(get(g.s, 3).e, 1); assert.equal(get(g.s, 4).s, 'c');
