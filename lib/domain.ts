@@ -4186,10 +4186,12 @@ export function orderPalletsText(state:Pick<State,'products'>,pallets:OrderPalle
  * Numero di DDT o fattura come lo dà TeamSystem, normalizzato per i doppioni: senza spazi né «n.»/«N°» davanti,
  * maiuscole, senza zeri iniziali; «128/2026» = «128» (l'anno non fa parte del numero), «128/A» resta. Altrimenti null.
  */
+/** Numero del documento senza «n.», «nr», «N°» davanti e senza spazi: lo leggono normalizeDocNumber e docYearCheck. */
+function docNumberBare(raw:unknown):string{return String(raw??'').trim().replace(/^(?:n\s*[.°º]|nr\.?)\s*/i,'').replace(/\s+/g,'');}
 export function normalizeDocNumber(raw:unknown):string|null{
  if(typeof raw==='number'&&Number.isSafeInteger(raw))raw=String(raw);
  if(typeof raw!=='string')return null;
- let s=raw.trim().replace(/^(?:n\s*[.°º]|nr\.?)\s*/i,'').replace(/\s+/g,'').toUpperCase();
+ let s=docNumberBare(raw).toUpperCase();
  const year=/^(\d+)\/\d{4}$/.exec(s);if(year)s=year[1];
  const m=/^(\d+)(\/[A-Z0-9]+)?$/.exec(s);if(!m)return null;
  const number=m[1].replace(/^0+/,'');if(!number)return null;
@@ -4386,12 +4388,16 @@ const DOC_NUMBER_TEXT='Numero del documento: scrivi il numero di TeamSystem, per
 /** Correzione giro 1 (osservatore T3): «31/2025» con la data del 2026 finirebbe nella serie sbagliata, in silenzio. */
 function docYearCheck(raw:unknown,day:string):void{
  // Osservatore, giro 2: il controllo guarda il testo senza spazi («31 / 2025» come «31/2025»), come normalizeDocNumber.
- const m=/\/(\d{4})$/.exec(String(raw??'').replace(/\s+/g,''));
+ const m=/\/(\d{4})$/.exec(docNumberBare(raw));
  if(m&&m[1]!==day.slice(0,4))fail(`«${String(raw).trim()}» ha l’anno ${m[1]}, ma la data del documento è del ${day.slice(0,4)}: controlla numero e data.`);
  // «31/25» con la data del 2026: due cifre dell'anno prima o dopo sembrano l'anno, non una serie; si rifiuta. «31/26» resta la
- // serie 26 (com'era): prova «osservatore T3» in tests/pallets-confirm.test.ts.
- const y=Number(day.slice(0,4));const two=/^\d+\/(\d{2})$/.exec(String(raw??'').replace(/\s+/g,''));
- if(two&&[y-1,y+1].some(v=>String(v).slice(2)===two[1]))fail(`«${String(raw).trim()}»: «${two[1]}» sembra l’anno 20${two[1]}, ma la data del documento è del ${day.slice(0,4)}: controlla numero e data.`);
+ // serie 26 (com'era): prova «osservatore T3» in tests/pallets-confirm.test.ts. Collaudo del 15/12/2026: anche un anno più
+ // lontano, fino a 10 anni prima («31/24», «31/21» con la data del 2026), è l'anno e non una serie (tests/doc-year.test.ts).
+ // Revisione del reparto del 17/12/2026: il controllo legge il numero come normalizeDocNumber, senza «n.», «nr», «N°»
+ // davanti, così «n. 31/24» si rifiuta come «31/24» (tests/doc-year.test.ts, «con «n.», «nr», «N°» davanti»).
+ const y=Number(day.slice(0,4));const two=/^\d+\/(\d{2})$/.exec(docNumberBare(raw));
+ const twoYear=two?2000+Number(two[1]):0;
+ if(two&&twoYear!==y&&twoYear>=y-10&&twoYear<=y+1)fail(`«${String(raw).trim()}»: «${two[1]}» sembra l’anno 20${two[1]}, ma la data del documento è del ${day.slice(0,4)}: controlla numero e data.`);
 }
 const TS_ONE_DOCUMENT='Un documento è per un solo cliente, un solo indirizzo e un solo rif. ordine del cliente.';
 const TS_MISSING_TEXT='Manca il documento di TeamSystem: prima l’amministrazione lo emette e registra numero e data (scheda dell’ordine › Altro › Documento emesso in TeamSystem, oppure «TeamSystem»).';
