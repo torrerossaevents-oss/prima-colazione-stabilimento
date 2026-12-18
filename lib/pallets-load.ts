@@ -147,15 +147,17 @@ export function stillToLoad(state: State, order: Order): Map<string, number> {
 }
 
 /**
- * Pedana proposta per un lotto: fra le pedane in cella (s = c, non «da cercare») con quel lotto, se servono meno cartoni
- * di una intera la pedana con meno cartoni che basta (svuota i resti), altrimenti la più piena; a pari merito il posto in
+ * Pedana proposta per un lotto: fra le pedane in cella (s = c, non «da cercare») con cartoni buoni del lotto, se servono
+ * meno cartoni di una intera la pedana con meno cartoni buoni che basta (svuota i resti), altrimenti la più piena; a pari merito il posto in
  * ordine alfabetico, poi il codice. `skip` = pedane già scartate.
  */
 function pick(state: State, lotId: string, need: number, skip: Set<string>): CellPallet | undefined {
   const lot = lotOf(state, lotId);
   const product = lot ? state.products.find(p => p.id === lot.productId) : undefined;
   const whole = palletRule(product ?? {}).perPallet;
-  const have = (p: CellPallet) => p.r.find(([id]) => id === lotId)?.[1] ?? 0;
+  // Chiusura 89c (rilievo 3 del ricontrollo dati): si contano solo i cartoni buoni (senza gli stornati), così fra pedane
+  // stornate in parte vince quella con i cartoni buoni che bastano. Prove D1-g1…3 in tests/rev89c-t1-chiusura.test.ts.
+  const have = (p: CellPallet) => Math.max(0, (p.r.find(([id]) => id === lotId)?.[1] ?? 0) - stornoOf(p, lotId));
   // Correzione 2 (difetto 10): una mista con un lotto bloccato non si propone mai (darebbe FERMO e poi la stessa proposta).
   const list = (state.pallets ?? []).filter(p => p.s === 'c' && p.why !== SEARCH_WHY && !skip.has(p.c) && have(p) > 0 && !p.r.some(([id, n]) => n > 0 && blocked(state, id)) && !stornoFermo(state, p));
   const byPlace = (a: CellPallet, b: CellPallet) => (a.l ?? '').localeCompare(b.l ?? '') || a.c.localeCompare(b.c);
@@ -188,7 +190,7 @@ export function guide(state: State, orderId: string, today: string, skip: Iterab
     const good = !blocked(state, lotId) && !residualLow(state, order, lotId, today);
     const p = good ? pick(state, lotId, need, skipSet) : undefined;
     if (!p) { rows.push({ productId, lotId, cartons: need }); continue; }
-    const n = Math.min(need, p.r.find(([id]) => id === lotId)![1]);
+    const n = Math.min(need, p.r.find(([id]) => id === lotId)![1] - stornoOf(p, lotId));
     rows.push({ productId, lotId, cartons: n, pallet: p.c, ...(p.l ? { place: p.l } : {}) });
   }
   const fermo = rows.some(r => r.pallet) ? undefined : PEDANE.noneInCell;
@@ -756,7 +758,7 @@ export function palletsDispatched(state: State, orderId: string, day: string, se
  * - era «da confermare»: settleOrder con tutte le pedane in uscita dell'ordine;
  * - era partita a carta o senza uscita: niente da rifare, la differenza la segnala Pedane da sistemare («riconta»).
  * Se era partita «per codice» fra uscite partite insieme (eu), le pedane che partono al suo posto ereditano eu: la loro
- * uscita è incerta come la sua («Non parte più» non sceglie a caso). Prove: tests/rev89c-t1-ricupero.test.ts.
+ * uscita è incerta come la sua («Non parte più» non sceglie a caso). Prove: tests/rev89c-t1-chiusura.test.ts.
  */
 export function palletRecovered(state: State, p: CellPallet, was: Pick<CellPallet, 's' | 'o' | 'e' | 'q' | 'why' | 'eu'>, day: string): string[] {
   const notes: string[] = [];

@@ -9,6 +9,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applyAction, initialState, orderSheetCode, type State } from '../lib/domain.ts';
 import { nextStep } from '../lib/pallets-read.ts';
+import { guide } from '../lib/pallets-load.ts';
 import { palletIssues } from '../lib/pallets-issues.ts';
 import { checkPalletShape, type CellPallet, type PalletRead } from '../lib/pallets.ts';
 
@@ -120,4 +121,27 @@ test('A1-3b-9: poi 0005 letta in cella → FERMO, 0003 partita con l’uscita 2,
   g.s = act(g.s, { type: 'order.create', order: { customerId: g.cliente, delivery: 'noi', deliveryAddressId: g.addr, lines: [{ lotId: g.L1, quantity: 30 }] } }, AFTER);
   const o2 = g.s.orders.at(-1)!; again(g, o2.id); dispatch(g, o2.id, L(g, 30), AFTER);
   assert.equal(get(g.s, 4).s, 'x'); assert.equal(get(g.s, 6).s, 'c'); assert.equal(get(g.s, 5).s, 'c'); shape(g);
+});
+
+// ---------- Guidato con sole pedane stornate in parte (chiusura 89c; rilievo 3 del ricontrollo dati, seme 424243 sequenza 111) ----------
+/** 0060: 30 cartoni, 17 stornati (13 buoni); 0061: 40 cartoni, 16 stornati (24 buoni). Lotto bloccato 33 = gli stornati. */
+function stornateInParte(need: number) {
+  const g = giornata();
+  const o = ordine(g, L(g, need), [], [[60, L(g, 30), 'LA60'], [61, L(g, 40), 'LA61']]);
+  g.s = act(g.s, { type: 'lot.block', lotId: g.L1, blocked: 33 }, AFTER);
+  g.s = { ...g.s, pallets: g.s.pallets!.map(p => p.c === P(60) ? { ...p, st: 1, sc: L(g, 17) } : p.c === P(61) ? { ...p, st: 1, sc: L(g, 16) } : p) };
+  shape(g);
+  return guide(g.s, o.id, DAY).rows.find(r => r.pallet);
+}
+test('D1-g1: nessuna pedana pulita, servono 17 → il guidato propone 0061 (24 buoni), non 0060 (13 buoni), 17 cartoni', () => {
+  const row = stornateInParte(17);
+  assert.equal(row?.pallet, P(61)); assert.equal(row?.cartons, 17);
+});
+test('D1-g2: nessuna pedana pulita, servono 30 → la pedana con più cartoni buoni (0061) e solo i suoi 24 buoni', () => {
+  const row = stornateInParte(30);
+  assert.equal(row?.pallet, P(61)); assert.equal(row?.cartons, 24);
+});
+test('D1-g3: nessuna pedana pulita, servono 10 → la pedana più piccola che basta con i soli cartoni buoni (0060, 13 buoni)', () => {
+  const row = stornateInParte(10);
+  assert.equal(row?.pallet, P(60)); assert.equal(row?.cartons, 10);
 });
