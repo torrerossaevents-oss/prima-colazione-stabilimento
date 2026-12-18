@@ -17,6 +17,7 @@ import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)('playwright');
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
+import { withSheet } from './foglio-codice.mjs';
 
 const base = process.argv[2] || 'http://localhost:5173';
 const out = process.argv[3] || 'ui-fascia-output';
@@ -24,7 +25,7 @@ if (!/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(base)) throw new Error('S
 mkdirSync(out, { recursive: true });
 const log = (...a) => console.log('✓', ...a);
 const api = async () => (await (await fetch(base + '/api/workspace')).json());
-const post = async action => {
+const post = async action => { action = await withSheet(base, action);
   for (let attempt = 0; ; attempt++) {
     const { version } = await api();
     const res = await fetch(base + '/api/workspace', { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ action, expectedVersion: version, requestId: 'fascia-' + crypto.randomUUID() }) });
@@ -82,8 +83,8 @@ const B = await newOrder('8102', [['261204', 20]]);
 await post({ type: 'order.unclear', orderId: B, note: 'Lotto illeggibile sul foglio (prova)', row: 1 });
 const short = id => id.slice(0, 8).toUpperCase();
 
-const browser = await chromium.launch();
-const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+const browser = await chromium.launch({ args: ['--lang=it-IT'] }); // date dei campi nativi in italiano (15/12/2026)
+const ctx = await browser.newContext({ locale: 'it-IT', timezoneId: 'Europe/Rome', viewport: { width: 1440, height: 900 } });
 const page = await ctx.newPage();
 const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error' && !/409|Conflict/.test(m.text())) errors.push(m.text()); });
 await page.clock.install({ time: Date.now() });
@@ -179,7 +180,7 @@ await dialog.getByRole('button', { name: 'Chiudi finestra' }).click();
 log('caso 9: l’avviso ambra apre «Correggi le pedane» sull’uscita 1');
 
 // 6. Telefono 390×844: fascia leggibile, niente scorrimento orizzontale, pulsanti da 44 px.
-const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+const phone = await browser.newContext({ locale: 'it-IT', timezoneId: 'Europe/Rome', viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 const mobile = await phone.newPage();
 await mobile.clock.install({ time: Date.now() + 17 * 60_000 });
 await mobile.goto(base + '/#overview'); await mobile.waitForLoadState('networkidle');

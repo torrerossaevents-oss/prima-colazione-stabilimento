@@ -144,7 +144,8 @@ export function draftPrices(state: Pick<State, 'orders' | 'lots'>, d: Pick<Bolla
 const euro = (v: number) => `${new Intl.NumberFormat('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 3 }).format(v)} €`;
 /** «3,20 €» oppure «4,00 €, sconti di listino 10 + 5 %». Sconti del cliente esclusi: li applica TeamSystem. */
 export function prezzoText(p: LinePrice): string {
-  return `${euro(p.unit)}${p.discounts?.length ? `, sconti di listino ${p.discounts.map(nf).join(' + ')} %` : ''}`;
+  const sconti = scontiText(p);
+  return `${euro(p.unit)}${sconti ? `, ${SCONTI_DI_LISTINO} ${sconti}` : ''}`;
 }
 /** Due prezzi uguali per il documento: stesso unitario e stessi sconti di listino. */
 export const priceKey = (p: LinePrice | null) => p ? `${p.unit}|${(p.discounts ?? []).join('+')}` : '';
@@ -177,19 +178,23 @@ function prezzoSegno(x: PrezzoParte, day: string | undefined): string {
 }
 
 /**
- * Prezzo atteso di una riga, da leggere accanto a quello che propone TeamSystem: «3,20 €» se tutta la riga ha lo stesso
- * prezzo; «40 CRT a 3,20 € + 50 CRT a 3,40 €» se ne ha più d'uno (in TeamSystem la riga va divisa); '' se nessuna parte
- * ha un prezzo (resta «da TeamSystem»). Con `day` (giorno del documento) un prezzo da controllare o di un listino di
- * oltre 30 giorni porta il suo segno: «3,20 € (da controllare: listino del 01/10, più vecchio di 30 giorni)».
+ * Una parte della cella Prezzo: il prezzo da leggere («40 CRT a 4,00 €»), gli sconti di listino se ci sono («10 + 5 %»,
+ * dopo la scritta SCONTI_DI_LISTINO; a video in un pezzo solo) e il segno «da controllare: …» (a video sotto, in giallo).
  */
-export function rowPriceText(parts: PrezzoParte[], unit: string, day?: string): string {
-  return rowPriceParts(parts, unit, day).map(p => p.testo + (p.segno ? ` (${p.segno})` : '')).join(' + ');
-}
+export type PrezzoCella = { testo: string; sconti?: string; segno?: string };
+/** Scritta davanti agli sconti di listino, nella cella e in prezzoText. */
+export const SCONTI_DI_LISTINO = 'sconti di listino';
+/** Gli sconti di listino di un prezzo: «10 + 5 %»; '' senza sconti. */
+const scontiText = (p: LinePrice) => p.discounts?.length ? `${p.discounts.map(nf).join(' + ')} %` : '';
+
 /**
- * Le stesse parti di rowPriceText, già divise: una per prezzo, con il segno a parte (revisione del reparto 17/12, punto 4).
- * La cella «Prezzo» va a capo fra le parti e non spezza il testo a ogni « + », che c'è anche negli sconti «10 + 5 %».
+ * Prezzo atteso di una riga a parti, una per prezzo diverso: [«3,20 €»] se tutta la riga ha lo stesso prezzo;
+ * [«40 CRT a 3,20 €», «50 CRT a 3,40 €»] se ne ha più d'uno (in TeamSystem la riga va divisa); [] se nessuna parte ha un
+ * prezzo (resta «da TeamSystem»). Gli sconti di listino «10 + 5 %» restano dentro la loro parte: la scheda non divide più
+ * il testo (rifiniture del 15/12). Con `day` (giorno del documento) un prezzo da controllare o di un listino di oltre 30
+ * giorni porta il suo segno.
  */
-export function rowPriceParts(parts: PrezzoParte[], unit: string, day?: string): { testo: string; segno?: string }[] {
+export function rowPriceParts(parts: PrezzoParte[], unit: string, day?: string): PrezzoCella[] {
   if (!parts.some(p => p.price)) return [];
   const groups: { key: string; price: LinePrice | null; quantity: number; segno: string }[] = [];
   for (const p of parts) {
@@ -198,8 +203,20 @@ export function rowPriceParts(parts: PrezzoParte[], unit: string, day?: string):
     const g = groups.find(x => x.key === key);
     if (g) g.quantity += p.quantity; else groups.push({ key, price: p.price, quantity: p.quantity, segno });
   }
-  const one = groups.length === 1;
-  return groups.map(g => ({ testo: one ? prezzoText(g.price!) : `${nf(g.quantity)} ${unit} ${g.price ? `a ${prezzoText(g.price)}` : 'senza prezzo'}`, ...(g.segno ? { segno: g.segno } : {}) }));
+  const cella = (testo: string, price: LinePrice | null, segno: string): PrezzoCella => {
+    const sconti = price ? scontiText(price) : '';
+    return { testo, ...(sconti ? { sconti } : {}), ...(segno ? { segno } : {}) };
+  };
+  if (groups.length === 1) return [cella(euro(groups[0].price!.unit), groups[0].price, groups[0].segno)];
+  return groups.map(g => cella(`${nf(g.quantity)} ${unit} ${g.price ? `a ${euro(g.price.unit)}` : 'senza prezzo'}`, g.price, g.segno));
+}
+
+/**
+ * Prezzo atteso di una riga in una frase (rowPriceParts unite da « + », il segno fra parentesi): «3,20 €»;
+ * «40 CRT a 3,20 € + 50 CRT a 3,40 €»; «3,20 € (da controllare: listino del 01/10, più vecchio di 30 giorni)»; '' senza prezzi.
+ */
+export function rowPriceText(parts: PrezzoParte[], unit: string, day?: string): string {
+  return rowPriceParts(parts, unit, day).map(c => c.testo + (c.sconti ? `, ${SCONTI_DI_LISTINO} ${c.sconti}` : '') + (c.segno ? ` (${c.segno})` : '')).join(' + ');
 }
 
 /**

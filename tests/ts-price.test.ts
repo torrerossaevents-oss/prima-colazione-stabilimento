@@ -11,7 +11,7 @@ import { applyAction, initialState, type Action, type LinePrice, type State } fr
 import { bollaDrafts, type BollaDraft } from '../lib/bolla.ts';
 import { TS_SCHEDA } from '../lib/ts-scheda-ordine.ts';
 import { copiaSezione, schedaSezioni } from '../lib/ts-scheda.ts';
-import { carryPriceNotes, copiaTutto, ddtCsv, draftPrices, rowPriceText, type PrezzoParte } from '../lib/teamsystem-export.ts';
+import { carryPriceNotes, copiaTutto, ddtCsv, draftPrices, rowPriceParts, rowPriceText, type PrezzoParte } from '../lib/teamsystem-export.ts';
 import { bolseqFile, parseBolseq } from '../lib/teamsystem-bolseq.ts';
 import { netUnit } from '../lib/order-price.ts';
 import { trialVat } from '../lib/trial.ts';
@@ -297,6 +297,39 @@ test('cliente sul listino 1 e listino del 01/10: la cella della scheda lo dice (
   }
 });
 
+/* ---------- Cella «Prezzo» a parti (rifiniture del 15/12: niente più divisione del testo su « + ») ---------- */
+
+test('cella Prezzo a parti: «10 + 5 %» resta un pezzo solo della sua parte, il segno sta a parte', () => {
+  const day = '2026-12-14';
+  const scontato: PrezzoParte = { quantity: 10, price: { unit: 4, discounts: [10, 5] }, listDate: '2026-12-01' };
+  assert.deepEqual(rowPriceParts([scontato], 'CRT', day), [{ testo: '4,00 €', sconti: '10 + 5 %' }]);
+  assert.deepEqual(rowPriceParts([{ ...scontato, quantity: 40 }, { quantity: 50, price: { unit: 3.4 } }], 'CRT', day), [{ testo: '40 CRT a 4,00 €', sconti: '10 + 5 %' }, { testo: '50 CRT a 3,40 €' }]);
+  assert.deepEqual(rowPriceParts([{ ...scontato, listDate: '2026-10-01' }], 'CRT', day), [{ testo: '4,00 €', sconti: '10 + 5 %', segno: 'da controllare: listino del 01/10, più vecchio di 30 giorni' }]);
+  assert.deepEqual(rowPriceParts([{ quantity: 10, price: null }], 'CRT', day), []);
+});
+
+test('cella Prezzo a parti: rimesse insieme danno sempre rowPriceText (400 casi, seme fisso)', () => {
+  let seed = 20261215;
+  const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+  const pick = <T,>(xs: readonly T[]) => xs[Math.floor(rnd() * xs.length)];
+  let conSconti = 0, divise = 0, segni = 0;
+  for (let n = 0; n < 400; n++) {
+    const parts: PrezzoParte[] = Array.from({ length: 1 + Math.floor(rnd() * 3) }, () => {
+      if (rnd() < 0.15) return { quantity: 1 + Math.floor(rnd() * 90), price: null };
+      const discounts = rnd() < 0.5 ? Array.from({ length: 1 + Math.floor(rnd() * 3) }, () => pick([5, 10, 2.5, 3])) : undefined;
+      const price: LinePrice = { unit: pick([3.2, 3.4, 1.125, 4]), ...(discounts ? { discounts } : {}), ...(rnd() < 0.15 ? { check: true as const } : {}), ...(rnd() < 0.1 ? { source: 'manuale' as const } : {}) };
+      return { quantity: 1 + Math.floor(rnd() * 90), price, listDate: pick(['2026-12-01', '2026-10-01', '2026-11-14']), ...(rnd() < 0.15 ? { riporto: { fromOrderId: 'o1', fromDate: '2026-10-02' } } : {}) };
+    });
+    const unit = pick(['CRT', 'pz', 'kg']); const day = rnd() < 0.8 ? '2026-12-14' : undefined;
+    const celle = rowPriceParts(parts, unit, day);
+    assert.equal(celle.map(c => c.testo + (c.sconti ? `, sconti di listino ${c.sconti}` : '') + (c.segno ? ` (${c.segno})` : '')).join(' + '), rowPriceText(parts, unit, day), `caso ${n}`);
+    for (const c of celle) { assert.doesNotMatch(c.testo, /\+|\(da controllare|sconti/, `caso ${n}`); if (c.sconti) assert.match(c.sconti, /^[\d,]+( \+ [\d,]+)* %$/); if (c.segno) { assert.match(c.segno, /^da controllare: /); segni++; } }
+    if (celle.some(c => c.sconti?.includes(' + '))) conSconti++;
+    if (celle.length > 1) divise++;
+  }
+  assert.ok(conSconti > 50 && divise > 50 && segni > 30, `${conSconti} ${divise} ${segni}`);
+});
+
 test('revisione del reparto 17/12 (punto 4): la cella «Prezzo» va a capo fra i prezzi, mai dentro gli sconti «10 + 5 %»', async () => {
   const { rowPriceParts } = await import('../lib/teamsystem-export.ts');
   const { readFileSync } = await import('node:fs');
@@ -313,7 +346,8 @@ test('revisione del reparto 17/12 (punto 4): la cella «Prezzo» va a capo fra i
     [[{ quantity: 10, price: null }], 'CRT', [], ''],
   ];
   for (const [input, unit, cell, text] of table) {
-    assert.deepEqual(rowPriceParts(input, unit, '2026-12-14').map(p => p.segno ? [p.testo, p.segno] : [p.testo]), cell);
+    // Unione 17/12 con le rifiniture del 15/12: gli sconti stanno nella loro parte (campo `sconti`), qui rimessi nel testo.
+    assert.deepEqual(rowPriceParts(input, unit, '2026-12-14').map(p => { const t = p.testo + (p.sconti ? `, sconti di listino ${p.sconti}` : ''); return p.segno ? [t, p.segno] : [t]; }), cell);
     assert.equal(rowPriceText(input, unit, '2026-12-14'), text);
   }
   // La pagina usa le parti già divise, non spezza più il testo a ogni « + ».

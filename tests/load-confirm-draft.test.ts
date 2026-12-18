@@ -175,7 +175,8 @@ test('«Il cliente non vuole il resto»: le righe ridotte senza motivo prendono 
 
 test('R6: il codice del foglio vecchio spegne il salvataggio (ristampa); quello giusto va nell’azione', () => {
   const sc = scene(); const a = sc.a; let { s, b } = sc; const sheetB = orderSheetCode(order(s, b));
-  assert.deepEqual(sheetStatus(order(s, b), ''), { need: false, blocked: undefined });
+  // Correzione giro 1 (osservatore): il codice serve sempre, anche senza cambi dopo la stampa.
+  assert.deepEqual(sheetStatus(order(s, b), ''), { need: true, blocked: 'code' });
   // B perde merce dopo la stampa (rettifica del lotto oltre la merce libera, dall'ordine con la data più lontana).
   const sheetA = orderSheetCode(order(s, a));
   s = act(s, { type: 'lot.adjust', lotId: lotId(s, '261205'), delta: -20, reason: 'Conteggio (prova)', responsible: 'Ufficio PROVA' });

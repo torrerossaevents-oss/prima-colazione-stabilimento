@@ -179,8 +179,8 @@ function CellRow({ row, index, showArea }: { row: PickRow; index: number; showAr
   const l = cellRowLayout(row, showArea);
   return <div className={'cell-row' + (row.expired ? ' expired' : '')} style={{ height: `${CELL_ROW_MM}mm` }}>
     <span className="cf-r">{sheetRowLabel(index)}</span>
-    <span className="cell-cell"><span className="cell-big cell-code" style={{ fontSize: `${l.code.pt}pt` }}>{row.code}</span><span className="cell-small" style={{ fontSize: `${l.codeSubPt}pt` }}>{l.codeSub}</span></span>
-    <span className="cell-cell"><span className="cell-big cell-lot" style={{ fontSize: `${l.lot.pt}pt` }}>{row.lot}</span><span className="cell-small" style={{ fontSize: `${l.lotSubPt}pt` }}>{l.lotSub}</span></span>
+    <span className="cell-cell"><span className="cell-big cell-code" style={{ fontSize: `${l.code.pt}pt` }}>{row.code}</span><span className={'cell-small' + (l.codeSubWrap ? ' wrap' : '')} style={{ fontSize: `${l.codeSubPt}pt` }}>{l.codeSub}</span></span>
+    <span className="cell-cell"><span className="cell-big cell-lot" style={{ fontSize: `${l.lot.pt}pt` }}>{row.lot}</span><span className={'cell-small' + (l.lotSubWrap ? ' wrap' : '')} style={{ fontSize: `${l.lotSubPt}pt` }}>{l.lotSub}</span></span>
     {row.expired
       ? <span className="cell-expired">{CELL_EXPIRED_TEXT}</span>
       : <>

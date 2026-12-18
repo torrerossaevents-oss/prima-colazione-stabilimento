@@ -11,7 +11,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { autoUnloadOn, docReference, initialState, orderTsSig, unloadBlock, validateState, type Action, type LoadPallet, type State } from '../lib/domain.ts';
+import { autoUnloadOn, docReference, initialState, orderSheetCode, orderTsSig, unloadBlock, validateState, type Action, type LoadPallet, type State } from '../lib/domain.ts';
 import { movesFromAudit, recallLot } from '../lib/lot-recall.ts';
 import { tsMancanze } from '../lib/ts-mancanze.ts';
 import { loadRoute, setEnv, sqliteDb } from './helpers/d1.ts';
@@ -174,7 +174,7 @@ test('stesso requestId dall’API: nessun secondo scarico', async () => {
     s = await post({ type: 'lot.receive', lot: { productId: s.products[0].id, code: '261211', expiry: '2099-12-11', area: 'Cella PROVA', quantity: 40 } });
     s = await post({ type: 'order.create', order: { customer: 'Forno PROVA Verdi', delivery: 'ritira', lines: [{ productId: s.products[0].id, quantity: 20 }] } });
     const orderId = s.orders[0].id;
-    await post({ type: 'order.prepare', orderId });
+    await post({ type: 'order.prepare', orderId, sheet: orderSheetCode(s.orders[0]) });
     const issue: Action = { type: 'ts.issue', entries: [{ orderIds: [orderId], kind: 'FA', number: '46', date: new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome' }).format(new Date()) }], source: 'mano' };
     s = await post(issue, 'numero-46');
     assert.equal(s.lots[0].quantity, 20);
@@ -349,9 +349,11 @@ test('mancanze della scheda: il mezzo delle pedane confermate vale come mezzo de
   assert.equal(order(s, a).plan, undefined);
   const keys = tsMancanze(s, [a]).map(m => m.key);
   assert.equal(keys.includes(`mezzo:${a}`), false);
-  // Senza pedane né piano la mancanza resta.
+  // Senza pedane né piano la mancanza resta, se non c'è un unico mezzo attivo con l'ATP valido da proporre (decisione 1 del
+  // capo-squadra; collaudo dell'unione, difetto 2: qui anche il secondo mezzo ha l'ATP valido).
   let t = base(); t = newOrder(t, '8101', [['261204', 20]]); const b = lastOrder(t); t = P(t, b);
-  assert.equal(tsMancanze(t, [b]).some(m => m.key === `mezzo:${b}`), true);
+  t = structuredClone(t); t.vehicles!.find(v => v.name === 'Furgone PROVA 2')!.atpExpiry = '2027-03';
+  assert.equal(tsMancanze(t, [b], TODAY).some(m => m.key === `mezzo:${b}`), true);
 });
 
 /* ---------- Porte e prova a caso: unloadBlock dice il vero, lo scarico è quello della partenza a mano ---------- */
@@ -445,4 +447,27 @@ test('prova a caso, seme 20261217, 360 casi: ts.issue non fallisce, scarica se e
   }
   assert.ok(unloaded > 150, `scaricati ${unloaded}`); assert.ok(blocked > 40, `fermati ${blocked}`); assert.ok(sharedWithLoad > 10, `condivisi con pedane ${sharedWithLoad}`);
   console.log(`prova a caso F6: scaricati ${unloaded}, fermati ${blocked}, condivisi con le loro pedane ${sharedWithLoad}`);
+});
+
+test('collaudo finale 15/12: pronto parziale 25 di 40 (stesso lotto, «mezzo») con il mezzo parte da solo; senza pedane il motivo è nello storico', () => {
+  // Con le pedane e il mezzo confermati (come la pagina): parte 25, restano 15 da preparare.
+  let s = base();
+  s = newOrder(s, '8101', [['261205', 40]]); const a = lastOrder(s);
+  s = P(s, a, { lines: [{ lotId: lotId(s, '261205'), quantity: 25, reason: 'mezzo' }], load: { pallets: [pal(s, 'strati', ['261205', 25])], vehicleId: vehicleId(s, M1) } });
+  s = send(s, [a]); s = ISSUE(s, a, '833');
+  let o = order(s, a);
+  assert.equal(o.status, 'partial');
+  assert.deepEqual(o.lines.map(l => [l.quantity, l.shipped]), [[40, 25]]);
+  assert.equal(qty(s, '261205'), 75);
+  check(s);
+  // Pronto parziale dall'API senza pedane né mezzo (come percorso.mjs): numero registrato, scarico no, motivo scritto.
+  let t = base();
+  t = newOrder(t, '8101', [['261205', 40]]); const b = lastOrder(t);
+  t = P(t, b, { lines: [{ lotId: lotId(t, '261205'), quantity: 25, reason: 'mezzo' }] });
+  t = send(t, [b]); t = ISSUE(t, b, '834');
+  o = order(t, b);
+  assert.equal(o.status, 'prepared');
+  assert.deepEqual(o.lines.map(l => [l.quantity, l.shipped]), [[40, 0]]);
+  assert.match(t.audit.at(-1)!.detail, /Scarico non fatto per Market PROVA Bianchi: Manca il mezzo nelle pedane confermate/);
+  check(t);
 });

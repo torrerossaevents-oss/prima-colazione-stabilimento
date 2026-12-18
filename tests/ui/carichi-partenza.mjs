@@ -16,6 +16,7 @@ import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)('playwright');
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
+import { withSheet } from './foglio-codice.mjs';
 
 const base = process.argv[2] || 'http://localhost:5173';
 const out = process.argv[3] || 'ui-smoke-output';
@@ -23,7 +24,7 @@ if (!/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(base)) throw new Error('S
 mkdirSync(out, { recursive: true });
 const log = (...a) => console.log('✓', ...a);
 const api = async () => (await (await fetch(base + '/api/workspace')).json());
-const post = async action => {
+const post = async action => { action = await withSheet(base, action);
   for (let attempt = 0; ; attempt++) {
     const { version } = await api();
     const res = await fetch(base + '/api/workspace', { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ action, expectedVersion: version, requestId: 'partenza-' + crypto.randomUUID() }) });
@@ -33,6 +34,10 @@ const post = async action => {
 };
 const stateOf = async () => (await api()).state;
 assert.equal((await api()).version, 0, 'test database must start empty');
+// Lo scarico automatico al numero si pubblica spento (revisione del reparto #78, difetto 6): le prove dei punti 1-6 lo accendono,
+// dopo il controllo dell'archivio vuoto (prima lo rendeva sempre falso: collaudo della pila del 17/12/2026).
+assert.equal((await stateOf()).carichi?.autoUnload ?? false, false, 'scarico automatico spento di base');
+await post({ type: 'carichi.update', settings: { autoUnload: true } });
 const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome' }).format(new Date());
 const todayIt = today.split('-').reverse().join('/');
 
@@ -56,8 +61,8 @@ const o2 = await newOrder('8102', 20); await post({ type: 'order.prepare', order
 const o3 = await newOrder('8103', 15); await post({ type: 'order.prepare', orderId: o3 });
 await post({ type: 'epal.adjust', customerId: cust('8101').id, delta: 4, kind: 'iniziale', reason: 'Foglio firmato (prova)', responsible: 'Ufficio PROVA' });
 
-const browser = await chromium.launch();
-const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+const browser = await chromium.launch({ args: ['--lang=it-IT'] }); // date dei campi nativi in italiano (15/12/2026)
+const page = await browser.newPage({ locale: 'it-IT', timezoneId: 'Europe/Rome', viewport: { width: 1440, height: 900 } });
 const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
 const posts = []; page.on('request', r => { if (r.method() === 'POST' && r.url().includes('/api/workspace')) posts.push(r.postDataJSON()?.action?.type); });
 const dialog = () => page.getByRole('dialog');
@@ -194,29 +199,34 @@ await page.goto(base + '/#orders');
 await card('Bar PROVA Rossi').locator('.oc-ts .chip.amber', { hasText: 'Da rifare in TeamSystem' }).waitFor();
 assert.equal(await card('Bar PROVA Rossi').getByRole('button', { name: 'Registra la partenza' }).count(), 0);
 await page.goto(base + '/#overview');
-// Dalla coda (passo «Numero»): la finestra del numero ricorda il DDT già registrato, nessuna partenza.
-await page.locator('.queue-item', { hasText: 'Bar PROVA Rossi' }).getByRole('button', { name: 'Salva il numero' }).click();
+// Dal flusso D (F1: ogni pronto ha la conferma del carico; F8a: avvisi del flusso) il numero registrato con il magazzino
+// non sceso è la voce rossa «Da scaricare» in cima alla coda, con il motivo, e sostituisce la voce del passo «Numero»
+// (una sola voce per ordine). «Apri l’ordine» porta alla scheda: lì «Salva il numero» ricorda il DDT già registrato.
+const queueRossi = page.locator('.queue-item', { hasText: 'Bar PROVA Rossi' });
+const redRossi = queueRossi.filter({ hasText: 'Da scaricare: Bar PROVA Rossi · DDT 129' });
+await redRossi.filter({ hasText: 'Il carico è cambiato dopo il passaggio a TeamSystem: controlla il documento in TeamSystem e registra di nuovo lo stesso numero per confermarlo.' }).waitFor();
+assert.equal(await queueRossi.filter({ hasText: 'Numero del documento da salvare' }).count(), 0, 'niente doppione della voce del passo «Numero»');
+assert.equal(await queueRossi.getByRole('button', { name: /Registra (la )?partenza/ }).count(), 0, 'coda: niente partenza');
+await page.locator('.queue').screenshot({ path: `${out}/coda-da-scaricare-1440.png` });
+await redRossi.getByRole('button', { name: 'Apri l’ordine' }).click();
+await card('Bar PROVA Rossi').getByRole('button', { name: 'Salva il numero' }).click();
 await dialog().getByRole('heading', { name: 'Documento emesso in TeamSystem' }).waitFor();
 await dialog().getByText(`Già registrato: DDT 129 del ${todayIt}.`, { exact: false }).waitFor();
 assert.equal(await dialog().getByRole('button', { name: 'Registra la partenza' }).count(), 0);
 await page.locator('.modal').first().screenshot({ path: `${out}/pronto-cambiato-1440.png` });
 await page.keyboard.press('Escape'); await dialog().waitFor({ state: 'detached' });
-log('pronto cambiato dopo l’emissione: «Da rifare in TeamSystem», niente partenza; la coda porta a «Salva il numero» con il DDT 129 già scritto');
+await page.reload(); // «Apri l’ordine» lascia la ricerca sull'ordine: si riparte dalla pagina pulita
+log('pronto cambiato dopo l’emissione: «Da rifare in TeamSystem», niente partenza; in coda «Da scaricare» con il motivo, «Apri l’ordine» e poi «Salva il numero» con il DDT 129 già scritto');
 
-// 5. Lotto preso diverso sul pronto (ritiro), dal menu «Altro». Il pronto è senza codice del foglio e uguale al foglio:
-// la voce c'è, come su main (revisione del reparto 17/12, difetto 3, e ricorrezione g2: tests/revisione-reparto-g2.test.ts).
+// 5. Lotto preso diverso sul pronto (ritiro): dal pezzo F5b la voce non compare su un pronto con la conferma del carico
+// (ogni pronto da F1 in poi), perché il dominio lo rifiuta: il lotto si cambia con «Correggi la conferma»
+// (tests/pallets-follow-lot.test.ts, caso 6; sui pronti di prima resta: tests/dispatch-input.test.ts).
 await page.goto(base + '/#orders');
-await menu('Forno PROVA Verdi', 'Lotto preso diverso');
-await dialog().locator('select[name="toLotId"]').selectOption({ index: 0 });
-await dialog().locator('input[name="quantity"]').fill('10');
-await dialog().locator('textarea[name="reason"]').fill('Preso il lotto davanti (prova)');
-await page.locator('.modal').first().screenshot({ path: `${out}/lotto-preso-diverso-1440.png` });
-await dialog().getByRole('button', { name: 'Registra il lotto preso' }).click(); await dialog().waitFor({ state: 'detached' });
-o = (await stateOf()).orders.find(x => x.id === o3);
-assert.deepEqual(o.prepared.lines.map(l => [l.lotId, l.quantity]).sort(), [[lot('261204'), 5], [lot('261205'), 10]].sort());
-await card('Forno PROVA Verdi').locator('.oc-log summary').click();
-await card('Forno PROVA Verdi').getByText(/lotto preso: 10 CRT 00123 lotto 261205.*lotto preso diverso/).waitFor();
-log('lotto preso diverso sul pronto: il pronto cambia lotto (5 + 10), registro «lotto preso diverso»');
+await card('Forno PROVA Verdi').locator('summary', { hasText: 'Altro' }).click();
+assert.equal(await card('Forno PROVA Verdi').getByRole('button', { name: 'Lotto preso diverso', exact: true }).count(), 0);
+await card('Forno PROVA Verdi').getByRole('button', { name: 'Correggi la conferma', exact: true }).waitFor();
+await card('Forno PROVA Verdi').locator('summary', { hasText: 'Altro' }).click();
+log('pronto confermato: niente «Lotto preso diverso» in «Altro», c’è «Correggi la conferma»');
 
 // 6. EPAL rese dal menu «Altro» della scheda.
 await showAll();
@@ -230,6 +240,9 @@ assert.equal((await stateOf()).epal[cust('8101').id].balance, 3);
 log('EPAL rese dal menu: saldo 6 → 3');
 
 // 7. Tipografia e scorrimento a 390, 820 e 1440 px: scheda, finestra della partenza, documento a mano.
+// Dal pezzo F6 il numero scarica da solo l'uscita con il carico confermato (tests/ui/scarico.mjs): per provare la finestra
+// della partenza a mano (7) e la correzione di un'uscita (8) si spegne «Scarico automatico al numero» fino alla fine (si pubblica spento: prima lo si accende all'inizio).
+await post({ type: 'carichi.update', settings: { autoUnload: false } });
 await post({ type: 'ts.issue', entries: [{ orderIds: [o3], kind: 'DDT', number: '130', date: today }], source: 'mano' });
 const sizes = { telefono: { width: 390, height: 844 }, tablet: { width: 820, height: 1180 }, desktop: { width: 1440, height: 900 } };
 for (const [name, viewport] of Object.entries(sizes)) {

@@ -438,6 +438,12 @@ fieldset.field > span { margin-bottom: 2px; }
 .panel-body.form-grid h3 { margin-bottom: 4px; font-size: 16px; }
 
 /* ------------------------------------------------- Pannello laterale */
+/* Correzione giro 1: domanda dentro l'app (al posto di confirm() del browser), sopra la finestra aperta. */
+.ask-backdrop { position: fixed; inset: 0; z-index: 120; display: grid; place-items: center; padding: 16px; background: rgb(16 40 60 / 45%); }
+.ask-box { width: min(440px, 100%); padding: 20px 22px; border-radius: var(--radius-l); background: #fff; box-shadow: var(--shadow-float); display: grid; gap: 16px; }
+.ask-box p { margin: 0; font-size: 17px; line-height: 1.4; color: #000; }
+.ask-box .page-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+@media (pointer: coarse) { .ask-box .button { min-height: 44px; } }
 .modal-backdrop {
   position: fixed; inset: 0; z-index: 100;
   display: flex; justify-content: flex-end;
@@ -845,6 +851,11 @@ fieldset.field > span { margin-bottom: 2px; }
   .catalog-table-scroll > .catalog-table td[data-label]::before { content: attr(data-label); display: block; font-size: 13px; }
   .catalog-table-scroll > .catalog-table td:nth-child(6) .qty { justify-content: flex-start; }
   .catalog-table-scroll > .catalog-table .catalog-product-name { max-width: none; min-width: 0; }
+  /* Catalogo a schede: azioni in alto a destra, disponibilità accanto al listino (o su tutta la riga senza listino). */
+  .catalog-table-scroll > .catalog-table td.catalog-actions-cell { grid-column: 3; grid-row: 1; justify-self: end; }
+  .catalog-table-scroll > .catalog-table td.catalog-stock { grid-column: 2 / -1; }
+  .catalog-table-scroll > .catalog-table td.catalog-stock:nth-child(3) { grid-column: 1 / -1; }
+  .catalog-table-scroll > .catalog-table td.catalog-stock .qty { justify-content: flex-start; }
 }
 @media (max-width: 700px) {
   .catalog-table-scroll > .catalog-table tbody { grid-template-columns: minmax(0, 1fr); padding: 10px 12px 14px; }
@@ -1571,8 +1582,10 @@ fieldset.field > span { margin-bottom: 2px; }
 .cell-th > span, .cell-cell { padding-right: 2mm; }
 .cell-box { display: flex; align-items: center; justify-content: center; }
 .cell-cell { display: flex; flex-direction: column; min-width: 0; }
-.cell-big { font-size: 22pt; line-height: 1.1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cell-big { font-size: 22pt; line-height: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cell-small { font-size: 11pt; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Correzione giro 1: nome dell'articolo (e scadenza con l'area) su due righe da 10 pt, mai tagliato a una lettera. */
+.cell-small.wrap { white-space: normal; line-height: 1.1; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
 .cell-when { font-size: 12pt; line-height: 1.25; }
 .cell-when > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cell-expired { grid-column: 4 / 6; font-size: 14pt; border: 0.6mm solid #000; padding: 0.5mm 2mm; justify-self: start; }
@@ -1718,7 +1731,10 @@ fieldset.field > span { margin-bottom: 2px; }
 .carichi-settings-body { padding-top: 0; padding-bottom: 0; }
 .carichi-settings-fields { min-width: 0; }
 .carichi-settings-form > .carichi-settings-actions, .carichi-settings-form > .carichi-settings-readonly { padding: 0 0 18px; margin-top: 0; }
-.carichi-settings-switches { display: grid; gap: 4px; }
+.carichi-settings-switches { display: grid; gap: 24px; }
+/* Correzione giro 1 (direttore artistico): ogni spiegazione attaccata al suo interruttore, 24 px dal successivo. */
+.carichi-settings-switches .switch-item { display: grid; gap: 2px; }
+.carichi-settings-switches .switch-item .form-help { margin: 0 0 0 27px; }
 .carichi-settings-space { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 15px; font-variant-numeric: tabular-nums; }
 .carichi-settings-meter { width: min(320px, 100%); height: 10px; border-radius: 10px; }
 .carichi-settings-meter > span { border-radius: 10px; }
@@ -2533,12 +2549,15 @@ body:has(.loads-draftbar) .toast { bottom: 120px; }
 .ts-rows-help { flex-basis: auto; padding: 0 2px; }
 /* Righe: la tabella scorre dentro la scheda se è più larga, mai fuori. */
 .ts-scheda .table-scroll { position: relative; max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; }
-.ts-rows th, .ts-rows td { padding: 8px 10px; }
+.ts-rows th, .ts-rows td { padding: 8px; }
 .ts-rows .ts-cell { white-space: nowrap; }
-.ts-rows .ts-col-descrizione .ts-cell { min-width: 150px; white-space: normal; }
+/* A 1440 px «Copia la riga» deve stare nella finestra (rifiniture del 15/12): la descrizione va a capo fra le parole prima. */
+.ts-rows .ts-col-descrizione .ts-cell { min-width: 7rem; white-space: normal; }
 .ts-rows .ts-col-prezzo .ts-cell { flex-direction: column; align-items: flex-start; gap: 0; }
-.ts-price-part { white-space: nowrap; }
-.ts-rows .ts-col-prezzo .ts-price-check { min-width: 24ch; max-width: 32ch; margin: 2px 0 4px; white-space: normal; }
+/* Cella Prezzo a parti (rowPriceParts): una parte va a capo fra le parole di «sconti di listino», mai dentro «10 + 5 %». */
+.ts-price-part { white-space: normal; }
+.ts-price-unit, .ts-price-sconti { white-space: nowrap; }
+.ts-rows .ts-col-prezzo .ts-price-check { min-width: 18ch; max-width: 32ch; margin: 2px 0 4px; white-space: normal; }
 /* Campi che propone TeamSystem (Data, Peso): solo l'aiuto, niente da scrivere qui. */
 .ts-row-teamsystem .ts-row-help { flex: 1 1 220px; }
 /* Mancanze: ognuna porta dove si sistema; nessuna ferma la copia. */
@@ -2772,3 +2791,5 @@ body:has(.loads-draftbar) .toast { bottom: 120px; }
 .listino-tofix > .form-help { margin: 12px 14px 8px; }
 .listino-tofix > .listino-preview { max-height: 360px; margin: 0 14px 14px; overflow: auto; }
 .listino-tofix-flag { white-space: normal; line-height: 1.4; }
+/* Correzione giro 1: «Metti tutti in questo giorno» sopra l'elenco degli ordini senza giorno. */
+.loads-extra-all { padding: 0 16px 10px; }

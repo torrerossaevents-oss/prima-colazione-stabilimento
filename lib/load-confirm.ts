@@ -10,7 +10,7 @@
  * - `other`: «Lotto diverso», il lotto preso davvero e quanti cartoni (solo amministrazione);
  * - `reason`/`note`: il motivo se mancano cartoni; con «Altro» e cartone rotto, `broken` e la risposta `later`.
  */
-import { atpStatus, checkSheetCode, loadAtpWarning, LOAD_PALLET_KINDS, openBroken, openOrderLines, orderShipments, orderChoicePending, orderToProduceTotal, PREPARED_REASONS, stockIndex, swapLosers, vehicleProposal, type Action, type LoadInput, type LoadPallet, type LoadPalletKind, type Lot, type Order, type OrderPrepared, type PreparedReason, type State, type Vehicle, type VehicleProposal } from './domain.ts';
+import { atpExpiryDay, atpStatus, checkSheetCode, loadAtpWarning, LOAD_PALLET_KINDS, openBroken, openOrderLines, orderShipments, orderChoicePending, orderToProduceTotal, PREPARED_REASONS, stockIndex, swapLosers, vehicleProposal, type Action, type LoadInput, type LoadPallet, type LoadPalletKind, type Lot, type Order, type OrderPrepared, type PreparedReason, type State, type Vehicle, type VehicleProposal } from './domain.ts';
 import { shipmentPalletPlan } from './pallet-config.ts';
 import { palletRule, type PalletItem } from './pallet-plan.ts';
 
@@ -81,12 +81,12 @@ export const noteSaysBroken = (note: string) => /rott/i.test(note);
 export const rowBroken = (row: RowDraft) => row.reason === 'altro' && (row.broken ?? noteSaysBroken(row.note));
 
 /**
- * Codice del foglio (B7, R6): serve se dopo l'ultima partenza l'ordine ha ricevuto o rilasciato merce. blocked dice perché
- * non si salva: 'code' = manca il codice; 'reprint' = foglio vecchio o di un altro ordine (si ristampa e si ricontrolla).
+ * Codice del foglio (B7, R6). Correzione giro 1 (osservatore): serve sempre, perché il carico si conferma solo dal foglio
+ * stampato e firmato (passi 3-5 di Teo); il server lo rifiuta senza codice ('sheet-missing'). blocked dice perché non si
+ * salva: 'code' = manca il codice; 'reprint' = foglio vecchio o di un altro ordine (si ristampa e si ricontrolla).
  */
 export function sheetStatus(order: Order, code: string): { need: boolean; check?: ReturnType<typeof checkSheetCode>; blocked?: 'code' | 'reprint' } {
-  const lastOut = orderShipments(order).map(s => s.at).sort().at(-1) ?? '';
-  const need = (order.log ?? []).some(e => e.at > lastOut);
+  const need = true;
   const c = code.trim();
   const check = c.length === 4 ? checkSheetCode(order, c) : undefined;
   const blocked = check?.status === 'reprint' ? 'reprint' as const : need && !check ? 'code' as const : undefined;

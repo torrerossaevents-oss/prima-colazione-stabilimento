@@ -8,7 +8,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { checkSheetCode, confirmUndoPlan, orderSheetCode, sheetConfirmed, SWAP_CONFIRMED_TEXT, CLOSE_REST_DECIDE_TEXT, type Action, type State } from '../lib/domain.ts';
+import { ALT_LOT_WITH_CONFIRM_TEXT, checkSheetCode, confirmUndoPlan, orderSheetCode, sheetConfirmed, SWAP_CONFIRMED_TEXT, CLOSE_REST_DECIDE_TEXT, type Action, type State } from '../lib/domain.ts';
 import { act, base, check, lastOrder, lotId, newOrder, order, rejects, TODAY } from './helpers/carichi-prova.ts';
 
 const P = (s: State, orderId: string, extra: Record<string, unknown>) => act(s, { type: 'order.prepare', orderId, ...extra } as Action);
@@ -105,8 +105,14 @@ const t3: { name: string; prep: (s: State, a: string) => State; ok: boolean; con
   { name: 'pronto semplice, senza codice (come main)', prep: (s, a) => P(s, a, {}), ok: true, confirmed: false },
   { name: 'pronto con codice del foglio', prep: (s, a) => P(s, a, { sheet: orderSheetCode(order(s, a)) }), ok: false, confirmed: true },
   { name: 'pronto con riga ridotta (differenza dal foglio)', prep: (s, a) => P(s, a, { lines: [{ lotId: lotId(s, '261204'), quantity: 39, reason: 'mancano' }, { lotId: lotId(s, '261205'), quantity: 10 }] }), ok: false, confirmed: true },
-  { name: 'pronto con codice e riga «ha preso un altro lotto»', prep: (s, a) => P(s, a, { sheet: orderSheetCode(order(s, a)), lines: [{ lotId: lotId(s, '261204'), quantity: 40, altLot: true }, { lotId: lotId(s, '261205'), quantity: 10 }] }), ok: true, confirmed: true },
 ];
+// Il quarto caso della tabella («pronto con codice e riga «ha preso un altro lotto»» accettato) non si può più costruire:
+// dal collaudo dell'unione (difetto 3 del 15/12/2026, tests/altlot-solo-prima.test.ts) la riga altLot con il codice del foglio
+// si rifiuta già al salvataggio. L'eccezione di «Lotto preso diverso» per altLot resta nel dominio per i pronti salvati prima.
+test('difetto 3 e altLot: pronto con codice del foglio e riga «ha preso un altro lotto» rifiutato al salvataggio', () => {
+  const { s, a } = scenario2();
+  rejects(() => P(s, a, { sheet: orderSheetCode(order(s, a)), lines: [{ lotId: lotId(s, '261204'), quantity: 40, altLot: true }, { lotId: lotId(s, '261205'), quantity: 10 }] }), ALT_LOT_WITH_CONFIRM_TEXT);
+});
 for (const c of t3) test(`difetto 3: ${c.name} → lotto preso diverso ${c.ok ? 'registrato' : 'rifiutato con «Correggi la conferma»'}`, () => {
   const { s: s0, a } = scenario2();
   const s1 = c.prep(s0, a);

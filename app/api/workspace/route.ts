@@ -36,7 +36,7 @@ export async function POST(request: Request) {
   // The profile decides which operations can be recorded, also by their fields (lib/permissions.ts, canRecordAction).
   if (!canRecordAction(who.role, input.action)) return json({ error: 'Operazione riservata all’amministrazione: con l’accesso del laboratorio non si può registrare.', code: 'forbidden' }, 403);
   const db = database();
-  const result = await commit(db, { action: input.action, expectedVersion: input.expectedVersion, requestId: input.requestId, actor: who.id, devicesEnabled: (await activeDeviceCount(db)) > 0 });
+  const result = await commit(db, { action: input.action, expectedVersion: input.expectedVersion, requestId: input.requestId, actor: who.id, devicesEnabled: (await activeDeviceCount(db)) > 0, sheetRequired: true });
   // Ogni risposta dice la versione del programma: una pagina vecchia lo vede e chiede di ricaricare (lib/app-version.ts).
   // Anche la risposta del salvataggio (stato nuovo, doppione, conflitto) passa senza prezzi al laboratorio.
   // Risposta senza stato (errore): niente prezzi dentro, true non cambia niente.

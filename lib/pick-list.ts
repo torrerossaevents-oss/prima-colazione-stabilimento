@@ -451,9 +451,10 @@ export function pickRowLayout(row: PickRow, office: boolean): RowLayout {
   const kept = (key: Slot) => slots.find(x => x.key === key)?.versions[0] ?? '';
   const showInfo = row.expired ? Boolean(kept('info')) : Boolean(info);
   const notes = [kept('whole'), officeNote, kept('missing'), kept('older'), kept('others')].filter(Boolean);
-  const titleText = row.title ?? (row.uncertainTitles ? `titolo non certo: ${row.uncertainTitles.join(' / ')}` : 'Titolo dell’etichetta non nel catalogo');
+  // Correzione giro 1 (osservatore): senza titolo dell'etichetta nel catalogo la riga non stampa un avviso tecnico.
+  const titleText = row.title ?? (row.uncertainTitles ? `titolo non certo: ${row.uncertainTitles.join(' / ')}` : '');
   const usedNoTitle = fixed + height(current());
-  const titleLines = Math.max(0, Math.min(2, Math.floor((PICK_ROW_CONTENT_MM - usedNoTitle) / PICK_LINE_MM.title)));
+  const titleLines = titleText ? Math.max(0, Math.min(2, Math.floor((PICK_ROW_CONTENT_MM - usedNoTitle) / PICK_LINE_MM.title))) : 0;
   return { qty, code, lot, amount, info, showInfo, notes, titleText, titleLines, usedMm: usedNoTitle + titleLines * PICK_LINE_MM.title };
 }
 
@@ -528,10 +529,15 @@ export const cellExpiryText = (row: Pick<PickRow, 'expiry'>) => row.expiry ? `sc
 
 export type CellRowLayout = {
   code: { pt: number; fits: boolean }; lot: { pt: number; fits: boolean }; cartons: string; cartonsFit: { pt: number; fits: boolean };
-  /** Riga piccola sotto il codice: il codice intero se non entra; altrimenti l'area (se le aree sono più di una) e il titolo dell'etichetta o il nome. */
+  /**
+   * Riga piccola sotto il codice: il codice intero se non entra; altrimenti il titolo dell'etichetta o il nome, su due
+   * righe (correzione giro 1, direttore artistico: con l'area davanti del nome restava una lettera).
+   */
   codeSub: string;
-  /** Riga piccola sotto il lotto: la scadenza; il lotto intero se non entra (allora la scadenza va sotto il codice). */
+  /** Riga piccola sotto il lotto: la scadenza e, se le aree sono più di una, l'area; il lotto intero se non entra (allora la scadenza va sotto il codice). */
   lotSub: string;
+  /** Righe piccole che vanno a capo (al massimo due righe da CELL_WRAP_PT): il nome sotto il codice, scadenza e area sotto il lotto. */
+  codeSubWrap: boolean; lotSubWrap: boolean;
   /** Riga piccola sotto i cartoni: i cartoni interi se non entrano. */
   cartonsSub: string;
   /** Carattere (pt) delle righe piccole: 11, oppure meno (fino a 8) quando portano un codice o un lotto intero troppo lungo. */
@@ -539,6 +545,8 @@ export type CellRowLayout = {
 };
 /** Righe piccole della copia della cella: 11 pt; un testo intero lungo scende fino a 8 pt per stare nella colonna. */
 export const CELL_SMALL_PT = 11;
+/** Righe piccole su due righe (nome dell'articolo; scadenza e area): 10 pt, così due righe e il codice grande stanno in CELL_ROW_MM. */
+export const CELL_WRAP_PT = 10;
 export function cellSmallPt(text: string, widthMm: number): number {
   return Math.max(8, Math.min(CELL_SMALL_PT, Math.floor(widthMm / (Math.max(0.5, smallEm(text)) * MM_PER_PT))));
 }
@@ -548,11 +556,13 @@ export function cellRowLayout(row: PickRow, showArea = false): CellRowLayout {
   const lot = fitText(row.lot, CELL_COL.lot, CELL_BIG_PT);
   const cartons = cellCartonsText(row);
   const cartonsFit = fitText(cartons, CELL_COL.qty, CELL_BIG_PT);
-  const name = [showArea ? row.area : '', row.title ?? row.name].filter(Boolean).join(' · ');
+  const name = row.title ?? row.name;
+  const codeSubWrap = code.fits && lot.fits;
   const codeSub = !code.fits ? row.code : lot.fits ? name : cellExpiryText(row);
-  const lotSub = lot.fits ? cellExpiryText(row) : row.lot;
-  return { code, lot, cartons, cartonsFit, codeSub, lotSub, cartonsSub: cartonsFit.fits ? '' : cartons,
-    codeSubPt: code.fits ? CELL_SMALL_PT : cellSmallPt(codeSub, CELL_COL.code), lotSubPt: lot.fits ? CELL_SMALL_PT : cellSmallPt(lotSub, CELL_COL.lot) };
+  const lotSubWrap = lot.fits && showArea;
+  const lotSub = lot.fits ? [cellExpiryText(row), showArea ? row.area : ''].filter(Boolean).join(' · ') : row.lot;
+  return { code, lot, cartons, cartonsFit, codeSub, lotSub, cartonsSub: cartonsFit.fits ? '' : cartons, codeSubWrap, lotSubWrap,
+    codeSubPt: codeSubWrap ? CELL_WRAP_PT : code.fits ? CELL_SMALL_PT : cellSmallPt(codeSub, CELL_COL.code), lotSubPt: lotSubWrap ? CELL_WRAP_PT : lot.fits ? CELL_SMALL_PT : cellSmallPt(lotSub, CELL_COL.lot) };
 }
 
 /** Parole delle pedane sul foglio e a video (architetto v3): nei dati resta 'strati', sulla carta «resto». */

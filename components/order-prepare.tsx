@@ -19,6 +19,7 @@ import { openOrderLines, orderSheetCode, PREPARED_REASON_NAMES, SHEET_REPRINT_TE
 import { sheetRows } from '../lib/pick-list';
 import { allOpenLines, browserDraftStorage, brokenScrapReason, buildConfirm, buildLoad, clearStoredDraft, draftIsEmpty, emptyDraft, fillDraft, readStoredDraft, storeDraft, loadedOf, lotChoices, noteSaysBroken, otherRowsTaken, rowBroken, sheetStatus, type ConfirmDraft, type ConfirmProblem, type LoadDraft, type RowDraft } from '../lib/load-confirm';
 import { LoadPallets } from './load-confirm-pallets';
+import { AMOUNT_NOTE, exitAmountView } from '../lib/order-amount-view';
 
 const n = (v: number) => new Intl.NumberFormat('it-IT').format(v);
 /** Motivi che si scelgono nella finestra (la correzione di una partenza è a parte, in fondo). */
@@ -52,7 +53,7 @@ export function PrepareForm({ order, state, today, admin, exitN, lot, product, d
   useEffect(() => { if (resumed) { setDraft(resumed.draft); if (resumed.diff) onDiff(); } }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { storeDraft(browserDraftStorage(), order.id, draftSig, draft, diff, Date.now()); }, [draft, diff, order.id, draftSig]);
   const restart = () => { clearStoredDraft(browserDraftStorage(), order.id); setResumed(undefined); setDraft(diff ? fillDraft(emptyDraft(), order) : emptyDraft()); };
-  const resumedNotice = resumed ? <div className="notice" role="status"><div><p>Bozza ripresa: quello che avevi scritto prima della ricarica è tornato. Controllalo con il foglio.</p><div className="page-actions"><button type="button" className="button secondary small" onClick={restart}>Ricomincia da capo</button></div></div></div> : null;
+  const resumedNotice = resumed ? <div className="notice" role="status"><div><p>Bozza ripresa: quello che avevi scritto l’ultima volta per questo foglio è tornato. Controllalo con il foglio.</p><div className="page-actions"><button type="button" className="button secondary small" onClick={restart}>Ricomincia da capo</button></div></div></div> : null;
   // Righe del foglio con il loro numero; una riga aperta che il foglio non ha (non dovrebbe succedere) va in fondo.
   const sheet = sheetRows(state, order, today);
   const rowNo = new Map(sheet.map(r => [r.lotId, r.r]));
@@ -72,12 +73,12 @@ export function PrepareForm({ order, state, today, admin, exitN, lot, product, d
   const toProduce = (order.toProduce ?? []).map(x => { const s = toProduceShown(order, x, product(x.productId)); return `${s.code ?? 'articolo'} ${n(x.quantity)} ${s.unit ?? ''}`.trim(); });
   const produceNotice = toProduce.length ? <div className="notice"><div><p>Da produrre, non si prepara: {toProduce.join(', ')}. Non serve un motivo: resta nell’ordine e parte con un’uscita successiva.</p></div></div> : null;
   const codeField = <div className="sheet-code">
-    <label className="field"><span>Codice del foglio (in alto sul foglio stampato){status.need ? '' : ', se c’è'}</span><input name="sheetCode" autoComplete="off" maxLength={4} value={draft.sheet} onChange={e => setSheet(e.target.value)} placeholder="es. 7KQ3" aria-describedby="sheet-code-help" required={status.need}/></label>
+    <label className="field"><span>Codice del foglio (in alto sul foglio stampato)</span><input name="sheetCode" autoComplete="off" maxLength={4} value={draft.sheet} onChange={e => setSheet(e.target.value)} placeholder="es. 7KQ3" aria-describedby="sheet-code-help" required={status.need}/></label>
     <div id="sheet-code-help">
       {check?.status === 'current' && <p className="form-help">Codice giusto: il foglio è quello attuale.</p>}
       {check?.status === 'after' && <div className="notice amber" role="status"><div><p>Dopo la stampa sono arrivati:</p><ul>{check.after.map((a, i) => { const t = label(a.lotId); return <li key={i}>{timeText(a.at)} · {t.code} lotto {t.lot} · +{n(a.quantity)} {t.unit}</li>; })}</ul><p>Il pronto prende le quantità del foglio; quello arrivato dopo resta fuori con il motivo «Arrivata dopo la stampa: parte la prossima volta».</p></div></div>}
       {reprint && <div className="notice amber" role="alert"><div><p>{SHEET_REPRINT_TEXT}</p><div className="page-actions"><button type="button" className="button secondary small" onClick={onReprint}><Printer size={16}/>Ristampa</button></div></div></div>}
-      {!check && status.need && <p className="form-help">L’ordine ha ricevuto o rilasciato merce dopo l’ultima partenza: scrivi il codice per sapere se il foglio è ancora giusto.</p>}
+      {!check && <div className="form-help sheet-missing"><p>Scrivi il codice che trovi in alto sul foglio firmato dal magazziniere: senza il foglio il carico non si conferma.</p><div className="page-actions"><button type="button" className="button secondary small" onClick={onReprint}><Printer size={16}/>Stampa il foglio</button></div></div>}
     </div>
   </div>;
   const changedNotice = changed ? <div className="notice amber" role="alert"><div><p>L’ordine è cambiato mentre la finestra era aperta. Controlla le righe e il foglio: le quantità già scritte restano, le righe nuove sono vuote.</p></div></div> : null;
@@ -100,10 +101,11 @@ export function PrepareForm({ order, state, today, admin, exitN, lot, product, d
     {produceNotice}
     {codeField}
     <LoadPallets built={allLoad} draft={loadDraft} setLoad={setLoad} lot={lot} product={product}/>
+    {admin && <ExitAmount order={order} lines={check?.status === 'after' ? sheetLines : allOpenLines(order)} lot={lot} product={product}/>}
     <div className="prepare-choice">
       {check?.status === 'after'
         ? <button type="button" className="button primary prepare-big" disabled={busy || reprint || !sheetLines.some(l => l.quantity > 0) || !load} onClick={() => load && onSheet(sheetLines, sheetCode, load)}><ClipboardCheck size={20}/>Pronto come da foglio stampato<small>le righe arrivate dopo restano fuori</small></button>
-        : <button type="button" className="button primary prepare-big" disabled={busy || !ready || !load} onClick={() => load && onAll(sheetCode.length === 4 ? sheetCode : undefined, load)}><ClipboardCheck size={20}/>Tutto come da foglio<small>righe e pedane come scritto sopra</small></button>}
+        : <button type="button" className="button primary prepare-big" disabled={busy || !ready || !load} onClick={() => load && onAll(sheetCode, load)}><ClipboardCheck size={20}/>Tutto come da foglio<small>righe e pedane come scritto sopra</small></button>}
       <button type="button" className="button secondary prepare-big" disabled={busy || reprint || !(ready || check?.status === 'after')} onClick={startDiff}><PenLine size={20}/>Ci sono differenze<small>righe scritte a penna sul foglio</small></button>
     </div>
   </div>;
@@ -125,7 +127,8 @@ export function PrepareForm({ order, state, today, admin, exitN, lot, product, d
     {resumedNotice}
     <div className="notice"><div><p>Foglio dell’USCITA {exitN}. Le righe sono nello stesso ordine del foglio: cambia solo quelle con qualcosa scritto a penna.</p></div></div>
     {produceNotice}
-    {sheetCode && <p className="form-help">Codice del foglio: {sheetCode}</p>}
+    {/* Correzione giro 1: senza codice (per esempio dopo «Ricomincia da capo») il campo torna anche qui. */}
+    {status.blocked ? codeField : sheetCode && <p className="form-help">Codice del foglio: {sheetCode}</p>}
     <div className="prepare-rows">{rowIds.map(id => <ConfirmRow key={id} r={rowLabel(id)} lotId={id} open={residual(id)} row={draft.rows[id] ?? { q: '', reason: '', note: '' }} t={label(id)} admin={admin}
       state={state} today={today} taken={otherRowsTaken(draft, id)} problems={rowProblems(id)} setRow={patch => setRow(id, patch)} onUnclear={onUnclear}/>)}</div>
     {losers.length > 0 && <div className="notice amber" role="alert"><div>
@@ -136,6 +139,7 @@ export function PrepareForm({ order, state, today, admin, exitN, lot, product, d
     {admin && (reduced || (order.toProduce ?? []).length > 0) && <label className="check-label"><input type="checkbox" name="closeRest" checked={draft.closeRest} onChange={e => setDraft(d => ({ ...d, closeRest: e.target.checked }))}/>Il cliente non vuole il resto: chiudi quello che non parte</label>}
     {offPallet.length > 0 && <div className="notice amber"><div><p>Togli dalla pedana e rimetti al loro posto:</p><ul>{offPallet.map(x => { const t = label(x.lotId); return <li key={x.lotId}>{n(x.less)} {t.unit} di {t.code} lotto {t.lot}</li>; })}</ul><label className="check-label"><input type="checkbox" name="offPallet" required/>Fatto: sulla pedana c’è solo il pronto</label></div></div>}
     {built && <Summary built={built.action} label={label} closeRest={draft.closeRest}/>}
+    {built && admin && <ExitAmount order={order} lines={[...loadedOf(built.action)].map(([lotId, quantity]) => ({ lotId, quantity }))} lot={lot} product={product}/>}
     <LoadPallets built={rowsLoad} draft={loadDraft} setLoad={setLoad} lot={lot} product={product}/>
     {draft.tried && problems.filter(p => !p.lotId).map((p, i) => <p key={i} className="confirm-error" role="alert">{p.text}</p>)}
   </div>;
@@ -144,6 +148,20 @@ export function PrepareForm({ order, state, today, admin, exitN, lot, product, d
 /** Anteprima degli ordini che perdono merce anche prima della spunta (stessa funzione del dominio). */
 function lostPreview(state: State, order: Order, draft: ConfirmDraft, today: string) {
   return buildConfirm(state, order, { ...draft, accept: true }, 'amministrazione', today).built?.losers ?? [];
+}
+
+/**
+ * Importo indicativo dell'uscita (pezzo G3): quello che parte adesso, al prezzo congelato nell'ordine. Solo per
+ * l'amministrazione (prop admin); senza nessun prezzo (cliente scritto a mano, listino non importato) non c'è.
+ */
+function ExitAmount({ order, lines, lot, product }: { order: Order; lines: { lotId: string; quantity: number }[]; lot: (id: string) => Lot | undefined; product: (id: string) => Product | undefined }) {
+  const v = exitAmountView(order, lines, id => lot(id)?.productId);
+  if (!v) return null;
+  const missing = v.missing.map(id => product(id)?.code ?? 'articolo').join(', ');
+  return <div className="confirm-summary confirm-amount" aria-live="polite">
+    <p>Importo indicativo di questa uscita: <span className="nowrap">{v.euro}</span>{missing ? ` senza ${missing} (prezzo mancante)` : ''}</p>
+    <p className="form-help">{AMOUNT_NOTE.charAt(0).toUpperCase() + AMOUNT_NOTE.slice(1)}. Non va sul foglio di carico.</p>
+  </div>;
 }
 
 /** Riepilogo di quello che si salva: lotti e cartoni, come andranno sul documento. */

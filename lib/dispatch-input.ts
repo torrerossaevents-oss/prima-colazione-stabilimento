@@ -377,7 +377,9 @@ export function fixAction(kind: FixKind, fd: Fields, id: string, state: State): 
       const n = Number(str(fd, 'exit')); const x = exitLoad(o!, n);
       const before = x?.last.pallets.length ?? 0; const after = load.pallets.length;
       const changed = Boolean(x?.departed && before !== after && x.doc);
-      return { action: { type: 'order.palletsFix', orderId: o!.id, n, load, reason: str(fd, 'reason') }, message: `Pedane dell’uscita ${n} corrette${changed ? `: da ${before} a ${after}.${tsReminder(x!.doc)}` : '.'}` };
+      // Osservatore, giro 2: a video anche la frase delle EPAL dello storico (lib/domain.ts, order.palletsFix), uscita partita.
+      const epal = x?.departed && before !== after ? ` EPAL registrate alla partenza: ${exitDocs(o!, n)[0]?.load?.epalOut ?? 0}. Non cambiano da sole: se sono cambiate anche loro, usa «Rettifica EPAL» (Ordini > Altro).` : '';
+      return { action: { type: 'order.palletsFix', orderId: o!.id, n, load, reason: str(fd, 'reason') }, message: `Pedane dell’uscita ${n} corrette${changed ? `: da ${before} a ${after}.${tsReminder(x!.doc)}` : '.'}${epal}` };
     }
     case 'custref': {
       const number = str(fd, 'refNumber'); const date = str(fd, 'refDate');

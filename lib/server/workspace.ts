@@ -19,6 +19,12 @@ export const EMERGENCY_STEPS = [7, 3, 1] as const;
  * 2 MB, così una giornata piena non resta mai senza spazio per chiudere le lavorazioni.
  */
 export const OFFICE_STATE_BYTES = 1_900_000;
+/**
+ * Rifiuto oltre OFFICE_STATE_BYTES per l'iPad della Linea (avvio, cartoni, chiusura a mano): parole per chi è alla linea.
+ * Decisione di Teo: agli operatori non si chiede niente di nuovo, solo di avvisare l'ufficio (che ha il suo testo con i
+ * passi da fare). Prova in tests/carichi-api.test.ts, «oltre 1,9 MB».
+ */
+export const LINE_FULL_TEXT = 'Dati operativi oltre 1,9 MB: dall’iPad della linea non si salva (avvio, cartoni, chiusura). Avvisa subito l’ufficio.';
 export const MAX_REQUEST_BYTES = 500_000;
 /** Max bytes of JSON bound to a single statement (D1 limit per value is 2 MB). */
 const CHUNK_BYTES = 800_000;
@@ -29,7 +35,9 @@ export const CONTINUATION_SQL = `CASE WHEN substr(json_extract(value, '$.detail'
 type Row = { payload: string; version: number; last_request_id: string | null; updated_at?: string | null };
 type Receipt = { id: string; digest: string; version: number };
 export type AuditRow = Audit;
-export type CommitInput = { action: Action; expectedVersion: number | null; requestId: string; actor: string; device?: { id: string; line?: string }; devicesEnabled?: boolean };
+export type CommitInput = { action: Action; expectedVersion: number | null; requestId: string; actor: string; device?: { id: string; line?: string }; devicesEnabled?: boolean;
+  /** Correzione giro 1: richieste delle pagine (rotta dell'API): la conferma del carico vuole il codice del foglio. */
+  sheetRequired?: true };
 export type CommitResult =
   | { ok: true; state: State; version: number; duplicate?: boolean; recentAudit: Audit[] }
   | { ok: false; status: number; error: string; code?: string; state?: State; version?: number; recentAudit?: Audit[] };
@@ -232,7 +240,7 @@ export async function commit(db: D1Database, input: CommitInput): Promise<Commit
     const sessionLots = loaded.filter(r => r.kind === 'session').map(r => (JSON.parse(r.payload) as State['sessions'][number]).loadedLotId).filter((id): id is string => !!id && !working.lots.some(l => l.id === id));
     if (sessionLots.length) { const more = await loadArchived(db, 'lot', 'id', sessionLots); loaded.push(...more); working = rehydrate(working, more); }
 
-    const next = applyAction(working, input.action, { now, actor: input.actor, device: input.device, devicesEnabled: input.devicesEnabled });
+    const next = applyAction(working, input.action, { now, actor: input.actor, device: input.device, devicesEnabled: input.devicesEnabled, ...(input.sheetRequired ? { sheetRequired: true as const } : {}) });
     let { hot, rows, audit } = partition(next, todayRome(now));
     let payload = JSON.stringify(hot);
     // Valvola di emergenza (carichi, 11/12/2026): vicino al limite gli ordini chiusi da più di 7 giorni vanno in archivio.
@@ -260,7 +268,10 @@ export async function commit(db: D1Database, input: CommitInput): Promise<Commit
       }
     }
     if (bytes(payload) > MAX_STATE_BYTES) return { ok: false, status: 413, error: 'Archivio operativo al limite anche dopo l’archiviazione dello storico. Esporta un backup e contatta l’assistenza prima di continuare.' };
-    if (!input.device && bytes(payload) > OFFICE_STATE_BYTES) return { ok: false, status: 413, error: 'Dati operativi oltre 1,9 MB anche dopo l’archiviazione: i salvataggi dall’ufficio sono fermi per lasciare spazio alle chiusure della linea. Esporta un backup e contatta l’assistenza.' };
+    // Revisione del reparto 17/12/2026: l'iPad della Linea salva dalle pagine (senza device), quindi qui si ferma anche lui.
+    // Il limite non cambia; cambia solo il testo, per la Linea (prova in tests/carichi-api.test.ts, «oltre 1,9 MB»).
+    if (!input.device && bytes(payload) > OFFICE_STATE_BYTES && input.action.type.startsWith('production.')) return { ok: false, status: 413, error: LINE_FULL_TEXT };
+    if (!input.device && bytes(payload) > OFFICE_STATE_BYTES) return { ok: false, status: 413, error: 'Dati operativi oltre 1,9 MB anche dopo l’archiviazione: dall’ufficio non si salva, la linea continua a chiudere le lavorazioni. Succede con molti ordini aperti per i giorni dopo. Adesso: scrivi su carta gli ordini e i movimenti di oggi, scarica il backup (Configurazione › «Scarica backup completo») e chiama l’assistenza, che alleggerisce gli ordini aperti.' };
     const version = row.version + 1;
     const hotIds = new Set([...hot.orders.map(o => 'order:' + o.id), ...hot.sessions.map(s => 'session:' + s.id), ...hot.lots.map(l => 'lot:' + l.id)]);
     const restored = [...new Set(loaded.map(r => `${r.kind}:${r.id}`))].filter(key => hotIds.has(key));

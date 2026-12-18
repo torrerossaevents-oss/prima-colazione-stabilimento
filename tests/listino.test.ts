@@ -14,6 +14,7 @@ import {
 } from '../lib/domain.ts';
 import { canRecord } from '../lib/permissions.ts';
 import { linePrices, orderAmount, tsCustomerPriceList } from '../lib/order-price.ts';
+import { prezzoDubbio } from '../lib/teamsystem-export.ts';
 
 let sequence = 0;
 const now = '2026-12-14T09:00:00.000Z';
@@ -45,6 +46,8 @@ function priced(updatedAt = '2026-12-14'): State {
     { productId: pid(s, 'Y02'), lists: { '5': 2.1 }, vatRate: 10, tsUnit: 'crt' },
   ] });
 }
+/** «Prezzo a TeamSystem» acceso: l'avviso «prezzo mancante» vale solo così (revisione del reparto 17/12/2026). */
+const acceso = (s: State) => act(s, { type: 'carichi.update', settings: { tsPriceEnabled: true } });
 const order = (s: State, customerId: string | undefined, quantities: [string, number][], extra: Record<string, unknown> = {}) => act(s, { type: 'order.create', order: {
   ...(customerId ? { customerId } : { customer: 'Cliente a mano PROVA' }), delivery: 'ritira', waitAll: false,
   lines: quantities.map(([code, quantity]) => ({ productId: pid(s, code), quantity })), ...extra } } as Action);
@@ -203,8 +206,9 @@ test('import dei clienti: colonna Listino 1-8, cella vuota tiene il salvato, alt
   assert.equal(plan.rows[2].status, 'nuovo'); assert.equal(plan.rows[2].next!.priceList ?? null, null); assert.match(plan.rows[2].warnings.join(' '), /Listino «9»/);
 });
 
-test('ordine: il prezzo si congela dal listino del cliente, una volta per articolo, data del listino una volta per ordine', () => {
-  const s = priced(); const next = order(s, cid(s, '9001'), [['X01', 10], ['Y02', 5]]);
+test('ordine: il prezzo si congela dal listino del cliente, una volta per articolo; data più recente sull’ordine, quella più vecchia sulla riga (listDate)', () => {
+  // «Prezzo mancante» nello storico solo con «Prezzo a TeamSystem» acceso (tests/prezzo-mancante-interruttore.test.ts).
+  const s = acceso(priced()); const next = order(s, cid(s, '9001'), [['X01', 10], ['Y02', 5]]);
   const o = next.orders.at(-1)!;
   // Cliente sul listino 3: X01 ha il prezzo; Y02 non ce l'ha → «prezzo mancante» (non blocca).
   assert.deepEqual(o.prices, { [pid(s, 'X01')]: { unit: 3, list: 3, vat: 10 } });
@@ -226,7 +230,7 @@ test('cliente senza listino → listino predefinito (5, o quello delle impostazi
 });
 
 test('caso 37: cliente scritto a mano o articolo senza prezzo → ordine salvato con l’avviso «prezzo mancante»', () => {
-  const s = priced(); const next = order(s, undefined, [['X01', 10]]);
+  const s = acceso(priced()); const next = order(s, undefined, [['X01', 10]]);
   const o = next.orders.at(-1)!;
   assert.equal(o.prices, undefined); assert.equal(o.priceDate, undefined);
   assert.match(next.audit.at(-1)!.detail, /Prezzo mancante: cliente non in anagrafica/);
@@ -235,7 +239,7 @@ test('caso 37: cliente scritto a mano o articolo senza prezzo → ordine salvato
   const z = order(s2, cid(s2, '9002'), [['Z03', 2]]);
   assert.equal(z.orders.at(-1)!.prices, undefined); assert.match(z.audit.at(-1)!.detail, /Prezzo mancante.*Z03/);
   // Catalogo senza nessun prezzo (listino mai importato): niente avviso, che sarebbe su ogni ordine.
-  const empty = base(); const plain = order(empty, cid(empty, '9002'), [['X01', 1]]);
+  const empty = acceso(base()); const plain = order(empty, cid(empty, '9002'), [['X01', 1]]);
   assert.equal(plain.orders.at(-1)!.prices, undefined); assert.doesNotMatch(plain.audit.at(-1)!.detail, /Prezzo mancante/);
   assert.doesNotMatch(order(empty, undefined, [['X01', 1]]).audit.at(-1)!.detail, /Prezzo mancante/);
 });
@@ -247,9 +251,16 @@ test('caso 31 (criterio 1 del giudice): dopo una nuova importazione l’ordine t
   assert.deepEqual([same.prices![pid(s, 'X01')], same.priceDate], [{ unit: 3.2, list: 5, vat: 10, check: true }, '2026-12-14']);
   s = order(s, cid(s, '9002'), [['X01', 50]]);
   assert.deepEqual([s.orders.at(-1)!.prices![pid(s, 'X01')], s.orders.at(-1)!.priceDate], [{ unit: 3.4, list: 5, vat: 10, check: true }, '2026-12-20']);
-  // La data del listino dell'ordine è la più vecchia degli articoli usati (Y02 è rimasto al 14/12).
+  // Correzione giro 1 (simulazione lunga, riga 29): la data dell'ordine è la più recente; Y02, rimasto al 14/12, porta la
+  // sua data sulla riga, così solo la sua riga diventa «da controllare» dopo 30 giorni.
   s = order(s, cid(s, '9002'), [['X01', 1], ['Y02', 1]]);
-  assert.equal(s.orders.at(-1)!.priceDate, '2026-12-14');
+  const mixed = s.orders.at(-1)!;
+  assert.deepEqual([mixed.priceDate, mixed.prices![pid(s, 'X01')].listDate, mixed.prices![pid(s, 'Y02')].listDate], ['2026-12-20', undefined, '2026-12-14']);
+  const dubbio = (productCode: string, day: string, keepCheck = false) => { const { check, ...price } = mixed.prices![pid(s, productCode)]; return prezzoDubbio({ price: keepCheck ? { ...price, check } : price, listDate: price.listDate ?? mixed.priceDate }, day); };
+  // 9002 è senza listino: ogni suo prezzo è «da controllare» (flusso-g5, revisione del reparto 17/12) e la cella lo dice per primo;
+  // tolto quel segno, resta la regola della data per riga (unione 17/12).
+  assert.deepEqual([dubbio('X01', '2027-01-15', true), dubbio('Y02', '2027-01-15', true)], ['listino-cliente', 'listino-cliente']);
+  assert.deepEqual([dubbio('X01', '2027-01-15'), dubbio('Y02', '2027-01-15')], [undefined, 'vecchio'], '15/01/2027: solo la riga del 14/12 è vecchia');
 });
 
 test('il listino del cliente cambiato non tocca gli ordini aperti', () => {

@@ -7,7 +7,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { canRecord, canRecordAction, LAB_ACTIONS } from '../lib/permissions.ts';
-import { applyAction, initialState, validateState, type Action, type State } from '../lib/domain.ts';
+import { applyAction, initialState, orderSheetCode, validateState, type Action, type State } from '../lib/domain.ts';
 import { resetAccessKeyCache } from '../lib/server/auth.ts';
 import { loadRoute, setEnv, sqliteDb } from './helpers/d1.ts';
 
@@ -113,12 +113,14 @@ test('[sqlite] API con l’accesso del laboratorio: 403 per swapLot, cartoni in 
     assert.equal(after.version, before.version, 'nessun salvataggio');
     assert.deepEqual(after.state.orders, before.state.orders, 'stato invariato');
     // Caso 16: il pronto semplice passa, e senza cartoni rotti anche «Annulla pronto».
-    const simple = await post(lab, { type: 'order.prepare', orderId: o1 });
+    // Correzione giro 1: anche il laboratorio scrive il codice del foglio.
+    const sheetOf = async () => orderSheetCode((await read()).state.orders.find(o => o.id === o1)!);
+    const simple = await post(lab, { type: 'order.prepare', orderId: o1, sheet: await sheetOf() });
     assert.equal(simple.status, 200, simple.error);
     assert.equal((await post(lab, { type: 'order.unprepare', orderId: o1, reason: 'Prova' })).status, 200);
     // Caso 23b: «da decidere» passa e resta finché l'amministrazione risponde (collaudo F1, difetto 2): «Annulla pronto»
     // del laboratorio si rifiuta, così il cartone rotto non riparte come merce buona con un pronto semplice.
-    const decide = await post(lab, { type: 'order.prepare', orderId: o1, lines: [{ lotId: l1, quantity: 9, reason: 'altro', note: 'cartone rotto' }], broken: [{ lotId: l1, quantity: 1, decide: true }] });
+    const decide = await post(lab, { type: 'order.prepare', orderId: o1, sheet: await sheetOf(), lines: [{ lotId: l1, quantity: 9, reason: 'altro', note: 'cartone rotto' }], broken: [{ lotId: l1, quantity: 1, decide: true }] });
     assert.equal(decide.status, 200, decide.error);
     assert.deepEqual(await post(lab, { type: 'order.unprepare', orderId: o1, reason: 'Prova' }).then(r => [r.status, r.error]), [422, 'Nel pronto c’è un cartone rotto con lo scarto da registrare (A1 lotto 261201 × 1): registra prima lo scarto, poi annulla il pronto.']);
     // L'amministrazione risponde Sì con lo scarto; poi «Annulla pronto» passa: il cartone rotto è uscito dal lotto (99) e

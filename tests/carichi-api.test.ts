@@ -229,7 +229,14 @@ for (const engine of ['sqlite', 'd1'] as const) {
       assert.ok(before.stateBytes! > OFFICE_STATE_BYTES && before.stateBytes! < 2_000_000, `stato fra 1,9 e 2 MB: ${before.stateBytes} byte`);
       const office = await post({ type: 'carichi.update', settings: { epalValueCents: 900 } }, before.version, 'richiesta-ufficio-pieno');
       assert.equal(office.status, 413);
-      assert.match(office.body.error!, /1,9 MB/);
+      assert.match(office.body.error!, /1,9 MB/); assert.match(office.body.error!, /la linea continua[\s\S]*scrivi su carta[\s\S]*«Scarica backup completo»/, 'il messaggio dice cosa fare (correzione giro 1)');
+      // Revisione del reparto 17/12/2026 (PR #86): l'iPad della Linea salva dalle pagine come l'ufficio, quindi oltre 1,9 MB
+      // anche avvio, cartoni e chiusura a mano si fermano. Il testo è per la Linea, non quello dell'ufficio.
+      const line = await post({ type: 'production.close', sessionId, override: 'Ponte fermo PROVA', cartons: 40 }, before.version, 'richiesta-linea-pieno');
+      assert.equal(line.status, 413);
+      // Decisione di Teo (seconda revisione, PR #86): agli operatori della Linea non si chiede niente di nuovo, solo di avvisare l'ufficio.
+      assert.match(line.body.error!, /1,9 MB/); assert.match(line.body.error!, /iPad della linea[\s\S]*Avvisa subito l’ufficio\.$/, 'testo per la Linea');
+      assert.doesNotMatch(line.body.error!, /dall’ufficio non si salva|carta|backup|assistenza/, 'niente compiti nuovi per la Linea');
       const closed = await close('evt_quasi_pieno_1');
       assert.deepEqual([closed.status, closed.body.ok], [200, true], closed.body.error);
       assert.equal((await get()).state.sessions.find(s => s.id === sessionId)!.closedBy, 'device', 'la chiusura della linea passa');

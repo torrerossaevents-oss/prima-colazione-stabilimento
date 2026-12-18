@@ -7,16 +7,16 @@
  * Calcolo puro.
  */
 import type { BollaDraft } from './bolla.ts';
-import { rowPriceParts, rowPriceText, rowQuantityNumber, rowValue, schedaVoci, type PrezzoParte } from './teamsystem-export.ts';
+import { rowPriceParts, rowPriceText, rowQuantityNumber, rowValue, schedaVoci, type PrezzoCella, type PrezzoParte } from './teamsystem-export.ts';
 import { TS_PREZZO_AIUTO_SENZA, TS_SCHEDA, TS_SEZIONI_TITOLI, type TsCampo, type TsFonte, type TsSezione } from './ts-scheda-ordine.ts';
 
 export type SchedaCampo = { voce: string; campo: string; parola: string; fonte: TsFonte; posto: 'foto' | 'ipotesi'; aiuto?: string; destra?: true; valore: string };
 /**
  * Una riga per lotto: `valori` da leggere (la quantità con l'unità, «120 pz (2 CRT)»), `copie` da incollare in TeamSystem
  * (la quantità solo come numero, nell'unità dell'articolo: osservatore, 14/12). '' per le colonne che non si copiano.
+ * `prezzo`: la cella Prezzo a parti (rowPriceParts), quella che si mostra; in `valori` lo stesso prezzo in una frase.
  */
-/** prezzo: le parti della cella «Prezzo» (rowPriceParts), solo se la riga ha un prezzo atteso. */
-export type SchedaRiga = { lotId: string; valori: string[]; copie: string[]; prezzo?: { testo: string; segno?: string }[] };
+export type SchedaRiga = { lotId: string; valori: string[]; copie: string[]; prezzo: PrezzoCella[] };
 export type SchedaSezione = {
   sezione: TsSezione; titolo: string;
   /** Sezione non ancora vista nelle foto della maschera (tutti i campi con posto 'ipotesi'): «Ordine da confermare». */
@@ -82,9 +82,9 @@ export function schedaSezioni(d: BollaDraft, tabella: readonly TsCampo[] = TS_SC
     s.daConfermare = s.campi.every(c => c.posto === 'ipotesi');
     if (s.sezione === 'righe') s.righe = d.rows.map((r, i) => ({
       lotId: r.lotId,
-      ...(() => { const prezzo = rowPriceParts(prezzi?.[i] ?? [], r.unit, d.transportDay); return prezzo.length ? { prezzo } : {}; })(),
       valori: s.campi.map(c => c.fonte === 'copia' ? rowValue(r, c.voce) : c.fonte === 'controlla' && c.voce === 'prezzo' ? rowPriceText(prezzi?.[i] ?? [], r.unit, d.transportDay) : ''),
       copie: s.campi.map(c => c.fonte !== 'copia' ? '' : c.voce === 'quantita' ? rowQuantityNumber(r) : rowValue(r, c.voce)),
+      prezzo: rowPriceParts(prezzi?.[i] ?? [], r.unit, d.transportDay),
     }));
   }
   return sezioni;

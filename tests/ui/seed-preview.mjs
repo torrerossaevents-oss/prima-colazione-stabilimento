@@ -4,11 +4,13 @@
  * Usage: node tests/ui/seed-preview.mjs http://localhost:5173
  */
 import { partiConDocumento } from './partenza-prova.mjs';
+import { withSheet } from './foglio-codice.mjs';
 const base = process.argv[2] || 'http://localhost:5173';
 if (!/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(base)) throw new Error('Solo anteprima locale.');
 let version = (await (await fetch(base + '/api/workspace')).json()).version;
 if (version !== 0) throw new Error('L’archivio locale non è vuoto: nessun dato aggiunto.');
 async function act(action) {
+  action = await withSheet(base, action);
   const res = await fetch(base + '/api/workspace', { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ action, expectedVersion: version, requestId: 'seed-' + crypto.randomUUID() }) });
   const body = await res.json(); if (!res.ok) throw new Error(`${action.type}: ${body.error}`); version = body.version; return body.state;
 }

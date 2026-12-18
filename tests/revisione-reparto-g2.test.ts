@@ -9,7 +9,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
-import { openOrderLines, orderSheetCode, palletsMismatch, sheetConfirmed, SWAP_CONFIRMED_TEXT, type Action, type LoadPallet, type Order, type State } from '../lib/domain.ts';
+import { ALT_LOT_WITH_CONFIRM_TEXT, openOrderLines, orderSheetCode, palletsMismatch, sheetConfirmed, SWAP_CONFIRMED_TEXT, type Action, type LoadPallet, type Order, type State } from '../lib/domain.ts';
 import { allOpenLines, buildConfirm, buildLoad, emptyDraft, fillDraft, loadedOf, palletsDraftOf, proposeLoadPallets, seedDraft, withLoad } from '../lib/load-confirm.ts';
 import { act, base, check, lastOrder, lotId, newOrder, order, rejects, TODAY } from './helpers/carichi-prova.ts';
 
@@ -65,13 +65,19 @@ const cases: Case[] = [
   { n: 13, name: '«il cliente non vuole il resto», con pedane', prep: (s, a) => { const ls = [L(s, '261204', 30, { reason: 'cliente' }), L(s, '261205', 10)]; return P(s, a, { lines: ls, closeRest: true, load: { pallets: proposed(s, a, ls) } }); }, confirmed: true, ok: false },
   { n: 14, name: 'più pedane, pagina senza codice', scenario: [120, 10], prep: (s, a) => pageAll(s, a), confirmed: false, ok: true },
   { n: 15, name: 'più pedane, pagina con il codice', scenario: [120, 10], prep: (s, a) => pageAll(s, a, orderSheetCode(order(s, a))), confirmed: true, ok: false },
-  { n: 16, name: 'codice e riga «ha preso un altro lotto»', prep: (s, a) => P(s, a, { sheet: orderSheetCode(order(s, a)), lines: [L(s, '261204', 40, { altLot: true }), L(s, '261205', 10)] }), confirmed: true, ok: true },
   { n: 17, name: 'pronto vecchio senza conferma, con pedane', prep: (s, a) => { const t = structuredClone(pageAll(s, a)); delete order(t, a).prepared!.confirm; return t; }, confirmed: false, ok: true },
   { n: 18, name: 'annulla pronto dopo il caso 3', prep: (s, a) => act(pageAll(s, a, orderSheetCode(order(s, a))), { type: 'order.unprepare', orderId: a, reason: 'Prova' }), confirmed: null, ok: /si registra sull’ordine pronto/ },
   { n: 19, name: 'annulla pronto dopo il caso 3, poi pagina senza codice', prep: (s, a) => pageAll(act(pageAll(s, a, orderSheetCode(order(s, a))), { type: 'order.unprepare', orderId: a, reason: 'Prova' }), a), confirmed: false, ok: true },
   { n: 20, name: '«Correggi la conferma» di un pronto della pagina senza codice', prep: (s, a) => { const t = pageAll(s, a); const seed = seedDraft(order(t, a).prepared!); return pageConfirm(act(t, { type: 'order.unprepare', orderId: a, reason: 'Correggi (prova)' }), a, seed); }, confirmed: false, ok: true },
   { n: 21, name: '«Correggi la conferma» di un pronto con il codice', prep: (s, a) => { const t = pageAll(s, a, orderSheetCode(order(s, a))); const seed = seedDraft(order(t, a).prepared!); assert.equal(seed.sheet.length, 4); return pageConfirm(act(t, { type: 'order.unprepare', orderId: a, reason: 'Correggi (prova)' }), a, seed); }, confirmed: true, ok: false },
 ];
+
+// Caso 16 della tabella: dopo l'unione con g8 («ha preso un altro lotto» con il codice del foglio) il pronto non si può più fare:
+// il server lo rifiuta al salvataggio (ALT_LOT_WITH_CONFIRM_TEXT), quindi non c'è un foglio confermato da giudicare.
+test('caso 16: codice e riga «ha preso un altro lotto» → il pronto è rifiutato al salvataggio (regola di g8), non esiste foglio confermato', () => {
+  const { s: s0, a } = scenario(40, 10);
+  rejects(() => P(s0, a, { sheet: orderSheetCode(order(s0, a)), lines: [L(s0, '261204', 40, { altLot: true }), L(s0, '261205', 10)] }), ALT_LOT_WITH_CONFIRM_TEXT);
+});
 
 for (const c of cases) test(`caso ${c.n}: ${c.name} → foglio ${c.confirmed === null ? 'senza pronto' : c.confirmed ? 'confermato' : 'non confermato'}, lotto preso diverso ${c.ok === true ? 'registrato' : 'rifiutato'}`, () => {
   const { s: s0, a } = scenario(...(c.scenario ?? [40, 10]));

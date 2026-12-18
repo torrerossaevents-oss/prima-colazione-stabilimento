@@ -121,7 +121,8 @@ export function eveningCheck(state: Pick<State, 'orders' | 'lots' | 'products'>,
 }
 
 /** Distanza oltre la quale un numero si fa ricontrollare (1280 dopo 128): solo un avviso, non blocca. */
-export const TS_FAR_NUMBER = 50;
+// Correzione giro 1 (simulazione breve: DDT 12 scritto al posto di 2 senza avviso): da 50 a 10. È solo un avviso, non blocca.
+export const TS_FAR_NUMBER = 10;
 /**
  * Avviso se il numero scritto è lontano dall'ultimo salvato dello stesso tipo e anno (osservatore, 14/12/2026: un 1280
  * scritto al posto di 128). Solo numeri fatti di cifre; '' se va bene o se non c'è un numero di prima.

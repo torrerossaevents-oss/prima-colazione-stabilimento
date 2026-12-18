@@ -93,7 +93,7 @@ test('il cartone tenuto non si blocca, non si rettifica e non si sposta: si scar
   // Tutto il lotto è di A (pronto), di B e del cartone tenuto: B torna «da produrre» per il blocco di 1, poi più niente.
   const L = lotId(s, '261204');
   const msg = 'Nel lotto 261204 c’è 1 CRT del cartone rotto con lo scarto da registrare: registra prima lo scarto dal carico.';
-  rejects(() => act(s, { type: 'lot.block', lotId: L, blocked: 161 }), /prenotato dall’ordine Market PROVA Bianchi, che è pronto|cartone rotto con lo scarto da registrare/);
+  rejects(() => act(s, { type: 'lot.block', lotId: L, blocked: 161 }), /nell’ordine Market PROVA Bianchi, già pronto: non farlo partire|cartone rotto con lo scarto da registrare/);
   rejects(() => act(s, { type: 'lot.adjust', lotId: L, delta: -161, reason: 'Prova', responsible: 'Ufficio PROVA' }), /prenotato dall’ordine Market PROVA Bianchi, che è pronto|cartone rotto con lo scarto da registrare/);
   // Senza ordini pronti sul lotto (A partito) resta solo il cartone tenuto: il messaggio lo dice.
   let d = send(s, [a]);

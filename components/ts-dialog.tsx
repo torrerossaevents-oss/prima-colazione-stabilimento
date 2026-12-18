@@ -21,7 +21,7 @@
  */
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { Check, CircleAlert, Download, FileText, X } from 'lucide-react';
-import { DOC_KIND_NAMES, docReference, docReplaces, docReuseText, docUsedOnlyInIndex, normalizeDocNumber, type Action, type DocKind, type Order, type State, type TsFix } from '../lib/domain';
+import { DOC_KIND_NAMES, docReference, docReplaces, docReuseText, docUsedOnlyInIndex, normalizeDocNumber, TS_SEND_MAX, TS_SEND_MAX_TEXT, type Action, type DocKind, type Order, type State, type TsFix } from '../lib/domain';
 import { bollaDrafts, type BollaDraft } from '../lib/bolla';
 import { defaultKind, eveningCheck, EVENING_LISTS, farNumberText, tsState } from '../lib/ts-flow';
 import { BOLSEQ_FORMATO, bolseqBytes, bolseqFile } from '../lib/teamsystem-bolseq';
@@ -83,6 +83,14 @@ function warningsNotInMancanze(draft: BollaDraft, mancanze: Mancanza[], fileText
 }
 
 export type SavedNumber = { text: string; orderId: string };
+/** Dopo «Salva il numero» (unione finale): con il carico confermato il numero ha già scaricato (pezzo F6) e l'ordine non è
+ * più pronto; altrimenti resta la partenza a mano. Prova a video: tests/ui/scheda-teamsystem.mjs. */
+export const SAVED_UNLOADED_TEXT = 'Il magazzino è sceso da solo con il numero: l’ordine risulta partito.';
+export const SAVED_DISPATCH_TEXT = 'Ora la merce può partire: registra la partenza dall’ordine.';
+function savedNextText(state: State, orderId: string): string {
+  const o = state.orders.find(x => x.id === orderId);
+  return o && o.status !== 'prepared' ? SAVED_UNLOADED_TEXT : SAVED_DISPATCH_TEXT;
+}
 
 /** Spazi delle righe del riepilogo (F8b): il resto viene dalle classi della pagina. */
 const UNLOAD_CSS = `.ts-unload { display: grid; gap: 10px; }
@@ -337,7 +345,7 @@ export function TsDialog({ state, today, trial, isAdmin, request, busy, disabled
   const check = useMemo(() => bolseqFile(shown, settings), [shown, settings]);
   const fileOn = state.carichi?.bolseqEnabled === true;
   const inFile = picked.filter(d => check.inclusi.includes(d.id));
-  const fileBlock = trial ? TS_FILE_TRIAL_TEXT : !fileOn ? TS_FILE_OFF_TEXT : !inFile.length ? 'Nessuna bozza scelta può andare nel file: usa «Copia».' : '';
+  const fileBlock = trial ? TS_FILE_TRIAL_TEXT : !fileOn ? TS_FILE_OFF_TEXT : !inFile.length ? 'Nessuna bozza scelta può andare nel file: usa «Copia».' : inFile.length > TS_SEND_MAX ? TS_SEND_MAX_TEXT : '';
   // File ORDSEQ (F12): il pulsante c'è solo per l'amministrazione con l'interruttore acceso; il prezzo con le stesse regole del BOLSEQ.
   const ordseqOn = isAdmin && state.carichi?.ordseqEnabled === true;
   const ordseq = useMemo(() => ordseqOn ? ordseqDocumenti(state, picked, today, { trial, prezzi: isAdmin }) : null, [ordseqOn, state, picked, today, trial, isAdmin]);
@@ -414,7 +422,7 @@ export function TsDialog({ state, today, trial, isAdmin, request, busy, disabled
         {error && !inlineError && <div role="alert" className="alert-error"><CircleAlert size={19} aria-hidden="true"/><span>{error}</span></div>}
 
         {tab === 'passare' && <div role="tabpanel" id="ts-panel-passare" aria-labelledby="ts-tab-passare" className="ts-panel">
-          {saved && <div className="notice ts-saved" role="status"><Check size={19} aria-hidden="true"/><div><p>{saved.text} Ora la merce può partire: registra la partenza dall’ordine.</p>{onOpenOrder && <div className="ts-number-actions ts-saved-actions"><button type="button" className="button secondary small" onClick={() => onOpenOrder(saved.orderId)}>Apri l’ordine</button></div>}</div></div>}
+          {saved && <div className="notice ts-saved" role="status"><Check size={19} aria-hidden="true"/><div><p>{saved.text} {savedNextText(state, saved.orderId)}</p>{onOpenOrder && <div className="ts-number-actions ts-saved-actions"><button type="button" className="button secondary small" onClick={() => onOpenOrder(saved.orderId)}>Apri l’ordine</button></div>}</div></div>}
           <MancanzeList items={general} onFix={onFix} canFix={canFix} lead="Da sistemare una volta sola, in Configurazione: accendi l’interruttore e premi «Salva le impostazioni»."/>
           {!drafts.length ? <p className="ts-empty">Nessun pronto da passare a TeamSystem. Quando il magazzino segna pronto un ordine, i suoi dati compaiono qui.</p> : <>
             <p className="ts-lead">{isAdmin

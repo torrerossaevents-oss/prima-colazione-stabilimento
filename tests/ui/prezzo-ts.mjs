@@ -1,7 +1,7 @@
 /**
  * Prezzo atteso nella scheda TeamSystem e interruttore «Prezzo a TeamSystem» (PR H, pezzo G4, 14/12/2026), su
  * un'anteprima LOCALE con l'archivio di prova VUOTO. Solo dati PROVA.
- * 1. Configurazione › Carichi: «Prezzo a TeamSystem» c'è, spento, con «Solo dopo il Test con Teo».
+ * 1. Configurazione › Carichi: «Prezzo a TeamSystem» c'è, spento, con «Solo dopo la prova in TeamSystem».
  * 2. Amministrazione: A e B, stesso cliente, fanno una bozza sola con due righe; nella colonna Prezzo il prezzo atteso
  *    («3,20 €» per il lotto di A; «40 CRT a 3,20 € + 50 CRT a 3,40 €» per quello di B, che ha un riporto), senza «Copia»;
  *    la nota interna del riporto c'è; nessun «Copia» porta un prezzo o un riporto. C, cliente sul listino 1 (senza prezzi):
@@ -10,6 +10,9 @@
  * 3. Laboratorio: qui non si prova a video (dalla pagina Ordini non apre la finestra TeamSystem e il server gli toglie i
  *    prezzi): la cella senza prezzi «da TeamSystem» è in tests/ts-price.test.ts, il filtro in tests/price-privacy.test.ts.
  * 4. A 1440 e a 390×844: testo nero peso 400, niente scorrimento orizzontale fuori dalla tabella.
+ * 6. A 1440 le righe stanno nella finestra: «Copia la riga» si vede senza scorrimento orizzontale (rifiniture del 15/12).
+ * 5. Sconti di listino (rifiniture del 15/12), solo nella pagina: C con «10 + 5 %» mostra «3,00 €, sconti di listino 10 + 5 %»
+ *    e «10 + 5 %» sta intero su una riga (la cella si fa dalle parti di rowPriceParts, non divide più il testo su « + »).
  * Uso: gestionale di prova acceso (strumenti/locale.sh), poi: node tests/ui/prezzo-ts.mjs http://127.0.0.1:5207 [cartella foto]
  * La cartella delle foto deve stare fuori dal repository.
  */
@@ -17,6 +20,7 @@ import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 const { chromium } = createRequire(import.meta.url)('playwright');
+import { withSheet } from './foglio-codice.mjs';
 
 const base = process.argv[2] || 'http://localhost:5173';
 const out = process.argv[3] || 'ui-smoke-output';
@@ -26,7 +30,7 @@ const log = (...a) => console.log('✓', ...a);
 const romeToday = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 const ddmm = romeToday.split('-').slice(1).reverse().join('/');
 const api = async () => (await (await fetch(base + '/api/workspace')).json());
-const post = async action => {
+const post = async action => { action = await withSheet(base, action);
   for (let attempt = 0; ; attempt++) {
     const { version } = await api();
     const res = await fetch(base + '/api/workspace', { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ action, expectedVersion: version, requestId: 'prezzo-ts-' + crypto.randomUUID() }) });
@@ -73,7 +77,7 @@ const C = s.orders.at(-1);
 assert.equal(C.prices?.[px.id]?.check, true, 'C: listino del cliente da controllare');
 await post({ type: 'order.prepare', orderId: C.id });
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ args: ['--lang=it-IT'] }); // date dei campi nativi in italiano (15/12/2026)
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'it-IT' });
 await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base });
 const page = await context.newPage();
@@ -102,6 +106,36 @@ async function typography(scope, where) {
   assert.equal(report.overflow, false, `${where}: niente scorrimento orizzontale`);
 }
 const tsDialog = () => page.getByRole('dialog', { name: 'TeamSystem' });
+/** 6. Ogni tabella delle righe sta nella sua finestra: niente scorrimento orizzontale, «Copia la riga» tutto visibile. */
+async function rowsFit(where) {
+  const extra = await tsDialog().locator('table.ts-rows').evaluateAll(ts => ts.map(t => { const sc = t.closest('.table-scroll'); const b = t.querySelector('td.ts-col-copia button').getBoundingClientRect(); return { over: sc.scrollWidth - sc.clientWidth, cut: Math.max(0, Math.round(b.right - sc.getBoundingClientRect().right)) }; }));
+  assert.ok(extra.length > 0 && extra.every(x => x.over <= 1 && x.cut === 0), `${where}: «Copia la riga» dentro la finestra, senza scorrimento ${JSON.stringify(extra)}`);
+}
+/**
+ * 5. C con gli sconti di listino 10 + 5 % (cambiati solo nella risposta del server alla pagina, nessuna scrittura): la cella
+ * dice «3,00 €, sconti di listino 10 + 5 %» col suo segno, e «10 + 5 %» sta intero su una riga sola.
+ */
+async function discountedCell(where) {
+  await page.route('**/api/workspace', async r => {
+    if (r.request().method() !== 'GET') return r.continue();
+    const res = await r.fetch(); const json = await res.json();
+    const o = json.state.orders.find(x => x.id === C.id); if (o?.prices?.[px.id]) o.prices[px.id].discounts = [10, 5];
+    return r.fulfill({ response: res, json });
+  });
+  await openTs();
+  const draft = tsDialog().locator('article.ts-draft').filter({ hasText: 'Bar Verdi PROVA' });
+  const cell = draft.locator('table.ts-rows tbody td.ts-col-prezzo');
+  await cell.scrollIntoViewIfNeeded();
+  assert.deepEqual(await texts(cell), ['3,00 €, sconti di listino 10 + 5 % da controllare: il listino del cliente non ha prezzi, è quello predefinito'], `${where}: prezzo con gli sconti`);
+  const sconti = cell.locator('.ts-price-sconti');
+  assert.equal(await sconti.innerText(), '10 + 5 %', `${where}: gli sconti in un pezzo solo`);
+  assert.equal(await sconti.evaluate(e => e.getClientRects().length), 1, `${where}: «10 + 5 %» non va a capo`);
+  assert.equal(await cell.locator('.ts-price-part').count(), 1, `${where}: una parte sola, niente «+ 5 %» staccato`);
+  await draft.locator('[data-sezione="righe"]').screenshot({ path: `${out}/g4-${where}-scheda-prezzo-sconti.png` });
+  await typography('.ts-modal', `finestra TeamSystem ${where} con gli sconti`);
+  if (where === '1440') await rowsFit('1440 con gli sconti');
+  await page.unroute('**/api/workspace');
+}
 const draftOf = () => tsDialog().locator('article.ts-draft').filter({ hasText: 'Bar Rossi PROVA' });
 async function openTs() {
   await page.goto(base + '/#orders'); await page.reload(); await page.waitForLoadState('networkidle'); await page.getByRole('heading', { name: 'Ordini', level: 1 }).waitFor();
@@ -116,10 +150,10 @@ const sw = page.getByRole('switch', { name: 'Prezzo a TeamSystem' });
 await sw.waitFor();
 assert.equal(await sw.isChecked(), false, '«Prezzo a TeamSystem» spento di base');
 const help = await page.locator('#carichi-tsprice-help').innerText();
-assert.match(help, /^Solo dopo il Test con Teo/, help);
+assert.match(help, /^Solo dopo la prova in TeamSystem/, help);
 await sw.scrollIntoViewIfNeeded();
 await page.screenshot({ path: `${out}/g4-1440-configurazione.png`, fullPage: false });
-log('Configurazione: «Prezzo a TeamSystem» spento, «Solo dopo il Test con Teo»');
+log('Configurazione: «Prezzo a TeamSystem» spento, «Solo dopo la prova in TeamSystem»');
 
 await post({ type: 'carichi.update', settings: { tsPriceEnabled: true } });
 assert.equal((await stateOf()).carichi?.tsPriceEnabled, true, '«Prezzo a TeamSystem» riacceso per il punto 2');
@@ -157,7 +191,10 @@ for (const d of [dB, dC]) {
 await dB.locator('[data-sezione="righe"]').screenshot({ path: `${out}/g4-1440-scheda-prezzo.png` });
 await dB.locator('.ts-carry').screenshot({ path: `${out}/g4-1440-nota-interna.png` });
 await typography('.ts-modal', 'finestra TeamSystem 1440');
+await rowsFit('1440');
 log('amministrazione: una bozza per A e B, «3,20 €» e «40 CRT a 3,20 € + 50 CRT a 3,40 €» senza «Copia», nota interna, nessun «Copia» con prezzo o riporto; C sul listino 1: «3,00 €» con «da controllare»');
+await discountedCell('1440');
+log('1440: «3,00 €, sconti di listino 10 + 5 %», «10 + 5 %» intero su una riga; «Copia la riga» dentro la finestra');
 
 // ---------- 4. Telefono.
 await page.setViewportSize({ width: 390, height: 844 });
@@ -170,6 +207,8 @@ await cC.scrollIntoViewIfNeeded();
 await tsDialog().locator('article.ts-draft').filter({ hasText: 'Bar Verdi PROVA' }).locator('[data-sezione="righe"]').screenshot({ path: `${out}/g4-390-scheda-prezzo-da-controllare.png` });
 await typography('.ts-modal', 'finestra TeamSystem 390');
 log('390×844: prezzo leggibile, testo nero 400, niente scorrimento orizzontale');
+await discountedCell('390');
+log('390×844: «10 + 5 %» intero su una riga');
 await page.setViewportSize({ width: 1440, height: 900 });
 
 assert.deepEqual(errors, [], 'nessun errore nella console');

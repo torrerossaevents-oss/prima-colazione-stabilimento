@@ -13,7 +13,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { notLeftColdText, validateState, type Action, type LoadPallet, type State } from '../lib/domain.ts';
+import { notLeftColdText, orderSheetCode, validateState, type Action, type LoadPallet, type State } from '../lib/domain.ts';
 import { archiveNeeds } from '../lib/archive.ts';
 import { canRecordAction } from '../lib/permissions.ts';
 import { movesFromAudit, recallLot } from '../lib/lot-recall.ts';
@@ -259,7 +259,7 @@ test('[sqlite] API: «Non parte più» con lo stesso requestId non storna due vo
     s = await post({ type: 'lot.receive', lot: { productId: s.products[0].id, code: '261211', expiry: '2099-12-11', area: 'Cella PROVA', quantity: 40 } });
     s = await post({ type: 'order.create', order: { customer: 'Forno PROVA Verdi', delivery: 'ritira', lines: [{ productId: s.products[0].id, quantity: 20 }] } });
     const orderId = s.orders[0].id;
-    await post({ type: 'order.prepare', orderId });
+    await post({ type: 'order.prepare', orderId, sheet: orderSheetCode(s.orders[0]) });
     const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome' }).format(new Date());
     s = await post({ type: 'ts.issue', entries: [{ orderIds: [orderId], kind: 'FA', number: '71', date: today }], source: 'mano' });
     assert.equal(s.lots[0].quantity, 20);

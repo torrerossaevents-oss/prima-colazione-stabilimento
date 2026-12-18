@@ -44,7 +44,8 @@ const rows: Row[] = [
   { name: 'senza tipo per ordini', from: 'DDT', by: 'ordini', out: 'già registrato' },
   { name: 'altro numero per riferimento', from: 'FA', by: 'ref', kind: 'DDT', number: '46', out: /^Riferimento PC [0-9A-F]{8}-1 non trovato: forse l’ordine è già partito o annullato\.$/ },
   { name: 'altra data per riferimento', from: 'FA', by: 'ref', kind: 'DDT', date: YESTERDAY, out: /^Riferimento PC [0-9A-F]{8}-1 non trovato/ },
-  { name: 'altro numero per ordini', from: 'FA', by: 'ordini', kind: 'DDT', number: '46', out: /^L’ordine di Forno PROVA Verdi non è pronto: prima «Segna pronto»\.$/ },
+  // Dal gruppo 8 il rifiuto di prima dice «Conferma il carico» (tsNotReadyText in lib/domain.ts; unione 17/12).
+  { name: 'altro numero per ordini', from: 'FA', by: 'ordini', kind: 'DDT', number: '46', out: /^L’ordine di Forno PROVA Verdi non è pronto: prima «Conferma il carico»\.$/ },
   { name: 'tipo sbagliato per riferimento', from: 'FA', by: 'ref', kind: 'XX', out: /^Riferimento PC [0-9A-F]{8}-1 non trovato/ },
 ];
 
