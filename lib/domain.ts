@@ -744,6 +744,8 @@ export type Action =
  | {type:'production.deviceClose';sessionId:string;eventId:string;cartons:number;counterStart:number;counterEnd:number;counterModulo?:number;closedAt:string;anomalies?:string[]};
 /** device: richiesta autenticata da credenziale di dispositivo; devicesEnabled: esiste almeno un dispositivo attivo per la linea. */
 export type Context = {now?:string;id?:()=>string;actor?:string;device?:{id:string;line?:string};devicesEnabled?:boolean;
+ /** Profilo di accesso di chi registra (lo passa la rotta dell'API). Senza: come l'amministrazione (prove, modalità prova). */
+ role?:'amministrazione'|'laboratorio';
  /**
   * Solo per le prove scritte prima del giro 2 (punto 8): partenza «consegniamo noi» senza il carico e riferimento libero su
   * un ordine nuovo mai passato a TeamSystem. Il server (commit) e la modalità prova non lo passano mai: lì vale la regola.
@@ -856,6 +858,36 @@ export function officeStartLot(state:State,productId:string,typed:string,continu
  const check=c===productionLot(today)?undefined:manualLotCheck(state,productId,c,today);
  if(check&&!('error' in check))return {lotCode:c,expiry:check.expiry,manual:true,existing:check.existing};
  return {lotCode:c,expiry:productionExpiry(day,months),manual:true,existing:false};
+}
+/** «Continua il lotto» che si può proporre: l'ultimo lotto entro LOT_CONTINUE_DAYS giorni, se non è FERMO (il server lo rifiuta). */
+export function continuableLot(state:State,productId:string,today:string):LotChoice|undefined{
+ const prev=todayLotFor(state,productId,today)?undefined:previousLotFor(state,productId,today);
+ return prev&&!lotHeld(state,productId,prev.lotCode)?prev:undefined;
+}
+/** Finestra d'avvio dell'ufficio (revisione del reparto, 18/12/2026): il «Lotto diverso» si controlla subito come sull'iPad
+ * (manualLotCheck), così un lotto futuro, FERMO o troppo vecchio si vede prima di Salva. Vuoto, meno di 6 cifre mentre
+ * si scrive o il lotto di oggi: nessun problema. */
+export function officeLotProblem(state:State,productId:string,typed:string,today:string):string|undefined{
+ const c=typed.trim();
+ if(!c||c===productionLot(today))return undefined;
+ // Da 1 a 5 cifre «Conferma e avvia» resta spento con lo stesso messaggio dell'iPad (verificatore della PR #92).
+ if(/^\d{1,5}$/.test(c))return MANUAL_LOT_SHORT_TEXT;
+ const check=manualLotCheck(state,productId,c,today);
+ return 'error' in check?check.error:undefined;
+}
+/** Messaggio del lotto scritto con meno di 6 cifre, uguale sull'iPad e nell'ufficio. */
+export const MANUAL_LOT_SHORT_TEXT='Scrivi tutte e 6 le cifre del lotto.';
+/** R2 nella finestra d'avvio dell'ufficio (verificatore della PR #92): se l'avvio userà il lotto di oggi (automatico o
+ * scritto uguale nel «Lotto diverso») e quel lotto è FERMO, lo stesso avviso giallo dell'iPad. Non blocca l'avvio (il server
+ * lo permette, come sull'iPad) e non chiede niente; con il lotto già usato oggi la riga sotto dice già dove si scrive un altro lotto. Con «Continua» o con un altro lotto valido scritto, nessun avviso. */
+export function officeTodayLotHeld(state:State,productId:string,typed:string,continuing:boolean,today:string):string|undefined{
+ const todays=todayLotFor(state,productId,today);
+ if(!todays&&continuing&&continuableLot(state,productId,today))return undefined;
+ const proposed=todays?.lotCode??productionLot(today);
+ const c=todays?'':typed.trim();
+ if(c&&c!==proposed&&!officeLotProblem(state,productId,c,today))return undefined;
+ if(!lotHeld(state,productId,proposed))return undefined;
+ return `Il lotto ${proposed} di oggi è FERMO (merce bloccata o reso): avviando, i cartoni nuovi entrano in quel lotto.${todays?'':' Se non va bene, scrivi un lotto diverso in «Lotto o scadenza diversi».'}`;
 }
 /** Lotto che l'avvio propone senza tocchi: quello già usato oggi, altrimenti quello di oggi («Continua» è una scelta a parte). */
 export function proposedLot(state:State,productId:string,today:string):string{return todayLotFor(state,productId,today)?.lotCode??productionLot(today);}
@@ -3828,6 +3860,16 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   // l'articolo ha già un lotto (MANUAL_LOT_OVER_TODAY) e resta segnato nella lavorazione e nel registro. Mai insieme a «Continua».
   const proposed=todays?.lotCode??productionLot(today);
   const typed=manualLot!==undefined&&manualLot!==proposed&&action.continueLot!==true&&(!todays||MANUAL_LOT_OVER_TODAY)?manualLot:undefined;
+  // Scadenza scritta (revisione del reparto, 18/12/2026): dalla Linea (laboratorio) vale solo quella calcolata o quella
+  // del lotto già esistente, anche senza lotto scritto (collaudo: la sola scadenza passava e il lotto di oggi nasceva con
+  // quella data); dall'ufficio resta la «Scadenza diversa», ma non sopra il lotto di oggi.
+  const lotForExpiry=manualLot??previous?.lotCode??proposed;
+  if(manualExpiry!==undefined&&(context.role==='laboratorio'||(typed!==undefined&&todays))){
+   const known=existingLotExpiry(state,p.id,lotForExpiry);const day=productionLotDay(lotForExpiry);
+   const due=known??(day?productionExpiry(day,months):undefined);
+   const why=known!==undefined?'quella del lotto già esistente':`data del lotto + ${months} mesi`;
+   if(due!==undefined&&manualExpiry!==due)fail(context.role==='laboratorio'?`Dalla Linea la scadenza del lotto ${lotForExpiry} è il ${itDay(due)} (${why}): una scadenza diversa la scrive solo l’ufficio.`:`Oggi ${p.code} ha già il lotto ${todays!.lotCode}: con un lotto scritto sopra quello di oggi la scadenza è il ${itDay(due)} (${why}), una scadenza diversa non vale.`);
+  }
   let lotCode:string,expiry:string,continuedFrom:Session['continuedFrom'],manualMark:Session['manualLot'];
   if(typed!==undefined){
    const check=manualLotCheck(state,p.id,typed,today,manualExpiry);

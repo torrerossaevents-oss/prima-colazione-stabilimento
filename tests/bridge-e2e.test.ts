@@ -9,7 +9,7 @@ import { createServer } from 'node:http';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Action, State } from '../lib/domain.ts';
+import { addDays, productionLot, todayRome, type Action, type State } from '../lib/domain.ts';
 import { loadRoute, setEnv, sqliteDb } from './helpers/d1.ts';
 import { BridgeStore } from '../bridge/core/store.mjs';
 import { Transmitter, requestJson } from '../bridge/core/transmitter.mjs';
@@ -39,7 +39,10 @@ test('bridge transmitter ↔ /api/devices/production: close once, lost response 
     await post({ type: 'product.add', product: { code: '00123', name: 'Articolo fittizio', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
     await post({ type: 'settings.update', settings: { productionArea: 'Cella' } });
     const created = await (await devices.POST(new Request(origin + '/api/devices', { method: 'POST', headers: { ...owner, origin }, body: '{"op":"create","name":"PC prova"}' }))).json() as { token: string; device: { id: string } };
-    const state = await post({ type: 'production.start', ident: 'P1', code: '00123', operator: 'Operatore prova', expiry: '2099-12-31', counting: 'device' });
+    // Lotto scritto a mano dall'ufficio, con una data relativa a oggi (3 giorni fa) e la sua «Scadenza diversa».
+    const lotCode = productionLot(addDays(todayRome(), -3));
+    const state = await post({ type: 'production.start', ident: 'P1', code: '00123', operator: 'Operatore prova', lotCode, expiry: '2099-12-31', counting: 'device' });
+    assert.deepEqual([state.sessions[0].lotCode, state.sessions[0].expiry, state.sessions[0].manualLot?.proposed], [lotCode, '2099-12-31', productionLot(todayRome())]);
     const tx = new Transmitter({ store, baseUrl: origin, token: created.token, timeoutMs: 5000, retry: { baseMs: 10, maxMs: 50 } });
     const active = await tx.getActiveSession();
     assert.equal(active.ok, true); assert.equal(active.activeSession.id, state.sessions[0].id);
