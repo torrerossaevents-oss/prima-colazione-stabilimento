@@ -472,8 +472,8 @@ export function notFoundStep(state: State, orderId: string, code: string, today:
 export function palletsBackToCell(state: State, orderId: string, day: string): number {
   let n = 0;
   for (const p of state.pallets ?? []) if (p.s === 'k' && p.o === orderId) {
-    // Sesto giro 89f: la pedana «da confermare» (q) o con uscite incerte (eu) poteva essere sul camion (prova W-8).
-    if (p.q !== undefined || p.eu?.length) markBack(state, p.c, orderId, [...(p.q !== undefined ? [p.q] : []), ...(p.eu ?? [])], day);
+    // Sesto giro 89f: la pedana «da confermare» (q), con uscite incerte (eu) o semplice di un ordine partito poteva essere sul camion (W-8, W-28).
+    markReturn(state, p, orderId, day);
     p.s = p.l ? 'c' : 'n'; delete p.o; delete p.q; delete p.eu; p.d = day; n++;
   }
   // A1, terzo giro: l'ordine non ha più pedane in uscita, le sue uscite «da confermare» si tolgono («riconta»).
@@ -545,9 +545,25 @@ export function markBack(state: State, code: string, orderId: string, e: number[
   else list.push({ o: orderId, d: day, e: ee, c: [code], ...(w ? { w: true as const } : {}) });
   cfg.rb = list;
 }
-/** Sesto giro 89f: «Sposta» da una pedana del registro dei ritorni: la destinazione entra nelle stesse voci (prove W-2, W-3). */
-export function copyBack(state: State, from: string, to: string) {
+/**
+ * Sesto giro 89f: una pedana k dell'ordine torna in cella con «Scarica» o «Annulla pronto/ordine». Con q o eu: le uscite
+ * dove poteva essere (W-7, W-8, W-10). Correzione del collaudo 89f (piano B «k semplice» dell'architetto; 96025/1,
+ * 828282/201): anche la k semplice si segna, con tutte le uscite dell'ordine, perché finché era k era fra le candidate di
+ * ogni «Non parte più» dell'ordine (prove W-26…W-28). Ordine mai partito: niente segno (W-9).
+ */
+export function markReturn(state: State, p: { c: string; q?: number; eu?: number[] }, orderId: string, day: string) {
+  const e = [...(p.q !== undefined ? [p.q] : []), ...(p.eu ?? [])];
+  if (!e.length) { const order = state.orders.find(o => o.id === orderId); if (order) e.push(...orderShipments(order).map(d => d.n)); }
+  if (e.length) markBack(state, p.c, orderId, e, day);
+}
+/**
+ * Sesto giro 89f: «Sposta» da una pedana del registro dei ritorni: la destinazione entra nelle stesse voci (prove W-2, W-3).
+ * Correzione del collaudo 89f: anche da una pedana del registro delle scelte (tw): la destinazione entra nel registro dei
+ * ritorni con le uscite della voce, perché il magazziniere non distingue i cartoni dello stesso lotto (prove W-26, W-28).
+ */
+export function copyBack(state: State, from: string, to: string, day: string) {
   for (const x of state.palletCfg?.rb ?? []) if (x.c.includes(from) && !x.c.includes(to)) x.c = [...x.c, to].sort();
+  for (const x of state.palletCfg?.tw ?? []) if (x.c.includes(from) && !x.c.includes(to)) markBack(state, to, x.o, x.e, day);
 }
 /**
  * Sesto giro 89f: «Non è così» in più con il lotto L: i cartoni aggiunti a mano possono essere quelli di una pedana tornata

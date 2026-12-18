@@ -204,3 +204,72 @@ test('W-22: x con il lotto bloccato in parte, letta da sola → FERMO 3 bip con 
   assert.match(String((st.card as { title?: string }).title), /10 cartoni bloccati del lotto 261201/);
   assert.match(String((st.card as { warn?: string }).warn), /risulta partita/);
 });
+
+/**
+ * Correzione del sesto giro (collaudo 89f, difetti alti 1 e 2; casi 96025/1, 96008/16, 96034/212, 96039/13 e 828282/201
+ * del reparto): lo Sposta da una pedana tornata che era candidata solo per il registro delle scelte (tw), oppure da una
+ * k semplice scaricata o annullata, non portava la destinazione nella rete. Piano B dell'architetto («k semplice»):
+ * anche la k semplice di un ordine già partito si segna nel registro dei ritorni, con tutte le uscite dell'ordine; lo
+ * Sposta propaga il segno anche dal registro delle scelte. Prove W-26…W-29.
+ */
+const tw = (g: G, o: string, e: number[], codes: string[]) => { g.s.palletCfg!.tw = [...(g.s.palletCfg!.tw ?? []), { o, d: DAY, e, c: codes }]; };
+
+test('W-26: k semplice nel registro delle scelte, Scarica, Sposta alla 05, «Non parte più» 1 → 01 e 05 FERMO (96025/1)', () => {
+  const g = giornata(true, 162, 30);
+  const o = ordine(g, [[g.L1, 108]]);
+  put(g, [k(2, [[g.L1, 54]], o.id), c(5, [[g.L1, 54]])]);
+  parte(g, o.id, [[g.L1, 54]], AT(8));
+  assert.equal(get(g, 2).s, 'x');
+  put(g, [k(1, [[g.L1, 54]], o.id)]);
+  tw(g, o.id, [1], [P(1), P(2)]);
+  g.s = act(g.s, { type: 'pallet.unload', code: P(1) }, AT(17));
+  g.s = act(g.s, { type: 'pallet.move', from: P(1), to: P(5), n: 1, ok: true }, AT(17, 30));
+  g.s = act(g.s, { type: 'order.cancel', orderId: o.id, reason: 'Resto annullato PROVA' }, AT(17, 40));
+  nonParte(g, o.id, 1);
+  for (const n of [1, 5]) fermoOvunque(porte(g, P(n)), String(n));
+});
+
+test('W-27: k semplice fuori da ogni registro, ordine già partito, Scarica, Sposta → 03 e 05 FERMO (piano B «k semplice»)', () => {
+  const g = giornata(true, 162, 30);
+  const o = ordine(g, [[g.L1, 108]]);
+  put(g, [k(2, [[g.L1, 54]], o.id), c(5, [[g.L1, 54]])]);
+  parte(g, o.id, [[g.L1, 54]], AT(8));
+  put(g, [k(3, [[g.L1, 54]], o.id)]);
+  g.s.palletCfg!.tw = [];
+  g.s = act(g.s, { type: 'pallet.unload', code: P(3) }, AT(17));
+  assert.deepEqual(g.s.palletCfg!.rb?.map(x => [x.o, x.e, x.c]), [[o.id, [1], [P(3)]]]);
+  g.s = act(g.s, { type: 'pallet.move', from: P(3), to: P(5), n: 9, ok: true }, AT(17, 30));
+  g.s = act(g.s, { type: 'order.cancel', orderId: o.id, reason: 'Resto annullato PROVA' }, AT(17, 40));
+  nonParte(g, o.id, 1);
+  for (const n of [3, 5]) fermoOvunque(porte(g, P(n)), String(n));
+});
+
+test('W-28: k semplice nel registro delle scelte, Annulla pronto e ordine, Sposta di 17 alla 06, «Non parte più» 2 → 06 FERMO (828282/201)', () => {
+  const g = giornata(true, 300, 30);
+  const o = ordine(g, [[g.L1, 216]]);
+  put(g, [k(2, [[g.L1, 54]], o.id), k(4, [[g.L1, 54]], o.id), c(6, [[g.L1, 30]])]);
+  parte(g, o.id, [[g.L1, 54]], AT(8));
+  parte(g, o.id, [[g.L1, 54]], AT(9));
+  put(g, [k(1, [[g.L1, 54]], o.id)]);
+  tw(g, o.id, [1, 2], [P(1), P(2), P(4)]);
+  prepara(g, o.id, AT(10));
+  g.s = act(g.s, { type: 'order.unprepare', orderId: o.id, reason: 'Ricontato PROVA' }, AT(17));
+  g.s = act(g.s, { type: 'order.cancel', orderId: o.id, reason: 'Resto annullato PROVA' }, AT(17, 10));
+  assert.equal(get(g, 1).s, 'c');
+  g.s = act(g.s, { type: 'pallet.move', from: P(1), to: P(6), n: 17, ok: true }, AT(17, 30));
+  nonParte(g, o.id, 2);
+  fermoOvunque(porte(g, P(6)), '06');
+});
+
+test('W-29: Sposta da una pedana del registro delle scelte senza storno → nessun FERMO (W-12 non cambia)', () => {
+  const g = giornata(true, 162, 30);
+  const o = ordine(g, [[g.L1, 108]]);
+  put(g, [k(2, [[g.L1, 54]], o.id), c(5, [[g.L1, 54]])]);
+  parte(g, o.id, [[g.L1, 54]], AT(8));
+  put(g, [k(1, [[g.L1, 54]], o.id)]);
+  tw(g, o.id, [1], [P(1), P(2)]);
+  g.s = act(g.s, { type: 'pallet.unload', code: P(1) }, AT(17));
+  g.s = act(g.s, { type: 'pallet.move', from: P(1), to: P(5), n: 1, ok: true }, AT(17, 30));
+  g.s = act(g.s, { type: 'order.cancel', orderId: o.id, reason: 'Resto annullato PROVA' }, AT(17, 40));
+  for (const n of [1, 5]) { const r = porte(g, P(n)); assert.notEqual(r.alone.card?.kind, 'fermo', String(n)); assert.notEqual(r.load.bip, 3, String(n)); }
+});
