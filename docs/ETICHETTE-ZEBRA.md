@@ -557,7 +557,7 @@ LIMITI DELL'ANALISI.
 - 4) Il lavoratore compone e invia, oppure si ferma all'anteprima, e scrive il segno in ponte_state.
 - 5) Il heartbeat porta printer.lastJob al server.
 - 6) recordHeartbeat lo salva e printerStatus lo espone in /live.
-- 7) Il riquadro sulla Linea si aggiorna ogni 3 s.
+- 7) Il riquadro sulla Linea si aggiorna ogni 3 s (ogni 2 s con il ponte agganciato, dal gestionale con A1 del 17/12/2026).
 - 8) La chiusura dal pulsante della linea resta invariata.
 
 9. FASI E CRITERI (corrispondenza con E2-E5 presunta)
