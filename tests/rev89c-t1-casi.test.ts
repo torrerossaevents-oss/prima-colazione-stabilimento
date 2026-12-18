@@ -175,7 +175,7 @@ test('A1-44: come 33, poi «Non parte più» dell’uscita 2 → open e2 tolto; 
   assert.deepEqual(openOf(g), ['1:54']);
   assert.deepEqual(exitsOf(g), { '03': 'kq1', '04': 'kq1', '05': 'kq1', '06': 'kq1' });
 });
-test('A1-45: 40 pedane (20×54 L1, 12×30 L2, 8× L1 24 + L2 30), 3 uscite → entro il tetto, sotto 10 ms, ogni uscita entro il documento', () => {
+test('A1-45: 40 pedane (20×54 L1, 12×30 L2, 8× L1 24 + L2 30), 3 uscite → entro il tetto di passi (10 ms solo con TEMPI=1), ogni uscita entro il documento', () => {
   const g = giornata(); const A = g.L1, B = g.L2;
   const pal: [number, [string, number][]][] = [];
   for (let i = 0; i < 20; i++) pal.push([10 + i, [[A, 54]]]);
@@ -190,16 +190,20 @@ test('A1-45: 40 pedane (20×54 L1, 12×30 L2, 8× L1 24 + L2 30), 3 uscite → e
     const gone = g.s.pallets!.filter(p => p.s === 'x' && p.e === e + 1).reduce((t, p) => t + (p.r.find(([x]) => x === id)?.[1] ?? 0), 0);
     assert.ok(gone <= n, `uscita ${e + 1}: ${gone} > ${n}`);
   }
-  // Tempo: settleOrder sullo stato prima della terza uscita, 10 giri di riscaldamento poi 300 misurati. Il 99% sotto 10 ms
-  // (il giro più lento singolo dipende dalla pulizia della memoria di Node e dal PC occupato: si scrive in docs, non si prova).
-  const times: number[] = [];
+  // Passi della ricerca: sempre entro il tetto fisso (prova che non dipende dal PC). Tempo: settleOrder sullo stato prima
+  // della terza uscita, 10 giri di riscaldamento poi 300 misurati, sempre stampato; la soglia «99% sotto 10 ms» si
+  // controlla solo con TEMPI=1 (a PC libero): nella serie intera in parallelo e nel controllo online il tempo dipende dal
+  // carico del PC (docs/revisione-89/t1.md).
+  const times: number[] = []; let steps = 0;
   for (let i = 0; i < 310; i++) {
     const s = structuredClone(base); const t = performance.now();
-    settleOrder(s, o.id, DAY, [], { e: 3, r: new Map(docs[2]) });
+    steps = settleOrder(s, o.id, DAY, [], { e: 3, r: new Map(docs[2]) });
     if (i >= 10) times.push(performance.now() - t);
   }
   times.sort((a, b) => a - b);
-  assert.ok(times[296] < 10, `99% dei giri ${times[296].toFixed(2)} ms`);
+  console.log(`A1-45: passi ${steps}, mediana ${times[150].toFixed(2)} ms, 99% ${times[296].toFixed(2)} ms, massimo ${times[299].toFixed(2)} ms`);
+  assert.ok(steps > 0 && steps <= SETTLE_MAX_STEPS, `passi ${steps}`);
+  if (process.env.TEMPI === '1') assert.ok(times[296] < 10, `99% dei giri ${times[296].toFixed(2)} ms`);
 });
 test('A1-46: oltre il tetto di passi → dubbio: nessuna x, open = documento', () => {
   const g = giornata();
@@ -239,7 +243,7 @@ test('A1-50: collaudo, seme 124 sequenza 195 → 14 di 15 partono in 3 uscite, l
   for (const [n] of pal) if (n !== 7) assert.equal(get(g.s, n).s, 'x', `P${n}`);
   withinDocs(g, docs); assert.equal(g.s.palletCfg!.open, undefined); shape(g);
 });
-test('A1-51: caso peggiore, 40 pedane tutte diverse e 3 uscite senza divisione esatta → oltre il tetto, dubbio, sotto 10 ms', () => {
+test('A1-51: caso peggiore, 40 pedane tutte diverse e 3 uscite senza divisione esatta → si ferma al tetto di passi, dubbio (10 ms solo con TEMPI=1)', () => {
   const g = giornata(); const A = g.L1, B = g.L2;
   // 40 classi diverse (miste e no), documenti che non si possono dividere esattamente: la ricerca arriva al tetto.
   const pal: [number, [string, number][]][] = Array.from({ length: 40 }, (_, i) => [10 + i, i % 3 === 0 ? [[A, 11 + i], [B, 7 + i]] : i % 3 === 1 ? [[A, 13 + 2 * i]] : [[B, 17 + i]]] as [number, [string, number][]]);
@@ -256,7 +260,12 @@ test('A1-51: caso peggiore, 40 pedane tutte diverse e 3 uscite senza divisione e
   }
   times.sort((a, b) => a - b);
   console.log(`A1-51: passi ${steps}, mediana ${times[50].toFixed(2)} ms, 99% ${times[98].toFixed(2)} ms, massimo ${times[99].toFixed(2)} ms`);
-  assert.ok(times[50] < 10 && times[98] < 10, `mediana ${times[50].toFixed(2)} ms, 99% ${times[98].toFixed(2)} ms`);
+  // Sempre: la ricerca arriva al tetto fisso e si ferma lì (passi = tetto + 1), nessuna pedana parte. La soglia dei 10 ms
+  // solo con TEMPI=1 (a PC libero), come A1-45.
+  assert.equal(steps, SETTLE_MAX_STEPS + 1);
+  const after = structuredClone(base); settleOrder(after, o.id, DAY, [], { e: 3, r: new Map(docs[2]) });
+  assert.ok(after.pallets!.every(p => p.s !== 'x' || p.c === P(91) || base.pallets!.find(b => b.c === p.c)?.s === 'x'));
+  if (process.env.TEMPI === '1') assert.ok(times[50] < 10 && times[98] < 10, `mediana ${times[50].toFixed(2)} ms, 99% ${times[98].toFixed(2)} ms`);
 });
 test('A1-47: uscita 54 con 0003 54 in uscita e una pedana 54 in cella → 0003 x e1', () => {
   const g = giornata(); const o = ordine(g, L(g, 54), [[3, L(g, 54)]], [[4, L(g, 54), 'LA02']]); dispatch(g, o.id, L(g, 54));
