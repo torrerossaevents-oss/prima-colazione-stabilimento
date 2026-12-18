@@ -273,3 +273,83 @@ test('W-29: Sposta da una pedana del registro delle scelte senza storno → ness
   g.s = act(g.s, { type: 'order.cancel', orderId: o.id, reason: 'Resto annullato PROVA' }, AT(17, 40));
   for (const n of [1, 5]) { const r = porte(g, P(n)); assert.notEqual(r.alone.card?.kind, 'fermo', String(n)); assert.notEqual(r.load.bip, 3, String(n)); }
 });
+
+/**
+ * Correzione 2 del sesto giro (ricontrollo 22718cf, «1 ALTO-dubbio, gestionale z»; seme 96004 sequenza 7 e seme 828282
+ * sequenza 86): dopo un taglio il gestionale crede che sulla pedana tornata restino pochi cartoni; lo Sposta di quei pochi
+ * la chiude («unita in …»), ma i cartoni veri, stornati, sono ancora lì. La pedana chiusa usciva dalla rete del lotto e
+ * la sua lettura dava 2 bip. Ora la pedana chiusa del registro delle scelte (tw) o dei ritorni (rb) resta nella rete:
+ * letta da sola o nel carico guidato dà FERMO con il motivo; il carico unito eredita il segno come lo Sposta. Prove
+ * W-30…W-33.
+ */
+const fermoChiusa = (g: G, n: number, msg: string) => {
+  const r = porte(g, P(n));
+  fermoOvunque(r, msg);
+  assert.match(String((r.alone.card as { why?: string }).why), /Merce non partita con l’uscita/, `${msg}: motivo`);
+  assert.match(String((r.alone.card as { warn?: string }).warn), /chiusa: unita in/, `${msg}: «chiusa» resta scritto`);
+};
+
+test('W-30: pedana del registro delle scelte chiusa con Sposta prima dello storno → la chiusa e la destinazione FERMO (96004/7)', () => {
+  const g = giornata(true, 162, 30);
+  const o = ordine(g, [[g.L1, 108]]);
+  put(g, [k(2, [[g.L1, 54]], o.id), c(5, [[g.L1, 54]])]);
+  parte(g, o.id, [[g.L1, 54]], AT(8));
+  put(g, [c(1, [[g.L1, 1]])]);
+  tw(g, o.id, [1], [P(1), P(2)]);
+  g.s = act(g.s, { type: 'pallet.move', from: P(1), to: P(5), n: 1, ok: true }, AT(17, 30));
+  assert.equal(get(g, 1).s, 'z');
+  g.s = act(g.s, { type: 'order.cancel', orderId: o.id, reason: 'Resto annullato PROVA' }, AT(17, 40));
+  nonParte(g, o.id, 1);
+  fermoChiusa(g, 1, '01 chiusa');
+  fermoOvunque(porte(g, P(5)), '05');
+  assert.equal(checkPalletShape(g.s), undefined);
+});
+
+test('W-31: k scaricata (registro dei ritorni) chiusa con Sposta → la chiusa FERMO (828282/86)', () => {
+  const g = giornata(true, 162, 30);
+  const o = ordine(g, [[g.L1, 108]]);
+  put(g, [k(2, [[g.L1, 54]], o.id), c(5, [[g.L1, 54]])]);
+  parte(g, o.id, [[g.L1, 54]], AT(8));
+  put(g, [k(3, [[g.L1, 3]], o.id)]);
+  g.s.palletCfg!.tw = [];
+  g.s = act(g.s, { type: 'pallet.unload', code: P(3) }, AT(17));
+  g.s = act(g.s, { type: 'pallet.move', from: P(3), to: P(5), n: 3, ok: true }, AT(17, 30));
+  assert.equal(get(g, 3).s, 'z');
+  g.s = act(g.s, { type: 'order.cancel', orderId: o.id, reason: 'Resto annullato PROVA' }, AT(17, 40));
+  nonParte(g, o.id, 1);
+  fermoChiusa(g, 3, '03 chiusa');
+  fermoOvunque(porte(g, P(5)), '05');
+});
+
+test('W-32: carico guidato che unisce una pedana del registro dei ritorni in una PEDANA NUOVA → la nuova eredita il segno', () => {
+  const g = giornata(true, 162, 30);
+  const o = ordine(g, [[g.L1, 108]]);
+  put(g, [k(2, [[g.L1, 54]], o.id)]);
+  parte(g, o.id, [[g.L1, 54]], AT(8));
+  put(g, [k(3, [[g.L1, 3]], o.id)]);
+  g.s.palletCfg!.tw = [];
+  g.s = act(g.s, { type: 'pallet.unload', code: P(3) }, AT(17));
+  g.s = act(g.s, { type: 'order.cancel', orderId: o.id, reason: 'Resto annullato PROVA' }, AT(17, 10));
+  const o2 = ordine(g, [[g.L1, 3]], 1, AT(17, 20));
+  prepara(g, o2.id, AT(17, 20));
+  g.s = act(g.s, { type: 'pallet.load', o: o2.id, code: P(3), to: P(99), n: 3, lot: g.L1 }, AT(17, 30));
+  assert.equal(get(g, 3).s, 'z');
+  assert.ok(g.s.palletCfg!.rb!.some(x => x.o === o.id && x.c.includes(P(99))), JSON.stringify(g.s.palletCfg!.rb));
+});
+
+test('W-33: pedana chiusa senza storno, o fuori dai registri → resta «chiusa» con 2 bip (nessun FERMO nuovo)', () => {
+  const g = giornata(true, 162, 30);
+  const o = ordine(g, [[g.L1, 108]]);
+  put(g, [k(2, [[g.L1, 54]], o.id), c(5, [[g.L1, 54]]), c(6, [[g.L1, 2]])]);
+  parte(g, o.id, [[g.L1, 54]], AT(8));
+  put(g, [c(1, [[g.L1, 1]])]);
+  tw(g, o.id, [1], [P(1), P(2)]);
+  g.s = act(g.s, { type: 'pallet.move', from: P(1), to: P(5), n: 1, ok: true }, AT(17, 30));
+  g.s = act(g.s, { type: 'pallet.move', from: P(6), to: P(5), n: 2, ok: true }, AT(17, 35));
+  const senza = nextStep(g.s, [{ at: AT(18), code: P(1), esito: 'ok' } as PalletRead], { now: AT(18) });
+  assert.equal(senza.bip, 2); assert.notEqual(senza.card?.kind, 'fermo');
+  g.s = act(g.s, { type: 'order.cancel', orderId: o.id, reason: 'Resto annullato PROVA' }, AT(17, 40));
+  nonParte(g, o.id, 1);
+  const fuori = nextStep(g.s, [{ at: AT(20), code: P(6), esito: 'ok' } as PalletRead], { now: AT(20) });
+  assert.equal(fuori.bip, 2, '06 chiusa, mai stata nei registri'); assert.notEqual(fuori.card?.kind, 'fermo');
+});

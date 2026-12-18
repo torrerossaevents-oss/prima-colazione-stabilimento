@@ -106,7 +106,7 @@ export function nextStep(state: State, reads: PalletRead[], ctx: ReadCtx): Step 
       if (still) return { ...still, reads: reads.slice(0, -1) };
       return { card: palletCard(p), bip: 1, dopo: CELLA.readWhere, ask: CELLA.orOk, reads: reads.slice(0, -1), read: withRead(last, scan, 1, {}), ...keep };
     }
-    if (p.s === 'z') return refuse(2, CELLA.closed(p.c, p.why && /^P\d{10}$/.test(p.why) ? p.why : undefined));
+    if (p.s === 'z') return closedRead(state, p, last, scan, keep, order ? proposal() : undefined) ?? refuse(2, CELLA.closed(p.c, p.why && /^P\d{10}$/.test(p.why) ? p.why : undefined));
     // A1, secondo giro: una pedana segnata partita letta in cella non è più un rifiuto. Scheda con l'avviso giallo, 2 bip,
     // gesto aperto: il posto letto dopo la rimette in cella (applyPlace → palletRecovered). Un gesto aperto prima si chiude.
     if (p.s === 'x') return backHere(state, p, PEDANE.goneHere(p.c, p.why === undefined ? p.e : undefined), last, scan, keep);
@@ -155,6 +155,22 @@ export function nextStep(state: State, reads: PalletRead[], ctx: ReadCtx): Step 
   // Pedana → foglio PEDANA NUOVA: Sposta cartoni verso il foglio bianco (P5; nel carico guidato P6).
   const step = order ? plan.load(state, order, from.code, scan.code) : plan.move(state, from.code, scan.code);
   return mergePlanned(step, last, scan, reads, order);
+}
+
+/**
+ * Correzione 2 del sesto giro (ricontrollo 22718cf: 96004/7, 828282/86; prove W-30, W-31): pedana chiusa (z) che è nella
+ * rete del lotto (registro delle scelte o dei ritorni). Dopo un taglio il gestionale può averla chiusa con uno Sposta di
+ * pochi cartoni mentre i cartoni veri, stornati, sono ancora lì: FERMO con il motivo, «chiusa: unita in …» resta in warn,
+ * poi «chiama l'ufficio» (la pedana chiusa non si mette a un posto). Fuori dalla rete: undefined, 2 bip come prima.
+ */
+function closedRead(state: State, p: CellPallet, last: PalletRead, scan: Scan, keep: { order?: string }, prop?: { card: Card; dopo: string }): Step | undefined {
+  const blocked = (id: string) => (state.lots.find(l => l.id === id)?.blocked ?? 0) > 0;
+  const net = state.palletCfg?.on === true ? (state.palletCfg.sv ?? []).find(x => blocked(x.l) && x.c.includes(p.c)) : undefined;
+  if (!net) return;
+  const why = PEDANE.stornoFermo(net.e);
+  const warn = CELLA.closed(p.c, p.why && /^P\d{10}$/.test(p.why) ? p.why : undefined);
+  const card: Card = { kind: 'fermo', title: why, why, warn, code: p.c };
+  return { card, bip: 3, dopo: prop?.dopo ?? CELLA.callOffice, reads: [], read: withRead(last, scan, 3, { why }), ...keep };
 }
 
 /**

@@ -435,6 +435,8 @@ function loadRules(state: State, a: LoadAction, today: string): Rules {
       p.r = p.r.filter(([, k]) => k > 0); p.d = day;
       if (!p.r.length) { p.s = 'z'; p.why = dst.c; delete p.l; delete p.ok; }
       else if (p.why === SEARCH_WHY) delete p.why;
+      // Correzione 2 del sesto giro (prova W-32): come lo Sposta, i cartoni portano con sé i registri dei ritorni e delle scelte.
+      copyBack(state, p.c, dst.c, day);
       const drow = dst.r.find(([id]) => id === lot); if (drow) drow[1] += n; else dst.r.push([lot, n]);
       if (dst.s === 'b' && state.palletCfg && state.palletCfg.blank > 0) state.palletCfg.blank -= 1;
       dst.s = 'k'; dst.o = a.o; dst.d = day; delete dst.why;
@@ -982,10 +984,13 @@ function stornoNet(state: State, orderId: string, n: number, day: string, notes:
     // o caricate con il lotto, quelle ancora caricate, quelle partite con n (anche per codice, eu) e tutte quelle del
     // registro per n, qualunque siano le loro righe. È certo solo se il registro per n è vuoto.
     const P0 = all.filter(p => p.o === orderId && (p.s === 'x' || p.s === 'k') && of(p) > 0);
-    const T = tw ? all.filter(p => tw.c.includes(p.c) && p.s !== 'z' && p.s !== 'b') : [];
+    // Correzione 2 del sesto giro (96004/7, 828282/86; prove W-30, W-31): una pedana dei registri chiusa con «Sposta»
+    // (z, «unita in …») può avere ancora i cartoni veri, se un taglio ha fatto credere al gestionale che ne restassero
+    // pochi. Resta nella rete con il suo codice (righe vuote: non cambia la somma) e la sua lettura dà FERMO.
+    const T = tw ? all.filter(p => tw.c.includes(p.c) && p.s !== 'b') : [];
     // Sesto giro 89f (rilievo A1 del reparto): le pedane tornate in cella dal camion (registro dei ritorni, markBack) restano
     // candidate come se fossero ancora dell'ordine: con il lotto nelle righe (come P0) o tornate dall'uscita n (come P).
-    const B = all.filter(p => (p.s === 'c' || p.s === 'n' || p.s === 'k') && rb.some(x => x.c.includes(p.c) && (of(p) > 0 || x.e.includes(n))));
+    const B = all.filter(p => (p.s === 'c' || p.s === 'n' || p.s === 'k' || p.s === 'z') && rb.some(x => x.c.includes(p.c) && (of(p) > 0 || x.e.includes(n))));
     if (!T.length && !B.length && P0.every(p => p.s === 'x' && p.e === n && p.why !== PAPER_GONE && !p.eu?.length) && sum(P0) === S) continue;
     const P = [...P0, ...all.filter(p => !P0.includes(p) && p.o === orderId && (p.s === 'k' || (p.s === 'x' && (p.e === n || !!p.eu?.includes(n)))))];
     const C = [...new Set([...P, ...T, ...B])];
