@@ -208,7 +208,7 @@ await browser.close();
     const t0 = Date.now();
     await beat({ id: run.id, cartons: 37 }, { queueLength: 2, plc: { reachable: false, lastReadAt: new Date().toISOString() } });
     await pc.locator('.ipad-count-n', { hasText: '37' }).waitFor({ timeout: 8_000 });
-    log(`conteggio dal vivo sul PC del reparto aggiornato in ${((Date.now() - t0) / 1000).toFixed(1)} s (lettura ogni 2 s con il ponte agganciato, 3 s prima)`);
+    log(`conteggio dal vivo sul PC del reparto aggiornato in ${((Date.now() - t0) / 1000).toFixed(1)} s (lettura ogni secondo con il ponte agganciato, 3 s prima)`);
     await chip('Ponte agganciato').getByText('Sì').waitFor();
     await chip('LOGO! raggiungibile').getByText('No').waitFor();
     await chip('Eventi in coda').getByText('2').waitFor();
@@ -565,7 +565,8 @@ await browser.close();
     const served = [], held = [];
     await pg.route('**/api/workspace/live', async route => {
       const m = mode;
-      served.push({ at: Date.now(), mode: m });
+      const entry = { at: Date.now(), mode: m };
+      served.push(entry);
       if (m === 'eccezione') return route.abort('failed');
       if (m === 'html') return route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>Accesso</title><p>Pagina di prova</p>' });
       if (m === '500') return route.fulfill({ status: 500, json: { error: 'Errore di prova del server.' } });
@@ -577,7 +578,8 @@ await browser.close();
       const body = await res.json();
       if (shape) { const now = Date.now() + shift; body.serverTime = iso(now); body.live = { lastSeenAt: iso(now - 1_000), at: iso(now - 1_000), plcReachable: true, sessionId: null, cartons: null, queueLength: 0, bridgeVersion: '1.4.6', printer: null, hookedAt: null, cartonsChangedAt: null, ...shape(now) }; }
       if (appVersion) body.appVersion = appVersion;
-      Object.assign(served.at(-1), { version: body.version, appVersion: body.appVersion, sessionId: body.live?.sessionId ?? null });
+      // cartons e doneAt (ora della risposta data alla pagina): servono a ricostruire i tempi attorno a un cambio dei dati.
+      Object.assign(entry, { version: body.version, appVersion: body.appVersion, sessionId: body.live?.sessionId ?? null, cartons: body.live?.cartons ?? null, doneAt: Date.now() });
       return route.fulfill({ status: res.status(), json: body });
     });
     const okReadAfter = (t, pred = () => true) => served.find(s => s.at > t && Number.isInteger(s.version) && pred(s));
@@ -643,7 +645,7 @@ await browser.close();
     const after60 = livesIn(t0 + 63_000, t0 + 75_000);
     assert.ok(after60 >= 3 && after60 <= 5, `dopo 60 s dall’avvio mai più una al secondo: ogni 3 s (${after60} in 12 s)`);
     log(`avvio con il ponte che non aggancia: ${firstTen} /live nei primi 10 s, ${lateWindow} fra 40 e 58 s, ${after60} fra 63 e 75 s`);
-    // Agganciata: sempre ogni 2 s (A1, Teo 17/12: nessun rallentamento per quiete), con la riga verde dell'aggancio, dopo 5
+    // Agganciata: sempre ogni secondo (A1, Teo 17/12: nessun rallentamento per quiete; Teo 18/12: ogni secondo, era 2 s), con la riga verde dell'aggancio, dopo 5
     // minuti senza cambi (ora del server spostata di 6 minuti), con «numero fermo» (spostata di 31) e dopo 4 ore ferme senza
     // avvisi. Ponte muto, sulla stessa o su un'altra lavorazione: 3 s, mai 10.
     const hookedAt = Date.now();
@@ -651,46 +653,71 @@ await browser.close();
     await until(() => okReadAfter(hookedAt, s => s.sessionId === run.id), 5_000, 'lettura agganciata');
     const hookRead = Date.now(); await sleep(10_500);
     const hookedGaps = gapsFrom(hookRead).slice(0, 3);
-    assert.ok(hookedGaps.length >= 2 && hookedGaps.every(g => g >= 1_700 && g <= 2_600), `agganciata: ogni 2 s (${hookedGaps.join(', ')} ms)`);
-    // Ferma da 5,5 minuti: resta ogni 2 s.
+    assert.ok(hookedGaps.length >= 2 && hookedGaps.every(g => g >= 700 && g <= 1_600), `agganciata: ogni secondo (${hookedGaps.join(', ')} ms)`);
+    // Ferma da 5,5 minuti: resta ogni secondo.
     shift = 6 * 60_000; shape = now => ({ sessionId: run.id, cartons: 4, hookedAt: iso(now - 6 * 60_000), cartonsChangedAt: iso(now - 5.5 * 60_000) });
     const pauseFrom = Date.now();
     await until(() => okReadAfter(pauseFrom), 5_000, 'lettura ferma da 5 minuti');
     const pauseRead = Date.now(); await sleep(10_500);
     const pauseGaps = gapsFrom(pauseRead).slice(0, 3);
-    assert.ok(pauseGaps.length >= 2 && pauseGaps.every(g => g >= 1_700 && g <= 2_600), `agganciata, ferma da 5 minuti: ancora ogni 2 s (${pauseGaps.join(', ')} ms)`);
-    // Ferma da 30 minuti con il LOGO! raggiungibile: «numero fermo» acceso, sempre ogni 2 s.
+    assert.ok(pauseGaps.length >= 2 && pauseGaps.every(g => g >= 700 && g <= 1_600), `agganciata, ferma da 5 minuti: ancora ogni secondo (${pauseGaps.join(', ')} ms)`);
+    // Ferma da 30 minuti con il LOGO! raggiungibile: «numero fermo» acceso, sempre ogni secondo.
     shift = 31 * 60_000; shape = now => ({ sessionId: run.id, cartons: 4, hookedAt: iso(now - 31 * 60_000), cartonsChangedAt: iso(now - 30.5 * 60_000) });
     const stallFrom = Date.now();
     await until(() => okReadAfter(stallFrom), 5_000, 'lettura ferma da 30 minuti');
     await pg.getByText(/Il numero non sale da \d+ min/).first().waitFor({ timeout: 5_000 });
     const stallRead = Date.now(); await sleep(8_500);
     const stalledGaps = gapsFrom(stallRead).slice(0, 3);
-    assert.ok(stalledGaps.length >= 2 && stalledGaps.every(g => g >= 1_700 && g <= 2_600), `agganciata, «numero fermo» da 30 minuti: ogni 2 s (${stalledGaps.join(', ')} ms)`);
-    // Ferma da 4 ore senza avvisi (LOGO! non raggiungibile, quindi niente «numero fermo»): ancora ogni 2 s.
+    assert.ok(stalledGaps.length >= 2 && stalledGaps.every(g => g >= 700 && g <= 1_600), `agganciata, «numero fermo» da 30 minuti: ogni secondo (${stalledGaps.join(', ')} ms)`);
+    // Ferma da 4 ore senza avvisi (LOGO! non raggiungibile, quindi niente «numero fermo»): ancora ogni secondo.
     shift = 4 * 3_600_000 + 60_000; shape = now => ({ sessionId: run.id, cartons: 4, plcReachable: false, hookedAt: iso(now - 4 * 3_600_000), cartonsChangedAt: iso(now - 4 * 3_600_000) });
     const longFrom = Date.now();
     await until(() => okReadAfter(longFrom), 5_000, 'lettura ferma da 4 ore');
     const longRead = Date.now(); await sleep(8_500);
     const longGaps = gapsFrom(longRead).slice(0, 3);
-    assert.ok(longGaps.length >= 2 && longGaps.every(g => g >= 1_700 && g <= 2_600), `agganciata, ferma da 4 ore senza avvisi: ogni 2 s (${longGaps.join(', ')} ms)`);
-    // Il primo cartone dopo 4 ore: il numero compare alla lettura dopo, come uno qualunque.
-    const firstFrom = Date.now();
-    shape = now => ({ sessionId: run.id, cartons: 5, plcReachable: false, hookedAt: iso(now - 4 * 3_600_000), cartonsChangedAt: iso(now - 500) });
-    await pg.locator('.ipad-count-n', { hasText: /^5$/ }).first().waitFor({ timeout: 4_000 });
-    const firstIn = Date.now() - firstFrom;
-    assert.ok(firstIn <= 2_600, `primo cartone dopo 4 ore ferme: sulla pagina in ${firstIn} ms (al massimo una lettura da 2 s)`);
+    assert.ok(longGaps.length >= 2 && longGaps.every(g => g >= 700 && g <= 1_600), `agganciata, ferma da 4 ore senza avvisi: ogni secondo (${longGaps.join(', ')} ms)`);
+    // Il primo cartone dopo 4 ore: il numero compare alla lettura dopo, come uno qualunque. Quattro misure: la prima con il
+    // cambio in un momento qualsiasi (come fino al 18/12), le altre con il cambio 100, 500 e 900 ms dopo la fine di una
+    // lettura, così tutto il ciclo di 1 s è coperto; prima di ognuna la lavorazione torna ferma da 4 ore con lo stesso numero.
+    // Soglia: un ciclo (1 s) più risposta e disegno (600 ms). Con un ritardo il messaggio porta le /live attorno al cambio
+    // (ms dal cambio: partenza→risposta data alla pagina:cartoni). LINEA_GIRI_CARTONE=N ripete le quattro misure N volte
+    // (solo per indagare: di norma una).
+    const trace = from => served.filter(s => s.at >= from - 1_500 && s.at <= Date.now()).map(s => `${s.at - from}${s.doneAt ? '→' + (s.doneAt - from) : ''}:${s.mode === 'vero' ? s.cartons : s.mode}`).join(' ');
+    const firstIns = [], firstReads = [];
+    let cartons = 4;
+    const rounds = Math.max(1, Number(process.env.LINEA_GIRI_CARTONE) || 1);
+    for (const phase of Array.from({ length: rounds }, (_, i) => i === 0 ? [null, 100, 500, 900] : [100, 500, 900, 300]).flat()) {
+      if (phase !== null) {
+        const still = cartons;
+        shape = now => ({ sessionId: run.id, cartons: still, plcReachable: false, hookedAt: iso(now - 4 * 3_600_000), cartonsChangedAt: iso(now - 4 * 3_600_000) });
+        const stillFrom = Date.now();
+        await until(() => lives.some(l => l.at > stillFrom && l.end !== null), 3_000, 'lettura ferma da 4 ore prima del cambio');
+        await sleep(lives.find(l => l.at > stillFrom && l.end !== null).end + phase - Date.now());
+      }
+      const next = ++cartons, changeAt = Date.now();
+      shape = now => ({ sessionId: run.id, cartons: next, plcReachable: false, hookedAt: iso(now - 4 * 3_600_000), cartonsChangedAt: iso(now - 500) });
+      // Si guarda la pagina a ogni fotogramma: locator.waitFor, dopo poco più di 0,25 s d'attesa, ricontrolla solo ogni
+      // 0,5 s e aggiungeva fino a mezzo secondo che non era della pagina (misure del 18/12, PR #90).
+      await pg.waitForFunction(n => [...document.querySelectorAll('.ipad-count-n')].some(e => e.textContent === n), String(next), { polling: 'raf', timeout: 4_000 })
+        .catch(e => { throw new Error(`${e.message} /live dal cambio: ${trace(changeAt)}`); });
+      const took = Date.now() - changeAt;
+      const carrier = served.find(s => s.at >= changeAt - 1_500 && s.cartons === next);
+      assert.ok(took <= 1_600, `primo cartone dopo 4 ore ferme${phase === null ? '' : ` (cambio ${phase} ms dopo una lettura)`}: sulla pagina in ${took} ms (al massimo una lettura da 1 s); /live dal cambio: ${trace(changeAt)}`);
+      firstIns.push(took); firstReads.push(`${carrier.at - changeAt}→${carrier.doneAt - changeAt}+${took - (carrier.doneAt - changeAt)}`);
+    }
+    const firstIn = firstIns.join(', ');
     // Ponte muto sulla stessa lavorazione (ultimo segnale di 40 s fa: «Ponte non risponde»), fermo da 4 ore: ogni 3 s, mai
     // 10 (verifica del percorso di A1, 17/12); quando il segnale torna con un cartone in più, il numero compare entro una lettura.
-    shift = 4 * 3_600_000 + 60_000; shape = now => ({ lastSeenAt: iso(now - 40_000), sessionId: run.id, cartons: 5, hookedAt: iso(now - 4 * 3_600_000), cartonsChangedAt: iso(now - 4 * 3_600_000) });
+    shift = 4 * 3_600_000 + 60_000; shape = now => ({ lastSeenAt: iso(now - 40_000), sessionId: run.id, cartons, hookedAt: iso(now - 4 * 3_600_000), cartonsChangedAt: iso(now - 4 * 3_600_000) });
     const muteFrom = Date.now();
     await until(() => okReadAfter(muteFrom), 5_000, 'lettura con il ponte muto');
     const muteRead = Date.now(); await sleep(10_500);
     const muteGaps = gapsFrom(muteRead).slice(0, 3);
     assert.ok(muteGaps.length >= 2 && muteGaps.every(g => g >= 2_700 && g <= 3_600), `ponte muto sulla stessa lavorazione, fermo da 4 ore: ogni 3 s (${muteGaps.join(', ')} ms)`);
     const returnFrom = Date.now();
-    shape = now => ({ sessionId: run.id, cartons: 6, hookedAt: iso(now - 4 * 3_600_000), cartonsChangedAt: iso(now - 500) });
-    await pg.locator('.ipad-count-n', { hasText: /^6$/ }).first().waitFor({ timeout: 5_000 });
+    const backCartons = cartons + 1;
+    shape = now => ({ sessionId: run.id, cartons: backCartons, hookedAt: iso(now - 4 * 3_600_000), cartonsChangedAt: iso(now - 500) });
+    await pg.locator('.ipad-count-n', { hasText: new RegExp(`^${backCartons}$`) }).first().waitFor({ timeout: 5_000 });
     const returnIn = Date.now() - returnFrom;
     assert.ok(returnIn <= 3_600, `segnale di ritorno con un cartone dopo 4 ore: sulla pagina in ${returnIn} ms (al massimo una lettura da 3 s)`);
     // Ponte muto su un'altra lavorazione, fermo da 6 minuti: ogni 3 s, mai 10 (dato vecchio, revisione del 17/12).
@@ -700,18 +727,36 @@ await browser.close();
     const quietRead = Date.now(); await sleep(10_500);
     const quietGaps = gapsFrom(quietRead).slice(0, 3);
     assert.ok(quietGaps.length >= 2 && quietGaps.every(g => g >= 2_700 && g <= 3_600), `ponte muto su un’altra lavorazione, fermo da 5 minuti: ogni 3 s (${quietGaps.join(', ')} ms)`);
-    log(`ritmo: agganciata ogni 2 s anche con la riga verde (${hookedGaps.join(', ')} ms), ferma da 5 minuti (${pauseGaps.join(', ')} ms), con «numero fermo» (${stalledGaps.join(', ')} ms) e ferma da 4 ore (${longGaps.join(', ')} ms); primo cartone dopo 4 ore in ${firstIn} ms; ponte muto sulla stessa lavorazione ogni 3 s (${muteGaps.join(', ')} ms), ritorno con un cartone in ${returnIn} ms; ponte muto su un’altra lavorazione ogni 3 s (${quietGaps.join(', ')} ms)`);
+    log(`ritmo: agganciata ogni secondo anche con la riga verde (${hookedGaps.join(', ')} ms), ferma da 5 minuti (${pauseGaps.join(', ')} ms), con «numero fermo» (${stalledGaps.join(', ')} ms) e ferma da 4 ore (${longGaps.join(', ')} ms); primo cartone dopo 4 ore in ${firstIn} ms (cambio in un momento qualsiasi, poi 100, 500 e 900 ms dopo una lettura; la /live che lo porta, ms dal cambio partenza→risposta+disegno: ${firstReads.join(', ')}); ponte muto sulla stessa lavorazione ogni 3 s (${muteGaps.join(', ')} ms), ritorno con un cartone in ${returnIn} ms; ponte muto su un’altra lavorazione ogni 3 s (${quietGaps.join(', ')} ms)`);
 
     // 2. La catena riparte dopo un'eccezione, una pagina HTML con 200, un 500 e una /live senza risposta oltre 8 s.
     shift = 0; shape = now => ({ sessionId: run.id, cartons: 5, hookedAt: iso(hookedAt), cartonsChangedAt: iso(now - 10_000) });
     const busyFrom = Date.now();
-    await until(() => okReadAfter(busyFrom), 12_000, 'di nuovo ogni 2 s');
+    await until(() => okReadAfter(busyFrom), 12_000, 'di nuovo agganciata');
     // Errori di fila: la catena va avanti dopo ognuno; dal secondo il riquadro degli errori con i testi di oggi (D5).
     const errorBox = text => pg.locator('.ipad-alert[role=alert]').filter({ hasText: text });
+    let firstErrorWatch = '';
     for (const m of ['eccezione', 'html', '500', 'muto']) {
       const from = Date.now(); mode = m;
       await until(() => served.some(s => s.at >= from && s.mode === m), 5_000, `/live «${m}» dopo l’errore precedente: la catena va avanti`);
-      if (m === 'eccezione') { await sleep(1_000); assert.equal(await pg.locator('.ipad-alert[role=alert]').count(), 0, 'al primo errore nessun riquadro (dal secondo)'); }
+      if (m === 'eccezione') {
+        // Al primo errore nessun riquadro (dal secondo). Con la lettura ogni secondo la seconda parte circa 1 s dopo la fine
+        // della prima (fino al 18/12, con 2 s, bastava guardare 1 s dopo): si guarda la pagina per tutto il tratto fra la
+        // fine del primo errore e la partenza della lettura dopo, che porta il secondo errore («html», come prima).
+        const first = lives.findLast(l => l.at <= served.find(s => s.at >= from && s.mode === m).at);
+        mode = 'html';
+        await until(() => first.end !== null, 3_000, 'fine della /live con l’eccezione');
+        let checks = 0;
+        while (!lives.some(l => l.at > first.at)) {
+          const seen = lives.length, boxes = await pg.locator('.ipad-alert[role=alert]').count();
+          if (lives.length !== seen) break; // la lettura dopo è partita durante il controllo: quel conteggio non vale
+          assert.equal(boxes, 0, 'al primo errore nessun riquadro (dal secondo)'); checks++;
+          await sleep(50);
+        }
+        const quietMs = lives.find(l => l.at > first.at).at - first.end;
+        assert.ok(checks >= 5 && quietMs >= 700, `al primo errore guardato tutto il tratto fino alla lettura dopo (${checks} controlli in ${quietMs} ms)`);
+        firstErrorWatch = `${checks} controlli in ${quietMs} ms`;
+      }
       if (m === 'html') await errorBox('Archivio non raggiungibile: controlla la rete dell’iPad.').waitFor({ timeout: 3_000 });
       if (m === '500') {
         await errorBox('Errore di prova del server.').waitFor({ timeout: 3_000 });
@@ -729,7 +774,7 @@ await browser.close();
     await pg.locator('.ipad-alert[role=alert]').waitFor({ state: 'detached', timeout: 3_000 });
     for (const r of held) await r.abort().catch(() => {});
     assert.equal(maxInFlight, 1, `mai due /live in volo dopo gli errori (al massimo ${maxInFlight})`);
-    log('errori di fila (eccezione, pagina HTML con 200, 500, /live senza risposta fermata dopo 8 s): la catena va avanti, mai due in volo; riquadro degli errori dal secondo, con «Chiudi avviso», via alla prima lettura riuscita');
+    log(`errori di fila (eccezione, pagina HTML con 200, 500, /live senza risposta fermata dopo 8 s): la catena va avanti, mai due in volo; riquadro degli errori dal secondo (al primo nessun riquadro fino alla lettura dopo: ${firstErrorWatch}), con «Chiudi avviso», via alla prima lettura riuscita`);
 
     // Corpo della /live fermo a metà: anche lì la lettura si ferma dopo 8 s e la catena va avanti (con una lettura alla
     // volta un corpo che non finisce fermerebbe tutto). Il riquadro degli errori compare solo con due letture fallite di fila,
@@ -739,8 +784,11 @@ await browser.close();
     await pg.evaluate(() => { window.__liveStall = true; });
     const stallBox = errorBox('Nessuna risposta dal server entro 8 secondi.');
     await stallBox.waitFor({ timeout: 30_000 });
-    await pg.waitForFunction(() => window.__liveStalled.length >= 3, null, { timeout: 15_000 });
-    await sleep(9_000);
+    // Fino al 18/12 (ritmo di 2 s) si aspettavano 9 s dalla partenza della terza: con il ritmo di 1 s la quarta parte proprio
+    // 9 s dopo la terza (8 s di attesa più 1 s). Ora si aspetta la chiusura della terza, mezzo secondo perché la pagina la
+    // registri, e si guarda il riquadro prima che parta la quarta (1 s dopo la chiusura).
+    await pg.waitForFunction(() => window.__liveClosed.length >= 3, null, { timeout: 30_000 });
+    await sleep(500);
     assert.equal(await stallBox.count(), 1, 'riquadro ancora presente alla terza lettura ferma');
     const [stalls, closed] = await pg.evaluate(() => { window.__liveStall = false; return [window.__liveStalled.slice(), window.__liveClosed.slice()]; });
     const stallGaps = stalls.slice(1).map((t, i) => Math.round(t - stalls[i]));

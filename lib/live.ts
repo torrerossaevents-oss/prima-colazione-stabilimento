@@ -29,10 +29,11 @@ export const LINE_LIVE_POLL_MS = 3_000;
 export const LINE_IDLE_POLL_MS = 10_000;
 /**
  * Con il ponte agganciato alla lavorazione aperta (live.sessionId uguale e ultimo segnale con meno di LIVE_STALE_MS) la
- * pagina legge sempre ogni 2 s invece di 3, anche con un avviso acceso e dopo ore senza cambi (Teo, 17/12: «il conteggio dei cartoni più immediato»;
- * consegna del PC reparto, A1). Non agganciata o con il segnale vecchio: 3 s come prima.
+ * pagina legge sempre ogni secondo (fino al 18/12 ogni 2 s; prima ancora 3), anche con un avviso acceso e dopo ore senza cambi
+ * (Teo, 17/12: «il conteggio dei cartoni più immediato», consegna del PC reparto, A1; Teo, 18/12: «lo deve fare appena
+ * esce... o lo fai aggiornare ogni secondo»). Non agganciata o con il segnale vecchio: 3 s come prima.
  */
-export const LINE_COUNT_POLL_MS = 2_000;
+export const LINE_COUNT_POLL_MS = 1_000;
 /** Oltre questo ritardo il dato è fermo e la pagina Linea scrive «Ponte non risponde» (ponte chiuso, PC in pausa, finestra bloccata). */
 export const LIVE_STALE_MS = 30_000;
 /**
@@ -102,7 +103,7 @@ export type LinePollInput = {
  * Ogni quanto la pagina Linea legge /api/workspace/live (G2-2), con le regole in quest'ordine:
  * 1. nessuna lavorazione da fotocellule: 3 s con un avviso acceso, altrimenti 10 s (regola di G1-3);
  * 2. lavorazione non ancora agganciata e avviata da meno di 60 s (ora del server): 1 s;
- * 3. ponte agganciato a questa lavorazione: sempre 2 s, con o senza avvisi e per quanto tempo il numero sia fermo (A1,
+ * 3. ponte agganciato a questa lavorazione: sempre 1 s (Teo, 18/12; era 2 s), con o senza avvisi e per quanto tempo il numero sia fermo (A1,
  *    17/12: nessun rallentamento per quiete, il primo cartone dopo ore ferme si vede come uno qualunque);
  * 4. avviso acceso: 3 s, anche dopo 5 minuti senza cambi;
  * 5. 5 minuti senza cambi dall'avvio o dall'ultimo cambio (lavorazione seguita o cartoni, mai le altre ore): 10 s, ma solo

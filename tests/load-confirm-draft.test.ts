@@ -23,11 +23,12 @@ function scene(): { s: State; a: string; b: string; c: string } {
   let s = base();
   const p124 = s.products.find(p => p.code === '00124')!.id;
   s = act(s, { type: 'lot.receive', lot: { productId: p124, code: '261201', expiry: '2027-12-01', area: 'Cella PROVA', quantity: 50 } });
-  s = act(s, { type: 'lot.block', lotId: lotId(s, '261206'), blocked: 95 });
   s = newOrder(s, '8101', [['261204', 30], ['261205', 20]]); const a = lastOrder(s);
   s = newOrder(s, '8102', [['261205', 70]]); const b = lastOrder(s);
   s = newOrder(s, '8103', [['261201', 10], ['261204', 5]]); const c = lastOrder(s);
   s = act(s, { type: 'production.start', code: '00124', operator: 'Operatore PROVA', ident: 'P1', lotCode: '261206', expiry: '2027-12-06' });
+  // Blocco dopo l'avvio: dal 18/12/2026 un lotto FERMO non si avvia a mano (PR #91); lo stato della scena è lo stesso.
+  s = act(s, { type: 'lot.block', lotId: lotId(s, '261206'), blocked: 95 });
   return { s, a, b, c };
 }
 const run = (s: State, action: Action) => check(act(s, action));

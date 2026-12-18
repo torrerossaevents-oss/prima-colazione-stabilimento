@@ -8,8 +8,8 @@
  * versione attesa e identificativo stabile (una risposta persa non crea doppioni).
  */
 import { useCallback, useEffect, useEffectEvent, useRef, useState, type ChangeEvent } from 'react';
-import { Check, CircleAlert, Eye, FileUp, FolderOpen, LayoutDashboard, Maximize, Minimize, Play, RefreshCw, Save, ScanLine, Wheat, X } from 'lucide-react';
-import { activeSession, DEFAULT_SHELF_LIFE_MONTHS, LABEL_PRINTABLE, labelJobDue, labelProducts, labelsFor, previousLotFor, productByScan, productionArea, productionDay, productionExpiry, productionLot, todayLotFor, todayRome, type Action, type LabelJob, type LabelTemplate, type Product, type State } from '../lib/domain';
+import { Check, CircleAlert, Eye, FileUp, FolderOpen, LayoutDashboard, Maximize, Minimize, PenLine, Play, RefreshCw, Save, ScanLine, Wheat, X } from 'lucide-react';
+import { activeSession, addDays, DEFAULT_SHELF_LIFE_MONTHS, LABEL_PRINTABLE, labelJobDue, labelProducts, labelsFor, lotHeld, manualLotCheck, manualLotStartText, previousLotFor, productByScan, productionArea, productionDay, productionExpiry, productionLot, proposedLot, todayLotFor, todayRome, type Action, type LabelJob, type LabelTemplate, type Product, type State } from '../lib/domain';
 import { bridgeText, bridgeTimeToServer, LAST_SEND_BOX, lastJobView, lateWarningText, sentClock, sessionLabelLine, type LiveClock } from '../lib/label-line';
 import { canRecord, roleNames, type Role } from '../lib/permissions';
 import { describeError, listPending, readWorkspaceResponse, removePending, request, writePending } from '../lib/client-api';
@@ -133,7 +133,7 @@ export default function LineApp() {
   const day = state ? productionDay(state.sessions, today) : null;
   const lastClose = state && !current ? lastLineClose(state) : null;
   // Stato del ponte e conteggio dal vivo, ogni linePollMs (lib/live.ts, G2-2): 1 s dopo «Avvia» finché il ponte non
-  // aggancia (al massimo 60 s), 3 s con una lavorazione da fotocellule aperta (sempre 2 s con il ponte agganciato, anche
+  // aggancia (al massimo 60 s), 3 s con una lavorazione da fotocellule aperta (sempre 1 s con il ponte agganciato, Teo 18/12, anche
   // con un avviso e dopo ore ferme, A1), 10 s dopo 5 minuti senza cambi e senza avvisi solo con un dato fresco del ponte su
   // un'altra lavorazione o su nessuna (dato vecchio o nessun dato: 3 s); senza
   // lavorazione 10 s (3 s solo mentre c'è un avviso della Linea, G1-3).
@@ -573,6 +573,8 @@ function StartView({ state, busy, can, send, today, devicesEnabled, bridgeWarnin
   // IDENT. e scelta del lotto valgono per l'articolo scelto: cambiando articolo tornano vuoti.
   const [identFor, setIdentFor] = useState<{ id: string; value: string } | null>(null);
   const [continueFor, setContinueFor] = useState<string | null>(null);
+  // Lotto scritto a mano (Teo, 18/12/2026): solo se qualcuno tocca «Scrivi un altro lotto»; vale per l'articolo scelto.
+  const [lotFor, setLotFor] = useState<{ id: string; value: string } | null>(null);
   const upload = useRef<HTMLInputElement>(null);
   const startCard = useRef<HTMLDivElement>(null);
   useEffect(() => { try { const saved = localStorage.getItem(OPERATOR_KEY); if (saved) queueMicrotask(() => setOperator(saved)); } catch { /* not remembered */ } }, []);
@@ -630,12 +632,25 @@ function StartView({ state, busy, can, send, today, devicesEnabled, bridgeWarnin
   const months = found?.shelfLifeMonths ?? DEFAULT_SHELF_LIFE_MONTHS;
   // Un solo lotto per prodotto e giorno; «continua il lotto» dell'ultimo giorno di produzione entro 7 giorni (Teo, 28/11/2026).
   const todaysLot = found ? todayLotFor(state, found.id, today) : undefined;
-  const prevLot = found && !todaysLot ? previousLotFor(state, found.id, today) : undefined;
+  const prevFound = found && !todaysLot ? previousLotFor(state, found.id, today) : undefined;
+  // Un lotto FERMO (bloccato o reso) non si continua: il server lo rifiuta, qui il pulsante non c'è e lo si dice.
+  const prevHeld = Boolean(found && prevFound && lotHeld(state, found.id, prevFound.lotCode));
+  const prevLot = prevHeld ? undefined : prevFound;
   const continuing = Boolean(prevLot && found && continueFor === found.id);
   const ident = found && identFor?.id === found.id ? identFor.value : '';
   const setIdent = (value: string) => { if (found) setIdentFor({ id: found.id, value }); };
-  const lot = todaysLot?.lotCode ?? (continuing ? prevLot!.lotCode : productionLot(today));
-  const expiry = todaysLot?.expiry ?? (continuing ? prevLot!.expiry : productionExpiry(today, months));
+  // Lotto scritto a mano: stesso controllo del server (manualLotCheck), così i messaggi sono gli stessi.
+  const proposed = found ? proposedLot(state, found.id, today) : '';
+  const writing = Boolean(found && lotFor?.id === found.id);
+  const typedLot = writing ? lotFor!.value : '';
+  const typedCheck = found && typedLot.length === 6 && typedLot !== proposed ? manualLotCheck(state, found.id, typedLot, today) : null;
+  const manualOk = typedCheck && !('error' in typedCheck) ? typedCheck : null;
+  // Niente secondo tocco per i lotti vecchi (Teo, 17/12/2026: sulla Linea niente conferme in più): il controllo lo fa il
+  // sistema e, per un lotto nuovo con più di 7 giorni, la data a parole è sul pulsante di avvio (manualLotStartText).
+  const typedBlocks = writing && typedLot.length > 0 && (typedLot.length < 6 || Boolean(typedCheck && 'error' in typedCheck));
+  const example = productionLot(addDays(today, -1));
+  const lot = manualOk?.lotCode ?? todaysLot?.lotCode ?? (continuing ? prevLot!.lotCode : productionLot(today));
+  const expiry = manualOk?.expiry ?? todaysLot?.expiry ?? (continuing ? prevLot!.expiry : productionExpiry(today, months));
   const lastIdent = found ? [...state.sessions].filter(x => x.productId === found.id && x.ident).sort((a, b) => a.startedAt.localeCompare(b.startedAt)).at(-1)?.ident : undefined;
 
   // Once an article is chosen, bring the start card into view (the operator only types the name and the IDENT.).
@@ -651,7 +666,7 @@ function StartView({ state, busy, can, send, today, devicesEnabled, bridgeWarnin
   async function start() {
     if (!found) return;
     try { localStorage.setItem(OPERATOR_KEY, operator.trim()); } catch { /* not remembered */ }
-    if (await send({ type: 'production.start', code: found.code, operator: operator.trim(), ident: ident.trim(), ...(continuing ? { continueLot: true } : {}), ...(fileSha && chosenLabel ? { labelId: chosenLabel.id, labelFileSha256: fileSha } : validLabelId ? { labelId: validLabelId } : {}), counting: devicesEnabled ? 'device' : 'manual' }, `Produzione avviata: ${found.code}, lotto ${lot}`)) { setChosen(null); setLabelId(null); setFolder(null); setAskProduct(null); setIdentFor(null); setContinueFor(null); setMismatch(null); }
+    if (await send({ type: 'production.start', code: found.code, operator: operator.trim(), ident: ident.trim(), ...(manualOk ? { lotCode: manualOk.lotCode } : continuing ? { continueLot: true } : {}), ...(fileSha && chosenLabel ? { labelId: chosenLabel.id, labelFileSha256: fileSha } : validLabelId ? { labelId: validLabelId } : {}), counting: devicesEnabled ? 'device' : 'manual' }, `Produzione avviata: ${found.code}, lotto ${lot}${manualOk ? ' (scritto a mano)' : ''}`)) { setChosen(null); setLabelId(null); setFolder(null); setAskProduct(null); setIdentFor(null); setContinueFor(null); setLotFor(null); setMismatch(null); }
   }
   return <section className="ipad-start" aria-label="Avvio della produzione">
     <div className="ipad-card">
@@ -684,14 +699,31 @@ function StartView({ state, busy, can, send, today, devicesEnabled, bridgeWarnin
     {found && <div className="ipad-card" ref={startCard}>
       <h1 className="ipad-step"><span>2</span>Avvio della produzione</h1>
       <div className="ipad-found"><span className="ipad-code">Codice {found.code}{found.ean ? ` · EAN ${found.ean}` : ''}</span><h2>{found.name}</h2></div>
-      {prevLot && <div className="ipad-row" role="group" aria-label="Lotto">
-        <button className={'ipad-btn' + (!continuing ? ' primary' : '')} aria-pressed={!continuing} onClick={() => setContinueFor(null)}>Lotto di oggi {productionLot(today)}</button>
-        <button className={'ipad-btn' + (continuing ? ' primary' : '')} aria-pressed={continuing} onClick={() => setContinueFor(found.id)}>Continua il lotto del {itDate(prevLot.day)} · {prevLot.lotCode}</button>
+      <div className="ipad-row" role="group" aria-label="Lotto">
+        <button className={'ipad-btn' + (!continuing && !writing ? ' primary' : '')} aria-pressed={!continuing && !writing} onClick={() => { setContinueFor(null); setLotFor(null); }}>{todaysLot ? `Lotto già usato oggi ${todaysLot.lotCode}` : `Lotto di oggi ${productionLot(today)}`}</button>
+        {prevLot && <button className={'ipad-btn' + (continuing && !writing ? ' primary' : '')} aria-pressed={continuing && !writing} onClick={() => { setContinueFor(found.id); setLotFor(null); }}>Continua il lotto del {itDate(prevLot.day)} · {prevLot.lotCode}</button>}
+        <button className={'ipad-btn' + (writing ? ' primary' : '')} aria-pressed={writing} onClick={() => { setContinueFor(null); setLotFor({ id: found.id, value: '' }); }}><PenLine size={22}/>Scrivi un altro lotto</button>
+      </div>
+      {writing && <div className="ipad-lot-write">
+        <label className="ipad-field ipad-lot-input"><span>Lotto scritto a mano (6 cifre: anno, mese, giorno)</span><input value={typedLot} onChange={e => setLotFor({ id: found.id, value: e.target.value.replace(/\D/g, '').slice(0, 6) })} inputMode="numeric" pattern="[0-9]*" maxLength={6} autoComplete="off" autoFocus placeholder={`es. ${example}`} aria-describedby="lotto-a-mano-esito"/></label>
+        <div id="lotto-a-mano-esito" aria-live="polite">
+          {!typedLot ? <p className="ipad-help">Campo vuoto: si usa il lotto proposto {proposed}.</p>
+            : typedLot.length < 6 ? <p className="ipad-help">Scrivi 6 cifre: anno, mese, giorno. Es. {example} = {itDate(addDays(today, -1))}.</p>
+            : typedLot === proposed ? <p className="ipad-help">È il lotto proposto {proposed}.</p>
+            : typedCheck && 'error' in typedCheck ? <p className="ipad-alert" role="alert"><CircleAlert size={22}/><span>{typedCheck.error}</span></p>
+            : manualOk && <>
+              <p className="ipad-alert info" role="status"><span>{manualOk.existing ? `Il lotto ${manualOk.lotCode} c’è già per questo articolo: si usa la sua scadenza ${itDate(manualOk.expiry)} e i cartoni entrano in quel lotto.` : `${manualOk.lotCode} = ${itDate(manualOk.day)}. Scadenza ${itDate(manualOk.expiry)} (data del lotto + ${months} mesi).`}</span></p>
+              {todaysLot && <p className="ipad-help">Oggi questo articolo ha già il lotto {todaysLot.lotCode}: questa lavorazione userà il lotto {manualOk.lotCode}.</p>}
+            </>}
+        </div>
+        {manualOk && <p className="ipad-help">Nel registro il lotto risulta scritto da: {operator.trim() || 'nessun nome'}. Se non sei tu, cambia il nome nel campo «Operatore» qui sotto.</p>}
+        <button className="ipad-btn" onClick={() => setLotFor(null)}>Usa il lotto proposto {proposed}</button>
       </div>}
-      {todaysLot && <p className="ipad-help">Oggi questo articolo ha già il lotto {todaysLot.lotCode}: nello stesso giorno un articolo ha un solo lotto.</p>}
+      {prevHeld && <p className="ipad-alert amber" role="status"><CircleAlert size={22}/><span>Il lotto del {itDate(prevFound!.day)} · {prevFound!.lotCode} è FERMO (merce bloccata o reso): non si può continuare.</span></p>}
+      {todaysLot && !writing && <p className="ipad-help">Oggi questo articolo ha già il lotto {todaysLot.lotCode}: si usa questo, se non ne scrivi un altro.</p>}
       {(() => { const label = chosenLabel; return (state.labels?.length ?? 0) > 0 && !mustChoose && <p className={'ipad-alert ' + (label && LABEL_PRINTABLE.includes(label.status) ? 'info' : 'amber')} role="status"><span>{!label ? 'Nessuna etichetta nel catalogo per questo articolo: stampare da ZebraDesigner.' : LABEL_PRINTABLE.includes(label.status) ? `Etichetta: ${label.name}${label.folder ? ` (${label.folder})` : ''}.` : `Etichetta ${label.name}: modello bloccato, stampare da ZebraDesigner.`}</span></p>; })()}
       <dl className="ipad-facts big"><div><dt>Lotto</dt><dd>{lot}</dd></div><div><dt>Scadenza</dt><dd>{itDate(expiry)}</dd></div><div><dt>Cartone</dt><dd>{found.piecesPerCarton ? `${found.piecesPerCarton} pezzi` : '—'}</dd></div></dl>
-      <p className="ipad-help">{devicesEnabled ? 'Conteggio dal contapezzi: a fine produzione basta il pulsante sulla linea, la chiusura e il carico avvengono da soli. ' : 'Contapezzi non collegato: conterete i cartoni qui e chiuderete dall’iPad. '}{todaysLot ? 'Lotto e scadenza sono quelli già usati oggi. ' : continuing ? `Lotto e scadenza del ${itDate(prevLot!.day)}. ` : `Lotto = data di oggi (AAMMGG); scadenza = oggi + ${months} mesi. `}{productionArea(state) ? `Alla chiusura i cartoni entrano in ${productionArea(state)}.` : 'Area di carico non impostata: la chiusura non caricherà il magazzino.'}</p>
+      <p className="ipad-help">{devicesEnabled ? 'Conteggio dal contapezzi: a fine produzione basta il pulsante sulla linea, la chiusura e il carico avvengono da soli. ' : 'Contapezzi non collegato: conterete i cartoni qui e chiuderete dall’iPad. '}{manualOk ? `Lotto scritto a mano: ${itDate(manualOk.day)}; scadenza ${itDate(manualOk.expiry)}${manualOk.existing ? ', quella del lotto già esistente' : ` = data del lotto + ${months} mesi`}. ` : todaysLot ? 'Lotto e scadenza sono quelli già usati oggi. ' : continuing ? `Lotto e scadenza del ${itDate(prevLot!.day)}. ` : `Lotto = data di oggi (AAMMGG); scadenza = oggi + ${months} mesi. `}{productionArea(state) ? `Alla chiusura i cartoni entrano in ${productionArea(state)}.` : 'Area di carico non impostata: la chiusura non caricherà il magazzino.'}</p>
       {mustChoose && <div className="line-labels" role="group" aria-label="Scegli l’etichetta">
         <p className="ipad-help">Più etichette nel catalogo per questo articolo: scegli quella giusta.</p>
         {choices.filter(l => LABEL_PRINTABLE.includes(l.status)).map(l => <button key={l.id} className="ipad-btn" aria-pressed={false} onClick={() => { setLabelId(l.id); setFileMatches(null); setAskProduct(null); }}><span className="line-label-name">{l.name.replace(/\.nlbl$/i, '')}</span><small>{folderName(l)}</small></button>)}
@@ -700,8 +732,8 @@ function StartView({ state, busy, can, send, today, devicesEnabled, bridgeWarnin
       <label className="ipad-field"><span>IDENT.{lastIdent ? ` (ultimo per questo articolo: ${lastIdent})` : ''}</span><input value={ident} onChange={e => setIdent(e.target.value)} maxLength={8} placeholder="Identificativo dell’impasto, es. 63/1"/></label>
       {/* Lavorazione da fotocellule con il ponte che non risponde: avviso, non blocca (bloccare lo decide Teo). */}
       {bridgeWarning && <p className="ipad-alert amber" role="alert"><CircleAlert size={22}/><span>{bridgeWarning}</span></p>}
-      <button className="ipad-btn primary wide" disabled={busy || mustChoose || !operator.trim() || !ident.trim() || !can('production.start')} onClick={() => void start()}><Play size={24}/>Avvia produzione</button>
-      <LabelPreview product={found} lotCode={lot} expiry={expiry} ident={ident.trim()} settings={state.settings}/>
+      <button className="ipad-btn primary wide" disabled={busy || mustChoose || typedBlocks || !operator.trim() || !ident.trim() || !can('production.start')} onClick={() => void start()}><Play size={24}/>{manualOk ? manualLotStartText(manualOk, today) : 'Avvia produzione'}</button>
+      <LabelPreview product={found} lotCode={lot} expiry={expiry} ident={ident.trim()} settings={state.settings} rule={manualOk ? `lotto ${manualOk.lotCode} scritto a mano, scadenza ${itDate(manualOk.expiry)} (${manualOk.existing ? 'quella del lotto già esistente' : `data del lotto + ${months} mesi`})` : todaysLot ? `lotto e scadenza già usati oggi (${itDate(expiry)})` : continuing ? `lotto e scadenza del lotto continuato (${itDate(expiry)})` : undefined}/>
     </div>}
   </section>;
 }
