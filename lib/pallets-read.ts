@@ -574,19 +574,33 @@ export function queueStore(disk: QueueDisk, tab: string, now: () => number = Dat
   let written = false;
   /** I qid dell'ultima coda scritta: se la chiave sparisce, sono quelli che un'altra scheda ha preso (C1). */
   let writtenIds = new Set<string>();
+  /**
+   * Presi da un'altra scheda e non ancora tolti dalla coda (takenIds non ancora chiamato: coda ferma su «Accedi di nuovo»
+   * o pagina vecchia, oppure un invio in viaggio). Non si riscrivono, ma le cose fatte dopo sì (correzione dopo il
+   * collaudo s2, riga 13: prima restavano solo nella memoria della pagina e una «Ricarica» le perdeva).
+   */
+  let pending = new Set<string>();
   const otherKeys = () => { const keys: string[] = []; for (let i = 0; i < disk.length; i++) { const k = disk.key(i); if (k?.startsWith(QUEUE_KEY) && k !== mine) keys.push(k); } return keys; };
+  /** La chiave è sparita: quello che avevo scritto l'ha preso un'altra scheda. */
+  const noticeTake = () => {
+    if (!written || disk.getItem(mine) !== null) return;
+    for (const id of writtenIds) pending.add(id);
+    written = false; writtenIds = new Set();
+  };
   return {
     key: mine,
     save(snap: QueueSnapshot) {
       try {
-        if (!snap.items.length) { written = false; writtenIds = new Set(); disk.removeItem(mine); }
-        // Presa da un'altra scheda e non ancora vista dalla coda (takenIds): non si riscrive, niente doppioni.
-        else if (written && disk.getItem(mine) === null) return;
-        else {
-          disk.setItem(mine, JSON.stringify({ ...snap, at: now() }));
-          written = disk.getItem(mine) !== null;
-          writtenIds = new Set(written ? snap.items.flatMap(it => it.qid ? [it.qid] : []) : []);
-        }
+        if (!snap.items.length) { written = false; writtenIds = new Set(); pending = new Set(); disk.removeItem(mine); return; }
+        noticeTake();
+        // Quello che ha preso un'altra scheda non si riscrive (niente doppioni); le cose nuove sì, subito.
+        const keep = pending.size ? snap.items.filter(it => !it.qid || !pending.has(it.qid)) : snap.items;
+        if (!keep.length) return;
+        // Il pacchetto già partito era fra quelli presi (sono sempre in testa): l'altra scheda lo ripete col suo requestId.
+        const { batch, ...rest } = snap;
+        disk.setItem(mine, JSON.stringify({ ...rest, items: keep, ...(batch && keep.length === snap.items.length ? { batch } : {}), at: now() }));
+        written = disk.getItem(mine) !== null;
+        writtenIds = new Set(written ? keep.flatMap(it => it.qid ? [it.qid] : []) : []);
       } catch { written = false; writtenIds = new Set(); /* memoria piena o vietata: si continua senza */ }
     },
     /** Letture e azioni in attesa nelle code delle altre schede (aperte o chiuse). */
@@ -607,16 +621,18 @@ export function queueStore(disk: QueueDisk, tab: string, now: () => number = Dat
     },
     /** Ho letture in memoria ma la mia chiave non c'è più: l'ha presa un'altra scheda. */
     taken(): boolean {
-      try { return written && disk.getItem(mine) === null; } catch { return false; }
+      try { return pending.size > 0 || written && disk.getItem(mine) === null; } catch { return false; }
     },
     /**
-     * Se un'altra scheda ha preso la mia coda: i qid di quello che ha preso (l'ultima coda che avevo scritto). Una volta
-     * detto, la chiave si riscrive al prossimo save con quello che resta (written = false). Ricontrollo 89b, C1.
+     * Se un'altra scheda ha preso la mia coda: i qid di quello che ha preso (anche più prese di fila, finché la coda non
+     * li ha tolti). Una volta detto, si dimenticano: la coda li toglie e la chiave si riscrive con quello che resta.
+     * Ricontrollo 89b, C1; correzione dopo il collaudo s2, riga 13.
      */
     takenIds(): Set<string> | undefined {
       try {
-        if (!written || disk.getItem(mine) !== null) return;
-        const ids = writtenIds; written = false; writtenIds = new Set();
+        noticeTake();
+        if (!pending.size) return;
+        const ids = pending; pending = new Set();
         return ids;
       } catch { return; }
     },

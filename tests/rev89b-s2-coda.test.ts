@@ -313,3 +313,94 @@ test('C1, 300 casi a caso (seme 20261218): presa, letture nuove dopo la presa, r
     }
   } finally { mock.timers.reset(); }
 });
+
+// ——— Correzione dopo il collaudo s2 (difetto 1, riga 13 della tabella C1) ———————————————————————————————————
+// La coda di A è ferma su «Accedi di nuovo» (401) quando B la prende; A legge ancora e fa un «Metti al posto»; il
+// magazziniere preme «Ricarica». Le cose nuove devono essere nella memoria dell'iPad e partire dopo la ricarica.
+test('C1 riga 13 (rossa): coda ferma su «Accedi di nuovo», B la prende, A legge ancora e ricarica: le cose nuove restano nell’iPad e partono', async () => {
+  fakeClock();
+  try {
+    const disk = memoryStorage();
+    const A = tab(disk, 'A', async () => ({ ok: false, status: 401 }));
+    A.q.push({ kind: 'read', read: r('P2612180110') });
+    await advance(30, 10);
+    assert.equal(A.q.halted, 'login');
+    mock.timers.tick(61_000); await settle();
+    const srv = server();
+    const B = tab(disk, 'B', srv.send); B.q.adopt(B.st.adopt());
+    await advance(200, 10);
+    assert.deepEqual(srv.saved, ['P2612180110']);
+    A.q.push({ kind: 'read', read: r('P2612180111', 1) });
+    A.q.push({ kind: 'read', read: r('P2612180112', 2) });
+    A.q.push({ kind: 'action', action: place('P2612180112') });
+    assert.deepEqual(itemCodes(onDisk(disk, 'A')), ['P2612180111', 'P2612180112', 'posto:P2612180112'], 'nella memoria di A solo le cose nuove, subito');
+    assert.equal(A.q.waiting, 4, 'coda ferma: in memoria della pagina niente tolto (riga 11)');
+    // «Ricarica»: la memoria della pagina sparisce, resta quello che è nell'iPad.
+    A.q.stop();
+    const A2 = tab(disk, 'A', srv.send);
+    const snap = A2.st.load(); assert.ok(snap); A2.q.restore(snap);
+    await advance(2_000, 50);
+    assert.deepEqual(srv.saved, ['P2612180110', 'P2612180111', 'P2612180112', 'posto:P2612180112'], 'ognuna una volta sola');
+    assert.equal(A2.q.waiting, 0); assert.equal(onDisk(disk, 'A'), undefined);
+    B.q.stop(); A2.q.stop();
+  } finally { mock.timers.reset(); }
+});
+
+test('C1 riga 13: come sopra ma A accede di nuovo senza ricaricare (wake): toglie solo quello preso, manda il nuovo', async () => {
+  fakeClock();
+  try {
+    const disk = memoryStorage();
+    const A = tab(disk, 'A', async () => ({ ok: false, status: 401 }));
+    A.q.push({ kind: 'read', read: r('P2612180120') }); await advance(30, 10);
+    mock.timers.tick(61_000); await settle();
+    const srv = server();
+    const B = tab(disk, 'B', srv.send); B.q.adopt(B.st.adopt()); await advance(200, 10);
+    A.q.push({ kind: 'read', read: r('P2612180121', 1) });
+    (A.q as unknown as { send: SendLike }).send = srv.send;
+    A.q.wake(); await advance(2_000, 50);
+    assert.deepEqual(srv.saved, ['P2612180120', 'P2612180121']);
+    assert.equal(A.q.waiting, 0); assert.equal(onDisk(disk, 'A'), undefined);
+    A.q.stop(); B.q.stop();
+  } finally { mock.timers.reset(); }
+});
+
+test('C1 riga 13, 300 casi a caso (seme 20261219): coda ferma (401 o pagina vecchia) o in viaggio, presa, cose nuove, poi ricarica o nuovo accesso: ogni elemento salvato una volta, nessuno perso', async () => {
+  fakeClock();
+  try {
+    const rnd = seeded(20261219);
+    for (let c = 0; c < 300; c++) {
+      const disk = memoryStorage();
+      const srv = server();
+      const stopWith = (['401', 'outdated', 'rete'] as const)[Math.floor(rnd() * 3)];
+      const blocked: SendLike = async () => stopWith === '401' ? { ok: false, status: 401 } : stopWith === 'outdated' ? { ok: false, status: 409, code: 'page-outdated' } : { ok: false, status: 0 };
+      const A = tab(disk, 'A', blocked);
+      const codes: string[] = []; let k = 0;
+      const push = (q: SaveQueue) => {
+        const code = `P26121${String(c).padStart(3, '0')}${String(k++).padStart(2, '0')}`;
+        if (rnd() < 0.3) { codes.push(`posto:${code}`); q.push({ kind: 'action', action: place(code) }); }
+        else { codes.push(code); q.push({ kind: 'read', read: r(code, k) }); }
+      };
+      const before = 1 + Math.floor(rnd() * 4);
+      for (let i = 0; i < before; i++) { push(A.q); await advance(10 + Math.floor(rnd() * 3) * 10, 10); }
+      if (rnd() < 0.5) A.q.stop(); // sospesa oppure ancora aperta ma ferma
+      mock.timers.tick(61_000); await settle();
+      const B = tab(disk, 'B', srv.send); B.q.adopt(B.st.adopt());
+      await advance(Math.floor(rnd() * 4) * 20 + 10, 10);
+      const after = Math.floor(rnd() * 5);
+      for (let i = 0; i < after; i++) push(A.q);
+      if (rnd() < 0.3) { // l'intervallo di 20 s riscrive la memoria anche a coda ferma
+        if (A.q.waiting) A.st.save(A.q.snapshot());
+      }
+      let last = A;
+      if (stopWith === 'outdated' || rnd() < 0.6) { // «Ricarica»
+        A.q.stop();
+        const A2 = tab(disk, 'A', srv.send); const snap = A2.st.load(); if (snap) A2.q.restore(snap); last = A2;
+      } else { (A.q as unknown as { send: SendLike }).send = srv.send; A.q.wake(); }
+      await advance(5_000, 100);
+      const why = `caso ${c}: ${JSON.stringify({ stopWith, before, after, saved: srv.saved })}`;
+      for (const code of codes) assert.equal(srv.saved.filter(x => x === code).length, 1, `${why} · ${code}`);
+      assert.equal(last.q.waiting + B.q.waiting, 0, `${why} · coda non vuota`);
+      A.q.stop(); last.q.stop(); B.q.stop();
+    }
+  } finally { mock.timers.reset(); }
+});

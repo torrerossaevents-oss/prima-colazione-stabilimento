@@ -76,3 +76,38 @@ test('la Cella legge la rete solo con cellaJson (tetto su intestazioni e corpo);
     assert.ok(!/\brequest\(/.test(src), `${file}: nessuna request() diretta`);
   }
 });
+
+// ——— Correzione dopo il collaudo s2 (difetto 2) ————————————————————————————————————————————————————————————
+// Solo il rinvio, la pagina di accesso (200 o 403 con una pagina al posto dei dati) e il 401 portano a «Accedi di nuovo».
+// Un 429 (troppe richieste), un 408 o un 404 con una pagina HTML tengono il loro numero: la coda ripete da sola.
+test('accesso (rossa): 429, 408 e 404 con una pagina HTML non sono «Accedi di nuovo»; 403 HTML e 200 HTML sì', async () => {
+  const html = (status: number) => () => new Response('<html>pagina</html>', { status, headers: { 'content-type': 'text/html' } });
+  for (const [status, want] of [[429, 429], [408, 408], [404, 404], [403, 401], [200, 401], [401, 401], [503, 503]] as const) {
+    const f = withFetch(html(status));
+    try { assert.equal((await cellaJson('/api/workspace', {}, 15_000)).status, want, `HTML con ${status}`); } finally { f.restore(); }
+  }
+  const f = withFetch(() => new Response('', { status: 429 }));
+  try { assert.equal((await cellaJson('/api/workspace', {}, 15_000)).status, 429, '429 senza corpo'); } finally { f.restore(); }
+});
+
+test('rete: un 429 fa ripetere la coda da sola con lo stesso requestId (mai «Accedi di nuovo»)', async () => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.parse('2026-12-18T08:00:00Z') });
+  let call = 0; const ids: string[] = [];
+  const f = withFetch((_u, init) => {
+    ids.push(JSON.parse(String(init.body)).requestId);
+    return call++ === 0 ? new Response('<html>Troppe richieste</html>', { status: 429, headers: { 'content-type': 'text/html' } }) : json({ ok: true }, 200);
+  });
+  try {
+    const send = async (action: unknown, requestId: string): Promise<SendResult> => {
+      const { status, data } = await cellaJson('/api/workspace', { method: 'POST', body: JSON.stringify({ action, requestId }) }, 20_000);
+      return data && status >= 200 && status < 300 ? { ok: true } : { ok: false, status };
+    };
+    const q = new SaveQueue(send, () => `id-${ids.length}`, {}, 0, 1_000);
+    q.push({ kind: 'read', read: { at: '2026-12-18T08:00:00.000Z', code: 'P2612180002', esito: 'ok' } });
+    for (let t = 0; t < 3_000 && q.waiting; t += 10) { mock.timers.tick(10); for (let k = 0; k < 20; k++) await Promise.resolve(); await new Promise(r => setImmediate(r)); }
+    assert.equal(q.halted, undefined, 'nessun «Accedi di nuovo»');
+    assert.equal(q.waiting, 0, 'salvata al secondo giro');
+    assert.equal(ids.length, 2); assert.equal(ids[0], ids[1], 'stesso requestId');
+    q.stop();
+  } finally { f.restore(); mock.timers.reset(); }
+});
