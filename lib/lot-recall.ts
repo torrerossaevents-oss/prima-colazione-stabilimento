@@ -7,7 +7,7 @@
  * Il richiamo è per articolo + codice lotto: lo stesso codice AAMMGG vale per tutti gli articoli fatti quel giorno e
  * lo stesso lotto può stare su più righe (una per area). Senza articolo si cercano tutti gli articoli con quel codice.
  */
-import { todayRome, type Lot, type Move, type Order, type Session, type State } from './domain.ts';
+import { autoPalletMulti, orderShipments, palletsMismatch, productionLotDay, todayRome, type Lot, type Move, type NotLeftWhere, type Order, type Session, type State } from './domain.ts';
 import { cartonsOf } from './pallet-plan.ts';
 import { shipmentViews } from './shipments.ts';
 import { bigWidthMm } from './pick-list.ts';
@@ -35,14 +35,34 @@ export type RecallReceived = {
   failed?: true;
   /** Ora vera di partenza (load.time, giro 2 punto 10), se scritta. */
   time?: string;
+} & ExitTrace;
+/**
+ * Pedane, «Merce non partita» e voce aperta in TeamSystem di un'uscita (flusso completo, F10), per il richiamo e la
+ * ricerca per articolo. Tutto facoltativo: le uscite di prima non hanno niente di questo.
+ */
+export type ExitTrace = {
+  /** Pedane dell'ultima versione confermata con i lotti cercati, in cartoni: «P1 (30), P2 (10)». */
+  pallets?: string;
+  /** L'ultima versione delle pedane non torna con l'uscita (palletsMismatch): «pedane da ricontrollare», nessuna pedana. */
+  palletsCheck?: true;
+  /** Ultima versione proposta in automatico con il lotto vecchio su più pedane (autoPalletMulti). */
+  palletsAuto?: true;
+  /** Voce «partito-diverso» ancora aperta per l'ordine (A1 della v4): «da correggere in TeamSystem». */
+  tsFix?: true;
+  /** «Merce non partita» (F7): parte più tardi (giorno e posto) oppure non parte più. */
+  late?: { day: string; where: NotLeftWhere };
+  notLeft?: true;
 };
 export type RecallStock = { lotId: string; area: string; expiry: string; quantity: number; blocked: number; reserved: number };
 export type RecallOpenOrder = { orderId: string; customer: string; quantity: number; status: Order['status'] };
 export type RecallSession = { day: string; ident?: string; cartons: number; scrapCartons: number; operator: string; status: Session['status'] };
-export type RecallOtherMove = { at: string; kind: Move['kind']; delta: number; detail: string; actor?: string };
+/** day (F10): data del documento del movimento (Move.day), se diversa dal giorno della registrazione. */
+export type RecallOtherMove = { at: string; kind: Move['kind']; delta: number; detail: string; actor?: string; day?: string };
 export type RecallBalance = { produced: number; shipped: number; stock: number; scrapped: number; consumed: number; adjusted: number; returned: number; diff: number; ok: boolean; entered: boolean };
 export type RecallItem = {
   productId: string; code: string; name: string; unit: string; lot: string; expiries: string[]; ids: string[];
+  /** Giorni di produzione (F10): quelli delle lavorazioni del lotto; senza lavorazioni, il giorno scritto nel lotto AAMMGG. */
+  produced: string[]; producedFromCode: boolean;
   received: RecallReceived[]; inStock: RecallStock[]; openOrders: RecallOpenOrder[]; sessions: RecallSession[]; otherMoves: RecallOtherMove[];
   balance: RecallBalance;
 };
@@ -79,6 +99,62 @@ export function movesFromAudit(audit: State['audit']): RecallMove[] {
 function destinationOf(o: Order): string {
   if (o.delivery === 'ritira') return 'Ritira il cliente';
   return o.deliveryAddress || o.destination || '';
+}
+
+/* ---------- Pedane, merce non partita, voce in TeamSystem (flusso completo, F10) ---------- */
+
+const nfIt = (v: number) => new Intl.NumberFormat('it-IT').format(v);
+/**
+ * Uscita n vista per la ricerca. Pedane (R1 della v3): dall'ultima versione confermata sulla prima registrazione
+ * dell'uscita, solo se le somme tornano con l'uscita (palletsMismatch): altrimenti «pedane da ricontrollare» e nessuna
+ * pedana, così non compare mai un lotto che non è partito con quell'uscita. lots: i lotti cercati.
+ */
+export function exitTrace(fixes: State['tsFixes'], o: Order, n: number, lots: { has(lotId: string): boolean }): ExitTrace {
+  const docs = o.documents.filter(d => d.quantities?.length);
+  const i = orderShipments(o).findIndex(x => x.n === n);
+  const first = i < 0 ? undefined : docs[i];
+  const out: ExitTrace = {};
+  const last = first?.prepared?.loads?.at(-1);
+  if (last) {
+    if (palletsMismatch(o, n)) out.palletsCheck = true;
+    else {
+      const on = last.pallets.map((p, k) => [k + 1, p.r.reduce((t, [lotId, q]) => t + (lots.has(lotId) ? q : 0), 0)] as const).filter(([, q]) => q > 0);
+      if (on.length) out.pallets = on.map(([k, q]) => `P${k} (${nfIt(q)})`).join(', ');
+      if (autoPalletMulti(o, n)) out.palletsAuto = true;
+    }
+  }
+  if (fixes?.some(f => f.kind === 'partito-diverso' && f.orderId === o.id)) out.tsFix = true;
+  if (first?.late) out.late = { day: first.late.day, where: first.late.where };
+  if (first?.notLeft) out.notLeft = true;
+  return out;
+}
+export const PALLETS_CHECK_TEXT = 'pedane da ricontrollare';
+export const PALLETS_AUTO_TEXT = 'pedana proposta in automatico';
+export const TS_FIX_TEXT = 'da correggere in TeamSystem';
+export const NOT_LEFT_TEXT = 'non partita: non conta come consegnata';
+export const lateText = (late: NonNullable<ExitTrace['late']>) => `parte più tardi, il ${late.day.split('-').reverse().join('/')}, ferma ${late.where === 'cella' ? 'in cella' : 'sul camion'}`;
+/** Pedana a video e in stampa: «P1 (30), P2 (10)», «pedane da ricontrollare», con «pedana proposta in automatico». */
+export function palletsText(x: ExitTrace): string {
+  if (x.palletsCheck) return PALLETS_CHECK_TEXT;
+  return [x.pallets ? 'pedana ' + x.pallets : '', x.palletsAuto ? PALLETS_AUTO_TEXT : ''].filter(Boolean).join(' · ');
+}
+/** Note dell'uscita che contano per la ricerca: non partita, parte più tardi, da correggere in TeamSystem. */
+export function exitNotes(x: ExitTrace): string[] {
+  return [x.notLeft ? NOT_LEFT_TEXT : '', x.late && !x.notLeft ? lateText(x.late) : '', x.tsFix ? TS_FIX_TEXT : ''].filter(Boolean);
+}
+/** Giorni di produzione (F10): lavorazioni del lotto, altrimenti il giorno del codice AAMMGG. */
+export function producedDays(lot: string, sessionDays: string[]): { produced: string[]; producedFromCode: boolean } {
+  const days = [...new Set(sessionDays)].sort();
+  if (days.length) return { produced: days, producedFromCode: false };
+  const day = productionLotDay(lot);
+  return { produced: day ? [day] : [], producedFromCode: Boolean(day) };
+}
+/** «Prodotto il 04/12/2026», «Prodotto il 04/12/2026 e il 05/12/2026», «… (dal codice del lotto)». */
+export function producedText(x: { produced: string[]; producedFromCode: boolean }): string {
+  if (!x.produced.length) return 'Giorno di produzione non noto';
+  const days = x.produced.map(d => d.split('-').reverse().join('/'));
+  const list = days.length === 1 ? days[0] : `${days.slice(0, -1).join(', il ')} e il ${days.at(-1)}`;
+  return `Prodotto il ${list}${x.producedFromCode ? ' (dal codice del lotto)' : ''}`;
 }
 
 export function recallLot(input: RecallInput): RecallResult {
@@ -124,6 +200,7 @@ export function recallLot(input: RecallInput): RecallResult {
           corrected: view.swaps.some(s => ids.has(s.fromLotId) || ids.has(s.toLotId)),
           ...(o.documents.some(d => d.reference === view.reference && d.quantities?.length && d.failed) ? { failed: true as const } : {}),
           ...(load?.time ? { time: load.time } : {}),
+          ...exitTrace(state.tsFixes, o, view.n, ids),
         });
       }
     }
@@ -150,10 +227,11 @@ export function recallLot(input: RecallInput): RecallResult {
     const expiries = [...new Set([...lots.map(l => l.expiry), ...sessions.map(s => s.expiry)].filter(Boolean))].sort();
     return {
       productId, code: product?.code ?? sessions[0]?.productCode ?? '?', name: product?.name ?? sessions[0]?.productName ?? 'Articolo non nel catalogo', unit, lot, expiries, ids: [...ids],
+      ...producedDays(lot, sessions.map(s => s.day)),
       received, inStock, openOrders,
       sessions: sessions.map(s => ({ day: s.day, ...(s.ident ? { ident: s.ident } : {}), cartons: s.cartons, scrapCartons: s.scrapCartons ?? 0, operator: s.operator, status: s.status }))
         .sort((a, b) => a.day.localeCompare(b.day)),
-      otherMoves: itemMoves.filter(m => OTHER_KINDS.has(m.kind)).map(m => ({ at: m.at, kind: m.kind, delta: m.delta, detail: m.detail, ...(m.actor ? { actor: m.actor } : {}) })),
+      otherMoves: itemMoves.filter(m => OTHER_KINDS.has(m.kind)).map(m => ({ at: m.at, kind: m.kind, delta: m.delta, detail: m.detail, ...(m.actor ? { actor: m.actor } : {}), ...(m.day ? { day: m.day } : {}) })),
       balance: { produced, shipped, stock, scrapped, consumed, adjusted, returned, diff, ok: diff === 0, entered: sum(['produce', 'production-adjust']) === 0 && produced > 0 },
     };
   }).sort((a, b) => a.code.localeCompare(b.code, 'it'));
@@ -179,6 +257,17 @@ export function timeText(iso: string): string {
 export function recallTempText(v: number): string { return (v < 0 ? '−' : '') + Math.abs(v).toFixed(1).replace('.', ',') + ' °C'; }
 
 export function recallTitle(lot: string): string { return `RICHIAMO DEL LOTTO L ${lot}`; }
+/**
+ * Avviso sul lotto scritto (collaudo C+D, F10): i lotti della produzione sono una data di 6 cifre AAMMGG. Un'altra forma
+ * («2612», «abc!») non si rifiuta, perché i lotti ricevuti (materie prime, imballi) possono essere scritti diversamente,
+ * ma si dice prima della ricerca e accanto a «non è nel gestionale». Vuoto = lotto AAMMGG con una data vera.
+ */
+export function lotFormatNote(q: string): string {
+  if (!q) return '';
+  const m = /^(\d{2})(\d{2})(\d{2})$/.exec(q);
+  if (m) { const y = 2000 + Number(m[1]); const mo = Number(m[2]); const d = Number(m[3]); const dt = new Date(Date.UTC(y, mo - 1, d)); if (dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d) return ''; }
+  return `«${q}» non è un lotto della produzione: quelli sono una data di 6 cifre AAMMGG, per esempio 261204. Si cerca lo stesso fra i lotti scritti così (materie prime, imballi).`;
+}
 export function recallItemLine(item: Pick<RecallItem, 'code' | 'name' | 'expiries'>): string {
   return [item.code, item.name, item.expiries.length ? 'TMC ' + item.expiries.map(dayText).join(', ') : ''].filter(Boolean).join(' · ');
 }
@@ -190,7 +279,7 @@ export function recallSearchLine(r: Pick<RecallResult, 'generatedAt' | 'archiveI
  * per tutti gli articoli, senza l'elenco (che si tagliava): l'elenco è nel CSV. «» se ci sono tutti.
  */
 export function recallNoContactText(r: Pick<RecallResult, 'items'>): string {
-  const names = new Set(r.items.flatMap(it => it.received.filter(x => !x.phone && !x.email).map(x => x.customer)));
+  const names = new Set(r.items.flatMap(it => it.received.filter(x => !x.phone && !x.email && !x.notLeft).map(x => x.customer)));
   if (!names.size) return '';
   return `Senza recapito: ${names.size} ${names.size === 1 ? 'cliente' : 'clienti'}, elenco nel CSV. Cerca telefono o email prima di chiamare.`;
 }
@@ -231,7 +320,7 @@ export function simulationText(startedAt: string, endedAt: string): string {
 
 /* ---------- CSV ---------- */
 
-const csvCell = (v: unknown) => '"' + String(v ?? '').replaceAll('"', '""').replace(/^[=+\-@\t\r]/, "'$&") + '"';
+export const csvCell = (v: unknown) => '"' + String(v ?? '').replaceAll('"', '""').replace(/^[=+\-@\t\r]/, "'$&") + '"';
 /** Nome del file: in simulazione porta «SIMULAZIONE», così non si confonde con un richiamo vero. */
 export function recallCsvName(r: Pick<RecallResult, 'lot' | 'generatedAt'>, opts: { simulation?: boolean } = {}): string {
   const day = /^\d{4}-\d{2}-\d{2}$/.test(r.generatedAt) ? r.generatedAt : todayRome(r.generatedAt);
@@ -244,11 +333,11 @@ export function recallCsv(r: RecallResult, opts: { simulation?: { startedAt: str
   const rows: unknown[][] = [];
   for (const it of r.items) {
     const base = (section: string) => [section, it.code, it.name, it.lot, it.expiries.map(dayText).join(', ')];
-    for (const x of it.received) rows.push([...base('Ricevuto'), x.customer, x.customerCode ?? '', x.phone ?? '', x.email ?? '', x.destination, x.document, dayText(x.date), x.quantity, it.unit, x.cartons, vehicleText(x), typeof x.tempC === 'number' ? recallTempText(x.tempC) : '', x.nc ? 'SÌ' : '', [`ordine ${x.orderId.slice(0, 8).toUpperCase()} uscita ${x.n}`, x.time ? `partito alle ${x.time}` : '', x.failed ? 'consegna non riuscita, merce rientrata' : '', x.corrected ? 'lotto corretto dopo la partenza' : ''].filter(Boolean).join(' · ')]);
+    for (const x of it.received) rows.push([...base('Ricevuto'), x.customer, x.customerCode ?? '', x.phone ?? '', x.email ?? '', x.destination, x.document, dayText(x.date), x.quantity, it.unit, x.cartons, vehicleText(x), typeof x.tempC === 'number' ? recallTempText(x.tempC) : '', x.nc ? 'SÌ' : '', [`ordine ${x.orderId.slice(0, 8).toUpperCase()} uscita ${x.n}`, x.time ? `partito alle ${x.time}` : '', x.failed ? 'consegna non riuscita, merce rientrata' : '', x.corrected ? 'lotto corretto dopo la partenza' : '', ...exitNotes(x), palletsText(x)].filter(Boolean).join(' · ')]);
     for (const s of it.inStock) rows.push([...base('In magazzino'), '', '', '', '', s.area, '', '', s.quantity, it.unit, '', '', '', '', [s.blocked ? `bloccati ${s.blocked}` : '', s.reserved ? `prenotati ${s.reserved}` : ''].filter(Boolean).join(' · ')]);
     for (const o of it.openOrders) rows.push([...base('Ordine aperto'), o.customer, '', '', '', '', '', '', o.quantity, it.unit, '', '', '', '', `${ORDER_STATUS_NAMES[o.status]} · ordine ${o.orderId.slice(0, 8).toUpperCase()}`]);
     for (const s of it.sessions) rows.push([...base('Lavorazione'), '', '', '', '', '', '', dayText(s.day), s.cartons, 'cartoni', s.cartons, '', '', '', [s.ident ? `IDENT. ${s.ident}` : '', s.scrapCartons ? `scarti ${s.scrapCartons}` : '', s.operator ? `operatore ${s.operator}` : ''].filter(Boolean).join(' · ')]);
-    for (const m of it.otherMoves) rows.push([...base(MOVE_KIND_NAMES[m.kind]), '', '', '', '', '', '', stampText(m.at), m.delta, it.unit, '', '', '', '', m.detail]);
+    for (const m of it.otherMoves) rows.push([...base(MOVE_KIND_NAMES[m.kind]), '', '', '', '', '', '', stampText(m.at), m.delta, it.unit, '', '', '', '', m.day ? `${m.detail} · documento del ${dayText(m.day)}` : m.detail]);
     rows.push([...base('Conto del lotto'), '', '', '', '', '', '', '', it.balance.diff, it.unit, '', '', '', '', balanceLine(it.balance, it.unit)]);
   }
   rows.push(['Limiti', '', '', r.lot, '', '', '', '', '', '', '', stampText(r.generatedAt), '', '', '', '', '', '', `${recallLimitsText(r)} ${fullTraceText(r.fullTraceSince)} Ordini archiviati compresi: ${r.archiveIncluded ? 'sì' : 'no'}.`]);
@@ -290,8 +379,8 @@ export const RECALL_ROW1_MM = 8;
 export const RECALL_ROW3_MM = 20;
 export const RECALL_SECTION_MM = 20;
 export const RECALL_EMPTY_MM = 8;
-/** Introduzione dell'articolo: articolo, ricerca, frase sulle uscite (2 righe), conto (2 righe), conta in cella. */
-export const RECALL_INTRO_MM = 62;
+/** Introduzione dell'articolo: articolo, giorno di produzione (F10, 6 mm), ricerca, frase sulle uscite (2 righe), conto (2 righe), conta in cella. */
+export const RECALL_INTRO_MM = 68;
 /** Con un risultato tagliato l'introduzione ha due righe in più per dirlo. */
 export const RECALL_TRUNC_MM = 12;
 
@@ -303,11 +392,11 @@ export const RECALL_SECTIONS = {
   move: { title: 'ALTRI MOVIMENTI', head: ['Quando', 'Tipo', 'Motivo e dettaglio', 'Quantità'], empty: 'Nessuno scarto, consumo, rettifica, reso o entrata.' },
 } as const;
 
-/** Una terza riga serve se l'uscita è NON CONFORME, corretta dopo la partenza o se c'è l'email del cliente. */
-export const receivedThirdLine = (x: RecallReceived) => x.nc || x.corrected || Boolean(x.failed) || Boolean(x.email);
+/** Una terza riga serve se l'uscita è NON CONFORME, corretta dopo la partenza, non partita o da correggere (F10), o se c'è l'email del cliente. */
+export const receivedThirdLine = (x: RecallReceived) => x.nc || x.corrected || Boolean(x.failed) || Boolean(x.email) || exitNotes(x).length > 0 || Boolean(x.palletsCheck || x.palletsAuto);
 export const RECALL_FAILED_TEXT = 'consegna non riuscita, merce rientrata';
 /** Terza riga della stampa: NON CONFORME, consegna non riuscita, lotto corretto, email. */
-export const receivedThirdText = (x: RecallReceived) => [x.nc ? 'NON CONFORME' : '', x.failed ? RECALL_FAILED_TEXT : '', x.corrected ? 'lotto corretto dopo la partenza' : '', x.email ?? ''].filter(Boolean).join(' · ');
+export const receivedThirdText = (x: RecallReceived) => [x.nc ? 'NON CONFORME' : '', x.notLeft ? 'NON PARTITA' : '', x.failed ? RECALL_FAILED_TEXT : '', x.corrected ? 'lotto corretto dopo la partenza' : '', ...exitNotes(x).filter(t => t !== NOT_LEFT_TEXT), x.palletsCheck ? PALLETS_CHECK_TEXT : '', x.palletsAuto ? PALLETS_AUTO_TEXT : '', x.email ?? ''].filter(Boolean).join(' · ');
 
 /**
  * Pagine della stampa: per ogni articolo l'introduzione e le cinque tabelle, con righe ad altezza fissa; una tabella

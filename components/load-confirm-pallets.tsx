@@ -36,7 +36,7 @@ export function LoadPallets({ built, draft, setLoad, lot, product }: Props) {
   const lotIds = [...new Set([...built.sums.map(x => x.lotId), ...(manual ?? []).flatMap(p => p.r.map(x => x.lotId)).filter(Boolean)])];
   const wrong = built.sums.filter(x => x.got !== x.want);
   const { mode, value, proposal, choices } = built.vehicle;
-  const proposedText = proposal.vehicleId && value === proposal.vehicleId ? (choices.length === 1 ? 'Proposto: è l’unico mezzo attivo.' : 'Proposto: è il mezzo del piano di carico.') : '';
+  const proposedText = proposal.vehicleId && value === proposal.vehicleId ? (proposal.why === 'piano' ? 'Proposto: è il mezzo del piano di carico.' : choices.length === 1 ? 'Proposto: è l’unico mezzo attivo.' : 'Proposto: è l’unico mezzo con l’ATP valido.') : '';
   return <section className="lcp-confirm" aria-labelledby="lcp-title">
     <div className="lcp-head">
       <h3 id="lcp-title" className="lcp-title"><Layers3 size={18}/>Pedane e mezzo</h3>

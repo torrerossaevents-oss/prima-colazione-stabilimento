@@ -51,7 +51,7 @@ test('numero registrato ma non scaricato (mezzo disattivato): rosso «Da scarica
   const alerts = flowAlerts(s, T0, TODAY);
   assert.deepEqual(kinds(alerts), ['stop:scaricare']);
   assert.equal(alerts[0].orderId, a);
-  assert.equal(alerts[0].title, 'Da scaricare: Market PROVA Bianchi');
+  assert.equal(alerts[0].title, 'Da scaricare: Market PROVA Bianchi · DDT 813');
   assert.equal(alerts[0].detail, `DDT 813 del 11/12/2026 registrato, il magazzino non è sceso. ${unloadBlock(s, order(s, a), TODAY)}`);
   assert.match(alerts[0].detail, /Il mezzo Furgone PROVA 1 è disattivato: registra la partenza con un altro mezzo\.$/);
   assert.equal(flowTitlePrefix(alerts), '(!) Da scaricare');
@@ -243,4 +243,15 @@ test('prova a caso, seme 20261221, 320 casi: rossi solo per le due ragioni, ness
     reds += red.length; ambers += alerts.length - red.length;
   }
   assert.ok(reds >= 30 && ambers >= 30, `copertura: ${reds} rossi, ${ambers} ambra`);
+});
+
+test('collaudo C+D R6: due ordini fermi dello stesso cliente = due titoli diversi, con il documento', () => {
+  const made = confirmedSent(); const { a } = made; let { s } = made;
+  s = newOrder(s, '8101', [['261205', 20]]); const b = lastOrder(s);
+  s = P(s, b, { load: { pallets: [pal(s, 'strati', ['261205', 20])], vehicleId: vehicleId(s, M1), epalOut: 1 } });
+  s = send(s, [b], 'FA');
+  s = act(s, { type: 'vehicle.active', vehicleId: vehicleId(s, M1), active: false });
+  s = ISSUE(s, a, '813'); s = ISSUE(s, b, '814');
+  const titles = flowAlerts(s, T0, TODAY).filter(x => x.kind === 'scaricare').map(x => x.title);
+  assert.deepEqual(titles, ['Da scaricare: Market PROVA Bianchi · DDT 813', 'Da scaricare: Market PROVA Bianchi · fattura 814']);
 });

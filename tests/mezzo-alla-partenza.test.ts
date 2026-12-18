@@ -5,7 +5,7 @@
  * Alla partenza il controllo resta identico (vehicle-missing, atp-expired).
  *
  * Tabella entrata → uscita (base: Furgone PROVA 1 ATP fino a 03/2027, Furgone PROVA 2 ATP scaduto il 30/11/2026):
- *  1. noi, due mezzi attivi, nessun piano, conferma senza mezzo     → pronto, pedane v1 senza mezzo   (prima: vehicle-missing)
+ *  1. noi, due mezzi attivi con l'ATP valido, nessun piano, conferma senza mezzo     → pronto, pedane v1 senza mezzo   (prima: vehicle-missing)
  *  2. noi, attivo solo il mezzo con ATP scaduto, senza mezzo         → pronto, avviso nel dettaglio     (prima: vehicle-missing)
  *  3. noi, scelto a mano il mezzo con ATP scaduto                    → pronto, avviso nel dettaglio     (prima: atp-expired)
  *  4. noi, un solo mezzo attivo                                      → mezzo proposto e messo           (invariato)
@@ -34,6 +34,9 @@ const depart = (s: State, orderId: string, load: Record<string, unknown>) =>
   applyAction(s, { type: 'order.dispatch', orderId, load } as Action, { now: NOW, id: (() => { let i = 0; return () => `${(++i).toString(16).padStart(8, '0')}-part`; })() });
 const issued = (s: State, a: string, number: string) => { const t = send(s, [a]); return act(t, { type: 'ts.issue', entries: [{ ref: order(t, a).ts!.ref, number, date: TODAY }], source: 'mano' } as Action); };
 
+/** Un terzo mezzo con l'ATP valido (collaudo A+B, F3): con due mezzi validi attivi e nessun piano il mezzo non si propone. */
+const secondValid = (s: State) => act(s, { type: 'vehicle.add', vehicle: { name: 'Furgone PROVA 3', plate: 'EF789GH', slots: 4, atpClass: 'FRC', atpExpiry: '2027-06' } } as Action);
+
 /** Ordine A (consegniamo noi): 00123 L261204 × 60, 00124 L261206 × 10; pedane giuste: intera 54 + mista 6 + 10. */
 function orderA(): { s: State; a: string } {
   let s = base(); s = newOrder(s, '8101', [['261204', 60], ['261206', 10]]);
@@ -41,8 +44,8 @@ function orderA(): { s: State; a: string } {
 }
 const palletsA = (s: State) => [pal(s, 'intera', ['261204', 54]), pal(s, 'mista', ['261204', 6], ['261206', 10])];
 
-test('1. consegniamo noi, due mezzi e nessun piano: la conferma registra le pedane senza mezzo', () => {
-  const { s, a } = orderA();
+test('1. consegniamo noi, due mezzi con l’ATP valido e nessun piano: la conferma registra le pedane senza mezzo', () => {
+  const made = orderA(); const { a } = made; const s = secondValid(made.s);
   assert.equal(order(s, a).delivery, 'noi');
   const t = check(P(s, a, { load: { pallets: palletsA(s) } }));
   const v1 = order(t, a).prepared!.loads![0];
@@ -81,7 +84,7 @@ test('4-6. invariati: un solo mezzo = proposto; mezzo inesistente e ritira con u
 });
 
 test('7-9. partenza identica: senza mezzo rifiutata, ATP scaduto rifiutato, mezzo buono parte', () => {
-  const { s: s0, a } = orderA();
+  const made = orderA(); const { a } = made; const s0 = secondValid(made.s);
   const s = issued(P(s0, a, { load: { pallets: palletsA(s0) } }), a, '830');
   rejects(() => depart(s, a, { pallets: 2, epalOut: 2 }), 'Scegli il mezzo che parte.', 'vehicle-missing');
   rejects(() => applyAction(s, { type: 'order.dispatch', orderId: a } as Action, { now: NOW, id: () => 'x' }), 'Scegli il mezzo che parte.', 'vehicle-missing');
@@ -92,7 +95,7 @@ test('7-9. partenza identica: senza mezzo rifiutata, ATP scaduto rifiutato, mezz
 });
 
 test('10. correzione delle pedane senza mezzo: accettata prima e dopo la partenza', () => {
-  const { s: s0, a } = orderA();
+  const made = orderA(); const { a } = made; const s0 = secondValid(made.s);
   let s = P(s0, a, { load: { pallets: palletsA(s0) } });
   const two = [pal(s, 'strati', ['261204', 30]), pal(s, 'mista', ['261204', 30], ['261206', 10])];
   s = check(act(s, { type: 'order.palletsFix', orderId: a, load: { pallets: two }, reason: 'Pedane ricontate (prova)' } as Action));
@@ -105,7 +108,8 @@ test('10. correzione delle pedane senza mezzo: accettata prima e dopo la partenz
 test('11. pagina: senza mezzo nessun problema e pulsante acceso; ATP scaduto = avviso', () => {
   let s = base(); s = newOrder(s, '8101', [['261204', 10]]); const a = lastOrder(s);
   const loaded = loadedOf({ lines: allOpenLines(order(s, a)) });
-  const none = buildLoad(s, order(s, a), {}, loaded, TODAY);
+  const s3 = secondValid(s);
+  const none = buildLoad(s3, order(s3, a), {}, loaded, TODAY);
   assert.equal(none.vehicle.mode, 'noi');
   assert.deepEqual(none.problems, []);
   assert.deepEqual(none.load, { pallets: [{ k: 'strati', r: [[lotId(s, '261204'), 10]] }], epalOut: 1 });

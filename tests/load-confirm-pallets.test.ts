@@ -17,6 +17,8 @@ import { act, base, check, lastOrder, lotId, newOrder, order, TODAY, vehicleId }
 const run = (s: State, action: Action) => check(act(s, action));
 /** Base con un solo mezzo attivo (il secondo disattivato). */
 const oneVehicle = (s: State) => act(s, { type: 'vehicle.active', vehicleId: vehicleId(s, 'Furgone PROVA 2'), active: false } as Action);
+/** Secondo mezzo attivo con l'ATP valido (il Furgone PROVA 2 ha l'ATP scaduto e non conta per la proposta). */
+const secondValid = (s: State) => act(s, { type: 'vehicle.add', vehicle: { name: 'Furgone PROVA 3', plate: 'EF789GH', slots: 4, atpClass: 'FRC', atpExpiry: '2027-06' } } as Action);
 const loaded = (s: State, id: string) => loadedOf({ lines: allOpenLines(order(s, id)) });
 
 test('proposta: 70 cartoni dello stesso articolo = 1 intera + 1 resto, lotti FEFO, somme giuste', () => {
@@ -30,7 +32,7 @@ test('proposta: 70 cartoni dello stesso articolo = 1 intera + 1 resto, lotti FEF
 });
 
 test('mezzo: due mezzi attivi senza piano = nessuna proposta e pedane pronte senza mezzo; scelto = con il mezzo', () => {
-  let s = base(); s = newOrder(s, '8101', [['261204', 10]]); const a = lastOrder(s);
+  let s = secondValid(base()); s = newOrder(s, '8101', [['261204', 10]]); const a = lastOrder(s);
   const res = buildLoad(s, order(s, a), {}, loaded(s, a), TODAY);
   assert.deepEqual(res.problems, []);
   assert.deepEqual(res.load, { pallets: [{ k: 'strati', r: [[lotId(s, '261204'), 10]] }], epalOut: 1 });
@@ -55,6 +57,15 @@ test('un solo mezzo attivo: già scelto; ritira: nessun mezzo; ATP dell’unico 
   const later = buildLoad(s, order(s, a), {}, loaded(s, a), '2027-04-02');
   assert.deepEqual(later.problems, []);
   assert.deepEqual(later.warnings, ['ATP del Furgone PROVA 1 scaduto il 31/03/2027: nessun mezzo proposto.']);
+});
+
+test('collaudo A+B prova 9: un mezzo con l’ATP valido e un vecchio mezzo attivo con l’ATP scaduto = già scelto quello valido', () => {
+  let s = base(); s = newOrder(s, '8101', [['261204', 10]]); const a = lastOrder(s);
+  const res = buildLoad(s, order(s, a), {}, loaded(s, a), TODAY);
+  assert.equal(res.vehicle.value, vehicleId(s, 'Furgone PROVA 1'));
+  assert.equal(res.vehicle.proposal.why, 'unico');
+  assert.equal(res.vehicle.choices.length, 2, 'il vecchio mezzo resta nella tendina');
+  assert.deepEqual(res.problems, []);
 });
 
 test('pedane a mano: somme sbagliate = la frase del dominio, e il dominio rifiuta con la stessa frase', () => {
@@ -124,7 +135,7 @@ test('«Correggi la conferma»: la bozza riparte dalle pedane, dal mezzo e dalle
 });
 
 test('bozza senza pedane (prove di prima): nessun campo load; withLoad = «Come proposto»', () => {
-  let s = base(); s = newOrder(s, '8101', [['261204', 10]]); const a = lastOrder(s);
+  let s = secondValid(base()); s = newOrder(s, '8101', [['261204', 10]]); const a = lastOrder(s);
   assert.equal(buildConfirm(s, order(s, a), fillDraft(emptyDraft(), order(s, a)), 'amministrazione', TODAY).built!.action.load, undefined);
   assert.deepEqual(withLoad(emptyDraft()).load, {});
   const lab = buildConfirm(s, order(s, a), withLoad(fillDraft(emptyDraft(), order(s, a))), 'laboratorio', TODAY);

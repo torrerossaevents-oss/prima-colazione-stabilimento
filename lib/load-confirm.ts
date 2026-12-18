@@ -104,21 +104,35 @@ export type LotChoice = { lot: Lot; free: number; inProduction: boolean };
 /**
  * Lotti che si possono scegliere come «Lotto diverso»: stesso articolo, non scaduti, non resi in quarantena, con merce
  * non bloccata oppure ancora in produzione (si mostrano, ma non si possono scegliere: R4). In cima le scadenze più vicine
- * a quella del lotto scritto, poi i codici simili.
+ * a quella del lotto scritto, poi i codici simili. taken: cartoni di quel lotto già presi da altre righe della stessa
+ * conferma (otherRowsTaken): «liberi» li toglie, così la riga dopo vede quelli davvero rimasti (collaudo A+B, F3).
  */
-export function lotChoices(state: State, lotId: string, today: string): LotChoice[] {
+export function lotChoices(state: State, lotId: string, today: string, taken?: ReadonlyMap<string, number>): LotChoice[] {
   const from = state.lots.find(l => l.id === lotId); if (!from) return [];
   const stock = stockIndex(state, today);
   const day = (iso: string) => iso ? Date.parse(iso) / 86_400_000 : 1e9;
   const shared = (a: string, b: string) => { let i = 0; while (i < a.length && a[i] === b[i]) i++; return i; };
   return state.lots
     .filter(l => l.id !== from.id && l.productId === from.productId && !l.returnRef && !(l.expiry && l.expiry < today) && (l.quantity - l.blocked > 0 || lotInProduction(state, l)))
-    .map(lot => ({ lot, free: Math.max(0, stock.lot(lot.id).available), inProduction: lotInProduction(state, lot) }))
+    .map(lot => ({ lot, free: Math.max(0, stock.lot(lot.id).available - (taken?.get(lot.id) ?? 0)), inProduction: lotInProduction(state, lot) }))
     .sort((a, b) => Math.abs(day(a.lot.expiry) - day(from.expiry)) - Math.abs(day(b.lot.expiry) - day(from.expiry)) || shared(b.lot.code, from.code) - shared(a.lot.code, from.code) || a.lot.code.localeCompare(b.lot.code));
 }
 
-/** Problema di una riga: testo, riga (R n) e, per R4, il codice con le strade da offrire. */
-export type ConfirmProblem = { text: string; lotId?: string; code?: 'extra-not-free' | 'lot-in-production' | 'losers' | 'admin-only' | 'reprint' | 'load' };
+/** Cartoni presi con «Lotto preso davvero» dalle righe della bozza diverse da lotId, per lotto (per lotChoices). */
+export function otherRowsTaken(draft: Pick<ConfirmDraft, 'rows'>, lotId: string): Map<string, number> {
+  const taken = new Map<string, number>();
+  for (const [id, row] of Object.entries(draft.rows)) {
+    if (id === lotId || !row.other?.lotId) continue;
+    const q = int(row.other.q); if (Number.isFinite(q) && q > 0) taken.set(row.other.lotId, (taken.get(row.other.lotId) ?? 0) + q);
+  }
+  return taken;
+}
+
+/**
+ * Problema di una riga: testo, riga (R n) e, per R4, il codice con le strade da offrire. 'not-enough': il lotto preso non
+ * basta (anche contando le altre righe): si mostra subito, senza aspettare «Salva» (collaudo A+B, F3).
+ */
+export type ConfirmProblem = { text: string; lotId?: string; code?: 'extra-not-free' | 'lot-in-production' | 'losers' | 'admin-only' | 'reprint' | 'load' | 'not-enough' };
 export type BuiltConfirm = {
   action: Extract<Action, { type: 'order.prepare' }>;
   /** Ordini che perdono merce con il lotto diverso (anteprima). */
@@ -161,7 +175,7 @@ export function buildConfirm(state: State, order: Order, draft: ConfirmDraft, ro
         const already = postOpen.get(to.id) ?? 0;
         const present = to.quantity - to.blocked - heldBroken(state, to.id);
         if (present < already + swapQ && lotInProduction(state, to)) problems.push({ text: lotInProductionText(to.code), lotId, code: 'lot-in-production' });
-        else if (present < already + swapQ) problems.push({ text: `${R}: nel gestionale il lotto ${to.code} ha solo ${Math.max(0, present)} ${unitOf(state, to)} non bloccati: controlla il lotto preso.`, lotId });
+        else if (present < already + swapQ) problems.push({ text: `${R}: nel gestionale il lotto ${to.code} ha solo ${Math.max(0, present)} ${unitOf(state, to)} non bloccati${already > 0 ? ` e ${already} sono già in questo carico` : ''}: controlla il lotto preso.`, lotId, code: 'not-enough' });
         else {
           swaps.push({ fromLotId: lotId, toLotId: to.id, quantity: swapQ });
           postOpen.set(lotId, (postOpen.get(lotId) ?? 0) - swapQ); postOpen.set(to.id, already + swapQ);
@@ -412,4 +426,47 @@ export function loadBlockers(state: State, order: Order, draft: ConfirmDraft, ro
   const { built, problems } = buildConfirm(state, order, d, role, today);
   if (built) return [];
   return problems.every(p => p.code === 'load') ? problems.map(p => p.text) : [];
+}
+
+/**
+ * Bozza della conferma nel browser (collaudo A+B, difetto F3 «bozza solo in memoria»): chi riporta un foglio lungo non perde
+ * quanto scritto se la pagina si ricarica. Si salva a ogni modifica (localStorage, per ordine) e si riprende solo se l'ordine
+ * è lo stesso di allora (stesso codice del foglio) e non sono passate 12 ore; dopo un salvataggio riuscito si cancella.
+ * Nessuna chiamata al server: anche in modalità prova. storage assente (server, prove) = niente.
+ */
+export const DRAFT_STORE_PREFIX = 'pc-conferma-bozza:';
+export const DRAFT_STORE_MAX_MS = 12 * 3600_000;
+type DraftStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+export function draftIsEmpty(d: ConfirmDraft): boolean {
+  return !Object.keys(d.rows).length && !d.sheet.trim() && !d.load && !d.closeRest && !d.accept;
+}
+export function storeDraft(storage: DraftStorage | undefined, orderId: string, sig: string, draft: ConfirmDraft, diff: boolean, now: number): void {
+  if (!storage) return;
+  try {
+    if (draftIsEmpty(draft)) { storage.removeItem(DRAFT_STORE_PREFIX + orderId); return; }
+    const { tried: _tried, ...rest } = draft; void _tried;
+    storage.setItem(DRAFT_STORE_PREFIX + orderId, JSON.stringify({ sig, at: now, diff, draft: rest }));
+  } catch { /* solo promemoria: memoria piena o vietata */ }
+}
+export function readStoredDraft(storage: DraftStorage | undefined, orderId: string, sig: string, now: number): { draft: ConfirmDraft; diff: boolean } | undefined {
+  if (!storage) return undefined;
+  try {
+    const raw = storage.getItem(DRAFT_STORE_PREFIX + orderId); if (!raw) return undefined;
+    const x = JSON.parse(raw) as { sig?: unknown; at?: unknown; diff?: unknown; draft?: Partial<ConfirmDraft> };
+    const d = x.draft;
+    const fresh = typeof x.at === 'number' && now - x.at >= 0 && now - x.at <= DRAFT_STORE_MAX_MS;
+    const ok = x.sig === sig && fresh && d && typeof d === 'object' && d.rows && typeof d.rows === 'object' && !Array.isArray(d.rows) && typeof d.sheet === 'string'
+      && Object.values(d.rows).every(r => r && typeof r === 'object' && typeof r.q === 'string' && typeof r.reason === 'string' && typeof r.note === 'string')
+      && (d.load === undefined || (typeof d.load === 'object' && d.load !== null && !Array.isArray(d.load)));
+    if (!ok) { storage.removeItem(DRAFT_STORE_PREFIX + orderId); return undefined; }
+    const draft: ConfirmDraft = { rows: d.rows!, sheet: d.sheet!, closeRest: d.closeRest === true, accept: d.accept === true, ...(d.load ? { load: d.load } : {}) };
+    return draftIsEmpty(draft) ? undefined : { draft, diff: x.diff === true };
+  } catch { return undefined; }
+}
+export function clearStoredDraft(storage: DraftStorage | undefined, orderId: string): void {
+  try { storage?.removeItem(DRAFT_STORE_PREFIX + orderId); } catch { /* niente */ }
+}
+/** localStorage del browser, se c'è. */
+export function browserDraftStorage(): DraftStorage | undefined {
+  try { return typeof localStorage === 'undefined' ? undefined : localStorage; } catch { return undefined; }
 }

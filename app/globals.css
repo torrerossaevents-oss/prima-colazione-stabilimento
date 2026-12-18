@@ -1754,6 +1754,24 @@ fieldset.field > span { margin-bottom: 2px; }
   .recall-actions .button { flex: 1; }
 }
 @media (pointer: coarse) { .recall-go, .recall-actions .button, .recall-mode .segmented label { min-height: 44px; } }
+/* F10: ricerca per articolo (periodo e cliente su una riga sotto), frase «Cerchi…», segni della riga (non partita, più tardi, da correggere). */
+.recall-search.by-product { grid-template-columns: minmax(150px, 0.9fr) minmax(220px, 1.4fr) auto; }
+.recall-search.by-product .recall-period { grid-column: 1 / -1; grid-row: 2; }
+.recall-period { min-width: 0; }
+.recall-period legend { margin-bottom: 6px; padding: 0; font-size: 14px; }
+.recall-period-fields { display: grid; grid-template-columns: minmax(150px, 0.8fr) minmax(150px, 0.8fr) minmax(200px, 1.4fr); gap: 12px 14px; }
+.recall-hint { margin: 10px 0 0; font-size: 14px; line-height: 1.5; }
+.recall-flags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.recall-flags .chip { white-space: normal; }
+.trace-totals { font-size: 16px; font-variant-numeric: tabular-nums; }
+@media (max-width: 760px) {
+  .recall-period-fields { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .recall-period-fields .recall-customer { grid-column: 1 / -1; }
+}
+@media (max-width: 560px) {
+  .recall-search.by-product { grid-template-columns: minmax(0, 1fr); }
+  .recall-search.by-product .recall-period { grid-row: auto; }
+}
 /* Stampa del richiamo: pagine .pick-page (190 × 277 mm) con blocchi ad altezza fissa, divise da recallPages. */
 .recall-page > * { flex: none; margin: 0; }
 .recall-page p { margin: 0; }
