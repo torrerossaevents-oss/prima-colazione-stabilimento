@@ -74,8 +74,12 @@ test('A1 riga 17: «Non parte più» dell’uscita 1 → A torna in cella al suo
   assert.equal(a.s, 'c'); assert.equal(a.l, 'LA01'); assert.equal(a.e, undefined); assert.equal(a.o, undefined);
   assert.match(lastDetail(g.s), /…0003 torna in cella/);
   assert.doesNotMatch(lastDetail(g.s), /Controlla le pedane partite il/, 'la pedana tornata non è «di prima»');
-  // Il lotto ha 200 - 54 + 54 = 200, di cui 54 bloccati: blocco parziale (M4) → avviso giallo per lotto in Pedane da sistemare.
-  assert.ok(palletIssues(g.s, DAY).some(i => /cartoni bloccati del lotto 261201/.test(i.text)), JSON.stringify(palletIssues(g.s, DAY)));
+  // Il lotto ha 200 - 54 + 54 = 200, di cui 54 bloccati: sono proprio i cartoni di A, tornata da «Non parte più».
+  // Secondo giro (D1, tests/rev89b-s1-casi.test.ts): FERMO rosso su A in Pedane da sistemare, nessun avviso giallo sul lotto
+  // (il FERMO non cade sulla pedana buona B).
+  assert.equal(a.st, 1);
+  assert.ok(palletIssues(g.s, DAY).some(i => i.kind === 'fermo' && /…0003: Merce non partita con l’uscita 1/.test(i.text)), JSON.stringify(palletIssues(g.s, DAY)));
+  assert.ok(!palletIssues(g.s, DAY).some(i => /cartoni bloccati del lotto 261201/.test(i.text)));
 });
 
 test('A1 riga 17: pedana partita senza posto → torna «senza posto» (n)', () => {

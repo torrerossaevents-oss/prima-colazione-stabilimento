@@ -15,7 +15,7 @@ import { todayRome, type State } from './domain.ts';
 import { PALLET_READS_MAX, type CellPallet, type PalletAction, type PalletOutcome, type PalletRead } from './pallets.ts';
 import { classifyScan, placeBlocked, type PlaceAction, type Scan } from './pallets-places.ts';
 import { checkLoad, guide, orderName, planLoad, type Guide, type Verdict } from './pallets-load.ts';
-import { blockedRows, palletFermo, partBlockedWarn, planMove } from './pallets-move.ts';
+import { blockedRows, palletFermo, partBlockedWarn, planMove, stornoFermo } from './pallets-move.ts';
 import { CELLA, PEDANE } from './pedane-parole.ts';
 
 /** Scheda da mostrare sull'iPad. kind: vuota = in attesa; pedana = scheda della pedana; vai = «Vai al posto …»; fermo; fine. */
@@ -106,8 +106,16 @@ export function nextStep(state: State, reads: PalletRead[], ctx: ReadCtx): Step 
       return { card: palletCard(p), bip: 1, dopo: CELLA.readWhere, ask: CELLA.orOk, reads: reads.slice(0, -1), read: withRead(last, scan, 1, {}), ...keep };
     }
     if (p.s === 'z') return refuse(2, CELLA.closed(p.c, p.why && /^P\d{10}$/.test(p.why) ? p.why : undefined));
-    if (p.s === 'x') return refuse(2, CELLA.gone(p.c));
-    if (source) {
+    // A1, secondo giro: una pedana segnata partita letta in cella non è più un rifiuto. Scheda con l'avviso giallo, 2 bip,
+    // gesto aperto: il posto letto dopo la rimette in cella (applyPlace → palletRecovered). Un gesto aperto prima si chiude.
+    if (p.s === 'x') {
+      const warn = PEDANE.goneHere(p.c, p.why === undefined ? p.e : undefined);
+      return { card: { ...palletCard(p), warn }, bip: 2, dopo: CELLA.readWhere, reads: [{ ...last, code: p.c }], read: withRead(last, scan, 2, { why: warn }), ...keep };
+    }
+    // Gesto aperto su una pedana partita o «da confermare» (aperto solo per leggere il posto): un'altra pedana letta
+    // chiude quel gesto e si legge da sola (collaudo s1, R6: prima il rifiuto nominava la pedana letta prima).
+    const recovering = source && (source.pallet.s === 'x' || (source.pallet.s === 'k' && source.pallet.q !== undefined));
+    if (source && !recovering) {
       // Pedana → pedana = Sposta cartoni (P5; nel carico guidato P6).
       const step = order ? plan.load(state, order, source.code, scan.code) : plan.move(state, source.code, scan.code);
       return mergePlanned(step, last, scan, reads, order);
@@ -119,6 +127,11 @@ export function nextStep(state: State, reads: PalletRead[], ctx: ReadCtx): Step 
       // Il gesto resta aperto solo se il carico chiede il foglio PEDANA NUOVA: «già caricata» (G14) lo chiude.
       const step = plan.load(state, order, p.c);
       return mergePlanned(step, last, scan, step.ask ? [{ ...last, code: p.c }] : [], order);
+    }
+    // A1, secondo giro: pedana «da confermare» (q) letta da sola: 2 bip, il posto dopo la rimette in cella.
+    if (p.s === 'k' && p.q !== undefined) {
+      const warn = PEDANE.maybeGone(p.q);
+      return { card: { ...palletCard(p), warn }, bip: 2, dopo: CELLA.readWhere, reads: [{ ...last, code: p.c }], read: withRead(last, scan, 2, { why: warn }), ...keep };
     }
     const fermo = fermoAlone(state, p, last, scan, keep);
     if (fermo) return fermo;
@@ -132,8 +145,8 @@ export function nextStep(state: State, reads: PalletRead[], ctx: ReadCtx): Step 
   const from = source!;
   if (scan.kind === 'place') {
     const p = from.pallet;
-    if (p.s === 'k') return refuse(2, p.o ? CELLA.ofOrder(p.c, orderName(state, p.o)) : CELLA.cannotPlace(p.c));
-    if (p.s !== 'n' && p.s !== 'c') return refuse(2, CELLA.cannotPlace(p.c));
+    if (p.s === 'k' && p.q === undefined) return refuse(2, p.o ? CELLA.ofOrder(p.c, orderName(state, p.o)) : CELLA.cannotPlace(p.c));
+    if (p.s !== 'n' && p.s !== 'c' && p.s !== 'x' && p.s !== 'k') return refuse(2, CELLA.cannotPlace(p.c));
     // Mista con merce bloccata: FERMO, il gesto resta aperto sulla pedana per il foglio PEDANA NUOVA (revisione 89, riga 15).
     const blocked = placeBlocked(state, p);
     if (blocked) return { card: { kind: 'fermo', title: blocked, why: blocked, code: p.c, n: total(p), ...(p.l ? { place: p.l } : {}) }, bip: 3, dopo: CELLA.readNewForFermo, reads: reads.slice(0, -1), read: withRead(last, scan, 3, { why: blocked }), ...keep };
@@ -156,6 +169,9 @@ export function nextStep(state: State, reads: PalletRead[], ctx: ReadCtx): Step 
  * FERMO rosso, 3 bip; il gesto resta aperto sulla pedana. undefined = nessun FERMO.
  */
 function fermoAlone(state: State, p: CellPallet, last: PalletRead, scan: Scan, keep: { order?: string }): Step | undefined {
+  // D1 (secondo giro): merce tornata da «Non parte più» con il lotto bloccato: FERMO, poi il posto BLOCCATI.
+  const storno = stornoFermo(state, p);
+  if (storno) return { card: { kind: 'fermo', title: storno, why: storno, code: p.c, n: total(p), ...(p.l ? { place: p.l } : {}) }, bip: 3, dopo: CELLA.readBlockedPlace, reads: [{ ...last, code: p.c }], read: withRead(last, scan, 3, { why: storno }), ...keep };
   const blockedN = blockedRows(state, p).reduce((a, [, k]) => a + k, 0);
   const whole = (p.s === 'c' || p.s === 'n') && blockedN > 0 && blockedN === total(p);
   const why = whole ? PEDANE.blockedWhole : palletFermo(state, p.c);
@@ -166,7 +182,8 @@ function fermoAlone(state: State, p: CellPallet, last: PalletRead, scan: Scan, k
 /** Unisce il passo dei pezzi P5/P6 con la lettura: la scansione va nell'azione, se c'è; altrimenti subito in coda. */
 function mergePlanned(step: Step, last: PalletRead, scan: Scan, gesture: PalletRead[], order?: string): Step {
   const read = withRead(last, scan, step.bip, step.card.why ? { why: step.card.why } : {});
-  const out: Step = { ...step, reads: step.action ? [] : step.bip === 1 ? gesture : [], ...(order ? { order } : {}) };
+  // M4 (secondo giro): con l'avviso giallo (2 bip) il gesto resta aperto come con 1 bip, per il foglio PEDANA NUOVA.
+  const out: Step = { ...step, reads: step.action ? [] : step.bip === 1 || step.card.warn ? gesture : [], ...(order ? { order } : {}) };
   if (step.action) out.action = { ...step.action, read } as PalletAction;
   else out.read = read;
   if (!out.dopo) out.dopo = CELLA.readPallet;

@@ -14,8 +14,8 @@
 import type { State } from './domain.ts';
 import type { CellPallet } from './pallets.ts';
 import { PEDANE, FOGLI, shortCode } from './pedane-parole.ts';
-import { SPOSTA, blockedCartons, blockedRows, lotBlock, lotLabel, toConfirm } from './pallets-move.ts';
-import { SEARCH_WHY } from './pallets-load.ts';
+import { SPOSTA, blockedCartons, blockedRows, lotBlock, lotLabel, stornoFermo, toConfirm } from './pallets-move.ts';
+import { openByLot, SEARCH_WHY } from './pallets-load.ts';
 import { BLANK_WARN, sheetQueue } from './pallets-sheets.ts';
 import { bornOn } from './pallets-birth.ts';
 import { lotUnitsToCartons } from './pallets-units.ts';
@@ -107,6 +107,9 @@ function outFor(state: State, orderId: string | undefined): string {
 function fermoIssues(state: State, pallets: CellPallet[], out: Issue[]) {
   for (const p of pallets) {
     if (!live(p)) continue;
+    // D1 (secondo giro): pedana tornata da «Non parte più» con il lotto ancora bloccato: FERMO rosso su questa pedana.
+    const storno = stornoFermo(state, p);
+    if (storno) { out.push({ code: p.c, kind: 'fermo', text: `${shortCode(p.c)}: ${storno}`, remedy: SISTEMA.blockedAlone }); continue; }
     const rows = blockedRows(state, p);
     if (!rows.length) continue;
     const n = sum(rows);
@@ -157,6 +160,8 @@ function countIssues(state: State, pallets: CellPallet[], out: Issue[]) {
     if (p.s === 'b') continue;
     for (const [id, n] of p.r) sums.set(id, (sums.get(id) ?? 0) + (live(p) ? num(n) : 0));
   }
+  // A1, secondo giro: i cartoni partiti dalle pedane «da confermare» sono ancora sulle pedane ma non più nel lotto.
+  for (const [id, n] of openByLot(state)) if (sums.has(id)) sums.set(id, sums.get(id)! - n);
   const byLot = new Map<string, { code: string; onPallets: number; stock: number }>();
   for (const [id, n] of sums) {
     const lot = state.lots.find(l => l.id === id);
@@ -185,7 +190,7 @@ function countIssues(state: State, pallets: CellPallet[], out: Issue[]) {
  */
 function notLeftIssues(state: State, pallets: CellPallet[], out: Issue[]) {
   for (const p of pallets) {
-    if (p.s !== 'k' || !p.o) continue;
+    if (p.s !== 'k' || !p.o || p.q !== undefined) continue;
     const order = state.orders?.find(o => o.id === p.o);
     // Senza t (pedane caricate prima dell'aggiornamento) vale l'inizio del giorno: un'uscita dello stesso giorno conta
     // (sonda S16 del collaudo r1, tests/rev89-r1-storno.test.ts).
@@ -194,6 +199,19 @@ function notLeftIssues(state: State, pallets: CellPallet[], out: Issue[]) {
     const doc = (order.documents ?? []).find(d => typeof d.at === 'string' && d.at > loadedAt && !d.notLeft);
     if (!doc) continue;
     out.push({ code: p.c, kind: 'conto', text: PEDANE.notLeftWith(p.c, doc.n !== undefined ? `l’uscita ${doc.n}` : 'l’uscita'), remedy: PEDANE.notLeftRemedy });
+  }
+}
+
+/**
+ * A1, secondo giro: un'uscita con più combinazioni possibili di pedane. Una riga per uscita: «54 cartoni del lotto 261201
+ * partiti con l'uscita 1 da …0003, …0004, …0005: quali sono partite?». Prove: tests/rev89b-s1-casi.test.ts (A1-6).
+ */
+function candidateIssues(state: State, pallets: CellPallet[], out: Issue[]) {
+  for (const x of state.palletCfg?.open ?? []) {
+    const cand = pallets.filter(p => p.s === 'k' && p.o === x.o && p.q === x.e).sort((a, b) => a.c.localeCompare(b.c));
+    if (!cand.length) continue;
+    const n = x.r.reduce((t, [, k]) => t + num(k), 0);
+    out.push({ code: cand[0].c, kind: 'conto', text: PEDANE.whichGone(n, x.r.map(([id]) => lotLabel(state, id)).join(', '), x.e, cand.map(p => shortCode(p.c)).join(', ')), remedy: PEDANE.whichGoneRemedy });
   }
 }
 
@@ -231,6 +249,7 @@ export function palletIssues(state: State, today: string): Issue[] {
     confirmIssues(state, out);
     countIssues(state, pallets, out);
     notLeftIssues(state, pallets, out);
+    candidateIssues(state, pallets, out);
     goneLotIssues(state, pallets, out);
     for (const p of pallets) if (inCell(p) && p.why === SEARCH_WHY) out.push({ code: p.c, kind: 'cercare', text: SISTEMA.searchText(p.c, p.l), remedy: SISTEMA.searchRemedy });
     const queue = new Set(sheetQueue(state).codes);

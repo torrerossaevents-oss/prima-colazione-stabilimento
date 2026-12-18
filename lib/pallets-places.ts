@@ -11,6 +11,7 @@
 import { orderSheetCode, todayRome, type State } from './domain.ts';
 import { normalizeRead, PALLET_CODE, readDetail, touchRead, type CellPallet, type PalletRead } from './pallets.ts';
 import { blockedRows, palletFermo } from './pallets-move.ts';
+import { palletRecovered } from './pallets-load.ts';
 import { PEDANE, CELLA } from './pedane-parole.ts';
 
 /** Posto della cella: L + 1-2 lettere + 1-3 cifre, dopo la pulizia. */
@@ -100,7 +101,9 @@ export function applyPlace(state: State, action: PlaceAction, now: string): { de
   if (!l) return { error: PEDANE.errCode };
   const pallet = state.pallets?.find(p => p.c === action.code);
   if (!pallet) return { error: PEDANE.errPallet };
-  if (pallet.s !== 'n' && pallet.s !== 'c') return { error: CELLA.cannotPlace(action.code) };
+  // A1, secondo giro: «È qui: rimettila in cella» per una pedana segnata partita (x) o «da confermare» (k con q).
+  const back = pallet.s === 'x' || (pallet.s === 'k' && pallet.q !== undefined);
+  if (pallet.s !== 'n' && pallet.s !== 'c' && !back) return { error: CELLA.cannotPlace(action.code) };
   const blocked = placeBlocked(state, pallet);
   if (blocked) return { error: blocked };
   let read: PalletRead | undefined;
@@ -110,10 +113,16 @@ export function applyPlace(state: State, action: PlaceAction, now: string): { de
     read = r;
   }
   const from = pallet.l;
+  const was = { s: pallet.s, o: pallet.o, e: pallet.e, q: pallet.q, why: pallet.why };
   pallet.l = l; pallet.s = 'c'; pallet.d = todayRome(now);
   if (pallet.why === SEARCH_WHY) delete pallet.why;
+  const notes: string[] = [];
+  if (back) {
+    delete pallet.o; delete pallet.e; delete pallet.q; delete pallet.why; delete pallet.ok;
+    notes.push(PEDANE.backHere(pallet.c), ...palletRecovered(state, pallet, was, pallet.d));
+  }
   if (read) touchRead(state, { ...read, code: pallet.c });
-  return { detail: CELLA.placedDetail(pallet.c, l, from), ...(read ? { read } : {}) };
+  return { detail: CELLA.placedDetail(pallet.c, l, from) + (notes.length ? `. ${notes.join('. ')}` : ''), ...(read ? { read } : {}) };
 }
 
 /** Riga pallet.read dello storico per la scansione che chiude un gesto (stesso formato di P1). */

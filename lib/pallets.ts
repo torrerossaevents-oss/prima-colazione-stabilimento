@@ -44,10 +44,19 @@ export type CellPallet = {
   e?: number;
   /** Ora del server (ISO) dell'ultimo gesto sulla pedana: «Annulla l'ultima» misura i 2 minuti da qui, non dall'ora dell'iPad. */
   t?: string;
+  /**
+   * Revisione PR #89, secondo giro (A1): pedana in uscita «forse partita» con l'uscita q. Più combinazioni di pedane
+   * coprivano i cartoni partiti: nessuna è segnata partita a caso, il magazziniere legge in cella quelle rimaste.
+   */
+  q?: number;
+  /** Revisione PR #89, secondo giro (D1): merce tornata da «Non parte più» dell'uscita st. FERMO finché il lotto è bloccato. */
+  st?: number;
 };
 
-/** Interruttore e contatori. blank = fogli PEDANA NUOVA bianchi rimasti. */
-export type PalletCfg = { on: boolean; seq: number; err?: string; blank: number };
+/** Cartoni partiti con l'uscita e dell'ordine o non ancora attribuiti a una pedana (A1, secondo giro): righe [lotId, cartoni]. */
+export type PalletOpen = { o: string; e: number; r: [string, number][] };
+/** Interruttore e contatori. blank = fogli PEDANA NUOVA bianchi rimasti. open = uscite con pedane «da confermare». */
+export type PalletCfg = { on: boolean; seq: number; err?: string; blank: number; open?: PalletOpen[] };
 
 export type PalletOutcome = 'ok' | 'att' | 'fermo';
 export const PALLET_OUTCOMES: readonly PalletOutcome[] = ['ok', 'att', 'fermo'];
@@ -213,10 +222,13 @@ export function palletsToArchive(state: PalletState, today: string): CellPallet[
   return (state.pallets ?? []).filter(p => (p.s === 'x' || p.s === 'z') && !!p.d && p.d < limit);
 }
 
+const exitOk = (n: unknown) => Number.isSafeInteger(n) && (n as number) >= 1;
+const rowsOk = (r: unknown) => Array.isArray(r) && r.every(row => Array.isArray(row) && typeof row[0] === 'string' && Number.isSafeInteger(row[1]) && row[1] >= 0);
 /** Controllo di sola forma (validateState): tipi e codici unici. Le regole stanno nelle azioni. */
 export function checkPalletShape(state: PalletState): string | undefined {
   const cfg = state.palletCfg;
   if (cfg !== undefined && (typeof cfg !== 'object' || typeof cfg.on !== 'boolean' || !Number.isSafeInteger(cfg.seq) || cfg.seq < 0 || !Number.isSafeInteger(cfg.blank) || cfg.blank < 0)) return 'interruttore delle pedane';
+  if (cfg?.open !== undefined && (!Array.isArray(cfg.open) || cfg.open.some(x => !x || typeof x.o !== 'string' || !exitOk(x.e) || !rowsOk(x.r)))) return 'uscite da confermare';
   if (state.pallets === undefined) return;
   if (!Array.isArray(state.pallets)) return 'pedane';
   const seen = new Set<string>();
@@ -224,8 +236,11 @@ export function checkPalletShape(state: PalletState): string | undefined {
     if (!p || typeof p.c !== 'string' || !PALLET_CODE.test(p.c) || seen.has(p.c)) return 'codice pedana';
     seen.add(p.c);
     if (!PALLET_STATUSES.includes(p.s)) return `stato della pedana ${p.c}`;
-    if (!Array.isArray(p.r) || p.r.some(row => !Array.isArray(row) || typeof row[0] !== 'string' || !Number.isSafeInteger(row[1]) || row[1] < 0)) return `righe della pedana ${p.c}`;
-    if (p.e !== undefined && (!Number.isSafeInteger(p.e) || p.e < 1)) return `uscita della pedana ${p.c}`;
+    if (!rowsOk(p.r)) return `righe della pedana ${p.c}`;
+    if (p.e !== undefined && !exitOk(p.e)) return `uscita della pedana ${p.c}`;
+    if (p.q !== undefined && !exitOk(p.q)) return `uscita da confermare della pedana ${p.c}`;
+    if (p.st !== undefined && !exitOk(p.st)) return `uscita stornata della pedana ${p.c}`;
+    if (p.d !== undefined && (typeof p.d !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(p.d))) return `giorno della pedana ${p.c}`;
     if (p.t !== undefined && (typeof p.t !== 'string' || Number.isNaN(Date.parse(p.t)))) return `ora della pedana ${p.c}`;
   }
 }

@@ -62,11 +62,16 @@ test('A1 riga 4: A 54 + B 24, uscita 24 → A resta (54 > 24), parte B', () => {
   assert.equal(get(s, A).s, 'k'); assert.equal(get(s, B).s, 'x');
 });
 
-test('A1 riga 5: A 54 + B 24, uscita 60 → A parte, B resta con 18 e «6 cartoni partiti da B: conta»', () => {
+// Secondo giro del reparto (gruppo s1, caso 9 di gruppo-s1.md): con l'uscita 60 sono possibili due combinazioni diverse
+// (A da sola, B da sola): il gestionale non indovina più «dalla più piena». A e B restano in uscita «da confermare» (q = 1),
+// i 60 cartoni restano nell'uscita (palletCfg.open), nessun «conta» automatico. Il seguito è in tests/rev89b-s1-casi.test.ts.
+test('A1 riga 5: A 54 + B 24, uscita 60 → nessuna parte a caso: A e B «da confermare», 60 cartoni nell’uscita', () => {
   const s = base([k(A, [[L1, 54]]), k(B, [[L1, 24]])]);
   const notes: string[] = []; palletsDispatched(s, O, DAY, [{ lotId: L1, quantity: 60 }], 1, notes);
-  assert.equal(get(s, A).s, 'x'); assert.equal(get(s, B).s, 'k'); assert.deepEqual(get(s, B).r, [[L1, 18]]);
-  assert.ok(notes.some(t => /6 cartoni partiti da …0002: conta/.test(t)), String(notes));
+  assert.equal(get(s, A).s, 'k'); assert.equal(get(s, A).q, 1); assert.equal(get(s, B).s, 'k'); assert.equal(get(s, B).q, 1);
+  assert.deepEqual(get(s, B).r, [[L1, 24]]);
+  assert.deepEqual(s.palletCfg?.open, [{ o: O, e: 1, r: [[L1, 60]] }]);
+  assert.ok(!notes.some(t => /: conta/.test(t)), String(notes));
 });
 
 test('A1 riga 6: mista L1 30 + L2 24, uscita con tutti e due → parte', () => {

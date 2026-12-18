@@ -140,6 +140,16 @@ export const PEDANE = {
   lotPartMoved: (lot: string, codes: string) => `Il lotto ${lot} è su pedane (${codes}) e si è spostato solo in parte: conta le pedane`,
   partBlocked: (n: number) => `${n} ${n === 1 ? 'cartone' : 'cartoni'} di questo lotto ${n === 1 ? 'è bloccato' : 'sono bloccati'}: chiedi all’ufficio quali separare`,
   partBlockedLot: (n: number, lot: string) => `${n} ${n === 1 ? 'cartone bloccato' : 'cartoni bloccati'} del lotto ${lot}: chiedi all’ufficio quali separare`,
+  // Revisione PR #89, secondo giro (gruppo s1, 18/12/2026). A1: uscita che più combinazioni di pedane coprono; recupero.
+  whichGone: (n: number, lot: string, exit: number, codes: string) => `${n} ${n === 1 ? 'cartone' : 'cartoni'} del lotto ${lot} partiti con l’uscita ${exit} da ${codes}: quali sono partite?`,
+  whichGoneRemedy: 'In cella leggi quelle rimaste e poi il posto: tornano in cella',
+  goneHere: (code: string, exit?: number) => `${shortCode(code)} risulta partita${exit !== undefined ? ` con l’uscita ${exit}` : ''}. Se è qui leggi il posto: torna in cella`,
+  maybeGone: (exit: number) => `Da confermare: è partita con l’uscita ${exit}? Se è qui leggi il posto`,
+  backHere: (code: string) => `${shortCode(code)} era segnata partita ed è in cella`,
+  // D1: merce tornata da «Non parte più».
+  stornoFermo: (exit: number) => `Merce non partita con l’uscita ${exit}, bloccata: portala al posto BLOCCATI`,
+  archivedBack: (day: string, n: number) => `Le pedane partite il ${day} sono già in archivio: i ${n} ${n === 1 ? 'cartone tornato è senza pedana' : 'cartoni tornati sono senza pedana'}. Stampa un foglio PEDANA NUOVA e mettili al posto BLOCCATI`,
+  paperNoSwap: (code: string) => `${shortCode(code)} era segnata partita a carta: se è in cella leggila e poi il posto`,
   notInOrder: 'Articolo non dell’ordine',
   expiryTooClose: 'Scadenza troppo vicina per il cliente',
   noneInCell: 'Nessuna pedana giusta in cella: chiama l’ufficio',
