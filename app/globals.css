@@ -2793,3 +2793,14 @@ body:has(.loads-draftbar) .toast { bottom: 120px; }
 .listino-tofix-flag { white-space: normal; line-height: 1.4; }
 /* Correzione giro 1: «Metti tutti in questo giorno» sopra l'elenco degli ordini senza giorno. */
 .loads-extra-all { padding: 0 16px 10px; }
+
+/* Campo «scrivi e scegli» per articoli e lotti (components/item-combo.tsx, richiesta di Teo del 15/12/2026). */
+.item-combo > label { color: #000; font-size: 14px; }
+.item-combo .combo input { padding-right: 76px; }
+.item-combo .combo-clear, .item-combo .combo-toggle { position: absolute; top: 0; display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 44px; padding: 0; border: 0; background: transparent; color: #000; cursor: pointer; }
+.item-combo .combo-toggle { right: 2px; }
+.item-combo .combo-clear { right: 38px; }
+.item-combo-list { z-index: 20; }
+.item-opt { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; min-width: 0; }
+.item-opt-code { flex: none; padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--paper-2); color: #000; font-variant-numeric: tabular-nums; letter-spacing: 0.02em; }
+@media (pointer: coarse) { .item-combo .combo-clear, .item-combo .combo-toggle { width: 44px; } .item-combo .combo-clear { right: 46px; } .item-combo .combo input { padding-right: 96px; } }

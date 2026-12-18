@@ -154,7 +154,8 @@ log('Esc chiude la finestra');
 await page.setViewportSize({ width: 390, height: 844 });
 await openRecall();
 await dialog().getByRole('textbox', { name: 'Lotto', exact: true }).fill('261204');
-await dialog().getByRole('combobox', { name: 'Articolo' }).selectOption(p1.id);
+await dialog().getByRole('combobox', { name: 'Articolo' }).fill(p1.code); // campo che si scrive (15/12/2026)
+await dialog().getByRole('combobox', { name: 'Articolo' }).press('Enter');
 await dialog().getByRole('button', { name: 'Cerca' }).click();
 await dialog().getByText('RICHIAMO DEL LOTTO L 261204').waitFor();
 await page.screenshot({ path: `${out}/richiamo-390.png` });

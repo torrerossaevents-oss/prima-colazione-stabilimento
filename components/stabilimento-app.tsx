@@ -39,6 +39,7 @@ import { blockReadyLimit, confirmUndoPlan, confirmUndoText, blockReadyOrders, bl
 import { newOrderNeed, orderPalletsInfo } from '../lib/pallet-config';
 import { OrderPallets, OrderPalletsDialog, orderPalletsBlock } from './order-pallets';
 import { TsDialog } from './ts-dialog';
+import { foldSearchText } from '../lib/item-search';
 import { eveningCheck, EVENING_LISTS } from '../lib/ts-flow';
 import CalendarPanel, { type CalendarPick } from './calendar-panel';
 import { calendarNote } from '../lib/calendar';
@@ -884,13 +885,14 @@ export default function StabilimentoApp() {
     const loadArea = productionArea(state);
     const loadNote = state.settings?.autoLoad === false ? 'Carico automatico disattivato: dopo la chiusura registra l’entrata a mano.' : !loadArea ? 'Area di carico non impostata: la chiusura non carica il magazzino finché l’amministrazione non la sceglie in Configurazione → Produzione ed etichette.' : `Alla chiusura i cartoni buoni (letti − scarti) vengono caricati in magazzino, nel lotto della lavorazione, in ${loadArea}.`;
     const matchedOther = !matched && code.trim() ? state.products.find(p => p.code === code.trim().toUpperCase() || (!!p.ean && p.ean === code.trim())) : undefined;
-    const words = search.trim().toLocaleLowerCase('it').split(/\s+/).filter(Boolean);
+    // Ricerca in «Giacenze e lotti»: come il campo che si scrive (lib/item-search.ts), maiuscole, accenti e punteggiatura non contano; c'è anche l'EAN.
+    const words = foldSearchText(search).split(' ').filter(Boolean);
     const lotState = (l: State['lots'][number]) => { const expired = Boolean(l.expiry && l.expiry < today); return { expired, soon: !expired && Boolean(l.expiry && l.expiry <= addDays(today, 7)), blocked: l.blocked > 0, available: index.lot(l.id).available > 0 }; };
     const stockedLots = state.lots.filter(l => l.quantity > 0 || l.blocked > 0);
     const lotCounts = { all: stockedLots.length, expired: stockedLots.filter(l => lotState(l).expired).length, soon: stockedLots.filter(l => lotState(l).soon).length, blocked: stockedLots.filter(l => lotState(l).blocked).length, available: stockedLots.filter(l => lotState(l).available).length };
     const areas = [...new Set(state.lots.map(l => l.area))];
     // First to expire first (FEFO); lots without expiry last.
-    const filteredLots = state.lots.filter(l => { if (lotFilter !== 'all' && !lotState(l)[lotFilter]) return false; if (areaFilter && l.area !== areaFilter) return false; const hay = (product(l.productId)?.name + ' ' + product(l.productId)?.code + ' ' + l.code + ' ' + l.area).toLocaleLowerCase('it'); return words.every(w => hay.includes(w)); }).sort((a, b) => (a.expiry || '9999-99-99').localeCompare(b.expiry || '9999-99-99') || a.code.localeCompare(b.code));
+    const filteredLots = state.lots.filter(l => { if (lotFilter !== 'all' && !lotState(l)[lotFilter]) return false; if (areaFilter && l.area !== areaFilter) return false; const p = product(l.productId); const hay = foldSearchText(`${p?.name ?? ''} ${p?.code ?? ''} ${p?.ean ?? ''} ${l.code} ${l.area}`); return words.every(w => hay.includes(w)); }).sort((a, b) => (a.expiry || '9999-99-99').localeCompare(b.expiry || '9999-99-99') || a.code.localeCompare(b.code));
     // Per prodotto: i numeri dell'articolo cambiano solo con l'area (filtro e ricerca scelgono cosa elencare).
     const areaLots = areaFilter ? state.lots.filter(l => l.area === areaFilter) : state.lots;
     /**

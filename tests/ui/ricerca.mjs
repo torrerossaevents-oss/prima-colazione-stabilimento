@@ -79,6 +79,8 @@ const requests = []; page.on('request', r => requests.push({ method: r.method(),
 const dialog = () => page.getByRole('dialog', { name: 'Richiamo di un lotto' });
 const lotBox = () => dialog().getByRole('textbox', { name: 'Lotto', exact: true });
 const productBox = () => dialog().getByRole('combobox', { name: 'Articolo' });
+/** Articolo scritto e scelto con Invio (dal 15/12/2026 il campo si scrive: components/item-combo.tsx). '' = nessun articolo. */
+async function pickProduct(code) { await productBox().fill(code); if (code) await productBox().press('Enter'); else await productBox().press('Escape'); }
 const result = () => dialog().locator('.recall-result');
 async function search() {
   const before = requests.length;
@@ -137,7 +139,7 @@ log('stampa: pedana, «da correggere in TeamSystem», giorno di produzione; ness
 
 // 2. Articolo + lotto: ordine diviso, un camion.
 await lotBox().fill('261206');
-await productBox().selectOption({ label: '00124 · Treccia PROVA' });
+await pickProduct('00124');
 await dialog().getByText('Cerchi il lotto 261206 dell’articolo 00124 · Treccia PROVA', { exact: false }).waitFor();
 gets = await search();
 assert.equal(gets.length, 1); assert.match(gets[0].url, new RegExp(`lot=261206&productId=${p2.id}$`));
@@ -148,7 +150,7 @@ log('articolo + lotto: 261206 → DDT 821, uscita 2, Furgone PROVA 1, pedane P1 
 
 // 3. Solo articolo (codice), con periodo; poi con il cliente.
 await lotBox().fill('');
-await productBox().selectOption({ label: '00123 · Cornetto PROVA' });
+await pickProduct('00123');
 await dialog().getByRole('group', { name: 'Periodo e cliente' }).waitFor();
 assert.equal(await dialog().getByText('Richiamo vero', { exact: true }).count(), 0, 'senza lotto il «Tipo» del richiamo non serve');
 await dialog().getByText('Cerchi le uscite di 00123 · Cornetto PROVA nel periodo', { exact: false }).waitFor();
@@ -172,14 +174,14 @@ assert.deepEqual([...new Set((await result().locator('table').first().locator('t
 log('filtro del cliente: solo Bar PROVA');
 
 // Errori: niente da cercare; periodo rovesciato.
-await productBox().selectOption({ value: '' });
+await pickProduct('');
 await dialog().getByRole('button', { name: 'Cerca' }).click();
 await dialog().getByRole('alert').getByText('Scrivi il lotto oppure scegli l’articolo, per esempio 261204 o 00123.').waitFor();
 log('senza lotto né articolo: messaggio che dice cosa fare');
 
 // 390 × 844: nessuno scorrimento orizzontale della pagina, nelle tre ricerche.
 await page.setViewportSize({ width: 390, height: 844 });
-await productBox().selectOption({ label: '00123 · Cornetto PROVA' });
+await pickProduct('00123');
 await search();
 const wide = await page.evaluate(() => document.documentElement.scrollWidth);
 assert.ok(wide <= 390, `pagina larga ${wide} px a 390`);
