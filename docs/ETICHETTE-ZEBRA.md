@@ -356,7 +356,7 @@ Arrivate dopo la prima versione di questo documento. Cambiano alcune parti del p
 2. **Continua il lotto di ieri.**
    - «Ieri» è l'ultimo giorno in cui quel prodotto è stato fatto, al massimo 7 giorni prima (va bene il venerdì visto dal lunedì).
    - Si continua con la sua scadenza.
-   - Nello stesso giorno, per lo stesso prodotto, un solo lotto.
+   - Nello stesso giorno, per lo stesso prodotto, un solo lotto proposto; dal 18/12/2026 chi avvia può scriverne un altro a mano (da confermare da Teo, `tests/lotto-a-mano.test.ts`).
 3. **Ponte:** può ricevere i dati dell'etichetta e dire se la stampante risponde, senza poter avviare o cambiare lavorazioni.
 4. **Unione e pubblicazione:** per questo lavoro sulle etichette la sessione cloud unisce e pubblica dopo la propria revisione, senza chiedere ogni volta. La stampa automatica resta spenta fino alla prova finale, che Teo fa con la sessione del PC del reparto.
 5. **Altre domande del documento:** le decidono la sessione cloud e quella del PC del reparto.
