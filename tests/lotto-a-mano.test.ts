@@ -8,7 +8,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { activeSession, addDays, applyAction, initialState, lotHeldText, MANUAL_LOT_MAX_DAYS, MANUAL_LOT_OVER_TODAY, MANUAL_LOT_WARN_DAYS, manualLotCheck, manualLotStartText, officeStartLot, previousLotFor, productionExpiry, productionLot, proposedLot, type Action, type Context, type LabelTemplate, type State } from '../lib/domain.ts';
+import { activeSession, addDays, applyAction, initialState, lotHeldText, MANUAL_LOT_MAX_DAYS, MANUAL_LOT_OVER_TODAY, MANUAL_LOT_WARN_DAYS, manualLotCheck, manualLotStartText, officeLotProblem, continuableLot, officeStartLot, previousLotFor, productionExpiry, productionLot, proposedLot, type Action, type Context, type LabelTemplate, type State } from '../lib/domain.ts';
 // Il ponte si legge soltanto: la stessa funzione che compone l'etichetta sul PC del reparto.
 import { composeLabel } from '../bridge/core/zpl.mjs';
 
@@ -297,4 +297,57 @@ test('proprietà: 400 avvii casuali con seme fisso', () => {
     assert.deepEqual([loaded?.code, loaded?.expiry], [run.lotCode, run.expiry], `caso ${i}: carico nel lotto della lavorazione`);
   }
   assert.ok(accepted > 150 && refused > 50, `casi misti: ${accepted} accettati, ${refused} rifiutati`);
+});
+
+// Ritocchi dopo la revisione del PC del reparto (18/12/2026), tabella dei casi in Squadra/lavori/linea-lotto-ritocchi.
+const LAB: Context = { role: 'laboratorio' };
+const OFFICE: Context = { role: 'amministrazione' };
+const refused = (fn: () => unknown, re: RegExp) => assert.throws(fn, (e: Error) => re.test(e.message));
+
+test('R1 casi 1-8, 15: dalla Linea la scadenza scritta vale solo se è quella calcolata o quella del lotto esistente', () => {
+  const s0 = base();
+  assert.equal(activeSession(start(s0, TODAY, { lotCode: '261215' }, 8, LAB))!.expiry, '2027-12-15', 'caso 1');
+  assert.equal(activeSession(start(s0, TODAY, { lotCode: '261215', expiry: '2027-12-15' }, 8, LAB))!.expiry, '2027-12-15', 'caso 2');
+  refused(() => start(s0, TODAY, { lotCode: '261215', expiry: '2028-06-30' }, 8, LAB), /Dalla Linea la scadenza del lotto 261215 è il 15\/12\/2027/);
+  const today = close(start(s0), TODAY, 9);
+  refused(() => start(today, TODAY, { lotCode: '261215', expiry: '2028-06-30' }, 10, LAB), /Dalla Linea la scadenza del lotto 261215 è il 15\/12\/2027/);
+  // lotto già esistente (chiuso il 15/12 con scadenza scritta dall'ufficio)
+  const old = close(start(s0, '2026-12-15', { expiry: '2027-10-01' }, 8, OFFICE), '2026-12-15');
+  assert.equal(activeSession(start(old, TODAY, { lotCode: '261215', expiry: '2027-10-01' }, 8, LAB))!.expiry, '2027-10-01', 'caso 5');
+  refused(() => start(old, TODAY, { lotCode: '261215', expiry: '2027-12-15' }, 8, LAB), /2027-10-01|01\/10\/2027/);
+  assert.equal(activeSession(start(s0, TODAY, { expiry: '2027-12-18' }, 8, LAB))!.expiry, '2027-12-18', 'caso 8');
+  refused(() => start(s0, TODAY, { lotCode: '261219', expiry: '2027-12-19' }, 8, LAB), /data futura/);
+});
+
+test('R1 casi 9-14: l’ufficio tiene la «Scadenza diversa», ma non sopra il lotto di oggi', () => {
+  const s0 = base();
+  assert.equal(activeSession(start(s0, TODAY, { lotCode: '261215', expiry: '2028-06-30' }, 8, OFFICE))!.expiry, '2028-06-30', 'caso 9');
+  assert.equal(activeSession(start(s0, TODAY, { lotCode: '261215', expiry: '2028-06-30' }))!.expiry, '2028-06-30', 'caso 14: senza ruolo come l’ufficio');
+  const today = close(start(s0), TODAY, 9);
+  refused(() => start(today, TODAY, { lotCode: '261215', expiry: '2028-06-30' }, 10, OFFICE), /Oggi C1 ha già il lotto 261218.*scadenza diversa non vale/);
+  assert.equal(activeSession(start(today, TODAY, { lotCode: '261215', expiry: '2027-12-15' }, 10, OFFICE))!.expiry, '2027-12-15', 'caso 10 con la scadenza calcolata');
+  assert.equal(activeSession(start(today, TODAY, { lotCode: '261215' }, 10, OFFICE))!.expiry, '2027-12-15', 'caso 11');
+  const old = close(start(s0, '2026-12-15', { expiry: '2027-10-01' }, 8, OFFICE), '2026-12-15');
+  refused(() => start(old, TODAY, { lotCode: '261215', expiry: '2027-11-01' }, 8, OFFICE), /esiste già con scadenza 2027-10-01/);
+  refused(() => start(s0, TODAY, { lotCode: '261215', expiry: '2026-12-01' }, 8, OFFICE), /non può essere passata/);
+  // stesso lotto di oggi con un'altra scadenza: il messaggio di prima
+  refused(() => start(today, TODAY, { lotCode: '261218', expiry: '2028-01-01' }, 10, OFFICE), /senza scriverne un altro si usa questo/);
+});
+
+test('R6: problema del «Lotto diverso» nella finestra dell’ufficio, prima di Salva', () => {
+  const s0 = base(); const id = pid(s0);
+  assert.equal(officeLotProblem(s0, id, '', TODAY), undefined);
+  assert.equal(officeLotProblem(s0, id, '2612', TODAY), undefined, 'mentre si scrive non si disturba');
+  assert.equal(officeLotProblem(s0, id, '261218', TODAY), undefined, 'il lotto di oggi');
+  assert.equal(officeLotProblem(s0, id, '261215', TODAY), undefined);
+  assert.match(officeLotProblem(s0, id, '261219', TODAY)!, /data futura/);
+  assert.match(officeLotProblem(s0, id, '2612AB', TODAY)!, /AAMMGG/);
+  assert.match(officeLotProblem(s0, id, '1234567', TODAY)!, /AAMMGG/);
+  let held = close(start(s0, '2026-12-15'), '2026-12-15');
+  held = act(held, { type: 'lot.block', lotId: held.lots.find(l => l.code === '261215')!.id, blocked: 1 }, at(TODAY));
+  assert.match(officeLotProblem(held, id, '261215', TODAY)!, /FERMO/);
+  // «Continua» di un lotto FERMO: la finestra non lo propone (continuableLot) e il server lo rifiuta.
+  assert.equal(continuableLot(held, id, TODAY), undefined);
+  assert.equal(continuableLot(close(start(s0, '2026-12-15'), '2026-12-15'), id, TODAY)?.lotCode, '261215');
+  assert.throws(() => start(held, TODAY, { continueLot: true }), /FERMO/);
 });

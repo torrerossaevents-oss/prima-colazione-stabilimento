@@ -7,6 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ownerOf, resetAccessKeyCache, verifyAccessJwt } from '../lib/server/auth.ts';
 import { loadRoute, setEnv, sqliteDb } from './helpers/d1.ts';
+import { addDays, productionExpiry, productionLot, todayRome } from '../lib/domain.ts';
 
 const team = 'prova-team.cloudflareaccess.com';
 const aud = 'aud-tag-di-prova-0123456789abcdef';
@@ -124,8 +125,13 @@ test('profiles: laboratorio records floor operations only; amministrazione every
     const product = { type: 'product.add', product: { code: 'A1', name: 'Articolo fittizio', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } };
     assert.equal(await post('laboratorio@esempio.it', product), 403, 'catalog is amministrazione only');
     assert.equal(await post('ufficio@esempio.it', product), 200);
-    assert.equal(await post('laboratorio@esempio.it', { type: 'production.start', ident: 'P1', code: 'A1', operator: 'Operatore prova', expiry: '2099-12-31' }), 200, 'production is allowed to laboratorio');
-    const sid = ((await (await workspace.GET(new Request(origin + '/api/workspace', { headers: await as('laboratorio@esempio.it') }))).json()) as { state: { sessions: { id: string }[] } }).state.sessions[0].id;
+    // Lotto scritto a mano dalla Linea con una data relativa a oggi (3 giorni fa), mai una data fissa che invecchia.
+    const lotDay = addDays(todayRome(), -3); const lotCode = productionLot(lotDay);
+    assert.equal(await post('laboratorio@esempio.it', { type: 'production.start', ident: 'P1', code: 'A1', operator: 'Operatore prova', lotCode, expiry: '2099-12-31' }), 422, 'dalla Linea una scadenza diversa da quella calcolata è rifiutata');
+    assert.equal(await post('laboratorio@esempio.it', { type: 'production.start', ident: 'P1', code: 'A1', operator: 'Operatore prova', lotCode, expiry: productionExpiry(lotDay, 12) }), 200, 'production is allowed to laboratorio');
+    const started = ((await (await workspace.GET(new Request(origin + '/api/workspace', { headers: await as('laboratorio@esempio.it') }))).json()) as { state: { sessions: { id: string; lotCode: string; expiry: string; manualLot?: { proposed: string } }[] } }).state.sessions[0];
+    assert.deepEqual([started.lotCode, started.expiry, started.manualLot?.proposed], [lotCode, productionExpiry(lotDay, 12), productionLot(todayRome())]);
+    const sid = started.id;
     assert.equal(await post('laboratorio@esempio.it', { type: 'production.ident', sessionId: sid, ident: '72' }), 200, 'il laboratorio cambia l’IDENT. durante la lavorazione');
     assert.equal(await post('laboratorio@esempio.it', { type: 'production.ident', sessionId: sid, ident: '^JUS' }), 422, 'IDENT. con un comando ZPL rifiutato dal server');
     assert.equal(await post('sconosciuto@esempio.it', { type: 'production.count', sessionId: 'x', cartons: 1 }), 401);
