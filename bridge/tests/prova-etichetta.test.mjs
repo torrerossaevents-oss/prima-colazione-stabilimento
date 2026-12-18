@@ -151,11 +151,3 @@ test('1.4.6: STATO-PONTE in modalità spenta non dice «nessuna»; righe sulle l
   assert.match(run({ gestionale: { raggiungibile: false, lavorazioneAttiva: null } }), /non lette \(gestionale non raggiungibile\): PROVA-ETICHETTA non parte\./);
   assert.match(run({ gestionale: { raggiungibile: true } }), /non lette \(mai lette o token di un’altra linea: vedere ponte\.log\): PROVA-ETICHETTA non parte\./);
 });
-
-test('C1: STATO-PONTE, tentativi finiti («NON RIPROVA:»): non partita, non stampata, mai «il ponte la riprova»', async t => {
-  const run = await statoPonte(t);
-  const finita = { id: 'S2:1', at: '2026-11-29T08:00:00.000Z', result: 'errore', message: 'NON RIPROVA: non partita dopo 3 tentativi, non stampata. Ultimo errore: RIFIUTATA: Nella coda ci sono 1 lavori in attesa.', lotText: '261129', ident: 'PROVA12' };
-  const out = run({ gestionale: { raggiungibile: true, lavorazioneAttiva: { id: 'S2' } }, etichettatrice: { modalita: 'automatica', stato: 'errore', ultima: finita } });
-  assert.match(out, /\(ora UTC\), non partita, non stampata: il ponte non la riprova \(stamparla da ZebraDesigner\), IDENT\. PROVA12/);
-  assert.doesNotMatch(out, /NON ANCORA PARTITA/);
-});

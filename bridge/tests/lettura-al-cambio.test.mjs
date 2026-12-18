@@ -6,11 +6,11 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createSimulation } from '../core/sim-harness.mjs';
-import { LABEL_ATTEMPTS } from '../core/printer.mjs';
 
 const SYNC_MS = 10_000;
 const HEARTBEAT_MS = 2_000;
@@ -194,36 +194,45 @@ test('heartbeat più radi di syncMs: la stateKey invecchia e si rilegge ogni syn
   assert.ok(gets().length >= 2);
 });
 
-test('invio di etichetta non riuscito prima della stampa: si rilegge ogni syncMs finché non è fatto (tentativi finiti), poi di nuovo solo al cambio', async t => {
+test('invio di etichetta non riuscito prima della stampa: si rilegge ogni syncMs finché non è fatto (nessun limite di tentativi), poi di nuovo solo al cambio', async t => {
   const dataDir = mkdtempSync(join(tmpdir(), 'ponte-lettura-cambio-etichetta-'));
-  const templatesDir = mkdtempSync(join(tmpdir(), 'ponte-modelli-vuoti-')); // nessun modello: errore certo prima dell'invio
-  const labelSender = async () => ({ ok: true, message: 'PRONTA' });
+  const templatesDir = mkdtempSync(join(tmpdir(), 'ponte-modelli-vuoti-')); // modello ancora assente: errore certo prima dell'invio
+  const sends = [];
+  const labelSender = async ({ action }) => { if (action === 'Invia') sends.push(action); return { ok: true, message: action === 'Stato' ? 'PRONTA' : 'INVIATA 900 byte, uscita dalla coda in 1 s' }; };
   const sim = await createSimulation({ dataDir, heartbeatGate: 'nuovo', labelSender,
     patch: c => ({ ...c, intervals: { ...c.intervals, syncMs: SYNC_MS, heartbeatMs: HEARTBEAT_MS }, printer: { mode: 'automatica', templatesDir, queue: 'TERMICO PROVA' } }) });
   sim.start();
   t.after(async () => { await sim.close(); rmSync(dataDir, { recursive: true, force: true }); rmSync(templatesDir, { recursive: true, force: true }); });
   await run(sim, 6_000);
+  // Modello PROVA inventato, come in printer.test.mjs.
+  const template = '^XA\r\n^MMT\r\n^PW1181\r\n^LL945\r\n^LS0\r\n^FT1100,900^A0I,60,60^FH\\^CI28^FDCORNETTO PROVA^FS^CI27\r\n^SLS,5^SO2,0,0,1,0,0,0\r\n^FT1023,180^A0I,48,48^FC%,{,#^FH\\^CI28^FD{d/{m/{Y^FS^CI27\r\n^FT1023,111^A0I,48,48^FH\\^CI28^FD260414^FS^CI27\r\n^FT1180,54^A0I,48,48^FH\\^CI28^FDIDENT.^FS^CI27\r\n^FT1056,54^A0I,48,48^FH\\^CI28^FD63/1^FS^CI27\r\n^PQ1,0,1,Y^XZ\r\n';
+  const sha = createHash('sha256').update(Buffer.from(template, 'utf8')).digest('hex');
   const job = { id: 'PROVA:1', kind: 'avvio', at: new Date().toISOString(), notAfter: new Date(Date.now() + 600_000).toISOString(), ident: '1/1' };
   sim.gestionale.openSession({ id: 'ET', productCode: 'SIM-ET', lotCode: '261113', startedAt: new Date(sim.clock.t).toISOString(),
-    label: { templateId: 'prova', status: 'ok', zplFile: 'PROVA__MANCANTE.zpl', zplSha256: '0'.repeat(64), lotText: '261113', expiryText: '13/11/2027', ident: '1/1', auto: true, job } });
+    label: { templateId: 'prova', status: 'ok', zplFile: 'PROVA__MANCANTE.zpl', zplSha256: sha, lotText: '261113', expiryText: '13/11/2027', ident: '1/1', auto: true, job } });
   await run(sim, 3_000);
+  assert.equal(sim.service.store.getState('labelJobAttempts') ?? null, null);
   assert.equal(sim.service.store.openSession()?.id, 'ET');
   const printer = sim.service.printer;
   assert.equal(printer.done.has(job.id), false, 'invio non fatto: si riprova');
-  // Finché l'invio vale e non è fatto, una lettura ogni syncMs (ogni lettura riprova l'invio), fino all'ultimo tentativo.
+  // Finché l'invio vale e non è fatto, una lettura ogni syncMs (ogni lettura riprova l'invio), anche oltre 3 tentativi.
   const from = sim.clock.t;
+  await run(sim, 5 * SYNC_MS + 1_000);
+  assert.equal(printer.done.has(job.id), false, 'dopo cinque letture si riprova ancora');
+  const during = sim.gestionale.gets.filter(at => at > from);
+  assert.equal(during.length, 5, `una lettura ogni syncMs (${during.length})`);
+  const lastBefore = sim.gestionale.gets.filter(at => at <= from).at(-1); // la lettura che ha offerto il primo tentativo
+  for (const gap of gaps([lastBefore, ...during])) assert.ok(gap >= SYNC_MS && gap <= SYNC_MS + 250, `lettura dopo ${gap} ms`);
+  // Il modello arriva sul PC: alla lettura seguente l'etichetta parte e l'invio è fatto.
+  writeFileSync(join(templatesDir, 'PROVA__MANCANTE.zpl'), template, 'utf8');
   let doneAt = null;
-  for (let i = 0; i < 4 * (LABEL_ATTEMPTS + 1) * SYNC_MS / 1000 && doneAt === null; i++) {
+  for (let i = 0; i < 4 * SYNC_MS / 250 && doneAt === null; i++) {
     await sim.cycle(1, 250);
     await printer.idle;
     if (printer.done.has(job.id)) doneAt = sim.clock.t;
   }
-  assert.ok(doneAt !== null, 'invio fatto dopo i tentativi');
-  assert.match(printer.status().lastJob.message, new RegExp(`^NON RIPROVA: non partita dopo ${LABEL_ATTEMPTS} tentativi`));
-  const during = sim.gestionale.gets.filter(at => at > from && at <= doneAt);
-  assert.equal(during.length, LABEL_ATTEMPTS - 1, `una lettura per ogni tentativo dopo il primo (${during.length})`);
-  const lastBefore = sim.gestionale.gets.filter(at => at <= from).at(-1); // la lettura che ha offerto il primo tentativo
-  for (const gap of gaps([lastBefore, ...during])) assert.ok(gap >= SYNC_MS && gap <= SYNC_MS + 250, `lettura dopo ${gap} ms`);
+  assert.ok(doneAt !== null, `invio fatto (${printer.status().lastJob?.message})`);
+  assert.deepEqual([sends.length, printer.status().lastJob.result], [1, 'inviata']);
   // Invio fatto: la stateKey è stabile, quindi nessuna lettura per 40 s (meno dei 60 s della lettura comunque dovuta).
   const after = sim.gestionale.gets.length;
   await run(sim, 40_000);

@@ -13,6 +13,10 @@
  * - Richiesta trovata in sospeso alla prima lettura dopo l'avvio (CHIUDI premuto a ponte spento):
  *   chiude solo la lavorazione già seguita nell'archivio prima dello spegnimento; una lavorazione
  *   iniziata a seguire in questo avvio non viene chiusa (decisione di Teo del 27/11/2026).
+ * - CHIUDI letto durante una lettura del gestionale partita senza lavorazione seguita (R3, come il ponte 1.4.6): si valuta
+ *   quando la lettura è finita, quindi sulla lavorazione nuova che la risposta porta, con i cartoni dell'attesa. Se la
+ *   risposta porta una lavorazione che non si può ancora seguire («attendo prima di seguirla»), aspetta anche la lettura
+ *   seguente, che parte col LOGO! di nuovo raggiungibile.
  * Il conteggio non sostituisce arresti o dispositivi di sicurezza della macchina.
  */
 import { mkdirSync, writeFileSync, renameSync, readFileSync, rmSync } from 'node:fs';
@@ -28,6 +32,9 @@ export const BRIDGE_VERSION = '1.4.9';
 
 /** Distanza minima fra due heartbeat se il gestionale non dichiara heartbeatGapMs (gestionale prima di A2: ne salva uno ogni 5 s). */
 export const HEARTBEAT_FLOOR_OLD_MS = 6_000;
+
+/** Margine aggiunto alla distanza minima dichiarata dal gestionale (heartbeatGapMs.changed). */
+export const HEARTBEAT_GAP_MARGIN_MS = 100;
 
 /** Lettura al cambio (C2): con la stateKey del gestionale la lavorazione attiva si rilegge comunque almeno ogni 60 s. */
 export const SYNC_MAX_MS = 60_000;
@@ -102,8 +109,17 @@ export class BridgeService {
     this.inFlight = { sync: null, heartbeat: null, flush: null };
     this.plcBusy = false;
     this.syncResult = null;   // esito della lettura arrivato durante una lettura del PLC: applicato nel ciclo
+    // Baseline alla partenza della lettura (A1): cresce a ogni lettura del contatore che non è un passo pulito in avanti
+    // (salto scartato, contatore diminuito o azzerato, conteggio sospeso). Vedi #counterStepClean e #applySync.
+    this.counterEpoch = 0;
     this.firstSyncDone = false;
-    this.closeAtStart = undefined;   // contatore CHIUDI della prima lettura valida del LOGO!, finché la prima lettura del gestionale è in corso
+    // Contatore CHIUDI della prima lettura valida del LOGO! di questo avvio, finché #handleClose non ha ancora guardato il pulsante
+    // (prima lettura del gestionale in corso, oppure una lettura partita senza lavorazione seguita: vedi cycle()).
+    this.closeAtStart = undefined;
+    // R3 (come il ponte 1.4.6): la lettura in corso è partita senza lavorazione seguita? Finché non finisce CHIUDI non si valuta.
+    this.syncUnfollowed = false;
+    this.followDeferred = false;   // ultima risposta: lavorazione attiva non ancora seguita, «attendo prima di seguirla» (R3)
+    this.closeHeldLogged = null;   // ultima richiesta rimandata già scritta nel registro (una riga per pressione)
     this.disposed = false;
     this.conditions = { plc: null, internet: null };
     // Lavorazione attiva sul gestionale all'ultima lettura riuscita (anche se il ponte non la segue ancora, per esempio con il
@@ -225,21 +241,70 @@ export class BridgeService {
   #startSync(now) {
     if (this.inFlight.sync || !this.#syncDue(now)) return;
     this.lastSyncAt = now;
+    this.syncUnfollowed = !this.store.openSession();
     // stateKey nota adesso: la lettura vede l'archivio almeno a questo punto. Un cambio arrivato durante la lettura fa rileggere.
     const key = this.stateKey;
+    const start = this.#baselineAtStart();
     this.inFlight.sync = this.#background('lettura della lavorazione attiva', async () => {
       const result = await this.transmitter.getActiveSession();
       if (this.disposed) return;
-      if (result.ok && result.heartbeatGapMs !== null) this.heartbeatGapMs = result.heartbeatGapMs;
-      // Durante una lettura del PLC l'esito aspetta il punto del ciclo in cui si applicava prima (dopo il contatore),
-      // così una lavorazione è seguita prima che le vengano attribuiti cartoni, come sempre.
-      if (this.plcBusy) this.syncResult = { result, key };
-      else this.#applySync(result, this.now(), key);
-    }, () => { this.inFlight.sync = null; this.firstSyncDone = true; }); // un esito sospeso si applica nel ciclo prima di CHIUDI
+      // Distanza minima dichiarata: una risposta riuscita che non la porta più la riporta a «non dichiarata» (6000 ms).
+      if (result.ok) this.heartbeatGapMs = result.heartbeatGapMs ?? null;
+      // Durante una lettura del PLC l'esito aspetta il punto del ciclo in cui si applicava prima (dopo il contatore).
+      if (this.plcBusy) this.syncResult = { result, key, start };
+      else this.#applySync(result, this.now(), key, start);
+    }, () => { this.inFlight.sync = null; this.firstSyncDone = true; }); // un esito sospeso si applica nel ciclo prima di CHIUDI;
+    // finita la lettura (riuscita o no) CHIUDI si valuta al ciclo seguente, o in questo se l'esito era sospeso (cycle()).
   }
 
-  #applySync(result, now, key) {
+  /**
+   * Baseline alla partenza della lettura (A1, come il ponte 1.4.6, che aspettava la lettura nel ciclo e prendeva la baseline
+   * dall'ultima lettura del PLC prima della richiesta). Si salva solo se adesso nessuna lavorazione è seguita, il PLC risponde
+   * e il contatore non è sospeso. #applySync la usa solo se nel frattempo il contatore ha fatto soltanto passi puliti in avanti
+   * (counterEpoch invariato) e non c'è stata nessuna chiusura né richiesta CHIUDI (#closeMarkQuiet); altrimenti usa il
+   * contatore attuale, come oggi.
+   */
+  #baselineAtStart() {
+    if (!this.counter || this.counter.suspended || this.conditions.plc !== true || this.store.openSession()) return null;
+    return { last: this.counter.last, close: this.closeRef?.value ?? this.lastReading?.closeRequest ?? null, epoch: this.counterEpoch };
+  }
+
+  /**
+   * Nessuna chiusura e nessuna richiesta CHIUDI gestita da #handleClose dalla partenza della lettura? Ogni ramo di
+   * #handleClose che fa qualcosa (chiusura, richiesta ignorata senza lavorazione, richiesta trovata all'avvio, contatore
+   * CHIUDI diminuito) scrive in closeRef un valore diverso da quello di prima; l'unico che può scrivere lo stesso valore è il
+   * primo riferimento di un archivio nuovo, che non è una chiusura. Una pressione letta ma non ancora gestita non conta qui:
+   * con una lettura partita senza lavorazione seguita cycle() non chiama #handleClose finché la lettura non finisce (R3),
+   * e nessuna lavorazione può essere seguita prima di questa risposta (una sola lettura alla volta, solo #applySync segue),
+   * quindi quella pressione si valuta dopo, sulla lavorazione nuova, come nel ponte 1.4.6. Lo stesso vale per la lettura che
+   * riparte dopo una risposta «attendo prima di seguirla» (followDeferred). Resta un caso: una pressione letta proprio nel
+   * ciclo che fa partire una lettura normale si valuta subito (ignorata, nessuna lavorazione seguita) e qui conta.
+   */
+  #closeMarkQuiet(start) {
+    return (this.closeRef?.value ?? start.close) === start.close;
+  }
+
+  /**
+   * Lettura del contatore appena elaborata da #processCounter: è un passo pulito in avanti? Sì solo se lo stato di prima
+   * esisteva e non era sospeso, quello nuovo non è sospeso e ha preso proprio il valore letto, e il passo è uno di quelli
+   * che observeCounter accetta: in avanti, oppure un superamento del limite (modulo) plausibile. Per un valore più basso si
+   * richiama observeCounter (funzione pura di counter.mjs, stessi argomenti di #processCounter): solo così si distingue il
+   * superamento del limite, che conta come nella 1.4.6, dal contatore diminuito o azzerato. Si riconoscono così da fuori,
+   * senza toccare #processCounter, il salto scartato (il valore letto non viene preso), il contatore diminuito o azzerato,
+   * la sospensione e il primo riferimento. Senza lavorazione seguita #processCounter crea a ogni lettura un oggetto nuovo,
+   * quindi l'identità di this.counter da sola non basta.
+   */
+  #counterStepClean(before, reading, now) {
+    if (!before || before.suspended || this.counter.suspended || this.counter.last !== reading.cumulative) return false;
+    if (reading.cumulative >= before.last) return true;
+    const seen = observeCounter(before, { value: reading.cumulative, at: Math.max(now, before.lastAt) },
+      { modulo: this.modulo, maxStepPerSecond: this.config.plc.counter.maxStepPerSecond });
+    return seen.accepted === true && seen.rollover === true;
+  }
+
+  #applySync(result, now, key, start = null) {
     this.firstSyncDone = true;
+    this.followDeferred = false;
     // Lettura non riuscita o non valida per questa linea: si ritenta ogni syncMs, come prima.
     this.syncFailed = true;
     if (!result.ok) {
@@ -271,17 +336,36 @@ export class BridgeService {
       this.log('ALLARME', `La lavorazione ${local.id} non è più attiva sul gestionale: conservata in locale come «non seguita» (${partialOf(this.counter, this.modulo)} cartoni da verificare), non più contata.`);
     }
     if (!remote || this.store.session(remote.id)) return; // già seguita o chiusa in attesa di conferma
-    if (!this.counter || this.conditions.plc !== true) {
+    // Baseline della partenza della lettura (A1): solo se nel frattempo nessuna chiusura o richiesta CHIUDI e nessuna lettura
+    // del contatore diversa da un passo pulito in avanti (counterEpoch identico). Con una lavorazione seguita alla partenza
+    // start è null.
+    const closeQuiet = start !== null && this.#closeMarkQuiet(start);
+    const startUsable = start !== null && Boolean(this.counter) && !this.counter.suspended && start.epoch === this.counterEpoch && closeQuiet;
+    // Con la baseline della partenza utilizzabile la lavorazione si segue anche se proprio in questo ciclo il LOGO! non ha
+    // risposto, come nella 1.4.6 (che guardava solo la lettura fatta prima della richiesta): #baselineAtStart l'ha salvata con
+    // il PLC raggiungibile, il contatore è assoluto e la lettura seguente passa da #processCounter con la lavorazione seguita,
+    // quindi un riavvio o un azzeramento del LOGO! nel frattempo diventa «da verificare», senza cartoni inventati.
+    if (!this.counter || (this.conditions.plc !== true && !startUsable)) {
       this.log('AVVISO', `Lavorazione ${remote.id} attiva sul gestionale, ma manca una lettura PLC valida: attendo prima di seguirla.`);
       this.lastSyncAt = -Infinity;
+      this.followDeferred = true; // R3: una pressione dell'attesa aspetta anche la lettura seguente (cycle())
       return;
     }
     if (this.counter.suspended) this.counter = createCounterState({ baseline: this.lastReading.cumulative, at: now });
-    const baseline = this.counter.last;
-    this.counter = createCounterState({ baseline, at: this.counter.lastAt });
+    const current = this.counter;
+    const baseline = startUsable ? start.last : current.last;
+    // Ultimo valore e istante restano quelli dell'ultima lettura già controllata: i cartoni passati durante l'attesa non
+    // vengono riletti, quindi il controllo del salto (maxStepPerSecond) non vede un passo finto.
+    this.counter = { ...createCounterState({ baseline, at: current.lastAt }), last: current.last };
+    const cartons = partialOf(this.counter, this.modulo);
     this.store.followSession({ id: remote.id, productCode: remote.productCode, lotCode: remote.lotCode, startedAt: remote.startedAt },
       { baseline, at: new Date(now).toISOString(), counterState: this.counter });
-    this.log('INFO', `Lavorazione ${remote.id} seguita (articolo ${remote.productCode ?? 'n.d.'}, lotto ${remote.lotCode ?? 'n.d.'}): baseline ${baseline}, parziale 0.`);
+    this.log('INFO', `Lavorazione ${remote.id} seguita (articolo ${remote.productCode ?? 'n.d.'}, lotto ${remote.lotCode ?? 'n.d.'}): baseline ${baseline}, parziale ${cartons}.`);
+    if (cartons > 0) this.log('INFO', `${cartons} cartoni contati dal PLC mentre il ponte aspettava la risposta del gestionale: attribuiti alla lavorazione ${remote.id} (contano anche se il registro li ha scritti come «non attribuiti»).`);
+    if (start !== null && !startUsable && current.last !== start.last) {
+      const why = !closeQuiet ? 'richiesta CHIUDI durante l’attesa' : 'contatore azzerato, diminuito o lettura scartata durante l’attesa';
+      this.log('AVVISO', `Lavorazione ${remote.id}: baseline dal contatore attuale (${why}); i cartoni contati durante l'attesa della risposta del gestionale non sono attribuiti.`);
+    }
   }
 
   // --- Chiusura ------------------------------------------------------------------------
@@ -376,8 +460,12 @@ export class BridgeService {
     })();
   }
 
-  /** Distanza minima fra due heartbeat: quella dichiarata dal gestionale, altrimenti 6000 ms (gestionale prima di A2). */
-  get heartbeatFloorMs() { return this.heartbeatGapMs ?? HEARTBEAT_FLOOR_OLD_MS; }
+  /**
+   * Distanza minima fra due heartbeat: quella dichiarata dal gestionale più 100 ms (1100 ms con il gestionale attuale), così
+   * un ritardo della rete non fa arrivare due heartbeat più vicini del dichiarato (status.stored false); se non dichiarata,
+   * 6000 ms (gestionale prima di A2).
+   */
+  get heartbeatFloorMs() { return this.heartbeatGapMs === null ? HEARTBEAT_FLOOR_OLD_MS : this.heartbeatGapMs + HEARTBEAT_GAP_MARGIN_MS; }
 
   /**
    * Heartbeat: subito quando lavorazione o parziale cambiano rispetto all'ultimo salvato dal gestionale, oppure da
@@ -404,7 +492,8 @@ export class BridgeService {
       const sent = await this.transmitter.sendHeartbeat();
       if (this.disposed) return;
       const reply = this.transmitter.lastHeartbeat;
-      if (reply?.gapChanged != null) this.heartbeatGapMs = reply.gapChanged;
+      // Distanza minima dichiarata: una risposta riuscita che non la porta più la riporta a «non dichiarata» (6000 ms).
+      if (sent) this.heartbeatGapMs = reply?.gapChanged ?? null;
       // stateKey della risposta (lettura al cambio, #syncDue); un heartbeat non riuscito la rende ignota.
       this.stateKey = sent ? reply?.stateKey ?? null : null;
       this.stateKeyAt = now;
@@ -475,20 +564,40 @@ export class BridgeService {
     try { reading = await this.#readPlc(); } finally { this.plcBusy = false; }
     if (reading) {
       this.#trackSensors(reading, now);
+      const before = this.counter;
       this.#processCounter(reading, now);
+      if (!this.#counterStepClean(before, reading, now)) this.counterEpoch++;
     }
     // Rete in sottofondo (decisione di Teo del 17/12/2026): il ciclo del PLC non aspetta mai il gestionale.
-    if (this.syncResult) { const { result, key } = this.syncResult; this.syncResult = null; this.#applySync(result, now, key); }
+    if (this.syncResult) { const { result, key, start } = this.syncResult; this.syncResult = null; this.#applySync(result, now, key, start); }
     // Controllo di stato dell'etichettatrice a ogni ciclo (senza aspettarlo), anche con il gestionale non raggiungibile. Dopo
     // l'esito della lettura: un invio appena offerto parte prima, senza aspettare un controllo di stato avviato qui.
+    // CHIUDI durante una lettura partita senza lavorazione seguita (R3, come il ponte 1.4.6, che aspettava la lettura nel ciclo):
+    // la pressione si valuta quando la lettura è finita, quindi sulla lavorazione nuova se la risposta ne porta una (con i
+    // cartoni dell'attesa), altrimenti viene ignorata come prima. Conta lo stato dopo l'esito sospeso e prima di #startSync: una
+    // lettura avviata in questo ciclo non rimanda niente (salvo il caso seguente), quindi una pressione aspetta di solito una
+    // sola lettura (server.timeoutMs).
+    // Se invece l'ultima risposta portava una lavorazione che non si poteva ancora seguire («attendo prima di seguirla»: LOGO!
+    // giù alla risposta e baseline della partenza non utilizzabile), anche la lettura che riparte in questo ciclo rimanda
+    // CHIUDI: come nella 1.4.6, che nel ciclo col LOGO! di nuovo raggiungibile seguiva la lavorazione prima di guardare CHIUDI.
+    const syncBefore = this.inFlight.sync !== null;
+    const deferred = this.followDeferred;
     this.printer.tick();
     this.#startSync(now);
+    const closeHeld = this.inFlight.sync !== null && this.syncUnfollowed && (syncBefore || deferred);
     // La prima richiesta di chiusura si valuta dopo la prima lettura del gestionale (riuscita o no), come prima, per sapere
     // quale lavorazione è seguita (richiesta fatta a ponte spento). Il contatore CHIUDI di riferimento dell'avvio è però quello
     // della prima lettura valida del LOGO!, anche se arriva mentre la lettura del gestionale è in corso: come prima, solo una
     // differenza già presente lì è «premuto a ponte spento»; una pressione letta dopo, durante l'attesa, è fatta a ponte acceso.
-    if (reading && !this.firstSyncDone && !this.closeChecked && this.closeAtStart === undefined) this.closeAtStart = reading.closeRequest;
-    if (reading && this.firstSyncDone) {
+    // Vale per ogni ciclo con una lettura del LOGO! in cui CHIUDI non si valuta ancora (prima lettura o R3).
+    const closeNow = this.firstSyncDone && !closeHeld;
+    // Solo dopo il primo controllo del pulsante: una differenza dell'avvio è «trovata all'avvio», non una pressione dell'attesa.
+    if (reading && closeHeld && this.closeChecked && this.closeRef && reading.closeRequest !== this.closeRef.value && this.closeHeldLogged !== reading.closeRequest) {
+      this.closeHeldLogged = reading.closeRequest;
+      this.log('INFO', `Richiesta di chiusura n. ${reading.closeRequest} letta mentre il ponte aspetta la risposta del gestionale, senza lavorazione seguita: si valuta quando arriva la risposta (come nel ponte 1.4.6).`);
+    }
+    if (reading && !closeNow && !this.closeChecked && this.closeAtStart === undefined) this.closeAtStart = reading.closeRequest;
+    if (reading && closeNow) {
       if (this.closeAtStart !== undefined) {
         const atStart = this.closeAtStart;
         this.closeAtStart = undefined;
@@ -516,6 +625,10 @@ export class BridgeService {
   /** Arresto pulito: termina il ciclo in corso, salva lo stato e chiude l'archivio. */
   async stop(runPromise) {
     this.stopping = true;
+    // Subito, prima di aspettare il ciclo in corso e la rete, l'etichettatrice smette di accettare invii (drain mette closing e
+    // svuota la coda): una lettura del gestionale ancora in corso che arriva durante l'arresto non fa partire una stampa nuova.
+    // Un'etichetta già in invio finisce da sola (fino a circa un minuto): toglie dalla coda la sua etichetta se la Zebra non la prende.
+    const drained = (async () => { try { await this.printer?.drain(); } catch { /* l'arresto continua */ } })();
     clearTimeout(this.timer);
     this.wake?.();
     await runPromise;
@@ -523,8 +636,7 @@ export class BridgeService {
     let timer;
     await Promise.race([this.settle(), new Promise(resolve => { timer = setTimeout(resolve, this.config.server.timeoutMs + 500); })]);
     clearTimeout(timer);
-    // Un'etichetta in invio finisce da sola (fino a circa un minuto): toglie dalla coda la sua etichetta se la Zebra non la prende.
-    try { await this.printer?.drain(); } catch { /* l'arresto continua */ }
+    await drained;
     this.dispose('Arresto pulito: stato salvato, archivio chiuso.');
   }
 
