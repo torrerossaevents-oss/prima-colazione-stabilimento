@@ -355,14 +355,14 @@ const goneOn = (s: State, o: string, e: number, lot: string) => (s.pallets ?? []
 const liveOf = (s: State, lot: string) => (s.pallets ?? []).filter(p => p.s === 'c' || p.s === 'n' || p.s === 'k').reduce((a, p) => a + (p.r.find(([x]) => x === lot)?.[1] ?? 0), 0);
 const openOf = (s: State, lot: string) => (s.palletCfg?.open ?? []).reduce((a, x) => a + (x.r.find(([id]) => id === lot)?.[1] ?? 0), 0);
 
-test('A1-24: oltre 12 pedane (13 da 10), uscita 50 → nessuna partita, tutte q=1, open 50 (dubbio)', () => {
+test('A1-24: oltre 12 pedane uguali (13 da 10), uscita 50 → terzo giro: una classe, divisione unica: partono le 5 con i codici più bassi', () => {
+  // Cambia nel terzo giro (gruppo-t1.md, A1 punto 3: pedane con righe uguali sono una classe, si conta quante ne partono).
   const g = giornata(); const ks: [number, [string, number][]][] = []; for (let i = 3; i < 16; i++) ks.push([i, [[g.L1, 10]]]);
   const o = ordine(g, [[g.L1, 130]], ks);
   dispatch(g, o.id, [[g.L1, 50]]);
-  assert.equal(goneOn(g.s, o.id, 1, g.L1), 0);
-  for (let i = 3; i < 16; i++) { assert.equal(get(g.s, i).s, 'k'); assert.equal(get(g.s, i).q, 1); }
-  assert.deepEqual(g.s.palletCfg!.open, [{ o: o.id, e: 1, r: [[g.L1, 50]] }]);
-  assert.equal(issues(g).filter(i => /quali sono partite/.test(i.text)).length, 1);
+  assert.equal(goneOn(g.s, o.id, 1, g.L1), 50);
+  for (let i = 3; i < 16; i++) { assert.equal(get(g.s, i).s, i < 8 ? 'x' : 'k'); assert.equal(get(g.s, i).q, undefined); }
+  assert.equal(g.s.palletCfg!.open, undefined);
   assert.deepEqual(recount(g), []); shape(g);
 });
 
@@ -416,11 +416,13 @@ test('Basso R6: candidata letta e poi un’altra candidata → la seconda ha la 
 test('D1-16: «Annulla l’ultima» con prev senza st → st resta quello del server', () => {
   const g = giornata();
   g.s = { ...g.s, pallets: [...g.s.pallets!, { c: P(3), s: 'c', r: [[g.L1, 54]], l: 'LA01', d: DAY, st: 1 } as CellPallet] };
+  // Terzo giro (D1): st vale finché il lotto è bloccato; senza blocco il dominio lo toglierebbe.
+  g.s = act(g.s, { type: 'lot.block', lotId: g.L1, blocked: 54 });
   // Metti al posto (una sola pedana), poi «Annulla l’ultima» con la pedana di prima mandata senza st.
   const prev = structuredClone(g.s.pallets!.filter(p => p.c === P(3)));
   g.s = act(g.s, { type: 'pallet.place', code: P(3), l: 'LA02' }, AFTER);
   const cur = structuredClone(g.s.pallets!.filter(p => p.c === P(3)));
-  const fake = prev.map(p => { const { st: _st, ...rest } = p; return rest; });
+  const fake = prev.map(p => { const { st: _st, sc: _sc, ...rest } = p; return rest; });
   g.s = act(g.s, { type: 'pallet.undo', at: AFTER, prev: fake, cur }, AFTER);
   assert.equal(get(g.s, 3).l, 'LA01');
   assert.equal(get(g.s, 3).st, 1);

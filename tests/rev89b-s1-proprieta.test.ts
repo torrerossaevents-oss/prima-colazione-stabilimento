@@ -27,6 +27,14 @@ let seq = 0;
 const act = (s: State, action: unknown, at = NOW): State => applyAction(s, action as never, { now: at, id: () => `id-${++seq}`, actor: 'Magazzino PROVA', legacyDispatch: true } as never);
 const P = (n: number) => `P26121500${String(n).padStart(2, '0')}`;
 const SIZES = [54, 54, 30, 24, 40, 18, 60];
+// Revisione 89c (t1): seme, numero di sequenze e sequenza da controllare si leggono dall'ambiente (SEED, N, K), per
+// riprodurre i casi del reparto (seme 424243 sequenza 1378, seme 778 sequenza 147). Senza: i valori fissi di sempre.
+// Con K si generano tutte le sequenze fino a K (il generatore non cambia), ma si controlla solo la K.
+const envInt = (name: string) => { const v = process.env[name]; return v !== undefined && /^\d+$/.test(v) ? Number(v) : undefined; };
+const SEED = envInt('SEED'); const ONLY = envInt('K'); const RUNS = envInt('N') ?? (ONLY !== undefined ? ONLY + 1 : 300);
+const skip = (k: number) => ONLY !== undefined && k !== ONLY;
+const NO_ASSERT = { ok: () => {}, equal: () => {} } as unknown as typeof assert;
+const noCheck = (..._a: unknown[]) => {};
 
 function read(s: State, codes: string[], at = AFTER): { s: State; bips: number[] } {
   let reads: PalletRead[] = []; const bips: number[] = [];
@@ -62,10 +70,11 @@ function check(s: State, sent: Map<string, number>, k: number, where: string) {
   }
 }
 
-test('A1/D1/M4 a proprietà: seme 20261218, 300 sequenze da applyAction', () => {
-  const rnd = seeded(20261218); const int = (a: number, b: number) => a + Math.floor(rnd() * (b - a + 1));
+test(`A1/D1/M4 a proprietà: seme ${SEED ?? 20261218}, ${RUNS} sequenze da applyAction`, () => {
+  const rnd = seeded(SEED ?? 20261218); const int = (a: number, b: number) => a + Math.floor(rnd() * (b - a + 1));
   let ambigue = 0, recuperate = 0, stornate = 0;
-  for (let k = 0; k < 300; k++) {
+  for (let k = 0; k < RUNS; k++) {
+    const A: typeof assert = skip(k) ? NO_ASSERT : assert;
     seq = 0;
     let s = initialState();
     s = act(s, { type: 'product.add', product: { code: 'X-PROVA', name: 'Cornetto PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
@@ -100,42 +109,44 @@ test('A1/D1/M4 a proprietà: seme 20261218, 300 sequenze da applyAction', () => 
     if (cut) { const id = [...sent.keys()][0]; const max = s.lots.find(l => l.id === id)!.quantity; sent.set(id, Math.min(max, Math.max(1, sent.get(id)! + int(-10, 10)))); }
     s = act(s, { type: 'order.dispatch', orderId: o.id, documentRef: `DDT PROVA ${k}`, quantities: [...sent].map(([lotId, quantity]) => ({ lotId, quantity })), load: { pallets: truth.length, epalOut: 0, vehicleId: s.vehicles![0].id }, note: 'PROVA' }, LATER);
     if ((s.pallets ?? []).some(p => p.q !== undefined)) ambigue++;
-    check(s, sent, k, 'dopo la partenza');
+    (skip(k) ? noCheck : check)(s, sent, k, 'dopo la partenza');
     const stay = pallets.filter(p => !truth.includes(p));
     const twist = rnd();
     if (twist < 0.1 && stay.length) {
       // Pronto annullato (ordine pronto di nuovo, poi annullato): tutte le pedane in uscita tornano in cella.
       s = act(s, { type: 'order.prepare', orderId: o.id }, AFTER);
       s = act(s, { type: 'order.unprepare', orderId: o.id, reason: 'PROVA' }, AFTER);
-      check(s, sent, k, 'dopo il pronto annullato');
+      (skip(k) ? noCheck : check)(s, sent, k, 'dopo il pronto annullato');
       continue;
     }
     // Il magazziniere legge in cella pedana + posto, solo per le pedane davvero rimaste.
-    for (const p of stay) {
+    // Terzo giro (A1, gruppo t1): settleOrder guarda tutte le pedane in uscita dell'ordine, quindi una pedana «non partita»
+    // può tornare «da confermare» dopo il recupero di un'altra: si legge di nuovo, come nella seconda prova (seq. 226).
+    for (let round = 0; round < 3; round++) for (const p of stay) {
       const now = (s.pallets ?? []).find(x => x.c === p.c)!;
-      if (now.s === 'c') continue;
+      if (now.s === 'c' || (round > 0 && now.s !== 'x' && now.q === undefined)) continue;
       const r = read(s, [p.c, `LB${p.c.slice(-2)}`]); s = r.s;
       if (now.s === 'x' || now.q !== undefined) recuperate++;
-      check(s, sent, k, `dopo la lettura di ${p.c}`);
+      (skip(k) ? noCheck : check)(s, sent, k, `dopo la lettura di ${p.c}`);
     }
     // 3.
-    for (const p of stay) { const x = s.pallets!.find(y => y.c === p.c)!; assert.ok(x.s !== 'x' && x.q === undefined, `sequenza ${k}: ${p.c} rimasta in cella risulta ${x.s}${x.q ? ' da confermare' : ''}`); }
+    for (const p of stay) { const x = s.pallets!.find(y => y.c === p.c)!; A.ok(x.s !== 'x' && x.q === undefined, `sequenza ${k}: ${p.c} rimasta in cella risulta ${x.s}${x.q ? ' da confermare' : ''}`); }
     // 4.
-    if (!cut) for (const p of truth) { const x = s.pallets!.find(y => y.c === p.c)!; assert.equal(x.s, 'x', `sequenza ${k}: ${p.c} partita davvero risulta ${x.s}`); assert.equal(x.e, 1); }
+    if (!cut) for (const p of truth) { const x = s.pallets!.find(y => y.c === p.c)!; A.equal(x.s, 'x', `sequenza ${k}: ${p.c} partita davvero risulta ${x.s}`); A.equal(x.e, 1); }
     if (twist > 0.8) {
       // «Non parte più» dell'uscita 1, poi a volte sblocco del lotto.
       if (activeOrder(s.orders.find(x => x.id === o.id)!)) s = act(s, { type: 'order.cancel', orderId: o.id, reason: 'PROVA' }, AFTER);
       s = act(s, { type: 'order.notLeft', orderId: o.id, n: 1, mode: 'never', reason: 'Cliente chiuso PROVA' }, AFTER);
       if ((s.pallets ?? []).some(p => p.st !== undefined)) stornate++;
-      check(s, sent, k, 'dopo «Non parte più»');
-      if (rnd() < 0.5) { for (const id of Object.values(ids)) s = act(s, { type: 'lot.block', lotId: id, blocked: 0 }, AFTER); check(s, sent, k, 'dopo lo sblocco'); }
+      (skip(k) ? noCheck : check)(s, sent, k, 'dopo «Non parte più»');
+      if (rnd() < 0.5) { for (const id of Object.values(ids)) s = act(s, { type: 'lot.block', lotId: id, blocked: 0 }, AFTER); (skip(k) ? noCheck : check)(s, sent, k, 'dopo lo sblocco'); }
     } else if (twist > 0.6) {
       const id = Object.values(ids)[0]; const q = s.lots.find(l => l.id === id)!.quantity;
-      if (q > 1) { s = act(s, { type: 'lot.block', lotId: id, blocked: int(1, q - 1) }, AFTER); check(s, sent, k, 'dopo il blocco in parte'); }
+      if (q > 1) { s = act(s, { type: 'lot.block', lotId: id, blocked: int(1, q - 1) }, AFTER); (skip(k) ? noCheck : check)(s, sent, k, 'dopo il blocco in parte'); }
     }
   }
   // La prova deve passare davvero dai rami nuovi.
-  assert.ok(ambigue > 10 && recuperate > 10 && stornate > 5, `ambigue ${ambigue}, recuperate ${recuperate}, stornate ${stornate}`);
+  if (ONLY === undefined && RUNS >= 300) assert.ok(ambigue > 10 && recuperate > 10 && stornate > 5, `ambigue ${ambigue}, recuperate ${recuperate}, stornate ${stornate}`);
 });
 
 /**
@@ -145,10 +156,11 @@ test('A1/D1/M4 a proprietà: seme 20261218, 300 sequenze da applyAction', () => 
  * senza taglio, tutte le pedane davvero partite risultano partite (proprietà 4, il numero dell'uscita può essere l'altra
  * quando due uscite hanno pedane uguali).
  */
-test('A1 a proprietà, uscite in più volte e oltre 12 pedane: seme 20261219, 300 sequenze', () => {
-  const rnd = seeded(20261219); const int = (a: number, b: number) => a + Math.floor(rnd() * (b - a + 1));
+test(`A1 a proprietà, uscite in più volte e oltre 12 pedane: seme ${SEED ?? 20261219}, ${RUNS} sequenze`, () => {
+  const rnd = seeded(SEED ?? 20261219); const int = (a: number, b: number) => a + Math.floor(rnd() * (b - a + 1));
   let oltre12 = 0, doppie = 0, dubbi = 0;
-  for (let k = 0; k < 300; k++) {
+  for (let k = 0; k < RUNS; k++) {
+    const A: typeof assert = skip(k) ? NO_ASSERT : assert;
     seq = 0;
     let s = initialState();
     s = act(s, { type: 'product.add', product: { code: 'X-PROVA', name: 'Cornetto PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
@@ -187,7 +199,7 @@ test('A1 a proprietà, uscite in più volte e oltre 12 pedane: seme 20261219, 30
       s = act(s, { type: 'order.dispatch', orderId: o.id, documentRef: `DDT PROVA ${k}-${docs.length}`, quantities: [...sent].map(([lotId, quantity]) => ({ lotId, quantity })), load: { pallets: truth.length, epalOut: 0, vehicleId: s.vehicles![0].id }, note: 'PROVA' }, at);
       if ((s.pallets ?? []).some(p => p.q !== undefined)) dubbi++;
       const where = `sequenza ${k}, dopo l'uscita ${docs.length}`;
-      assert.equal(checkPalletShape(s), undefined, where);
+      A.equal(checkPalletShape(s), undefined, where);
       // Proprietà 1 per ogni uscita. Con un taglio i documenti non corrispondono alle pedane e una divisione per uscita può
       // non esistere (sequenza 160: 186 cartoni partiti in tutto, ma nessuna somma di pedane fa i 45 dell'uscita 2):
       // allora vale sulla somma delle uscite.
@@ -196,12 +208,12 @@ test('A1 a proprietà, uscite in più volte e oltre 12 pedane: seme 20261219, 30
         const gone = new Map<string, number>(); const doc = new Map<string, number>();
         for (const p of s.pallets ?? []) if (p.s === 'x' && p.e !== undefined && es.includes(p.e)) for (const [id, n2] of p.r) gone.set(id, (gone.get(id) ?? 0) + n2);
         for (const e of es) for (const [id, n2] of docs[e - 1]) doc.set(id, (doc.get(id) ?? 0) + n2);
-        for (const [id, n2] of gone) assert.ok(n2 <= (doc.get(id) ?? 0), `${where}: uscite ${es.join('+')} con ${n2} cartoni sulle pedane, documenti ${doc.get(id) ?? 0}`);
+        for (const [id, n2] of gone) A.ok(n2 <= (doc.get(id) ?? 0), `${where}: uscite ${es.join('+')} con ${n2} cartoni sulle pedane, documenti ${doc.get(id) ?? 0}`);
       }
       const issues = palletIssues(s, DAY); const open = openByLot(s);
       for (const lot of s.lots) {
         const on = (s.pallets ?? []).filter(p => p.s === 'c' || p.s === 'n' || p.s === 'k').reduce((t, p) => t + p.r.filter(([id]) => id === lot.id).reduce((a, [, n2]) => a + n2, 0), 0) - (open.get(lot.id) ?? 0);
-        if (on !== lot.quantity) assert.ok(issues.some(i => i.kind === 'conto' || i.kind === 'fermo'), `${where}: lotto ${lot.code} ${lot.quantity}, pedane ${on}, nessun avviso`);
+        if (on !== lot.quantity) A.ok(issues.some(i => i.kind === 'conto' || i.kind === 'fermo'), `${where}: lotto ${lot.code} ${lot.quantity}, pedane ${on}, nessun avviso`);
       }
       return cut;
     };
@@ -224,8 +236,8 @@ test('A1 a proprietà, uscite in più volte e oltre 12 pedane: seme 20261219, 30
       if (now.s === 'c' || (round > 0 && now.s !== 'x' && now.q === undefined)) continue;
       s = read(s, [p.c, `LB${p.c.slice(-2)}`], later).s;
     }
-    for (const p of rest) { const x = s.pallets!.find(y => y.c === p.c)!; assert.ok(x.s !== 'x' && x.q === undefined, `sequenza ${k}: ${p.c} rimasta in cella risulta ${x.s}${x.q ? ' da confermare' : ''}`); }
-    if (!cut1 && !cut2) for (const p of pallets.filter(x => !rest.includes(x))) assert.equal(s.pallets!.find(y => y.c === p.c)!.s, 'x', `sequenza ${k}: ${p.c} partita davvero non risulta partita`);
+    for (const p of rest) { const x = s.pallets!.find(y => y.c === p.c)!; A.ok(x.s !== 'x' && x.q === undefined, `sequenza ${k}: ${p.c} rimasta in cella risulta ${x.s}${x.q ? ' da confermare' : ''}`); }
+    if (!cut1 && !cut2) for (const p of pallets.filter(x => !rest.includes(x))) A.equal(s.pallets!.find(y => y.c === p.c)!.s, 'x', `sequenza ${k}: ${p.c} partita davvero non risulta partita`);
   }
-  assert.ok(oltre12 > 40 && doppie > 100 && dubbi > 30, `oltre 12 ${oltre12}, doppie ${doppie}, dubbi ${dubbi}`);
+  if (ONLY === undefined && RUNS >= 300) assert.ok(oltre12 > 40 && doppie > 100 && dubbi > 30, `oltre 12 ${oltre12}, doppie ${doppie}, dubbi ${dubbi}`);
 });

@@ -6,7 +6,7 @@ import {checkPalletShape,normalizeReads,readDetail,touchRead,type CellPallet,typ
 import {applyPlace,type PlaceAction} from './pallets-places.ts';
 // PEDANE (P6, 15/12/2026): carico guidato (lib/pallets-load.ts); pallet.move con applyMove di P5.
 import {applyLoad,checkLoad,palletsBackToCell,palletsDispatched,palletsLotFixed,palletsLotMoved,palletsNotLeft,type LoadAction} from './pallets-load.ts';
-import {applyConfirm,applyFix,applyMove,applyOffice,applyUndo,palletSnap,stampGesture,type ConfirmAction,type FixAction,type MoveAction,type OfficeAction,type UndoAction} from './pallets-move.ts';
+import {applyConfirm,applyFix,applyMove,applyOffice,applyUndo,palletSnap,palletsStornoTidy,stampGesture,type ConfirmAction,type FixAction,type MoveAction,type OfficeAction,type UndoAction} from './pallets-move.ts';
 import {PEDANE} from './pedane-parole.ts';
 import {birthBlocked,birthSync} from './pallets-birth.ts';
 // PEDANE (P3, 15/12/2026): fogli stampati e blocchetto PEDANA NUOVA (lib/pallets-sheets.ts).
@@ -3987,6 +3987,8 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
  // D2: dopo ogni operazione che può liberare o portare merce valida, gli ordini in attesa la prendono da soli.
  // I cartoni rotti decisi nella conferma restano fuori da sé: reservationIndex li conta finché non c'è lo scarto.
  if(ASSIGN_AFTER.has(action.type)||assignAfterTransfer)assignWaiting();
+ // Revisione 89, terzo giro (D1): il segno st/sc si toglie dai lotti sbloccati (pedane accese).
+ if(state.palletCfg?.on===true)palletsStornoTidy(state);
  // Collaudo 8, giro 3: dopo ogni azione il testo delle voci «annullato» si ricalcola da chi tiene il numero adesso.
  refreshAnnulled(state);
  for(const t of fixesDropped)detail+=`\nLista «Da correggere in TeamSystem» piena (${TS_FIXES_MAX} voci): è uscita la voce più vecchia, ancora aperta: «${t}». Controllala in TeamSystem.`;

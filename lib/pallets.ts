@@ -51,6 +51,11 @@ export type CellPallet = {
   q?: number;
   /** Revisione PR #89, secondo giro (D1): merce tornata da «Non parte più» dell'uscita st. FERMO finché il lotto è bloccato. */
   st?: number;
+  /**
+   * Revisione PR #89, terzo giro (D1): cartoni stornati per lotto su questa pedana [lotId, cartoni]. Con st e senza sc
+   * (stati di prova di prima) = tutte le righe. Si toglie con lo sblocco del lotto; Sposta porta solo i cartoni spostati.
+   */
+  sc?: [string, number][];
 };
 
 /** Cartoni partiti con l'uscita e dell'ordine o non ancora attribuiti a una pedana (A1, secondo giro): righe [lotId, cartoni]. */
@@ -240,6 +245,7 @@ export function checkPalletShape(state: PalletState): string | undefined {
     if (p.e !== undefined && !exitOk(p.e)) return `uscita della pedana ${p.c}`;
     if (p.q !== undefined && !exitOk(p.q)) return `uscita da confermare della pedana ${p.c}`;
     if (p.st !== undefined && !exitOk(p.st)) return `uscita stornata della pedana ${p.c}`;
+    if (p.sc !== undefined && (p.st === undefined || !rowsOk(p.sc) || p.sc.some(([id, n]) => n > (p.r.find(([x]) => x === id)?.[1] ?? 0)))) return `cartoni stornati della pedana ${p.c}`;
     if (p.d !== undefined && (typeof p.d !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(p.d))) return `giorno della pedana ${p.c}`;
     if (p.t !== undefined && (typeof p.t !== 'string' || Number.isNaN(Date.parse(p.t)))) return `ora della pedana ${p.c}`;
   }
