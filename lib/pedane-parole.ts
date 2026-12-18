@@ -127,6 +127,9 @@ export const PEDANE = {
   // Revisione PR #89, gruppo r1 (17/12/2026). A1: uscita parziale. M3: lotto sparito. M4: lotto bloccato in parte.
   leftFrom: (n: number, code: string) => `${n} ${n === 1 ? 'cartone partito' : 'cartoni partiti'} da ${shortCode(code)}: conta`,
   notLeftWith: (code: string, exit: string) => `${shortCode(code)} caricata ma non partita con ${exit}`,
+  // Revisione 89, terzo giro (gruppo t1): uscite in più volte.
+  exitsTogether: (es: number[]) => `Uscite ${es.slice(0, -1).join(', ')} e ${es.at(-1)} partite insieme dalle stesse pedane: divise per codice`,
+  openNoPallet: (es: number[]) => `${es.length === 1 ? `Uscita ${es[0]}` : `Uscite ${es.join(', ')}`}: nessuna pedana in uscita per i cartoni da confermare, riconta il lotto in cella`,
   notLeftRemedy: 'Se è ancora in cella: Scarica (torna in cella); se è sul camion partirà con la prossima uscita. Conta i cartoni',
   lotGone: (lot: string) => `Il lotto ${lot} non è più in giacenza: conta la pedana o chiudila`,
   lotGoneRemedy: 'In cella: conta i cartoni della pedana; se non ci sono, chiudila con un motivo',

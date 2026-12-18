@@ -105,21 +105,45 @@ const lotOf = (state: State, id: string): Lot | undefined => state.lots.find(l =
 /** Codice del lotto a video (il codice vero, mai l'identificativo interno se il lotto c'è). */
 export const lotLabel = (state: State, id: string) => lotOf(state, id)?.code ?? id.slice(0, 8);
 /**
- * Cartoni del lotto sulle pedane vive tornate da «Non parte più» (st, revisione PR #89 secondo giro, D1). Il dominio
- * blocca il lotto stornato: questi cartoni sono una parte di quel blocco, e il FERMO resta su quelle pedane (stornoFermo).
+ * Cartoni stornati del lotto su una pedana (D1, terzo giro): sc, oppure tutte le righe per le pedane con st e senza sc
+ * (stati di prova di prima). Mai più delle righe.
  */
-export function stornoCartons(state: Pick<State, 'pallets'>, lotId: string): number {
-  let n = 0;
-  for (const p of state.pallets ?? []) if (p.st !== undefined && (p.s === 'c' || p.s === 'n' || p.s === 'k')) for (const [id, k] of p.r) if (id === lotId && k > 0) n += k;
-  return n;
+export function stornoOf(p: Pick<CellPallet, 'st' | 'sc' | 'r'>, lotId: string): number {
+  if (p.st === undefined) return 0;
+  const have = p.r.find(([id]) => id === lotId)?.[1] ?? 0;
+  const sc = p.sc === undefined ? have : (p.sc.find(([id]) => id === lotId)?.[1] ?? 0);
+  return Math.max(0, Math.min(have, sc));
 }
+const liveSt = (p: CellPallet) => p.st !== undefined && (p.s === 'c' || p.s === 'n' || p.s === 'k');
 type BlockState = Pick<State, 'lots'> & Partial<Pick<State, 'products' | 'pallets'>>;
 const cartonsOf = (state: BlockState, lotId: string, units: number, way: 'up' | 'down') => lotUnitsToCartons({ lots: state.lots, products: state.products ?? [] }, lotId, units, way);
 /**
+ * Cartoni del lotto stornati da «Non parte più» sulle pedane vive (D1, terzo giro): Σ sc, mai più dei cartoni bloccati del
+ * lotto. Sono una parte del blocco: il FERMO resta sulle pedane tutte stornate (stornoFermo).
+ */
+export function stornoCartons(state: BlockState, lotId: string): number {
+  let n = 0;
+  for (const p of state.pallets ?? []) if (liveSt(p)) n += stornoOf(p, lotId);
+  if (!n) return 0;
+  return Math.min(n, cartonsOf(state, lotId, state.lots.find(l => l.id === lotId)?.blocked ?? 0, 'up'));
+}
+/**
+ * Fine del segno st (D1, terzo giro): per ogni lotto senza merce bloccata il lotto esce da tutti gli sc; sc vuoto = via
+ * anche st. Un blocco nuovo dopo lo sblocco si conta da zero. Lo chiama il dominio dopo ogni azione, a pedane accese.
+ */
+export function palletsStornoTidy(state: Pick<State, 'lots' | 'pallets'>): void {
+  for (const p of state.pallets ?? []) {
+    if (p.st === undefined) continue;
+    const sc = (p.sc ?? p.r).map(([id]) => [id, stornoOf(p, id)] as [string, number])
+      .filter(([id, k]) => k > 0 && (state.lots.find(l => l.id === id)?.blocked ?? 0) > 0);
+    if (sc.length) p.sc = sc; else { delete p.st; delete p.sc; }
+  }
+}
+/**
  * Revisione PR #89 (M4, decisione del 17/12 notte, da confermare con Teo): un solo posto per la regola del blocco.
  * 'parziale' = 0 < blocked < quantity (avviso giallo, 2 bip, nessun FERMO); 'tutto' = blocked >= quantity (FERMO rosso).
- * Secondo giro (D1): conta il blocco effettivo, cioè senza i cartoni delle pedane stornate (st), che hanno il loro FERMO:
- * così il FERMO non cade sulla pedana buona. Senza pedane stornate il risultato è quello di prima.
+ * D1: conta il blocco effettivo, cioè senza i cartoni stornati (sc), che hanno il loro FERMO o il loro avviso: così il
+ * FERMO non cade sulla pedana buona. Senza pedane stornate il risultato è quello di prima.
  */
 export function lotBlock(state: BlockState, lotId: string): 'no' | 'parziale' | 'tutto' {
   const lot = state.lots.find(l => l.id === lotId);
@@ -131,7 +155,7 @@ export function lotBlock(state: BlockState, lotId: string): 'no' | 'parziale' | 
   if (eb <= 0) return 'no';
   return eb >= cartonsOf(state, lotId, lot?.quantity ?? 0, 'down') - st ? 'tutto' : 'parziale';
 }
-/** Cartoni bloccati del lotto, per eccesso (6 unità con 12 per cartone = 1 cartone), meno quelli delle pedane stornate (D1). */
+/** Cartoni bloccati del lotto, per eccesso (6 unità con 12 per cartone = 1 cartone), meno quelli stornati (D1). */
 export function blockedCartons(state: Pick<State, 'lots' | 'products'> & Partial<Pick<State, 'pallets'>>, lotId: string): number {
   return Math.max(0, lotUnitsToCartons(state, lotId, state.lots.find(l => l.id === lotId)?.blocked ?? 0, 'up') - stornoCartons(state, lotId));
 }
@@ -141,12 +165,26 @@ export function partBlockedWarn(state: State, rows: [string, number][]): string 
   return row ? PEDANE.partBlocked(blockedCartons(state, row[0])) : undefined;
 }
 /**
- * FERMO della pedana tornata da «Non parte più» (D1): finché un lotto delle sue righe ha merce bloccata, a prescindere da
- * quanto del lotto è bloccato. L'ufficio che sblocca il lotto (blocked 0) chiude il FERMO da solo.
+ * FERMO della pedana tornata da «Non parte più» (D1, terzo giro): solo se TUTTE le sue righe sono stornate e un lotto
+ * stornato ha ancora merce bloccata. Una pedana stornata solo in parte segue la regola delle miste (stornoWarn).
  */
-export function stornoFermo(state: Pick<State, 'lots'>, p: Pick<CellPallet, 'st' | 's' | 'r'>): string | undefined {
+export function stornoFermo(state: Pick<State, 'lots'>, p: Pick<CellPallet, 'st' | 'sc' | 's' | 'r'>): string | undefined {
   if (p.st === undefined || !(p.s === 'c' || p.s === 'n' || p.s === 'k')) return;
-  return p.r.some(([id, n]) => n > 0 && (state.lots.find(l => l.id === id)?.blocked ?? 0) > 0) ? PEDANE.stornoFermo(p.st) : undefined;
+  const live = p.r.filter(([, n]) => n > 0);
+  if (!live.length || live.some(([id, n]) => stornoOf(p, id) < n)) return;
+  return live.some(([id]) => (state.lots.find(l => l.id === id)?.blocked ?? 0) > 0) ? PEDANE.stornoFermo(p.st) : undefined;
+}
+/**
+ * Avviso giallo della pedana con dentro solo una parte di cartoni stornati (D1, terzo giro, regola delle miste di M4):
+ * «N cartoni di questo lotto sono bloccati: chiedi all'ufficio quali separare», N = cartoni stornati sulla pedana, mai più
+ * dei cartoni bloccati del lotto (collaudo 89c, difetto 5: blocco sceso sotto N; prova D1t-23). Lo dicono la cella, il
+ * carico e Pedane da sistemare (prova D1t-22).
+ */
+export function stornoWarn(state: BlockState, p: Pick<CellPallet, 'st' | 'sc' | 's' | 'r'>): string | undefined {
+  if (p.st === undefined || stornoFermo(state, p)) return;
+  const row = p.r.find(([id, n]) => n > 0 && stornoOf(p, id) > 0 && (state.lots.find(l => l.id === id)?.blocked ?? 0) > 0);
+  if (!row) return;
+  return PEDANE.partBlocked(Math.min(stornoOf(p, row[0]), cartonsOf(state, row[0], state.lots.find(l => l.id === row[0])?.blocked ?? 0, 'up')));
 }
 const isBlocked = (state: State, id: string) => lotBlock(state, id) === 'tutto';
 const productsOf = (state: State, rows: [string, number][]) => new Set(rows.map(([id]) => lotOf(state, id)?.productId ?? `?${id}`));
@@ -291,11 +329,25 @@ export function applyMove(state: State, action: MoveAction, now: string): Done {
   const day = todayRome(now);
   const rows = moveRows(src.r, dst.r, plan.n, plan.lot);
   const wasNew = dst.s === 'b';
+  const srcBefore = src.r.map(([id, k]) => [id, k] as [string, number]); const dstBefore = dst.r.map(([id, k]) => [id, k] as [string, number]);
+  const srcSc0 = src.sc; const srcSt = src.st;
   src.r = rows.from; dst.r = rows.to; src.d = day; dst.d = day;
   if (plan.closes) { src.s = 'z'; src.why = dst.c; delete src.l; delete src.ok; }
   if (wasNew) { dst.s = 'n'; delete dst.why; if (state.palletCfg && state.palletCfg.blank > 0) state.palletCfg.blank -= 1; }
-  // D1 (secondo giro): la merce stornata porta con sé il suo segno, anche sulla pedana di arrivo.
-  if (src.st !== undefined) dst.st = src.st;
+  // D1 (terzo giro): il segno segue solo i cartoni stornati spostati. Si spostano prima quelli: m = min(spostati, sc).
+  if (src.st !== undefined) {
+    const was = new Map(srcBefore.map(([id, k]) => [id, k] as const));
+    const srcSc: [string, number][] = []; const dstSc = new Map((dst.st !== undefined ? dst.sc ?? dstBefore : []).map(([id]) => [id, stornoOf({ st: dst.st, sc: dst.sc, r: dstBefore }, id)] as [string, number]));
+    let moved = false;
+    for (const [id] of srcBefore) {
+      const sc = stornoOf({ st: src.st, sc: srcSc0, r: srcBefore }, id);
+      const m = Math.min(Math.max(0, (was.get(id) ?? 0) - (src.r.find(([x]) => x === id)?.[1] ?? 0)), sc);
+      if (sc - m > 0) srcSc.push([id, sc - m]);
+      if (m > 0) { dstSc.set(id, (dstSc.get(id) ?? 0) + m); moved = true; }
+    }
+    if (srcSc.length) src.sc = srcSc; else { delete src.st; delete src.sc; }
+    if (moved) { dst.st = dst.st ?? srcSt; dst.sc = [...dstSc].filter(([, k]) => k > 0); }
+  }
   if (action.ok === true) delete dst.ok; else dst.ok = false;
   if (read) touchRead(state, { ...read, code: dst.c });
   const lot = plan.lot !== undefined ? lotLabel(state, plan.lot) : undefined;
@@ -489,7 +541,7 @@ export function applyUndo(state: State, action: UndoAction, now: string): Done {
     // (isMoveOf non li confronta). Con una sola pedana (Metti al posto) anche o, e, q, st e il motivo.
     const live = state.pallets![i];
     if (live.d) back.d = live.d; else delete back.d;
-    const keys = action.prev.length === 1 ? (['o', 'e', 'q', 'st'] as const) : (['o', 'e', 'q'] as const);
+    const keys = action.prev.length === 1 ? (['o', 'e', 'q', 'st', 'sc'] as const) : (['o', 'e', 'q'] as const);
     for (const k of keys) { if (live[k] !== undefined) (back as Record<string, unknown>)[k] = live[k]; else delete back[k]; }
     if (action.prev.length === 1 && back.why !== live.why && back.why !== SEARCH_WHY) { if (live.why !== undefined) back.why = live.why; else delete back.why; }
     if (prev.s === 'b' && state.pallets![i].s !== 'b' && state.palletCfg) state.palletCfg.blank += 1;
