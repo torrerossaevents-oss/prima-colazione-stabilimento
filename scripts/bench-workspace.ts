@@ -12,7 +12,7 @@ import { partition } from '../lib/archive.ts';
 /** Stato fittizio di `days` giorni (anche per scripts/bench-version-row.ts, G2-2). */
 export function synthetic(days:number):State{
  const state=initialState();
- for(let p=0;p<350;p++)state.products.push({id:`p${p}`,code:`PRV${String(p).padStart(5,'0')}`,name:`Articolo fittizio ${p} 12 x 50 g`,kind:p%3===0?'raw':'finished',unit:'CRT',unitsPerBox:1,minStock:10,category:'Prova',priceGelCor:1.5,priceGelitria:null,priceDistribution:2.25});
+ for(let p=0;p<350;p++)state.products.push({id:`p${p}`,code:`PRV${String(p).padStart(5,'0')}`,name:`Articolo fittizio ${p} 12 x 50 g`,kind:p%3===0?'raw':'finished',unit:'CRT',unitsPerBox:1,minStock:10,category:'Prova',priceLists:{'3':1.5,'5':2.25}});
  let a=0;
  const audit=(day:string,action:string,detail:string)=>state.audit.push({id:`a${a++}`,at:`${day}T08:00:00.000Z`,action,detail,actor:'utente-prova'});
  for(let d=0;d<days;d++){

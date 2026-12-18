@@ -525,10 +525,11 @@ test('carichi: la modifica del solo telefono si salva (e il resto resta)', () =>
 test('carichi: modello Excel con le 5 colonne in fondo e le istruzioni', async () => {
   const workbook = new Excel.Workbook(); await workbook.xlsx.load(await customerWorkbook() as unknown as ArrayBuffer);
   const head = (workbook.getWorksheet('Clienti')!.getRow(1).values as unknown[]).slice(1);
-  assert.deepEqual(head.slice(-5), ['telefono', 'email', 'gdo', 'vita_residua_min', 'orario_consegna']);
+  // Listino (PR G, pezzo G2): la colonna «listino» si aggiunge dopo le 5 dei carichi, che restano al loro posto.
+  assert.deepEqual(head.slice(-6), ['telefono', 'email', 'gdo', 'vita_residua_min', 'orario_consegna', 'listino']);
   assert.deepEqual(head.slice(0, 12), ['codice', 'cod_secondario', 'ragione_sociale', 'partita_iva', 'codice_fiscale', 'sede_legale_indirizzo', 'sede_legale_cap', 'sede_legale_comune', 'sede_legale_prov', 'consegna', 'indirizzo_consegna', 'note']);
   const guide: string[] = []; workbook.getWorksheet('Istruzioni')!.eachRow(r => guide.push(String(r.getCell(1).value)));
-  for (const name of ['telefono', 'email', 'gdo', 'vita_residua_min', 'orario_consegna']) assert.ok(guide.includes(name), name);
+  for (const name of ['telefono', 'email', 'gdo', 'vita_residua_min', 'orario_consegna', 'listino']) assert.ok(guide.includes(name), name);
   // Intestazioni alternative.
   const alt = parseCustomerCsv('codice;ragione_sociale;cellulare;mail;cliente gdo;vita residua minima;fascia oraria\r\n7001;Cliente A PROVA;333 1234567;c@prova.invalid;sì;80;07:00\r\n').rows[0];
   assert.deepEqual([alt.phone, alt.email, alt.gdo, alt.minResidualPercent, alt.deliveryWindow], ['333 1234567', 'c@prova.invalid', 'sì', '80', '07:00']);

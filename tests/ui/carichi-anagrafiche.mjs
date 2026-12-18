@@ -79,7 +79,7 @@ assert.equal(await perLayer.getAttribute('placeholder'), '9');
 await page.getByText('1 pedana = 9 × 6 = 54 cartoni (regola di base: da verificare in cella).').waitFor();
 await perLayer.fill('8'); await layers.fill('5');
 await page.getByText('1 pedana = 8 × 5 = 40 cartoni.').waitFor();
-await page.getByText('Puoi aggiornare descrizione, categoria, listini, scorta minima e pedana.').waitFor();
+await page.getByText('Puoi aggiornare descrizione, categoria, scorta minima e pedana.').waitFor();
 await page.locator('.catalog-modal').screenshot({ path: `${out}/articolo-pedana-1440.png` });
 await page.getByRole('button', { name: 'Salva modifiche' }).click();
 await page.getByRole('heading', { name: 'Modifica prodotto' }).waitFor({ state: 'detached' });

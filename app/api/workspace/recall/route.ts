@@ -1,7 +1,8 @@
 import { env } from 'cloudflare:workers';
 import { readProductHistory, readRecall } from '../../../../lib/server/recall.ts';
 import { json, serverError, requireDb } from '../../../../lib/server/http.ts';
-import { ownerOf } from '../../../../lib/server/auth.ts';
+import { identify } from '../../../../lib/server/auth.ts';
+import { forRole, pricesOnIn } from '../../../../lib/price-privacy.ts';
 import { normalizeLotQuery, recallLot, RECALL_PRODUCT_ID } from '../../../../lib/lot-recall.ts';
 import { todayRome } from '../../../../lib/domain.ts';
 import { productHistory, tracePeriod } from '../../../../lib/trace-search.ts';
@@ -14,7 +15,8 @@ export const dynamic = 'force-dynamic';
  * completo, pezzo F9): di base 3 mesi fino a oggi, al massimo un anno; risposta con kind 'product' (lib/trace-search.ts).
  */
 export async function GET(request: Request) {
- if (!(await ownerOf(request, env, import.meta.env.DEV))) return json({ error: 'Accedi per consultare il richiamo.' }, 401);
+ const who = await identify(request, env, import.meta.env.DEV);
+ if (!who) return json({ error: 'Accedi per consultare il richiamo.' }, 401);
  const url = new URL(request.url);
  const lot = normalizeLotQuery(url.searchParams.get('lot') ?? '');
  const productId = url.searchParams.get('productId') || undefined;
@@ -24,7 +26,7 @@ export async function GET(request: Request) {
  try {
   const read = await readRecall(requireDb(env.DB), { lot, productId });
   const now = new Date().toISOString();
-  return json({ ...recallLot({ state: read.state, lot, productId, archivedOrders: read.archivedOrders, archivedLots: read.archivedLots, archivedSessions: read.archivedSessions, moves: read.moves, archiveIncluded: true, truncated: read.truncated, today: todayRome(now), now }), appVersion: APP_VERSION });
+  return json(forRole(who.role, { ...recallLot({ state: read.state, lot, productId, archivedOrders: read.archivedOrders, archivedLots: read.archivedLots, archivedSessions: read.archivedSessions, moves: read.moves, archiveIncluded: true, truncated: read.truncated, today: todayRome(now), now }), appVersion: APP_VERSION }, pricesOnIn(read.state)));
  } catch (error) { return serverError(error, 'Impossibile leggere il richiamo.'); }
 }
 
