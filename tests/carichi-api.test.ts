@@ -102,7 +102,7 @@ async function deviceRun(t: TestDb, r: Awaited<ReturnType<typeof routes>>) {
   const { post } = client(r);
   await seed(t, carichiState(), 1);
   const created = await (await r.devices.POST(new Request(origin + '/api/devices', { method: 'POST', headers: owner, body: '{"op":"create","name":"PC linea PROVA"}' }))).json() as Body;
-  const started = await post({ type: 'production.start', ident: 'P1', code: 'A1', operator: 'Operatore PROVA', lotCode: '261101', expiry: '2099-12-31', counting: 'device' }, 1, 'richiesta-avvio-ponte');
+  const started = await post({ type: 'production.start', ident: 'P1', code: 'A1', operator: 'Operatore PROVA', expiry: '2099-12-31', counting: 'device' }, 1, 'richiesta-avvio-ponte');
   assert.equal(started.status, 200, started.body.error);
   const sessionId = started.body.state.sessions[0].id;
   const closedAt = new Date().toISOString();
@@ -287,7 +287,7 @@ for (const engine of ['sqlite', 'd1'] as const) {
     try {
       await seed(t, carichiState(), 1);
       const created = await (await r.devices.POST(new Request(origin + '/api/devices', { method: 'POST', headers: owner, body: '{"op":"create","name":"PC linea PROVA"}' }))).json() as Body;
-      const started = await post({ type: 'production.start', ident: 'P1', code: 'A1', operator: 'Operatore PROVA', lotCode: '261101', expiry: '2099-12-31', counting: 'device' }, 1, 'richiesta-avvio-ponte');
+      const started = await post({ type: 'production.start', ident: 'P1', code: 'A1', operator: 'Operatore PROVA', expiry: '2099-12-31', counting: 'device' }, 1, 'richiesta-avvio-ponte');
       assert.equal(started.status, 200, started.body.error);
       const sessionId = started.body.state.sessions[0].id;
       const close = { eventId: 'evt_carichi_1', type: 'session.close', sessionId, closeRequestId: 'req_carichi_1', counterStart: 1000, counterEnd: 1040, cartons: 40, closedAt: new Date().toISOString() };

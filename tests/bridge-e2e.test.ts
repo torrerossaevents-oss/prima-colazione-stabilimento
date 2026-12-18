@@ -39,7 +39,7 @@ test('bridge transmitter ↔ /api/devices/production: close once, lost response 
     await post({ type: 'product.add', product: { code: '00123', name: 'Articolo fittizio', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
     await post({ type: 'settings.update', settings: { productionArea: 'Cella' } });
     const created = await (await devices.POST(new Request(origin + '/api/devices', { method: 'POST', headers: { ...owner, origin }, body: '{"op":"create","name":"PC prova"}' }))).json() as { token: string; device: { id: string } };
-    const state = await post({ type: 'production.start', ident: 'P1', code: '00123', operator: 'Operatore prova', lotCode: '261101', expiry: '2099-12-31', counting: 'device' });
+    const state = await post({ type: 'production.start', ident: 'P1', code: '00123', operator: 'Operatore prova', expiry: '2099-12-31', counting: 'device' });
     const tx = new Transmitter({ store, baseUrl: origin, token: created.token, timeoutMs: 5000, retry: { baseMs: 10, maxMs: 50 } });
     const active = await tx.getActiveSession();
     assert.equal(active.ok, true); assert.equal(active.activeSession.id, state.sessions[0].id);
@@ -97,7 +97,7 @@ test('G1-1: il ponte 1.4.6 contro un archivio che non risponde per 5 minuti (503
     await post({ type: 'product.add', product: { code: '00123', name: 'Articolo PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
     await post({ type: 'settings.update', settings: { productionArea: 'Cella' } });
     const created = await (await devices.POST(new Request(origin + '/api/devices', { method: 'POST', headers: { ...owner, origin }, body: '{"op":"create","name":"PC prova"}' }))).json() as { token: string };
-    await post({ type: 'production.start', ident: 'P1', code: '00123', operator: 'Operatore prova', lotCode: '261101', expiry: '2099-12-31', counting: 'device' });
+    await post({ type: 'production.start', ident: 'P1', code: '00123', operator: 'Operatore prova', expiry: '2099-12-31', counting: 'device' });
     // Orologio finto del ponte; i tempi sono quelli predefiniti del ponte 1.4.6 (config.mjs): GET ogni 10 s, heartbeat ogni 30 s, attesa da 5 s a 5 min.
     const syncMs = 10_000, heartbeatMs = 30_000, retry = { baseMs: 5_000, maxMs: 300_000 };
     let clock = Date.now();

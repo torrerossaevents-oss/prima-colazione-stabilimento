@@ -98,7 +98,7 @@ for (const engine of ['sqlite', 'd1'] as const) {
       const idle = (await beat()).stateKey;
       assert.equal(typeof idle, 'string'); assert.notEqual(idle, empty.stateKey);
       assert.equal((await beat()).stateKey, idle, 'nessun salvataggio: stessa impronta');
-      const state = await post({ type: 'production.start', ident: 'P1', code: '00123', operator: 'Operatore prova', lotCode: '261217', expiry: '2099-12-31', counting: 'device' });
+      const state = await post({ type: 'production.start', ident: 'P1', code: '00123', operator: 'Operatore prova', expiry: '2099-12-31', counting: 'device' });
       const started = (await beat()).stateKey;
       assert.notEqual(started, idle, 'cambia all’Avvia');
       assert.equal((await beat()).stateKey, started);
