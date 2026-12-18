@@ -102,6 +102,13 @@ function residualLow(state: State, order: Order, lotId: string, today: string): 
 }
 // Revisione PR #89 (M4): FERMO solo per il lotto bloccato per intero; in parte = avviso giallo (partBlockedWarn).
 const blocked = (state: State, lotId: string) => lotBlock(state, lotId) === 'tutto';
+/**
+ * Revisione 89e, P1 (regola del 18/12: merce stornata mai caricabile): la prima riga della pedana con cartoni stornati
+ * noti (sc) di un lotto ancora bloccato, anche se la pedana è stornata solo in parte. Il magazziniere non distingue i
+ * cartoni dello stesso lotto, quindi al carico è FERMO (checkLoad) e il guidato non la propone (pick). In cella resta il
+ * giallo (M4). Prove: tests/rev89e-p1-carico.test.ts.
+ */
+const partSto = (state: State, p: CellPallet) => p.r.find(([id, n]) => n > 0 && stornoOf(p, id) > 0 && (lotOf(state, id)?.blocked ?? 0) > 0);
 
 /** Cartoni già sulle pedane in uscita di quest'ordine, per lotto. */
 export function loadedByLot(state: State, orderId: string): Map<string, number> {
@@ -155,13 +162,14 @@ function pick(state: State, lotId: string, need: number, skip: Set<string>): Cel
   const lot = lotOf(state, lotId);
   const product = lot ? state.products.find(p => p.id === lot.productId) : undefined;
   const whole = palletRule(product ?? {}).perPallet;
-  // Chiusura 89c (rilievo 3 del ricontrollo dati): si contano solo i cartoni buoni (senza gli stornati), così fra pedane
-  // stornate in parte vince quella con i cartoni buoni che bastano. Prove D1-g1…3 in tests/rev89c-t1-chiusura.test.ts.
+  // Chiusura 89c (rilievo 3 del ricontrollo dati): si contano solo i cartoni buoni (senza gli stornati). Dal quinto giro
+  // (P1, 89e) le stornate in parte con il lotto ancora bloccato non si propongono più (partSto, prove D1-g1…3 cambiate).
   const have = (p: CellPallet) => Math.max(0, (p.r.find(([id]) => id === lotId)?.[1] ?? 0) - stornoOf(p, lotId));
   // Correzione 2 (difetto 10): una mista con un lotto bloccato non si propone mai (darebbe FERMO e poi la stessa proposta).
-  const list = (state.pallets ?? []).filter(p => p.s === 'c' && p.why !== SEARCH_WHY && !skip.has(p.c) && have(p) > 0 && !p.r.some(([id, n]) => n > 0 && blocked(state, id)) && !stornoFermo(state, p));
+  const list = (state.pallets ?? []).filter(p => p.s === 'c' && p.why !== SEARCH_WHY && !skip.has(p.c) && have(p) > 0 && !p.r.some(([id, n]) => n > 0 && blocked(state, id)) && !stornoFermo(state, p) && !partSto(state, p));
   const byPlace = (a: CellPallet, b: CellPallet) => (a.l ?? '').localeCompare(b.l ?? '') || a.c.localeCompare(b.c);
-  // D1 (terzo giro): prima le pedane senza cartoni stornati; quelle stornate in parte solo se mancano le altre.
+  // D1 (terzo giro): prima le pedane senza cartoni stornati; quelle stornate in parte solo se mancano le altre (con P1 restano
+  // solo quelle con un segno sc vecchio di un lotto già sbloccato, che palletsStornoTidy toglie).
   const clean = list.filter(p => stornoOf(p, lotId) === 0);
   if (clean.length) list.splice(0, list.length, ...clean);
   if (need < whole) {
@@ -238,6 +246,9 @@ export function checkLoad(state: State, orderId: string, palletCode: string, tod
   // D1 (secondo giro): merce tornata da «Non parte più» con il lotto ancora bloccato: FERMO, anche se il lotto lo è in parte.
   const storno = stornoFermo(state, p);
   if (storno) return no('fermo', storno);
+  // P1 (89e): stornata anche solo in parte, con il lotto ancora bloccato: FERMO (il testo dello Sposta, u1).
+  const ps = partSto(state, p);
+  if (ps) return no('fermo', PEDANE.partBlockedLot(stornoOf(p, ps[0]), lotOf(state, ps[0])?.code ?? ps[0].slice(0, 8)));
   if (live.some(([id]) => blocked(state, id))) return no('fermo', PEDANE.lotBlocked);
   const rest = stillToLoad(state, order);
   const products = new Set(openOrderLines(order).map(l => lotOf(state, l.lotId)?.productId));
@@ -296,7 +307,8 @@ function resolveOrder(state: State, sheetCode: string): string | undefined {
 function wantedOf(state: State, order: Order, p: CellPallet): { lot: string; need: number; have: number } | undefined {
   const rest = stillToLoad(state, order);
   const row = p.r.find(([id, n]) => n > 0 && (rest.get(id) ?? 0) > 0);
-  return row ? { lot: row[0], need: rest.get(row[0])!, have: row[1] } : undefined;
+  // P1 (89e): si contano solo i cartoni buoni, come pick() e guide() («54» e «Carica 58» dicono la stessa cosa).
+  return row ? { lot: row[0], need: rest.get(row[0])!, have: Math.max(0, row[1] - stornoOf(p, row[0])) } : undefined;
 }
 
 /**

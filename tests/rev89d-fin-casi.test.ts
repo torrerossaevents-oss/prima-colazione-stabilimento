@@ -172,7 +172,8 @@ test('U28: Sposta da pedana stornata e blocco abbassato → la pedana mista con 
     const o2 = otherOrder(g, 10);
     const row = guide(g.s, o2, DAY).rows.find(r => r.pallet);
     assert.equal(row?.pallet, P(6), `blocco ${b}: il guidato propone prima la pulita`);
-    // Con l'ordine aperto la lettura di P07 dà ancora l'avviso (regola delle miste: il carico resta possibile con 2 bip).
+    // Con l'ordine aperto la lettura di P07 non è mai 1 bip: dal quinto giro (P1, regola del 18/12) è FERMO, 3 bip
+    // (tests/rev89e-p1-carico.test.ts, P1-1); prima era l'avviso giallo con 2 bip.
     assert.ok(nextStep(g.s, [{ at: AFTER, code: P(7), esito: 'ok' } as PalletRead], { now: AFTER, orderId: o2 }).bip >= 2, `blocco ${b}: P07 nel carico`);
   }
   shape(g);
