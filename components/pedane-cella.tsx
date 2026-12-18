@@ -26,7 +26,7 @@
 import { useEffect, useRef, useState } from 'react';
 import './pedane-cella.css';
 import { palletsOn, type CellPallet, type PalletAction, type PalletRead } from '../lib/pallets';
-import { nextStep, canUndo, cartonsOk, freshGate, freshLive, queueLine, queueStore, CODA, LIGHT_MS, QUEUE_ALIVE_MS, SaveQueue, type Fresh, type Halt, type QueueDisk, type SendResult, type Step } from '../lib/pallets-read';
+import { nextStep, canUndo, cartonsOk, freshGate, freshLive, resetGate, stopGate, queueLine, queueStore, CODA, LIGHT_MS, QUEUE_ALIVE_MS, QUEUE_KEY, SaveQueue, claimTab, type TabSession, type Fresh, type Halt, type QueueDisk, type SendResult, type Step } from '../lib/pallets-read';
 import { notFoundStep } from '../lib/pallets-load';
 import { fixChoice, undoAction, SPOSTA } from '../lib/pallets-move';
 import { palletRule } from '../lib/pallet-plan';
@@ -39,12 +39,9 @@ import { todayRome, type State } from '../lib/domain';
 const KEY_GAP_MS = 50;
 type Live = Fresh;
 type Spy = { bips: number[]; scans: string[] };
-/** Questa scheda del browser: resta uguale se la pagina si ricarica (sessionStorage), così ritrova la sua coda. */
-function tabId(): string {
-  try {
-    const k = 'pedane-cella-scheda';
-    return sessionStorage.getItem(k) ?? (sessionStorage.setItem(k, crypto.randomUUID()), sessionStorage.getItem(k) ?? 'una');
-  } catch { return 'una'; }
+/** sessionStorage di questa scheda (resta alla ricarica); vietata: nessuna, l'id vale solo per questa pagina (claimTab). */
+function tabSession(): TabSession | undefined {
+  try { return window.sessionStorage; } catch { return undefined; }
 }
 /** Memoria dell'iPad; senza (Safari privato o vietata) una finta vuota: la coda resta solo in memoria come prima. */
 function disk(): QueueDisk {
@@ -132,9 +129,13 @@ export default function PedaneCella({ state, loaded, version }: { state: State; 
       const { status, data } = await cellaJson<{ state?: State; version?: number; error?: string; code?: string }>('/api/workspace', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, expectedVersion: live.current.version, requestId, appVersion: APP_VERSION }) }, 20_000);
       if (!data) return { ok: false, status };
       if (data.state && Number.isSafeInteger(data.version)) live.current = { state: data.state, version: data.version!, at: Date.now() };
+      // Invio riuscito: la rete c'è, il backoff della lettura leggera ricomincia da zero (89c, G3).
+      if (status >= 200 && status < 300) resetGate(gate.current);
       return status >= 200 && status < 300 ? { ok: true, state: data.state } : { ok: false, status, state: data.state, error: data.error, ...(typeof data.code === 'string' ? { code: data.code } : {}) };
     };
-    const store = queueStore(disk(), tabId());
+    // Id della scheda: uguale alla ricarica, nuovo per una scheda duplicata con l'originale aperta (89c t2, difetto 2).
+    const claim = claimTab(tabSession(), disk(), () => crypto.randomUUID());
+    const store = queueStore(disk(), claim.id);
     recount.current = () => setOthers(store.others());
     const q = new SaveQueue(send, () => crypto.randomUUID(), {
       onSave: snap => store.save(snap),
@@ -151,13 +152,27 @@ export default function PedaneCella({ state, loaded, version }: { state: State; 
     // Ogni 20 s: con letture in attesa la scheda dice «sono ancora aperta» (un'altra non prende la sua coda) e prende le
     // code delle schede chiuse da oltre 1 minuto (una /cella chiusa e riaperta subito ha un id nuovo).
     const alive = setInterval(() => {
+      claim.refresh();
       if (q.waiting) store.save(q.snapshot());
       q.adopt(store.adopt());
       setOthers(store.others());
     }, QUEUE_ALIVE_MS);
-    const wake = () => q.wake();
+    // Rete tornata: la coda riparte e il backoff della lettura leggera si azzera (89c, G2).
+    const wake = () => { resetGate(gate.current); q.wake(); };
     window.addEventListener('online', wake);
-    return () => { stop = true; q.stop(); clearInterval(alive); window.removeEventListener('online', wake); };
+    // Ricarica o chiusura: il segno della scheda si toglie (la pagina nuova ritrova lo stesso id); ritorno dalla cache: torna.
+    const hide = () => claim.release();
+    const show = () => claim.refresh();
+    window.addEventListener('pagehide', hide);
+    window.addEventListener('pageshow', show);
+    // Un'altra scheda ha cambiato la sua coda nella memoria: il conto «da mandare» si aggiorna subito, non dopo 20 s
+    // (89c t2, difetto 3).
+    const recountOthers = (e: StorageEvent) => { if (e.key === null || e.key.startsWith(QUEUE_KEY)) recount.current(); };
+    window.addEventListener('storage', recountOthers);
+    return () => {
+      stop = true; q.stop(); stopGate(gate.current); clearInterval(alive); claim.release();
+      window.removeEventListener('online', wake); window.removeEventListener('pagehide', hide); window.removeEventListener('pageshow', show); window.removeEventListener('storage', recountOthers);
+    };
   }, [on]);
 
   /**

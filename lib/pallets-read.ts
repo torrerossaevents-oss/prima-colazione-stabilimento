@@ -343,10 +343,14 @@ export class SaveQueue {
    * Letture e azioni prese dalla coda di una scheda chiusa (queueStore.adopt, controllo ogni 20 s): in fondo. Le azioni
    * tengono il loro requestId; il pacchetto di letture già partito arriva chiuso (sealBatch) e ripete identico il suo,
    * le altre letture partono con requestId nuovi. Prova: tests/rev89-r2-coda.test.ts, «correzione r2».
+   * Ogni elemento ripreso prende sempre un qid nuovo (terzo ricontrollo 89c, C1): con il qid vecchio, se questa scheda
+   * l'aveva fra quelli «presi», save non lo scriveva e flush toglieva l'originale e la copia (perso in silenzio).
+   * L'originale col qid vecchio, se è ancora qui, esce con takenIds: resta una copia sola. Prove:
+   * tests/rev89c-t2-coda.test.ts, tests/rev89c-t2-proprieta.test.ts.
    */
   adopt(items: QueueItem[]) {
     if (!items.length) return;
-    this.items.push(...items.map(withQid));
+    this.items.push(...items.map(it => ({ ...it, qid: newQid() })));
     this.changed(); this.schedule(0);
   }
   /** Rete tornata (evento online) o accesso rifatto: riparte subito. Una pagina vecchia resta ferma fino alla ricarica. */
@@ -361,6 +365,10 @@ export class SaveQueue {
   stop() { if (this.timer) clearTimeout(this.timer); this.timer = undefined; }
 
   private changed() {
+    // Coda vuota e niente in viaggio: non c'è niente da mandare, quindi niente «Rete assente: 0» anche se gli elementi
+    // sono usciti senza un ok (presi da un'altra scheda, rifiuto vero). Collaudo t2 89c, difetto 1; prova:
+    // tests/rev89c-t2-correzione.test.ts, righe 15-16.
+    if (!this.items.length && !this.busy) this.offline = false;
     this.events.onChange?.({ waiting: this.items.length, offline: this.offline, inFlight: this.busy, ...(this.halt ? { halt: this.halt } : {}), ...(this.stuck ? { stuck: true } : {}) });
     this.events.onSave?.(this.snapshot());
   }
@@ -482,6 +490,15 @@ export type FreshOpts = {
   later?: (live: Fresh) => void;
   fullMs?: number;
 };
+/** Ricontrollo in sottofondo dopo un errore veloce della lettura leggera: uno per gate (89c, gate del backoff). */
+const gateTimers = new WeakMap<FreshGate, ReturnType<typeof setTimeout>>();
+/** La pagina si chiude: niente ricontrollo in sottofondo. */
+export function stopGate(gate: FreshGate) { const t = gateTimers.get(gate); if (t) clearTimeout(t); gateTimers.delete(gate); }
+/**
+ * Rete tornata (evento online) o invio riuscito: il backoff ricomincia da zero e la lettura dopo chiede la versione
+ * (89c, G2 e G3; tests/rev89c-t2-rete.test.ts). Il ricontrollo in volo (busy) resta com'è.
+ */
+export function resetGate(gate: FreshGate) { gate.until = 0; gate.fails = 0; stopGate(gate); }
 const LATE = Symbol('late');
 async function within<T>(p: Promise<T>, ms: number): Promise<T | typeof LATE> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -524,7 +541,24 @@ export async function freshLive(cur: Fresh, nowMs: number, light: () => Promise<
     });
     return stale;
   }
-  if (!Number.isSafeInteger(v)) { bad(); return stale; }
+  if (!Number.isSafeInteger(v)) {
+    bad();
+    // Errore subito (rete assente): un ricontrollo in sottofondo alla fine del backoff, uno alla volta (89c, G1).
+    if (gate && opts.later && !gate.busy && !gateTimers.has(gate)) {
+      gateTimers.set(gate, setTimeout(() => {
+        gateTimers.delete(gate);
+        if (gate.busy) return;
+        background(async () => {
+          const v2 = await light().catch(() => undefined);
+          if (!Number.isSafeInteger(v2)) return;
+          if (v2 === cur.version) return { ...cur, at: Date.now() };
+          const got = await fullP();
+          return isFull(got) ? { ...got, at: Date.now() } : undefined;
+        });
+      }, Math.max(0, gate.until - nowMs)));
+    }
+    return stale;
+  }
   if (v === cur.version) { good(); return { live: { ...cur, at: nowMs } }; }
   const pending = fullP();
   const got = await within(pending, opts.fullMs ?? FULL_MS);
@@ -576,6 +610,43 @@ function parseSnap(text: string | null): QueueSnapshot | undefined {
   return { items, ...(batch ? { batch } : {}), at: typeof s.at === 'number' ? s.at : 0 };
 }
 
+/** Segno «questa scheda è aperta» nella memoria dell'iPad, per id di scheda (claimTab). */
+export const TAB_CLAIM_KEY = 'pedane-cella-scheda-viva:';
+const TAB_SESSION_KEY = 'pedane-cella-scheda';
+export type TabSession = { getItem(k: string): string | null; setItem(k: string, v: string): void };
+/**
+ * L'id della scheda per la sua coda (queueStore). Resta uguale alla ricarica (sessionStorage), ma una scheda duplicata
+ * copia anche sessionStorage: con lo stesso id le due pagine scrivevano sulla stessa chiave e dopo una ricarica una
+ * lettura si perdeva (collaudo t2 89c, difetto 2). Ora la pagina aperta tiene un segno con il suo numero di pagina;
+ * la pagina lo toglie con pagehide (ricarica, chiusura) e lo rinfresca ogni 20 s. Se all'apertura l'id della sessione ha
+ * il segno di un'altra pagina, fresco (meno di 1 minuto), questa prende un id nuovo. Una pagina uccisa senza pagehide e
+ * riaperta subito prende quindi un id nuovo: la sua coda vecchia si conta subito (others) e si prende dopo 1 minuto.
+ * Prove: tests/rev89c-t2-correzione.test.ts, righe 17-19.
+ */
+export function claimTab(session: TabSession | undefined, disk: QueueDisk, newId: () => string, now: () => number = Date.now) {
+  const page = newId();
+  const read = (id: string): { page?: unknown; at?: unknown } | undefined => {
+    try { const x = JSON.parse(disk.getItem(TAB_CLAIM_KEY + id) ?? 'null'); return x && typeof x === 'object' ? x : undefined; } catch { return; }
+  };
+  const live = (id: string) => { const c = read(id); return !!c && c.page !== page && typeof c.at === 'number' && now() - c.at < QUEUE_ORPHAN_MS; };
+  let id: string | null | undefined;
+  try { id = session?.getItem(TAB_SESSION_KEY); } catch { id = undefined; }
+  if (!id || live(id)) {
+    id = newId();
+    try { session?.setItem(TAB_SESSION_KEY, id); } catch { /* sessionStorage vietata: id solo per questa pagina */ }
+  }
+  const tab = id;
+  const refresh = () => { try { disk.setItem(TAB_CLAIM_KEY + tab, JSON.stringify({ page, at: now() })); } catch { /* memoria piena o vietata */ } };
+  refresh();
+  return {
+    id: tab,
+    /** Ogni 20 s e al ritorno della pagina (pageshow). */
+    refresh,
+    /** pagehide: toglie il segno se è ancora il mio. */
+    release() { try { if (read(tab)?.page === page) disk.removeItem(TAB_CLAIM_KEY + tab); } catch { /* memoria vietata */ } },
+  };
+}
+
 /**
  * La coda di una scheda nella memoria dell'iPad (collaudo P4, difetto 1). `save` a ogni cambio (coda vuota = chiave tolta);
  * `load` alla riapertura: la coda della stessa scheda (ricarica) più quelle delle schede chiuse da oltre 1 minuto, in
@@ -619,7 +690,12 @@ export function queueStore(disk: QueueDisk, tab: string, now: () => number = Dat
         disk.setItem(mine, JSON.stringify({ ...rest, items: keep, ...(batch && keep.length === snap.items.length ? { batch } : {}), at: now() }));
         written = disk.getItem(mine) !== null;
         writtenIds = new Set(written ? keep.flatMap(it => it.qid ? [it.qid] : []) : []);
-      } catch { written = false; writtenIds = new Set(); /* memoria piena o vietata: si continua senza */ }
+      } catch {
+        // Memoria piena o vietata: si continua senza. La chiave vecchia si toglie, altrimenti un'altra scheda potrebbe
+        // prenderla mentre questa manda ancora gli stessi elementi (effetto doppio; 89c, C1 riga 10).
+        written = false; writtenIds = new Set();
+        try { disk.removeItem(mine); } catch { /* memoria vietata */ }
+      }
     },
     /** Letture e azioni in attesa nelle code delle altre schede (aperte o chiuse). */
     others(): number {
