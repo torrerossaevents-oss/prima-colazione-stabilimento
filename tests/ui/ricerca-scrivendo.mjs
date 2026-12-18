@@ -7,7 +7,7 @@
  * codice del lotto («L …»): Invio cerca il lotto in tutti gli articoli, il tocco sulla riga sceglie articolo e lotto,
  * × sull'articolo svuota anche il lotto messo dalla scelta (revisione del reparto del 17/12/2026); «Nessun articolo o lotto con …»; testo non scelto → messaggio;
  * EAN scritto come una pistola (tasti veloci + Invio) e seconda lettura subito dopo (sostituisce la prima); voce scelta
- * accorciata di 3 lettere (il «·» non conta); freccia = tutti gli articoli; «Giacenze e lotti» senza accenti e con
+ * accorciata di 3 lettere (il «·» non conta); freccia = tutti gli articoli; solo «·» = campo vuoto; «Giacenze e lotti» senza accenti e con
  * l'EAN; 390 px a tocco: voci di almeno
  * 44 px, testo nero peso 400, nessuno scorrimento orizzontale; nessuna POST dalla pagina. Non fa parte di npm test.
  */
@@ -165,6 +165,13 @@ for (const c of [cA, cB, cC]) assert.ok(allTexts.some(t => t.startsWith(c + ' ')
 await options().first().click();
 assert.equal(await box().inputValue(), '');
 log(`freccia: elenco completo (${allTexts.length - 1} articoli) e «Tutti gli articoli» toglie la scelta`);
+
+// Campo con solo «·» = campo vuoto (collaudo del 15/12/2026): «Tutti gli articoli» in testa, come con il campo vuoto.
+await box().fill(' · ');
+await options().nth(3).waitFor();
+assert.equal((await texts())[0], 'Tutti gli articoli (cerca solo il lotto)', 'solo «·»: voce del campo vuoto in testa');
+await box().fill('');
+log('solo «·» nel campo: «Tutti gli articoli» in testa, come il campo vuoto');
 
 // «Giacenze e lotti»: accenti, maiuscole e punteggiatura non contano; si trova anche con l'EAN.
 await page.close();

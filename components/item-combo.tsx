@@ -18,7 +18,7 @@
  */
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ChevronDown, X } from 'lucide-react';
-import { comboStartIndex, itemHitText, lotAllText, pickOfHit, searchItems, type ItemHit, type ItemPick } from '../lib/item-search';
+import { comboStartIndex, isEmptySearch, itemHitText, lotAllText, pickOfHit, searchItems, type ItemHit, type ItemPick } from '../lib/item-search';
 
 type ProductLike = { id: string; code: string; name: string; ean?: string };
 type LotLike = { id: string; productId: string; code: string; expiry: string };
@@ -59,7 +59,7 @@ export default function ItemCombo({ label, products, lots, value, onPick, onText
   useEffect(() => { if (picked && document.activeElement === input.current) input.current?.select(); }, [picked]);
   const filter = all || (chosen && query === chosenText) ? '' : query;
   const found = useMemo(() => searchItems({ products, lots }, filter), [products, lots, filter]);
-  const options: Option[] = [...(!filter.trim() && emptyOption ? [{ key: 'empty', empty: true as const }] : []), ...found.hits.map(h => ({ key: h.key, hit: h }))];
+  const options: Option[] = [...(isEmptySearch(filter) && emptyOption ? [{ key: 'empty', empty: true as const }] : []), ...found.hits.map(h => ({ key: h.key, hit: h }))];
   const activeIndex = Math.min(active, Math.max(0, options.length - 1));
   useEffect(() => { if (open) document.getElementById(`${uid}-opt-${activeIndex}`)?.scrollIntoView({ block: 'nearest' }); }, [open, activeIndex, uid]);
   const select = (o: Option | undefined) => {
@@ -70,7 +70,7 @@ export default function ItemCombo({ label, products, lots, value, onPick, onText
     setQuery(h.kind === 'lotAll' ? '' : `${h.product.code} · ${h.product.name}`);
     onPick(pickOfHit(h));
   };
-  const show = (everything: boolean) => { clearTimeout(blurTimer.current); setAll(everything); setActive(comboStartIndex(found.hits, Boolean(emptyOption) && !filter.trim(), value)); setOpen(true); };
+  const show = (everything: boolean) => { clearTimeout(blurTimer.current); setAll(everything); setActive(comboStartIndex(found.hits, Boolean(emptyOption) && isEmptySearch(filter), value)); setOpen(true); };
   const what = lots ? 'articolo o lotto' : 'articolo';
   return <div className={'field item-combo' + (className ? ' ' + className : '')}>
     <label htmlFor={uid + '-input'}>{label}</label>
@@ -87,7 +87,7 @@ export default function ItemCombo({ label, products, lots, value, onPick, onText
           else if (e.key === 'ArrowUp') { e.preventDefault(); setActive(Math.max(0, activeIndex - 1)); }
           else if (e.key === 'Enter') {
             if (open && options.length) { e.preventDefault(); select(options[activeIndex]); }
-            else if (!chosen && query.trim()) { e.preventDefault(); show(false); }
+            else if (!chosen && !isEmptySearch(query)) { e.preventDefault(); show(false); }
           }
           else if (e.key === 'Escape' && open) { e.preventDefault(); e.stopPropagation(); setOpen(false); setAll(false); }
         }}/>

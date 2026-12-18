@@ -13,7 +13,7 @@ import { CircleAlert, Download, Printer, Search, X } from 'lucide-react';
 import { todayRome, type State } from '../lib/domain';
 import {
   balanceText, carriedText, dayText, exitNotes, fullTraceText, lotFormatNote, MOVE_KIND_NAMES, movesFromAudit, normalizeLotQuery, NOT_LEFT_TEXT, ORDER_STATUS_NAMES, palletsText, producedText, recallCsv, recallCsvName, recallItemLine,
-  recallLimitsText, recallNoContactText, recallLot, recallPages, recallReceivedName, recallSearchLine, recallTempText, recallTitle, receivedThirdLine, receivedThirdText, RECALL_FAILED_TEXT, RECALL_SECTIONS, RECALL_TRIAL_TEXT,
+  recallFormError, recallLimitsText, recallNoContactText, recallLot, recallPages, recallReceivedName, recallSearchLine, recallTempText, recallTitle, receivedThirdLine, receivedThirdText, RECALL_FAILED_TEXT, RECALL_SECTIONS, RECALL_TRIAL_TEXT,
   simulationText, stampText, timeText, vehicleText, type RecallBlock, type RecallItem, type RecallResult,
 } from '../lib/lot-recall';
 import { describeError, request } from '../lib/client-api';
@@ -176,9 +176,8 @@ export function LotRecallPanel({ state, today, trial, onPrint }: { state: State;
   async function search(e?: FormEvent) {
     e?.preventDefault();
     const q = lotQuery;
-    if (!productId && productText.trim()) { setError(`Scegli l’articolo dall’elenco sotto il campo: «${productText.trim()}» non è ancora scelto.`); return; }
-    if (!q && !productId) { setError('Scrivi il lotto oppure scegli l’articolo, per esempio 261204 o 00123.'); return; }
-    if (q.length > 80) { setError('Scrivi il lotto da cercare, per esempio 261204.'); return; }
+    const invalid = recallFormError({ lot: q, productId, productText });
+    if (invalid) { setError(invalid); return; }
     const run = ++sequence.current;
     setError(''); setResult(null); setTrace(null); setCounted({}); setSearchedKey(searchKey);
     if (!q) { await searchProduct(run); return; }
