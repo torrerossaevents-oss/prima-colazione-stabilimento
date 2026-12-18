@@ -676,7 +676,7 @@ export function settleOrder(state: State, orderId: string, day: string, notes: s
     if (only) {
       const e = exits[0].e; const left = new Map(exits[0].need);
       for (const p of only) { for (const [id, k] of rowsOf(p)) add(left, id, -k); go(p, e); }
-      const stayed = K.filter(p => p.s === 'k');
+      const stayed = K.filter(p => p.s === 'k'); const cut = new Set<string>();
       for (const [lotId, s] of left) {
         let rest = s;
         for (const p of stayed) {
@@ -685,11 +685,14 @@ export function settleOrder(state: State, orderId: string, day: string, notes: s
           if (!row || row[1] <= 0) continue;
           const k = Math.min(row[1], rest);
           row[1] -= k; rest -= k; p.r = p.r.filter(([, v]) => v > 0); p.d = day;
-          notes.push(PEDANE.leftFrom(k, p.c));
+          notes.push(PEDANE.leftFrom(k, p.c)); cut.add(p.c);
           if (!p.r.length) { p.r = orig.get(p.c) ?? []; go(p, e); }
         }
         left.set(lotId, rest);
       }
+      // Correzione u1 (collaudo 89d, prova U25): la pedana tagliata può essere partita tutta con e. Va nel registro
+      // dell'uscita, così «Non parte più» la trova anche dopo «Scarica» o «Annulla ordine».
+      if (cut.size) noteChoice(state, orderId, day, [e], [...cut]);
       paperRule(state, orderId, left, orig, p => go(p, e), skip);
       for (const p of stayed) if (p.s === 'k') { delete p.q; notes.push(PEDANE.notLeftWith(p.c, what(e))); }
       markTwins(state, orderId, groups, pend);

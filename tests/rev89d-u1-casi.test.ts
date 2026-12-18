@@ -333,3 +333,18 @@ test('U24: taglio, «Scarica» e «Non parte più» → la pedana del registro s
   g.s = act(g.s, { type: 'lot.block', lotId: L2, blocked: 0 }, AFTER);
   assert.equal(bip(g, 2), 3); shape(g);
 });
+
+// Correzione u1 (collaudo 89d, seme 41008 sequenza 57): il taglio senza scelta toglie i cartoni partiti da una pedana che
+// resta caricata; poi «Scarica» le toglie l'ordine. Davvero era partita tutta con quell'uscita: la pedana tagliata va nel
+// registro delle scelte dell'uscita, così «Non parte più» la mette fra le candidate.
+test('U25: taglio senza scelta, «Scarica» e «Non parte più» → la pedana tagliata è candidata e dà FERMO', () => {
+  const g = giornata(); const o = ordine(g, 114, [[1, 60], [3, 54]]);
+  dispatch(g, o.id, 60);
+  assert.equal(get(g.s, 1).s, 'x');
+  again(g, o.id); dispatch(g, o.id, 51, AFTER);
+  assert.deepEqual([get(g.s, 3).s, get(g.s, 3).r], ['k', [[g.L1, 3]]]);
+  g.s = act(g.s, { type: 'pallet.unload', code: P(3) }, AFTER);
+  cancel(g, o.id); notLeft(g, o.id, 2);
+  assert.ok(svCodes(g).includes('03'), JSON.stringify(g.s.palletCfg!.sv));
+  assert.equal(bip(g, 3), 3); shape(g);
+});
