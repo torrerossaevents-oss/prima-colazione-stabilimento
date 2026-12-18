@@ -63,6 +63,16 @@ async function snapshot(browser, url) {
       res[`${w}:${v}:main`] = await page.locator('main').innerText();
       res[`${w}:${v}:topbarH`] = Math.round((await page.locator('header.topbar').boundingBox()).height);
     }
+    // Ricontrollo 89b, s3: finestra «Nuovo mezzo» (niente «Pedane affiancate» né «Sponda idraulica») e indirizzo #cella
+    // (la pagina resta, come f585c06), a freddo e cambiando l'indirizzo a pagina aperta.
+    await page.goto(url + '/#settings'); await page.waitForTimeout(1200);
+    await page.getByRole('button', { name: 'Aggiungi un mezzo' }).first().evaluate(e => e.click());
+    res[`${w}:mezzo-nuovo`] = await page.locator('section[role=dialog]').innerText().catch(() => 'nessuna');
+    await page.keyboard.press('Escape');
+    await page.goto(url + '/#cella'); await page.waitForTimeout(2000);
+    res[`${w}:cella`] = new URL(page.url()).pathname + new URL(page.url()).hash + ' | ' + await page.locator('main').innerText().catch(() => 'nessuna');
+    await page.goto(url + '/#loads'); await page.waitForTimeout(1200); await page.evaluate(() => { location.hash = 'cella'; }); await page.waitForTimeout(1200);
+    res[`${w}:cella-cambio`] = new URL(page.url()).pathname + new URL(page.url()).hash + ' | ' + await page.locator('main').innerText().catch(() => 'nessuna');
     // A spento il riquadro delle pedane si apre solo con #pedane nell'indirizzo (non è una pagina di f585c06: fuori confronto).
     await page.goto(url + '/#pedane'); await page.waitForTimeout(1200);
     res[`${w}:pedane-indirizzo`] = await page.locator('main').innerText();
@@ -145,6 +155,26 @@ for (const w of [1280, 390]) assert.match(now[`${w}:pedane-indirizzo`], /Pedane 
 log('con #pedane nell’indirizzo il riquadro «Pedane con codice: spente» c’è');
 assert.equal(now['390:loads:topbarH'], ref['390:loads:topbarH'], 'barra a 390 px alta come in f585c06');
 log(`barra a 390 px: ${now['390:loads:topbarH']} px come f585c06`);
+// Ricontrollo 89b, s3 (docs/revisione-89/s3.md, casi 1, 5, 7): a spento finestra del mezzo e #cella come f585c06.
+for (const w of [1280, 390]) {
+  assert.doesNotMatch(now[`${w}:mezzo-nuovo`], /Pedane affiancate|Sponda idraulica/, `${w}: finestra del mezzo come f585c06`);
+  assert.match(now[`${w}:cella`], /^\/#cella \|/, `${w}: /#cella resta sulla pagina di sempre`);
+  assert.match(now[`${w}:cella-cambio`], /^\/#cella \|/, `${w}: cambio di indirizzo in #cella, la pagina resta`);
+}
+log('a spento: finestra del mezzo senza i due campi nuovi, #cella resta sulla pagina di sempre');
+// Caso 6: ad acceso /#cella porta a /cella, dopo la lettura dello stato (modalità prova con l'interruttore acceso).
+{
+  const page = await (await chromium.launch()).newPage();
+  await page.goto(base + '/#settings'); await page.getByRole('button', { name: 'Attiva la modalità prova' }).evaluate(e => e.click());
+  await page.locator('.trial-chip').waitFor();
+  await page.evaluate(() => { const key = 'prima-colazione-prova-v1'; const s = JSON.parse(localStorage.getItem(key)); s.palletCfg = { seq: 60, blank: 20, ...s.palletCfg, on: true }; localStorage.setItem(key, JSON.stringify(s)); });
+  await page.reload(); await page.locator('.trial-chip').waitFor();
+  await page.goto(base + '/#cella'); await page.waitForURL(u => new URL(u).pathname === '/cella', { timeout: 15000 });
+  await page.goto(base + '/#loads'); await page.locator('.trial-chip').waitFor(); await page.evaluate(() => { location.hash = 'cella'; });
+  await page.waitForURL(u => new URL(u).pathname === '/cella', { timeout: 15000 });
+  await page.context().browser().close();
+  log('acceso: /#cella e il cambio di indirizzo in #cella portano a /cella');
+}
 assert.deepEqual(now.errors, [], 'errori nella pagina');
 if (hydration.length) log(`data del server diversa dall'orologio fermo: ${hydration.length} avvisi «Hydration failed» contati a parte (solo server di sviluppo)`);
 log('PROVA superata');
