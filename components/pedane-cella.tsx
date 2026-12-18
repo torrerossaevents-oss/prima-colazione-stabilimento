@@ -26,7 +26,7 @@
 import { useEffect, useRef, useState } from 'react';
 import './pedane-cella.css';
 import { palletsOn, type CellPallet, type PalletAction, type PalletRead } from '../lib/pallets';
-import { nextStep, canUndo, cartonsOk, freshGate, freshLive, queueLine, queueStore, CODA, LIGHT_MS, QUEUE_ALIVE_MS, SaveQueue, type Fresh, type Halt, type QueueDisk, type SendResult, type Step } from '../lib/pallets-read';
+import { nextStep, canUndo, cartonsOk, freshGate, freshLive, resetGate, stopGate, queueLine, queueStore, CODA, LIGHT_MS, QUEUE_ALIVE_MS, SaveQueue, type Fresh, type Halt, type QueueDisk, type SendResult, type Step } from '../lib/pallets-read';
 import { notFoundStep } from '../lib/pallets-load';
 import { fixChoice, undoAction, SPOSTA } from '../lib/pallets-move';
 import { palletRule } from '../lib/pallet-plan';
@@ -132,6 +132,8 @@ export default function PedaneCella({ state, loaded, version }: { state: State; 
       const { status, data } = await cellaJson<{ state?: State; version?: number; error?: string; code?: string }>('/api/workspace', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, expectedVersion: live.current.version, requestId, appVersion: APP_VERSION }) }, 20_000);
       if (!data) return { ok: false, status };
       if (data.state && Number.isSafeInteger(data.version)) live.current = { state: data.state, version: data.version!, at: Date.now() };
+      // Invio riuscito: la rete c'è, il backoff della lettura leggera ricomincia da zero (89c, G3).
+      if (status >= 200 && status < 300) resetGate(gate.current);
       return status >= 200 && status < 300 ? { ok: true, state: data.state } : { ok: false, status, state: data.state, error: data.error, ...(typeof data.code === 'string' ? { code: data.code } : {}) };
     };
     const store = queueStore(disk(), tabId());
@@ -155,9 +157,10 @@ export default function PedaneCella({ state, loaded, version }: { state: State; 
       q.adopt(store.adopt());
       setOthers(store.others());
     }, QUEUE_ALIVE_MS);
-    const wake = () => q.wake();
+    // Rete tornata: la coda riparte e il backoff della lettura leggera si azzera (89c, G2).
+    const wake = () => { resetGate(gate.current); q.wake(); };
     window.addEventListener('online', wake);
-    return () => { stop = true; q.stop(); clearInterval(alive); window.removeEventListener('online', wake); };
+    return () => { stop = true; q.stop(); stopGate(gate.current); clearInterval(alive); window.removeEventListener('online', wake); };
   }, [on]);
 
   /**

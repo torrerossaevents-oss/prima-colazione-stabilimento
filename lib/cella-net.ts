@@ -22,9 +22,14 @@ export async function cellaJson<T = Record<string, unknown>>(url: string, init: 
     const type = res.headers.get('content-type') ?? '';
     // Una pagina al posto dei dati con 2xx o 403 è la pagina di accesso: «Accedi di nuovo». Con altri numeri (404, 408, 429,
     // 5xx) resta il numero: la coda ripete da sola (correzione dopo il collaudo s2, difetto 2).
-    if (!type.includes('application/json')) return { status: (res.status >= 200 && res.status < 300) || res.status === 403 ? 401 : res.status };
+    // 400, 413, 422 senza la risposta JSON del gestionale (pagina HTML di un proxy, corpo illeggibile, JSON senza
+    // `error`): 0, la coda riprova uguale con lo stesso requestId come in b666c8c. Solo il rifiuto vero del gestionale
+    // toglie l'elemento e dice «Lettura non valida» (terzo ricontrollo 89c; tests/rev89c-t2-rete.test.ts, G5-G7).
+    const refusal = res.status === 400 || res.status === 413 || res.status === 422;
+    if (!type.includes('application/json')) return { status: refusal ? 0 : (res.status >= 200 && res.status < 300) || res.status === 403 ? 401 : res.status };
     const data = await jsonWithin(res, totalMs - (Date.now() - start), totalMs);
     if (!data || typeof data !== 'object') return { status: res.status >= 500 ? res.status : 0 };
+    if (refusal && !(typeof (data as { error?: unknown }).error === 'string' && (data as { error: string }).error.length > 0)) return { status: 0 };
     return { status: res.status, data: data as T };
   } catch {
     return { status: 0 };
