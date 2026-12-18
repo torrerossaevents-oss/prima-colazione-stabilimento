@@ -133,7 +133,7 @@ export default function LineApp() {
   const day = state ? productionDay(state.sessions, today) : null;
   const lastClose = state && !current ? lastLineClose(state) : null;
   // Stato del ponte e conteggio dal vivo, ogni linePollMs (lib/live.ts, G2-2): 1 s dopo «Avvia» finché il ponte non
-  // aggancia (al massimo 60 s), 3 s con una lavorazione da fotocellule aperta (sempre 2 s con il ponte agganciato, anche
+  // aggancia (al massimo 60 s), 3 s con una lavorazione da fotocellule aperta (sempre 1 s con il ponte agganciato, Teo 18/12, anche
   // con un avviso e dopo ore ferme, A1), 10 s dopo 5 minuti senza cambi e senza avvisi solo con un dato fresco del ponte su
   // un'altra lavorazione o su nessuna (dato vecchio o nessun dato: 3 s); senza
   // lavorazione 10 s (3 s solo mentre c'è un avviso della Linea, G1-3).
