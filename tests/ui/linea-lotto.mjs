@@ -107,27 +107,51 @@ await card().getByRole('alert').filter({ hasText: `più di 365 giorni fa` }).wai
 assert.equal(await startBtn().isDisabled(), true);
 log('data futura, data non vera e più di 365 giorni fa: messaggio rosso, Avvia spento');
 
-// Caso 26: lotto vero ma di un mese fa (una cifra sbagliata) → avviso giallo e secondo tocco «Sì, è giusto».
+// Caso 26: lotto vero ma di un mese fa (una cifra sbagliata) → niente secondo tocco (Teo, 17/12: sulla Linea niente
+// conferme in più); la data a parole è sul pulsante di avvio, che resta acceso.
 const monthAgo = romeDay(-30), monthLot = lotOf(monthAgo);
 const MESI = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'];
-const words = day => `${Number(day.slice(8, 10))} ${MESI[Number(day.slice(5, 7)) - 1]} ${day.slice(0, 4)}`;
+const words = day => `${Number(day.slice(8, 10))} ${MESI[Number(day.slice(5, 7)) - 1]}${day.slice(0, 4) !== today.slice(0, 4) ? ` ${day.slice(0, 4)}` : ''}`;
 await field().fill(monthLot);
-await card().getByRole('alert').filter({ hasText: `Attenzione: il lotto ${monthLot} è del ${words(monthAgo)}, 30 giorni fa. Controlla le cifre: è proprio questo lotto?` }).waitFor();
-assert.equal(await startBtn().isDisabled(), true, 'lotto vecchio: Avvia spento fino al secondo tocco');
-await shot('lotto-5-vecchio.png');
-const yes = card().getByRole('button', { name: `Sì, il lotto ${monthLot} del ${words(monthAgo)} è giusto` });
-assert.ok((await yes.boundingBox()).height >= 56, 'pulsante «Sì» grande per i guanti');
-await yes.tap();
 await page.getByText(`${monthLot} = ${it(monthAgo)}.`, { exact: false }).waitFor();
-assert.equal(await startBtn().isDisabled(), false);
+assert.equal(await startBtn().isDisabled(), false, 'lotto vecchio nuovo: Avvia acceso, nessun secondo tocco');
+assert.equal((await startBtn().innerText()).trim(), `Avvia produzione con il lotto ${monthLot} · ${words(monthAgo)}`);
+assert.equal(await card().getByRole('button', { name: /^Sì, il lotto/ }).count(), 0, 'nessun pulsante «Sì, è giusto»');
+const lotButtons = await card().getByRole('button').allInnerTexts();
+await shot('lotto-5-vecchio.png');
 await page.getByText('Nel registro il lotto risulta scritto da: Operatore PROVA. Se non sei tu, cambia il nome nel campo «Operatore» qui sotto.').waitFor();
-log(`lotto di un mese fa ${monthLot}: avviso giallo, Avvia acceso solo dopo «Sì, è giusto»; nome di chi scrive visibile`);
+log(`lotto di un mese fa ${monthLot}: nessun secondo tocco, pulsante «… ${monthLot} · ${words(monthAgo)}»; pulsanti: ${lotButtons.map(t => t.trim()).filter(Boolean).join(' | ')}`);
 
 // Caso 8: lotto già in magazzino → sua scadenza.
 await field().fill(stockLot);
 await page.getByText(`Il lotto ${stockLot} c’è già per questo articolo: si usa la sua scadenza ${it(stockExpiry)} e i cartoni entrano in quel lotto.`).waitFor();
 assert.match(await facts(), new RegExp(`Lotto ${stockLot} Scadenza ${it(stockExpiry)}`));
-log(`lotto già esistente ${stockLot}: scadenza ${it(stockExpiry)} del magazzino`);
+assert.equal(await card().locator('.carton-label-date').innerText(), it(stockExpiry), 'anteprima con la scadenza vera');
+await card().getByText(`lotto ${stockLot} scritto a mano, scadenza ${it(stockExpiry)} (quella del lotto già esistente)`, { exact: false }).waitFor();
+assert.equal((await startBtn().innerText()).trim(), `Avvia produzione con il lotto ${stockLot}`, 'lotto già esistente: niente data a parole');
+log(`lotto già esistente ${stockLot}: scadenza ${it(stockExpiry)} del magazzino, anche nell'anteprima e nella sua nota`);
+
+// Finestra d'avvio dell'ufficio (verificatore, bloccante 2): «Lotto diverso» già in magazzino → scadenza vera del lotto.
+{
+  const office = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  office.on('pageerror', e => errors.push(e.message));
+  await office.goto(base + '/#production'); await office.getByRole('button', { name: 'Nuova lavorazione' }).first().click();
+  const dlg = office.getByRole('dialog');
+  await dlg.getByPlaceholder('Codice dell’etichetta').fill(code);
+  await dlg.getByText(`Codice ${code}`, { exact: false }).first().waitFor();
+  const box = () => dlg.getByRole('group', { name: 'Lotto e scadenza calcolati' });
+  assert.match((await box().innerText()).replace(/\s+/g, ' '), new RegExp(`Lotto ${todayLot} .*Scadenza ${it(plusYear(today))} produzione \\+ 12 mesi`), 'senza lotto scritto: invariato');
+  await dlg.getByText('Lotto o scadenza diversi').click();
+  await dlg.getByLabel('Lotto diverso').fill(stockLot);
+  await box().getByText(it(stockExpiry)).waitFor();
+  assert.match((await box().innerText()).replace(/\s+/g, ' '), new RegExp(`Lotto ${stockLot} scritto a mano Scadenza ${it(stockExpiry)} la stessa del lotto già in magazzino`));
+  assert.equal(await dlg.locator('.carton-label-date').innerText(), it(stockExpiry), 'anteprima dell’ufficio con la scadenza vera');
+  await dlg.getByLabel('Lotto diverso').fill(typedLot);
+  await box().getByText(it(plusYear(typedDay))).waitFor();
+  await office.screenshot({ path: join(out, 'lotto-6-ufficio.png'), fullPage: true });
+  await office.close();
+  log(`ufficio: «Lotto diverso» ${stockLot} → ${it(stockExpiry)} (quella del magazzino); ${typedLot} nuovo → ${it(plusYear(typedDay))}`);
+}
 
 // «Usa il lotto proposto» chiude il campo.
 await card().getByRole('button', { name: `Usa il lotto proposto ${todayLot}` }).tap();

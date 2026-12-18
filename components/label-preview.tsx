@@ -32,7 +32,7 @@ function Barcode({ code }: { code: string }) {
 
 const itDate = (day: string) => day ? day.split('-').reverse().join('/') : '';
 
-export default function LabelPreview({ product, lotCode, expiry, ident, settings, note = true }: { product: Partial<Product> & { code: string; name: string }; lotCode: string; expiry: string; ident?: string; settings?: Settings; note?: boolean }) {
+export default function LabelPreview({ product, lotCode, expiry, ident, settings, note = true, rule }: { product: Partial<Product> & { code: string; name: string }; lotCode: string; expiry: string; ident?: string; settings?: Settings; note?: boolean; rule?: string }) {
   const net = product.piecesPerCarton && product.pieceWeightG ? product.piecesPerCarton * product.pieceWeightG : null;
   return <figure className="label-preview">
     <div className="carton-label" aria-label={`Anteprima etichetta ${product.name}`}>
@@ -51,6 +51,6 @@ export default function LabelPreview({ product, lotCode, expiry, ident, settings
         {product.ean ? <Barcode code={product.ean}/> : <span className="carton-label-missing">EAN da indicare nella scheda prodotto</span>}
       </div>
     </div>
-    {note && <figcaption className="form-help">Anteprima indicativa: lotto = data di produzione (AAMMGG), scadenza = produzione + {product.shelfLifeMonths ?? DEFAULT_SHELF_LIFE_MONTHS} mesi. Non è collegata all’etichettatrice.</figcaption>}
+    {note && <figcaption className="form-help">Anteprima indicativa: {rule ?? `lotto = data di produzione (AAMMGG), scadenza = produzione + ${product.shelfLifeMonths ?? DEFAULT_SHELF_LIFE_MONTHS} mesi`}. Non è collegata all’etichettatrice.</figcaption>}
   </figure>;
 }

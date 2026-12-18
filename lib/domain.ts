@@ -820,8 +820,9 @@ export const MANUAL_LOT_MAX_DAYS=365;
 /** Il lotto scritto a mano vale anche se oggi l'articolo ha già un lotto (proposta del 18/12/2026, da confermare da Teo):
  * con false si torna a «un solo lotto per articolo e giorno» anche per il lotto scritto. */
 export const MANUAL_LOT_OVER_TODAY=true;
-/** Un lotto scritto più vecchio di questi giorni chiede sull'iPad un secondo tocco «Sì, è giusto»: una cifra sbagliata
- * (261123 invece di 261223) è spesso una data vera di un mese prima (simulazione della PR #91). */
+/** Un lotto scritto NUOVO più vecchio di questi giorni ha la data a parole sul pulsante di avvio («… 261123 · 23 novembre»):
+ * una cifra sbagliata (261123 invece di 261223) è spesso una data vera di un mese prima (simulazione della PR #91).
+ * Niente secondo tocco: sulla Linea niente pulsanti, conferme o domande in più (Teo, 17/12/2026). */
 export const MANUAL_LOT_WARN_DAYS=7;
 /** ageDays: quanti giorni fa è la data del lotto (0 = oggi). */
 export type ManualLot={lotCode:string;day:string;expiry:string;existing:boolean;ageDays:number};
@@ -835,6 +836,26 @@ export function existingLotExpiry(state:State,productId:string,code:string):stri
  if(s)return s.expiry;
  const lots=state.lots.filter(l=>l.productId===productId&&l.code===code);
  return (lots.find(l=>!l.returnRef)??lots[0])?.expiry;
+}
+const MONTH_NAMES=['gennaio','febbraio','marzo','aprile','maggio','giugno','luglio','agosto','settembre','ottobre','novembre','dicembre'];
+/** Data a parole: «23 novembre», con l'anno solo se non è quello di oggi («23 dicembre 2025»). */
+export function wordDay(day:string,today:string):string{return `${Number(day.slice(8,10))} ${MONTH_NAMES[Number(day.slice(5,7))-1]}${day.slice(0,4)!==today.slice(0,4)?` ${day.slice(0,4)}`:''}`;}
+/** Testo del pulsante di avvio con un lotto scritto a mano: per un lotto nuovo con più di MANUAL_LOT_WARN_DAYS giorni
+ * aggiunge la data a parole, così un mese sbagliato si vede senza passi in più. Un lotto già esistente e valido no. */
+export function manualLotStartText(m:ManualLot,today:string):string{return `Avvia produzione con il lotto ${m.lotCode}${!m.existing&&m.ageDays>MANUAL_LOT_WARN_DAYS?` · ${wordDay(m.day,today)}`:''}`;}
+/** Lotto e scadenza che la finestra d'avvio dell'ufficio mostra prima dell'avvio: gli stessi che userà il server
+ * (lotto già usato oggi, lotto continuato, lotto scritto con manualLotCheck, altrimenti il lotto di oggi). */
+export function officeStartLot(state:State,productId:string,typed:string,continuing:boolean,today:string):{lotCode:string;expiry:string;manual:boolean;existing:boolean}{
+ const todays=todayLotFor(state,productId,today);
+ if(todays)return {lotCode:todays.lotCode,expiry:todays.expiry,manual:false,existing:true};
+ const prev=continuing?previousLotFor(state,productId,today):undefined;
+ if(prev)return {lotCode:prev.lotCode,expiry:prev.expiry,manual:false,existing:true};
+ const months=state.products.find(p=>p.id===productId)?.shelfLifeMonths??DEFAULT_SHELF_LIFE_MONTHS;
+ const c=typed.trim();const day=productionLotDay(c);
+ if(!day)return {lotCode:productionLot(today),expiry:productionExpiry(today,months),manual:false,existing:false};
+ const check=c===productionLot(today)?undefined:manualLotCheck(state,productId,c,today);
+ if(check&&!('error' in check))return {lotCode:c,expiry:check.expiry,manual:true,existing:check.existing};
+ return {lotCode:c,expiry:productionExpiry(day,months),manual:true,existing:false};
 }
 /** Lotto che l'avvio propone senza tocchi: quello già usato oggi, altrimenti quello di oggi («Continua» è una scelta a parte). */
 export function proposedLot(state:State,productId:string,today:string):string{return todayLotFor(state,productId,today)?.lotCode??productionLot(today);}
@@ -3813,7 +3834,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
    if('error' in check)fail(check.error);
    ({lotCode,expiry}=check as ManualLot);manualMark={proposed};
   }else if(todays){
-   if((manualLot!==undefined&&manualLot!==todays.lotCode)||(previous&&previous.lotCode!==todays.lotCode)||(manualExpiry!==undefined&&manualExpiry!==todays.expiry))fail(`Oggi ${p.code} ha già il lotto ${todays.lotCode} con scadenza ${todays.expiry}: nello stesso giorno un prodotto ha un solo lotto.`);
+   if((manualLot!==undefined&&manualLot!==todays.lotCode)||(previous&&previous.lotCode!==todays.lotCode)||(manualExpiry!==undefined&&manualExpiry!==todays.expiry))fail(`Oggi ${p.code} ha già il lotto ${todays.lotCode} con scadenza ${todays.expiry}: senza scriverne un altro si usa questo, con la sua scadenza («Continua» e una scadenza diversa non valgono). Per un lotto diverso scrivilo come lotto a mano.`);
    lotCode=todays.lotCode;expiry=todays.expiry;
   }else if(previous){
    if(lotHeld(state,p.id,previous.lotCode))fail(lotHeldText(previous.lotCode));
