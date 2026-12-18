@@ -14,7 +14,7 @@ import assert from 'node:assert/strict';
 import { activeOrder, applyAction, initialState, type State } from '../lib/domain.ts';
 import { nextStep } from '../lib/pallets-read.ts';
 import { palletIssues } from '../lib/pallets-issues.ts';
-import { lotBlock, stornoOf } from '../lib/pallets-move.ts';
+import { lotBlock, reteFermo, stornoOf } from '../lib/pallets-move.ts';
 import { guide, openByLot } from '../lib/pallets-load.ts';
 import { checkPalletShape, type CellPallet, type PalletRead } from '../lib/pallets.ts';
 
@@ -66,6 +66,8 @@ function check(s: State, sent: Map<string, number>, k: number, where: string) {
     const bip = read(s, [p.c]).bips[0];
     const blockedLot = p.r.some(([id]) => (s.lots.find(l => l.id === id)?.blocked ?? 0) > 0);
     if (p.st !== undefined && blockedLot) assert.equal(bip, 3, `${ctx}: ${p.c} stornata senza FERMO`);
+    // Revisione 89d, gruppo u1: una candidata della rete del lotto (merce tornata senza pedana certa) dà FERMO, non il giallo.
+    else if (reteFermo(s, p)) assert.equal(bip, 3, `${ctx}: ${p.c} candidata della rete senza FERMO`);
     else if (p.r.some(([id, n]) => n > 0 && lotBlock(s, id) === 'parziale') && !p.r.some(([id]) => lotBlock(s, id) === 'tutto')) assert.equal(bip, 2, `${ctx}: ${p.c} lotto in parte bloccato senza avviso`);
   }
 }
@@ -356,7 +358,9 @@ test(`D1 e A1 a proprietà, blocchi, Sposta e tre uscite: seme ${SEED ?? 2026122
       } else if (r < 0.75 && cells.length) {
         // D1-1: lettura di una pedana in cella.
         const p = pickOf(cells); const bip = read(s, [p.c], at()).bips[0];
-        if (bip === 3 && !lots.some(id => stornoOf(p, id) > 0)) A.ok(p.r.some(([id]) => lotBlock(s, id) === 'tutto'), `sequenza ${k}: D1-1 FERMO su ${p.c} senza cartoni stornati`);
+        // Revisione 89d, gruppo u1: il FERMO della rete del lotto cade anche su pedane senza st (candidate): è giusto.
+        if (reteFermo(s, p)) A.equal(bip, 3, `sequenza ${k}: candidata della rete ${p.c} senza FERMO`);
+        else if (bip === 3 && !lots.some(id => stornoOf(p, id) > 0)) A.ok(p.r.some(([id]) => lotBlock(s, id) === 'tutto'), `sequenza ${k}: D1-1 FERMO su ${p.c} senza cartoni stornati`);
       } else if (cells.length) {
         // D1-4: ordine nuovo, guidato e partenza a carta.
         const id = pickOf(lots); const avail = cells.reduce((t, p) => t + rowOf(p, id), 0); if (!avail) continue;

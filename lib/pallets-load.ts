@@ -19,7 +19,7 @@ import { PEDANE, shortCode } from './pedane-parole.ts';
 import { dayLoads, orderLoadDay } from './day-loads.ts';
 import { truckAcross, truckMovedAfterLoad, truckPlan, truckWhere, type TruckAcross } from './truck-plan.ts';
 import { lotCartonsToUnits, lotUnitsToCartons } from './pallets-units.ts';
-import { lotBlock, partBlockedWarn, stornoFermo, stornoOf, stornoWarn } from './pallets-move.ts';
+import { lotBlock, partBlockedWarn, reteFermo, stornoFermo, stornoOf, stornoWarn } from './pallets-move.ts';
 
 /** Una riga ancora da caricare con la pedana proposta. */
 export type GuideRow = { productId: string; lotId?: string; cartons: number; pallet?: string; place?: string };
@@ -495,6 +495,29 @@ function tidyOpen(state: State, orderId?: string) {
   if (keep.length) cfg.open = keep; else delete cfg.open;
 }
 
+/**
+ * Revisione 89d, gruppo u1 (R1): registro delle scelte per codice dell'ordine (palletCfg.tw). Una voce per ordine, unita
+ * alle precedenti; le voci più vecchie di PALLET_KEEP_DAYS si tolgono quando se ne scrive una. «Annulla pronto»,
+ * «Annulla ordine» e «Scarica» tolgono o ed eu alle pedane ma non il registro: palletsNotLeft lo legge per le candidate.
+ */
+function noteChoice(state: State, orderId: string, day: string, e: number[], c: string[]) {
+  const cfg = state.palletCfg;
+  const ee = e.filter(x => Number.isSafeInteger(x) && x >= 1);
+  if (!cfg || !ee.length || !c.length) return;
+  const limit = new Date(Date.parse(day + 'T00:00:00Z') - PALLET_KEEP_DAYS * 86_400_000).toISOString().slice(0, 10);
+  const list = (cfg.tw ?? []).filter(x => x.d >= limit);
+  const old = list.find(x => x.o === orderId);
+  const uni = <T,>(a: T[]) => [...new Set(a)].sort();
+  cfg.tw = [...list.filter(x => x !== old), { o: orderId, d: day, e: uni([...(old?.e ?? []), ...ee]).sort((a, b) => a - b), c: uni([...(old?.c ?? []), ...c]) }];
+}
+/** R1 (a): una classe di pedane uguali con almeno 2 destini diversi (uscite diverse, o partita e rimasta caricata). */
+function noteSplitChoices(state: State, orderId: string, day: string, groups: CellPallet[][]) {
+  for (const g of groups) {
+    if (new Set(g.map(p => p.s === 'x' ? `x${p.e}` : p.s)).size < 2) continue;
+    noteChoice(state, orderId, day, g.filter(p => p.s === 'x' && p.e !== undefined).map(p => p.e!), g.map(p => p.c));
+  }
+}
+
 const MAX_COMBO = 12;
 /** Tetto fisso della ricerca della divisione esatta (A1, terzo giro): oltre, dubbio. Uguale per ogni caso. */
 export const SETTLE_MAX_STEPS = 10_000;
@@ -643,6 +666,7 @@ export function settleOrder(state: State, orderId: string, day: string, notes: s
     });
     for (const p of K) if (p.s === 'k') { delete p.q; notes.push(PEDANE.notLeftWith(p.c, what(exits.at(-1)!.e))); }
     markTwins(state, orderId, groups, pend);
+    noteSplitChoices(state, orderId, day, groups);
     dropOpen();
     return split.steps;
   }
@@ -669,6 +693,7 @@ export function settleOrder(state: State, orderId: string, day: string, notes: s
       paperRule(state, orderId, left, orig, p => go(p, e), skip);
       for (const p of stayed) if (p.s === 'k') { delete p.q; notes.push(PEDANE.notLeftWith(p.c, what(e))); }
       markTwins(state, orderId, groups, pend);
+      noteSplitChoices(state, orderId, day, groups);
       dropOpen();
       return split.steps;
     }
@@ -686,6 +711,8 @@ export function settleOrder(state: State, orderId: string, day: string, notes: s
   });
   if (cfg) { if (list.length) cfg.open = list; else delete cfg.open; }
   exits.forEach((x, j) => paperRule(state, orderId, paper[j], orig, p => go(p, x.e), skip));
+  // R1 (b): dubbio con pedane in uscita: tutte possono essere su ognuna delle uscite.
+  noteChoice(state, orderId, day, exits.map(x => x.e), K.map(p => p.c));
   for (const p of K) {
     const q = exits.find(x => fitsIn(rowsOf(p), x.need))?.e;
     if (q !== undefined) p.q = q;
@@ -746,7 +773,8 @@ function paperRule(state: State, orderId: string, left: Map<string, number>, ori
     if (rest <= 0) continue;
     // D1 (terzo giro): la parte stornata (sc) non parte mai a carta; prima le pedane senza merce stornata.
     const have = (p: CellPallet) => Math.max(0, (p.r.find(([id]) => id === lotId)?.[1] ?? 0) - stornoOf(p, lotId));
-    const list = (state.pallets ?? []).filter(p => p !== skip && (p.s === 'c' || p.s === 'n') && have(p) > 0)
+    // Revisione 89d, gruppo u1: la carta non tocca le candidate della rete del lotto (prova U11).
+    const list = (state.pallets ?? []).filter(p => p !== skip && (p.s === 'c' || p.s === 'n') && have(p) > 0 && !reteFermo(state, p))
       .sort((a, b) => Number(a.st !== undefined) - Number(b.st !== undefined) || have(a) - have(b) || (a.l ?? '').localeCompare(b.l ?? '') || a.c.localeCompare(b.c));
     for (const p of list) {
       if (rest <= 0) break;
@@ -814,6 +842,44 @@ export function palletRecovered(state: State, p: CellPallet, was: Pick<CellPalle
 }
 
 const codesOf = (list: CellPallet[]) => list.map(p => shortCode(p.c)).join(', ');
+// Testo della nota nello storico della rete del lotto (revisione 89d, gruppo u1): costante locale come in pallets-read.ts,
+// nessuna frase nuova in pedane-parole.ts (progetto del gruppo u1, «Testi»).
+const RETE_NOTE = (lot: string, n: number, codes: string, all: boolean) =>
+  `Merce tornata del lotto ${lot} con l’uscita ${n}: non si sa su quale pedana. FERMO su ${all ? 'tutte le pedane del lotto' : codes}${all && codes ? ` (${codes})` : ''} finché l’ufficio non sblocca il lotto`;
+/**
+ * Revisione 89d, gruppo u1 (R2): nascita della rete del lotto, prima di ogni cambio di «Non parte più». Per ogni lotto del
+ * documento n (S = cartoni per eccesso): P = pedane dell'ordine partite o caricate con il lotto, T = pedane del registro
+ * delle scelte (tw) per l'uscita n con il lotto. È certo solo se T è vuoto, ogni pedana di P è partita con l'uscita n
+ * (non a carta, senza eu) e la somma del lotto su P è S: allora niente rete, tutto come prima (st). Se no, FERMO su P ∪ T
+ * (sv); su tutte le pedane del lotto (w) se P ∪ T non basta a S o una pedana di P è partita a carta con n.
+ */
+function stornoNet(state: State, orderId: string, n: number, day: string, notes: string[]) {
+  const cfg = state.palletCfg;
+  const order = state.orders.find(o => o.id === orderId);
+  const doc = order ? orderShipments(order).find(d => d.n === n) : undefined;
+  if (!cfg || !doc) return;
+  const units = new Map<string, number>();
+  for (const q of doc.quantities) if (q.quantity > 0) add(units, q.lotId, q.quantity);
+  const all = state.pallets ?? [];
+  const tw = (cfg.tw ?? []).find(x => x.o === orderId && x.e.includes(n));
+  for (const [l, u] of units) {
+    const S = lotUnitsToCartons(state, l, u, 'up');
+    if (!(S > 0)) continue;
+    const of = (p: CellPallet) => p.r.find(([id]) => id === l)?.[1] ?? 0;
+    const P = all.filter(p => p.o === orderId && (p.s === 'x' || p.s === 'k') && of(p) > 0);
+    const T = tw ? all.filter(p => tw.c.includes(p.c) && p.s !== 'z' && p.s !== 'b' && of(p) > 0) : [];
+    const sum = (list: CellPallet[]) => list.reduce((t, p) => t + of(p), 0);
+    if (!T.length && P.every(p => p.s === 'x' && p.e === n && p.why !== PAPER_GONE && !p.eu?.length) && sum(P) === S) continue;
+    const C = [...new Set([...P, ...T])];
+    const w = sum(C) < S || P.some(p => p.e === n && p.why === PAPER_GONE);
+    const codes = new Set(C.map(p => p.c));
+    if (w) for (const p of all) if ((p.s === 'c' || p.s === 'n' || p.s === 'k') && of(p) > 0) codes.add(p.c);
+    const sv = (cfg.sv ?? []).filter(x => !(x.o === orderId && x.e === n && x.l === l));
+    sv.push({ o: orderId, e: n, l, n: S, c: [...codes].sort(), ...(w ? { w: true as const } : {}), d: day });
+    cfg.sv = sv;
+    notes.push(RETE_NOTE(lotName(state, l), n, codesOf(all.filter(p => codes.has(p.c))), w));
+  }
+}
 const dmyOf = (day: string) => `${day.slice(8, 10)}/${day.slice(5, 7)}/${day.slice(0, 4)}`;
 
 /**
@@ -825,6 +891,7 @@ const dmyOf = (day: string) => `${day.slice(8, 10)}/${day.slice(5, 7)}/${day.sli
  */
 export function palletsNotLeft(state: State, orderId: string, n: number, mode: 'later' | 'never', day: string): string[] {
   const notes: string[] = [];
+  if (mode === 'never') stornoNet(state, orderId, n, day, notes);
   const gone = (state.pallets ?? []).filter(p => p.s === 'x' && p.o === orderId);
   // I giorni delle pedane di prima si leggono prima di togliere `e` a quelle che tornano in cella.
   const oldDays = [...new Set(gone.filter(x => x.e === undefined && x.d).map(x => x.d!))].sort();

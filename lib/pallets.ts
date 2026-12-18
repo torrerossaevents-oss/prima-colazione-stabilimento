@@ -70,7 +70,15 @@ export type CellPallet = {
 /** Cartoni partiti con l'uscita e dell'ordine o non ancora attribuiti a una pedana (A1, secondo giro): righe [lotId, cartoni]. */
 export type PalletOpen = { o: string; e: number; r: [string, number][] };
 /** Interruttore e contatori. blank = fogli PEDANA NUOVA bianchi rimasti. open = uscite con pedane «da confermare». */
-export type PalletCfg = { on: boolean; seq: number; err?: string; blank: number; open?: PalletOpen[] };
+/**
+ * Revisione 89d, gruppo u1: storno non localizzato. «Non parte più» dell'uscita e dell'ordine o con merce del lotto l
+ * (n cartoni, per eccesso) che il gestionale non sa su quale pedana fisica stia: FERMO su tutte le candidate c (w = su
+ * tutte le pedane del lotto) finché il lotto è bloccato (reteFermo in pallets-move.ts). d = giorno.
+ */
+export type PalletStorno = { o: string; e: number; l: string; n: number; c: string[]; w?: true; d: string };
+/** Revisione 89d, gruppo u1: registro delle scelte per codice dell'ordine o (settleOrder): uscite e e pedane c. */
+export type PalletChoice = { o: string; d: string; e: number[]; c: string[] };
+export type PalletCfg = { on: boolean; seq: number; err?: string; blank: number; open?: PalletOpen[]; sv?: PalletStorno[]; tw?: PalletChoice[] };
 
 export type PalletOutcome = 'ok' | 'att' | 'fermo';
 export const PALLET_OUTCOMES: readonly PalletOutcome[] = ['ok', 'att', 'fermo'];
@@ -237,12 +245,16 @@ export function palletsToArchive(state: PalletState, today: string): CellPallet[
 }
 
 const exitOk = (n: unknown) => Number.isSafeInteger(n) && (n as number) >= 1;
+const dayOk = (d: unknown) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d + 'T00:00:00Z'));
 const rowsOk = (r: unknown) => Array.isArray(r) && r.every(row => Array.isArray(row) && typeof row[0] === 'string' && Number.isSafeInteger(row[1]) && row[1] >= 0);
 /** Controllo di sola forma (validateState): tipi e codici unici. Le regole stanno nelle azioni. */
 export function checkPalletShape(state: PalletState): string | undefined {
   const cfg = state.palletCfg;
   if (cfg !== undefined && (typeof cfg !== 'object' || typeof cfg.on !== 'boolean' || !Number.isSafeInteger(cfg.seq) || cfg.seq < 0 || !Number.isSafeInteger(cfg.blank) || cfg.blank < 0)) return 'interruttore delle pedane';
   if (cfg?.open !== undefined && (!Array.isArray(cfg.open) || cfg.open.some(x => !x || typeof x.o !== 'string' || !exitOk(x.e) || !rowsOk(x.r)))) return 'uscite da confermare';
+  const strs = (c: unknown) => Array.isArray(c) && c.every(x => typeof x === 'string');
+  if (cfg?.sv !== undefined && (!Array.isArray(cfg.sv) || cfg.sv.some(x => !x || typeof x.o !== 'string' || !exitOk(x.e) || typeof x.l !== 'string' || !exitOk(x.n) || !strs(x.c) || (x.w !== undefined && x.w !== true) || (!x.c.length && !x.w) || !dayOk(x.d)))) return 'merce tornata senza pedana';
+  if (cfg?.tw !== undefined && (!Array.isArray(cfg.tw) || cfg.tw.some(x => !x || typeof x.o !== 'string' || !dayOk(x.d) || !Array.isArray(x.e) || !x.e.length || !x.e.every(exitOk) || !strs(x.c) || !x.c.length))) return 'registro delle scelte';
   if (state.pallets === undefined) return;
   if (!Array.isArray(state.pallets)) return 'pedane';
   const seen = new Set<string>();

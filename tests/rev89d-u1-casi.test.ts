@@ -1,0 +1,236 @@
+/**
+ * Revisione 89d, gruppo u1 (ALTO del reparto, 19/12/2026): rete di sicurezza del lotto (palletCfg.sv) e registro delle
+ * scelte (palletCfg.tw). Quando il gestionale non sa su quale pedana fisica sta la merce tornata con «Non parte più», tutte
+ * le pedane che potrebbero contenerla danno FERMO finché l'ufficio non sblocca il lotto. Una riga della tabella dei casi
+ * (U1…U16) = una prova. Tutto passa da applyAction e nextStep, come l'iPad e l'ufficio. Solo dati di prova.
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { applyAction, initialState, type State } from '../lib/domain.ts';
+import { nextStep } from '../lib/pallets-read.ts';
+import { checkLoad, guide } from '../lib/pallets-load.ts';
+import { planMove } from '../lib/pallets-move.ts';
+import { checkPalletShape, type CellPallet, type PalletRead } from '../lib/pallets.ts';
+
+const NOW = '2026-12-15T09:00:00.000Z';
+const LATER = '2026-12-15T09:30:00.000Z';
+const AFTER = '2026-12-15T10:00:00.000Z';
+const DAY = '2026-12-15';
+let seq = 0;
+const act = (s: State, action: unknown, at = NOW): State => applyAction(s, action as never, { now: at, id: () => `id-${++seq}`, actor: 'Magazzino PROVA', legacyDispatch: true } as never);
+const P = (n: number) => `P26121500${String(n).padStart(2, '0')}`;
+type G = { s: State; L1: string; cliente: string; addr: string };
+
+function giornata(on = true): G {
+  seq = 0;
+  let s = initialState();
+  s = act(s, { type: 'product.add', product: { code: 'X-PROVA', name: 'Cornetto PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
+  const px = s.products[0];
+  s = act(s, { type: 'customer.add', customer: { code: 'R1', name: 'Rossi PROVA', addresses: [{ address: 'Via PROVA 1, Verona' }] } });
+  s = act(s, { type: 'lot.receive', lot: { productId: px.id, code: '261201', expiry: '2027-12-01', area: 'Cella PROVA', quantity: 300 } });
+  const L1 = s.lots.at(-1)!.id;
+  s = act(s, { type: 'vehicle.add', vehicle: { name: 'Furgone PROVA 1', plate: 'PROVA01', slots: 18, atpClass: 'FRC', atpExpiry: '2099-12' } });
+  if (on) { s = act(s, { type: 'pallet.config', on: true }); s = { ...s, palletCfg: { ...s.palletCfg!, blank: 20 }, pallets: [{ c: P(91), s: 'b', r: [] }] as CellPallet[] }; }
+  const c = s.customers![0] as { id: string; addresses: { id: string }[] };
+  return { s, L1, cliente: c.id, addr: c.addresses[0].id };
+}
+/** Ordine pronto con le pedane date già caricate (k) e le altre in cella; il lotto ha esattamente i cartoni delle pedane. */
+function ordine(g: G, qty: number, k: [number, number][], cella: [number, number, string][] = []) {
+  const sum = [...k, ...cella].reduce((t, x) => t + x[1], 0);
+  const q = g.s.lots.find(l => l.id === g.L1)!.quantity;
+  if (q !== sum) g.s = act(g.s, { type: 'lot.adjust', lotId: g.L1, delta: sum - q, reason: 'Conta PROVA', responsible: 'Ufficio PROVA' });
+  g.s = act(g.s, { type: 'order.create', order: { customerId: g.cliente, delivery: 'noi', deliveryAddressId: g.addr, lines: [{ lotId: g.L1, quantity: qty }] } });
+  const o = g.s.orders.at(-1)!;
+  g.s = act(g.s, { type: 'order.prepare', orderId: o.id });
+  const ks = k.map(([n, r], i) => ({ c: P(n), s: 'k', r: [[g.L1, r]], o: o.id, d: DAY, t: NOW, l: `LA${String(i + 1).padStart(2, '0')}` }) as CellPallet);
+  const cs = cella.map(([n, r, l]) => ({ c: P(n), s: 'c', r: [[g.L1, r]], l, d: DAY }) as CellPallet);
+  g.s = { ...g.s, pallets: [...g.s.pallets!, ...ks, ...cs] };
+  return o;
+}
+const dispatch = (g: G, orderId: string, n: number, at = LATER) => {
+  g.s = act(g.s, { type: 'order.dispatch', orderId, documentRef: `DDT PROVA ${seq}`, quantities: [{ lotId: g.L1, quantity: n }], load: { pallets: 1, epalOut: 0, vehicleId: g.s.vehicles![0].id }, note: 'PROVA' }, at);
+};
+const again = (g: G, orderId: string) => { g.s = act(g.s, { type: 'order.prepare', orderId }, AFTER); };
+const cancel = (g: G, orderId: string) => { g.s = act(g.s, { type: 'order.cancel', orderId, reason: 'PROVA' }, AFTER); };
+const notLeft = (g: G, orderId: string, n: number) => { g.s = act(g.s, { type: 'order.notLeft', orderId, n, mode: 'never', reason: 'Cliente chiuso PROVA' }, AFTER); };
+const get = (s: State, n: number) => s.pallets!.find(p => p.c === P(n))!;
+function cella(g: G, codes: string[], at = AFTER) {
+  let reads: PalletRead[] = [];
+  for (const code of codes) {
+    const st = nextStep(g.s, [...reads, { at, code, esito: 'ok' } as PalletRead], { now: at });
+    reads = st.reads;
+    if (st.action) g.s = act(g.s, st.action, at); else if (st.read) g.s = act(g.s, { type: 'pallet.read', read: st.read }, at);
+  }
+}
+const bip = (g: G, n: number) => nextStep(g.s, [{ at: AFTER, code: P(n), esito: 'ok' } as PalletRead], { now: AFTER }).bip;
+const shape = (g: G) => assert.equal(checkPalletShape(g.s), undefined);
+const exitsOf = (g: G) => Object.fromEntries((g.s.pallets ?? []).filter(p => p.c !== P(91)).map(p => [p.c.slice(-2), `${p.s}${p.e ?? ''}${p.q !== undefined ? `q${p.q}` : ''}`]));
+const svCodes = (g: G) => (g.s.palletCfg!.sv ?? []).flatMap(x => x.c).map(c => c.slice(-2)).sort();
+/** Un altro ordine del lotto, pronto: il guidato, checkLoad e il carico del server sulla pedana n. */
+function otherOrder(g: G, qty = 20) {
+  g.s = act(g.s, { type: 'order.create', order: { customerId: g.cliente, delivery: 'noi', deliveryAddressId: g.addr, lines: [{ lotId: g.L1, quantity: qty }] } }, AFTER);
+  const o2 = g.s.orders.at(-1)!; again(g, o2.id);
+  return o2.id;
+}
+/** P1 su una pedana: FERMO 3 bip in cella, mai proposta, checkLoad fermo, il server rifiuta il carico. */
+function safe(g: G, n: number, o2: string) {
+  assert.equal(bip(g, n), 3, `P${n} letta in cella`);
+  assert.ok(!guide(g.s, o2, DAY).rows.some(r => r.pallet === P(n)), `P${n} proposta`);
+  const v = checkLoad(g.s, o2, P(n), DAY);
+  assert.notEqual(v.esito, 'ok', `P${n} checkLoad`);
+  assert.throws(() => act(g.s, { type: 'pallet.load', o: o2, code: P(n) }, AFTER), Error, `P${n} carico del server`);
+}
+
+/** U1: A54 B54 C30 D24; uscite 54 + 54 da confermare; C e D lette in cella. Davvero A era sull'uscita 2. */
+function casoU1(strip = false) {
+  const g = giornata(); const o = ordine(g, 108, [[1, 54], [2, 54], [3, 30], [4, 24]]);
+  dispatch(g, o.id, 54); again(g, o.id); dispatch(g, o.id, 54, AFTER);
+  cella(g, [P(3), 'LB03', P(4), 'LB04']);
+  // D resta «caricata ma non partita»: l'ufficio la scarica (torna in cella).
+  if (get(g.s, 4).s === 'k') g.s = act(g.s, { type: 'pallet.unload', code: P(4) }, AFTER);
+  assert.deepEqual(exitsOf(g), { '01': 'x1', '02': 'x2', '03': 'c', '04': 'c' });
+  if (strip) {
+    // U2: via sconosciuta: niente eu, niente registro delle scelte.
+    g.s = { ...g.s, palletCfg: { ...g.s.palletCfg!, tw: undefined }, pallets: g.s.pallets!.map(p => { const { eu: _e, ...r } = p; return r as CellPallet; }) };
+  }
+  notLeft(g, o.id, 2);
+  return { g, o };
+}
+test('U1: esempio del reparto → rete sul lotto con A e B; A letta in cella e rimessa al posto dà FERMO, non è proposta, il server la rifiuta', () => {
+  const { g } = casoU1();
+  for (const c of ['01', '02']) assert.ok(svCodes(g).includes(c), c);
+  cella(g, [P(1), 'LB01']);
+  assert.equal(get(g.s, 1).s, 'c');
+  safe(g, 1, otherOrder(g)); shape(g);
+});
+test('U2: stesso stato costruito a mano (A x1, B x2, senza eu né registro) → A FERMO', () => {
+  const { g } = casoU1(true);
+  assert.ok(svCodes(g).includes('01'));
+  cella(g, [P(1), 'LB01']);
+  safe(g, 1, otherOrder(g)); shape(g);
+});
+
+/** U3: A54 B54; uscita 1 54 → A x1, B k; Annulla pronto (o Scarica), poi Annulla ordine; davvero B era sul camion; «Non parte più» uscita 1. */
+function casoU3(scarica: boolean) {
+  const g = giornata(); const o = ordine(g, 108, [[1, 54], [2, 54]]);
+  dispatch(g, o.id, 54);
+  assert.deepEqual(exitsOf(g), { '01': 'x1', '02': 'k' });
+  if (scarica) g.s = act(g.s, { type: 'pallet.unload', code: P(2) }, AFTER);
+  else { again(g, o.id); g.s = act(g.s, { type: 'order.unprepare', orderId: o.id, reason: 'PROVA' }, AFTER); }
+  cancel(g, o.id);
+  assert.equal(get(g.s, 2).s, 'c'); assert.equal(get(g.s, 2).o, undefined);
+  notLeft(g, o.id, 1);
+  return { g, o };
+}
+for (const scarica of [false, true]) {
+  test(`U3${scarica ? 'b' : ''}: gemella tornata in cella con ${scarica ? '«Scarica»' : '«Annulla pronto»'} → B letta FERMO, A con «È qui» FERMO`, () => {
+    const { g } = casoU3(scarica);
+    for (const c of ['01', '02']) assert.ok(svCodes(g).includes(c), c);
+    const o2 = otherOrder(g);
+    safe(g, 2, o2);
+    cella(g, [P(1), 'LB01']); assert.equal(get(g.s, 1).s, 'c');
+    safe(g, 1, o2); shape(g);
+  });
+}
+test('U4: uscita intera, tutte le pedane lette sul camion, una sola uscita → nessuna rete; FERMO solo con st (=)', () => {
+  const g = giornata(); const o = ordine(g, 108, [[1, 54], [2, 54]], [[5, 30, 'LA05']]);
+  dispatch(g, o.id, 108);
+  notLeft(g, o.id, 1);
+  assert.equal(g.s.palletCfg!.sv, undefined);
+  assert.equal(bip(g, 1), 3); assert.equal(bip(g, 2), 3); assert.notEqual(bip(g, 5), 3); shape(g);
+});
+test('U5: interruttore spento → niente rete né registro', () => {
+  const g = giornata(false);
+  g.s = act(g.s, { type: 'order.create', order: { customerId: g.cliente, delivery: 'noi', deliveryAddressId: g.addr, lines: [{ lotId: g.L1, quantity: 54 }] } });
+  const o = g.s.orders.at(-1)!; again(g, o.id); dispatch(g, o.id, 54); notLeft(g, o.id, 1);
+  assert.equal(g.s.palletCfg, undefined); assert.equal(g.s.pallets, undefined);
+});
+test('U6: M4, blocco d’ufficio di 30 su 162 senza storno → avviso giallo, 2 bip (=)', () => {
+  const g = giornata(); ordine(g, 20, [], [[5, 54, 'LA05'], [6, 54, 'LA06'], [7, 54, 'LA07']]);
+  g.s = act(g.s, { type: 'lot.block', lotId: g.L1, blocked: 30 }, AFTER);
+  assert.equal(bip(g, 5), 2);
+});
+/** U7: uscita 1 di 54 tutta a carta; in cella P54 e Q54. */
+function casoU7() {
+  const g = giornata(); const o = ordine(g, 54, [], [[5, 54, 'LA05'], [6, 54, 'LA06']]);
+  dispatch(g, o.id, 54);
+  notLeft(g, o.id, 1);
+  return { g, o };
+}
+test('U7: uscita a carta → rete su tutto il lotto (w): P e Q danno FERMO', () => {
+  const { g } = casoU7();
+  assert.equal(g.s.palletCfg!.sv?.[0].w, true);
+  const o2 = otherOrder(g);
+  safe(g, 5, o2); safe(g, 6, o2); shape(g);
+  assert.match(g.s.audit.map(a => a.detail).join('\n'), /su tutte le pedane del lotto/);
+});
+test('U8: uscita di 30 a carta da P54 (resta P24) → w: FERMO', () => {
+  const g = giornata(); const o = ordine(g, 30, [], [[5, 54, 'LA05']]);
+  dispatch(g, o.id, 30);
+  assert.deepEqual(get(g.s, 5).r, [[g.L1, 24]]);
+  notLeft(g, o.id, 1);
+  assert.equal(g.s.palletCfg!.sv?.[0].w, true);
+  assert.equal(bip(g, 5), 3); shape(g);
+});
+test('U9: dopo U7 l’ufficio sblocca il lotto → rete tolta, tutte 1 bip', () => {
+  const { g } = casoU7();
+  g.s = act(g.s, { type: 'lot.block', lotId: g.L1, blocked: 0 }, AFTER);
+  assert.equal(g.s.palletCfg!.sv, undefined);
+  assert.equal(bip(g, 6), 1); shape(g);
+});
+test('U10: Sposta da una candidata o su una candidata, dall’iPad e dal server → FERMO 3 bip, niente si muove', () => {
+  const { g } = casoU3(false);
+  g.s = { ...g.s, pallets: [...g.s.pallets!, { c: P(9), s: 'c', r: [[g.L1, 10]], l: 'LA09', d: DAY } as CellPallet] };
+  assert.equal(planMove(g.s, P(2), P(9)).bip, 3);
+  assert.equal(planMove(g.s, P(9), P(2)).bip, 3);
+  assert.equal(planMove(g.s, P(2), P(91)).bip, 3);
+  assert.throws(() => act(g.s, { type: 'pallet.move', from: P(2), to: P(9), n: 5 }, AFTER));
+  assert.throws(() => act(g.s, { type: 'pallet.move', from: P(9), to: P(2), n: 5 }, AFTER));
+  assert.deepEqual(get(g.s, 2).r, [[g.L1, 54]]);
+});
+test('U11: un altro ordine parte a carta con il lotto → la carta non tocca le candidate', () => {
+  const { g } = casoU3(false);
+  g.s = { ...g.s, pallets: [...g.s.pallets!, { c: P(9), s: 'c', r: [[g.L1, 10]], l: 'LA09', d: DAY } as CellPallet] };
+  g.s = act(g.s, { type: 'lot.adjust', lotId: g.L1, delta: 10, reason: 'Conta PROVA', responsible: 'Ufficio PROVA' }, AFTER);
+  const o2 = otherOrder(g, 20); dispatch(g, o2, 20, AFTER);
+  assert.deepEqual(get(g.s, 2).r, [[g.L1, 54]]); assert.equal(get(g.s, 2).s, 'c');
+});
+test('U12: iPad rimasto indietro manda pallet.load su una candidata → il server rifiuta', () => {
+  const { g } = casoU3(true);
+  const o2 = otherOrder(g);
+  assert.throws(() => act(g.s, { type: 'pallet.load', o: o2, code: P(2) }, AFTER));
+});
+test('U13: due «Non parte più» dello stesso lotto da due ordini → due voci, si chiudono con lo sblocco', () => {
+  const g = giornata(); const o = ordine(g, 54, [], [[5, 54, 'LA05'], [6, 54, 'LA06'], [7, 54, 'LA07']]);
+  dispatch(g, o.id, 54);
+  const o2 = otherOrder(g, 54); dispatch(g, o2, 54, AFTER);
+  notLeft(g, o.id, 1); notLeft(g, o2, 1);
+  assert.equal(g.s.palletCfg!.sv?.length, 2); shape(g);
+  g.s = act(g.s, { type: 'lot.block', lotId: g.L1, blocked: 0 }, AFTER);
+  assert.equal(g.s.palletCfg!.sv, undefined);
+});
+test('U15: tre gemelle su uscita 1, uscita 2 e una rimasta caricata → «Non parte più» uscita 1: c ⊇ [A,B,C]', () => {
+  const g = giornata(); const o = ordine(g, 162, [[1, 54], [2, 54], [3, 54]]);
+  dispatch(g, o.id, 54); again(g, o.id); dispatch(g, o.id, 54, AFTER);
+  cancel(g, o.id); notLeft(g, o.id, 1);
+  for (const c of ['01', '02', '03']) assert.ok(svCodes(g).includes(c), c);
+  shape(g);
+});
+test('U16: giornata con scelte per codice (registro presente) e nessun «Non parte più» → nessun FERMO in più', () => {
+  const g = giornata(); const o = ordine(g, 108, [[1, 54], [2, 54]]);
+  dispatch(g, o.id, 54);
+  assert.ok((g.s.palletCfg!.tw ?? []).length > 0);
+  cancel(g, o.id);
+  assert.equal(g.s.palletCfg!.sv, undefined);
+  assert.notEqual(bip(g, 2), 3); shape(g);
+});
+test('forma: sv e tw sbagliati sono rifiutati', () => {
+  const g = giornata();
+  const bad = (cfg: object) => checkPalletShape({ ...g.s, palletCfg: { ...g.s.palletCfg!, ...cfg } as never });
+  assert.ok(bad({ sv: [{ o: 'x', e: 1, l: 'L', n: 0, c: ['a'], d: DAY }] }));
+  assert.ok(bad({ sv: [{ o: 'x', e: 1, l: 'L', n: 3, c: [], d: DAY }] }));
+  assert.ok(bad({ sv: [{ o: 'x', e: 1, l: 'L', n: 3, c: ['a'], d: '15/12' }] }));
+  assert.equal(bad({ sv: [{ o: 'x', e: 1, l: 'L', n: 3, c: [], w: true, d: DAY }] }), undefined);
+  assert.ok(bad({ tw: [{ o: 'x', d: DAY, e: [], c: ['a'] }] }));
+  assert.equal(bad({ tw: [{ o: 'x', d: DAY, e: [1], c: ['a'] }] }), undefined);
+});

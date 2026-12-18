@@ -133,7 +133,10 @@ export function stornoCartons(state: BlockState, lotId: string): number {
  * Fine del segno st (D1, terzo giro): per ogni lotto senza merce bloccata il lotto esce da tutti gli sc; sc vuoto = via
  * anche st. Un blocco nuovo dopo lo sblocco si conta da zero. Lo chiama il dominio dopo ogni azione, a pedane accese.
  */
-export function palletsStornoTidy(state: Pick<State, 'lots' | 'pallets'>): void {
+export function palletsStornoTidy(state: Pick<State, 'lots' | 'pallets'> & Partial<Pick<State, 'palletCfg'>>): void {
+  // Revisione 89d, gruppo u1: la rete del lotto finisce quando il lotto non c'è più o non ha più merce bloccata.
+  const cfg = state.palletCfg;
+  if (cfg?.sv) { const sv = cfg.sv.filter(x => (state.lots.find(l => l.id === x.l)?.blocked ?? 0) > 0); if (sv.length) cfg.sv = sv; else delete cfg.sv; }
   for (const p of state.pallets ?? []) {
     if (p.st === undefined) continue;
     const sc = (p.sc ?? p.r).map(([id]) => [id, stornoOf(p, id)] as [string, number])
@@ -170,11 +173,27 @@ export function partBlockedWarn(state: State, rows: [string, number][]): string 
  * FERMO della pedana tornata da «Non parte più» (D1, terzo giro): solo se TUTTE le sue righe sono stornate e un lotto
  * stornato ha ancora merce bloccata. Una pedana stornata solo in parte segue la regola delle miste (stornoWarn).
  */
-export function stornoFermo(state: Pick<State, 'lots'>, p: Pick<CellPallet, 'st' | 'sc' | 's' | 'r'>): string | undefined {
+export function stornoFermo(state: Pick<State, 'lots'> & Partial<Pick<State, 'palletCfg'>>, p: Pick<CellPallet, 'st' | 'sc' | 's' | 'r'> & Partial<Pick<CellPallet, 'c'>>): string | undefined {
+  const rete = reteFermo(state, p);
+  if (rete) return rete;
   if (p.st === undefined || !(p.s === 'c' || p.s === 'n' || p.s === 'k')) return;
   const live = p.r.filter(([, n]) => n > 0);
   if (!live.length || live.some(([id, n]) => stornoOf(p, id) < n)) return;
   return live.some(([id]) => (state.lots.find(l => l.id === id)?.blocked ?? 0) > 0) ? PEDANE.stornoFermo(p.st) : undefined;
+}
+/**
+ * Revisione 89d, gruppo u1 (ALTO del reparto): rete di sicurezza del lotto. Merce tornata con «Non parte più» che il
+ * gestionale non sa su quale pedana stia (palletCfg.sv, nata in palletsNotLeft): FERMO su ogni candidata in cella, senza
+ * posto o in uscita, finché il lotto ha merce bloccata. Dipende solo dai codici (mai dalle righe di adesso né da eu o q),
+ * così vale qualunque sia la strada da cui la pedana è tornata. Con w, FERMO su ogni pedana con il lotto.
+ * Prove: tests/rev89d-u1-casi.test.ts e tests/rev89d-u1-proprieta.test.ts.
+ */
+export function reteFermo(state: Pick<State, 'lots'> & Partial<Pick<State, 'palletCfg'>>, p: Pick<CellPallet, 's' | 'r'> & Partial<Pick<CellPallet, 'c'>>): string | undefined {
+  const cfg = state.palletCfg;
+  if (cfg?.on !== true || !cfg.sv?.length || !(p.s === 'c' || p.s === 'n' || p.s === 'k')) return;
+  const E = cfg.sv.find(x => (state.lots.find(l => l.id === x.l)?.blocked ?? 0) > 0
+    && ((p.c !== undefined && x.c.includes(p.c)) || (x.w === true && p.r.some(([id, n]) => id === x.l && n > 0))));
+  return E ? PEDANE.stornoFermo(E.e) : undefined;
 }
 /**
  * Avviso giallo della pedana con dentro solo una parte di cartoni stornati (D1, terzo giro, regola delle miste di M4):
@@ -257,6 +276,9 @@ function rules(state: State, fromCode: string, toCode: string, cartons?: number,
   // Da o verso una pedana in uscita decide il carico guidato (P6: planLoad, e checkLoad nel server).
   if (src.s === 'k') return { ok: false, bip: 2, why: SPOSTA.outgoing(src.c) };
   if (dst.s === 'k') return { ok: false, bip: 2, why: SPOSTA.outgoing(dst.c) };
+  // Revisione 89d, gruppo u1: da o verso una candidata della rete del lotto niente si sposta (nessuna eredità dei segni).
+  const rete = reteFermo(state, src) ?? reteFermo(state, dst);
+  if (rete) return { ok: false, bip: 3, why: rete };
   const have = total(src);
   if (have <= 0 || cartons === 0) return { ok: false, bip: 2, why: SPOSTA.zero };
   if (cartons !== undefined && (!Number.isSafeInteger(cartons) || cartons < 0)) return { ok: false, bip: 2, why: SPOSTA.zero };
