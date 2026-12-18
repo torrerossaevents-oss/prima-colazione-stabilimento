@@ -446,11 +446,27 @@ export function applyFix(state: State, action: FixAction, now: string): Done {
     const row = p.r.find(([id]) => id === action.lot);
     if (row) row[1] += delta; else p.r.push([action.lot, delta]);
     note = mixedWarning(state, p.r) ?? SPOSTA.write(action.n, p.c);
+    const net = joinNet(state, p.c, action.lot);
+    if (net !== undefined) note += `. ${PEDANE.stornoFermo(net)}`;
   }
   if (wasUnknown && counted && p.s !== 'z') { delete p.ok; delete p.why; }
   p.d = todayRome(now);
   if (read) touchRead(state, { ...read, code: p.c });
   return { detail: `${SPOSTA.fixed(p.c, before, action.n)}. ${note}.`, ...(read ? { read } : {}) };
+}
+
+/**
+ * Correzione finale 89d (avversario finale, difetto 1, prove U26 e U26b in tests/rev89d-fin-casi.test.ts): con la rete
+ * del lotto attiva (palletCfg.sv, merce tornata che il gestionale non sa dove sia) i cartoni del lotto aggiunti a mano con
+ * «Non è così» possono essere proprio quelli tornati: la pedana entra nella rete (FERMO) finché l'ufficio non sblocca il
+ * lotto. Nel dubbio FERMO. Restituisce l'uscita della rete, oppure undefined.
+ */
+function joinNet(state: State, code: string, lotId: string): number | undefined {
+  const cfg = state.palletCfg;
+  if (cfg?.on !== true || !cfg.sv?.length || !((lotOf(state, lotId)?.blocked ?? 0) > 0)) return;
+  let e: number | undefined;
+  for (const x of cfg.sv) if (x.l === lotId) { if (!x.c.includes(code)) x.c = [...x.c, code].sort(); e ??= x.e; }
+  return e;
 }
 
 /**

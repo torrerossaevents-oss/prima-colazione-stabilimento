@@ -335,7 +335,9 @@ test(`D1 e A1 a proprietà, blocchi, Sposta e tre uscite: seme ${SEED ?? 2026122
       if (run({ type: 'order.notLeft', orderId: o.id, n: int(1, docs.length), mode: 'never', reason: 'Cliente chiuso PROVA' }) && s.pallets!.some(p => p.st !== undefined)) stat.stornate++;
       d1('«Non parte più»');
     }
-    for (let step = 0; step < 10; step++) {
+    // Correzione finale 89d: con il registro delle pedane rimaste caricate (più candidate della rete, Sposta rifiutato) i
+    // passi dopo l'uscita vanno da 10 a 14, così lo Sposta da pedane stornate resta coperto (la soglia non cambia).
+    for (let step = 0; step < 14; step++) {
       const r = rnd(); const cells = s.pallets!.filter(p => p.s === 'c' && p.r.some(([, m]) => m > 0));
       if (r < 0.25) {
         const id = pickOf(lots); const l = s.lots.find(x => x.id === id)!; const was = l.blocked ?? 0;
@@ -343,7 +345,10 @@ test(`D1 e A1 a proprietà, blocchi, Sposta e tre uscite: seme ${SEED ?? 2026122
         if (run({ type: 'lot.block', lotId: id, blocked: b })) { if (b === 0 && was > 0) stat.sblocchi++; if (b > 0 && was === 0) stat.nuovi++; }
         d1(`blocco ${b}`);
       } else if (r < 0.55 && cells.length) {
-        const st = cells.filter(p => p.st !== undefined); const from = st.length && rnd() < 0.85 ? pickOf(st) : pickOf(cells);
+        // Correzione finale 89d: più candidate della rete (Sposta rifiutato) → si sceglie prima fra le stornate fuori dalla rete,
+        // così lo Sposta da pedane stornate resta coperto (copertura del generatore, la soglia non cambia).
+        const stAll = cells.filter(p => p.st !== undefined); const stFree = stAll.filter(p => !reteFermo(s, p)); const st = stFree.length ? stFree : stAll;
+        const from = st.length && rnd() < 0.85 ? pickOf(st) : pickOf(cells);
         const [id, have] = pickOf(from.r.filter(([, m]) => m > 0)); const to = rnd() < 0.3 ? get(P(99)) ?? pickOf(cells) : pickOf(cells);
         if (!to || to.c === from.c) continue;
         const before = scSum(id); const prev = structuredClone(s.pallets!.filter(p => p.c === from.c || p.c === to.c)); const when = at();

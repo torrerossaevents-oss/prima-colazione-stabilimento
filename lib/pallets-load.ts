@@ -510,6 +510,19 @@ function noteChoice(state: State, orderId: string, day: string, e: number[], c: 
   const uni = <T,>(a: T[]) => [...new Set(a)].sort();
   cfg.tw = [...list.filter(x => x !== old), { o: orderId, d: day, e: uni([...(old?.e ?? []), ...ee]).sort((a, b) => a - b), c: uni([...(old?.c ?? []), ...c]) }];
 }
+/**
+ * Correzione finale 89d (avversario finale, difetto 2; oracolo del collaudo, seme 50021 sequenza 104 e seme 50018
+ * sequenza 271; prove U27 e U27b in tests/rev89d-fin-casi.test.ts): la divisione esatta sceglie quali pedane caricate
+ * partono, ma un taglio non registrato sul camion può scambiarle con una rimasta caricata. Se dopo la scelta resta almeno
+ * una pedana caricata dell'ordine, tutte le pedane in uscita di prima vanno nel registro delle uscite usate: «Non parte
+ * più» le mette fra le candidate anche dopo «Scarica» o «Annulla pronto». Nel dubbio FERMO.
+ */
+function noteLeftBehind(state: State, orderId: string, day: string, K: CellPallet[], exits: number[], need: Map<string, number>, orig: Map<string, [string, number][]>) {
+  // Solo le rimaste con un lotto dell'uscita: una pedana senza quei lotti non può aver preso il posto di una partita.
+  const left = K.filter(p => p.s === 'k' && (orig.get(p.c) ?? p.r).some(([id, k]) => k > 0 && (need.get(id) ?? 0) > 0));
+  const gone = K.filter(p => p.s === 'x');
+  if (left.length && gone.length) noteChoice(state, orderId, day, exits, [...gone, ...left].map(p => p.c));
+}
 /** R1 (a): una classe di pedane uguali con almeno 2 destini diversi (uscite diverse, o partita e rimasta caricata). */
 function noteSplitChoices(state: State, orderId: string, day: string, groups: CellPallet[][], exits: number[]) {
   for (const g of groups) {
@@ -670,6 +683,7 @@ export function settleOrder(state: State, orderId: string, day: string, notes: s
     for (const p of K) if (p.s === 'k') { delete p.q; notes.push(PEDANE.notLeftWith(p.c, what(exits.at(-1)!.e))); }
     markTwins(state, orderId, groups, pend);
     noteSplitChoices(state, orderId, day, groups, exits.map(x => x.e));
+    noteLeftBehind(state, orderId, day, K, used, N, orig);
     dropOpen();
     return split.steps;
   }
@@ -700,6 +714,7 @@ export function settleOrder(state: State, orderId: string, day: string, notes: s
       for (const p of stayed) if (p.s === 'k') { delete p.q; notes.push(PEDANE.notLeftWith(p.c, what(e))); }
       markTwins(state, orderId, groups, pend);
       noteSplitChoices(state, orderId, day, groups, exits.map(x => x.e));
+      noteLeftBehind(state, orderId, day, K, [e], N, orig);
       dropOpen();
       return split.steps;
     }
