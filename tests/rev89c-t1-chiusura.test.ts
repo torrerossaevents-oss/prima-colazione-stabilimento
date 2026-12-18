@@ -127,6 +127,9 @@ test('A1-3b-9: poi 0005 letta in cella → FERMO, 0003 partita con l’uscita 2,
 });
 
 // ---------- Guidato con sole pedane stornate in parte (chiusura 89c; rilievo 3 del ricontrollo dati, seme 424243 sequenza 111) ----------
+// Cambiate (non tolte) nel quinto giro, pezzo P1 (regola del 18/12: merce stornata mai caricabile, il magazziniere non
+// distingue i cartoni dello stesso lotto): una pedana stornata anche solo in parte con il lotto ancora bloccato non si
+// propone più. Senza pedane pulite il guidato dice «chiama l'ufficio». Prove nuove: tests/rev89e-p1-carico.test.ts.
 /** 0060: 30 cartoni, 17 stornati (13 buoni); 0061: 40 cartoni, 16 stornati (24 buoni). Lotto bloccato 33 = gli stornati. */
 function stornateInParte(need: number) {
   const g = giornata();
@@ -134,20 +137,15 @@ function stornateInParte(need: number) {
   g.s = act(g.s, { type: 'lot.block', lotId: g.L1, blocked: 33 }, AFTER);
   g.s = { ...g.s, pallets: g.s.pallets!.map(p => p.c === P(60) ? { ...p, st: 1, sc: L(g, 17) } : p.c === P(61) ? { ...p, st: 1, sc: L(g, 16) } : p) };
   shape(g);
-  return guide(g.s, o.id, DAY).rows.find(r => r.pallet);
+  return guide(g.s, o.id, DAY);
 }
-test('D1-g1: nessuna pedana pulita, servono 17 → il guidato propone 0061 (24 buoni), non 0060 (13 buoni), 17 cartoni', () => {
-  const row = stornateInParte(17);
-  assert.equal(row?.pallet, P(61)); assert.equal(row?.cartons, 17);
-});
-test('D1-g2: nessuna pedana pulita, servono 30 → la pedana con più cartoni buoni (0061) e solo i suoi 24 buoni', () => {
-  const row = stornateInParte(30);
-  assert.equal(row?.pallet, P(61)); assert.equal(row?.cartons, 24);
-});
-test('D1-g3: nessuna pedana pulita, servono 10 → la pedana più piccola che basta con i soli cartoni buoni (0060, 13 buoni)', () => {
-  const row = stornateInParte(10);
-  assert.equal(row?.pallet, P(60)); assert.equal(row?.cartons, 10);
-});
+for (const [id, need] of [['D1-g1', 17], ['D1-g2', 30], ['D1-g3', 10]] as const) {
+  test(`${id}: nessuna pedana pulita, servono ${need} → il guidato non propone 0060 né 0061 (stornate in parte), «chiama l’ufficio» (regola del 18/12)`, () => {
+    const gd = stornateInParte(need);
+    assert.equal(gd.rows.find(r => r.pallet), undefined);
+    assert.equal(gd.fermo, 'Nessuna pedana giusta in cella: chiama l’ufficio');
+  });
+}
 
 // ---------- Pedana uguale rimasta «caricata» dopo una scelta per codice (correzione 2 della chiusura 89c) ----------
 /**
