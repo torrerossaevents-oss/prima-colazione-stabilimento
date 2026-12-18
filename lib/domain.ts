@@ -797,16 +797,19 @@ function identText(value:unknown):string{
 }
 export type LotChoice={day:string;lotCode:string;expiry:string;sessionId:string};
 const latestOf=(rows:Session[]):Session|undefined=>rows.reduce<Session|undefined>((a,s)=>!a||s.startedAt>=a.startedAt?s:a,undefined);
-/** Lotto già usato oggi per questo prodotto: nello stesso giorno un prodotto ha un solo lotto. */
+/** Lavorazioni che fanno da proposta (lotto di oggi, «Continua»). Una lavorazione chiusa con 0 cartoni non ha prodotto
+ * niente, così un avvio sbagliato si corregge; un lotto scritto a mano è un'eccezione di chi l'ha scritto e non passa
+ * ai turni dopo (collaudo e simulazione della PR #91, 18/12/2026): chi non tocca niente riceve sempre il lotto del giorno. */
+const proposes=(x:Session)=>!(x.status==='closed'&&x.cartons===0)&&!x.manualLot;
+/** Lotto già usato oggi per questo prodotto: nello stesso giorno si propone un solo lotto. */
 export function todayLotFor(state:State,productId:string,today:string):LotChoice|undefined{
- // Una lavorazione chiusa con 0 cartoni non ha prodotto niente: non fissa il lotto, così un avvio sbagliato si corregge.
- const s=latestOf(state.sessions.filter(x=>x.productId===productId&&x.day===today&&!(x.status==='closed'&&x.cartons===0)));
+ const s=latestOf(state.sessions.filter(x=>x.productId===productId&&x.day===today&&proposes(x)));
  return s&&{day:s.day,lotCode:s.lotCode,expiry:s.expiry,sessionId:s.id};
 }
 /** Lotto dell'ultimo giorno in cui il prodotto è stato fatto, prima di oggi ed entro LOT_CONTINUE_DAYS giorni. */
 export function previousLotFor(state:State,productId:string,today:string):LotChoice|undefined{
  const from=addDays(today,-LOT_CONTINUE_DAYS);
- const rows=state.sessions.filter(x=>x.productId===productId&&x.day<today&&x.day>=from&&!(x.status==='closed'&&x.cartons===0));
+ const rows=state.sessions.filter(x=>x.productId===productId&&x.day<today&&x.day>=from&&proposes(x));
  if(!rows.length)return undefined;
  const day=rows.reduce((last,x)=>x.day>last?x.day:last,rows[0].day);
  const s=latestOf(rows.filter(x=>x.day===day))!;
@@ -817,7 +820,14 @@ export const MANUAL_LOT_MAX_DAYS=365;
 /** Il lotto scritto a mano vale anche se oggi l'articolo ha già un lotto (proposta del 18/12/2026, da confermare da Teo):
  * con false si torna a «un solo lotto per articolo e giorno» anche per il lotto scritto. */
 export const MANUAL_LOT_OVER_TODAY=true;
-export type ManualLot={lotCode:string;day:string;expiry:string;existing:boolean};
+/** Un lotto scritto più vecchio di questi giorni chiede sull'iPad un secondo tocco «Sì, è giusto»: una cifra sbagliata
+ * (261123 invece di 261223) è spesso una data vera di un mese prima (simulazione della PR #91). */
+export const MANUAL_LOT_WARN_DAYS=7;
+/** ageDays: quanti giorni fa è la data del lotto (0 = oggi). */
+export type ManualLot={lotCode:string;day:string;expiry:string;existing:boolean;ageDays:number};
+/** Lotto FERMO per l'articolo: qualche cartone con quel codice è bloccato (richiamo, blocco, reso in quarantena). */
+export function lotHeld(state:State,productId:string,code:string):boolean{return state.lots.some(l=>l.productId===productId&&l.code===code&&l.blocked>0);}
+export const lotHeldText=(code:string)=>`Il lotto ${code} di questo articolo è FERMO (merce bloccata o reso): non si può usare per una produzione nuova. Scrivi un altro lotto o chiedi all’ufficio.`;
 const itDay=(day:string)=>day.split('-').reverse().join('/');
 /** Scadenza di un lotto già esistente per l'articolo: prima la lavorazione più recente con quel lotto, poi il magazzino. */
 export function existingLotExpiry(state:State,productId:string,code:string):string|undefined{
@@ -836,11 +846,12 @@ export function manualLotCheck(state:State,productId:string,code:string,today:st
  if(!day)return {error:`${PRODUCTION_LOT_FORMAT}.`};
  if(day>today)return {error:`Il lotto ${c} è una data futura (${itDay(day)}): il lotto non può essere dopo oggi.`};
  if(day<addDays(today,-MANUAL_LOT_MAX_DAYS))return {error:`Il lotto ${c} è del ${itDay(day)}, più di ${MANUAL_LOT_MAX_DAYS} giorni fa: scrivi un lotto più recente.`};
+ if(lotHeld(state,productId,c))return {error:lotHeldText(c)};
  const known=existingLotExpiry(state,productId,c);
  const months=state.products.find(p=>p.id===productId)?.shelfLifeMonths??DEFAULT_SHELF_LIFE_MONTHS;
  const expiry=writtenExpiry??known??productionExpiry(day,months);
  if(expiry<today)return {error:writtenExpiry!==undefined?'La scadenza della produzione non può essere passata.':known!==undefined?`Il lotto ${c} di questo articolo è scaduto il ${itDay(expiry)}: scrivi un altro lotto.`:`Con il lotto ${c} la scadenza sarebbe il ${itDay(expiry)}, già passata: scrivi un lotto più recente.`};
- return {lotCode:c,day,expiry,existing:known!==undefined};
+ return {lotCode:c,day,expiry,existing:known!==undefined,ageDays:Math.round((Date.parse(today)-Date.parse(day))/86400000)};
 }
 /** Codice articolo confrontato senza spazi e maiuscole/minuscole. */
 const codeKey=(code:string)=>code.trim().toUpperCase();
@@ -3805,6 +3816,7 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
    if((manualLot!==undefined&&manualLot!==todays.lotCode)||(previous&&previous.lotCode!==todays.lotCode)||(manualExpiry!==undefined&&manualExpiry!==todays.expiry))fail(`Oggi ${p.code} ha già il lotto ${todays.lotCode} con scadenza ${todays.expiry}: nello stesso giorno un prodotto ha un solo lotto.`);
    lotCode=todays.lotCode;expiry=todays.expiry;
   }else if(previous){
+   if(lotHeld(state,p.id,previous.lotCode))fail(lotHeldText(previous.lotCode));
    if((manualLot!==undefined&&manualLot!==previous.lotCode)||(manualExpiry!==undefined&&manualExpiry!==previous.expiry))fail('Continuando un lotto, lotto e scadenza sono quelli del lotto continuato.');
    lotCode=previous.lotCode;expiry=previous.expiry;continuedFrom={day:previous.day,sessionId:previous.sessionId};
   }else{

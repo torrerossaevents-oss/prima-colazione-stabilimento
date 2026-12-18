@@ -8,7 +8,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { activeSession, addDays, applyAction, initialState, MANUAL_LOT_MAX_DAYS, MANUAL_LOT_OVER_TODAY, manualLotCheck, productionExpiry, productionLot, proposedLot, type Action, type Context, type LabelTemplate, type State } from '../lib/domain.ts';
+import { activeSession, addDays, applyAction, initialState, lotHeldText, MANUAL_LOT_MAX_DAYS, MANUAL_LOT_OVER_TODAY, MANUAL_LOT_WARN_DAYS, manualLotCheck, previousLotFor, productionExpiry, productionLot, proposedLot, type Action, type Context, type LabelTemplate, type State } from '../lib/domain.ts';
 // Il ponte si legge soltanto: la stessa funzione che compone l'etichetta sul PC del reparto.
 import { composeLabel } from '../bridge/core/zpl.mjs';
 
@@ -74,7 +74,7 @@ test('caso 8: lotto in magazzino con una scadenza diversa dal calcolo → si usa
   let s = base();
   s = act(s, { type: 'lot.receive', lot: { productId: pid(s), code: '261210', expiry: '2027-06-30', area: 'Area A', quantity: 4 } }, at(TODAY, 7));
   const check = manualLotCheck(s, pid(s), '261210', TODAY);
-  assert.deepEqual(check, { lotCode: '261210', day: '2026-12-10', expiry: '2027-06-30', existing: true });
+  assert.deepEqual(check, { lotCode: '261210', day: '2026-12-10', expiry: '2027-06-30', existing: true, ageDays: 8 });
   s = start(s, TODAY, { lotCode: '261210' });
   assert.equal(activeSession(s)!.expiry, '2027-06-30');
 });
@@ -105,16 +105,71 @@ test('lotto esistente già scaduto: messaggio suo', () => {
   assert.throws(() => start(s, TODAY, { lotCode: '260901' }), /scaduto il 01\/12\/2026/);
 });
 
-test('casi 16, 17: lotto scritto anche se oggi l’articolo ha già un lotto; dopo si propone l’ultimo usato', () => {
+test('casi 16, 17: lotto scritto anche se oggi l’articolo ha già un lotto; dopo si propone di nuovo il lotto del giorno', () => {
   assert.equal(MANUAL_LOT_OVER_TODAY, true, 'scelta proposta nella PR, da confermare da Teo');
   let s = close(start(base()));
   s = start(s, TODAY, { lotCode: '261217' }, 13);
   assert.deepEqual([activeSession(s)!.lotCode, activeSession(s)!.manualLot], ['261217', { proposed: '261218' }]);
   assert.match(lastAudit(s).detail, /scritto a mano \(proposto 261218\)/);
   s = close(s, TODAY, 14);
-  assert.equal(proposedLot(s, pid(s), TODAY), '261217');
+  assert.equal(proposedLot(s, pid(s), TODAY), '261218', 'il lotto scritto a mano non diventa la proposta (collaudo, difetto 1)');
   s = start(s, TODAY, {}, 15);
-  assert.deepEqual([activeSession(s)!.lotCode, activeSession(s)!.manualLot], ['261217', undefined]);
+  assert.deepEqual([activeSession(s)!.lotCode, activeSession(s)!.manualLot], ['261218', undefined]);
+});
+
+// Difetti del collaudo e della simulazione breve della PR #91 (18/12/2026). Solo dati PROVA.
+test('caso 23: un lotto scritto a mano non passa al turno dopo né al giorno dopo', () => {
+  // G3: Luca scrive 261123 per errore (primo avvio del giorno), Sara alle 14 non tocca niente.
+  let s = close(start(base(), '2026-11-23'), '2026-11-23');
+  s = close(start(s, '2026-12-23', { lotCode: '261123' }, 6), '2026-12-23', 10);
+  assert.equal(proposedLot(s, pid(s), '2026-12-23'), '261223');
+  s = start(s, '2026-12-23', {}, 14);
+  assert.deepEqual([activeSession(s)!.lotCode, activeSession(s)!.expiry, activeSession(s)!.manualLot], ['261223', '2027-12-23', undefined]);
+  // Notte: dopo un lotto a mano il turno delle 07:00 del giorno dopo riceve il lotto del giorno.
+  let n = close(start(base(), '2026-12-21', {}, 6), '2026-12-21', 7);
+  n = close(start(n, '2026-12-21', { lotCode: '261218' }, 14), '2026-12-21', 18);
+  assert.equal(proposedLot(n, pid(n), '2026-12-22'), '261222');
+  n = close(start(n, '2026-12-22', { lotCode: '261221' }, 1), '2026-12-22', 2);
+  assert.equal(proposedLot(n, pid(n), '2026-12-22'), '261222', 'dopo mezzanotte il lotto a mano di Paolo non è la base');
+  assert.deepEqual([activeSession(start(n, '2026-12-22', {}, 7))!.lotCode], ['261222']);
+});
+
+test('caso 24: «Continua» propone l’ultimo lotto normale del giorno prima, mai un lotto scritto a mano', () => {
+  let s = close(start(base(), '2026-12-21', {}, 6), '2026-12-21', 7);
+  s = close(start(s, '2026-12-21', { lotCode: '261218' }, 14), '2026-12-21', 18);
+  assert.deepEqual(previousLotFor(s, pid(s), '2026-12-22'), { day: '2026-12-21', lotCode: '261221', expiry: '2027-12-21', sessionId: s.sessions[0].id });
+  // Se il giorno prima c'è solo un lotto a mano, «Continua» guarda il giorno normale prima ancora.
+  let t = close(start(base(), '2026-12-19', {}, 6), '2026-12-19', 7);
+  t = close(start(t, '2026-12-21', { lotCode: '261215' }, 6), '2026-12-21', 7);
+  assert.equal(previousLotFor(t, pid(t), '2026-12-22')?.lotCode, '261219');
+  assert.equal(activeSession(start(t, '2026-12-22', { continueLot: true }))!.lotCode, '261219');
+});
+
+test('caso 25: un lotto FERMO (bloccato o reso) non si scrive a mano e non si continua', () => {
+  let s = close(start(base(), '2026-11-27'), '2026-11-27');
+  const lot = s.lots.find(l => l.code === '261127')!;
+  s = act(s, { type: 'lot.block', lotId: lot.id, blocked: 1 }, at('2026-11-30'));
+  assert.deepEqual(manualLotCheck(s, pid(s), '261127', '2026-12-01'), { error: lotHeldText('261127') });
+  assert.throws(() => start(s, '2026-12-01', { lotCode: '261127' }), /FERMO/);
+  assert.throws(() => start(s, '2026-11-30', { continueLot: true }), /FERMO/);
+  assert.equal(activeSession(start(s, '2026-11-30'))!.lotCode, '261130', 'chi non tocca niente avvia con il lotto del giorno');
+  // Reso in quarantena dello stesso articolo: anche quello è FERMO.
+  const b = base();
+  const r = act(b, { type: 'lot.return', lot: { productId: pid(b), code: '261201', expiry: '2027-12-01', area: 'Area A', quantity: 2 }, reason: 'Reso PROVA', reference: 'DDT PROVA 1' }, at('2026-12-10'));
+  assert.match((manualLotCheck(r, pid(r), '261201', TODAY) as { error: string }).error, /FERMO/);
+  // Sbloccato: si può di nuovo.
+  s = act(s, { type: 'lot.block', lotId: lot.id, blocked: 0 }, at('2026-12-01'));
+  assert.equal((manualLotCheck(s, pid(s), '261127', '2026-12-01') as { lotCode: string }).lotCode, '261127');
+});
+
+test('caso 26: età del lotto scritto, per l’avviso giallo dopo 7 giorni', () => {
+  const s = base();
+  const age = (code: string, today: string) => (manualLotCheck(s, pid(s), code, today) as { ageDays: number }).ageDays;
+  assert.equal(MANUAL_LOT_WARN_DAYS, 7);
+  assert.equal(age('261123', '2026-12-23'), 30, '261123 invece di 261223: un mese fa');
+  assert.equal(age('261216', '2026-12-23'), 7, '7 giorni: niente avviso');
+  assert.equal(age('261215', '2026-12-23'), 8, '8 giorni: avviso');
+  assert.equal(age('260329', '2026-03-30'), 1, 'cambio dell’ora legale');
 });
 
 test('casi 18, 19: con «Continua» non si scrive un altro lotto; a lavorazione aperta il lotto non cambia', () => {

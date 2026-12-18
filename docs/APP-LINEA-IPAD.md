@@ -189,4 +189,16 @@ Richiesta di Teo: di base il lotto resta quello di oggi (o «Continua il lotto d
 - Se il lotto esiste già per l'articolo si usa la sua scadenza e i cartoni entrano in quel lotto. Se oggi l'articolo ha già un lotto, la lavorazione usa comunque quello scritto (da confermare da Teo).
 - Riquadri Lotto e Scadenza, anteprima dell'etichetta e pulsante («Avvia produzione con il lotto 261216») mostrano il lotto scritto. «Usa il lotto proposto …» chiude il campo.
 - Il registro scrive «lotto … scritto a mano (proposto …)» con l'operatore e l'ora. A lavorazione aperta il lotto non si cambia.
+- Il nome nel registro è quello del campo «Operatore», che l'iPad ricorda: sotto il lotto scritto c'è «Nel registro il lotto risulta scritto da: …», così chi scrive vede se il nome è il suo (`tests/ui/linea-lotto.mjs`).
+- **Un lotto scritto a mano non diventa la proposta** (correzione del collaudo, 18/12/2026): chi dopo non tocca niente, nello stesso turno, nei turni dopo o dopo mezzanotte, riceve il lotto del giorno, e «Continua il lotto del …» propone l'ultimo lotto normale, mai uno scritto a mano (`tests/lotto-a-mano.test.ts`, casi 17, 23, 24).
+- **Lotto FERMO** (qualche cartone bloccato o reso in quarantena con quel codice): non si scrive a mano e non si continua; il messaggio dice «è FERMO (merce bloccata o reso)». Sull'iPad il pulsante «Continua» non c'è e un avviso giallo dice perché (caso 25).
+- **Lotto più vecchio di 7 giorni** (`MANUAL_LOT_WARN_DAYS`): avviso giallo con la data a parole («è del 23 novembre 2026, 30 giorni fa. Controlla le cifre») e pulsante grande «Sì, il lotto … è giusto»; «Avvia» si accende solo dopo questo tocco. Serve contro una cifra sbagliata che dà una data vera (261123 invece di 261223). Vale solo sull'iPad: la finestra dell'ufficio ha già la sua conferma (caso 26 e `tests/ui/linea-lotto.mjs`).
+
+### Lotto sbagliato scoperto dopo la chiusura
+
+Nessuna funzione cambia il lotto di una lavorazione chiusa (scelta prudente: il registro resta com'era). Si fa così, dall'ufficio:
+1. Amministrazione: nella lavorazione chiusa «Correggi i cartoni» con meno N cartoni, causale «lotto sbagliato: era …, giusto …» e responsabile. I cartoni escono dal lotto sbagliato (solo quelli ancora in cella e non bloccati).
+2. «Registra un’entrata» dello stesso articolo con il lotto giusto, la sua scadenza e gli N cartoni.
+3. In cella: coprire le etichette sbagliate e stampare quelle giuste da ZebraDesigner (con la stampa automatica le etichette sbagliate sono già sui cartoni).
+4. Se qualche cartone è già partito: avvisare l'ufficio qualità, che decide se avvisare il cliente.
 - Prove: `tests/lotto-a-mano.test.ts` (regole, 400 casi a seme fisso, ZPL composto con il lotto scritto) e `tests/ui/linea-lotto.mjs` (iPad 1180×820 con tocco).

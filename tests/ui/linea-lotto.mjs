@@ -107,6 +107,22 @@ await card().getByRole('alert').filter({ hasText: `più di 365 giorni fa` }).wai
 assert.equal(await startBtn().isDisabled(), true);
 log('data futura, data non vera e più di 365 giorni fa: messaggio rosso, Avvia spento');
 
+// Caso 26: lotto vero ma di un mese fa (una cifra sbagliata) → avviso giallo e secondo tocco «Sì, è giusto».
+const monthAgo = romeDay(-30), monthLot = lotOf(monthAgo);
+const MESI = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'];
+const words = day => `${Number(day.slice(8, 10))} ${MESI[Number(day.slice(5, 7)) - 1]} ${day.slice(0, 4)}`;
+await field().fill(monthLot);
+await card().getByRole('alert').filter({ hasText: `Attenzione: il lotto ${monthLot} è del ${words(monthAgo)}, 30 giorni fa. Controlla le cifre: è proprio questo lotto?` }).waitFor();
+assert.equal(await startBtn().isDisabled(), true, 'lotto vecchio: Avvia spento fino al secondo tocco');
+await shot('lotto-5-vecchio.png');
+const yes = card().getByRole('button', { name: `Sì, il lotto ${monthLot} del ${words(monthAgo)} è giusto` });
+assert.ok((await yes.boundingBox()).height >= 56, 'pulsante «Sì» grande per i guanti');
+await yes.tap();
+await page.getByText(`${monthLot} = ${it(monthAgo)}.`, { exact: false }).waitFor();
+assert.equal(await startBtn().isDisabled(), false);
+await page.getByText('Nel registro il lotto risulta scritto da: Operatore PROVA. Se non sei tu, cambia il nome nel campo «Operatore» qui sotto.').waitFor();
+log(`lotto di un mese fa ${monthLot}: avviso giallo, Avvia acceso solo dopo «Sì, è giusto»; nome di chi scrive visibile`);
+
 // Caso 8: lotto già in magazzino → sua scadenza.
 await field().fill(stockLot);
 await page.getByText(`Il lotto ${stockLot} c’è già per questo articolo: si usa la sua scadenza ${it(stockExpiry)} e i cartoni entrano in quel lotto.`).waitFor();
@@ -150,18 +166,30 @@ st = (await api()).state;
 const loaded = st.lots.find(l => l.id === st.sessions.find(s => s.id === run.id).loadedLotId);
 assert.deepEqual([loaded.code, loaded.expiry, loaded.quantity], [typedLot, typedExpiry, 5], 'alla chiusura i cartoni entrano nel lotto scritto');
 
-// Casi 16-17: oggi l'articolo ha già un lotto (quello scritto): proposto per primo; se ne scrivo un altro vale quello.
+// Caso 17 corretto (collaudo, difetto 1): dopo un lotto scritto a mano chi non tocca niente riceve il lotto di oggi.
 await pickArticle();
-await lotGroup().getByRole('button', { name: `Lotto già usato oggi ${typedLot}` }).waitFor();
-await lotGroup().getByRole('button', { name: 'Scrivi un altro lotto' }).tap();
-await field().fill(todayLot);
-await page.getByText(`Oggi questo articolo ha già il lotto ${typedLot}: questa lavorazione userà il lotto ${todayLot}.`).waitFor();
-await shot('lotto-4-gia-usato-oggi.png');
+await lotGroup().getByRole('button', { name: `Lotto di oggi ${todayLot}` }).waitFor();
+assert.equal(await lotGroup().getByRole('button', { name: /^Lotto già usato oggi/ }).count(), 0);
+await shot('lotto-4-dopo-lotto-a-mano.png');
 await startBtn().tap();
-await page.getByText(`Produzione avviata: ${code}, lotto ${todayLot} (scritto a mano)`).waitFor();
+await page.getByText(`Produzione avviata: ${code}, lotto ${todayLot}`).waitFor();
 run = (await api()).state.sessions.find(s => s.status === 'active');
-assert.deepEqual([run.lotCode, run.manualLot], [todayLot, { proposed: typedLot }]);
-log(`oggi già ${typedLot}: scritto ${todayLot}, la lavorazione usa ${todayLot} (proposto ${typedLot} nel registro)`);
+assert.deepEqual([run.lotCode, run.manualLot], [todayLot, undefined]);
+await post({ type: 'production.count', sessionId: run.id, cartons: 2 });
+await post({ type: 'production.close', sessionId: run.id });
+log(`dopo il lotto a mano ${typedLot}: senza tocchi lotto di oggi ${todayLot}, senza segno`);
+
+// Casi 16: oggi l'articolo ha già il lotto di oggi; se ne scrivo un altro vale quello scritto.
+await pickArticle();
+await lotGroup().getByRole('button', { name: `Lotto già usato oggi ${todayLot}` }).waitFor();
+await lotGroup().getByRole('button', { name: 'Scrivi un altro lotto' }).tap();
+await field().fill(typedLot);
+await page.getByText(`Oggi questo articolo ha già il lotto ${todayLot}: questa lavorazione userà il lotto ${typedLot}.`).waitFor();
+await startBtn().tap();
+await page.getByText(`Produzione avviata: ${code}, lotto ${typedLot} (scritto a mano)`).waitFor();
+run = (await api()).state.sessions.find(s => s.status === 'active');
+assert.deepEqual([run.lotCode, run.manualLot], [typedLot, { proposed: todayLot }]);
+log(`oggi già ${todayLot}: scritto ${typedLot}, la lavorazione usa ${typedLot} (proposto ${todayLot} nel registro)`);
 
 assert.deepEqual(errors.filter(e => !/favicon|Failed to load resource/.test(e)), [], 'nessun errore nella pagina');
 await browser.close();

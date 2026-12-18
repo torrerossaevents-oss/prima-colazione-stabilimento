@@ -9,7 +9,7 @@
  */
 import { useCallback, useEffect, useEffectEvent, useRef, useState, type ChangeEvent } from 'react';
 import { Check, CircleAlert, Eye, FileUp, FolderOpen, LayoutDashboard, Maximize, Minimize, PenLine, Play, RefreshCw, Save, ScanLine, Wheat, X } from 'lucide-react';
-import { activeSession, addDays, DEFAULT_SHELF_LIFE_MONTHS, LABEL_PRINTABLE, labelJobDue, labelProducts, labelsFor, manualLotCheck, previousLotFor, productByScan, productionArea, productionDay, productionExpiry, productionLot, proposedLot, todayLotFor, todayRome, type Action, type LabelJob, type LabelTemplate, type Product, type State } from '../lib/domain';
+import { activeSession, addDays, DEFAULT_SHELF_LIFE_MONTHS, LABEL_PRINTABLE, labelJobDue, labelProducts, labelsFor, lotHeld, MANUAL_LOT_WARN_DAYS, manualLotCheck, previousLotFor, productByScan, productionArea, productionDay, productionExpiry, productionLot, proposedLot, todayLotFor, todayRome, type Action, type LabelJob, type LabelTemplate, type Product, type State } from '../lib/domain';
 import { bridgeText, bridgeTimeToServer, LAST_SEND_BOX, lastJobView, lateWarningText, sentClock, sessionLabelLine, type LiveClock } from '../lib/label-line';
 import { canRecord, roleNames, type Role } from '../lib/permissions';
 import { describeError, listPending, readWorkspaceResponse, removePending, request, writePending } from '../lib/client-api';
@@ -32,6 +32,9 @@ function statusOf(d: LiveData, sessionId: string | null): BridgeStatus {
 const OPERATOR_KEY = 'prima-colazione-linea-operatore';
 const n = (v: number) => new Intl.NumberFormat('it-IT').format(v);
 const itDate = (d: string) => d.split('-').reverse().join('/');
+// Data con il mese a parole (lotto scritto a mano): un mese sbagliato salta all'occhio più di «23/11/2026».
+const MONTHS = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'];
+const wordDate = (d: string) => `${Number(d.slice(8, 10))} ${MONTHS[Number(d.slice(5, 7)) - 1]} ${d.slice(0, 4)}`;
 const time = (v: string) => new Intl.DateTimeFormat('it-IT', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Rome' }).format(new Date(v));
 const clock = (v: string) => { const d = new Date(v); return Number.isFinite(d.getTime()) ? new Intl.DateTimeFormat('it-IT', { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'Europe/Rome' }).format(d) : '—'; };
 /** G2-2, D3: segnale di versione valido adesso (ref aggiornato a ogni render) e nessuna operazione incerta in questo browser. */
@@ -575,6 +578,8 @@ function StartView({ state, busy, can, send, today, devicesEnabled, bridgeWarnin
   const [continueFor, setContinueFor] = useState<string | null>(null);
   // Lotto scritto a mano (Teo, 18/12/2026): solo se qualcuno tocca «Scrivi un altro lotto»; vale per l'articolo scelto.
   const [lotFor, setLotFor] = useState<{ id: string; value: string } | null>(null);
+  // Lotto scritto più vecchio di MANUAL_LOT_WARN_DAYS giorni: «Sì, è giusto» toccato per questo articolo e questo lotto.
+  const [oldLotOk, setOldLotOk] = useState<string | null>(null);
   const upload = useRef<HTMLInputElement>(null);
   const startCard = useRef<HTMLDivElement>(null);
   useEffect(() => { try { const saved = localStorage.getItem(OPERATOR_KEY); if (saved) queueMicrotask(() => setOperator(saved)); } catch { /* not remembered */ } }, []);
@@ -632,7 +637,10 @@ function StartView({ state, busy, can, send, today, devicesEnabled, bridgeWarnin
   const months = found?.shelfLifeMonths ?? DEFAULT_SHELF_LIFE_MONTHS;
   // Un solo lotto per prodotto e giorno; «continua il lotto» dell'ultimo giorno di produzione entro 7 giorni (Teo, 28/11/2026).
   const todaysLot = found ? todayLotFor(state, found.id, today) : undefined;
-  const prevLot = found && !todaysLot ? previousLotFor(state, found.id, today) : undefined;
+  const prevFound = found && !todaysLot ? previousLotFor(state, found.id, today) : undefined;
+  // Un lotto FERMO (bloccato o reso) non si continua: il server lo rifiuta, qui il pulsante non c'è e lo si dice.
+  const prevHeld = Boolean(found && prevFound && lotHeld(state, found.id, prevFound.lotCode));
+  const prevLot = prevHeld ? undefined : prevFound;
   const continuing = Boolean(prevLot && found && continueFor === found.id);
   const ident = found && identFor?.id === found.id ? identFor.value : '';
   const setIdent = (value: string) => { if (found) setIdentFor({ id: found.id, value }); };
@@ -642,7 +650,8 @@ function StartView({ state, busy, can, send, today, devicesEnabled, bridgeWarnin
   const typedLot = writing ? lotFor!.value : '';
   const typedCheck = found && typedLot.length === 6 && typedLot !== proposed ? manualLotCheck(state, found.id, typedLot, today) : null;
   const manualOk = typedCheck && !('error' in typedCheck) ? typedCheck : null;
-  const typedBlocks = writing && typedLot.length > 0 && (typedLot.length < 6 || Boolean(typedCheck && 'error' in typedCheck));
+  const oldLot = Boolean(manualOk && manualOk.ageDays > MANUAL_LOT_WARN_DAYS && oldLotOk !== `${found!.id}:${manualOk.lotCode}`);
+  const typedBlocks = writing && typedLot.length > 0 && (typedLot.length < 6 || Boolean(typedCheck && 'error' in typedCheck) || oldLot);
   const example = productionLot(addDays(today, -1));
   const lot = manualOk?.lotCode ?? todaysLot?.lotCode ?? (continuing ? prevLot!.lotCode : productionLot(today));
   const expiry = manualOk?.expiry ?? todaysLot?.expiry ?? (continuing ? prevLot!.expiry : productionExpiry(today, months));
@@ -661,7 +670,7 @@ function StartView({ state, busy, can, send, today, devicesEnabled, bridgeWarnin
   async function start() {
     if (!found) return;
     try { localStorage.setItem(OPERATOR_KEY, operator.trim()); } catch { /* not remembered */ }
-    if (await send({ type: 'production.start', code: found.code, operator: operator.trim(), ident: ident.trim(), ...(manualOk ? { lotCode: manualOk.lotCode } : continuing ? { continueLot: true } : {}), ...(fileSha && chosenLabel ? { labelId: chosenLabel.id, labelFileSha256: fileSha } : validLabelId ? { labelId: validLabelId } : {}), counting: devicesEnabled ? 'device' : 'manual' }, `Produzione avviata: ${found.code}, lotto ${lot}${manualOk ? ' (scritto a mano)' : ''}`)) { setChosen(null); setLabelId(null); setFolder(null); setAskProduct(null); setIdentFor(null); setContinueFor(null); setLotFor(null); setMismatch(null); }
+    if (await send({ type: 'production.start', code: found.code, operator: operator.trim(), ident: ident.trim(), ...(manualOk ? { lotCode: manualOk.lotCode } : continuing ? { continueLot: true } : {}), ...(fileSha && chosenLabel ? { labelId: chosenLabel.id, labelFileSha256: fileSha } : validLabelId ? { labelId: validLabelId } : {}), counting: devicesEnabled ? 'device' : 'manual' }, `Produzione avviata: ${found.code}, lotto ${lot}${manualOk ? ' (scritto a mano)' : ''}`)) { setChosen(null); setLabelId(null); setFolder(null); setAskProduct(null); setIdentFor(null); setContinueFor(null); setLotFor(null); setOldLotOk(null); setMismatch(null); }
   }
   return <section className="ipad-start" aria-label="Avvio della produzione">
     <div className="ipad-card">
@@ -706,13 +715,17 @@ function StartView({ state, busy, can, send, today, devicesEnabled, bridgeWarnin
             : typedLot.length < 6 ? <p className="ipad-help">Scrivi 6 cifre: anno, mese, giorno. Es. {example} = {itDate(addDays(today, -1))}.</p>
             : typedLot === proposed ? <p className="ipad-help">È il lotto proposto {proposed}.</p>
             : typedCheck && 'error' in typedCheck ? <p className="ipad-alert" role="alert"><CircleAlert size={22}/><span>{typedCheck.error}</span></p>
+            : manualOk && oldLot ? <div className="ipad-alert amber" role="alert"><CircleAlert size={22}/><span>Attenzione: il lotto {manualOk.lotCode} è del {wordDate(manualOk.day)}, {manualOk.ageDays} giorni fa. Controlla le cifre: è proprio questo lotto?</span></div>
             : manualOk && <>
               <p className="ipad-alert info" role="status"><span>{manualOk.existing ? `Il lotto ${manualOk.lotCode} c’è già per questo articolo: si usa la sua scadenza ${itDate(manualOk.expiry)} e i cartoni entrano in quel lotto.` : `${manualOk.lotCode} = ${itDate(manualOk.day)}. Scadenza ${itDate(manualOk.expiry)} (data del lotto + ${months} mesi).`}</span></p>
               {todaysLot && <p className="ipad-help">Oggi questo articolo ha già il lotto {todaysLot.lotCode}: questa lavorazione userà il lotto {manualOk.lotCode}.</p>}
             </>}
         </div>
+        {manualOk && oldLot && <button className="ipad-btn wide" onClick={() => setOldLotOk(`${found.id}:${manualOk.lotCode}`)}><Check size={24}/>Sì, il lotto {manualOk.lotCode} del {wordDate(manualOk.day)} è giusto</button>}
+        {manualOk && <p className="ipad-help">Nel registro il lotto risulta scritto da: {operator.trim() || 'nessun nome'}. Se non sei tu, cambia il nome nel campo «Operatore» qui sotto.</p>}
         <button className="ipad-btn" onClick={() => setLotFor(null)}>Usa il lotto proposto {proposed}</button>
       </div>}
+      {prevHeld && <p className="ipad-alert amber" role="status"><CircleAlert size={22}/><span>Il lotto del {itDate(prevFound!.day)} · {prevFound!.lotCode} è FERMO (merce bloccata o reso): non si può continuare.</span></p>}
       {todaysLot && !writing && <p className="ipad-help">Oggi questo articolo ha già il lotto {todaysLot.lotCode}: si usa questo, se non ne scrivi un altro.</p>}
       {(() => { const label = chosenLabel; return (state.labels?.length ?? 0) > 0 && !mustChoose && <p className={'ipad-alert ' + (label && LABEL_PRINTABLE.includes(label.status) ? 'info' : 'amber')} role="status"><span>{!label ? 'Nessuna etichetta nel catalogo per questo articolo: stampare da ZebraDesigner.' : LABEL_PRINTABLE.includes(label.status) ? `Etichetta: ${label.name}${label.folder ? ` (${label.folder})` : ''}.` : `Etichetta ${label.name}: modello bloccato, stampare da ZebraDesigner.`}</span></p>; })()}
       <dl className="ipad-facts big"><div><dt>Lotto</dt><dd>{lot}</dd></div><div><dt>Scadenza</dt><dd>{itDate(expiry)}</dd></div><div><dt>Cartone</dt><dd>{found.piecesPerCarton ? `${found.piecesPerCarton} pezzi` : '—'}</dd></div></dl>
