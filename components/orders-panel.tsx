@@ -8,9 +8,9 @@
  */
 import type { ReactNode } from 'react';
 import { Ban, CalendarDays, ChevronRight, Layers3, Check, CircleCheck, ClipboardList, Factory, FileText, MapPin, MoreHorizontal, PackageCheck, Plus, Printer, Search, TriangleAlert, Truck } from 'lucide-react';
-import { addDays, docReference, nextShipmentNumber, openOrderLines, ORDER_LOG_CAUSES, orderChoicePending, orderDeliveryText, orderSearchText, orderShipments, orderToProduceTotal, orderWaitsProduction, preparedOffPallet, toProduceShown, preparedReasonText, customerRefText, sheetConfirmed, type Action, type Lot, type Order, type Product } from '../lib/domain';
+import { addDays, docReference, nextShipmentNumber, openOrderLines, ORDER_LOG_CAUSES, orderChoicePending, orderDeliveryText, orderSearchText, orderShipments, orderToProduceTotal, orderWaitsProduction, preparedOffPallet, toProduceShown, preparedReasonText, customerRefText, sheetConfirmed, LOAD_PALLET_KIND_NAMES, type Action, type Lot, type Order, type Product } from '../lib/domain';
 import { compareClosed, compareOrders } from '../lib/order-head';
-import type { FixKind } from '../lib/dispatch-input';
+import { palletsFixExits, type ExitLoad, type FixKind } from '../lib/dispatch-input';
 import { exitsNotFailed, orderFailed, shipmentViews } from '../lib/shipments';
 import { tsState } from '../lib/ts-flow';
 import { FLOW_STEPS, type FlowStep, type OrderFlow } from '../lib/order-flow';
@@ -54,6 +54,13 @@ function tsChip(o: Order): { text: string; tone: string } | undefined {
 /** «3 pedane · EPAL 3 consegnate / 0 rese · Furgone PROVA 1 · Autista PROVA A». */
 function loadText(l: NonNullable<Order['documents'][number]['load']>): string {
   return [`${n(l.pallets)} ${l.pallets === 1 ? 'pedana' : 'pedane'}`, `EPAL ${n(l.epalOut)} consegnate / ${n(l.epalIn)} rese`, l.vehicleName ?? (l.plate ? `targa ${l.plate}` : ''), l.driver ?? ''].filter(Boolean).join(' · ');
+}
+/** F5b: «Pedane confermate v2: 2 pedane · P1 mista, P2 resto», con «proposte in automatico» o «da ricontrollare». */
+function palletsLine(x: ExitLoad): string {
+  const count = x.last.pallets.length;
+  const kinds = x.last.pallets.map((p, i) => `P${i + 1} ${LOAD_PALLET_KIND_NAMES[p.k]}`).join(', ');
+  const tail = x.mismatch ? ' · non tornano con i lotti: da ricontrollare (Altro › Correggi le pedane)' : x.last.auto ? ' · proposte in automatico: controlla sul foglio' : '';
+  return `Pedane confermate v${x.last.v}: ${n(count)} ${count === 1 ? 'pedana' : 'pedane'} · ${kinds}${tail}`;
 }
 const shortDate = (d: string) => new Intl.DateTimeFormat('it-IT', { weekday: 'short', day: '2-digit', month: 'short', timeZone: 'Europe/Rome' }).format(new Date(d + 'T12:00:00Z'));
 const active = (o: Order) => o.status === 'reserved' || o.status === 'prepared' || o.status === 'partial';
@@ -184,6 +191,9 @@ export function OrderCard({ order: o, lots, today, product, can, disabled, onPre
   if (o.status === 'prepared' && can('order.swapLot') && (!sheetConfirmed(o.prepared) || o.prepared?.lines.some(l => l.altLot))) more.push(['swaplot', 'Lotto preso diverso', o.id]);
   if (shipments.length && can('order.docFix')) more.push(['docfix', 'Correggi documento', o.id]);
   if (shipments.length && can('order.fixShippedLot')) more.push(['fixlot', 'Lotto partito diverso', o.id]);
+  // F5b: «Correggi le pedane» (order.palletsFix, solo amministrazione) sulle uscite e sul pronto con le pedane confermate.
+  const fixable = palletsFixExits(o);
+  if (fixable.length && can('order.palletsFix')) more.push(['palletsfix', 'Correggi le pedane', o.id]);
   // Giro 2 (punti 7 e 17): niente «Consegna non riuscita» su un ritiro o quando tutte le uscite sono già segnate.
   if (o.delivery !== 'ritira' && exitsNotFailed(o).length && can('order.failedDelivery')) more.push(['failed', 'Consegna non riuscita', o.id]);
   if (o.status !== 'cancelled' && can('order.customerRef')) more.push(['custref', 'Rif. ordine cliente', o.id]);
@@ -233,12 +243,13 @@ export function OrderCard({ order: o, lots, today, product, can, disabled, onPre
         {o.prepared.lines.filter(l => l.quantity < l.open).map(l => <li key={'r' + l.lotId} className="oc-reduced">{lotLabel(l.lotId)}: {n(l.quantity)} su {n(l.open)}, {preparedReasonText(l)}</li>)}
         {preparedOffPallet(o.prepared).map(x => <li key={'t' + x.lotId} className="oc-reduced">Tolti dalla pedana: {n(x.quantity)} {unitOf(x.lotId)} di {lotLabel(x.lotId)}</li>)}</ul>
         : <p>Tutto il residuo, come da foglio.</p>}
+      {(() => { const pl = fixable.find(x => !x.departed); return pl ? <p className={pl.mismatch ? 'oc-reduced' : 'oc-load'}>{palletsLine(pl)}</p> : null; })()}
     </div>}
     {shipments.length > 0 && <ul className="oc-docs">{shipments.map((sh, i) => { const totals = new Map<string, number>(); for (const q of sh.quantities) totals.set(unitOf(q.lotId), (totals.get(unitOf(q.lotId)) ?? 0) + q.quantity); return <li key={'s' + i} className="oc-ship"><FileText size={14} aria-hidden="true"/><span>Uscita {sh.n}{sh.correction ? ' · correzione' : ''} · {dayText(sh.at)}{shipTime(sh) ? ` · partito alle ${shipTime(sh)}` : ''} · {sh.reference} · {[...totals].map(([u, q]) => `${n(q)} ${u}`.trim()).join(' + ')}{!sh.correction && failedRef(sh.reference) ? <span className="oc-reduced oc-failed">Consegna non riuscita: merce rientrata in quarantena, bloccata</span> : null}
       {sh.prepared?.lines.filter(l => l.quantity < l.open && l.reason !== 'correzione').map(l => <span key={l.lotId} className="oc-reduced">{lotLabel(l.lotId)}: {l.reason === 'mancano' ? `mancavano ${n(l.open - l.quantity)}` : `${preparedReasonText(l)} (${n(l.open - l.quantity)})`}</span>)}
       {sh.prepared && sentOf(sh) < readyOf(sh) ? <span className="oc-reduced">Partiti {n(sentOf(sh))} su {n(readyOf(sh))} pronti</span> : null}
       {sh.note && !sh.autoNote ? <span className="oc-reduced">Motivo: {sh.note}</span> : null}
-      {!sh.correction && (() => { const v = views.find(x => x.n === sh.n); return <>{v?.load && <span className="oc-load">{loadText(v.load)}</span>}{v?.swaps.map((w, j) => <span key={'w' + j} className="oc-reduced">Lotto corretto: L {lots(w.toLotId)?.code ?? '—'} al posto di L {lots(w.fromLotId)?.code ?? '—'} ({n(w.quantity)} {unitOf(w.toLotId)})</span>)}</>; })()}</span></li>; })}
+      {!sh.correction && (() => { const v = views.find(x => x.n === sh.n); const pl = fixable.find(x => x.departed && x.n === sh.n); return <>{v?.load && <span className="oc-load">{loadText(v.load)}</span>}{pl && <span className={pl.mismatch ? 'oc-reduced' : 'oc-load'}>{palletsLine(pl)}</span>}{v?.swaps.map((w, j) => <span key={'w' + j} className="oc-reduced">Lotto corretto: L {lots(w.toLotId)?.code ?? '—'} al posto di L {lots(w.fromLotId)?.code ?? '—'} ({n(w.quantity)} {unitOf(w.toLotId)})</span>)}</>; })()}</span></li>; })}
       {o.documents.filter(doc => !doc.quantities?.length).map((doc, i) => <li key={'d' + i}><FileText size={14} aria-hidden="true"/>Documento collegato: {doc.reference}</li>)}</ul>}
     {!shipments.length && o.documents.length > 0 && <ul className="oc-docs">{o.documents.map((doc, i) => <li key={i}><FileText size={14} aria-hidden="true"/>Documento collegato: {doc.reference}</li>)}</ul>}
     <footer className="oc-foot">

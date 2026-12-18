@@ -203,7 +203,8 @@ await page.locator('.modal').first().screenshot({ path: `${out}/pronto-cambiato-
 await page.keyboard.press('Escape'); await dialog().waitFor({ state: 'detached' });
 log('pronto cambiato dopo l’emissione: «Da rifare in TeamSystem», niente partenza; la coda porta a «Salva il numero» con il DDT 129 già scritto');
 
-// 5. Lotto preso diverso sul pronto (ritiro), dal menu «Altro».
+// 5. Lotto preso diverso sul pronto (ritiro), dal menu «Altro». Il pronto è senza codice del foglio e uguale al foglio:
+// la voce c'è, come su main (revisione del reparto 17/12, difetto 3, e ricorrezione g2: tests/revisione-reparto-g2.test.ts).
 await page.goto(base + '/#orders');
 await menu('Forno PROVA Verdi', 'Lotto preso diverso');
 await dialog().locator('select[name="toLotId"]').selectOption({ index: 0 });

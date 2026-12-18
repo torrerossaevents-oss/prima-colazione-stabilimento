@@ -9,7 +9,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyAction, type State } from '../lib/domain.ts';
+import { applyAction, orderSheetCode, sheetConfirmed, SWAP_CONFIRMED_TEXT, type State } from '../lib/domain.ts';
 import { canRecord } from '../lib/permissions.ts';
 import { altPending, swapReopened, tsMancanze } from '../lib/ts-mancanze.ts';
 import { act, base, check, lastOrder, lotId, newOrder, NOW, order, rejects } from './helpers/carichi-prova.ts';
@@ -115,13 +115,18 @@ function rng(seed: number) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 
  * totali, con o senza «il resto è del lotto scritto», e «nessun cambio» su righe a caso. Un modello dice quali righe sono
  * segnate e quali già cambiate in questo pronto: keepLot passa solo sulle righe segnate e già cambiate (collaudo 5), non cambia
  * altro che il segno, e la mancanza c'è finché resta una riga segnata.
+ * Le stesse 300 sequenze girano due volte (revisione del reparto 17/12, difetto 3, prova in revisione-reparto-g1.test.ts):
+ * - pronto con il codice del foglio (carico confermato): il cambio passa solo sulle righe ancora segnate, sulle altre si
+ *   rifiuta con «Correggi la conferma» (SWAP_CONFIRMED_TEXT);
+ * - pronto semplice senza codice e uguale al foglio (come main): il cambio passa anche sulle righe non segnate.
  */
-test('300 sequenze a caso (seme 20261216): «nessun cambio» passa solo sulle righe segnate già cambiate in parte e toglie solo il segno', () => {
+for (const coded of [true, false]) test(`300 sequenze a caso (seme 20261216), pronto ${coded ? 'con codice del foglio' : 'semplice senza codice'}: «nessun cambio» passa solo sulle righe segnate già cambiate in parte e toglie solo il segno`, () => {
   let s0 = base(); s0 = newOrder(s0, '8103', [['261204', 4], ['261206', 3]]); const id = lastOrder(s0);
   s0 = act(s0, { type: 'lot.receive', lot: { productId: s0.lots.find(l => l.code === '261206')!.productId, code: '261209', expiry: '2027-12-09', area: 'Cella PROVA', quantity: 50 } });
-  s0 = act(s0, { type: 'order.prepare', orderId: id, lines: [{ lotId: lotId(s0, '261204'), quantity: 4, altLot: true }, { lotId: lotId(s0, '261206'), quantity: 3, altLot: true }] });
+  s0 = act(s0, { type: 'order.prepare', orderId: id, ...(coded ? { sheet: orderSheetCode(order(s0, id)) } : {}), lines: [{ lotId: lotId(s0, '261204'), quantity: 4, altLot: true }, { lotId: lotId(s0, '261206'), quantity: 3, altLot: true }] } as never);
+  assert.equal(sheetConfirmed(order(s0, id).prepared), coded, 'il pronto di partenza è confermato solo con il codice del foglio');
   const pairs: Record<string, string> = { '261204': '261205', '261206': '261209' };
-  const r = rng(20261216); let kept = 0; let refused = 0; let notSwapped = 0; let swaps = 0;
+  const r = rng(20261216); let kept = 0; let refused = 0; let notSwapped = 0; let swaps = 0; let swapRefused = 0; let swapsUnmarked = 0;
   for (let k = 0; k < 300; k++) {
     let s = s0; const markedNow = new Map<string, number>([['261204', 4], ['261206', 3]]); const swapped = new Set<string>();
     for (let step = 0; step < 6; step++) {
@@ -139,17 +144,24 @@ test('300 sequenze a caso (seme 20261216): «nessun cambio» passa solo sulle ri
       } else {
         if (!line || line.quantity < 1) continue;
         const quantity = 1 + Math.floor(r() * line.quantity); const restSame = r() < 0.3;
-        s = act(s, { type: 'order.swapLot', orderId: id, fromLotId: line.lotId, toLotId: lotId(s, pairs[code]), quantity, reason: 'prova', ...(restSame ? { restSame: true } : {}) });
-        swaps++; swapped.add(code);
+        // Carico confermato (pronto con codice): il cambio passa solo sulle righe ancora segnate; sulle altre il lotto si cambia
+        // rifacendo la conferma. Pronto semplice senza codice: il cambio passa su tutte le righe, come su main.
+        const swapAction = { type: 'order.swapLot', orderId: id, fromLotId: line.lotId, toLotId: lotId(s, pairs[code]), quantity, reason: 'prova', ...(restSame ? { restSame: true } : {}) } as const;
+        if (coded && !markedNow.has(code)) { assert.throws(() => act(s, swapAction), { message: SWAP_CONFIRMED_TEXT }, `${where}: cambio su riga non segnata`); swapRefused++; continue; }
+        s = act(s, swapAction);
+        swaps++; swapped.add(code); if (!markedNow.has(code)) swapsUnmarked++;
         if (markedNow.has(code)) { const left = markedNow.get(code)! - quantity; if (left === 0 || restSame) markedNow.delete(code); else markedNow.set(code, left); }
       }
       const model = [...markedNow.keys()].sort();
       assert.deepEqual(altPending(order(s, id)).map(l => s.lots.find(x => x.id === l.lotId)!.code).sort(), model, `${where}: righe segnate`);
       assert.equal(pending(s, id).length, model.length, `${where}: mancanze`);
+      assert.equal(sheetConfirmed(order(s, id).prepared), coded, `${where}: il cambio non cambia lo stato della conferma`);
     }
     if (k < 5) check(s);
   }
-  assert.ok(kept > 50 && refused > 150 && notSwapped > 50 && swaps > 600, `casi vari: ${kept} «nessun cambio», ${refused} rifiutati (${notSwapped} su righe segnate mai cambiate), ${swaps} cambi`);
+  const counts = `casi vari: ${kept} «nessun cambio», ${refused} rifiutati (${notSwapped} su righe segnate mai cambiate), ${swaps} cambi (${swapsUnmarked} su righe non segnate), ${swapRefused} cambi rifiutati su righe non segnate`;
+  if (coded) assert.ok(kept > 50 && refused > 150 && notSwapped > 50 && swaps > 600 && swapRefused > 100 && swapsUnmarked === 0, counts);
+  else assert.ok(kept > 50 && refused > 150 && notSwapped > 50 && swaps > 600 && swapRefused === 0 && swapsUnmarked > 100, counts);
 });
 
 test('«dopo l’emissione» con l’articolo giusto per tipo: della fattura accompagnatoria, del DDT', async () => {
