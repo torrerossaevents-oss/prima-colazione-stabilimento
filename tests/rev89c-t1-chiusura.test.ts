@@ -103,8 +103,9 @@ test('A1-3b-8: poi «Non parte più» dell’uscita 1 → nessun FERMO a caso, n
   assert.deepEqual(exitsOf(g), { '03': 'kq2', '04': 'c', '05': 'kq2', '06': 'kq2' }); assert.deepEqual(openOf(g), ['2:54']);
   for (const n of [3, 5, 6]) assert.equal(get(g.s, n).st, 1, `P${n}`);
   assert.equal(get(g.s, 4).st, undefined);
-  // 0004 (in cella, mai partita) dà 1 bip, non il FERMO.
-  assert.notEqual(nextStep(g.s, [{ at: AFTER, code: P(4), esito: 'ok' } as PalletRead], { now: AFTER }).bip, 3); shape(g);
+  // Revisione 89d, gruppo u1: 0004 era fra le pedane «da confermare» dell'uscita 1 (registro delle scelte): il gestionale non
+  // sa con certezza dove sia la merce tornata, quindi FERMO anche su 0004 finché l'ufficio non sblocca (prima: 1 bip).
+  assert.equal(nextStep(g.s, [{ at: AFTER, code: P(4), esito: 'ok' } as PalletRead], { now: AFTER }).bip, 3); shape(g);
 });
 test('A1-3b-9: poi 0005 letta in cella → FERMO, 0003 partita con l’uscita 2, 0006 «non partita · Scarica» con st (FERMO); la carta non prende i cartoni stornati', () => {
   const { g, o } = casoSostituta();
@@ -113,14 +114,16 @@ test('A1-3b-9: poi 0005 letta in cella → FERMO, 0003 partita con l’uscita 2,
   assert.deepEqual(exitsOf(g), { '03': 'x2', '04': 'c', '05': 'c', '06': 'k' }); assert.equal(g.s.palletCfg!.open, undefined);
   assert.equal(get(g.s, 6).st, 1); assert.match(audit(g), /…0006 caricata ma non partita/);
   const bip = (n: number) => nextStep(g.s, [{ at: AFTER, code: P(n), esito: 'ok' } as PalletRead], { now: AFTER }).bip;
-  assert.equal(bip(5), 3); assert.equal(bip(6), 3); assert.notEqual(bip(4), 3);
+  // Revisione 89d, gruppo u1: 0004 è candidata della rete del lotto (registro delle scelte): FERMO (prima: 1 bip).
+  assert.equal(bip(5), 3); assert.equal(bip(6), 3); assert.equal(bip(4), 3);
   // Come A1-3b-3: «Scarica» la rimette in cella, sempre con il segno.
   g.s = act(g.s, { type: 'pallet.unload', code: P(6) }, AFTER);
   assert.equal(get(g.s, 6).s, 'c'); assert.equal(bip(6), 3);
-  // Ordine nuovo a carta da 30 con 54 bloccati: prende 0004 (buona), non 0006 (stornata).
+  // Ordine nuovo a carta da 30 con 54 bloccati: la carta non prende 0006 (stornata). Revisione 89d, gruppo u1: nemmeno 0004,
+  // candidata della rete del lotto (prima la prendeva): i 30 restano senza pedana («riconta» in Pedane da sistemare).
   g.s = act(g.s, { type: 'order.create', order: { customerId: g.cliente, delivery: 'noi', deliveryAddressId: g.addr, lines: [{ lotId: g.L1, quantity: 30 }] } }, AFTER);
   const o2 = g.s.orders.at(-1)!; again(g, o2.id); dispatch(g, o2.id, L(g, 30), AFTER);
-  assert.equal(get(g.s, 4).s, 'x'); assert.equal(get(g.s, 6).s, 'c'); assert.equal(get(g.s, 5).s, 'c'); shape(g);
+  assert.equal(get(g.s, 4).s, 'c'); assert.equal(get(g.s, 6).s, 'c'); assert.equal(get(g.s, 5).s, 'c'); shape(g);
 });
 
 // ---------- Guidato con sole pedane stornate in parte (chiusura 89c; rilievo 3 del ricontrollo dati, seme 424243 sequenza 111) ----------
@@ -174,7 +177,10 @@ test('A1-3b-11: poi «Non parte più» dell’uscita 3 → nessun FERMO a caso, 
   assert.deepEqual(exitsOf(g), { '03': 'kq1', '04': 'kq1', '07': 'x2', '08': 'kq1' }); assert.deepEqual(openOf(g), ['1:54']);
   for (const n of [3, 4]) assert.equal(get(g.s, n).st, 3, `P${n}`);
   const bip = (n: number) => nextStep(g.s, [{ at: AFTER, code: P(n), esito: 'ok' } as PalletRead], { now: AFTER }).bip;
-  assert.notEqual(bip(8), 3); shape(g);
+  // Correzione u1 del collaudo 89d (difetto 4): 0008 è «da confermare» e il lotto ha merce bloccata. Se il magazziniere
+  // la legge in cella è qui, non sul camion, e può avere la merce tornata: FERMO già alla prima lettura (prima 2 bip,
+  // FERMO solo dopo il posto, come in A1-3b-12). Resta «da confermare» finché non si legge il posto (DECIDE TEO invariato).
+  assert.equal(bip(8), 3); assert.equal(get(g.s, 8).s, 'k'); shape(g);
 });
 test('A1-3b-12: poi 0003 letta in cella → FERMO su 0003, 0004 partita con l’uscita 1; 0008 «Scarica»; la carta prende 0008 (buona), non 0003 (stornata)', () => {
   const { g, o } = casoGemella();
@@ -185,10 +191,15 @@ test('A1-3b-12: poi 0003 letta in cella → FERMO su 0003, 0004 partita con l’
   // 0008 «caricata ma non partita»: si toglie con «Scarica» e torna in cella buona.
   g.s = act(g.s, { type: 'pallet.unload', code: P(8) }, AFTER); assert.equal(get(g.s, 8).s, 'c');
   const bip = (n: number) => nextStep(g.s, [{ at: AFTER, code: P(n), esito: 'ok' } as PalletRead], { now: AFTER }).bip;
-  assert.equal(bip(3), 3); assert.notEqual(bip(8), 3);
+  // Revisione 89d, gruppo u1: 0008 era fra le pedane «da confermare» dell'uscita 3 (registro delle scelte): la merce tornata
+  // può essere su 0008, quindi FERMO e la carta non la prende finché l'ufficio non sblocca (prima: 1 bip e carta da 0008).
+  assert.equal(bip(3), 3); assert.equal(bip(8), 3);
   g.s = act(g.s, { type: 'order.create', order: { customerId: g.cliente, delivery: 'noi', deliveryAddressId: g.addr, lines: [{ lotId: g.L1, quantity: 20 }] } }, AFTER);
   const o2 = g.s.orders.at(-1)!; again(g, o2.id); dispatch(g, o2.id, L(g, 20), AFTER);
-  assert.deepEqual(get(g.s, 3).r, L(g, 54)); assert.deepEqual(get(g.s, 8).r, L(g, 4)); shape(g);
+  assert.deepEqual(get(g.s, 3).r, L(g, 54)); assert.deepEqual(get(g.s, 8).r, L(g, 24)); shape(g);
+  // Con lo sblocco la rete sparisce e 0008 torna buona (P4).
+  g.s = act(g.s, { type: 'lot.block', lotId: g.L1, blocked: 0 }, AFTER);
+  assert.notEqual(bip(8), 3);
 });
 test('A1-3b-13: la pedana uguale rimasta «caricata» che torna in cella con «Annulla pronto» non porta più il segno (eu)', () => {
   const g = giornata(); const o = ordine(g, L(g, 138), [[3, L(g, 54)], [4, L(g, 54)], [7, L(g, 30)], [8, L(g, 24)]]);
