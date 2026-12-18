@@ -113,7 +113,7 @@ export function applyPlace(state: State, action: PlaceAction, now: string): { de
     read = r;
   }
   const from = pallet.l;
-  const was = { s: pallet.s, o: pallet.o, e: pallet.e, q: pallet.q, why: pallet.why };
+  const was = { s: pallet.s, o: pallet.o, e: pallet.e, q: pallet.q, why: pallet.why, eu: pallet.eu };
   pallet.l = l; pallet.s = 'c'; pallet.d = todayRome(now);
   if (pallet.why === SEARCH_WHY) delete pallet.why;
   const notes: string[] = [];

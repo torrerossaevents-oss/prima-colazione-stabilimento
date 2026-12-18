@@ -755,8 +755,10 @@ export function palletsDispatched(state: State, orderId: string, day: string, se
  *   settleOrder con tutte le pedane in uscita dell'ordine (mai un ritorno muto: senza pedane in uscita la nota e l'avviso);
  * - era «da confermare»: settleOrder con tutte le pedane in uscita dell'ordine;
  * - era partita a carta o senza uscita: niente da rifare, la differenza la segnala Pedane da sistemare («riconta»).
+ * Se era partita «per codice» fra uscite partite insieme (eu), le pedane che partono al suo posto ereditano eu: la loro
+ * uscita è incerta come la sua («Non parte più» non sceglie a caso). Prove: tests/rev89c-t1-ricupero.test.ts.
  */
-export function palletRecovered(state: State, p: CellPallet, was: Pick<CellPallet, 's' | 'o' | 'e' | 'q' | 'why'>, day: string): string[] {
+export function palletRecovered(state: State, p: CellPallet, was: Pick<CellPallet, 's' | 'o' | 'e' | 'q' | 'why' | 'eu'>, day: string): string[] {
   const notes: string[] = [];
   const o = was.o; const n = was.s === 'x' ? was.e : was.q;
   if (!o || n === undefined) return notes;
@@ -766,7 +768,13 @@ export function palletRecovered(state: State, p: CellPallet, was: Pick<CellPalle
     for (const [id, k] of p.r) add(S, id, k);
     setOpen(state, o, n, S);
   }
+  const before = new Set((state.pallets ?? []).filter(x => x.s === 'x' && x.o === o).map(x => x.c));
   settleOrder(state, o, day, notes);
+  // Chiusura 89c (seme 60601 sequenza 257): la sostituta di una pedana con eu eredita le uscite insieme.
+  if (was.s === 'x' && was.eu?.length) for (const x of state.pallets ?? []) {
+    if (x.s !== 'x' || x.o !== o || before.has(x.c) || x.e === undefined || !was.eu.includes(x.e)) continue;
+    x.eu = [...new Set([...(x.eu ?? []), ...was.eu])].sort((a, b) => a - b);
+  }
   tidyOpen(state, o);
   return notes;
 }
