@@ -96,7 +96,9 @@ test('W-34: la tornata caricata intera da o2 prima di «Non parte più»: l’us
 // W-34c della tabella (k rimasta dello stesso ordine) non è raggiungibile: «Non parte più» chiede un ordine senza merce
 // da far partire (domain.ts, order.notLeft), quindi l'ordine non ha un'altra uscita con quella pedana.
 
-test('W-34d: rete con w (uscita a carta): una k pulita di un altro ordine caricata prima è nella rete, uscita rifiutata', () => {
+// Correzione 4 89f (FERMO falsi all'uscita, caso X5 del reparto): la 05 è caricata alle 7, prima della partenza di o (8), e
+// non è toccata dopo: non può avere merce tornata da quel camion. Prima (15246ce) era FERMO e l'uscita rifiutata; ora parte.
+test('W-34d: rete con w (uscita a carta): la k pulita di un altro ordine caricata PRIMA della partenza stornata non ferma', () => {
   const g = giornata();
   const o = ordine(g, [[g.L1, 54]]);
   const o2 = ordine(g, [[g.L1, 54]], 1);
@@ -104,8 +106,28 @@ test('W-34d: rete con w (uscita a carta): una k pulita di un altro ordine carica
   parte(g, o.id, [[g.L1, 54]], AT(8));
   nonParte(g, o.id, 1, AT(12));
   assert.ok(g.s.palletCfg!.sv!.some(x => x.w === true), 'rete su tutte le pedane del lotto');
-  assert.ok(stornoFermo(g.s, get(g, 5)));
-  assert.match(prova(g, o2.id, [[g.L1, 54]], AT(13)) ?? '', /^FERMO: …?0005/);
+  assert.equal(stornoFermo(g.s, get(g, 5)), undefined);
+  assert.ok(stornoFermo(g.s, get(g, 1)), 'la 01 in cella resta FERMO');
+  assert.equal(prova(g, o2.id, [[g.L1, 54]], AT(13)), undefined);
+  assert.equal(get(g, 5).s, 'x');
+});
+
+test('W-34e: come W-34d ma la 05 è caricata DOPO la partenza di o: FERMO, e il passo dopo è l’ufficio (non Scarica)', () => {
+  const g = giornata();
+  const o = ordine(g, [[g.L1, 54]]);
+  const o2 = ordine(g, [[g.L1, 54]], 1);
+  put(g, [c(1, [[g.L1, 54]]), { ...k(5, [[g.L1, 54]], o2.id), t: AT(9) }]);
+  parte(g, o.id, [[g.L1, 54]], AT(8));
+  nonParte(g, o.id, 1, AT(12));
+  const why = prova(g, o2.id, [[g.L1, 54]], AT(13)) ?? '';
+  assert.match(why, /^FERMO: …?0005/);
+  assert.match(why, /Chiama l’ufficio: deve togliere il blocco del lotto/);
+  assert.doesNotMatch(why, /Scarica/);
+  // W-46: dopo Scarica la partenza «senza pedana» del lotto è rifiutata finché la rete è attiva; dopo lo sblocco parte.
+  g.s = act(g.s, { type: 'pallet.unload', code: P(5) }, AT(13, 5));
+  assert.match(prova(g, o2.id, [[g.L1, 54]], AT(13, 10)) ?? '', /^FERMO: lotto 261201: merce tornata con l’uscita 1, non si sa su quale pedana: niente partenza senza pedana\. Chiama l’ufficio/);
+  g.s = act(g.s, { type: 'lot.block', lotId: g.L1, blocked: 0 }, AT(14));
+  assert.equal(prova(g, o2.id, [[g.L1, 54]], AT(14, 10)), undefined);
 });
 
 test('W-35: la 01 caricata da o2 e poi in rete, letta nel carico di o2: FERMO 3 bip, non «già caricata»', () => {

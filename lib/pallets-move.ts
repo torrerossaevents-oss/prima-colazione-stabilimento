@@ -17,7 +17,7 @@
  */
 import { todayRome, type Lot, type State } from './domain.ts';
 import { palletRule } from './pallet-plan.ts';
-import { checkPalletShape, normalizeRead, PALLET_CODE, touchRead, type CellPallet, type PalletAction, type PalletRead } from './pallets.ts';
+import { checkPalletShape, normalizeRead, PALLET_CODE, touchRead, type CellPallet, type PalletAction, type PalletRead, type PalletStorno } from './pallets.ts';
 import type { Card, Step } from './pallets-read.ts';
 import { PEDANE, shortCode } from './pedane-parole.ts';
 import { lotUnitsToCartons } from './pallets-units.ts';
@@ -188,12 +188,23 @@ export function stornoFermo(state: Pick<State, 'lots'> & Partial<Pick<State, 'pa
  * così vale qualunque sia la strada da cui la pedana è tornata. Con w, FERMO su ogni pedana con il lotto.
  * Prove: tests/rev89d-u1-casi.test.ts e tests/rev89d-u1-proprieta.test.ts.
  */
-export function reteFermo(state: Pick<State, 'lots'> & Partial<Pick<State, 'palletCfg'>>, p: Pick<CellPallet, 's' | 'r'> & Partial<Pick<CellPallet, 'c'>>): string | undefined {
+export function reteFermo(state: Pick<State, 'lots'> & Partial<Pick<State, 'palletCfg'>>, p: Pick<CellPallet, 's' | 'r'> & Partial<Pick<CellPallet, 'c' | 'o' | 't'>>): string | undefined {
+  return reteOf(state, p)?.why;
+}
+/**
+ * Correzione 4 89f (FERMO falsi all'uscita, caso X5 del reparto): con w una pedana caricata (k) per un altro ordine e mai
+ * toccata dopo la partenza stornata (t della pedana prima di t della rete) non può avere merce tornata da quel camion: non è
+ * nella rete. Vale solo per w (con il codice nella rete resta FERMO) e solo con le due ore del server. Prove W-47, W-48.
+ */
+export const cleanBefore = (x: Pick<PalletStorno, 'o' | 't' | 'w' | 'c' | 'cw'>, p: Partial<Pick<CellPallet, 's' | 'o' | 't' | 'c'>>) =>
+  x.w === true && p.s === 'k' && p.o !== undefined && p.o !== x.o && !!x.t && !!p.t && p.t < x.t && (p.c === undefined || !x.c.includes(p.c) || !!x.cw?.includes(p.c));
+/** La voce della rete che ferma la pedana (w = la rete è su tutte le pedane del lotto) e il motivo; notOf = salta le reti di quell'ordine. */
+export function reteOf(state: Pick<State, 'lots'> & Partial<Pick<State, 'palletCfg'>>, p: Pick<CellPallet, 's' | 'r'> & Partial<Pick<CellPallet, 'c' | 'o' | 't'>>, notOf?: string): { why: string; w: boolean; lot: string; e: number } | undefined {
   const cfg = state.palletCfg;
   if (cfg?.on !== true || !cfg.sv?.length || !(p.s === 'c' || p.s === 'n' || p.s === 'k')) return;
-  const E = cfg.sv.find(x => (state.lots.find(l => l.id === x.l)?.blocked ?? 0) > 0
-    && ((p.c !== undefined && x.c.includes(p.c)) || (x.w === true && p.r.some(([id, n]) => id === x.l && n > 0))));
-  return E ? PEDANE.stornoFermo(E.e) : undefined;
+  const live = (x: PalletStorno) => (state.lots.find(l => l.id === x.l)?.blocked ?? 0) > 0;
+  const E = cfg.sv.find(x => live(x) && x.o !== notOf && ((p.c !== undefined && x.c.includes(p.c)) || (x.w === true && p.r.some(([id, n]) => id === x.l && n > 0))) && !cleanBefore(x, p));
+  return E ? { why: PEDANE.stornoFermo(E.e), w: E.w === true, lot: E.l, e: E.e } : undefined;
 }
 /**
  * Avviso giallo della pedana con dentro solo una parte di cartoni stornati (D1, terzo giro, regola delle miste di M4):

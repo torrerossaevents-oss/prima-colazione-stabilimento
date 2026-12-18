@@ -5,7 +5,7 @@ import {checkPalletShape,normalizeReads,readDetail,touchRead,type CellPallet,typ
 // PEDANE (P4, 15/12/2026): Metti al posto (lib/pallets-places.ts).
 import {applyPlace,type PlaceAction} from './pallets-places.ts';
 // PEDANE (P6, 15/12/2026): carico guidato (lib/pallets-load.ts); pallet.move con applyMove di P5.
-import {applyLoad,checkLoad,exitFermo,palletsBackToCell,palletsDispatched,palletsLotFixed,palletsLotMoved,palletsNotLeft,type LoadAction} from './pallets-load.ts';
+import {applyLoad,checkLoad,exitFermo,exitPaperFermo,palletsBackToCell,palletsDispatched,palletsLotFixed,palletsLotMoved,palletsNotLeft,type LoadAction} from './pallets-load.ts';
 import {applyConfirm,applyFix,applyMove,applyOffice,applyUndo,palletSnap,palletsStornoTidy,stampGesture,type ConfirmAction,type FixAction,type MoveAction,type OfficeAction,type UndoAction} from './pallets-move.ts';
 import {PEDANE} from './pedane-parole.ts';
 import {birthBlocked,birthSync} from './pallets-birth.ts';
@@ -2423,6 +2423,8 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const prepared=order.prepared;
   const quantities=action.quantities??(prepared?prepared.lines.filter(l=>l.quantity>0).map(l=>({lotId:l.lotId,quantity:l.quantity})):order.lines.filter(line=>line.quantity>line.shipped).map(line=>({lotId:line.lotId,quantity:line.quantity-line.shipped})));array(quantities,'Spedizione',350);if(quantities.some(line=>!line||typeof line!=='object'))fail('Riga spedizione non valida.');if(new Set(quantities.map(line=>line.lotId)).size!==quantities.length)fail('La spedizione contiene lotti duplicati.');
   let note=optionalText(action.note,'Motivo della consegna parziale');
+  // Correzione 4 89f (M-w del reparto): con la rete su tutte le pedane del lotto niente partenza «senza pedana» di quel lotto.
+  const stopPaper=exitPaperFermo(state,order.id,quantities);if(stopPaper)fail(stopPaper);
   for(const input of quantities){const line=order.lines.find(row=>row.lotId===input.lotId)??fail('Il lotto non appartiene all’ordine.');const quantity=number(input.quantity,'Quantità spedita',1);const lot=lotById(line.lotId);if(quantity>line.quantity-line.shipped)fail('La quantità supera il residuo dell’ordine.');
    if(prepared){const ready=prepared.lines.find(l=>l.lotId===input.lotId)??fail('Questo lotto non è nel pronto: annulla il pronto e rifallo.');if(!ready.quantity)fail('Questo lotto non è nel pronto: annulla il pronto e rifallo.');if(quantity>ready.quantity)fail('La quantità supera il pronto: annulla il pronto e rifallo.');}
    if(lot.expiry&&lot.expiry<today)fail(`Il lotto ${lot.code} è scaduto: non puoi spedirlo.`);if(lot.quantity-lot.blocked<quantity)fail('Giacenza insufficiente per la spedizione.');line.shipped+=quantity;move(lot,-quantity,'dispatch',auto?.day);}

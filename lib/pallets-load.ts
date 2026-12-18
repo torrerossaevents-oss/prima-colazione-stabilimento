@@ -19,7 +19,7 @@ import { PEDANE, shortCode } from './pedane-parole.ts';
 import { dayLoads, orderLoadDay } from './day-loads.ts';
 import { truckAcross, truckMovedAfterLoad, truckPlan, truckWhere, type TruckAcross } from './truck-plan.ts';
 import { lotCartonsToUnits, lotUnitsToCartons } from './pallets-units.ts';
-import { lotBlock, partBlockedWarn, reteFermo, stornoFermo, stornoOf, stornoWarn } from './pallets-move.ts';
+import { lotBlock, partBlockedWarn, reteFermo, reteOf, stornoFermo, stornoOf, stornoWarn } from './pallets-move.ts';
 
 /** Una riga ancora da caricare con la pedana proposta. */
 export type GuideRow = { productId: string; lotId?: string; cartons: number; pallet?: string; place?: string };
@@ -707,9 +707,20 @@ export function settleOrder(state: State, orderId: string, day: string, notes: s
   const exits: Exit[] = (cfg?.open ?? []).filter(x => x.o === orderId && x.e !== added?.e).map(x => ({ e: x.e, need: new Map(x.r) }));
   if (added) exits.push({ e: added.e, need: new Map(added.r) });
   exits.sort((a, b) => a.e - b.e);
-  const K = (state.pallets ?? []).filter(p => p.s === 'k' && p.o === orderId).sort((a, b) => a.c.localeCompare(b.c));
+  const K0 = (state.pallets ?? []).filter(p => p.s === 'k' && p.o === orderId).sort((a, b) => a.c.localeCompare(b.c));
+  // Correzione 4 89f (difetto ALTO N1 del reparto): quando si rifanno uscite già partite («È qui», «Scarica», «Non parte più»;
+  // mai all'uscita nuova, che passa prima da exitFermo) una pedana caricata dopo non può essere su quei camion. Fuori dalla
+  // divisione, quindi mai partita «al posto» di un'altra: le pedane caricate senza q (né eu, st, prev, twins) che sono in FERMO
+  // per la rete del lotto di un ALTRO ordine (la merce tornata da quel camion può essere su di loro: mai segnarla partita) o
+  // caricate dopo l'ora di tutte le uscite da rifare (t della pedana, ora del server). La rete dello stesso ordine non conta:
+  // le sue pedane caricate restano candidate come prima (A1-3b-11). Prove N1a, N1b, W-42…W-44.
+  const shipped = state.orders.find(o => o.id === orderId);
+  const depOf = (e: number) => (shipped ? orderShipments(shipped).filter(d => d.n === e).map(d => d.at).sort()[0] : undefined);
+  const after = (p: CellPallet) => added === undefined && p.q === undefined && !p.eu?.length && p.st === undefined && !prev?.has(p.c) && !twins?.has(p.c)
+    && (!!reteOf(state, p, orderId) || (!!p.t && exits.every(x => { const t = depOf(x.e); return !!t && p.t! > t; })));
+  const K = K0.filter(p => !after(p));
   const dropOpen = () => { if (cfg?.open) { const list = cfg.open.filter(x => x.o !== orderId); if (list.length) cfg.open = list; else delete cfg.open; } };
-  if (!exits.length) { for (const p of K) delete p.q; return 0; }
+  if (!exits.length) { for (const p of K0) delete p.q; return 0; }
   const orig = new Map((state.pallets ?? []).map(p => [p.c, p.r.map(([id, k]) => [id, k] as [string, number])]));
   // Una pedana che parte non porta più il segno st (ricontrollo 89c, difetto 1: candidate tornate «da confermare»).
   const go = (p: CellPallet, e: number) => { p.s = 'x'; p.d = day; delete p.ok; delete p.q; delete p.eu; delete p.st; delete p.sc; p.e = e; };
@@ -921,9 +932,33 @@ function paperRule(state: State, orderId: string, left: Map<string, number>, ori
  */
 export function exitFermo(state: State, orderId: string): string | undefined {
   if (state.palletCfg?.on !== true) return;
-  const bad = (state.pallets ?? []).filter(p => p.s === 'k' && p.o === orderId).map(p => [p.c, stornoFermo(state, p)] as const).filter(([, why]) => why);
+  const bad = (state.pallets ?? []).filter(p => p.s === 'k' && p.o === orderId).map(p => [p, stornoFermo(state, p)] as const).filter(([, why]) => why);
   if (!bad.length) return;
-  return `${PEDANE.stop}: ${bad.map(([c, why]) => `${shortCode(c)}: ${why}`).join('; ')}. ${PEDANE.exitFermoNext}`;
+  // Correzione 4 89f (M-w del reparto): con la rete su tutte le pedane del lotto (w) Scarica non fa partire niente di giusto:
+  // il passo dopo è l'ufficio (prove N2, W-45).
+  const office = bad.some(([p]) => reteOf(state, p)?.w === true);
+  return `${PEDANE.stop}: ${bad.map(([p, why]) => `${shortCode(p.c)}: ${why}`).join('; ')}. ${office ? PEDANE.exitFermoOffice : PEDANE.exitFermoNext}`;
+}
+
+/**
+ * Correzione 4 89f (M-w del reparto, caso X5 e N2b): con la rete su tutte le pedane del lotto (w) la regola a carta non trova
+ * pedane pulite (sono tutte in FERMO), quindi un'uscita con più cartoni del lotto di quelli sulle pedane caricate pulite
+ * partirebbe «senza pedana»: il documento dice partiti, i cartoni sono in cella. Finché la rete w è attiva (lotto bloccato)
+ * l'uscita è rifiutata e il passo dopo è l'ufficio. Prove N2, W-46.
+ */
+export function exitPaperFermo(state: State, orderId: string, quantities: { lotId: string; quantity: number }[]): string | undefined {
+  const cfg = state.palletCfg;
+  if (cfg?.on !== true || !cfg.sv?.length) return;
+  const units = new Map<string, number>();
+  for (const q of quantities) if (q && typeof q.quantity === 'number' && q.quantity > 0) add(units, q.lotId, q.quantity);
+  const mine = (state.pallets ?? []).filter(p => p.s === 'k' && p.o === orderId && !stornoFermo(state, p));
+  for (const [l, u] of units) {
+    const E = cfg.sv.find(x => x.l === l && x.w === true && (lotOf(state, l)?.blocked ?? 0) > 0);
+    if (!E) continue;
+    const onPallets = mine.reduce((t, p) => t + (p.r.find(([id]) => id === l)?.[1] ?? 0), 0);
+    if (lotUnitsToCartons(state, l, u, 'up') > onPallets) return `${PEDANE.stop}: ${PEDANE.exitPaperFermo(lotName(state, l), E.e)}. ${PEDANE.exitFermoOffice}`;
+  }
+  return;
 }
 
 export function palletsDispatched(state: State, orderId: string, day: string, sent?: { lotId: string; quantity: number }[], exitN?: number, notes: string[] = []): number {
@@ -1020,7 +1055,8 @@ function stornoNet(state: State, orderId: string, n: number, day: string, notes:
     const codes = new Set(C.map(p => p.c));
     if (w) for (const p of all) if ((p.s === 'c' || p.s === 'n' || p.s === 'k') && of(p) > 0) codes.add(p.c);
     const sv = (cfg.sv ?? []).filter(x => !(x.o === orderId && x.e === n && x.l === l));
-    sv.push({ o: orderId, e: n, l, n: S, c: [...codes].sort(), ...(w ? { w: true as const } : {}), d: day });
+    const cw = w ? [...codes].filter(c => !C.some(p => p.c === c)).sort() : [];
+    sv.push({ o: orderId, e: n, l, n: S, c: [...codes].sort(), ...(w ? { w: true as const } : {}), d: day, ...(doc.at ? { t: doc.at } : {}), ...(cw.length ? { cw } : {}) });
     cfg.sv = sv;
     notes.push(RETE_NOTE(lotName(state, l), n, codesOf(all.filter(p => codes.has(p.c))), w));
   }

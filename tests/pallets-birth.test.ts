@@ -29,8 +29,10 @@ function base(opts: { perLayer?: number; layers?: number; unitsPerBox?: number; 
   return s;
 }
 /** Avvia una lavorazione manuale, conta `cartons` e la chiude con `scrap` scarti. */
+// Unione con main (#91, lotto a mano): il lotto non può essere dopo il giorno della produzione: lotto = giorno di now.
+const lotOfDay = (now: string) => `${now.slice(2, 4)}${now.slice(5, 7)}${now.slice(8, 10)}`;
 function produce(s: State, cartons: number, scrap = 0, now = NOW): State {
-  s = act(s, { type: 'production.start', code: 'PROVA01', operator: 'Operatore PROVA', ident: 'I1', lotCode: '261215', expiry: '2027-12-15' }, now);
+  s = act(s, { type: 'production.start', code: 'PROVA01', operator: 'Operatore PROVA', ident: 'I1', lotCode: lotOfDay(now), expiry: '2027-12-15' }, now);
   const id = s.sessions.find(x => x.status === 'active')!.id;
   if (cartons) s = act(s, { type: 'production.count', sessionId: id, cartons }, now);
   return act(s, { type: 'production.close', sessionId: id, ...(scrap ? { scrapCartons: scrap, note: 'Scarti PROVA' } : {}) }, now);

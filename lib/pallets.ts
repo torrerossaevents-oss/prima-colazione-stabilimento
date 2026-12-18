@@ -73,9 +73,11 @@ export type PalletOpen = { o: string; e: number; r: [string, number][] };
 /**
  * Revisione 89d, gruppo u1: storno non localizzato. «Non parte più» dell'uscita e dell'ordine o con merce del lotto l
  * (n cartoni, per eccesso) che il gestionale non sa su quale pedana fisica stia: FERMO su tutte le candidate c (w = su
- * tutte le pedane del lotto) finché il lotto è bloccato (reteFermo in pallets-move.ts). d = giorno.
+ * tutte le pedane del lotto) finché il lotto è bloccato (reteFermo in pallets-move.ts). d = giorno. t (correzione 4 89f) =
+ * ora del server della partenza stornata; cw = codici entrati in c solo per w (non candidate vere). Una pedana di cw caricata
+ * per un altro ordine prima di t e mai toccata dopo è pulita (cleanBefore in pallets-move.ts).
  */
-export type PalletStorno = { o: string; e: number; l: string; n: number; c: string[]; w?: true; d: string };
+export type PalletStorno = { o: string; e: number; l: string; n: number; c: string[]; w?: true; d: string; t?: string; cw?: string[] };
 /** Revisione 89d, gruppo u1: registro delle scelte per codice dell'ordine o (settleOrder): uscite e e pedane c. */
 export type PalletChoice = { o: string; d: string; e: number[]; c: string[] };
 /**
@@ -259,7 +261,7 @@ export function checkPalletShape(state: PalletState): string | undefined {
   if (cfg !== undefined && (typeof cfg !== 'object' || typeof cfg.on !== 'boolean' || !Number.isSafeInteger(cfg.seq) || cfg.seq < 0 || !Number.isSafeInteger(cfg.blank) || cfg.blank < 0)) return 'interruttore delle pedane';
   if (cfg?.open !== undefined && (!Array.isArray(cfg.open) || cfg.open.some(x => !x || typeof x.o !== 'string' || !exitOk(x.e) || !rowsOk(x.r)))) return 'uscite da confermare';
   const strs = (c: unknown) => Array.isArray(c) && c.every(x => typeof x === 'string');
-  if (cfg?.sv !== undefined && (!Array.isArray(cfg.sv) || cfg.sv.some(x => !x || typeof x.o !== 'string' || !exitOk(x.e) || typeof x.l !== 'string' || !exitOk(x.n) || !strs(x.c) || (x.w !== undefined && x.w !== true) || (!x.c.length && !x.w) || !dayOk(x.d)))) return 'merce tornata senza pedana';
+  if (cfg?.sv !== undefined && (!Array.isArray(cfg.sv) || cfg.sv.some(x => !x || typeof x.o !== 'string' || !exitOk(x.e) || typeof x.l !== 'string' || !exitOk(x.n) || !strs(x.c) || (x.w !== undefined && x.w !== true) || (!x.c.length && !x.w) || (x.cw !== undefined && !strs(x.cw)) || !dayOk(x.d)))) return 'merce tornata senza pedana';
   if (cfg?.tw !== undefined && (!Array.isArray(cfg.tw) || cfg.tw.some(x => !x || typeof x.o !== 'string' || !dayOk(x.d) || !Array.isArray(x.e) || !x.e.length || !x.e.every(exitOk) || !strs(x.c) || !x.c.length))) return 'registro delle scelte';
   if (cfg?.rb !== undefined && (!Array.isArray(cfg.rb) || cfg.rb.some(x => !x || typeof x.o !== 'string' || !dayOk(x.d) || !Array.isArray(x.e) || !x.e.every(exitOk) || !strs(x.c) || !x.c.length || (x.w !== undefined && x.w !== true)))) return 'pedane tornate';
   if (state.pallets === undefined) return;
