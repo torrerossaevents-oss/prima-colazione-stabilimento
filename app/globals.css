@@ -1317,6 +1317,10 @@ fieldset.field > span { margin-bottom: 2px; }
 .ipad-field.grow { flex: 1 1 280px; }
 .ipad-field input { min-height: 56px; padding: 0 14px; border: 1px solid var(--line-strong); border-radius: 10px; background: #fff; color: #000; font: inherit; font-size: 19px; }
 .ipad-field input:focus { outline: 3px solid var(--primary-soft); border-color: var(--primary); }
+/* Lotto scritto a mano sulla Linea: campo grande per i guanti, cifre ben leggibili. */
+.ipad-lot-write { display: grid; gap: 10px; justify-items: start; }
+.ipad-lot-input { width: min(100%, 420px); }
+.ipad-lot-input input { min-height: 72px; font-size: 36px; letter-spacing: 0.12em; font-variant-numeric: tabular-nums; }
 .ipad-check { display: flex; align-items: center; gap: 12px; min-height: 48px; font-size: 17px; }
 .ipad-check input { width: 26px; height: 26px; }
 .ipad-alert { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border: 1px solid #f3c3bc; border-left: 5px solid #d93f2b; border-radius: 10px; background: #fde7e4; color: #000; }
