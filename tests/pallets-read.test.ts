@@ -155,7 +155,11 @@ test('proprietà 5 e «ogni scansione si salva»: 300 sequenze a caso, seme 2026
       if (step.action) state = apply(state, step.action);
       gesture = step.reads; order = step.order;
     });
-    assert.deepEqual(palletBalance(state), palletBalance(s), `giro ${k}: i cartoni del lotto sono cambiati`);
+    // Revisione PR #89, secondo giro (A1): la pedana partita X letta e poi il posto torna in cella («È qui: rimettila in
+    // cella»): i suoi cartoni tornano sulle pedane vive. Le altre pedane non cambiano mai.
+    const back = (state.pallets ?? []).filter(p => p.c === X && p.s === 'c');
+    const want = palletBalance(s); for (const p of back) for (const [id, n] of p.r) want.set(id, (want.get(id) ?? 0) + n);
+    assert.deepEqual(palletBalance(state), want, `giro ${k}: i cartoni del lotto sono cambiati`);
   }
 });
 

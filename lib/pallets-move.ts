@@ -21,6 +21,7 @@ import { checkPalletShape, normalizeRead, PALLET_CODE, touchRead, type CellPalle
 import type { Card, Step } from './pallets-read.ts';
 import { PEDANE, shortCode } from './pedane-parole.ts';
 import { lotUnitsToCartons } from './pallets-units.ts';
+import { SEARCH_WHY } from './pallets-places.ts';
 
 const cartoni = (n: number) => `${n} ${n === 1 ? 'cartone' : 'cartoni'}`;
 /** Fine del segno «Non so» (caso 30): `why` = «N cartoni in più: lotto da controllare». */
@@ -103,23 +104,48 @@ const lotOf = (state: State, id: string): Lot | undefined => state.lots.find(l =
 /** Codice del lotto a video (il codice vero, mai l'identificativo interno se il lotto c'è). */
 export const lotLabel = (state: State, id: string) => lotOf(state, id)?.code ?? id.slice(0, 8);
 /**
+ * Cartoni del lotto sulle pedane vive tornate da «Non parte più» (st, revisione PR #89 secondo giro, D1). Il dominio
+ * blocca il lotto stornato: questi cartoni sono una parte di quel blocco, e il FERMO resta su quelle pedane (stornoFermo).
+ */
+export function stornoCartons(state: Pick<State, 'pallets'>, lotId: string): number {
+  let n = 0;
+  for (const p of state.pallets ?? []) if (p.st !== undefined && (p.s === 'c' || p.s === 'n' || p.s === 'k')) for (const [id, k] of p.r) if (id === lotId && k > 0) n += k;
+  return n;
+}
+type BlockState = Pick<State, 'lots'> & Partial<Pick<State, 'products' | 'pallets'>>;
+const cartonsOf = (state: BlockState, lotId: string, units: number, way: 'up' | 'down') => lotUnitsToCartons({ lots: state.lots, products: state.products ?? [] }, lotId, units, way);
+/**
  * Revisione PR #89 (M4, decisione del 17/12 notte, da confermare con Teo): un solo posto per la regola del blocco.
  * 'parziale' = 0 < blocked < quantity (avviso giallo, 2 bip, nessun FERMO); 'tutto' = blocked >= quantity (FERMO rosso).
+ * Secondo giro (D1): conta il blocco effettivo, cioè senza i cartoni delle pedane stornate (st), che hanno il loro FERMO:
+ * così il FERMO non cade sulla pedana buona. Senza pedane stornate il risultato è quello di prima.
  */
-export function lotBlock(state: Pick<State, 'lots'>, lotId: string): 'no' | 'parziale' | 'tutto' {
+export function lotBlock(state: BlockState, lotId: string): 'no' | 'parziale' | 'tutto' {
   const lot = state.lots.find(l => l.id === lotId);
   const b = lot?.blocked ?? 0;
   if (!(b > 0)) return 'no';
-  return b >= (lot?.quantity ?? 0) ? 'tutto' : 'parziale';
+  const st = stornoCartons(state, lotId);
+  if (!st) return b >= (lot?.quantity ?? 0) ? 'tutto' : 'parziale';
+  const eb = cartonsOf(state, lotId, b, 'up') - st;
+  if (eb <= 0) return 'no';
+  return eb >= cartonsOf(state, lotId, lot?.quantity ?? 0, 'down') - st ? 'tutto' : 'parziale';
 }
-/** Cartoni bloccati del lotto, per eccesso (6 unità con 12 per cartone = 1 cartone). */
-export function blockedCartons(state: Pick<State, 'lots' | 'products'>, lotId: string): number {
-  return lotUnitsToCartons(state, lotId, state.lots.find(l => l.id === lotId)?.blocked ?? 0, 'up');
+/** Cartoni bloccati del lotto, per eccesso (6 unità con 12 per cartone = 1 cartone), meno quelli delle pedane stornate (D1). */
+export function blockedCartons(state: Pick<State, 'lots' | 'products'> & Partial<Pick<State, 'pallets'>>, lotId: string): number {
+  return Math.max(0, lotUnitsToCartons(state, lotId, state.lots.find(l => l.id === lotId)?.blocked ?? 0, 'up') - stornoCartons(state, lotId));
 }
 /** Avviso giallo della pedana: il primo lotto bloccato in parte fra le sue righe, oppure undefined. */
 export function partBlockedWarn(state: State, rows: [string, number][]): string | undefined {
   const row = rows.find(([id, n]) => n > 0 && lotBlock(state, id) === 'parziale');
   return row ? PEDANE.partBlocked(blockedCartons(state, row[0])) : undefined;
+}
+/**
+ * FERMO della pedana tornata da «Non parte più» (D1): finché un lotto delle sue righe ha merce bloccata, a prescindere da
+ * quanto del lotto è bloccato. L'ufficio che sblocca il lotto (blocked 0) chiude il FERMO da solo.
+ */
+export function stornoFermo(state: Pick<State, 'lots'>, p: Pick<CellPallet, 'st' | 's' | 'r'>): string | undefined {
+  if (p.st === undefined || !(p.s === 'c' || p.s === 'n' || p.s === 'k')) return;
+  return p.r.some(([id, n]) => n > 0 && (state.lots.find(l => l.id === id)?.blocked ?? 0) > 0) ? PEDANE.stornoFermo(p.st) : undefined;
 }
 const isBlocked = (state: State, id: string) => lotBlock(state, id) === 'tutto';
 const productsOf = (state: State, rows: [string, number][]) => new Set(rows.map(([id]) => lotOf(state, id)?.productId ?? `?${id}`));
@@ -267,6 +293,8 @@ export function applyMove(state: State, action: MoveAction, now: string): Done {
   src.r = rows.from; dst.r = rows.to; src.d = day; dst.d = day;
   if (plan.closes) { src.s = 'z'; src.why = dst.c; delete src.l; delete src.ok; }
   if (wasNew) { dst.s = 'n'; delete dst.why; if (state.palletCfg && state.palletCfg.blank > 0) state.palletCfg.blank -= 1; }
+  // D1 (secondo giro): la merce stornata porta con sé il suo segno, anche sulla pedana di arrivo.
+  if (src.st !== undefined) dst.st = src.st;
   if (action.ok === true) delete dst.ok; else dst.ok = false;
   if (read) touchRead(state, { ...read, code: dst.c });
   const lot = plan.lot !== undefined ? lotLabel(state, plan.lot) : undefined;
@@ -375,12 +403,17 @@ const strip = (p: CellPallet) => { const { u: _u, t: _t, ...rest } = p; return J
 
 /** Pedane prima di un gesto (revisione PR #89): servono a stampGesture per sapere quali ha cambiato. */
 export function palletSnap(state: Pick<State, 'pallets'>): Map<string, string> {
-  return new Map((state.pallets ?? []).map(p => [p.c, strip(p)]));
+  return new Map((state.pallets ?? []).map(p => [p.c, snapOf(p)]));
 }
-/** Ora del server (t) sulle pedane cambiate dal gesto: «Annulla l'ultima» misura i 2 minuti da qui (applyUndo). */
+/**
+ * Ora del server (t) sulle pedane cambiate dal gesto: «Annulla l'ultima» misura i 2 minuti da qui (applyUndo). Il solo
+ * segno «da confermare» (q) tolto a una candidata non è un gesto su quella pedana (A1, secondo giro): t resta l'ora del
+ * carico, che serve a «caricata ma non partita» (notLeftIssues).
+ */
 export function stampGesture(state: Pick<State, 'pallets'>, before: Map<string, string>, now: string): void {
-  for (const p of state.pallets ?? []) if (before.get(p.c) !== strip(p)) p.t = now;
+  for (const p of state.pallets ?? []) if (before.get(p.c) !== snapOf(p)) p.t = now;
 }
+const snapOf = (p: CellPallet) => { const { u: _u, t: _t, q: _q, ...rest } = p; return JSON.stringify(rest); };
 
 /** Prepara «Annulla l'ultima» sull'iPad: le pedane come erano prima (`prev`) e come sono dopo il gesto (`cur`). */
 export function undoAction(prev: CellPallet[], cur: CellPallet[], at: string): PalletAction {
@@ -428,16 +461,18 @@ export function applyUndo(state: State, action: UndoAction, now: string): Done {
   if (typeof action.at !== 'string' || Number.isNaN(Date.parse(action.at)) || !Array.isArray(action.prev) || !Array.isArray(action.cur)) return { error: PEDANE.errRead };
   // Revisione PR #89: l'età del gesto si misura dall'ora del server scritta sulle pedane (t); action.at (ora dell'iPad)
   // vale solo per le pedane di prima, senza t.
-  const stamps = action.cur.map(c => find(state, c.c)?.t).filter((t): t is string => typeof t === 'string' && !Number.isNaN(Date.parse(t)));
-  const from = stamps.length ? Math.max(...stamps.map(t => Date.parse(t))) : Date.parse(action.at);
-  const age = Date.parse(now) - from;
-  if (age > UNDO_LIMIT_MS || age < -5_000) return { error: SPOSTA.undoLate };
   if (!action.prev.length || action.prev.length > 50 || action.prev.length !== action.cur.length) return { error: PEDANE.errRead };
   if (checkPalletShape({ pallets: action.prev }) || checkPalletShape({ pallets: action.cur })) return { error: PEDANE.errRead };
   if (action.prev.map(p => p.c).sort().join() !== action.cur.map(p => p.c).sort().join()) return { error: PEDANE.errRead };
   // L'iPad può mandare più pedane del gesto: contano solo quelle che il gesto ha cambiato (stesse a parte l'ultima lettura).
   const changed = new Set(action.cur.filter(c => strip(c) !== strip(action.prev.find(p => p.c === c.c)!)).map(c => c.c));
   action = { ...action, prev: action.prev.filter(p => changed.has(p.c)), cur: action.cur.filter(p => changed.has(p.c)) };
+  // Secondo giro (basso): l'ora del gesto si legge solo sulle pedane che il gesto ha cambiato, dopo il filtro: una pedana
+  // in più mandata dall'iPad, con un gesto più recente, non allunga i 2 minuti.
+  const stamps = action.cur.map(c => find(state, c.c)?.t).filter((t): t is string => typeof t === 'string' && !Number.isNaN(Date.parse(t)));
+  const from = stamps.length ? Math.max(...stamps.map(t => Date.parse(t))) : Date.parse(action.at);
+  const age = Date.parse(now) - from;
+  if (age > UNDO_LIMIT_MS || age < -5_000) return { error: SPOSTA.undoLate };
   if (!action.prev.length || action.prev.length > 2) return { error: SPOSTA.undoOnlyMove };
   for (const c of action.cur) { const live = find(state, c.c); if (!live || strip(live) !== strip(c)) return { error: SPOSTA.undoChanged }; }
   if (action.prev.some(p => p.r.some(([id]) => !lotOf(state, id)))) return { error: PEDANE.errRead };
@@ -449,6 +484,13 @@ export function applyUndo(state: State, action: UndoAction, now: string): Done {
     if (u && (!back.u || back.u < u)) back.u = u;
     // L'ora del gesto annullato resta quella del server (mai quella mandata dall'iPad): un secondo «Annulla» misura da lì.
     const t = state.pallets![i].t; if (t) back.t = t; else delete back.t;
+    // Secondo giro (basso): il giorno e i segni dell'uscita restano quelli del server, mai quelli mandati dall'iPad
+    // (isMoveOf non li confronta). Con una sola pedana (Metti al posto) anche o, e, q, st e il motivo.
+    const live = state.pallets![i];
+    if (live.d) back.d = live.d; else delete back.d;
+    const keys = action.prev.length === 1 ? (['o', 'e', 'q', 'st'] as const) : (['o', 'e', 'q'] as const);
+    for (const k of keys) { if (live[k] !== undefined) (back as Record<string, unknown>)[k] = live[k]; else delete back[k]; }
+    if (action.prev.length === 1 && back.why !== live.why && back.why !== SEARCH_WHY) { if (live.why !== undefined) back.why = live.why; else delete back.why; }
     if (prev.s === 'b' && state.pallets![i].s !== 'b' && state.palletCfg) state.palletCfg.blank += 1;
     state.pallets![i] = back;
   }
