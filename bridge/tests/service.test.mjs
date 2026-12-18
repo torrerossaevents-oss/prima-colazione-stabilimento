@@ -320,3 +320,119 @@ test('log con rotazione per dimensione: al massimo N file, ciascuno entro il lim
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// --- G4-3: «Ultima etichetta» nel servizio (chiave printer.lastLabelStop), simulazione completa ----------------------
+
+const PROVA_ZPL = '^XA\r\n^PW1181\r\n^FT1100,900^A0I,60,60^FH\\^CI28^FDCORNETTO PROVA^FS^CI27\r\n^SLS,5^SO2,0,0,1,0,0,0\r\n^FT1023,180^A0I,48,48^FC%,{,#^FH\\^CI28^FD{d/{m/{Y^FS^CI27\r\n^FT1023,111^A0I,48,48^FH\\^CI28^FD260414^FS^CI27\r\n^FT1180,54^A0I,48,48^FH\\^CI28^FDIDENT.^FS^CI27\r\n^FT1056,54^A0I,48,48^FH\\^CI28^FD63/1^FS^CI27\r\n^PQ1,0,1,Y^XZ\r\n';
+async function setupStop(t, { key = true, sender, extra = {} } = {}) { // key 'assente' = chiave non scritta
+  const { createHash } = await import('node:crypto');
+  const templatesDir = mkdtempSync(join(tmpdir(), 'ponte-modelli-pausa-'));
+  writeFileSync(join(templatesDir, 'PROVA__CORNETTO.zpl'), PROVA_ZPL, 'utf8');
+  t.after(() => rmSync(templatesDir, { recursive: true, force: true }));
+  const sha = createHash('sha256').update(Buffer.from(PROVA_ZPL, 'utf8')).digest('hex');
+  const calls = [];
+  const labelSender = sender ?? (async ({ action, command, file }) => { if (action !== 'Stato') calls.push(action === 'Comando' ? `Comando ${command}` : `Invia ${file.split(/[\\/]/).pop()}`); return { ok: true, message: action === 'Stato' ? 'PRONTA' : 'INVIATA 900 byte' }; });
+  const env = await setup(t, { labelSender, patch: c => ({ ...c, printer: { mode: 'automatica', templatesDir, queue: 'TERMICO PROVA', ...(key === 'assente' ? {} : { lastLabelStop: key }), ...extra } }) });
+  const label = (sid, n) => ({ templateId: 'prova', status: 'ok', zplFile: 'PROVA__CORNETTO.zpl', zplSha256: sha, lotText: '261214', expiryText: '14/12/2027', ident: `${n}/${sid}`, auto: true,
+    job: n ? { id: `${sid}:${n}`, kind: 'avvio', at: new Date().toISOString(), notAfter: new Date(Date.now() + 600_000).toISOString(), ident: `${n}/${sid}` } : null });
+  // Le ore di labelStop sono in ora del gestionale: il gestionale finto risponde con l'ora vera.
+  const stop = (sid, extraStop = {}) => ({ id: `${sid}:u1`, sessionId: sid, at: new Date().toISOString(), notAfter: new Date(Date.now() + 120_000).toISOString(), cancelled: false, next: null, ...extraStop });
+  const settle = async () => { const p = env.sim.service.printer; for (let i = 0; i < 400 && (p.busy || p.checking || p.queue.length); i++) { await p.idle; await new Promise(r => setTimeout(r, 5)); } };
+  return { ...env, calls, label, stop, settle };
+}
+
+test('G4-3: chiave spenta = come il ponte 1.4.6: nessun comando, nessuna capability nel heartbeat, printer.halt null', async t => {
+  const { sim, calls, label, stop, settle, status } = await setupStop(t, { key: 'assente' });
+  await sim.cycle();
+  sim.gestionale.openSession({ id: 'A', productCode: 'PROVA-A', lotCode: '261214', startedAt: new Date(sim.clock.t).toISOString(), label: label('A', 1) });
+  await sim.cycle(1, 1100); await settle();
+  sim.gestionale.activeSession.label = label('A', null); sim.gestionale.labelStop = stop('A');
+  await sim.cycle(1, 1100); await settle();
+  await sim.cycle(1, 31_000);
+  const hb = sim.gestionale.heartbeats.at(-1);
+  assert.equal('capabilities' in hb, false, 'nessun campo capabilities');
+  assert.equal(hb.printer.halt, null);
+  assert.deepEqual(calls, ['Invia A_1.zpl']);
+  assert.equal(status().etichettatrice.pausaUltimaEtichetta, null);
+  assert.equal(hb.bridgeVersion, (await import('../core/service.mjs')).BRIDGE_VERSION);
+});
+
+test('G4-3: chiave accesa: capability labelStop nel heartbeat; lo stop passa dalla stessa lettura; riavvio = nessun secondo ~PP (C6), ALLARME', async t => {
+  const { sim, calls, label, stop, settle, status, log } = await setupStop(t);
+  await sim.cycle();
+  sim.gestionale.openSession({ id: 'A', productCode: 'PROVA-A', lotCode: '261214', startedAt: new Date(sim.clock.t).toISOString(), label: label('A', 1) });
+  await sim.cycle(1, 1100); await settle();
+  await sim.cycle(1, 31_000);
+  assert.deepEqual(sim.gestionale.heartbeats.at(-1).capabilities, ['labelStop']);
+  sim.cartons(10); await sim.cycle(1, 300);
+  sim.gestionale.activeSession.label = label('A', null); sim.gestionale.labelStop = stop('A');
+  await sim.cycle(1, 1100); await settle();
+  assert.deepEqual(calls, ['Invia A_1.zpl', 'Comando Pausa']);
+  assert.equal(status().etichettatrice.pausaUltimaEtichetta.state, 'in-pausa');
+  await sim.cycle(1, 31_000);
+  const hb = sim.gestionale.heartbeats.at(-1);
+  assert.deepEqual([hb.printer.halt.stopId, hb.printer.halt.state], ['A:u1', 'in-pausa']);
+  // Riavvio del PC durante la pausa: lo stop è già visto, la pausa si ricorda.
+  sim.restart(); await sim.cycle(2, 1100); await settle();
+  assert.deepEqual(calls, ['Invia A_1.zpl', 'Comando Pausa'], 'nessun secondo ~PP');
+  assert.match(log(), /\[ALLARME\] Zebra in pausa dal \d\d\/\d\d\/\d{4} \d\d:\d\d per "Ultima etichetta": riparte al primo invio di un altro prodotto\./);
+  // CHIUDI e avvio di B: etichetta di B, poi ~PS. Il conteggio di A non cambia.
+  sim.plc.pressClose(); await sim.cycle(1, 100); await sim.cycle(1, 600);
+  assert.equal(sim.service.store.session('A').cartons, 10);
+  sim.gestionale.openSession({ id: 'B', productCode: 'PROVA-B', lotCode: '261214', startedAt: new Date(sim.clock.t).toISOString(), label: label('B', 1) });
+  sim.gestionale.labelStop = stop('A', { next: { sessionId: 'B', source: 'device' } });
+  await sim.cycle(1, 1100); await settle();
+  assert.deepEqual(calls, ['Invia A_1.zpl', 'Comando Pausa', 'Invia B_1.zpl', 'Comando Ripresa']);
+  assert.equal(sim.service.printer.status().halt.state, 'ripresa');
+  await sim.cycle(1, 1100);
+  assert.equal(status().etichettatrice.pausaUltimaEtichetta.state, 'ripresa', 'anche in stato.json al ciclo dopo');
+});
+
+test('G4-3: chiave non booleana = spenta con AVVISO, la stampa resta automatica; anteprima con la chiave = niente capability', async t => {
+  const { sim, log } = await setupStop(t, { key: 'si' });
+  await sim.cycle(1, 31_000);
+  assert.match(log(), /\[AVVISO\] printer\.lastLabelStop non è true o false/);
+  assert.equal(sim.service.printer.config.mode, 'automatica');
+  assert.equal('capabilities' in sim.gestionale.heartbeats.at(-1), false);
+  const other = await setupStop(t, { extra: { mode: 'anteprima' } });
+  await other.sim.cycle(1, 31_000);
+  assert.equal('capabilities' in other.sim.gestionale.heartbeats.at(-1), false);
+  assert.match(other.log(), /«Ultima etichetta» accesa .*senza modalità automatica e coda configurata nessun comando parte/);
+});
+
+test('G4-3: un errore del comando di pausa non ferma il conteggio né la chiusura', async t => {
+  const sender = async ({ action }) => { if (action === 'Comando') throw new Error('PowerShell PROVA non parte'); return { ok: true, message: action === 'Stato' ? 'PRONTA' : 'INVIATA 900 byte' }; };
+  const { sim, label, stop, settle, log } = await setupStop(t, { sender });
+  await sim.cycle();
+  sim.gestionale.openSession({ id: 'A', productCode: 'PROVA-A', lotCode: '261214', startedAt: new Date(sim.clock.t).toISOString(), label: label('A', 1) });
+  await sim.cycle(1, 1100); await settle();
+  sim.gestionale.activeSession.label = label('A', null); sim.gestionale.labelStop = stop('A');
+  sim.cartons(25);
+  await sim.cycle(1, 1100); await settle();
+  assert.equal(sim.service.printer.status().halt.state, 'incerta', 'errore imprevisto del comando: esito incerto');
+  sim.plc.pressClose(); await sim.cycle(1, 100); await sim.cycle(1, 600);
+  assert.deepEqual([sim.service.store.session('A').status, sim.service.store.session('A').cartons], ['chiusa', 25]);
+  assert.doesNotMatch(log(), /Ciclo non completato/);
+});
+
+test('G4-3: createSimulation con serverUrl, fetchImpl, token e linea (catena intera di G4-4); senza opzioni come prima', async t => {
+  const { FakeGestionale } = await import('../core/sim-gestionale.mjs');
+  const { SIM_LINE, SIM_TOKEN } = await import('../core/sim-harness.mjs');
+  const token = 'pcd_PROVA_TOKEN_DEL_DISPOSITIVO_CREATO_DALLA_PROVA';
+  const server = new FakeGestionale({ token, line: 'linea-1' });
+  const serverUrl = await server.listen();
+  t.after(() => server.close());
+  let fetched = 0;
+  const fetchImpl = (url, init) => { fetched++; return fetch(url, init); };
+  const { sim } = await setup(t, { serverUrl, fetchImpl, token, line: 'linea-1' });
+  assert.equal(sim.gestionale, null, 'nessun gestionale finto con serverUrl');
+  assert.equal(sim.config.line, 'linea-1');
+  server.openSession({ id: 'S1', productCode: 'PROVA-1', lotCode: '261214', startedAt: new Date(sim.clock.t).toISOString() });
+  await sim.cycle(2, 1100);
+  assert.ok(fetched > 0, 'le richieste passano da fetchImpl');
+  assert.equal(sim.service.store.openSession()?.id, 'S1', 'token e linea riconosciuti dal server');
+  const plain = await setup(t);
+  assert.ok(plain.sim.gestionale, 'senza opzioni: gestionale finto come prima');
+  assert.equal(plain.sim.config.line, SIM_LINE);
+  assert.equal(plain.sim.gestionale.token, SIM_TOKEN);
+});

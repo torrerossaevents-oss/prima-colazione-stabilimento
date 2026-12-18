@@ -3,6 +3,7 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File stampa-raw.ps1 -Azione Stato -Coda "TERMICO DIRETTO"
 #   powershell -NoProfile -ExecutionPolicy Bypass -File stampa-raw.ps1 -Azione Stato -Coda "TERMICO DIRETTO" -SoloLettura
 #   powershell -NoProfile -ExecutionPolicy Bypass -File stampa-raw.ps1 -Azione Invia -Coda "TERMICO DIRETTO" -File etichetta.zpl
+#   powershell -NoProfile -ExecutionPolicy Bypass -File stampa-raw.ps1 -Azione Comando -Coda "TERMICO DIRETTO" -Comando Pausa
 # Il file deve contenere SOLO il blocco dell'etichetta composto dal ponte (mai il blocco con ^JUS): qui si ricontrolla.
 # Nessuna impostazione della stampante o di Windows viene cambiata.
 # Dopo l'invio l'etichetta deve uscire dalla coda entro AttesaSecondi: con la Zebra spenta Windows dice comunque
@@ -17,7 +18,11 @@
 #   ERRORE: altro                             -> errore dopo la creazione del lavoro: esito incerto, non si riprova
 # Stato: con -SoloLettura (ponte in anteprima) legge la coda e basta; senza (automatica) toglie i lavori del ponte rimasti
 # da un invio interrotto (Get-StatoCoda in stampa-raw-coda.ps1).
-param([ValidateSet('Invia', 'Stato')][string]$Azione = 'Stato', [string]$Coda, [string]$File, [ValidateRange(5, 60)][int]$AttesaSecondi = 15, [switch]$SoloLettura)
+# Comando (G4, "Ultima etichetta", ponte di prova 1.4.6.4): solo Pausa (~PP) o Ripresa (~PS), con i byte costruiti qui;
+# con Comando -File e' rifiutato. Stessi controlli e stesse risposte dell'invio (INVIATA, NON RAGGIUNGIBILE, ESITO INCERTO,
+# RIFIUTATA). Il lavoro ha lo stesso nome di documento delle etichette: un comando rimasto in coda lo toglie anche l'azione
+# Stato (un ~PP uscito in ritardo fermerebbe la Zebra a caso). Nei file delle etichette i '~' restano vietati (riga sotto).
+param([ValidateSet('Invia', 'Stato', 'Comando')][string]$Azione = 'Stato', [string]$Coda, [string]$File, [ValidateRange(5, 60)][int]$AttesaSecondi = 15, [switch]$SoloLettura, [ValidateSet('Pausa', 'Ripresa')][string]$Comando)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'stampa-raw-coda.ps1')
 $NomeDocumento = 'Prima Colazione - etichetta'
@@ -38,6 +43,15 @@ try {
     Write-Output $rispostaStato
     exit 0
   }
+  # Azione Comando: elenco chiuso di due comandi, byte costruiti qui e mai letti da un file o dal gestionale.
+  if ($Azione -eq 'Comando') {
+    if ($File) { throw 'Con -Azione Comando non si indica -File: comando non inviato.' }
+    if (-not $Comando) { throw 'Manca il comando (Pausa o Ripresa): comando non inviato.' }
+    $ByteDelComando = @{ 'Pausa' = '~PP'; 'Ripresa' = '~PS' }
+    $bytes = [System.Text.Encoding]::ASCII.GetBytes($ByteDelComando[$Comando])
+  }
+  # Righe dell'invio di un file: le stesse del ponte 1.4.6, non reindentate apposta; con Comando si saltano.
+  if ($Azione -eq 'Invia') {
   if (-not $File -or -not (Test-Path -LiteralPath $File)) { throw 'File dell''etichetta non trovato.' }
   $bytes = [System.IO.File]::ReadAllBytes($File)
   if ($bytes.Length -lt 6 -or $bytes.Length -gt 65536) { throw 'Dimensione dell''etichetta non valida.' }
@@ -46,6 +60,7 @@ try {
   # Il ponte invia solo etichette composte e controllate; qui un secondo controllo: niente ~ (comandi di controllo),
   # niente cambio del prefisso dei comandi (^CC ^CT ^CD) e niente impostazioni salvate o caricate.
   if ($text.Contains('~') -or $text -match '\^(CC|CT|CD|JU|JS|DF|XF|DG|MT|MN|PR|LT|LH)') { throw 'Comando non ammesso nel file: invio rifiutato.' }
+  }
   # Prima di inviare: stampante pronta e coda vuota. Un'etichetta non deve restare in attesa e uscire piu' tardi,
   # magari a lavorazione gia' cambiata.
   $printer = Get-Printer -Name $Coda
@@ -145,11 +160,15 @@ public static class PrimaColazioneRaw {
   # Nessun lavoro creato (controlli, coda occupata, Add-Type, OpenPrinter, StartDocPrinter): rifiuto certo, si puo' riprovare.
   $avviato = $false
   try { $avviato = ([PrimaColazioneRaw]::LastJobId -ne 0) } catch { $avviato = $false }
+  # Comando (G4): stesse risposte dell'invio. Nessun lavoro creato: RIFIUTATA, niente e' partito.
+  if ($Azione -eq 'Comando' -and -not $avviato) { Write-Output ("RIFIUTATA: " + $messaggio); exit 2 }
   if ($Azione -eq 'Invia' -and -not $avviato) { Write-Output ("RIFIUTATA: " + $messaggio); exit 2 }
   # Scrittura non riuscita dopo la creazione del lavoro: annullamento tentato. "Tolto dalla coda" solo se la rilettura della
   # coda non trova piu' quell'Id; anche cosi' l'esito resta incerto (la Zebra puo' avere gia' ricevuto una parte dei dati).
   $tentato = $false
   try { $tentato = [bool][PrimaColazioneRaw]::AbortTried } catch { $tentato = $false }
+  # Comando con la scrittura non riuscita dopo la creazione del lavoro: esito incerto, il lavoro puo' essere ancora in coda.
+  if ($Azione -eq 'Comando' -and $tentato) { Write-Output (Join-Causa ("ERRORE: ESITO INCERTO: CODA BLOCCATA: comando non completo, annullamento tentato: Zebra spenta finche' c'e' un lavoro del ponte; controllare la coda {0}" -f $Coda) $messaggio); exit 1 }
   if ($Azione -eq 'Invia' -and $tentato) {
     $annullato = $false
     try { $annullato = [bool][PrimaColazioneRaw]::Aborted } catch { $annullato = $false }

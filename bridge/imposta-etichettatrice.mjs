@@ -35,7 +35,8 @@ export function setPrinterBlock(file, { modo, cartella, coda }, stamp = new Date
   const block = modo === 'spenta'
     ? { mode: 'spenta', ...(before.templatesDir ? { templatesDir: before.templatesDir } : {}), ...(before.queue ? { queue: before.queue } : {}) }
     : { mode: modo, templatesDir: dirText, queue: queueText || null };
-  for (const k of ['statusEveryMs', 'sendTimeoutMs', 'queueWaitMs']) if (before[k] !== undefined) block[k] = before[k];
+  // Anche la chiave di «Ultima etichetta» (G4, printer.lastLabelStop): la decide Teo, lo strumento non la tocca.
+  for (const k of ['statusEveryMs', 'sendTimeoutMs', 'queueWaitMs', 'lastLabelStop']) if (before[k] !== undefined) block[k] = before[k];
   try { validatePrinter(block); } // stesso controllo del ponte: errore chiaro prima di scrivere
   // Il blocco printer sbagliato riguarda solo la stampa: il ponte parte lo stesso, quindi niente «non parte».
   catch (error) { throw new Error(String(error.message).replace(/\s*Il servizio in modalità impianto non parte\./, '')); }
@@ -68,7 +69,7 @@ if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(f
     const { backup } = setPrinterBlock(file, values);
     // Riletto dal file con le regole del ponte: un valore perso (per esempio la coda) si vede subito.
     const p = loadPlantConfig(file).config.printer;
-    console.log(`Etichettatrice impostata (riletta dal file): modo ${p.mode}, cartella ${p.templatesDir ?? 'nessuna'}, coda ${p.queue ? `«${p.queue}»` : 'nessuna'}.`);
+    console.log(`Etichettatrice impostata (riletta dal file): modo ${p.mode}, cartella ${p.templatesDir ?? 'nessuna'}, coda ${p.queue ? `«${p.queue}»` : 'nessuna'}${p.lastLabelStop ? ', «Ultima etichetta» accesa (chiave conservata)' : ''}.`);
     if (p.mode !== 'spenta' && !p.queue) console.log('ATTENZIONE: nessuna coda di Windows. In anteprima va bene; per la prova di stampa e per «automatica» serve «TERMICO DIRETTO».');
     console.log(`Copia del file di prima: ${backup}`);
     console.log('Ora riavviare il ponte: in bridge\\data\\impianto\\log\\ponte.log deve comparire «Avvio servizio ponte … Etichettatrice: ' + p.mode + '» (ora UTC).');

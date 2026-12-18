@@ -14,7 +14,9 @@
  *   e vale «non stampata». Windows dice «pronta» anche con la Zebra spenta: lo stato è «pronta» solo se l'ultima etichetta
  *   è uscita dalla coda, altrimenti «da-verificare» (nessuna ancora) o «non-raggiungibile» (l'ultima è rimasta in coda);
  * - il modello deve avere l'impronta SHA-256 registrata nel catalogo: se è cambiato, non si stampa;
- * - si invia solo il blocco dell'etichetta composto e ricontrollato (core/zpl.mjs), mai il blocco con ^JUS.
+ * - si invia solo il blocco dell'etichetta composto e ricontrollato (core/zpl.mjs), mai il blocco con ^JUS;
+ * - «Ultima etichetta» (G4, ponte di prova 1.4.6.4, core/halt.mjs): i soli comandi Pausa (~PP) e Ripresa (~PS), con la chiave
+ *   printer.lastLabelStop accesa, passano dalla stessa coda delle etichette (azione Comando di stampa-raw.ps1).
  */
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
@@ -22,6 +24,7 @@ import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { composeLabel, zplFileAccepted } from './zpl.mjs';
+import { LabelHalt, commandOutcome } from './halt.mjs';
 
 const DONE_KEPT = 200;
 /** Esiti di stampa-raw.ps1 dopo i quali un'etichetta del ponte può essere ancora ferma nella coda di Windows. */
@@ -37,11 +40,17 @@ const PS1 = fileURLToPath(new URL('../stampa-raw.ps1', import.meta.url));
  * Invio con PowerShell e winspool.drv (stessa strada di ZebraDesigner). Asincrono, con tempo massimo.
  * readOnly (solo per «Stato»): la coda si legge e basta, nessun lavoro del ponte viene tolto (-SoloLettura, dal ponte 1.4.4).
  */
-export function powershellArgs({ action, queue, file, waitMs, readOnly }) {
-  return ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', PS1, '-Azione', action, '-Coda', queue, ...(file ? ['-File', file] : []), ...(waitMs ? ['-AttesaSecondi', String(Math.round(waitMs / 1000))] : []), ...(readOnly && action === 'Stato' ? ['-SoloLettura'] : [])];
+/** Comandi ammessi dall'azione Comando (G4): solo questi due nomi, i byte li costruisce stampa-raw.ps1. */
+export const PRINTER_COMMANDS = Object.freeze(['Pausa', 'Ripresa']);
+export function powershellArgs({ action, queue, file, waitMs, readOnly, command }) {
+  // Azione Comando: solo Pausa o Ripresa e mai un file; un nome fuori elenco non diventa un argomento.
+  if (action === 'Comando' && !PRINTER_COMMANDS.includes(command)) throw new Error('comando della stampante non ammesso');
+  const commandArgs = action === 'Comando' ? ['-Comando', command] : [];
+  if (action === 'Comando') file = undefined;
+  return ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', PS1, '-Azione', action, '-Coda', queue, ...(file ? ['-File', file] : []), ...commandArgs, ...(waitMs ? ['-AttesaSecondi', String(Math.round(waitMs / 1000))] : []), ...(readOnly && action === 'Stato' ? ['-SoloLettura'] : [])];
 }
-export function powershellSender({ action, queue, file, waitMs, timeoutMs, readOnly, onChild }) {
-  const args = powershellArgs({ action, queue, file, waitMs, readOnly });
+export function powershellSender({ action, queue, file, waitMs, timeoutMs, readOnly, command, onChild }) {
+  const args = powershellArgs({ action, queue, file, waitMs, readOnly, command });
   return new Promise(resolve => {
     const child = execFile('powershell.exe', args, { timeout: timeoutMs, windowsHide: true, killSignal: 'SIGKILL' }, (error, stdout, stderr) => {
       const message = String(stdout || stderr || error?.message || '').trim().split(/\r?\n/).filter(Boolean).at(-1) ?? '';
@@ -53,7 +62,7 @@ export function powershellSender({ action, queue, file, waitMs, timeoutMs, readO
 }
 
 export class LabelPrinter {
-  constructor({ config, dataDir, store, log, now = Date.now, sender = powershellSender }) {
+  constructor({ config, dataDir, store, log, now = Date.now, sender = powershellSender, mono = () => performance.now() }) {
     this.config = config;
     this.dir = join(dataDir, 'etichette');
     this.store = store;
@@ -98,7 +107,29 @@ export class LabelPrinter {
       this.queueSuspect = { id: inFlight.id, at: this.lastJob.at }; store.setState('labelQueueSuspect', this.queueSuspect);
       log('ALLARME', `Etichetta ${inFlight.id}: invio interrotto dalla chiusura del ponte, esito non verificato. Se manca, stampare da ZebraDesigner.`);
     }
+    // «Ultima etichetta» (G4): stato della pausa, con le funzioni della coda che gli servono. La coda resta qui.
+    this.halt = new LabelHalt({ config, store, log, now, mono, host: {
+      enqueue: (command, stopId, front) => { const item = { command, stopId }; if (front) this.queue.unshift(item); else this.queue.push(item); this.#kick(); },
+      hasCommand: stopId => this.queue.some(q => q.command && q.stopId === stopId),
+      dropCommand: stopId => { const before = this.queue.length; this.queue = this.queue.filter(q => !(q.command && q.stopId === stopId)); return this.queue.length < before; },
+      dropLabels: sessionId => {
+        const kept = this.queue.filter(q => q.command || q.sessionId !== sessionId);
+        for (const q of this.queue) if (!q.command && q.sessionId === sessionId) this.log('INFO', `Etichetta ${q.job.id} in attesa scartata: «Ultima etichetta» della sua lavorazione.`);
+        this.queue = kept;
+      },
+      jobPending: id => !this.done.has(id) || this.current === id || this.queue.some(q => q.job?.id === id),
+      jobQueued: id => this.current === id || this.queue.some(q => q.job?.id === id),
+      // Etichette della lavorazione in coda o in invio, salvo exceptJobId (quella appena superata, ancora «current» qui).
+      labelsQueued: (sessionId, exceptJobId = null) => this.queue.some(q => !q.command && q.sessionId === sessionId && q.job?.id !== exceptJobId)
+        || (typeof this.current === 'string' && this.current !== exceptJobId && this.current.startsWith(`${sessionId}:`)),
+      jobFailed: id => this.done.has(id) && this.current !== id && this.lastJob?.id === id && this.lastJob.result !== 'inviata',
+      lastJobSent: sessionId => this.lastJob?.result === 'inviata' && typeof this.lastJob.id === 'string' && this.lastJob.id.startsWith(`${sessionId}:`),
+      skewMs: () => this.skewMs,
+    } });
   }
+
+  /** Capability «labelStop» nel heartbeat: solo con la chiave accesa, la modalità automatica e la coda configurata. */
+  haltCapable() { return this.halt.enabled && this.config.mode === 'automatica' && Boolean(this.config.queue); }
 
   #setSendState(value) { this.sendState = value; this.store.setState('labelSendState', value); }
   #setSuspect(value) {
@@ -131,6 +162,8 @@ export class LabelPrinter {
       if (this.lateWarning && !this.#lateActive()) this.#setLate(null);
       if (this.config.mode !== 'spenta' && !this.stopped && !this.closing) this.#maybeCheck();
     } catch (error) { this.log('ERRORE', `Etichettatrice: ${error.message}`); }
+    // I 60 s di tentativi della ripresa si controllano anche senza letture (gestionale giù).
+    try { this.halt.tick(); } catch (error) { this.log('ERRORE', `«Ultima etichetta»: ${error.message}`); }
   }
 
   /** Ora del gestionale stimata: le scadenze degli invii sono in ora del server. */
@@ -166,26 +199,37 @@ export class LabelPrinter {
     const late = this.config.mode !== 'spenta' && this.#lateActive();
     const lateBox = late && this.#lateNewerThanSent();
     // Il riquadro «Etichettatrice» non deve dire «Pronta» o «non stampata» mentre un'etichetta può essere uscita in ritardo.
-    return { mode: this.config.mode, state: suspect ? 'non-raggiungibile' : lateBox ? 'errore' : this.state, message: suspect ? QUEUE_SUSPECT_MESSAGE : lateBox ? LATE_MESSAGE : this.message, templates: this.templates, lastJob: this.lastJob, lastSentAt: this.lastSentAt, queueSuspect: suspect ? { at: this.queueSuspect.at ?? null } : null, lateWarning: late ? { at: this.lateWarning.at ?? null } : null };
+    // halt (G4): sempre presente, null con la chiave printer.lastLabelStop spenta o senza stop visti.
+    return { mode: this.config.mode, state: suspect ? 'non-raggiungibile' : lateBox ? 'errore' : this.state, message: suspect ? QUEUE_SUSPECT_MESSAGE : lateBox ? LATE_MESSAGE : this.message, templates: this.templates, lastJob: this.lastJob, lastSentAt: this.lastSentAt, queueSuspect: suspect ? { at: this.queueSuspect.at ?? null } : null, lateWarning: late ? { at: this.lateWarning.at ?? null } : null, halt: this.halt.status() };
   }
 
-  /** Chiamata dal ciclo con la lavorazione attiva del gestionale. Sincrona: non legge file e non stampa. */
-  offer(session, serverTime) {
+  /**
+   * Chiamata dal ciclo con la lavorazione attiva del gestionale. Sincrona: non legge file e non stampa.
+   * labelStop (G4, campo della stessa GET): si tratta PRIMA dell'invio offerto nella stessa lettura.
+   * @param {any} session
+   * @param {any} serverTime
+   * @param {any} [labelStop] labelStop già pulito da cleanLabelStop, oppure null
+   */
+  offer(session, serverTime, labelStop = null) {
     try {
       if (this.config.mode === 'spenta' || this.stopped || this.closing) return;
       this.latestJobId = session?.label?.job?.id ?? null;
       const st = Date.parse(serverTime ?? '');
       if (Number.isFinite(st)) this.skewMs = st - this.now();
+      // «Ultima etichetta»: un errore qui non ferma l'invio dell'etichetta né il conteggio.
+      try { this.halt.onRead({ session: session ?? null, labelStop, automatic: this.config.mode === 'automatica' }); }
+      catch (error) { this.log('ERRORE', `«Ultima etichetta»: ${error.message}`); }
       // Niente controllo di stato da qui: lo avvia tick() a ogni ciclo, e un invio non parte mentre un controllo è in corso.
       const label = session?.label; const job = label?.job;
-      if (!job || typeof job.id !== 'string' || this.done.has(job.id) || this.current === job.id || this.queue.some(q => q.job.id === job.id)) return;
+      if (!job || typeof job.id !== 'string' || this.done.has(job.id) || this.current === job.id || this.queue.some(q => q.job?.id === job.id)) return;
       if (!(Date.parse(job.notAfter) > this.serverNow())) {
         this.#markDone(job.id);
         this.#record(job, label, 'scaduta', this.#expiredMessage(job, 'Invio arrivato troppo tardi: non stampato (stampare da ZebraDesigner se serve).'));
         this.log('AVVISO', `Etichetta ${job.id} non stampata: richiesta scaduta alle ${job.notAfter}.`);
+        this.#haltLabel(session.id, job.id, 'failed');
         return;
       }
-      this.queue.push({ job, label, productCode: session.productCode });
+      this.queue.push({ job, label, productCode: session.productCode, sessionId: session.id });
       this.#kick();
     } catch (error) { this.log('ERRORE', `Etichettatrice: ${error.message}`); }
   }
@@ -196,13 +240,13 @@ export class LabelPrinter {
     if (this.busy || this.checking || this.stopped || this.closing) return;
     this.busy = true;
     this.idle = (async () => {
-      try { while (this.queue.length && !this.stopped) { const item = this.queue.shift(); this.current = item.job.id; try { await this.#print(item); } finally { this.current = null; } } }
+      try { while (this.queue.length && !this.stopped) { const item = this.queue.shift(); this.current = item.job?.id ?? null; try { await (item.command ? this.#command(item) : this.#print(item)); } finally { this.current = null; } } }
       catch (error) { this.log('ERRORE', `Etichettatrice: ${error.message}`); }
       finally { this.busy = false; }
     })();
   }
 
-  async #print({ job, label }) {
+  async #print({ job, label, sessionId }) {
     let sent = false;
     try {
       if (!zplFileAccepted(label.zplFile) || basename(label.zplFile) !== label.zplFile) throw new Error('nome del modello non valido');
@@ -221,9 +265,9 @@ export class LabelPrinter {
         return;
       }
       // Scadenza ricontrollata subito prima dell'invio (un invio lento davanti può averla fatta passare).
-      if (!(Date.parse(job.notAfter) > this.serverNow())) { this.#markDone(job.id); this.#record(job, label, 'scaduta', this.#expiredMessage(job, 'Invio scaduto prima di partire: non stampato.')); this.log('AVVISO', `Etichetta ${job.id} non stampata: scaduta prima dell'invio.`); return; }
+      if (!(Date.parse(job.notAfter) > this.serverNow())) { this.#markDone(job.id); this.#record(job, label, 'scaduta', this.#expiredMessage(job, 'Invio scaduto prima di partire: non stampato.')); this.log('AVVISO', `Etichetta ${job.id} non stampata: scaduta prima dell'invio.`); this.#haltLabel(sessionId, job.id, 'failed'); return; }
       // Superato da un invio più recente (nuovo IDENT., lavorazione chiusa o stampa spenta) mentre aspettava qui: non si stampa.
-      if (this.latestJobId !== undefined && job.id !== this.latestJobId) { this.#markDone(job.id); this.#record(job, label, 'scaduta', 'Superata da un invio più recente o lavorazione chiusa: non stampata.'); this.log('AVVISO', `Etichetta ${job.id} non stampata: superata da un invio più recente.`); return; }
+      if (this.latestJobId !== undefined && job.id !== this.latestJobId) { this.#markDone(job.id); this.#record(job, label, 'scaduta', 'Superata da un invio più recente o lavorazione chiusa: non stampata.'); this.log('AVVISO', `Etichetta ${job.id} non stampata: superata da un invio più recente.`); this.#haltLabel(sessionId, job.id, 'superata'); return; }
       // Segnato fatto prima dell'invio: da qui in poi un esito incerto non si ripete (niente doppie etichette).
       this.#markDone(job.id); sent = true;
       this.store.setState('labelInFlight', { id: job.id, lotText: label.lotText ?? null, ident: job.ident ?? null });
@@ -265,6 +309,7 @@ export class LabelPrinter {
       this.lastSentAt = new Date(this.now()).toISOString(); this.store.setState('labelLastSentAt', this.lastSentAt);
       this.#record(job, label, 'inviata', result.message || null);
       this.log('INFO', `Etichetta ${job.id} inviata alla coda «${this.config.queue}» (lotto ${label.lotText}, scadenza ${label.expiryText}, IDENT. ${job.ident}).`);
+      this.#haltLabel(sessionId, job.id, 'inviata');
     } catch (error) {
       if (this.stopped) return;
       // Errore imprevisto dopo l'avvio dell'invio (per esempio il processo non parte): non si sa se l'etichetta è uscita, quindi
@@ -285,7 +330,37 @@ export class LabelPrinter {
           ? `Etichetta ${job.id}: esito incerto: ${error.message} Guardare se l'etichetta è uscita prima di ristamparla da ZebraDesigner. Il conteggio continua.`
           : `Etichetta ${job.id} NON stampata: ${error.message}.${sent ? '' : ' Si riprova alla prossima lettura finché vale l’invio.'} Il conteggio continua; se serve, stampare da ZebraDesigner.`);
       }
+      // Prima dell'invio (rifiutata, file, modello): si riprova alla lettura seguente. Dopo l'invio: non si riprova.
+      this.#haltLabel(sessionId, job.id, sent ? 'failed' : 'retry');
     }
+  }
+
+  /** Esito di un'etichetta per «Ultima etichetta» (ripresa dopo la prima «inviata»). Un errore qui non tocca la stampa. */
+  #haltLabel(sessionId, jobId, outcome) {
+    try { this.halt.onLabelResult(sessionId ?? String(jobId).replace(/:\d+$/, ''), jobId, outcome); }
+    catch (error) { this.log('ERRORE', `«Ultima etichetta»: ${error.message}`); }
+  }
+
+  /**
+   * Comando Pausa (~PP) o Ripresa (~PS) di «Ultima etichetta», dalla stessa coda delle etichette: ricontrollo subito prima
+   * (halt.beforeCommand), stesse attese e stesse risposte dell'invio (azione Comando di stampa-raw.ps1).
+   */
+  async #command({ command, stopId }) {
+    if (this.stopped) return;
+    // Un errore della pausa (per esempio lo stato non salvato) non ferma la coda: il comando non parte, le etichette sì.
+    let go = false;
+    try { go = this.halt.beforeCommand(command, stopId); }
+    catch (error) {
+      this.log('ERRORE', `«Ultima etichetta»: ${error.message}`);
+      try { this.halt.commandNotSent(command, stopId, error.message); } catch (again) { this.log('ERRORE', `«Ultima etichetta»: ${again.message}`); }
+    }
+    if (!go) return;
+    let result;
+    try { result = await this.#send({ action: 'Comando', command, queue: this.config.queue, waitMs: this.config.queueWaitMs, timeoutMs: sendTimeout(this.config) }); }
+    catch (error) { result = { ok: false, message: `ESITO INCERTO: ${error.message}` }; }
+    if (this.stopped) return; // resta «in invio»: alla ripartenza vale incerto (core/halt.mjs)
+    try { this.halt.afterCommand(command, stopId, commandOutcome(result), result?.message); }
+    catch (error) { this.log('ERRORE', `«Ultima etichetta»: ${error.message}`); }
   }
 
   /** Stato della stampante e numero dei modelli, al massimo ogni statusEveryMs; mai in attesa nel ciclo. */

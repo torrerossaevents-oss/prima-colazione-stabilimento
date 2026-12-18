@@ -62,6 +62,9 @@ try {
     }
     if (e.etichettaFermaInCoda) console.log(`ATTENZIONE: ${QUEUE_SUSPECT_MESSAGE}`);
     if (e.etichettaForseInRitardo) console.log(`ATTENZIONE: ${LATE_MESSAGE} (dalle ${e.etichettaForseInRitardo.at ?? 'n.d.'}, ora UTC)`);
+    // «Ultima etichetta» (G4, ponte di prova): stato della pausa della Zebra, solo con la chiave printer.lastLabelStop accesa.
+    const h = e.pausaUltimaEtichetta;
+    if (h) console.log(`Pausa della Zebra («Ultima etichetta» ${h.stopId ?? 'n.d.'}): ${h.state ?? 'n.d.'}${h.pausedSince ? `, comando di pausa dalle ${h.pausedSince} (ora UTC)` : ''}${h.message ? ` — ${h.message}` : ''}`);
   }
   console.log(`Scritture sul LOGO!: ${s.scrittureAbilitate ? 'abilitate' : 'disabilitate'}. Ultimo heartbeat inviato: ${s.ultimoHeartbeatInviato ?? 'n.d.'}`);
   console.log(`Log: ${join(dataDir, 'log', 'ponte.log')}`);

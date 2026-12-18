@@ -131,7 +131,12 @@ export function validatePrinter(input) {
   if (input === undefined || input === null) return { mode: 'spenta' };
   if (typeof input !== 'object' || Array.isArray(input)) fail('printer', 'oggetto con mode, templatesDir e queue');
   if (!PRINTER_MODES.includes(input.mode)) fail('printer.mode', '"spenta", "anteprima" oppure "automatica"');
-  if (input.mode === 'spenta') return { mode: 'spenta' };
+  // «Ultima etichetta» (G4, ponte di prova): chiave lastLabelStop, spenta salvo true. Un valore non booleano vale spenta con un
+  // AVVISO e non spegne mai la stampa (nessun fail qui).
+  const stopKey = input.lastLabelStop;
+  const warning = stopKey !== undefined && typeof stopKey !== 'boolean'
+    ? 'printer.lastLabelStop non è true o false: «Ultima etichetta» resta spenta (la stampa delle etichette no).' : null;
+  if (input.mode === 'spenta') return { mode: 'spenta', ...(warning ? { warning } : {}) };
   if (typeof input.templatesDir !== 'string' || !input.templatesDir.trim() || input.templatesDir.length > 260) fail('printer.templatesDir', 'cartella dei modelli ZPL sul PC');
   const out = { mode: input.mode, templatesDir: input.templatesDir.trim() };
   if (input.mode === 'automatica' || (input.queue !== undefined && input.queue !== null)) out.queue = text(input.queue, 'printer.queue', /^[A-Za-z0-9_(][A-Za-z0-9 _().-]{0,63}$/);
@@ -139,6 +144,8 @@ export function validatePrinter(input) {
   out.sendTimeoutMs = int(input.sendTimeoutMs ?? 20_000, 5_000, 120_000, 'printer.sendTimeoutMs');
   // Attesa perché l'etichetta esca dalla coda di Windows dopo l'invio; se resta, si toglie e vale «non stampata».
   out.queueWaitMs = int(input.queueWaitMs ?? 15_000, 5_000, 60_000, 'printer.queueWaitMs');
+  out.lastLabelStop = stopKey === true;
+  if (warning) out.warning = warning;
   return out;
 }
 

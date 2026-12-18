@@ -180,12 +180,12 @@ può mandare `~PS`.
 | Stato | Cosa vuol dire | Segno di pausa | Linea | Uscita: chi la decide, quando |
 |---|---|---|---|---|
 | `in-corso` | `~PP` in coda o in invio | messo prima dell'invio | S1 | ponte, all'esito del `~PP`: INVIATA → `in-pausa`; NON RAGGIUNGIBILE o RIFIUTATA → `non-eseguita` (segno cancellato); ESITO INCERTO o chiusura del ponte → `incerta`; annullato prima → `annullata`; B già inviata → `superata` |
-| `in-pausa` | `~PP` uscito dalla coda | sì | S2 (lavorazione A), S3 (avvio o B in invio) | ponte: prima «inviata» di un'altra lavorazione + `~PS` INVIATA → `ripresa`; Annulla + `~PS` INVIATA → `annullata`; etichetta di B o `~PS` non riusciti → `ripresa-mancata`; lavorazione dopo senza invio → `ferma-a-mano` |
+| `in-pausa` | `~PP` uscito dalla coda | sì | S2 (lavorazione A), S3 (avvio o B in invio) | ponte: prima «inviata» di un'altra lavorazione + `~PS` INVIATA → `ripresa`; Annulla letto con A ancora attiva + `~PS` INVIATA → `annullata` (Annulla letto per la prima volta con A già chiusa: regola normale, stato finale `ripresa`, `ripresa-mancata` o `ferma-a-mano`); etichetta di B o `~PS` non riusciti → `ripresa-mancata`; lavorazione dopo senza invio → `ferma-a-mano` |
 | `incerta` | `~PP` forse arrivato | sì | E1 | come `in-pausa` |
 | `non-eseguita` | nessun `~PP` partito (scaduto o non riuscito) | no | E1 | ponte: prima «inviata» di un'altra lavorazione → `ferma-a-mano` (`etichetta-partita`); lavorazione dopo senza invio → `ferma-a-mano` (`senza-invio`); Annulla → `annullata` (`senza-comando`) |
 | `ripresa` | `~PS` uscito dalla coda | cancellato | S4 per 3 minuti | finale |
 | `annullata` | Annulla eseguito (anche uno stop annullato prima che il ponte lo leggesse: `senza-comando`) | cancellato | testo di Annulla per 3 minuti | finale |
-| `ripresa-mancata` | etichetta di B o `~PS` non riusciti (`cause`) | cancellato | E2 | finale per il ponte; sulla Linea finisce SOLO con «Fatto», anche dopo CHIUDI e sulle lavorazioni successive, al massimo 7 giorni dalla richiesta (dopo, lo stop non conta più) |
+| `ripresa-mancata` | etichetta di B o `~PS` non riusciti (`cause`); `ripresa-non-riuscita` anche per un `~PS` che il ponte non manda perché l'etichetta di A (Annulla) è nella Zebra in pausa con A già chiusa | cancellato | E2 | finale per il ponte; sulla Linea finisce SOLO con «Fatto», anche dopo CHIUDI e sulle lavorazioni successive, al massimo 7 giorni dalla richiesta (dopo, lo stop non conta più) |
 | `ferma-a-mano` | la ripresa la fa una persona (`cause`) | cancellato | E3 | come `ripresa-mancata` |
 | `superata` | l'etichetta di B era già partita senza che il ponte vedesse lo stop | mai messo | solo storico | finale |
 

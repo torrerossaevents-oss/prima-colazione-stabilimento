@@ -13,6 +13,7 @@ export class FakeGestionale {
     this.token = token;
     this.line = line;
     this.activeSession = null;
+    this.labelStop = undefined;  // «Ultima etichetta» (G4): se impostato, la GET lo porta in cima, fuori da activeSession
     this.receipts = new Map();   // eventId → corpo JSON registrato
     this.closures = [];          // chiusure registrate
     this.heartbeats = [];
@@ -50,7 +51,7 @@ export class FakeGestionale {
     if (req.url !== '/api/devices/production') return this.#send(res, 404, { error: 'not-found' });
     if (req.headers.authorization !== `Bearer ${this.token}`) { this.requests.push({ method: req.method, outcome: 401 }); return this.#send(res, 401, { error: 'unauthorized' }); }
     if (req.method === 'GET') {
-      return this.#send(res, 200, { serverTime: new Date().toISOString(), line: this.line, deviceId: 'dev_SIMULAZIONE', activeSession: this.activeSession });
+      return this.#send(res, 200, { ...(this.labelStop !== undefined ? { labelStop: this.labelStop } : {}), serverTime: new Date().toISOString(), line: this.line, deviceId: 'dev_SIMULAZIONE', activeSession: this.activeSession });
     }
     if (req.method !== 'POST') return this.#send(res, 405, { error: 'method' });
     const chunks = []; let size = 0;
