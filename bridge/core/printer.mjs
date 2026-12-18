@@ -7,7 +7,9 @@
  * Regole:
  * - si stampa solo un invio (job) mandato dal gestionale, una volta sola per id, mai dopo notAfter;
  * - l'id si segna come fatto subito PRIMA dell'invio: un esito incerto non si ritenta da solo (meglio un'etichetta in meno
- *   che una doppia); un errore certo prima dell'invio (cartella non pronta, modello diverso) si riprova fino a notAfter;
+ *   che una doppia); un errore certo prima dell'invio (cartella non pronta, modello diverso, RIFIUTATA di stampa-raw.ps1 con
+ *   codice di uscita 2) si riprova alla lettura seguente finché vale notAfter, come nel ponte 1.4.6; fra un tentativo e il
+ *   successivo gira sempre un controllo di stato (dal ponte 1.4.9), che può liberare la coda di Windows da lavori del ponte rimasti;
  * - la scadenza si confronta con l'ora del gestionale (serverTime), non con l'orologio del PC, e si ricontrolla prima dell'invio;
  * - prima dell'invio la coda di Windows deve essere pronta e vuota: un'etichetta non resta in attesa per uscire più tardi;
  * - dopo l'invio l'etichetta deve uscire dalla coda entro queueWaitMs: se resta (Zebra spenta o non raggiungibile), si toglie
@@ -72,6 +74,9 @@ export class LabelPrinter {
     this.skewMs = 0;            // ora del gestionale − ora del PC, dall'ultima lettura
     this.failedOnce = new Set(); // per non ripetere l'allarme a ogni lettura
     this.checking = false;
+    // Errore certo prima dell'invio: prima del tentativo successivo gira un controllo di stato (dal ponte 1.4.9). Finché vale,
+    // nessun invio parte e il controllo non aspetta statusEveryMs né la coda vuota; lo toglie la fine del controllo.
+    this.checkBeforeRetry = false;
     this.stopped = false;
     this.children = new Set();
     // Esito dell'ultima etichetta inviata: 'ok' = uscita dalla coda; 'non-raggiungibile' o 'errore' = non stampata; null = nessuna.
@@ -129,7 +134,11 @@ export class LabelPrinter {
     try {
       // Avviso «forse stampata in ritardo» scaduto (30 minuti): si azzera anche nello stato salvato, così un caso nuovo riscrive l'ALLARME.
       if (this.lateWarning && !this.#lateActive()) this.#setLate(null);
-      if (this.config.mode !== 'spenta' && !this.stopped && !this.closing) this.#maybeCheck();
+      if (this.config.mode !== 'spenta' && !this.stopped && !this.closing) {
+        // Un invio in coda ha la precedenza sul controllo di stato: se non è partito, parte adesso.
+        if (this.queue.length && !this.busy && !this.checking) this.#kick();
+        this.#maybeCheck(this.checkBeforeRetry);
+      }
     } catch (error) { this.log('ERRORE', `Etichettatrice: ${error.message}`); }
   }
 
@@ -194,6 +203,8 @@ export class LabelPrinter {
     // Invio e controllo di stato non si incrociano mai (dal ponte 1.4.4): l'invio aspetta la fine del controllo in corso,
     // che lo fa partire dal suo finally. Scadenza e «ultimo invio» si ricontrollano comunque subito prima dell'invio.
     if (this.busy || this.checking || this.stopped || this.closing) return;
+    // Dopo un errore prima dell'invio, prima il controllo di stato: il tentativo seguente parte dal suo finally.
+    if (this.checkBeforeRetry) { this.#maybeCheck(true); return; }
     this.busy = true;
     this.idle = (async () => {
       try { while (this.queue.length && !this.stopped) { const item = this.queue.shift(); this.current = item.job.id; try { await this.#print(item); } finally { this.current = null; } } }
@@ -276,6 +287,9 @@ export class LabelPrinter {
         this.#setSuspect({ id: job.id, at: new Date(this.now()).toISOString() });
       }
       if (sent) this.store.setState('labelInFlight', null);
+      // Errore certo prima di consegnare i dati alla coda (sent false): si riprova alla lettura seguente finché vale l'invio,
+      // senza limite di tentativi (come nel ponte 1.4.6), ma prima gira un controllo di stato (A2 del 17/12/2026).
+      if (!sent) this.checkBeforeRetry = true;
       this.#record(job, label, error.result ?? 'errore', String(error.message).slice(0, 200));
       // Un allarme per i rifiuti che si riprovano e uno per l'esito finale dopo l'invio: l'ultimo non viene nascosto dal primo.
       const alarmKey = sent ? job.id : `${job.id}:prima`;
@@ -288,12 +302,17 @@ export class LabelPrinter {
     }
   }
 
-  /** Stato della stampante e numero dei modelli, al massimo ogni statusEveryMs; mai in attesa nel ciclo. */
-  #maybeCheck() {
+  /**
+   * Stato della stampante e numero dei modelli, al massimo ogni statusEveryMs; mai in attesa nel ciclo.
+   * beforeRetry: controllo dovuto dopo un errore prima dell'invio, subito, anche con l'invio di nuovo in coda.
+   */
+  #maybeCheck(beforeRetry = false) {
     const now = this.now();
     // Mai durante un invio (e nessun invio durante un controllo, vedi #kick): il controllo di stato toglie lavori del ponte
-    // e non deve incrociarsi con l'attesa della coda.
-    if (this.checking || this.stopped || this.busy || now - this.lastStatusAt < this.config.statusEveryMs) return;
+    // e non deve incrociarsi con l'attesa della coda. Nemmeno con un invio in coda: l'invio ha la precedenza (difesa: tick() lo
+    // fa già partire prima di arrivare qui), salvo il controllo dovuto prima di un nuovo tentativo.
+    if (this.checking || this.stopped || this.busy) return;
+    if (!beforeRetry && (this.queue.length || now - this.lastStatusAt < this.config.statusEveryMs)) return;
     this.lastStatusAt = now;
     this.checking = true;
     void (async () => {
@@ -344,7 +363,8 @@ export class LabelPrinter {
         }
       } catch (error) { this.state = 'errore'; this.message = `Cartella dei modelli non leggibile: ${error.code ?? error.message}`.slice(0, 200); }
       finally {
-        this.checking = false;
+        // Controllo fatto, riuscito o no: il tentativo seguente può partire (un errore qui non blocca i tentativi).
+        this.checking = false; this.checkBeforeRetry = false;
         // Un invio arrivato durante il controllo parte adesso (il ciclo non lo aspetta).
         try { if (this.queue.length) this.#kick(); } catch (error) { this.log('ERRORE', `Etichettatrice: ${error.message}`); }
       }

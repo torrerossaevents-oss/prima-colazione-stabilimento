@@ -138,3 +138,29 @@ test('rete assente: GET restituisce un esito senza eccezioni; heartbeat solo lâ€
   server.activeSession = { id: 's-10', source: 'manual' };
   assert.equal((await tx.getActiveSession()).activeSession, null, 'nessun conteggio per lavorazioni manuali');
 });
+
+test('abort(): la richiesta in corso si interrompe subito (esito non riuscito), anche con un timeout lungo', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'ponte-tx-abort-'));
+  const store = new BridgeStore(join(dir, 'ponte.sqlite'), { mode: 'simulazione', line: 'linea-test' });
+  t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true }); });
+  let seen = null;
+  // fetch che non risponde mai, ma rispetta il segnale come fetch.
+  const fetchImpl = (url, init) => new Promise((resolve, reject) => {
+    seen = init.signal;
+    const abort = () => reject(Object.assign(new Error('This operation was aborted'), { name: 'AbortError' }));
+    if (init.signal.aborted) abort(); else init.signal.addEventListener('abort', abort, { once: true });
+  });
+  const tx = new Transmitter({ store, baseUrl: 'https://gestionale.example.test', token: TOKEN, timeoutMs: 60_000, retry: { baseMs: 1000, maxMs: 8000 }, fetchImpl });
+  const pending = tx.getActiveSession();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(seen && !seen.aborted, 'richiesta partita');
+  const started = Date.now();
+  tx.abort();
+  const result = await pending;
+  assert.ok(Date.now() - started < 1000, 'interrotta subito, non al timeout di 60 s');
+  assert.equal(seen.aborted, true);
+  assert.equal(result.ok, false);
+  // Dopo abort() anche una richiesta nuova non parte davvero: Ã¨ subito interrotta.
+  const again = await tx.getActiveSession();
+  assert.equal(again.ok, false);
+});
