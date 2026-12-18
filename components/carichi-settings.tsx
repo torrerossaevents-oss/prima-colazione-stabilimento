@@ -1,7 +1,7 @@
 "use client";
 /**
  * Configurazione › Carichi e documenti (pezzo 4 dei carichi, 11/12/2026): mezzi con targa, posti e ATP; impostazioni dei
- * carichi con i due interruttori (spenti di base); spazio dei dati operativi con la valvola dei giorni.
+ * carichi con gli interruttori (spenti di base; «Prezzo a TeamSystem» solo dopo il Test con Teo, PR H, G4); spazio dei dati operativi con la valvola dei giorni.
  * Solo l'amministrazione modifica; il laboratorio vede tutto in sola lettura. Nessuna richiesta propria: le operazioni
  * passano da onAction (in prova restano nel browser) e il peso arriva con la lettura che c'è già.
  */
@@ -10,6 +10,7 @@ import { Check, CircleAlert, Pencil, Plus, X } from 'lucide-react';
 import { DOC_KIND_NAMES, HOT_ORDER_DAYS_DEFAULT, hotOrderDaysOf, type Action, type State, type Vehicle } from '../lib/domain';
 import { lockScroll } from '../lib/scroll-lock';
 import { atpChip, carichiSettingsChanges, carichiSettingsDraft, centsFromEuro, EMPTY_VEHICLE, FOOT_NOTES_BASE, HOT_DAY_CHOICES, stateLevel, stateText, TRANSPORT_REASON_BASE, vehicleDraftOf, vehicleInputFromDraft, type CarichiDraft, type VehicleDraft } from '../lib/vehicles-view';
+import { ordseqSegnaposto } from '../lib/teamsystem-ordseq';
 
 function Field({ label, hint, wide, children }: { label: string; hint?: string; wide?: boolean; children: ReactNode }) {
   return <label className={'field' + (wide ? ' span-2' : '')}><span>{label}</span>{children}{hint && <small>{hint}</small>}</label>;
@@ -70,20 +71,22 @@ export default function CarichiSettings({ state, today, canEdit, disabled, busy,
 
   // ----- Impostazioni e giorni: una bozza; si salva una sola carichi.update con le sole chiavi cambiate.
   const hotDays = hotOrderDaysOf(state);
-  const saved = carichiSettingsDraft(state.carichi, hotDays);
+  // Riporto al prossimo ordine (PR F, F16), prezzo a TeamSystem (PR H, G4) e file ORDSEQ (F12): interruttori in più nella stessa bozza, spenti di base.
+  type Draft = CarichiDraft & { carryEnabled: boolean; tsPriceEnabled: boolean; ordseqEnabled: boolean };
+  const saved: Draft = { ...carichiSettingsDraft(state.carichi, hotDays), carryEnabled: state.carichi?.carryEnabled === true, tsPriceEnabled: state.carichi?.tsPriceEnabled === true, ordseqEnabled: state.carichi?.ordseqEnabled === true };
   const savedKey = JSON.stringify(saved);
-  const [form, setForm] = useState<CarichiDraft>(saved);
+  const [form, setForm] = useState<Draft>(saved);
   const [formStart, setFormStart] = useState(savedKey);
   const [resync, setResync] = useState(false);
   // Il salvato è cambiato (un nostro salvataggio, un'altra postazione, la prova): la bozza riparte da lì se non ha modifiche.
   const untouched = JSON.stringify(form) === formStart;
   // Stato che segue le props durante il disegno (come consiglia React), senza un effetto in più.
-  if (savedKey !== formStart && (untouched || resync)) { setForm(JSON.parse(savedKey) as CarichiDraft); setFormStart(savedKey); setResync(false); }
+  if (savedKey !== formStart && (untouched || resync)) { setForm(JSON.parse(savedKey) as Draft); setFormStart(savedKey); setResync(false); }
   let changes: ReturnType<typeof carichiSettingsChanges> = {};
   let epalError = '';
-  try { centsFromEuro(form.epalValue); changes = carichiSettingsChanges(form, state.carichi, hotDays); } catch (err) { epalError = err instanceof Error ? err.message : 'Valore non valido.'; }
+  try { centsFromEuro(form.epalValue); changes = { ...carichiSettingsChanges(form, state.carichi, hotDays), ...(form.carryEnabled !== saved.carryEnabled ? { carryEnabled: form.carryEnabled } : {}), ...(form.tsPriceEnabled !== saved.tsPriceEnabled ? { tsPriceEnabled: form.tsPriceEnabled } : {}), ...(form.ordseqEnabled !== saved.ordseqEnabled ? { ordseqEnabled: form.ordseqEnabled } : {}) }; } catch (err) { epalError = err instanceof Error ? err.message : 'Valore non valido.'; }
   const settingsDirty = Boolean(epalError) || Object.keys(changes).length > 0;
-  const set = <K extends keyof CarichiDraft>(key: K, value: CarichiDraft[K]) => setForm(f => ({ ...f, [key]: value }));
+  const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setForm(f => ({ ...f, [key]: value }));
   async function saveSettings(e: FormEvent) {
     e.preventDefault(); if (lock || epalError || !Object.keys(changes).length) return;
     if (await onAction({ type: 'carichi.update', settings: changes }, 'Impostazioni dei carichi salvate')) setResync(true);
@@ -126,10 +129,31 @@ export default function CarichiSettings({ state, today, canEdit, disabled, busy,
               <Field label="Note in fondo alla bolla" wide><textarea rows={2} value={form.footNotes} maxLength={300} placeholder={FOOT_NOTES_BASE} onChange={e => set('footNotes', e.target.value)}/></Field>
               <Field label="Da quando tutte le uscite passano dal gestionale" hint="Lo dice la stampa del richiamo. Vuoto = non ancora."><input type="date" value={form.fullTraceSince} max={today} onChange={e => set('fullTraceSince', e.target.value)}/></Field>
               <div className="span-2 carichi-settings-switches">
-                <label className="check-label"><input type="checkbox" role="switch" checked={form.bolseqEnabled} onChange={e => set('bolseqEnabled', e.target.checked)} aria-describedby="carichi-bolseq-help"/>File per TeamSystem (BOLSEQ), in prova</label>
-                <p id="carichi-bolseq-help" className="form-help">Accendilo solo dopo che l’importazione in TeamSystem con «Test» = Sì è andata bene.</p>
-                <label className="check-label"><input type="checkbox" role="switch" checked={form.tsCustomerCode} onChange={e => set('tsCustomerCode', e.target.checked)} aria-describedby="carichi-tscode-help"/>Codici dei clienti uguali a TeamSystem (il file scrive il codice cliente)</label>
-                <p id="carichi-tscode-help" className="form-help">Vale anche per la scheda da copiare a mano: accendilo quando hai controllato che il codice di ogni cliente nel gestionale è lo stesso di TeamSystem, poi premi «Salva le impostazioni».</p>
+                <div className="switch-item">
+                  <label className="check-label"><input type="checkbox" role="switch" checked={form.bolseqEnabled} onChange={e => set('bolseqEnabled', e.target.checked)} aria-describedby="carichi-bolseq-help"/>File per TeamSystem (BOLSEQ), in prova</label>
+                  <p id="carichi-bolseq-help" className="form-help">Accendilo solo dopo che la prova di importazione in TeamSystem (con «Test» = Sì) è andata bene.</p>
+                </div>
+                <div className="switch-item">
+                  <label className="check-label"><input type="checkbox" role="switch" checked={form.tsCustomerCode} onChange={e => set('tsCustomerCode', e.target.checked)} aria-describedby="carichi-tscode-help"/>Codici dei clienti uguali a TeamSystem (il file scrive il codice cliente)</label>
+                  <p id="carichi-tscode-help" className="form-help">Vale anche per la scheda da copiare a mano: accendilo quando hai controllato che il codice di ogni cliente nel gestionale è lo stesso di TeamSystem, poi premi «Salva le impostazioni».</p>
+                </div>
+                <div className="switch-item">
+                  <label className="check-label"><input type="checkbox" role="switch" checked={form.autoUnload} onChange={e => set('autoUnload', e.target.checked)} aria-describedby="carichi-autounload-help"/>Scarico automatico al numero del documento, in prova</label>
+                  <p id="carichi-autounload-help" className="form-help">Acceso: quando l’amministrazione salva il numero del documento, il magazzino scende da solo per gli ordini con il carico confermato. Spento: la partenza si registra a mano, come prima.</p>
+                </div>
+                <div className="switch-item">
+                  <label className="check-label"><input type="checkbox" role="switch" checked={form.carryEnabled} onChange={e => set('carryEnabled', e.target.checked)} aria-describedby="carichi-carry-help"/>Riporti al prossimo ordine</label>
+                  <p id="carichi-carry-help" className="form-help">Acceso, quando arriva un ordine la parte ancora da produrre si può mettere da parte: entra da sola nel prossimo ordine del cliente, con il prezzo di allora, e non va mai sul documento. Accendilo dopo le prove finali.</p>
+                </div>
+                <div className="switch-item">
+                  <label className="check-label"><input type="checkbox" role="switch" checked={form.tsPriceEnabled} onChange={e => set('tsPriceEnabled', e.target.checked)} aria-describedby="carichi-tsprice-help"/>Prezzo a TeamSystem</label>
+                  <p id="carichi-tsprice-help" className="form-help">Solo dopo la prova in TeamSystem: prezzo di listino, cliente con sconto, riga di un altro ordine. Spento, nel file per TeamSystem il prezzo è 0 e TeamSystem mette quello del suo listino. Acceso, il file porta il prezzo del gestionale.</p>
+                </div>
+                <div className="switch-item">
+                  <label className="check-label"><input type="checkbox" role="switch" checked={form.ordseqEnabled} onChange={e => set('ordseqEnabled', e.target.checked)} aria-describedby="carichi-ordseq-help"/>File degli ordini per TeamSystem (ORDSEQ), in prova</label>
+                  <p id="carichi-ordseq-help" className="form-help">Solo dopo la prova in TeamSystem (importazione con «Test» = Sì, poi «Evasione ordini clienti»). Spento, non si scarica nessun file degli ordini. Acceso, nella finestra TeamSystem c’è il pulsante, solo per i carichi confermati dal magazzino. Il codice del cliente va nel file solo con «Codici dei clienti uguali a TeamSystem» acceso: spento, ogni documento resta fuori dal file.</p>
+                  {form.ordseqEnabled && ordseqSegnaposto() && <p className="notice amber carichi-ordseq-segnaposto"><CircleAlert size={19} aria-hidden="true"/><span>{ordseqSegnaposto()}</span></p>}
+                </div>
               </div>
             </div>
           </section>

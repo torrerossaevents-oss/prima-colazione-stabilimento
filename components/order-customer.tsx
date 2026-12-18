@@ -144,7 +144,7 @@ export default function OrderCustomer({ customers, head, onChange, onAddCustomer
     {deliveryShown && <fieldset className="field segmented-field">
       <legend>Consegna o ritiro</legend>
       <div className="segmented two" role="radiogroup" aria-label="Consegna o ritiro">
-        {(['ritira', 'noi'] as const).map(mode => <label key={mode} className={head.delivery === mode ? 'active' : ''}><input type="radio" name={uid + '-delivery'} required checked={head.delivery === mode} onChange={() => set({ delivery: mode, addressId: '' })}/>{DELIVERY_NAMES[mode]}</label>)}
+        {(['ritira', 'noi'] as const).map(mode => <label key={mode} className={head.delivery === mode ? 'active' : ''}><input type="radio" name={uid + '-delivery'} required checked={head.delivery === mode} onChange={() => set({ delivery: mode, addressId: mode === 'noi' && addresses.length === 1 ? addresses[0].id : '' })}/>{DELIVERY_NAMES[mode]}</label>)}
       </div>
       <small>{chosen?.delivery ? `Di solito: ${chosen.delivery === 'ritira' ? 'ritira il cliente' : 'la consegniamo noi'}. ` : ''}Scegli ogni volta: senza la scelta l’ordine non si registra.</small>
     </fieldset>}

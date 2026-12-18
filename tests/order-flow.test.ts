@@ -21,13 +21,13 @@ function complete(s: State): State {
   return act(s, { type: 'carichi.update', settings: { tsCustomerCode: true } });
 }
 
-test('i 6 passi: Ordine, Pedane, Pronto, TeamSystem, Numero, Partito', () => {
-  assert.deepEqual(FLOW_STEPS, ['Ordine', 'Pedane', 'Pronto', 'TeamSystem', 'Numero', 'Partito']);
+test('i 6 passi: Ordine, Pedane, Carico confermato, TeamSystem, Numero, Partito (F8a)', () => {
+  assert.deepEqual(FLOW_STEPS, ['Ordine', 'Pedane', 'Carico confermato', 'TeamSystem', 'Numero', 'Partito']);
 });
 
-test('prenotato: passo «Pronto», pulsante «Segna pronto»', () => {
+test('prenotato: passo «Pronto», pulsante «Conferma il carico»', () => {
   let s = base(); s = newOrder(s, '8101', [['261204', 20]]); const a = lastOrder(s);
-  assert.deepEqual(flow(s, a), { steps: ['done', 'done', 'current', 'todo', 'todo', 'todo'], current: 2, primary: 'prepare', label: 'Segna pronto', waitsAdmin: false });
+  assert.deepEqual(flow(s, a), { steps: ['done', 'done', 'current', 'todo', 'todo', 'todo'], current: 2, primary: 'prepare', label: 'Conferma il carico', waitsAdmin: false });
 });
 
 test('pedane da rifare prima del pronto: passo «Pedane» con l’avviso, pulsante «Rifai le pedane»', () => {
@@ -58,6 +58,10 @@ test('passato a TeamSystem: passo «Numero», «Salva il numero»', () => {
 
 test('documento emesso: passo «Partito», «Registra la partenza»; mai prima', () => {
   let s = base(); s = newOrder(s, '8101', [['261204', 20]]); const a = lastOrder(s); s = emitted(s, [a], '128');
+  // F8a: carico confermato senza mezzo nelle pedane, lo scarico al numero si è fermato: «Partito» fermo con il motivo.
+  assert.deepEqual(flow(s, a), { steps: ['done', 'done', 'done', 'done', 'done', 'stopped'], current: 5, primary: 'dispatch', label: 'Registra la partenza', waitsAdmin: false, stopped: 'Manca il mezzo nelle pedane confermate: registra la partenza scegliendo il mezzo.' });
+  // Pronto di prima (senza la conferma del carico): come prima.
+  s = structuredClone(s); delete order(s, a).prepared!.confirm;
   assert.deepEqual(flow(s, a), { steps: ['done', 'done', 'done', 'done', 'done', 'current'], current: 5, primary: 'dispatch', label: 'Registra la partenza', waitsAdmin: false });
 });
 
@@ -125,7 +129,11 @@ test('mancanze: cliente non in anagrafica apre un cliente nuovo', () => {
 
 test('mancanze della consegna: indirizzo e mezzo nel piano di carico', () => {
   let s = complete(base()); s = newOrder(s, '8101', [['261204', 20]]); const a = lastOrder(s);
-  const m = tsMancanze(s, [a]);
+  // Collaudo dell'unione, difetto 2 (decisione 1 del capo-squadra): con un mezzo valido e uno con l'ATP scaduto si propone
+  // quello valido e il mezzo non manca; con due mezzi validi senza piano manca.
+  assert.deepEqual(tsMancanze(s, [a], TODAY), []);
+  s = structuredClone(s); s.vehicles!.find(v => v.name === 'Furgone PROVA 2')!.atpExpiry = '2027-03';
+  const m = tsMancanze(s, [a], TODAY);
   assert.deepEqual(m, [{ key: `mezzo:${a}`, testo: 'Manca il mezzo nel piano di carico di Market PROVA Bianchi', dove: { kind: 'mezzo', orderId: a } }]);
   const t = structuredClone(s); delete order(t, a).deliveryAddress;
   const addr = tsMancanze(t, [a]).find(x => x.dove.kind === 'cliente')!;
@@ -158,7 +166,10 @@ test('mancanze: senza «codici dei clienti uguali a TeamSystem» lo dice una vol
 
 test('mezzo: con un solo mezzo attivo si propone da solo e non manca; ATP scaduto o senza scadenza è una mancanza (14/12)', () => {
   let s = complete(base()); s = newOrder(s, '8101', [['261204', 20]]); const a = lastOrder(s);
-  assert.ok(keys(tsMancanze(s, [a])).includes(`mezzo:${a}`), 'con due mezzi attivi e senza piano manca');
+  // Collaudo dell'unione, difetto 2: il secondo mezzo ha l'ATP scaduto, quindi si propone il primo (decisione 1).
+  assert.ok(!keys(tsMancanze(s, [a], TODAY)).some(k => k.startsWith('mezzo:') || k.startsWith('atp:')), 'un solo mezzo attivo con l’ATP valido: si propone');
+  { const t = structuredClone(s); t.vehicles!.find(v => v.name === 'Furgone PROVA 2')!.atpExpiry = '2027-03';
+    assert.ok(keys(tsMancanze(t, [a], TODAY)).includes(`mezzo:${a}`), 'con due mezzi attivi validi e senza piano manca'); }
   s = act(s, { type: 'vehicle.active', vehicleId: vehicleId(s, 'Furgone PROVA 2'), active: false });
   assert.ok(!keys(tsMancanze(s, [a], TODAY)).some(k => k.startsWith('mezzo:') || k.startsWith('atp:')), 'un solo mezzo, ATP valido: niente');
   // Lo stesso mezzo con l'ATP scaduto (dati di prova scritti nello stato): la mancanza porta al mezzo in Configurazione.
@@ -171,11 +182,14 @@ test('mezzo: con un solo mezzo attivo si propone da solo e non manca; ATP scadut
   assert.ok(!keys(tsMancanze(t, [a])).some(k => k.startsWith('atp:')), 'senza il giorno di oggi l’ATP non si controlla');
 });
 
-test('numero lontano dall’ultimo dello stesso tipo e anno: avviso oltre 50, niente con il primo numero o per un altro anno', () => {
+test('numero lontano dall’ultimo dello stesso tipo e anno: avviso oltre 10, niente con il primo numero o per un altro anno', () => {
   const index = { 'D|2026': ['126', '128'], 'F|2026': ['40'] };
   assert.equal(farNumberText(index, 'DDT', '2026-12-14', '1280'), 'Attenzione: l’ultimo DDT salvato del 2026 è il 128. Controlla che 1280 sia giusto.');
   assert.equal(farNumberText(index, 'DDT', '2026-12-14', '129'), '');
-  assert.equal(farNumberText(index, 'DDT', '2026-12-14', '178'), '', '50 di distanza va ancora bene');
+  // Correzione giro 1: la soglia scende da 50 a 10 (DDT 12 dopo 1 senza avviso nella simulazione breve).
+  assert.equal(farNumberText(index, 'DDT', '2026-12-14', '138'), '', '10 di distanza va ancora bene');
+  assert.equal(farNumberText(index, 'DDT', '2026-12-14', '139'), 'Attenzione: l’ultimo DDT salvato del 2026 è il 128. Controlla che 139 sia giusto.');
+  assert.equal(farNumberText({ 'D|2026': ['1'] }, 'DDT', '2026-12-14', '12'), 'Attenzione: l’ultimo DDT salvato del 2026 è il 1. Controlla che 12 sia giusto.', 'il caso della simulazione: 12 al posto di 2');
   assert.equal(farNumberText(index, 'FA', '2026-12-14', '9999'), 'Attenzione: l’ultimo numero di fattura salvato del 2026 è il 40. Controlla che 9999 sia giusto.');
   assert.equal(farNumberText(index, 'DDT', '2027-01-02', '1'), '', 'anno nuovo: si riparte');
   assert.equal(farNumberText(undefined, 'DDT', '2026-12-14', '500'), '');

@@ -6,7 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { type Action } from '../lib/domain.ts';
-import { dispatchAction, dispatchMessage, dispatchPrefill, dispatchSummary, fixAction, tsChangedText, tsIssueAction, TS_MISSING_TEXT, vehicleAtpLine, type Fields } from '../lib/dispatch-input.ts';
+import { confirmedLoadWarning, dispatchAction, dispatchMessage, dispatchPrefill, dispatchSummary, fixAction, tsChangedText, tsIssueAction, TS_MISSING_TEXT, vehicleAtpLine, type Fields } from '../lib/dispatch-input.ts';
 import { canRecord } from '../lib/permissions.ts';
 import { act, base, check, customer, dispatch, emitted, issue, lastOrder, lotId, newOrder, order, prepare, rejects, send, TODAY, vehicleId } from './helpers/carichi-prova.ts';
 
@@ -71,7 +71,8 @@ test('dispatchPrefill: documento da order.ts, pedane dal pronto o dal configurat
   s3 = prepare(s3, c);
   const p3 = dispatchPrefill(s3, order(s3, c), TODAY);
   assert.equal(p3.pallets, 2); assert.equal(p3.palletText, '2 pedane (1 da 30 + 1 da 30) · scelte nell’ordine');
-  assert.equal(p3.headText, 'Market PROVA Bianchi · consegniamo noi · mezzo da scegliere');
+  // Senza piano né pedane confermate: l'unico mezzo con l'ATP valido (il Furgone PROVA 2 è scaduto) è già proposto.
+  assert.equal(p3.headText, 'Market PROVA Bianchi · consegniamo noi · Furgone PROVA 1');
   // Chi ritira: niente mezzo.
   let s4 = newOrder(s, '8103', [['261207', 5]]); const d = lastOrder(s4); s4 = prepare(s4, d);
   const p4 = dispatchPrefill(s4, order(s4, d), TODAY);
@@ -137,6 +138,8 @@ test('dispatchAction: correzione di un’uscita senza documento né carico; riti
   assert.equal(order(s, a).documents.length, 2);
   // Ritiro: la targa del cliente al posto del mezzo, il mezzo scritto si ignora.
   s = newOrder(s, '8103', [['261207', 5]]); const r = lastOrder(s);
+  // F6: la finestra della partenza a mano serve con lo scarico automatico spento (piano B).
+  s = act(s, { type: 'carichi.update', settings: { autoUnload: false } });
   s = prepare(s, r); s = send(s, [r], 'FA'); s = issue(s, r, '45');
   const pick = dispatchAction(fields({ [`qty-${lotId(s, '261207')}`]: 5, pallets: 1, epalOut: 0, plate: 'xy 123 zz', vehicleId: vehicleId(s, 'Furgone PROVA 1') }), order(s, r), s, TODAY);
   assert.ok('action' in pick);
@@ -198,7 +201,9 @@ test('fixAction: le correzioni della scheda passano dal dominio con i permessi g
   const c = customer(s, '8101');
   s = newOrder(s, '8101', [['261204', 20]]); const a = lastOrder(s);
   s = prepare(s, a);
-  // Lotto preso diverso sul pronto (anche il laboratorio).
+  // Pronto «vecchio», senza la conferma del carico (F4b, caso 5): solo lì si registra ancora il lotto preso diverso.
+  delete order(s, a).prepared!.confirm;
+  // Lotto preso diverso sul pronto (dal 14/12/2026 solo l'amministrazione: permissions-flusso.test.ts).
   const swap = fixAction('swaplot', fields({ fromLotId: lotId(s, '261204'), toLotId: lotId(s, '261205'), quantity: 5, reason: 'Preso dalla pedana accanto (prova)' }), a, s);
   assert.ok('action' in swap); s = act(s, swap.action);
   assert.deepEqual(order(s, a).prepared!.lines.map(l => [l.lotId, l.quantity]), [[lotId(s, '261204'), 15], [lotId(s, '261205'), 5]]);
@@ -223,10 +228,10 @@ test('fixAction: le correzioni della scheda passano dal dominio con i permessi g
   assert.ok('action' in minus); assert.equal((minus.action as Extract<Action, { type: 'epal.adjust' }>).delta, -1); s = act(s, minus.action);
   assert.equal(s.epal![c.id].balance, 2 + 4 - 3 - 1);
   assert.deepEqual(fixAction('docfix', fields({}), 'nessuno', s), { error: 'Ordine non trovato: ricarica la pagina.' });
-  // Permessi: il laboratorio fa partenza, EPAL rese e lotto preso diverso; il resto solo l'amministrazione.
-  const lab = ['order.dispatch', 'order.swapLot', 'epal.return'].filter(t => canRecord('laboratorio', t));
-  const admin = ['ts.issue', 'order.docFix', 'order.fixShippedLot', 'order.customerRef', 'epal.adjust'].filter(t => !canRecord('laboratorio', t) && canRecord('amministrazione', t));
-  assert.deepEqual([lab.length, admin.length], [3, 5]);
+  // Permessi: il laboratorio fa partenza ed EPAL rese; lotto preso diverso (dal 14/12/2026) e il resto solo l'amministrazione.
+  const lab = ['order.dispatch', 'epal.return'].filter(t => canRecord('laboratorio', t));
+  const admin = ['order.swapLot', 'ts.issue', 'order.docFix', 'order.fixShippedLot', 'order.customerRef', 'epal.adjust'].filter(t => !canRecord('laboratorio', t) && canRecord('amministrazione', t));
+  assert.deepEqual([lab.length, admin.length], [2, 6]);
   check(s);
 });
 
@@ -243,4 +248,43 @@ test('giro 1, punto 6: ora vera di partenza, solo informazione (non scavalca il 
   assert.equal(order(s, a).documents.at(-1)!.load!.time, '05:35');
   assert.match(s.audit.at(-1)!.detail, /Ora vera di partenza 05:35\./);
   check(s);
+});
+
+test('collaudo A+B difetto 1: la partenza propone pedane, EPAL, mezzo e autista confermati al carico; diversi = avviso nella finestra e nello storico', () => {
+  let s = base(); s = act(s, { type: 'vehicle.active', vehicleId: vehicleId(s, 'Furgone PROVA 2'), active: false } as Action);
+  s = act(s, { type: 'carichi.update', settings: { autoUnload: false } } as Action);
+  const m1 = vehicleId(s, 'Furgone PROVA 1');
+  s = newOrder(s, '8101', [['261204', 30], ['261205', 20]]); const a = lastOrder(s);
+  const pallet = { k: 'mista', r: [[lotId(s, '261204'), 30], [lotId(s, '261205'), 20]] };
+  s = act(s, { type: 'order.prepare', orderId: a, load: { pallets: [pallet], epalOut: 1, driver: 'Autista PROVA C' } } as Action);
+  assert.equal(order(s, a).prepared!.loads![0].vehicleId, m1, 'unico mezzo attivo: messo dal server');
+  s = issue(send(s, [a]), a, '902');
+  assert.equal(order(s, a).status, 'prepared', 'scarico a mano acceso: la merce non è ancora partita');
+  const pre = dispatchPrefill(s, order(s, a), TODAY);
+  assert.equal(pre.vehicleId, m1, 'mezzo confermato, non «mezzo da scegliere»');
+  assert.equal(pre.headText, 'Market PROVA Bianchi · consegniamo noi · Furgone PROVA 1');
+  assert.equal(pre.pallets, 1); assert.equal(pre.epalOut, 1); assert.equal(pre.driver, 'Autista PROVA C');
+  assert.equal(pre.palletText, '1 pedana (1 mista) · confermate al carico (v1)');
+  assert.deepEqual(pre.confirmed, { pallets: 1, vehicleId: m1, v: 1 });
+  const warn = 'Attenzione: partono 5 pedane, al carico ne sono state confermate 1. Se il foglio dice così, correggi le pedane (Altro › Correggi le pedane).';
+  assert.equal(confirmedLoadWarning(s, pre.confirmed, 1, m1), '', 'uguali: niente');
+  assert.equal(confirmedLoadWarning(s, pre.confirmed, 5, m1), warn);
+  // Dall'API: 5 pedane contro 1 confermata = la partenza passa (il foglio vince) ma lo storico lo dice.
+  const t = act(s, { type: 'order.dispatch', orderId: a, load: { pallets: 5, epalOut: 5, vehicleId: m1 } } as Action);
+  assert.ok(t.audit.at(-1)!.detail.endsWith(warn), t.audit.at(-1)!.detail);
+  check(t);
+  // Uguali: nessun avviso.
+  const u = act(s, { type: 'order.dispatch', orderId: a, load: { pallets: 1, epalOut: 1, vehicleId: m1 } } as Action);
+  assert.doesNotMatch(u.audit.at(-1)!.detail, /Attenzione: partono/);
+  // Mezzo diverso da quello confermato: lo stesso avviso, con i nomi.
+  let w = act(s, { type: 'vehicle.add', vehicle: { name: 'Furgone PROVA 3', plate: 'EF789GH', slots: 4, atpClass: 'FRC', atpExpiry: '2027-06' } } as Action);
+  w = act(w, { type: 'order.dispatch', orderId: a, load: { pallets: 1, epalOut: 1, vehicleId: vehicleId(w, 'Furgone PROVA 3') } } as Action);
+  assert.match(w.audit.at(-1)!.detail, /Attenzione: parte il Furgone PROVA 3, al carico era confermato il Furgone PROVA 1\./);
+});
+
+test('dispatchPrefill senza pedane confermate e senza piano: un solo mezzo con l’ATP valido = proposto (fatto fisso «un solo camion»)', () => {
+  let s = base(); s = newOrder(s, '8101', [['261205', 10]]); const a = lastOrder(s); s = prepare(s, a);
+  const pre = dispatchPrefill(s, order(s, a), TODAY);
+  assert.equal(pre.vehicleId, vehicleId(s, 'Furgone PROVA 1'));
+  assert.equal(pre.confirmed, undefined);
 });

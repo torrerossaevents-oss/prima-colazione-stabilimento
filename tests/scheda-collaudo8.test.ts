@@ -15,6 +15,12 @@ import assert from 'node:assert/strict';
 import type { State } from '../lib/domain.ts';
 import { act, base, check, dispatch, emitted, lastOrder, lotId, newOrder, order, prepare, rejects, TODAY } from './helpers/carichi-prova.ts';
 
+/**
+ * Unione del flusso: con lo scarico automatico (F6) il numero salvato con il carico confermato fa partire subito l'ordine.
+ * Le prove che annullano dopo l'emissione o registrano la partenza a mano partono con lo scarico a mano, come in scheda-collaudo7.
+ */
+const manualBase = () => act(base(), { type: 'carichi.update', settings: { autoUnload: false } });
+
 const docFix = (s: State, id: string, number: string, extra: Record<string, unknown> = {}) => act(s, { type: 'order.docFix', orderId: id, n: 1, doc: { kind: 'DDT', number, date: TODAY }, reason: 'Numero sbagliato (prova)', responsible: 'Ufficio PROVA', ...extra });
 const issueRef = (s: State, ref: string, number: string, extra: Record<string, unknown> = {}) => act(s, { type: 'ts.issue', entries: [{ ref, number, date: TODAY, ...extra }], source: 'mano' });
 const issueIds = (s: State, ids: string[], number: string, extra: Record<string, unknown> = {}) => act(s, { type: 'ts.issue', entries: [{ orderIds: ids, number, date: TODAY, ...extra }], source: 'mano' });
@@ -24,8 +30,8 @@ const annulled = (s: State) => (s.tsFixes ?? []).filter(f => f.kind === 'annulla
 const S = (id: string) => id.slice(0, 8).toUpperCase();
 
 /** A e B (stesso cliente) con il documento unico DDT 10; B parte prima con una parte, A resta pronto. */
-function sharedPartial(): { s: State; a: string; b: string; ref: string } {
-  let s = base();
+function sharedPartial(start: () => State = base): { s: State; a: string; b: string; ref: string } {
+  let s = start();
   s = newOrder(s, '8101', [['261204', 3]]); const a = lastOrder(s);
   s = newOrder(s, '8101', [['261205', 2]]); const b = lastOrder(s);
   s = act(s, { type: 'order.prepare', orderId: a });
@@ -38,7 +44,7 @@ function sharedPartial(): { s: State; a: string; b: string; ref: string } {
 }
 
 test('documento unico: A non prende il DDT 11 della seconda uscita di B (doppione vero)', () => {
-  let { s, a, b, ref } = sharedPartial();
+  let { s, a, b, ref } = sharedPartial(manualBase);
   s = act(s, { type: 'order.prepare', orderId: b });
   s = issueIds(s, [b], '11');
   s = dispatch(s, b);
@@ -149,7 +155,7 @@ test('ts.issue con la casella: se il numero di prima lo usa ancora un’uscita p
 });
 
 test('una voce «annullato» per documento: Annulla pronto e poi Annulla il passaggio', () => {
-  let s = base(); s = newOrder(s, '8103', [['261207', 2]]); const id = lastOrder(s);
+  let s = manualBase(); s = newOrder(s, '8103', [['261207', 2]]); const id = lastOrder(s);
   s = prepare(s, id); s = issueIds(s, [id], '5');
   s = act(s, { type: 'order.unprepare', orderId: id, reason: 'Rifatto (prova)' });
   s = act(s, { type: 'ts.cancel', orderIds: [id], reason: 'Annullato (prova)' });
@@ -159,7 +165,7 @@ test('una voce «annullato» per documento: Annulla pronto e poi Annulla il pass
 });
 
 test('una voce «annullato» per documento: lo stesso numero annullato due volte', () => {
-  let s = base(); s = newOrder(s, '8103', [['261207', 2]]); const id = lastOrder(s);
+  let s = manualBase(); s = newOrder(s, '8103', [['261207', 2]]); const id = lastOrder(s);
   s = prepare(s, id);
   for (let k = 0; k < 2; k++) { s = issueIds(s, [id], '5'); s = act(s, { type: 'ts.cancel', orderIds: [id], reason: 'Annullato (prova)' }); }
   assert.equal(annulled(s).length, 1);

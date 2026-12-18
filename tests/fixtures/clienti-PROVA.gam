@@ -1,0 +1,8 @@
+Codice	Ragione sociale	Partita IVA	Listino generale	Listino articolo	Punt. listini esterni	% sconto 1	% sconto 2	% sconto 3	Sconto piede
+9001	Bar Listino PROVA			Distribuzione PROVA		35,00			
+9002	Bar Senza Listino PROVA		1						
+9003	Bar Listino Uno PROVA		9			302,00			
+9004	Bar Diversi PROVA		1	Distribuzione PROVA		10,00	5,00		
+9005	Caffè Niente PROVA								
+9006	Bar Famiglia PROVA			Famiglia ignota PROVA					
+7777	Non in anagrafica PROVA		5						

@@ -4,12 +4,15 @@
  * lavorazioni, altri movimenti e conto del lotto; conta in cella; simulazione con ora di inizio e di fine; stampa e
  * CSV. Sola lettura. Fuori prova legge GET /api/workspace/recall (anche l'archivio); in prova non chiama mai il server:
  * calcola nel browser con i dati di prova (lib/lot-recall.ts, lo stesso calcolo del server).
+ * F10 (flusso completo): tre ricerche, come le ha chieste Teo: articolo + lotto, solo lotto, solo articolo (codice) con
+ * periodo e cliente (lib/trace-search.ts, components/product-trace.tsx). Nella riga di chi l'ha ricevuto: pedana, merce
+ * non partita o che parte più tardi, «da correggere in TeamSystem»; in testa all'articolo il giorno di produzione.
  */
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { CircleAlert, Download, Printer, Search, X } from 'lucide-react';
 import { todayRome, type State } from '../lib/domain';
 import {
-  balanceText, dayText, fullTraceText, MOVE_KIND_NAMES, movesFromAudit, normalizeLotQuery, ORDER_STATUS_NAMES, recallCsv, recallCsvName, recallItemLine,
+  balanceText, carriedText, dayText, exitNotes, fullTraceText, lotFormatNote, MOVE_KIND_NAMES, movesFromAudit, normalizeLotQuery, NOT_LEFT_TEXT, ORDER_STATUS_NAMES, palletsText, producedText, recallCsv, recallCsvName, recallItemLine,
   recallLimitsText, recallNoContactText, recallLot, recallPages, recallReceivedName, recallSearchLine, recallTempText, recallTitle, receivedThirdLine, receivedThirdText, RECALL_FAILED_TEXT, RECALL_SECTIONS, RECALL_TRIAL_TEXT,
   simulationText, stampText, timeText, vehicleText, type RecallBlock, type RecallItem, type RecallResult,
 } from '../lib/lot-recall';
@@ -17,6 +20,10 @@ import { describeError, request } from '../lib/client-api';
 import { pageOutdated, PAGE_OUTDATED_TEXT } from '../lib/app-version';
 import { trialFileName } from '../lib/trial';
 import { lockScroll } from '../lib/scroll-lock';
+import { productHistory, traceDefaultFrom, tracePeriod, type TraceResult } from '../lib/trace-search';
+import { ProductTraceResult } from './product-trace';
+import ItemCombo from './item-combo';
+import { lotAfterPick } from '../lib/item-search';
 
 const nf = (v: number) => new Intl.NumberFormat('it-IT').format(v);
 const signed = (v: number) => (v > 0 ? '+' : v < 0 ? '−' : '') + nf(Math.abs(v));
@@ -27,6 +34,14 @@ const moveTime = (at: string) => DAY_ONLY.test(at) ? '' : 'alle ' + timeText(at)
 
 /** Cosa va in stampa: il risultato, la conta in cella scritta a schermo, la simulazione con le sue ore. */
 export type RecallPrintJob = { result: RecallResult; trial: boolean; counted: Record<string, number | undefined>; simulation?: { startedAt: string }; printedAt: string };
+
+/** Cosa cerca la ricerca con i campi di adesso (F10): lo dice sotto il modulo, prima di premere «Cerca». */
+function searchHint(lot: string, product: { code: string; name: string } | undefined): string {
+  if (lot && product) return `Cerchi il lotto ${lot} dell’articolo ${product.code} · ${product.name}: chi l’ha ricevuto, cosa resta in cella e il conto del lotto.`;
+  if (lot) return `Cerchi il lotto ${lot} in tutti gli articoli che lo hanno.`;
+  if (product) return `Cerchi le uscite di ${product.code} · ${product.name} nel periodo: a chi, quanto, con quale documento, camion e pedana; produzione e resi.`;
+  return 'Scrivi un lotto, scegli un articolo, oppure tutte e due.';
+}
 
 function download(name: string, content: string) {
   const url = URL.createObjectURL(new Blob([content], { type: 'text/csv;charset=utf-8' }));
@@ -41,15 +56,15 @@ function ItemTables({ item }: { item: RecallItem }) {
   return <>
     <h4 className="recall-table-title">Chi l’ha ricevuto</h4>
     {item.received.length ? <div className="table-wrap"><table className="data-table recall-table">
-      <thead><tr><th>Cliente (codice)</th><th>Telefono</th><th>Destinazione</th><th>Documento</th><th>Partito il</th><th className="num">CRT</th><th>Mezzo</th>{item.received.some(x => typeof x.tempC === 'number' || x.nc) && <th className="num">°C</th>}</tr></thead>
+      <thead><tr><th>Cliente (codice)</th><th>Telefono</th><th>Destinazione</th><th>Documento</th><th>Partito il</th><th className="num">CRT</th><th>Mezzo e pedana</th>{item.received.some(x => typeof x.tempC === 'number' || x.nc) && <th className="num">°C</th>}</tr></thead>
       <tbody>{item.received.map(x => <tr key={`${x.orderId}-${x.n}`}>
         <td>{x.customer}{x.customerCode ? ` (${x.customerCode})` : ''}{x.email && <small className="recall-sub">{x.email}</small>}</td>
         <td>{x.phone ? <a className="recall-phone" href={`tel:${x.phone.replace(/[^\d+]/g, '')}`}>{x.phone}</a> : <span className="recall-missing">non in anagrafica</span>}</td>
         <td>{x.destination || '—'}</td>
-        <td>{x.document}<small className="recall-sub">ordine {orderCode(x.orderId)} · uscita {x.n}{x.time ? ` · partito alle ${x.time}` : ''}{x.failed ? ` · ${RECALL_FAILED_TEXT}` : ''}{x.corrected ? ' · lotto corretto dopo la partenza' : ''}</small></td>
+        <td>{x.document}<small className="recall-sub">ordine {orderCode(x.orderId)} · uscita {x.n}{x.time ? ` · partito alle ${x.time}` : ''}{x.failed ? ` · ${RECALL_FAILED_TEXT}` : ''}{x.corrected ? ' · lotto corretto dopo la partenza' : ''}{x.carried?.length ? ` · ${carriedText(x.carried)}` : ''}</small>{exitNotes(x).length > 0 && <span className="recall-flags">{exitNotes(x).map(t => <span key={t} className={'chip ' + (t === NOT_LEFT_TEXT ? 'red' : 'amber')}>{t}</span>)}</span>}</td>
         <td>{dayText(x.date)}</td>
         <td className="num">{nf(x.cartons)}</td>
-        <td>{vehicleText(x) || '—'}</td>
+        <td>{vehicleText(x) || '—'}{palletsText(x) && <small className="recall-sub">{palletsText(x)}</small>}</td>
         {item.received.some(y => typeof y.tempC === 'number' || y.nc) && <td className="num">{typeof x.tempC === 'number' ? recallTempText(x.tempC) : '—'}{x.nc && <span className="chip red recall-nc">NON CONFORME</span>}</td>}
       </tr>)}</tbody>
     </table></div> : <p className="recall-empty">{RECALL_SECTIONS.received.empty}</p>}
@@ -77,7 +92,7 @@ function ItemTables({ item }: { item: RecallItem }) {
     <h4 className="recall-table-title">Altri movimenti</h4>
     {item.otherMoves.length ? <div className="table-wrap"><table className="data-table recall-table">
       <thead><tr><th>Quando</th><th>Tipo</th><th>Motivo e dettaglio</th><th className="num">Quantità</th></tr></thead>
-      <tbody>{item.otherMoves.map((m, i) => <tr key={i}><td>{stampText(m.at)}</td><td>{MOVE_KIND_NAMES[m.kind]}</td><td className="recall-detail">{m.detail}</td><td className="num">{signed(m.delta)} {u}</td></tr>)}</tbody>
+      <tbody>{item.otherMoves.map((m, i) => <tr key={i}><td>{stampText(m.at)}{m.day && <small className="recall-sub">documento del {dayText(m.day)}</small>}</td><td>{MOVE_KIND_NAMES[m.kind]}</td><td className="recall-detail">{m.detail}</td><td className="num">{signed(m.delta)} {u}</td></tr>)}</tbody>
     </table></div> : <p className="recall-empty">{RECALL_SECTIONS.move.empty}</p>}
   </>;
 }
@@ -86,7 +101,7 @@ function ItemCard({ item, counted, onCount }: { item: RecallItem; counted?: numb
   const b = item.balance; const t = balanceText(b, item.unit); const diff = countDiff(counted, b.stock);
   const [draft, setDraft] = useState(counted === undefined ? '' : String(counted));
   return <section className="recall-item" aria-label={`Articolo ${item.code}`}>
-    <header className="recall-item-head"><h3>{item.code} · {item.name}</h3><span>Lotto {item.lot}{item.expiries.length ? ` · TMC ${item.expiries.map(dayText).join(', ')}` : ''}</span></header>
+    <header className="recall-item-head"><h3>{item.code} · {item.name}</h3><span>Lotto {item.lot}{item.expiries.length ? ` · TMC ${item.expiries.map(dayText).join(', ')}` : ''} · {producedText(item)}</span></header>
     <div className={'recall-balance ' + (b.ok ? 'ok' : 'warn')} role="group" aria-label="Conto del lotto">
       <span className="recall-balance-title">Conto del lotto</span>
       <p className="recall-balance-eq">{t.equation}</p>
@@ -107,23 +122,66 @@ function ItemCard({ item, counted, onCount }: { item: RecallItem; counted?: numb
 export function LotRecallPanel({ state, today, trial, onPrint }: { state: State; today: string; trial: boolean; onPrint?: (job: RecallPrintJob) => void }) {
   const [lot, setLot] = useState('');
   const [productId, setProductId] = useState('');
+  const lotFromPick = useRef('');
+  // Testo scritto nel campo «Articolo» senza scegliere una voce (richiesta di Teo del 15/12/2026).
+  const [productText, setProductText] = useState('');
   const [simulation, setSimulation] = useState(false);
   // La simulazione segna l'ora di inizio all'apertura del richiamo.
   const [openedAt] = useState(() => new Date().toISOString());
   const [result, setResult] = useState<RecallResult | null>(null);
+  const [trace, setTrace] = useState<TraceResult | null>(null);
+  // Ricerca per articolo (F10): periodo di base 3 mesi fino a oggi, cliente facoltativo.
+  const [from, setFrom] = useState(() => traceDefaultFrom(today));
+  const [to, setTo] = useState(today);
+  const [customer, setCustomer] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [outdated, setOutdated] = useState(false);
   const [counted, setCounted] = useState<Record<string, number | undefined>>({});
   const sequence = useRef(0);
   const products = useMemo(() => [...state.products].sort((a, b) => a.code.localeCompare(b.code, 'it')), [state.products]);
+  const lotQuery = normalizeLotQuery(lot);
+  const chosen = products.find(p => p.id === productId);
+  const byProduct = !lotQuery && Boolean(chosen);
+  // Collaudo C+D (F10): il risultato vale solo per i campi con cui si è cercato; se cambiano, sparisce (e non si stampa)
+  // finché non si preme di nuovo «Cerca». Tornando ai campi di prima, ricompare.
+  const searchKey = JSON.stringify(byProduct ? ['articolo', productId, from, to, customer.trim()] : ['lotto', lotQuery, productId]);
+  const [searchedKey, setSearchedKey] = useState('');
+  const stale = Boolean(result || trace) && searchedKey !== searchKey;
+  const formatNote = lotFormatNote(lotQuery);
+
+  async function searchProduct(run: number) {
+    const period = tracePeriod({ from, to }, today);
+    if ('error' in period) { setError(period.error); return; }
+    const who = customer.trim();
+    if (who.length > 80) { setError('Scrivi al massimo 80 caratteri per il cliente.'); return; }
+    if (trial) {
+      setTrace(productHistory({ state, productId, ...period, ...(who ? { customer: who } : {}), moves: movesFromAudit(state.audit), archiveIncluded: false, today, now: new Date().toISOString() }));
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await request(`/api/workspace/recall?productId=${encodeURIComponent(productId)}&from=${period.from}&to=${period.to}${who ? '&customer=' + encodeURIComponent(who) : ''}`, {}, 30_000);
+      const type = res.headers.get('content-type') || '';
+      if (res.redirected || !type.includes('application/json')) throw new Error('Risposta inattesa dal server (forse l’accesso è scaduto): ricarica la pagina e riprova.');
+      const data = await res.json() as TraceResult & { error?: string; appVersion?: string };
+      if (run !== sequence.current) return;
+      setOutdated(pageOutdated(data.appVersion));
+      if (!res.ok || data.kind !== 'product' || !Array.isArray(data.sales)) throw new Error(data.error || 'Impossibile leggere la ricerca per articolo.');
+      setTrace(data);
+    } catch (err) { if (run === sequence.current) setError(describeError(err, 'Impossibile leggere la ricerca per articolo.')); }
+    finally { if (run === sequence.current) setLoading(false); }
+  }
 
   async function search(e?: FormEvent) {
     e?.preventDefault();
-    const q = normalizeLotQuery(lot);
-    if (!q || q.length > 80) { setError('Scrivi il lotto da cercare, per esempio 261204.'); return; }
+    const q = lotQuery;
+    if (!productId && productText.trim()) { setError(`Scegli l’articolo dall’elenco sotto il campo: «${productText.trim()}» non è ancora scelto.`); return; }
+    if (!q && !productId) { setError('Scrivi il lotto oppure scegli l’articolo, per esempio 261204 o 00123.'); return; }
+    if (q.length > 80) { setError('Scrivi il lotto da cercare, per esempio 261204.'); return; }
     const run = ++sequence.current;
-    setError(''); setResult(null); setCounted({});
+    setError(''); setResult(null); setTrace(null); setCounted({}); setSearchedKey(searchKey);
+    if (!q) { await searchProduct(run); return; }
     if (trial) {
       // In prova nessuna chiamata al server: lo stesso calcolo, nel browser, con i dati di prova.
       setResult(recallLot({ state, lot: q, productId: productId || undefined, moves: movesFromAudit(state.audit), archiveIncluded: false, today, now: new Date().toISOString() }));
@@ -143,26 +201,36 @@ export function LotRecallPanel({ state, today, trial, onPrint }: { state: State;
     finally { if (run === sequence.current) setLoading(false); }
   }
 
-  const customers = result ? new Set(result.items.flatMap(i => i.received.map(x => x.customerCode ?? x.customer))).size : 0;
+  // Chi l'ha ricevuto davvero: un'uscita «non parte più» non conta (F10).
+  const customers = result ? new Set(result.items.flatMap(i => i.received.filter(x => !x.notLeft).map(x => x.customerCode ?? x.customer))).size : 0;
   return <div className="recall-panel">
-    <form className="recall-search" onSubmit={search} role="search" aria-label="Cerca un lotto">
+    <form className={'recall-search' + (byProduct ? ' by-product' : '')} onSubmit={search} role="search" aria-label="Cerca nello storico per lotto o per articolo" aria-describedby="recall-hint">
       <label className="field recall-lot"><span>Lotto</span><input value={lot} onChange={e => setLot(e.target.value)} placeholder="261204 oppure L 261204" autoComplete="off" spellCheck={false} maxLength={90} autoFocus/></label>
-      <label className="field recall-product"><span>Articolo</span><select value={productId} onChange={e => setProductId(e.target.value)}>
-        <option value="">Tutti gli articoli con questo lotto</option>
-        {products.map(p => <option key={p.id} value={p.id}>{p.code} · {p.name}</option>)}
-      </select></label>
-      <fieldset className="field segmented-field recall-mode"><legend>Tipo</legend><div className="segmented" role="radiogroup">
+      <ItemCombo className="recall-product" label="Articolo" products={products} lots={state.lots} value={productId} emptyOption="Tutti gli articoli (cerca solo il lotto)"
+        placeholder="Codice, descrizione, EAN o lotto" onText={setProductText} onPick={p => {
+          // Lotto messo da una scelta nel campo «Articolo»: si svuota se l'articolo si cancella (lib/item-search.ts).
+          setProductId(p.productId); const next = lotAfterPick(lot, lotFromPick.current, p); lotFromPick.current = next.fromPick; setLot(next.lot);
+        }}/>
+      {byProduct ? <fieldset className="field recall-period"><legend>Periodo e cliente</legend><div className="recall-period-fields">
+        <label className="field"><span>Dal</span><input type="date" value={from} max={to || undefined} onChange={e => setFrom(e.target.value)} required/></label>
+        <label className="field"><span>Al</span><input type="date" value={to} min={from || undefined} onChange={e => setTo(e.target.value)} required/></label>
+        <label className="field recall-customer"><span>Cliente (facoltativo)</span><input value={customer} onChange={e => setCustomer(e.target.value)} placeholder="Nome o codice" autoComplete="off" maxLength={90}/></label>
+      </div></fieldset> : <fieldset className="field segmented-field recall-mode"><legend>Tipo</legend><div className="segmented" role="radiogroup">
         <label className={!simulation ? 'active' : ''}><input type="radio" name="recall-mode" checked={!simulation} onChange={() => setSimulation(false)}/>Richiamo vero</label>
         <label className={simulation ? 'active' : ''}><input type="radio" name="recall-mode" checked={simulation} onChange={() => setSimulation(true)}/>Simulazione</label>
-      </div></fieldset>
+      </div></fieldset>}
       <button type="submit" className="button primary recall-go" disabled={loading}><Search size={17} aria-hidden="true"/>Cerca</button>
     </form>
+    <p id="recall-hint" className="recall-hint">{searchHint(lotQuery, chosen)}</p>
+    {formatNote && <p className="recall-note" role="note">{formatNote}</p>}
+    {stale && <p className="recall-note" role="status">Hai cambiato la ricerca: premi «Cerca» per vedere il risultato nuovo. Quello di prima non si stampa.</p>}
     {trial && <p className="recall-note" role="note">{RECALL_TRIAL_TEXT}</p>}
-    {simulation && <p className="recall-note sim" role="note">Simulazione iniziata alle {timeText(openedAt)}: la stampa scrive «SIMULAZIONE – NON È UN RICHIAMO» con l’ora di inizio e quella di fine. Fai la prova con il cronometro: dalla domanda alla stampa al massimo 5 minuti.</p>}
+    {simulation && !byProduct && <p className="recall-note sim" role="note">Simulazione iniziata alle {timeText(openedAt)}: la stampa scrive «SIMULAZIONE – NON È UN RICHIAMO» con l’ora di inizio e quella di fine. Fai la prova con il cronometro: dalla domanda alla stampa al massimo 5 minuti.</p>}
     {loading && <p className="recall-wait" role="status">Cerco anche negli ordini archiviati…</p>}
     {outdated && <div className="catalog-error recall-error" role="alert"><CircleAlert size={19} aria-hidden="true"/><span>{PAGE_OUTDATED_TEXT}</span></div>}
     {error && <div className="catalog-error recall-error" role="alert"><CircleAlert size={19} aria-hidden="true"/><span>{error}</span></div>}
-    {result && <div className="recall-result" aria-live="polite">
+    {trace && !stale && <ProductTraceResult result={trace} onCsv={download}/>}
+    {result && !stale && <div className="recall-result" aria-live="polite">
       <div className="recall-summary">
         <h3>{recallTitle(result.lot)}</h3>
         <p>{result.items.length ? `${result.items.length === 1 ? '1 articolo' : `${result.items.length} articoli`} · ${customers === 1 ? '1 cliente l’ha ricevuto' : `${customers} clienti l’hanno ricevuto`}` : `Il lotto ${result.lot} non è nel gestionale${result.archiveIncluded ? ', nemmeno nell’archivio' : ''}: controlla i DDT in TeamSystem.`}</p>
@@ -196,6 +264,7 @@ function PrintBlock({ block, job }: { block: RecallBlock; job: RecallPrintJob })
     const t = balanceText(item.balance, item.unit); const counted = job.counted[item.productId]; const diff = countDiff(counted, item.balance.stock);
     return <div className="recall-p-intro" style={style}>
       <p className="recall-p-item">{recallItemLine(item)}</p>
+      <p>{producedText(item)}</p>
       <p>{recallSearchLine(job.result)}</p>
       <p className="recall-p-trace">{fullTraceText(job.result.fullTraceSince)}</p>
       {job.result.truncated && <p className="recall-p-trace">{recallLimitsText(job.result)}</p>}
@@ -214,7 +283,7 @@ function PrintBlock({ block, job }: { block: RecallBlock; job: RecallPrintJob })
     return <div className="recall-p-row recall-p-received" style={style}>
       <Cell top={recallReceivedName(x)} bottom={x.phone ?? 'telefono non in anagrafica'} wrap/>
       <Cell top={x.destination || '—'} bottom={x.document}/>
-      <Cell top={dayText(x.date)} bottom={vehicleText(x) || '—'}/>
+      <Cell top={dayText(x.date)} bottom={[vehicleText(x), x.pallets ? x.pallets : ''].filter(Boolean).join(' · ') || '—'}/>
       <Cell top={nf(x.cartons)} bottom={typeof x.tempC === 'number' ? recallTempText(x.tempC) : hasTemp ? '—' : ''} className="num"/>
       {receivedThirdLine(x) && <p className="recall-p-third">{receivedThirdText(x)}</p>}
     </div>;
@@ -232,7 +301,8 @@ function PrintBlock({ block, job }: { block: RecallBlock; job: RecallPrintJob })
     return <div className="recall-p-row recall-p-session" style={style}><Cell top={dayText(s.day)} bottom=""/><Cell top={s.ident || '—'} bottom=""/><Cell top={s.operator || '—'} bottom=""/><Cell top={`${nf(s.cartons)} / ${nf(s.scrapCartons)}`} bottom="" className="num"/></div>;
   }
   const m = item.otherMoves[block.index];
-  return <div className="recall-p-row recall-p-move" style={style}><Cell top={moveDay(m.at)} bottom={moveTime(m.at)}/><Cell top={MOVE_KIND_NAMES[m.kind]} bottom=""/><p className="recall-p-cell recall-p-detail">{m.detail}</p><Cell top={`${signed(m.delta)} ${u}`} bottom="" className="num"/></div>;
+  // F10: con la data del documento (Move.day) in alto quella, sotto il giorno della registrazione.
+  return <div className="recall-p-row recall-p-move" style={style}><Cell top={m.day ? dayText(m.day) : moveDay(m.at)} bottom={m.day ? 'registrato il ' + moveDay(m.at).slice(0, 5) : moveTime(m.at)}/><Cell top={MOVE_KIND_NAMES[m.kind]} bottom=""/><p className="recall-p-cell recall-p-detail">{m.detail}</p><Cell top={`${signed(m.delta)} ${u}`} bottom="" className="num"/></div>;
 }
 function sectionKind(title: string): string {
   const entry = Object.entries(RECALL_SECTIONS).find(([, s]) => s.title === title);
@@ -263,7 +333,8 @@ export function LotRecallDialog({ state, today, trial, onClose }: { state: State
     return () => { unlock(); before?.focus?.(); };
   }, []);
   useEffect(() => {
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); onClose(); } };
+    // Esc già usato da un campo (per esempio per chiudere l'elenco dell'articolo) non chiude la finestra.
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); onClose(); } };
     document.addEventListener('keydown', key);
     return () => document.removeEventListener('keydown', key);
   }, [onClose]);

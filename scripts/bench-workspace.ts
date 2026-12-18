@@ -2,17 +2,18 @@
  * Synthetic growth benchmark. Builds fictitious workspaces of increasing size and
  * measures JSON size, parse+validate and one applyAction (clone+validate+serialize).
  * Usage: node --experimental-strip-types scripts/bench-workspace.ts
+ * Ultima tabella (flusso completo, F13): stato a fine anno con ordini scritti dalle azioni vere (scripts/bench-archive.ts).
  * Columns: kB/parseValidateMs/applyActionMs = everything in one JSON row (before);
  * hotKB/hotApplyMs = hot state after partition (after). Synthetic rhythm, not real data.
  */
 import { pathToFileURL } from 'node:url';
 import { addDays, applyAction, initialState, validateState, type State } from '../lib/domain.ts';
-import { partition } from '../lib/archive.ts';
+import { HOT_DAYS, partition } from '../lib/archive.ts';
 
 /** Stato fittizio di `days` giorni (anche per scripts/bench-version-row.ts, G2-2). */
 export function synthetic(days:number):State{
  const state=initialState();
- for(let p=0;p<350;p++)state.products.push({id:`p${p}`,code:`PRV${String(p).padStart(5,'0')}`,name:`Articolo fittizio ${p} 12 x 50 g`,kind:p%3===0?'raw':'finished',unit:'CRT',unitsPerBox:1,minStock:10,category:'Prova',priceGelCor:1.5,priceGelitria:null,priceDistribution:2.25});
+ for(let p=0;p<350;p++)state.products.push({id:`p${p}`,code:`PRV${String(p).padStart(5,'0')}`,name:`Articolo fittizio ${p} 12 x 50 g`,kind:p%3===0?'raw':'finished',unit:'CRT',unitsPerBox:1,minStock:10,category:'Prova',priceLists:{'3':1.5,'5':2.25}});
  let a=0;
  const audit=(day:string,action:string,detail:string)=>state.audit.push({id:`a${a++}`,at:`${day}T08:00:00.000Z`,action,detail,actor:'utente-prova'});
  for(let d=0;d<days;d++){
@@ -135,4 +136,38 @@ try{
  console.table([{MB:tempiRows.at(-1)!.MB,deviceCloseCommitMs:deviceMs,officeSaveCommitMs:officeMs,valveArchivedOrders:archived}]);
 }finally{await t.close();}
 console.log('Stima: il Worker vero è più lento del PC. Sul piano gratuito il limite è 10 ms di CPU per richiesta.');
+
+/*
+ * Flusso completo (pezzo F13, 15/12/2026): stato operativo a fine anno con ordini scritti dalle azioni vere del flusso
+ * (scripts/bench-archive.ts, simulate: conferma del carico con due pedane, prezzi congelati, documento, scarico automatico,
+ * una uscita con la consegna su 5 con la seconda versione delle pedane). Gli ordini dell'ultimo giorno vero si ripetono
+ * per i giorni lavorativi degli ordini chiusi a portata di mano (14 o 7 giorni di calendario, oggi compreso, come partition), le lavorazioni per 30
+ * giorni (HOT_DAYS), con l'indice dei numeri dei documenti di un anno (313 giorni lavorativi). Criterio: sotto 1,2 MB.
+ */
+const flow=await import('./bench-archive.ts');
+const flowRows:Record<string,number|string|boolean>[]=[];
+// Copia di un ordine o di una lavorazione per un altro giorno: id nuovo, date del giorno, numero del documento diverso;
+// lotti, clienti e mezzo restano quelli veri (lo stato si controlla con validateState).
+const clone=<T extends {id:string},>(x:T,from:string,day:string,k:number):T=>{
+ const y=JSON.parse(JSON.stringify(x).replaceAll(from,day)) as T&{documents?:{doc?:{number:string}}[]};
+ y.id=`${x.id}-${k}`;for(const d of y.documents??[])if(d.doc)d.doc.number=`${d.doc.number}-${k}`;
+ return y;
+};
+for(const lines of [8,15]){
+ const sim=await flow.simulate({realDays:3,perDay:30,lines,hotDays:14});
+ const lastDay=sim.workdays.at(-1)!;
+ const dayOrders=sim.state.orders.filter(o=>o.createdAt?.startsWith(lastDay));
+ const daySessions=sim.state.sessions.filter(s=>s.day===lastDay);
+ const year=flow.workdaysOf(365);const end=year.at(-1)!;
+ for(const perDay of [10,20,30])for(const hotDays of [14,7]){
+  const hotWork=year.filter(d=>d>=addDays(end,-hotDays));const sessionWork=year.filter(d=>d>=addDays(end,-HOT_DAYS));
+  const orders=hotWork.flatMap((day,k)=>dayOrders.slice(0,perDay).map(o=>clone(o,lastDay,day,k+1)));
+  const sessions=sessionWork.flatMap((day,k)=>daySessions.map(s=>clone(s,lastDay,day,k+1)));
+  const state=flow.yearDocIndex({...sim.state,orders,sessions},perDay,year.length);
+  const payload=JSON.stringify(state);const size=new TextEncoder().encode(payload).length;
+  flowRows.push({lines,perDay,hotDays,orders:orders.length,KB:Math.round(size/1000),sotto12:size<flow.STATE_LIMIT,parseValidateMs:+time(()=>validateState(JSON.parse(payload))).toFixed(1)});
+ }
+}
+console.log('flusso completo: stato a fine anno (KB = migliaia di byte; criterio sotto 1.200 KB)');
+console.table(flowRows);
 }

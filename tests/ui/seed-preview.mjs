@@ -4,11 +4,13 @@
  * Usage: node tests/ui/seed-preview.mjs http://localhost:5173
  */
 import { partiConDocumento } from './partenza-prova.mjs';
+import { withSheet } from './foglio-codice.mjs';
 const base = process.argv[2] || 'http://localhost:5173';
 if (!/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(base)) throw new Error('Solo anteprima locale.');
 let version = (await (await fetch(base + '/api/workspace')).json()).version;
 if (version !== 0) throw new Error('L’archivio locale non è vuoto: nessun dato aggiunto.');
 async function act(action) {
+  action = await withSheet(base, action);
   const res = await fetch(base + '/api/workspace', { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ action, expectedVersion: version, requestId: 'seed-' + crypto.randomUUID() }) });
   const body = await res.json(); if (!res.ok) throw new Error(`${action.type}: ${body.error}`); version = body.version; return body.state;
 }
@@ -24,7 +26,8 @@ const products = [
   ['MP-ZUC', 'Zucchero semolato PROVA 25 kg', 'Materie prime', 'raw', 'sacchi', 1, 8, null, null, null],
   ['IM-CRT40', 'Cartone ondulato PROVA 40x30', 'Imballaggi', 'packaging', 'pezzi', 1, 500, null, null, null],
   ['IM-FLOW', 'Film flowpack PROVA bobina', 'Imballaggi', 'packaging', 'bobine', 1, 6, null, null, null],
-].map(([code, name, category, kind, unit, unitsPerBox, minStock, a, b, c]) => ({ code, name, category, kind, unit, unitsPerBox, minStock, priceGelCor: a, priceGelitria: b, priceDistribution: c }));
+// Prezzi PROVA sui listini 3, 7 e 5 (PR G: listini numerati 1-8).
+].map(([code, name, category, kind, unit, unitsPerBox, minStock, a, b, c]) => ({ code, name, category, kind, unit, unitsPerBox, minStock, priceLists: { '3': a, '7': b, '5': c } }));
 let state = await act({ type: 'product.import', mode: 'skip', products });
 const id = code => state.products.find(p => p.code === code).id;
 const receive = (code, lot, expiry, area, quantity) => act({ type: 'lot.receive', lot: { productId: id(code), code: lot, expiry, area, quantity } });

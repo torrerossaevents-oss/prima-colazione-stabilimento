@@ -424,7 +424,7 @@ export type NextStep =
   | { kind: 'dispatch'; orderId: string } | { kind: 'epal'; customerId: string } | null;
 
 /**
- * Un solo pulsante principale, nell'ordine: Segna pronto → Passa a TeamSystem (amministrazione; il laboratorio aspetta il
+ * Un solo pulsante principale, nell'ordine: Conferma il carico → Passa a TeamSystem (amministrazione; il laboratorio aspetta il
  * documento) → Registra la partenza (solo con il documento emesso) → EPAL rese (fermata partita con EPAL da ritirare).
  */
 export function nextStep(state: Pick<State, 'orders'>, stop: Pick<Stop, 'groups' | 'customerId' | 'epal'>, isAdmin: boolean): NextStep {

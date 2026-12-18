@@ -38,6 +38,8 @@ function seedState() {
   s = go(s, { type: 'ts.issue', entries: [{ ref: s.orders.at(-1)!.ts!.ref, number: '77', date: old }], source: 'mano' }, oldNow);
   s = go(s, { type: 'order.dispatch', orderId: first, load: { pallets: 1, epalOut: 1, epalIn: 0, vehicleId: s.vehicles![0].id } }, oldNow);
   s = create(s, market, 10); const swap = s.orders.at(-1)!.id; s = go(s, { type: 'order.prepare', orderId: swap });
+  // Pronto «vecchio», senza la conferma del carico (F4b, caso 5): solo lì si registra ancora il lotto preso diverso.
+  delete s.orders.at(-1)!.prepared!.confirm;
   s = create(s, market, 12); const ready = s.orders.at(-1)!.id; s = go(s, { type: 'order.prepare', orderId: ready });
   s = go(s, { type: 'ts.send', groups: [{ orderIds: [ready], kind: 'DDT' }] });
   s = go(s, { type: 'ts.issue', entries: [{ ref: s.orders.at(-1)!.ts!.ref, number: '90', date: today }], source: 'mano' });
@@ -108,7 +110,7 @@ for (const engine of ['sqlite', 'd1'] as const) {
     } finally { await t.close(); }
   });
 
-  test(`[${engine}] laboratorio: 403 sulle azioni dell’amministrazione, 200 su piano, EPAL rese, lotto preso diverso e partenza emessa`, async () => {
+  test(`[${engine}] laboratorio: 403 sulle azioni dell’amministrazione (anche lotto preso diverso, dal 14/12/2026), 200 su piano, EPAL rese e partenza emessa`, async () => {
     resetAccessKeyCache();
     const team = 'prova-team.cloudflareaccess.com'; const aud = 'aud-tag-di-prova-0123456789abcdef';
     const b64url = (data: Uint8Array | string) => Buffer.from(data).toString('base64').replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
@@ -146,14 +148,16 @@ for (const engine of ['sqlite', 'd1'] as const) {
         // Giro 4: il rilascio di un reso è dell'amministrazione (BRC/IFS: persona autorizzata).
         { type: 'lot.returnRelease', lotId: x.l1, quantity: 1, area: 'Cella PROVA', reason: 'Prova', responsible: 'Laboratorio PROVA' },
         { type: 'lot.returnOutcome', returnDoc: 'DDT|77|2026', outcome: 'release', reason: 'Prova', responsible: 'Laboratorio PROVA' },
+        // Flusso completo (A2): il lotto preso diverso si registra dalla conferma del carico, che fa l'amministrazione.
+        { type: 'order.swapLot', orderId: x.ids.swap, fromLotId: x.l1, toLotId: x.l2, quantity: 4, reason: 'Pila davanti (prova)' },
       ]) { const r = await post(lab, action); assert.deepEqual([r.status, r.code], [403, 'forbidden'], action.type); }
       for (const action of [
         { type: 'load.plan', day: x.today, entries: [{ orderId: x.ids.planned, vehicleId: x.vehicle, stop: 1 }] },
         { type: 'epal.return', customerId: x.market, quantity: 1 },
-        { type: 'order.swapLot', orderId: x.ids.swap, fromLotId: x.l1, toLotId: x.l2, quantity: 4, reason: 'Pila davanti (prova)' },
         { type: 'order.dispatch', orderId: x.ids.ready, load: { pallets: 1, epalOut: 1, epalIn: 0, vehicleId: x.vehicle, driver: 'Autista PROVA' } },
       ]) { const r = await post(lab, action); assert.equal(r.status, 200, `${action.type}: ${r.error}`); }
       assert.equal((await post('ufficio@esempio.it', { type: 'ts.issue', entries: [{ ref: x.passedRef, number: '95', date: x.today }], source: 'mano' })).status, 200, 'l’amministrazione registra il numero');
+      assert.equal((await post('ufficio@esempio.it', { type: 'order.swapLot', orderId: x.ids.swap, fromLotId: x.l1, toLotId: x.l2, quantity: 4, reason: 'Pila davanti (prova)' })).status, 200, 'l’amministrazione registra il lotto preso diverso');
     } finally { globalThis.fetch = original; await t.close(); }
   });
 }

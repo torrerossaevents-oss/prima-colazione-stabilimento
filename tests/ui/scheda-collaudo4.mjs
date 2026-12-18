@@ -14,6 +14,7 @@ import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 const { chromium } = createRequire(import.meta.url)('playwright');
+import { injectOldAltLot, injectOldPrepare, trialManualUnload } from './foglio-codice.mjs';
 
 const base = process.argv[2] || 'http://localhost:5173';
 const out = process.argv[3] || 'ui-smoke-output';
@@ -25,7 +26,7 @@ const dmy = d => d.split('-').reverse().join('/');
 const KEY = 'prima-colazione-prova-v1';
 const WRONG = 'Il numero di prima non è di questo ordine (era sbagliato o è di un’altra uscita)';
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ args: ['--lang=it-IT'] }); // date dei campi nativi in italiano (15/12/2026)
 const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'it-IT' });
 const page = await context.newPage();
 const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
@@ -72,12 +73,16 @@ try {
   await page.waitForTimeout(1500);
   await page.getByRole('button', { name: 'Modalità prova' }).click(); await page.getByText('Prova della linea').first().waitFor();
   await page.waitForTimeout(500);
+  await trialManualUnload(page); // regole del numero prima della partenza: scarico automatico spento
   await nav('Ordini');
 
   // 1. Vicolo cieco: 00215 × 3 spuntata, cambio di 1 senza la casella sul resto.
   const c = await newOrder('8800008', [['00215', 3]]);
-  await c.getByRole('button', { name: 'Segna pronto' }).click();
-  await page.getByRole('dialog').last().getByRole('button', { name: 'Quantità come da foglio, ma il magazziniere ha preso un altro lotto' }).click();
+  // Pronto «di prima» con la riga spuntata «ha preso un altro lotto» (correzione giro 1: la conferma non lo offre più).
+  await injectOldAltLot(page, st => st.orders.find(o => o.customerRef?.number === '8800008'));
+  await page.getByRole('navigation').waitFor(); await nav('Ordini');
+  await cardOf('8800008').locator('.oc-missing summary').click();
+  await cardOf('8800008').locator('.oc-missing-fix', { hasText: 'Manca il lotto preso davvero' }).first().click();
   await swapDialog().waitFor();
   const from = await swapDialog().locator('select[name="fromLotId"]').inputValue();
   const fromCode = (await trialState()).lots.find(l => l.id === from).code;
@@ -119,14 +124,15 @@ try {
 
   // 2. Conferma il numero dopo un cambio del pronto: articolo giusto e casella che ricompare vuota.
   const a = await newOrder('8800005', [['00215', 3]]);
-  await a.getByRole('button', { name: 'Segna pronto' }).click();
-  await page.getByRole('dialog').last().getByRole('button', { name: /Tutto come da foglio/ }).click();
+  // Pronto «di prima» (senza conferma del carico): solo lì si registra ancora «Lotto preso diverso» (F5b).
+  await injectOldPrepare(page, st => st.orders.find(o => o.customerRef?.number === '8800005'));
+  await nav('Ordini');
   await a.getByRole('button', { name: 'Apri la scheda TeamSystem' }).click(); await tsDialog().waitFor();
   const save = tsDialog().locator('.ts-draft').filter({ hasText: 'Vs. ordine 8800005' }).locator('.ts-save');
   await save.getByLabel('Numero di TeamSystem').fill('9403');
   await save.getByRole('button', { name: 'Salva il numero' }).click();
   await save.getByRole('button', { name: 'Sì, salva il numero' }).click();
-  await page.waitForFunction(k => JSON.parse(localStorage.getItem(k)).orders.some(o => o.customerRef?.number === '8800005' && o.ts?.number === '9403'), KEY);
+  await page.waitForFunction(k => JSON.parse(localStorage.getItem(k)).orders.some(o => o.customerRef?.number === '8800005' && (o.ts?.number === '9403' || o.documents?.some(d => d.doc?.number === '9403'))), KEY);
   await tsDialog().getByRole('button', { name: 'Chiudi la finestra TeamSystem' }).click(); await tsDialog().waitFor({ state: 'detached' });
   await a.locator('summary', { hasText: 'Altro' }).click();
   await a.getByRole('button', { name: /^Lotto preso diverso/ }).first().click(); await swapDialog().waitFor();

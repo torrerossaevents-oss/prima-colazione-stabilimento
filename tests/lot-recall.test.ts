@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applyAction, initialState, type Action, type Order, type State } from '../lib/domain.ts';
 import { partition } from '../lib/archive.ts';
-import { balanceLine, fullTraceText, movesFromAudit, normalizeLotQuery, recallCsv, recallCsvName, recallLimitsText, recallLot, recallNoContactText, recallPages, recallSearchLine, RECALL_HEAD_MM, RECALL_PAGE_MM, RECALL_SIGN_MM, RECALL_TRUNCATED_TEXT, type RecallResult } from '../lib/lot-recall.ts';
+import { balanceLine, fullTraceText, lotFormatNote, movesFromAudit, normalizeLotQuery, recallCsv, recallCsvName, recallLimitsText, recallLot, recallNoContactText, recallPages, recallSearchLine, RECALL_HEAD_MM, RECALL_PAGE_MM, RECALL_SIGN_MM, RECALL_TRUNCATED_TEXT, type RecallResult } from '../lib/lot-recall.ts';
 
 let seq = 0;
 const today = '2026-12-11';
@@ -198,4 +198,12 @@ test('giro 1, punto 14: sulla stampa del richiamo «Senza recapito: N clienti»'
   // Cinque clienti senza recapito: sempre una riga sola.
   const many = { items: [{ ...r.items[0], received: Array.from({ length: 5 }, (_, i) => ({ ...r.items[0].received[0], customer: `Cliente PROVA ${i}`, phone: undefined, email: undefined })) }] };
   assert.equal(recallNoContactText(many), 'Senza recapito: 5 clienti, elenco nel CSV. Cerca telefono o email prima di chiamare.');
+});
+
+test('collaudo C+D (F10): avviso sul lotto che non è una data AAMMGG; la ricerca non si rifiuta', () => {
+  for (const ok of ['261204', '240229', '', '991231']) assert.equal(lotFormatNote(ok), '', ok);
+  const note = '«2612» non è un lotto della produzione: quelli sono una data di 6 cifre AAMMGG, per esempio 261204. Si cerca lo stesso fra i lotti scritti così (materie prime, imballi).';
+  assert.equal(lotFormatNote('2612'), note);
+  for (const bad of ['abc!', '261332', '250229', '2612045', 'MP-778']) assert.match(lotFormatNote(bad), /non è un lotto della produzione/, bad);
+  assert.equal(lotFormatNote(normalizeLotQuery('L 261204')), '', 'con la L davanti va bene');
 });

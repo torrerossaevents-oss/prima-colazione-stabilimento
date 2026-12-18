@@ -18,6 +18,12 @@
  *   PREPARARE» in fondo (posti riga interi, mai diviso fra due pagine), «PARTE SOLO QUESTO» in testa e «Codice foglio».
  * - uscita 2 di un ordine «Parte subito» con da produrre: «PARTE SOLO QUESTO» e «RESIDUO» su due righe della testa
  *   (una riga in meno per pagina nelle due copie).
+ * - COPIA CELLA da confermare a penna (flusso di Teo del 14/12/2026): righe R1… con OK, «SE DIVERSO, SCRIVI» lotto preso
+ *   (6 caselle) e cartoni, pedana; in fondo pedane «intera / resto / mista», pedane e colli in tutto, note e firma, una
+ *   volta sola sull'ultima pagina; «R1 di N» nella copia dell'ufficio; nessun «€» e nessun «altro camion».
+ * - prezzi (pezzo G3, criterio 3 del giudice del listino): un ordine di un cliente sul listino 5, con i prezzi congelati;
+ *   nel foglio (cella e ufficio) e nel cartello nessun «€», nessuna parola «prezzo» e nessuno dei prezzi; nella scheda
+ *   dell'ordine, a video per l'amministrazione, l'importo indicativo c'è.
  * Uso: npm run dev (altro terminale, database locale nuovo), poi: node tests/ui/foglio-stampa.mjs http://localhost:5173 [cartella]
  * Non fa parte di `npm test`. Gli esempi in docs/esempi/ vengono da qui (carattere del sito). Esce con errore se
  * qualcosa non sta nella pagina.
@@ -27,10 +33,11 @@ import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { partiConDocumento } from './partenza-prova.mjs';
 const { chromium } = createRequire(import.meta.url)('playwright');
+import { withSheet } from './foglio-codice.mjs';
 const base = process.argv[2] || 'http://localhost:5173'; const out = process.argv[3] || 'foglio-stampa-output'; mkdirSync(out, { recursive: true });
 const api = async () => (await (await fetch(base + '/api/workspace')).json());
 // Con il server di sviluppo appena avviato una richiesta può arrivare due volte: un 409 si riprova con la versione nuova.
-const post = async action => {
+const post = async action => { action = await withSheet(base, action);
   for (let attempt = 0; ; attempt++) {
     const { version } = await api();
     const res = await fetch(base + '/api/workspace', { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ action, expectedVersion: version, requestId: 'campione-' + crypto.randomUUID() }) });
@@ -111,7 +118,17 @@ s = await api();
   const o = (await api()).state.orders.find(x => x.customer === 'Cliente uscita 2 da produrre PROVA');
   await post({ type: 'order.prepare', orderId: o.id, lines: o.lines.map((l, i) => ({ lotId: l.lotId, quantity: i < 7 ? 1 : 0, ...(i < 7 ? {} : { reason: 'mancano' }) })) });
   await partiConDocumento({ post, state: async () => (await api()).state, orderId: o.id, number: '777', date: day(0), vehicleId: (await api()).state.vehicles[0].id }); }
+// Pezzo G3: ordine con i prezzi del listino (cliente in anagrafica sul listino 5): il foglio non deve avere né «€» né
+// prezzi (3,217 / 4,05 / 12,5 / 0,987), nella copia della cella, in quella dell'ufficio e nel cartello.
 s = await api();
+await post({ type: 'catalog.prices', updatedAt: day(0), rows: [[0, 3.217], [1, 4.05], [2, 12.5], [5, 0.987]].map(([i, price]) => ({ productId: pid(i), lists: { '5': price }, vatRate: 10, tsUnit: 'CRT' })) });
+await post({ type: 'customer.add', customer: { code: '9401', name: 'Bar Listino PROVA', delivery: 'ritira', priceList: 5 } });
+s = await api();
+await post({ type: 'order.create', order: { customerId: s.state.customers.find(c => c.code === '9401').id, delivery: 'ritira', date: day(1), lines: [0, 1, 2, 5].map(i => ({ lotId: lotsOf(i)[2].id, quantity: 2 })) } });
+s = await api();
+const PRICED = 'Bar Listino PROVA';
+const PRICE_TEXTS = ['3,217', '3.217', '4,05', '12,5', '0,987', '0,99', '6,43', '6,434'];
+assert.equal(Object.keys(s.state.orders.find(o => o.customer === PRICED).prices ?? {}).length, 4, 'l’ordine del foglio ha i prezzi (la prova parte da qui)');
 console.log('ordini', s.state.orders.map(o => `${o.customer}: ${o.lines.length}`).join(' | '));
 
 // Caratteri della prova: il primo è quello del sito (esempi), gli altri solo per il controllo.
@@ -122,8 +139,8 @@ const setFont = (pg, family) => pg.evaluate(f => {
   el.textContent = f ? `.pick-print, .pick-print * { font-family: ${f} !important; }` : '';
 }, family);
 
-const browser = await chromium.launch();
-let page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+const browser = await chromium.launch({ args: ['--lang=it-IT'] }); // date dei campi nativi in italiano (15/12/2026)
+let page = await browser.newPage({ locale: 'it-IT', timezoneId: 'Europe/Rome', viewport: { width: 1280, height: 900 } });
 await page.goto(base + '/#orders'); await page.getByText(`Cliente ${BIG} righe PROVA`).first().waitFor();
 await page.evaluate(() => { window.print = () => {}; });
 const card = (pg, name) => pg.locator('article.oc', { hasText: name });
@@ -144,9 +161,13 @@ async function measure(pg, label, slackMm, family = '') {
       // Troppo largo: ammesso solo con «…» visibile e il testo intero ripetuto nella riga.
       const row = el.closest('.pick-row'); const shown = getComputedStyle(el).textOverflow === 'ellipsis' && row && row.textContent.split(el.textContent).length > 2;
       if (!shown) bad.push(`«${el.textContent}» esce dalla colonna senza testo intero: ${el.scrollWidth} > ${el.clientWidth}`); });
-    // COPIA CELLA semplice: ogni riga nella sua altezza; codice, lotto e cartoni nella colonna, oppure «…» con il testo
+    // COPIA CELLA: ogni riga nella sua altezza; codice, lotto e cartoni nella colonna, oppure «…» con il testo
     // intero sulla riga piccola sotto.
     document.querySelectorAll('.pick-print .cell-row').forEach((el, i) => { if (el.scrollHeight > el.clientHeight) bad.push(`cella, riga ${i}: ${el.scrollHeight} > ${el.clientHeight}`); });
+    // Fondo della copia della cella (pedane, totali, firma) e righe delle pedane: dentro la loro altezza.
+    document.querySelectorAll('.pick-print .cell-foot, .pick-print .cf-pallet').forEach((el, i) => { if (el.scrollHeight > el.clientHeight) bad.push(`cella, fondo ${i}: ${el.scrollHeight} > ${el.clientHeight}`); });
+    // Le colonne da scrivere a penna non escono dalla riga: caselle del lotto, cartoni e pedana dentro la pagina.
+    document.querySelectorAll('.pick-print .cell-row:not(.cell-th)').forEach((el, i) => { if (el.scrollWidth > el.clientWidth) bad.push(`cella, riga ${i}: larga ${el.scrollWidth} > ${el.clientWidth}`); });
     document.querySelectorAll('.pick-print .cell-big').forEach(el => { if (el.scrollWidth <= el.clientWidth) return;
       const small = el.parentElement.querySelector('.cell-small');
       if (!(getComputedStyle(el).textOverflow === 'ellipsis' && small && small.textContent === el.textContent && small.scrollWidth <= small.clientWidth)) bad.push(`cella: «${el.textContent}» esce dalla colonna senza testo intero sotto`); });
@@ -173,6 +194,12 @@ async function closePrint(pg) {
   await pg.locator('.pick-print').waitFor({ state: 'detached' });
 }
 const A4 = { width: 794, height: 1123 };
+/** Righe per pagina della COPIA CELLA, ordine per ordine (stessi dati di prova di sopra). */
+const CELL_PAGES = {
+  [`Cliente ${BIG} righe PROVA`]: [13, 13, 4], 'Cliente 8 righe PROVA': [8], 'Cliente 1 righe PROVA': [1], 'Cliente 2 righe PROVA': [2],
+  'Cliente 3 righe PROVA': [3], 'Cliente 5 righe PROVA': [5], 'Cliente 6 righe PROVA': [6], 'Cliente 14 righe PROVA': [13, 1],
+  'Cliente 16 righe PROVA': [13, 3], [PRICED]: [4], 'Cliente da produrre PROVA': [10, 1], 'Cliente uscita 2 da produrre PROVA': [6, 0], 'Cliente residuo PROVA': [12, 4],
+};
 async function sheet(font, name, size, shots, extra = []) {
   await openPrint(page, name, 'Foglio di preparazione', '.pick-print .pick-page', A4);
   await measure(page, `${font.label}, ordine di ${size} righe`, font.slackMm, font.family);
@@ -182,10 +209,24 @@ async function sheet(font, name, size, shots, extra = []) {
   // Consegna o ritiro (PR 51); l'ordine di 1 riga è senza data; T10 con due titoli nella copia dell'ufficio.
   const expect = { [BIG]: ['CONSEGNIAMO NOI', 'Via dell’Esempio 10', 'titolo non certo: '], 2: ['RITIRA IL CLIENTE'], 1: ['Senza data'], 13: ['DA PRODURRE – NON PREPARARE', 'PARTE SOLO QUESTO: il resto è da produrre', 'T13 · Treccia da produrre PROVA: 12 CRT', 'T14/PROVA', 'Codice foglio '] }[size] ?? [];
   for (const t of expect) if (!text.includes(t)) failures.push(`ordine di ${size} righe: manca «${t}»`);
-  // COPIA CELLA semplice: 14 righe per pagina, «pag.» solo con più pagine, niente controllo finale né frasi lunghe.
-  if (cellPages !== Math.ceil(size / 14)) failures.push(`ordine di ${size} righe: ${cellPages} pagine nella copia della cella`);
-  for (const t of ['COPIA CELLA', 'Giorno previsto:', 'Prendi i lotti scritti qui. Se manca qualcosa, avvisa l’ufficio.', 'Totale: ', 'Note:', ...(cellPages > 1 ? [`pag. 1 di ${cellPages}`] : [])]) if (!cell.includes(t)) failures.push(`ordine di ${size} righe, cella: manca «${t}»`);
-  for (const t of ['Controllo finale', 'SCADE PRIMA', 'PRESO', 'CONTROLLO', 'SE DIVERSO', 'lotto più vecchio', 'CERCA IL LOTTO', ...(cellPages > 1 ? [] : ['pag. '])]) if (cell.includes(t)) failures.push(`ordine di ${size} righe, cella: c'è ancora «${t}»`);
+  // COPIA CELLA da confermare a penna (flusso di Teo del 14/12/2026): righe R1… con OK, «SE DIVERSO, SCRIVI» lotto preso
+  // e cartoni, pedana; in fondo, solo sull'ultima pagina, pedane «intera / resto / mista», totali, note e firma.
+  // «pag.» solo con più pagine; niente controllo finale della copia dell'ufficio; nessun prezzo, nessun «altro camion».
+  // Righe per pagina con un valore preciso (cellRowsPerPage in lib/pick-list.ts): 13 sulle pagine piene, 8 sull'ultima
+  // con 2 righe di pedane, una riga in meno per ogni riga in più della testa; il riquadro «da produrre» non si divide e
+  // può prendere una pagina sua (0 righe). Uguali con ogni carattere: le altezze sono in mm.
+  const perPage = await page.locator('.pick-print .cell-page').evaluateAll(ps => ps.map(p => p.querySelectorAll('.cell-row:not(.cell-th)').length));
+  const want = CELL_PAGES[name];
+  if (!want) failures.push(`${name}: manca il valore atteso delle pagine della cella`);
+  else if (JSON.stringify(perPage) !== JSON.stringify(want)) failures.push(`${name}: righe per pagina nella copia della cella ${JSON.stringify(perPage)}, attese ${JSON.stringify(want)}`);
+  const cellRows = await page.locator('.pick-print .cell-page .cell-row:not(.cell-th)').count();
+  for (const t of ['COPIA CELLA', 'USCITA ', 'Giorno previsto:', 'Prendi i lotti scritti. Lotto e cartoni giusti: spunta OK.', 'SE DIVERSO, SCRIVI', 'LOTTO PRESO', 'PEDANA', 'R1', `R${cellRows}`, 'Totale: ', 'PEDANE: spunta intera / resto / mista', 'Proposta: ', 'Pedane in tutto', 'Colli in tutto', 'Note:', 'Firma del magazziniere', ...(cellPages > 1 ? [`pag. 1 di ${cellPages}`] : [])]) if (!cell.includes(t)) failures.push(`ordine di ${size} righe, cella: manca «${t}»`);
+  if (cell.split('Firma del magazziniere').length !== 2) failures.push(`ordine di ${size} righe, cella: la firma non è una sola, in fondo`);
+  for (const t of ['Controllo finale', 'SCADE PRIMA', 'CONTROLLO', 'lotto più vecchio', 'CERCA IL LOTTO', ...(cellPages > 1 ? [] : ['pag. '])]) if (cell.includes(t)) failures.push(`ordine di ${size} righe, cella: c'è ancora «${t}»`);
+  // Nessun prezzo e nessuna casella «altro camion» (un solo camion, fascicolo 14/12) in tutte e due le copie.
+  if (text.includes('€') || /prezz/i.test(text) || /altro camion/i.test(text)) failures.push(`ordine di ${size} righe: prezzo o «altro camion» sul foglio`);
+  for (const t of PRICE_TEXTS) if (name === PRICED && text.includes(t)) failures.push(`${name}: prezzo «${t}» sul foglio`);
+  if (!new RegExp(`R1\\s+di ${cellRows}\\b`).test(text)) failures.push(`ordine di ${size} righe, ufficio: manca «R1 di ${cellRows}»`);
   for (const t of extra) if (!cell.includes(t)) failures.push(`${name}, cella: manca «${t}»`);
   if (size === BIG) for (const t of ['CONSEGNIAMO NOI – Via dell’Esempio 10', 'Cella 1 PROVA', 'Cella 3 PROVA', '6 KG', '6 PZ']) if (!cell.includes(t)) failures.push(`ordine di ${size} righe, cella: manca «${t}»`);
   if (shots) {
@@ -198,7 +239,7 @@ async function sheet(font, name, size, shots, extra = []) {
 
 // Pagina con l'orologio fra 3 giorni per i lotti scaduti: orologio vero al caricamento (niente differenze con la pagina
 // del server), poi avanti di 3 giorni e un minuto di attesa.
-const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+const ctx = await browser.newContext({ locale: 'it-IT', timezoneId: 'Europe/Rome', viewport: { width: 1280, height: 900 } });
 const later = await ctx.newPage();
 await later.clock.install();
 await later.goto(base + '/#orders'); await later.getByText('Cliente scaduto PROVA').first().waitFor();
@@ -212,6 +253,15 @@ for (const [f, font] of FONTS.entries()) {
   await sheet(font, `Cliente ${BIG} righe PROVA`, BIG, samples && (labels => [[0, 'foglio-cella-30-righe-pag1-PROVA.png'], [cellLast(labels), 'foglio-cella-30-righe-ultima-PROVA.png'], [cellLast(labels) + 1, 'foglio-ufficio-pag1-PROVA.png'], [labels.length - 1, 'foglio-ufficio-ultima-PROVA.png']]));
   await sheet(font, 'Cliente 8 righe PROVA', 8, samples && (() => [[0, 'foglio-cella-8-righe-PROVA.png']]));
   for (const size of [1, 2, 3, 5, 6, 14, 16]) await sheet(font, `Cliente ${size} righe PROVA`, size);
+  // G3: ordine con i prezzi; sulla pagina (amministrazione) l'importo c'è, sul foglio e sul cartello no.
+  if (samples) {
+    const shown = await card(page, PRICED).innerText();
+    if (!/Importo indicativo/.test(shown) || !shown.includes('€')) failures.push(`${PRICED}: la scheda dell’ordine non mostra l’importo indicativo all’amministrazione`);
+  }
+  await sheet(font, PRICED, 4, samples && (() => [[0, 'foglio-cella-con-prezzi-PROVA.png']]));
+  await openPrint(page, PRICED, 'Stampa cartello ordine', '.pick-print .pick-sign', { width: 1123, height: 794 });
+  { const sign = await page.locator('.pick-print').innerText(); if (sign.includes('€') || /prezz/i.test(sign) || PRICE_TEXTS.some(t => sign.includes(t))) failures.push(`${PRICED}: prezzo sul cartello`); }
+  await closePrint(page);
   await sheet(font, 'Cliente da produrre PROVA', 13, samples && (labels => [[0, 'foglio-cella-da-produrre-PROVA.png'], [labels.length - 1, 'foglio-ufficio-da-produrre-ultima-PROVA.png']]), ['DA PRODURRE – NON PREPARARE', 'PARTE SOLO QUESTO: il resto è da produrre', 'Codice foglio ']);
   await sheet(font, 'Cliente uscita 2 da produrre PROVA', 6, samples && (labels => [[0, 'foglio-cella-uscita-2-da-produrre-PROVA.png'], [labels.findIndex(x => x.startsWith('COPIA UFFICIO')), 'foglio-ufficio-uscita-2-da-produrre-PROVA.png']]), ['USCITA 2', 'PARTE SOLO QUESTO: il resto è da produrre', 'RESIDUO – già partiti 7 CRT (uscita 1 del ', 'DA PRODURRE – NON PREPARARE']);
   await sheet(font, 'Cliente residuo PROVA', 16, samples && (() => [[0, 'foglio-cella-uscita-2-PROVA.png']]), ['USCITA 2', 'RESIDUO – già partiti 32 CRT (uscita 1 del ']);

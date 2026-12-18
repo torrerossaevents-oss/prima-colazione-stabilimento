@@ -12,6 +12,7 @@ const { chromium } = createRequire(import.meta.url)('playwright');
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { partiConDocumento } from './partenza-prova.mjs';
+import { withSheet } from './foglio-codice.mjs';
 
 const base = process.argv[2] || 'http://127.0.0.1:5173';
 const out = process.argv[3] || 'ui-richiamo-output';
@@ -23,6 +24,7 @@ let version = (await api()).version;
 assert.equal(version, 0, 'serve un archivio di prova vuoto');
 let seq = 0;
 async function post(action) {
+  action = await withSheet(base, action);
   const res = await fetch(base + '/api/workspace', { method: 'POST', headers: { origin: new URL(base).origin, 'content-type': 'application/json' }, body: JSON.stringify({ action, expectedVersion: version, requestId: `ui-richiamo-${Date.now()}-${++seq}` }) });
   const body = await res.json(); assert.equal(res.status, 200, body.error); version = body.version; return body.state;
 }
@@ -52,8 +54,8 @@ s = await post({ type: 'lot.scrap', lotId: l1.id, quantity: 12, fromBlocked: fal
 const seeded = version;
 log(`dati PROVA inseriti (versione ${seeded})`);
 
-const browser = await chromium.launch();
-const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+const browser = await chromium.launch({ args: ['--lang=it-IT'] }); // date dei campi nativi in italiano (15/12/2026)
+const page = await browser.newPage({ locale: 'it-IT', timezoneId: 'Europe/Rome', viewport: { width: 1440, height: 900 } });
 const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
 const requests = []; page.on('request', r => requests.push({ method: r.method(), url: r.url() }));
 const dialog = () => page.getByRole('dialog', { name: 'Richiamo di un lotto' });
@@ -152,7 +154,8 @@ log('Esc chiude la finestra');
 await page.setViewportSize({ width: 390, height: 844 });
 await openRecall();
 await dialog().getByRole('textbox', { name: 'Lotto', exact: true }).fill('261204');
-await dialog().getByRole('combobox', { name: 'Articolo' }).selectOption(p1.id);
+await dialog().getByRole('combobox', { name: 'Articolo' }).fill(p1.code); // campo che si scrive (15/12/2026)
+await dialog().getByRole('combobox', { name: 'Articolo' }).press('Enter');
 await dialog().getByRole('button', { name: 'Cerca' }).click();
 await dialog().getByText('RICHIAMO DEL LOTTO L 261204').waitFor();
 await page.screenshot({ path: `${out}/richiamo-390.png` });

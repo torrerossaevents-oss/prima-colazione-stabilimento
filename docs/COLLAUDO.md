@@ -25,7 +25,7 @@ L'inizializzazione locale con `npm run setup` è stata verificata con compilazio
 | Associazione fattura della partenza | Nessuna variazione di giacenza |
 | Ordine oltre il disponibile (passo 2, Teo 02/12/2026) | Salvato: il disponibile prenotato, il resto «da produrre» senza lotto e non prenotato; scelta «Parte subito» / «Aspetta tutto» obbligatoria |
 | Lavorazione chiusa con un ordine in attesa | Cartoni assegnati da soli all'ordine (data consigliata più vicina prima), nello stesso evento; mai a un ordine pronto |
-| Blocco o scarto di merce prenotata | Torna «da produrre» nell'ordine (data più lontana prima); con un ordine pronto: rifiuto con «registra prima la partenza oppure Annulla pronto» |
+| Blocco o scarto di merce prenotata | Torna «da produrre» nell'ordine (data più lontana prima); con un ordine pronto: rifiuto con «registra prima la partenza oppure Annulla pronto»; per il **blocco** (lotto non conforme) dal 15/12/2026 il rifiuto dice «non farlo partire. Apri l’ordine, «Annulla pronto», poi blocca il lotto» (`tests/orders-da-produrre.test.ts`, «variante 2»). Dal 15/12/2026 (decisione di Teo) nella finestra del blocco compaiono gli ordini pronti con il lotto e il pulsante «Annulla pronto e blocca»: toglie il pronto a quegli ordini (stesso storico di «Annulla pronto») e blocca, tutto o niente; con un documento già emesso in TeamSystem niente pulsante e il messaggio dice di correggere prima in TeamSystem (`tests/block-ready.test.ts`, casi 1-13 e prova a caso). Il pulsante compare solo se la quantità scritta supera quella che il blocco normale accetta senza toccare gli ordini pronti; fino a lì il blocco normale basta e il server rifiuta «Annulla pronto e blocca» («Non serve annullare il pronto»). Dopo, il messaggio a video dice quali ordini hanno preso subito altri lotti, da ristampare sul foglio del magazzino (`tests/block-ready.test.ts`, casi 14-16). |
 | Spostamento di merce prenotata fra aree | La prenotazione va con la merce, allo stesso ordine; nessun altro ordine la prende; con un ordine pronto: rifiuto |
 | Prenotazione di lotto scaduto o bloccato | Rifiuto |
 | Trasferimento fra aree | Totale stabilimento invariato |
@@ -65,7 +65,7 @@ Prove a mano prima dell'uso vero, con dati «PROVA» (automatiche: `tests/loads-
 - Doppione del numero di documento bloccato, anche se l'ordine con quel numero è archiviato.
 - ATP scaduto: il mezzo lo dice nella testa e in «Da controllare prima del carico».
 - EPAL una volta per documento.
-- Lotto preso diverso prima e dopo la partenza.
+- Lotto preso diverso prima e dopo la partenza. Con il foglio confermato (codice del foglio o differenze dalle righe; le pedane da sole no, `tests/revisione-reparto-g2.test.ts`) il lotto si cambia con «Correggi la conferma»; dopo la partenza cambiano anche le pedane (versione «proposta in automatico») e nasce la voce «Lotto partito diverso…» per TeamSystem (`tests/pallets-follow-lot.test.ts`).
 - Richiamo di un lotto con l'archivio in meno di 5 minuti, dalla scheda «Richiamo di un lotto» di «Carichi».
 - Stampa in bianco e nero con il righello sulla stampante dell'ufficio.
 - Chiusura dal ponte con i dati nuovi, oltre i limiti e oltre la soglia della valvola (200).

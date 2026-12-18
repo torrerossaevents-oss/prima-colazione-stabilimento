@@ -5,7 +5,7 @@
  * Niente temperature, nessun numero di documento nel piano: lo stato del documento viene da lib/ts-flow.ts.
  * Calcolo puro: today da fuori, nessuna lettura del server, nessuno stato modificato.
  */
-import { atpStatus, atpExpiryDay, activeOrder, openOrderLines, orderChoicePending, orderSheetCode, orderToProduceText, orderToProduceTotal, orderWaitsProduction, productionLotDay, sheetCodeOf, type AtpStatus, type Order, type State, type Vehicle } from './domain.ts';
+import { atpStatus, atpExpiryDay, activeOrder, openOrderLines, orderChoicePending, orderSheetCode, orderToProduceText, orderToProduceTotal, orderWaitsProduction, productionLotDay, sheetCodeOf, vehicleProposal, type AtpStatus, type Order, type State, type Vehicle } from './domain.ts';
 import { groupPalletPlan, itemsOfOrder } from './pallet-config.ts';
 import { palletPlan, palletRule, type PalletItem, type PalletPlan } from './pallet-plan.ts';
 import { departedDocs, lastStopOf } from './shipments.ts';
@@ -46,14 +46,31 @@ export type DayLoads = { day: string; vehicles: VehicleLoad[]; unassigned: Stop[
 export function orderLoadDay(o: Pick<Order, 'plan' | 'date'>): string | undefined { return o.plan?.day ?? o.date; }
 
 /**
- * Mezzo di una consegna nostra: quello del piano di carico, se è attivo; altrimenti, se c'è un solo mezzo attivo, quello
- * (Teo, 14/12/2026: «solo 1 camion abbiamo»: il mezzo si propone da solo). Chi ritira non ha un nostro mezzo.
+ * Mezzo di una consegna nostra: quello del piano di carico, se è attivo (scelto a mano: l'ATP lo controllano le mancanze e
+ * la partenza); altrimenti il mezzo proposto dalla stessa regola della conferma del carico, vehicleProposal: l'unico mezzo
+ * attivo con l'ATP valido al giorno `day` (Teo, 14/12/2026: «solo 1 camion abbiamo»; decisione del capo-squadra 1). Un mezzo
+ * con l'ATP scaduto o senza scadenza non si propone mai (collaudo dell'unione, difetto 2; prova tests/mezzo-unica-regola.test.ts).
+ * Chi ritira non ha un nostro mezzo.
  */
-export function orderVehicle(state: Pick<State, 'vehicles'>, o: Pick<Order, 'delivery' | 'plan'>): Vehicle | undefined {
+export function orderVehicle(state: Pick<State, 'vehicles'>, o: Pick<Order, 'delivery' | 'plan'>, day?: string): Vehicle | undefined {
   if (o.delivery === 'ritira') return undefined;
   const active = (state.vehicles ?? []).filter(v => v.active);
   const planned = o.plan?.vehicleId ? active.find(v => v.id === o.plan!.vehicleId) : undefined;
-  return planned ?? (active.length === 1 ? active[0] : undefined);
+  if (planned) return planned;
+  const proposed = vehicleProposal(state, { delivery: 'noi' }, day).vehicleId;
+  return proposed ? active.find(v => v.id === proposed) : undefined;
+}
+
+/**
+ * Mezzo da leggere per bozza e mancanze: quello delle pedane confermate dal magazziniere (ultima versione della conferma
+ * del carico), altrimenti orderVehicle. Una sola funzione per bolla.ts e ts-mancanze.ts, così dicono lo stesso mezzo
+ * (revisione del reparto del 17/12/2026; prova tests/bolla-mezzo-confermato.test.ts). Cambia solo da dove si legge il
+ * mezzo, non quando si chiede.
+ */
+export function orderLoadVehicle(state: Pick<State, 'vehicles'>, o: Pick<Order, 'delivery' | 'plan' | 'prepared'>, day?: string): Vehicle | undefined {
+  if (o.delivery === 'ritira') return undefined;
+  const confirmed = o.prepared?.loads?.at(-1)?.vehicleId;
+  return (confirmed ? (state.vehicles ?? []).find(v => v.id === confirmed) : undefined) ?? orderVehicle(state, o, day);
 }
 
 /** Fermata: cliente (anagrafica o nome scritto) e indirizzo, oppure «ritira». */

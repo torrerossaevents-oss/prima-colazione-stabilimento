@@ -13,10 +13,11 @@ export type TsSezione = 'testata' | 'dati-aggiuntivi' | 'riferimenti' | 'righe' 
 /**
  * Da dove viene il valore:
  * - 'copia': lo dà il gestionale, si copia in TeamSystem;
- * - 'controlla': TeamSystem lo riempie da solo dal codice cliente; il gestionale mostra il suo valore per confronto;
+ * - 'controlla': TeamSystem lo riempie da solo (dal codice cliente; il prezzo dal suo listino); il gestionale mostra il suo
+ *   valore per confronto e non lo fa copiare;
  * - 'fisso': TeamSystem lo mette già; la scheda mostra il valore che deve avere (Sez. 0, Num. 0, Dep. 0, C.t. 1), preso
  *   da questa tabella e mai dal gestionale;
- * - 'teamsystem': lo propone TeamSystem; il gestionale non ha mai un valore (pagamento, listino, prezzo, IVA…);
+ * - 'teamsystem': lo propone TeamSystem; il gestionale non ha mai un valore (pagamento, listino, IVA…);
  * - 'lascia': non serve toccarlo; si elenca in breve, senza valore.
  */
 export type TsFonte = 'copia' | 'controlla' | 'fisso' | 'teamsystem' | 'lascia';
@@ -43,6 +44,12 @@ export type TsCampo = {
 export const TS_PROPONE = 'Lo propone TeamSystem dal codice cliente: controlla';
 const PROPONE = TS_PROPONE;
 const LASCIA = 'Non serve toccarlo';
+/**
+ * Prezzo della riga (PR H, G4): la scheda mostra il prezzo atteso del gestionale accanto a quello che propone TeamSystem.
+ * Senza prezzi (laboratorio, cliente scritto a mano, articolo senza prezzo) resta l'aiuto di prima.
+ */
+export const TS_PREZZO_AIUTO = 'Quello scritto è il listino del gestionale, sconti del cliente esclusi; controlla che TeamSystem proponga lo stesso';
+export const TS_PREZZO_AIUTO_SENZA = 'Lo propone TeamSystem dal listino: controlla';
 /** Campi che in TeamSystem sono codici con la lente (Porto, Spedizione, Aspetto beni): la scheda dà la parola. */
 const CODICE = 'In TeamSystem è un codice: con la lente scegli quello di questa parola';
 
@@ -103,13 +110,14 @@ export const TS_SCHEDA: readonly TsCampo[] = [
   { sezione: 'riferimenti', campo: 'Das cumulativo', parola: LASCIA, voce: 'dasCumulativo', fonte: 'lascia', posto: 'foto' },
   { sezione: 'riferimenti', campo: 'Nr. das', parola: LASCIA, voce: 'nrDas', fonte: 'lascia', posto: 'foto' },
 
-  // Righe (da confermare): una riga per lotto. Prezzo e IVA li propone TeamSystem dal listino.
+  // Righe (da confermare): una riga per lotto. IVA la propone TeamSystem dall'articolo. Prezzo (PR H, G4): TeamSystem lo
+  // propone dal suo listino; la scheda mostra il prezzo atteso del listino del gestionale, da confrontare (non si copia).
   { sezione: 'righe', campo: 'Codice articolo', parola: 'Codice dell’articolo', voce: 'codiceArticolo', fonte: 'copia', posto: 'ipotesi' },
   { sezione: 'righe', campo: 'Descrizione', parola: 'Nome dell’articolo', voce: 'descrizione', fonte: 'copia', posto: 'ipotesi' },
   { sezione: 'righe', campo: 'Quantità', parola: 'Quantità', voce: 'quantita', fonte: 'copia', posto: 'ipotesi' },
   { sezione: 'righe', campo: 'Lotto', parola: 'Lotto', voce: 'lotto', fonte: 'copia', posto: 'ipotesi' },
   { sezione: 'righe', campo: 'TMC', parola: 'Da consumarsi entro', voce: 'tmc', fonte: 'copia', posto: 'ipotesi' },
-  { sezione: 'righe', campo: 'Prezzo', parola: 'Prezzo', voce: 'prezzo', fonte: 'teamsystem', posto: 'ipotesi', aiuto: 'Lo propone TeamSystem dal listino: controlla' },
+  { sezione: 'righe', campo: 'Prezzo', parola: 'Prezzo', voce: 'prezzo', fonte: 'controlla', posto: 'ipotesi', aiuto: TS_PREZZO_AIUTO },
   { sezione: 'righe', campo: 'IVA', parola: 'Aliquota IVA', voce: 'iva', fonte: 'teamsystem', posto: 'ipotesi', aiuto: 'La propone TeamSystem dall’articolo: controlla' },
 
   // Piede (da confermare in FATTRA): prima i «Dati accompagnamento merce» con le parole della guida ufficiale di TeamSystem

@@ -18,6 +18,7 @@ import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)('playwright');
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
+import { withSheet } from './foglio-codice.mjs';
 
 const base = process.argv[2] || 'http://127.0.0.1:5173';
 const out = process.argv[3] || 'ui-stampe-output';
@@ -29,6 +30,7 @@ let version = (await api()).version;
 assert.equal(version, 0, 'serve un archivio di prova vuoto');
 let seq = 0;
 async function post(action) {
+  action = await withSheet(base, action);
   const res = await fetch(base + '/api/workspace', { method: 'POST', headers: { origin: new URL(base).origin, 'content-type': 'application/json' }, body: JSON.stringify({ action, expectedVersion: version, requestId: `ui-stampe-${Date.now()}-${++seq}` }) });
   const body = await res.json(); assert.equal(res.status, 200, body.error); version = body.version; return body.state;
 }
@@ -71,8 +73,8 @@ s = await post({ type: 'ts.issue', entries: [{ ref: s.orders.find(o => o.id === 
 const seeded = version;
 log(`dati PROVA inseriti (versione ${seeded}, giorno ${today})`);
 
-const browser = await chromium.launch();
-const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+const browser = await chromium.launch({ args: ['--lang=it-IT'] }); // date dei campi nativi in italiano (15/12/2026)
+const page = await browser.newPage({ locale: 'it-IT', timezoneId: 'Europe/Rome', viewport: { width: 1440, height: 900 } });
 const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
 const requests = []; page.on('request', r => requests.push({ method: r.method(), url: r.url(), body: r.postData() ?? '' }));
 await page.goto(base + '/#orders'); await page.getByText('Archivio connesso').first().waitFor();
