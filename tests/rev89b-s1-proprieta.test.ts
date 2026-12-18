@@ -137,3 +137,95 @@ test('A1/D1/M4 a proprietà: seme 20261218, 300 sequenze da applyAction', () => 
   // La prova deve passare davvero dai rami nuovi.
   assert.ok(ambigue > 10 && recuperate > 10 && stornate > 5, `ambigue ${ambigue}, recuperate ${recuperate}, stornate ${stornate}`);
 });
+
+/**
+ * Correzione dopo il collaudo s1: sequenze con fino a 16 pedane (oltre il limite di 12 delle combinazioni) e con una
+ * seconda uscita dello stesso ordine. Seme fisso 20261219, 300 sequenze. Dopo ogni partenza: proprietà 1 per ogni uscita
+ * (pedane partite con l'uscita e ≤ documento e) e 2; alla fine, letta in cella ogni pedana davvero rimasta, proprietà 3 e,
+ * senza taglio, tutte le pedane davvero partite risultano partite (proprietà 4, il numero dell'uscita può essere l'altra
+ * quando due uscite hanno pedane uguali).
+ */
+test('A1 a proprietà, uscite in più volte e oltre 12 pedane: seme 20261219, 300 sequenze', () => {
+  const rnd = seeded(20261219); const int = (a: number, b: number) => a + Math.floor(rnd() * (b - a + 1));
+  let oltre12 = 0, doppie = 0, dubbi = 0;
+  for (let k = 0; k < 300; k++) {
+    seq = 0;
+    let s = initialState();
+    s = act(s, { type: 'product.add', product: { code: 'X-PROVA', name: 'Cornetto PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
+    s = act(s, { type: 'customer.add', customer: { code: 'R1', name: 'Rossi PROVA', addresses: [{ address: 'Via PROVA 1, Verona' }] } });
+    s = act(s, { type: 'vehicle.add', vehicle: { name: 'Furgone PROVA 1', plate: 'PROVA01', slots: 18, atpClass: 'FRC', atpExpiry: '2099-12' } });
+    const n = int(1, 16); if (n > 12) oltre12++;
+    const pallets: CellPallet[] = [];
+    for (let i = 0; i < n; i++) {
+      const r: [string, number][] = rnd() < 0.2 ? [['L1', SIZES[int(0, 6)]], ['L2', SIZES[int(0, 6)]]] : [[rnd() < 0.7 ? 'L1' : 'L2', SIZES[int(0, 6)]]];
+      pallets.push({ c: P(10 + i), s: 'k', r, d: DAY, t: NOW, l: `LA${10 + i}` });
+    }
+    const sum = (id: string) => pallets.reduce((t, p) => t + p.r.filter(([x]) => x === id).reduce((a, [, c]) => a + c, 0), 0);
+    const ids: Record<string, string> = {};
+    for (const [name, code] of [['L1', '261201'], ['L2', '261202']]) {
+      const q = sum(name);
+      if (!q) continue;
+      s = act(s, { type: 'lot.receive', lot: { productId: s.products[0].id, code, expiry: '2027-12-01', area: 'Cella PROVA', quantity: q } });
+      ids[name] = s.lots.at(-1)!.id;
+    }
+    for (const p of pallets) p.r = p.r.map(([id, c]) => [ids[id], c]);
+    const c = s.customers![0] as { id: string; addresses: { id: string }[] };
+    s = act(s, { type: 'order.create', order: { customerId: c.id, delivery: 'noi', deliveryAddressId: c.addresses[0].id, lines: Object.values(ids).map(lotId => ({ lotId, quantity: s.lots.find(l => l.id === lotId)!.quantity })) } });
+    const o = s.orders.at(-1)!;
+    s = act(s, { type: 'order.prepare', orderId: o.id });
+    s = act(s, { type: 'pallet.config', on: true });
+    s = { ...s, pallets: pallets.map(p => ({ ...p, o: o.id })) };
+    const docs: Map<string, number>[] = []; let cutAny = false;
+    const ship = (truth: CellPallet[], at: string, cut: boolean): boolean => {
+      const sent = new Map<string, number>();
+      for (const p of truth) for (const [id, n2] of p.r) sent.set(id, (sent.get(id) ?? 0) + n2);
+      if (cut) { const id = [...sent.keys()][0]; const max = s.lots.find(l => l.id === id)!.quantity; sent.set(id, Math.min(max, Math.max(1, sent.get(id)! + int(-10, 10)))); }
+      // Il documento non supera il residuo dell'ordine (dopo un taglio in meno all'uscita 1 il resto è un taglio anche qui).
+      for (const [id, n2] of sent) { const max = s.lots.find(l => l.id === id)!.quantity; if (n2 > max) { sent.set(id, max); cut = true; } }
+      for (const [id, n2] of sent) if (n2 <= 0) sent.delete(id);
+      docs.push(sent); if (cut) cutAny = true;
+      s = act(s, { type: 'order.dispatch', orderId: o.id, documentRef: `DDT PROVA ${k}-${docs.length}`, quantities: [...sent].map(([lotId, quantity]) => ({ lotId, quantity })), load: { pallets: truth.length, epalOut: 0, vehicleId: s.vehicles![0].id }, note: 'PROVA' }, at);
+      if ((s.pallets ?? []).some(p => p.q !== undefined)) dubbi++;
+      const where = `sequenza ${k}, dopo l'uscita ${docs.length}`;
+      assert.equal(checkPalletShape(s), undefined, where);
+      // Proprietà 1 per ogni uscita. Con un taglio i documenti non corrispondono alle pedane e una divisione per uscita può
+      // non esistere (sequenza 160: 186 cartoni partiti in tutto, ma nessuna somma di pedane fa i 45 dell'uscita 2):
+      // allora vale sulla somma delle uscite.
+      const groups = cutAny ? [docs.map((_, i) => i + 1)] : docs.map((_, i) => [i + 1]);
+      for (const es of groups) {
+        const gone = new Map<string, number>(); const doc = new Map<string, number>();
+        for (const p of s.pallets ?? []) if (p.s === 'x' && p.e !== undefined && es.includes(p.e)) for (const [id, n2] of p.r) gone.set(id, (gone.get(id) ?? 0) + n2);
+        for (const e of es) for (const [id, n2] of docs[e - 1]) doc.set(id, (doc.get(id) ?? 0) + n2);
+        for (const [id, n2] of gone) assert.ok(n2 <= (doc.get(id) ?? 0), `${where}: uscite ${es.join('+')} con ${n2} cartoni sulle pedane, documenti ${doc.get(id) ?? 0}`);
+      }
+      const issues = palletIssues(s, DAY); const open = openByLot(s);
+      for (const lot of s.lots) {
+        const on = (s.pallets ?? []).filter(p => p.s === 'c' || p.s === 'n' || p.s === 'k').reduce((t, p) => t + p.r.filter(([id]) => id === lot.id).reduce((a, [, n2]) => a + n2, 0), 0) - (open.get(lot.id) ?? 0);
+        if (on !== lot.quantity) assert.ok(issues.some(i => i.kind === 'conto' || i.kind === 'fermo'), `${where}: lotto ${lot.code} ${lot.quantity}, pedane ${on}, nessun avviso`);
+      }
+      return cut;
+    };
+    const truth1 = pallets.filter(() => rnd() < 0.5); if (!truth1.length) truth1.push(pallets[0]);
+    const cut1 = ship(truth1, LATER, rnd() < 0.2);
+    let rest = pallets.filter(p => !truth1.includes(p));
+    let cut2 = false;
+    if (rest.length && rnd() < 0.6) {
+      doppie++;
+      const truth2 = rest.filter(() => rnd() < 0.6); if (!truth2.length) truth2.push(rest[0]);
+      s = act(s, { type: 'order.prepare', orderId: o.id }, AFTER);
+      cut2 = ship(truth2, AFTER, rnd() < 0.2);
+      rest = rest.filter(p => !truth2.includes(p));
+    }
+    const later = '2026-12-15T11:00:00.000Z';
+    // Come dice il rimedio di «quali sono partite?»: si leggono le pedane rimaste finché nessuna risulta partita o da
+    // confermare (una pedana in uscita letta prima può diventare «da confermare» dopo il recupero di un'altra: seq. 226).
+    for (let round = 0; round < 3; round++) for (const p of rest) {
+      const now = (s.pallets ?? []).find(x => x.c === p.c)!;
+      if (now.s === 'c' || (round > 0 && now.s !== 'x' && now.q === undefined)) continue;
+      s = read(s, [p.c, `LB${p.c.slice(-2)}`], later).s;
+    }
+    for (const p of rest) { const x = s.pallets!.find(y => y.c === p.c)!; assert.ok(x.s !== 'x' && x.q === undefined, `sequenza ${k}: ${p.c} rimasta in cella risulta ${x.s}${x.q ? ' da confermare' : ''}`); }
+    if (!cut1 && !cut2) for (const p of pallets.filter(x => !rest.includes(x))) assert.equal(s.pallets!.find(y => y.c === p.c)!.s, 'x', `sequenza ${k}: ${p.c} partita davvero non risulta partita`);
+  }
+  assert.ok(oltre12 > 40 && doppie > 100 && dubbi > 30, `oltre 12 ${oltre12}, doppie ${doppie}, dubbi ${dubbi}`);
+});

@@ -112,7 +112,10 @@ export function nextStep(state: State, reads: PalletRead[], ctx: ReadCtx): Step 
       const warn = PEDANE.goneHere(p.c, p.why === undefined ? p.e : undefined);
       return { card: { ...palletCard(p), warn }, bip: 2, dopo: CELLA.readWhere, reads: [{ ...last, code: p.c }], read: withRead(last, scan, 2, { why: warn }), ...keep };
     }
-    if (source) {
+    // Gesto aperto su una pedana partita o «da confermare» (aperto solo per leggere il posto): un'altra pedana letta
+    // chiude quel gesto e si legge da sola (collaudo s1, R6: prima il rifiuto nominava la pedana letta prima).
+    const recovering = source && (source.pallet.s === 'x' || (source.pallet.s === 'k' && source.pallet.q !== undefined));
+    if (source && !recovering) {
       // Pedana → pedana = Sposta cartoni (P5; nel carico guidato P6).
       const step = order ? plan.load(state, order, source.code, scan.code) : plan.move(state, source.code, scan.code);
       return mergePlanned(step, last, scan, reads, order);

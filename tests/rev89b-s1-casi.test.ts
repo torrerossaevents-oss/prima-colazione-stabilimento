@@ -349,3 +349,79 @@ test('Basso Annulla: il giorno della pedana resta quello del server, mai quello 
   assert.deepEqual(get(g.s, 3).r, [[g.L1, 54]]);
   assert.equal(get(g.s, 3).d, DAY);
 });
+
+// ---------- Correzione dopo il collaudo s1 (righe nuove della tabella A1: 24, 25, 26; basso R6) ----------
+const goneOn = (s: State, o: string, e: number, lot: string) => (s.pallets ?? []).filter(p => p.s === 'x' && p.o === o && p.e === e).reduce((a, p) => a + (p.r.find(([x]) => x === lot)?.[1] ?? 0), 0);
+const liveOf = (s: State, lot: string) => (s.pallets ?? []).filter(p => p.s === 'c' || p.s === 'n' || p.s === 'k').reduce((a, p) => a + (p.r.find(([x]) => x === lot)?.[1] ?? 0), 0);
+const openOf = (s: State, lot: string) => (s.palletCfg?.open ?? []).reduce((a, x) => a + (x.r.find(([id]) => id === lot)?.[1] ?? 0), 0);
+
+test('A1-24: oltre 12 pedane (13 da 10), uscita 50 → nessuna partita, tutte q=1, open 50 (dubbio)', () => {
+  const g = giornata(); const ks: [number, [string, number][]][] = []; for (let i = 3; i < 16; i++) ks.push([i, [[g.L1, 10]]]);
+  const o = ordine(g, [[g.L1, 130]], ks);
+  dispatch(g, o.id, [[g.L1, 50]]);
+  assert.equal(goneOn(g.s, o.id, 1, g.L1), 0);
+  for (let i = 3; i < 16; i++) { assert.equal(get(g.s, i).s, 'k'); assert.equal(get(g.s, i).q, 1); }
+  assert.deepEqual(g.s.palletCfg!.open, [{ o: o.id, e: 1, r: [[g.L1, 50]] }]);
+  assert.equal(issues(g).filter(i => /quali sono partite/.test(i.text)).length, 1);
+  assert.deepEqual(recount(g), []); shape(g);
+});
+
+test('A1-24b: oltre 12 pedane diverse (13 da 10 a 22), uscita 54 → nessuna oltre il documento, open 54', () => {
+  const g = giornata(); const ks: [number, [string, number][]][] = []; for (let i = 3; i < 16; i++) ks.push([i, [[g.L1, 7 + i]]]);
+  const o = ordine(g, [[g.L1, ks.reduce((a, [, r]) => a + r[0][1], 0)]], ks);
+  dispatch(g, o.id, [[g.L1, 54]]);
+  assert.equal(goneOn(g.s, o.id, 1, g.L1), 0);
+  // Le pedane che da sole superano 54 non possono essere partite: nessuna lo è qui (la più grande è 22).
+  for (let i = 3; i < 16; i++) assert.equal(get(g.s, i).q, 1);
+  assert.equal(openOf(g.s, g.L1), 54);
+  assert.equal(liveOf(g.s, g.L1) - openOf(g.s, g.L1), g.s.lots.find(l => l.id === g.L1)!.quantity);
+  assert.deepEqual(recount(g), []); shape(g);
+});
+
+test('A1-25: come 6, poi seconda uscita del resto (54) → tutte x, ogni uscita entro il suo documento, conto giusto', () => {
+  const { g, o } = caso6();
+  g.s = act(g.s, { type: 'order.prepare', orderId: o.id }, AFTER);
+  dispatch(g, o.id, [[g.L1, 54]], AFTER);
+  for (const n of [3, 4, 5]) { assert.equal(get(g.s, n).s, 'x', `…000${n}`); assert.equal(get(g.s, n).q, undefined); }
+  assert.ok(goneOn(g.s, o.id, 1, g.L1) <= 54); assert.ok(goneOn(g.s, o.id, 2, g.L1) <= 54);
+  assert.equal(goneOn(g.s, o.id, 1, g.L1) + goneOn(g.s, o.id, 2, g.L1), 108);
+  assert.equal(g.s.palletCfg!.open, undefined);
+  assert.equal(g.s.lots.find(l => l.id === g.L1)!.quantity, 0);
+  assert.equal(issues(g).filter(i => /conta la pedana|quali sono partite|non partita/.test(i.text)).length, 0);
+  shape(g);
+});
+
+test('A1-26: come 6, poi seconda uscita da 30 → 0003 x e1, 0004 x e2, 0005 k «non partita» (una sola combinazione da 84)', () => {
+  const { g, o } = caso6();
+  g.s = act(g.s, { type: 'order.prepare', orderId: o.id }, AFTER);
+  dispatch(g, o.id, [[g.L1, 30]], AFTER);
+  assert.equal(get(g.s, 3).s, 'x'); assert.equal(get(g.s, 3).e, 1);
+  assert.equal(get(g.s, 4).s, 'x'); assert.equal(get(g.s, 4).e, 2);
+  assert.equal(get(g.s, 5).s, 'k'); assert.equal(get(g.s, 5).q, undefined);
+  assert.equal(g.s.palletCfg!.open, undefined);
+  assert.equal(liveOf(g.s, g.L1), g.s.lots.find(l => l.id === g.L1)!.quantity);
+  assert.deepEqual(recount(g), []); shape(g);
+});
+
+test('Basso R6: candidata letta e poi un’altra candidata → la seconda ha la sua scheda «Da confermare», niente rifiuto sulla prima', () => {
+  const { g } = caso6();
+  const st = cella(g, [P(3), P(4)]);
+  assert.equal(st[1].bip, 2); assert.equal(st[1].card.code, P(4)); assert.match(st[1].card.warn ?? '', /Da confermare/);
+  assert.doesNotMatch(st[1].card.title, /0003/);
+  // Poi il posto: torna in cella la 0004 (caso 8).
+  cella(g, [P(4), 'LA07']);
+  assert.equal(get(g.s, 4).s, 'c'); assert.equal(get(g.s, 3).s, 'x');
+});
+
+test('D1-16: «Annulla l’ultima» con prev senza st → st resta quello del server', () => {
+  const g = giornata();
+  g.s = { ...g.s, pallets: [...g.s.pallets!, { c: P(3), s: 'c', r: [[g.L1, 54]], l: 'LA01', d: DAY, st: 1 } as CellPallet] };
+  // Metti al posto (una sola pedana), poi «Annulla l’ultima» con la pedana di prima mandata senza st.
+  const prev = structuredClone(g.s.pallets!.filter(p => p.c === P(3)));
+  g.s = act(g.s, { type: 'pallet.place', code: P(3), l: 'LA02' }, AFTER);
+  const cur = structuredClone(g.s.pallets!.filter(p => p.c === P(3)));
+  const fake = prev.map(p => { const { st: _st, ...rest } = p; return rest; });
+  g.s = act(g.s, { type: 'pallet.undo', at: AFTER, prev: fake, cur }, AFTER);
+  assert.equal(get(g.s, 3).l, 'LA01');
+  assert.equal(get(g.s, 3).st, 1);
+});

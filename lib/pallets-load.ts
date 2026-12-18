@@ -535,9 +535,11 @@ function settle(state: State, orderId: string, day: string, S: Map<string, numbe
     const E = combos(K, T);
     const same = E && E.length > 0 && E.every(x => rowsKey(x) === rowsKey(E[0]));
     if (exitN !== undefined && !same) {
-      const sets = E && E.length ? E : [K];
-      const certain = K.filter(p => sets.every(x => x.includes(p)));
-      const cand = K.filter(p => !certain.includes(p) && sets.some(x => x.includes(p)));
+      // Oltre 12 pedane (E undefined) è tutto dubbio: nessuna è certa; candidate quelle che da sole stanno nei cartoni
+      // partiti (collaudo s1, A1-24: prima partivano tutte).
+      const certain = E && E.length ? K.filter(p => E.every(x => x.includes(p))) : [];
+      const cand = E && E.length ? K.filter(p => !certain.includes(p) && E.some(x => x.includes(p)))
+        : K.filter(p => p.r.every(([id, k]) => k <= (T.get(id) ?? 0)));
       for (const p of certain) take(p);
       const open = new Map<string, number>();
       for (const [id, t] of T) { const c = certain.reduce((a, p) => a + (p.r.find(([x]) => x === id)?.[1] ?? 0), 0); open.set(id, t - c); left.set(id, (left.get(id) ?? 0) - (t - c)); }
@@ -545,7 +547,7 @@ function settle(state: State, orderId: string, day: string, S: Map<string, numbe
       setOpen(state, orderId, exitN, open);
       stayed = [];
       paperRule(state, orderId, left, orig, go);
-      for (const p of K) if (p.s === 'k' && p.q !== exitN) notes.push(PEDANE.notLeftWith(p.c, `l’uscita ${exitN}`));
+      for (const p of K) if (p.s === 'k' && p.q !== exitN) { delete p.q; notes.push(PEDANE.notLeftWith(p.c, `l’uscita ${exitN}`)); }
       return n;
     }
     const pickOne = E && E.length ? [...E].sort((a, b) => codesKey(a).localeCompare(codesKey(b)))[0] : [];
@@ -570,7 +572,8 @@ function settle(state: State, orderId: string, day: string, S: Map<string, numbe
     left.set(lotId, rest);
   }
   paperRule(state, orderId, left, orig, go);
-  for (const p of K) if (p.s === 'k') { if (exitN !== undefined && p.q === exitN) delete p.q; }
+  // Le pedane rimaste in uscita non sono più «da confermare» (anche quelle di un'uscita di prima contata insieme).
+  for (const p of K) if (p.s === 'k') delete p.q;
   if (exitN !== undefined) setOpen(state, orderId, exitN, new Map());
   for (const p of stayed) if (p.s === 'k') notes.push(PEDANE.notLeftWith(p.c, what));
   return n;
@@ -614,9 +617,61 @@ export function palletsDispatched(state: State, orderId: string, day: string, se
   const left = new Map<string, number>();
   for (const q of sent) if (q.quantity > 0) left.set(q.lotId, (left.get(q.lotId) ?? 0) + q.quantity);
   for (const [lotId, units] of left) left.set(lotId, lotUnitsToCartons(state, lotId, units, 'up'));
+  // Uscite in più volte (collaudo s1, A1-25/26): i cartoni di un'uscita di prima ancora «da confermare» si contano insieme
+  // a quelli di questa, sulle stesse pedane in uscita; poi ogni pedana partita va all'uscita a cui torna (splitExits).
+  const prev = exitN === undefined ? [] : (state.palletCfg?.open ?? []).filter(x => x.o === orderId && x.e !== exitN).sort((a, b) => a.e - b.e);
+  for (const x of prev) for (const [id, k] of x.r) left.set(id, (left.get(id) ?? 0) + k);
   const n = settle(state, orderId, day, left, mine, exitN, notes);
+  if (prev.length && exitN !== undefined) splitExits(state, mine, prev, exitN);
   tidyOpen(state);
   return n;
+}
+
+/** Oltre 12 pedane: la prima combinazione esatta per codice (ricerca con un tetto di passi), altrimenti undefined. */
+function exactSubset(pool: CellPallet[], T: Map<string, number>): CellPallet[] | undefined {
+  const list = [...pool].sort((a, b) => a.c.localeCompare(b.c));
+  const left = new Map(T); const pick: CellPallet[] = []; let steps = 0;
+  const done = () => [...left.values()].every(v => v === 0);
+  const walk = (i: number): boolean => {
+    if (done()) return true;
+    if (i >= list.length || ++steps > 200000) return false;
+    const p = list[i];
+    if (p.r.every(([id, k]) => k <= (left.get(id) ?? 0))) {
+      for (const [id, k] of p.r) left.set(id, (left.get(id) ?? 0) - k); pick.push(p);
+      if (walk(i + 1)) return true;
+      for (const [id, k] of p.r) left.set(id, (left.get(id) ?? 0) + k); pick.pop();
+    }
+    return walk(i + 1);
+  };
+  return walk(0) ? pick : undefined;
+}
+/** Una alla volta per codice, finché stanno. */
+function greedySubset(pool: CellPallet[], T: Map<string, number>): CellPallet[] {
+  const pick: CellPallet[] = []; const left = new Map(T);
+  for (const p of [...pool].sort((a, b) => a.c.localeCompare(b.c))) {
+    if (p.r.every(([id, k]) => k <= (left.get(id) ?? 0))) { pick.push(p); for (const [id, k] of p.r) left.set(id, (left.get(id) ?? 0) - k); }
+  }
+  return pick;
+}
+
+/**
+ * Dopo una partenza che ha contato insieme i cartoni «da confermare» di uscite di prima (prev) e quelli dell'uscita n:
+ * fra le pedane partite ora con n, quelle che fanno i cartoni di un'uscita di prima passano a quell'uscita (prima la
+ * combinazione esatta con i codici più bassi; oltre 12 pedane, la prima esatta per codice o, se non c'è, una alla
+ * volta per codice finché stanno). Così ogni
+ * uscita resta entro il suo documento (proprietà 1). Le pedane ancora «da confermare» restano dell'uscita n.
+ */
+function splitExits(state: State, K: CellPallet[], prev: { e: number; r: [string, number][] }[], exitN: number) {
+  let pool = K.filter(p => p.s === 'x' && p.e === exitN && p.why === undefined);
+  for (const x of prev) {
+    const T = new Map(x.r);
+    const E = combos(pool, T);
+    let pick: CellPallet[];
+    if (E && E.length) pick = [...E].sort((a, b) => codesKey(a).localeCompare(codesKey(b)))[0];
+    else pick = exactSubset(pool, T) ?? greedySubset(pool, T);
+    for (const p of pick) p.e = x.e;
+    pool = pool.filter(p => !pick.includes(p));
+  }
 }
 
 /**
