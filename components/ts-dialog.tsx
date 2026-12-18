@@ -8,7 +8,10 @@
  *   Il file BOLSEQ per IMPASCII resta spento finché il Test in TeamSystem non va bene, e sempre in prova; un solo ts.send
  *   per gruppo di documenti, e il file si scarica solo dopo che il passaggio è registrato. Prezzo (PR H, G4): solo per
  *   l'amministrazione, nella colonna Prezzo il prezzo atteso del gestionale (draftPrices) e, per le parti riportate,
- *   l'avviso interno fuori da ogni «Copia»; nel file il prezzo va solo con l'interruttore «Prezzo a TeamSystem» acceso;
+ *   l'avviso interno fuori da ogni «Copia»; nel file il prezzo va solo con l'interruttore «Prezzo a TeamSystem» acceso.
+ *   File ORDSEQ (F12): solo per l'amministrazione e solo con «File degli ordini per TeamSystem» acceso (spento = nessun
+ *   pulsante e nessun file; in prova nessun file); dentro solo i documenti con tutti gli ordini confermati dal magazzino;
+ *   prima ts.send con via 'ordseq', poi il file;
  * - «In TeamSystem»: i documenti passati senza numero, con il numero scritto a mano (ts.issue), «Rivedi i dati» (la
  *   stessa scheda) o «Annulla il passaggio»;
  * - «Fine giornata»: i cinque elenchi del controllo di fine giornata;
@@ -22,6 +25,7 @@ import { DOC_KIND_NAMES, docReference, docReplaces, docReuseText, docUsedOnlyInI
 import { bollaDrafts, type BollaDraft } from '../lib/bolla';
 import { defaultKind, eveningCheck, EVENING_LISTS, farNumberText, tsState } from '../lib/ts-flow';
 import { BOLSEQ_FORMATO, bolseqBytes, bolseqFile } from '../lib/teamsystem-bolseq';
+import { ORDSEQ_FORMATO, ORDSEQ_IMPASCII_PROMEMORIA, ORDSEQ_LAST_KEY, ordseqAvvisiScheda, ordseqBytes, ordseqDocumenti, ordseqSegnaposto } from '../lib/teamsystem-ordseq';
 import { BOLSEQ_LAST_KEY, bolseqAgainQuestion, bolseqLastText, carryPriceNotes, copiaTutto, ddtCsv, draftPrices, exportFileName, TS_IMPASCII_PROMEMORIA, type PrezzoParte } from '../lib/teamsystem-export';
 import { tsMancanze, type Dove, type Mancanza } from '../lib/ts-mancanze';
 import { CopyButton, MancanzeList, SchedaView } from './ts-scheda-view';
@@ -208,7 +212,7 @@ function SaveNumber({ state, draft, kind, proposed, today, numbers, lock, resend
   </form>;
 }
 
-function DraftCard({ state, draft, prezzi, chosen, onChoose, kind, proposed, onKind, refusals, notes, fileOn, mancanze, isAdmin, trial, today, numbers, lock, resend, error, onAction, onFix, canFix, onSaved, onFailed, carryNotes = [] }: { carryNotes?: string[]; state: State; prezzi?: PrezzoParte[][]; draft: BollaDraft; numbers: Numbers; proposed: DocKind; chosen: boolean; fileOn: boolean; onChoose: (v: boolean) => void; kind: DocKind; onKind: (k: DocKind) => void; refusals: string[]; notes: string[]; mancanze: Mancanza[]; isAdmin: boolean; trial: boolean; today: string; lock: boolean; resend: boolean; error: string; onAction: Props['onAction']; onFix?: (dove: Dove) => void; canFix?: (dove: Dove) => boolean; onSaved: (s: SavedNumber) => void; onFailed: (failed: boolean) => void }) {
+function DraftCard({ state, draft, prezzi, chosen, onChoose, kind, proposed, onKind, refusals, notes, fileOn, mancanze, isAdmin, trial, today, numbers, lock, resend, error, onAction, onFix, canFix, onSaved, onFailed, carryNotes = [], ordseqNotes = [] }: { carryNotes?: string[]; ordseqNotes?: string[]; state: State; prezzi?: PrezzoParte[][]; draft: BollaDraft; numbers: Numbers; proposed: DocKind; chosen: boolean; fileOn: boolean; onChoose: (v: boolean) => void; kind: DocKind; onKind: (k: DocKind) => void; refusals: string[]; notes: string[]; mancanze: Mancanza[]; isAdmin: boolean; trial: boolean; today: string; lock: boolean; resend: boolean; error: string; onAction: Props['onAction']; onFix?: (dove: Dove) => void; canFix?: (dove: Dove) => boolean; onSaved: (s: SavedNumber) => void; onFailed: (failed: boolean) => void }) {
   const warnings = warningsNotInMancanze(draft, mancanze, fileOn ? [...refusals, ...notes] : []);
   const titleId = `ts-draft-${draft.id.replace(/[^A-Za-z0-9-]/g, '')}`;
   return <article className="ts-draft" aria-labelledby={titleId}>
@@ -222,6 +226,8 @@ function DraftCard({ state, draft, prezzi, chosen, onChoose, kind, proposed, onK
     {/* Gli avvisi sul file servono solo con il file acceso: chi copia a mano non li legge (direttore artistico, 14/12). */}
     {fileOn && refusals.length > 0 && <div className="notice amber ts-refusal"><CircleAlert size={19} aria-hidden="true"/><div><p>Non va nel file per TeamSystem:</p>{refusals.map(w => <p key={w}>{w}</p>)}</div></div>}
     {fileOn && notes.length > 0 && <div className="notice amber"><CircleAlert size={19} aria-hidden="true"/><div><p>Nel file per TeamSystem:</p>{notes.map(w => <p key={w}>{w}</p>)}</div></div>}
+    {/* Revisione del reparto (17/12): gli avvisi ORDSEQ si vedono prima di scaricare, come quelli del BOLSEQ (vuoti se spento). */}
+    {ordseqNotes.length > 0 && <div className="notice amber ts-ordseq-notes"><CircleAlert size={19} aria-hidden="true"/><div><p>Nel file degli ordini (ORDSEQ):</p>{ordseqNotes.map(w => <p key={w}>{w}</p>)}</div></div>}
     {/* Riporti (PR F, F16): nota solo interna, fuori da ogni «Copia»: sul documento va solo quello che parte oggi. */}
     {isAdmin && carryNotes.length > 0 && <div className="ts-carry" role="note"><p className="ts-carry-title">Solo per te, non va nel documento</p><ul>{carryNotes.map(t => <li key={t}>{t}</li>)}</ul></div>}
     <SchedaView draft={draft} idPrefix={titleId} prezzi={prezzi} mancanze={mancanze} onFix={onFix} canFix={canFix}/>
@@ -321,18 +327,23 @@ export function TsDialog({ state, today, trial, isAdmin, request, busy, disabled
   const [fileFailed, setFileFailed] = useState('');
   // Collaudo giro 1: l'ultimo file scaricato da questo browser; prima di un secondo file la pagina chiede conferma.
   const [lastFile, setLastFile] = useState<string | null>(() => { try { return localStorage.getItem(BOLSEQ_LAST_KEY); } catch { return null; } });
-  const withKind = (d: BollaDraft): BollaDraft => { const k = kinds[d.id] ?? d.kind; return k === d.kind ? d : { ...d, kind: k, kindName: DOC_KIND_NAMES[k] }; };
-  const shown = drafts.map(withKind);
-  const picked = shown.filter(d => chosen[d.id] ?? true);
+  const shown = useMemo(() => drafts.map(d => { const k = kinds[d.id] ?? d.kind; return k === d.kind ? d : { ...d, kind: k, kindName: DOC_KIND_NAMES[k] }; }), [drafts, kinds]);
+  const picked = useMemo(() => shown.filter(d => chosen[d.id] ?? true), [shown, chosen]);
   // Prezzo atteso per bozza: solo l'amministrazione (il laboratorio non riceve i prezzi dal server e non li vede neanche in prova).
   const prezziOf = useMemo(() => isAdmin ? new Map(drafts.map(d => [d.id, draftPrices(state, d)])) : new Map<string, PrezzoParte[][]>(), [state, drafts, isAdmin]);
   // Interruttore «Prezzo a TeamSystem» (carichi.tsPriceEnabled), spento fino al Test con Teo: spento, il file è quello di prima.
   const priceOn = isAdmin && state.carichi?.tsPriceEnabled === true;
-  const settings = { codiciClienti: state.carichi?.tsCustomerCode === true, ...(state.carichi?.footNotes ? { nota: state.carichi.footNotes } : {}), ...(priceOn ? { prezzi: Object.fromEntries(prezziOf) } : {}) };
-  const check = bolseqFile(shown, settings);
+  const settings = useMemo(() => ({ codiciClienti: state.carichi?.tsCustomerCode === true, ...(state.carichi?.footNotes ? { nota: state.carichi.footNotes } : {}), ...(priceOn ? { prezzi: Object.fromEntries(prezziOf) } : {}) }), [state.carichi, priceOn, prezziOf]);
+  const check = useMemo(() => bolseqFile(shown, settings), [shown, settings]);
   const fileOn = state.carichi?.bolseqEnabled === true;
   const inFile = picked.filter(d => check.inclusi.includes(d.id));
   const fileBlock = trial ? TS_FILE_TRIAL_TEXT : !fileOn ? TS_FILE_OFF_TEXT : !inFile.length ? 'Nessuna bozza scelta può andare nel file: usa «Copia».' : '';
+  // File ORDSEQ (F12): il pulsante c'è solo per l'amministrazione con l'interruttore acceso; il prezzo con le stesse regole del BOLSEQ.
+  const ordseqOn = isAdmin && state.carichi?.ordseqEnabled === true;
+  const ordseq = useMemo(() => ordseqOn ? ordseqDocumenti(state, picked, today, { trial, prezzi: isAdmin }) : null, [ordseqOn, state, picked, today, trial, isAdmin]);
+  const ordseqIn = ordseq ? picked.filter(d => ordseq.inclusi.includes(d.id)) : [];
+  const ordseqBlock = !ordseq ? '' : ordseq.blocco || (!ordseqIn.length ? 'Nessun documento scelto può andare nel file degli ordini: servono il carico confermato dal magazzino e i dati del cliente. Usa «Copia».' : '');
+  const [lastOrdseq, setLastOrdseq] = useState<string | null>(() => { try { return localStorage.getItem(ORDSEQ_LAST_KEY); } catch { return null; } });
   const eveningCount = EVENING_LISTS.reduce((t, l) => t + evening[l.key].length, 0);
   // Mancanze per scheda; la conferma dei codici di TeamSystem riguarda tutti i clienti e si dice una volta sola, in alto.
   const mancanzeOf = (ids: string[]) => tsMancanze(state, ids, today).filter(m => m.dove.kind !== 'impostazioni');
@@ -371,6 +382,23 @@ export function TsDialog({ state, today, trial, isAdmin, request, busy, disabled
       catch { setFileFailed(TS_FILE_NOT_SAVED_TEXT); }
     } finally { sending.current = false; }
   }
+  /** Come sendFile: prima ts.send con via 'ordseq' (il server controlla interruttore e conferma), poi il file. */
+  async function sendOrdseq() {
+    if (!ordseq || ordseqBlock || lock || sending.current) return;
+    if (lastOrdseq && bolseqLastText(lastOrdseq) && !confirm(bolseqAgainQuestion(lastOrdseq, ORDSEQ_FORMATO.nomeFile))) return;
+    sending.current = true; setFileFailed('');
+    try {
+      const bytes = ordseqBytes(ordseq.testo);
+      const ok = await onAction({ type: 'ts.send', groups: ordseqIn.map(d => ({ orderIds: d.orderIds, kind: d.kind })), via: 'ordseq' }, `File degli ordini per TeamSystem scaricato: ${ordseqIn.length} ${ordseqIn.length === 1 ? 'documento passato' : 'documenti passati'}`, { keepOpen: true });
+      if (!ok) { setFileFailed(TS_FILE_NOT_SENT_TEXT); return; }
+      try {
+        downloadBytes(ORDSEQ_FORMATO.nomeFile, bytes, 'text/plain');
+        const at = new Date().toISOString(); setLastOrdseq(at);
+        try { localStorage.setItem(ORDSEQ_LAST_KEY, at); } catch { /* segno solo in memoria */ }
+      }
+      catch { setFileFailed(TS_FILE_NOT_SAVED_TEXT); }
+    } finally { sending.current = false; }
+  }
   async function sendManual() {
     if (!picked.length || lock || sending.current) return;
     sending.current = true; setFileFailed(''); setSaveFailed('');
@@ -392,7 +420,7 @@ export function TsDialog({ state, today, trial, isAdmin, request, busy, disabled
             <p className="ts-lead">{isAdmin
               ? 'Apri in TeamSystem la procedura del documento e copia i campi nell’ordine della scheda. Quando TeamSystem ha emesso il documento, salva qui il numero.'
               : 'I dati da copiare in TeamSystem, nell’ordine della maschera. Il numero lo salva l’amministrazione quando il documento è emesso.'}</p>
-            {shown.map(d => <DraftCard key={d.id} state={state} prezzi={prezziOf.get(d.id)} carryNotes={carryPriceNotes(d, prezziOf.get(d.id) ?? [])} draft={d} chosen={chosen[d.id] ?? true} onChoose={v => setChosen(c => ({ ...c, [d.id]: v }))} kind={d.kind} proposed={defaultKind(state, d)} onKind={k => setKinds(m => ({ ...m, [d.id]: k }))} refusals={check.rifiuti[d.id] ?? []} notes={check.avvisi[d.id] ?? []} fileOn={fileOn} mancanze={mancanzeOf(d.orderIds)} isAdmin={isAdmin} trial={trial} today={today} numbers={state} lock={lock} resend={resendOf(d)} error={saveFailed === d.id ? inlineError : ''} onAction={onAction} onFix={onFix} canFix={canFix} onSaved={v => { setSaved(v); setSaveFailed(''); }} onFailed={f => { setSaveFailed(f ? d.id : ''); if (!f) setSaved(null); }}/>)}
+            {shown.map(d => <DraftCard key={d.id} state={state} prezzi={prezziOf.get(d.id)} carryNotes={carryPriceNotes(d, prezziOf.get(d.id) ?? [])} draft={d} chosen={chosen[d.id] ?? true} onChoose={v => setChosen(c => ({ ...c, [d.id]: v }))} kind={d.kind} proposed={defaultKind(state, d)} onKind={k => setKinds(m => ({ ...m, [d.id]: k }))} refusals={check.rifiuti[d.id] ?? []} notes={check.avvisi[d.id] ?? []} ordseqNotes={ordseqAvvisiScheda(ordseq, d.id, fileOn ? check.avvisi[d.id] ?? [] : [])} fileOn={fileOn} mancanze={mancanzeOf(d.orderIds)} isAdmin={isAdmin} trial={trial} today={today} numbers={state} lock={lock} resend={resendOf(d)} error={saveFailed === d.id ? inlineError : ''} onAction={onAction} onFix={onFix} canFix={canFix} onSaved={v => { setSaved(v); setSaveFailed(''); }} onFailed={f => { setSaveFailed(f ? d.id : ''); if (!f) setSaved(null); }}/>)}
           </>}
         </div>}
 
@@ -427,6 +455,14 @@ export function TsDialog({ state, today, trial, isAdmin, request, busy, disabled
           {fileOn && <p id="ts-file-note" className="ts-file-note">{fileBlock || `${inFile.length} ${inFile.length === 1 ? 'documento' : 'documenti'} nel file ${BOLSEQ_FORMATO.nomeFile}.`}</p>}
           {fileOn && !trial && bolseqLastText(lastFile) && <p className="ts-file-note ts-file-last">{bolseqLastText(lastFile)}</p>}
           <details className="ts-file-how"><summary>Come si importa il file</summary>{!fileOn && <p className="ts-file-note">{fileBlock}</p>}<p className="ts-file-note">{TS_IMPASCII_PROMEMORIA}</p></details>
+          {ordseq && <div className="ts-file-ordseq">
+            <button type="button" className="button secondary" disabled={lock || Boolean(ordseqBlock)} aria-describedby="ts-ordseq-note" onClick={() => { void sendOrdseq(); }}><Download size={16} aria-hidden="true"/>Scarica il file degli ordini (ORDSEQ)</button>
+            {ordseqSegnaposto() && <div className="notice amber ts-ordseq-segnaposto"><CircleAlert size={19} aria-hidden="true"/><div><p>{ordseqSegnaposto()}</p></div></div>}
+            <p id="ts-ordseq-note" className="ts-file-note">{ordseqBlock || `${ordseqIn.length} ${ordseqIn.length === 1 ? 'documento' : 'documenti'} nel file ${ORDSEQ_FORMATO.nomeFile}.`}</p>
+            {!trial && bolseqLastText(lastOrdseq) && <p className="ts-file-note ts-file-last">{bolseqLastText(lastOrdseq, ORDSEQ_FORMATO.nomeFile)}</p>}
+            {picked.some(d => ordseq.rifiuti[d.id]) && <details className="ts-file-how"><summary>Fuori dal file degli ordini</summary><ul className="ts-ordseq-out">{picked.filter(d => ordseq.rifiuti[d.id]).map(d => <li key={d.id}>{d.customer.name}: {ordseq.rifiuti[d.id].join(' ')}</li>)}</ul></details>}
+            <details className="ts-file-how"><summary>Come si importa il file degli ordini</summary><p className="ts-file-note">{ORDSEQ_IMPASCII_PROMEMORIA}</p></details>
+          </div>}
           {fileFailed && <div className="notice amber ts-file-failed" role="status"><CircleAlert size={19} aria-hidden="true"/><div><p>{fileFailed}</p></div></div>}
         </div>
         <div className="ts-foot-actions">
