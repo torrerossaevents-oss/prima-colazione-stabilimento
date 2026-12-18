@@ -60,6 +60,9 @@ export type CellPallet = {
    * Revisione PR #89, ricontrollo 89c (difetto 1 dei dati): pedana partita con una divisione «per codice» fra queste
    * uscite (nota «partite insieme»): la sua uscita e non è sicura. «Non parte più» di una di queste uscite non sceglie a
    * caso le pedane tornate: tornano tutte «da confermare» (palletsNotLeft).
+   * Su una pedana caricata (k), anche un'uscita sola (correzione 2 della chiusura 89c): le uscite con cui è partita al suo
+   * posto una pedana uguale (scelta per codice). Se parte con un'altra uscita, le uscite delle due pedane sono incerte (eu
+   * su tutte e due). Si toglie quando torna in cella. Prove A1-3b-10…13 (tests/rev89c-t1-chiusura.test.ts).
    */
   eu?: number[];
 };
@@ -252,7 +255,7 @@ export function checkPalletShape(state: PalletState): string | undefined {
     if (p.q !== undefined && !exitOk(p.q)) return `uscita da confermare della pedana ${p.c}`;
     if (p.st !== undefined && !exitOk(p.st)) return `uscita stornata della pedana ${p.c}`;
     if (p.sc !== undefined && (p.st === undefined || !rowsOk(p.sc) || p.sc.some(([id, n]) => n > (p.r.find(([x]) => x === id)?.[1] ?? 0)))) return `cartoni stornati della pedana ${p.c}`;
-    if (p.eu !== undefined && (!Array.isArray(p.eu) || p.eu.length < 2 || !p.eu.every(exitOk))) return `uscite insieme della pedana ${p.c}`;
+    if (p.eu !== undefined && (!Array.isArray(p.eu) || p.eu.length < (p.s === 'k' ? 1 : 2) || !p.eu.every(exitOk))) return `uscite insieme della pedana ${p.c}`;
     if (p.d !== undefined && (typeof p.d !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(p.d))) return `giorno della pedana ${p.c}`;
     if (p.t !== undefined && (typeof p.t !== 'string' || Number.isNaN(Date.parse(p.t)))) return `ora della pedana ${p.c}`;
   }

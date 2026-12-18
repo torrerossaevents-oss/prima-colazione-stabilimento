@@ -145,3 +145,55 @@ test('D1-g3: nessuna pedana pulita, servono 10 → la pedana più piccola che ba
   const row = stornateInParte(10);
   assert.equal(row?.pallet, P(60)); assert.equal(row?.cartons, 10);
 });
+
+// ---------- Pedana uguale rimasta «caricata» dopo una scelta per codice (correzione 2 della chiusura 89c) ----------
+/**
+ * Seme 70017 sequenza 4 di oracolo-seq (e 70003/121, 70019/63, 70020/124, 70025/261, 70030/216, 70034/201), in piccolo:
+ * 0003 54 e 0004 54 (uguali), 0007 30, 0008 24. Uscita 1 = 54: dubbio (0003, 0004 o 0007 + 0008), tutte q1. Uscita 2 = 30:
+ * una pedana da 54 con l'uscita 1, 0007 con la 2. Per codice parte 0003 e 0004 resta «caricata», ma è la stessa cosa.
+ * Davvero: con l'uscita 1 è partita 0004; 0003 è rimasta in baia ed è partita con l'uscita 3.
+ */
+function casoGemella() {
+  const g = giornata(); const o = ordine(g, L(g, 138), [[3, L(g, 54)], [4, L(g, 54)], [7, L(g, 30)], [8, L(g, 24)]]);
+  dispatch(g, o.id, L(g, 54));
+  assert.deepEqual(exitsOf(g), { '03': 'kq1', '04': 'kq1', '07': 'kq1', '08': 'kq1' });
+  again(g, o.id); dispatch(g, o.id, L(g, 30), AFTER);
+  again(g, o.id); dispatch(g, o.id, L(g, 54), AFTER);
+  return { g, o };
+}
+test('A1-3b-10: la pedana uguale rimasta «caricata» che parte con un’altra uscita → le due uscite sono incerte (eu) su tutte e due', () => {
+  const { g } = casoGemella();
+  assert.deepEqual(exitsOf(g), { '03': 'x1', '04': 'x3', '07': 'x2', '08': 'k' });
+  assert.deepEqual(get(g.s, 3).eu, [1, 3]); assert.deepEqual(get(g.s, 4).eu, [1, 3]);
+  assert.equal(get(g.s, 7).eu, undefined); assert.equal(get(g.s, 8).eu, undefined); shape(g);
+});
+test('A1-3b-11: poi «Non parte più» dell’uscita 3 → nessun FERMO a caso, nessuna pedana in cella segnata partita: 0003 e 0004 da confermare (q1, st 3)', () => {
+  // Le tre uscite coprono tutto l'ordine: è già chiuso, «Non parte più» si dà subito (0008 resta caricata).
+  const { g, o } = casoGemella();
+  notLeft(g, o.id, 3);
+  assert.deepEqual(exitsOf(g), { '03': 'kq1', '04': 'kq1', '07': 'x2', '08': 'kq1' }); assert.deepEqual(openOf(g), ['1:54']);
+  for (const n of [3, 4]) assert.equal(get(g.s, n).st, 3, `P${n}`);
+  const bip = (n: number) => nextStep(g.s, [{ at: AFTER, code: P(n), esito: 'ok' } as PalletRead], { now: AFTER }).bip;
+  assert.notEqual(bip(8), 3); shape(g);
+});
+test('A1-3b-12: poi 0003 letta in cella → FERMO su 0003, 0004 partita con l’uscita 1; 0008 «Scarica»; la carta prende 0008 (buona), non 0003 (stornata)', () => {
+  const { g, o } = casoGemella();
+  notLeft(g, o.id, 3);
+  cella(g, [P(3), 'LB03']);
+  assert.deepEqual(exitsOf(g), { '03': 'c', '04': 'x1', '07': 'x2', '08': 'k' }); assert.equal(g.s.palletCfg!.open, undefined);
+  assert.equal(get(g.s, 3).st, 3); assert.equal(get(g.s, 4).st, undefined); assert.equal(get(g.s, 8).st, undefined);
+  // 0008 «caricata ma non partita»: si toglie con «Scarica» e torna in cella buona.
+  g.s = act(g.s, { type: 'pallet.unload', code: P(8) }, AFTER); assert.equal(get(g.s, 8).s, 'c');
+  const bip = (n: number) => nextStep(g.s, [{ at: AFTER, code: P(n), esito: 'ok' } as PalletRead], { now: AFTER }).bip;
+  assert.equal(bip(3), 3); assert.notEqual(bip(8), 3);
+  g.s = act(g.s, { type: 'order.create', order: { customerId: g.cliente, delivery: 'noi', deliveryAddressId: g.addr, lines: [{ lotId: g.L1, quantity: 20 }] } }, AFTER);
+  const o2 = g.s.orders.at(-1)!; again(g, o2.id); dispatch(g, o2.id, L(g, 20), AFTER);
+  assert.deepEqual(get(g.s, 3).r, L(g, 54)); assert.deepEqual(get(g.s, 8).r, L(g, 4)); shape(g);
+});
+test('A1-3b-13: la pedana uguale rimasta «caricata» che torna in cella con «Annulla pronto» non porta più il segno (eu)', () => {
+  const g = giornata(); const o = ordine(g, L(g, 138), [[3, L(g, 54)], [4, L(g, 54)], [7, L(g, 30)], [8, L(g, 24)]]);
+  dispatch(g, o.id, L(g, 54)); again(g, o.id); dispatch(g, o.id, L(g, 30), AFTER);
+  assert.deepEqual(get(g.s, 4).eu, [1]);
+  again(g, o.id); g.s = act(g.s, { type: 'order.unprepare', orderId: o.id, reason: 'PROVA' }, AFTER);
+  assert.equal(get(g.s, 4).s, 'c'); assert.equal(get(g.s, 4).eu, undefined); shape(g);
+});

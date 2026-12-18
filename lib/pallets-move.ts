@@ -589,7 +589,7 @@ export function applyOffice(state: State, action: OfficeAction, now: string): Do
   }
   if (p.s !== 'k') return { error: SPOSTA.notOutgoing(p.c) };
   const was = { s: p.s, o: p.o, e: p.e, q: p.q, why: p.why };
-  p.s = p.l ? 'c' : 'n'; delete p.o; p.d = day;
+  p.s = p.l ? 'c' : 'n'; delete p.o; delete p.eu; p.d = day;
   // A1, secondo giro: una pedana «da confermare» scaricata è in cella: si rifà la regola dell'uscita sulle altre candidate.
   const notes = was.q !== undefined ? (delete p.q, palletRecovered(state, p, was, day)) : [];
   return { detail: [SPOSTA.unloaded(p.c), ...notes].join('. ') + '.' };
