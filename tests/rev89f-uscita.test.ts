@@ -4,7 +4,7 @@
  * l'uscita dell'altro ordine la faceva partire lo stesso: merce stornata a un altro cliente e cartoni bloccati che non
  * esistono. Ora l'uscita (order.dispatch, tutte le strade di dispatchOrder) rifiuta con FERMO se una pedana caricata
  * dell'ordine è in FERMO di rete (exitFermo in lib/pallets-load.ts), e la sua lettura nel carico dà FERMO (3 bip).
- * Tabella dei casi: revisione-89f/tabella-uscita.md (W-34…W-41). Proprietà a seme fisso 8934 (300 casi). Solo dati PROVA.
+ * Tabella dei casi: docs/revisione-89f/tabella-uscita.md (W-34…W-41). Proprietà a seme fisso 8934 (300 casi). Solo dati PROVA.
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
