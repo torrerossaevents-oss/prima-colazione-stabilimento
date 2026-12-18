@@ -22,11 +22,16 @@
  * - rete lenta o assente: lettura leggera al massimo 2 s, stato al massimo 3 s, poi 15/30/60 s senza riprovare e un
  *   ricontrollo in sottofondo (C2); ogni lettura dalla rete ha un tetto anche sul corpo (lib/cella-net.ts);
  * - accesso scaduto (rinvio, pagina HTML, 401): «Accedi di nuovo», mai «Rete assente».
+ * Quarto ricontrollo (19/12/2026, prove tests/rev89d-u2-coda.test.ts):
+ * - memoria dell'iPad piena: avviso grande «Non riesco a salvare sull'iPad: tieni aperta questa pagina, non ricaricare»;
+ *   se la coda chiede la ricarica e ci sono letture che non sono nella memoria, lo dice prima (U1);
+ * - 400/413/422 senza la risposta del gestionale 20 volte di fila: «Il gestionale non accetta questa lettura: chiama
+ *   l'ufficio» con Riprova, al posto di «Rete assente»; la lettura resta in coda (U3).
  */
 import { useEffect, useRef, useState } from 'react';
 import './pedane-cella.css';
 import { palletsOn, type CellPallet, type PalletAction, type PalletRead } from '../lib/pallets';
-import { nextStep, canUndo, cartonsOk, freshGate, freshLive, resetGate, stopGate, queueLine, queueStore, CODA, LIGHT_MS, QUEUE_ALIVE_MS, QUEUE_KEY, SaveQueue, claimTab, type TabSession, type Fresh, type Halt, type QueueDisk, type SendResult, type Step } from '../lib/pallets-read';
+import { nextStep, canUndo, cartonsOk, freshGate, freshLive, resetGate, stopGate, queueLine, queueStore, CODA, LIGHT_MS, QUEUE_ALIVE_MS, QUEUE_KEY, SaveQueue, claimTab, type TabSession, type Fresh, type Halt, type QueueDisk, type QueueSnapshot, type SendResult, type Step } from '../lib/pallets-read';
 import { notFoundStep } from '../lib/pallets-load';
 import { fixChoice, undoAction, SPOSTA } from '../lib/pallets-move';
 import { palletRule } from '../lib/pallet-plan';
@@ -93,7 +98,10 @@ export default function PedaneCella({ state, loaded, version }: { state: State; 
   const [started, setStarted] = useState(false);
   const [adjust, setAdjust] = useState<number | null>(null);
   const [choice, setChoice] = useState<{ ask: string; lots: { id: string; label: string }[] } | null>(null);
-  const [info, setInfo] = useState<{ waiting: number; offline: boolean; inFlight?: boolean; halt?: Halt; stuck?: boolean }>({ waiting: 0, offline: false });
+  const [info, setInfo] = useState<{ waiting: number; offline: boolean; inFlight?: boolean; halt?: Halt; stuck?: boolean; notAccepted?: boolean }>({ waiting: 0, offline: false });
+  /** Memoria dell'iPad piena (U1) e letture che non ci sono (si perderebbero con una ricarica). */
+  const [diskFull, setDiskFull] = useState(false);
+  const [lost, setLost] = useState(0);
   /** Letture in attesa nelle code di altre schede (chiuse da meno di 1 minuto): niente «Tutto mandato» finché ci sono. */
   const [others, setOthers] = useState(0);
   /** La coda salvata nell'iPad è già stata letta: prima non si scrive «Tutto mandato» (correzione r2, tests/ui/rev89-r2-cella.mjs). */
@@ -126,8 +134,8 @@ export default function PedaneCella({ state, loaded, version }: { state: State; 
       if (!live.current) { ready = fetchLive(); await ready; }
       if (!live.current) return { ok: false, status: 0 };
       // 20 s in tutto (intestazioni e corpo): poi esito 0 e la coda ripete uguale, stesso requestId (C2 riga 10).
-      const { status, data } = await cellaJson<{ state?: State; version?: number; error?: string; code?: string }>('/api/workspace', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, expectedVersion: live.current.version, requestId, appVersion: APP_VERSION }) }, 20_000);
-      if (!data) return { ok: false, status };
+      const { status, data, odd } = await cellaJson<{ state?: State; version?: number; error?: string; code?: string }>('/api/workspace', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, expectedVersion: live.current.version, requestId, appVersion: APP_VERSION }) }, 20_000);
+      if (!data) return { ok: false, status, ...(odd ? { odd } : {}) };
       if (data.state && Number.isSafeInteger(data.version)) live.current = { state: data.state, version: data.version!, at: Date.now() };
       // Invio riuscito: la rete c'è, il backoff della lettura leggera ricomincia da zero (89c, G3).
       if (status >= 200 && status < 300) resetGate(gate.current);
@@ -137,9 +145,10 @@ export default function PedaneCella({ state, loaded, version }: { state: State; 
     const claim = claimTab(tabSession(), disk(), () => crypto.randomUUID());
     const store = queueStore(disk(), claim.id);
     recount.current = () => setOthers(store.others());
+    const save = (snap: QueueSnapshot) => { store.save(snap); setDiskFull(store.full); setLost(store.unsaved(snap)); };
     const q = new SaveQueue(send, () => crypto.randomUUID(), {
-      onSave: snap => store.save(snap),
-      onChange: i => { setInfo({ waiting: i.waiting, offline: i.offline, inFlight: i.inFlight, halt: i.halt, stuck: i.stuck }); if (!i.waiting) recount.current(); },
+      onSave: save,
+      onChange: i => { setInfo({ waiting: i.waiting, offline: i.offline, inFlight: i.inFlight, halt: i.halt, stuck: i.stuck, notAccepted: i.notAccepted }); if (!i.waiting) recount.current(); },
       // Solo gli elementi presi da un'altra scheda escono; le code delle altre schede si ricontano subito (C1).
       taken: () => { const ids = store.takenIds(); if (ids) recount.current(); return ids; },
       onConflict: () => { gesture.current = []; beep(audio.current, 2); setStep(s => ({ card: { kind: 'vuota', title: CELLA.changed }, bip: 2, dopo: s?.dopo ?? CELLA.readPallet, reads: [] })); },
@@ -153,7 +162,7 @@ export default function PedaneCella({ state, loaded, version }: { state: State; 
     // code delle schede chiuse da oltre 1 minuto (una /cella chiusa e riaperta subito ha un id nuovo).
     const alive = setInterval(() => {
       claim.refresh();
-      if (q.waiting) store.save(q.snapshot());
+      if (q.waiting) save(q.snapshot());
       q.adopt(store.adopt());
       setOthers(store.others());
     }, QUEUE_ALIVE_MS);
@@ -334,10 +343,18 @@ export default function PedaneCella({ state, loaded, version }: { state: State; 
     </div></div>
     {loaded && !on && <section className="panel" role="status"><div className="panel-body"><p style={{ fontSize: 40, margin: 0 }}>{PEDANE.off}</p><p className="form-help">{PEDANE.cellOffHelp}</p></div></section>}
     {loaded && on && <>
-      {(info.halt || info.stuck) && <section className="cella-card" data-kind="fermo" data-bip={3} role="alert" data-testid="cella-ferma">
-        <p className="cella-title" data-testid="cella-ferma-testo">{info.halt === 'login' ? CODA.login : info.halt === 'outdated' ? CODA.outdated : CODA.stuck}</p>
+      {(info.halt || info.stuck || info.notAccepted) && <section className="cella-card" data-kind="fermo" data-bip={3} role="alert" data-testid="cella-ferma">
+        <p className="cella-title" data-testid="cella-ferma-testo">{info.halt === 'login' ? CODA.login : info.halt === 'outdated' ? CODA.outdated : info.stuck ? CODA.stuck : CODA.notAccepted}</p>
         {info.waiting > 0 && <p className="cella-sub" data-testid="cella-ferma-non-salvate">{CODA.notSaved(info.waiting)}</p>}
-        <div className="cella-keys cella-keys-neutral"><button type="button" className="cella-big neutral" onClick={() => window.location.reload()}>{CODA.reload}</button></div>
+        {/* Prima di chiedere la ricarica: le letture che non sono nella memoria dell'iPad si perderebbero (U1). */}
+        {lost > 0 && (info.halt || info.stuck) && <p className="cella-title" data-testid="cella-ferma-perse">{CODA.lostOnReload(lost)}</p>}
+        <div className="cella-keys cella-keys-neutral">{info.halt || info.stuck
+          ? <button type="button" className="cella-big neutral" onClick={() => window.location.reload()}>{CODA.reload}</button>
+          : <button type="button" className="cella-big neutral" onClick={() => queue.current?.wake()}>{CODA.retry}</button>}</div>
+      </section>}
+      {diskFull && info.waiting > 0 && <section className="cella-card" data-kind="fermo" role="alert" data-testid="cella-memoria-piena">
+        <p className="cella-title">{CODA.diskFull}</p>
+        {lost > 0 && <p className="cella-sub">{CODA.lostOnReload(lost)}</p>}
       </section>}
       {!started && !step && <button type="button" className="cella-start" onClick={start}>{PEDANE.tapToStart}</button>}
       {step && card && <section className="cella-card" data-bip={step.bip} data-kind={card.kind} data-warn={card.warn ? '1' : undefined} role="status" aria-live="assertive" data-testid="cella-card">

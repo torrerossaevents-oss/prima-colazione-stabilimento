@@ -148,7 +148,10 @@ test('C1 riga 8: due schede senza rete, il controllo dei 20 s prima della riprov
   } finally { mock.timers.reset(); }
 });
 
-test('C1 riga 10 (rossa): memoria piena dopo che la chiave era scritta: la chiave vecchia si toglie, nessun\'altra scheda la prende', async () => {
+// Riga 10 cambiata dal quarto ricontrollo 89d (U1, tests/rev89d-u2-coda.test.ts): con la memoria piena la chiave vecchia
+// resta (una ricarica non perde le letture scritte prima). Qui nessuna scrittura riesce, nemmeno quella più corta: dopo
+// 60 s B prende la copia vecchia e A, al risveglio, toglie solo quell'elemento (qid). Niente perso, niente doppio.
+test('C1 riga 10 (cambiata da 89d U1): memoria piena dopo che la chiave era scritta: la chiave vecchia resta, niente doppio', async () => {
   mock.timers.enable({ apis: ['setTimeout', 'Date'], now: T0 });
   try {
     const disk = memoryStorage(); let full = false;
@@ -160,13 +163,14 @@ test('C1 riga 10 (rossa): memoria piena dopo che la chiave era scritta: la chiav
     assert.ok(disk.getItem('pedane-cella-coda:A'));
     full = true;
     q.push({ kind: 'read', read: r('P2612200302', 1) }); await advance(100);
-    assert.equal(disk.getItem('pedane-cella-coda:A'), null, 'la chiave vecchia non resta');
+    assert.ok(disk.getItem('pedane-cella-coda:A'), 'la chiave vecchia resta');
     mock.timers.tick(61_000); await settle();
     const B = tab(disk, 'B', srv); B.alive();
-    assert.equal(B.q.waiting, 0, 'B non prende niente');
+    assert.equal(B.q.waiting, 1, 'B prende la copia vecchia (ferma da oltre 60 s)');
     assert.equal(q.waiting, 2, 'la coda resta nella pagina');
-    srv.mode.now = 'ok'; q.wake(); await advance(2_000);
-    assert.deepEqual(srv.saved, ['P2612200301', 'P2612200302']);
+    srv.mode.now = 'ok'; q.wake(); await advance(2_000); await advance(2_000);
+    assert.deepEqual([...srv.saved].sort(), ['P2612200301', 'P2612200302'], 'una volta ciascuna');
+    assert.equal(q.waiting, 0);
     q.stop(); B.q.stop();
   } finally { mock.timers.reset(); }
 });
