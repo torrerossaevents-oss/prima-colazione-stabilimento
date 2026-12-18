@@ -364,6 +364,10 @@ export class SaveQueue {
   stop() { if (this.timer) clearTimeout(this.timer); this.timer = undefined; }
 
   private changed() {
+    // Coda vuota e niente in viaggio: non c'è niente da mandare, quindi niente «Rete assente: 0» anche se gli elementi
+    // sono usciti senza un ok (presi da un'altra scheda, rifiuto vero). Collaudo t2 89c, difetto 1; prova:
+    // tests/rev89c-t2-correzione.test.ts, righe 15-16.
+    if (!this.items.length && !this.busy) this.offline = false;
     this.events.onChange?.({ waiting: this.items.length, offline: this.offline, inFlight: this.busy, ...(this.halt ? { halt: this.halt } : {}), ...(this.stuck ? { stuck: true } : {}) });
     this.events.onSave?.(this.snapshot());
   }
@@ -603,6 +607,43 @@ function parseSnap(text: string | null): QueueSnapshot | undefined {
   const batch = s.batch && str(s.batch.id) && Number.isSafeInteger(s.batch.count) && s.batch.count > 0 ? { id: s.batch.id, count: s.batch.count } : undefined;
   const items = s.items.map(it => { if (it.qid === undefined || str(it.qid)) return it; const { qid: _q, ...rest } = it; return rest as QueueItem; });
   return { items, ...(batch ? { batch } : {}), at: typeof s.at === 'number' ? s.at : 0 };
+}
+
+/** Segno «questa scheda è aperta» nella memoria dell'iPad, per id di scheda (claimTab). */
+export const TAB_CLAIM_KEY = 'pedane-cella-scheda-viva:';
+const TAB_SESSION_KEY = 'pedane-cella-scheda';
+export type TabSession = { getItem(k: string): string | null; setItem(k: string, v: string): void };
+/**
+ * L'id della scheda per la sua coda (queueStore). Resta uguale alla ricarica (sessionStorage), ma una scheda duplicata
+ * copia anche sessionStorage: con lo stesso id le due pagine scrivevano sulla stessa chiave e dopo una ricarica una
+ * lettura si perdeva (collaudo t2 89c, difetto 2). Ora la pagina aperta tiene un segno con il suo numero di pagina;
+ * la pagina lo toglie con pagehide (ricarica, chiusura) e lo rinfresca ogni 20 s. Se all'apertura l'id della sessione ha
+ * il segno di un'altra pagina, fresco (meno di 1 minuto), questa prende un id nuovo. Una pagina uccisa senza pagehide e
+ * riaperta subito prende quindi un id nuovo: la sua coda vecchia si conta subito (others) e si prende dopo 1 minuto.
+ * Prove: tests/rev89c-t2-correzione.test.ts, righe 17-19.
+ */
+export function claimTab(session: TabSession | undefined, disk: QueueDisk, newId: () => string, now: () => number = Date.now) {
+  const page = newId();
+  const read = (id: string): { page?: unknown; at?: unknown } | undefined => {
+    try { const x = JSON.parse(disk.getItem(TAB_CLAIM_KEY + id) ?? 'null'); return x && typeof x === 'object' ? x : undefined; } catch { return; }
+  };
+  const live = (id: string) => { const c = read(id); return !!c && c.page !== page && typeof c.at === 'number' && now() - c.at < QUEUE_ORPHAN_MS; };
+  let id: string | null | undefined;
+  try { id = session?.getItem(TAB_SESSION_KEY); } catch { id = undefined; }
+  if (!id || live(id)) {
+    id = newId();
+    try { session?.setItem(TAB_SESSION_KEY, id); } catch { /* sessionStorage vietata: id solo per questa pagina */ }
+  }
+  const tab = id;
+  const refresh = () => { try { disk.setItem(TAB_CLAIM_KEY + tab, JSON.stringify({ page, at: now() })); } catch { /* memoria piena o vietata */ } };
+  refresh();
+  return {
+    id: tab,
+    /** Ogni 20 s e al ritorno della pagina (pageshow). */
+    refresh,
+    /** pagehide: toglie il segno se è ancora il mio. */
+    release() { try { if (read(tab)?.page === page) disk.removeItem(TAB_CLAIM_KEY + tab); } catch { /* memoria vietata */ } },
+  };
 }
 
 /**

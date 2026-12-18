@@ -8,6 +8,7 @@
  *  1) nessun codice ha effetto due volte; alla fine (rete su, code sciolte) ogni codice ha effetto una volta sola;
  *  2) una scheda dice «Tutto mandato» solo se nessun codice manca al server;
  *  3) un codice non ancora salvato è sempre nella memoria dell'iPad (sopravvive a una ricarica).
+ *  4) una scheda con la coda vuota e niente in viaggio non dice «Rete assente» (correzione dopo il collaudo t2, riga 15).
  * Seme e numero dall'ambiente: SEED (base 20261220), N (base 300), K (solo la sequenza K). Solo dati PROVA.
  */
 import test, { mock } from 'node:test';
@@ -110,6 +111,7 @@ export async function sequence(seed: number, k: number): Promise<string[]> {
       if (t.dead) continue;
       const line = queueLine({ ready: true, offline: t.q.isOffline, waiting: t.q.waiting, inFlight: t.q.inFlight, others: t.st.others() });
       if (line === CELLA.queueSent && missing.length) fail(`${step}: ${t.name} dice «Tutto mandato» ma mancano ${missing.join(',')}`);
+      if (t.q.isOffline && !t.q.waiting && !t.q.inFlight) fail(`${step}: ${t.name} dice «${line}» con la coda vuota`);
     }
     const kept = onDisk();
     const lost = missing.filter(c => !kept.has(c));
