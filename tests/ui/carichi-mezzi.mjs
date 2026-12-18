@@ -28,7 +28,7 @@ const later = `${y + 1}-${String(m).padStart(2, '0')}`;
 const before = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
 const beforeEnd = new Date(Date.UTC(y, m - 1, 0)).toISOString().slice(0, 10).split('-').reverse().join('/');
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ args: ['--lang=it-IT'] }); // date dei campi nativi in italiano (15/12/2026)
 const errors = [];
 const watch = page => { page.on('pageerror', e => errors.push(e.message)); page.on('console', msg => { if (msg.type() === 'error' && !/Failed to load resource/.test(msg.text())) errors.push(msg.text()); }); };
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'it-IT', timezoneId: 'Europe/Rome' });
@@ -121,10 +121,14 @@ await item.getByRole('button', { name: 'Apri i mezzi' }).click();
 await panel().getByRole('heading', { name: 'Carichi e documenti' }).waitFor();
 log(`«Da fare adesso»: voce rossa «ATP del Furgone PROVA 4 scaduto il ${beforeEnd}: niente surgelati» e ambra «ATP del Furgone PROVA 2: scade il ${monthEnd}», con «Apri i mezzi»`);
 
-// 6. Impostazioni: i 2 interruttori soli, una sola POST carichi.update con le sole chiavi cambiate.
+// 6. Impostazioni: i 6 interruttori soli, tutti spenti di base (unione dei pezzi, 15/12/2026, e scarico automatico spento di base, revisione del reparto #78 difetto 6): BOLSEQ, codici dei clienti, «Scarico automatico al numero del documento, in prova»,
+// «Riporti al prossimo ordine» (F16, prova tests/ui/riporti.mjs), «Prezzo a TeamSystem» (G4, prova tests/ui/prezzo-ts.mjs) e
+// ORDSEQ (F12, prova tests/ui/ordseq.mjs). Una sola POST carichi.update con le sole chiavi cambiate.
 const switches = panel().getByRole('switch');
-assert.equal(await switches.count(), 2);
-assert.deepEqual(await switches.evaluateAll(els => els.map(e => e.checked)), [false, false], 'interruttori spenti di base');
+assert.equal(await switches.count(), 6);
+assert.deepEqual(await switches.evaluateAll(els => els.map(e => e.checked)), [false, false, false, false, false, false], 'interruttori spenti di base');
+for (const name of ['Scarico automatico al numero del documento, in prova', 'Riporti al prossimo ordine', 'Prezzo a TeamSystem', 'File degli ordini per TeamSystem (ORDSEQ), in prova'])
+  assert.equal(await panel().getByRole('switch', { name }).count(), 1, `interruttore: ${name}`);
 assert.equal(await panel().getByText(/freddo|numero (del documento )?obbligatorio/i).count(), 0, 'nessun interruttore del freddo o del numero');
 assert.equal(await panel().getByRole('radio', { name: 'Fattura accompagnatoria' }).isChecked(), true, 'per chi ritira: fattura accompagnatoria di base');
 const select = panel().getByLabel('Ordini chiusi tenuti a portata di mano');

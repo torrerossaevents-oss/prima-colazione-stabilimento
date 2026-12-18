@@ -39,8 +39,8 @@ s = await stateOf();
 const customer = s.customers[0];
 await post({ type: 'order.create', order: { customerId: customer.id, delivery: 'ritira', date: '2026-12-12', lines: [{ productId: p1.id, quantity: 54 }, { productId: p2.id, quantity: 12 }] } });
 
-const browser = await chromium.launch();
-const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+const browser = await chromium.launch({ args: ['--lang=it-IT'] }); // date dei campi nativi in italiano (15/12/2026)
+const page = await browser.newPage({ locale: 'it-IT', timezoneId: 'Europe/Rome', viewport: { width: 1440, height: 900 } });
 const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
 
 /** Text black on light and white on dark, weight 400; inputs and selects at least 38 px (44 with touch). */
@@ -79,7 +79,7 @@ assert.equal(await perLayer.getAttribute('placeholder'), '9');
 await page.getByText('1 pedana = 9 × 6 = 54 cartoni (regola di base: da verificare in cella).').waitFor();
 await perLayer.fill('8'); await layers.fill('5');
 await page.getByText('1 pedana = 8 × 5 = 40 cartoni.').waitFor();
-await page.getByText('Puoi aggiornare descrizione, categoria, listini, scorta minima e pedana.').waitFor();
+await page.getByText('Puoi aggiornare descrizione, categoria, scorta minima e pedana.').waitFor();
 await page.locator('.catalog-modal').screenshot({ path: `${out}/articolo-pedana-1440.png` });
 await page.getByRole('button', { name: 'Salva modifiche' }).click();
 await page.getByRole('heading', { name: 'Modifica prodotto' }).waitFor({ state: 'detached' });

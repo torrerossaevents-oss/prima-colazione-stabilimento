@@ -97,6 +97,8 @@ test('order.swapLot: pronto e righe aggiornati, nessun movimento, due voci nel r
   const swap = (extra: Record<string, unknown>) => act(s, { type: 'order.swapLot', orderId: a, fromLotId: lotId(s, '261204'), toLotId: lotId(s, '261205'), quantity: 20, reason: 'Pila davanti (prova)', ...extra } as never);
   rejects(() => swap({}), 'Il lotto preso diverso si registra sull’ordine pronto, prima della partenza. Dopo la partenza lo corregge l’amministrazione.');
   s = prepare(s, a);
+  // Pronto «vecchio», senza la conferma del carico (F4b, caso 5): solo lì si registra ancora il lotto preso diverso.
+  delete order(s, a).prepared!.confirm;
   rejects(() => swap({ toLotId: lotId(s, '261204') }), 'Scegli un lotto diverso da quello scritto.');
   rejects(() => swap({ fromLotId: lotId(s, '261206') }), 'Il lotto 261206 non è nel pronto di questo ordine.');
   rejects(() => swap({ quantity: 55 }), 'Nel pronto ci sono solo 54 CRT del lotto 261204.');

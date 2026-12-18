@@ -10,7 +10,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { CircleAlert, FileText } from 'lucide-react';
 import type { Lot, Order, Product, State } from '../lib/domain';
-import { dispatchLines, dispatchPrefill, dispatchSummary, knownDrivers, vehicleAtpLine } from '../lib/dispatch-input';
+import { confirmedLoadWarning, dispatchLines, dispatchPrefill, dispatchSummary, knownDrivers, vehicleAtpLine } from '../lib/dispatch-input';
 
 const n = (v: number) => new Intl.NumberFormat('it-IT').format(v);
 const dmy = (day: string) => day.split('-').reverse().join('/');
@@ -47,6 +47,8 @@ export function DispatchForm({ order, state, today, product, lots, isAdmin, star
   const who = customer?.name ?? order.customer;
   const drivers = knownDrivers(state);
   const withLoad = !correction && !pre.sharedWith;
+  // Collaudo A+B (difetto 1): pedane o mezzo diversi da quelli confermati al carico = avviso (stesso testo dello storico).
+  const loadWarning = withLoad ? confirmedLoadWarning(state, pre.confirmed, pallets, order.delivery === 'ritira' ? undefined : vehicleId || undefined) : '';
 
   return <div className="dispatch-form" onInput={e => {
     const t = e.target as HTMLInputElement;
@@ -83,7 +85,7 @@ export function DispatchForm({ order, state, today, product, lots, isAdmin, star
       {pre.sharedWith && !correction && <p className="notice dispatch-note">Lo stesso documento è già registrato con l’ordine {pre.sharedWith.slice(0, 8).toUpperCase()}: pedane, EPAL e mezzo sono già lì.</p>}
       {withLoad && <fieldset className="dispatch-box">
         <legend>Pedane ed EPAL</legend>
-        <p className="form-help">Dal piano: {pre.palletText}{pre.palletCountText ? ` · ${pre.palletCountText}` : ''}</p>
+        <p className="form-help">{pre.confirmed ? '' : 'Dal piano: '}{pre.palletText}{pre.palletCountText ? ` · ${pre.palletCountText}` : ''}</p>
         <div className="dispatch-grid">
           <label className="field"><span>Pedane</span><span className="unit-input"><input name="pallets" type="number" min="0" max="99" step="1" defaultValue={pre.pallets} required inputMode="numeric" data-autofocus/><span>pedane</span></span></label>
           <label className="field"><span>EPAL consegnate</span><span className="unit-input"><input name="epalOut" type="number" min="0" max="999" step="1" defaultValue={pre.epalOut} required inputMode="numeric"/><span>EPAL</span></span></label>
@@ -109,6 +111,7 @@ export function DispatchForm({ order, state, today, product, lots, isAdmin, star
         {order.delivery === 'ritira' && <label className="field"><span>Autista (facoltativo)</span><input name="driver" maxLength={60} placeholder="Nome di chi ritira"/></label>}
         <label className="field dispatch-time"><span>Ora vera di partenza (facoltativa)</span><input name="time" type="time" step="60"/><small>Solo informazione: resta nello storico, non cambia il documento.</small></label>
       </fieldset>}
+      {loadWarning && <p className="notice amber dispatch-note" role="status">{loadWarning}</p>}
       <label className="check-label"><input type="checkbox" required/>Confermo la partenza effettiva della merce indicata.</label>
       <p className="dispatch-summary" aria-live="polite">{dispatchSummary({
         goods: totals(id => qty[id] ?? 0),

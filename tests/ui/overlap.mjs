@@ -9,10 +9,10 @@ import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)('playwright');
 const base = process.argv[2] || 'http://localhost:5173';
 const widths = (process.argv[3] || '390,820,1024,1280,1440').split(',').map(Number);
-const browser = await chromium.launch();
+const browser = await chromium.launch({ args: ['--lang=it-IT'] }); // date dei campi nativi in italiano (15/12/2026)
 let problems = 0;
 for (const width of widths) {
-  const page = await browser.newPage({ viewport: { width, height: 900 } });
+  const page = await browser.newPage({ locale: 'it-IT', timezoneId: 'Europe/Rome', viewport: { width, height: 900 } });
   for (const view of ['overview', 'inventory', 'inventory-lots', 'production', 'orders', 'calendar', 'loads', 'customers', 'history', 'settings', 'edit-product']) {
     await page.goto(base + '/#' + (view.startsWith('inventory') || view === 'edit-product' ? 'inventory' : view));
     await page.locator('.site-status').filter({ hasText: 'Archivio connesso' }).first().waitFor({ state: 'attached' });
@@ -29,7 +29,7 @@ for (const width of widths) {
 const iso = ms => new Date(ms).toISOString();
 const ALL = ['closePending', 'sensors', 'unattributed', 'total', 'anom', 'lastClose', 'clockSkew', 'bridgeStartedAt'];
 for (const viewport of [{ width: 1180, height: 820 }, { width: 820, height: 1180 }, { width: 1600, height: 900 }, { width: 390, height: 844 }]) {
-  const page = await browser.newPage({ viewport });
+  const page = await browser.newPage({ locale: 'it-IT', timezoneId: 'Europe/Rome', viewport });
   await page.route('**/api/workspace', async r => { if (r.request().method() !== 'GET') return r.continue(); const res = await r.fetch(); return r.fulfill({ response: res, json: { ...(await res.json()), devicesEnabled: true } }); });
   await page.route('**/api/workspace/live', r => { const now = Date.now(); return r.fulfill({ json: { serverTime: iso(now), live: { lastSeenAt: iso(now - 1_000), at: iso(now - 1_000), plcReachable: true, sessionId: null, cartons: null, queueLength: 0, bridgeVersion: '1.4.8', printer: null, hookedAt: null, cartonsChangedAt: iso(now - 60_000), capabilities: ALL,
     closePending: { requestValue: 4, since: iso(now - 75_000), sessionId: 'sess-prova', sensors: { a: true, b: true } }, sensors: { a: { covered: true, since: iso(now - 75_000) }, b: { covered: false, since: iso(now - 5_000) } }, total: 5414,
@@ -58,7 +58,7 @@ const cases146 = [
 ];
 for (const viewport of seeded ? [{ width: 1180, height: 820 }, { width: 820, height: 1180 }, { width: 390, height: 844 }] : []) {
   for (const [label, over, closed, show] of cases146) {
-    const page = await browser.newPage({ viewport });
+    const page = await browser.newPage({ locale: 'it-IT', timezoneId: 'Europe/Rome', viewport });
     await page.route('**/api/workspace', async r => {
       if (r.request().method() !== 'GET') return r.continue();
       const res = await r.fetch(); const json = await res.json(); const now = Date.now();

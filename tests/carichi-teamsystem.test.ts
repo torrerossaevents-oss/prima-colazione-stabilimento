@@ -14,12 +14,14 @@ test('ts.send: serve il pronto; un documento per cliente, indirizzo e OdA; rifer
   s = newOrder(s, '8101', [['261204', 20]]); const a = lastOrder(s);
   s = newOrder(s, '8101', [['261206', 10]]); const b = lastOrder(s);
   s = newOrder(s, '8102', [['261207', 5]]); const c = lastOrder(s);
-  rejects(() => send(s, [a]), 'L’ordine di Market PROVA Bianchi non è pronto: prima «Segna pronto».');
+  rejects(() => send(s, [a]), 'L’ordine di Market PROVA Bianchi non è pronto: prima «Conferma il carico».');
   s = prepare(s, a); s = prepare(s, b); s = prepare(s, c);
   rejects(() => send(s, [a, c]), 'Un documento è per un solo cliente, un solo indirizzo e un solo rif. ordine del cliente.');
   rejects(() => send(s, ['non-esiste']), 'Ordine non trovato.');
   rejects(() => act(s, { type: 'ts.send', groups: [] }), 'Passaggio a TeamSystem non valido.');
   rejects(() => act(s, { type: 'ts.send', groups: [{ orderIds: Array.from({ length: 21 }, (_, i) => `o${i}`), kind: 'DDT' }] }), 'Passaggio a TeamSystem non valido.');
+  // Correzione giro 1 (simulazione lunga, riga 63): oltre 50 documenti il messaggio dice il limite.
+  rejects(() => act(s, { type: 'ts.send', groups: Array.from({ length: 51 }, (_, i) => ({ orderIds: [`o${i}`], kind: 'DDT' as const })) }), 'Al massimo 50 documenti per volta nel file per TeamSystem: togli la spunta da una parte delle bozze e passa il resto con un secondo file.');
   rejects(() => act(s, { type: 'ts.send', groups: [{ orderIds: [a], kind: 'BOLLA' as 'DDT' }] }), 'Tipo di documento: DDT oppure fattura accompagnatoria.');
   s = send(s, [b, a]);
   const ref = order(s, a).ts!.ref;
@@ -68,12 +70,13 @@ test('ts.issue: per riferimento e per ordini; «0128» = «128»; date fuori mis
   s = act(s, { type: 'ts.issue', entries: [{ ref, number: '0128', date: TODAY }], source: 'xml' });
   assert.equal(order(s, a).ts!.number, '128', '«0128» = «128»');
   assert.equal(order(s, a).ts!.source, 'xml');
-  assert.equal(s.audit.at(-1)!.detail, `Documento emesso in TeamSystem: DDT 128 del 11/12/2026 per Market PROVA Bianchi (ordini ${a.slice(0, 8).toUpperCase()}) · dal file di TeamSystem.`);
+  // F6: senza pedane confermate (niente mezzo) il numero si registra e lo scarico no; il dettaglio lo dice.
+  assert.equal(s.audit.at(-1)!.detail, `Documento emesso in TeamSystem: DDT 128 del 11/12/2026 per Market PROVA Bianchi (ordini ${a.slice(0, 8).toUpperCase()}) · dal file di TeamSystem. Scarico non fatto per Market PROVA Bianchi: Manca il mezzo nelle pedane confermate: registra la partenza scegliendo il mezzo.`);
   assert.deepEqual(s.docIndex, { 'D|2026': ['128'] });
   // Per ordini, senza passaggio: il passaggio si crea adesso, senza sentAt.
   s = act(s, { type: 'ts.issue', entries: [{ orderIds: [b], kind: 'FA', number: '45', date: addDays(TODAY, -31) }], source: 'mano' });
   assert.equal(order(s, b).ts!.kind, 'FA'); assert.equal(order(s, b).ts!.sentAt, undefined); assert.equal(order(s, b).ts!.number, '45');
-  assert.match(s.audit.at(-1)!.detail, /^Documento emesso in TeamSystem: Fattura accompagnatoria 45 del 10\/11\/2026 per Bar PROVA Rossi .* · scritto a mano\.$/);
+  assert.match(s.audit.at(-1)!.detail, /^Documento emesso in TeamSystem: Fattura accompagnatoria 45 del 10\/11\/2026 per Bar PROVA Rossi .* · scritto a mano\. Scarico non fatto per Bar PROVA Rossi: Manca il mezzo nelle pedane confermate: registra la partenza scegliendo il mezzo\.$/);
   check(s);
 });
 
@@ -118,11 +121,11 @@ test('ts.issue: stesso numero sullo stesso riferimento = conferma con l’impron
   assert.notEqual(orderTsSig(order(s, a)), sig);
   s = issue(s, a, '128');
   assert.equal(order(s, a).ts!.sig, orderTsSig(order(s, a)), 'impronta aggiornata');
-  assert.match(s.audit.at(-1)!.detail, / · scritto a mano · confermato dopo la correzione\.$/);
+  assert.match(s.audit.at(-1)!.detail, / · scritto a mano · confermato dopo la correzione\. Scarico non fatto per Market PROVA Bianchi: Manca il mezzo nelle pedane confermate: registra la partenza scegliendo il mezzo\.$/);
   assert.deepEqual(s.docIndex!['D|2026'], ['128']);
   s = issue(s, a, '131');
   assert.equal(order(s, a).ts!.number, '131');
-  assert.match(s.audit.at(-1)!.detail, / · sostituisce DDT 128 del 11\/12\/2026, che resta fra i numeri usati\.$/);
+  assert.match(s.audit.at(-1)!.detail, / · sostituisce DDT 128 del 11\/12\/2026, che resta fra i numeri usati\. Scarico non fatto per Market PROVA Bianchi: Manca il mezzo nelle pedane confermate: registra la partenza scegliendo il mezzo\.$/);
   assert.deepEqual(s.docIndex!['D|2026'], ['128', '131'], 'senza la casella «il numero di prima non è di questo ordine» il 128 resta fra i numeri usati');
   // Il 128 resta usato: su un altro ordine è un doppione (collaudo finale, 14/12). Il caso «scritto sbagliato» che torna
   // libero è in tests/ts-numero-sostituito.test.ts.
@@ -173,6 +176,8 @@ test('order.cancel e order.swapLot con il documento emesso: frasi per l’ammini
   let s = base();
   s = newOrder(s, '8101', [['261204', 20]]); const a = lastOrder(s);
   s = emitted(s, [a], '128');
+  // Pronto «vecchio», senza la conferma del carico (F4b, caso 5): solo lì si registra ancora il lotto preso diverso.
+  delete order(s, a).prepared!.confirm;
   const swapped = act(s, { type: 'order.swapLot', orderId: a, fromLotId: s.lots.find(l => l.code === '261204')!.id, toLotId: s.lots.find(l => l.code === '261205')!.id, quantity: 5, reason: 'Preso dalla pila davanti (prova)' });
   assert.match(swapped.audit.at(-1)!.detail, / Il documento in TeamSystem va corretto: avvisa l’amministrazione\.$/);
   s = act(s, { type: 'order.cancel', orderId: a });
@@ -260,7 +265,7 @@ test('ts.issue per riferimento: tutti gli ordini del documento devono essere anc
   const ref = order(s, a).ts!.ref;
   // Il laboratorio annulla il pronto di uno dei due ordini dopo il passaggio: il documento non si registra.
   s = act(s, { type: 'order.unprepare', orderId: b, reason: 'Pedana da rifare (prova)' });
-  rejects(() => act(s, { type: 'ts.issue', entries: [{ ref, number: '128', date: TODAY }], source: 'mano' }), 'L’ordine di Market PROVA Bianchi non è pronto: prima «Segna pronto».');
+  rejects(() => act(s, { type: 'ts.issue', entries: [{ ref, number: '128', date: TODAY }], source: 'mano' }), 'L’ordine di Market PROVA Bianchi non è pronto: prima «Conferma il carico».');
   // Di nuovo pronto: si registra.
   s = prepare(s, b);
   s = act(s, { type: 'ts.issue', entries: [{ ref, number: '128', date: TODAY }], source: 'mano' });

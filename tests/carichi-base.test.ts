@@ -41,7 +41,7 @@ test('pedana: si cambia anche per un articolo già usato; l’import senza colon
   s = act(s, { type: 'lot.receive', lot: { productId: s.products[0].id, code: '261210', expiry: '2027-12-10', area: 'Cella PROVA', quantity: 40 } });
   s = act(s, { type: 'product.update', productId: s.products[0].id, product: productInput({ cartonsPerLayer: 10, layersPerPallet: 4 }) });
   assert.equal(s.products[0].cartonsPerLayer, 10, 'articolo usato: pedana modificabile');
-  assert.throws(() => act(s, { type: 'product.update', productId: s.products[0].id, product: productInput({ unit: 'pezzi' }) }), /listini, scorta minima e pedana\./);
+  assert.throws(() => act(s, { type: 'product.update', productId: s.products[0].id, product: productInput({ unit: 'pezzi' }) }), /categoria, scorta minima e pedana\./);
   s = act(s, { type: 'product.import', mode: 'update', products: [productInput({ name: 'Cornetto PROVA da file' })] });
   assert.equal(s.products[0].name, 'Cornetto PROVA da file');
   assert.equal(s.products[0].cartonsPerLayer, 10, 'import senza colonne: pedana conservata'); assert.equal(s.products[0].layersPerPallet, 4);
@@ -194,9 +194,10 @@ test('rif. ordine del cliente (OdA): nel nuovo ordine e con order.customerRef', 
   validateState(s);
 });
 
-test('permessi: il laboratorio fa piano, EPAL rese e lotto preso diverso; il resto solo l’amministrazione', () => {
-  for (const type of ['load.plan', 'epal.return', 'order.swapLot']) assert.equal(canRecord('laboratorio', type), true, type);
-  for (const type of ['vehicle.add', 'vehicle.update', 'vehicle.active', 'carichi.update', 'order.customerRef', 'order.docFix', 'order.fixShippedLot', 'epal.adjust']) {
+// Flusso completo (14/12/2026, A2): il lotto preso diverso passa all'amministrazione (conferma del carico).
+test('permessi: il laboratorio fa piano ed EPAL rese; lotto preso diverso e il resto solo l’amministrazione', () => {
+  for (const type of ['load.plan', 'epal.return']) assert.equal(canRecord('laboratorio', type), true, type);
+  for (const type of ['order.swapLot', 'vehicle.add', 'vehicle.update', 'vehicle.active', 'carichi.update', 'order.customerRef', 'order.docFix', 'order.fixShippedLot', 'epal.adjust']) {
     assert.equal(canRecord('laboratorio', type), false, type); assert.equal(canRecord('amministrazione', type), true, type);
   }
   assert.equal(auditGroupOf('epal.adjust'), 'corrections'); assert.equal(auditGroupOf('epal.return'), 'orders'); assert.equal(auditGroupOf('load.plan'), 'orders');

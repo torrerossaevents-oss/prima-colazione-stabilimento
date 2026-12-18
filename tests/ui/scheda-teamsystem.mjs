@@ -1,7 +1,7 @@
 /**
  * Scheda TeamSystem e percorso dell'ordine (14/12/2026), in MODALITÀ PROVA: solo dati «PROVA» costruiti nel browser,
  * nessuna scrittura sul server. Controlla:
- * - percorso completo: nuovo ordine (con la proposta delle pedane) → pedane → «Segna pronto» → «Apri la scheda
+ * - percorso completo: nuovo ordine (con la proposta delle pedane) → pedane → «Conferma il carico» → «Apri la scheda
  *   TeamSystem» → «Salva il numero» (fattura accompagnatoria proposta per chi ritira) → «Registra la partenza»;
  * - a ogni passo lo stesso stato nella scheda dell'ordine, in «Da fare adesso» e nella finestra TeamSystem, con un solo
  *   pulsante principale per scheda e la striscia dei 6 passi;
@@ -22,6 +22,7 @@ import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 const { chromium } = createRequire(import.meta.url)('playwright');
+import { typeTrialSheet } from './foglio-codice.mjs';
 
 const base = process.argv[2] || 'http://localhost:5173';
 const out = process.argv[3] || 'ui-smoke-output';
@@ -33,7 +34,7 @@ const dmy = d => d.split('-').reverse().join('/');
 const RITIRA = 'Ditta individuale PROVA Mario Esempio';
 const RIF = '4500099001'; // rif. ordine del cliente: rende riconoscibile l'ordine nuovo fra quelli di prova
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ args: ['--lang=it-IT'] }); // date dei campi nativi in italiano (15/12/2026)
 const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'it-IT' });
 await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base });
 const page = await context.newPage();
@@ -125,8 +126,8 @@ const shortId = (await card.locator('.oc-id').innerText()).replace(/^Ordine\s+/,
 assert.match(shortId, /^[0-9A-F]{8}$/, 'ordine nuovo con un identificativo proprio');
 let f = await flowOf(card);
 assert.deepEqual(f.steps, ['done', 'done', 'current', 'todo', 'todo', 'todo']);
-assert.equal(f.current, 2); assert.equal(f.now, 'Passo 3 di 6 · Pronto'); assert.deepEqual(f.primary, ['Segna pronto']);
-log(`ordine ${shortId}: Passo 3 di 6 · Pronto, un solo pulsante principale «Segna pronto»`);
+assert.equal(f.current, 2); assert.equal(f.now, 'Passo 3 di 6 · Carico confermato'); assert.deepEqual(f.primary, ['Conferma il carico']);
+log(`ordine ${shortId}: Passo 3 di 6 · Carico confermato, un solo pulsante principale «Conferma il carico»`);
 
 // 2. Pedane: la finestra mostra la proposta automatica dell'ordine.
 await card.getByRole('button', { name: 'Pedane', exact: true }).click();
@@ -136,8 +137,9 @@ assert.match(await pallets.innerText(), /proposta automatica/);
 await pallets.getByRole('button', { name: 'Indietro' }).click(); await pallets.waitFor({ state: 'detached' });
 log('pedane: proposta automatica, 1 pedana da 6');
 
-// 3. Segna pronto «Tutto come da foglio» → Passo 4 di 6 · TeamSystem, mai la partenza.
-await card.getByRole('button', { name: 'Segna pronto' }).click();
+// 3. Conferma il carico «Tutto come da foglio» → Passo 4 di 6 · TeamSystem, mai la partenza.
+await card.getByRole('button', { name: 'Conferma il carico' }).click();
+await typeTrialSheet(page, st => st.orders.find(o => o.customerRef?.number === RIF));
 await page.getByRole('dialog').last().getByRole('button', { name: /Tutto come da foglio/ }).click();
 await card.locator('.oc-flow-now', { hasText: 'Passo 4 di 6 · TeamSystem' }).waitFor({ state: 'attached' }); // sopra 600 px si vede la striscia
 f = await flowOf(card);
@@ -261,7 +263,8 @@ await draft.locator('.ts-save').getByText(`«Fattura accompagnatoria n. 77 del $
 await draft.locator('.ts-save').evaluate(el => el.scrollIntoView({ block: 'center' }));
 await page.screenshot({ path: `${out}/p5-conferma-numero-1280.png` });
 await draft.locator('.ts-save').getByRole('button', { name: 'Sì, salva il numero' }).click();
-await tsDialog().locator('.ts-saved').getByText(`Fattura accompagnatoria 77 del ${dmy(romeToday)} salvata per ${RITIRA}. Ora la merce può partire: registra la partenza dall’ordine.`).waitFor();
+// Dal pezzo F6 il numero scarica da solo l'uscita con il carico confermato: la scheda lo dice (unione finale, 14/12/2026).
+await tsDialog().locator('.ts-saved').getByText(`Fattura accompagnatoria 77 del ${dmy(romeToday)} salvata per ${RITIRA}. Il magazzino è sceso da solo con il numero: l’ordine risulta partito.`).waitFor();
 assert.equal(await tsDialog().locator('.ts-draft').filter({ hasText: `Ordine ${shortId}` }).count(), 0, 'la scheda esce da «Da passare»');
 await page.screenshot({ path: `${out}/p5-numero-salvato-1280.png` });
 log('«Salva il numero»: fattura accompagnatoria 77 salvata, la scheda esce da «Da passare»');
@@ -280,28 +283,16 @@ await other.locator('.ts-save').evaluate(el => el.scrollIntoView({ block: 'cente
 await page.screenshot({ path: `${out}/p5-doppione-1280.png` });
 log('doppione: fattura 77 rifiutata per l’altro cliente, numero non cancellato');
 
-// 8. Dopo il numero: Passo 6 di 6 · Partito, «Registra la partenza» uguale ovunque; non più nelle liste di TeamSystem.
+// 8. Dopo il numero (pezzo F6): il magazzino è sceso da solo, l'ordine è partito con tutti i passi fatti; non resta
+//    nelle liste di TeamSystem né in «Da fare adesso». La partenza a mano con il documento in sola lettura è provata in
+//    tests/ui/carichi-partenza.mjs.
 await tsDialog().getByRole('tab', { name: /^In TeamSystem/ }).click();
 assert.equal(await tsDialog().locator('.ts-wait').filter({ hasText: shortId }).count(), 0, 'non resta «In TeamSystem»');
 await closeTs();
-await nav('Ordini');
-f = await flowOf(card);
-assert.deepEqual(f.steps, ['done', 'done', 'done', 'done', 'done', 'current']);
-assert.equal(f.now, 'Passo 6 di 6 · Partito'); assert.deepEqual(f.primary, ['Registra la partenza']);
 q = await queueOf(RITIRA);
-const go = q.filter(x => x.title === `Pronto per il ritiro: ${RITIRA}`);
-assert.equal(go.length, 1); assert.match(go[0].detail, /^Passo 6 di 6 · Partito · /); assert.equal(go[0].action, 'Registra la partenza');
-log('Passo 6 di 6 · Partito uguale in Ordini e «Da fare adesso»; fuori dalle liste di TeamSystem');
-
-// 9. Registra la partenza: documento in sola lettura, poi l'ordine è partito (tutti i passi fatti).
+assert.equal(q.filter(x => x.title === `Pronto per il ritiro: ${RITIRA}`).length, 0, 'in «Da fare adesso» niente partenza da registrare');
 await nav('Ordini');
-await card.getByRole('button', { name: 'Registra la partenza' }).click();
-const dispatch = page.getByRole('dialog').last();
-await dispatch.getByText(`Fattura accompagnatoria 77 del ${dmy(romeToday)} · emessa in TeamSystem`).waitFor();
-await dispatch.getByLabel('Confermo la partenza effettiva della merce indicata.').check();
-await dispatch.getByRole('button', { name: 'Registra la partenza' }).click();
-await dispatch.waitFor({ state: 'detached' });
-await page.getByRole('button', { name: 'Mostra tutti' }).click();
+{ const all = page.getByRole('button', { name: 'Mostra tutti' }); if (await all.count()) await all.click(); }
 await card.locator('.oc-flow-steps').waitFor();
 f = await flowOf(card);
 assert.deepEqual(f.steps, ['done', 'done', 'done', 'done', 'done', 'done']); assert.deepEqual(f.primary, []);
@@ -311,7 +302,7 @@ assert.equal(mine.status, 'dispatched');
 const doc = mine.documents.find(d => d.quantities?.length)?.doc;
 assert.equal(doc?.kind, 'FA'); assert.equal(doc?.number, '77'); assert.equal(doc?.date, romeToday);
 await card.screenshot({ path: `${out}/p5-ordine-partito-1280.png` });
-log('partenza registrata: ordine partito con la fattura accompagnatoria 77, sei passi fatti');
+log('dopo il numero: magazzino sceso da solo, ordine partito con la fattura accompagnatoria 77, sei passi fatti, fuori dalle liste di TeamSystem e dalla coda');
 
 // 10. Telefono 390 × 844: «Passo n di 6» al posto della striscia, scheda TeamSystem leggibile.
 await page.setViewportSize({ width: 390, height: 844 }); // si resta in Ordini: al telefono il menu è chiuso

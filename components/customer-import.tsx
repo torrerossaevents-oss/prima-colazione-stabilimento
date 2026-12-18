@@ -42,7 +42,7 @@ export default function CustomerImport({ state, busy, disabled, trial, saveError
     if (!chosen || lock) return;
     const request = ++sequence.current;
     onClearError?.(); setReading(true); setLocalError(''); setFile(null); setShowAll(false);
-    try { const data = await readCustomerFile(chosen); if (request === sequence.current) setFile({ name: chosen.name, data }); }
+    try { const data = await readCustomerFile(chosen, { names: state.carichi?.priceListNames }); if (request === sequence.current) setFile({ name: chosen.name, data }); }
     catch (e) { if (request === sequence.current) setLocalError(e instanceof Error ? e.message : 'Non riesco a leggere questo file.'); }
     finally { if (request === sequence.current) setReading(false); }
   }

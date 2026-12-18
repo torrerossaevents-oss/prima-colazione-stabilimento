@@ -51,3 +51,17 @@ export const ITALIAN_VALIDITY = {
   onInputCapture: (e: SyntheticEvent<HTMLFormElement>) => clear(e.target),
   onChangeCapture: (e: SyntheticEvent<HTMLFormElement>) => clear(e.target),
 };
+
+/**
+ * Correzione giro 1 (osservatore): oltre alla bolla del browser, la finestra dice nel suo riquadro quale scelta manca
+ * («Manca: «Indirizzo di consegna»…»), con il nome del gruppo (legend) o del campo.
+ */
+export function missingFieldText(t: EventTarget | null): string {
+  const generic = 'Manca qualcosa: completa i campi segnati e riprova.';
+  if (!isField(t)) return generic;
+  const legend = t.closest('fieldset')?.querySelector('legend')?.textContent?.trim() ?? '';
+  const label = (t.closest('label.field')?.querySelector('span')?.textContent ?? t.closest('label')?.textContent ?? '').trim();
+  const name = t instanceof HTMLInputElement && (t.type === 'radio' || t.type === 'checkbox') ? legend || label : label || legend;
+  const what = italianMessage(t) || t.validationMessage;
+  return name ? `Manca: «${name}». ${what || 'Completa il campo segnato e riprova.'}` : generic;
+}

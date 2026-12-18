@@ -22,6 +22,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 const { chromium } = createRequire(import.meta.url)('playwright');
+import { withSheet } from './foglio-codice.mjs';
 
 const base = process.argv[2] || 'http://127.0.0.1:5210';
 const out = process.argv[3] || 'ui-smoke-output';
@@ -33,6 +34,7 @@ const romeToday = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome', ye
 // ---- Dati PROVA dal server (le stesse API della pagina)
 const ws = async () => (await fetch(base + '/api/workspace')).json();
 async function post(action) {
+  action = await withSheet(base, action);
   const { version } = await ws();
   const r = await fetch(base + '/api/workspace', { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ action, expectedVersion: version, requestId: randomUUID() }) });
   const body = await r.json().catch(() => ({}));
@@ -58,12 +60,14 @@ await post({ type: 'order.prepare', orderId: O1, lines: [{ lotId: L('261204'), q
 // Numeri scambiati: X parte con il DDT 128 (che è di Y), poi è corretta in 127 senza casella.
 await post({ type: 'order.prepare', orderId: X });
 await post({ type: 'ts.issue', entries: [{ orderIds: [X], kind: 'DDT', number: '128', date: romeToday }], source: 'mano' });
-await post({ type: 'order.dispatch', orderId: X });
+// Dal pezzo F6 il numero scarica da solo l'uscita con il carico confermato (ritiro: niente mezzo): la partenza a mano solo
+// se l'ordine è ancora pronto (unione finale, 14/12/2026).
+if ((await state()).orders.find(o => o.id === X).status === 'prepared') await post({ type: 'order.dispatch', orderId: X });
 await post({ type: 'order.docFix', orderId: X, n: 1, doc: { kind: 'DDT', number: '127', date: romeToday }, reason: 'Numeri scambiati (prova)', responsible: 'Ufficio PROVA' });
 await post({ type: 'order.prepare', orderId: Y });
 log('dati PROVA scritti sul server di prova');
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ args: ['--lang=it-IT'] }); // date dei campi nativi in italiano (15/12/2026)
 const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'it-IT' });
 const page = await context.newPage();
 const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error' && !/status of 4\d\d/.test(m.text())) errors.push(m.text()); });
@@ -148,7 +152,9 @@ try {
   await reuse.waitFor(); await reuse.click();
   await tsDialog().locator('.ts-saved').filter({ hasText: 'DDT 128 del' }).waitFor();
   s = await state();
-  assert.equal(s.orders.find(o => o.id === Y).ts.number, '128', 'S1: Y ha il DDT 128');
+  // Dal pezzo F6 il numero può aver già scaricato Y (carico confermato): allora il DDT sta nel documento dell'uscita.
+  const yo = s.orders.find(o => o.id === Y);
+  assert.equal(yo.ts?.number ?? yo.documents?.find(d => d.quantities?.length)?.doc.number, '128', 'S1: Y ha il DDT 128');
   assert.equal(s.orders.find(o => o.id === X).documents[0].doc.number, '127', 'S1: X resta con il 127');
   const ev = (await history()).find(a => a.action === 'ts.issue');
   assert.match(ev.detail, /DDT 128 del \d\d\/\d\d\/\d{4} era fra i numeri già usati \(era sull’uscita 1 di Forno PROVA Verdi, corretta .* in «DDT 127 del \d\d\/\d\d\/\d{4}»\): confermato che è di questo ordine\./);

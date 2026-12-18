@@ -7,7 +7,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { docReference, todayRome, type Action, type State } from '../lib/domain.ts';
+import { docReference, orderSheetCode, todayRome, type Action, type State } from '../lib/domain.ts';
 import { loadRoute, miniflareDb, setEnv, sqliteDb } from './helpers/d1.ts';
 
 type Route = { GET: (r: Request) => Promise<Response>; POST: (r: Request) => Promise<Response> };
@@ -31,13 +31,15 @@ for (const engine of ['sqlite', 'd1'] as const) {
       let s = await ok({ type: 'product.add', product: { code: 'PROVA-71', name: 'Cornetto PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
       s = await ok({ type: 'lot.receive', lot: { productId: s.products[0].id, code: '261210', expiry: '2099-12-10', area: 'Cella PROVA', quantity: 40 } });
       const lotId = s.lots[0].id;
+      // F6: qui si prova la partenza a mano (finestra di prima), con lo scarico automatico al numero spento (piano B).
+      await ok({ type: 'carichi.update', settings: { autoUnload: false } });
       s = await ok({ type: 'order.create', order: { customer: 'Market PROVA Bianchi', delivery: 'ritira', lines: [{ productId: s.products[0].id, quantity: 20 }] } });
       const orderId = s.orders[0].id;
-      await ok({ type: 'order.prepare', orderId });
+      await ok({ type: 'order.prepare', orderId, sheet: orderSheetCode(s.orders[0]) });
       await ok({ type: 'ts.issue', entries: [{ orderIds: [orderId], kind: 'DDT', number: '128', date: today }], source: 'mano' });
       // Il pronto cambia dopo l'emissione: meno cartoni.
-      await ok({ type: 'order.unprepare', orderId, reason: 'Pedana rifatta (prova)' });
-      await ok({ type: 'order.prepare', orderId, lines: [{ lotId, quantity: 15, reason: 'mancano' }] });
+      s = await ok({ type: 'order.unprepare', orderId, reason: 'Pedana rifatta (prova)' });
+      await ok({ type: 'order.prepare', orderId, lines: [{ lotId, quantity: 15, reason: 'mancano' }], sheet: orderSheetCode(s.orders[0]) });
       // La finestra di prima mandava sempre documentRef, le quantità e il motivo.
       const legacy: Action = { type: 'order.dispatch', orderId, documentRef: 'DDT PROVA scritto a mano', quantities: [{ lotId, quantity: 15 }], note: 'Cinque cartoni in meno (prova)' };
       const refused = await post(legacy);

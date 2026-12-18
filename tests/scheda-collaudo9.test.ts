@@ -56,8 +56,9 @@ test('M2: A e B nel DDT 10, B «Annulla pronto», A «Annulla tutto»: una voce,
   check(s);
 });
 
-function dueClienti() {
-  let s = base();
+/** Unione del flusso: start = scarico a mano dove la prova annulla dopo l'emissione di chi ritira (scarico automatico, F6). */
+function dueClienti(start: () => State = base) {
+  let s = start();
   s = newOrder(s, '8101', [['261204', 2]]); const A = lastOrder(s);
   s = newOrder(s, '8103', [['261207', 2]]); const C = lastOrder(s);
   return { s, A, C };
@@ -97,7 +98,7 @@ test('B1 (V4): la voce «non annullarlo» torna a dire di annullare il DDT 1 qua
 });
 
 test('B2 (V3): il DDT 3 annullato da due clienti diversi: due voci che nominano ognuna il suo cliente', () => {
-  let { s, A, C } = dueClienti();
+  let { s, A, C } = dueClienti(() => act(base(), { type: 'carichi.update', settings: { autoUnload: false } }));
   s = prepare(s, A); s = send(s, [A]); s = issueTo(s, A, '3');
   s = act(s, { type: 'ts.cancel', orderIds: [A], reason: 'Annullato (prova)' });
   s = prepare(s, C); s = send(s, [C]); s = issueTo(s, C, '3', { reuse: true });
