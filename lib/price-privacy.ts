@@ -1,7 +1,8 @@
 /**
  * Riservatezza dei prezzi (architetto v4, R3, e correzioni v4.1, punto 5): il profilo laboratorio non riceve nessun
  * prezzo dal server, nemmeno leggendo l'API a mano. Il server passa a stripPrices ogni risposta per il laboratorio
- * (lettura e salvataggio di /api/workspace, archivio, richiamo del lotto, storico); l'amministrazione riceve tutto.
+ * (lettura e salvataggio di /api/workspace, archivio, richiamo del lotto e ricerca per articolo, storico);
+ * l'amministrazione riceve tutto.
  *
  * Funzione pura e generica: toglie le chiavi qui sotto a ogni profondità (articoli, clienti, ordini, riporti, archivio),
  * così un campo di prezzo che finisce in un posto nuovo dello stato non sfugge. Non cambia l'oggetto ricevuto.

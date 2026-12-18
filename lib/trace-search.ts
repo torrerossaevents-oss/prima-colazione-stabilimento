@@ -15,11 +15,13 @@
  * - F10: pedana dell'uscita (come il richiamo, exitTrace), «Merce non partita», voce aperta in TeamSystem, giorno di
  *   produzione del lotto. Un'uscita «non parte più» resta in elenco ma, come una consegna non riuscita, non conta nel venduto.
  * Il periodo dei movimenti usa la data del documento (Move.day) quando c'è, altrimenti l'ora dell'evento a Roma (F10).
+ * - Riporti (PR F, pezzo F17): sulla riga di vendita la parte che viene da riporti entrati nell'ordine (carried, una voce
+ *   per riporto, senza prezzo), con la regola di carriedOnExits (lib/lot-recall.ts); testo con carriedText.
  */
 import { addDays, DOC_KIND_NAMES, refDoc, todayRome, type DocKind, type Lot, type Order, type Session, type State } from './domain.ts';
 import { cartonsOf } from './pallet-plan.ts';
 import { shipmentViews, type ShipmentView } from './shipments.ts';
-import { csvCell, dayText, exitNotes, exitTrace, palletsText, producedDays, stampText, type ExitTrace, type RecallMove } from './lot-recall.ts';
+import { carriedOnExits, carriedText, csvCell, dayText, exitNotes, exitTrace, palletsText, producedDays, stampText, type ExitCarried, type ExitTrace, type RecallMove } from './lot-recall.ts';
 
 /** Periodo di base: 3 mesi fino a oggi (giudice, criterio 5). */
 export const TRACE_DEFAULT_MONTHS = 3;
@@ -57,6 +59,8 @@ export type TraceSale = {
   failed?: true;
   /** F10: giorno di produzione del lotto (lavorazioni lette, altrimenti il codice AAMMGG). */
   produced?: string;
+  /** Parte della riga che viene da riporti entrati nell'ordine (F17): «di cui 40 riportati dall'ordine … del 14/12». */
+  carried?: ExitCarried[];
 } & ExitTrace;
 export type TraceProduction = { kind: 'lavorazione' | 'entrata'; day: string; lot: string; cartons: number; scrapCartons: number; ident?: string; operator?: string; status?: Session['status']; detail?: string };
 /**
@@ -164,7 +168,7 @@ function customerMatches(o: Order, code: string | undefined, q: string): boolean
  */
 type Exit = Pick<ShipmentView, 'n' | 'reference' | 'at' | 'doc' | 'load' | 'swaps'> & { sums: Map<string, number>; notLeft: boolean };
 /** Riga di vendita leggera: l'oggetto completo (TraceSale) si costruisce solo per le righe che vanno nella risposta. */
-type SaleRow = { date: string; o: Order; view: Exit; lotId: string; lot: Lot; quantity: number; failed: boolean; notLeft: boolean };
+type SaleRow = { date: string; o: Order; view: Exit; lotId: string; lot: Lot; quantity: number; failed: boolean; notLeft: boolean; carried?: ExitCarried[] };
 /** Uscite dell'ordine con quantità sui lotti dati, in ordine di n (uguali a shipmentViews su quei lotti: prova in tests/trace-search.test.ts). */
 export function productExits(o: Pick<Order, 'documents'>, lots: { has(lotId: string): boolean }): Exit[] {
   const byRef = new Map<string, number>(); const byN = new Map<number, Exit>(); let hit = false;
@@ -204,11 +208,15 @@ export function productHistory(input: TraceInput): TraceResult {
   const codeOf = (o: Order) => o.customerCode ?? (o.customerId ? customers.get(o.customerId)?.code : undefined);
   const q = input.customer?.trim() || undefined;
   const day = romeDayCache();
+  // Riporti (F17): qui ci sono tutti i lotti dell'articolo (stato e archivio), quindi basta sapere se il lotto è suo.
+  const productOf = (lotId: string) => (lots.has(lotId) ? productId : undefined);
 
   // 1. Righe leggere del periodo (e del cliente), senza testi: su mesi di uscite sono migliaia.
   const rows: SaleRow[] = [];
   for (const o of orders) {
     if (!o.documents.length || (q && !customerMatches(o, codeOf(o), q))) continue;
+    // Riporti (F17): stessa numerazione delle uscite di shipmentViews (carriedOnExits la usa da sé).
+    const carried = o.carried?.length ? carriedOnExits(o, productOf) : undefined;
     for (const view of productExits(o, lots)) {
       const date = view.doc?.date ?? day(view.at);
       if (!inPeriod(date)) continue;
@@ -216,7 +224,7 @@ export function productHistory(input: TraceInput): TraceResult {
       for (const [lotId, quantity] of view.sums) {
         if (quantity <= 0) continue;
         failed ??= o.documents.some(d => d.reference === view.reference && d.quantities?.length && d.failed);
-        rows.push({ date, o, view, lotId, lot: lots.get(lotId)!, quantity, failed, notLeft: view.notLeft });
+        rows.push({ date, o, view, lotId, lot: lots.get(lotId)!, quantity, failed, notLeft: view.notLeft, carried: carried?.get(`${view.n}|${lotId}`) });
       }
     }
   }
@@ -255,6 +263,7 @@ export function productHistory(input: TraceInput): TraceResult {
       vehicle: load?.vehicleName || undefined, plate: load?.plate || undefined, orderId: r.o.id, n: r.view.n,
       corrected: r.view.swaps.some(s => s.fromLotId === r.lotId || s.toLotId === r.lotId), failed: r.failed ? true : undefined,
       produced: producedOf(r.lot.code), ...exitTrace(state.tsFixes, r.o, r.view.n, new Set([r.lotId])),
+      carried: r.carried,
     };
   });
 
@@ -329,8 +338,8 @@ export function traceTotalsText(r: Pick<TraceResult, 'totals' | 'unit' | 'byCust
 }
 /** Con più di TRACE_MAX_ROWS uscite la tabella mostra le più recenti; i totali le contano tutte. */
 export const traceRowsText = (r: Pick<TraceResult, 'sales' | 'salesTotal'>) => r.salesTotal > r.sales.length ? `In tabella le ${nf(r.sales.length)} righe più recenti su ${nf(r.salesTotal)}: i totali le contano tutte. Il CSV ha le stesse righe della tabella.` : '';
-/** Note di una riga di vendita: non partita, più tardi, da correggere, consegna non riuscita, lotto corretto. */
-export const traceSaleNotes = (x: TraceSale) => [...exitNotes(x), x.failed ? 'consegna non riuscita, merce rientrata' : '', x.corrected ? 'lotto corretto dopo la partenza' : ''].filter(Boolean);
+/** Note di una riga di vendita: non partita, più tardi, da correggere, consegna non riuscita, lotto corretto, riporti (F17). */
+export const traceSaleNotes = (x: TraceSale) => [...exitNotes(x), x.failed ? 'consegna non riuscita, merce rientrata' : '', x.corrected ? 'lotto corretto dopo la partenza' : '', carriedText(x.carried ?? [])].filter(Boolean);
 
 export function traceCsvName(r: Pick<TraceResult, 'code' | 'from' | 'to'>): string {
   return `prima-colazione-storico-${r.code.replace(/[^A-Za-z0-9_-]/g, '_')}-${r.from}-${r.to}.csv`;

@@ -8,12 +8,15 @@
  *   volta sola nel titolo della sezione;
  * - 'fisso': il valore che TeamSystem mette già (Sez. 0, Num. 0, Dep. 0, C.t. 1), da guardare e basta, senza «Copia»;
  * - 'teamsystem': solo l'aiuto, mai un valore del gestionale; pagamento, banca, listino… in una riga sola;
+ * - nelle righe il Prezzo è 'controlla' (PR H, G4): il prezzo atteso del gestionale si legge accanto a quello di
+ *   TeamSystem e non ha «Copia»; senza prezzi (laboratorio) la cella dice «da TeamSystem»;
  * - 'lascia': in breve, sotto «Non serve toccarli».
  * Le mancanze (lib/ts-mancanze.ts) sono pulsanti che portano dove si sistemano; nessuna disattiva «Copia».
  */
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { ArrowRight, Check, CircleAlert, ClipboardCopy } from 'lucide-react';
 import type { BollaDraft } from '../lib/bolla';
+import type { PrezzoParte } from '../lib/teamsystem-export';
 import { copiaSezione, schedaSezioni, type SchedaCampo, type SchedaSezione } from '../lib/ts-scheda';
 import type { Dove, Mancanza } from '../lib/ts-mancanze';
 import { TS_PROPONE } from '../lib/ts-scheda-ordine';
@@ -97,7 +100,8 @@ export const TS_RIGHE_LOTTO_DA_CAMBIARE = 'Manca il lotto preso davvero: nelle r
 
 /** Righe: tabella sopra i 600 px, una piccola scheda per riga sotto (ogni cella porta il nome della colonna). */
 function RigheTable({ s, daCambiare }: { s: SchedaSezione; daCambiare: Set<string> }) {
-  const helps = s.campi.filter(c => c.fonte === 'teamsystem' && c.aiuto);
+  // Aiuti sotto la tabella: quelli di TeamSystem e quelli dei valori da controllare (il prezzo atteso).
+  const helps = s.campi.filter(c => (c.fonte === 'teamsystem' || c.fonte === 'controlla') && c.aiuto);
   const cols = s.campi.map((c, k) => [c, k] as const).filter(([c]) => c.fonte === 'copia').map(([, k]) => k);
   return <>
     <div className="table-scroll"><table className="data-table ts-rows">
@@ -105,8 +109,10 @@ function RigheTable({ s, daCambiare }: { s: SchedaSezione; daCambiare: Set<strin
       <tbody>{(s.righe ?? []).map((r, i) => <tr key={r.lotId} className={daCambiare.has(r.lotId) ? 'ts-row-dacambiare' : undefined}>
         <td className="num ts-col-n" data-label="Riga">{i + 1}</td>
         {s.campi.map((c, k) => { const v = r.valori[k]; return <td key={c.voce} className={`ts-col-${c.voce}${c.voce === 'quantita' ? ' num' : ''}`} data-label={c.campo}>
-          {c.fonte === 'teamsystem'
+          {c.fonte === 'teamsystem' || (c.fonte === 'controlla' && !v)
             ? <span className="ts-auto-cell">da TeamSystem</span>
+            : c.fonte === 'controlla'
+            ? <span className="ts-cell ts-cell-controlla">{(r.prezzo ?? [{ testo: v }]).map((p, j) => <Fragment key={j}><span className="ts-price-part">{j ? '+ ' : ''}{p.testo}</span>{p.segno ? <span className="ts-tag ts-tag-warn ts-price-check">{p.segno}</span> : null}</Fragment>)}</span>
             : <span className="ts-cell">{v || '—'}{c.voce !== 'descrizione' && r.copie[k] ? <CopyButton text={r.copie[k]} label={`${labelOf(c.campo)}, riga ${i + 1}`} className="ts-copy-icon" iconOnly/> : null}{c.voce === 'lotto' && daCambiare.has(r.lotId) ? <span className="ts-tag ts-tag-warn">da cambiare</span> : null}</span>}
         </td>; })}
         <td className="ts-col-copia"><CopyButton text={cols.map(k => r.copie[k]).join('\t')} label={`riga ${i + 1}`}>Copia la riga</CopyButton></td>
@@ -127,8 +133,8 @@ function RowsList({ campi, s, prefix, fix }: { campi: SchedaCampo[]; s: SchedaSe
  * (a sinistra Cli e anagrafica, a destra data e numerazione; una colonna sotto i 900 px). I campi che TeamSystem riempie
  * dal codice cliente (pagamento, banca, listino…) stanno in una riga sola, da guardare e basta.
  */
-export function SchedaView({ draft, idPrefix, mancanze = [], onFix, canFix }: { draft: BollaDraft; idPrefix: string } & Partial<Fix>) {
-  const sezioni = schedaSezioni(draft);
+export function SchedaView({ draft, idPrefix, prezzi, mancanze = [], onFix, canFix }: { draft: BollaDraft; idPrefix: string; prezzi?: PrezzoParte[][] } & Partial<Fix>) {
+  const sezioni = schedaSezioni(draft, undefined, prezzi);
   const fix: Fix = { mancanze, onFix, canFix };
   const daCambiare = new Set(mancanze.flatMap(m => m.dove.kind === 'lottoPreso' ? [m.dove.lotId] : []));
   return <div className="ts-scheda">{sezioni.map(s => {
@@ -137,7 +143,8 @@ export function SchedaView({ draft, idPrefix, mancanze = [], onFix, canFix }: { 
     const shown = s.campi.filter(c => c.fonte !== 'lascia' && !auto.includes(c));
     const lascia = s.campi.filter(c => c.fonte === 'lascia');
     const sinistra = shown.filter(c => !c.destra); const destra = shown.filter(c => c.destra);
-    const grigi = shown.some(c => c.fonte === 'controlla');
+    // Nelle righe il grigio è il prezzo atteso, spiegato sotto la tabella: il suggerimento sul codice cliente non vale.
+    const grigi = s.sezione !== 'righe' && shown.some(c => c.fonte === 'controlla');
     const fissi = shown.filter(c => c.fonte === 'fisso').map(c => c.campo).join(', ').replace(/, ([^,]*)$/, ' e $1');
     const all = copiaSezione(s);
     return <section key={s.sezione} className="ts-sez" aria-labelledby={titleId} data-sezione={s.sezione}>

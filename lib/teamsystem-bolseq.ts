@@ -4,12 +4,15 @@
  * Tracciato «BOLSEQ-TUTTO – Tracciato standard con tutti i campi». Record di 975 caratteri, una riga per record con CRLF:
  * una TESTA per documento e un CORPO per ogni riga (lotto) del pronto.
  * Il numero lo dà TeamSystem (numerazione automatica, BS-NUMBOLLA 0), i prezzi li prende dal listino (ricalcolo se prezzo
- * a zero), il magazzino si scarica solo nel gestionale (BS-AGG-MOV 'N'). Il file non porta il riferimento del gestionale:
+ * a zero), il magazzino si scarica solo nel gestionale (BS-AGG-MOV 'N'). Con l'interruttore «Prezzo a TeamSystem» acceso
+ * (PR H, G4; spento fino al Test con Teo) il file porta il prezzo del gestionale: vedi opzioni.prezzi. Il file non porta il riferimento del gestionale:
  * non sappiamo ancora quali campi di testo TeamSystem conserva; il numero torna a mano.
  * Calcolo puro: nessuna libreria, niente orologio, niente stato.
  */
 import { vatNumberValid } from './domain.ts';
-import type { BollaDraft } from './bolla.ts';
+import type { BollaDraft, BollaRow } from './bolla.ts';
+import { netUnit } from './order-price.ts';
+import { PREZZO_VECCHIO_GIORNI, prezzoDubbio, type PrezzoParte } from './teamsystem-export.ts';
 
 export type BolseqRecord = 'TESTA' | 'CORPO';
 export type BolseqCampo = { rec: BolseqRecord; nome: string; da: number; a: number; tipo: 'A' | 'N' | 'D'; obbligo: 'O' | 'F' };
@@ -190,7 +193,52 @@ export type BolseqOpzioni = {
   /** Nota del file (BS-NOTE), da Configurazione › Carichi, «Note in fondo alla bolla»; assente = BOLSEQ_NOTA_BASE. */
   nota?: string;
   formato?: BolseqFormato;
+  /**
+   * Interruttore «Prezzo a TeamSystem» (carichi.tsPriceEnabled, PR H, G4): si passa SOLO acceso, con le parti di ogni
+   * riga per bozza (draftPrices, lib/teamsystem-export.ts). Assente = come prima: BS-PREZZO a zero e TeamSystem ricalcola
+   * dal suo listino (il file è uguale byte per byte, tests/ts-price.test.ts). Acceso: BS-PREZZO con 3 decimali virtuali
+   * (prezzo netto degli sconti di listino), BS-LISTINO se tutti i prezzi sono dello stesso listino, una riga del file per
+   * prezzo diverso; 0 (ricalcolo di TeamSystem) con l'avviso se il prezzo manca, il listino del cliente è da controllare o
+   * il listino ha più di 30 giorni (correzioni v4.1, punto 9).
+   */
+  prezzi?: Record<string, PrezzoParte[][]>;
 };
+
+/** Oltre questi giorni il listino è vecchio: nel file va 0 e TeamSystem mette il suo (correzioni v4.1, punto 9). La regola è
+ * prezzoDubbio (teamsystem-export.ts), la stessa che segna la cella «Prezzo» della scheda. */
+export const BOLSEQ_PREZZO_GIORNI = PREZZO_VECCHIO_GIORNI;
+const euroText = (milli: number) => `${new Intl.NumberFormat('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 3 }).format(milli / 1000)} €`;
+const numText = (v: number) => new Intl.NumberFormat('it-IT').format(v);
+type Tratto = { quantity: number; milli: number; list?: number };
+/**
+ * Parti della riga con il prezzo da mandare, raggruppate per prezzo nell'ordine in cui compaiono. Prezzo in millesimi di
+ * euro, netto degli sconti di listino; 0 quando manca, quando il listino del cliente è da controllare o quando il listino
+ * è più vecchio di 30 giorni rispetto al giorno del documento (il prezzo scritto a mano vale sempre).
+ */
+function tratti(parts: PrezzoParte[] | undefined, r: BollaRow, day: string, where: string, warn: string[]): Tratto[] {
+  const total = (parts ?? []).reduce((t, x) => t + x.quantity, 0);
+  if (!parts?.length || total !== r.quantity) {
+    warn.push(`${where}: prezzo non calcolato. Nel file c’è 0: TeamSystem mette il prezzo del suo listino.`);
+    return [{ quantity: r.quantity, milli: 0 }];
+  }
+  const out: Tratto[] = []; const said = new Set<string>();
+  const say = (text: string) => { if (!said.has(text)) { said.add(text); warn.push(text); } };
+  for (const x of parts) {
+    const p = x.price; let milli = 0;
+    if (!p) say(`${where}: manca il prezzo nel gestionale. Nel file c’è 0: TeamSystem mette il prezzo del suo listino.`);
+    else if (prezzoDubbio(x, day) === 'listino-cliente') say(`${where}: il listino del cliente è da controllare. Nel file c’è 0: TeamSystem mette il prezzo del suo listino.`);
+    else if (prezzoDubbio(x, day) === 'vecchio') {
+      say(`${where}: prezzo del listino del ${dmy(x.listDate!).slice(0, 5)}, più vecchio di ${BOLSEQ_PREZZO_GIORNI} giorni. Nel file c’è 0: TeamSystem mette il prezzo del suo listino. Controllalo.`);
+      if (x.riporto) say(`${where}: per i ${numText(x.quantity)} ${r.unit} arrivati da un ordine di prima vale il prezzo di allora, ${euroText(Math.round(netUnit(p) * 1000))}: se serve, correggilo in TeamSystem.`);
+    } else milli = Math.round(netUnit(p) * 1000);
+    const list = milli && typeof p?.list === 'number' ? p.list : undefined;
+    const same = out.find(t => t.milli === milli);
+    if (same) { same.quantity += x.quantity; if (same.list !== list) same.list = undefined; }
+    else out.push({ quantity: x.quantity, milli, ...(list !== undefined ? { list } : {}) });
+  }
+  if (out.length > 1) warn.push(`${where}: prezzi diversi (${out.map(t => `${numText(t.quantity)} ${r.unit} a ${euroText(t.milli)}`).join(' + ')}): nel file sono ${out.length} righe.`);
+  return out;
+}
 export type BolseqEsito = {
   /** Il file: righe di 975 caratteri con CRLF anche dopo l'ultima; vuoto se nessuna bozza entra. */
   testo: string;
@@ -242,6 +290,8 @@ export function bolseqFile(drafts: BollaDraft[], opzioni: BolseqOpzioni = {}): B
     if (!/^\d{11}$/.test(vat) || !vatNumberValid(vat)) refuse.push(`Manca la partita IVA di ${d.customer.name}: senza, TeamSystem creerebbe un cliente nuovo. Usa «Copia».`);
     const comune = { 'BS-TIPO': String(tipo), 'BS-DITTANUM': String(f.dittaNumero), 'BS-SERIEBOLLA': String(f.serie), 'BS-SERIEBOLLA-3': String(f.serie), 'BS-NUMBOLLA': '0' };
     const corpo: string[] = [];
+    // Con il prezzo acceso: il listino dei prezzi mandati (BS-LISTINO solo se è uno solo) e il numero della riga del file.
+    const liste = new Set<number | undefined>(); let prog = 0;
     d.rows.forEach((r, i) => {
       const where = `Riga ${i + 1} (${r.code}${r.lot ? ` lotto ${r.lot}` : ''})`;
       if (!r.lot) refuse.push(`${where}: manca il lotto. Usa «Copia».`);
@@ -254,14 +304,21 @@ export function bolseqFile(drafts: BollaDraft[], opzioni: BolseqOpzioni = {}): B
       const qty = Number.isFinite(cartons) ? scale(cartons, f.decimaliQuantita) : null;
       if (qty === null) refuse.push(r.unit === 'CRT' ? `${where}: la quantità ${String(r.quantity).replace('.', ',')} ha decimali che il file non prevede. Usa «Copia».` : `${where}: l’unità è ${r.unit}, nel file vanno solo cartoni interi. Usa «Copia».`);
       if (refuse.length) return;
-      corpo.push(record('CORPO', {
-        'TIPO RECORD': 'CORPO', ...comune,
-        'BS-CODART': code, 'BS-DESCRIZ': txt('CORPO', 'BS-DESCRIZ', r.description, ` nella riga ${i + 1}`), 'BS-UM': 'CT',
-        'BS-QUANTITA': qty!, 'BS-COLLI': String(r.cartons),
-        'BS-DEPDET': String(f.deposito), 'BS-DEPDET-3': String(f.deposito),
-        'BS-AGG-MOV': 'N', 'BS-PROG': String(i + 1),
-        'BS-CODLOTTO': bolseqAscii(r.lot), 'BS-DATASCAD': date('CORPO', 'BS-DATASCAD', r.expiry),
-      }));
+      // Spento (nessun prezzo passato): un record per riga con il prezzo a zero, come prima di G4.
+      const parti = opzioni.prezzi ? tratti(opzioni.prezzi[d.id]?.[i], r, d.transportDay, where, warn) : [{ quantity: r.quantity, milli: 0 }];
+      const descriz = txt('CORPO', 'BS-DESCRIZ', r.description, ` nella riga ${i + 1}`);
+      for (const t of parti) {
+        if (t.milli) liste.add(t.list);
+        corpo.push(record('CORPO', {
+          'TIPO RECORD': 'CORPO', ...comune,
+          'BS-CODART': code, 'BS-DESCRIZ': descriz, 'BS-UM': 'CT',
+          'BS-QUANTITA': parti.length === 1 ? qty! : scale(t.quantity, f.decimaliQuantita)!, 'BS-COLLI': String(parti.length === 1 ? r.cartons : t.quantity),
+          ...(t.milli ? { 'BS-PREZZO': String(t.milli) } : {}),
+          'BS-DEPDET': String(f.deposito), 'BS-DEPDET-3': String(f.deposito),
+          'BS-AGG-MOV': 'N', 'BS-PROG': String(++prog),
+          'BS-CODLOTTO': bolseqAscii(r.lot), 'BS-DATASCAD': date('CORPO', 'BS-DATASCAD', r.expiry),
+        }));
+      }
     });
     if (!d.rows.length) refuse.push('Il documento non ha righe.');
     if (refuse.length) { rifiuti[d.id] = refuse; if (warn.length) avvisi[d.id] = warn; continue; }
@@ -285,7 +342,9 @@ export function bolseqFile(drafts: BollaDraft[], opzioni: BolseqOpzioni = {}): B
       'BS-SPESEINC': 'N', 'BS-SPESEBOLLI': 'N',
       'BS-TARGA': d.plate ? txt('TESTA', 'BS-TARGA', d.plate) : '',
       'BS-DEP': String(f.deposito), 'BS-DEP-3': String(f.deposito),
+      ...(liste.size === 1 && [...liste][0] ? { 'BS-LISTINO': String([...liste][0]) } : {}),
     });
+    if (opzioni.prezzi && liste.size) warn.push('Nel file c’è il prezzo del gestionale, con gli sconti di listino. Gli sconti del cliente li mette TeamSystem: controllali nel documento.');
     lines.push(testa, ...corpo); inclusi.push(d.id);
     if (warn.length) avvisi[d.id] = warn;
   }

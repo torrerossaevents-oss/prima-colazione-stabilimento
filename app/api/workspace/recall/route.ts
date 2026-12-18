@@ -21,17 +21,17 @@ export async function GET(request: Request) {
  const lot = normalizeLotQuery(url.searchParams.get('lot') ?? '');
  const productId = url.searchParams.get('productId') || undefined;
  if (productId !== undefined && !RECALL_PRODUCT_ID.test(productId)) return json({ error: 'Articolo non valido.' }, 400);
- if (!lot && productId) return productSearch(url, productId);
+ if (!lot && productId) return productSearch(url, productId, who.role);
  if (lot.length < 1 || lot.length > 80) return json({ error: 'Scrivi il lotto da cercare, per esempio 261204.' }, 400);
  try {
   const read = await readRecall(requireDb(env.DB), { lot, productId });
   const now = new Date().toISOString();
-  return json(forRole(who.role, { ...recallLot({ state: read.state, lot, productId, archivedOrders: read.archivedOrders, archivedLots: read.archivedLots, archivedSessions: read.archivedSessions, moves: read.moves, archiveIncluded: true, truncated: read.truncated, today: todayRome(now), now }), appVersion: APP_VERSION }, pricesOnIn(read.state)));
+  return json(forRole(who.role, { ...recallLot({ state: read.state, lot, productId, archivedOrders: read.archivedOrders, archivedLots: read.archivedLots, archivedSessions: read.archivedSessions, moves: read.moves, ...(read.lotProducts ? { lotProducts: read.lotProducts } : {}), archiveIncluded: true, truncated: read.truncated, today: todayRome(now), now }), appVersion: APP_VERSION }, pricesOnIn(read.state)));
  } catch (error) { return serverError(error, 'Impossibile leggere il richiamo.'); }
 }
 
-/** Ricerca per articolo con periodo (pezzo F9): stessa transazione unica, letture limitate al periodo. */
-async function productSearch(url: URL, productId: string) {
+/** Ricerca per articolo con periodo (pezzo F9): stessa transazione unica, letture limitate al periodo; al laboratorio senza prezzi (forRole). */
+async function productSearch(url: URL, productId: string, role: string) {
  const now = new Date().toISOString(); const today = todayRome(now);
  const period = tracePeriod({ from: url.searchParams.get('from'), to: url.searchParams.get('to') }, today);
  if ('error' in period) return json({ error: period.error }, 400);
@@ -39,6 +39,6 @@ async function productSearch(url: URL, productId: string) {
  if (customer && customer.length > 80) return json({ error: 'Scrivi al massimo 80 caratteri per il cliente.' }, 400);
  try {
   const read = await readProductHistory(requireDb(env.DB), { productId, ...period });
-  return json({ ...productHistory({ ...read, productId, ...period, ...(customer ? { customer } : {}), archiveIncluded: true, today, now }), appVersion: APP_VERSION });
+  return json(forRole(role, { ...productHistory({ ...read, productId, ...period, ...(customer ? { customer } : {}), archiveIncluded: true, today, now }), appVersion: APP_VERSION }, pricesOnIn(read.state)));
  } catch (error) { return serverError(error, 'Impossibile leggere la ricerca per articolo.'); }
 }

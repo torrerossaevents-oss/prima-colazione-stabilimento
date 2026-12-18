@@ -5,9 +5,12 @@
  * quantità su quei lotti, lavorazioni archiviate con quel lotto, movimenti dello storico su quei lotti.
  * Parametri sempre con bind e mai uno per id: gli id dei lotti li calcola il database con json_each (D1 accetta al
  * massimo 100 parametri per istruzione). Ogni istruzione comincia con SELECT (il motore di prova sqlite lo richiede).
+ * Riporti (PR F, pezzo F17): solo se un ordine letto con order.carried è partito anche con lotti che il batch non conosce
+ * (archiviati, con un altro codice), una lettura in più ne prende l'articolo (recallUnknownLots). È sicura fuori dal
+ * batch: l'articolo di un lotto non cambia e un lotto passa solo dallo stato all'archivio. Senza riporti: un solo batch.
  */
 import { addDays, romeDayStart, type Lot, type Order, type Session } from '../domain.ts';
-import { RECALL_MAX_MOVES, RECALL_MAX_ORDERS, RECALL_MAX_SESSIONS, type RecallMove } from '../lot-recall.ts';
+import { RECALL_MAX_MOVES, RECALL_MAX_ORDERS, RECALL_MAX_SESSIONS, recallUnknownLots, type RecallMove } from '../lot-recall.ts';
 import { TRACE_LATE_DAYS, TRACE_MAX_MOVES, TRACE_MAX_ORDERS, TRACE_MAX_SESSIONS } from '../trace-search.ts';
 import { parseState, WORKSPACE_ID } from './workspace.ts';
 
@@ -16,6 +19,8 @@ const like = (value: string) => value.replace(/[\\%_]/g, m => '\\' + m);
 export type RecallRead = {
   state: ReturnType<typeof parseState>; version: number;
   archivedLots: Lot[]; archivedOrders: Order[]; archivedSessions: Session[]; moves: RecallMove[]; truncated: boolean;
+  /** Articolo dei lotti sconosciuti che servono ai riporti (F17); vuoto quasi sempre. */
+  lotProducts?: Record<string, string>;
 };
 
 /** day (F10): data del documento del movimento (Move.day), null se non c'è. */
@@ -63,13 +68,22 @@ export async function readRecall(db: D1Database, query: { lot: string; productId
   const sessionRows = rows<{ payload: string }>(sessionsRes);
   const moveRows = rows<MoveRow>(movesRes);
   const moves = withStateMoves(moveRows.slice(0, RECALL_MAX_MOVES), new Set(moveRows.map(m => m.id)), state.audit);
+  const archivedLots = rows<{ payload: string }>(lotsRes).map(r => JSON.parse(r.payload) as Lot);
+  const archivedOrders = orderRows.slice(0, RECALL_MAX_ORDERS).map(r => JSON.parse(r.payload) as Order);
+  const unknown = recallUnknownLots({ state, lot, productId, archivedOrders, archivedLots });
+  const lotProducts: Record<string, string> = {};
+  if (unknown.length) {
+    const found = await db.prepare("SELECT id, json_extract(payload, '$.productId') AS product_id FROM workspace_archive WHERE workspace_id = ? AND kind = 'lot' AND id IN (SELECT value FROM json_each(?))")
+      .bind(WORKSPACE_ID, JSON.stringify(unknown)).all<{ id: string; product_id: string | null }>();
+    for (const r of found.results ?? []) if (typeof r.product_id === 'string') lotProducts[r.id] = r.product_id;
+  }
   return {
     state, version: stateRow?.version ?? 0,
-    archivedLots: rows<{ payload: string }>(lotsRes).map(r => JSON.parse(r.payload) as Lot),
-    archivedOrders: orderRows.slice(0, RECALL_MAX_ORDERS).map(r => JSON.parse(r.payload) as Order),
+    archivedLots, archivedOrders,
     archivedSessions: sessionRows.slice(0, RECALL_MAX_SESSIONS).map(r => JSON.parse(r.payload) as Session),
     moves,
     truncated: orderRows.length > RECALL_MAX_ORDERS || moveRows.length > RECALL_MAX_MOVES || sessionRows.length > RECALL_MAX_SESSIONS,
+    ...(Object.keys(lotProducts).length ? { lotProducts } : {}),
   };
 }
 
@@ -93,15 +107,16 @@ const TRACE_EARLY_DAYS = 7;
 /**
  * Ordine d'archivio ridotto dal database ai soli campi che usa productHistory (cliente, consegna e, per ogni
  * registrazione, riferimento, ora, n, quantità, documento, mezzo, lotti corretti, consegna non riuscita), nell'ordine
- * delle registrazioni: il Worker analizza molto meno JSON (CPU). I campi che mancano non si scrivono (json_patch su un
- * oggetto vuoto toglie i null: collaudo fase 1, meno JSON da leggere).
+ * delle registrazioni, più i riporti entrati (carried, senza il prezzo: F17): il Worker analizza molto meno JSON (CPU).
+ * I campi che mancano non si scrivono (json_patch su un oggetto vuoto toglie i null: collaudo fase 1, meno JSON da
+ * leggere); carried senza riporti è un elenco vuoto.
  */
 const docField = (name: string) => `'${name}', json(json_extract(d.value, '$.${name}'))`;
 /**
  * F10: anche late, notLeft e le pedane confermate (solo prepared.loads: v1 e ultime 4, per pedana, «da ricontrollare» e
  * «proposta in automatico»).
  */
-const SLIM_ORDER = `json_patch('{}', json_object('id', json_extract(a.payload, '$.id'), 'customer', json_extract(a.payload, '$.customer'), 'customerId', json_extract(a.payload, '$.customerId'), 'customerCode', json_extract(a.payload, '$.customerCode'), 'delivery', json_extract(a.payload, '$.delivery'), 'deliveryAddress', json_extract(a.payload, '$.deliveryAddress'), 'destination', json_extract(a.payload, '$.destination'), 'documents', json((SELECT json_group_array(json(x)) FROM (SELECT json_patch('{}', json_object('reference', json_extract(d.value, '$.reference'), 'at', json_extract(d.value, '$.at'), 'n', json_extract(d.value, '$.n'), ${docField('quantities')}, ${docField('doc')}, 'load', json_object('vehicleName', json_extract(d.value, '$.load.vehicleName'), 'plate', json_extract(d.value, '$.load.plate')), ${docField('swaps')}, ${docField('failed')}, ${docField('late')}, ${docField('notLeft')}, 'prepared', json_object('loads', json(json_extract(d.value, '$.prepared.loads'))))) AS x FROM json_each(a.payload, '$.documents') d ORDER BY d.key)))))`;
+const SLIM_ORDER = `json_patch('{}', json_object('id', json_extract(a.payload, '$.id'), 'customer', json_extract(a.payload, '$.customer'), 'customerId', json_extract(a.payload, '$.customerId'), 'customerCode', json_extract(a.payload, '$.customerCode'), 'delivery', json_extract(a.payload, '$.delivery'), 'deliveryAddress', json_extract(a.payload, '$.deliveryAddress'), 'destination', json_extract(a.payload, '$.destination'), 'documents', json((SELECT json_group_array(json(x)) FROM (SELECT json_patch('{}', json_object('reference', json_extract(d.value, '$.reference'), 'at', json_extract(d.value, '$.at'), 'n', json_extract(d.value, '$.n'), ${docField('quantities')}, ${docField('doc')}, 'load', json_object('vehicleName', json_extract(d.value, '$.load.vehicleName'), 'plate', json_extract(d.value, '$.load.plate')), ${docField('swaps')}, ${docField('failed')}, ${docField('late')}, ${docField('notLeft')}, 'prepared', json_object('loads', json(json_extract(d.value, '$.prepared.loads'))))) AS x FROM json_each(a.payload, '$.documents') d ORDER BY d.key))), 'carried', json((SELECT json_group_array(json(x)) FROM (SELECT json_remove(c.value, '$.price') AS x FROM json_each(a.payload, '$.carried') c ORDER BY c.key)))))`;
 export async function readProductHistory(db: D1Database, query: { productId: string; from: string; to: string }): Promise<ProductHistoryRead> {
   const { productId, from, to } = query;
   const refFrom = `${productId}|`; const refTo = `${productId}}`;

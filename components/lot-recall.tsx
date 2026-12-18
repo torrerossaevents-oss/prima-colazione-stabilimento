@@ -12,7 +12,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { CircleAlert, Download, Printer, Search, X } from 'lucide-react';
 import { todayRome, type State } from '../lib/domain';
 import {
-  balanceText, dayText, exitNotes, fullTraceText, lotFormatNote, MOVE_KIND_NAMES, movesFromAudit, normalizeLotQuery, NOT_LEFT_TEXT, ORDER_STATUS_NAMES, palletsText, producedText, recallCsv, recallCsvName, recallItemLine,
+  balanceText, carriedText, dayText, exitNotes, fullTraceText, lotFormatNote, MOVE_KIND_NAMES, movesFromAudit, normalizeLotQuery, NOT_LEFT_TEXT, ORDER_STATUS_NAMES, palletsText, producedText, recallCsv, recallCsvName, recallItemLine,
   recallLimitsText, recallNoContactText, recallLot, recallPages, recallReceivedName, recallSearchLine, recallTempText, recallTitle, receivedThirdLine, receivedThirdText, RECALL_FAILED_TEXT, RECALL_SECTIONS, RECALL_TRIAL_TEXT,
   simulationText, stampText, timeText, vehicleText, type RecallBlock, type RecallItem, type RecallResult,
 } from '../lib/lot-recall';
@@ -59,7 +59,7 @@ function ItemTables({ item }: { item: RecallItem }) {
         <td>{x.customer}{x.customerCode ? ` (${x.customerCode})` : ''}{x.email && <small className="recall-sub">{x.email}</small>}</td>
         <td>{x.phone ? <a className="recall-phone" href={`tel:${x.phone.replace(/[^\d+]/g, '')}`}>{x.phone}</a> : <span className="recall-missing">non in anagrafica</span>}</td>
         <td>{x.destination || '—'}</td>
-        <td>{x.document}<small className="recall-sub">ordine {orderCode(x.orderId)} · uscita {x.n}{x.time ? ` · partito alle ${x.time}` : ''}{x.failed ? ` · ${RECALL_FAILED_TEXT}` : ''}{x.corrected ? ' · lotto corretto dopo la partenza' : ''}</small>{exitNotes(x).length > 0 && <span className="recall-flags">{exitNotes(x).map(t => <span key={t} className={'chip ' + (t === NOT_LEFT_TEXT ? 'red' : 'amber')}>{t}</span>)}</span>}</td>
+        <td>{x.document}<small className="recall-sub">ordine {orderCode(x.orderId)} · uscita {x.n}{x.time ? ` · partito alle ${x.time}` : ''}{x.failed ? ` · ${RECALL_FAILED_TEXT}` : ''}{x.corrected ? ' · lotto corretto dopo la partenza' : ''}{x.carried?.length ? ` · ${carriedText(x.carried)}` : ''}</small>{exitNotes(x).length > 0 && <span className="recall-flags">{exitNotes(x).map(t => <span key={t} className={'chip ' + (t === NOT_LEFT_TEXT ? 'red' : 'amber')}>{t}</span>)}</span>}</td>
         <td>{dayText(x.date)}</td>
         <td className="num">{nf(x.cartons)}</td>
         <td>{vehicleText(x) || '—'}{palletsText(x) && <small className="recall-sub">{palletsText(x)}</small>}</td>
