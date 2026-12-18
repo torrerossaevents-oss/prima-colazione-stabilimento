@@ -295,7 +295,8 @@ export type SessionCorrection = {id:string;at:string;delta:number;before:number;
 export type Move = {lotId:string;delta:number;kind:'receive'|'return'|'dispatch'|'transfer'|'adjust'|'scrap'|'consume'|'produce'|'production-adjust';day?:string};
 export type Audit = {id:string;at:string;action:string;detail:string;actor?:string;moves?:Move[]};
 /** Impostazioni di produzione ed etichetta. autoLoad: carico automatico alla chiusura (predefinito sì). */
-export type Settings = {productionArea?:string;autoLoad?:boolean;labelProducer?:string;labelPrint?:'automatica'};
+/** labelResend: pulsante «Rimanda etichetta» sulla Linea (G3-3, approvato da Teo l'11/12/2026), spento se non vale true. */
+export type Settings = {productionArea?:string;autoLoad?:boolean;labelProducer?:string;labelPrint?:'automatica';labelResend?:true};
 /**
  * Etichette Zebra (decisioni di Teo del 28/11/2026, docs/ETICHETTE-ZEBRA.md). Il catalogo contiene solo riferimenti
  * ai modelli che stanno sul PC del reparto (nomi, impronte, stato), mai il testo ZPL. La stampa automatica è spenta
@@ -307,8 +308,11 @@ export type LabelStatus=typeof LABEL_STATUSES[number];
 export const LABEL_PRINTABLE:readonly LabelStatus[]=['ok','avviso'];
 export type LabelTemplate={id:string;folder:string;name:string;title?:string;codes:string[];status:LabelStatus;zplFile?:string;zplSha256?:string;nlblSha256?:string;expiryMonths?:number;warnings?:string[]};
 export const LABEL_CATALOG_MAX=400;
-/** Un invio all'etichettatrice: all'avvio o a ogni cambio di IDENT.; il ponte non lo stampa dopo notAfter. */
-export type LabelJob={id:string;kind:'avvio'|'ident';at:string;notAfter:string;ident:string};
+/**
+ * Un invio all'etichettatrice: all'avvio, a ogni cambio di IDENT. o con «Rimanda etichetta» (G3-3); il ponte non lo stampa
+ * dopo notAfter. Il ponte 1.4.6 prende solo l'ultimo invio dovuto e non guarda kind: 'rimanda' non cambia niente per lui.
+ */
+export type LabelJob={id:string;kind:'avvio'|'ident'|'rimanda';at:string;notAfter:string;ident:string};
 export const LABEL_JOB_TTL_MS=10*60_000;
 export const LABEL_JOBS_KEPT=20;
 /** Etichetta fissata nella lavorazione all'avvio: non cambia se il catalogo cambia dopo. */
@@ -576,7 +580,8 @@ export type Action =
  | {type:'labels.import';labels:LabelTemplate[]}
  | {type:'production.ident';sessionId:string;ident:string}
  | {type:'production.adjust';sessionId:string;delta:number;reason:string;responsible:string}
- | {type:'settings.update';settings:Omit<Settings,'labelPrint'>&{labelPrint?:'automatica'|'spenta'}}
+ | {type:'settings.update';settings:Omit<Settings,'labelPrint'|'labelResend'>&{labelPrint?:'automatica'|'spenta';labelResend?:boolean}}
+ | {type:'production.labelResend';sessionId:string;lastJobId:string|null}
  | {type:'production.count';sessionId:string;cartons:number}
  | {type:'production.close';sessionId:string;scrapCartons?:number;note?:string;override?:string;cartons?:number}
  | {type:'production.deviceClose';sessionId:string;eventId:string;cartons:number;counterStart:number;counterEnd:number;counterModulo?:number;closedAt:string;anomalies?:string[]};
@@ -3121,6 +3126,25 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   if(session.label){session.label.ident=ident;if(labelCanSend(state,session)){session.label.jobs=[...session.label.jobs,labelJob(session,'ident',now,ident)].slice(-LABEL_JOBS_KEPT);queued=true;}}
   detail=`IDENT. cambiato durante la lavorazione ${session.productCode} · lotto ${session.lotCode}: ${from||'—'} → ${ident}.${queued?' Etichetta aggiornata: invio preparato per il ponte.':session.label?.auto?' Etichetta aggiornata non inviata (stampa automatica spenta o modello non più stampabile nel catalogo): stamparla da ZebraDesigner.':''}`;break;
  }
+ case 'production.labelResend':{
+  // «Rimanda etichetta» (G3-3, Teo 11/12/2026, anche per i ragazzi in linea): un invio nuovo, con id nuovo e notAfter da adesso,
+  // con i dati fissati nella lavorazione (lotto, scadenza, IDENT. attuale). Il ponte 1.4.6 lo stampa una volta come gli altri.
+  // Si pubblica spento: senza Settings.labelResend il server rifiuta, qualunque cosa mostri la pagina.
+  if(state.settings?.labelResend!==true)fail('«Rimanda etichetta» è spento in Configurazione.');
+  const session=state.sessions.find(row=>row.id===action.sessionId)??fail('Lavorazione non trovata.');
+  if(session.status!=='active')fail('La lavorazione è chiusa: l’etichetta si rimanda solo durante la lavorazione.');
+  const label=session.source==='device'&&session.label?.auto?session.label:fail('Questa lavorazione non ha la stampa automatica dell’etichetta: stampala dal PC del reparto.');
+  if(!labelCanSend(state,session))fail('Stampa automatica spenta o modello non più stampabile nel catalogo: stampala dal PC del reparto.');
+  // Doppio tocco, due postazioni o un IDENT. cambiato nel frattempo: si rimanda solo l'ultimo invio che la pagina ha visto.
+  const last=label.jobs.at(-1)?.id??null;
+  if((action.lastJobId??null)!==last)fail('L’etichetta è cambiata o è già stata rimandata: guarda la riga dell’etichetta prima di rimandarla.');
+  // Stessa regola della pagina: si rimanda solo l'invio ancora dovuto (labelJobDue). Un IDENT. cambiato a stampa spenta non
+  // ha un invio: la riga dice di stamparla da ZebraDesigner e un rimando ne farebbe una seconda.
+  if(!last||labelJobDue(state,label,session)?.id!==last)fail('L’etichetta attuale non è stata inviata al ponte: stampala dal PC del reparto.');
+  const ident=label.ident;
+  label.jobs=[...label.jobs,labelJob(session,'rimanda',now,ident)].slice(-LABEL_JOBS_KEPT);
+  detail=`Etichetta rimandata al ponte: ${session.productCode} · lotto ${label.lotText} · scadenza ${label.expiryText} · IDENT. ${ident||'—'}.`;break;
+ }
  case 'labels.import':{
   // La durata vale quella della scheda del prodotto: una differenza con il modello diventa un avviso (Teo, 28/11/2026).
   // Durata del modello diversa dalla scheda: in automatico si stamperebbe la scheda, non quello che stampa oggi ZebraDesigner.
@@ -3189,8 +3213,11 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   if(input.autoLoad!==undefined){if(typeof input.autoLoad!=='boolean')fail('Carico automatico: valore non valido.');next.autoLoad=input.autoLoad;}
   if(input.labelProducer!==undefined)next.labelProducer=optionalText(input.labelProducer,'Produttore in etichetta',300);
   if(input.labelPrint!==undefined){if(input.labelPrint==='automatica')next.labelPrint='automatica';else if(input.labelPrint==='spenta')delete next.labelPrint;else fail('Stampa delle etichette: valore non valido.');}
+  if(input.labelResend!==undefined){if(input.labelResend===true)next.labelResend=true;else if(input.labelResend===false)delete next.labelResend;else fail('Pulsante «Rimanda etichetta»: valore non valido.');}
+  // Riga di storico uguale a prima della G3-3 finché il pulsante resta spento e non cambia.
+  const resendChanged=Boolean(state.settings?.labelResend)!==Boolean(next.labelResend);
   state.settings=next;
-  detail=`Impostazioni di produzione aggiornate: carico automatico ${next.autoLoad===false?'disattivato':'attivo'}, area ${productionArea(state)}, stampa automatica delle etichette ${next.labelPrint==='automatica'?'accesa':'spenta'}.`;break;
+  detail=`Impostazioni di produzione aggiornate: carico automatico ${next.autoLoad===false?'disattivato':'attivo'}, area ${productionArea(state)}, stampa automatica delle etichette ${next.labelPrint==='automatica'?'accesa':'spenta'}.${next.labelResend||resendChanged?` Pulsante «Rimanda etichetta» sulla Linea ${next.labelResend?'acceso':'spento'}.`:''}`;break;
  }
  default:fail('Operazione non riconosciuta.');
  }

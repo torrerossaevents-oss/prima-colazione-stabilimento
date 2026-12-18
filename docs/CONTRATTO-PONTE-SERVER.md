@@ -35,6 +35,21 @@ Senza il collegamento all'archivio (`DB` non configurato: un errore di pubblicaz
 - `tests/api.test.ts`, «G1-1»: SQLite e D1 locale;
 - `tests/bridge-e2e.test.ts`, «G1-1»: trasmettitore vero del ponte 1.4.6 contro le route vere, con 5 minuti di archivio non disponibile su un orologio finto.
 
+## G3-3 (15/12/2026): «Rimanda etichetta», un invio nuovo con `kind: 'rimanda'`
+
+«Rimanda etichetta» (approvato da Teo l'11/12/2026, si pubblica spento) non cambia il contratto del ponte. Il gestionale crea un invio nuovo: `id` nuovo, `at` e `notAfter` da adesso (10 minuti), lotto, scadenza e IDENT. fissati nella lavorazione. Nella GET `label.job` diventa quell'invio.
+
+**Il ponte 1.4.6, senza modifiche:**
+- prende solo `label.job`;
+- lo stampa una volta per `id`, fino a `notAfter`;
+- non legge `kind` (`bridge/core/printer.mjs`, `offer()`).
+
+Il valore nuovo `'rimanda'` si aggiunge a `'avvio'` e `'ident'` solo per il gestionale e per lo storico. La pagina Linea offre il pulsante solo quando `printer.lastJob` del heartbeat riporta un esito per proprio quell'`id` (mai un rifiuto che il ponte riprova): il ponte 1.4.6 non dice nello stato se sta mandando, e un invio partito poco prima di `notAfter` può durare oltre un minuto. Un invio scaduto si rimanda dopo che il ponte ha registrato «scaduta», cosa che fa alla prima lettura dopo `notAfter` se non lo sta mandando. Il contratto del pacchetto (`docs/CONTRATTO-PONTE.md`) si aggiorna con il ponte nuovo; questo file non è nel pacchetto.
+
+**Prove:**
+- `tests/bridge-e2e.test.ts`: gestionale vero, GET del ponte e `LabelPrinter` del ponte 1.4.6 con la stampante finta. L'invio rimandato esce una volta, uguale all'ultimo; letto di nuovo non ristampa.
+- `tests/label-resend.test.ts`.
+
 ## Contratto 1.2 (G1-2, 11/12/2026): stato del ponte, campi facoltativi
 
 È l'unico riferimento anche per il ponte nuovo (G1-4). Scritto prima del codice.

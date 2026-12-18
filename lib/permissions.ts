@@ -28,6 +28,9 @@ export const LAB_ACTIONS: ReadonlySet<Action['type']> = new Set<Action['type']>(
   'order.pallets',
   // Calendario (11/12/2026): anche il laboratorio sposta una consegna.
   'order.reschedule',
+  // «Rimanda etichetta» (G3-3): Teo ha detto sì l'11/12/2026 anche per i ragazzi in linea. Senza l'interruttore acceso in
+  // Configurazione il server la rifiuta comunque.
+  'production.labelResend',
 ]);
 /** Back-office areas outside the operational log. */
 export type Capability = 'devices' | 'backup';

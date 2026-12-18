@@ -147,7 +147,7 @@ export function switchOnWarning(state: State, now: number): string {
  * valido, composizione), registrati come «errore». Non si riprovano gli esiti dopo l'invio: «NON RAGGIUNGIBILE» (tolta o
  * ferma in coda) ed «ESITO INCERTO».
  */
-const refusedJob = (job: PrinterJob | null | undefined) => Boolean(job && job.result === 'errore' && !notRetried(job) && !/NON RAGGIUNGIBILE|ESITO INCERTO|CODA BLOCCATA/.test(job.message ?? ''));
+export const refusedJob = (job: PrinterJob | null | undefined) => Boolean(job && job.result === 'errore' && !notRetried(job) && !/NON RAGGIUNGIBILE|ESITO INCERTO|CODA BLOCCATA/.test(job.message ?? ''));
 /**
  * Errore prima dell'invio che il ponte segna fatto e non riprova (proposta F1 (NON RIPROVA, ramo claude/ponte-1-4-6-proposta-20261129), non approvata da Teo): solo i
  * messaggi che iniziano con «NON RIPROVA:». I ponti 1.4.4, 1.4.5 e 1.4.6 non li scrivono mai, quindi con loro non cambia niente.
@@ -305,7 +305,8 @@ export function labelProgress(label: SessionLabel, session: Session, state: Stat
   if (liveKnown && !printer) return { text: `il ponte non stampa etichette (versione vecchia o stampa spenta sul PC): stampare da ZebraDesigner (IDENT. ${expected.ident}).`, tone: 'amber' };
   if (printer && printer.mode !== 'automatica') return q({ text: `stampa del ponte ${printer.mode === 'anteprima' ? 'in anteprima' : 'spenta'} sul PC: stampare da ZebraDesigner (IDENT. ${expected.ident}).`, tone: 'amber' });
   if (!beforeDeadline) return q({ text: `invio scaduto senza conferma dal ponte: stampare da ZebraDesigner (IDENT. ${expected.ident}).`, tone: 'amber' });
-  return q({ text: `etichetta in attesa del ponte (IDENT. ${expected.ident}).`, tone: 'info' });
+  // G3-3: un invio rimandato con «Rimanda etichetta» lo dice, così non sembra l'invio di prima ancora fermo.
+  return q({ text: `etichetta ${expected.kind === 'rimanda' ? 'rimandata, ' : ''}in attesa del ponte (IDENT. ${expected.ident}).`, tone: 'info' });
 }
 
 /** Riga dell'etichetta nel riquadro della lavorazione in corso, oppure null senza etichetta. live: dato dal vivo per l'ora degli invii. */
