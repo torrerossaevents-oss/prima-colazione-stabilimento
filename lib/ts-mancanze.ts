@@ -3,7 +3,7 @@
  * 14/12/2026: «ogni passo dice cosa manca e porta con un clic dove si sistema»). È un'etichetta calcolata al momento:
  * non blocca niente, non disattiva mai «Copia», non è uno stato nuovo. Calcolo puro.
  */
-import { atpExpiryDay, atpStatus, customerMissing, openOrderLines, type Order, type PreparedLine, type State } from './domain.ts';
+import { atpExpiryDay, atpStatus, customerMissing, openBroken, openOrderLines, type Order, type PreparedLine, type State } from './domain.ts';
 import { orderLoadDay, orderVehicle } from './day-loads.ts';
 import { orderPalletsInfo } from './pallet-config.ts';
 
@@ -17,6 +17,10 @@ export type Dove =
   | { kind: 'lotto'; lotCode: string }
   /** Riga del pronto spuntata «ha preso un altro lotto» senza il cambio registrato: apre «Lotto preso diverso» su quella riga. */
   | { kind: 'lottoPreso'; orderId: string; lotId: string }
+  /** Conferma del carico dell'ordine (flusso completo, F1b): pronto senza conferma o «da chiarire». */
+  | { kind: 'conferma'; orderId: string }
+  /** Scarto del cartone rotto (lot.scrap con brokenOf {orderId, n}) del lotto lotId. */
+  | { kind: 'scarto'; orderId: string; n: number; lotId: string }
   | { kind: 'impostazioni'; campo: 'tsCustomerCode' };
 
 export type Mancanza = { key: string; testo: string; dove: Dove };
@@ -66,6 +70,14 @@ function orderMancanze({ state, customers, lots, products, today }: Ctx, o: Orde
       if (atp === 'expired') add({ key: `atp:${v.id}`, testo: `Manca l’ATP valido del mezzo ${v.name}: scaduto il ${dmy(atpExpiryDay(v.atpExpiry!))}, così non parte`, dove: { kind: 'atp', vehicleName: v.name } });
       else if (atp === 'missing') add({ key: `atp:${v.id}`, testo: `Manca la scadenza dell’ATP del mezzo ${v.name}: senza non parte`, dove: { kind: 'atp', vehicleName: v.name } });
     }
+  }
+  // Conferma del carico (F1b): i pronti salvati da questa versione l'hanno sempre; quelli di prima no.
+  if (o.status === 'prepared' && !o.prepared?.confirm) add({ key: `conferma:${o.id}`, testo: `Manca la conferma del carico di ${o.customer}`, dove: { kind: 'conferma', orderId: o.id } });
+  if (o.unclear) add({ key: `chiarire:${o.id}`, testo: `Da chiarire: ${o.unclear.row !== undefined ? `riga R${o.unclear.row} di` : 'ordine di'} ${o.customer} (${o.unclear.note})`, dove: { kind: 'conferma', orderId: o.id } });
+  for (const b of openBroken(o)) {
+    const lot = lots.get(b.lotId); const p = lot ? products.get(lot.productId) : undefined;
+    const label = `${p ? `${p.code} ` : ''}lotto ${lot?.code ?? '—'} × ${b.quantity} (cartone rotto)`;
+    add({ key: `scarto:${o.id}:${b.n}:${b.lotId}`, testo: b.decide ? `Scarto da registrare dall’amministrazione: ${label}` : `Scarto non registrato: ${label}`, dove: { kind: 'scarto', orderId: o.id, n: b.n, lotId: b.lotId } });
   }
   if (orderPalletsInfo(state, o).stale) add({ key: `pedane:${o.id}`, testo: `Da rifare: le pedane di ${o.customer}`, dove: { kind: 'pedane', orderId: o.id } });
   for (const lotId of lotIdsOf(o)) {

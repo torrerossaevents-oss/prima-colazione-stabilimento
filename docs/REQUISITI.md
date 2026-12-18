@@ -25,7 +25,7 @@ Dal 9 novembre 2026 il catalogo prevede anche categoria commerciale e tre listin
 | Preparazione (pronto con le quantità di ogni uscita, dal 02/12/2026) | Mantiene il fisico e l'impegno; la partenza scarica solo quello che è pronto |
 | Piano di carico (dal 11/12/2026) | Nessun effetto sul fisico: giorno, mezzo e fermata dell'ordine |
 | Partenza con il documento emesso in TeamSystem (tipo, numero e data, doppioni bloccati) | Riduce il fisico e chiude l'impegno della quantità partita, solo dopo l'emissione; pedane, EPAL e mezzo una volta per documento |
-| Lotto preso diverso | Prima della partenza cambia il pronto e le prenotazioni, non il fisico; dopo la partenza corregge giacenze e documento con due movimenti, solo l'amministrazione |
+| Lotto preso diverso | Prima della partenza cambia il pronto e le prenotazioni, non il fisico; dopo la partenza corregge giacenze e documento con due movimenti. Dal 14/12/2026 sempre e solo l'amministrazione, anche dalla conferma del carico (`tests/permissions-flusso.test.ts`) |
 | EPAL a rendere | Saldo per cliente aggiornato alla partenza, alle rese e con le rettifiche motivate |
 | Partenza parziale | Conserva il residuo da consegnare |
 | Annullamento del residuo | Libera soltanto la quantità non partita |

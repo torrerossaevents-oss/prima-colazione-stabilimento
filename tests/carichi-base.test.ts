@@ -194,9 +194,10 @@ test('rif. ordine del cliente (OdA): nel nuovo ordine e con order.customerRef', 
   validateState(s);
 });
 
-test('permessi: il laboratorio fa piano, EPAL rese e lotto preso diverso; il resto solo l’amministrazione', () => {
-  for (const type of ['load.plan', 'epal.return', 'order.swapLot']) assert.equal(canRecord('laboratorio', type), true, type);
-  for (const type of ['vehicle.add', 'vehicle.update', 'vehicle.active', 'carichi.update', 'order.customerRef', 'order.docFix', 'order.fixShippedLot', 'epal.adjust']) {
+// Flusso completo (14/12/2026, A2): il lotto preso diverso passa all'amministrazione (conferma del carico).
+test('permessi: il laboratorio fa piano ed EPAL rese; lotto preso diverso e il resto solo l’amministrazione', () => {
+  for (const type of ['load.plan', 'epal.return']) assert.equal(canRecord('laboratorio', type), true, type);
+  for (const type of ['order.swapLot', 'vehicle.add', 'vehicle.update', 'vehicle.active', 'carichi.update', 'order.customerRef', 'order.docFix', 'order.fixShippedLot', 'epal.adjust']) {
     assert.equal(canRecord('laboratorio', type), false, type); assert.equal(canRecord('amministrazione', type), true, type);
   }
   assert.equal(auditGroupOf('epal.adjust'), 'corrections'); assert.equal(auditGroupOf('epal.return'), 'orders'); assert.equal(auditGroupOf('load.plan'), 'orders');

@@ -8,7 +8,7 @@
  */
 import type { ReactNode } from 'react';
 import { Ban, CalendarDays, ChevronRight, Layers3, Check, CircleCheck, ClipboardList, Factory, FileText, MapPin, MoreHorizontal, PackageCheck, Plus, Printer, Search, TriangleAlert, Truck } from 'lucide-react';
-import { addDays, docReference, nextShipmentNumber, openOrderLines, ORDER_LOG_CAUSES, orderChoicePending, orderDeliveryText, orderSearchText, orderShipments, orderToProduceTotal, orderWaitsProduction, preparedOffPallet, toProduceShown, preparedReasonText, customerRefText, type Action, type Lot, type Order, type Product } from '../lib/domain';
+import { addDays, docReference, nextShipmentNumber, openOrderLines, ORDER_LOG_CAUSES, orderChoicePending, orderDeliveryText, orderSearchText, orderShipments, orderToProduceTotal, orderWaitsProduction, preparedOffPallet, toProduceShown, preparedReasonText, customerRefText, sheetConfirmed, type Action, type Lot, type Order, type Product } from '../lib/domain';
 import { compareClosed, compareOrders } from '../lib/order-head';
 import type { FixKind } from '../lib/dispatch-input';
 import { exitsNotFailed, orderFailed, shipmentViews } from '../lib/shipments';
@@ -174,13 +174,14 @@ export function OrderCard({ order: o, lots, today, product, can, disabled, onPre
     return anyShipped ? 'Residuo annullato: le quantità partite restano nello storico.' : 'Ordine annullato: la merce prenotata è tornata disponibile.';
   })();
   // Carichi 7/9: «Altro» della scheda, solo le voci permesse a chi guarda.
-  const more: [FixKind | 'sign' | 'unprepare' | 'cancel', string, string][] = [];
+  const more: [FixKind | 'sign' | 'unprepare' | 'confirmfix' | 'cancel', string, string][] = [];
   // Direttore artistico 14/12: in fila solo il pulsante principale e i secondari di tutti i giorni (foglio, pedane).
   // Le azioni che tornano indietro o che si usano poco stanno in «Altro», lontane dal pulsante principale.
   if (isOpen && !nothingToPrepare && onSign) more.push(['sign', 'Stampa cartello ordine', o.id]);
   // Con «Salva il numero» come pulsante principale la stessa voce in «Altro» sarebbe un doppione.
   if (o.status === 'prepared' && can('ts.issue') && flow.primary !== 'tsNumber') more.push(['tsissue', 'Documento emesso in TeamSystem', o.id]);
-  if (o.status === 'prepared' && can('order.swapLot')) more.push(['swaplot', 'Lotto preso diverso', o.id]);
+  // Revisione 17/12 (difetto 3): dopo la conferma del foglio il lotto si cambia con «Correggi la conferma», tranne le righe «ha preso un altro lotto».
+  if (o.status === 'prepared' && can('order.swapLot') && (!sheetConfirmed(o.prepared) || o.prepared?.lines.some(l => l.altLot))) more.push(['swaplot', 'Lotto preso diverso', o.id]);
   if (shipments.length && can('order.docFix')) more.push(['docfix', 'Correggi documento', o.id]);
   if (shipments.length && can('order.fixShippedLot')) more.push(['fixlot', 'Lotto partito diverso', o.id]);
   // Giro 2 (punti 7 e 17): niente «Consegna non riuscita» su un ritiro o quando tutte le uscite sono già segnate.
@@ -188,6 +189,8 @@ export function OrderCard({ order: o, lots, today, product, can, disabled, onPre
   if (o.status !== 'cancelled' && can('order.customerRef')) more.push(['custref', 'Rif. ordine cliente', o.id]);
   if (o.customerId && can('epal.return')) more.push(['epalrese', 'EPAL rese', o.customerId]);
   if (o.customerId && can('epal.adjust')) more.push(['epaladjust', 'Rettifica EPAL', o.customerId]);
+  // Conferma del carico (F3): «Correggi la conferma» annulla il pronto e riapre la conferma con le righe di prima.
+  if (o.status === 'prepared' && can('order.unprepare') && can('order.prepare')) more.push(['confirmfix', 'Correggi la conferma', o.id]);
   if (o.status === 'prepared' && can('order.unprepare')) more.push(['unprepare', 'Annulla pronto', o.id]);
   if (isOpen && can('order.cancel')) more.push(['cancel', o.status === 'prepared' ? 'Annulla tutto' : anyShipped ? 'Annulla il residuo' : 'Annulla l’ordine', o.id]);
   return <article className={'oc state-' + o.status} aria-label={`Ordine ${o.customer}`}>
@@ -249,7 +252,7 @@ export function OrderCard({ order: o, lots, today, product, can, disabled, onPre
         {isOpen && onPallets && can('order.pallets') && flow.primary !== 'pallets' && <button className="button secondary" disabled={disabled} onClick={() => onPallets(o.id)}><Layers3 size={16}/>Pedane</button>}
         {anyShipped && can('order.document') && <button className="button secondary" disabled={disabled} onClick={() => onOpen('document', o.id)}><FileText size={16}/>Collega documento</button>}
         {o.status === 'prepared' && ts !== 'emesso' && shipments.length > 0 && can('order.dispatch') && <button className="button secondary" disabled={disabled} onClick={() => onOpen('dispatch', o.id, 'correzione')}><Truck size={16}/>Correggi un’uscita</button>}
-        {more.length > 0 && <details className="row-menu oc-more"><summary className="button ghost" aria-label={`Altre operazioni sull’ordine di ${o.customer}`}><MoreHorizontal size={16}/>Altro</summary><div>{more.map(([kind, label, id]) => <button key={kind} type="button" disabled={disabled && kind !== 'sign'} onClick={e => { (e.currentTarget.closest('details') as HTMLDetailsElement).open = false; if (kind === 'sign') onSign?.(id); else onOpen(kind, id); }}>{label}</button>)}</div></details>}
+        {more.length > 0 && <details className="row-menu oc-more"><summary className="button ghost" aria-label={`Altre operazioni sull’ordine di ${o.customer}`}><MoreHorizontal size={16}/>Altro</summary><div>{more.map(([kind, label, id]) => <button key={kind} type="button" disabled={disabled && kind !== 'sign'} onClick={e => { (e.currentTarget.closest('details') as HTMLDetailsElement).open = false; if (kind === 'sign') onSign?.(id); else if (kind === 'confirmfix') onOpen('unprepare', id, 'correzione'); else onOpen(kind, id); }}>{label}</button>)}</div></details>}
       </div>
     </footer>
   </article>;

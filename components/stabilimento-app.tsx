@@ -11,10 +11,11 @@ import { atpAlerts, stateAlert } from '../lib/vehicles-view';
 import LabelCatalog from './label-catalog';
 import PickPrint from './pick-sheet';
 import CarichiPrint, { jobOrderIds, jobPlans, rememberPlans, sheetsCount, type CarichiJob } from './carichi-print';
-import { asksCustomer, pickBatch, pickExitNumber, pickPrintedCurrent, pickSheetSuperseded, type PickPrinted } from '../lib/pick-list';
-import { PrepareForm } from './order-prepare';
+import { asksCustomer, pickBatch, pickExitNumber, pickPrintedCurrent, pickSheetSuperseded, sheetRows, type PickPrinted } from '../lib/pick-list';
+import { BrokenScrapForm, PrepareForm } from './order-prepare';
+import { brokenScrapAction, brokenToScrap, buildConfirm, emptyDraft, needsPartialConfirm, seedDraft, sheetStatus, type ConfirmDraft } from '../lib/load-confirm';
 import { canRecord, canUse, roleNames, type Role } from '../lib/permissions';
-import { initialState, applyAction, nextShipmentNumber, openOrderLines, orderChoicePending, orderShipments, orderSheetCode, orderWaitsProduction, orderToProduceTotal, PREPARED_REASONS, type PreparedReason, orderDateText, orderDeliveryText, allocateFefo, productByScan, productionLot, productionLotDay, PRODUCTION_LOT_FORMAT, productionExpiry, todayLotFor, previousLotFor, labelsFor, LABEL_PRINTABLE, productionArea, DEFAULT_SHELF_LIFE_MONTHS, activeSession, stockIndex, expiringLots, todayRome, addDays, isAuditContinuation, safeSlice, type State, type Action, type Audit } from '../lib/domain';
+import { initialState, applyAction, nextShipmentNumber, openOrderLines, orderChoicePending, orderShipments, orderSheetCode, orderWaitsProduction, orderToProduceTotal, orderDateText, orderDeliveryText, allocateFefo, productByScan, productionLot, productionLotDay, PRODUCTION_LOT_FORMAT, productionExpiry, todayLotFor, previousLotFor, labelsFor, LABEL_PRINTABLE, productionArea, DEFAULT_SHELF_LIFE_MONTHS, activeSession, stockIndex, expiringLots, todayRome, addDays, isAuditContinuation, safeSlice, type State, type Action, type Audit } from '../lib/domain';
 import { useLiveCount } from './live-count';
 import { liveMessage, liveView, startBridgeWarning, startWarningReady } from '../lib/live';
 import { ProductionSummaryPanel, HistoryPanel, ArchivedOrders, DevicesPanel, BackupPanel, DeviceStatusNotice, type DeviceInfo } from './operations-panels';
@@ -33,7 +34,7 @@ import OrderDemand from './order-demand';
 import { orderDemand } from '../lib/order-demand';
 import LogoPreparationPanel from './logo-preparation-panel';
 import { buildTrialState, readTrialState, trialFileName, TRIAL_ACTOR, TRIAL_STORAGE_KEY } from '../lib/trial';
-import { knownAreas, orderPalletsText, planMark, TS_FIXES_MAX, TS_FIXES_WARN, type OrderPallet } from '../lib/domain';
+import { confirmUndoPlan, confirmUndoText, knownAreas, openBroken, orderPalletsText, SHEET_REPRINT_TEXT, planMark, TS_FIXES_MAX, TS_FIXES_WARN, type OrderPallet } from '../lib/domain';
 import { newOrderNeed, orderPalletsInfo } from '../lib/pallet-config';
 import { OrderPallets, OrderPalletsDialog, orderPalletsBlock } from './order-pallets';
 import { TsDialog } from './ts-dialog';
@@ -58,6 +59,8 @@ type Modal = {
     id?: string;
     /** «Correggi un’uscita»: la finestra della partenza parte dalla correzione dell'ultima uscita. */
     mode?: 'correzione';
+    /** Scarto del cartone rotto (F3): uscita e lotto della voce da scartare. */
+    broken?: { n: number; lotId: string };
 } | null;
 /** Chiave dell'accensione della stampa automatica nelle operazioni in sospeso (stessa forma di act()). */
 const LABEL_PRINT_ON_KEY = JSON.stringify({ type: 'settings.update', settings: { labelPrint: 'automatica' } });
@@ -262,6 +265,8 @@ export default function StabilimentoApp() {
      * un cambio che nessuno aveva fatto).
      */
     const [swapNonce, setSwapNonce] = useState(0);
+    /** Bozza della «Conferma del carico» (F3): resta finché la finestra è aperta, anche dopo un conflitto di salvataggio. */
+    const [confirmDraft, setConfirmDraft] = useState<ConfirmDraft>(emptyDraft);
     const [tsOpen, setTsOpen] = useState<{ orderIds?: string[]; tab?: 'correggere' } | null>(null);
     const [cancelReason, setCancelReason] = useState('');
     const [busy, setBusy] = useState(false);
@@ -524,7 +529,7 @@ export default function StabilimentoApp() {
     }, []);
     useEffect(() => { const closeMenu = (e: KeyboardEvent) => { if (e.key === 'Escape') setMobile(false); }; if (mobile) document.addEventListener('keydown', closeMenu); return () => document.removeEventListener('keydown', closeMenu); }, [mobile]);
     function go(v: View) { setView(v); window.history.pushState(null, '', '#' + v); setSearch(''); setMobile(false); if (v !== 'overview') setNow(nowMs()); }
-    function open(type: string, id?: string, mode?: 'correzione') { if (type === 'close' && simulating) stopSim(); if (type === 'product') { setModal(null); go('inventory'); setTab('catalog'); setCreateRequested(true); setError(''); return; } setReceiveProductId(type === 'receive' ? id || '' : ''); setError(''); setCode(''); setLotChoice(null); setManualLot(''); setIdentDraft(''); setStartDevice(true); setCamera(false); setOrderRows([{ productId: '', quantity: 1 }]); setOrderPallets(null); setOrderHead(emptyOrderHead(state.customers ?? [])); setOrderDate(''); setOrderWaitAll(''); setPrepareDiff(false); setSwapFrom(''); setCancelReason(''); setDispatchBlocked(false); setModal({ type, id, ...(mode ? { mode } : {}) }); }
+    function open(type: string, id?: string, mode?: 'correzione') { if (type === 'close' && simulating) stopSim(); if (type === 'product') { setModal(null); go('inventory'); setTab('catalog'); setCreateRequested(true); setError(''); return; } setReceiveProductId(type === 'receive' ? id || '' : ''); setError(''); setCode(''); setLotChoice(null); setManualLot(''); setIdentDraft(''); setStartDevice(true); setCamera(false); setOrderRows([{ productId: '', quantity: 1 }]); setOrderPallets(null); setOrderHead(emptyOrderHead(state.customers ?? [])); setOrderDate(''); setOrderWaitAll(''); setPrepareDiff(false); setSwapFrom(''); setConfirmDraft(emptyDraft()); setCancelReason(''); setDispatchBlocked(false); setModal({ type, id, ...(mode ? { mode } : {}) }); }
     /** keepOpen: la finestra resta aperta (cliente aggiunto dalla finestra «Nuovo ordine»). */
     async function act(action: Action, message = 'Operazione salvata', { keepOpen = false }: { keepOpen?: boolean } = {}) {
         if (busy)
@@ -760,19 +765,36 @@ export default function StabilimentoApp() {
                 action = { type: 'order.document', orderId: id, documentRef: str('documentRef') };
                 break;
             case 'prepare': {
-                const order = state.orders.find(o => o.id === id)!;
-                const reason = (lotId: string) => { const r = str('pr-' + lotId); return PREPARED_REASONS.includes(r as PreparedReason) ? r as PreparedReason : undefined; };
-                // Sempre righe esplicite: se l'ordine è cambiato nel frattempo, il server lo dice e niente si salva.
-                // «Il magazziniere ha preso un altro lotto» (casella per riga): la riga resta «Manca il lotto preso davvero» finché
-                // il suo cambio non è registrato; dopo il pronto si apre «Lotto preso diverso» per la prima, poi per le altre (collaudo 14/12).
-                const lines = openOrderLines(order).map(l => ({ lotId: l.lotId, quantity: num('pq-' + l.lotId), ...(reason(l.lotId) ? { reason: reason(l.lotId) } : {}), ...(str('pn-' + l.lotId) ? { note: str('pn-' + l.lotId) } : {}), ...(fd.get('alt-' + l.lotId) === 'on' ? { altLot: true } : {}) }));
-                const alt = lines.find(l => l.quantity > 0 && l.altLot);
-                if (await sendPrepare(order, lines) && alt) openSwap(order.id, alt.lotId);
+                // Conferma del carico (F3): la bozza diventa l'azione (lib/load-confirm.ts), sempre con righe esplicite: se
+                // l'ordine è cambiato nel frattempo il server lo dice, niente si salva e la bozza resta.
+                const order = state.orders.find(o => o.id === id);
+                if (!order) { setError('Ordine non trovato: ricarica la pagina.'); return; }
+                if (sheetStatus(order, confirmDraft.sheet).blocked === 'reprint') { setError(SHEET_REPRINT_TEXT); return; }
+                const { built, problems } = buildConfirm(state, order, confirmDraft, isAdmin ? 'amministrazione' : 'laboratorio', today, rowLabelOf(order));
+                if (!built) { setConfirmDraft(d => ({ ...d, tried: true })); setError(problems[0]?.text ?? 'Controlla le righe.'); return; }
+                const ok = await sendPrepare(order, built.action, built.partial);
+                // Cartone rotto deciso: dopo il salvataggio si apre lo scarto già compilato (R7, secondo salvataggio).
+                if (ok && built.brokenDecided > 0) openBrokenScrap(order.id);
                 return;
             }
-            case 'unprepare':
-                action = { type: 'order.unprepare', orderId: id, reason: str('reason') };
-                break;
+            case 'unprepare': {
+                // «Correggi la conferma» (F3): si annulla il pronto e si riapre la conferma con le righe di quella annullata.
+                const order = state.orders.find(o => o.id === id);
+                const seed = modal.mode === 'correzione' && order?.prepared ? seedDraft(order.prepared) : undefined;
+                const ok = await act({ type: 'order.unprepare', orderId: id, reason: str('reason') }, seed ? 'Pronto annullato: correggi la conferma' : 'Pronto annullato');
+                if (ok && seed) { open('prepare', id); setConfirmDraft(seed); setPrepareDiff(true); }
+                return;
+            }
+            case 'brokenscrap': {
+                const order = state.orders.find(o => o.id === id);
+                const entry = order && modal.broken ? openBroken(order).find(b => b.n === modal.broken!.n && b.lotId === modal.broken!.lotId) : undefined;
+                if (!order || !entry) { setError('Lo scarto di questo cartone è già registrato: chiudi la finestra.'); return; }
+                const later = str('later');
+                const built = brokenScrapAction(order, entry, { responsible: str('responsible'), reason: str('reason'), later: later === 'si' || later === 'no' ? later : '' });
+                if (!built.action) { setError(built.error ?? 'Controlla lo scarto.'); return; }
+                if (await act(built.action, 'Scarto del cartone rotto registrato')) openBrokenScrap(order.id);
+                return;
+            }
             case 'dispatch': {
                 // Carichi 7/9: il documento è quello emesso in TeamSystem (sola lettura), niente riferimento libero.
                 const order = state.orders.find(o => o.id === id);
@@ -823,14 +845,31 @@ export default function StabilimentoApp() {
      * Pronto (sempre con righe esplicite). E1: su un ordine «Aspetta tutto» un pronto che lascia qualcosa (da produrre o
      * righe ridotte) chiede conferma; con il sì il server lo segna «Parte subito quello che c'è».
      */
-    async function sendPrepare(order: State['orders'][number], lines: { lotId: string; quantity: number; reason?: PreparedReason; note?: string; altLot?: boolean }[]) {
+    type PreparePayload = Omit<Extract<Action, { type: 'order.prepare' }>, 'type' | 'orderId'>;
+    async function sendPrepare(order: State['orders'][number], payload: PreparePayload, partialHint?: boolean) {
         const open = new Map(openOrderLines(order).map(l => [l.lotId, l.quantity - l.shipped]));
-        const partial = orderToProduceTotal(order) > 0 || lines.some(l => l.quantity < (open.get(l.lotId) ?? 0));
+        const lines = payload.lines ?? [];
+        const partial = partialHint ?? (orderToProduceTotal(order) > 0 || lines.some(l => l.quantity < (open.get(l.lotId) ?? 0)));
         let confirmPartial = false;
         // Scelta mai fatta (da produrre arrivato con un rilascio): la stessa conferma, poi «Parte subito».
-        if (orderChoicePending(order)) { if (!confirm('Il cliente non ha ancora scelto se aspettare tutto: parte subito quello che c’è?')) return false; confirmPartial = true; }
-        else if (order.waitAll === true && partial) { if (!confirm('Il cliente aveva chiesto tutto insieme: parte lo stesso?')) return false; confirmPartial = true; }
-        return act({ type: 'order.prepare', orderId: order.id, lines, ...(confirmPartial ? { confirmPartial: true } : {}) }, `Pronto per l’uscita ${exitOf(order)}`);
+        const ask = needsPartialConfirm(order, partial);
+        if (ask === 'scelta') { if (!confirm('Il cliente non ha ancora scelto se aspettare tutto: parte subito quello che c’è?')) return false; confirmPartial = true; }
+        else if (ask === 'tutto') { if (!confirm('Il cliente aveva chiesto tutto insieme: parte lo stesso?')) return false; confirmPartial = true; }
+        return act({ type: 'order.prepare', orderId: order.id, ...payload, ...(confirmPartial ? { confirmPartial: true } : {}) }, `Carico confermato · Pronto per l’uscita ${exitOf(order)}`);
+    }
+    /** Numero della riga del foglio (R1…) per i messaggi della conferma. */
+    const rowLabelOf = (order: State['orders'][number]) => { const rows = new Map(sheetRows(state, order, today).map(r => [r.lotId, r.r])); return (lotId: string) => rows.get(lotId) ?? 'Riga senza numero'; };
+    /**
+     * Scarto del cartone rotto (R7 v4): si apre compilato il primo cartone deciso e non scartato dell'ordine, letto dallo
+     * stato appena salvato; senza cartoni da scartare non si apre niente. Solo amministrazione (lot.scrap).
+     */
+    function openBrokenScrap(orderId: string, pick?: { n: number; lotId: string }) {
+        const latest = (trial ? trialRef.current : applied.current?.state) ?? state;
+        const order = latest.orders.find(o => o.id === orderId);
+        if (!order || !can('lot.scrap')) return;
+        const entry = pick ? openBroken(order).find(b => b.n === pick.n && b.lotId === pick.lotId) : brokenToScrap(order, 'amministrazione').find(b => !b.decide);
+        if (!entry) return;
+        open('brokenscrap', orderId); setModal({ type: 'brokenscrap', id: orderId, broken: { n: entry.n, lotId: entry.lotId } });
     }
     /** Dal pronto a «Lotto preso diverso», con il lotto scritto già scelto (simulazioni del 14/12: il lotto diverso non si perde). */
     function openSwap(orderId: string, lotId?: string) { open('swaplot', orderId); setSwapFrom(lotId ?? ''); setSwapNonce(n => n + 1); }
@@ -885,6 +924,10 @@ export default function StabilimentoApp() {
                 return;
             }
             case 'lotto': go('inventory'); setTab('lots'); setStockView('lot'); setLotFilter('all'); setAreaFilter(''); setSearch(dove.lotCode); return;
+            // «Da chiarire» su un ordine non ancora pronto: si apre la finestra del pronto (la conferma del carico).
+            case 'conferma': { const o = state.orders.find(x => x.id === dove.orderId); if (o && o.status !== 'prepared') open('prepare', o.id); return; }
+            // Scarto già compilato con brokenOf (F3): solo l'amministrazione (lot.scrap).
+            case 'scarto': openBrokenScrap(dove.orderId, { n: dove.n, lotId: dove.lotId }); return;
             // ATP del mezzo (simulazione lunga, 14/12): Configurazione, sul pulsante «Modifica» di quel mezzo.
             case 'atp': go('settings'); setFieldFocus({ view: 'settings', nonce, find: () => [...document.querySelectorAll<HTMLButtonElement>('.veh-actions button')].find(x => x.getAttribute('aria-label') === `Modifica ${dove.vehicleName}`) ?? null }); return;
             case 'lottoPreso': openSwap(dove.orderId, dove.lotId); return;
@@ -892,7 +935,7 @@ export default function StabilimentoApp() {
         }
     }
     /** Chi può andare a sistemare: il laboratorio non apre anagrafica, catalogo e Configurazione (sola lettura della mancanza). */
-    const canFix = (dove: Dove) => dove.kind === 'pedane' ? can('order.pallets') : dove.kind === 'mezzo' ? can('load.plan') : dove.kind === 'lotto' ? true : dove.kind === 'lottoPreso' ? can('order.swapLot') : dove.kind === 'cliente' ? can('customer.add') : dove.kind === 'articolo' ? can('product.add') : isAdmin;
+    const canFix = (dove: Dove) => dove.kind === 'scarto' ? can('lot.scrap') : dove.kind === 'conferma' ? can('order.prepare') && state.orders.some(o => o.id === dove.orderId && o.status !== 'prepared') : dove.kind === 'pedane' ? can('order.pallets') : dove.kind === 'mezzo' ? can('load.plan') : dove.kind === 'lotto' ? true : dove.kind === 'lottoPreso' ? can('order.swapLot') : dove.kind === 'cliente' ? can('customer.add') : dove.kind === 'articolo' ? can('product.add') : isAdmin;
     // Il campo compare dopo il cambio di schermata: si cerca per qualche fotogramma, poi si lascia stare (niente errori).
     useEffect(() => {
         if (!fieldFocus || view !== fieldFocus.view) return;
@@ -1049,7 +1092,7 @@ export default function StabilimentoApp() {
  {tsOpen && <TsDialog state={state} today={today} trial={Boolean(trial)} isAdmin={isAdmin} request={tsOpen} busy={busy} disabled={disabled} error={error} onAction={act} onClose={() => { setTsOpen(null); setError(''); }} onOpenOrder={orderId => { setTsOpen(null); setError(''); go('orders'); setOrderFilter('all'); setSearch(orderId.slice(0, 8)); }} onFix={dove => { setTsOpen(null); openFix(dove); }} canFix={canFix}/>}
  {modal && <div className="modal-backdrop" onClick={e => { if (e.target === e.currentTarget && !busy)
             setModal(null); }}><section ref={dialog} className={'modal' + (modal.type === 'dispatch' ? ' modal-wide' : '')} role="dialog" aria-modal="true" aria-labelledby="modal-title" onKeyDown={e => { if (e.key === 'Escape' && !busy)
-            setModal(null); }}><header><div><h2 id="modal-title">{(selectedCustomer && { epalrese: `EPAL rese – ${selectedCustomer.name}`, epaladjust: `Saldo e rettifiche EPAL – ${selectedCustomer.name}` }[modal.type as 'epalrese']) || (selectedOrder && { tsissue: 'Documento emesso in TeamSystem', docfix: 'Correggi il documento', swaplot: `Lotto preso diverso – Uscita ${exitOf(selectedOrder)}`, fixlot: 'Lotto partito diverso', failed: 'Consegna non riuscita', custref: 'Riferimento dell’ordine del cliente', prepare: `Segna pronto – Uscita ${exitOf(selectedOrder)}`, dispatch: `Registra la partenza – Uscita ${exitOf(selectedOrder)}`, unprepare: `Annulla pronto – Uscita ${exitOf(selectedOrder)}`, cancel: selectedOrder.status === 'prepared' ? `Annulla tutto, anche la pedana pronta (uscita ${exitOf(selectedOrder)})` : selectedOrder.status === 'partial' ? 'Annulla il residuo' : 'Annulla l’ordine' }[modal.type as 'prepare']) || ({ product: 'Nuovo articolo', receive: 'Registra un’entrata', order: 'Nuovo ordine', start: 'Nuova lavorazione', ident: 'Cambia IDENT.', count: 'Aggiungi cartoni', close: 'Chiudi / salva lavorazione', block: 'Quantità bloccata', transfer: selectedLot?.returnRef ? 'Reso in quarantena: esito o metti da parte' : 'Sposta in un’altra area', returndoc: `Esito del reso: ${returnDocText(modal.id ?? '')}`, adjust: 'Rettifica motivata', dispatch: 'Registra la partenza', document: 'Collega un documento', cancel: 'Annulla il residuo', correct: 'Correggi i cartoni', help: 'Come usare lo stabilimento', scrap: 'Registra uno scarto', consume: 'Consumo interno', return: 'Registra un reso da controllare' } as Record<string, string>)[modal.type]}</h2></div><button className="icon-button" aria-label="Chiudi finestra" disabled={busy} onClick={() => setModal(null)}><X size={20}/></button></header>
+            setModal(null); }}><header><div><h2 id="modal-title">{(selectedCustomer && { epalrese: `EPAL rese – ${selectedCustomer.name}`, epaladjust: `Saldo e rettifiche EPAL – ${selectedCustomer.name}` }[modal.type as 'epalrese']) || (selectedOrder && { tsissue: 'Documento emesso in TeamSystem', docfix: 'Correggi il documento', swaplot: `Lotto preso diverso – Uscita ${exitOf(selectedOrder)}`, fixlot: 'Lotto partito diverso', failed: 'Consegna non riuscita', custref: 'Riferimento dell’ordine del cliente', prepare: `Conferma del carico – Uscita ${exitOf(selectedOrder)}`, brokenscrap: 'Scarto del cartone rotto', dispatch: `Registra la partenza – Uscita ${exitOf(selectedOrder)}`, unprepare: modal.mode === 'correzione' ? `Correggi la conferma – Uscita ${exitOf(selectedOrder)}` : `Annulla pronto – Uscita ${exitOf(selectedOrder)}`, cancel: selectedOrder.status === 'prepared' ? `Annulla tutto, anche la pedana pronta (uscita ${exitOf(selectedOrder)})` : selectedOrder.status === 'partial' ? 'Annulla il residuo' : 'Annulla l’ordine' }[modal.type as 'prepare']) || ({ product: 'Nuovo articolo', receive: 'Registra un’entrata', order: 'Nuovo ordine', start: 'Nuova lavorazione', ident: 'Cambia IDENT.', count: 'Aggiungi cartoni', close: 'Chiudi / salva lavorazione', block: 'Quantità bloccata', transfer: selectedLot?.returnRef ? 'Reso in quarantena: esito o metti da parte' : 'Sposta in un’altra area', returndoc: `Esito del reso: ${returnDocText(modal.id ?? '')}`, adjust: 'Rettifica motivata', dispatch: 'Registra la partenza', document: 'Collega un documento', cancel: 'Annulla il residuo', correct: 'Correggi i cartoni', help: 'Come usare lo stabilimento', scrap: 'Registra uno scarto', consume: 'Consumo interno', return: 'Registra un reso da controllare' } as Record<string, string>)[modal.type]}</h2></div><button className="icon-button" aria-label="Chiudi finestra" disabled={busy} onClick={() => setModal(null)}><X size={20}/></button></header>
  {modal.type === 'help' ? <div className="panel-body stack"><p>Inizia da <b>Magazzino → Prodotti</b>, poi registra le quantità realmente presenti.</p><p>In <b>Produzione</b> identifica l’articolo, apri la lavorazione e aggiungi i cartoni contati. <b>Chiudi / salva</b> conserva la lavorazione e libera la postazione.</p><p>In <b>Ordini</b> prenota la merce per una destinazione, segna pronto ogni uscita con le quantità vere e registra la partenza con il riferimento del documento (FT o DDT).</p><p>In <b>Storico attività</b> controlla lo storico o esporta l’archivio. In <b>Configurazione</b> trovi lo stato dei collegamenti.</p><div className="notice amber">Questa versione usa registrazioni manuali. Le fotocellule non sono ancora collegate.</div></div> : <form onSubmit={submit} autoComplete="off" {...ITALIAN_VALIDITY}><div className="panel-body stack">{error && <div role="alert" className="alert-error">{error}</div>}
  {modal.type === 'receive' && (state.products.length ? <div className="form-grid"><Field label="Articolo" wide><select name="productId" required value={receiveProductId} onChange={e => setReceiveProductId(e.target.value)}><option value="">Seleziona un articolo</option>{state.products.map(p => <option key={p.id} value={p.id}>{p.code} · {p.name} ({p.unit})</option>)}</select></Field><Field label="Lotto"><input name="lotCode" required placeholder="Codice lotto reale"/></Field><Field label="Scadenza" hint="Obbligatoria per prodotti e materie prime; facoltativa per gli imballaggi."><input name="expiry" type="date"/></Field><Field label="Ubicazione" hint="Fino a tre aree interne."><input name="area" required list="areas" placeholder="Nome dell’area"/></Field><Field label="Quantità effettiva" hint={receiveProductId ? `Quantità in ${product(receiveProductId)?.unit}. CRT indica cartoni.` : "Seleziona l’articolo per verificare l’unità di misura."}><input name="quantity" type="number" required min="1" step="1"/></Field><p className="form-help span-2">Registra solo la merce ricevuta o contata. La stessa combinazione articolo, lotto e area viene aggiornata, non duplicata.</p></div> : <div className="notice">Prima inserisci almeno un articolo nel catalogo.<button className="button secondary" type="button" onClick={() => open('product')}>Inserisci articolo</button></div>)}
  {modal.type === 'start' && <><Field label="Scansiona o digita il codice articolo"><div className="search-field"><ScanLine size={19}/><input value={code} onChange={e => setCode(e.target.value)} onKeyDown={e => { if (e.key === 'Enter')
@@ -1065,8 +1108,15 @@ export default function StabilimentoApp() {
  {modal.type === 'returndoc' && modal.id && <ReturnDocFields lots={state.lots.filter(l => l.returnRef && l.returnDoc === modal.id && l.blocked > 0)} product={product} areas={knownAreas(state)}/>}
  {modal.type === 'transfer' && !selectedLot?.returnRef && <div className="form-grid"><Field label="Quantità da spostare"><input name="quantity" type="number" min="1" step="1" required/></Field><Field label="Area di destinazione"><input name="area" list="areas" required/></Field><p className="form-help span-2">Sposta solo quantità non bloccate. Se sposti merce prenotata, la prenotazione va con la merce nella nuova area: resta allo stesso ordine. La prenotazione di un ordine pronto non si sposta: con un ordine pronto lo spostamento della sua merce è rifiutato. Il totale dello stabilimento rimane invariato.</p></div>}
  {modal.type === 'adjust' && <div className="form-grid"><Field label="Variazione di quantità" hint="Numero negativo per ridurre, positivo per aggiungere."><input name="delta" type="number" step="1" required/></Field><Field label="Responsabile della verifica"><input name="responsible" required/></Field><Field label="Motivo della rettifica" wide><textarea name="reason" required placeholder="Spiega il risultato del riconteggio o il motivo del movimento."/></Field><p className="form-help span-2">Se la rettifica toglie merce prenotata, i cartoni mancanti tornano «da produrre» negli ordini non pronti; con un ordine pronto è rifiutata.</p><label className="check-label span-2"><input type="checkbox" required/>Ho verificato la quantità reale e sono autorizzato alla rettifica.</label></div>}
- {modal.type === 'prepare' && selectedOrder && <PrepareForm key={selectedOrder.id} order={selectedOrder} exitN={exitOf(selectedOrder)} lot={id => lotsById.get(id)} product={product} diff={prepareDiff} onDiff={() => setPrepareDiff(true)} busy={busy} onAll={() => { void sendPrepare(selectedOrder, openOrderLines(selectedOrder).map(l => ({ lotId: l.lotId, quantity: l.quantity - l.shipped }))); }} onAllOtherLot={can('order.swapLot') ? () => { const o = selectedOrder; const rows = openOrderLines(o); void sendPrepare(o, rows.map(l => ({ lotId: l.lotId, quantity: l.quantity - l.shipped, ...(rows.length === 1 ? { altLot: true } : {}) }))).then(ok => { if (ok) openSwap(o.id, rows[0]?.lotId); }); } : undefined} onSheet={lines => { void sendPrepare(selectedOrder, lines); }}/>}
- {modal.type === 'unprepare' && <><p>La merce della pedana torna al suo posto in cella. L’ordine di <b>{selectedOrder?.customer}</b> torna da preparare; il foglio dell’uscita {selectedOrder ? exitOf(selectedOrder) : ''} resta valido.{selectedOrder && orderToProduceTotal(selectedOrder) > 0 ? ' L’ordine può ricevere merce nuova: se cambia, ristampa il foglio.' : ''}</p>{selectedOrder?.ts?.number && <p className="notice amber">Se il documento è già emesso in TeamSystem e la merce non parte, annullalo lì (non cancellarlo).</p>}<Field label="Motivo"><textarea name="reason" required maxLength={300}/></Field></>}
+ {modal.type === 'prepare' && selectedOrder && <PrepareForm key={selectedOrder.id} order={selectedOrder} state={state} today={today} admin={isAdmin} exitN={exitOf(selectedOrder)} lot={id => lotsById.get(id)} product={product} diff={prepareDiff} onDiff={() => setPrepareDiff(true)} draft={confirmDraft} setDraft={setConfirmDraft} busy={busy}
+    onAll={sheet => { void sendPrepare(selectedOrder, { lines: openOrderLines(selectedOrder).map(l => ({ lotId: l.lotId, quantity: l.quantity - l.shipped })), ...(sheet ? { sheet } : {}) }); }}
+    onSheet={(lines, sheet) => { void sendPrepare(selectedOrder, { lines, ...(sheet.length === 4 ? { sheet } : {}) }); }}
+    onUnclear={(note, row) => { void act({ type: 'order.unclear', orderId: selectedOrder.id, note, ...(row ? { row } : {}) }, `Da chiarire: ${selectedOrder.customer}`); }}
+    onReprint={() => printPick('sheet', [selectedOrder.id])}/>}
+ {modal.type === 'brokenscrap' && selectedOrder && (() => { const entry = modal.broken ? openBroken(selectedOrder).find(b => b.n === modal.broken!.n && b.lotId === modal.broken!.lotId) : undefined; const l = entry ? lotsById.get(entry.lotId) : undefined; return <BrokenScrapForm key={`${modal.broken?.n}-${modal.broken?.lotId}`} order={selectedOrder} entry={entry} lot={l} product={product(l?.productId ?? '')}/>; })()}
+ {modal.type === 'unprepare' && selectedOrder && confirmUndoText(confirmUndoPlan(state, selectedOrder, today), state.lots).map(t => <p key={t} className="notice amber">{t}</p>)}
+ {modal.type === 'unprepare' && modal.mode === 'correzione' && <p>Il pronto si annulla e si riapre la conferma del carico con le righe di prima: cambia solo quello che è diverso e salva di nuovo. La conferma vecchia resta nello storico.</p>}
+ {modal.type === 'unprepare' && <><p>La merce della pedana torna al suo posto in cella. L’ordine di <b>{selectedOrder?.customer}</b> torna da preparare; il foglio dell’uscita {selectedOrder ? exitOf(selectedOrder) : ''} resta valido.{selectedOrder && orderToProduceTotal(selectedOrder) > 0 ? ' L’ordine può ricevere merce nuova: se cambia, ristampa il foglio.' : ''}</p>{selectedOrder?.ts?.number && <p className="notice amber">Se il documento è già emesso in TeamSystem e la merce non parte, annullalo lì (non cancellarlo).</p>}<Field label="Motivo"><textarea key={modal.mode ?? 'annulla'} name="reason" required maxLength={300} defaultValue={modal.mode === 'correzione' ? 'Correzione della conferma del carico' : undefined}/></Field></>}
  {modal.type === 'dispatch' && selectedOrder && <DispatchForm key={selectedOrder.id} order={selectedOrder} state={state} today={today} product={product} lots={id => lotsById.get(id)} isAdmin={isAdmin} startCorrection={modal.mode === 'correzione'} onBlocked={setDispatchBlocked} onIssue={can('ts.issue') ? () => open('tsissue', selectedOrder.id) : undefined}/>}
  {modal.type === 'tsissue' && selectedOrder && <TsIssueFields key={selectedOrder.id} order={selectedOrder} state={state} today={today}/>}
  {modal.type === 'docfix' && selectedOrder && <DocFixFields key={selectedOrder.id} order={selectedOrder} state={state} today={today}/>}
@@ -1080,7 +1130,7 @@ export default function StabilimentoApp() {
  {(modal.type === 'scrap' || modal.type === 'consume') && <><p>{product(selectedLot?.productId || '')?.code} · {product(selectedLot?.productId || '')?.name} · Lotto {selectedLot?.code} · {selectedLot?.area}</p><p className="form-help">Presenti {n(selectedLot?.quantity || 0)} · bloccati {n(selectedLot?.blocked || 0)} · disponibili {n(selectedLot ? index.lot(selectedLot.id).available : 0)} {product(selectedLot?.productId || '')?.unit}. {modal.type === 'scrap' ? 'Lo scarto riduce il fisico con un movimento esplicito.' : 'Il consumo interno riduce il fisico; non vale per merce scaduta o bloccata.'} La merce prenotata tolta torna «da produrre» negli ordini non pronti; con un ordine pronto l’operazione è rifiutata.</p><div className="form-grid"><Field label={modal.type === 'scrap' ? 'Quantità scartata' : 'Quantità consumata'}><input name="quantity" type="number" min="1" step="1" required autoFocus/></Field><Field label="Responsabile"><input name="responsible" required/></Field><Field label="Motivo" wide><textarea name="reason" required/></Field>{modal.type === 'scrap' && <label className="check-label span-2"><input type="checkbox" name="fromBlocked" defaultChecked={(selectedLot?.blocked || 0) > 0}/>Scarta dalla quantità bloccata (es. reso o merce danneggiata già messa da parte)</label>}</div></>}
  {modal.type === 'return' && (state.products.length ? <div className="form-grid"><Field label="Articolo" wide><select name="productId" required value={receiveProductId} onChange={e => setReceiveProductId(e.target.value)}><option value="">Seleziona un articolo</option>{state.products.map(p => <option key={p.id} value={p.id}>{p.code} · {p.name} ({p.unit})</option>)}</select></Field><Field label="Lotto"><input name="lotCode" required/></Field><Field label="Scadenza"><input name="expiry" type="date"/></Field><Field label="Area"><select name="area" defaultValue=""><option value="">Quella del lotto di partenza</option>{knownAreas(state).map(a => <option key={a} value={a}>{a}</option>)}</select></Field><Field label="Quantità resa"><input name="quantity" type="number" min="1" step="1" required/></Field><Field label="Riferimento (cliente, documento)"><input name="reference" required/></Field><Field label="Motivo del reso" wide><textarea name="reason" required/></Field><p className="form-help span-2">Il reso entra tutto bloccato, su una riga sua: non si prenota e non si carica. Con un DDT il reso non supera i cartoni partiti e un DDT che il gestionale non conosce viene rifiutato; se il cliente ha rifiutato tutta la consegna usa «Consegna non riuscita» sull’ordine.</p><label className="check-label span-2"><input type="checkbox" name="printSign" defaultChecked/>Stampa il cartello RESO appena il reso è registrato, da attaccare alla pedana</label></div> : <div className="notice">Prima inserisci almeno un articolo nel catalogo.</div>)}
  <datalist id="areas">{[...new Set(state.lots.map(l => l.area))].map(area => <option value={area} key={area}/>)}</datalist>
- </div><footer>{modal.type === 'order' && orderPalletsBlock(state, newOrderNeed(state, orderRows, today, orderDate), orderPallets) && <p className="pal-block">{orderPalletsBlock(state, newOrderNeed(state, orderRows, today, orderDate), orderPallets)}</p>}<button type="button" className="button secondary" disabled={busy} onClick={() => setModal(null)}>Indietro</button><button className="button primary" hidden={(modal.type === 'prepare' && !prepareDiff) || (modal.type === 'dispatch' && dispatchBlocked)} disabled={disabled || (modal.type === 'order' && Boolean(orderPalletsBlock(state, newOrderNeed(state, orderRows, today, orderDate), orderPallets))) || (modal.type === 'start' && !matched) || ((modal.type === 'receive' || modal.type === 'return') && !state.products.length)} type="submit">{busy ? 'Salvataggio…' : modal.type === 'start' ? 'Conferma e avvia' : modal.type === 'close' ? 'Salva lavorazione' : modal.type === 'correct' ? 'Registra la correzione' : modal.type === 'order' ? 'Conferma e prenota' : ({ dispatch: 'Registra la partenza', tsissue: 'Registra il documento', docfix: 'Correggi il documento', swaplot: 'Registra il lotto preso', fixlot: 'Correggi il lotto partito', failed: 'Registra la consegna non riuscita', custref: 'Salva il riferimento', epalrese: 'Registra le EPAL rese', epaladjust: 'Registra la rettifica' } as Record<string, string>)[modal.type] ?? 'Conferma e salva'}<Check size={17}/></button></footer></form>}
+ </div><footer>{modal.type === 'order' && orderPalletsBlock(state, newOrderNeed(state, orderRows, today, orderDate), orderPallets) && <p className="pal-block">{orderPalletsBlock(state, newOrderNeed(state, orderRows, today, orderDate), orderPallets)}</p>}<button type="button" className="button secondary" disabled={busy} onClick={() => setModal(null)}>Indietro</button><button className="button primary" hidden={(modal.type === 'prepare' && !prepareDiff) || (modal.type === 'dispatch' && dispatchBlocked)} disabled={disabled || (modal.type === 'prepare' && Boolean(selectedOrder) && sheetStatus(selectedOrder!, confirmDraft.sheet).blocked === 'reprint') || (modal.type === 'order' && Boolean(orderPalletsBlock(state, newOrderNeed(state, orderRows, today, orderDate), orderPallets))) || (modal.type === 'start' && !matched) || ((modal.type === 'receive' || modal.type === 'return') && !state.products.length)} type="submit">{busy ? 'Salvataggio…' : modal.type === 'start' ? 'Conferma e avvia' : modal.type === 'close' ? 'Salva lavorazione' : modal.type === 'correct' ? 'Registra la correzione' : modal.type === 'order' ? 'Conferma e prenota' : ({ prepare: 'Salva la conferma', brokenscrap: 'Registra lo scarto', ...(modal.mode === 'correzione' ? { unprepare: 'Annulla il pronto e correggi' } : {}), dispatch: 'Registra la partenza', tsissue: 'Registra il documento', docfix: 'Correggi il documento', swaplot: 'Registra il lotto preso', fixlot: 'Correggi il lotto partito', failed: 'Registra la consegna non riuscita', custref: 'Salva il riferimento', epalrese: 'Registra le EPAL rese', epaladjust: 'Registra la rettifica' } as Record<string, string>)[modal.type] ?? 'Conferma e salva'}<Check size={17}/></button></footer></form>}
  </section></div>}
  </div>;
 }
