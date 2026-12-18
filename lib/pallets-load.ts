@@ -511,10 +511,13 @@ function noteChoice(state: State, orderId: string, day: string, e: number[], c: 
   cfg.tw = [...list.filter(x => x !== old), { o: orderId, d: day, e: uni([...(old?.e ?? []), ...ee]).sort((a, b) => a - b), c: uni([...(old?.c ?? []), ...c]) }];
 }
 /** R1 (a): una classe di pedane uguali con almeno 2 destini diversi (uscite diverse, o partita e rimasta caricata). */
-function noteSplitChoices(state: State, orderId: string, day: string, groups: CellPallet[][]) {
+function noteSplitChoices(state: State, orderId: string, day: string, groups: CellPallet[][], exits: number[]) {
   for (const g of groups) {
     if (new Set(g.map(p => p.s === 'x' ? `x${p.e}` : p.s)).size < 2) continue;
     noteChoice(state, orderId, day, g.filter(p => p.s === 'x' && p.e !== undefined).map(p => p.e!), g.map(p => p.c));
+    // Collaudo del merge 89d (P2, seme 89031 seq 248): la scelta di una classe uguale cambia anche le somme delle altre uscite
+    // (la pedana uguale rimasta in cella può essere partita con un'altra uscita). Nel dubbio tutte le uscite e tutte le pedane in gioco.
+    noteChoice(state, orderId, day, exits, groups.flat().map(p => p.c));
   }
 }
 
@@ -666,7 +669,7 @@ export function settleOrder(state: State, orderId: string, day: string, notes: s
     });
     for (const p of K) if (p.s === 'k') { delete p.q; notes.push(PEDANE.notLeftWith(p.c, what(exits.at(-1)!.e))); }
     markTwins(state, orderId, groups, pend);
-    noteSplitChoices(state, orderId, day, groups);
+    noteSplitChoices(state, orderId, day, groups, exits.map(x => x.e));
     dropOpen();
     return split.steps;
   }
@@ -696,7 +699,7 @@ export function settleOrder(state: State, orderId: string, day: string, notes: s
       paperRule(state, orderId, left, orig, p => go(p, e), skip);
       for (const p of stayed) if (p.s === 'k') { delete p.q; notes.push(PEDANE.notLeftWith(p.c, what(e))); }
       markTwins(state, orderId, groups, pend);
-      noteSplitChoices(state, orderId, day, groups);
+      noteSplitChoices(state, orderId, day, groups, exits.map(x => x.e));
       dropOpen();
       return split.steps;
     }

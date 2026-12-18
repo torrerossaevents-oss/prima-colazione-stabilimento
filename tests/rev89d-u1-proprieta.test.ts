@@ -17,6 +17,7 @@ import { checkPalletShape, type CellPallet, type PalletRead } from '../lib/palle
 
 const NOW = '2026-12-15T09:00:00.000Z';
 const DAY = '2026-12-15';
+let forceFault = process.env.FAULT === '1';
 const SEQ = Math.max(300, Number(process.env.SEQ ?? 300));
 const SEEDS = process.env.SEME ? process.env.SEME.split(',').map(Number) : Array.from({ length: Math.max(20, Number(process.env.SEMI ?? 20)) }, (_, i) => 89001 + i);
 const P = (n: number) => `P26121500${String(n).padStart(2, '0')}`;
@@ -80,7 +81,7 @@ function sequence(rnd: () => number, k: number, stat: Stat) {
   const ord = s.orders.find(x => x.id === o)!;
   if (activeOrder(ord)) { const t = tryAct(s, { type: 'order.cancel', orderId: o, reason: 'PROVA' }); if (!t) return; s = t; }
   // P2: guasto finto, si tolgono i segni eu e q prima di «Non parte più».
-  if (process.env.FAULT === '1' || rnd() < 0.2) s = { ...s, pallets: s.pallets!.map(p => { const { eu: _e, q: _q, ...r } = p; return r as CellPallet; }) };
+  if (forceFault || rnd() < 0.2) s = { ...s, pallets: s.pallets!.map(p => { const { eu: _e, q: _q, ...r } = p; return r as CellPallet; }) };
   const n = 1 + Math.floor(rnd() * e);
   const t = tryAct(s, { type: 'order.notLeft', orderId: o, n, mode: 'never', reason: 'Cliente chiuso PROVA' });
   if (!t) return;
@@ -144,5 +145,18 @@ for (const seed of SEEDS) {
     assert.ok(stat.notLeft > SEQ / 3, `troppo pochi «Non parte più» (${stat.notLeft})`);
     assert.ok(stat.truthBack > 0 && stat.read > 0);
     if (process.env.RETE_CONTI === '1') console.log(`seme ${seed}: ${JSON.stringify(stat)}`);
+  });
+}
+// Collaudo del merge 89d: con il guasto finto sempre acceso, i semi 89031 (sequenza 248) e 89033 (sequenza 165) mostravano
+// la pedana uguale rimasta in cella che era partita con un'altra uscita. Prova fissa, rossa prima della correzione.
+for (const seed of [89031, 89033]) {
+  test(`P2 guasto finto sempre acceso: seme ${seed}, 300 sequenze`, () => {
+    const before = forceFault; forceFault = true;
+    try {
+      const rnd = mulberry(seed);
+      const stat: Stat = { noOrder: 0, runs: 0, notLeft: 0, w: 0, candidates: 0, truthBack: 0, read: 0 };
+      for (let k = 0; k < 300; k++) sequence(rnd, k, stat);
+      assert.ok(stat.notLeft > 100 && stat.truthBack > 0);
+    } finally { forceFault = before; }
   });
 }

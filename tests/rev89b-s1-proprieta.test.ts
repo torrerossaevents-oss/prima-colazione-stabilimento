@@ -343,7 +343,7 @@ test(`D1 e A1 a proprietà, blocchi, Sposta e tre uscite: seme ${SEED ?? 2026122
         if (run({ type: 'lot.block', lotId: id, blocked: b })) { if (b === 0 && was > 0) stat.sblocchi++; if (b > 0 && was === 0) stat.nuovi++; }
         d1(`blocco ${b}`);
       } else if (r < 0.55 && cells.length) {
-        const st = cells.filter(p => p.st !== undefined); const from = st.length && rnd() < 0.6 ? pickOf(st) : pickOf(cells);
+        const st = cells.filter(p => p.st !== undefined); const from = st.length && rnd() < 0.85 ? pickOf(st) : pickOf(cells);
         const [id, have] = pickOf(from.r.filter(([, m]) => m > 0)); const to = rnd() < 0.3 ? get(P(99)) ?? pickOf(cells) : pickOf(cells);
         if (!to || to.c === from.c) continue;
         const before = scSum(id); const prev = structuredClone(s.pallets!.filter(p => p.c === from.c || p.c === to.c)); const when = at();
