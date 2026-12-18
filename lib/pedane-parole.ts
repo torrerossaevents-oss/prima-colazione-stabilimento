@@ -134,6 +134,7 @@ export const PEDANE = {
   lotGone: (lot: string) => `Il lotto ${lot} non è più in giacenza: conta la pedana o chiudila`,
   lotGoneRemedy: 'In cella: conta i cartoni della pedana; se non ci sono, chiudila con un motivo',
   // Correzione del collaudo r1: storno «Non parte più», «Lotto partito diverso» e lotto trasferito (righe 17-20 di A1, M3).
+  exitsTogetherBack: (n: number, codes: string) => `Uscita ${n} non parte più, ma era partita insieme ad altre uscite dalle stesse pedane (${codes}): non si sa quali sono tornate. Restano «da confermare»: leggi in cella quelle che ci sono`,
   backFromExit: (code: string, place?: string) => `${shortCode(code)} torna in cella${place ? ` (posto ${place})` : ' senza posto'}: controlla che ci sia e conta i cartoni`,
   stillGone: (code: string, n: number) => `${shortCode(code)} resta segnata partita con l’uscita ${n}: se è ancora in cella, tienila da parte fino alla partenza`,
   checkGoneDay: (day: string) => `Controlla le pedane partite il ${day}: non si sa con quale uscita sono partite`,

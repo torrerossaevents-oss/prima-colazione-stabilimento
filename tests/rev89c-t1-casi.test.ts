@@ -369,3 +369,58 @@ test('D1t-20: candidate q e «Non parte più» → st e sc su tutte', () => {
   const { g, o } = caso30(); g.s = act(g.s, { type: 'order.cancel', orderId: o.id, reason: 'PROVA' }, AFTER); notLeft(g, o.id, 1);
   for (const n of [3, 4, 5]) { assert.equal(get(g.s, n).st, 1); assert.deepEqual(get(g.s, n).sc, get(g.s, n).r); }
 });
+
+// ---------- A1-3b, uscite divise per codice e poi «Non parte più» (ricontrollo dati 89c, difetto 1) ----------
+/** Riga 31 e poi «Non parte più» di un'uscita: il gestionale non sa quali pedane sono tornate. */
+function caso31NonParte(n: number) {
+  const { g, o } = caso30(); again(g, o.id); dispatch(g, o.id, L(g, 54), AFTER);
+  // Le due uscite coprono tutto l'ordine: è già chiuso, «Non parte più» si dà subito.
+  notLeft(g, o.id, n);
+  return { g, o };
+}
+test('A1-3b-1: uscite 1 e 2 divise per codice, «Non parte più» uscita 2 → nessun FERMO a caso: tutte q=1 con st=2, open e1 54', () => {
+  const { g } = caso31NonParte(2);
+  assert.deepEqual(exitsOf(g), { '03': 'kq1', '04': 'kq1', '05': 'kq1' }); assert.deepEqual(openOf(g), ['1:54']);
+  for (const n of [3, 4, 5]) assert.equal(get(g.s, n).st, 2, `P${n}`);
+  // Nessuna pedana in cella con il FERMO: quale sia tornata lo dice la lettura in cella.
+  assert.equal(g.s.pallets!.filter(p => p.s === 'c' || p.s === 'n').filter(p => p.c !== P(91)).length, 0);
+  assert.ok(issues(g).length > 0); shape(g);
+});
+test('A1-3b-2: poi 0003 letta in cella → 0003 FERMO in cella, 0004+0005 partite con l’uscita 1', () => {
+  const { g } = caso31NonParte(2);
+  const st = cella(g, [P(3), 'LB03']);
+  assert.deepEqual(exitsOf(g), { '03': 'c', '04': 'x1', '05': 'x1' }); assert.equal(g.s.palletCfg!.open, undefined);
+  assert.equal(get(g.s, 3).st, 2); assert.equal(get(g.s, 4).st, undefined); assert.equal(get(g.s, 5).st, undefined);
+  const again3 = nextStep(g.s, [{ at: AFTER, code: P(3), esito: 'ok' } as PalletRead], { now: AFTER });
+  assert.equal(again3.bip, 3, JSON.stringify(st.at(-1)?.card)); shape(g);
+});
+test('A1-3b-3: poi 0004 letta in cella → 0003 partita con l’uscita 1, 0004 FERMO; 0005 «non partita · Scarica» con st, letta in cella dà il FERMO', () => {
+  const { g } = caso31NonParte(2);
+  cella(g, [P(4), 'LB04']);
+  assert.equal(get(g.s, 3).s, 'x'); assert.equal(get(g.s, 3).e, 1); assert.equal(get(g.s, 4).s, 'c'); assert.equal(get(g.s, 4).st, 2);
+  assert.equal(get(g.s, 5).s, 'k'); assert.equal(get(g.s, 5).st, 2);
+  assert.equal(get(g.s, 5).q, undefined); assert.match(audit(g), /…0005 caricata ma non partita/);
+  // Come ogni pedana «caricata ma non partita» (A1-32): si toglie con «Scarica»; letta in cella dà subito il FERMO.
+  const st5 = cella(g, [P(5)]);
+  assert.equal(st5[0].bip, 3); assert.equal(st5[0].card?.kind, 'fermo'); shape(g);
+});
+test('A1-3b-4: «Non parte più» uscita 1 dopo la divisione per codice → nessun FERMO a caso, tutte q=2 con st=1', () => {
+  const { g } = caso31NonParte(1);
+  assert.deepEqual(exitsOf(g), { '03': 'kq2', '04': 'kq2', '05': 'kq2' }); assert.deepEqual(openOf(g), ['2:54']);
+  for (const n of [3, 4, 5]) assert.equal(get(g.s, n).st, 1, `P${n}`);
+});
+test('A1-3b-5: le candidate con st non contano fra i cartoni stornati: il blocco resta effettivo per le pedane buone (avviso giallo)', () => {
+  const { g } = caso31NonParte(2);
+  // Blocco del lotto = 54 (lo storno). Nessuna pedana è sicuramente tornata: la merce bloccata è «da trovare».
+  assert.equal(stornoCartons(g.s, g.L1), 0);
+});
+test('A1-3b-6: pedane uguali divise per codice, «Non parte più» uscita 1 → l’uscita 2 riprende le sue pedane, non le uguali dell’uscita 1', () => {
+  // 0003 54, 0004 54 (uguali), 0005 30, 0006 24: uscita 1 = 54, uscita 2 = 54 + 30 + 24. Per codice: 0003 → e1, 0004 + 0005 + 0006 → e2
+  // oppure 0005 + 0006 → e1. Se dopo «Non parte più» dell'uscita 1 l'uscita 2 ha una divisione sola, tiene le pedane che aveva.
+  const g = giornata(); const o = ordine(g, L(g, 162), [[3, L(g, 54)], [4, L(g, 54)], [5, L(g, 30)], [6, L(g, 24)]]);
+  dispatch(g, o.id, L(g, 54)); again(g, o.id); dispatch(g, o.id, L(g, 108), AFTER);
+  const before = exitsOf(g);
+  notLeft(g, o.id, 1);
+  for (const [c, v] of Object.entries(before)) if (v === 'x2') assert.equal(exitsOf(g)[c].startsWith('x2') || exitsOf(g)[c].startsWith('kq2'), true, `${c}: ${exitsOf(g)[c]}`);
+  shape(g);
+});

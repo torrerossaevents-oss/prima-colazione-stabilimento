@@ -118,7 +118,7 @@ export function applyPlace(state: State, action: PlaceAction, now: string): { de
   if (pallet.why === SEARCH_WHY) delete pallet.why;
   const notes: string[] = [];
   if (back) {
-    delete pallet.o; delete pallet.e; delete pallet.q; delete pallet.why; delete pallet.ok;
+    delete pallet.o; delete pallet.e; delete pallet.eu; delete pallet.q; delete pallet.why; delete pallet.ok;
     notes.push(PEDANE.backHere(pallet.c), ...palletRecovered(state, pallet, was, pallet.d));
   }
   if (read) touchRead(state, { ...read, code: pallet.c });

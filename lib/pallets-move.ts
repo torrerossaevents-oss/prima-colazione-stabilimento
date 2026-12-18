@@ -114,7 +114,9 @@ export function stornoOf(p: Pick<CellPallet, 'st' | 'sc' | 'r'>, lotId: string):
   const sc = p.sc === undefined ? have : (p.sc.find(([id]) => id === lotId)?.[1] ?? 0);
   return Math.max(0, Math.min(have, sc));
 }
-const liveSt = (p: CellPallet) => p.st !== undefined && (p.s === 'c' || p.s === 'n' || p.s === 'k');
+// Ricontrollo 89c, difetto 1 dei dati: le candidate «da confermare» (k con q) con st non contano nel blocco effettivo:
+// quali siano tornate davvero lo dice la lettura in cella (prova A1-3b-5).
+const liveSt = (p: CellPallet) => p.st !== undefined && (p.s === 'c' || p.s === 'n' || (p.s === 'k' && p.q === undefined));
 type BlockState = Pick<State, 'lots'> & Partial<Pick<State, 'products' | 'pallets'>>;
 const cartonsOf = (state: BlockState, lotId: string, units: number, way: 'up' | 'down') => lotUnitsToCartons({ lots: state.lots, products: state.products ?? [] }, lotId, units, way);
 /**

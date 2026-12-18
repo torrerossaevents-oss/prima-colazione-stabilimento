@@ -585,7 +585,7 @@ function findSplit(classes: { rows: [string, number][]; n: number }[], exits: Ex
  * I cartoni di open non si cancellano mai qui: si tolgono quando le pedane partono o non ci sono più pedane in uscita.
  * Cambia solo le pedane, mai Lot.quantity. Restituisce i passi della ricerca. Prove: tests/rev89c-t1-casi.test.ts.
  */
-export function settleOrder(state: State, orderId: string, day: string, notes: string[], added?: { e: number; r: Map<string, number> }, skip?: CellPallet): number {
+export function settleOrder(state: State, orderId: string, day: string, notes: string[], added?: { e: number; r: Map<string, number> }, skip?: CellPallet, prev?: Map<string, number>): number {
   const cfg = state.palletCfg;
   const exits: Exit[] = (cfg?.open ?? []).filter(x => x.o === orderId && x.e !== added?.e).map(x => ({ e: x.e, need: new Map(x.r) }));
   if (added) exits.push({ e: added.e, need: new Map(added.r) });
@@ -594,7 +594,8 @@ export function settleOrder(state: State, orderId: string, day: string, notes: s
   const dropOpen = () => { if (cfg?.open) { const list = cfg.open.filter(x => x.o !== orderId); if (list.length) cfg.open = list; else delete cfg.open; } };
   if (!exits.length) { for (const p of K) delete p.q; return 0; }
   const orig = new Map((state.pallets ?? []).map(p => [p.c, p.r.map(([id, k]) => [id, k] as [string, number])]));
-  const go = (p: CellPallet, e: number) => { p.s = 'x'; p.d = day; delete p.ok; delete p.q; p.e = e; };
+  // Una pedana che parte non porta più il segno st (ricontrollo 89c, difetto 1: candidate tornate «da confermare»).
+  const go = (p: CellPallet, e: number) => { p.s = 'x'; p.d = day; delete p.ok; delete p.q; delete p.eu; delete p.st; delete p.sc; p.e = e; };
   const what = (e: number) => `l’uscita ${e}`;
   if (!K.length) {
     // Nessuna pedana in uscita: i cartoni delle uscite «da confermare» non hanno più pedane (avviso «riconta»).
@@ -616,11 +617,17 @@ export function settleOrder(state: State, orderId: string, day: string, notes: s
   if (split.sets === 1 && split.first && (!split.over || split.all)) {
     const got = exits.map(() => new Map<string, number>());
     groups.forEach((g, c) => {
-      let at = 0;
-      split.first!.forEach((row, j) => { for (let i = 0; i < row[c]; i++) { const p = g[at++]; for (const [id, k] of rowsOf(p)) add(got[j], id, k); go(p, exits[j].e); } });
+      // prev (ricontrollo 89c, difetto 1): fra pedane uguali, ogni uscita riprende prima quelle che aveva già.
+      const left = [...g];
+      const take = (e: number) => { const i = prev ? Math.max(0, left.findIndex(p => prev.get(p.c) === e)) : 0; return left.splice(i, 1)[0]; };
+      split.first!.forEach((row, j) => { for (let i = 0; i < row[c]; i++) { const p = take(exits[j].e); for (const [id, k] of rowsOf(p)) add(got[j], id, k); go(p, exits[j].e); } });
     });
     const used = exits.filter((_, j) => split.first![j].some(v => v > 0)).map(x => x.e);
-    if (split.divisions > 1 && used.length > 1) notes.push(PEDANE.exitsTogether(used));
+    if (split.divisions > 1 && used.length > 1) {
+      notes.push(PEDANE.exitsTogether(used));
+      // Ricontrollo 89c, difetto 1: l'uscita di queste pedane non è sicura (eu), «Non parte più» non sceglie a caso.
+      for (const p of K) if (p.s === 'x' && p.e !== undefined && used.includes(p.e)) p.eu = [...used];
+    }
     exits.forEach((x, j) => {
       const left = new Map([...x.need].map(([id, k]) => [id, k - (got[j].get(id) ?? 0)] as [string, number]));
       paperRule(state, orderId, left, orig, p => go(p, x.e), skip);
@@ -781,9 +788,29 @@ export function palletsNotLeft(state: State, orderId: string, n: number, mode: '
   const oldDays = [...new Set(gone.filter(x => x.e === undefined && x.d).map(x => x.d!))].sort();
   // D1 (terzo giro): l'uscita n non ha più cartoni «da confermare»; le altre uscite dell'ordine si rifanno con tutte le
   // pedane in uscita (settleOrder). Le candidate di n che non lo sono più tornano in cella stornate.
-  const cand = mode === 'never' ? (state.pallets ?? []).filter(p => p.s === 'k' && p.o === orderId && p.q === n) : [];
-  if (mode === 'never') { setOpen(state, orderId, n, new Map()); settleOrder(state, orderId, day, notes); }
-  for (const p of [...gone.filter(x => x.e === n), ...cand.filter(x => x.s === 'k' && x.q === undefined)]) {
+  // Ricontrollo 89c, difetto 1 dei dati: pedane divise «per codice» fra l'uscita n e altre (eu). Non si sa quali siano
+  // tornate: tornano tutte «da confermare» con il segno st = n; i loro cartoni delle altre uscite tornano in open e
+  // settleOrder rifà le altre uscite (le pedane che non ci stanno più tornano in cella stornate; le altre le dice la
+  // lettura in cella). Mai FERMO a caso su una pedana che è sul camion. Prove A1-3b-1…5.
+  const amb = mode === 'never' ? gone.filter(x => x.eu?.includes(n)) : [];
+  const prev = new Map<string, number>();
+  if (amb.length) {
+    const others = [...new Set(amb.flatMap(x => x.eu ?? []))].filter(e => e !== n).sort((a, b) => a - b);
+    for (const m of others) {
+      const S = openRows(state, orderId, m);
+      for (const p of amb) if (p.e === m) for (const [id, k] of rowsOf(p)) add(S, id, k);
+      setOpen(state, orderId, m, S);
+    }
+    for (const p of amb) {
+      if (p.e !== undefined && p.e !== n) prev.set(p.c, p.e);
+      p.s = 'k'; delete p.e; delete p.eu; p.d = day; p.st = n;
+      p.sc = p.r.filter(([, k]) => k > 0).map(([id, k]) => [id, k] as [string, number]);
+    }
+    notes.push(PEDANE.exitsTogetherBack(n, codesOf(amb)));
+  }
+  const cand = mode === 'never' ? (state.pallets ?? []).filter(p => p.s === 'k' && p.o === orderId && (p.q === n || amb.includes(p))) : [];
+  if (mode === 'never') { setOpen(state, orderId, n, new Map()); settleOrder(state, orderId, day, notes, undefined, undefined, prev.size ? prev : undefined); }
+  for (const p of [...gone.filter(x => x.e === n && !amb.includes(x)), ...cand.filter(x => x.s === 'k' && x.q === undefined)]) {
     if (mode === 'later') { notes.push(PEDANE.stillGone(p.c, n)); continue; }
     // D1: merce stornata, bloccata dal dominio: sc = i cartoni stornati per lotto (tutte le righe). FERMO finché il lotto
     // è bloccato (stornoFermo); con lo sblocco il segno si toglie (palletsStornoTidy).
@@ -794,7 +821,7 @@ export function palletsNotLeft(state: State, orderId: string, n: number, mode: '
   if (mode === 'never') tidyOpen(state, orderId);
   for (const d of oldDays) notes.push(PEDANE.checkGoneDay(dmyOf(d)));
   // Basso (secondo giro): pedane di quell'uscita già in archivio (oltre 7 giorni): i cartoni tornati sono senza pedana.
-  if (mode === 'never' && !gone.some(x => x.e === n) && !cand.length) {
+  if (mode === 'never' && !gone.some(x => x.e === n) && !cand.length && !amb.length) {
     const order = state.orders.find(o => o.id === orderId);
     const doc = order ? orderShipments(order).find(d => d.n === n) : undefined;
     const at = typeof doc?.at === 'string' ? todayRome(doc.at) : undefined;
