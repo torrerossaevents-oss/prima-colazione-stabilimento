@@ -495,7 +495,7 @@ function tidyOpen(state: State, orderId?: string) {
 
 const MAX_COMBO = 12;
 /** Tetto fisso della ricerca della divisione esatta (A1, terzo giro): oltre, dubbio. Uguale per ogni caso. */
-export const SETTLE_MAX_STEPS = 20_000;
+export const SETTLE_MAX_STEPS = 10_000;
 const add = (m: Map<string, number>, id: string, k: number) => m.set(id, (m.get(id) ?? 0) + k);
 const rowsOf = (p: CellPallet) => p.r.filter(([, k]) => k > 0);
 const fitsIn = (rows: [string, number][], need: Map<string, number>) => rows.every(([id, k]) => k <= (need.get(id) ?? 0));
