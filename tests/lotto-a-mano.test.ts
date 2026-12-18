@@ -351,3 +351,24 @@ test('R6: problema del «Lotto diverso» nella finestra dell’ufficio, prima di
   assert.equal(continuableLot(close(start(s0, '2026-12-15'), '2026-12-15'), id, TODAY)?.lotCode, '261215');
   assert.throws(() => start(held, TODAY, { continueLot: true }), /FERMO/);
 });
+
+test('R1 senza lotto (collaudo, difetto 1): dalla Linea anche la sola scadenza vale solo se è quella dovuta', () => {
+  const s0 = base();
+  // Linea, solo la scadenza: quella calcolata passa, un'altra no (prima passava e il lotto di oggi nasceva con il 2099).
+  refused(() => start(s0, TODAY, { expiry: '2099-12-31' }, 8, LAB), /Dalla Linea la scadenza del lotto 261218 è il 18\/12\/2027/);
+  refused(() => start(s0, TODAY, { expiry: '2027-12-19' }, 8, LAB), /Dalla Linea la scadenza del lotto 261218/);
+  assert.equal(activeSession(start(s0, TODAY, { expiry: '2027-12-18' }, 8, LAB))!.expiry, '2027-12-18');
+  // e quindi dopo non si può più scrivere il lotto di oggi con il 2099 (caso L12 del collaudo)
+  refused(() => start(s0, TODAY, { lotCode: '261218', expiry: '2099-12-31' }, 8, LAB), /Dalla Linea la scadenza/);
+  // «Continua» dalla Linea con la scadenza del lotto continuato: passa; con un'altra: rifiutata.
+  const old = close(start(s0, '2026-12-15', { expiry: '2027-10-01' }, 8, OFFICE), '2026-12-15');
+  assert.equal(activeSession(start(old, TODAY, { continueLot: true, expiry: '2027-10-01' }, 8, LAB))!.lotCode, '261215');
+  refused(() => start(old, TODAY, { continueLot: true, expiry: '2099-12-31' }, 8, LAB), /2027-10-01|01\/10\/2027|lotto continuato/);
+  // Linea con il lotto di oggi già fatto: la sua scadenza passa, un'altra no (come prima).
+  const today = close(start(s0), TODAY, 9);
+  assert.equal(activeSession(start(today, TODAY, { expiry: '2027-12-18' }, 10, LAB))!.lotCode, '261218');
+  refused(() => start(today, TODAY, { expiry: '2099-12-31' }, 10, LAB), /2027-12-18|18\/12\/2027/);
+  // Ufficio: la «Scadenza diversa» sul lotto nuovo di oggi resta com'era; sopra il lotto di oggi resta rifiutata.
+  assert.equal(activeSession(start(s0, TODAY, { expiry: '2028-06-30' }, 8, OFFICE))!.expiry, '2028-06-30');
+  refused(() => start(today, TODAY, { expiry: '2028-06-30' }, 10, OFFICE), /senza scriverne un altro si usa questo/);
+});

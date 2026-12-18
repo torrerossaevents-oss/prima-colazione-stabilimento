@@ -3844,12 +3844,15 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   // l'articolo ha già un lotto (MANUAL_LOT_OVER_TODAY) e resta segnato nella lavorazione e nel registro. Mai insieme a «Continua».
   const proposed=todays?.lotCode??productionLot(today);
   const typed=manualLot!==undefined&&manualLot!==proposed&&action.continueLot!==true&&(!todays||MANUAL_LOT_OVER_TODAY)?manualLot:undefined;
-  // Scadenza scritta insieme al lotto (revisione del reparto, 18/12/2026): dalla Linea (laboratorio) vale solo quella
-  // calcolata o quella del lotto già esistente; dall'ufficio resta la «Scadenza diversa», ma non sopra il lotto di oggi.
-  if(manualLot!==undefined&&manualExpiry!==undefined&&(context.role==='laboratorio'||(typed!==undefined&&todays))){
-   const known=existingLotExpiry(state,p.id,manualLot);const due=known??productionExpiry(productionLotDay(manualLot)!,months);
+  // Scadenza scritta (revisione del reparto, 18/12/2026): dalla Linea (laboratorio) vale solo quella calcolata o quella
+  // del lotto già esistente, anche senza lotto scritto (collaudo: la sola scadenza passava e il lotto di oggi nasceva con
+  // quella data); dall'ufficio resta la «Scadenza diversa», ma non sopra il lotto di oggi.
+  const lotForExpiry=manualLot??previous?.lotCode??proposed;
+  if(manualExpiry!==undefined&&(context.role==='laboratorio'||(typed!==undefined&&todays))){
+   const known=existingLotExpiry(state,p.id,lotForExpiry);const day=productionLotDay(lotForExpiry);
+   const due=known??(day?productionExpiry(day,months):undefined);
    const why=known!==undefined?'quella del lotto già esistente':`data del lotto + ${months} mesi`;
-   if(manualExpiry!==due)fail(context.role==='laboratorio'?`Dalla Linea la scadenza del lotto ${manualLot} è il ${itDay(due)} (${why}): una scadenza diversa la scrive solo l’ufficio.`:`Oggi ${p.code} ha già il lotto ${todays!.lotCode}: con un lotto scritto sopra quello di oggi la scadenza è il ${itDay(due)} (${why}), una scadenza diversa non vale.`);
+   if(due!==undefined&&manualExpiry!==due)fail(context.role==='laboratorio'?`Dalla Linea la scadenza del lotto ${lotForExpiry} è il ${itDay(due)} (${why}): una scadenza diversa la scrive solo l’ufficio.`:`Oggi ${p.code} ha già il lotto ${todays!.lotCode}: con un lotto scritto sopra quello di oggi la scadenza è il ${itDay(due)} (${why}), una scadenza diversa non vale.`);
   }
   let lotCode:string,expiry:string,continuedFrom:Session['continuedFrom'],manualMark:Session['manualLot'];
   if(typed!==undefined){
