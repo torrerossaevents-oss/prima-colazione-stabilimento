@@ -31,7 +31,7 @@
 import { useEffect, useRef, useState } from 'react';
 import './pedane-cella.css';
 import { palletsOn, type CellPallet, type PalletAction, type PalletRead } from '../lib/pallets';
-import { nextStep, canUndo, cartonsOk, freshGate, freshLive, resetGate, stopGate, queueLine, queueStore, CODA, LIGHT_MS, QUEUE_ALIVE_MS, QUEUE_KEY, SaveQueue, claimTab, type TabSession, type Fresh, type Halt, type QueueDisk, type QueueSnapshot, type SendResult, type Step } from '../lib/pallets-read';
+import { nextStep, canUndo, cartonsOk, freshGate, freshLive, resetGate, stopGate, queueLine, queueStore, CODA, LIGHT_MS, QUEUE_ALIVE_MS, QUEUE_KEY, SaveQueue, claimTab, showDiskFull, type TabSession, type Fresh, type Halt, type QueueDisk, type QueueSnapshot, type SendResult, type Step } from '../lib/pallets-read';
 import { notFoundStep } from '../lib/pallets-load';
 import { fixChoice, undoAction, SPOSTA } from '../lib/pallets-move';
 import { palletRule } from '../lib/pallet-plan';
@@ -151,6 +151,8 @@ export default function PedaneCella({ state, loaded, version }: { state: State; 
       onChange: i => { setInfo({ waiting: i.waiting, offline: i.offline, inFlight: i.inFlight, halt: i.halt, stuck: i.stuck, notAccepted: i.notAccepted }); if (!i.waiting) recount.current(); },
       // Solo gli elementi presi da un'altra scheda escono; le code delle altre schede si ricontano subito (C1).
       taken: () => { const ids = store.takenIds(); if (ids) recount.current(); return ids; },
+      // Memoria piena: parte solo quello che una ricarica rimanderebbe uguale (collaudo u2, difetto 1).
+      saved: () => store.saved(),
       onConflict: () => { gesture.current = []; beep(audio.current, 2); setStep(s => ({ card: { kind: 'vuota', title: CELLA.changed }, bip: 2, dopo: s?.dopo ?? CELLA.readPallet, reads: [] })); },
       onError: why => { beep(audio.current, 2); setStep(s => ({ card: { kind: 'vuota', title: CELLA.saveError(why) }, bip: 2, dopo: s?.dopo ?? CELLA.readPallet, reads: [] })); },
     });
@@ -352,7 +354,7 @@ export default function PedaneCella({ state, loaded, version }: { state: State; 
           ? <button type="button" className="cella-big neutral" onClick={() => window.location.reload()}>{CODA.reload}</button>
           : <button type="button" className="cella-big neutral" onClick={() => queue.current?.wake()}>{CODA.retry}</button>}</div>
       </section>}
-      {diskFull && info.waiting > 0 && <section className="cella-card" data-kind="fermo" role="alert" data-testid="cella-memoria-piena">
+      {showDiskFull({ diskFull, ...info }) && <section className="cella-card" data-kind="fermo" role="alert" data-testid="cella-memoria-piena">
         <p className="cella-title">{CODA.diskFull}</p>
         {lost > 0 && <p className="cella-sub">{CODA.lostOnReload(lost)}</p>}
       </section>}

@@ -12,7 +12,7 @@
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import type { PalletAction, PalletRead } from '../lib/pallets.ts';
-import { claimTab, CODA, NOT_ACCEPTED_AFTER, queueLine, queueStore, SaveQueue, type SendResult } from '../lib/pallets-read.ts';
+import { claimTab, CODA, NOT_ACCEPTED_AFTER, queueLine, queueStore, SaveQueue, showDiskFull, type SendResult } from '../lib/pallets-read.ts';
 import { cellaJson } from '../lib/cella-net.ts';
 import { CELLA } from '../lib/pedane-parole.ts';
 
@@ -45,7 +45,7 @@ function server() {
 let n = 0; const newId = () => `req-${++n}`;
 function tab(d: ReturnType<typeof disk>, name: string, send: (a: PalletAction, id: string) => Promise<SendResult>) {
   const st = queueStore(d, name, () => Date.now());
-  const q = new SaveQueue(send, newId, { onSave: s => st.save(s), taken: () => st.takenIds() }, 0, 1_000);
+  const q = new SaveQueue(send, newId, { onSave: s => st.save(s), taken: () => st.takenIds(), saved: () => st.saved() }, 0, 1_000);
   const s = st.load(); if (s) q.restore(s);
   return { st, q, alive: () => { if (q.waiting) st.save(q.snapshot()); q.adopt(st.adopt()); } };
 }
@@ -192,4 +192,95 @@ test('U3: cella-net dice quale numero ha avuto (400 HTML, 413 HTML, 422 JSON sen
     globalThis.fetch = (async () => new Response(JSON.stringify({ error: 'Lettura non valida (PROVA)' }), { status: 422, headers: { 'content-type': 'application/json' } })) as typeof fetch;
     assert.equal((await cellaJson('/api/workspace', {}, 2_000)).status, 422, 'il rifiuto vero resta 422');
   } finally { globalThis.fetch = old; }
+});
+
+// Collaudo u2 (18/12/2026), difetti 1-3: memoria piena con un invio in viaggio, scheda duplicata con la memoria piena,
+// scheda «ricarica» insieme all'avviso «non ricaricare». Oracolo: ogni lettura (o azione) va al gestionale sempre con
+// lo stesso requestId, anche dopo una ricarica (altrimenti il gestionale la salva due volte).
+function wire() {
+  const ids = new Map<string, Set<string>>(); const out: { mode: 'ok' | 'rete' } = { mode: 'rete' }; const srv = server();
+  const send = async (action: PalletAction, id: string): Promise<SendResult> => {
+    for (const c of codesOf(action)) { const s = ids.get(c) ?? new Set(); s.add(id); ids.set(c, s); }
+    srv.mode.now = out.mode; return srv.send(action, id);
+  };
+  const twice = () => [...ids].filter(([, s]) => s.size > 1).map(([c]) => c);
+  return { send, out, saved: srv.saved, twice };
+}
+
+test('Collaudo u2, difetto 1 (rossa): memoria piena, pacchetto partito dopo il riempimento e ricarica: stesso requestId', async () => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'], now: T0 });
+  try {
+    const d = disk(); const w = wire();
+    const A = tab(d, 'A', w.send);
+    A.q.stop(); // il pacchetto non parte ancora
+    A.q.push({ kind: 'read', read: r('PROVA-D1-1') }); A.q.stop();
+    d.lim.v = d.size(); // memoria piena: il numero del pacchetto non si scrive
+    A.q.push({ kind: 'read', read: r('PROVA-D1-2', 1) }); // non è nella memoria
+    await advance(100); // parte il pacchetto (rete assente: nessuna risposta)
+    A.q.stop();
+    const A2 = tab(d, 'A', w.send); // ricarica
+    w.out.mode = 'ok'; A2.q.wake(); await advance(3_000);
+    assert.deepEqual(w.twice(), [], 'nessuna lettura con due requestId');
+    A2.q.stop();
+  } finally { mock.timers.reset(); }
+});
+
+test('Collaudo u2, difetto 1 (rossa): memoria piena, azione scritta prima e mandata dopo, ricarica: stesso requestId', async () => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'], now: T0 });
+  try {
+    const d = disk(); const w = wire();
+    const A = tab(d, 'A', w.send);
+    A.q.push({ kind: 'action', action: { type: 'pallet.place', code: 'PROVA-PA1', place: 'PROVA-01' } as unknown as PalletAction }); A.q.stop();
+    d.lim.v = d.size();
+    await advance(100); A.q.wake(); await advance(100); A.q.stop();
+    const A2 = tab(d, 'A', w.send);
+    w.out.mode = 'ok'; A2.q.wake(); await advance(3_000);
+    assert.deepEqual(w.twice(), []);
+    assert.deepEqual(w.saved, ['posto:PROVA-PA1']);
+    A2.q.stop();
+  } finally { mock.timers.reset(); }
+});
+
+test('Collaudo u2, difetto 2 (rossa): memoria piena all\'apertura, scheda duplicata con l\'originale aperta: id nuovo', () => {
+  const d = disk(); d.setItem('altro', 'x'.repeat(50)); d.lim.v = d.size();
+  const s1 = session();
+  const a = claimTab(s1, d, newId, () => T0);
+  const b = claimTab(copy(s1), d, newId, () => T0 + 1_000);
+  assert.notEqual(b.id, a.id, 'la copia non prende l\'id dell\'originale');
+});
+
+test('Collaudo u2, difetto 2: memoria piena, ricarica con pagehide: stesso id (la pagina ritrova la sua coda)', () => {
+  const d = disk(); d.setItem('altro', 'x'.repeat(50)); d.lim.v = d.size();
+  const s1 = session();
+  const a = claimTab(s1, d, newId, () => T0);
+  a.release();
+  assert.equal(claimTab(s1, d, newId, () => T0 + 1_000).id, a.id);
+});
+
+test('Collaudo u2, difetto 3 (rossa): con «ricarica» sulla scheda ferma l\'avviso «non ricaricare» non compare', () => {
+  assert.equal(showDiskFull({ diskFull: true, waiting: 2 }), true);
+  assert.equal(showDiskFull({ diskFull: true, waiting: 2, notAccepted: true }), true, '«Riprova» non contraddice');
+  assert.equal(showDiskFull({ diskFull: true, waiting: 2, halt: 'outdated' }), false);
+  assert.equal(showDiskFull({ diskFull: true, waiting: 2, halt: 'login' }), false);
+  assert.equal(showDiskFull({ diskFull: true, waiting: 2, stuck: true }), false);
+  assert.equal(showDiskFull({ diskFull: false, waiting: 2 }), false);
+  assert.equal(showDiskFull({ diskFull: true, waiting: 0 }), false);
+});
+
+test('Collaudo u2, difetto 1 (rossa): memoria piena, pacchetto in viaggio e scheda chiusa: l\'altra scheda che prende la coda usa lo stesso requestId', async () => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'], now: T0 });
+  try {
+    const d = disk(); const w = wire();
+    const A = tab(d, 'A', w.send);
+    A.q.push({ kind: 'read', read: r('PROVA-D1-9') }); A.q.stop();
+    d.lim.v = d.size() + 5; // memoria piena: il numero del pacchetto non ci sta
+    await advance(100); A.q.wake(); await advance(100); A.q.stop(); // il pacchetto parte, la risposta non arriva; A chiusa
+    d.lim.v = Infinity;
+    const B = tab(d, 'B', w.send); // aperta subito: la coda di A non è ancora ferma da 1 minuto
+    mock.timers.tick(61_000); await settle(); B.alive(); // dopo 1 minuto la prende (adopt)
+    w.out.mode = 'ok'; await advance(3_000);
+    assert.deepEqual(w.twice(), [], 'la lettura va sempre con lo stesso requestId');
+    assert.deepEqual(w.saved, ['PROVA-D1-9']);
+    B.q.stop();
+  } finally { mock.timers.reset(); }
 });
