@@ -619,7 +619,8 @@ function findSplit(classes: { rows: [string, number][]; n: number }[], exits: Ex
  * cella, «Scarica» e «Non parte più». J = uscite aperte dell'ordine (palletCfg.open) più l'uscita nuova `add`; K = tutte
  * le pedane in uscita dell'ordine, con o senza q. T(l) = min(cartoni delle uscite, cartoni delle pedane).
  * - Una sola divisione esatta, o più divisioni con le stesse pedane partite: partono (codici più bassi per classe, la
- *   prima uscita prende i codici più bassi; se le uscite potevano scambiarsi, nota «partite insieme»). Il resto a carta.
+ *   prima uscita prende i codici più bassi; se le uscite potevano scambiarsi, nota «partite insieme»). Il resto a carta,
+ *   ma solo per l'uscita nuova: per le uscite di prima nota «riconta il lotto in cella» (revisione 89e, P2).
  * - Insiemi di partenza diversi, nessuna divisione o tetto superato: dubbio, nessuna pedana parte; q = prima uscita in cui
  *   la pedana da sola sta; i cartoni restano in open, meno la parte che le pedane non hanno (a carta). Con una sola uscita
  *   e un taglio senza scelta (una sola combinazione massima, ogni lotto che manca su una sola pedana) vale la regola di prima.
