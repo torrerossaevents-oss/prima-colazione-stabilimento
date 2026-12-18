@@ -238,7 +238,13 @@ export function checkLoad(state: State, orderId: string, palletCode: string, tod
   if (p.s === 'z') return no('att', p.why && PALLET_CODE.test(p.why) ? `${shortCode(p.c)} è chiusa: unita in ${shortCode(p.why)}` : `${shortCode(p.c)} è chiusa`);
   if (p.s === 'x') return no('att', `${shortCode(p.c)} è già partita`);
   if (p.s === 'k' && p.o !== orderId) return no('att', CARICO.ofOrder(p.o ? orderText(state, p.o) : '?'));
-  if (p.s === 'k') return { esito: 'ok', why: CARICO.loaded(p.c), dopo };
+  if (p.s === 'k') {
+    // Correzione 3 89f (difetto E/F del reparto, prova W-35): la pedana già caricata che «Non parte più» ha messo dopo nella
+    // rete del lotto non è «già caricata» (1 bip): FERMO, come in cella. L'uscita la rifiuta (exitFermo).
+    const sf = stornoFermo(state, p);
+    if (sf) return no('fermo', sf);
+    return { esito: 'ok', why: CARICO.loaded(p.c), dopo };
+  }
   if (g.done) return no('att', PEDANE.orderDone);
   const live = p.r.filter(([, n]) => n > 0);
   if (!live.length) return no('att', PEDANE.errPallet);
@@ -904,6 +910,22 @@ function paperRule(state: State, orderId: string, left: Map<string, number>, ori
  * Un'uscita intera dà lo stesso risultato di prima (prova a seme fisso in tests/rev89-r1-uscita.test.ts).
  * Le note (`notes`) vanno nello storico. Cambia solo le pedane, mai Lot.quantity.
  */
+/**
+ * Correzione 3 89f (difetto ALTO «E/F» del reparto, 18/12/2026): una pedana tornata dal camion e caricata da un altro
+ * ordine prima di «Non parte più» entra nella rete del lotto da caricata (k), ma l'uscita la faceva partire lo stesso:
+ * merce stornata a un altro cliente e cartoni bloccati che non esistono. Ogni uscita (dispatchOrder in domain.ts: a mano,
+ * vecchio flusso, correzione, scarico automatico al numero) chiede prima questo controllo: se una pedana caricata
+ * dell'ordine è in FERMO (stornoFermo, che comprende la rete sv) l'uscita non parte e il motivo dice quale pedana e il
+ * passo dopo (Scarica). Le pedane pulite non cambiano (nessun FERMO falso nuovo). Prove: tests/rev89f-uscita.test.ts
+ * (W-34…W-41 e proprietà a seme fisso 8934) e tests/rev89f-uscita-reparto.test.ts (F e G del reparto).
+ */
+export function exitFermo(state: State, orderId: string): string | undefined {
+  if (state.palletCfg?.on !== true) return;
+  const bad = (state.pallets ?? []).filter(p => p.s === 'k' && p.o === orderId).map(p => [p.c, stornoFermo(state, p)] as const).filter(([, why]) => why);
+  if (!bad.length) return;
+  return `${PEDANE.stop}: ${bad.map(([c, why]) => `${shortCode(c)}: ${why}`).join('; ')}. ${PEDANE.exitFermoNext}`;
+}
+
 export function palletsDispatched(state: State, orderId: string, day: string, sent?: { lotId: string; quantity: number }[], exitN?: number, notes: string[] = []): number {
   const mine = (state.pallets ?? []).filter(p => p.s === 'k' && p.o === orderId);
   if (sent === undefined) { for (const p of mine) { p.s = 'x'; p.d = day; delete p.ok; delete p.q; delete p.eu; if (exitN !== undefined) p.e = exitN; } tidyOpen(state, orderId); return mine.length; }

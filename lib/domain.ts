@@ -5,7 +5,7 @@ import {checkPalletShape,normalizeReads,readDetail,touchRead,type CellPallet,typ
 // PEDANE (P4, 15/12/2026): Metti al posto (lib/pallets-places.ts).
 import {applyPlace,type PlaceAction} from './pallets-places.ts';
 // PEDANE (P6, 15/12/2026): carico guidato (lib/pallets-load.ts); pallet.move con applyMove di P5.
-import {applyLoad,checkLoad,palletsBackToCell,palletsDispatched,palletsLotFixed,palletsLotMoved,palletsNotLeft,type LoadAction} from './pallets-load.ts';
+import {applyLoad,checkLoad,exitFermo,palletsBackToCell,palletsDispatched,palletsLotFixed,palletsLotMoved,palletsNotLeft,type LoadAction} from './pallets-load.ts';
 import {applyConfirm,applyFix,applyMove,applyOffice,applyUndo,palletSnap,palletsStornoTidy,stampGesture,type ConfirmAction,type FixAction,type MoveAction,type OfficeAction,type UndoAction} from './pallets-move.ts';
 import {PEDANE} from './pedane-parole.ts';
 import {birthBlocked,birthSync} from './pallets-birth.ts';
@@ -2351,6 +2351,8 @@ export function applyAction(previous:State,action:Action,context:Context={}):Sta
   const legacy=!auto&&context.legacyDispatch===true;
   const order=orderById(action.orderId);if(order.status!=='prepared')fail('Prepara l’ordine e segna pronto prima della partenza, anche per il residuo. Un ordine chiuso non può partire di nuovo.');
   // Correzioni v4.1 punto 4 (collaudo F1, difetto 2): il «da decidere» resta finché l'amministrazione risponde Sì o No.
+  // Correzione 3 89f (difetto E/F del reparto): una pedana caricata dell'ordine nella rete del lotto non parte (FERMO).
+  const stopExit=exitFermo(state,order.id);if(stopExit)fail(stopExit);
   const undecided=preparedBrokenOpen(order).filter(b=>b.decide);
   if(undecided.length)fail(`Cartone rotto da decidere (${brokenList(undecided)}): prima l’amministrazione risponde se il cliente lo vuole dopo e registra lo scarto, poi si registra la partenza.`);
   // Documento (flusso di Teo dell'11/12/2026): uscita nuova = il documento emesso in TeamSystem (order.ts), mai senza numero;

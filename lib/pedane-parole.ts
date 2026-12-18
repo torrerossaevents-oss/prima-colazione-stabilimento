@@ -152,6 +152,8 @@ export const PEDANE = {
   backHere: (code: string) => `${shortCode(code)} era segnata partita ed è in cella`,
   // D1: merce tornata da «Non parte più».
   stornoFermo: (exit: number) => `Merce non partita con l’uscita ${exit}, bloccata: portala al posto BLOCCATI`,
+  // Correzione 3 89f (difetto E/F del reparto): l'uscita con una pedana caricata nella rete del lotto non parte (exitFermo).
+  exitFermoNext: 'Toglila dal camion con Scarica, poi registra la partenza',
   archivedBack: (day: string, n: number) => `Le pedane partite il ${day} sono già in archivio: i ${n} ${n === 1 ? 'cartone tornato è senza pedana' : 'cartoni tornati sono senza pedana'}. Stampa un foglio PEDANA NUOVA e mettili al posto BLOCCATI`,
   paperNoSwap: (code: string) => `${shortCode(code)} era segnata partita a carta: se è in cella leggila e poi il posto`,
   notInOrder: 'Articolo non dell’ordine',
