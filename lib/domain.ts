@@ -869,9 +869,25 @@ export function continuableLot(state:State,productId:string,today:string):LotCho
  * si scrive o il lotto di oggi: nessun problema. */
 export function officeLotProblem(state:State,productId:string,typed:string,today:string):string|undefined{
  const c=typed.trim();
- if(!c||(/^\d{1,5}$/.test(c))||c===productionLot(today))return undefined;
+ if(!c||c===productionLot(today))return undefined;
+ // Da 1 a 5 cifre «Conferma e avvia» resta spento con lo stesso messaggio dell'iPad (verificatore della PR #92).
+ if(/^\d{1,5}$/.test(c))return MANUAL_LOT_SHORT_TEXT;
  const check=manualLotCheck(state,productId,c,today);
  return 'error' in check?check.error:undefined;
+}
+/** Messaggio del lotto scritto con meno di 6 cifre, uguale sull'iPad e nell'ufficio. */
+export const MANUAL_LOT_SHORT_TEXT='Scrivi tutte e 6 le cifre del lotto.';
+/** R2 nella finestra d'avvio dell'ufficio (verificatore della PR #92): se l'avvio userà il lotto di oggi (automatico o
+ * scritto uguale nel «Lotto diverso») e quel lotto è FERMO, lo stesso avviso giallo dell'iPad. Non blocca l'avvio (il server
+ * lo permette, come sull'iPad) e non chiede niente; con il lotto già usato oggi la riga sotto dice già dove si scrive un altro lotto. Con «Continua» o con un altro lotto valido scritto, nessun avviso. */
+export function officeTodayLotHeld(state:State,productId:string,typed:string,continuing:boolean,today:string):string|undefined{
+ const todays=todayLotFor(state,productId,today);
+ if(!todays&&continuing&&continuableLot(state,productId,today))return undefined;
+ const proposed=todays?.lotCode??productionLot(today);
+ const c=todays?'':typed.trim();
+ if(c&&c!==proposed&&!officeLotProblem(state,productId,c,today))return undefined;
+ if(!lotHeld(state,productId,proposed))return undefined;
+ return `Il lotto ${proposed} di oggi è FERMO (merce bloccata o reso): avviando, i cartoni nuovi entrano in quel lotto.${todays?'':' Se non va bene, scrivi un lotto diverso in «Lotto o scadenza diversi».'}`;
 }
 /** Lotto che l'avvio propone senza tocchi: quello già usato oggi, altrimenti quello di oggi («Continua» è una scelta a parte). */
 export function proposedLot(state:State,productId:string,today:string):string{return todayLotFor(state,productId,today)?.lotCode??productionLot(today);}

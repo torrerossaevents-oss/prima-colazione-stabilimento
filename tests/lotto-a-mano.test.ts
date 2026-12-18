@@ -8,7 +8,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { activeSession, addDays, applyAction, initialState, lotHeldText, MANUAL_LOT_MAX_DAYS, MANUAL_LOT_OVER_TODAY, MANUAL_LOT_WARN_DAYS, manualLotCheck, manualLotStartText, officeLotProblem, continuableLot, officeStartLot, previousLotFor, productionExpiry, productionLot, proposedLot, type Action, type Context, type LabelTemplate, type State } from '../lib/domain.ts';
+import { activeSession, addDays, applyAction, initialState, lotHeldText, MANUAL_LOT_MAX_DAYS, MANUAL_LOT_OVER_TODAY, MANUAL_LOT_WARN_DAYS, manualLotCheck, manualLotStartText, officeLotProblem, officeTodayLotHeld, continuableLot, officeStartLot, previousLotFor, productionExpiry, productionLot, proposedLot, type Action, type Context, type LabelTemplate, type State } from '../lib/domain.ts';
 // Il ponte si legge soltanto: la stessa funzione che compone l'etichetta sul PC del reparto.
 import { composeLabel } from '../bridge/core/zpl.mjs';
 
@@ -337,7 +337,8 @@ test('R1 casi 9-14: l’ufficio tiene la «Scadenza diversa», ma non sopra il l
 test('R6: problema del «Lotto diverso» nella finestra dell’ufficio, prima di Salva', () => {
   const s0 = base(); const id = pid(s0);
   assert.equal(officeLotProblem(s0, id, '', TODAY), undefined);
-  assert.equal(officeLotProblem(s0, id, '2612', TODAY), undefined, 'mentre si scrive non si disturba');
+  // Verificatore della PR #92: da 1 a 5 cifre «Conferma e avvia» spento con lo stesso messaggio dell'iPad.
+  for (const short of ['2', '2612', '26121', ' 26121 ']) assert.equal(officeLotProblem(s0, id, short, TODAY), 'Scrivi tutte e 6 le cifre del lotto.', short);
   assert.equal(officeLotProblem(s0, id, '261218', TODAY), undefined, 'il lotto di oggi');
   assert.equal(officeLotProblem(s0, id, '261215', TODAY), undefined);
   assert.match(officeLotProblem(s0, id, '261219', TODAY)!, /data futura/);
@@ -350,6 +351,30 @@ test('R6: problema del «Lotto diverso» nella finestra dell’ufficio, prima di
   assert.equal(continuableLot(held, id, TODAY), undefined);
   assert.equal(continuableLot(close(start(s0, '2026-12-15'), '2026-12-15'), id, TODAY)?.lotCode, '261215');
   assert.throws(() => start(held, TODAY, { continueLot: true }), /FERMO/);
+});
+
+test('R2 nell’ufficio (verificatore della PR #92): lotto di oggi FERMO → avviso giallo, l’avvio resta permesso', () => {
+  const s0 = base(); const id = pid(s0);
+  assert.equal(officeTodayLotHeld(s0, id, '', false, TODAY), undefined, 'lotto di oggi non FERMO: niente avviso');
+  // Lotto di oggi in magazzino e FERMO, nessuna lavorazione oggi: automatico o scritto uguale nel «Lotto diverso».
+  let held = act(s0, { type: 'lot.receive', lot: { productId: id, code: '261218', expiry: '2027-12-18', area: 'Area A', quantity: 2 } }, at(TODAY, 7));
+  held = act(held, { type: 'lot.block', lotId: held.lots.find(l => l.code === '261218')!.id, blocked: 1 }, at(TODAY, 7));
+  assert.match(officeTodayLotHeld(held, id, '', false, TODAY)!, /^Il lotto 261218 di oggi è FERMO \(merce bloccata o reso\): avviando, i cartoni nuovi entrano in quel lotto\./);
+  assert.match(officeTodayLotHeld(held, id, ' 261218 ', false, TODAY)!, /Se non va bene, scrivi un lotto diverso/);
+  assert.match(officeTodayLotHeld(held, id, '26121', false, TODAY)!, /FERMO/, 'lotto incompleto: si userebbe ancora quello di oggi');
+  assert.equal(officeTodayLotHeld(held, id, '261215', false, TODAY), undefined, 'un altro lotto valido: l’avviso sparisce');
+  assert.equal(officeLotProblem(held, id, '261218', TODAY), undefined, 'il lotto di oggi FERMO non blocca');
+  assert.equal(activeSession(start(held))!.lotCode, '261218', 'il server avvia nel lotto di oggi, come sull’iPad');
+  // Oggi l'articolo ha già il lotto (FERMO): stesso avviso; il lotto diverso si scrive dall'iPad.
+  const today = close(start(s0));
+  const todayHeld = act(today, { type: 'lot.block', lotId: today.lots.find(l => l.code === '261218')!.id, blocked: 1 }, at(TODAY, 13));
+  assert.equal(officeTodayLotHeld(todayHeld, id, '', false, TODAY), 'Il lotto 261218 di oggi è FERMO (merce bloccata o reso): avviando, i cartoni nuovi entrano in quel lotto.', 'la riga sotto dice già che il lotto diverso si scrive dall’iPad');
+  // «Continua» scelto: si usa il lotto continuato, nessun avviso sul lotto di oggi.
+  let cont = close(start(s0, '2026-12-17'), '2026-12-17');
+  cont = act(cont, { type: 'lot.receive', lot: { productId: id, code: '261218', expiry: '2027-12-18', area: 'Area A', quantity: 2 } }, at(TODAY, 7));
+  cont = act(cont, { type: 'lot.block', lotId: cont.lots.find(l => l.code === '261218')!.id, blocked: 1 }, at(TODAY, 7));
+  assert.equal(officeTodayLotHeld(cont, id, '', true, TODAY), undefined);
+  assert.match(officeTodayLotHeld(cont, id, '', false, TODAY)!, /FERMO/);
 });
 
 test('R1 senza lotto (collaudo, difetto 1): dalla Linea anche la sola scadenza vale solo se è quella dovuta', () => {

@@ -160,6 +160,21 @@ log(`lotto già esistente ${stockLot}: scadenza ${it(stockExpiry)} del magazzino
   const box = () => dlg.getByRole('group', { name: 'Lotto e scadenza calcolati' });
   assert.match((await box().innerText()).replace(/\s+/g, ' '), new RegExp(`Lotto ${todayLot} .*Scadenza ${it(plusYear(today))} produzione \\+ 12 mesi`), 'senza lotto scritto: invariato');
   await dlg.getByText('Lotto o scadenza diversi').click();
+  // Verificatore della PR #92: 1-5 cifre → «Conferma e avvia» spento, con il motivo anche vicino al pulsante.
+  const confirmBtn = dlg.getByRole('button', { name: 'Conferma e avvia' });
+  const why = dlg.locator('footer').getByRole('status');
+  await dlg.getByLabel('Lotto diverso').fill(todayLot.slice(0, 5));
+  await why.filter({ hasText: 'Lotto diverso: Scrivi tutte e 6 le cifre del lotto.' }).waitFor();
+  assert.equal(await confirmBtn.isDisabled(), true, '1-5 cifre: «Conferma e avvia» spento');
+  await dlg.getByText('Lotto o scadenza diversi').click();
+  assert.equal(await dlg.getByLabel('Lotto diverso').isVisible(), false, 'riquadro chiuso');
+  assert.equal(await why.isVisible(), true, 'il motivo resta visibile vicino a «Conferma e avvia»');
+  await office.screenshot({ path: join(out, 'lotto-6-ufficio-cinque-cifre.png'), fullPage: true });
+  await dlg.getByText('Lotto o scadenza diversi').click();
+  await dlg.getByLabel('Lotto diverso').fill('');
+  assert.equal(await why.count(), 0, 'campo vuoto: nessun motivo');
+  assert.equal(await confirmBtn.isEnabled(), true);
+  log(`ufficio: «Lotto diverso» ${todayLot.slice(0, 5)} → «Conferma e avvia» spento, motivo vicino al pulsante anche a riquadro chiuso`);
   await dlg.getByLabel('Lotto diverso').fill(stockLot);
   await box().getByText(it(stockExpiry)).waitFor();
   assert.match((await box().innerText()).replace(/\s+/g, ' '), new RegExp(`Lotto ${stockLot} scritto a mano Scadenza ${it(stockExpiry)} la stessa del lotto già in magazzino`));
@@ -294,6 +309,19 @@ await field().fill(typedLot);
 await startBtn().filter({ hasText: `con il lotto ${typedLot}` }).waitFor();
 assert.equal(await warn.count(), 0, 'con un lotto scritto l’avviso sparisce');
 log(`R2: lotto di oggi ${todayLot} FERMO → avviso giallo, «Avvia» acceso, nessun tocco in più`);
+// R2 nell'ufficio (verificatore della PR #92): stesso avviso giallo, «Conferma e avvia» acceso, nessun passo in più.
+const office = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+office.on('pageerror', e => errors.push(e.message));
+await office.goto(base + '/#production'); await office.getByRole('button', { name: 'Nuova lavorazione' }).first().click();
+const dlg = office.getByRole('dialog');
+await dlg.getByPlaceholder('Codice dell’etichetta').fill(code);
+const owarn = dlg.getByRole('status').filter({ hasText: `Il lotto ${todayLot} di oggi è FERMO (merce bloccata o reso): avviando, i cartoni nuovi entrano in quel lotto.` });
+await owarn.waitFor();
+assert.equal(await owarn.evaluate(e => e.classList.contains('amber')), true, 'avviso giallo nell’ufficio');
+assert.equal(await dlg.getByRole('button', { name: 'Conferma e avvia' }).isEnabled(), true, 'l’avvio resta permesso');
+await office.screenshot({ path: join(out, 'lotto-r2-ufficio-oggi-fermo.png'), fullPage: true });
+await office.close();
+log(`R2 ufficio: lotto di oggi ${todayLot} FERMO → avviso giallo, «Conferma e avvia» acceso`);
 }
 
 assert.deepEqual(errors.filter(e => !/favicon|Failed to load resource/.test(e)), [], 'nessun errore nella pagina');
