@@ -127,14 +127,17 @@ test('riga 4: l’avviso arriva al 5° 409 di fila, non prima; un ok lo toglie',
   } finally { mock.timers.reset(); }
 });
 
-test('riga 5: 409 con stato, lettura in testa: rimandata con requestId nuovo', async () => {
+// Correzione finale 89d (avversario finale, difetto 4): dopo un 409 con stato le letture ripartono con lo STESSO requestId
+// (prima: nuovo). Il gestionale scrive la ricevuta solo quando salva, così una richiesta di una scheda morta salvata dopo
+// il 409 non si applica due volte (prova: tests/rev89d-fin-coda.test.ts).
+test('riga 5: 409 con stato, lettura in testa: rimandata uguale con lo stesso requestId', async () => {
   fakeClock();
   try {
     const srv = fakeServer(call => call === 0 ? { ok: false, status: 409, state: {} as never } : { ok: true });
     const q = new SaveQueue(srv.send, newId);
     q.push({ kind: 'read', read: r('P2612170001') });
     await advance(200, 10);
-    assert.equal(srv.sent.length, 2); assert.notEqual(srv.sent[0].id, srv.sent[1].id); assert.deepEqual(srv.sent[0].action, srv.sent[1].action);
+    assert.equal(srv.sent.length, 2); assert.equal(srv.sent[0].id, srv.sent[1].id); assert.deepEqual(srv.sent[0].action, srv.sent[1].action);
   } finally { mock.timers.reset(); }
 });
 
@@ -384,7 +387,7 @@ test('correzione r2: all’apertura due code orfane, ognuna con il suo pacchetto
   assert.deepEqual(sealed.action, { type: 'pallet.read', read: r('P2612170004', 3), earlier: [r('P2612170003', 2)] });
 });
 
-test('correzione r2: pacchetto preso con 409 con stato: rimandato con un requestId nuovo, nessuna scheda «Il magazzino è cambiato»', async () => {
+test('correzione r2: pacchetto preso con 409 con stato: rimandato con lo stesso requestId (correzione finale 89d), nessuna scheda «Il magazzino è cambiato»', async () => {
   fakeClock();
   try {
     const srv = fakeServer(call => call === 0 ? { ok: false, status: 409, state: {} as never } : { ok: true });
@@ -394,7 +397,7 @@ test('correzione r2: pacchetto preso con 409 con stato: rimandato con un request
     q.adopt(queueStore(disk, 'nuova', () => Date.now()).adopt());
     await advance(200, 10); q.stop();
     assert.equal(srv.sent[0].id, 'rq-vecchio');
-    assert.equal(srv.sent.length, 2); assert.notEqual(srv.sent[1].id, 'rq-vecchio'); assert.deepEqual(srv.sent[1].action, srv.sent[0].action);
+    assert.equal(srv.sent.length, 2); assert.equal(srv.sent[1].id, 'rq-vecchio'); assert.deepEqual(srv.sent[1].action, srv.sent[0].action);
     assert.equal(conflicts, 0); assert.equal(q.waiting, 0);
   } finally { mock.timers.reset(); }
 });

@@ -153,3 +153,27 @@ test('U27c: uscita che prende tutte le pedane caricate → nessun registro in pi
   notLeft(g, o.id, 1);
   assert.equal(g.s.palletCfg!.sv, undefined); shape(g);
 });
+
+// Avversario finale 89d, difetto 3 (oracolo del collaudo, seme 50026 sequenza 68): uscita certa di una pedana sola (P05 54),
+// «Non parte più» (st, nessuna rete), Sposta di 5 cartoni da P05 su P07, poi l'ufficio abbassa il blocco da 54 a 35.
+// P07 ha 5 cartoni stornati di cui il gestionale sa (sc): non è mai 1 bip senza avviso. È la regola delle miste (M4,
+// DECIDE TEO già scritto): 2 bip e «N cartoni bloccati: chiedi all'ufficio quali separare», mai prima delle pulite.
+test('U28: Sposta da pedana stornata e blocco abbassato → la pedana mista con cartoni stornati dà sempre l’avviso (mai 1 bip muto)', () => {
+  const g = giornata(); const o = ordine(g, 54, [[5, 54]], [[6, 54, 'LA06'], [7, 54, 'LA07']]);
+  dispatch(g, o.id, 54);
+  notLeft(g, o.id, 1);
+  assert.equal(g.s.palletCfg!.sv, undefined);
+  g.s = act(g.s, { type: 'pallet.move', from: P(5), to: P(7), n: 5, lot: g.L1 }, AFTER);
+  for (const b of [54, 35, 5, 1]) {
+    g.s = act(g.s, { type: 'lot.block', lotId: g.L1, blocked: b }, AFTER);
+    const st = nextStep(g.s, [{ at: AFTER, code: P(7), esito: 'ok' } as PalletRead], { now: AFTER });
+    assert.ok(st.bip >= 2, `blocco ${b}: P07 ${st.bip} bip`);
+    assert.match(JSON.stringify(st.card ?? {}), /bloccat/i, `blocco ${b}: P07 senza avviso`);
+    const o2 = otherOrder(g, 10);
+    const row = guide(g.s, o2, DAY).rows.find(r => r.pallet);
+    assert.equal(row?.pallet, P(6), `blocco ${b}: il guidato propone prima la pulita`);
+    // Con l'ordine aperto la lettura di P07 dà ancora l'avviso (regola delle miste: il carico resta possibile con 2 bip).
+    assert.ok(nextStep(g.s, [{ at: AFTER, code: P(7), esito: 'ok' } as PalletRead], { now: AFTER, orderId: o2 }).bip >= 2, `blocco ${b}: P07 nel carico`);
+  }
+  shape(g);
+});

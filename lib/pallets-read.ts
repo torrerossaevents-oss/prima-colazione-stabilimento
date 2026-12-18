@@ -339,8 +339,6 @@ export class SaveQueue {
   private halt: Halt | undefined;
   /** Pacchetto di letture in testa già partito: stesso numero di letture e stesso requestId finché non è salvato. */
   private batch: { id: string; count: number } | undefined;
-  /** Dopo un 409 il pacchetto riparte con un requestId nuovo (riga 5), non con quello ricavato dalle letture. */
-  private renew = false;
   private send: Sender;
   private newId: () => string;
   private events: QueueEvents;
@@ -440,8 +438,7 @@ export class SaveQueue {
       if (inCopy && inCopy.has(it.qid ?? '') !== headIn) break;
       reads.push(it.read); qids.push(it.qid ?? '');
     }
-    this.batch ??= { id: this.renew ? this.newId() : batchId(qids), count: reads.length };
-    this.renew = false;
+    this.batch ??= { id: batchId(qids), count: reads.length };
     return { action: readsAction(reads), count: reads.length, id: this.batch.id };
   }
 
@@ -499,10 +496,12 @@ export class SaveQueue {
     }
     if (res.status === 409) {
       this.conflicts = 0;
-      // Letture: si rimandano così come sono, con un requestId nuovo (la versione è cambiata, il server non le ha salvate).
-      if (!job.item) { this.batch = undefined; this.renew = true; this.changed(); this.schedule(0); return; }
-      // Pacchetto di letture preso da un'altra scheda (sealBatch): come sopra, stesso contenuto e requestId nuovo.
-      if (job.item.action.type === 'pallet.read') { this.items[0] = { ...job.item, requestId: this.newId() }; this.changed(); this.schedule(0); return; }
+      // Letture: si rimandano così come sono, con lo stesso requestId e lo stesso pacchetto. Correzione finale 89d
+      // (avversario finale, difetto 4; simulatore del collaudo u2, seme 50001 sequenza 56): con un requestId nuovo la
+      // richiesta della scheda morta salvata dopo il 409 dava un effetto doppio. Il gestionale scrive la ricevuta solo
+      // quando salva (lib/server/workspace.ts, commit): stesso requestId e stessa azione = già fatto, mai due volte.
+      // Prove: tests/rev89d-fin-coda.test.ts, tests/rev89-r2-coda.test.ts «riga 5» e «correzione r2».
+      if (!job.item || job.item.action.type === 'pallet.read') { this.changed(); this.schedule(0); return; }
       const recheck = job.item.recheck ?? (job.item.redo ? recheckFrom(job.item.redo) : undefined);
       const again = !job.item.retried && res.state ? recheck?.(res.state) : undefined;
       if (again) { this.items[0] = { ...job.item, action: again, requestId: this.newId(), retried: true }; this.changed(); this.schedule(0); return; }
