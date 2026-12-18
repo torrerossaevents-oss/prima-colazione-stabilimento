@@ -21,8 +21,8 @@ function complete(s: State): State {
   return act(s, { type: 'carichi.update', settings: { tsCustomerCode: true } });
 }
 
-test('i 6 passi: Ordine, Pedane, Pronto, TeamSystem, Numero, Partito', () => {
-  assert.deepEqual(FLOW_STEPS, ['Ordine', 'Pedane', 'Pronto', 'TeamSystem', 'Numero', 'Partito']);
+test('i 6 passi: Ordine, Pedane, Carico confermato, TeamSystem, Numero, Partito (F8a)', () => {
+  assert.deepEqual(FLOW_STEPS, ['Ordine', 'Pedane', 'Carico confermato', 'TeamSystem', 'Numero', 'Partito']);
 });
 
 test('prenotato: passo «Pronto», pulsante «Segna pronto»', () => {
@@ -58,6 +58,10 @@ test('passato a TeamSystem: passo «Numero», «Salva il numero»', () => {
 
 test('documento emesso: passo «Partito», «Registra la partenza»; mai prima', () => {
   let s = base(); s = newOrder(s, '8101', [['261204', 20]]); const a = lastOrder(s); s = emitted(s, [a], '128');
+  // F8a: carico confermato senza mezzo nelle pedane, lo scarico al numero si è fermato: «Partito» fermo con il motivo.
+  assert.deepEqual(flow(s, a), { steps: ['done', 'done', 'done', 'done', 'done', 'stopped'], current: 5, primary: 'dispatch', label: 'Registra la partenza', waitsAdmin: false, stopped: 'Manca il mezzo nelle pedane confermate: registra la partenza scegliendo il mezzo.' });
+  // Pronto di prima (senza la conferma del carico): come prima.
+  s = structuredClone(s); delete order(s, a).prepared!.confirm;
   assert.deepEqual(flow(s, a), { steps: ['done', 'done', 'done', 'done', 'done', 'current'], current: 5, primary: 'dispatch', label: 'Registra la partenza', waitsAdmin: false });
 });
 

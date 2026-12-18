@@ -150,8 +150,8 @@ test('giro 1, punto 7: dopo la partenza ritiri, consegne senza piano e correzion
   // Correzione dell'uscita: stessa fermata, nessuna pedana in più.
   s = act(s, { type: 'order.prepare', orderId: b, lines: [{ lotId: lotId(s, '261205'), quantity: 5, reason: 'correzione' }] });
   s = dispatch(s, b, { correctionOf: 1 });
+  // F6: chi ritira parte da solo al numero del documento.
   s = act(s, { type: 'order.prepare', orderId: r }); s = send(s, [r], 'FA'); s = act(s, { type: 'ts.issue', entries: [{ ref: order(s, r).ts!.ref, number: '7', date: TODAY }], source: 'mano' });
-  s = dispatch(s, r, { load: { pallets: 1, epalOut: 0 } });
   assert.equal(order(s, b).documents[0].load!.day, TODAY, 'giorno scritto anche senza piano');
   const day = dayLoads(s, TODAY, TODAY);
   assert.deepEqual([day.totals.customers, day.totals.cartons], [3, 80], 'stessi clienti e cartoni di prima della partenza');

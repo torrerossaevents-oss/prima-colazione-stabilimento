@@ -15,6 +15,8 @@ import { exitsNotFailed, orderFailed, shipmentViews } from '../lib/shipments';
 import { tsState } from '../lib/ts-flow';
 import { FLOW_STEPS, type FlowStep, type OrderFlow } from '../lib/order-flow';
 import type { Dove, Mancanza } from '../lib/ts-mancanze';
+import { notLeftExits } from '../lib/not-left-view';
+import { openNotLeft } from './order-not-left';
 
 export type OrderFilter = 'open' | 'reserved' | 'prepared' | 'partial' | 'waiting' | 'closed' | 'all';
 /**
@@ -78,8 +80,16 @@ function tsCardText(o: Order): string {
   return `In TeamSystem (rif. ${ts.ref}): numero da registrare quando il documento è emesso.`;
 }
 
+/** F8b: l'uscita con «Parte più tardi» (senza «Non parte più») che non è ancora partita: giorno da oggi in poi. */
+function laterPending(o: Order, today: string): NonNullable<Order['documents'][number]['late']> | undefined {
+  return o.documents.find(d => d.quantities?.length && d.late && !d.notLeft && d.late.day >= today)?.late;
+}
+
 function due(o: Order, today: string): { label: string; tone: string } {
   if (orderFailed(o)) return { label: 'Consegna non riuscita', tone: 'red' };
+  // F8b: merce già scaricata ma ancora qui («Parte più tardi»): fino al giorno della partenza non è «Consegnato».
+  const late = laterPending(o, today);
+  if (late) return { label: `Parte il ${late.day.slice(8, 10)}/${late.day.slice(5, 7)} · ${late.where === 'cella' ? 'in cella' : 'sul camion'}`, tone: 'amber' };
   if (o.status === 'dispatched') return { label: 'Consegnato', tone: 'gray' };
   if (o.status === 'cancelled') return { label: 'Annullato', tone: 'gray' };
   if (orderWaitsProduction(o)) return { label: 'In attesa di produzione', tone: 'blue' };
@@ -139,6 +149,8 @@ export function OrderCard({ order: o, lots, today, product, can, disabled, onPre
   // Giro 2 (punti 2 e 10): ora vera di partenza (load.time) e consegna non riuscita nello storico delle uscite.
   const shipTime = (sh: { reference: string; correction: boolean }) => sh.correction ? '' : o.documents.find(d => d.reference === sh.reference && d.quantities?.length)?.load?.time ?? '';
   const failedRef = (reference: string) => o.documents.some(d => d.reference === reference && d.quantities?.length && d.failed);
+  // F8b: «Merce non partita» sulla prima registrazione dell'uscita.
+  const notLeftLine = (reference: string) => { const d = o.documents.find(x => x.reference === reference && x.quantities?.length); if (d?.notLeft) return `Merce non partita, non parte più: tornata nel suo lotto, bloccata (${d.notLeft.reason})`; if (d?.late) return `Merce non partita: parte il ${d.late.day.split('-').reverse().join('/')}, ${d.late.where === 'cella' ? 'in cella' : 'sul camion'} (${d.late.reason})`; return ''; };
   // Partito contro pronto di ogni partenza: «Partiti 15 su 18 pronti» quando è partito meno del pronto.
   const sentOf = (sh: (typeof shipments)[number]) => sh.quantities.reduce((t, q) => t + q.quantity, 0);
   const readyOf = (sh: (typeof shipments)[number]) => (sh.prepared?.lines ?? []).reduce((t, l) => t + l.quantity, 0);
@@ -169,6 +181,9 @@ export function OrderCard({ order: o, lots, today, product, can, disabled, onPre
     if (o.status === 'reserved') return 'Prepara la merce del foglio e segna pronto con le quantità vere. La giacenza fisica non cambia.';
     if (o.status === 'prepared') {
       const held = toProduce ? ' Ordine pronto: finché non parte, la merce che arriva non va a questo ordine. Dopo la partenza il residuo prende la merce libera.' : '';
+      // F8b: con il carico confermato il numero scarica da solo; se l'ordine è ancora qui, lo scarico si è fermato.
+      // Solo con lo scarico automatico acceso (orderFlow dà «stopped»): spento, il testo è quello della partenza a mano.
+      if (ts === 'emesso' && flow.stopped) return `Numero salvato, ma lo scarico automatico non è partito: il motivo è nello storico («Scarico non fatto per…»). Sistemalo, poi registra la partenza a mano.${held}`;
       if (ts === 'emesso') return `Quando la merce è uscita davvero, registra la partenza: il documento è già scritto, scarica il magazzino.${held}`;
       // Chi non è dell'amministrazione non ha il pulsante: il testo dice chi fa cosa, senza ordini che non può eseguire.
       if (!primaryButton) return `${ts === 'da-rifare' ? 'Il pronto è cambiato dopo il documento: l’amministrazione lo corregge in TeamSystem e lo conferma.' : 'In attesa del documento di TeamSystem: l’amministrazione lo emette e ne registra numero e data.'} Poi si registra la partenza.${held}`;
@@ -177,11 +192,13 @@ export function OrderCard({ order: o, lots, today, product, can, disabled, onPre
     }
     if (o.status === 'partial') return `Partiti ${n(shipped)} su ${n(requested)}. Stampa il foglio del residuo (USCITA ${exitN}), poi segna pronto.`;
     if (o.status === 'dispatched' && orderFailed(o)) return 'Consegna non riuscita: la merce è tornata in quarantena, bloccata. L’amministrazione fa la nota di credito o annulla il documento in TeamSystem.';
+    { const late = laterPending(o, today); if (late) return `Merce non partita: parte il ${late.day.split('-').reverse().join('/')} e intanto resta ${late.where === 'cella' ? 'in cella (cartello VENDUTA sulla pedana)' : 'sul camion'}. Prima di farla ripartire controlla la temperatura. Se non parte più: Altro › Merce non partita.`; }
     if (o.status === 'dispatched') return invoiced ? 'Ordine completato e documentato.' : 'Ordine consegnato. Se vuoi, collega la fattura: non scarica di nuovo la merce.';
+    if (o.documents.some(d => d.quantities?.length && d.notLeft)) return 'Merce non partita, non parte più: è tornata nel suo lotto, bloccata finché non controlli la catena del freddo. In TeamSystem annulla o correggi il documento (voce in «Da correggere»).';
     return anyShipped ? 'Residuo annullato: le quantità partite restano nello storico.' : 'Ordine annullato: la merce prenotata è tornata disponibile.';
   })();
   // Carichi 7/9: «Altro» della scheda, solo le voci permesse a chi guarda.
-  const more: [FixKind | 'sign' | 'unprepare' | 'confirmfix' | 'cancel', string, string][] = [];
+  const more: [FixKind | 'sign' | 'unprepare' | 'confirmfix' | 'cancel' | 'notleft', string, string][] = [];
   // Direttore artistico 14/12: in fila solo il pulsante principale e i secondari di tutti i giorni (foglio, pedane).
   // Le azioni che tornano indietro o che si usano poco stanno in «Altro», lontane dal pulsante principale.
   if (isOpen && !nothingToPrepare && onSign) more.push(['sign', 'Stampa cartello ordine', o.id]);
@@ -196,6 +213,8 @@ export function OrderCard({ order: o, lots, today, product, can, disabled, onPre
   if (fixable.length && can('order.palletsFix')) more.push(['palletsfix', 'Correggi le pedane', o.id]);
   // Giro 2 (punti 7 e 17): niente «Consegna non riuscita» su un ritiro o quando tutte le uscite sono già segnate.
   if (o.delivery !== 'ritira' && exitsNotFailed(o).length && can('order.failedDelivery')) more.push(['failed', 'Consegna non riuscita', o.id]);
+  // F8b: «Merce non partita» (order.notLeft, solo amministrazione), anche per chi ritira, sulle uscite già scaricate.
+  if (shipments.length && can('order.notLeft') && notLeftExits(o).length) more.push(['notleft', 'Merce non partita', o.id]);
   if (o.status !== 'cancelled' && can('order.customerRef')) more.push(['custref', 'Rif. ordine cliente', o.id]);
   if (o.customerId && can('epal.return')) more.push(['epalrese', 'EPAL rese', o.customerId]);
   if (o.customerId && can('epal.adjust')) more.push(['epaladjust', 'Rettifica EPAL', o.customerId]);
@@ -245,7 +264,7 @@ export function OrderCard({ order: o, lots, today, product, can, disabled, onPre
         : <p>Tutto il residuo, come da foglio.</p>}
       {(() => { const pl = fixable.find(x => !x.departed); return pl ? <p className={pl.mismatch ? 'oc-reduced' : 'oc-load'}>{palletsLine(pl)}</p> : null; })()}
     </div>}
-    {shipments.length > 0 && <ul className="oc-docs">{shipments.map((sh, i) => { const totals = new Map<string, number>(); for (const q of sh.quantities) totals.set(unitOf(q.lotId), (totals.get(unitOf(q.lotId)) ?? 0) + q.quantity); return <li key={'s' + i} className="oc-ship"><FileText size={14} aria-hidden="true"/><span>Uscita {sh.n}{sh.correction ? ' · correzione' : ''} · {dayText(sh.at)}{shipTime(sh) ? ` · partito alle ${shipTime(sh)}` : ''} · {sh.reference} · {[...totals].map(([u, q]) => `${n(q)} ${u}`.trim()).join(' + ')}{!sh.correction && failedRef(sh.reference) ? <span className="oc-reduced oc-failed">Consegna non riuscita: merce rientrata in quarantena, bloccata</span> : null}
+    {shipments.length > 0 && <ul className="oc-docs">{shipments.map((sh, i) => { const totals = new Map<string, number>(); for (const q of sh.quantities) totals.set(unitOf(q.lotId), (totals.get(unitOf(q.lotId)) ?? 0) + q.quantity); return <li key={'s' + i} className="oc-ship"><FileText size={14} aria-hidden="true"/><span>Uscita {sh.n}{sh.correction ? ' · correzione' : ''} · {dayText(sh.at)}{shipTime(sh) ? ` · partito alle ${shipTime(sh)}` : ''} · {sh.reference} · {[...totals].map(([u, q]) => `${n(q)} ${u}`.trim()).join(' + ')}{!sh.correction && failedRef(sh.reference) ? <span className="oc-reduced oc-failed">Consegna non riuscita: merce rientrata in quarantena, bloccata</span> : null}{!sh.correction && notLeftLine(sh.reference) ? <span className="oc-reduced oc-not-left">{notLeftLine(sh.reference)}</span> : null}
       {sh.prepared?.lines.filter(l => l.quantity < l.open && l.reason !== 'correzione').map(l => <span key={l.lotId} className="oc-reduced">{lotLabel(l.lotId)}: {l.reason === 'mancano' ? `mancavano ${n(l.open - l.quantity)}` : `${preparedReasonText(l)} (${n(l.open - l.quantity)})`}</span>)}
       {sh.prepared && sentOf(sh) < readyOf(sh) ? <span className="oc-reduced">Partiti {n(sentOf(sh))} su {n(readyOf(sh))} pronti</span> : null}
       {sh.note && !sh.autoNote ? <span className="oc-reduced">Motivo: {sh.note}</span> : null}
@@ -263,7 +282,7 @@ export function OrderCard({ order: o, lots, today, product, can, disabled, onPre
         {isOpen && onPallets && can('order.pallets') && flow.primary !== 'pallets' && <button className="button secondary" disabled={disabled} onClick={() => onPallets(o.id)}><Layers3 size={16}/>Pedane</button>}
         {anyShipped && can('order.document') && <button className="button secondary" disabled={disabled} onClick={() => onOpen('document', o.id)}><FileText size={16}/>Collega documento</button>}
         {o.status === 'prepared' && ts !== 'emesso' && shipments.length > 0 && can('order.dispatch') && <button className="button secondary" disabled={disabled} onClick={() => onOpen('dispatch', o.id, 'correzione')}><Truck size={16}/>Correggi un’uscita</button>}
-        {more.length > 0 && <details className="row-menu oc-more"><summary className="button ghost" aria-label={`Altre operazioni sull’ordine di ${o.customer}`}><MoreHorizontal size={16}/>Altro</summary><div>{more.map(([kind, label, id]) => <button key={kind} type="button" disabled={disabled && kind !== 'sign'} onClick={e => { (e.currentTarget.closest('details') as HTMLDetailsElement).open = false; if (kind === 'sign') onSign?.(id); else if (kind === 'confirmfix') onOpen('unprepare', id, 'correzione'); else onOpen(kind, id); }}>{label}</button>)}</div></details>}
+        {more.length > 0 && <details className="row-menu oc-more"><summary className="button ghost" aria-label={`Altre operazioni sull’ordine di ${o.customer}`}><MoreHorizontal size={16}/>Altro</summary><div>{more.map(([kind, label, id]) => <button key={kind} type="button" disabled={disabled && kind !== 'sign'} onClick={e => { (e.currentTarget.closest('details') as HTMLDetailsElement).open = false; if (kind === 'sign') onSign?.(id); else if (kind === 'notleft') openNotLeft(id); else if (kind === 'confirmfix') onOpen('unprepare', id, 'correzione'); else onOpen(kind, id); }}>{label}</button>)}</div></details>}
       </div>
     </footer>
   </article>;

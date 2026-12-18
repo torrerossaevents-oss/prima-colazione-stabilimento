@@ -45,7 +45,7 @@ function departed(lines: [string, number][], pallets: (s: State) => LoadPallet[]
   s = newOrder(s, '8101', lines); const a = lastOrder(s);
   s = P(s, a, { load: { pallets: pallets(s), vehicleId: vehicleId(s, M1) } });
   s = send(s, [a]); s = act(s, { type: 'ts.issue', entries: [{ ref: order(s, a).ts!.ref, number: '812', date: TODAY }], source: 'mano' });
-  s = act(s, { type: 'order.dispatch', orderId: a, load: { pallets: pallets(s).length, epalOut: 2, vehicleId: vehicleId(s, M1) } } as Action);
+  // F6: al numero del documento la merce parte da sola (scarico automatico), con le pedane e il mezzo confermati.
   return { s, a };
 }
 
@@ -201,7 +201,7 @@ test('caso 9: correzione della partenza (+5 di 261204) su un’uscita con pedane
   const lines = [{ lotId: lotId(s, '261204'), quantity: 60, reason: 'mancano' }, { lotId: lotId(s, '261206'), quantity: 10 }];
   s = P(s, a, { lines, load: { pallets: palletsA(s), vehicleId: vehicleId(s, M1) } });
   s = send(s, [a]); s = act(s, { type: 'ts.issue', entries: [{ ref: order(s, a).ts!.ref, number: '812', date: TODAY }], source: 'mano' });
-  s = act(s, { type: 'order.dispatch', orderId: a, load: { pallets: 2, epalOut: 2, vehicleId: vehicleId(s, M1) } } as Action);
+  // F6: al numero del documento la merce parte da sola (scarico automatico), con le pedane e il mezzo confermati.
   assert.equal(palletsMismatch(order(s, a), 1), false);
   s = prepare(s, a); s = dispatch(s, a, { correctionOf: 1 });
   assert.equal(order(s, a).documents.length, 2, 'correzione salvata, nessun blocco');
@@ -309,8 +309,8 @@ test('prova a caso, seme 20261215: 300 uscite con pedane e fixShippedLot (con o 
     for (const [c, q] of lines) { let left = q; while (left > 0) { const take = 1 + int(left); const p = pallets[int(count)]; const row = p.r.find(x => x[0] === lotId(s, c)); if (row) row[1] += take; else p.r.push([lotId(s, c), take]); left -= take; } }
     const load = pallets.filter(p => p.r.length);
     s = P(s, a, { load: { pallets: load, vehicleId: vehicleId(s, M1) } });
+    // F6: al numero la merce parte da sola, con le pedane confermate.
     s = send(s, [a]); s = act(s, { type: 'ts.issue', entries: [{ ref: order(s, a).ts!.ref, number: String(900 + i), date: TODAY }], source: 'mano' });
-    s = act(s, { type: 'order.dispatch', orderId: a, load: { pallets: load.length, epalOut: 0, vehicleId: vehicleId(s, M1) } } as Action);
     // Catena di 1-3 correzioni del lotto.
     const steps = 1 + int(3);
     for (let k = 0; k < steps; k++) {

@@ -26,6 +26,7 @@ import { CopyButton, MancanzeList, SchedaView } from './ts-scheda-view';
 import { WrongPrevious } from './order-fix';
 import { issuedOfText } from '../lib/dispatch-input';
 import { downloadBytes } from '../lib/catalog-io';
+import { unloadPreview, type UnloadPreview } from '../lib/unload-preview';
 import { ITALIAN_VALIDITY } from './form-validity';
 
 type Tab = 'passare' | 'sistema' | 'sera' | 'correggere';
@@ -77,6 +78,31 @@ function warningsNotInMancanze(draft: BollaDraft, mancanze: Mancanza[], fileText
 
 export type SavedNumber = { text: string; orderId: string };
 
+/** Spazi delle righe del riepilogo (F8b): il resto viene dalle classi della pagina. */
+const UNLOAD_CSS = `.ts-unload { display: grid; gap: 10px; }
+.ts-unload-order { display: grid; gap: 4px; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-s); background: #fff; }
+.ts-unload-order ul { margin: 0; padding-left: 18px; font-size: 14px; }
+.ts-unload-order p { margin: 0; font-size: 14px; }
+.ts-unload .notice { margin: 0; }`;
+
+/**
+ * F8b: riepilogo prima di salvare il numero, per ogni ordine del documento: cliente, lotti, pedane e mezzo, e «si scarica
+ * adesso: sì/no, perché» (lib/unload-preview.ts, la stessa regola di ts.issue). Non blocca niente: il numero si salva lo
+ * stesso e, se non si scarica, la partenza si registra a mano.
+ */
+function UnloadSummary({ items }: { items: UnloadPreview[] }) {
+  if (!items.length) return null;
+  return <div className="ts-unload" role="group" aria-label="Riepilogo prima del numero">
+    <style>{UNLOAD_CSS}</style>
+    {items.map(p => <div key={p.orderId} className="ts-unload-order">
+      <p>{p.customer} · ordine {p.orderId.slice(0, 8).toUpperCase()} · {p.total}</p>
+      <ul aria-label={`Lotti per ${p.customer}`}>{p.lots.map(t => <li key={t}>{t}</li>)}</ul>
+      <p>Pedane: {p.pallets}</p>
+      <div className={'notice' + (p.unload ? '' : ' amber')}>{p.unload ? <Check size={19} aria-hidden="true"/> : <CircleAlert size={19} aria-hidden="true"/>}<div><p>{p.unload ? `Si scarica adesso: sì, ${p.why}` : `Si scarica adesso: no. Perché: ${p.why}`}</p></div></div>
+    </div>)}
+  </div>;
+}
+
 /** Numero scritto che TeamSystem non dà mai («abc», «0», «-5», «12 a»): si dice subito, prima del riepilogo (collaudo finale, 14/12). */
 export const TS_NUMBER_FORMAT_TEXT = 'Scrivi il numero di TeamSystem, per esempio 128 oppure 128/A.';
 /** Messaggio del campo numero: vuoto se il formato va bene (lo stesso controllo del server, normalizeDocNumber). */
@@ -103,7 +129,7 @@ export function blockRef(customerRef: { number: string } | undefined, orderIds: 
  */
 type Numbers = Pick<State, 'orders' | 'docIndex' | 'docWhere'>;
 
-function SaveNumber({ draft, kind, proposed, today, numbers, lock, resend, error, onAction, onSaved, onFailed }: { draft: BollaDraft; kind: DocKind; proposed: DocKind; today: string; numbers: Numbers; lock: boolean; resend: boolean; error: string; onAction: Props['onAction']; onSaved: (s: SavedNumber) => void; onFailed: (failed: boolean) => void }) {
+function SaveNumber({ state, draft, kind, proposed, today, numbers, lock, resend, error, onAction, onSaved, onFailed }: { state: State; draft: BollaDraft; kind: DocKind; proposed: DocKind; today: string; numbers: Numbers; lock: boolean; resend: boolean; error: string; onAction: Props['onAction']; onSaved: (s: SavedNumber) => void; onFailed: (failed: boolean) => void }) {
   const docIndex = numbers.docIndex;
   const [number, setNumber] = useState('');
   const [day, setDay] = useState(today);
@@ -169,6 +195,7 @@ function SaveNumber({ draft, kind, proposed, today, numbers, lock, resend, error
       <label className="field"><span>Data del documento</span><input type="date" value={day} max={today} onChange={e => setDay(e.target.value)} required disabled={lock}/></label>
       <button type="submit" className="button primary small" disabled={lock || !n || !day}>Salva il numero</button>
     </div> : <div className="ts-save-confirm" role="group" aria-label="Conferma il numero">
+      <UnloadSummary items={unloadPreview(state, draft.orderIds, kind, n, day, today)}/>
       <p><span className="ts-save-summary">«{summary}»</span> Confermi?</p>
       {far && <p className="notice amber ts-save-far" role="status">{far}</p>}
       <div className="ts-number-actions">
@@ -179,7 +206,7 @@ function SaveNumber({ draft, kind, proposed, today, numbers, lock, resend, error
   </form>;
 }
 
-function DraftCard({ draft, chosen, onChoose, kind, proposed, onKind, refusals, notes, fileOn, mancanze, isAdmin, trial, today, numbers, lock, resend, error, onAction, onFix, canFix, onSaved, onFailed }: { draft: BollaDraft; numbers: Numbers; proposed: DocKind; chosen: boolean; fileOn: boolean; onChoose: (v: boolean) => void; kind: DocKind; onKind: (k: DocKind) => void; refusals: string[]; notes: string[]; mancanze: Mancanza[]; isAdmin: boolean; trial: boolean; today: string; lock: boolean; resend: boolean; error: string; onAction: Props['onAction']; onFix?: (dove: Dove) => void; canFix?: (dove: Dove) => boolean; onSaved: (s: SavedNumber) => void; onFailed: (failed: boolean) => void }) {
+function DraftCard({ state, draft, chosen, onChoose, kind, proposed, onKind, refusals, notes, fileOn, mancanze, isAdmin, trial, today, numbers, lock, resend, error, onAction, onFix, canFix, onSaved, onFailed }: { state: State; draft: BollaDraft; numbers: Numbers; proposed: DocKind; chosen: boolean; fileOn: boolean; onChoose: (v: boolean) => void; kind: DocKind; onKind: (k: DocKind) => void; refusals: string[]; notes: string[]; mancanze: Mancanza[]; isAdmin: boolean; trial: boolean; today: string; lock: boolean; resend: boolean; error: string; onAction: Props['onAction']; onFix?: (dove: Dove) => void; canFix?: (dove: Dove) => boolean; onSaved: (s: SavedNumber) => void; onFailed: (failed: boolean) => void }) {
   const warnings = warningsNotInMancanze(draft, mancanze, fileOn ? [...refusals, ...notes] : []);
   const titleId = `ts-draft-${draft.id.replace(/[^A-Za-z0-9-]/g, '')}`;
   return <article className="ts-draft" aria-labelledby={titleId}>
@@ -198,11 +225,11 @@ function DraftCard({ draft, chosen, onChoose, kind, proposed, onKind, refusals, 
       <CopyButton text={copiaTutto({ ...draft, kind, kindName: DOC_KIND_NAMES[kind] })} label={`tutto per ${draft.customer.name}`} className="button secondary small">Copia tutto</CopyButton>
       <button type="button" className="button ghost small" onClick={() => download(exportFileName({ draft }, trial), ddtCsv([{ ...draft, kind, kindName: DOC_KIND_NAMES[kind] }]))}><Download size={15} aria-hidden="true"/>CSV di quest’uscita</button>
     </div>
-    {isAdmin && <SaveNumber draft={draft} kind={kind} proposed={proposed} today={today} numbers={numbers} lock={lock} resend={resend} error={error} onAction={onAction} onSaved={onSaved} onFailed={onFailed}/>}
+    {isAdmin && <SaveNumber state={state} draft={draft} kind={kind} proposed={proposed} today={today} numbers={numbers} lock={lock} resend={resend} error={error} onAction={onAction} onSaved={onSaved} onFailed={onFailed}/>}
   </article>;
 }
 
-function WaitingCard({ group, draft, mancanze, today, numbers, isAdmin, lock, error, onAction, onFix, canFix }: { group: { ref: string; orders: Order[]; confirm: boolean }; draft?: BollaDraft; numbers: Numbers; error: string; mancanze: Mancanza[]; today: string; isAdmin: boolean; lock: boolean; onAction: Props['onAction']; onFix?: (dove: Dove) => void; canFix?: (dove: Dove) => boolean }) {
+function WaitingCard({ state, group, draft, mancanze, today, numbers, isAdmin, lock, error, onAction, onFix, canFix }: { state: State; group: { ref: string; orders: Order[]; confirm: boolean }; draft?: BollaDraft; numbers: Numbers; error: string; mancanze: Mancanza[]; today: string; isAdmin: boolean; lock: boolean; onAction: Props['onAction']; onFix?: (dove: Dove) => void; canFix?: (dove: Dove) => boolean }) {
   const ts = group.orders[0].ts!;
   const [mode, setMode] = useState<'' | 'numero' | 'annulla'>('');
   const [review, setReview] = useState(false);
@@ -251,6 +278,7 @@ function WaitingCard({ group, draft, mancanze, today, numbers, isAdmin, lock, er
       {number.trim() && day && farNumberText(docIndex, kind, day, number.trim()) && <p className="notice amber ts-save-far" role="status">{farNumberText(docIndex, kind, day, number.trim())}</p>}
       {replaces && <WrongPrevious previous={issued} checked={wrong} onChange={setWrong}/>}
       {where && <div className="ts-number-actions ts-save-reuse"><button type="button" className="button secondary small" disabled={lock} onClick={() => { void issue(true); }}>{docReuseText(kind, normalizeDocNumber(number) ?? number.trim())}</button></div>}
+      {number.trim() && day && <div className="ts-number-actions"><UnloadSummary items={unloadPreview(state, group.orders.map(o => o.id), kind, number, day, today)}/></div>}
       <div className="ts-number-actions"><button type="button" className="button ghost small" disabled={lock} onClick={() => setMode('')}>Indietro</button><button type="submit" className="button primary small" disabled={lock || !number.trim() || !day}>{lock ? 'Salvataggio…' : 'Registra il numero'}</button></div>
     </form>}
     {mode === 'annulla' && <form className="ts-number" {...ITALIAN_VALIDITY} onSubmit={e => { e.preventDefault(); void cancel(); }}>
@@ -355,14 +383,14 @@ export function TsDialog({ state, today, trial, isAdmin, request, busy, disabled
             <p className="ts-lead">{isAdmin
               ? 'Apri in TeamSystem la procedura del documento e copia i campi nell’ordine della scheda. Quando TeamSystem ha emesso il documento, salva qui il numero.'
               : 'I dati da copiare in TeamSystem, nell’ordine della maschera. Il numero lo salva l’amministrazione quando il documento è emesso.'}</p>
-            {shown.map(d => <DraftCard key={d.id} draft={d} chosen={chosen[d.id] ?? true} onChoose={v => setChosen(c => ({ ...c, [d.id]: v }))} kind={d.kind} proposed={defaultKind(state, d)} onKind={k => setKinds(m => ({ ...m, [d.id]: k }))} refusals={check.rifiuti[d.id] ?? []} notes={check.avvisi[d.id] ?? []} fileOn={fileOn} mancanze={mancanzeOf(d.orderIds)} isAdmin={isAdmin} trial={trial} today={today} numbers={state} lock={lock} resend={resendOf(d)} error={saveFailed === d.id ? inlineError : ''} onAction={onAction} onFix={onFix} canFix={canFix} onSaved={v => { setSaved(v); setSaveFailed(''); }} onFailed={f => { setSaveFailed(f ? d.id : ''); if (!f) setSaved(null); }}/>)}
+            {shown.map(d => <DraftCard key={d.id} state={state} draft={d} chosen={chosen[d.id] ?? true} onChoose={v => setChosen(c => ({ ...c, [d.id]: v }))} kind={d.kind} proposed={defaultKind(state, d)} onKind={k => setKinds(m => ({ ...m, [d.id]: k }))} refusals={check.rifiuti[d.id] ?? []} notes={check.avvisi[d.id] ?? []} fileOn={fileOn} mancanze={mancanzeOf(d.orderIds)} isAdmin={isAdmin} trial={trial} today={today} numbers={state} lock={lock} resend={resendOf(d)} error={saveFailed === d.id ? inlineError : ''} onAction={onAction} onFix={onFix} canFix={canFix} onSaved={v => { setSaved(v); setSaveFailed(''); }} onFailed={f => { setSaveFailed(f ? d.id : ''); if (!f) setSaved(null); }}/>)}
           </>}
         </div>}
 
         {tab === 'sistema' && <div role="tabpanel" id="ts-panel-sistema" aria-labelledby="ts-tab-sistema" className="ts-panel">
           {!waiting.length ? <p className="ts-empty">Nessun documento in attesa del numero.</p> : <>
             <p className="ts-lead">Documenti passati a TeamSystem: quando l’amministrazione li ha emessi, scrivi tipo, numero e data. Solo dopo la merce può partire.</p>
-            {waiting.map(g => <WaitingCard key={g.ref + (g.orders[0].ts?.sig ?? '')} group={g} draft={waitingDrafts.get(g.ref)} mancanze={mancanzeOf(g.orders.map(o => o.id))} today={today} numbers={state} isAdmin={isAdmin} lock={lock} error={error ?? ''} onAction={onAction} onFix={onFix} canFix={canFix}/>)}
+            {waiting.map(g => <WaitingCard key={g.ref + (g.orders[0].ts?.sig ?? '')} state={state} group={g} draft={waitingDrafts.get(g.ref)} mancanze={mancanzeOf(g.orders.map(o => o.id))} today={today} numbers={state} isAdmin={isAdmin} lock={lock} error={error ?? ''} onAction={onAction} onFix={onFix} canFix={canFix}/>)}
           </>}
         </div>}
 

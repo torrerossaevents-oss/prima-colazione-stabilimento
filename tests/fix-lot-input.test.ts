@@ -33,7 +33,7 @@ function ready(lines: [string, number][], pallets: (s: State) => LoadPallet[], g
   s = act(s, { type: 'order.prepare', orderId: a, load: { pallets: pallets(s), vehicleId: vehicleId(s, M1) } } as Action);
   if (!go) return { s, a };
   s = send(s, [a]); s = act(s, { type: 'ts.issue', entries: [{ ref: order(s, a).ts!.ref, number: '812', date: TODAY }], source: 'mano' });
-  s = act(s, { type: 'order.dispatch', orderId: a, load: { pallets: pallets(s).length, epalOut: 2, vehicleId: vehicleId(s, M1) } } as Action);
+  // F6: al numero del documento la merce parte da sola (scarico automatico), con le pedane e il mezzo confermati.
   return { s, a };
 }
 const lastLoad = (s: State, a: string) => order(s, a).documents.find(d => d.n === 1)!.prepared!.loads!.at(-1)!;

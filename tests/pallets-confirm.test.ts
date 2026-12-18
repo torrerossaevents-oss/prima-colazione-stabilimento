@@ -168,7 +168,7 @@ test('caso 11 della prova sulla carta: uscita 2 dopo il DDT 1, un solo mezzo = M
   const lines = [{ lotId: lotId(s, '261204'), quantity: 60 }, { lotId: lotId(s, '261206'), quantity: 0, reason: 'mezzo' }];
   s = P(s, a, { lines, load: { pallets: [pal(s, 'intera', ['261204', 54]), pal(s, 'strati', ['261204', 6])] } });
   s = send(s, [a]); s = act(s, { type: 'ts.issue', entries: [{ ref: order(s, a).ts!.ref, number: '820', date: TODAY }], source: 'mano' });
-  s = act(s, { type: 'order.dispatch', orderId: a, load: { pallets: 2, epalOut: 2, vehicleId: vehicleId(s, M1) } } as Action);
+  // F6: al numero del documento la merce parte da sola (scarico automatico), con le pedane e il mezzo confermati.
   assert.equal(order(s, a).status, 'partial'); assert.equal(order(s, a).plan, undefined);
   assert.equal(proposedVehicle(s, order(s, a), TODAY), vehicleId(s, M1), 'unico mezzo attivo');
   s = P(s, a, { load: { pallets: [pal(s, 'mista', ['261206', 10])] } });
@@ -241,9 +241,11 @@ test('C2: dalla v6 nello stato restano v1 e le ultime 4, tutte intere nello stor
 function departed(sent?: { lotId: string; quantity: number }[], note?: string): { s: State; a: string } {
   const made = orderA(); const { a } = made; let { s } = made;
   s = P(s, a, { load: { pallets: palletsA(s), vehicleId: vehicleId(s, M1) } });
+  // F6: partito come il pronto = scarico automatico al numero; partito diverso dal pronto = partenza a mano (piano B).
+  if (sent) s = act(s, { type: 'carichi.update', settings: { autoUnload: false } });
   s = send(s, [a]); s = act(s, { type: 'ts.issue', entries: [{ ref: order(s, a).ts!.ref, number: '812', date: TODAY }], source: 'mano' });
   const quantities = sent?.map(x => ({ lotId: lotId(s, x.lotId), quantity: x.quantity }));
-  s = act(s, { type: 'order.dispatch', orderId: a, ...(quantities ? { quantities, note } : {}), load: { pallets: 2, epalOut: 2, vehicleId: vehicleId(s, M1) } } as Action);
+  if (quantities) s = act(s, { type: 'order.dispatch', orderId: a, quantities, note, load: { pallets: 2, epalOut: 2, vehicleId: vehicleId(s, M1) } } as Action);
   return { s, a };
 }
 
@@ -279,6 +281,8 @@ test('caso 8: dopo la partenza contano le quantità dell’uscita, non le righe 
 test('caso 8 con la correzione dell’uscita: le somme sono quelle di tutti i documenti dell’uscita', () => {
   const made = orderA(); const { a } = made; let { s } = made;
   s = P(s, a, { load: { pallets: palletsA(s), vehicleId: vehicleId(s, M1) } });
+  // F6: partenza diversa dal pronto = a mano, con lo scarico automatico spento (piano B).
+  s = act(s, { type: 'carichi.update', settings: { autoUnload: false } });
   s = send(s, [a]); s = act(s, { type: 'ts.issue', entries: [{ ref: order(s, a).ts!.ref, number: '812', date: TODAY }], source: 'mano' });
   s = act(s, { type: 'order.dispatch', orderId: a, quantities: [{ lotId: lotId(s, '261204'), quantity: 50 }, { lotId: lotId(s, '261206'), quantity: 10 }], note: 'Dieci dopo (prova)', load: { pallets: 2, epalOut: 2, vehicleId: vehicleId(s, M1) } } as Action);
   s = P(s, a); s = dispatch(s, a, { correctionOf: 1 });

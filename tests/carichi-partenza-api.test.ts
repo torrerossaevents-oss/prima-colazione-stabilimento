@@ -31,6 +31,8 @@ for (const engine of ['sqlite', 'd1'] as const) {
       let s = await ok({ type: 'product.add', product: { code: 'PROVA-71', name: 'Cornetto PROVA', kind: 'finished', unit: 'CRT', unitsPerBox: 1, minStock: 0 } });
       s = await ok({ type: 'lot.receive', lot: { productId: s.products[0].id, code: '261210', expiry: '2099-12-10', area: 'Cella PROVA', quantity: 40 } });
       const lotId = s.lots[0].id;
+      // F6: qui si prova la partenza a mano (finestra di prima), con lo scarico automatico al numero spento (piano B).
+      await ok({ type: 'carichi.update', settings: { autoUnload: false } });
       s = await ok({ type: 'order.create', order: { customer: 'Market PROVA Bianchi', delivery: 'ritira', lines: [{ productId: s.products[0].id, quantity: 20 }] } });
       const orderId = s.orders[0].id;
       await ok({ type: 'order.prepare', orderId });
