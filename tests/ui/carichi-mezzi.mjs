@@ -5,6 +5,7 @@
  * modifica e disattivazione, impostazioni salvate con una sola operazione carichi.update, i 2 interruttori
  * (nessun interruttore del freddo o del numero), giorni degli ordini chiusi, spazio dei dati; tipografia, 44 px al tocco,
  * telefono senza scorrimento orizzontale; modalità prova senza richieste /api/. Solo dati inventati («PROVA»).
+ * Pedane spente (archivio vuoto): finestra del mezzo e mezzi salvati come f585c06 (ricontrollo 89b, s3).
  * Uso: npm run dev (altro terminale), poi: node tests/ui/carichi-mezzi.mjs http://localhost:5173 [cartella]
  */
 import { createRequire } from 'node:module';
@@ -61,12 +62,16 @@ async function addVehicle(name, plate, slots, expiry) {
   await dialog().getByLabel('Scadenza ATP').fill(expiry);
 }
 await addVehicle('Furgone PROVA 1', 'pr 001 va', 6, later);
+// Ricontrollo 89b, s3 (M8): pedane spente (archivio vuoto), la finestra è quella di f585c06: niente «Pedane affiancate» né «Sponda idraulica».
+assert.equal(await dialog().getByText(/Pedane affiancate|Sponda idraulica/).count(), 0, 'a pedane spente la finestra del mezzo è come f585c06');
 await dialog().getByLabel('Numero dell’attestato').fill('IT-PROVA-1');
 await page.screenshot({ path: `${out}/mezzo-nuovo-desktop.png` });
 await dialog().getByRole('button', { name: 'Salva il mezzo' }).click(); await dialog().waitFor({ state: 'detached' });
 await addVehicle('Furgone PROVA 2', 'PROVA002', 4, month);
 await dialog().getByRole('button', { name: 'Salva il mezzo' }).click(); await dialog().waitFor({ state: 'detached' });
 let vehicles = (await api()).state.vehicles;
+// Ricontrollo 89b, s3 (M8): a pedane spente il mezzo salvato ha gli stessi campi di f585c06 (niente across né lift).
+assert.deepEqual(vehicles.flatMap(v => Object.keys(v).filter(k => k === 'across' || k === 'lift')), [], 'mezzi salvati come f585c06');
 assert.deepEqual(vehicles.map(v => [v.name, v.plate, v.slots, v.atpClass, v.atpExpiry, v.active]), [['Furgone PROVA 1', 'PR001VA', 6, 'FRC', later, true], ['Furgone PROVA 2', 'PROVA002', 4, 'FRC', month, true]]);
 await panel().getByText(`ATP FRC valido fino al ${later.split('-').reverse().join('/')}`).waitFor();
 await panel().locator('.chip.amber', { hasText: `(${monthEnd})` }).waitFor();

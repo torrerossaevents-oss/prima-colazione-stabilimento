@@ -1,0 +1,40 @@
+/* Magazzino dal vivo (pedane P11): colori come in Cella (verde 1 bip, arancione 2, rosso 3), scritte nere peso 400. */
+.vivo { display: grid; gap: 18px; color: #000; font-weight: 400; }
+.vivo h2 { font-size: 18px; font-weight: 400; margin: 0 0 10px; color: #000; }
+.vivo section { border: 1px solid #d4d4d4; border-radius: 12px; padding: 14px 16px; background: #fff; }
+.vivo-fermo { border: 3px solid #b91c1c !important; background: #fef2f2 !important; }
+.vivo-fermo-item { display: grid; gap: 6px; padding: 10px 0; border-top: 1px solid #f3c4c4; }
+.vivo-fermo-item:first-of-type { border-top: 0; }
+.vivo-fermo-head { font-size: 18px; color: #000; }
+.vivo-remedy { margin: 0; padding-left: 18px; }
+.vivo-empty { margin: 0; color: #000; }
+.vivo-tag { display: inline-block; min-width: 92px; padding: 2px 8px; border-radius: 6px; color: #fff; text-align: center; font-weight: 400; }
+.vivo-tag[data-esito="ok"] { background: #1b7f3b; }
+.vivo-tag[data-esito="att"] { background: #c2410c; }
+.vivo-tag[data-esito="fermo"] { background: #b91c1c; }
+.vivo-orders { display: grid; gap: 12px; }
+.vivo-order { display: grid; gap: 6px; }
+.vivo-bar { height: 10px; border-radius: 5px; background: #e5e5e5; overflow: hidden; }
+.vivo-bar > span { display: block; height: 100%; background: #1b7f3b; }
+.vivo-reads { width: 100%; border-collapse: collapse; font-size: 15px; }
+.vivo-reads th, .vivo-reads td { text-align: left; padding: 6px 8px; border-top: 1px solid #e5e5e5; vertical-align: top; font-weight: 400; color: #000; }
+.vivo-reads tr[data-esito="att"] td { background: #fff7ed; }
+.vivo-reads tr[data-esito="fermo"] td { background: #fef2f2; }
+.vivo-done td { font-size: 14px; padding-top: 0; border-top: 0; }
+.vivo-places { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; margin: 0; padding: 0; list-style: none; }
+.vivo-places li { border: 1px solid #d4d4d4; border-radius: 8px; padding: 8px 10px; }
+.vivo-pallet[data-mixed="true"] { background: #fef9c3; }
+.vivo-pallet[data-blocked="true"] { background: #fee2e2; }
+.vivo-foot { font-size: 14px; color: #000; }
+.vivo-foot[data-late="true"] { background: #fff7ed; border: 2px solid #c2410c; border-radius: 8px; padding: 6px 10px; }
+.vivo .button { min-height: 44px; }
+.vivo-reads-m { display: none; }
+.vivo-read-m { padding: 8px 10px; border-top: 1px solid #e5e5e5; font-size: 15px; display: grid; gap: 2px; overflow-wrap: anywhere; }
+.vivo-read-m[data-esito="att"] { background: #fff7ed; }
+.vivo-read-m[data-esito="fermo"] { background: #fef2f2; }
+.vivo-reads-m summary { min-height: 44px; display: flex; align-items: center; font-weight: 700; cursor: pointer; }
+@media (max-width: 639px) {
+  .vivo-reads { display: none; }
+  .vivo-reads-m { display: block; }
+  .vivo-places { grid-template-columns: 1fr; }
+}

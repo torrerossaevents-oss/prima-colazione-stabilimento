@@ -1,13 +1,16 @@
 "use client";
 /**
- * Schermata «Carichi» (carichi 9/9, decisioni di Teo del 10 e dell'11/12/2026): schede «Carichi del giorno», «EPAL dei
- * clienti» e «Richiamo di un lotto». Il giorno: barra con le frecce, 5 numeri, «Da controllare prima del carico», ordini
+ * Schermata «Carichi» (carichi 9/9, decisioni di Teo del 10 e dell'11/12/2026): schede «Carichi del giorno» e «EPAL dei
+ * clienti» (la scheda del richiamo è diventata «Cerca il lotto», tasto fisso in alto a destra di ogni pagina: P8). Il giorno: barra con le frecce, 5 numeri, «Da controllare prima del carico», ordini
  * senza giorno e in ritardo, la banchina con i mezzi disegnati dalla cabina alle porte, le fermate con le pedane, un solo
  * pulsante principale per fermata e lo stato del documento di TeamSystem; menu «Stampa il carico» con i fogli contati.
  * Il piano si cambia in bozza (frecce, «Metti su un altro mezzo», «Metti in questo giorno») e si salva con una sola
  * operazione load.plan. Nessuna richiesta propria e nessun aggiornamento periodico: la schermata cambia con la rilettura
  * che la pagina fa già; un cambio del piano da un'altra postazione si vede con la versione (o al salvataggio, 409).
  */
+import { repartoJob, repartoOrderIds, TRUCK_TEXT, truckAria, truckMovedAfterLoad, truckReadsOf } from '../lib/truck-plan';
+import { PEDANE } from '../lib/pedane-parole';
+import { palletsOn } from '../lib/pallets';
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowDown, ArrowUp, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, MoreHorizontal, Printer, TriangleAlert } from 'lucide-react';
@@ -58,9 +61,12 @@ export default function LoadsPanel(props: Props) {
   const { state, today, day, onDay, can, trial, onDirty, onHeading } = props;
   const [tab, setTab] = useState<'giorno' | 'epal' | 'richiamo'>('giorno');
   const [edit, setEdit] = useState<Kept | null>(() => kept && kept.day === day && kept.trial === trial ? kept : null);
-  const [recallJob, setRecallJob] = useState<RecallPrintJob | null>(null);
   const dirty = Boolean(edit && draftDirty(edit.draft, edit.base));
   useEffect(() => { kept = dirty ? edit : null; onDirty(dirty); }, [dirty, edit, onDirty]);
+  // M8 (revisione #89): a interruttore spento la scheda «Richiamo di un lotto» resta come prima (f585c06).
+  const on = palletsOn(state);
+  const [recallJob, setRecallJob] = useState<RecallPrintJob | null>(null);
+  useEffect(() => { if (on && tab === 'richiamo') setTab('giorno'); }, [on, tab]);
 
   // Stampa del richiamo: il blocco va accanto alle altre stampe (figlio di .app-shell), poi si toglie.
   useEffect(() => {
@@ -78,7 +84,10 @@ export default function LoadsPanel(props: Props) {
     setEdit(null); onDay(next);
   }
 
-  const tabs = [['giorno', 'Carichi del giorno'], ['epal', 'EPAL dei clienti'], ['richiamo', 'Richiamo di un lotto']] as const;
+  // P8: a pedane accese «Cerca il lotto» ha un solo ingresso, il tasto fisso in alto a destra (stabilimento-app.tsx).
+  const tabs: readonly (readonly ['giorno' | 'epal' | 'richiamo', string])[] = on
+    ? [['giorno', 'Carichi del giorno'], ['epal', 'EPAL dei clienti']]
+    : [['giorno', 'Carichi del giorno'], ['epal', 'EPAL dei clienti'], ['richiamo', 'Richiamo di un lotto']];
   const shell = typeof document !== 'undefined' ? document.querySelector('.app-shell') : null;
   return <div className="loads">
     <div className="tabs loads-tabs" role="tablist" aria-label="Carichi">
@@ -87,7 +96,7 @@ export default function LoadsPanel(props: Props) {
     <div id="loads-tabpanel" role="tabpanel" aria-labelledby={'loads-tab-' + tab}>
       {tab === 'giorno' && <LoadsDay {...props} edit={edit} setEdit={setEdit} dirty={dirty} changeDay={changeDay}/>}
       {tab === 'epal' && <EpalPanel state={state} today={today} can={can} disabled={props.disabled} onOpen={props.onOpen}/>}
-      {tab === 'richiamo' && <section className="panel loads-recall" aria-labelledby="loads-recall-title"><div className="panel-head"><div><h2 id="loads-recall-title">Richiamo di un lotto</h2><p>Chi l’ha ricevuto, cosa resta in cella e il conto del lotto. Sola lettura: non cambia niente nel gestionale.</p></div></div><div className="panel-body"><LotRecallPanel key={trial ? 'prova' : 'archivio'} state={state} today={today} trial={trial} onPrint={setRecallJob}/></div></section>}
+      {tab === 'richiamo' && !on && <section className="panel loads-recall" aria-labelledby="loads-recall-title"><div className="panel-head"><div><h2 id="loads-recall-title">Richiamo di un lotto</h2><p>Chi l’ha ricevuto, cosa resta in cella e il conto del lotto. Sola lettura: non cambia niente nel gestionale.</p></div></div><div className="panel-body"><LotRecallPanel key={trial ? 'prova' : 'archivio'} state={state} today={today} trial={trial} onPrint={setRecallJob} visual={false}/></div></section>}
     </div>
     {recallJob && shell && createPortal(<RecallPrint job={recallJob}/>, shell)}
   </div>;
@@ -162,6 +171,7 @@ function LoadsDay({ state, today, day, can, isAdmin, disabled, busy, trial, vers
   const active = (state.vehicles ?? []).filter(v => v.active);
   const all = [...vehicles.flatMap(v => v.stops), ...view.unassigned, ...view.pickups];
   const t = view.totals;
+  const on = palletsOn(state);
   const lastDeparture = all.length && all.every(s => s.status === 'partito') ? state.orders.flatMap(o => o.documents.filter(d => d.load?.day === day)).map(d => d.at).sort().at(-1) : undefined;
   const dayOrderIds = [...new Set(all.flatMap(activeIdsOf))];
   const dayOrdersKey = dayOrderIds.join(',');
@@ -200,7 +210,7 @@ function LoadsDay({ state, today, day, can, isAdmin, disabled, busy, trial, vers
           <details className="row-menu loads-print" open={printOpen} onToggle={e => setPrintOpen((e.currentTarget as HTMLDetailsElement).open)}>
             <summary className="button secondary small" aria-disabled={dirty || undefined} onClick={e => { if (dirty) { e.preventDefault(); } }} title={dirty ? 'Salva il piano prima di stampare' : undefined}><Printer size={15} aria-hidden="true"/>Stampa il carico<ChevronDown size={14} aria-hidden="true"/></summary>
             <div>{counts ? <>
-              <button type="button" disabled={!counts.carico.pagine} onClick={() => print({ kind: 'carico', day, withVehicleSheets: true, withPlacards: false })}>Schede di carico e fogli dei mezzi · {plural(counts.carico.pagine, 'foglio', 'fogli')}</button>
+              <button type="button" disabled={!counts.carico.pagine} onClick={() => print({ kind: 'carico', day, withVehicleSheets: true, withPlacards: false })}>Schede di carico e {on ? TRUCK_TEXT.sheets : 'fogli dei mezzi'} · {plural(counts.carico.pagine, 'foglio', 'fogli')}</button>
               <button type="button" disabled={!counts.cartelli.pagine} onClick={() => print({ kind: 'cartelli', day })}>Cartelli delle pedane · {plural(counts.cartelli.pagine, 'foglio A4', 'fogli A4')}</button>
               <button type="button" disabled={!counts.bolla} onClick={() => print({ kind: 'bolla', day, orderIds: dayOrderIds })}>Riepilogo per la bolla · {plural(counts.bolla?.riepiloghi ?? 0, 'cliente', 'clienti')}</button>
               <button type="button" disabled={!counts.elenco.pagine} onClick={() => print({ kind: 'elenco', day })}>Elenco per l’amministrazione · {plural(counts.elenco.pagine, 'foglio', 'fogli')}</button>
@@ -213,7 +223,7 @@ function LoadsDay({ state, today, day, can, isAdmin, disabled, busy, trial, vers
         <div><span>Mezzi</span><b>{n(t.vehicles)}</b><small>in uscita</small></div>
         <div><span>Clienti</span><b>{n(t.customers)}</b>{t.unassigned > 0 && <small>{n(t.unassigned)} da assegnare</small>}</div>
         <div><span>Pedane</span><b>{n(t.pallets)}</b>{t.pallets > 0 && <small>{plural(t.fullPallets, 'intera', 'intere')} · {plural(t.otherPallets, 'altra', 'altre')}</small>}</div>
-        <div><span>Cartoni</span><b>{n(t.cartons)}</b>{t.toProduce > 0 && <small>di cui {n(t.toProduce)} da produrre</small>}</div>
+        <div><span>Cartoni</span><b>{n(t.cartons)}</b>{t.toProduce > 0 && <small>{on ? `${n(t.toProduce)} ancora da produrre` : `di cui ${n(t.toProduce)} da produrre`}</small>}</div>
         <div><span>EPAL da ritirare</span><b>{n(t.epalToCollect)}</b>{t.epalCustomers > 0 && <small>da {plural(t.epalCustomers, 'cliente', 'clienti')}</small>}</div>
       </div>
     </section>
@@ -284,22 +294,40 @@ type StopCtx = {
 
 /** Un mezzo: testa scura con il cassone dalla cabina alle porte, poi le fermate in ordine di consegna. */
 function Truck({ load, today, ctx }: { load: VehicleLoad; today: string; ctx: StopCtx }) {
-  const c = cassone(load); const atp = atpChip(load.vehicle, ctx.day < today ? today : ctx.day);
+  // M8 (revisione #89): a interruttore spento il cassone è quello di f585c06 (2 per fila, niente «camion n.», niente sponda).
+  const on = palletsOn(ctx.state);
+  const c = cassone(load, on); const atp = atpChip(load.vehicle, ctx.day < today ? today : ctx.day);
   const cols = Math.max(1, c.cols);
+  // P10b: a interruttore acceso le ultime 4 cifre delle pedane lette nei numeri del camion (spento: mappa vuota, come P10a).
+  const reads = truckReadsOf(ctx.state, load);
+  // Collaudo P10b, difetto 1: piano cambiato dopo il carico → nessun numero (reads vuota) e avviso con le pedane già sul camion.
+  const moved = on ? truckMovedAfterLoad(ctx.state, load) : [];
+  const toPrint = on ? repartoOrderIds(load).length : 0;
   return <section className="loads-truck" aria-label={`${load.vehicle.name} · ${load.vehicle.plate}`}>
     <header className="truck-head">
       {(atpStatus(load.vehicle, ctx.day) === 'expired' || atpStatus(load.vehicle, ctx.day) === 'missing') && <p className="truck-nogo" role="alert">Questo mezzo non parte: ATP {atpStatus(load.vehicle, ctx.day) === 'expired' ? 'scaduto' : 'da scrivere'}</p>}
-      <div className="truck-title"><h2 className="truck-name">{load.vehicle.name}</h2><span className="truck-plate">{load.vehicle.plate}</span><span className={'chip ' + atp.tone}>{atp.text}</span>{!load.vehicle.active && <span className="chip gray">disattivato</span>}</div>
+      <div className="truck-title"><h2 className="truck-name">{load.vehicle.name}</h2><span className="truck-plate">{load.vehicle.plate}</span><span className={'chip ' + atp.tone}>{atp.text}</span>{on && c.plan.lift && <span className="chip gray">{TRUCK_TEXT.lift}</span>}{!load.vehicle.active && <span className="chip gray">disattivato</span>}</div>
       <div className="truck-box">
-        <span className="truck-end">cabina</span>
-        <div className="truck-slots" role="img" aria-label={`Cassone dalla cabina alle porte: ${c.slots.map(s => s.stop ? `fermata ${s.stop}` : 'libero').join(', ')}${c.over.length ? `; fuori dal cassone ${c.over.length}` : ''}`} style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 42px))` }}>
+        <span className="truck-end">{TRUCK_TEXT.cab}</span>
+        {on ? <div className={'truck-slots across-' + c.across} role="img" aria-label={truckAria(c.plan, reads)} style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 42px))` }}>
+          {c.slots.map(s => { const read = reads.get(s.n); return <span key={s.index} className={'truck-slot' + (s.stop ? '' : ' free')} data-n={s.n} data-read={read ? read.slice(-4) : undefined} style={{ gridColumn: s.col + 1, gridRow: s.row + 1, ...(read ? { fontSize: 12, boxShadow: 'inset 0 0 0 2px #000' } : {}) }} title={TRUCK_TEXT.spot(s.n, s.stop, s.customer, read)}>{read ? read.slice(-4) : s.stop ?? ''}</span>; })}
+        </div> : <div className="truck-slots" role="img" aria-label={`Cassone dalla cabina alle porte: ${c.slots.map(s => s.stop ? `fermata ${s.stop}` : 'libero').join(', ')}${c.over.length ? `; fuori dal cassone ${c.over.length}` : ''}`} style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 42px))` }}>
           {c.slots.map(s => <span key={s.index} className={'truck-slot' + (s.stop ? '' : ' free')} style={{ gridColumn: s.col + 1, gridRow: s.row + 1 }} title={s.customer}>{s.stop ?? ''}</span>)}
-        </div>
-        <span className="truck-end">porte</span>
+        </div>}
+        <span className="truck-end">{TRUCK_TEXT.doors}</span>
         {c.over.length > 0 && <div className="truck-over" aria-hidden="true">{c.over.map((o, i) => <span key={i} className="truck-slot over" title={o.customer}>{o.stop}</span>)}</div>}
       </div>
-      <p className="truck-count">{n(c.used)} di {plural(c.total, 'posto', 'posti')}{c.over.length ? ` · ${plural(c.over.length, 'pedana', 'pedane')} fuori: non ci stanno` : ''}</p>
+      {moved.length > 0 && <p className="truck-nogo" role="alert" data-testid="camion-piano-cambiato">{TRUCK_TEXT.movedAfterLoad(moved)}</p>}
+      {on ? <p className="truck-count">{n(c.used)} {c.used === 1 ? 'pedana' : 'pedane'} su {n(c.total)}{c.outText ? ` · ${c.outText}` : ''}{reads.size ? ` · ${TRUCK_TEXT.sides}` : ''}</p>
+        : <p className="truck-count">{n(c.used)} di {plural(c.total, 'posto', 'posti')}{c.over.length ? ` · ${plural(c.over.length, 'pedana', 'pedane')} fuori: non ci stanno` : ''}</p>}
     </header>
+    {/* P10b: un solo tasto per il reparto (Fogli di carico in ordine di carico + Foglio del camion), solo a interruttore
+        acceso (M8, revisione #89: a spento Carichi è come a f585c06); accanto il «Dopo:». P11: a interruttore acceso, dopo il «Dopo:», il tasto «Segui il carico» apre Magazzino dal vivo (passo 5b). */}
+    {toPrint > 0 && <div className="truck-reparto" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px 12px', padding: '10px 14px', borderBottom: '1px solid var(--line)' }}>
+      <button type="button" className="button secondary small" disabled={ctx.dirty} title={ctx.dirty ? 'Salva il piano prima di stampare' : TRUCK_TEXT.printRepartoHelp} onClick={() => ctx.onPrint(repartoJob(ctx.day, load.vehicle.id))}><Printer size={15} aria-hidden="true"/>{PEDANE.printForFloor}</button>
+      <span className="truck-after">{PEDANE.nextText(PEDANE.bringSheets)}</span>
+      <a className="button secondary small" href="#magazzino-vivo" data-testid="segui-carico">{PEDANE.follow}</a>
+    </div>}
     {load.stops.length ? <ol className="loads-stops">{load.stops.map(s => <StopCard key={s.key} stop={s} peers={load.stops} ctx={ctx} vehicleId={load.vehicle.id}/>)}</ol>
       : <p className="loads-col-empty">Nessuna fermata su questo mezzo.</p>}
   </section>;

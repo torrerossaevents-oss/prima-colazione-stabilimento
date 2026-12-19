@@ -22,7 +22,10 @@ import { trialFileName } from '../lib/trial';
 import { lockScroll } from '../lib/scroll-lock';
 import { productHistory, traceDefaultFrom, tracePeriod, type TraceResult } from '../lib/trace-search';
 import { ProductTraceResult } from './product-trace';
+import { PEDANE } from '../lib/pedane-parole';
 import ItemCombo from './item-combo';
+import { LotRecallVisual } from './lot-recall-visual';
+import { recallOrderIds, recallPalletData, type RecallPallets } from '../lib/lot-timeline';
 import { lotAfterPick } from '../lib/item-search';
 
 const nf = (v: number) => new Intl.NumberFormat('it-IT').format(v);
@@ -97,7 +100,7 @@ function ItemTables({ item }: { item: RecallItem }) {
   </>;
 }
 
-function ItemCard({ item, counted, onCount }: { item: RecallItem; counted?: number; onCount: (v: number | undefined) => void }) {
+function ItemCard({ item, counted, onCount, pallets, visual }: { item: RecallItem; counted?: number; onCount: (v: number | undefined) => void; pallets?: RecallPallets; visual: boolean }) {
   const b = item.balance; const t = balanceText(b, item.unit); const diff = countDiff(counted, b.stock);
   const [draft, setDraft] = useState(counted === undefined ? '' : String(counted));
   return <section className="recall-item" aria-label={`Articolo ${item.code}`}>
@@ -107,6 +110,10 @@ function ItemCard({ item, counted, onCount }: { item: RecallItem; counted?: numb
       <p className="recall-balance-eq">{t.equation}</p>
       <p className="recall-balance-verdict">{b.ok ? 'Il conto torna.' : t.verdict + '.'}</p>
     </div>
+    {/* Pedane P0: a chi, quando, quanto, a colpo d'occhio (lib/lot-timeline.ts). */}
+    {/* Pedane P8: con l'interruttore acceso anche le pedane del lotto (partite, ancora qui, da controllare). */}
+    {/* M8 (revisione #89): a interruttore spento la vista è quella di prima, senza disegno. */}
+    {visual && <LotRecallVisual item={item} pallets={pallets}/>}
     <div className="recall-count">
       <label className="field"><span>Giacenza contata in cella ({item.unit || 'unità'})</span>
         <input inputMode="numeric" value={draft} placeholder="Conta e scrivi" onChange={e => {
@@ -118,8 +125,8 @@ function ItemCard({ item, counted, onCount }: { item: RecallItem; counted?: numb
   </section>;
 }
 
-/** Pannello del richiamo: ricerca, risultato, conta, stampa (con onPrint) e CSV. Lo usa la finestra e, dal pezzo 9, la scheda di «Carichi». */
-export function LotRecallPanel({ state, today, trial, onPrint }: { state: State; today: string; trial: boolean; onPrint?: (job: RecallPrintJob) => void }) {
+/** Pannello del richiamo: ricerca, risultato, conta, stampa (con onPrint) e CSV. Lo usa la finestra «Cerca il lotto» (dal P8 l'unica: la scheda di «Carichi» non c'è più). */
+export function LotRecallPanel({ state, today, trial, onPrint, visual = true }: { state: State; today: string; trial: boolean; onPrint?: (job: RecallPrintJob) => void; visual?: boolean }) {
   const [lot, setLot] = useState('');
   const [productId, setProductId] = useState('');
   const lotFromPick = useRef('');
@@ -129,6 +136,8 @@ export function LotRecallPanel({ state, today, trial, onPrint }: { state: State;
   // La simulazione segna l'ora di inizio all'apertura del richiamo.
   const [openedAt] = useState(() => new Date().toISOString());
   const [result, setResult] = useState<RecallResult | null>(null);
+  /** Pedane del lotto (P8): assenti con l'interruttore spento. */
+  const [pallets, setPallets] = useState<RecallPallets | undefined>(undefined);
   const [trace, setTrace] = useState<TraceResult | null>(null);
   // Ricerca per articolo (F10): periodo di base 3 mesi fino a oggi, cliente facoltativo.
   const [from, setFrom] = useState(() => traceDefaultFrom(today));
@@ -179,11 +188,13 @@ export function LotRecallPanel({ state, today, trial, onPrint }: { state: State;
     const invalid = recallFormError({ lot: q, productId, productText });
     if (invalid) { setError(invalid); return; }
     const run = ++sequence.current;
-    setError(''); setResult(null); setTrace(null); setCounted({}); setSearchedKey(searchKey);
+    setError(''); setResult(null); setPallets(undefined); setTrace(null); setCounted({}); setSearchedKey(searchKey);
     if (!q) { await searchProduct(run); return; }
     if (trial) {
       // In prova nessuna chiamata al server: lo stesso calcolo, nel browser, con i dati di prova.
-      setResult(recallLot({ state, lot: q, productId: productId || undefined, moves: movesFromAudit(state.audit), archiveIncluded: false, today, now: new Date().toISOString() }));
+      const found = recallLot({ state, lot: q, productId: productId || undefined, moves: movesFromAudit(state.audit), archiveIncluded: false, today, now: new Date().toISOString() });
+      setResult(found);
+      setPallets(recallPalletData(state, found.items.flatMap(i => i.ids), recallOrderIds(found.items)));
       return;
     }
     setLoading(true);
@@ -191,11 +202,12 @@ export function LotRecallPanel({ state, today, trial, onPrint }: { state: State;
       const res = await request(`/api/workspace/recall?lot=${encodeURIComponent(q)}${productId ? '&productId=' + encodeURIComponent(productId) : ''}`, {}, 30_000);
       const type = res.headers.get('content-type') || '';
       if (res.redirected || !type.includes('application/json')) throw new Error('Risposta inattesa dal server (forse l’accesso è scaduto): ricarica la pagina e riprova.');
-      const data = await res.json() as RecallResult & { error?: string; appVersion?: string };
+      const data = await res.json() as RecallResult & { error?: string; appVersion?: string; pallets?: RecallPallets };
       if (run !== sequence.current) return;
       setOutdated(pageOutdated(data.appVersion));
       if (!res.ok || !Array.isArray(data.items)) throw new Error(data.error || 'Impossibile leggere il richiamo.');
       setResult(data);
+      setPallets(data.pallets && Array.isArray(data.pallets.pallets) ? data.pallets : undefined);
     } catch (err) { if (run === sequence.current) setError(describeError(err, 'Impossibile leggere il richiamo.')); }
     finally { if (run === sequence.current) setLoading(false); }
   }
@@ -237,7 +249,7 @@ export function LotRecallPanel({ state, today, trial, onPrint }: { state: State;
         <p>{fullTraceText(result.fullTraceSince)}</p>
         <p className={result.truncated ? 'recall-truncated' : ''}>{recallLimitsText(result)}</p>
       </div>
-      {result.items.map(item => <ItemCard key={result.generatedAt + item.productId} item={item} counted={counted[item.productId]} onCount={v => setCounted(c => ({ ...c, [item.productId]: v }))}/>)}
+      {result.items.map(item => <ItemCard key={result.generatedAt + item.productId} item={item} pallets={pallets} visual={visual} counted={counted[item.productId]} onCount={v => setCounted(c => ({ ...c, [item.productId]: v }))}/>)}
       <div className="recall-actions">
         {onPrint && <button type="button" className="button primary" onClick={() => onPrint({ result, trial, counted, printedAt: new Date().toISOString(), ...(simulation ? { simulation: { startedAt: openedAt } } : {}) })}><Printer size={17} aria-hidden="true"/>Stampa il richiamo</button>}
         <button type="button" className="button secondary" onClick={() => download(recallCsvName(result, { simulation }), recallCsv(result, simulation ? { simulation: { startedAt: openedAt, endedAt: new Date().toISOString() } } : {}))}><Download size={17} aria-hidden="true"/>Scarica CSV</button>
@@ -322,8 +334,11 @@ export function RecallPrint({ job }: { job: RecallPrintJob }) {
   </div>;
 }
 
-/** Finestra del richiamo (Ctrl K › «Richiamo di un lotto»): stesso pannello, Esc e «Indietro» chiudono; stampa come il foglio. */
-export function LotRecallDialog({ state, today, trial, onClose }: { state: State; today: string; trial: boolean; onClose: () => void }) {
+/**
+ * Finestra «Cerca il lotto» (P8): l'unico ingresso è il tasto fisso in alto a destra di ogni pagina (stabilimento-app.tsx);
+ * stesso pannello, Esc e «Indietro» chiudono; stampa come il foglio.
+ */
+export function LotRecallDialog({ state, today, trial, onClose, pallets = true }: { state: State; today: string; trial: boolean; onClose: () => void; pallets?: boolean }) {
   const dialogRef = useRef<HTMLElement>(null);
   const [job, setJob] = useState<RecallPrintJob | null>(null);
   useEffect(() => {
@@ -349,8 +364,8 @@ export function LotRecallDialog({ state, today, trial, onClose }: { state: State
   return <>
     <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
       <section ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="recall-title" className="modal recall-modal">
-        <header><div><h2 id="recall-title">Richiamo di un lotto</h2><p>Chi l’ha ricevuto, cosa resta in cella e il conto del lotto. Sola lettura: non cambia niente nel gestionale.</p></div><button type="button" className="modal-close" onClick={onClose} aria-label="Chiudi il richiamo"><X size={20}/></button></header>
-        <div className="recall-body"><LotRecallPanel key={trial ? "prova" : "archivio"} state={state} today={today} trial={trial} onPrint={setJob}/></div>
+        <header><div><h2 id="recall-title">{pallets ? PEDANE.findLot : 'Richiamo di un lotto'}</h2><p>Chi l’ha ricevuto, cosa resta in cella e il conto del lotto. Sola lettura: non cambia niente nel gestionale.</p></div><button type="button" className="modal-close" onClick={onClose} aria-label={pallets ? 'Chiudi la finestra' : 'Chiudi il richiamo'}><X size={20}/></button></header>
+        <div className="recall-body"><LotRecallPanel key={trial ? "prova" : "archivio"} state={state} today={today} trial={trial} onPrint={setJob} visual={pallets}/></div>
         <footer><button type="button" className="button secondary" onClick={onClose}>Indietro</button></footer>
       </section>
     </div>

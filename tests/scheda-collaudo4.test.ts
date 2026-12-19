@@ -167,6 +167,29 @@ for (const coded of [false]) test(`300 sequenze a caso (seme 20261216), pronto $
   else assert.ok(kept > 50 && refused > 150 && notSwapped > 50 && swaps > 600 && swapRefused === 0 && swapsUnmarked > 100, counts);
 });
 
+// La metà «con codice» delle 300 sequenze, con la regola dell'unione finale (ALT_LOT_WITH_CONFIRM_TEXT): il pronto con
+// codice non ha righe segnate, quindi ogni cambio si rifiuta con «Correggi la conferma» e ogni «nessun cambio» si rifiuta;
+// lo stato resta quello di partenza (unione pedane + ritocchi del 17/12/2026: la prova non si abbassa).
+test('300 sequenze a caso (seme 20261216), pronto con codice del foglio: senza righe segnate ogni cambio e ogni «nessun cambio» si rifiutano, stato invariato', () => {
+  let s0 = base(); s0 = newOrder(s0, '8103', [['261204', 4], ['261206', 3]]); const id = lastOrder(s0);
+  s0 = act(s0, { type: 'lot.receive', lot: { productId: s0.lots.find(l => l.code === '261206')!.productId, code: '261209', expiry: '2027-12-09', area: 'Cella PROVA', quantity: 50 } });
+  s0 = act(s0, { type: 'order.prepare', orderId: id, sheet: orderSheetCode(order(s0, id)), lines: [{ lotId: lotId(s0, '261204'), quantity: 4 }, { lotId: lotId(s0, '261206'), quantity: 3 }] } as never);
+  assert.equal(sheetConfirmed(order(s0, id).prepared), true, 'pronto confermato con il codice del foglio');
+  assert.deepEqual(altPending(order(s0, id)), [], 'nessuna riga segnata');
+  const start = JSON.stringify(s0); const pairs: Record<string, string> = { '261204': '261205', '261206': '261209' };
+  const r = rng(20261216); let swapRefused = 0; let keepRefused = 0;
+  for (let k = 0; k < 300; k++) for (let step = 0; step < 6; step++) {
+    const code = r() < 0.5 ? '261204' : '261206'; const where = `sequenza ${k}, passo ${step}, lotto ${code}`;
+    const line = order(s0, id).prepared!.lines.find(l => l.lotId === lotId(s0, code))!;
+    if (r() < 0.45) { assert.throws(() => keep(s0, id, code), { message: `La riga del lotto ${code} non è segnata «ha preso un altro lotto»: niente da confermare.` }, `${where}: nessun cambio`); keepRefused++; continue; }
+    const quantity = 1 + Math.floor(r() * line.quantity); const restSame = r() < 0.3;
+    assert.throws(() => act(s0, { type: 'order.swapLot', orderId: id, fromLotId: line.lotId, toLotId: lotId(s0, pairs[code]), quantity, reason: 'prova', ...(restSame ? { restSame: true } : {}) } as never), { message: SWAP_CONFIRMED_TEXT }, `${where}: cambio`);
+    swapRefused++;
+  }
+  assert.equal(JSON.stringify(s0), start, 'stato invariato');
+  assert.ok(swapRefused > 600 && keepRefused > 500, `cambi rifiutati ${swapRefused}, «nessun cambio» rifiutati ${keepRefused}`);
+});
+
 test('«dopo l’emissione» con l’articolo giusto per tipo: della fattura accompagnatoria, del DDT', async () => {
   const { issuedOfText } = await import('../lib/dispatch-input.ts');
   assert.equal(issuedOfText({ kind: 'FA', number: '9403', date: '2026-12-14' }), 'della fattura accompagnatoria 9403 del 14/12/2026');

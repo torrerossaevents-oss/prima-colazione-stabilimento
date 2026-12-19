@@ -9,6 +9,10 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import { Check, CircleAlert, Pencil, Plus, X } from 'lucide-react';
 import { DOC_KIND_NAMES, HOT_ORDER_DAYS_DEFAULT, hotOrderDaysOf, type Action, type State, type Vehicle } from '../lib/domain';
 import { lockScroll } from '../lib/scroll-lock';
+import { TRUCK_TEXT } from '../lib/truck-plan';
+import { palletsOn, palletSwitchVisible } from '../lib/pallets';
+import { birthBlocked } from '../lib/pallets-birth';
+import { PEDANE } from '../lib/pedane-parole';
 import { atpChip, carichiSettingsChanges, carichiSettingsDraft, centsFromEuro, EMPTY_VEHICLE, FOOT_NOTES_BASE, HOT_DAY_CHOICES, stateLevel, stateText, TRANSPORT_REASON_BASE, vehicleDraftOf, vehicleInputFromDraft, type CarichiDraft, type VehicleDraft } from '../lib/vehicles-view';
 import { ordseqSegnaposto } from '../lib/teamsystem-ordseq';
 
@@ -16,8 +20,12 @@ function Field({ label, hint, wide, children }: { label: string; hint?: string; 
   return <label className={'field' + (wide ? ' span-2' : '')}><span>{label}</span>{children}{hint && <small>{hint}</small>}</label>;
 }
 
-export default function CarichiSettings({ state, today, canEdit, disabled, busy, trial, stateBytes, saveError, onClearError, onAction }: {
+export default function CarichiSettings({ state, today, canEdit, canPallets = false, askPallets = false, disabled, busy, trial, stateBytes, saveError, onClearError, onAction }: {
   state: State; today: string; canEdit: boolean; disabled: boolean; busy: boolean; trial: boolean;
+  /** Pedane (P1): solo l'amministrazione accende e spegne l'interruttore (pallet.config). */
+  canPallets?: boolean;
+  /** Indirizzo aperto con #pedane: a spento mostra il riquadro delle pedane all'amministrazione. */
+  askPallets?: boolean;
   /** Peso dello stato operativo dall'ultima lettura (null in prova o prima della lettura). */
   stateBytes: number | null;
   /** Errore dell'ultima operazione: la finestra del mezzo copre l'avviso in cima alla pagina, quindi lo ripete. */
@@ -25,6 +33,11 @@ export default function CarichiSettings({ state, today, canEdit, disabled, busy,
   onAction: (action: Action, message: string) => Promise<boolean>;
 }) {
   const lock = busy || disabled;
+  /** Pedane (P1): accendere chiede conferma (dopo non si torna alla versione di prima); spegnere no, non si perde niente. */
+  async function switchPallets(on: boolean) {
+    if (on && !window.confirm(PEDANE.switchConfirm)) return;
+    await onAction({ type: 'pallet.config', on }, PEDANE.switchSaved(on));
+  }
   const vehicles = [...(state.vehicles ?? [])].sort((a, b) => Number(b.active) - Number(a.active) || a.name.localeCompare(b.name, 'it', { numeric: true }));
 
   // ----- Mezzi: finestra con una bozza, un solo salvataggio.
@@ -56,7 +69,7 @@ export default function CarichiSettings({ state, today, canEdit, disabled, busy,
     const unlock = lockScroll();
     return () => { document.removeEventListener('keydown', key); unlock(); before?.focus(); };
   }, [dialog?.id, Boolean(dialog)]); // eslint-disable-line react-hooks/exhaustive-deps
-  const change = (key: keyof VehicleDraft, value: string) => setDraft(d => ({ ...d, [key]: value }));
+  const change = (key: Exclude<keyof VehicleDraft, 'across' | 'lift'>, value: string) => setDraft(d => ({ ...d, [key]: value }));
   async function saveVehicle(e: FormEvent) {
     e.preventDefault(); if (lock || !dialog) return;
     const vehicle = vehicleInputFromDraft(draft);
@@ -115,6 +128,15 @@ export default function CarichiSettings({ state, today, canEdit, disabled, busy,
           {canEdit && <div className="page-actions"><button type="button" className="button secondary" disabled={lock} onClick={() => openVehicle()}><Plus size={16}/>Aggiungi un mezzo</button></div>}
         </div>
       </section>
+      {/* Pedane (P1, 15/12/2026): solo l'interruttore, spento di base; si salva subito, fuori dal modulo dei carichi.
+          A spento non si vede (Configurazione come f585c06), salvo con #pedane nell'indirizzo: palletSwitchVisible. */}
+      {palletSwitchVisible(state, { asked: askPallets, canPallets }) && <section className="form-section" aria-labelledby="pedane-switch-title">
+        <div className="form-section-head"><h3 id="pedane-switch-title">{PEDANE.switchLabel}</h3><p id="pedane-switch-help">{PEDANE.switchHelp}</p></div>
+        <div className="form-section-body stack">
+          {birthBlocked(state) && <p className="form-help" role="alert" data-testid="pedane-senza-area">{birthBlocked(state)}</p>}
+          <label className="check-label"><input type="checkbox" role="switch" checked={palletsOn(state)} disabled={!canPallets || lock} aria-describedby="pedane-switch-help" onChange={e => void switchPallets(e.target.checked)}/>{PEDANE.switchLabel}: {palletsOn(state) ? PEDANE.switchOn : PEDANE.switchOff}</label>
+        </div>
+      </section>}
 
       <form onSubmit={saveSettings} className="carichi-settings-form" autoComplete="off">
         <fieldset className="carichi-settings-fields" disabled={!canEdit || lock}>
@@ -181,6 +203,11 @@ export default function CarichiSettings({ state, today, canEdit, disabled, busy,
             <Field label="Nome" wide><input data-autofocus value={draft.name} maxLength={40} required placeholder="Es. Furgone 1" onChange={e => change('name', e.target.value)}/></Field>
             <Field label="Targa" hint="Maiuscole, senza spazi"><input value={draft.plate} maxLength={14} required spellCheck={false} autoCapitalize="characters" onChange={e => change('plate', e.target.value.toUpperCase())}/></Field>
             <Field label="Posti pedana EPAL"><input type="number" value={draft.slots} min={1} max={40} step={1} required inputMode="numeric" onChange={e => change('slots', e.target.value)}/></Field>
+            {/* M8 (ricontrollo 89b, s3): a pedane spente la finestra è quella di f585c06; i valori già salvati restano nella bozza. */}
+            {palletsOn(state) && <>
+              <Field label={TRUCK_TEXT.acrossLabel} hint={TRUCK_TEXT.acrossHelp}><select value={draft.across ?? '2'} onChange={e => setDraft(d => ({ ...d, across: e.target.value === '3' ? '3' : '2' }))}><option value="2">2</option><option value="3">3</option></select></Field>
+              <Field label={TRUCK_TEXT.liftLabel}><select value={draft.lift ? 'si' : 'no'} onChange={e => setDraft(d => ({ ...d, lift: e.target.value === 'si' }))}><option value="no">No</option><option value="si">Sì</option></select></Field>
+            </>}
             <Field label="Classe ATP" hint="La sigla dell’attestato, di solito FRC."><input value={draft.atpClass} maxLength={4} spellCheck={false} onChange={e => change('atpClass', e.target.value.toUpperCase())}/></Field>
             <Field label="Numero dell’attestato"><input value={draft.atpNumber} maxLength={40} spellCheck={false} onChange={e => change('atpNumber', e.target.value)}/></Field>
             <Field label="Scadenza ATP" hint="Mese e anno, come sulla targhetta del mezzo."><input type="month" value={draft.atpExpiry} onChange={e => change('atpExpiry', e.target.value)}/></Field>

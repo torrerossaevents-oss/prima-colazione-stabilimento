@@ -126,7 +126,7 @@ test('conferma con righe cambiate: la proposta segue le righe (riga a 0, lotto d
 test('«Correggi la conferma»: la bozza riparte dalle pedane, dal mezzo e dalle EPAL di prima', () => {
   let s = oneVehicle(base()); s = newOrder(s, '8101', [['261204', 30]]); const a = lastOrder(s); const id4 = lotId(s, '261204');
   s = run(s, { type: 'order.prepare', orderId: a, lines: allOpenLines(order(s, a)), load: { pallets: [{ k: 'strati', r: [[id4, 20]] }, { k: 'strati', r: [[id4, 10]] }], vehicleId: vehicleId(s, 'Furgone PROVA 1'), epalOut: 1, driver: 'Autista PROVA' } });
-  const seed = seedDraft(order(s, a).prepared!);
+  const seed = seedDraft(order(s, a).prepared!, s);
   assert.deepEqual(seed.load, { pallets: palletsDraftOf([{ k: 'strati', r: [[id4, 20]] }, { k: 'strati', r: [[id4, 10]] }]), vehicleId: vehicleId(s, 'Furgone PROVA 1'), epalOut: '1', driver: 'Autista PROVA' });
   const s2 = run(s, { type: 'order.unprepare', orderId: a, reason: 'Correzione della conferma del carico' });
   const { built } = buildConfirm(s2, order(s2, a), seed, 'amministrazione', TODAY);

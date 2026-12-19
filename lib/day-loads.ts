@@ -10,6 +10,7 @@ import { groupPalletPlan, itemsOfOrder } from './pallet-config.ts';
 import { palletPlan, palletRule, type PalletItem, type PalletPlan } from './pallet-plan.ts';
 import { departedDocs, lastStopOf } from './shipments.ts';
 import { tsState, type TsState } from './ts-flow.ts';
+import { palletsOn } from './pallets.ts';
 
 /** 'non-parte': mezzo con l'ATP scaduto o senza scadenza; 'troppo-pieno': più pedane dei posti (la partenza resta possibile). */
 /** Riferimento di un reso accorciato per NON CARICARE (giro 3): al massimo 40 caratteri. */
@@ -109,7 +110,7 @@ function doNotLoadByLot(state: State, stops: Stop[], day: string): string[] {
     g.areas.add(l.area); groups.set(key, g);
   }
   return [...groups.values()].map(g => {
-    const what = g.expired && !g.blocked ? 'SCADUTO' : g.returns ? `${g.blocked} ${g.unit} di reso${g.refs.size > 1 ? ` (${g.refs.size} resi)` : ''}, pedana con il cartello RESO` : `${g.blocked} ${g.unit} bloccati`;
+    const what = g.expired && !g.blocked ? 'SCADUTO' : g.returns ? `${g.blocked} ${g.unit} di reso${g.refs.size > 1 ? ` (${g.refs.size} resi)` : ''}, pedana con il cartello RESO` : palletsOn(state) ? `bloccato: ${g.blocked} ${g.unit}` : `${g.blocked} ${g.unit} bloccati`;
     const names = [...who.get(g.productId)!].sort((a, b) => a.localeCompare(b, 'it'));
     return `NON CARICARE ${g.code} lotto ${g.lot}: ${what.replace('  ', ' ')} in ${[...g.areas].join(', ')} (${names.length === 1 ? names[0] : `${names.length} clienti: ${names.join(', ')}`}).`;
   });
@@ -193,7 +194,7 @@ export function dayLoads(state: State, day: string, today: string, opts: { super
     for (const l of state.lots) {
       if (!productIds.has(l.productId) || l.quantity <= 0 || !(l.blocked > 0 || (l.expiry && l.expiry < day))) continue;
       const p = products.get(l.productId);
-      const part = l.expiry && l.expiry < day ? `lotto ${l.code} SCADUTO in ${l.area}` : l.returnRef ? `lotto ${l.code} ${l.blocked} ${p?.unit ?? ''} di reso (${shortRef(l.returnRef)}), pedana con il cartello RESO, area ${l.area}`.replace('  ', ' ') : `lotto ${l.code} ${l.blocked} ${p?.unit ?? ''} bloccati in ${l.area}`.replace('  ', ' ');
+      const part = l.expiry && l.expiry < day ? `lotto ${l.code} SCADUTO in ${l.area}` : l.returnRef ? `lotto ${l.code} ${l.blocked} ${p?.unit ?? ''} di reso (${shortRef(l.returnRef)}), pedana con il cartello RESO, area ${l.area}`.replace('  ', ' ') : palletsOn(state) ? `lotto ${l.code} bloccato: ${l.blocked} ${p?.unit ?? ''} in ${l.area}`.replace('  ', ' ') : `lotto ${l.code} ${l.blocked} ${p?.unit ?? ''} bloccati in ${l.area}`.replace('  ', ' ');
       const list = badByProduct.get(l.productId) ?? []; list.push(part); badByProduct.set(l.productId, list);
     }
     const bad = [...badByProduct].map(([id, parts]) => `${products.get(id)?.code ?? 'articolo'}: ${parts.join('; ')}`);
